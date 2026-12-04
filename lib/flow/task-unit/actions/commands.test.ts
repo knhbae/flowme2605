@@ -169,8 +169,11 @@ test('step 2 child drag stays within its parent; vertical and short swipes do no
   await fixture(async s=>{
     const p=newTaskId(),c=newTaskId(),sibling=newTaskId(),elsewhere=newTaskId();
     await s.putTask(p,row('위','A'));await s.putTask(c,row('아래','B',{parent_id:p}));await s.putTask(sibling,row('같은 목록','C',{parent_id:p}));
-    await s.putTask(elsewhere,row('밖','D'));
-    assert.throws(()=>transferTasks(s,[c],{rowId:elsewhere},'move',today),/같은 할 일/);
+    await s.putTask(elsewhere,row('밖','D',{do_date:tomorrow}));
+    // 12/4 rule A: on a line of another day it keeps its task and takes that day as its own; a copy still stays inside.
+    const own=transferTasks(s,[c],{rowId:elsewhere},'move',today);
+    assert.deepEqual(own.map(op=>op.kind==='task.move'?[op.id,op.to.do_unit,op.to.do_date]:[op.kind]),[[c,'day',tomorrow]]);
+    assert.throws(()=>transferTasks(s,[c],{rowId:elsewhere},'copy',today),/같은 할 일/);
     await s.commitOps(transferTasks(s,[c],{rowId:sibling},'move',today));await s.flush();
     assert.ok(s.getTask(c)!.sort_key>s.getTask(sibling)!.sort_key);
     assert.equal(s.getTask(c)?.parent_id,p);

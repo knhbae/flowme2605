@@ -80,7 +80,7 @@ test('drop on a cell: repeat → this occurrence, subtask → its own time, week
   assert.equal(gridDropLabel('15:30', 'block'), '15:30에 놓기');
 });
 
-test('parent moved to another day: the timed subtasks that stay are counted for the toast', () => {
+test('parent moved to another day: the own-dated subtasks that stay are counted for the toast (rule A: with or without a time)', () => {
   const parent = task('p', { do_date: '2026-12-04' });
   const timed = task('s1', { parent_id: 'p', do_unit: 'day', do_date: '2026-12-04', do_time: '14:00:00' });
   const follows = task('s2', { parent_id: 'p', do_unit: 'none', do_date: null });
@@ -89,10 +89,11 @@ test('parent moved to another day: the timed subtasks that stay are counted for 
   const done = task('s5', { parent_id: 'p', do_unit: 'day', do_date: '2026-12-04', do_time: '16:00:00', status: 'done' });
   const other = task('x1', { parent_id: 'q', do_unit: 'day', do_date: '2026-12-04', do_time: '10:00:00' });
   const all = [parent, timed, follows, dated, deep, done, other, task('q')];
-  assert.equal(timedSubsLeft(all, ['p'], { do_unit: 'week', do_date: '2026-12-07' }), 2, 'the 14:00 one and the deeper 09:00 one');
-  assert.equal(timedSubsLeft(all, ['p'], { do_unit: 'day', do_date: '2026-12-04' }), 1, 'the one on that same day is with it');
+  assert.equal(timedSubsLeft(all, ['p'], { do_unit: 'week', do_date: '2026-12-07' }), 3, 'the 14:00 one, the dated 12/5 one and the deeper 09:00 one');
+  assert.equal(timedSubsLeft(all, ['p'], { do_unit: 'day', do_date: '2026-12-04' }), 2, 'the one on that same day is with it');
+  assert.equal(timedSubsLeft(all, ['p'], { do_unit: 'day', do_date: '2026-12-05' }), 2, 'an undated-time one on that day too');
   assert.equal(timedSubsLeft(all, ['p'], undefined), 0, 'a folder move is not a date move');
-  assert.equal(timedSubsLeft(all, ['p', 's1'], { do_unit: 'day', do_date: '2026-12-08' }), 1, 'a moved subtask is not left');
-  assert.equal(staysNote(1), '시간 정한 하위 1개는 그대로예요');
+  assert.equal(timedSubsLeft(all, ['p', 's1'], { do_unit: 'day', do_date: '2026-12-08' }), 2, 'a moved subtask is not left');
+  assert.equal(staysNote(2), '날짜를 따로 정한 하위 2개는 그대로예요');
   assert.equal(staysNote(0), null);
 });

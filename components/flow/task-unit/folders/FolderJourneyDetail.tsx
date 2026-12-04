@@ -44,6 +44,7 @@ import { useOptionalTaskActions } from '../actions/TaskActions';
 import type { FlowAccess } from '../flows/FlowContext';
 import { pickDraft } from '../flows/FlowManager';
 import { openRepeatDetail, snack, type RepeatDetailTarget } from '../today/preview-context';
+import { parentDoneSnack } from '../actions/parent-done-snack';
 import {
   FolderJourneyFlowSheet,
   FolderJourneyReuseSheet,
@@ -201,7 +202,7 @@ export function FolderJourneyDetail({
     if (store.readOnly) return;
     if (item.kind === 'task') {
       await store.setDone(item.id, true, today);
-      snack({ text: doneText(item.title, true), undo: 'last', redoDone: item.id, finish: { taskId: item.id, day: today } });
+      snack(parentDoneSnack(store, item.id, item.title, true, { text: doneText(item.title, true), undo: 'last', redoDone: item.id, finish: { taskId: item.id, day: today } }));
     } else if (item.date) {
       const rep = folderRepeats.find(r => r.id === item.id);
       if (!rep) return;

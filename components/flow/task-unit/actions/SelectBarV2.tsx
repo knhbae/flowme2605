@@ -8,7 +8,7 @@
 import { useRef, useState, useSyncExternalStore } from 'react';
 import { transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import {
-  DELETE_SUB, deleteChosenOps, folderChosenOps, selectBar, selectSnackText,
+  DELETE_SUB, deleteChosenOps, doneChosenOps, folderChosenOps, selectBar, selectSnackText,
 } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -67,9 +67,15 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
       <b className={s.count}>{n}개 고름</b>
       <button type="button" data-v2-act="date" disabled={!bar.enabled.date || store.readOnly} title={bar.why ?? undefined}
         onClick={() => moveDate(ids)}><span aria-hidden="true">📅</span>날짜</button>
-      <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
-      <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly}
-        onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
+      {bar.subsOnly
+        // 12/4 rule A (mockup subtask-rule-a-v2 s9): only 하위 할 일 chosen — 날짜 · 끝냄 · 지우기.
+        ? <button type="button" data-v2-act="done" disabled={!bar.enabled.done || store.readOnly}
+          onClick={() => void commit(() => doneChosenOps(store, ids, localToday()), selectSnackText('done', titles(ids)))}><span aria-hidden="true">✓</span>끝냄</button>
+        : <>
+          <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
+          <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly}
+            onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
+        </>}
       <button type="button" className={s.del} data-v2-act="delete" disabled={!bar.enabled.delete || store.readOnly}
         onClick={() => void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB)}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>

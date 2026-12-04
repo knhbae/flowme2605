@@ -33,7 +33,7 @@ const noop = () => {};
 /** The opening tag of the button with this attribute. */
 const tag = (html: string, attr: string) => html.match(new RegExp('<button[^>]*' + attr + '[^>]*>'))?.[0] ?? '';
 
-test('고르기 bar: "N개 고름 · 모두 고르기 · 취소" and 날짜 · 폴더 · 하위로 · 지우기; 날짜 off for a lone 하위 할 일', () => {
+test('고르기 bar: "N개 고름 · 모두 고르기 · 취소" and 날짜 · 폴더 · 하위로 · 지우기; a lone 하위 할 일: 날짜 · 끝냄 · 지우기 (rule A)', () => {
   const tasks = [mkTask('a', '보고서 초안'), mkTask('b', '장보기'), mkTask('k', '영수증', { parent_id: 'a', do_date: null, do_unit: 'none' })];
   const html = renderToStaticMarkup(React.createElement(SelectBarV2, { store: store(tasks), selected: new Set(['a', 'b']), setSelected: noop,
     order: () => ['a', 'k', 'b'], cancel: noop, moveDate: noop }));
@@ -46,8 +46,9 @@ test('고르기 bar: "N개 고름 · 모두 고르기 · 취소" and 날짜 · �
   assert.ok(html.includes('Shift 범위 · Ctrl(Cmd) 추가'), 'the PC hint (shown on wide screens)');
   const lone = renderToStaticMarkup(React.createElement(SelectBarV2, { store: store(tasks), selected: new Set(['k']), setSelected: noop,
     order: () => ['a', 'k', 'b'], cancel: noop, moveDate: noop }));
-  assert.ok(tag(lone, 'data-v2-act="date"').includes('disabled'));
-  assert.ok(!tag(lone, 'data-v2-act="delete"').includes('disabled'));
+  for (const act of ['date', 'done', 'delete']) assert.ok(tag(lone, 'data-v2-act="' + act + '"') && !tag(lone, 'data-v2-act="' + act + '"').includes('disabled'), act + ' is on');
+  assert.match(lone, /data-v2-act="done"[^>]*>(<span[^>]*>[^<]*<\/span>)?끝냄/);
+  assert.ok(!lone.includes('data-v2-act="folder"') && !lone.includes('data-v2-act="sub"') && !lone.includes('따로 떼어 내기'), 'no 폴더 · 하위로 · 떼어 내기');
   const all = renderToStaticMarkup(React.createElement(SelectBarV2, { store: store(tasks), selected: new Set(['a', 'k', 'b']), setSelected: noop,
     order: () => ['a', 'k', 'b'], cancel: noop, moveDate: noop }));
   assert.ok(all.includes('모두 해제'));

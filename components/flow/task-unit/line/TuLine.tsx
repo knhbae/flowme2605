@@ -16,6 +16,7 @@ import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
 import { snack, usePreview, v4Part } from '../today/preview-context';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { parentDoneSnack } from '../actions/parent-done-snack';
 import { flushSync } from 'react-dom';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
@@ -316,8 +317,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday(), sub = !!row.parent_id;
           // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead.
-          void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack({ text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined,
-            ...(done ? { finish: sub ? { quiet: true } as const : { taskId: id, day } } : {}) }); }); }}>
+          void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack(parentDoneSnack(store, id, title, done, { text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined,
+            ...(done ? { finish: sub ? { quiet: true } as const : { taskId: id, day } } : {}) })); }); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,

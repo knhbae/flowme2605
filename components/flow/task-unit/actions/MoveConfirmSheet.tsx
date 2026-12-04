@@ -29,7 +29,7 @@ export function MoveConfirmSheet({ title, preview, go, close, escape = false }: 
     aria-label={title} data-v4-sheet="menu" data-v4-move-confirm="" onClick={e => e.stopPropagation()}>
     <div className={v4.menuTop}><SheetHead title={title} close={close} /></div>
     <div className={u.foot} data-v4-under-preview="">
-      <dl className={u.impact}>{preview.rows.map(r => <div key={r.key} data-v4-under-impact={r.key}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
+      <dl className={u.impact}>{preview.rows.map(r => <div key={r.key} data-v4-under-impact={r.key}><dt>{r.label}</dt><dd>{r.value}{r.note && <small data-v4-under-note="">{r.note}</small>}</dd></div>)}</dl>
       <button type="button" className={u.primary} data-v4-move-go="" disabled={busy} onClick={() => void send()}>{preview.button}</button>
     </div>
     {error && <p role="alert" className={u.error}>{error}</p>}

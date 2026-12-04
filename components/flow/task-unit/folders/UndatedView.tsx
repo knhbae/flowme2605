@@ -25,6 +25,7 @@ import { DateSheet } from '../line/DateSheet';
 import { recordTask } from '../line/TuLine';
 import { menuIcons, TaskMenuSheet, type MenuRowSpec, type MenuTileSpec } from '../today/LineMenu';
 import { snack } from '../today/preview-context';
+import { parentDoneSnack } from '../actions/parent-done-snack';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import styles from '../today/TuToday.module.css';
 import v4 from '../today/TuTodayV4.module.css';
@@ -154,7 +155,7 @@ export function UndatedView({
         await store.setDone(task.id, true, today);
       }
       setSheetTaskId(null);
-      snack({ text: doneText(task.title, true), undo: 'last', redoDone: task.id, finish: { taskId: task.id, day: today } });
+      snack(parentDoneSnack(store, task.id, task.title, true, { text: doneText(task.title, true), undo: 'last', redoDone: task.id, finish: { taskId: task.id, day: today } }));
     } catch {
       setError('저장하지 못했어요. 다시 시도해 주세요.');
     }

@@ -21,7 +21,8 @@ type When = Pick<TuTask, 'do_unit' | 'do_date' | 'do_time'>;
  */
 export function keptUnder(row: When, parent: When): TuWhen | null {
   if (row.do_unit === 'none' || !row.do_date) return null;
-  if (row.do_unit === parent.do_unit && row.do_date === parent.do_date && (row.do_time === null || row.do_time === parent.do_time)) return null;
+  // A picked '09:00' is the stored '09:00:00'.
+  if (row.do_unit === parent.do_unit && row.do_date === parent.do_date && (row.do_time === null || row.do_time.slice(0, 5) === parent.do_time?.slice(0, 5))) return null;
   return { do_unit: row.do_unit, do_date: row.do_date, do_time: row.do_time };
 }
 /**

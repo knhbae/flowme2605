@@ -146,7 +146,7 @@ test('완료 기준 5: the task above moves to tomorrow; its subtask with its ow
     await s.flush();
     await apply(s, actions.ttOwnTime(s, s.getTask(timed)!, DAY, '14:00', DAY));
     const stays = staysNote(timedSubsLeft(s.getTasks(), [parent], { do_unit: 'day', do_date: NEXT }));
-    assert.equal(stays, '시간 정한 하위 1개는 그대로예요');
+    assert.equal(stays, '날짜를 따로 정한 하위 1개는 그대로예요');
     const moved = await apply(s, actions.ttDrop(s, parent, NEXT, 10 * 60, DAY));
     assert.equal(s.getTask(parent)!.do_date, NEXT);
     assert.deepEqual([s.getTask(timed)!.do_date, clock(s.getTask(timed)!.do_time)], [DAY, '14:00'], 'the timed subtask stays');
@@ -277,7 +277,7 @@ test('완료 기준 1: holding a repeat row lifts it (no 끌기 잠금 path); th
 test('완료 기준 4 · 5: menus commit a subtask’s own time with 되돌리기; PC drag takes subtasks; a parent move says what stays', () => {
   const ta = read('../actions/TaskActions.tsx');
   assert.ok(ta.includes('store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}'));
-  assert.ok(ta.includes('staysNote(timedSubsLeft(') && ta.includes('[sub,droppedNote,stays]'));
+  assert.ok(ta.includes('staysNote(ownSubsLeft(') && ta.includes('[onDay?null:sub,droppedNote,stays]'));
   assert.ok(ta.includes('openRepeatDetail('), 'a held-still repeat opens its detail');
   const pc = read('./PcTimePanel.tsx');
   assert.ok(pc.includes('const commitOwnTime = useCallback(') && pc.includes('ttOwnTime(store, row, day, time, today)'));

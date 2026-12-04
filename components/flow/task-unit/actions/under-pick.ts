@@ -7,6 +7,7 @@ import { eulReul, monthDay, slashDay } from '../../../../lib/flow/task-unit/comp
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { effective } from '../../../../lib/flow/task-unit/actions/commands';
 import { ownDated } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { keptUnder } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { subChosenOps } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import type { OrganizeData } from '../../../../lib/flow/task-unit/actions/organize';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -84,7 +85,16 @@ export function underCandidates(data: OrganizeData, ids: readonly string[], quer
   return [...tasks, ...repeats];
 }
 
-export type UnderPreviewRow = { key: 'when' | 'folder' | 'timetable'; label: string; value: string };
+export type UnderPreviewRow = { key: 'when' | 'folder' | 'timetable'; label: string; value: string;
+  /** A small line under the value ('날짜를 빼면 위 할 일 날짜를 따라가요'). */
+  note?: string };
+/** 12/4 rule A (mockup s8): under a kept date. */
+export const KEPT_NOTE = '날짜를 빼면 위 할 일 날짜를 따라가요';
+/** "12/9 화 15:00" (a day), else as shortWhen. */
+function keptWhen(unit: TuUnit, date: string | null, time: string | null): string {
+  if (unit !== 'day' || !date) return shortWhen(unit, date, time);
+  return slashDay(date) + ' ' + WEEKDAY[weekday(date) - 1] + (time ? ' ' + time.slice(0, 5) : '');
+}
 export type UnderPreview = { rows: UnderPreviewRow[]; button: string; done: string; sub: string };
 /**
  * What changes before it is sent (mockup ⑥): 날짜·시간 (a 하위 할 일 follows its task; a time goes), 폴더, 시간표 (a timed
@@ -95,13 +105,16 @@ export function underPreview(data: OrganizeData, ids: readonly string[], targetI
   if (!target) throw new RangeError('그 할 일을 찾을 수 없어요.');
   const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
   const to = shortWhen(target.do_unit, target.do_date);
-  // A 하위 할 일 with its own date keeps its date and time (organize nestUnderOps, Codex detail-move P1 1); the others follow.
-  const own = rows.filter(r => ownDated(r));
-  const timed = rows.filter(r => !r.parent_id && r.do_time);
+  // A 하위 할 일 with its own date keeps its date and time (organize nestUnderOps, Codex detail-move P1 1). 12/4 rule A (mockup
+  // subtask-rule-a-v2 s8): a task keeps its day and time too, unless it has none or the new task's own; the others follow.
+  const keeps = (r: TuTask) => ownDated(r) || (!r.parent_id && !!keptUnder(r, target));
+  const own = rows.filter(keeps);
+  const timed = rows.filter(r => !r.parent_id && r.do_time && !keeps(r));
   const one = rows.length === 1 ? rows[0] : null;
   const from = one ? effective(data, one) : null;
   const when = one && from
     ? (ownDated(one) ? '따로 정한 ' + shortWhen(one.do_unit, one.do_date, one.do_time) + ' 그대로'
+      : keeps(one) ? keptWhen(one.do_unit, one.do_date, one.do_time) + ' 그대로'
       : (one.parent_id ? '위를 따라 ' + shortWhen(from.do_unit, from.do_date) : shortWhen(one.do_unit, one.do_date, one.do_time)) + ' → 위를 따라 ' + to)
     : !own.length ? rows.length + '개 모두 위를 따라 ' + to
       : own.length === rows.length ? rows.length + '개 모두 따로 정한 날짜 그대로'
@@ -117,7 +130,7 @@ export function underPreview(data: OrganizeData, ids: readonly string[], targetI
   const t = name(target.title);
   return {
     rows: [
-      { key: 'when', label: '날짜·시간', value: when + (timed.length ? ' (시간 없음)' : '') },
+      { key: 'when', label: '날짜·시간', value: when + (timed.length ? ' (시간 없음)' : ''), ...(own.length ? { note: KEPT_NOTE } : {}) },
       { key: 'folder', label: '폴더', value: folder },
       { key: 'timetable', label: '시간표', value: timetable },
     ],
@@ -182,7 +195,13 @@ export function chosenDatePreview(data: OrganizeData, ids: readonly string[], wh
   const one = rows.length === 1 ? rows[0] : null;
   const timeOf = (r: TuTask) => when.do_unit !== 'day' ? null : when.do_time === undefined ? r.do_time : when.do_time;
   const to = one ? shortWhen(when.do_unit, when.do_date, timeOf(one)) : shortWhen(when.do_unit, when.do_date, when.do_time ?? null);
-  const whenText = one ? shortWhen(one.do_unit, one.do_date, one.do_time) + ' → ' + to : rows.length + '개 모두 ' + to;
+  // 12/4 rule A: a 하위 할 일 that follows its task says so on the left; it gets `to` as its own date.
+  const from = (r: TuTask) => {
+    if (!r.parent_id || ownDated(r)) return shortWhen(r.do_unit, r.do_date, r.do_time);
+    const top = effective(data, r);
+    return '위를 따라 ' + shortWhen(top.do_unit, top.do_date);
+  };
+  const whenText = one ? from(one) + ' → ' + to : rows.length + '개 모두 ' + to;
   const lost = rows.filter(r => r.do_time && !timeOf(r)).length;
   const kept = rows.filter(r => r.do_time && timeOf(r)).length;
   const folders = new Set(rows.map(r => effective(data, r).folder_id));

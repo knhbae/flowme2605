@@ -140,15 +140,16 @@ test('다른 폴더로 · 다른 할 일 아래로 (with its own 하위, one lev
     assert.deepEqual([s.getTask(k2)!.parent_id, s.getTask(k2)!.folder_id, s.getTask(k2)!.do_date], [null, work, '2026-11-25']);
     await undoStep(s, move);
     assert.deepEqual([s.getTask(milk)!.folder_id, s.getTask(k2)!.parent_id], [home, upload]);
-    // 다른 할 일 아래로: 자료 올리기 and its two 하위 go one level under 주간 보고 정리, no date, no folder.
+    // 다른 할 일 아래로: 자료 올리기 and its two 하위 go one level under 주간 보고 정리, no folder; 12/4 rule A: 자료 올리기
+    // keeps its own 11/25 (its 하위 follow the new task).
     assert.equal(canNestUnder(s, [upload], upload), false);
     assert.equal(canNestUnder(s, [upload], k1), false, 'a sub-task is not a place (one level)');
-    assert.deepEqual(nestSummary(s, [upload], report), { target: '주간 보고 정리', dated: ['2026-11-25'], ownKept: 0, when: day, folder: '회사', kids: 2 });
+    assert.deepEqual(nestSummary(s, [upload], report), { target: '주간 보고 정리', dated: [], ownKept: 1, when: day, folder: '회사', kids: 2 });
     const order = s.getTasks().filter(t => t.parent_id === upload && !t.deleted_at).sort(compareOrder).map(t => t.title);
     const nest = await step(s, nestUnderOps(s, [upload], report, day));
     const under = s.getTasks().filter(t => t.parent_id === report && !t.deleted_at).sort(compareOrder).map(t => t.title);
     assert.deepEqual(under, ['자료 올리기', ...order]);
-    assert.deepEqual([s.getTask(upload)!.folder_id, s.getTask(upload)!.do_unit, s.getTask(upload)!.do_date], [null, 'none', null]);
+    assert.deepEqual([s.getTask(upload)!.folder_id, s.getTask(upload)!.do_unit, s.getTask(upload)!.do_date], [null, 'day', '2026-11-25']);
     assert.ok(f.rows().tasks.filter(t => t.parent_id === report).length === 3, 'the server agrees');
     // 위로 빼기: back next to its task, on its date and in its folder.
     const lift = await step(s, liftOps(s, k1, day));

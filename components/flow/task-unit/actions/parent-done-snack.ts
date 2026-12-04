@@ -1,0 +1,31 @@
+// 12/4 rule A (mockup subtask-rule-a-v2 s5): the done notice of a task that still has open 하위 할 일 — no question first; the
+// notice says how many are left and offers [같이 끝내기] beside 되돌리기. The 미니바 (finish) does not take its place then.
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { openSubIds, parentDoneText, SUBS_DONE_LABEL, subsDoneOps, subsDoneText } from '../../../../lib/flow/task-unit/actions/parent-done';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { snack, type Snack } from '../today/preview-context';
+
+type Store = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId' | 'commitOps' | 'readOnly'>;
+
+/** `base` as it is, unless `id` was just ended and has open 하위 할 일. */
+export function parentDoneSnack(store: Store, id: string, title: string, done: boolean, base: Snack, notify: (s: Snack) => void = snack): Snack {
+  if (!done) return base;
+  const open = openSubIds(store.getTasks(), id);
+  if (!open.length) return base;
+  const rest: Snack = { ...base };
+  delete rest.finish;
+  return { ...rest, text: parentDoneText(title, open.length),
+    action: { label: SUBS_DONE_LABEL, run: () => { void finishSubs(store, open, notify); } } };
+}
+
+/** [같이 끝내기]: one command, its own 되돌리기 reopens only those. */
+export async function finishSubs(store: Store, ids: readonly string[], notify: (s: Snack) => void = snack): Promise<void> {
+  if (store.readOnly) return;
+  let ops;
+  try { ops = subsDoneOps(store, ids, localToday()); } catch { notify({ text: '저장하지 못했어요. 다시 해 주세요.' }); return; }
+  if (!ops.length) return;
+  try {
+    await store.commitOps(ops);
+    notify({ text: subsDoneText(ops.length), undo: { firstOpId: ops[0].opId } });
+  } catch { notify({ text: '저장하지 못했어요. 다시 해 주세요.' }); }
+}

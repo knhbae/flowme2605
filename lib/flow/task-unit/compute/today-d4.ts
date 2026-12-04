@@ -45,6 +45,11 @@ export function movedText(date: string, count: number): string {
   const day = monthDay(date);
   return day + euroRo(day) + (count > 1 ? ' ' + count + '건' : '') + ' 옮겼어요';
 }
+/** 12/4 rule A (mockup subtask-rule-a-v2 s4): one 하위 할 일 put on a day — "견적 받기를 12/5 금요일로 옮겼어요". */
+export function subMovedText(title: string, date: string): string {
+  const t = title.trim() || '제목 없음', day = slashDay(date) + ' ' + WEEKDAY[weekday(date) - 1] + '요일';
+  return t + eulReul(t) + ' ' + day + euroRo(day) + ' 옮겼어요';
+}
 /** 저장 믿음 (12/1): "11월 30일로 옮기는 중이에요" until the server has the move (D4Snackbar), then movedText. */
 export function movingText(date: string, count: number): string {
   return movedText(date, count).replace(/ 옮겼어요$/, ' 옮기는 중이에요');

@@ -37,21 +37,24 @@ export function dropLabel(target: Destination, data: Pick<TuStore, 'getFolders'>
 
 const live = (data: OrganizeData, id: string) => { const row = data.getTask(id); return row && !row.deleted_at ? row : undefined; };
 
-export type SelectAction = 'date' | 'folder' | 'sub' | 'delete';
-export type SelectBarState = { count: number; enabled: Record<SelectAction, boolean>; why: string | null };
+export type SelectAction = 'date' | 'folder' | 'sub' | 'done' | 'delete';
+export type SelectBarState = { count: number; enabled: Record<SelectAction, boolean>; why: string | null;
+  /** Only 하위 할 일 chosen: the bar is 날짜 · 끝냄 · 지우기 (mockup subtask-rule-a-v2 s9). */
+  subsOnly: boolean };
 /**
- * The bottom bar for the chosen lines (mockup ②: 날짜 · 폴더 · 하위로 · 지우기). 날짜 moves top-level tasks only (a 하위 할 일
- * follows its task's date), so it waits until a lone 하위 할 일 is left out; the others take any task.
+ * The bottom bar for the chosen lines (mockup ②: 날짜 · 폴더 · 하위로 · 지우기). 12/4 rule A: 날짜 takes 하위 할 일 too — each
+ * gets that date as its own and stays under its task (commands transferTasks); a chosen task moves as before and its chosen
+ * 하위 할 일 get the date with it. With only 하위 할 일 chosen the bar is 날짜 · 끝냄 · 지우기 (따로 떼어 내기 stays in ⋯).
  */
 export function selectBar(data: OrganizeData, ids: readonly string[]): SelectBarState {
   const rows = ids.map(id => live(data, id)).filter(r => !!r);
-  const chosen = new Set(rows.map(r => r.id));
   const any = rows.length > 0;
-  const loneSub = rows.some(r => r.parent_id && !chosen.has(r.parent_id));
+  const subsOnly = any && rows.every(r => !!r.parent_id);
   return {
     count: rows.length,
-    enabled: { date: any && !loneSub, folder: any, sub: any, delete: any },
-    why: any && loneSub ? '하위 할 일은 위 할 일의 날짜를 따라요' : null,
+    enabled: { date: any, folder: any && !subsOnly, sub: any && !subsOnly, done: subsOnly, delete: any },
+    why: null,
+    subsOnly,
   };
 }
 
@@ -61,6 +64,7 @@ export function selectSnackText(action: Exclude<SelectAction, 'date'>, titles: r
   const n = titles.length;
   const what = n === 1 ? quoted(titles[0]) + eulReul(titles[0].trim() || '제목 없음') : n + '개를';
   if (action === 'delete') return what + ' 지웠어요';
+  if (action === 'done') return what + ' 끝냈어요';
   if (action === 'sub') return what + ' ' + (place ? quoted(place) + ' ' : '') + '하위 할 일로 넣었어요';
   return what + ' ' + place + euroRo(place) + ' 옮겼어요';
 }
@@ -70,6 +74,11 @@ export const DELETE_SUB = '복구함에서도 되살릴 수 있어요';
 export function deleteChosenOps(data: OrganizeData, ids: readonly string[]): TuOp[] {
   const rows = ids.filter(id => live(data, id));
   return rows.length ? batchTasks(data, rows, 'delete') : [];
+}
+/** 끝냄 (only 하위 할 일 chosen): the open ones end in one command (the same 끝냄 as one line's). */
+export function doneChosenOps(data: OrganizeData, ids: readonly string[], today = localToday()): TuOp[] {
+  const rows = ids.filter(id => live(data, id)?.status === 'open');
+  return rows.length ? batchTasks(data, rows, 'done', today) : [];
 }
 /** 폴더: organize v1's 다른 폴더로 (dates kept; a lone 하위 할 일 comes out of its task into the folder). */
 export function folderChosenOps(data: OrganizeData, ids: readonly string[], folderId: string, today = localToday()): TuOp[] {

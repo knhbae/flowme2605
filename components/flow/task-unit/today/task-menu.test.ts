@@ -76,14 +76,18 @@ test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 
 
 // 오늘 화면 정리 2 — D5 changed this test on purpose: the line was "위: 보고서 초안 · 날짜는 위를 따라요"; it now says where the
 // subtask shows (mockup s3menu '하위 할 일 · 이사 준비 · 오늘'), and with a store its date group is '시간 정하기' (today2-d5.test.tsx).
-test('하위: 하위 badge, "하위 할 일 · 위 제목", no 옮기기 chips without a store; 다른 할 일 아래로 then 따로 떼어 내기; 지우기 under the line', () => {
+// 12/4 rule A changed it again: a 하위 할 일 has the same 옮기기 chips as a task (its own date through TaskActions' move).
+test('하위: 하위 badge, "하위 할 일 · 위 제목", the 옮기기 chips (rule A), no 시간 정하기 without a store; 다른 할 일 아래로 then 따로 떼어 내기; 지우기 under the line', () => {
   const sub = task('s', '1단계 범위 적기', { parent_id: 'p', folder_id: null, do_unit: 'none', do_date: null, do_time: null });
   const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: sub, parentTitle: '보고서 초안' }));
   skeleton(html);
   assert.match(html, /data-v4-menu-kind="sub"/);
   assert.ok(html.includes('>하위</span>') && html.includes('하위 할 일 · 보고서 초안'));
   assert.ok(!html.includes('날짜는 위를 따라요'));
-  assert.equal(group(html, 'date'), '', 'without a store there is no 시간 정하기');
+  const date = group(html, 'date');
+  assert.ok(['>옮기기<', '>오늘<', '>내일<', '>다음 주<', '>날짜 고르기<'].every(w => date.includes(w)), '옮기기 · 오늘 · 내일 · 다음 주 · 날짜 고르기');
+  assert.ok(!date.includes('aria-pressed="true"'), 'a following one: no chip pressed');
+  assert.ok(!html.includes('data-v4-sub-time-group'), 'without a store there is no 시간 정하기');
   assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
   assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['under', 'detach', 'below']);
   assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);

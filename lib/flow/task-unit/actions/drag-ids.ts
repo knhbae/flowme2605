@@ -29,10 +29,11 @@ export function canLiftRepeat(s: { status: string | null | undefined; editing: b
 }
 
 /**
- * 규칙 3 (질문 5, decided 12/4: they stay): the subtasks with their own day and time that stay where they are when the tasks
- * `ids` move to `to` — open, timed, under one of the moved tasks (at any depth), and not already on that same day.
+ * 규칙 3 (질문 5, decided 12/4: they stay) and 12/4 rule A: the subtasks with a date of their own that stay where they are
+ * when the tasks `ids` move to `to` — open, own-dated (with or without a time), under one of the moved tasks (at any depth),
+ * not moved themselves, and not already on that same date.
  */
-export function timedSubsLeft(tasks: readonly TuTask[], ids: readonly string[], to: { do_unit: TuUnit; do_date: string | null } | undefined): number {
+export function ownSubsLeft(tasks: readonly TuTask[], ids: readonly string[], to: { do_unit: TuUnit; do_date: string | null } | undefined): number {
   if (!to || !ids.length) return 0;
   const moved = new Set(ids), byId = new Map(tasks.map(t => [t.id, t]));
   const under = (t: TuTask) => {
@@ -45,13 +46,15 @@ export function timedSubsLeft(tasks: readonly TuTask[], ids: readonly string[], 
   };
   let n = 0;
   for (const t of tasks) {
-    if (t.deleted_at || t.status !== 'open' || moved.has(t.id) || !ownDated(t) || t.do_unit !== 'day' || !t.do_time) continue;
-    if (to.do_unit === 'day' && to.do_date === t.do_date) continue;
+    if (t.deleted_at || t.status !== 'open' || moved.has(t.id) || !ownDated(t)) continue;
+    if (to.do_unit === t.do_unit && to.do_date === t.do_date) continue;
     if (under(t)) n++;
   }
   return n;
 }
-/** The toast's note: '시간 정한 하위 1개는 그대로예요' (mockup s3move), or null. */
+/** The older name (PcTimePanel); the same count. */
+export const timedSubsLeft = ownSubsLeft;
+/** The toast's note: '날짜를 따로 정한 하위 2개는 그대로예요' (mockup subtask-rule-a-v2 s6), or null. */
 export function staysNote(n: number): string | null {
-  return n > 0 ? '시간 정한 하위 ' + n + '개는 그대로예요' : null;
+  return n > 0 ? '날짜를 따로 정한 하위 ' + n + '개는 그대로예요' : null;
 }

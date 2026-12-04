@@ -106,22 +106,28 @@ test('결정 #7: a task that has subtasks is blocked with the notice (menu, shee
   assert.ok(actions.includes('if(underBlocked(store.getTasks(),[id]))snack({text:UNDER_BLOCK});else setUnder([id]);') && actions.includes('if(task)moveUnder(task.id);'));
 });
 
-test('preview: date/time follows the task above (a timed task loses its slot), folder, timetable, the button and the notice', () => {
+test('preview (12/4 rule A, mockup s8): a task keeps its day and time under another, with the hint; same day: it follows', () => {
   const d = data(world());
   const one = underPreview(d, ['quote'], 'prep');
   assert.deepEqual(one.rows.map(r => [r.label, r.value]), [
-    ['날짜·시간', '12/1 10:00 → 위를 따라 12/1 (시간 없음)'],
+    ['날짜·시간', '12/1 화 10:00 그대로'],
     ['폴더', '이사 준비 그대로'],
-    ['시간표', '10:00 칸에서 빠져요'],
+    ['시간표', '바뀌는 것 없어요'],
   ]);
+  assert.equal(one.rows[0].note, '날짜를 빼면 위 할 일 날짜를 따라가요');
+  assert.equal(one.rows[1].note, undefined, 'the folder line as it was');
   assert.equal(one.button, '이사 준비하기 아래로 옮기기');
   assert.equal(one.done, '‘이사 준비하기’ 아래로 옮겼어요');
   const other = underPreview(d, ['wash'], 'pack');
-  assert.deepEqual(other.rows.map(r => r.value), ['12/1 → 위를 따라 12/2', '생활 → 이사 준비', '바뀌는 것 없어요']);
+  assert.deepEqual(other.rows.map(r => r.value), ['12/1 화 그대로', '생활 → 이사 준비', '바뀌는 것 없어요']);
   const undated = underPreview(d, ['wash'], 'nodate');
-  assert.equal(undated.rows[0].value, '12/1 → 위를 따라 날짜 없음');
+  assert.equal(undated.rows[0].value, '12/1 화 그대로');
+  // On the new task's own day with no other time: it follows (nothing to keep), no hint.
+  const same = underPreview(d, ['wash'], 'prep');
+  assert.equal(same.rows[0].value, '12/1 → 위를 따라 12/1'); assert.equal(same.rows[0].note, undefined);
+  assert.equal(underPreview(d, ['nodate'], 'prep').rows[0].value, '날짜 없음 → 위를 따라 12/1', 'a task with no date follows');
   const many = underPreview(d, ['quote', 'wash'], 'pack');
-  assert.deepEqual(many.rows.map(r => r.value), ['2개 모두 위를 따라 12/2 (시간 없음)', '모두 이사 준비', '시간이 있던 1개가 빠져요']);
+  assert.deepEqual(many.rows.map(r => r.value), ['2개 모두 따로 정한 날짜 그대로', '모두 이사 준비', '바뀌는 것 없어요']);
   // The sheet: the question, the search field, the list in that order; the preview waits for a pick.
   const html = renderToStaticMarkup(React.createElement(UnderSheet, { store: d, ids: ['quote'], close: () => {} }));
   assert.ok(html.includes('같은 날 · 같은 폴더 먼저') && html.includes('placeholder="할 일 찾기"'));
@@ -130,7 +136,7 @@ test('preview: date/time follows the task above (a timed task loses its slot), f
   assert.ok(!html.includes('data-v4-under-preview'), 'the preview waits for a pick');
   const picked = renderToStaticMarkup(React.createElement(UnderSheet, { store: d, ids: ['quote'], close: () => {}, initialTarget: 'prep' }));
   assert.match(picked, /data-v4-under-pick="prep" aria-pressed="true"/);
-  assert.ok(picked.includes('<dt>날짜·시간</dt><dd>12/1 10:00 → 위를 따라 12/1 (시간 없음)</dd>') && picked.includes('<dt>시간표</dt><dd>10:00 칸에서 빠져요</dd>'));
+  assert.ok(picked.includes('<dt>날짜·시간</dt><dd>12/1 화 10:00 그대로<small data-v4-under-note="">날짜를 빼면 위 할 일 날짜를 따라가요</small></dd>') && picked.includes('<dt>시간표</dt><dd>바뀌는 것 없어요</dd>'));
   assert.equal((picked.match(/data-v4-under-go=""/g) ?? []).length, 1, 'one primary button');
   assert.ok(picked.includes('data-v4-under-go="">이사 준비하기 아래로 옮기기</button>'));
 });
@@ -147,7 +153,7 @@ test('the command is the [고르기] bar’s own (subChosenOps → organize nest
   const bar = fs.readFileSync(path.join(__dirname, 'SelectBarV2.tsx'), 'utf8');
   assert.ok(bar.includes("{step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}"), 'the bar’s 하위로 goes through the same sheet');
 
-  // On a real store: the task goes under, loses its date, time and folder, and 되돌리기 puts all of it back.
+  // On a real store: the task goes under, keeps its date and time (rule A), leaves its folder, and 되돌리기 puts all of it back.
   const owner = 'under-synthetic', now = Date.parse(DAY + 'T03:00:00Z');
   const open: TuOpenValue = { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
   const kv = new Map<string, string>(), server = new TuMemoryBackend([owner], () => now);
@@ -163,7 +169,7 @@ test('the command is the [고르기] bar’s own (subChosenOps → organize nest
     const cmd = underCommand(s, [a], top, DAY)!;
     await s.commitOps(cmd.ops); await s.flush();
     const row = s.getTask(a)!;
-    assert.deepEqual([row.parent_id, row.do_date, row.do_time, row.folder_id], [top, null, null, null]);
+    assert.deepEqual([row.parent_id, row.do_date, row.do_time?.slice(0, 5), row.folder_id], [top, DAY, '10:00', null]);
     await s.undo(cmd.snack.undo); await s.flush();
     const back = s.getTask(a)!;
     assert.deepEqual([back.parent_id, back.do_date, back.do_time?.slice(0, 5), back.folder_id], [null, DAY, '10:00', f]);

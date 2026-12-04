@@ -21,6 +21,7 @@
 .impact > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 13px; line-height: 20px; }
 .impact dt { color: var(--v4-ink2); }
 .impact dd { margin: 0; color: var(--v4-ink); font-weight: 600; overflow-wrap: anywhere; }
+.impact dd small { display: block; color: var(--v4-ink2); font-size: 12px; font-weight: 400; line-height: 18px; }
 .foot .primary { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 16px; font-weight: 700; text-align: center; }
 .foot .primary:hover, .foot .primary:focus-visible { background: var(--v4-acc); }
 .foot .primary:disabled { opacity: .5; }

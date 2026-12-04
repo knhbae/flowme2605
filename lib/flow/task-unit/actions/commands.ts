@@ -9,7 +9,7 @@ import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuTask, TuWhen } from '../model/types';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
-import { ownDated } from '../compute/subtask-own';
+import { keptUnder, ownDated } from '../compute/subtask-own';
 import { blocksLeftByMove } from '../model/time-blocks';
 
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
@@ -66,11 +66,15 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
   const anchor=after && effective(data,after);
   if(anchor && moving.has(anchor.id))return [];
   const groups=new Map<string,{rows:TuTask[];when:TuWhen;folder:string|null;parent:string|null}>();
+  const parentId=after?after.parent_id:destination.parentId??null;
+  // 12/4 rule A: a day (a date place, or a top-level line on one) is where a 하위 할 일 can take a date of its own.
+  const day=destination.when ?? (after && !parentId?{do_unit:after.do_unit,do_date:after.do_date}:undefined);
+  const ownMoves:TuTask[]=[];
   for(const id of moving){
     const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
     const original=effective(data,row);
+    if(row.parent_id && mode==='move' && !parentId && day){ownMoves.push(row);continue;}
     if(row.parent_id && moving.has(original.id))continue;
-    const parentId=after?after.parent_id:destination.parentId??null;
     if(row.parent_id!==parentId || (parentId && mode==='copy'))throw new RangeError('하위 할 일은 같은 할 일 안에서만 옮길 수 있습니다.');
     const requested=destination.when ?? (anchor?{do_unit:anchor.do_unit,do_date:anchor.do_date}:whenOf(original));
     const when:TuWhen={do_unit:requested.do_unit,do_date:requested.do_date,
@@ -100,7 +104,23 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
       else if(row.sort_key!==sort_key)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'order',value:{sort_key}});
     }
   }
+  for(const row of ownMoves)ops.push(...ownDayMove(data,row,day!,destination.when?.do_time,moving,today));
   return checkCommand(ops);
+}
+const FOLLOW:TuWhen={do_unit:'none',do_date:null,do_time:null};
+/**
+ * 12/4 rule A: a 하위 할 일 put on a day keeps its task and its place under it and takes that day as its own date (its time
+ * stays unless one was picked; the '따로 정하기' move, subtask-date ownDateOp). On the day (and time) its task will have
+ * after this command, or on no date, it follows its task instead (keptUnder).
+ */
+function ownDayMove(data:Data,row:TuTask,day:Omit<TuWhen,'do_time'>,time:string|null|undefined,moving:ReadonlySet<string>,today:string):TuOp[]{
+  const root=effective(data,row);
+  const rootTo:TuWhen=moving.has(root.id)?{do_unit:day.do_unit,do_date:day.do_date,
+    do_time:day.do_unit!=='day'?null:time===undefined?root.do_time:time}:whenOf(root);
+  const want:TuWhen={do_unit:day.do_unit,do_date:day.do_date,do_time:day.do_unit!=='day'?null:time===undefined?row.do_time:time};
+  const to=want.do_unit==='none' || !want.do_date?FOLLOW:keptUnder(want,rootTo)??FOLLOW;
+  if(sameWhen(to,row))return [];
+  return [{...head(row.id),kind:'task.move',base:row.seq,today,to,sort_key:row.sort_key}];
 }
 /**
  * 따로 떼어 내기 / 위로 빼기: a 하위 할 일 becomes a task of its own in its task's folder. One that follows its task lands right

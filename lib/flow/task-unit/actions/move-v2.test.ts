@@ -85,16 +85,19 @@ test('drop words: 여기에 놓기 on a line, "업무로 옮기기" on a folder 
   assert.equal(REPEAT_DRAG_NOTE, '↻ 반복은 날짜별 목록에서 옮겨요');
 });
 
-test('고르기 bar: 날짜 waits while a lone 하위 할 일 is chosen; notices name one task or count several', async () => {
+test('고르기 bar: 날짜 takes a lone 하위 할 일 too (rule A); only 하위 할 일 chosen: 날짜 · 끝냄 · 지우기; notices name one task or count several', async () => {
   const f = fixture(), s = await f.start();
   try {
     const a = await task(s, '보고서 초안', 'K'), b = await task(s, '장보기', 'L'), kid = await task(s, '영수증', 'K', { parent_id: a });
-    assert.deepEqual(selectBar(s, []).enabled, { date: false, folder: false, sub: false, delete: false });
-    assert.deepEqual(selectBar(s, [a, b]).enabled, { date: true, folder: true, sub: true, delete: true });
+    assert.deepEqual(selectBar(s, []).enabled, { date: false, folder: false, sub: false, done: false, delete: false });
+    assert.deepEqual(selectBar(s, [a, b]).enabled, { date: true, folder: true, sub: true, done: false, delete: true });
     assert.equal(selectBar(s, [a, kid]).enabled.date, true, 'the sub-task goes with its chosen task');
     const lone = selectBar(s, [b, kid]);
-    assert.equal(lone.enabled.date, false); assert.equal(lone.why, '하위 할 일은 위 할 일의 날짜를 따라요');
+    assert.equal(lone.enabled.date, true); assert.equal(lone.why, null); assert.equal(lone.subsOnly, false);
     assert.equal(lone.count, 2);
+    const subs = selectBar(s, [kid]);
+    assert.deepEqual(subs.enabled, { date: true, folder: false, sub: false, done: true, delete: true }); assert.equal(subs.subsOnly, true);
+    assert.equal(selectSnackText('done', ['영수증']), '“영수증”을 끝냈어요');
     assert.equal(selectSnackText('delete', ['장보기', '세탁소']), '2개를 지웠어요');
     assert.equal(selectSnackText('delete', ['장보기']), '“장보기”를 지웠어요');
     assert.equal(selectSnackText('folder', ['장보기', '세탁소'], '업무'), '2개를 업무로 옮겼어요');
@@ -137,7 +140,9 @@ test('폴더 and 하위로 from the bar: dates kept, one command each, undone by
     const nest = subChosenOps(s, [a, b], top, day)!;
     const second = await commit(s, nest);
     assert.deepEqual([a, b].map(id => s.getTask(id)!.parent_id), [top, top]);
-    assert.equal(s.getTask(b)!.do_date, null, 'a 하위 할 일 follows its task');
+    // 12/4 rule A: 장보기 (11/28) keeps its own day under 주말 준비; 보고서 초안 on 주말 준비's own day follows it.
+    assert.equal(s.getTask(b)!.do_date, '2026-11-28', 'its own day stays');
+    assert.deepEqual([s.getTask(a)!.do_unit, s.getTask(a)!.do_date], ['none', null], 'the same day as its task: it follows');
     await undo(s, second);
     assert.deepEqual([a, b].map(id => [s.getTask(id)!.parent_id, s.getTask(id)!.do_date]), [[null, day], [null, '2026-11-28']]);
   } finally { s.close(); }

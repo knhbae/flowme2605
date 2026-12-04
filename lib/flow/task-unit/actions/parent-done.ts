@@ -1,0 +1,45 @@
+// 12/4 rule A (mockup subtask-rule-a-v2 s5, s11): what a task with 하위 할 일 says when it is ended or deleted. Ending it never
+// asks first: the task ends, and the notice offers [같이 끝내기] for the 하위 할 일 still open — one command, so its own
+// 되돌리기 reopens just those. Deleting it takes its 하위 할 일 along (model/conflict task.delete), and the notice names them.
+import { compareOrder } from '../model/sort-key';
+import type { TuOp } from '../model/ops';
+import type { TuTask } from '../model/types';
+import { doneText, gwaWa } from '../compute/today-d4';
+import { batchTasks } from './commands';
+
+type Data = Parameters<typeof batchTasks>[0];
+
+/** The 하위 할 일 right under `parentId` still to do: not done, not skipped (안 하기), not deleted; in their order. */
+export function openSubIds(tasks: readonly TuTask[], parentId: string): string[] {
+  return tasks.filter(t => t.parent_id === parentId && !t.deleted_at && t.status === 'open').sort(compareOrder).map(t => t.id);
+}
+/** Every live row under `id` (any depth): what a delete of `id` takes along. */
+export function liveSubCount(tasks: readonly TuTask[], id: string): number {
+  const under = new Set([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const t of tasks) if (!t.deleted_at && t.parent_id && under.has(t.parent_id) && !under.has(t.id)) { under.add(t.id); grew = true; }
+  }
+  return under.size - 1;
+}
+/** "“이사 준비”를 끝냈어요 · 안 끝낸 하위 2개가 남았어요". */
+export function parentDoneText(title: string, open: number): string {
+  return doneText(title.trim() || '할 일', true) + ' · 안 끝낸 하위 ' + open + '개가 남았어요';
+}
+export const SUBS_DONE_LABEL = '같이 끝내기';
+/** "하위 2개도 끝냈어요". */
+export function subsDoneText(n: number): string {
+  return '하위 ' + n + '개도 끝냈어요';
+}
+/** [같이 끝내기]: the ones among `ids` still open, ended in one command (an 이정표 has no 끝냄 and is left out). */
+export function subsDoneOps(data: Data, ids: readonly string[], today: string): TuOp[] {
+  const open = ids.filter(id => { const r = data.getTask(id); return !!r && !r.deleted_at && r.status === 'open'; });
+  return open.length ? batchTasks(data, open, 'done', today) : [];
+}
+/** "이사 준비와 하위 3개를 지웠어요"; null when the task has no 하위 할 일 (the plain notice stays). */
+export function deleteWithSubsText(title: string, subs: number): string | null {
+  if (subs <= 0) return null;
+  const t = title.trim() || '제목 없음';
+  return t + gwaWa(t) + ' 하위 ' + subs + '개를 지웠어요';
+}

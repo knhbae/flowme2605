@@ -65,7 +65,7 @@ export function UnderSheet({ store, ids, close, done, escape = false, initialTar
         {!shown.length && <p className={u.empty}>{query.trim() ? '찾는 할 일이 없어요.' : '옮길 수 있는 할 일이 없어요.'}</p>}
       </div>
       {preview && <div className={u.foot} data-v4-under-preview="">
-        <dl className={u.impact}>{preview.rows.map(r => <div key={r.key} data-v4-under-impact={r.key}><dt>{r.label}</dt><dd>{r.value}</dd></div>)}</dl>
+        <dl className={u.impact}>{preview.rows.map(r => <div key={r.key} data-v4-under-impact={r.key}><dt>{r.label}</dt><dd>{r.value}{r.note && <small data-v4-under-note="">{r.note}</small>}</dd></div>)}</dl>
         <button type="button" className={u.primary} data-v4-under-go="" disabled={busy || store.readOnly} onClick={() => void move()}>{preview.button}</button>
       </div>}
     </>}

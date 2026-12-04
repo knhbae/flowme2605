@@ -10,7 +10,7 @@ import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
-import { doneText, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
@@ -28,8 +28,10 @@ import { Toast } from '../today/Toast';
 import { useSendPhase } from '../today/use-send-phase';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
+import { deleteWithSubsText, liveSubCount } from '../../../../lib/flow/task-unit/actions/parent-done';
+import { parentDoneSnack } from './parent-done-snack';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
-import { readDragId, staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-ids';
+import { ownSubsLeft, readDragId, staysNote } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import type { MoveV2Kit } from './move-v2-drag';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
@@ -173,12 +175,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const day=d.when?.do_unit==='day'&&d.when.do_date&&t.mode==='move'?d.when.do_date:null;
     // 오늘 화면 정리 2 — D5 (규칙 3, 질문 5): a subtask with its own time stays where it is when the task above moves away.
     const to=d.when??(d.rowId?store.getTask(d.rowId):undefined);
-    const stays=t.mode==='move' && !d.parentId?staysNote(timedSubsLeft(store.getTasks(),t.ids,to?{do_unit:to.do_unit,do_date:to.do_date??null}:undefined)):null;
+    const stays=t.mode==='move' && !d.parentId?staysNote(ownSubsLeft(store.getTasks(),t.ids,to?{do_unit:to.do_unit,do_date:to.do_date??null}:undefined)):null;
+    // 12/4 rule A (mockup s4): one 하위 할 일 put on a day keeps its task — "견적 받기를 12/5 금요일로 옮겼어요".
+    const lone=t.ids.length===1 && !!store.getTask(t.ids[0])?.parent_id && !d.parentId && !(d.rowId && store.getTask(d.rowId)?.parent_id);
     void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
       (target,ops)=>{
         const dropped=ops.filter(op=>op.kind==='block.delete').length;
         const droppedNote=dropped>0?`나눠 둔 시간 ${dropped}개는 뺐어요`:null;
-        const fullSub=[sub,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
+        const onDay=lone?day ?? (to?.do_unit==='day' && t.mode==='move'?to.do_date??null:null):null;
+        const fullSub=[onDay?null:sub,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
+        if(onDay)return {text:subMovedText(first,onDay),pending:movingText(onDay,1),sub:fullSub,view:onDay,undo:target};
         return day
           ? {text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub:fullSub,view:day,undo:target}
           : {text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub:fullSub,undo:target};
@@ -208,8 +214,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       task.notify_off?'알림을 켰습니다.':'이 일의 알림을 껐습니다.');return;}
     if(action==='folder'){void run(()=>convertToFolder(store,task),'폴더로 만들었습니다.');return;}
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
-    if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.');
+    if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),deletedText(id));
   }
+  // 12/4 rule A (mockup s11): a task with 하위 할 일 takes them along — "이사 준비와 하위 3개를 지웠어요" (the same 되돌리기).
+  function deletedText(id:string){const row=store.getTask(id);return (row && deleteWithSubsText(row.title,liveSubCount(store.getTasks(),id)))??'지웠습니다.';}
   // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
   function quickWhen(quick:QuickWhen){if(task)moveWhen(task.id,quick);}
   function moveWhen(id:string,quick:QuickWhen){
@@ -258,8 +266,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     // 기록 종류 v3: 끝냄 on a goal or 진행률 task is the ring (fills to the goal and ends; an ended one reopens with its number).
     if(preview && recordTask(task)){void import('../today/record/RecordSlots').then(m=>m.ringTask(store,id),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));return;}
     const day=localToday(),sub=!!task.parent_id;
-    void store.setDone(task.id,done,day).then(()=>preview?snack({text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
-      ...(done?{finish:sub?{quiet:true} as const:{taskId:id,day}}:{})}):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.',watch:startSendWatch(store,[id])}),
+    void store.setDone(task.id,done,day).then(()=>preview?snack(parentDoneSnack(store,id,title,done,{text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
+      ...(done?{finish:sub?{quiet:true} as const:{taskId:id,day}}:{})})):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.',watch:startSendWatch(store,[id])}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
   // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so
@@ -373,7 +381,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
-    remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
+    remove:id=>{void run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
     moveWhen,moveUnder,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}

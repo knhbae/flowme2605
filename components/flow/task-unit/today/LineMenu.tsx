@@ -98,7 +98,7 @@ function MenuRow({r}:{r:MenuRowSpec}){
     data-v4-menu-row={r.key} {...r.attrs} onClick={r.onClick}>{body}</button>;
 }
 
-export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,date,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
+export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,date,dateMore,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
   kind:MenuKind;title:React.ReactNode;badge?:React.ReactNode;meta:React.ReactNode;
   /** '자세히 ›' beside the date · folder line; absent: not offered. */
   detail?:()=>void;
@@ -109,6 +109,8 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,
   tiles:readonly MenuTileSpec[];
   /** The 옮기기 group (date chips), or a note in its place (the past view's), or nothing (a 하위 할 일 follows its task). */
   date?:MenuDateSpec|React.ReactNode;
+  /** Right under the 옮기기 group (a 하위 할 일's '시간 정하기'). */
+  dateMore?:React.ReactNode;
   rows:readonly MenuRowItem[];
   /** Under the 바꾸기 rows, above the line (the 하는 중 date pick when it is opened). */
   after?:React.ReactNode;
@@ -149,6 +151,7 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,
         <button type="button" key={c.key} aria-pressed={c.key==='pick'?undefined:!!c.pressed} disabled={c.disabled} aria-label={pop && c.key==='pick'?c.label:undefined}
           title={pop && c.key==='pick'?c.label:undefined} className={c.key==='pick'?m.pick:undefined} onClick={c.onClick}>{pop && c.key==='pick'?menuIcons.cal:c.label}</button>)}</div></div>
       :date as React.ReactNode}
+    {dateMore}
     {rows.length>0&&<div className={v4.ls} data-v4-menu-group="change">{rows.map(r=>isSlot(r)?<Fragment key={r.key}>{r.node}</Fragment>:<MenuRow key={r.key} r={r}/>)}</div>}
     {after}
     {danger.length>0&&<div className={v4.ls+' '+v4.del} data-v4-menu-group="danger">{danger.map(r=><MenuRow key={r.key} r={r}/>)}</div>}
@@ -226,11 +229,14 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     {key:'progress',label:'기록하기',glyph:menuIcons.progress,onClick:go('progress'),disabled:flag},
     {key:'skip',label:skipped?'다시 하기':'안 하기',glyph:menuIcons.skip,pressed:skipped,onClick:go('skip')},
     {key:'memo',label:'메모',glyph:menuIcons.memo,onClick:go('memo')}];
-  // A subtask's '시간 정하기' (D5); not under the timetable's own '빈 시간에 놓기' row, nor for a done or skipped one.
-  const date:MenuDateSpec|React.ReactNode=!root?(store && ownTime && !top && !done && !skipped && !pastNote?<SubTimeGroup store={store} task={task} today={today} commit={ownTime}/>:null):pastNote
+  // 12/4 rule A (mockup subtask-rule-a-v2): a 하위 할 일 gets the same 옮기기 chips; through TaskActions (transferTasks) a chip
+  // gives it that date as its own and it stays under its task. A following one shows no chip pressed.
+  const date:MenuDateSpec|React.ReactNode=pastNote
     ?<p className={v4.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={pastNote}>밀린 일 열기 ›</button></p>
     :{label:'옮기기',chips:quickChips({today:task.do_unit==='day'&&task.do_date===today,tomorrow:task.do_unit==='day'&&task.do_date===tomorrowDay,
       'next-week':task.do_unit==='week'&&task.do_date===nextWeek},when)};
+  // A subtask's '시간 정하기' (D5); not under the timetable's own '빈 시간에 놓기' row, nor for a done or skipped one.
+  const dateMore=!root && store && ownTime && !top && !done && !skipped && !pastNote?<SubTimeGroup store={store} task={task} today={today} commit={ownTime}/>:null;
   const under:MenuRowSpec={key:'under',label:UNDER_LABEL,sub:UNDER_SUB,glyph:menuIcons.under,onClick:go('under')};
   const shared=menuList<MenuRowItem>([
     continueNote&&{key:'continue',label:'다른 날 이어 하기',sub:continueNote,glyph:menuIcons.cont,attrs:{'data-v4-continue':''},onClick:go('continue')},
@@ -256,5 +262,5 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     original&&{key:'original',label:'예전 글에서 보기',href:original,glyph:menuIcons.original},
   ]);
   return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} top={top?.render(close)}
-    tiles={tiles} date={date} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]} close={close} anchor={anchor}/>;
+    tiles={tiles} date={date} dateMore={dateMore} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]} close={close} anchor={anchor}/>;
 }

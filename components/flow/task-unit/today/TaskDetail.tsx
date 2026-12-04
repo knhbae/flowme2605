@@ -26,6 +26,7 @@ import {
 } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { parentDoneSnack } from '../actions/parent-done-snack';
 import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -785,11 +786,11 @@ export function TaskDetail(props: TaskDetailProps) {
         : { kind: 'task.set', group: 'done', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { status: 'done', percent: 100, done_on: today } };
       const ops = checkCommand([op]);
       await store.commitOps(ops);
-      snack({
+      snack(parentDoneSnack(store, taskId, now.title, !isCurrentlyDone, {
         text: doneText(now.title.trim() || '할 일', !isCurrentlyDone),
         undo: { firstOpId: ops[0].opId },
         redoDone: !isCurrentlyDone ? taskId : undefined,
-      });
+      }));
     } catch {
       setError('저장하지 못했습니다. 다시 시도해 주세요.');
     }

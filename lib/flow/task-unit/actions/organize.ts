@@ -16,6 +16,7 @@ import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
 import type { TuFolder, TuGroup, TuMark, TuTask, TuWhen } from '../model/types';
 import { between, checkCommand, children, detachTask, effective, transferTasks } from './commands';
 import { ownDated } from '../compute/subtask-date';
+import { keptUnder } from '../compute/subtask-own';
 
 export const ORGANIZE_UNDO_KEPT_OTHER = '다른 기기에서 바뀌어서 되돌리지 않았어요';
 
@@ -140,6 +141,7 @@ export function canNestUnder(data: OrganizeData, ids: readonly string[], targetI
  */
 export function nestUnderOps(data: OrganizeData, ids: readonly string[], targetId: string, today = localToday()): TuOp[] {
   if (!canNestUnder(data, ids, targetId)) throw new RangeError('그 할 일 아래로는 넣을 수 없어요.');
+  const target = data.getTask(targetId)!;
   const chosen = new Set(ids), moving: TuTask[] = [], seen = new Set<string>();
   const add = (row: TuTask) => { if (!seen.has(row.id) && row.id !== targetId) { seen.add(row.id); moving.push(row); } };
   for (const id of ids) {
@@ -157,11 +159,12 @@ export function nestUnderOps(data: OrganizeData, ids: readonly string[], targetI
     const sort_key = keys[i];
     ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'parent', value: { parent_id: targetId, sort_key } });
     if (row.folder_id !== null) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'folder', value: { folder_id: null } });
-    // A 하위 할 일 with its own date keeps it (Codex detail-move P1 1): only a task that becomes a 하위 할 일 follows its new task.
-    const to: TuWhen = ownDated(row)
-      ? { do_unit: row.do_unit, do_date: row.do_date, do_time: row.do_time }
-      : { do_unit: 'none', do_date: null, do_time: null };
-    if (!ownDated(row) && (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null))
+    // A 하위 할 일 with its own date keeps it (Codex detail-move P1 1). 12/4 rule A: a task that becomes a 하위 할 일 keeps its
+    // day and time too (line-kind nestTask, keptUnder); with none, or the new task's own day and time, it follows that task.
+    const kept = ownDated(row) ? { do_unit: row.do_unit, do_date: row.do_date, do_time: row.do_time }
+      : row.parent_id ? null : keptUnder(row, target);
+    const to: TuWhen = kept ?? { do_unit: 'none', do_date: null, do_time: null };
+    if (!kept && (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null))
       ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to, sort_key });
     if (blocks?.length) ops.push(...blocksLeftByMove({ ...row, parent_id: targetId }, blocks, to));
   }
@@ -171,10 +174,12 @@ export function nestUnderOps(data: OrganizeData, ids: readonly string[], targetI
 export function nestSummary(data: OrganizeData, ids: readonly string[], targetId: string) {
   const target = data.getTask(targetId)!, root = effective(data, target);
   const rows = ids.map(id => data.getTask(id)).filter((r): r is TuTask => !!r && live(r));
+  // 12/4 rule A: a task keeps its day and time under the new task (nestUnderOps), so no date goes any more.
+  const keeps = (r: TuTask) => ownDated(r) || (!r.parent_id && !!keptUnder(r, target));
   return {
-    target: target.title, dated: rows.filter(r => r.do_date && !ownDated(r)).map(r => r.do_date!), when: root.do_date,
-    /** 하위 할 일 with their own date: they keep it. */
-    ownKept: rows.filter(r => ownDated(r)).length,
+    target: target.title, dated: rows.filter(r => r.do_date && !keeps(r) && !(r.do_unit === target.do_unit && r.do_date === target.do_date)).map(r => r.do_date!), when: root.do_date,
+    /** Tasks and 하위 할 일 with a date of their own under the new task: they keep it. */
+    ownKept: rows.filter(keeps).length,
     folder: root.folder_id ? liveFolder(data, root.folder_id)?.title ?? null : null,
     kids: rows.filter(r => !r.parent_id).reduce((n, r) => n + children(data.getTasks(), r.id).filter(c => !ids.includes(c.id)).length, 0),
   };
