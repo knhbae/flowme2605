@@ -5,7 +5,7 @@ import {authorCommand} from './Author';
 import {importLines,pushPreview} from './run-model';
 import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
-import type {FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
+import {V14_DRAFT_TEXT,type FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import {planPutOps,type PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
@@ -21,7 +21,7 @@ import {useSheet} from '../today/sheet-focus';
 const noImports:readonly FlowImport[]=[];
 const PUBLISH_CLOSED_TEXT='공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
-function reason(code:string){return /stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
+function reason(code:string){return code==='v14-draft'?V14_DRAFT_TEXT:/stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
   /author|source|invalid|validation/.test(code)?'제목, 작성자 이름, 출처와 단계의 시점을 확인해 주세요.':
   /limit|cap/.test(code)?'가져올 수 있는 개수나 날짜 범위를 확인해 주세요.':'변경을 저장하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
 export function FlowProvider({store,owner,base,transport,refresh,children,publishing=true,preview=false}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode;

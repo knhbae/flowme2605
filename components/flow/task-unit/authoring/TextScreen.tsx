@@ -21,7 +21,9 @@ const GRAMMAR = [
 ].join('\n');
 
 export function TextScreen({ text, paste, saveState, onChange, onDone }: {
-  text: string; paste: boolean; saveState: SaveState; onChange: (text: string) => void; onDone: () => void;
+  text: string; paste: boolean; saveState: SaveState; onChange: (text: string) => void;
+  /** ‹ (no text) or [완성 화면] (the text as written, for the screen to read: Codex next1 r1 FIX 2). */
+  onDone: (text?: string) => void;
 }) {
   // 적어 둔 글 붙여 넣기 on an empty plan: keep only the name line, so the pasted text (with its own 기준 or ## lines) starts
   // on a line of its own instead of being glued to "기준 없음".
@@ -63,7 +65,7 @@ export function TextScreen({ text, paste, saveState, onChange, onDone }: {
   const keepFocus = (e: ReactMouseEvent) => e.preventDefault();
   return <>
     <header className={s.top}>
-      <button type="button" className={s.back} aria-label="완성 화면으로" onClick={onDone}>‹</button>
+      <button type="button" className={s.back} aria-label="완성 화면으로" onClick={() => onDone()}>‹</button>
       <h1>글로 쓰기</h1>
       {saveState !== 'new' && <span className={s.badge} data-state={saveState} role="status">{saveState === 'failed' ? '저장 못 함' : '저장됨'}</span>}
     </header>
@@ -89,7 +91,7 @@ export function TextScreen({ text, paste, saveState, onChange, onDone }: {
       </div>
     </main>
     <div className={s.bottom}><div className={s.bottomIn}>
-      <button type="button" className={s.primary} onClick={() => { commit(ref.current?.value ?? value); onDone(); }} data-plan-finished="">완성 화면</button>
+      <button type="button" className={s.primary} onClick={() => { const v = ref.current?.value ?? value; commit(v); onDone(normalizeText(v)); }} data-plan-finished="">완성 화면</button>
     </div></div>
   </>;
 }

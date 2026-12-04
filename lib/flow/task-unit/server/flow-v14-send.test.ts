@@ -213,6 +213,63 @@ test('F3 import: 되돌리기 takes the whole folder back; with the dates gate c
   assert.ok(snap.repeats.filter(r => imp.items.some(m => m.id === r.id)).every(r => r.deleted_at));
 });
 
+test('FIX 3 (Codex next1 r1): the import saves a 박힌 날짜 on the year picked in the preview (choice.years); only for a step with one', () => {
+  const draft = sendDraft();
+  const { backend, flow, flowId, versionId } = published(draft);
+  const party = draft.steps.find(s => s.title === '송별회')!;
+  const base: TakeChoiceV14 = { anchor: null, anchors: { m1: '2027-03-10' }, selected: draft.steps.map(s => s.id), past: {} };
+  const took = flow({ kind: 'import.create', flowId, versionId, choice: { ...base, years: { [party.id]: 2027 } }, folderName: '연도', today: TODAY });
+  const row = backend.flowSnapshot(owner).tasks.find(t => t.folder_id === took.folderId && t.title === '송별회')!;
+  assert.equal(row.do_date, '2027-12-28');
+  const counted = draft.steps.find(s => s.title === '짐 싸기')!;
+  assert.throws(() => flow({ kind: 'import.create', flowId, versionId, choice: { ...base, years: { [counted.id]: 2027 } }, folderName: '연도 2', today: TODAY }),
+    refused('invalid'), 'a counted step has no year to pick');
+  assert.throws(() => flow({ kind: 'import.create', flowId, versionId, choice: { ...base, years: { [party.id]: 1800 } }, folderName: '연도 3', today: TODAY }),
+    refused('invalid'), 'a year out of reach');
+  assert.throws(() => flow({ kind: 'import.create', flowId, versionId, choice: { ...base, years: { [party.id]: 2027 } }, folderName: '연도 4', today: TODAY }, false),
+    refused('invalid'), 'gate closed: years is an unknown key, as anchors is');
+});
+
+/** What the older editors save (FlowManager pickDraft): title, words, steps and basis, no 이정표 or 묶음. */
+const oldEditorSave = (d: FlowDraftV14, title: string) =>
+  ({ title, summary: d.summary, authorLabel: d.authorLabel, steps: d.steps, anchor: d.anchor, source: d.source });
+
+test('FIX 4 (Codex next1 r1): the older editor\'s title save over a v1.4 draft never drops its 이정표 or 묶음', () => {
+  const { backend, folderId, flow } = account();
+  const step = { id: 'step-1', title: '짐 싸기', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: -3 }, time: null,
+    dueOffset: null, subchecks: [], repeat: null };
+  // Codex's two cases: steps leaning on the 이정표 and 묶음 (the save had been 'invalid'), and steps naming neither (it had saved, dropping both)
+  const leaning = sendDraft();
+  const unnamed = { ...leaning, steps: [step], anchors: [{ key: 'm1', label: '이삿날' }], sections: [{ key: 's1', label: '이사 전', anchorKey: 'm1' }] } as unknown as FlowDraftV14;
+  const stored = () => backend.flowSnapshot(owner).versions.find(v => v.status === 'draft')!;
+  for (const [why, draft] of [['leaning', leaning], ['naming neither', unnamed]] as const) {
+    const created = flow({ kind: 'draft.create', folderId, draft: json(draft) });
+    const h = created.flows.find(f => f.id === created.flowId)!;
+    assert.throws(() => flow({ kind: 'draft.save', flowId: h.id, base: h.seq, draft: json(oldEditorSave(draft, '고친 제목')) }),
+      (e: unknown) => e instanceof FlowError && ['v14-draft', 'invalid'].includes(e.message), why);
+    assert.deepEqual(stored().ext.anchors, draft.anchors, why);
+    assert.deepEqual(stored().ext.sections, draft.sections, why);
+    assert.equal(stored().title, draft.title, why);
+    // a v1.4 save dropping both at once is refused too; one that keeps them saves the new title
+    const bare = { ...draft, anchors: undefined, sections: undefined, steps: draft.steps.map(({ anchorKey: _a, sectionKey: _s, ...s }) => s) };
+    assert.throws(() => flow({ kind: 'draft.save', flowId: h.id, base: h.seq, draft: json(bare) }), refused('v14-draft'), why);
+    const kept = flow({ kind: 'draft.save', flowId: h.id, base: h.seq, draft: json({ ...draft, title: '고친 제목' }) });
+    const after = kept.flows.find(f => f.id === h.id)!.draft! as unknown as FlowDraftV14;
+    assert.deepEqual([after.title, after.anchors, after.sections], ['고친 제목', draft.anchors, draft.sections], why);
+    const now = kept.flows.find(f => f.id === h.id)!;
+    flow({ kind: 'draft.discard', flowId: now.id, base: now.seq });
+  }
+  // the plain case says why: 'v14-draft'
+  const created = flow({ kind: 'draft.create', folderId, draft: json(unnamed) });
+  const h = created.flows.find(f => f.id === created.flowId)!;
+  assert.throws(() => flow({ kind: 'draft.save', flowId: h.id, base: h.seq, draft: json(oldEditorSave(unnamed, 'x')) }), refused('v14-draft'));
+  // a new 판 of a published v1.4 Flow from the older editor is refused the same way
+  const pub = published(unnamed);
+  const ph = (memoryFlow(pub.backend, owner, { kind: 'list' }, CLOCK) as FlowState).flows.find(f => f.id === pub.flowId)!;
+  assert.throws(() => pub.flow({ kind: 'draft.create', folderId: pub.folderId, flowId: ph.id, base: ph.seq, draft: json(oldEditorSave(unnamed, '새 판')) }),
+    refused('v14-draft'));
+});
+
 test('F3 item 5: a repeat with no day of its own (날짜 없이 순서만) publishes, and the import starts it on the import day', () => {
   const step = { id: 'step-1', title: '스트레칭', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'none', offset: 0 }, time: '07:00',
     dueOffset: null, subchecks: [], repeat: { rule: { freq: 'daily' }, untilOffset: null, count: 10 } };

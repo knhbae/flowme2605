@@ -68,8 +68,18 @@ export type FlowRepeatRuleV14=TuRepeatRule;
 export type FlowStepV14=Omit<FlowStep,'when'|'repeat'>&{when:FlowWhen;anchorKey?:string;sectionKey?:string;dueDate?:FlowFixedDate;
   repeat:{rule:FlowRepeatRuleV14;untilOffset:FlowOffset|null;count:number|null}|null};
 export type FlowDraftV14=Omit<FlowDraft,'steps'>&{steps:FlowStepV14[];anchors?:FlowAnchorDef[];sections?:FlowSectionDef[]};
+/** Codex next1 r1 FIX 4: a draft with a v1.4 key (이정표, 묶음, a step's anchorKey · sectionKey · dueDate or 'fixed' day). The
+ *  older Flow editors (FlowManager DraftEditor, FolderJourneyFlowSheet) show it without a save, and the server's draft.save
+ *  refuses a plain save over it ('v14-draft'): they would drop its 이정표 and 묶음. */
+export function isV14Draft(d:{anchors?:unknown;sections?:unknown;steps:readonly unknown[]}):boolean{
+  if(Array.isArray(d.anchors)&&d.anchors.length||Array.isArray(d.sections)&&d.sections.length)return true;
+  return d.steps.some(s=>{const x=s as {anchorKey?:unknown;sectionKey?:unknown;dueDate?:unknown;when?:{unit?:unknown}};
+    return x.anchorKey!=null||x.sectionKey!=null||x.dueDate!=null||x.when?.unit==='fixed';});
+}
+export const V14_DRAFT_TEXT='이 초안은 새 보내기 화면에서 고칠 수 있어요';
 export type FlowPublicV14=FlowDraftV14 & {flowId:string;versionId:string;number:number;publishedAt:string};
-/** v1.4 take: a date per root milestone (null = 나중에 정하기; chained ones are counted) and the 묶음 left out. */
-export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[]};
+/** v1.4 take: a date per root milestone (null = 나중에 정하기; chained ones are counted) and the 묶음 left out. `years`
+ *  (Codex next1 r1 FIX 3): the year picked in the preview for a 박힌 날짜 (its step id → year), in place of rule '라'. */
+export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[];years?:Record<string,number>};
 export type ResolvedFlowStep={step:FlowStep;date:string|null;dueDate:string|null;done:boolean;wasPast:boolean};
 export type FlowSelection={steps:ResolvedFlowStep[];pastIds:string[];omitted:string[]};

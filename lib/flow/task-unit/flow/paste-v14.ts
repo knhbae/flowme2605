@@ -1,0 +1,61 @@
+// Codex next1 r1 FIX 2 (12/4): what Flow 보내기 copies reads back the same in this app. Its plan text (folder-to-flow
+// planTextOf: '● 제목', '이정표:' and '묶음:' lines, step lines at the start of the line, '> ' words) pasted into 계획 만들기 →
+// 붙여 넣기 is read by the v1.4 reader (read/plan readPlanText → read/to-draft planToFlowDraftV14) and taken through the
+// import preview into a new folder (FlowSendNewFolder → flow/put-v14), not by the older plan grammar (authoring/plan-doc),
+// which counted 이정표 · 묶음 lines and '> -' 하위 할 일 as tasks and left '12/19' in titles. Any other text keeps its path.
+// Loaded on demand from the authoring screen; never on the first load.
+import { readPlanText } from './read/plan';
+import { planToFlowDraftV14 } from './read/to-draft';
+import type { FlowDraftV14 } from './types';
+
+const HEAD = /^\s*●\s*(.*?)\s*$/;
+/** The older grammar puts its 할 일 under a 단계 with two spaces; the v1.4 text has none. */
+const INDENTED = /^[ \t]+\S/;
+/** A '> - ' line as the reader keeps it in the step's words. */
+const SUB = /^- (.*)$/;
+/** Steps and 하위 할 일 in one Flow (validDraftV14). */
+const STEP_TOTAL = 500;
+
+/**
+ * The v1.4 draft a text reads as, or null when it is not v1.4 plan text. It is when it declares 이정표 or 묶음, or opens with
+ * the copied text's '● 제목' line (the older grammar opens with the plan's name; its '●' lines are 단계 further down) —
+ * also right after a name typed above it, when no line is indented as the older grammar's 할 일 are.
+ */
+export function pastedV14Draft(text: string): FlowDraftV14 | null {
+  const lines = String(text ?? '').split(/\r?\n/);
+  const filled = lines.map((l, i) => ({ l, i })).filter(x => x.l.trim());
+  if (!filled.length) return null;
+  let body = lines, title: string | null = null;
+  const first = HEAD.exec(filled[0].l);
+  if (first) title = first[1];
+  else if (filled.length > 1 && HEAD.test(filled[1].l) && !lines.some(l => INDENTED.test(l))) {
+    // a name typed as 계획 이름 before the paste: the name, then the copied text
+    title = filled[0].l.trim();
+    body = lines.filter((_, i) => i !== filled[0].i);
+  }
+  const plan = readPlanText(body.join('\n'));
+  if (title === null && !plan.milestones.length && !plan.sections.length) return null;
+  const heading = title || plan.headings[0]?.name || '';
+  const { draft } = planToFlowDraftV14(plan, { title: (heading.trim() || '붙여 넣은 계획').slice(0, 100) });
+  if (!draft || !draft.steps.length) return null;
+  // planTextOf writes a step's time just before its title ('매주 화 목 07:30 화분 물 주기'); the reader takes the time and keeps
+  // the words as written, so the title would come back as '07:30 화분 물 주기'. The time is the step's own; the title is not.
+  // Its 하위 할 일 are '> - ' lines, which the reader keeps as the step's words: they go back to 하위 할 일 (within the Flow's
+  // 500), so the new folder has the rows the copied folder had.
+  let total = 0;
+  const steps = draft.steps.map((s, n) => {
+    const title = s.time && s.title.startsWith(s.time + ' ') && s.title.length > s.time.length + 1 ? s.title.slice(s.time.length + 1) : s.title;
+    const words = s.description ? s.description.split('\n') : [];
+    const checks = s.subchecks.length ? [] : words.map(l => SUB.exec(l)?.[1].trim().slice(0, 2000) ?? '').filter(Boolean);
+    total += 1 + s.subchecks.length + checks.length;
+    return { step: { ...s, title }, words, checks, n };
+  });
+  return {
+    ...draft,
+    steps: steps.map(({ step, words, checks, n }) => (total > STEP_TOTAL || !checks.length ? step : {
+      ...step,
+      description: words.filter(l => !SUB.test(l) || !SUB.exec(l)![1].trim()).join('\n'),
+      subchecks: checks.map((title, i) => ({ id: `check-${n + 1}-${i + 1}`, title })),
+    })),
+  };
+}

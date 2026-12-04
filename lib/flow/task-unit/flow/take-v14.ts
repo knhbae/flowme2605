@@ -112,7 +112,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
   if (!isTuDate(today) || choice.anchor !== null && !isTuDate(choice.anchor)) fail('invalid');
   const selected = new Set(choice.selected);
   if (!choice.selected.length || selected.size !== choice.selected.length || !choice.selected.every(id => draft.steps.some(s => s.id === id))) fail('invalid');
-  if (('anchors' in choice || 'sections' in choice) && !choiceFitsDraft(choice, draft)) fail('invalid');
+  if (('anchors' in choice || 'sections' in choice || 'years' in choice) && !choiceFitsDraft(choice, draft)) fail('invalid');
   let placed: ReturnType<typeof placeDraftV14>;
   try { placed = placeDraftV14(draft, choice, today); } catch { return fail('invalid'); }
   const keys = draftAnchorKeys(draft), first = keys[0];
