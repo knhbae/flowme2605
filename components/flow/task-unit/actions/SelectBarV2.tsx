@@ -14,7 +14,8 @@ import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { FolderFind } from '../line/FolderPicker';
-import { snack } from '../today/preview-context';
+import { snack, type Snack } from '../today/preview-context';
+import { chosenDoneSnack } from './parent-done-snack';
 import s from './move-v2.module.css';
 // 묶음 5 (결정 #7): 하위로 opens the same '다른 할 일 아래로' sheet as the menu (pick → what changes → one button).
 import { UnderSheet } from './UnderSheet';
@@ -38,7 +39,7 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
   const titles = (list: readonly string[]) => list.map(id => store.getTask(id)?.title ?? '');
   const allOn = (() => { const all = order(); return all.length > 0 && all.every(id => selected.has(id)); })();
 
-  async function commit(make: () => TuOp[] | null, text: string, sub?: string) {
+  async function commit(make: () => TuOp[] | null, text: string, sub?: string, notice: (ops: TuOp[], base: Snack) => Snack = (_, base) => base) {
     if (busy.current || store.readOnly) return;
     let ops: TuOp[] | null;
     try { ops = make(); } catch (e) { setError(e instanceof RangeError ? e.message : '바꾸지 못했어요.'); return; }
@@ -47,7 +48,7 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     busy.current = true;
     try {
       await store.commitOps(ops);
-      snack({ text, sub, undo: { firstOpId: ops[0].opId } });
+      snack(notice(ops, { text, sub, undo: { firstOpId: ops[0].opId } }));
       cancel();
     } catch { setError('저장하지 못했어요. 다시 해 주세요.'); } finally { busy.current = false; }
   }
@@ -70,7 +71,9 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
       {bar.subsOnly
         // 12/4 rule A (mockup subtask-rule-a-v2 s9): only 하위 할 일 chosen — 날짜 · 끝냄 · 지우기.
         ? <button type="button" data-v2-act="done" disabled={!bar.enabled.done || store.readOnly}
-          onClick={() => void commit(() => doneChosenOps(store, ids, localToday()), selectSnackText('done', titles(ids)))}><span aria-hidden="true">✓</span>끝냄</button>
+          // 12/4 rule A: a task it ends with 하위 할 일 still open (not chosen) gets one notice with [같이 끝내기].
+          onClick={() => void commit(() => doneChosenOps(store, ids, localToday()), selectSnackText('done', titles(ids)), undefined,
+            (ops, base) => chosenDoneSnack(store, ids, ops, base))}><span aria-hidden="true">✓</span>끝냄</button>
         : <>
           <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
           <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly}

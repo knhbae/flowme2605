@@ -9,7 +9,9 @@ import type { TuPlace, TuStore } from '../model/store-port';
 import { blocksLeftByMove } from '../model/time-blocks';
 import type { TuTask, TuWhen } from '../model/types';
 import { keptUnder } from '../compute/subtask-own';
-import { between, checkCommand, children, effective } from './commands';
+import { dateValue } from '../compute/line-input';
+import { eulReul, eunNeun, euroRo, subMovedText } from '../compute/today-d4';
+import { between, checkCommand, children, effective, transferTasks } from './commands';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
 
@@ -113,7 +115,23 @@ export function strayMemoTask(data: Data, id: string, text: string, parentId: st
   if (!parent || parent.deleted_at || !(parent.memo ?? '').split('\n').some(l => l.trim() === line)) return [];
   return [{ ...head(id), kind: 'task.delete', base: row.seq, deleteBatch: newCmdId() }];
 }
-/** A sub-task given another day: it leaves its parent as a task on that day (in the parent's folder). */
+/**
+ * 12/4 rule A: the 날짜 panel of a 하위 line. Another day keeps it under its task with that day as its own (the same own-date
+ * move as a drag, commands transferTasks; its time stays); null ('위 할 일과 같이') takes its own date away, so it follows.
+ */
+export function subLineDateOps(data: Data, row: TuTask, when: Omit<TuWhen, 'do_time'> | null, today = localToday()): TuOp[] {
+  if (!row.parent_id) return [];
+  return transferTasks(data, [row.id], { when: when ? { do_unit: when.do_unit, do_date: when.do_date } : { do_unit: 'none', do_date: null } }, 'move', today);
+}
+/** "견적 받기를 12/5 금요일로 옮겼어요" · "짐 목록을 다음 주로 옮겼어요" · "짐 목록은 위 할 일 날짜를 따라가요". */
+export function subLineDateText(title: string, when: Omit<TuWhen, 'do_time'> | null, today: string): string {
+  const t = title.trim() || '제목 없음';
+  if (!when || when.do_unit === 'none' || !when.do_date) return t + eunNeun(t) + ' 위 할 일 날짜를 따라가요';
+  if (when.do_unit === 'day') return subMovedText(t, when.do_date);
+  const where = dateValue(when, today);
+  return t + eulReul(t) + ' ' + where + euroRo(where) + ' 옮겼어요';
+}
+/** A sub-task given another day: it leaves its parent as a task on that day (in the parent's folder). Since rule A the line's 날짜 panel uses subLineDateOps instead; ⋯ 따로 떼어 내기 is detachTask. */
 export function detachTo(data: Data, row: TuTask, when: TuWhen, today = localToday()): TuOp[] {
   const root = effective(data, row);
   const peers = data.getTasks().filter(item => live(item) && !item.parent_id && item.folder_id === root.folder_id &&

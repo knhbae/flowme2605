@@ -23,6 +23,8 @@ import { ttDrop } from '../today/timetable-actions';
 import { UnderSheet } from './UnderSheet';
 import { MoveConfirmSheet } from './MoveConfirmSheet';
 import { chosenDatePreview, chosenFolderPreview } from './under-pick';
+import { FolderConvertSheet } from './FolderConvertSheet';
+import { folderConvertPreview } from '../../../../lib/flow/task-unit/actions/folder-preview';
 import { FolderFind } from '../line/FolderPicker';
 
 function scrollerOf(el: HTMLElement): HTMLElement {
@@ -190,5 +192,8 @@ export const moveV2Kit = {
   MoveConfirmSheet,
   chosenDatePreview,
   chosenFolderPreview,
+  // 12/4 rule A (mockup s7): 폴더로 만들기 asks first.
+  FolderConvertSheet,
+  folderConvertPreview,
 };
 export type MoveV2Kit = typeof moveV2Kit;

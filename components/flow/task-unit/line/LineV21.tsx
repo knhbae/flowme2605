@@ -8,7 +8,8 @@ import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/date
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { detachTo, memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, subLineDateOps, subLineDateText, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { ownDated } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
@@ -30,7 +31,7 @@ import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
 // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
 import './line-arrows';
-import { followLine, type LineActions, type StartKind } from './TuLine';
+import type { LineActions, StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
 type Panel = 'folder' | 'folder-sheet' | 'date' | 'date-sheet' | 'time' | 'repeat' | null;
@@ -428,28 +429,42 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // ---- the board ----
   function moveTo(when: TuWhen, fromSub: boolean) {
     setPanel(null);
-    // A sub-task given another day leaves its parent as a task on that day (11/17: sub-tasks share the parent's day),
-    // in one change so one 되돌리기 brings it back (Codex P2).
-    const el = field.current, saved = store.getTask(id);
-    if (fromSub && el && saved && !saved.deleted_at) {
-      keys.commitComposition(el);
-      const text = el.value;
-      kindOff.current = true;
-      el.blur(); // the edit closes and saves the text; nothing else follows from it
-      try {
-        const ops = detachTo(store, store.getTask(id) ?? saved, when, localToday());
-        if (ops.length) void store.commitOps(ops).catch(() => {});
-      } catch (error) { snack({ text: error instanceof Error ? error.message : '줄을 옮기지 못했습니다.' }); return; }
-      snack({ text: '다른 날이라 할 일로 뺐어요' });
-      followLine(id, when.do_unit, when.do_date, text);
-      return;
-    }
-    if (fromSub) { setKind({ k: 'task' }); snack({ text: '다른 날이라 할 일로 뺐어요' }); }
+    if (fromSub) { subDate(when); return; }
     ctx.changePlace({ ...ctx.place(), ...when });
+  }
+  /**
+   * 12/4 rule A: a 하위 line given another day stays under its task with that day as its own (the drag's own-date move),
+   * "견적 받기를 12/5 토요일로 옮겼어요" with 되돌리기; null ('위 할 일과 같이') takes the own date away. The edit closes first
+   * (the text is saved and a line just made 하위 joins its task); then the move is one command. 따로 떼어 내기 stays in ⋯.
+   */
+  function subDate(when: TuWhen | null) {
+    const el = field.current, kind = currentKind();
+    if (!el || kind.k !== 'sub' || store.readOnly) return;
+    keys.commitComposition(el);
+    const text = el.value;
+    if (!store.getTask(id) && !text.trim()) { snack({ text: '먼저 할 일을 써 주세요' }); ctx.restoreFocus(); return; }
+    el.blur();
+    let tries = 0;
+    const apply = () => {
+      const now = store.getTask(id);
+      if (!now || now.deleted_at || now.parent_id !== kind.parent) { if (++tries < 40) requestAnimationFrame(apply); return; }
+      let ops: TuOp[];
+      try { ops = subLineDateOps(store, now, when, localToday()); }
+      catch (error) { snack({ text: error instanceof Error ? error.message : '날짜를 바꾸지 못했어요.' }); return; }
+      if (!ops.length) return;
+      void store.commitOps(ops).then(() => snack({ text: subLineDateText(text.trim() || now.title, when, localToday()), undo: { firstOpId: ops[0].opId } }),
+        () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+    };
+    apply();
   }
   function pickDate(choice: DateChoice) {
     const kind = currentKind(), at = ctx.place();
-    if (choice.key === 'same') { setPanel(null); ctx.restoreFocus(); return; }
+    if (choice.key === 'same') {
+      setPanel(null);
+      // 12/4 rule A: a 하위 line with a date of its own follows its task again.
+      if (kind.k === 'sub' && ownRow) { subDate(null); return; }
+      ctx.restoreFocus(); return;
+    }
     if (choice.key === 'time') { setPanel(panel === 'time' ? 'date' : 'time'); return; }
     if (choice.key === 'pick' || !choice.when) { setPanel(panel === 'date-sheet' ? 'date' : 'date-sheet'); return; }
     if (ctx.maxDay && choice.when.do_date > ctx.maxDay) { setPanel('date-sheet'); return; }
@@ -476,13 +491,16 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       e => ctx.setRepeatError(e instanceof Error ? e.message : '반복을 만들지 못했습니다.'));
   }
   const today = localToday(), slot = slotNow(true);
+  // 12/4 rule A: a saved 하위 line with a date of its own shows that date (else '위 할 일과 같이').
+  const saved = row && !row.deleted_at ? store.getTask(id) : undefined;
+  const ownRow = k.k === 'sub' && saved && !saved.deleted_at && saved.parent_id === k.parent && ownDated(saved) ? saved : null;
   const back = (title: string): BoardItem => ({ key: 'back', label: '← ' + title, back: true, onClick: () => { setPanel(null); ctx.restoreFocus(); } });
   let items: BoardItem[], label = '이 줄에서 할 수 있는 것', sheet: React.ReactNode = null, folderBand: React.ReactNode = null;
   if (panel === 'date' || panel === 'date-sheet' || panel === 'time') {
     const sub = k.k === 'sub';
     items = [...dateChoices(today, sub).map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
       value: c.key === 'time' ? p.do_time?.slice(0, 5) ?? '없음' : undefined,
-      pressed: c.key === 'pick' || c.key === 'time' ? undefined : sub ? c.key === 'same' : dateChoiceOn(c, p),
+      pressed: c.key === 'pick' || c.key === 'time' ? undefined : sub ? (ownRow ? c.key !== 'same' && dateChoiceOn(c, ownRow) : c.key === 'same') : dateChoiceOn(c, p),
       expanded: c.key === 'pick' ? panel === 'date-sheet' : c.key === 'time' ? panel === 'time' : undefined, onClick: () => pickDate(c) })), back('날짜')];
     if (panel === 'time') {
       const saved = row && !row.deleted_at ? store.getTask(id) : undefined, now = new Date();
@@ -495,7 +513,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     }
     label = '날짜 고르기';
     if (panel === 'date-sheet') sheet = <>
-      <DateSheet commitTimeOnly value={sub ? null : p.do_date} when={sub ? undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
+      <DateSheet commitTimeOnly value={sub ? ownRow?.do_date ?? null : p.do_date} when={sub ? undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
         maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={w => moveTo(w, sub)} />
       {!sub && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
@@ -539,7 +557,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
           onClick: () => { if (t && !full) setKind({ k: 'memo', parent: t }); } };
       }
       case 'folder': return { key, label: name, value: slot.folder ?? '없음', onClick: () => setPanel(physical ? 'folder-sheet' : 'folder') };
-      case 'date': return { key, label: name, value: k.k === 'sub' ? '위 할 일과 같이' : dateValue(p, today), onClick: () => setPanel('date') };
+      case 'date': return { key, label: name, value: k.k === 'sub' ? (ownRow ? dateValue(ownRow, today) : '위 할 일과 같이') : dateValue(p, today), onClick: () => setPanel('date') };
       case 'more': return { key, label: name, onClick: more };
       default: return { key, label: name, value: '안 함', onClick: () => setPanel('repeat') };
     }

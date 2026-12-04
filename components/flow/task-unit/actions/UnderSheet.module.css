@@ -25,4 +25,7 @@
 .foot .primary { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 16px; font-weight: 700; text-align: center; }
 .foot .primary:hover, .foot .primary:focus-visible { background: var(--v4-acc); }
 .foot .primary:disabled { opacity: .5; }
+/* 12/4 rule A (mockup s7): 폴더로 만들기 asks with [취소] [폴더로 만들기] side by side; only the second is filled. */
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.foot .secondary { min-height: 48px; border: 1px solid var(--v4-line); border-radius: 12px; background: none; color: var(--v4-ink); font-size: 16px; font-weight: 600; text-align: center; }
 .error { margin: 8px 16px 0; font-size: 13px; color: var(--v4-red); }

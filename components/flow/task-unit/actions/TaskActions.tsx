@@ -28,7 +28,7 @@ import { Toast } from '../today/Toast';
 import { useSendPhase } from '../today/use-send-phase';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
-import { deleteWithSubsText, liveSubCount } from '../../../../lib/flow/task-unit/actions/parent-done';
+import { deleteWithSubsText, liveSubCount, openSubIds } from '../../../../lib/flow/task-unit/actions/parent-done';
 import { parentDoneSnack } from './parent-done-snack';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { ownSubsLeft, readDragId, staysNote } from '../../../../lib/flow/task-unit/actions/drag-ids';
@@ -112,6 +112,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
   const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null);
   const [under,setUnder]=useState<string[]|null>(null),[folderPick,setFolderPick]=useState<string|null>(null);
+  // 12/4 rule A (mockup s7): the task 폴더로 만들기 asks about (the sheet comes with the preview parts).
+  const [folderAsk,setFolderAsk]=useState<string|null>(null);
   // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
   useEffect(()=>{if(!hint || hint.dismiss)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
   // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
@@ -134,7 +136,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);anchor.current=null;}
+  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string},ops:readonly TuOp[])=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -212,7 +214,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     }
     if(action==='notify'){void run(()=>[{...h,kind:'task.set',group:'notify',value:{notify_off:!task.notify_off}}],
       task.notify_off?'알림을 켰습니다.':'이 일의 알림을 껐습니다.');return;}
-    if(action==='folder'){void run(()=>convertToFolder(store,task),'폴더로 만들었습니다.');return;}
+    // 12/4 rule A (mockup s7): preview accounts see what changes first (FolderConvertSheet); the button runs the same command.
+    if(action==='folder'){if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,task),'폴더로 만들었습니다.');return;}
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
     if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),deletedText(id));
   }
@@ -309,14 +312,21 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // 옮기기 v2: the drag's look loads with the preview parts (not on the first load); until then gestures work as before.
   const [kit,setKit]=useState<MoveV2Kit|null>(null);
   useEffect(()=>{if(preview)void loadV4Parts().then(m=>setKit(()=>m.moveV2Kit),()=>{});},[preview]);
-  const act=useRef({deliver,start,run,lineOrder});act.current={deliver,start,run,lineOrder};
+  // A swipe's 끝냄: 12/4 rule A (mockup s5) — a task with open 하위 할 일 gets the notice with [같이 끝내기] (preview accounts).
+  function swipeDone(id:string){
+    const title=store.getTask(id)?.title??'';
+    const offer=preview && openSubIds(store.getTasks(),id).length>0;
+    void run(()=>batchTasks(store,[id],'done'),'끝냈습니다.',
+      offer?target=>parentDoneSnack(store,id,title,true,{text:doneText(title.trim()||'할 일',true),undo:target}):undefined);
+  }
+  const act=useRef({deliver,start,run,lineOrder,swipeDone});act.current={deliver,start,run,lineOrder,swipeDone};
   useEffect(()=>{
     const el=scope.current;if(!el)return;
     return listenGestures(el,{store,lift:setLifted,
       // 옮기기 v2 (preview): chosen lines can still be dragged, all of them together; otherwise choosing stops gestures.
       active:()=>{const {selecting:on,...open}=live.current;return !store.readOnly && !Object.values(open).some(Boolean) && (preview || !on);},
       drop:(id,d)=>act.current.deliver({ids:dragIds(id,chosen.current,act.current.lineOrder()),mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
-      done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.'),
+      done:id=>act.current.swipeDone(id),
       ...(preview && kit?{view:kit.dragView(el,store,id=>dragIds(id,chosen.current).length),
         // Let go where it lifted: 자세히 (a repeat row: its 반복 자세히 on this occurrence).
         hold:(id:string)=>{const s=readDragId(id);if(s.kind==='repeat'){setMenu(null);openRepeatDetail({repeatId:s.repeatId,day:s.day});}else if(store.getTask(id)){setMenu(null);setDetail(id);}},
@@ -377,7 +387,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const folderNameOf=(row:{folder_id:string|null})=>row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)?.title??null:null;
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick),
+    modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
@@ -418,6 +428,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           try{shown=d.when?kit.chosenDatePreview(store,t.ids,d.when):kit.chosenFolderPreview(store,t.ids,d.folderId??null);}catch{return null;}
           return <kit.MoveConfirmSheet title={(t.ids.length===1?'':'고른 '+t.ids.length+'개 ')+(d.when?'날짜 옮기기':'폴더 옮기기')} preview={shown}
             close={()=>setConfirmMove(null)} go={()=>{setConfirmMove(null);deliver(t,d);}}/>;
+        })()}
+        {preview && kit && folderAsk && (()=>{
+          const row=store.getTask(folderAsk);
+          if(!row || row.deleted_at)return null;
+          let shown;
+          try{shown=kit.folderConvertPreview(store,row,localToday());}catch{return null;}
+          return <kit.FolderConvertSheet preview={shown} close={()=>setFolderAsk(null)}
+            go={()=>{const now=store.getTask(folderAsk);setFolderAsk(null);if(now && !now.deleted_at)void run(()=>convertToFolder(store,now),'폴더로 만들었습니다.');}}/>;
         })()}
         {preview && under && <Suspense fallback={null}><UnderSheet store={store} ids={under} close={()=>setUnder(null)}/></Suspense>}
         {folderPick && <Suspense fallback={null}><FolderFind folders={folders} tasks={tasks} value={store.getTask(folderPick)?.folder_id??null} title="폴더 바꾸기" sub="날짜는 그대로예요."

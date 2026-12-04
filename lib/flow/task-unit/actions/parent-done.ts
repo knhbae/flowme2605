@@ -37,6 +37,20 @@ export function subsDoneOps(data: Data, ids: readonly string[], today: string): 
   const open = ids.filter(id => { const r = data.getTask(id); return !!r && !r.deleted_at && r.status === 'open'; });
   return open.length ? batchTasks(data, open, 'done', today) : [];
 }
+/**
+ * 12/4 rule A: the [고르기] bar's 끝냄 ended `ended` at once (`chosen` = every chosen line): the 하위 할 일 still open under
+ * them, in order, leaving out the ones that were chosen themselves.
+ */
+export function chosenOpenSubs(tasks: readonly TuTask[], ended: readonly string[], chosen: readonly string[]): string[] {
+  const picked = new Set(chosen), out: string[] = [];
+  for (const id of new Set(ended)) for (const sub of openSubIds(tasks, id)) if (!picked.has(sub) && !out.includes(sub)) out.push(sub);
+  return out;
+}
+/** One line for the bar's 끝냄 that left 하위 할 일 open: one task is named; more say "할 일 3개를 끝냈어요 · 안 끝낸 하위 4개가 남았어요". */
+export function chosenDoneText(titles: readonly string[], open: number): string {
+  if (titles.length === 1) return parentDoneText(titles[0], open);
+  return '할 일 ' + titles.length + '개를 끝냈어요 · 안 끝낸 하위 ' + open + '개가 남았어요';
+}
 /** "이사 준비와 하위 3개를 지웠어요"; null when the task has no 하위 할 일 (the plain notice stays). */
 export function deleteWithSubsText(title: string, subs: number): string | null {
   if (subs <= 0) return null;

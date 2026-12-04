@@ -135,8 +135,9 @@ export function dateValue(when: When, today: string): string {
 export type DateChoice = { key: 'today' | 'tomorrow' | 'next-week' | 'same' | 'time' | 'pick'; label: string;
   when?: { do_unit: 'day' | 'week'; do_date: string } };
 /**
- * The 날짜 panel: 오늘 · 내일 · 다음 주 · 시간 · 날짜·마감 정하기; a sub-task's starts with 위 할 일과 같이 and has no 시간
- * (sub-tasks share their parent's day). 시간 (11/24 19:5x, approved) opens the time and 알림 below the board.
+ * The 날짜 panel: 오늘 · 내일 · 다음 주 · 시간 · 날짜·마감 정하기; a sub-task's starts with 위 할 일과 같이 and has no 시간.
+ * 12/4 rule A: another day there gives the sub-task a date of its own and it stays under its task (LineV21 subDate);
+ * 위 할 일과 같이 takes that date away. 시간 (11/24 19:5x, approved) opens the time and 알림 below the board.
  */
 export function dateChoices(today: string, sub: boolean): DateChoice[] {
   const tomorrow: DateChoice = { key: 'tomorrow', label: '내일', when: { do_unit: 'day', do_date: addDays(today, 1) } };

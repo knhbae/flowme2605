@@ -79,6 +79,17 @@ export function whenLockedInDetail(row: { do_unit: string; do_date: string | nul
 }
 
 /**
+ * 12/4 rule A (mockup subtask-rule-a-v2 s11 가): a 하위 할 일 whose own date comes after its task's deadline says so under its
+ * date in 자세히 — "위 할 일 마감(12/20)보다 늦어요". Only a hint: saving is never blocked. Null otherwise (no own date, no
+ * deadline above, or on/before it).
+ */
+export function lateSubNote(sub: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date'>, parent: Pick<TuTask, 'due_date'> | null | undefined): string | null {
+  const due = parent?.due_date;
+  if (!sub.parent_id || sub.do_unit === 'none' || !sub.do_date || !due || sub.do_date <= due) return null;
+  return '위 할 일 마감(' + Number(due.slice(5, 7)) + '/' + Number(due.slice(8, 10)) + ')보다 늦어요';
+}
+
+/**
  * Uncheck/revive command for a done task (`task.set`, group `done`) carrying the observed task `seq` as `base`,
  * so version and kept-other rules apply identically to the today list.
  */

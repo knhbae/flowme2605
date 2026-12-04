@@ -1,7 +1,8 @@
 // 12/4 rule A (mockup subtask-rule-a-v2 s5): the done notice of a task that still has open 하위 할 일 — no question first; the
 // notice says how many are left and offers [같이 끝내기] beside 되돌리기. The 미니바 (finish) does not take its place then.
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { openSubIds, parentDoneText, SUBS_DONE_LABEL, subsDoneOps, subsDoneText } from '../../../../lib/flow/task-unit/actions/parent-done';
+import { chosenDoneText, chosenOpenSubs, openSubIds, parentDoneText, SUBS_DONE_LABEL, subsDoneOps, subsDoneText } from '../../../../lib/flow/task-unit/actions/parent-done';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack, type Snack } from '../today/preview-context';
 
@@ -18,6 +19,17 @@ export function parentDoneSnack(store: Store, id: string, title: string, done: b
     action: { label: SUBS_DONE_LABEL, run: () => { void finishSubs(store, open, notify); } } };
 }
 
+/**
+ * 12/4 rule A: the [고르기] bar's 끝냄 (`ops`, one command) — when tasks it ended still have open 하위 할 일 that were not
+ * chosen, one notice for all of them with [같이 끝내기] beside 되돌리기; otherwise `base`.
+ */
+export function chosenDoneSnack(store: Store, chosen: readonly string[], ops: readonly TuOp[], base: Snack, notify: (s: Snack) => void = snack): Snack {
+  const ended = ops.flatMap(op => op.kind === 'task.set' && op.group === 'done' ? [op.id] : []);
+  const open = chosenOpenSubs(store.getTasks(), ended, chosen);
+  if (!open.length) return base;
+  return { ...base, text: chosenDoneText(ended.map(id => store.getTask(id)?.title ?? ''), open.length),
+    action: { label: SUBS_DONE_LABEL, run: () => { void finishSubs(store, open, notify); } } };
+}
 /** [같이 끝내기]: one command, its own 되돌리기 reopens only those. */
 export async function finishSubs(store: Store, ids: readonly string[], notify: (s: Snack) => void = snack): Promise<void> {
   if (store.readOnly) return;

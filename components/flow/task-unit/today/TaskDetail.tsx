@@ -24,7 +24,7 @@ import {
 import {
   amountText, endedPart, ringResult, type Goal, type RecordMode, type RecordPeriod, type RecordView,
 } from '../../../../lib/flow/task-unit/compute/record-kind';
-import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { buildUncheckTaskOp, lateSubNote, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { parentDoneSnack } from '../actions/parent-done-snack';
 import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
@@ -1522,11 +1522,14 @@ export function TaskDetail(props: TaskDetailProps) {
     </>
   );
 
+  const lateNote = taskRow && isSub && subOwn ? lateSubNote(taskRow, parentRow) : null;
   const subWhen = taskRow && isSub && (subOwn ? (
     <div className={v4.drow} data-v4-detail-row="when" data-v4-sub-date="own">
       {label('날짜·시간', 'cal')}
       <button type="button" className={dd.valBtn} aria-expanded={subDateOpen} disabled={store.readOnly}
-        onClick={() => setSubDateOpen(!subDateOpen)}>{whenLabel(taskRow)}<small className={dd.cap}>따로 정한 날짜</small></button>
+        onClick={() => setSubDateOpen(!subDateOpen)}>{whenLabel(taskRow)}<small className={dd.cap}>따로 정한 날짜</small>
+        {/* 12/4 rule A (mockup s11 가): after the task's deadline — a hint only, saving is not blocked. */}
+        {lateNote && <small className={dd.cap} data-v4-sub-late="">{lateNote}</small>}</button>
       <button type="button" className={dd.act} data-v4-sub-follow="" disabled={store.readOnly}
         onClick={() => setSubDate({ do_unit: 'none', do_date: null, do_time: null })}>위를 따르기</button>
     </div>
