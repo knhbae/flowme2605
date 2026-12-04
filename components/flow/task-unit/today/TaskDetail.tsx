@@ -37,7 +37,7 @@ import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts, readOwnValues,
   REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues, type TuOwnValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
-import { createFromLine, draftFromLine, getDraft, pauseSeries, periodDeferredNotice, periodOnlyNextStart, periodOnlySplitDay, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
+import { createFromLine, draftFromLine, getDraft, pauseSeries, periodDeferredNotice, periodDroppedOccurrences, periodOnlyNextStart, periodOnlySplitDay, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule, lastDoneDay, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceCheckOp, buildOccurrenceEditOp, buildRepeatSplitOp,
@@ -1000,6 +1000,13 @@ export function TaskDetail(props: TaskDetailProps) {
           return;
         }
         const splitCut = periodOnlySplitDay(targetSeries, liveOccs, cutDay, nextDraft.start_date, effectiveStart);
+        const deferred = Boolean(splitDraft.rule.period_only && effectiveStart > nextDraft.start_date);
+        const droppedDays = deferred
+          ? periodDroppedOccurrences(targetSeries, liveOccs, cutDay, nextDraft.start_date, effectiveStart)
+          : [];
+        const deferredNotice = deferred
+          ? periodDeferredNotice(splitDraft.rule, effectiveStart, { goal: splitDraft.goal, droppedDays })
+          : '';
 
         if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) return;
 
@@ -1025,7 +1032,6 @@ export function TaskDetail(props: TaskDetailProps) {
         const confirmedSeq = created && created.seq > 0 && created.groups.change?.d === store.deviceId ? created.seq : 0;
         openedRef.current = { seriesId: op.newId, baseSeq: confirmedSeq, awaitingConfirm: confirmedSeq === 0 };
         autoSavedSigRef.current = sig;
-        const deferred = Boolean(splitDraft.rule.period_only && effectiveStart > nextDraft.start_date);
         if (!closeAfter) {
           const nextSchedule = created
             ? intervalSchedule(created, store.getOccurrences())
@@ -1043,13 +1049,13 @@ export function TaskDetail(props: TaskDetailProps) {
             repeatOnRetargetRef.current?.({ repeatId: op.newId, day: firstOccDay });
           }
           if (deferred) {
-            snack({ text: periodDeferredNotice(splitDraft.rule, effectiveStart), undo: { firstOpId: op.opId } });
+            snack({ text: deferredNotice, undo: { firstOpId: op.opId } });
           }
         } else {
           closed = true;
           repeatClose();
           snack({
-            text: deferred ? periodDeferredNotice(splitDraft.rule, effectiveStart) : PROMOTE_APPLIED_NOTICE,
+            text: deferred ? deferredNotice : PROMOTE_APPLIED_NOTICE,
             undo: { firstOpId: op.opId },
           });
         }
@@ -1939,6 +1945,7 @@ export function TaskDetail(props: TaskDetailProps) {
             pane={pane}
             showExtras={false}
             forwardEdit
+            sourceSeries={{ repeat: series, occurrences }}
             minDay={effectiveDay}
             lastDoneOn={lastDoneDay(occOwner ?? series, occurrences)}
             draft={{

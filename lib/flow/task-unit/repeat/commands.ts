@@ -1,6 +1,8 @@
 import { checkCommand } from '../actions/commands';
 import { inheritedPlacement } from '../actions/placement';
 import { addDays, isTuDate, localToday, periodEnd, weekday } from '../compute/dates';
+import { eunNeun } from '../compute/today-d4';
+import type { TuGoal } from '../model/goal';
 import { newBatchId,newOpId,newRepeatId,newTaskId } from '../model/ids';
 import { TU_TITLE_LIMIT,clipTuText } from '../model/limits';
 import type { TuOp } from '../model/ops';
@@ -104,13 +106,70 @@ export function periodOnlySplitDay(
   const schedule=intervalSchedule(repeat,occurrences);
   return occurrencesBetween(schedule,finalStart,finalStart).length>0?finalStart:cut;
 }
+/**
+ * Pure: open occurrences of `repeat` between the split cut day and the day before `finalStart` that will be dropped
+ * when `periodOnlySplitDay` cuts earlier than `finalStart`. Returns `[]` when splitting on `finalStart` itself, and
+ * excludes already done/skipped/detached occurrences (completed occurrences stay in history).
+ */
+export function periodDroppedOccurrences(
+  repeat:TuRepeat,
+  occurrences:readonly TuOccurrence[],
+  cut:string,
+  rawStart:string,
+  finalStart:string,
+):string[]{
+  if(!isTuDate(cut) || !isTuDate(rawStart) || !isTuDate(finalStart))return [];
+  const splitDay=periodOnlySplitDay(repeat,occurrences,cut,rawStart,finalStart);
+  if(splitDay>=finalStart)return [];
+  const beforeStart=addDays(finalStart,-1);
+  if(beforeStart<splitDay)return [];
+  const schedule=intervalSchedule(repeat,occurrences);
+  const scheduled=occurrencesBetween(schedule,splitDay,beforeStart);
+  if(!scheduled.length)return [];
+  const closedDays=new Set<string>();
+  for(const o of occurrences){
+    if(
+      (o.repeat_id===repeat.id || (repeat.prev_repeat_id!==null && o.repeat_id===repeat.prev_repeat_id)) &&
+      !o.deleted_at &&
+      (o.status==='done' || o.status==='skipped' || o.status==='detached')
+    ){
+      closedDays.add(o.day);
+    }
+  }
+  return scheduled.filter(d=>!closedDays.has(d));
+}
+/** Formats dropped open occurrence days as "금 12/4 · 토 12/5", capping at `maxShown` (default 3) then "외 N개 더". */
+export function formatDroppedDays(days:readonly string[],maxShown=3):string{
+  if(!days.length)return '';
+  const shown=days.slice(0,maxShown).map(d=>`${PERIOD_WD[weekday(d)-1]} ${Number(d.slice(5,7))}/${Number(d.slice(8))}`);
+  const extra=days.length-shown.length;
+  return extra>0?`${shown.join(' · ')} 외 ${extra}개 더`:shown.join(' · ');
+}
+export type PeriodDeferredNoticeOptions={
+  goal?:TuGoal|null;
+  droppedDays?:readonly string[];
+};
 /** Preview & save notice when an existing series' `period_only` edit starts from the next week or month. */
-export function periodDeferredNotice(rule:TuRepeatRule,nextStart:string):string{
+export function periodDeferredNotice(
+  rule:TuRepeatRule,
+  nextStart:string,
+  options:PeriodDeferredNoticeOptions={},
+):string{
   const md=`${Number(nextStart.slice(5,7))}/${Number(nextStart.slice(8))}`;
   const wd=PERIOD_WD[weekday(nextStart)-1];
-  return rule.freq==='monthly'
-    ?`바뀐 규칙은 다음 달(${md} ${wd})부터 적용돼요 · 이번 달은 지금 규칙 그대로예요`
-    :`바뀐 규칙은 다음 주(${md} ${wd})부터 적용돼요 · 이번 주는 지금 규칙 그대로예요`;
+  const monthly=rule.freq==='monthly';
+  const target=monthly
+    ?'매달 안에'
+    :options.goal && options.goal.target>=1 && options.goal.unit==='회'
+      ?`주 ${options.goal.target}회`
+      :'매주 안에';
+  const tail=monthly
+    ?`다음 달(${md})부터 ${target}로 바뀌어요`
+    :`다음 주(${md} ${wd})부터 ${target}로 바뀌어요`;
+  const dropped=options.droppedDays?.length?formatDroppedDays(options.droppedDays):'';
+  if(!dropped)return tail;
+  const scope=monthly?'이번 달':'이번 주';
+  return `${scope} 남은 ${dropped}${eunNeun(dropped)} 빠지고, ${tail}`;
 }
 export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepeatDraft,writeExtras=REPEAT_EXTRAS_WRITE){
   const gated=writeExtras?row:stripDraftOwnValues(row);

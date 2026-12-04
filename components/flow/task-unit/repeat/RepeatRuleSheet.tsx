@@ -5,12 +5,15 @@ import { addDays, endOfMonth, isTuDate, localToday, startOfWeek, weekday } from 
 import type { TuGoal } from '../../../../lib/flow/task-unit/model/goal';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
-import { periodDeferredNotice, periodOnlyNextStart, planPausePeriod } from '../../../../lib/flow/task-unit/repeat/commands';
+import { periodDeferredNotice, periodDroppedOccurrences, periodOnlyNextStart, planPausePeriod } from '../../../../lib/flow/task-unit/repeat/commands';
 import {
   countEndLastDay,
   intervalMax,
   intervalNextFromDay,
+  intervalSchedule,
   makeIntervalRule,
+  nextOccurrence,
+  occurrencesBetween,
   pauseMaxEndDate,
   periodOnlyStart,
   periodStartLabel,
@@ -57,6 +60,11 @@ export type RepeatPauseContext = {
   onPause: (from: string, to: string) => Promise<void>;
 };
 
+export type RepeatSourceSeries = {
+  repeat: TuRepeat;
+  occurrences: readonly TuOccurrence[];
+};
+
 export type RepeatRuleSheetProps = {
   draft: TuRepeatDraft;
   minDay: string;
@@ -66,6 +74,7 @@ export type RepeatRuleSheetProps = {
   lastDoneOn?: string | null;
   showExtras?: boolean;
   forwardEdit?: boolean;
+  sourceSeries?: RepeatSourceSeries;
   initialView?: RepeatSheetView;
   initialMoreOpen?: boolean;
   pauseContext?: RepeatPauseContext;
@@ -126,6 +135,7 @@ export function RepeatRuleSheet({
   lastDoneOn = null,
   showExtras = true,
   forwardEdit = false,
+  sourceSeries,
   initialView = 'main',
   initialMoreOpen = false,
   pauseContext,
@@ -305,6 +315,27 @@ export function RepeatRuleSheet({
     : currentDay;
   const weeklyDeferred = Boolean(forwardEdit && weeklyNextStart > currentDay);
   const futureWeekly = Boolean(forwardEdit && isTuDate(minDay) && weeklyNextStart > startOfWeek(minDay));
+
+  const source = sourceSeries ?? (pauseContext ? { repeat: pauseContext.repeat, occurrences: pauseContext.occurrences } : null);
+  const sourceCutDay = useMemo(() => {
+    if (!source) return minDay;
+    const schedule = intervalSchedule(source.repeat, source.occurrences);
+    return minDay >= source.repeat.start_date && occurrencesBetween(schedule, minDay, minDay).length > 0
+      ? minDay
+      : (nextOccurrence(schedule, source.repeat.start_date) ?? source.repeat.start_date);
+  }, [source, minDay]);
+  const periodDroppedDays = useMemo(
+    () => (source && periodDeferred
+      ? periodDroppedOccurrences(source.repeat, source.occurrences, sourceCutDay, currentDay, effectivePeriodStart)
+      : []),
+    [source, periodDeferred, sourceCutDay, currentDay, effectivePeriodStart],
+  );
+  const weeklyDroppedDays = useMemo(
+    () => (source && weeklyDeferred
+      ? periodDroppedOccurrences(source.repeat, source.occurrences, sourceCutDay, currentDay, weeklyNextStart)
+      : []),
+    [source, weeklyDeferred, sourceCutDay, currentDay, weeklyNextStart],
+  );
 
   const previewDates = useMemo(
     () => previewNextOccurrences({ rule, start_date: effectivePeriodStart, ends }, 3),
@@ -905,7 +936,10 @@ export function RepeatRuleSheet({
                 {rule.freq === 'weekly' && rule.period_only ? (
                   <p className={styles.note}>
                     {periodDeferred
-                      ? periodDeferredNotice(rule, effectivePeriodStart)
+                      ? periodDeferredNotice(rule, effectivePeriodStart, {
+                          goal: goal ?? { target: weeklyTarget, unit: '회' },
+                          droppedDays: periodDroppedDays,
+                        })
                       : futurePeriod
                         ? `바뀐 규칙은 ${fmtMonthDay(effectivePeriodStart)} ${WEEKDAYS[weekday(effectivePeriodStart) - 1]}부터 적용돼요`
                         : `이번 주는 ${fmtMonthDay(weekEndSunday)} 일까지 ${goal?.target ?? weeklyTarget}번이에요. 오늘 목록에는 이번 주 0/${goal?.target ?? weeklyTarget}으로 보여요.`}
@@ -913,7 +947,7 @@ export function RepeatRuleSheet({
                 ) : rule.freq === 'monthly' && rule.period_only ? (
                   <p className={styles.note}>
                     {periodDeferred
-                      ? periodDeferredNotice(rule, effectivePeriodStart)
+                      ? periodDeferredNotice(rule, effectivePeriodStart, { droppedDays: periodDroppedDays })
                       : futurePeriod
                         ? `바뀐 규칙은 ${fmtMonthDay(effectivePeriodStart)} ${WEEKDAYS[weekday(effectivePeriodStart) - 1]}부터 적용돼요`
                         : `${Number(currentDay.slice(5, 7))}월 안에 날짜 없이 보여요.`}
@@ -1165,7 +1199,10 @@ export function RepeatRuleSheet({
                 <div className={styles.preview}>
                   <p className={styles.note}>
                     {weeklyDeferred
-                      ? periodDeferredNotice({ freq: 'weekly', period_only: true }, weeklyNextStart)
+                      ? periodDeferredNotice({ freq: 'weekly', period_only: true }, weeklyNextStart, {
+                          goal: { target: weeklyTarget, unit: '회' },
+                          droppedDays: weeklyDroppedDays,
+                        })
                       : futureWeekly
                         ? `바뀐 규칙은 ${fmtMonthDay(weeklyNextStart)} ${WEEKDAYS[weekday(weeklyNextStart) - 1]}부터 적용돼요`
                         : `이번 주는 ${fmtMonthDay(weekEndSunday)} 일까지 ${weeklyTarget}번이에요. 오늘 목록에는 이번 주 0/${weeklyTarget}으로 보여요.`}

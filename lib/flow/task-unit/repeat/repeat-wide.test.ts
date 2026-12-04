@@ -10,11 +10,14 @@ import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import {
   createFromLine,
+  formatDroppedDays,
   getDraft,
   pauseSeries,
   pauseSeriesOps,
   periodDeferredNotice,
+  periodDroppedOccurrences,
   periodOnlyNextStart,
+  periodOnlySplitDay,
   planPausePeriod,
   splitSeries,
 } from './commands';
@@ -310,12 +313,16 @@ test('고침 3: 금 12/4 매일→주 3회는 단일 repeat.split(12/7) · 이�
   assert.equal(periodOnlyNextStart({ freq: 'monthly', period_only: true }, '2026-12-01'), '2026-12-01');
   assert.equal(periodOnlyNextStart({ freq: 'daily' }, '2026-12-04'), '2026-12-04');
   assert.equal(
+    periodDeferredNotice({ freq: 'weekly', period_only: true }, '2026-12-07', { goal: { target: 3, unit: '회' } }),
+    '다음 주(12/7 월)부터 주 3회로 바뀌어요',
+  );
+  assert.equal(
     periodDeferredNotice({ freq: 'weekly', period_only: true }, '2026-12-07'),
-    '바뀐 규칙은 다음 주(12/7 월)부터 적용돼요 · 이번 주는 지금 규칙 그대로예요',
+    '다음 주(12/7 월)부터 매주 안에로 바뀌어요',
   );
   assert.equal(
     periodDeferredNotice({ freq: 'monthly', period_only: true }, '2027-01-01'),
-    '바뀐 규칙은 다음 달(1/1 금)부터 적용돼요 · 이번 달은 지금 규칙 그대로예요',
+    '다음 달(1/1)부터 매달 안에로 바뀌어요',
   );
   assert.equal(ruleLabel({ freq: 'monthly', period_only: true }), '매달 안에');
   assert.equal(isTuOp(repeatPutOp({ freq: 'monthly', period_only: true }, '2027-01-01')), true);
@@ -499,6 +506,177 @@ test('고침 3: 금 12/4 매일→주 3회는 단일 repeat.split(12/7) · 이�
     const createdThisWeek = projectRepeats([createdWeekly], [], '2026-11-30', '2026-12-06', TODAY);
     assert.equal(createdThisWeek.length, 1);
     assert.equal(createdThisWeek[0].day, '2026-11-30');
+  } finally {
+    store.close();
+  }
+});
+
+test('고침 4b: 빠지는 회차 계산 · 최대 3개+N개 더 · 완료 회차 제외 · 금·토/매일/매달 안에 split 및 안내', async () => {
+  const weekly3Goal = { target: 3, unit: '회' } as const;
+  const weeklyRule: TuRepeatRule = { freq: 'weekly', period_only: true };
+  const monthlyRule: TuRepeatRule = { freq: 'monthly', period_only: true };
+
+  // 1. 금·토 반복을 12/4에 주 3회로 바꾸는 경우: split day=12/4, start=12/7, 금 12/4 · 토 12/5 빠짐
+  const friSat = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000401',
+    title: '주말 운동',
+    rule: { freq: 'weekly', weekdays: [5, 6] },
+    start_date: '2026-11-27',
+  });
+  const nextWeekStart = periodOnlyNextStart(weeklyRule, TODAY);
+  assert.equal(nextWeekStart, '2026-12-07');
+  assert.equal(periodOnlySplitDay(friSat, [], TODAY, TODAY, nextWeekStart), '2026-12-04');
+  const friSatDropped = periodDroppedOccurrences(friSat, [], TODAY, TODAY, nextWeekStart);
+  assert.deepEqual(friSatDropped, ['2026-12-04', '2026-12-05']);
+  assert.equal(
+    periodDeferredNotice(weeklyRule, nextWeekStart, { goal: weekly3Goal, droppedDays: friSatDropped }),
+    '이번 주 남은 금 12/4 · 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요',
+  );
+
+  // 2. 이미 끝낸 회차는 빠짐 목록에서 제외된다 (split은 여전히 12/4부터 적용)
+  const doneFri = mkOcc(friSat, '2026-12-04', { status: 'done', percent: 100, done_on: '2026-12-04' });
+  assert.equal(periodOnlySplitDay(friSat, [doneFri], TODAY, TODAY, nextWeekStart), '2026-12-04');
+  const afterDoneFri = periodDroppedOccurrences(friSat, [doneFri], TODAY, TODAY, nextWeekStart);
+  assert.deepEqual(afterDoneFri, ['2026-12-05']);
+  assert.equal(
+    periodDeferredNotice(weeklyRule, nextWeekStart, { goal: weekly3Goal, droppedDays: afterDoneFri }),
+    '이번 주 남은 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요',
+  );
+
+  // 금·토 모두 이미 끝낸 경우 -> 남는 회차 없음
+  const doneSat = mkOcc(friSat, '2026-12-05', { status: 'done', percent: 100, done_on: '2026-12-05' });
+  const afterDoneBoth = periodDroppedOccurrences(friSat, [doneFri, doneSat], TODAY, TODAY, nextWeekStart);
+  assert.deepEqual(afterDoneBoth, []);
+  assert.equal(
+    periodDeferredNotice(weeklyRule, nextWeekStart, { goal: weekly3Goal, droppedDays: afterDoneBoth }),
+    '다음 주(12/7 월)부터 주 3회로 바뀌어요',
+  );
+
+  // 3. 매일 반복을 12/4에 주 3회로 바꾸는 경우: 12/7이 회차 날이므로 12/7에 나누고 빠짐 없음
+  const dailyRep = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000402',
+    title: '매일 러닝',
+    rule: { freq: 'daily' },
+    start_date: '2026-11-30',
+  });
+  assert.equal(periodOnlySplitDay(dailyRep, [], TODAY, TODAY, nextWeekStart), '2026-12-07');
+  assert.deepEqual(periodDroppedOccurrences(dailyRep, [], TODAY, TODAY, nextWeekStart), []);
+  const dailyNotice = periodDeferredNotice(weeklyRule, nextWeekStart, { goal: weekly3Goal, droppedDays: [] });
+  assert.equal(dailyNotice, '다음 주(12/7 월)부터 주 3회로 바뀌어요');
+  assert.ok(!dailyNotice.includes('빠지고'));
+
+  // 4. 매달 안에: 화·목 반복을 목 12/3에 바꾸면 1/1(금)은 회차 날이 아니므로 12/3에 나누고 최대 3개 + 'N개 더'
+  const tueThu = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000403',
+    title: '필라테스',
+    rule: { freq: 'weekly', weekdays: [2, 4] },
+    start_date: '2026-12-01',
+  });
+  const nextMonthStart = periodOnlyNextStart(monthlyRule, '2026-12-03');
+  assert.equal(nextMonthStart, '2027-01-01');
+  assert.equal(periodOnlySplitDay(tueThu, [], '2026-12-03', '2026-12-03', nextMonthStart), '2026-12-03');
+  const tueThuMonthDropped = periodDroppedOccurrences(tueThu, [], '2026-12-03', '2026-12-03', nextMonthStart);
+  assert.deepEqual(tueThuMonthDropped, [
+    '2026-12-03', '2026-12-08', '2026-12-10', '2026-12-15', '2026-12-17',
+    '2026-12-22', '2026-12-24', '2026-12-29', '2026-12-31',
+  ]);
+  assert.equal(formatDroppedDays(tueThuMonthDropped), '목 12/3 · 화 12/8 · 목 12/10 외 6개 더');
+  assert.equal(
+    periodDeferredNotice(monthlyRule, nextMonthStart, { droppedDays: tueThuMonthDropped }),
+    '이번 달 남은 목 12/3 · 화 12/8 · 목 12/10 외 6개 더는 빠지고, 다음 달(1/1)부터 매달 안에로 바뀌어요',
+  );
+  // 12/3을 이미 끝냈으면 12/3은 빠짐에서 제외된다 (8개 남음 -> 3개 + 5개 더)
+  const doneThu3 = mkOcc(tueThu, '2026-12-03', { status: 'done', percent: 100, done_on: '2026-12-03' });
+  const tueThuAfterDone = periodDroppedOccurrences(tueThu, [doneThu3], '2026-12-03', '2026-12-03', nextMonthStart);
+  assert.equal(tueThuAfterDone.length, 8);
+  assert.equal(tueThuAfterDone[0], '2026-12-08');
+  assert.equal(
+    periodDeferredNotice(monthlyRule, nextMonthStart, { droppedDays: tueThuAfterDone }),
+    '이번 달 남은 화 12/8 · 목 12/10 · 화 12/15 외 5개 더는 빠지고, 다음 달(1/1)부터 매달 안에로 바뀌어요',
+  );
+  // 딱 3개 남으면 'N개 더' 없이 모두 보여 준다
+  const exactThree = periodDroppedOccurrences(tueThu, [], '2026-12-24', '2026-12-24', nextMonthStart);
+  assert.deepEqual(exactThree, ['2026-12-24', '2026-12-29', '2026-12-31']);
+  assert.equal(
+    periodDeferredNotice(monthlyRule, nextMonthStart, { droppedDays: exactThree }),
+    '이번 달 남은 목 12/24 · 화 12/29 · 목 12/31은 빠지고, 다음 달(1/1)부터 매달 안에로 바뀌어요',
+  );
+  // 매일 반복을 매달 안에로 바꾸면 1/1이 회차 날이므로 1/1에 나누고 빠짐 없음
+  assert.equal(periodOnlySplitDay(dailyRep, [], TODAY, TODAY, nextMonthStart), '2027-01-01');
+  assert.deepEqual(periodDroppedOccurrences(dailyRep, [], TODAY, TODAY, nextMonthStart), []);
+  const dailyMonthNotice = periodDeferredNotice(monthlyRule, nextMonthStart, { droppedDays: [] });
+  assert.equal(dailyMonthNotice, '다음 달(1/1)부터 매달 안에로 바뀌어요');
+  assert.ok(!dailyMonthNotice.includes('빠지고'));
+
+  // 5. Store + memory backend 통합 확인: 금·토 반복(12/4 완료 상태) split 시 12/4 완료는 남고 12/5만 사라진다
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const requests: TuRequest[] = [];
+  const storage = new Map<string, string>();
+  const store = await createTuStore({
+    owner: OWNER,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => { storage.set(k, v); },
+      removeItem: k => { storage.delete(k); },
+    },
+    transport: async req => {
+      requests.push(req);
+      return backend.handle(OWNER, req);
+    },
+    wait: async () => {},
+  });
+  try {
+    const id = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id,
+      opId: newOpId(),
+      at: CLOCK,
+      row: { title: '금토 운동', rule: { freq: 'weekly', weekdays: [5, 6] }, start_date: '2026-11-27', ends: { kind: 'none' } },
+    }]);
+    await store.commitOps([{
+      kind: 'occ.put',
+      id,
+      opId: newOpId(),
+      at: CLOCK,
+      day: TODAY,
+      base: 0,
+      value: { status: 'done', percent: 100, done_on: TODAY },
+    }]);
+    await store.flush();
+    requests.length = 0;
+
+    const live = store.getRepeats().find(r => r.id === id)!;
+    assert.deepEqual(periodDroppedOccurrences(live, store.getOccurrences(), TODAY, TODAY, '2026-12-07'), ['2026-12-05']);
+    await splitSeries(store, live, TODAY, {
+      ...getDraft(live),
+      rule: weeklyRule,
+      goal: weekly3Goal,
+      start_date: TODAY,
+    });
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+
+    const sent = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].kind, 'repeat.split');
+    assert.equal(sent[0].kind === 'repeat.split' ? sent[0].day : '', '2026-12-04');
+    assert.equal(sent[0].kind === 'repeat.split' ? sent[0].row.start_date : '', '2026-12-07');
+
+    // Completed 12/4 stays in projection as done; open 12/5 is dropped; 12/7 starts weekly 3x with prev_repeat_id intact
+    const thisWeek = projectRepeats(store.getRepeats(), store.getOccurrences(), '2026-12-04', '2026-12-06', TODAY);
+    assert.deepEqual(thisWeek.map(r => [r.day, r.status]), [['2026-12-04', 'done']]);
+    const nextWeek = projectRepeats(store.getRepeats(), store.getOccurrences(), '2026-12-07', '2026-12-13', TODAY);
+    assert.equal(nextWeek.length, 1);
+    assert.equal(nextWeek[0].day, '2026-12-07');
+    assert.equal(nextWeek[0].repeat.prev_repeat_id, id);
   } finally {
     store.close();
   }

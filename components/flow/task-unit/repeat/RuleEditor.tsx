@@ -1,6 +1,6 @@
 'use client';
 import { Suspense, lazy, useEffect, useRef, type ReactNode } from 'react';
-import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuOccurrence, TuRepeat, TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
 import styles from './Repeat.module.css';
 
 export const weekdays = ['월', '화', '수', '목', '금', '토', '일'];
@@ -49,6 +49,7 @@ export function RuleEditor({
   lastDoneOn,
   showExtras,
   forwardEdit,
+  sourceSeries,
 }: {
   draft: TuRepeatDraft;
   minDay: string;
@@ -58,6 +59,7 @@ export function RuleEditor({
   lastDoneOn?: string | null;
   showExtras?: boolean;
   forwardEdit?: boolean;
+  sourceSeries?: { repeat: TuRepeat; occurrences: readonly TuOccurrence[] };
 }) {
   return (
     <Suspense fallback={null}>
@@ -70,6 +72,7 @@ export function RuleEditor({
         lastDoneOn={lastDoneOn}
         showExtras={showExtras}
         forwardEdit={forwardEdit}
+        sourceSeries={sourceSeries}
       />
     </Suspense>
   );

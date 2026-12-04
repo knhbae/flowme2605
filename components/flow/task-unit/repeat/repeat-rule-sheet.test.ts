@@ -253,7 +253,8 @@ test('RepeatRuleSheet: 간격 반복(끝낸 날부터 / 원래 날짜부터), �
     }),
   );
   assert.ok(editWeeklyMainHtml.includes('12/7'), 'main preview names next Monday 12/7');
-  assert.ok(editWeeklyMainHtml.includes('바뀐 규칙은 다음 주(12/7 월)부터 적용돼요 · 이번 주는 지금 규칙 그대로예요'));
+  assert.ok(editWeeklyMainHtml.includes('다음 주(12/7 월)부터 주 3회로 바뀌어요'));
+  assert.ok(!editWeeklyMainHtml.includes('빠지고'));
   assert.ok(!editWeeklyMainHtml.includes('이번 주 0/3'), 'main preview hides misleading 이번 주 0/3');
   assert.ok(editWeeklyMainHtml.includes('12/7(월) 주부터'), 'period start note shows 12/7(월) 주부터');
 
@@ -310,8 +311,137 @@ test('RepeatRuleSheet: 간격 반복(끝낸 날부터 / 원래 날짜부터), �
     }),
   );
   assert.ok(editMonthlyHtml.includes('1/1'), 'monthly edit preview names 1/1');
-  assert.ok(editMonthlyHtml.includes('바뀐 규칙은 다음 달(1/1 금)부터 적용돼요 · 이번 달은 지금 규칙 그대로예요'));
+  assert.ok(editMonthlyHtml.includes('다음 달(1/1)부터 매달 안에로 바뀌어요'));
+  assert.ok(!editMonthlyHtml.includes('빠지고'));
   assert.ok(editMonthlyHtml.includes('2027년 1월부터'));
+
+  // Fix 4b UI: Fri+Sat repeat on 12/4 -> weekly 3x shows dropped 금 12/4 · 토 12/5 in preview; done 12/4 is excluded
+  const friSatRep = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000411',
+    title: '주말 운동',
+    rule: { freq: 'weekly', weekdays: [5, 6] },
+    start_date: '2026-11-27',
+  });
+  const friSatMainHtml = renderToStaticMarkup(
+    React.createElement(RepeatRuleSheet, {
+      draft: {
+        title: '주말 운동',
+        rule: { freq: 'weekly', period_only: true },
+        start_date: TODAY,
+        ends: { kind: 'none' },
+        goal: { target: 3, unit: '회' },
+      },
+      minDay: TODAY,
+      forwardEdit: true,
+      sourceSeries: { repeat: friSatRep, occurrences: [] },
+      save: async () => {},
+      close: () => {},
+    }),
+  );
+  assert.ok(
+    friSatMainHtml.includes('이번 주 남은 금 12/4 · 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요'),
+    'Fri+Sat main preview honestly lists dropped 금 12/4 · 토 12/5 and 12/7',
+  );
+  const friSatSubHtml = renderToStaticMarkup(
+    React.createElement(RepeatRuleSheet, {
+      draft: {
+        title: '주말 운동',
+        rule: { freq: 'weekly', period_only: true },
+        start_date: TODAY,
+        ends: { kind: 'none' },
+        goal: { target: 3, unit: '회' },
+      },
+      minDay: TODAY,
+      forwardEdit: true,
+      initialView: 'weekly-count',
+      sourceSeries: { repeat: friSatRep, occurrences: [] },
+      save: async () => {},
+      close: () => {},
+    }),
+  );
+  assert.ok(
+    friSatSubHtml.includes('이번 주 남은 금 12/4 · 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요'),
+    'Fri+Sat weekly-count sub-view preview also lists dropped 금 12/4 · 토 12/5 and 12/7',
+  );
+
+  // Completed 12/4 is NOT listed in dropped preview
+  const friSatDoneHtml = renderToStaticMarkup(
+    React.createElement(RepeatRuleSheet, {
+      draft: {
+        title: '주말 운동',
+        rule: { freq: 'weekly', period_only: true },
+        start_date: TODAY,
+        ends: { kind: 'none' },
+        goal: { target: 3, unit: '회' },
+      },
+      minDay: TODAY,
+      forwardEdit: true,
+      sourceSeries: {
+        repeat: friSatRep,
+        occurrences: [mkOcc(friSatRep, TODAY, { status: 'done', percent: 100, done_on: TODAY })],
+      },
+      save: async () => {},
+      close: () => {},
+    }),
+  );
+  assert.ok(
+    friSatDoneHtml.includes('이번 주 남은 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요'),
+    'completed 12/4 is omitted from dropped preview',
+  );
+  assert.ok(!friSatDoneHtml.includes('금 12/4'));
+
+  // Daily repeat on 12/4 -> weekly 3x splits on 12/7 so preview has no '빠지고'
+  const dailyRep = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000412',
+    title: '매일 운동',
+    rule: { freq: 'daily' },
+    start_date: '2026-11-30',
+  });
+  const dailyEditHtml = renderToStaticMarkup(
+    React.createElement(RepeatRuleSheet, {
+      draft: {
+        title: '매일 운동',
+        rule: { freq: 'weekly', period_only: true },
+        start_date: TODAY,
+        ends: { kind: 'none' },
+        goal: { target: 3, unit: '회' },
+      },
+      minDay: TODAY,
+      forwardEdit: true,
+      sourceSeries: { repeat: dailyRep, occurrences: [] },
+      save: async () => {},
+      close: () => {},
+    }),
+  );
+  assert.ok(dailyEditHtml.includes('다음 주(12/7 월)부터 주 3회로 바뀌어요'));
+  assert.ok(!dailyEditHtml.includes('빠지고'));
+
+  // Tue+Thu repeat on 12/3 -> monthly period_only shows max 3 dropped days + 'N개 더' and 1/1
+  const tueThuRep = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000413',
+    title: '필라테스',
+    rule: { freq: 'weekly', weekdays: [2, 4] },
+    start_date: '2026-12-01',
+  });
+  const tueThuMonthHtml = renderToStaticMarkup(
+    React.createElement(RepeatRuleSheet, {
+      draft: {
+        title: '필라테스',
+        rule: { freq: 'monthly', period_only: true },
+        start_date: '2026-12-03',
+        ends: { kind: 'none' },
+      },
+      minDay: '2026-12-03',
+      forwardEdit: true,
+      sourceSeries: { repeat: tueThuRep, occurrences: [] },
+      save: async () => {},
+      close: () => {},
+    }),
+  );
+  assert.ok(
+    tueThuMonthHtml.includes('이번 달 남은 목 12/3 · 화 12/8 · 목 12/10 외 6개 더는 빠지고, 다음 달(1/1)부터 매달 안에로 바뀌어요'),
+    'monthly edit preview caps dropped list at 3 + N개 더',
+  );
 
   // Fix 3 UI: creating a brand-new weekly 3x repeat on Fri 12/4 still shows '이번 주 0/3'
   const createWeeklyMainHtml = renderToStaticMarkup(
@@ -485,12 +615,248 @@ test('TaskDetail 반복 규칙 저장: 금 12/4 매일→주 3회 시 단일 rep
     assert.equal(nextWeek.length, 1);
     assert.equal(nextWeek[0].day, '2026-12-07');
 
-    // Save notice matches next Monday 12/7 and never says '이번 주 0/3'
+    // Save notice matches next Monday 12/7 without '빠지고' and never says '이번 주 0/3'
     assert.ok(snacks.length >= 1, 'emits save notice snackbar');
-    assert.ok(snacks.at(-1)!.text.includes('12/7'));
+    assert.equal(snacks.at(-1)!.text, '다음 주(12/7 월)부터 주 3회로 바뀌어요');
+    assert.ok(!snacks.at(-1)!.text.includes('빠지고'));
     assert.ok(!snacks.at(-1)!.text.includes('이번 주 0/3'));
   } finally {
     store.close();
+    if (internals) internals.H = prevH;
+    if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = savedWin;
+    if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = savedDoc;
+    if (savedCE === undefined) delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    else (globalThis as { CustomEvent?: unknown }).CustomEvent = savedCE;
+  }
+});
+
+test('TaskDetail 고침 4b: 금·토 12/4→주 3회(빠짐 안내 · 완료 회차 제외) 및 화·목/매일→매달 안에 저장 안내', async () => {
+  const { newOpId, newRepeatId } = req('../../../../lib/flow/task-unit/model/ids') as typeof import('../../../../lib/flow/task-unit/model/ids');
+  const { TuMemoryBackend } = req('../../../../lib/flow/task-unit/server/memory-backend') as typeof import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = req('../../../../lib/flow/task-unit/store/create-store') as typeof import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = req('../../../../lib/flow/task-unit/store/idb') as typeof import('../../../../lib/flow/task-unit/store/idb');
+  const { TaskDetail } = req('../today/TaskDetail') as typeof import('../today/TaskDetail');
+  const { SNACK_EVENT } = req('../today/preview-context') as typeof import('../today/preview-context');
+  type TuRequest = import('../../../../lib/flow/task-unit/model/wire').TuRequest;
+
+  const owner = 'task-detail-fix4b-test';
+  const clock = Date.parse(TODAY + 'T03:00:00Z');
+  const savedWin = (globalThis as { window?: unknown }).window;
+  const savedDoc = (globalThis as { document?: unknown }).document;
+  const savedCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals?.H;
+
+  const findAll = (
+    node: React.ReactNode,
+    pred: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+    out: React.ReactElement<Record<string, unknown>>[] = [],
+  ): React.ReactElement<Record<string, unknown>>[] => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) findAll(child, pred, out);
+      return out;
+    }
+    const el = node as React.ReactElement<Record<string, unknown>>;
+    if (pred(el)) out.push(el);
+    if (el.props && 'children' in el.props) findAll(el.props.children as React.ReactNode, pred, out);
+    return out;
+  };
+
+  async function runScenario(cfg: {
+    initialRule: import('../../../../lib/flow/task-unit/model/stage3').TuRepeatRule;
+    initialStart: string;
+    day: string;
+    doneDays?: string[];
+    nextRule: import('../../../../lib/flow/task-unit/model/stage3').TuRepeatRule;
+    nextGoal?: { target: number; unit: string } | null;
+  }) {
+    const backend = new TuMemoryBackend([owner], () => clock);
+    const requests: TuRequest[] = [];
+    const storage = new Map<string, string>();
+    const store = await createTuStore({
+      owner,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => clock,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async r => {
+        requests.push(r);
+        return backend.handle(owner, r);
+      },
+      wait: async () => {},
+    });
+    const snacks: Array<{ text: string; undo?: { firstOpId: string } }> = [];
+    const states: unknown[] = [];
+    const refs: Array<{ current: unknown }> = [];
+    const renderStateful = <P,>(Comp: (props: P) => React.ReactNode, props: P): React.ReactNode => {
+      let si = 0;
+      let ri = 0;
+      if (internals) {
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = si++;
+            if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [states[i], (v: unknown) => {
+              states[i] = typeof v === 'function' ? (v as (p: unknown) => unknown)(states[i]) : v;
+            }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = ri++;
+            if (!(i in refs)) refs[i] = { current: init };
+            return refs[i];
+          },
+          useEffect: () => {},
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      return Comp(props);
+    };
+    try {
+      (globalThis as { CustomEvent?: unknown }).CustomEvent = class {
+        constructor(public type: string, public init?: { detail?: { text: string; undo?: { firstOpId: string } } }) {}
+        get detail() { return this.init?.detail; }
+      };
+      (globalThis as { window?: unknown }).window = {
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: (ev: { type?: string; detail?: { text: string; undo?: { firstOpId: string } } }) => {
+          if (ev.type === SNACK_EVENT && ev.detail) snacks.push(ev.detail);
+        },
+      };
+      (globalThis as { document?: unknown }).document = {
+        visibilityState: 'visible',
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      };
+      const repId = newRepeatId();
+      await store.commitOps([{
+        kind: 'repeat.put',
+        id: repId,
+        opId: newOpId(),
+        at: clock,
+        row: { title: '테스트 반복', rule: cfg.initialRule, start_date: cfg.initialStart, ends: { kind: 'none' } },
+      }]);
+      for (const d of cfg.doneDays ?? []) {
+        await store.commitOps([{
+          kind: 'occ.put',
+          id: repId,
+          opId: newOpId(),
+          at: clock,
+          day: d,
+          base: 0,
+          value: { status: 'done', percent: 100, done_on: d },
+        }]);
+      }
+      await store.flush();
+      requests.length = 0;
+
+      const props = { kind: 'repeat' as const, store, repeatId: repId, day: cfg.day, today: cfg.day, close: () => {} };
+      let tree = renderStateful(TaskDetail, props);
+      const ruleBtn = findAll(tree, el => el.type === 'button' && el.props['data-v4-detail-row'] === 'repeat-rule')[0];
+      assert.ok(ruleBtn);
+      (ruleBtn.props.onClick as () => void)();
+      tree = renderStateful(TaskDetail, props);
+
+      const sheetEl = findAll(tree, el => el.props && 'forwardEdit' in el.props && 'save' in el.props)[0];
+      assert.ok(sheetEl, 'renders LazyRepeatRuleSheet');
+      assert.ok(sheetEl.props.sourceSeries, 'passes sourceSeries for dropped-occurrence preview');
+
+      await (sheetEl.props.save as (draft: Record<string, unknown>) => Promise<void>)({
+        ...(sheetEl.props.draft as Record<string, unknown>),
+        rule: cfg.nextRule,
+        ...(cfg.nextGoal !== undefined ? { goal: cfg.nextGoal } : {}),
+        start_date: cfg.day,
+        ends: { kind: 'none' },
+      });
+      await store.flush();
+      assert.deepEqual(store.getHeld(), []);
+
+      const sentOps = requests
+        .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+        .flatMap(r => r.batch.commands.flatMap(c => c.ops));
+      assert.equal(sentOps.length, 1);
+      assert.equal(sentOps[0].kind, 'repeat.split');
+      const splitOp = sentOps[0] as Extract<typeof sentOps[number], { kind: 'repeat.split' }>;
+      return {
+        splitDay: splitOp.day,
+        startDate: splitOp.row.start_date,
+        snackText: snacks.at(-1)?.text ?? '',
+        sourceSeries: sheetEl.props.sourceSeries as { repeat: TuRepeat; occurrences: readonly TuOccurrence[] },
+      };
+    } finally {
+      store.close();
+    }
+  }
+
+  try {
+    // 1. 금·토 반복을 12/4에 주 3회로 바꾸는 경우
+    const friSatRes = await runScenario({
+      initialRule: { freq: 'weekly', weekdays: [5, 6] },
+      initialStart: '2026-11-27',
+      day: TODAY,
+      nextRule: { freq: 'weekly', period_only: true },
+      nextGoal: { target: 3, unit: '회' },
+    });
+    assert.equal(friSatRes.splitDay, '2026-12-04');
+    assert.equal(friSatRes.startDate, '2026-12-07');
+    assert.equal(friSatRes.snackText, '이번 주 남은 금 12/4 · 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요');
+
+    // 2. 금·토 반복에서 12/4를 이미 끝낸 경우 -> 끝낸 12/4는 빠짐에서 제외
+    const friSatDoneRes = await runScenario({
+      initialRule: { freq: 'weekly', weekdays: [5, 6] },
+      initialStart: '2026-11-27',
+      day: TODAY,
+      doneDays: [TODAY],
+      nextRule: { freq: 'weekly', period_only: true },
+      nextGoal: { target: 3, unit: '회' },
+    });
+    assert.equal(friSatDoneRes.splitDay, '2026-12-04');
+    assert.equal(friSatDoneRes.startDate, '2026-12-07');
+    assert.equal(friSatDoneRes.snackText, '이번 주 남은 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요');
+
+    // 3. 화·목 반복을 목 12/3에 매달 안에로 바꾸는 경우 -> 12/3에 나누고 1/1부터, 3개 + N개 더
+    const tueThuMonthRes = await runScenario({
+      initialRule: { freq: 'weekly', weekdays: [2, 4] },
+      initialStart: '2026-12-01',
+      day: '2026-12-03',
+      nextRule: { freq: 'monthly', period_only: true },
+      nextGoal: null,
+    });
+    assert.equal(tueThuMonthRes.splitDay, '2026-12-03');
+    assert.equal(tueThuMonthRes.startDate, '2027-01-01');
+    assert.equal(
+      tueThuMonthRes.snackText,
+      '이번 달 남은 목 12/3 · 화 12/8 · 목 12/10 외 6개 더는 빠지고, 다음 달(1/1)부터 매달 안에로 바뀌어요',
+    );
+
+    // 4. 매일 반복을 12/4에 매달 안에로 바꾸는 경우 -> 1/1이 회차 날이므로 1/1에 나누고 빠짐 없음
+    const dailyMonthRes = await runScenario({
+      initialRule: { freq: 'daily' },
+      initialStart: '2026-12-01',
+      day: TODAY,
+      nextRule: { freq: 'monthly', period_only: true },
+      nextGoal: null,
+    });
+    assert.equal(dailyMonthRes.splitDay, '2027-01-01');
+    assert.equal(dailyMonthRes.startDate, '2027-01-01');
+    assert.equal(dailyMonthRes.snackText, '다음 달(1/1)부터 매달 안에로 바뀌어요');
+    assert.ok(!dailyMonthRes.snackText.includes('빠지고'));
+  } finally {
     if (internals) internals.H = prevH;
     if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = savedWin;
