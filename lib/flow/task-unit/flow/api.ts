@@ -4,7 +4,10 @@ export type OwnedFlow={id:string;folderId:string;seq:number;archived:boolean;pub
   draft:(FlowDraft & {versionId:string;number:number;savedAt?:string})|null};
 export type FlowItem={id:string;kind:'task'|'repeat';stepId:string;createdSeq:number;parentId?:string};
 export type FlowImport={id:string;folderId:string;flowId:string;versionId:string;anchor:string|null;pausedAt:string|null;
-  pushChoice:'one'|'all'|null;seq:number;undone:boolean;canRepeat:boolean;flow:FlowPublic;items:FlowItem[]};
+  pushChoice:'one'|'all'|null;seq:number;undone:boolean;canRepeat:boolean;flow:FlowPublic;items:FlowItem[];
+  /** Flow 보내기 F3: placed by the v1.4 rules (이정표 as tasks, linked dates); its dates move with the folder's own edits,
+   *  never through import.anchor · import.resume · import.move. */
+  v14?:true};
 export type FlowOutcome={flowId?:string;versionId?:string;importId?:string;folderId?:string;affected?:number;kept?:number;clamped?:number};
 export type FlowState=FlowOutcome & {epoch:number;cursor:number;flows:OwnedFlow[];imports:FlowImport[];folderNames:string[];dayCounts:Record<string,number>};
 type FlowRef={flowId:string;base:number};

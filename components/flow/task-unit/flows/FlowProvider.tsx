@@ -117,7 +117,8 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
   },[refresh,store,transport]);
   const imports=state?.imports??noImports;
   const access=useMemo(()=>{
-    const byFolder=new Map(imports.filter(i=>!i.undone).map(i=>[i.folderId,i]));
+    // F3: a v1.4 import's dates follow its 이정표 tasks (linked dates), so its tasks move as ordinary edits, never by import.move.
+    const byFolder=new Map(imports.filter(i=>!i.undone&&!i.v14).map(i=>[i.folderId,i]));
     function link(t:TuTask){const i=t.folder_id&&byFolder.get(t.folder_id);return i&&sourceImport(t.origin)===i.id?i:null;}
     function limit(t:TuTask){const i=link(t);return i?.flow.anchor==='last'?i.anchor:null;}
     function move(task:TuTask,when:TuWhen){

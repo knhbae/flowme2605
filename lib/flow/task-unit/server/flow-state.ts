@@ -1,25 +1,37 @@
-import type {FlowDraft,FlowPage,FlowPublic} from '../flow/types';
+import type {FlowAnchorDef,FlowDraft,FlowDraftV14,FlowPage,FlowPublic,FlowSectionDef} from '../flow/types';
 import type {FlowImport,FlowItem,FlowOutcome,FlowState} from '../flow/api';
 import type {TuDayMemo,TuDayRecord,TuFolder,TuOccurrence,TuRepeat,TuTask} from '../model/types';
-import {lenientPublic,validPublic} from './flow-wire';
+import {lenientPublicV14,validPublic,validPublicV14} from './flow-wire';
 import {planAnchorName} from '../flow/anchor-fixed';
+import {placesAsProjection} from '../flow/place-v14';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
-  anchor:FlowDraft['anchor'];steps:FlowDraft['steps'];source:FlowDraft['source'];author_label:string;ext:VersionExt;seq:number;created_at:string;published_at:string|null};
+  anchor:FlowDraft['anchor'];steps:FlowDraftV14['steps'];source:FlowDraft['source'];author_label:string;ext:VersionExt;seq:number;created_at:string;published_at:string|null};
 /** A version's ext (tu_flow_versions_v1.ext): {} before 20261124100000; since then the plan text and page words when the
- *  draft has them. The public projection (flowme_private.tu_flow_project_v1) names these two keys and nothing else. */
-export type VersionExt={planText?:string;page?:FlowPage};
-export function versionExt(d:Pick<FlowDraft,'planText'|'page'>):VersionExt{
-  return {...(typeof d.planText==='string'?{planText:d.planText}:{}),...(d.page&&typeof d.page==='object'?{page:d.page}:{})};
+ *  draft has them; since Flow 보내기 F3 (12/4) also a v1.4 draft's 이정표 (`anchors`) and 묶음 (`sections`). The public
+ *  projection (flowme_private.tu_flow_project_v1, 20261204100000) names these four keys and nothing else. */
+export type VersionExt={planText?:string;page?:FlowPage;anchors?:FlowAnchorDef[];sections?:FlowSectionDef[]};
+type ExtSource=Pick<FlowDraft,'planText'|'page'>&{anchors?:unknown;sections?:unknown};
+// Allowlist, key by key (the request was checked by validDraftV14): an 이정표 is {key, label, base?}, a 묶음
+// {key, label, anchorKey}; nothing else of them is stored.
+const anchorsOf=(x:unknown):FlowAnchorDef[]|null=>Array.isArray(x)&&x.length?(x as FlowAnchorDef[]).map(a=>({key:a.key,label:a.label,
+  ...(a.base?{base:{key:a.base.key,months:a.base.months,days:a.base.days}}:{})})):null;
+const sectionsOf=(x:unknown):FlowSectionDef[]|null=>Array.isArray(x)&&x.length?(x as FlowSectionDef[]).map(c=>({key:c.key,label:c.label,anchorKey:c.anchorKey})):null;
+export function versionExt(d:ExtSource):VersionExt{
+  const anchors=anchorsOf(d.anchors),sections=sectionsOf(d.sections);
+  return {...(typeof d.planText==='string'?{planText:d.planText}:{}),...(d.page&&typeof d.page==='object'?{page:d.page}:{}),
+    ...(anchors?{anchors}:{}),...(sections?{sections}:{})};
 }
 /** A save's ext (Codex review 11/24 P1): a value sets the key, null removes it, a key left out keeps what the version had
- *  (so an editor that does not know them, like the older one, never drops them). */
-export function nextExt(prev:VersionExt|undefined,d:Pick<FlowDraft,'planText'|'page'>):VersionExt{
-  const out:VersionExt=versionExt(prev??{});
+ *  (so an editor that does not know them, like the older one, never drops them). 이정표 and 묶음 are the draft's own: its
+ *  steps name them (anchorKey, sectionKey), so they always follow the draft saved (left out = none). */
+export function nextExt(prev:VersionExt|undefined,d:ExtSource):VersionExt{
+  const {anchors:_a,sections:_s,...out}=versionExt(prev??{});
   if(d.planText===null)delete out.planText;else if(typeof d.planText==='string')out.planText=d.planText;
   if(d.page===null)delete out.page;else if(d.page)out.page=d.page;
-  return out;
+  const anchors=anchorsOf(d.anchors),sections=sectionsOf(d.sections);
+  return {...out,...(anchors?{anchors}:{}),...(sections?{sections}:{})};
 }
 /** What an import keeps of the Flow it came from (flow_ref.flow): the steps it runs again, not the plan text or page words
  *  (up to 20,000 characters the import never reads; old readers see the shape they know).
@@ -37,19 +49,26 @@ export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];v
 export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>;
 export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null};
 export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]};}
-export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.summary,anchor:v.anchor,steps:v.steps,source:v.source,authorLabel:v.author_label,...versionExt(v.ext??{})};}
+/** A version as a draft: plain, or with the v1.4 keys when its steps or ext hold them (FlowDraftV14). Typed as the plain
+ *  draft for the screens that list drafts; nothing in F3 opens an editor on a v1.4 one. */
+export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.summary,anchor:v.anchor,steps:v.steps as FlowDraft['steps'],source:v.source,authorLabel:v.author_label,...versionExt(v.ext??{})};}
+/** Read side only (F3): a published v1.4 version reads with its 이정표 and 묶음 (lenientPublicV14). The public gate is untouched. */
 export function publicVersion(v:Version|undefined):FlowPublic|null{
   if(!v||v.status!=='published'||!v.published_at)return null;
-  return lenientPublic({...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at});
+  return lenientPublicV14({...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at}) as FlowPublic|null;
 }
+/** An import placed by the v1.4 rules (flow-import createImport): its 이정표 are tasks of the folder, so the anchor never moves
+ *  through the import (import.anchor · import.resume · import.move refuse it); the folder's own edits move it. */
+export function importPlacedV14(flow:FlowPublic):boolean{return !placesAsProjection(flow as unknown as FlowDraftV14);}
 export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
   const flows=s.heads.map(h=>{
     const v=s.versions.find(v=>v.flow_id===h.id&&v.status==='draft');
     return {id:h.id,folderId:h.source_folder_id,seq:h.seq,archived:h.archived,published:publicVersion(s.versions.find(v=>v.id===h.current_version_id)),
       draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null};
   }).filter(h=>h.draft||h.published);
-  const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
-    versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at}));
+  const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)||validPublicV14(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
+    versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at,
+    ...(importPlacedV14(i.flow_ref.flow)?{v14:true as const}:{})}));
   const dayCounts:Record<string,number>={};
   for(const r of s.tasks)if(!r.deleted_at&&!r.parent_id&&r.do_date)dayCounts[r.do_date]=(dayCounts[r.do_date]??0)+1;
   return {...outcome,epoch:s.epoch,cursor:s.cursor,flows,imports,folderNames:s.folders.filter(r=>!r.deleted_at&&!r.parent_id).map(r=>r.title),dayCounts};

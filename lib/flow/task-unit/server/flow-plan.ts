@@ -5,16 +5,25 @@ import type {FlowDraft,FlowDraftV14,FlowPublic,TakeChoiceV14} from '../flow/type
 import {blankRows,demand,nextExt,type Plan,type Snapshot,type Version} from './flow-state';
 import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
-import {choiceFitsDraft,validDraft} from './flow-wire';
+import {choiceFitsDraft,validDraft,validDraftV14} from './flow-wire';
 
 /**
  * 묶음 v1.4 D4' (only reachable with the dates gate open: flow-wire validFlowRequest `v14`):
- * - a take choice with `anchors`/`sections` must fit the version it takes (choiceFitsDraft). A published Flow is still read
- *   without milestones (lenientPublic), so for now only a choice naming none fits, and the import is the one it was;
- * - a draft with the D4' keys is refused ('flow-v14-pending') until the Flow editor, publish (lenientPublic) and import
- *   (flow-import) place 'fixed' steps and milestones (dev-v14-parse note): the editor would open a step it cannot draw.
+ * - a take choice with `anchors`/`sections` must fit the version it takes (choiceFitsDraft); a published Flow reads with its
+ *   이정표 and 묶음 (flow-state publicVersion, flow-handler: lenientPublicV14);
+ * - Flow 보내기 F3 (12/4): a draft with the D4' keys (FlowDraftV14, F1 folderToFlowV14) is checked by validDraftV14 and saved
+ *   as a private draft: its steps as they are, its 이정표 and 묶음 in the version's ext (flow-state nextExt). The import
+ *   places it by the v1.4 rules (flow-import createImport → flow/take-v14).
  */
 const choiceV14=(c:object)=>'anchors' in c||'sections' in c;
+/** The public projection keeps 40 characters of a 이정표 or 묶음 key (tu_flow_project_v1, 20261204100000): a longer key is
+ *  refused on save, so a published version reads back as it was saved (F1 writes 'm1', 's1'). */
+const V14_KEY_MAX=40;
+function v14KeysFit(d:FlowDraftV14):boolean{
+  const fit=(k:unknown)=>k===undefined||k===null||typeof k==='string'&&k.length<=V14_KEY_MAX;
+  return (d.anchors??[]).every(a=>fit(a.key)&&fit(a.base?.key))&&(d.sections??[]).every(c=>fit(c.key)&&fit(c.anchorKey))
+    &&d.steps.every(s=>fit(s.anchorKey)&&fit(s.sectionKey));
+}
 const fits=(c:TakeChoiceV14,flow:FlowPublic)=>!choiceV14(c)||choiceFitsDraft(c,flow as FlowDraftV14);
 
 export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
@@ -48,9 +57,10 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
   const versions=s.versions.filter(v=>v.flow_id===h.id);
   const draft=versions.find(v=>v.status==='draft');
   // ext: the plan text and page words (20261124100000): a value sets, null removes, a key left out keeps (Codex 11/24 P1).
-  const save=(d:FlowDraft,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:cleanSource(d.source),author_label:d.authorLabel,
+  const save=(d:FlowDraft|FlowDraftV14,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:cleanSource(d.source),author_label:d.authorLabel,
     steps:d.steps,ext:nextExt(v.ext,d),seq:++p.to});p.outcome.versionId=v.id;};
-  if(r.kind==='draft.create'||r.kind==='draft.save')demand(validDraft(r.draft),'flow-v14-pending');
+  // The request was checked with the dates gate's flag (validFlowRequest); a v1.4 draft only gets here with it open.
+  if(r.kind==='draft.create'||r.kind==='draft.save')demand(validDraft(r.draft)||validDraftV14(r.draft)&&v14KeysFit(r.draft),'invalid');
   if(r.kind==='draft.create'){
     demand(h0||s.folders.some(f=>f.id===r.folderId&&!f.deleted_at),'folder-missing');
     demand(!h0||h.source_folder_id===r.folderId,'folder-missing');
@@ -70,7 +80,9 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
       demand(isSourceKind(draft.source?.kind),'source-required');
       demand(r.kind==='flow.publish'&&r.confirmed&&draft.title.trim()&&draft.steps.length&&draft.steps.every(s=>s.title.trim())&&
         (draft.source.kind==='mine'||draft.source.label.trim()&&draft.source.url.trim()),'source-required');
-      demand(draft.steps.every(step=>!step.repeat||step.when.unit!=='none'),'invalid-step');
+      // F3 (F1 hand-off): a repeat with no day of its own ('날짜 없이 순서만') is no longer refused ('invalid-step'). The
+      // import starts it on the import day (rule e2, flow/place-v14 placesAsProjection), the preview shows the same, and
+      // the database projection (tu_flow_project_v1) keeps when.unit 'none' as it is.
       // A draft saved before cleanSource existed may still carry a hidden name or address: published as the confirm shows it.
       p.rows.versions.push({...draft,source:cleanSource(draft.source),status:'published',published_at:stamp,seq:++p.to});
       h.current_version_id=draft.id;h.archived=false;p.outcome.versionId=draft.id;

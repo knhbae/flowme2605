@@ -2,7 +2,7 @@
 // v1.4 Folder Screen v2 (M1), Change Toast & Detail Sheet (M2), Section Removal Modal (e6 / adds C ⑥),
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendPhase, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
@@ -47,6 +47,9 @@ import {
 } from '../v14-view';
 import { FolderIcon, folderColors } from './FolderIcon';
 import { FolderMonthCalendar } from './FolderMonthCalendar';
+
+// Flow 보내기 F2 (G-02): load the send sheet and folder-to-flow only when opened, never on the first load.
+const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 
 export type FolderV14ViewMode = 'date' | 'section';
 
@@ -145,10 +148,10 @@ export function FolderMenuV14Sheet({
             </span>
           </button>
           {onExportFlow && (
-            <button type="button" className={s.mi} disabled={readOnly} onClick={act(onExportFlow)}>
+            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-export-flow="" onClick={act(onExportFlow)}>
               <V14Icon name="share" />
               <b>Flow로 내기</b>
-              <span>내가 고친 판을 링크로 보내요</span>
+              <span>개인 메모·기록을 빼고 링크나 글로 보내요</span>
             </button>
           )}
           {hasBundles && onRemoveSection && (
@@ -623,14 +626,18 @@ export function FolderV2Detail({
   store,
   tasks,
   today,
+  flows,
   run,
   wide = false,
   calendar = true,
   viewMode,
   onChangeViewMode,
   removeSectionSignal,
+  sendFlowSignal,
+  onLegacyExportFlow,
   onOpenTask,
   onReopen,
+  onOpenFolder,
 }: {
   folder: TuFolder;
   store: TuStore;
@@ -644,9 +651,15 @@ export function FolderV2Detail({
   onChangeViewMode: (next: FolderV14ViewMode) => void;
   /** Incrementing signal from Folder ⋯ menu's '묶음 빼기' to open the section removal modal. */
   removeSectionSignal?: number;
+  /** Incrementing signal from Folder ⋯ menu's 'Flow로 내기' to open FlowSendSheet lazily. */
+  sendFlowSignal?: number;
+  /** Legacy 'Flow로 내기' handler (kept under [다른 방법] until F3 finishes). */
+  onLegacyExportFlow?: () => void;
   onOpenTask?: (id: string) => void;
   /** 다시 열기 for a 보관한 폴더 (Codex int-v14 r6 FIX 2: it stays reachable from 끝난 폴더 and opens again here). */
   onReopen?: () => void;
+  /** Flow 보내기 F3: opens the folder '이 Flow로 새 폴더 만들기' just made. */
+  onOpenFolder?: (id: string) => void;
 }) {
   const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -711,6 +724,7 @@ export function FolderV2Detail({
   const [renameText, setRenameText] = useState('');
   const [removePickOpen, setRemovePickOpen] = useState(false);
   const [removingSectionKey, setRemovingSectionKey] = useState<string | null>(null);
+  const [sendFlowOpen, setSendFlowOpen] = useState(false);
 
   // M2 Change Toast + View Sheet + Highlight + Undo memory (kept in milestone menu until next change)
   const [lastMove, setLastMove] = useState<LastMoveUndo | null>(null);
@@ -738,6 +752,15 @@ export function FolderV2Detail({
       else if (bundles.length > 1) setRemovePickOpen(true);
     }
   }, [removeSectionSignal, bundles]);
+
+  // Respond to 'Flow로 내기' triggered from Folder ⋯ menu
+  const sendSignalSeen = useRef(sendFlowSignal);
+  useEffect(() => {
+    if (sendFlowSignal !== sendSignalSeen.current) {
+      sendSignalSeen.current = sendFlowSignal;
+      setSendFlowOpen(true);
+    }
+  }, [sendFlowSignal]);
 
   const byId = useMemo(() => new Map(folderTasks.map(t => [t.id, t])), [folderTasks]);
 
@@ -1915,6 +1938,24 @@ export function FolderV2Detail({
           readOnly={store.readOnly}
           close={() => setChangeViewOpen(false)}
         />
+      )}
+
+      {/* Flow 보내기 F2: lazy-loaded send preview sheet */}
+      {sendFlowOpen && (
+        <Suspense fallback={null}>
+          <LazyFlowSendSheet
+            folder={folder}
+            tasks={tasks}
+            repeats={repeats}
+            imports={flows?.imports}
+            sections={sectionDefs}
+            onLegacyExport={onLegacyExportFlow}
+            close={() => setSendFlowOpen(false)}
+            store={store}
+            today={today}
+            onOpenFolder={onOpenFolder}
+          />
+        </Suspense>
       )}
 
     </div>

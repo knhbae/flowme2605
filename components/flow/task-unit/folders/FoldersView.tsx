@@ -182,6 +182,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const [fullList,setFullList]=useState(false),[flowSheet,setFlowSheet]=useState(false),[reuseSheet,setReuseSheet]=useState(false);
   const [v14ViewMode,setV14ViewMode]=useState<FolderV14ViewMode>('date');
   const [v14RemoveSectionSignal,setV14RemoveSectionSignal]=useState(0);
+  const [v14SendFlowSignal,setV14SendFlowSignal]=useState(0);
   const taskActions=useOptionalTaskActions();
   const menuAsked=useRef(folderMenu);
   useEffect(()=>{if(folderMenu!==menuAsked.current){menuAsked.current=folderMenu;setMenu(true);}},[folderMenu]);
@@ -258,7 +259,10 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           viewMode={v14ViewMode}
           onChangeViewMode={setV14ViewMode}
           removeSectionSignal={v14RemoveSectionSignal}
+          sendFlowSignal={v14SendFlowSignal}
+          onLegacyExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onReopen={V14_FOLDER_ARCHIVE && archived ? archiveFolder : undefined}
+          onOpenFolder={open}
         />
         {menu && <FolderMenuV14Sheet
           title={folder.title}
@@ -267,7 +271,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           viewMode={v14ViewMode}
           onRename={edit}
           onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
-          onExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
+          onExportFlow={flows ? () => setV14SendFlowSignal(n => n + 1) : undefined}
           onRemoveSection={hasV14Bundles ? () => setV14RemoveSectionSignal(n => n + 1) : undefined}
           onArchive={V14_FOLDER_ARCHIVE ? archiveFolder : undefined}
           archived={archived}
