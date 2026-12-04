@@ -153,13 +153,14 @@ test('완료 기준 3: 놓친 반복은 1개여도 조용한 한 줄 \'놓친 �
   assert.ok(d4.includes('data-v14-missed-line=""') && d4.includes('aria-haspopup="dialog"'), 'a tap opens the existing sheet');
   assert.ok(!d4.includes('한 번 했음') && !d4.includes('넘기기'), 'no big card: the buttons are in the sheet');
   const d5 = preview(React.createElement(MissedRepeatsBanner, { store: fakeStore([], [walk], occ), repeats: [walk], occurrences: occ, today: '2026-12-05' }));
-  assert.ok(d5.includes('놓친 반복 1</span>'), d5);
-  assert.ok(!d5.includes('점심 산책'));
+  // 12/4 피드백: an older miss still names the repeat and its day.
+  assert.ok(d5.includes('놓친 반복 1 · 점심 산책 12/3</span>'), d5);
   // The plan and its ops are unchanged (planMissedRepeats); the text only reads it.
   const plan = planMissedRepeats([walk], occ, '2026-12-04');
   assert.equal(plan.totalRepeats, 1);
   assert.equal(missedRepeatLineText(plan, '2026-12-04'), '놓친 반복 1 · 점심 산책 12/3');
-  assert.equal(missedRepeatLineText(plan, '2026-12-05'), '놓친 반복 1');
+  assert.equal(missedRepeatLineText(plan, '2026-12-05'), '놓친 반복 1 · 점심 산책 12/3');
+  assert.equal(missedRepeatLineText({ totalRepeats: 0, groups: [] }, '2026-12-05'), '놓친 반복 0');
 });
 
 test('연결: 오늘 맨 위 어제 못 한 일 → 마감 지난 일, 놓친 반복은 접힌 줄 아래 한 줄; 줄 자체도 마감 지남을 말한다', () => {

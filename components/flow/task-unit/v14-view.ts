@@ -383,17 +383,17 @@ export function planMissedRepeats<R extends V14RepeatLike>(
 
 /**
  * 오늘 화면 정리 2 — D4: missed repeats are one quiet line at the end of today (TODAY2-PLAN-v3 §1, mockup s1a/s1c):
- * '놓친 반복 1 · 점심 산책 12/3' the day after, '놓친 반복 1' later on. Only a repeat missed yesterday is named.
+ * '놓친 반복 1 · 점심 산책 12/3'. 12/4 피드백 ("안놓친거 같은데 그렇게 하단에 떠있네"): an older miss used to read only
+ * '놓친 반복 1', so it was unclear which repeat and day it meant. The line now always names the repeat with the latest
+ * missed day, and that day ('… 외 N개' when more repeats are missed).
  */
 export function missedRepeatLineText(plan: Pick<V14MissedRepeatsPlan, 'groups' | 'totalRepeats'>, today: string): string {
   const head = `놓친 반복 ${plan.totalRepeats}`;
-  if (!isTuDate(today)) return head;
-  const yesterday = addDays(today, -1);
-  const fresh = plan.groups.filter(g => g.latestDay === yesterday);
-  if (!fresh.length) return head;
-  const name = (g: V14MissedRepeatGroup) => g.repeat.title.trim() || '제목 없음';
-  if (fresh.length === 1) return `${head} · ${name(fresh[0])} ${formatV14ShortDay(yesterday)}`;
-  return `${head} · ${name(fresh[0])} 외 ${fresh.length - 1}개 ${formatV14ShortDay(yesterday)}`;
+  if (!isTuDate(today) || !plan.groups.length) return head;
+  const latest = plan.groups.reduce((a, b) => (b.latestDay > a.latestDay ? b : a));
+  const name = latest.repeat.title.trim() || '제목 없음';
+  const others = plan.groups.length > 1 ? ` 외 ${plan.groups.length - 1}개` : '';
+  return `${head} · ${name}${others} ${formatV14ShortDay(latest.latestDay)}`;
 }
 
 /** [날짜 빼기]'s notice (mockup s1e): "'세탁소 맡기기' 날짜를 뺐어요. 폴더 탭 '날짜 없는 일'에 있어요". */
