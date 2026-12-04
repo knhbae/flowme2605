@@ -401,21 +401,29 @@ export function undatedNotice(title: string): string {
   return `'${title.trim() || '제목 없음'}' 날짜를 뺐어요. 폴더 탭 '날짜 없는 일'에 있어요`;
 }
 
-/** [한 번 했음] (the latest missed day done today, the older ones skipped) or [넘기기] (all skipped), each on the day's owner. */
+/**
+ * [했음 3회] / [했음] (the latest missed day done today, the older ones skipped) or [넘김] (all skipped), each on the day's
+ * owner. 반복 기록 보기 (12/5): with a count, time or amount goal [했음 3회] also records the goal (or more, if more was
+ * already recorded) and ends it full, so the day reads as 했음 3회 and not as 덜 함.
+ */
 export function missedRepeatOps(
   group: Pick<V14MissedRepeatGroup, 'owners' | 'latestDay'>,
-  occurrences: readonly Pick<TuOccurrence, 'repeat_id' | 'day' | 'seq'>[],
+  occurrences: readonly (Pick<TuOccurrence, 'repeat_id' | 'day' | 'seq'> & { amount?: number | null })[],
   how: 'once' | 'skip',
   today: string,
   at = Date.now(),
 ): TuOp[] {
-  const base = (id: string, day: string) => occurrences.find(o => o.repeat_id === id && o.day === day)?.seq ?? 0;
-  return group.owners.map(({ day, repeat }): TuOp => ({
-    kind: 'occ.put', id: repeat.id, opId: newOpId(), at, day, base: base(repeat.id, day),
-    value: how === 'once' && day === group.latestDay
-      ? { status: 'done', percent: 100, done_on: today, title_snapshot: repeat.title }
-      : { status: 'skipped', percent: 0 },
-  }));
+  const find = (id: string, day: string) => occurrences.find(o => o.repeat_id === id && o.day === day);
+  return group.owners.map(({ day, repeat }): TuOp => {
+    const occ = find(repeat.id, day), goal = repeat.goal ?? null;
+    const filled = goal && goal.unit !== '%' ? { done_kind: 'full' as const, amount: Math.max(occ?.amount ?? 0, goal.target) } : {};
+    return {
+      kind: 'occ.put', id: repeat.id, opId: newOpId(), at, day, base: occ?.seq ?? 0,
+      value: how === 'once' && day === group.latestDay
+        ? { status: 'done', percent: 100, done_on: today, title_snapshot: repeat.title, ...filled }
+        : { status: 'skipped', percent: 0 },
+    };
+  });
 }
 
 export type V14MilestoneTaskEntry<T extends V14TaskLike = V14TaskLike> = {

@@ -632,6 +632,9 @@
 }
 .mrowN { flex: 1; min-width: 0; font-size: 16px; line-height: 22px; color: var(--v4-ink); }
 .mrowN small { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); }
+/* 반복 기록 보기 (12/5): 기록에서 보기 › under each missed repeat. */
+.mrowWrap { flex-wrap: wrap; }
+.mrowLink { flex-basis: 100%; min-height: 44px; padding: 0; border: 0; background: none; text-align: start; font: inherit; font-size: 16px; line-height: 22px; font-weight: 600; color: var(--v4-flow-ink); }
 
 /* 같은 폴더 5개 접기 & 마감 남은 일 한 줄 */
 .fgl {

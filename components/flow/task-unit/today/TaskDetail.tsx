@@ -276,6 +276,8 @@ export type RepeatDetailUnifiedProps = {
   repeatExtrasWrite?: boolean;
   /** Optional test override for PROGRESS_NOTES_WRITE (defaults to PROGRESS_NOTES_WRITE). */
   progressNotesWrite?: boolean;
+  /** 반복 기록 보기 (12/5): RepeatDetail's 설정 | 기록 tabs, drawn right under the head. */
+  topSlot?: ReactNode;
 };
 
 export type TaskDetailProps = NormalDetailProps | RepeatDetailUnifiedProps;
@@ -1930,6 +1932,7 @@ export function TaskDetail(props: TaskDetailProps) {
           )}
         </header>
       )}
+      {props.kind === 'repeat' ? props.topSlot : null}
 
       {isRepeat
         ? <form className={v4.dbody}
