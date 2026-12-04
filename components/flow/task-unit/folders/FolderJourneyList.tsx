@@ -105,7 +105,7 @@ export function FolderJourneyList({
   // 옮기기 v2 ③: a card dragged onto another card offers '안으로 넣기' (not yet) and '합치기'.
   const listRef = useRef<HTMLDivElement>(null);
   const [folderDrop, closeDrop] = useFolderDrag(listRef, store, sort === '순서');
-  const published = useMemo(() => new Set((ownedFlows ?? []).filter(f => f.published && !f.archived).map(f => f.folderId)), [ownedFlows]);
+  const published = useMemo(() => new Set((ownedFlows ?? []).filter(f => f.published && !f.archived && !f.link).map(f => f.folderId)), [ownedFlows]);
 
   const computedMyFlowCount = useMemo(() => {
     if (typeof myFlowCount === 'number') return myFlowCount;

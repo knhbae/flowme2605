@@ -35,7 +35,7 @@ export function FlowManager(p:Props){
     const undone=state.imports.filter(item=>item.undone);
     return <><h2>{!owned.length&&undone.length?'가져오기 취소한 Flow':'내가 낸 Flow'}</h2>
       {!owned.length&&!undone.length&&<p>폴더에서 ‘Flow로 내기’를 누르면 초안을 만들 수 있습니다.</p>}
-      {owned.map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title} · {flow.draft?'초안':flow.archived?'내림':'공개 중'}</button>)}
+      {owned.map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title} · {flow.draft?'초안':flow.archived?'내림':flow.link?'링크로 보냄':'공개 중'}</button>)}
       {owned.length>0&&undone.length>0&&<h3>가져오기 취소한 Flow</h3>}
       {undone.map(i=><button key={i.id} disabled={busy} onClick={()=>void send({kind:'import.restore',importId:i.id,base:i.seq}).then(r=>{if(r)p.say('가져온 폴더를 복구했습니다.');})}>{i.flow.title} 복구</button>)}</>;
   }
@@ -84,7 +84,8 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
         <><button disabled aria-describedby="flow-publish-closed">공개하기</button><p id="flow-publish-closed" data-flow-publish-closed="">{PUBLISH_CLOSED}</p></>}
       <button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
       isV14Draft(data)?<p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>:
-      <button onClick={()=>show({kind:'edit',id:f.id,folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
+      // A withdrawn Flow or a link stays as it is (12/5: 'withdrawn' / 'link-fixed'): its new 판 is a new Flow, a new address.
+      <button onClick={()=>show({kind:'edit',...(f.archived||f.link?{}:{id:f.id}),folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
     {f.published&&!f.archived&&<button onClick={()=>show({kind:'withdraw',id:f.id})}>공개 내리기</button>}
     <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;
 }

@@ -1,5 +1,5 @@
 import {authoredImport,erasedSource} from './account-source';
-import {FlowError,blankRows,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
+import {FlowError,blankRows,fixedHeadRefusal,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
 import type {FlowOutcome} from '../flow/api';
 import { noteKey, occurrenceKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
@@ -223,6 +223,9 @@ export class TuMemoryBackend {
     const a=this.accounts.get(owner),head=this.migrationHead(owner);
     if(!a||head.state!=='moved'||head.epoch!==p.epoch||a.seq!==p.from)throw new FlowError('stale');
     if(p.publication&&!this.publishedFlow(p.publication.id,p.publication.version))throw new FlowError('not-found');
+    // As flowme_private.tu_flow_publish_v1 (20261205120000): a withdrawn Flow stays down, a link's 판 stays fixed.
+    const fixed=fixedHeadRefusal(a.flowHeads??[],a.flowVersions??[],p.rows.heads);
+    if(fixed)throw new FlowError(fixed);
     const draft=copy(a),stamp=new Date(this.now()).toISOString(),key='flow-action-'+id;
     if(draft.ops.has(key))throw new FlowError('idempotency-conflict');
     const upsert=<T extends {id:string}>(prior:T[]|undefined,fresh:T[])=>[...(prior??[]).filter(x=>!fresh.some(r=>r.id===x.id)),...fresh];

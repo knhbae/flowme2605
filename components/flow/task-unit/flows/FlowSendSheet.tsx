@@ -7,7 +7,7 @@
  * - Only `result.draft` and `result.planText` may ever leave this sheet.
  * - `result.rows`, `result.anchors[].date`, and `row.values[].text` are LOCAL display only.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   folderToFlowV14,
   gapWords,
@@ -36,9 +36,11 @@ import { snack } from '../today/preview-context';
 import { V14Icon } from '../v14-icons';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
+import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
 import s from './FlowSend.module.css';
 
-export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback' | 'new-folder';
+/** 'link': 박힌 날짜 → 이정표에 잇기. 'link-done': the sent link (Flow 링크로 보내기 1단계, only with FlowProvider links). */
+export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback' | 'new-folder' | 'link-done';
 
 export type FlowSendSheetProps = {
   /** The folder sent (folder mode), or the task's folder (F6 task mode: '폴더 전체 보내기' from an imported Flow's task). */
@@ -286,24 +288,224 @@ function useCopyPlan(core: SendCore, canSend: boolean, copyText: (text: string) 
   return { copyStatus, handleCopy };
 }
 
+/**
+ * Flow 링크로 보내기 1단계 (12/5; PLAN-v2 §5-4, mockup ⑥): the sheet's link while FlowProvider gives `links` (the approved
+ * public route or the local fixture). Without it `open` is false and the sheet is exactly as before ('곧 열려요').
+ * Only buildSendPayload's `draft` goes out (link.create); the link is fixed as sent, and off is for good.
+ */
+type SendLink = {
+  open: boolean; current: FlowLink | null; fresh: boolean; busy: boolean; error: string | null; status: string | null;
+  create: () => void; withdraw: () => void;
+};
+function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendCore, canSend: boolean,
+  setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
+  const [made, setMade] = useState<FlowLink | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const [shown, setShown] = useState(false);
+  const open = !!links;
+  // The list says whether this folder or task already has a live link.
+  useEffect(() => {
+    if (open) links?.load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  const known = links ? links.find(sourceId) : null;
+  const current = made ?? known ?? null;
+  // Opened again on a folder or task sent as a link: that link and its [링크 끄기] show once, over the main sheet.
+  useEffect(() => {
+    if (shown || !known) return;
+    setShown(true);
+    setSubSheet(prev => (prev === 'none' ? 'link-done' : prev));
+  }, [known?.flowId, shown, setSubSheet]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function create() {
+    if (!links || busy) return;
+    if (current) {
+      setSubSheet('link-done');
+      return;
+    }
+    if (!canSend) return;
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    const reply = await links.create(sourceId, buildSendPayload(core).draft);
+    setBusy(false);
+    if (reply.ok) {
+      setMade(reply.link);
+      setShown(true);
+      setSubSheet('link-done');
+    } else setError(reply.message);
+  }
+  async function withdraw() {
+    if (!links || !current || busy) return;
+    setBusy(true);
+    setError(null);
+    const reply = await links.withdraw(current.flowId);
+    setBusy(false);
+    if (reply.ok) {
+      setMade(null);
+      setStatus('링크를 껐어요. 그 주소는 이제 열리지 않아요.');
+      setSubSheet('none');
+    } else setError(reply.message);
+  }
+  return { open, current, fresh: !!made, busy, error, status, create: () => void create(), withdraw: () => void withdraw() };
+}
+
+/** Mockup ⑥ 링크 완료 시트: the address + [링크 복사], what the link is, [받는 사람 화면 열기], [링크 끄기] with a confirm step. */
+function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
+  link: SendLink; unit: string; task: boolean; note: string; copyText: (text: string) => Promise<boolean>; close: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const current = link.current;
+  if (!current) return null;
+  const url = (typeof window === 'undefined' ? '' : window.location.origin) + current.path;
+  async function copy() {
+    if (await copyText(url)) {
+      setCopied('링크를 복사했어요. 카톡이나 문자에 붙여 넣으세요.');
+      snack({ text: '링크를 복사했어요' });
+    } else setCopied('복사하지 못했어요. 주소를 길게 눌러 복사해 주세요.');
+  }
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.subSheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label="보낸 링크"
+        data-flow-send-link-done=""
+        data-v4-sheet="flow-send-link-done"
+        onClick={e => e.stopPropagation()}
+      >
+        <SheetHead title={link.fresh ? '링크를 만들었어요' : '보낸 링크가 있어요'} close={close} />
+        <div className={s.sbody}>
+          <div className={s.lnkb}>
+            <span className={s.lnkUrl} data-flow-send-link-url="">{url}</span>
+            <button type="button" className={`${s.btn} ${s.btnP}`} data-flow-send-link-copy="" onClick={() => void copy()}>
+              <SendSvg kind="copy" />
+              링크 복사
+            </button>
+          </div>
+          {copied && (
+            <p className={s.statusLine} role="status" data-flow-send-link-copied="">
+              {copied}
+            </p>
+          )}
+          <div className={s.il}>
+            <V14Icon name="view" />
+            <span>
+              검색에는 안 나와요<small>링크를 아는 사람만 열어 볼 수 있어요.</small>
+            </span>
+          </div>
+          <div className={s.il}>
+            <V14Icon name="cal" />
+            <span>
+              로그인 없이 볼 수 있어요<small>받는 사람은 FlowMe로 가져가거나 달력 파일(.ics)로 받아요.</small>
+            </span>
+          </div>
+          <div className={s.il}>
+            <V14Icon name="link" />
+            <span>
+              {task ? '내 할 일을' : '내 폴더를'} 고쳐도 이 링크는 그대로예요<small>링크를 껐다가 다시 켜면 새 주소로 만들어요.</small>
+            </span>
+          </div>
+          <p className={s.note} data-flow-send-link-note="">
+            {link.fresh ? `${unit} ${current.steps}개가 나가요 · ${note}` : `${unit} ${current.steps}개를 이 링크로 보냈어요.`}
+          </p>
+          {link.error && (
+            <p className={s.noticeLine} role="alert" data-flow-send-link-error="">
+              {link.error}
+            </p>
+          )}
+        </div>
+        <div className={s.sfoot}>
+          {asking ? (
+            <>
+              <p className={s.offAsk} data-flow-send-link-off-ask="">
+                링크를 끌까요? 이 주소는 다시 열리지 않아요. 이미 가져간 사람의 할 일은 그대로 남아요.
+              </p>
+              <button
+                type="button"
+                className={`${s.btn} ${s.btnS} ${s.btnW} ${s.btnDanger}`}
+                disabled={link.busy}
+                data-flow-send-link-off-confirm=""
+                onClick={link.withdraw}
+              >
+                링크 끄기
+              </button>
+              <button type="button" className={`${s.btn} ${s.btnTx} ${s.btnW}`} disabled={link.busy} onClick={() => setAsking(false)}>
+                취소
+              </button>
+            </>
+          ) : (
+            <>
+              <a
+                className={`${s.btn} ${s.btnS} ${s.btnW}`}
+                href={current.path}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-flow-send-link-open=""
+              >
+                받는 사람 화면 열기
+              </a>
+              <button
+                type="button"
+                className={`${s.btn} ${s.btnTx} ${s.btnW} ${s.btnDanger}`}
+                data-flow-send-link-off=""
+                onClick={() => setAsking(true)}
+              >
+                링크 끄기
+              </button>
+            </>
+          )}
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
 /** Two-tier action buttons shared by the mobile footer and the PC right-column footer. */
-function SendActions({ unit, steps, canSend, onCopy, onMore }: {
-  unit: string; steps: number; canSend: boolean; onCopy: () => void; onMore: () => void;
+function SendActions({ unit, steps, canSend, onCopy, onMore, link }: {
+  unit: string; steps: number; canSend: boolean; onCopy: () => void; onMore: () => void; link?: SendLink;
 }) {
   return (
     <>
-      <button
-        type="button"
-        className={`${s.btn} ${s.btnP} ${s.btnW}`}
-        disabled
-        data-flow-send-link-btn=""
-      >
-        <V14Icon name="link" size={16} />
-        링크 만들기 ({unit} {steps}개 · 검색 비노출)
-      </button>
-      <p className={s.linkHint} data-flow-send-link-hint="">
-        {LINK_COMING_SOON_LINE}
-      </p>
+      {link?.open ? (
+        <>
+          <button
+            type="button"
+            className={`${s.btn} ${s.btnP} ${s.btnW}`}
+            disabled={link.busy || (!link.current && !canSend)}
+            data-flow-send-link-btn=""
+            data-flow-send-link-live={link.current ? '' : undefined}
+            onClick={link.create}
+          >
+            <V14Icon name="link" size={16} />
+            {link.current ? '보낸 링크 보기' : link.busy ? '링크를 만들고 있어요' : `링크 만들기 (${unit} ${steps}개 · 검색 비노출)`}
+          </button>
+          {link.error && (
+            <p className={s.linkHint} role="alert" data-flow-send-link-error="">
+              {link.error}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <button
+            type="button"
+            className={`${s.btn} ${s.btnP} ${s.btnW}`}
+            disabled
+            data-flow-send-link-btn=""
+          >
+            <V14Icon name="link" size={16} />
+            링크 만들기 ({unit} {steps}개 · 검색 비노출)
+          </button>
+          <p className={s.linkHint} data-flow-send-link-hint="">
+            {LINK_COMING_SOON_LINE}
+          </p>
+        </>
+      )}
       <div className={s.frow}>
         <button
           type="button"
@@ -330,11 +532,26 @@ function SendActions({ unit, steps, canSend, onCopy, onMore }: {
 }
 
 /** The sub-sheets both sends share: 이 Flow로 새 폴더 만들기 (F3), 다른 보내기 방법, 계획 글 복사 실패. null: none open. */
-function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, canSend, canNewFolder, store, today, close, onOpenFolder, onLegacyExport, onCopy }: {
+function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, canSend, canNewFolder, store, today, close, onOpenFolder, onLegacyExport, onCopy, link, task = false, copyText }: {
   subSheet: FlowSendSubSheet; setSubSheet: (next: FlowSendSubSheet) => void; core: SendCore; unit: string; steps: number;
   excludedNote: string; canSend: boolean; canNewFolder: boolean; store?: NewFolderStore; today?: string; close: () => void;
   onOpenFolder?: (folderId: string) => void; onLegacyExport?: () => void; onCopy: () => void;
+  link?: SendLink; task?: boolean; copyText?: (text: string) => Promise<boolean>;
 }) {
+  // Flow 링크로 보내기 1단계: the sent link (only while links are open and the link is live).
+  if (subSheet === 'link-done' && link?.open && link.current) {
+    return (
+      <LinkDoneSheet
+        link={link}
+        unit={unit}
+        task={task}
+        note={excludedNote}
+        copyText={copyText ?? defaultCopyText}
+        close={() => setSubSheet('none')}
+      />
+    );
+  }
+
   // 이 Flow로 새 폴더 만들기 (F3) — the import preview over the draft that would be sent.
   if (subSheet === 'new-folder' && canNewFolder && store && today) {
     return (
@@ -370,19 +587,36 @@ function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, 
             {core.draft.title} · 보낼 {unit} {steps}개 · {excludedNote}
           </p>
           <div className={s.sbody}>
-            <button
-              type="button"
-              className={s.mi}
-              disabled
-              data-flow-send-method="link"
-            >
-              <V14Icon name="link" />
-              <b>
-                링크로 보내기
-                <span className={`${s.info} ${s.infoAcc}`}>곧 열려요</span>
-              </b>
-              <span>링크를 아는 사람만 볼 수 있어요 · 검색에는 안 나와요</span>
-            </button>
+            {link?.open ? (
+              <button
+                type="button"
+                className={s.mi}
+                disabled={link.busy || (!link.current && !canSend)}
+                data-flow-send-method="link"
+                onClick={link.create}
+              >
+                <V14Icon name="link" />
+                <b>
+                  {link.current ? '보낸 링크 보기' : '링크로 보내기'}
+                  {!link.current && <span className={`${s.info} ${s.infoAcc}`}>추천</span>}
+                </b>
+                <span>링크를 아는 사람만 볼 수 있어요 · 검색에는 안 나와요</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={s.mi}
+                disabled
+                data-flow-send-method="link"
+              >
+                <V14Icon name="link" />
+                <b>
+                  링크로 보내기
+                  <span className={`${s.info} ${s.infoAcc}`}>곧 열려요</span>
+                </b>
+                <span>링크를 아는 사람만 볼 수 있어요 · 검색에는 안 나와요</span>
+              </button>
+            )}
             <button
               type="button"
               className={s.mi}
@@ -606,6 +840,7 @@ function FolderSendSheet({
 
   const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
   const handleCopyPlanText = handleCopy;
+  const link = useSendLink(useFlows()?.links, folder.id, result, canSend, setSubSheet);
 
   // Two-tier action buttons shared by mobile footer and PC right-column footer (the task send uses the same).
   const actionButtons = (
@@ -615,6 +850,7 @@ function FolderSendSheet({
       canSend={canSend}
       onCopy={() => void handleCopyPlanText()}
       onMore={() => setSubSheet('more')}
+      link={link}
     />
   );
 
@@ -624,6 +860,7 @@ function FolderSendSheet({
       ? '메모·장소·비용·링크 제외'
       : `메모 ${result.counts.memo.on} · 장소/비용/링크 ${result.counts.extras.on} 포함`,
     canSend, canNewFolder, store, today, close, onOpenFolder, onLegacyExport, onCopy: () => void handleCopyPlanText(),
+    link, copyText,
   });
   if (shared) return shared;
 
@@ -773,6 +1010,11 @@ function FolderSendSheet({
             {copyStatus && (
               <p className={s.statusLine} role="status" data-flow-send-copy-status="">
                 {copyStatus}
+              </p>
+            )}
+            {link.status && (
+              <p className={s.statusLine} role="status" data-flow-send-link-status="">
+                {link.status}
               </p>
             )}
 
@@ -1318,16 +1560,18 @@ function TaskSendSheet({
   const canSend = !!result && result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
   const canNewFolder = canSend && !!store && !store.readOnly && !!today;
   const { copyStatus, handleCopy } = useCopyPlan(result ?? EMPTY_CORE, canSend, copyText, setSubSheet);
+  const link = useSendLink(useFlows()?.links, taskId, result ?? EMPTY_CORE, canSend, setSubSheet);
 
   if (!result) return null;
 
   const steps = result.counts.steps;
   const actionButtons = (
-    <SendActions unit="단계" steps={steps} canSend={canSend} onCopy={() => void handleCopy()} onMore={() => setSubSheet('more')} />
+    <SendActions unit="단계" steps={steps} canSend={canSend} onCopy={() => void handleCopy()} onMore={() => setSubSheet('more')} link={link} />
   );
   const shared = sendSubSheet({
     subSheet, setSubSheet, core: result, unit: '단계', steps, excludedNote: '날짜·시각·메모 제외',
     canSend, canNewFolder, store, today, close, onOpenFolder, onCopy: () => void handleCopy(),
+    link, task: true, copyText,
   });
   if (shared) return shared;
 
@@ -1411,6 +1655,11 @@ function TaskSendSheet({
             {copyStatus && (
               <p className={s.statusLine} role="status" data-flow-send-copy-status="">
                 {copyStatus}
+              </p>
+            )}
+            {link.status && (
+              <p className={s.statusLine} role="status" data-flow-send-link-status="">
+                {link.status}
               </p>
             )}
             {textCheck && !textCheck.same && textCheck.differs.length > 0 && (

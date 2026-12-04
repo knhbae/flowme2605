@@ -34,6 +34,15 @@ export const DRAFT_ONLY_KINDS:ReadonlySet<string>=new Set(['list','draft.create'
 export function draftOnlyAllowed(kind:string,settings:unknown):boolean{
   return DRAFT_ONLY_KINDS.has(kind)&&!!settings&&typeof settings==='object'&&!Array.isArray(settings)&&previewFromSettings(settings as TuJsonObject);
 }
+/**
+ * Flow 링크로 보내기 1단계 (12/5): link.create only where the recipient can open the link without signing in: the approved
+ * public route (FLOWME_ALPHA_TU_PUBLIC enabled + FLOWME_ALPHA_TU_PUBLIC_APPROVAL approved) or the local memory fixture.
+ * Otherwise 404, as before. The app shows the link button by the same rule (app/alpha/tu/page.tsx flowLinks).
+ */
+export function linksOpen(env:Env):boolean{
+  return env.FLOWME_ALPHA_TU==='enabled'&&env.FLOWME_ALPHA_TU_PUBLIC==='enabled'
+    &&(env.FLOWME_ALPHA_TU_BACKEND==='memory'||env.FLOWME_ALPHA_TU_PUBLIC_APPROVAL==='approved');
+}
 function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
   const reply=repo.handle(owner,{kind:'open'});
   return reply.ok&&reply.value&&'settings' in reply.value?reply.value.settings:null;
@@ -72,6 +81,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level);
       if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body,datesOpen),'invalid');
+      if(body.kind==='link.create'&&!linksOpen(env))return notFound();
       if(gate.dates&&level<gate.minRead)return gated('read-level');
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
@@ -107,7 +117,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const raw=canonicalJson({plan:p,kind:body.kind,requestId:body.requestId,hash:digest});
       const proof=createHmac('sha256',Buffer.from(key,'hex')).update(user.id+'\nflowme-tu-flow/1\n'+raw).digest('hex');
       const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_v1',{command_text:raw,proof});
-      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
+      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled','withdrawn','link-fixed'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
       demand(result.subject===user.id,'unavailable');
       // A racing duplicate may have committed different server-generated IDs. Read its canonical state and outcome.
       if(result.replay){

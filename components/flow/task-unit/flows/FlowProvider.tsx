@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
-import {FlowContext,type FlowCommand,type FlowResult,type FlowTransport,type ShareBase} from './FlowContext';
+import {FlowContext,publicFlowPath,type FlowCommand,type FlowLink,type FlowLinks,type FlowResult,type FlowTransport,type ShareBase} from './FlowContext';
 import {FlowManager,type FlowScreen} from './FlowManager';
 import {authorCommand} from './Author';
 import {importLines,pushPreview} from './run-model';
 import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
-import {V14_DRAFT_TEXT,type FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
+import {V14_DRAFT_TEXT,type FlowDraft,type FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import {planPutOps,type PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
@@ -21,12 +21,17 @@ import {useSheet} from '../today/sheet-focus';
 const noImports:readonly FlowImport[]=[];
 const PUBLISH_CLOSED_TEXT='공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
-function reason(code:string){return code==='v14-draft'?V14_DRAFT_TEXT:/stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
+function reason(code:string){return code==='v14-draft'?V14_DRAFT_TEXT:code==='withdrawn'?'내린 Flow는 같은 주소로 다시 열지 않아요. 새 판은 새 Flow로 내 주세요.':
+  code==='link-fixed'?'링크로 보낸 판은 그대로 둬요. 바꾸려면 링크를 끄고 새로 만들어 주세요.':
+  code==='folder-missing'?'보낼 폴더나 할 일을 찾지 못했어요. 지우지 않았는지 확인해 주세요.':/stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
   /author|source|invalid|validation/.test(code)?'제목, 작성자 이름, 출처와 단계의 시점을 확인해 주세요.':
   /limit|cap/.test(code)?'가져올 수 있는 개수나 날짜 범위를 확인해 주세요.':'변경을 저장하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
-export function FlowProvider({store,owner,base,transport,refresh,children,publishing=true,preview=false}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode;
+export function FlowProvider({store,owner,base,transport,refresh,children,publishing=true,preview=false,links=false}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode;
   /** false: the preview account's private drafts only (no public Flow pages); the publish button stays closed. */
   publishing?:boolean;
+  /** Flow 링크로 보내기 1단계 (12/5): true only where a link opens without signing in (app/alpha/tu/page.tsx flowLinks);
+   *  false keeps the send sheet's '곧 열려요' exactly as before. */
+  links?:boolean;
   /** today-v4 preview account: the Flow sheet takes the app's light/dark tokens, a ✕ at the top and a pinned 초안 저장. */
   preview?:boolean}){
   const [state,setState]=useState<FlowState|null>(null),[screen,setScreen]=useState<FlowScreen|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -183,9 +188,43 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       if(!item)return {ok:false,message:'가져온 Flow를 찾지 못했어요. 잠시 뒤 다시 해 주세요.'};
       return result({kind:'import.anchor',importId:item.id,base:item.seq,anchor,today});
     }
+    // Flow 링크로 보내기 1단계 (12/5): the send sheet's link, through the same Flow requests (link.create, flow.withdraw).
+    const linkOf=(f:OwnedFlow):FlowLink|null=>f.link&&!f.archived&&f.published
+      ?{flowId:f.id,path:publicFlowPath(base,f.id),title:f.published.title,steps:f.published.steps.length}:null;
+    const linkIn=(value:FlowState|null|undefined,sourceId:string)=>{
+      if(!value)return undefined;
+      for(const f of value.flows){const l=f.folderId===sourceId?linkOf(f):null;if(l)return l;}
+      return null;
+    };
+    async function createLink(sourceId:string,draft:FlowDraft|FlowDraftV14):Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>{
+      if(!snapshot.current)await load();
+      if(!snapshot.current)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
+      const known=linkIn(snapshot.current,sourceId);
+      if(known)return {ok:true,link:known};
+      const reply=await sendReply({kind:'link.create',sourceId,draft},true);
+      if(!reply)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
+      if(!reply.ok){
+        // Another device made one first: show that one.
+        if(reply.reason==='link-exists'){await load();const other=linkIn(snapshot.current,sourceId);if(other)return {ok:true,link:other};}
+        if(/stale|conflict|base|epoch/.test(reply.reason))void load();
+        return {ok:false,message:reply.reason==='unsent'?'이 기기의 글을 먼저 저장해야 해요. 저장 상태를 확인해 주세요.':'링크를 만들지 못했어요. '+reason(reply.reason)};
+      }
+      const made=reply.value.flows.find(f=>f.id===reply.value.flowId);
+      const link=made?linkOf(made):null;
+      return link?{ok:true,link}:{ok:false,message:'링크를 만들었지만 목록을 읽지 못했어요. 시트를 다시 열어 주세요.'};
+    }
+    async function withdrawLink(flowId:string):Promise<FlowResult>{
+      if(!snapshot.current)await load();
+      const f=snapshot.current?.flows.find(f=>f.id===flowId);
+      if(!f?.link)return {ok:false,message:'링크를 찾지 못했어요. 시트를 다시 열어 주세요.'};
+      if(f.archived)return {ok:true,clamped:0};
+      return result({kind:'flow.withdraw',flowId,base:f.seq});
+    }
+    const flowLinks:FlowLinks|undefined=links?{find:sourceId=>linkIn(state,sourceId),load:()=>void load(),create:createLink,withdraw:withdrawLink}:undefined;
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
-      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft,publishing,publish,shiftAnchor};
-  },[state,imports,store,transport,refresh,load,base,publishing]);
+      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft,publishing,publish,shiftAnchor,
+      ...(flowLinks?{links:flowLinks}:{})};
+  },[state,imports,store,transport,refresh,load,base,publishing,links]);
   // 공개 Flow → 내 FlowMe (총괄 11/24): a put the public page kept goes in here once (public-put-receive.ts). The first
   // load holds only this key check (the string is PUBLIC_PUT_KEY of flow/public-put.ts; public-put.test.ts checks); the
   // receiver, its checks and the plan engine load only when one is kept.

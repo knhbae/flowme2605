@@ -5,7 +5,7 @@ import { TuApp } from '@/components/flow/task-unit/TuApp';
 // G-02: the dev-only bench through its lazy wrapper (not on the /alpha first load).
 import TuBench from '@/components/flow/task-unit/line/bench-lazy';
 import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
-import { approvedPublicRoute } from '@/components/flow/task-unit/flow-public/route';
+import { allowsPublicFixture, approvedPublicRoute } from '@/components/flow/task-unit/flow-public/route';
 import { allowsBenchHeaders } from './bench-request';
 import { OldScreenProvider } from '@/components/flow/task-unit/old-screen';
 import { oldScreenClosed } from '@/lib/flow/task-unit/alpha-routes';
@@ -30,6 +30,7 @@ export default async function TuPage({searchParams}: {searchParams:Promise<Recor
     if (allowsBenchHeaders(await headers())) return <TuBench count={Number(bench)} />;
   }
   return <OldScreenProvider closed={oldScreenClosed(process.env)}>
-    <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}/>
+    <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}
+      flowLinks={approvedPublicRoute(process.env)||allowsPublicFixture(process.env)}/>
   </OldScreenProvider>;
 }

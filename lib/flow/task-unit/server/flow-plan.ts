@@ -2,7 +2,7 @@ import {addDays} from '../compute/dates';
 import {randomUUID} from 'node:crypto';
 import type {FlowWrite} from '../flow/api';
 import {isV14Draft,type FlowDraft,type FlowDraftV14,type FlowPublic,type TakeChoiceV14} from '../flow/types';
-import {blankRows,demand,draftOf,nextExt,type Plan,type Snapshot,type Version} from './flow-state';
+import {blankRows,demand,draftOf,linkVersion,nextExt,withdrawnHead,type FlowHead,type Plan,type Snapshot,type Version} from './flow-state';
 import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
 import {choiceFitsDraft,validDraft,validDraftV14} from './flow-wire';
@@ -36,6 +36,33 @@ function keepsV14(was:Version|undefined,d:FlowDraft|FlowDraftV14):boolean{
   return isV14Draft(d)&&(!defs(old)||defs(d as FlowDraftV14));
 }
 
+/** What a draft passes before it goes public (flow.publish checks a stored draft the same way). */
+function publishable(d:FlowDraft|FlowDraftV14):boolean{
+  return isSourceKind(d.source?.kind)&&!!d.title.trim()&&d.steps.length>0&&d.steps.every(s=>!!s.title.trim())
+    &&(d.source.kind==='mine'||!!d.source.label.trim()&&!!d.source.url.trim());
+}
+const liveLink=(s:Snapshot,h:FlowHead)=>!h.archived&&linkVersion(s.versions.find(v=>v.flow_id===h.id&&v.id===h.current_version_id));
+/**
+ * Flow 링크로 보내기 1단계 (12/5; FLOW-WRITE-SEND-PLAN-v2 §2-2 원칙 3·4, §6-2 DB-1): the send sheet's draft becomes a new
+ * Flow, published at once and unlisted (ext.visibility, never in the public projection). Fixed as sent: later edits of the
+ * folder never reach it and no new 판 goes on it ('link-fixed'). One live link per folder or task ('link-exists': the sheet
+ * shows that one and its [링크 끄기]); once it is off, a new link is a new Flow with a new address.
+ */
+function planLink(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.create'}>,stamp:string):Plan{
+  demand(validDraft(r.draft)||validDraftV14(r.draft)&&v14KeysFit(r.draft),'invalid');
+  demand(s.folders.some(f=>f.id===r.sourceId&&!f.deleted_at)||s.tasks.some(t=>t.id===r.sourceId&&!t.deleted_at),'folder-missing');
+  demand(publishable(r.draft),'source-required');
+  demand(!s.heads.some(h=>h.source_folder_id===r.sourceId&&liveLink(s,h)),'link-exists');
+  const d=r.draft,flowId='flow-'+randomUUID(),versionId='fver-'+randomUUID();
+  p.rows.versions.push({id:versionId,flow_id:flowId,number:1,status:'published',title:d.title,summary:d.summary,anchor:d.anchor,
+    source:cleanSource(d.source),author_label:d.authorLabel,steps:d.steps,ext:{...nextExt(undefined,d),visibility:'unlisted'},
+    seq:++p.to,created_at:stamp,published_at:stamp});
+  p.rows.heads.push({id:flowId,source_folder_id:r.sourceId,current_version_id:versionId,archived:false,derived_from:null,
+    seq:++p.to,created_at:stamp,updated_at:stamp});
+  p.outcome.flowId=flowId;p.outcome.versionId=versionId;
+  return p;
+}
+
 export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
   demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
   const stamp=new Date(now).toISOString();
@@ -60,8 +87,15 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     else editImport(s,p,i,r,stamp);
     return p;
   }
+  if(r.kind==='link.create')return planLink(s,p,r,stamp);
   const h0=s.heads.find(h=>h.id===r.flowId);
   if(r.kind!=='draft.create'||r.flowId){demand(h0,'not-found');demand(h0.seq===r.base,'stale');}
+  // Flow 링크로 보내기 1단계 (12/5), one rule for every Flow: a withdrawn address never opens again and a link's 판 is fixed.
+  // A new 판 of either starts a new Flow (draft.create without flowId), so it gets a new address.
+  if(h0&&(r.kind==='draft.create'||r.kind==='flow.publish')){
+    demand(!withdrawnHead(h0),'withdrawn');
+    demand(!linkVersion(s.versions.find(v=>v.flow_id===h0.id&&v.id===h0.current_version_id)),'link-fixed');
+  }
   const h=h0?{...h0}:{id:'flow-'+randomUUID(),source_folder_id:'',current_version_id:null,archived:false,derived_from:null,
     seq:0,created_at:stamp,updated_at:stamp};
   const versions=s.versions.filter(v=>v.flow_id===h.id);

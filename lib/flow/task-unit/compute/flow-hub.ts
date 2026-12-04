@@ -64,7 +64,8 @@ export function flowEntrySubtitle(exampleCount: number, myFlowCount: number): st
 
 /** Active Flow draft payload for an OwnedFlow row (excludes archived flows and empty rows). */
 export function serverFlowDraft(flow: OwnedFlow): { data: FlowDraft; savedAt: string | null } | null {
-  if (flow.archived) return null;
+  // Flow 링크로 보내기 1단계 (12/5): a link is not one of "내 Flow" (its 판 is fixed; it lives in the send sheet).
+  if (flow.archived || flow.link) return null;
   if (flow.draft) return { data: flow.draft, savedAt: flow.draft.savedAt ?? null };
   if (flow.published) return { data: flow.published, savedAt: flow.published.publishedAt ?? null };
   return null;

@@ -1089,3 +1089,68 @@
   line-height: 18px;
   color: var(--v4-ink2);
 }
+
+/* ---------- Flow 링크로 보내기 1단계 (mockup flow-write-send-v2 ⑥ 링크 완료 시트) ---------- */
+.lnkb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 8px;
+  background: var(--v4-field);
+  margin: 4px 0 12px;
+}
+
+.lnkUrl {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--v4-ink);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.lnkb > .btn {
+  flex: none;
+}
+
+.il {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--v4-ink);
+}
+
+.il > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--v4-flow-ink);
+}
+
+.il small {
+  display: block;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--v4-ink2);
+}
+
+.btnDanger {
+  color: var(--v4-red);
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+.offAsk {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--v4-ink);
+}

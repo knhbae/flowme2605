@@ -11,7 +11,27 @@ export type Version={id:string;flow_id:string;number:number;status:'draft'|'publ
 /** A version's ext (tu_flow_versions_v1.ext): {} before 20261124100000; since then the plan text and page words when the
  *  draft has them; since Flow 보내기 F3 (12/4) also a v1.4 draft's 이정표 (`anchors`) and 묶음 (`sections`). The public
  *  projection (flowme_private.tu_flow_project_v1, 20261204100000) names these four keys and nothing else. */
-export type VersionExt={planText?:string;page?:FlowPage;anchors?:FlowAnchorDef[];sections?:FlowSectionDef[]};
+export type VersionExt={planText?:string;page?:FlowPage;anchors?:FlowAnchorDef[];sections?:FlowSectionDef[];
+  /** Flow 링크로 보내기 1단계 (12/5, 20261205120000): a version made by link.create. Never part of the draft (versionExt
+   *  leaves it out) and never in the public projection (it names the four keys above). */
+  visibility?:'unlisted'};
+/** A head whose current version was sent as a link: its 판 is fixed. */
+export const linkVersion=(v:Pick<Version,'ext'>|undefined)=>v?.ext?.visibility==='unlisted';
+/** A Flow taken down (flow.withdraw): its address never opens again. A new 판 or a new link is a new Flow. */
+export const withdrawnHead=(h:Pick<FlowHead,'archived'|'current_version_id'>|undefined)=>!!h&&h.archived&&!!h.current_version_id;
+/**
+ * The one rule the database keeps too (flowme_private.tu_flow_publish_v1, 20261205120000): a plan may not reopen a withdrawn
+ * Flow or move its current version, and may not move the current version of a link. null: the plan keeps both.
+ */
+export function fixedHeadRefusal(heads:readonly FlowHead[],versions:readonly Version[],next:readonly FlowHead[]):'withdrawn'|'link-fixed'|null{
+  for(const r of next){
+    const h=heads.find(h=>h.id===r.id);
+    if(!h)continue;
+    if(withdrawnHead(h)&&(!r.archived||r.current_version_id!==h.current_version_id))return 'withdrawn';
+    if(linkVersion(versions.find(v=>v.flow_id===h.id&&v.id===h.current_version_id))&&r.current_version_id!==h.current_version_id)return 'link-fixed';
+  }
+  return null;
+}
 type ExtSource=Pick<FlowDraft,'planText'|'page'>&{anchors?:unknown;sections?:unknown};
 // Allowlist, key by key (the request was checked by validDraftV14): an 이정표 is {key, label, base?}, a 묶음
 // {key, label, anchorKey}; nothing else of them is stored.
@@ -62,9 +82,9 @@ export function publicVersion(v:Version|undefined):FlowPublic|null{
 export function importPlacedV14(flow:FlowPublic):boolean{return !placesAsProjection(flow as unknown as FlowDraftV14);}
 export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
   const flows=s.heads.map(h=>{
-    const v=s.versions.find(v=>v.flow_id===h.id&&v.status==='draft');
-    return {id:h.id,folderId:h.source_folder_id,seq:h.seq,archived:h.archived,published:publicVersion(s.versions.find(v=>v.id===h.current_version_id)),
-      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null};
+    const v=s.versions.find(v=>v.flow_id===h.id&&v.status==='draft'),current=s.versions.find(v=>v.id===h.current_version_id);
+    return {id:h.id,folderId:h.source_folder_id,seq:h.seq,archived:h.archived,published:publicVersion(current),
+      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null,...(linkVersion(current)?{link:true as const}:{})};
   }).filter(h=>h.draft||h.published);
   const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)||validPublicV14(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
     versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at,

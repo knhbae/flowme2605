@@ -395,7 +395,7 @@ export function FoldersView(props:Props) {
   },[setFoldersVisible]);
   const imports=flows?.imports;
   const owned=flows?.state?.flows;
-  const publishedFolders=useMemo(()=>new Set(owned?.filter(flow=>flow.published&&!flow.archived).map(flow=>flow.folderId)),[owned]);
+  const publishedFolders=useMemo(()=>new Set(owned?.filter(flow=>flow.published&&!flow.archived&&!flow.link).map(flow=>flow.folderId)),[owned]);
   const libraryLabel=owned?.some(flow=>flow.draft||flow.published)?'내가 낸 Flow':
     imports?.some(item=>item.undone)?'가져오기 취소한 Flow':null;
   const currentFolder=useRef(selected);currentFolder.current=selected;
