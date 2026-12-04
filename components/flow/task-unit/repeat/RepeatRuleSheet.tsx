@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { addDays, endOfMonth, isTuDate, localToday, startOfWeek, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuGoal } from '../../../../lib/flow/task-unit/model/goal';
@@ -21,7 +21,8 @@ import {
   repeatUnit,
   ruleLabel,
 } from '../../../../lib/flow/task-unit/repeat/engine';
-import { LUNAR_WRITE } from '../../../../lib/flow/task-unit/repeat/lunar';
+import { LUNAR_WRITE, isLunarRule, lunarAvailable, resolveLunarDay, type LunarRule } from '../../../../lib/flow/task-unit/repeat/lunar';
+import { loadLunar, onLunarLoaded } from '../../../../lib/flow/task-unit/repeat/lunar-loader';
 import { useSheetClose } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
 import styles from './RepeatRuleSheet.module.css';
@@ -49,7 +50,7 @@ const INTERVAL_UNITS: readonly ['daily' | 'weekly' | 'monthly', string, string][
   ['monthly', '몇 달마다', '개월마다'],
 ];
 
-export type RepeatSheetView = 'main' | 'yearly-multi' | 'weekly-count' | 'pause';
+export type RepeatSheetView = 'main' | 'yearly-multi' | 'weekly-count' | 'lunar' | 'pause';
 
 export type RepeatPauseContext = {
   repeat: TuRepeat;
@@ -95,6 +96,70 @@ function fmtFullDay(day: string): string {
   return `${day.slice(0, 4)}년 ${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일 (${wd})`;
 }
 
+function fmtLunarSolarDay(day: string): string {
+  const wd = WEEKDAYS[weekday(day) - 1];
+  return `${Number(day.slice(0, 4))}년 ${Number(day.slice(5, 7))}월 ${Number(day.slice(8))}일 ${wd}`;
+}
+
+export function buildLunarRule(month: number, monthDay: number, leap: boolean): LunarRule {
+  const m = Math.max(1, Math.min(12, Math.round(month)));
+  const d = Math.max(1, Math.min(30, Math.round(monthDay)));
+  return leap
+    ? { freq: 'yearly', calendar: 'lunar', month: m, month_day: d, leap: true }
+    : { freq: 'yearly', calendar: 'lunar', month: m, month_day: d };
+}
+
+export type LunarPreviewItem = {
+  lunarYear: number;
+  date: string;
+  clamped: boolean;
+  fallbackNormal: boolean;
+  label: string;
+};
+
+export type LunarPreviewResult =
+  | { status: 'loading' }
+  | { status: 'ready'; items: LunarPreviewItem[]; hasUnsupported: boolean };
+
+/** 앞으로 count년(기본 3년)치 음력→양력 미리 보기. */
+export function buildLunarPreview(
+  lunarRule: Pick<LunarRule, 'month' | 'month_day' | 'leap'>,
+  fromDay: string,
+  count = 3,
+): LunarPreviewResult {
+  if (!isTuDate(fromDay) || count < 1) return { status: 'ready', items: [], hasUnsupported: false };
+  const baseYear = Number(fromDay.slice(0, 4));
+  const items: LunarPreviewItem[] = [];
+  let hasUnsupported = false;
+  for (let y = baseYear - 1; items.length < count && y <= baseYear + count + 1; y++) {
+    const resolved = resolveLunarDay(lunarRule, y);
+    if (resolved.kind === 'not-loaded') return { status: 'loading' };
+    if (resolved.kind === 'unsupported') {
+      if (y >= baseYear) {
+        hasUnsupported = true;
+        break;
+      }
+      continue;
+    }
+    if (resolved.date < fromDay) continue;
+    if (items.length > 0 && items[items.length - 1].date === resolved.date) continue;
+    const clamped = lunarRule.month_day === 30 && resolved.day === 29;
+    const fallbackNormal = lunarRule.leap === true && !resolved.leap;
+    const notes: string[] = [];
+    if (clamped) notes.push('(29일)');
+    if (fallbackNormal) notes.push('(평달)');
+    const base = fmtLunarSolarDay(resolved.date);
+    items.push({
+      lunarYear: y,
+      date: resolved.date,
+      clamped,
+      fallbackNormal,
+      label: notes.length ? `${base} ${notes.join(' ')}` : base,
+    });
+  }
+  return { status: 'ready', items, hasUnsupported };
+}
+
 function nthWeekOf(day: string): number {
   return Math.min(5, Math.floor((Number(day.slice(8)) - 1) / 7) + 1);
 }
@@ -136,14 +201,21 @@ export function RepeatRuleSheet({
   showExtras = true,
   forwardEdit = false,
   sourceSeries,
-  initialView = 'main',
+  initialView,
   initialMoreOpen = false,
   pauseContext,
 }: RepeatRuleSheetProps) {
   const box = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [view, setView] = useState<RepeatSheetView>(initialView === 'pause' && !pauseContext ? 'main' : initialView);
+  const resolvedInitialView: RepeatSheetView = initialView
+    ? initialView === 'pause' && !pauseContext
+      ? 'main'
+      : initialView
+    : isLunarRule(draft.rule)
+      ? 'lunar'
+      : 'main';
+  const [view, setView] = useState<RepeatSheetView>(resolvedInitialView);
   const [rule, setRule] = useState<TuRepeatRule>(draft.rule);
   const [mode, setMode] = useState<'calendar' | 'interval'>(draft.rule.interval ? 'interval' : 'calendar');
   const [ends, setEnds] = useState<TuRepeatEnd>(draft.ends);
@@ -158,13 +230,32 @@ export function RepeatRuleSheet({
         !draft.rule.interval &&
           ((draft.rule.freq === 'monthly' && (Boolean(draft.rule.nth) || Boolean(draft.rule.period_only))) ||
             (draft.rule.freq === 'weekly' && Boolean(draft.rule.period_only)) ||
-            (draft.rule.freq === 'yearly' && Boolean(draft.rule.months?.length))),
+            (draft.rule.freq === 'yearly' && Boolean(draft.rule.months?.length)) ||
+            isLunarRule(draft.rule)),
       ),
   );
 
   const currentDay = isTuDate(start) ? start : minDay;
   const currentDom = Number(currentDay.slice(8));
   const currentMonth = Number(currentDay.slice(5, 7));
+
+  // Lunar sub-view controls (S3b)
+  const [lunarMonth, setLunarMonth] = useState<number>(() => (isLunarRule(draft.rule) ? draft.rule.month : currentMonth));
+  const [lunarDay, setLunarDay] = useState<number>(() => (isLunarRule(draft.rule) ? draft.rule.month_day : Math.min(currentDom, 30)));
+  const [lunarLeap, setLunarLeap] = useState<boolean>(() => (isLunarRule(draft.rule) ? Boolean(draft.rule.leap) : false));
+  const [lunarTick, setLunarTick] = useState(0);
+
+  useEffect(() => {
+    if (view !== 'lunar' && !isLunarRule(rule)) return;
+    const off = onLunarLoaded(() => setLunarTick(t => t + 1));
+    if (!lunarAvailable()) {
+      void loadLunar().then(
+        () => setLunarTick(t => t + 1),
+        () => {},
+      );
+    }
+    return off;
+  }, [view, rule]);
 
   // Interval draft controls
   const [ivUnit, setIvUnit] = useState<'daily' | 'weekly' | 'monthly'>(() => initialIntervalUnit(draft.rule));
@@ -298,6 +389,23 @@ export function RepeatRuleSheet({
     setView('main');
   }
 
+  function openLunar() {
+    if (!LUNAR_WRITE) return;
+    if (isLunarRule(rule)) {
+      setLunarMonth(rule.month);
+      setLunarDay(rule.month_day);
+      setLunarLeap(Boolean(rule.leap));
+    }
+    setError('');
+    setView('lunar');
+    if (!lunarAvailable()) {
+      void loadLunar().then(
+        () => setLunarTick(t => t + 1),
+        () => {},
+      );
+    }
+  }
+
   function onStartChange(nextStart: string) {
     setStart(nextStart);
     if (mode === 'interval' && isTuDate(nextStart)) {
@@ -350,19 +458,27 @@ export function RepeatRuleSheet({
     () => (multiMonths.length ? previewNextOccurrences({ rule: multiPreviewRule, start_date: currentDay, ends: { kind: 'none' } }, 3) : []),
     [multiMonths.length, multiPreviewRule, currentDay],
   );
+  const lunarDraftRule = useMemo(() => buildLunarRule(lunarMonth, lunarDay, lunarLeap), [lunarMonth, lunarDay, lunarLeap]);
+  const lunarPreview = useMemo(
+    () => (view === 'lunar' ? buildLunarPreview(lunarDraftRule, currentDay, 3) : null),
+    [view, lunarDraftRule, currentDay, lunarTick],
+  );
+  const mainLunarPreview = useMemo(
+    () => (isLunarRule(rule) ? buildLunarPreview(rule, currentDay, 3) : null),
+    [rule, currentDay, lunarTick],
+  );
   const pausePlan = useMemo(
     () => (pauseContext ? planPausePeriod(pauseContext.repeat, pauseContext.occurrences, pauseFrom, pauseTo, pauseToday) : null),
     [pauseContext, pauseFrom, pauseTo, pauseToday],
   );
 
-  async function submitMain(e: FormEvent) {
-    e.preventDefault();
+  async function commitRule(nextRule: TuRepeatRule) {
     if (busy) return;
     if (!isTuDate(start) || start < minDay) {
       setError('시작할 날짜를 확인해 주세요.');
       return;
     }
-    const minUntil = forwardEdit && rule.period_only ? effectivePeriodStart : start;
+    const minUntil = forwardEdit && nextRule.period_only ? effectivePeriodStart : start;
     if (ends.kind === 'until' && (!isTuDate(ends.date) || ends.date < minUntil)) {
       setError('마지막 날은 시작하는 날부터 고를 수 있어요.');
       return;
@@ -372,7 +488,7 @@ export function RepeatRuleSheet({
       return;
     }
     const nextGoal =
-      rule.freq === 'weekly' && rule.period_only
+      nextRule.freq === 'weekly' && nextRule.period_only
         ? goal ?? { target: weeklyTarget, unit: '회' }
         : goal;
     setBusy(true);
@@ -380,10 +496,10 @@ export function RepeatRuleSheet({
     try {
       await save({
         ...draft,
-        rule,
+        rule: nextRule,
         ends,
         start_date: start,
-        time: repeatUnit(rule) === 'day' ? time || null : null,
+        time: repeatUnit(nextRule) === 'day' ? time || null : null,
         notify_off: notifyOff,
         checklist: items.filter(item => item.title.trim()),
         ...(nextGoal !== undefined ? { goal: nextGoal } : {}),
@@ -393,6 +509,16 @@ export function RepeatRuleSheet({
       setError(err instanceof Error ? err.message : '반복을 저장하지 못했어요.');
       setBusy(false);
     }
+  }
+
+  async function submitMain(e: FormEvent) {
+    e.preventDefault();
+    await commitRule(rule);
+  }
+
+  async function submitLunar(e: FormEvent) {
+    e.preventDefault();
+    await commitRule(lunarDraftRule);
   }
 
   async function submitPause() {
@@ -419,9 +545,11 @@ export function RepeatRuleSheet({
       ? '매년 여러 달'
       : view === 'weekly-count'
         ? '주 몇 번'
-        : view === 'pause'
-          ? '쉬는 기간'
-          : '반복';
+        : view === 'lunar'
+          ? '음력 날짜'
+          : view === 'pause'
+            ? '쉬는 기간'
+            : '반복';
 
   return sheetPortal(
     <div
@@ -676,6 +804,15 @@ export function RepeatRuleSheet({
                     </div>
                   )}
 
+                  {isLunarRule(rule) && (
+                    <div className={styles.summaryRow} data-v4-repeat-lunar-summary="">
+                      <span>{ruleLabel(rule)}</span>
+                      <button type="button" className={styles.linkBtn} onClick={openLunar}>
+                        바꾸기
+                      </button>
+                    </div>
+                  )}
+
                   {/* 더 보기 › */}
                   <div className={styles.group}>
                     <button
@@ -738,11 +875,13 @@ export function RepeatRuleSheet({
                           type="button"
                           className={styles.moreRow}
                           disabled={!LUNAR_WRITE}
+                          aria-pressed={isLunarRule(rule)}
                           data-v4-repeat-more-item="lunar"
                           data-v4-repeat-lunar={LUNAR_WRITE ? 'ready' : 'soon'}
+                          onClick={openLunar}
                         >
                           <span>음력 날짜</span>
-                          {!LUNAR_WRITE && <span className={styles.soonBadge}>곧 열려요</span>}
+                          {LUNAR_WRITE ? <span aria-hidden="true">›</span> : <span className={styles.soonBadge}>곧 열려요</span>}
                         </button>
                       </div>
                     )}
@@ -969,6 +1108,28 @@ export function RepeatRuleSheet({
                     ) : null}
                     <p className={styles.note}>끝내면 그날부터 {ruleLabel(rule)} 다음 날이 잡혀요.</p>
                   </>
+                ) : mainLunarPreview ? (
+                  mainLunarPreview.status === 'loading' ? (
+                    <p className={styles.note} data-v4-repeat-lunar-loading="">불러오는 중</p>
+                  ) : (
+                    <>
+                      {mainLunarPreview.items.length > 0 && (
+                        <ul className={styles.previewDates}>
+                          {mainLunarPreview.items.map(item => (
+                            <li key={item.date} className={styles.previewChip}>
+                              {item.label}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {mainLunarPreview.hasUnsupported && (
+                        <p className={styles.note} data-v4-repeat-lunar-unsupported="">2050년까지만 계산해요</p>
+                      )}
+                      {mainLunarPreview.items.length === 0 && !mainLunarPreview.hasUnsupported && (
+                        <p className={styles.note}>예정된 날짜가 없어요.</p>
+                      )}
+                    </>
+                  )
                 ) : previewDates.length > 0 ? (
                   <ul className={styles.previewDates}>
                     {previewDates.map(d => (
@@ -1243,6 +1404,188 @@ export function RepeatRuleSheet({
               </button>
             </footer>
           </div>
+        )}
+
+        {/* ⑤ 음력 날짜 (S3b) */}
+        {view === 'lunar' && (
+          <form className={styles.form} onSubmit={submitLunar}>
+            <div className={styles.sbody} data-v4-repeat-lunar-view="">
+              {draft.title && <p className={styles.source}>{draft.title}</p>}
+
+              <div className={styles.group}>
+                <span className={styles.label}>매년 음력</span>
+                <div className={styles.fieldRow}>
+                  <label className={styles.field}>
+                    월
+                    <select
+                      className={styles.select}
+                      aria-label="음력 월"
+                      data-v4-lunar-month=""
+                      value={lunarMonth}
+                      onChange={e => setLunarMonth(Number(e.target.value))}
+                    >
+                      {Array.from({ length: 12 }, (_, i) => (
+                        <option key={i + 1} value={i + 1}>
+                          {i + 1}월
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className={styles.field}>
+                    일
+                    <select
+                      className={styles.select}
+                      aria-label="음력 일"
+                      data-v4-lunar-day=""
+                      value={lunarDay}
+                      onChange={e => setLunarDay(Number(e.target.value))}
+                    >
+                      {Array.from({ length: 30 }, (_, i) => (
+                        <option key={i + 1} value={i + 1}>
+                          {i + 1}일
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div className={styles.switchRow}>
+                <div className={styles.switchText}>
+                  <span>윤달 날짜예요</span>
+                  <small className={styles.switchSub}>윤달이 없는 해에는 평달 같은 날에 나와요.</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={lunarLeap}
+                  aria-label="윤달 날짜예요"
+                  className={styles.switchBtn}
+                  data-v4-lunar-leap=""
+                  onClick={() => setLunarLeap(v => !v)}
+                >
+                  <span className={styles.switchTrack} aria-hidden="true">
+                    <i className={styles.switchKnob} />
+                  </span>
+                </button>
+              </div>
+
+              <div className={styles.preview} data-v4-repeat-lunar-preview="">
+                <div className={styles.previewHead}>
+                  <span>앞으로 3년 미리 보기</span>
+                  <span className={styles.previewRule} data-v4-lunar-rule-label="">
+                    {ruleLabel(lunarDraftRule)}
+                  </span>
+                </div>
+                {!lunarPreview || lunarPreview.status === 'loading' ? (
+                  <p className={styles.note} data-v4-repeat-lunar-loading="">
+                    불러오는 중
+                  </p>
+                ) : (
+                  <>
+                    {lunarPreview.items.length > 0 && (
+                      <ul className={styles.previewDates} data-v4-lunar-preview-list="">
+                        {lunarPreview.items.map(item => (
+                          <li key={item.date} className={styles.previewChip} data-v4-lunar-preview-date={item.date}>
+                            {item.label}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {lunarPreview.hasUnsupported && (
+                      <p className={styles.note} data-v4-repeat-lunar-unsupported="">
+                        2050년까지만 계산해요
+                      </p>
+                    )}
+                  </>
+                )}
+                <p className={styles.note}>30일이 없는 작은달에는 29일에 나와요.</p>
+              </div>
+
+              <div className={styles.group}>
+                <span className={styles.label}>언제까지</span>
+                <div className={`${styles.seg} ${styles.seg3}`} role="group" aria-label="언제까지" data-v4-repeat-ends={ends.kind}>
+                  <button
+                    type="button"
+                    className={styles.segBtn}
+                    aria-pressed={ends.kind === 'none'}
+                    onClick={() => setEnds({ kind: 'none' })}
+                  >
+                    끝 없음
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.segBtn}
+                    aria-pressed={ends.kind === 'until'}
+                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: addDays(currentDay, 365) })}
+                  >
+                    날짜까지
+                  </button>
+                  <button
+                    type="button"
+                    className={styles.segBtn}
+                    aria-pressed={ends.kind === 'count'}
+                    onClick={() => setEnds(ends.kind === 'count' ? ends : { kind: 'count', count: 10 })}
+                  >
+                    몇 번
+                  </button>
+                </div>
+
+                {ends.kind === 'until' && (
+                  <label className={styles.field}>
+                    마지막 날
+                    <input
+                      className={styles.input}
+                      type="date"
+                      required
+                      value={ends.date}
+                      min={start}
+                      onChange={e => setEnds({ kind: 'until', date: e.target.value })}
+                    />
+                  </label>
+                )}
+
+                {ends.kind === 'count' && (
+                  <div className={styles.stepper}>
+                    <button
+                      type="button"
+                      className={styles.stepBtn}
+                      aria-label="횟수 줄이기"
+                      disabled={ends.count <= 1}
+                      onClick={() => setEnds({ kind: 'count', count: Math.max(1, ends.count - 1) })}
+                    >
+                      −
+                    </button>
+                    <span className={styles.stepVal} data-v4-repeat-end-count="">
+                      {ends.count}번
+                    </span>
+                    <button
+                      type="button"
+                      className={styles.stepBtn}
+                      aria-label="횟수 늘리기"
+                      onClick={() => setEnds({ kind: 'count', count: ends.count + 1 })}
+                    >
+                      +
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {error && (
+                <p className={styles.err} role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+            <footer className={styles.sfoot}>
+              <button type="button" className={styles.cancelBtn} disabled={busy} onClick={safeClose}>
+                취소
+              </button>
+              <button type="submit" className={styles.saveBtn} disabled={busy} data-v4-repeat-lunar-save="">
+                저장
+              </button>
+            </footer>
+          </form>
         )}
 
         {/* ⑥ 쉬는 기간 */}

@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { HOLIDAY_RANGE_LABEL, holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
 import {
   calendarDayEmpty, calendarDraftPending, calendarFolded, calendarSavedNotice, calendarWriteLabel, calendarWritePlaceholder, dayMark, periodLabels,
   weekOf, yearMonthLabel, yearMonths,
@@ -134,13 +135,18 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   function cell(date: string) {
     const rows = rowsByDay.get(date) ?? [], mark = dayMark(rows, index.due.has(date));
     const other = date.slice(0, 7) !== day.slice(0, 7);
+    const wd = weekday(date);
+    const holiday = other ? null : holidayName(date);
+    const tone = other ? undefined : holiday ? 'hol' : wd === 7 ? 'sun' : wd === 6 ? 'sat' : undefined;
     return <button type="button" key={date} data-tu-calendar-date={date} data-other={other} data-past={!other && date < today}
-      data-we={weekday(date) >= 6} aria-current={date === today ? 'date' : undefined} aria-pressed={day === date} tabIndex={day === date ? 0 : -1}
-      aria-label={groupTitle('day', date) + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.due ? ' · 마감' : '')}
+      data-we={wd >= 6} data-weekday={wd} data-day-tone={tone} data-holiday={holiday ? 'true' : undefined}
+      aria-current={date === today ? 'date' : undefined} aria-pressed={day === date} tabIndex={day === date ? 0 : -1}
+      aria-label={groupTitle('day', date) + (holiday ? ' · ' + holiday : '') + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.due ? ' · 마감' : '')}
       // Phone (5번): the press keeps focus on the line being written, so pick() saves it to its own day and says so.
       onPointerDown={phone ? event => event.preventDefault() : undefined}
       onClick={() => pick(date)} onKeyDown={event => key(event, date)}>
       <b>{Number(date.slice(8))}</b>
+      {holiday && <span className={cal.holidayName} data-v12-holiday-name="" title={holiday}>{holiday}</span>}
       <span className={cal.marks} aria-hidden="true">{mark.kind === 'open' ? <>{Array.from({ length: mark.count }, (_, i) => <i key={i} className={cal.dot} data-late={mark.late}/>)}
         {mark.faint && <i className={cal.dot} data-faint="" data-v4-repeat-dot=""/>}</> :
         mark.kind === 'done' ? <em className={cal.check}>✓</em> : null}</span>
@@ -156,9 +162,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       title={folder?.title ?? '모든 폴더'} onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
     <span className={cal.nav}>
       {!annual && <button type="button" className={cal.info} aria-label="달력 표시의 뜻" aria-expanded={legend} onClick={() => setLegend(!legend)}><span>i</span></button>}
-      <button type="button" className={cal.today} onClick={() => select(today)}>{annual ? '올해' : '오늘'}</button>
-      <button type="button" aria-label={annual ? '지난해' : '지난달'} onClick={() => select(annual ? (Number(year) - 1) + '-01-01' : shiftMonth(day, -1))}>‹</button>
-      <button type="button" aria-label={annual ? '다음 해' : '다음 달'} onClick={() => select(annual ? (Number(year) + 1) + '-01-01' : shiftMonth(day, 1))}>›</button>
+      <button type="button" className={cal.today + ' ' + cal.navBtn} onClick={() => select(today)}>{annual ? '올해' : '오늘'}</button>
+      <button type="button" className={cal.navBtn} aria-label={annual ? '지난해' : '지난달'} onClick={() => select(annual ? (Number(year) - 1) + '-01-01' : shiftMonth(day, -1))}>‹</button>
+      <button type="button" className={cal.navBtn} aria-label={annual ? '다음 해' : '다음 달'} onClick={() => select(annual ? (Number(year) + 1) + '-01-01' : shiftMonth(day, 1))}>›</button>
     </span></div>;
   const folderSheet = sheet && <div className={styles.overlay} data-v4-scrim="" onClick={() => setSheet(false)}>
     <SheetSection close={() => setSheet(false)} className={styles.sheet + ' ' + v4.menu} role="dialog" aria-modal="true" aria-label="폴더 고르기" data-v4-sheet="menu" onClick={e => e.stopPropagation()}>
@@ -200,7 +206,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   // 2번: a day with only a repeat or a 이번 주·이번 달 task is not empty (phone; the PC head keeps its words).
   const repeatsOn = (rowsByDay.get(day) ?? []).filter(row => row.repeat).length;
   const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock), repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
-  const head = <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{WD[weekday(day) - 1]}</span>
+  const selectedHoliday = holidayName(day);
+  const head = <><span className={v4.dn + (selectedHoliday ? ' ' + cal.holidayHead : '')}>{Number(day.slice(8))}</span><span className={v4.wd + (selectedHoliday ? ' ' + cal.holidayHead : '')} data-wd={weekday(day)}>{WD[weekday(day) - 1]}</span>
+    {selectedHoliday && <span className={cal.holidayChip} data-v12-holiday-chip="">{selectedHoliday}</span>}
     {tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
     {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : empty && <span className={v4.tmpn}>이 날은 비어 있습니다</span>}
     {/* K3: with a folder filter, what is written here goes into that folder. */}
@@ -216,9 +224,10 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       {control}{folderSheet}
       {legend && <div className={cal.legend} role="note"><b>달력 표시의 뜻</b><Keys/></div>}
       <div ref={gridRef} className={cal.grid} data-tu-calendar="month">
-        <div className={cal.weekdays} aria-hidden="true">{WD.split('').map(label => <span key={label}>{label}</span>)}</div>
+        <div className={cal.weekdays} aria-hidden="true">{WD.split('').map((label, idx) => <span key={label} data-day-tone={idx === 5 ? 'sat' : idx === 6 ? 'sun' : undefined}>{label}</span>)}</div>
         <div className={cal.cells}>{(folded ? weekOf(day) : grid).map(cell)}</div>
       </div>
+      <p className={cal.holidayFoot} data-v12-holiday-foot="">{HOLIDAY_RANGE_LABEL}</p>
       {folded && <button type="button" className={cal.unfold} onPointerDown={e => e.preventDefault()} onClick={() => setFull(true)}>달력 전체 보기 ▾</button>}
     </section>
     <div className={cal.dayPanel + ' ' + v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일"
