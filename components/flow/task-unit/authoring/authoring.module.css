@@ -356,6 +356,7 @@
   border-radius: 10px; font-size: .8125rem; font-weight: 700; background: var(--a-field); color: var(--a-ink);
 }
 .myActPri { background: var(--a-accbg); color: var(--a-accd); }
+.myClosed { margin: 6px 0 0; font-size: .75rem; color: var(--a-ink2); line-height: 1.4; }
 .folderPickList { display: flex; flex-direction: column; gap: 6px; }
 .folderPickRow {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;

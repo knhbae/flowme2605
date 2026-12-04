@@ -125,6 +125,39 @@ test('스위치 켜짐, 이미 보낸 링크: 그 링크와 [링크 끄기]가 �
   assert.match(task, /단계 3개를 이 링크로 보냈어요\./);
 });
 
+test('Flow 탭의 링크 상세: 링크로 보냄 · [받는 사람 화면 열기] · [링크 끄기] (확인 한 번), 공개 Flow는 지금 그대로 (Codex next8 r1 P2)', () => {
+  const { FlowManager } = req('./FlowManager') as typeof import('./FlowManager');
+  type Owned = import('../../../../lib/flow/task-unit/flow/api').OwnedFlow;
+  const pub = (id: string, extra: Partial<Owned> = {}): Owned => ({ id, folderId: HOME, seq: 4, archived: false, draft: null,
+    published: { title: '이사 준비', summary: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'first', authorLabel: '', steps: [],
+      flowId: id, versionId: 'fver-' + id.slice(5), number: 1, publishedAt: '2026-12-05T00:00:00Z' }, ...extra });
+  const link = pub(LINK.flowId, { link: true }), off = pub('flow-00000000-0000-4000-8000-00000000c2c2', { link: true, archived: true });
+  const open = pub('flow-00000000-0000-4000-8000-00000000c3c3');
+  const state = { epoch: 1, cursor: 4, flows: [link, off, open], imports: [], folderNames: [], dayCounts: {} };
+  const view = (screen: import('./FlowManager').FlowScreen) => renderToStaticMarkup(React.createElement(FlowManager, {
+    base: '/alpha/f', screen, owner: 'o', call: (async () => { throw Error('unused'); }) as never, store: {} as never, state, today: '2026-12-05',
+    show: () => {}, send: (async () => null) as never, close: () => {}, busy: false, say: () => {}, publishing: false })).replace(/<!-- -->/g, '');
+  const live = view({ kind: 'owned', id: link.id });
+  assert.match(live, /data-flow-link-state="">링크로 보냄</);
+  assert.match(live, new RegExp('<a href="' + LINK.path + '" target="_blank" rel="noopener noreferrer">받는 사람 화면 열기</a>'));
+  assert.match(live, /<button>링크 끄기<\/button>/);
+  assert.doesNotMatch(live, /공개 중|공개 페이지 보기|공개 내리기|새 판으로 다시 내기|공개하기/);
+  const ask = view({ kind: 'withdraw', id: link.id });
+  assert.match(ask, /링크를 끌까요\?/);
+  assert.match(ask, /data-flow-link-off-confirm="">이 주소는 다시 열리지 않아요\. 이미 가져간 사람의 할 일은 그대로 남아요\.</);
+  assert.match(ask, /<button>링크 끄기<\/button><button>취소<\/button>/);
+  assert.doesNotMatch(ask, /공개를 내릴까요|공개 내리기/);
+  const gone = view({ kind: 'owned', id: off.id });
+  assert.match(gone, /data-flow-link-state="">링크 꺼짐</);
+  assert.doesNotMatch(gone, /받는 사람 화면 열기|링크 끄기<\/button>/);
+  // a public Flow: as before
+  const pubView = view({ kind: 'owned', id: open.id });
+  for (const words of ['1판 공개 중', '공개 페이지 보기', '공개 내리기', '새 판으로 다시 내기']) assert.ok(pubView.includes(words), words);
+  // the list
+  const list = view({ kind: 'library' });
+  for (const words of ['이사 준비 · 링크로 보냄', '이사 준비 · 링크 꺼짐', '이사 준비 · 공개 중']) assert.ok(list.includes(words), words);
+});
+
 test('링크로 나가는 것은 시트의 draft뿐 (buildSendPayload), 첫 로드 경계와 CSS 규칙 유지', () => {
   const src = fs.readFileSync(path.join(__dirname, 'FlowSendSheet.tsx'), 'utf8');
   assert.match(src, /links\.create\(sourceId, buildSendPayload\(core\)\.draft\)/);

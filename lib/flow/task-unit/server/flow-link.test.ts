@@ -26,6 +26,8 @@ const noNetwork:typeof fetch=async()=>{throw new Error('Unexpected external requ
 const ON={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_TU_PUBLIC:'enabled',
   FLOWME_TU_MIN_READ:'3',FLOWME_TU_DATES_WRITE:'on'};
 const OFF={...ON,FLOWME_ALPHA_TU_PUBLIC:undefined};
+// 공개 Flow 올리기 (FLOWME_ALPHA_TU_PUBLIC_LISTING, default off)
+const LISTING={FLOWME_ALPHA_TU_PUBLIC_LISTING:'enabled'};
 
 function apply(backend:TuMemoryBackend,who:string,op:TuOp){
   const reply=backend.handle(who,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:0,batchId:newBatchId(),deviceId:newDeviceId(),
@@ -197,31 +199,63 @@ test('개인정보: 링크로 나간 내용에 실제 날짜·끝낸 기록·메
   assert.ok(!JSON.stringify(made.value.flows.find(f=>f.id===made.value.flowId)).includes('unlisted'));
 });
 
-test('같은 규칙을 저장소도 지킨다: 내린 Flow를 다시 열거나 링크의 판을 옮기는 계획은 거절 (DB 20261205120000과 같은 규칙)',()=>{
-  const backend=new TuMemoryBackend([owner]),folder=folderIn(backend);
+test('같은 규칙을 저장소도 지킨다 (링크만): 끈 링크를 다시 열거나 링크의 판을 옮기는 계획은 거절, 내린 공개 Flow는 next7처럼 같은 Flow에 새 판 (DB 20261205120000과 같은 규칙)',()=>{
+  const backend=new TuMemoryBackend([owner]),folder=folderIn(backend),linkFolder=folderIn(backend,owner,'링크 폴더');
   const flow=(body:Record<string,unknown>)=>memoryFlow(backend,owner,{requestId:randomUUID(),epoch:1,...body}) as FlowState;
+  const head=(id:string)=>backend.flowSnapshot(owner).heads.find(h=>h.id===id)!;
   const plain=plainDraft();
+  // A public Flow taken down: a new 판 on the same Flow, as next7 (Codex next8 r1 FIX 1).
   const created=flow({kind:'draft.create',folderId:folder,draft:plain});
-  const published=flow({kind:'flow.publish',flowId:created.flowId,base:created.flows[0].seq,confirmed:true});
-  const withdrawn=flow({kind:'flow.withdraw',flowId:created.flowId,base:published.flows[0].seq});
-  // the plan refuses a new 판 on a withdrawn Flow (as the Flow tab's '새 판으로 다시 내기' did before 12/5)
-  assert.throws(()=>flow({kind:'draft.create',folderId:folder,flowId:created.flowId,base:withdrawn.flows[0].seq,draft:plain}),(e:unknown)=>e instanceof FlowError&&e.message==='withdrawn');
-  // a new Flow for the same folder is fine (new address)
-  const fresh=flow({kind:'draft.create',folderId:folder,draft:plain});
-  assert.notEqual(fresh.flowId,created.flowId);
-  // the store refuses a plan that would reopen it anyway (a bug in the planner)
-  const s=backend.flowSnapshot(owner),h=s.heads.find(h=>h.id===created.flowId)!;
-  const reopen:Plan={from:s.cursor,to:s.cursor+1,epoch:1,rows:{heads:[{...h,archived:false,seq:s.cursor+1}],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]},
-    removedDrafts:[],outcome:{flowId:h.id},publication:null};
+  const a=created.flowId!;
+  flow({kind:'flow.publish',flowId:a,base:head(a).seq,confirmed:true});
+  flow({kind:'flow.withdraw',flowId:a,base:head(a).seq});
+  const again=flow({kind:'draft.create',folderId:folder,flowId:a,base:head(a).seq,draft:plain});
+  assert.equal(again.flowId,a);
+  assert.equal(again.flows.find(f=>f.id===a)?.draft?.number,2);
+  const s=backend.flowSnapshot(owner),h=s.heads.find(h=>h.id===a)!;
+  assert.equal(fixedHeadRefusal(s.heads,s.versions,[{...h,archived:false,current_version_id:'fver-'+randomUUID()}]),null,'a public Flow reopens with a new 판');
+  // A link turned off: the planner refuses a new 판 on it, and the store refuses a plan that would reopen it anyway.
+  const made=flow({kind:'link.create',sourceId:linkFolder,draft:plain}),link=made.flowId!;
+  assert.equal(flow({kind:'draft.create',folderId:linkFolder,draft:plain}).flowId!==link,true,'a new Flow for the same folder is fine (new address)');
+  flow({kind:'flow.withdraw',flowId:link,base:head(link).seq});
+  assert.throws(()=>flow({kind:'draft.create',folderId:linkFolder,flowId:link,base:head(link).seq,draft:plain}),(e:unknown)=>e instanceof FlowError&&e.message==='withdrawn');
+  const s2=backend.flowSnapshot(owner),off=s2.heads.find(h=>h.id===link)!;
+  const reopen:Plan={from:s2.cursor,to:s2.cursor+1,epoch:1,rows:{heads:[{...off,archived:false,seq:s2.cursor+1}],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]},
+    removedDrafts:[],outcome:{flowId:off.id},publication:null};
   assert.throws(()=>backend.commitFlow(owner,reopen,randomUUID(),'0'.repeat(64),'flow.publish'),(e:unknown)=>e instanceof FlowError&&e.message==='withdrawn');
-  assert.equal(fixedHeadRefusal(s.heads,s.versions,[{...h,archived:true}]),null,'staying down is fine');
-  assert.equal(fixedHeadRefusal(s.heads,s.versions,[{...h,current_version_id:null}]),'withdrawn');
-  // a link's current version never moves
-  const link={...h,id:'flow-'+randomUUID(),archived:false};
-  const v={...s.versions.find(v=>v.id===h.current_version_id)!,id:'fver-'+randomUUID(),flow_id:link.id,ext:{visibility:'unlisted' as const}};
-  link.current_version_id=v.id;
-  assert.equal(fixedHeadRefusal([link],[v],[{...link,current_version_id:'fver-'+randomUUID()}]),'link-fixed');
-  assert.equal(fixedHeadRefusal([link],[v],[{...link,archived:true}]),null,'turning a link off is fine');
+  assert.equal(fixedHeadRefusal(s2.heads,s2.versions,[off]),null,'staying off is fine');
+  assert.equal(fixedHeadRefusal(s2.heads,s2.versions,[{...off,current_version_id:null}]),'withdrawn');
+  // A live link's current version never moves; turning it off is fine.
+  const live={...off,id:'flow-'+randomUUID(),archived:false};
+  const v={...s2.versions.find(v=>v.id===off.current_version_id)!,id:'fver-'+randomUUID(),flow_id:live.id};
+  live.current_version_id=v.id;
+  assert.deepEqual(v.ext,{visibility:'unlisted'});
+  assert.equal(fixedHeadRefusal([live],[v],[{...live,current_version_id:'fver-'+randomUUID()}]),'link-fixed');
+  assert.equal(fixedHeadRefusal([live],[v],[{...live,archived:true}]),null,'turning a link off is fine');
+});
+
+test('Codex next8 r1 FIX 1: 내린 공개 Flow에 같은 id로 draft.create → 200, 그 Flow의 2판 (스위치 꺼짐 · 켜짐 · LISTING 켜짐)',async()=>{
+  const plain=plainDraft();
+  for(const env of [OFF,ON,{...ON,...LISTING}]){
+    const backend=new TuMemoryBackend([owner]),folder=folderIn(backend);
+    // switch off is draft-only: the account names the preview (as the QA seed does)
+    (backend as unknown as {accounts:Map<string,{s3:Map<string,unknown>}>}).accounts.get(owner)!.s3.set('preferences:account',
+      {id:'account',settings:{ui_preview:'today-v4'},seq:0,updated_at:new Date().toISOString()});
+    const memo=(body:Record<string,unknown>)=>memoryFlow(backend,owner,{requestId:randomUUID(),epoch:1,...body}) as FlowState;
+    const head=(id:string)=>backend.flowSnapshot(owner).heads.find(h=>h.id===id)!;
+    const a=memo({kind:'draft.create',folderId:folder,draft:plain}).flowId!;
+    memo({kind:'flow.publish',flowId:a,base:head(a).seq,confirmed:true});
+    memo({kind:'flow.withdraw',flowId:a,base:head(a).seq});
+    const r=await client(backend,env)({kind:'draft.create',folderId:folder,flowId:a,base:head(a).seq,draft:plain});
+    const label=env.FLOWME_ALPHA_TU_PUBLIC?('FLOWME_ALPHA_TU_PUBLIC_LISTING' in env?'listing on':'public on'):'off';
+    assert.equal(r.status,200,label+' '+JSON.stringify(r.reply));
+    assert.equal(r.value.flowId,a,label);
+    assert.equal(r.value.flows.find(f=>f.id===a)?.draft?.number,2,label);
+  }
+  // The Flow tab's '새 판으로 다시 내기' keeps the Flow id for a public Flow (a link is not reissued there).
+  const manager=fs.readFileSync(path.resolve(__dirname,'../../../../components/flow/task-unit/flows/FlowManager.tsx'),'utf8');
+  assert.match(manager,/show\(\{kind:'edit',id:f\.id,folderId:f\.folderId,draft:pickDraft\(data\)\}\)\}>새 판으로 다시 내기/);
+  assert.match(manager,/f\.link\?<LinkOwned \{\.\.\.p\} flow=\{f\}\/>:<Owned/);
 });
 
 test('원격 길: link.create는 공개 승인이 있을 때만 서명해 보내고, 계획은 새 Flow 한 판(unlisted, published)뿐',async()=>{
@@ -268,7 +302,6 @@ test('원격 길: link.create는 공개 승인이 있을 때만 서명해 보내
 });
 
 // ───────── 공개 Flow 올리기 switch (FLOWME_ALPHA_TU_PUBLIC_LISTING, default off): stage 1 opens links only ─────────
-const LISTING={FLOWME_ALPHA_TU_PUBLIC_LISTING:'enabled'};
 test('LISTING 스위치 · memory: 꺼지면 공개하기만 404, 링크 · 링크 끄기 · 이전 공개 Flow 내리기 · 받는 사람 가져오기는 된다; 켜면 공개된다',async()=>{
   const taker='00000000-0000-4000-8000-0000000000f2';
   const backend=new TuMemoryBackend([owner,taker]),folder=folderIn(backend),linkFolder=folderIn(backend,owner,'링크 폴더');
@@ -388,8 +421,11 @@ test('DB 20261205120000: 함수 하나(tu_flow_publish_v1)만, 권한 변경 없
   // the only differences: the kind and the two refusals
   assert.equal(next.replace("'flow.withdraw','link.create','import.create'","'flow.withdraw','import.create'")
     .replace(/ -- 20261205120000[\s\S]*?"link-fixed"\}';end if;\n/,''),base);
-  assert.match(next,/h\.archived and h\.current_version_id is not null[\s\S]*"reason":"withdrawn"/);
-  assert.match(next,/v\.ext->>'visibility'='unlisted'[\s\S]*"reason":"link-fixed"/);
+  assert.equal(N,'b822a4a8ecb0efac2f98649b5a0e68f6','the applied body (links only, Codex next8 r1 FIX 1)');
+  // both refusals are for links only: a public Flow taken down keeps taking a new 판 (next7)
+  const [withdrawn,fixed]=next.split('"reason":"withdrawn"');
+  assert.match(withdrawn.slice(withdrawn.lastIndexOf(' if exists(')),/where v\.ext->>'visibility'='unlisted' and h\.archived\n/);
+  assert.match(fixed,/where v\.ext->>'visibility'='unlisted' and r\.current_version_id is distinct from h\.current_version_id\)[\s\S]*"reason":"link-fixed"/);
   // no grant, revoke, table or other function change; one create or replace in each
   for(const text of [migration,rollback]){
     assert.doesNotMatch(text,/^\s*(grant|revoke|alter|create table|drop)\b/im);

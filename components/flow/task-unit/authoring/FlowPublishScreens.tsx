@@ -53,6 +53,9 @@ export type MyFlowActions = {
   onCopyLink: () => void;
   onEdit: () => void;
   editDisabled: boolean;
+  /** Public pages closed for this account (draft-only, or FLOWME_ALPHA_TU_PUBLIC_LISTING off): [공개하기] is disabled and this
+   *  line stays under it (Codex next8 r1 FIX 7: no click-then-toast). */
+  closedLine?: string | null;
 };
 
 /** A 내 Flow card's ›: the Flow as others will see it, with the card's own buttons below. */
@@ -73,8 +76,12 @@ export function FlowPreviewScreen({ model, actions, onBack }: { model: PublishMo
       <button type="button" className={s.secBtn} disabled={actions.editDisabled} onClick={actions.onEdit} data-flow-preview-edit="">고치기</button>
       {actions.published
         ? <button type="button" className={s.primary} onClick={actions.onCopyLink} data-flow-preview-link="">링크 복사</button>
-        : <button type="button" className={s.primary} onClick={actions.onPublish} data-flow-preview-publish="">공개하기</button>}
-    </div></div>
+        : actions.closedLine
+          ? <button type="button" className={s.primary} disabled aria-describedby="flow-preview-publish-closed" data-flow-preview-publish="">공개하기</button>
+          : <button type="button" className={s.primary} onClick={actions.onPublish} data-flow-preview-publish="">공개하기</button>}
+    </div>
+    {!actions.published && actions.closedLine && <p id="flow-preview-publish-closed" className={s.bottomSub} data-flow-publish-closed="">{actions.closedLine}</p>}
+    </div>
   </>;
 }
 

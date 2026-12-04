@@ -17,18 +17,20 @@ export type VersionExt={planText?:string;page?:FlowPage;anchors?:FlowAnchorDef[]
   visibility?:'unlisted'};
 /** A head whose current version was sent as a link: its 판 is fixed. */
 export const linkVersion=(v:Pick<Version,'ext'>|undefined)=>v?.ext?.visibility==='unlisted';
-/** A Flow taken down (flow.withdraw): its address never opens again. A new 판 or a new link is a new Flow. */
+/** A Flow taken down (flow.withdraw). Only a link's stays down for good (fixedHeadRefusal); a public Flow taken down takes
+ *  a new 판 on the same Flow as before (next7, Codex next8 r1 FIX 1). */
 export const withdrawnHead=(h:Pick<FlowHead,'archived'|'current_version_id'>|undefined)=>!!h&&h.archived&&!!h.current_version_id;
 /**
- * The one rule the database keeps too (flowme_private.tu_flow_publish_v1, 20261205120000): a plan may not reopen a withdrawn
- * Flow or move its current version, and may not move the current version of a link. null: the plan keeps both.
+ * The one rule the database keeps too (flowme_private.tu_flow_publish_v1, 20261205120000), for links only (the head's
+ * current version is unlisted): a plan may not reopen a link turned off or move its current version ('withdrawn'), and may
+ * not move the current version of a live link ('link-fixed'). Other Flows as before. null: the plan keeps both.
  */
 export function fixedHeadRefusal(heads:readonly FlowHead[],versions:readonly Version[],next:readonly FlowHead[]):'withdrawn'|'link-fixed'|null{
   for(const r of next){
     const h=heads.find(h=>h.id===r.id);
-    if(!h)continue;
+    if(!h||!linkVersion(versions.find(v=>v.flow_id===h.id&&v.id===h.current_version_id)))continue;
     if(withdrawnHead(h)&&(!r.archived||r.current_version_id!==h.current_version_id))return 'withdrawn';
-    if(linkVersion(versions.find(v=>v.flow_id===h.id&&v.id===h.current_version_id))&&r.current_version_id!==h.current_version_id)return 'link-fixed';
+    if(r.current_version_id!==h.current_version_id)return 'link-fixed';
   }
   return null;
 }

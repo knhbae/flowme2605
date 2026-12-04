@@ -90,12 +90,10 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
   if(r.kind==='link.create')return planLink(s,p,r,stamp);
   const h0=s.heads.find(h=>h.id===r.flowId);
   if(r.kind!=='draft.create'||r.flowId){demand(h0,'not-found');demand(h0.seq===r.base,'stale');}
-  // Flow 링크로 보내기 1단계 (12/5), one rule for every Flow: a withdrawn address never opens again and a link's 판 is fixed.
-  // A new 판 of either starts a new Flow (draft.create without flowId), so it gets a new address.
-  if(h0&&(r.kind==='draft.create'||r.kind==='flow.publish')){
-    demand(!withdrawnHead(h0),'withdrawn');
-    demand(!linkVersion(s.versions.find(v=>v.flow_id===h0.id&&v.id===h0.current_version_id)),'link-fixed');
-  }
+  // Flow 링크로 보내기 1단계 (12/5), for links only: a link turned off never opens again and a live link's 판 is fixed; a new
+  // one is a new Flow (link.create), so it gets a new address. A public Flow, taken down or not, takes a new 판 as before.
+  const fixedLink=h0&&(r.kind==='draft.create'||r.kind==='flow.publish')&&linkVersion(s.versions.find(v=>v.flow_id===h0.id&&v.id===h0.current_version_id));
+  demand(!fixedLink,withdrawnHead(h0)?'withdrawn':'link-fixed');
   const h=h0?{...h0}:{id:'flow-'+randomUUID(),source_folder_id:'',current_version_id:null,archived:false,derived_from:null,
     seq:0,created_at:stamp,updated_at:stamp};
   const versions=s.versions.filter(v=>v.flow_id===h.id);

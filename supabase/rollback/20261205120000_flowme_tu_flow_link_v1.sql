@@ -1,6 +1,6 @@
 -- Rollback of 20261205120000_flowme_tu_flow_link_v1: tu_flow_publish_v1 back to its 20261126160000 body (7c5f1d804c4d57b9189932abbb946c4e).
 -- Turn the app's link switch off first (FLOWME_ALPHA_TU_PUBLIC_APPROVAL unset): the old body refuses link.create ('invalid')
--- and no longer keeps a withdrawn Flow down or a link's 판 fixed in the database (the app still refuses both).
+-- and no longer keeps a link turned off down or a link's 판 fixed in the database (the app still refuses both).
 -- Rows stay as they are: links already made keep {"visibility":"unlisted"} in their version's ext (read by the app only,
 -- never by the public projection) and open or stay closed as before. Same signature, attributes and ACL. The md5 is read
 -- again before commit.
@@ -11,8 +11,8 @@ do $guard$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
-  if got is distinct from '8b3d0b7ca2eac7ca79561ea65b10caff' and got is distinct from '7c5f1d804c4d57b9189932abbb946c4e' then
-    raise exception 'BASE_CHANGED tu_flow_publish_v1(text,text) expected 8b3d0b7ca2eac7ca79561ea65b10caff or 7c5f1d804c4d57b9189932abbb946c4e got %',got;
+  if got is distinct from 'b822a4a8ecb0efac2f98649b5a0e68f6' and got is distinct from '7c5f1d804c4d57b9189932abbb946c4e' then
+    raise exception 'BASE_CHANGED tu_flow_publish_v1(text,text) expected b822a4a8ecb0efac2f98649b5a0e68f6 or 7c5f1d804c4d57b9189932abbb946c4e got %',got;
   end if;
 end;
 $guard$;

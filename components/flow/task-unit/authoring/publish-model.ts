@@ -103,11 +103,14 @@ export function renamedAnchorText(planText: string, name: string): string | null
   return planKindOf(parsePlan(next)) === kind ? next : null;
 }
 
+/** Public pages closed (a draft-only account, or FLOWME_ALPHA_TU_PUBLIC_LISTING off): shown under a disabled [공개하기]. */
+export const PUBLISH_CLOSED_LINE = '공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
+
 /** "확인하고 공개하기" needs a draft to send, and public pages open for this account. */
 export function publishBlock(input: { hasDraft: boolean; publishing: boolean; readOnly: boolean; canUseFlows: boolean }): string | null {
   if (input.readOnly) return '지금은 읽기 전용이라 공개할 수 없어요.';
   if (!input.canUseFlows) return '지금은 공개할 수 없어요. 앱을 다시 열어 주세요.';
-  if (!input.publishing) return '공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
+  if (!input.publishing) return PUBLISH_CLOSED_LINE;
   if (!input.hasDraft) return '공개할 초안이 없어요. 고치기에서 초안을 저장해 주세요.';
   return null;
 }

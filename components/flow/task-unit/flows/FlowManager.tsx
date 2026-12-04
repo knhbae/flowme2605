@@ -35,7 +35,7 @@ export function FlowManager(p:Props){
     const undone=state.imports.filter(item=>item.undone);
     return <><h2>{!owned.length&&undone.length?'가져오기 취소한 Flow':'내가 낸 Flow'}</h2>
       {!owned.length&&!undone.length&&<p>폴더에서 ‘Flow로 내기’를 누르면 초안을 만들 수 있습니다.</p>}
-      {owned.map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title} · {flow.draft?'초안':flow.archived?'내림':flow.link?'링크로 보냄':'공개 중'}</button>)}
+      {owned.map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title} · {flow.draft?'초안':flow.link?(flow.archived?'링크 꺼짐':'링크로 보냄'):flow.archived?'내림':'공개 중'}</button>)}
       {owned.length>0&&undone.length>0&&<h3>가져오기 취소한 Flow</h3>}
       {undone.map(i=><button key={i.id} disabled={busy} onClick={()=>void send({kind:'import.restore',importId:i.id,base:i.seq}).then(r=>{if(r)p.say('가져온 폴더를 복구했습니다.');})}>{i.flow.title} 복구</button>)}</>;
   }
@@ -47,7 +47,7 @@ export function FlowManager(p:Props){
   if(screen.kind==='edit'&&isV14Draft(screen.draft))return <><h2>{screen.draft.title}</h2><p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>
     <button onClick={()=>show(screen.id?{kind:'owned',id:screen.id}:{kind:'library'})}>돌아가기</button></>;
   if(screen.kind==='edit')return <DraftEditor {...{busy,send}} initial={screen.draft} folderId={screen.folderId} owned={state.flows.find(f=>f.id===screen.id)} after={id=>show({kind:'owned',id})}/>;
-  if('id' in screen){const f=state.flows.find(row=>row.id===screen.id);return f?<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
+  if('id' in screen){const f=state.flows.find(row=>row.id===screen.id);return f?f.link?<LinkOwned {...p} flow={f}/>:<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
   const item='folderId' in screen?state.imports.find(i=>i.folderId===screen.folderId&&!i.undone):null;
   return item?<Imported {...p} item={item}/>:<p>가져온 폴더를 찾지 못했습니다.</p>;
 }
@@ -84,9 +84,20 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
         <><button disabled aria-describedby="flow-publish-closed">공개하기</button><p id="flow-publish-closed" data-flow-publish-closed="">{PUBLISH_CLOSED}</p></>}
       <button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
       isV14Draft(data)?<p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>:
-      // A withdrawn Flow or a link stays as it is (12/5: 'withdrawn' / 'link-fixed'): its new 판 is a new Flow, a new address.
-      <button onClick={()=>show({kind:'edit',...(f.archived||f.link?{}:{id:f.id}),folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
+      <button onClick={()=>show({kind:'edit',id:f.id,folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
     {f.published&&!f.archived&&<button onClick={()=>show({kind:'withdraw',id:f.id})}>공개 내리기</button>}
+    <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;
+}
+/** Flow 링크로 보내기 1단계 (12/5, Codex next8 r1 P2): a link is not a public Flow. Its 판 is fixed (a new link is made from
+ *  the send sheet), so its page says what the send sheet says: 링크로 보냄, [받는 사람 화면 열기], [링크 끄기] asked first. */
+function LinkOwned({flow:f,screen,show,send,busy,base}:Props&{flow:OwnedFlow}){
+  const title=f.published?.title??'';
+  if(screen.kind==='withdraw'&&!f.archived)return <><h2>링크를 끌까요?</h2><p data-flow-link-off-confirm="">이 주소는 다시 열리지 않아요. 이미 가져간 사람의 할 일은 그대로 남아요.</p>
+    <button disabled={busy} onClick={()=>void send({kind:'flow.withdraw',flowId:f.id,base:f.seq}).then(r=>{if(r)show({kind:'library'});})}>링크 끄기</button>
+    <button onClick={()=>show({kind:'owned',id:f.id})}>취소</button></>;
+  return <><h2>{title}</h2><p data-flow-link-state="">{f.archived?'링크 꺼짐':'링크로 보냄'}</p>
+    {!f.archived&&<><a href={publicFlowPath(base,f.id)} target="_blank" rel="noopener noreferrer">받는 사람 화면 열기</a>
+      <button onClick={()=>show({kind:'withdraw',id:f.id})}>링크 끄기</button></>}
     <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;
 }
 /** The draft the editor starts from. The plan text and page words go along (Codex review 11/24 P1): 초안 고치기 and 새 판으로

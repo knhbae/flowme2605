@@ -1,12 +1,12 @@
 -- Read-only check for 20261205120000_flowme_tu_flow_link_v1. Changes nothing (begin read only … rollback).
 -- Run before apply (PASS_BASE) and after (PASS_APPLIED). BASE_CHANGED means prod drifted: stop.
 --   base    7c5f1d804c4d57b9189932abbb946c4e  (20261126160000)
---   applied 8b3d0b7ca2eac7ca79561ea65b10caff  (20261205120000)
+--   applied b822a4a8ecb0efac2f98649b5a0e68f6  (20261205120000)
 begin read only;
 set local search_path=pg_catalog;
 select 'tu_flow_publish_v1(text,text)|' || case md5(replace(p.prosrc,E'\r',''))
          when '7c5f1d804c4d57b9189932abbb946c4e' then 'PASS_BASE|'
-         when '8b3d0b7ca2eac7ca79561ea65b10caff' then 'PASS_APPLIED|'
+         when 'b822a4a8ecb0efac2f98649b5a0e68f6' then 'PASS_APPLIED|'
          else 'BASE_CHANGED|' end || md5(replace(p.prosrc,E'\r',''))
   from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
 -- Attributes as before: plpgsql, volatile, security definer, search_path '' and row_security off, returns jsonb.

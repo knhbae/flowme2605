@@ -131,6 +131,27 @@ test('미리보기 화면: 공개 중이면 [링크 복사], 아니면 [공개�
   assert.ok(!view(false).includes('펼치기'), 'the preview screen shows every step');
 });
 
+test('공개가 닫혀 있으면 (초안 전용 · LISTING 꺼짐) 카드와 미리보기의 [공개하기]는 꺼진 버튼, 안내 한 줄이 늘 보인다 (Codex next8 r1 FIX 7)', () => {
+  const LINE = '공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
+  const both: OwnedFlow = { ...owned('flow-c', race, true) };
+  const items = mergeMyFlows({ owned: [owned('flow-a', race), both], today: TODAY, nowMs: NOW });
+  const closed = hub({ myFlows: items, publishing: false });
+  assert.match(closed, /<button[^>]*disabled=""[^>]*aria-describedby="flow-my-closed-server:flow-a"[^>]*data-flow-my-publish="server:flow-a"/);
+  assert.match(closed, new RegExp('id="flow-my-closed-server:flow-a"[^>]*data-flow-publish-closed="">' + LINE + '<'));
+  assert.equal((closed.match(/data-flow-publish-closed=""/g) ?? []).length, 1, 'the published card keeps [링크 복사], no line');
+  assert.ok(!hub({ myFlows: items, publishing: false, initialMenuFor: 'server:flow-c' }).includes('고친 내용 공개하기'), 'no 공개 in the ⋯ menu either');
+  // open: as before
+  const open = hub({ myFlows: items });
+  assert.ok(!open.includes('data-flow-publish-closed') && !open.includes(LINE));
+  assert.doesNotMatch(open, /disabled=""[^>]*data-flow-my-publish="server:flow-a"/);
+  // the preview: the same disabled button and line, not a toast after a click
+  const view = (closedLine: string | null) => renderToStaticMarkup(React.createElement(FlowPreviewScreen, { model: publishModel(race, TODAY), onBack: () => {},
+    actions: { published: false, publishBlocked: closedLine, onPublish: () => {}, onCopyLink: () => {}, onEdit: () => {}, editDisabled: false, closedLine } }));
+  assert.match(view(LINE), /<button[^>]*disabled=""[^>]*aria-describedby="flow-preview-publish-closed"[^>]*data-flow-preview-publish="">공개하기/);
+  assert.match(view(LINE), new RegExp('id="flow-preview-publish-closed"[^>]*data-flow-publish-closed="">' + LINE + '<'));
+  assert.doesNotMatch(view(null), /disabled=""[^>]*data-flow-preview-publish|data-flow-publish-closed/);
+});
+
 test('할 일 넣은 뒤: 폴더의 첫날', () => {
   const task = (id: string, day: string | null, over: Partial<TuTask> = {}) => ({ id, folder_id: 'f1', parent_id: null, deleted_at: null, do_date: day, ...over }) as TuTask;
   const tasks = [task('a', '2027-01-20'), task('b', '2027-01-18'), task('c', '2027-01-01', { folder_id: 'f2' }), task('d', '2027-01-10', { parent_id: 'a' }), task('e', null)];

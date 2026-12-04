@@ -5,14 +5,16 @@
 -- projection (tu_flow_project_v1, 20261204100000) names its own keys only, so the mark never reaches a reader.
 -- Only flowme_private.tu_flow_publish_v1(text,text) changes (body of 20261126160000, verbatim, plus):
 --   1. 'link.create' joins the kinds it accepts (receipts in tu_ops_v1 keep that kind);
---   2. a plan may not reopen a withdrawn Flow or move its current version ('withdrawn'), and may not move the current
---      version of a link ('link-fixed'). The app refuses both before signing (lib/flow/task-unit/server/flow-plan.ts); this
---      is the same rule in the database (memory backend: flow-state.ts fixedHeadRefusal).
+--   2. for links only (the head's current version is unlisted): a plan may not reopen a link turned off or move its current
+--      version ('withdrawn'), and may not move the current version of a live link ('link-fixed'). Other Flows as before: a
+--      public Flow taken down still takes a new 판 on the same Flow. The app refuses both before signing
+--      (lib/flow/task-unit/server/flow-plan.ts); this is the same rule in the database (memory backend: flow-state.ts
+--      fixedHeadRefusal).
 -- Signature, return type, language plpgsql volatile security definer, search_path '', row_security off, owner and ACL as
 -- before (create or replace keeps owner and grants: execute for authenticated only). No grant changes: the login-free
 -- read is public.flowme_tu_flow_public_v1, anon execute since 20261123190000 (applied 11/23); nothing new for anon.
 --   base    7c5f1d804c4d57b9189932abbb946c4e  (20261126160000_flowme_tu_repeat_extras_v1.sql, applied 11/26, md5 matched then)
---   applied 8b3d0b7ca2eac7ca79561ea65b10caff
+--   applied b822a4a8ecb0efac2f98649b5a0e68f6
 -- Read-only check before and after: supabase/operator/20261205120000_flowme_tu_flow_link_v1_verify.sql (PASS_BASE before,
 -- PASS_APPLIED after). Rollback: supabase/rollback/20261205120000_flowme_tu_flow_link_v1.sql.
 -- Order: apply this before the app's link switch is on (FLOWME_ALPHA_TU_PUBLIC + _APPROVAL); without it link.create
@@ -25,8 +27,8 @@ do $guard$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
-  if got is distinct from '7c5f1d804c4d57b9189932abbb946c4e' and got is distinct from '8b3d0b7ca2eac7ca79561ea65b10caff' then
-    raise exception 'BASE_CHANGED tu_flow_publish_v1(text,text) expected 7c5f1d804c4d57b9189932abbb946c4e or 8b3d0b7ca2eac7ca79561ea65b10caff got %',got;
+  if got is distinct from '7c5f1d804c4d57b9189932abbb946c4e' and got is distinct from 'b822a4a8ecb0efac2f98649b5a0e68f6' then
+    raise exception 'BASE_CHANGED tu_flow_publish_v1(text,text) expected 7c5f1d804c4d57b9189932abbb946c4e or b822a4a8ecb0efac2f98649b5a0e68f6 got %',got;
   end if;
 end;
 $guard$;
@@ -66,11 +68,13 @@ begin
     where h.id=key_flow and not h.archived and (c->>'kind'='import.again' or h.current_version_id=key_ver) for share of h;
   if not found then return '{"ok":false,"reason":"not-found"}';end if;
  end if;
- -- 20261205120000 Flow 링크로 보내기 1단계 (the app's planFlow refuses both first): a withdrawn Flow never reopens and its
- -- current version never moves (a new 판 is a new Flow, a new address); a link's current version never moves.
+ -- 20261205120000 Flow 링크로 보내기 1단계, links only (the app's planFlow refuses both first): a link turned off never
+ -- reopens and its current version never moves (a new link is a new Flow, a new address); a live link's current version
+ -- never moves. Other Flows as before (a public Flow taken down takes a new 판 on the same Flow).
  if exists(select 1 from jsonb_populate_recordset(null::flowme_private.tu_flows_v1,data_rows->'heads') r
    join flowme_private.tu_flows_v1 h on h.owner_id=actor and h.id=r.id
-   where h.archived and h.current_version_id is not null
+   join flowme_private.tu_flow_versions_v1 v on v.owner_id=h.owner_id and v.flow_id=h.id and v.id=h.current_version_id
+   where v.ext->>'visibility'='unlisted' and h.archived
      and (r.archived is not true or r.current_version_id is distinct from h.current_version_id))
  then return '{"ok":false,"reason":"withdrawn"}';end if;
  if exists(select 1 from jsonb_populate_recordset(null::flowme_private.tu_flows_v1,data_rows->'heads') r
@@ -126,8 +130,8 @@ do $after$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
-  if got is distinct from '8b3d0b7ca2eac7ca79561ea65b10caff' then
-    raise exception 'AFTER_MISMATCH tu_flow_publish_v1(text,text) expected 8b3d0b7ca2eac7ca79561ea65b10caff got %',got;
+  if got is distinct from 'b822a4a8ecb0efac2f98649b5a0e68f6' then
+    raise exception 'AFTER_MISMATCH tu_flow_publish_v1(text,text) expected b822a4a8ecb0efac2f98649b5a0e68f6 got %',got;
   end if;
 end;
 $after$;

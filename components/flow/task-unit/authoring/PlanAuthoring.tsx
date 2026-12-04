@@ -31,7 +31,7 @@ import { FolderJourneyFlowSheet, FolderJourneyReuseSheet } from '../folders/Fold
 import { FlowPreviewScreen, PublishConfirm } from './FlowPublishScreens';
 import { useCompositionGuard } from './ime';
 import { PlanScreen, type DoneInfo, type SaveState, type WorkingPlan } from './PlanScreen';
-import { publishBlock, publishModel, renamedAnchorText } from './publish-model';
+import { PUBLISH_CLOSED_LINE, publishBlock, publishModel, renamedAnchorText } from './publish-model';
 import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
 import s from './authoring.module.css';
@@ -541,6 +541,7 @@ export default function PlanAuthoring({
     const item = serverItem(screen.flowId);
     content = item ? <FlowPreviewScreen key={'pv-' + item.id} model={publishModel(item.draftData, today)} onBack={back} actions={{
       published: item.published, publishBlocked: blockedFor(item), editDisabled: editDisabledFor(item),
+      closedLine: flows?.publishing === false ? PUBLISH_CLOSED_LINE : null,
       onPublish: () => publishMyFlow(item), onCopyLink: () => { void copyLink(item.id); }, onEdit: () => editMyFlow(item),
     }} /> : <>
       <header className={s.top + ' ' + s.hubTop}><button type="button" className={s.hubBack} onClick={back}>‹ Flow</button></header>
@@ -721,6 +722,7 @@ export function FlowHubStart({
   onEditMyFlow,
   onReuseMyFlow,
   initialFilter = null,
+  publishing = true,
   onOpenMyFlow,
   onPublish,
   onCopyLink,
@@ -732,7 +734,7 @@ export function FlowHubStart({
   // ⋯ on a card: 새 폴더로 쓰기, and 고친 내용 공개하기 when a published Flow has newer edits.
   const menuItems = (item: MyFlowItem) => [
     ...(readOnly || !canUseFlows || item.stepCount === 0 ? [] : [{ label: '새 폴더로 쓰기', run: () => onReuseMyFlow(item) }]),
-    ...(item.published && item.hasDraft && onPublish ? [{ label: '고친 내용 공개하기', run: () => onPublish(item) }] : []),
+    ...(item.published && item.hasDraft && onPublish && publishing ? [{ label: '고친 내용 공개하기', run: () => onPublish(item) }] : []),
   ];
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<string | null>(initialFilter);
@@ -942,7 +944,9 @@ export function FlowHubStart({
                           링크 복사
                         </button>
                       ) : (
-                        <button type="button" className={s.myAct} disabled={!onPublish || (item.kind === 'server' && writeDisabled)}
+                        // Codex next8 r1 FIX 7: closed (draft-only, or LISTING off) is a disabled [공개하기] with the line below.
+                        <button type="button" className={s.myAct} disabled={!publishing || !onPublish || (item.kind === 'server' && writeDisabled)}
+                          aria-describedby={publishing ? undefined : 'flow-my-closed-' + item.key}
                           data-flow-my-publish={item.key} onClick={() => onPublish?.(item)}>
                           공개하기
                         </button>
@@ -959,6 +963,7 @@ export function FlowHubStart({
                       <button type="button" className={s.myMore} aria-label={item.title + ' 더 보기'} aria-haspopup="dialog"
                         aria-expanded={menuFor === item.key} disabled={menuItems(item).length === 0} data-flow-my-more={item.key} onClick={() => setMenuFor(item.key)}>⋯</button>
                     </div>
+                    {!publishing && !item.published && <p id={'flow-my-closed-' + item.key} className={s.myClosed} data-flow-publish-closed="">{PUBLISH_CLOSED_LINE}</p>}
                   </article>
                 );
               })}
