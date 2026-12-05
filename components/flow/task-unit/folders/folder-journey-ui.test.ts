@@ -703,8 +703,11 @@ test('B. 끝냄 취소: 기존 task.set(done) + base 명령 생성, kept-other �
   }
 });
 
-test('r3 P2: 끝냄 취소 후 같은 할 일에 메모를 저장해도 이전 알림의 되돌리기가 메모를 유지한 채 완료 상태·원래 완료일·기록을 복원한다', async () => {
+test('r3 P2: 끝냄 취소 후 같은 할 일에 메모를 저장해도 이전 알림의 되돌리기가 메모를 유지한 채 완료 상태·원래 완료일·기록을 복원한다', async t => {
   let clock = Date.UTC(2026, 10, 26, 4, 13, 0);
+  // ringTask stamps the record day with localToday() from the wall clock; freeze only Date at this test's clock
+  // so the server's day + 1 guard does not reject it once the real date moves on. t.mock resets after the test.
+  t.mock.timers.enable({ apis: ['Date'], now: clock });
   const owner = 'synthetic-progress-uncheck-undo-memo';
   const server = new TuMemoryBackend([owner], () => clock);
   const log: TuRequest[] = [];

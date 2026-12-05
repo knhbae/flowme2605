@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import test from 'node:test';
+import test, { after, before, mock } from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from './ids';
 import { isOpenOngoing, todayListTasks, ONGOING_WRITE, pauseOngoingOp, readOngoing, recordDays, returnOngoingOp, startOngoingOp, gateOngoingOpForSend, ongoingWhenLabel } from './ongoing';
 import { createHash } from 'node:crypto';
@@ -28,6 +28,11 @@ const TODAY = '2026-11-30';
 const CLOCK = Date.parse(TODAY + 'T03:00:00Z');
 const OWNER = 'ongoing-step1-20261130-synthetic';
 const h = () => ({ opId: newOpId(), at: CLOCK, today: TODAY });
+
+// Undo stamps its op with localToday() from the wall clock, while the store and server here run on CLOCK.
+// Freeze only Date at CLOCK so the file does not start failing once the real date moves past TODAY + 1.
+before(() => mock.timers.enable({ apis: ['Date'], now: CLOCK }));
+after(() => mock.timers.reset());
 
 async function withFixture(work: (ctx: { store: TuActiveStore; backend: TuMemoryBackend; requests: TuRequest[];
   peer: (ops: TuOp[]) => string[]; server: (id: string) => TuTask | undefined }) => Promise<void>, ongoingWrite = true) {
