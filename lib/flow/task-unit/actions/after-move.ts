@@ -73,8 +73,10 @@ export function followDoneText(targets: readonly Pick<TuTask, 'title'>[]): strin
 /** Days between the two dates of a leader's move. */
 export const leaderDelta = (m: LeaderMove) => daysBetween(m.from, m.to);
 
+/** One follower and the days it moves by: its own previous task's move (the nearest moved one up its chain). */
+export type FollowShift = { id: string; delta: number };
 export type FollowOffer = {
-  ids: string[]; delta: number; ask: string; done: string;
+  ids: string[]; shifts: FollowShift[]; ask: string; done: string;
   /** The move's own command: 같이 옮기기's 되돌리기 takes it back too (one 되돌리기 for both). */
   firstOpId?: string;
 };
@@ -84,31 +86,44 @@ export type FoundMoves = { moves: LeaderMove[]; changed: ReadonlySet<string>; se
 /**
  * The question for moves found, or null. Only this device's newest command counts (store.peekUndo): it touched the leader and
  * was not there before the change — so another device's change and a 되돌리기 (an older command on top again) ask nothing.
- * Null too when no open dated follower is left.
+ * One command moving several leaders (고르기 → 날짜) gives one question for all their followers ("뒤 일 3개도"), each follower
+ * shifted by its own previous task's days. Null when no open dated follower is left.
  */
 export function followOffer(store: Pick<TuStore, 'getTasks'> & Partial<Pick<TuStore, 'peekUndo'>>, p: FoundMoves): FollowOffer | null {
   const peek = store.peekUndo?.() ?? null;
   const local = (id: string) => !store.peekUndo || (!!peek && peek.ids.includes(id) && (!peek.firstOpId || !p.seenBefore.has(peek.firstOpId)));
   const tasks = store.getTasks();
-  for (const m of p.moves) {
-    if (!local(m.id)) continue;
-    const targets = followMoveTargets(tasks, m.id, p.changed);
-    if (!targets.length) continue;
-    return { ids: targets.map(t => t.id), delta: leaderDelta(m), ask: followAskText(targets), done: followDoneText(targets),
-      ...(peek?.firstOpId ? { firstOpId: peek.firstOpId } : {}) };
+  const moved = new Map<string, number>();
+  for (const m of p.moves) if (local(m.id) && !moved.has(m.id)) moved.set(m.id, leaderDelta(m));
+  const targets: TuTask[] = [], foundBy = new Map<string, number>();
+  for (const [id, delta] of moved) {
+    for (const t of followMoveTargets(tasks, id, p.changed)) if (!foundBy.has(t.id)) { foundBy.set(t.id, delta); targets.push(t); }
   }
-  return null;
+  if (!targets.length) return null;
+  const byId = new Map(tasks.map(t => [t.id, t] as const));
+  // The nearest moved task up the follower's chain (A → B → C with A and B moved: C goes by B's days).
+  const deltaOf = (t: TuTask) => {
+    const seen = new Set<string>([t.id]);
+    for (let prev = readAfter(t.own_values); prev && !seen.has(prev); prev = readAfter(byId.get(prev)?.own_values)) {
+      const d = moved.get(prev);
+      if (d !== undefined) return d;
+      seen.add(prev);
+    }
+    return foundBy.get(t.id)!;
+  };
+  return { ids: targets.map(t => t.id), shifts: targets.map(t => ({ id: t.id, delta: deltaOf(t) })),
+    ask: followAskText(targets), done: followDoneText(targets), ...(peek?.firstOpId ? { firstOpId: peek.firstOpId } : {}) };
 }
 
 /**
- * 같이 옮기기 as one command (one 되돌리기): each still-open dated follower moves `delta` days and keeps its time and its
+ * 같이 옮기기 as one command (one 되돌리기): each still-open dated follower moves its own days and keeps its time and its
  * place in the list; its time blocks go as a date move takes them. Empty when nothing is left to move.
  */
-export function followMoveOps(data: Pick<TuStore, 'getTask'> & Partial<Pick<TuStore, 'getTimeBlocks'>>, ids: readonly string[],
-  delta: number, today: string, now = Date.now()): TuOp[] {
-  if (!delta || !Number.isInteger(delta)) return [];
+export function followMoveOps(data: Pick<TuStore, 'getTask'> & Partial<Pick<TuStore, 'getTimeBlocks'>>, shifts: readonly FollowShift[],
+  today: string, now = Date.now()): TuOp[] {
   const ops: TuOp[] = [], blocks = data.getTimeBlocks?.() ?? [];
-  for (const id of ids) {
+  for (const { id, delta } of shifts) {
+    if (!delta || !Number.isInteger(delta)) continue;
     const t = data.getTask(id);
     if (!t || !movable(t)) continue;
     const to = { do_unit: 'day' as const, do_date: addDays(t.do_date!, delta), do_time: t.do_time };

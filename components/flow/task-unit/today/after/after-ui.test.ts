@@ -101,9 +101,25 @@ test('다음 할 일 시트 (시안 ③): head "08:00 앞 일" + 다음에 할 �
   // 날짜 없음 hides the time row; initialWhen 3일 뒤 + initialPick opens the date picker.
   assert.doesNotMatch(sheet([from], { initialWhen: { kind: 'none' } }), /data-v4-next-time-row/);
   const picked = sheet([from], { initialWhen: { kind: 'day', date: '2026-12-05' }, initialPick: true });
-  assert.ok(pressed(picked).includes('in-3d:3일 뒤'));
+  assert.deepEqual(pressed(picked), ['in-3d:3일 뒤'], 'the open picker does not press 고르기 too');
+  assert.match(picked, /aria-pressed="false" aria-expanded="true" data-v4-next-when="pick">고르기</);
   assert.match(picked, /data-v4-next-date-picker=""/);
   assert.equal(sheet([]), '');
+});
+
+// r1 FIX 8: on 12/5 a previous task on 12/8 pressed [같은 날] and [3일 뒤] both. Here today is 12/2, so 12/5 is 3일 뒤.
+test('다음 할 일 시트: a chip on the same date as an earlier one is dropped; exactly one chip pressed', () => {
+  const chipsOf = (html: string) => [...html.matchAll(/data-v4-next-when="[^"]+">([^<]*)</g)].map(m => m[1]);
+  for (const over of [{ do_time: '08:00:00' }, { do_time: null }]) {
+    const html = sheet([task('f', { title: '서류 내기', do_date: '2026-12-05', ...over })]);
+    assert.deepEqual(chipsOf(html), ['같은 날', '내일', '7일 뒤', '고르기', '날짜 없음']);
+    assert.deepEqual(pressed(html), ['same:같은 날']);
+  }
+  const tomorrow = sheet([task('f', { do_date: '2026-12-03', do_time: '08:00:00' })]);
+  assert.deepEqual(chipsOf(tomorrow), ['같은 날', '3일 뒤', '7일 뒤', '고르기', '날짜 없음']);
+  assert.deepEqual(pressed(tomorrow), ['same:같은 날']);
+  // A date no chip names: 고르기 alone, showing that date.
+  assert.deepEqual(pressed(sheet([task('f')], { initialWhen: { kind: 'day', date: '2026-12-20' } })), ['pick:12/20']);
 });
 
 test('다음 할 일 시트: the notice after 넣기 (시안 ④ "이어 놓았어요 · 12:00 제목")', () => {
@@ -134,8 +150,8 @@ test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; a 
       store: makeStore([t1, t2, reply]),
       today: DAY,
       entries: [
-        { kind: 'task', key: 'task:t1', task: t1, folderTitle: null, time: null },
-        { kind: 'task', key: 'task:t2', task: t2, folderTitle: null, time: null },
+        { kind: 'task', key: 't1', task: t1, folderTitle: null, time: null },
+        { kind: 'task', key: 't2', task: t2, folderTitle: null, time: null },
       ],
       hasAnyFolder: false,
       open: true,
@@ -149,6 +165,29 @@ test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; a 
   assert.doesNotMatch(html, /1일 뒤|3일 뒤|7일 뒤|날짜 고르기/);
   assert.match(html, /data-v4-after-tails="t2"[^>]*><div class="tailLine"><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="r">→ 답 확인 · 12\/8<\/button>/);
   assert.ok(!html.includes('data-v4-after-tails="t1"'), 'no link: no tail');
+  assert.match(html, /data-v4-done-item="t2" data-v4-done-kind="task"/, 'a done task row is keyed by the bare task id');
+});
+
+// r1 FIX 6: a tail to a done task shown in the open done fold glows that row (it opened 자세히: the lookup asked for 'task:' + id).
+test('꼬리 누르기: the other row is found by the bare task id in every kind of row (list line, done row, timetable block)', () => {
+  const { shownRowOf } = req('./AfterTail') as typeof import('./AfterTail');
+  type Row = { attrs: Record<string, string>; shown?: boolean; inSheet?: boolean };
+  const root = (rows: Row[]) => ({
+    querySelectorAll: (sel: string) => {
+      const want = [...sel.matchAll(/\[([\w-]+)="([^"]*)"\]/g)].map(m => [m[1], m[2]] as const);
+      return rows.filter(r => want.every(([k, v]) => r.attrs[k] === v)).map(r => ({
+        attrs: r.attrs, getClientRects: () => (r.shown === false ? [] : [{}]), closest: () => (r.inSheet ? {} : null) }));
+    },
+  }) as unknown as ParentNode;
+  const done = { attrs: { 'data-v4-done-item': 'p1', 'data-v4-done-kind': 'task' } };
+  assert.equal((shownRowOf('p1', root([done])) as unknown as Row | null)?.attrs, done.attrs, 'the done fold row (TodayDoneFold keys it by the id)');
+  assert.equal(shownRowOf('p1', root([{ attrs: { 'data-v4-done-item': 'task:p1', 'data-v4-done-kind': 'task' } }])), null, 'no prefixed key');
+  assert.equal(shownRowOf('p1', root([{ attrs: { 'data-v4-done-item': 'p1', 'data-v4-done-kind': 'repeat' } }])), null, 'not a repeat row');
+  assert.equal(shownRowOf('p1', root([{ ...done, shown: false }])), null, 'a folded (hidden) row is not on screen');
+  assert.equal(shownRowOf('p1', root([{ ...done, inSheet: true }])), null, 'never inside 자세히 or a sheet');
+  const line = { attrs: { 'data-tu-line': 'p1' } }, block = { attrs: { 'data-v4-tt-block': 'p1' } };
+  assert.equal((shownRowOf('p1', root([done, line])) as unknown as Row | null)?.attrs, line.attrs, 'the list line first');
+  assert.equal((shownRowOf('p1', root([block])) as unknown as Row | null)?.attrs, block.attrs);
 });
 
 test('꼬리 (시안 ①⑥): under a list row through DayBlock, and a timetable block\'s line or small mark', async () => {

@@ -38,10 +38,11 @@ export function nextSheetDefaultWhen(from: Pick<TuTask, 'do_unit' | 'do_date' | 
   return nextTaskDefaultWhen(from, today);
 }
 
-/** The date chips: [같은 날] (only when the previous task has a day) · 내일 · 3일 뒤 · 7일 뒤 · 고르기 · 날짜 없음. */
+/** The date chips: [같은 날] (only when the previous task has a day) · 내일 · 3일 뒤 · 7일 뒤 · 고르기 · 날짜 없음. Two chips on the
+ * same date show once, the first (a previous task on 12/8 seen on 12/5: 같은 날, not 3일 뒤 too). */
 export function nextSheetChoices(from: Pick<TuTask, 'do_unit' | 'do_date'>, today: string): NextChoice[] {
   const day = ownDay(from);
-  return [
+  const all: NextChoice[] = [
     ...(day ? [{ key: 'same', label: '같은 날', when: { kind: 'day', date: day } } as NextChoice] : []),
     { key: 'in-1d', label: '내일', when: { kind: 'day', date: addDays(today, 1) } },
     { key: 'in-3d', label: '3일 뒤', when: { kind: 'day', date: addDays(today, 3) } },
@@ -49,10 +50,17 @@ export function nextSheetChoices(from: Pick<TuTask, 'do_unit' | 'do_date'>, toda
     { key: 'pick', label: '고르기', when: null, pick: true },
     { key: 'none', label: '날짜 없음', when: { kind: 'none' } },
   ];
+  return all.filter((c, i) => !c.when || !all.slice(0, i).some(x => x.when && sameNextWhen(x.when, c.when!)));
 }
 
 /** Same date (the time is not compared: the time row is apart from the date chips). */
 export const sameNextWhen = (a: NextWhen, b: NextWhen) => a.kind === b.kind && (a.kind === 'none' || a.date === (b as { date: string }).date);
+
+/** The one pressed chip for `when`: the first chip on that date, else 고르기 (a date no chip names). */
+export function nextSheetChosen(choices: readonly NextChoice[], when: NextWhen): string | null {
+  const hit = choices.find(c => c.when && sameNextWhen(c.when, when));
+  return hit ? hit.key : when.kind === 'day' ? choices.find(c => c.pick)?.key ?? null : null;
+}
 
 /** A time the sheet can save ('HH:MM'), or null. */
 export function nextTaskTime(value: unknown): string | null {

@@ -9,7 +9,7 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import {
-  followerChain, hasAfterContent, nextSheetChoices, nextSheetDefaultWhen, nextTaskDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps,
+  followerChain, hasAfterContent, nextSheetChoices, nextSheetChosen, nextSheetDefaultWhen, nextTaskDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps,
   nextTaskTime, recentDoneCandidates, roParticle,
 } from './next-task';
 
@@ -71,6 +71,23 @@ test('the sheet\'s date (다음 할 일 v1 ③): 같은 날 · 내일 · 3일 �
   assert.deepEqual(first({ do_unit: 'none', do_date: null }), { kind: 'day', date: '2026-12-03' }, 'no date: 내일');
   assert.deepEqual(first({ do_unit: 'month', do_date: '2026-12-01' }), { kind: 'day', date: '2026-12-03' }, 'a month: 내일');
   assert.deepEqual(first({ do_date: '2026-11-30', do_time: '08:00:00' }), { kind: 'day', date: TODAY }, 'a past day is never chosen for you');
+});
+
+// r1 FIX 8: on 12/5 a previous task on 12/8 pressed both [같은 날] and [3일 뒤] (the chips compared dates only).
+test('the sheet\'s date chips: two chips on one date show once (the first), and exactly one chip is chosen', () => {
+  const labels = (t: TuTask) => nextSheetChoices(t, TODAY).map(c => c.label);
+  assert.deepEqual(labels(task('a', { do_date: '2026-12-05' })), ['같은 날', '내일', '7일 뒤', '고르기', '날짜 없음'], '12/5 = 3일 뒤: 같은 날 only');
+  assert.deepEqual(labels(task('a', { do_date: '2026-12-03', do_time: '08:00:00' })), ['같은 날', '3일 뒤', '7일 뒤', '고르기', '날짜 없음'], '= 내일');
+  assert.deepEqual(labels(task('a', { do_date: '2026-12-09' })), ['같은 날', '내일', '3일 뒤', '고르기', '날짜 없음'], '= 7일 뒤');
+  for (const over of [{ do_date: '2026-12-05' }, { do_date: '2026-12-05', do_time: '08:00:00' }]) {
+    const from = task('a', over), choices = nextSheetChoices(from, TODAY);
+    const when = nextSheetDefaultWhen(from, TODAY);
+    assert.equal(nextSheetChosen(choices, when), 'same');
+  }
+  const choices = nextSheetChoices(task('a', { do_date: '2026-12-05' }), TODAY);
+  assert.equal(nextSheetChosen(choices, { kind: 'day', date: '2026-12-03' }), 'in-1d');
+  assert.equal(nextSheetChosen(choices, { kind: 'day', date: '2026-12-20' }), 'pick', 'a date no chip names: 고르기');
+  assert.equal(nextSheetChosen(choices, { kind: 'none' }), 'none');
 });
 
 test('nextTaskOps: the sheet\'s 시각 is saved as do_time (a day only), and 폴더 · 바꾸기 picks the folder', () => {

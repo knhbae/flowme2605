@@ -125,12 +125,12 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const text = s.record ? recordReceiptText(s.record.parts, results, s.record.undo) : sendNoticeText(phase, s.text, s.pending);
   // 끝냈어요 · + 다음 할 일 (the plain done notice, when the bar did not take its place).
   const nextFrom = !trouble && s.redoDone && store.getTask(s.redoDone)?.status === 'done' && nextTaskOffered(store, s.redoDone) ? s.redoDone : null;
-  // 같이 옮기기: the followers move by the same days in one command; its 되돌리기 takes back the move as well.
+  // 같이 옮기기: each follower moves by its own previous task's days, all in one command; its 되돌리기 takes back the move as well.
   const offer = !trouble && !store.readOnly ? s.follow : undefined;
   const moveTogether = (o: FollowOffer) => {
     setShown(null);
     let ops: ReturnType<typeof followMoveOps>;
-    try { ops = followMoveOps(store, o.ids, o.delta, localToday()); } catch { present({ text: '옮기지 못했어요. 다시 시도해 주세요.' }); return; }
+    try { ops = followMoveOps(store, o.shifts, localToday()); } catch { present({ text: '옮기지 못했어요. 다시 시도해 주세요.' }); return; }
     if (!ops.length) return;
     follow.skip(o.ids);
     void store.commitOps(ops).then(

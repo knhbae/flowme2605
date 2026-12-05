@@ -15,7 +15,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isTuDate, localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
-import { nextSheetChoices, nextSheetDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps, nextTaskTime, sameNextWhen, type NextWhen }
+import { nextSheetChoices, nextSheetChosen, nextSheetDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps, nextTaskTime, type NextWhen }
   from '../../../../../lib/flow/task-unit/actions/next-task';
 import { TU_TITLE_LIMIT } from '../../../../../lib/flow/task-unit/model/limits';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
@@ -130,6 +130,7 @@ export function NextTaskSheet({
   const folders = store.getFolders();
   const folderName = folderNow ? folders.find(f => f.id === folderNow && !f.deleted_at)?.title ?? null : null;
   const choices = nextSheetChoices(from, today);
+  const chosen = nextSheetChosen(choices, when);
   const fromTime = from.do_time ? from.do_time.slice(0, 5) + ' ' : '';
   const dated = when.kind === 'day';
 
@@ -170,13 +171,13 @@ export function NextTaskSheet({
         <span className={a.rowLabel} id={'next-date-' + fromId}>날짜</span>
         <div className={a.chips} role="group" aria-labelledby={'next-date-' + fromId}>
           {choices.map(c => {
+            // Exactly one chip pressed: the chosen one (nextSheetChosen); 고르기 shows the picked date and, open, aria-expanded.
             if (c.pick) {
-              const custom = dated && !choices.some(x => x.when && sameNextWhen(x.when, when));
-              const label = custom && when.kind === 'day' ? (when.date === today ? '오늘' : monthDay(when.date)) : c.label;
-              return <button key={c.key} type="button" className={a.chip} aria-pressed={pickOpen || custom} data-v4-next-when={c.key}
-                onClick={() => setPickOpen(v => !v)}>{label}</button>;
+              const label = chosen === c.key && when.kind === 'day' ? (when.date === today ? '오늘' : monthDay(when.date)) : c.label;
+              return <button key={c.key} type="button" className={a.chip} aria-pressed={chosen === c.key} aria-expanded={pickOpen}
+                data-v4-next-when={c.key} onClick={() => setPickOpen(v => !v)}>{label}</button>;
             }
-            return <button key={c.key} type="button" className={a.chip} aria-pressed={Boolean(c.when && sameNextWhen(c.when, when))}
+            return <button key={c.key} type="button" className={a.chip} aria-pressed={chosen === c.key}
               data-v4-next-when={c.key} onClick={() => { if (c.when) setWhen(c.when); setPickOpen(false); }}>{c.label}</button>;
           })}
         </div>
