@@ -888,7 +888,7 @@ test('r4-1 단순 체크: 되돌리기 알림 둘째 줄로만 붙고, 외부 To
     assert.match(toastHtml, /data-tu-toast=""/);
     assert.match(toastHtml, /되돌리기/);
     assert.equal(
-      hasExternalNotice({ querySelector: sel => (sel.includes('[data-tu-toast]') ? ({} as Element) : null) }),
+      hasExternalNotice({ querySelector: (sel: string) => (sel.includes('[data-tu-toast]') ? ({} as Element) : null) }),
       true,
     );
 
@@ -1175,7 +1175,7 @@ test('r4-4 기록 탭: 과거 회차 기록 보정은 오늘 발자국을 띄우
 
     // 기록 탭 자체 알림(data-v4-history-notice)이 떠 있을 때도 외부 알림으로 감지돼 단독 발자국이 덮지 않는다
     assert.equal(
-      hasExternalNotice({ querySelector: sel => (sel.includes('[data-v4-history-notice]') ? ({} as Element) : null) }),
+      hasExternalNotice({ querySelector: (sel: string) => (sel.includes('[data-v4-history-notice]') ? ({} as Element) : null) }),
       true,
     );
     const emptyState: D4NoticeState = { shown: null, bar: null };
