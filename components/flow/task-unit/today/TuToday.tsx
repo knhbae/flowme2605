@@ -9,7 +9,7 @@ import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } 
 import { ownDatedSubtasks } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated-root';
-import { pastDoneCount, todayTopLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { pastDoneCount, todayFolderMoves, todayTopLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, foldDueTasks, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, weekDueTasks, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -634,10 +634,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <div className={v4.r1}>
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
           tab==='folders' && noDate?<><button type="button" className={v4.back} data-v4-nodate-back="" onClick={closeNoDate}>‹ 폴더</button><span className={v4.title+' '+d4.title+' '+v4.noDateTitle} data-v4-nodate-title="">날짜 없는 일</span></>:
+          /* 머리 3단계 v2 (12/5, 장면 ③): '오늘 · 12월 5일 (토)' — the list below has no '오늘' head of its own; r1: this line also
+             takes a block dragged out of the time panel (to today, no time), lit as the day head was. */
+          tab==='today' && !dayScreen?<span className={v4.todayTop} data-v4-today-top="" data-v4-drop-day={today}>
+            <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
+            <span className={v4.mon} data-v4-today-date="">· {todayTopLabel(today)}</span></span>:
           <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='calendar' && calendarLabel && <span className={v4.mon} title={calendarLabel}>· {calendarLabel}</span>}
-          {/* 머리 3단계 v2 (12/5, 장면 ③): '오늘 · 12월 5일 (토)' — the list below has no '오늘' head of its own. */}
-          {tab==='today' && !dayScreen && <span className={v4.mon} data-v4-today-date="">· {todayTopLabel(today)}</span>}
           {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div>
             {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
@@ -775,10 +778,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       aria-label={dayScreen?shortDayWithWeekday(dayScreen)+'에 할 일 쓰기':'할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>}
     {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} pc={desktop} titleOf={undoTitle}
-      rows={!wide && tab==='today'?[
-        ...(store.readOnly?[]:[{key:'select',label:'고르기',onClick:actions.beginSelect}]),
-        {key:'past',label:'지난 날',onClick:openPast},
-        {key:'done-count',label:'오늘 보기 · 끝낸 개수',pressed:doneCountOn,onClick:()=>setDoneCountOn(writeDoneCountOn(!doneCountOn))},
+      rows={tab==='today'?[
+        ...(!wide && !store.readOnly?[{key:'select',label:'고르기',onClick:actions.beginSelect}]:[]),
+        // 머리 3단계 v2 r1: a today folder head only folds now, so 'FM 3건 옮기기' (2+ open tasks) is here (phone ⋯, PC 보기).
+        ...(store.readOnly?[]:todayFolderMoves(getBlock(projected,'day',today).folders).map(m=>({key:'move/'+m.folder.id,
+          label:m.folder.title+' '+m.ids.length+'건 옮기기',onClick:()=>setFolderMove({folder:m.folder,ids:m.ids,day:today,step:'move'})}))),
+        ...(!wide?[{key:'past',label:'지난 날',onClick:openPast},
+          {key:'done-count',label:'오늘 보기 · 끝낸 개수',pressed:doneCountOn,onClick:()=>setDoneCountOn(writeDoneCountOn(!doneCountOn))}]:[]),
       ]:undefined}/>}
     {preview && folderMove?.step==='menu' && <FolderHeadMenu folderTitle={folderMove.folder.title} day={folderMove.day} count={folderMove.ids.length} close={()=>setFolderMove(null)}
       move={()=>setFolderMove(m=>m && {...m,step:'move'})} open={()=>{const id=folderMove.folder.id;setFolderMove(null);openFolder(id);}}/>}

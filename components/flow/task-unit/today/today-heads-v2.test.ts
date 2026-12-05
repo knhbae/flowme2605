@@ -8,6 +8,7 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { emptyWriteRowsShown, groupEmptyBuckets, planV4Rows, todayFolderMoves } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -24,6 +25,8 @@ const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
 const { PreviewContext, loadV4Parts } = req('./preview-context') as typeof import('./preview-context');
 const { readFoldedFolders, toggleFoldedFolder, FOLDED_FOLDERS_KEY } = req('./folder-fold') as typeof import('./folder-fold');
 const { UNFILED_FOLD_KEY } = req('./TodayInlineBlock') as typeof import('./TodayInlineBlock');
+const { listDropTarget, LIST_HEAD_DROP, TODAY_DROP } = req('./PcTimePanel') as typeof import('./PcTimePanel');
+const { TopMenu } = req('./D4Parts') as typeof import('./D4Parts');
 
 const TODAY = '2026-12-05'; // 토
 const TOMORROW = '2026-12-06'; // 일
@@ -112,7 +115,7 @@ const capture = (calls: Call[], store: TuStore): RenderBlock => (block, options 
   );
 };
 
-function renderDays(tasks: TuTask[], phone: boolean) {
+function renderDays(tasks: TuTask[], phone: boolean, extra: Partial<React.ComponentProps<typeof V4Days>> = {}) {
   const calls: Call[] = [];
   const html = renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY,
@@ -133,6 +136,7 @@ function renderDays(tasks: TuTask[], phone: boolean) {
       body: React.createElement('div', { 'data-test-og': '' }, '하는 중 목록'),
       pc: React.createElement('div', { 'data-test-pc-og': '' }),
     },
+    ...extra,
   }));
   return { html, calls };
 }
@@ -365,4 +369,78 @@ test('머리 3단계 v2: 폴더 메뉴는 폴더 탭에 남고, 머리 크기 ·
   assert.match(f3, /font-size: 13px; line-height: 18px; font-weight: 500;/);
   // Under the 어제 못 한 일 box: one 1px line.
   assert.match(rule('.askSep'), /height: 1px;/);
+});
+
+// ---------- r1: PC drop on today, 'N건 옮기기' in the menu, empty write rows only on an empty list ----------
+
+test('머리 3단계 v2 r1: 시간 칸에서 끌어 온 블록은 오늘 윗줄 · 오늘 구역에 놓인다 (머리와 같은 빛)', async () => {
+  type Fake = { dataset: Record<string, string> };
+  const at = (hits: Record<string, Fake | object>) => ({ closest: (sel: string) => hits[sel] ?? null }) as unknown as Element;
+  const todaySection: Fake = { dataset: { v4DropDay: TODAY } };
+  const topLine: Fake = { dataset: { v4DropDay: TODAY } };
+  // Today's section (a row, the 하는 중 or 끝낸 일 area) and the top date line both drop on today; the element lights up.
+  assert.deepEqual(listDropTarget(at({ [TODAY_DROP]: todaySection })), { day: TODAY, el: todaySection });
+  assert.deepEqual(listDropTarget(at({ [TODAY_DROP]: topLine })), { day: TODAY, el: topLine });
+  // A later day's head still takes it for that day.
+  const monday: Fake = { dataset: { tuDate: MONDAY, tuUnit: 'day' } };
+  assert.deepEqual(listDropTarget(at({ [LIST_HEAD_DROP]: monday, [TODAY_DROP]: todaySection })), { day: MONDAY, el: monday });
+  // The period fold row inside today's section (and a period head) is not today.
+  assert.equal(listDropTarget(at({ [TODAY_DROP]: todaySection, '[data-v4-row="periods"]': {} })), null);
+  assert.equal(listDropTarget(at({ [LIST_HEAD_DROP]: { dataset: { tuDate: '2026-11-30', tuUnit: 'week' } }, [TODAY_DROP]: todaySection })), null);
+  assert.equal(listDropTarget(at({})), null);
+
+  // The marks: today's section (it has no head) and the PC top line '오늘 · 12월 5일 (토)'.
+  await loadV4Parts();
+  const html = withLocalStorage(memStorage(), () => renderToday());
+  assert.match(html, /<section[^>]*data-tu-day="2026-12-05"[^>]*data-v4-drop-day="2026-12-05"/);
+  const read = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+  const top = read('TuToday.tsx');
+  assert.ok(top.includes('<span className={v4.todayTop} data-v4-today-top="" data-v4-drop-day={today}>'), 'the top date line takes the drop');
+  const panel = read('PcTimePanel.tsx');
+  assert.ok(panel.includes('const target = listDropTarget(el);'), 'the drag hit test uses it');
+  assert.ok(panel.includes("nextHead.dataset.v4DropTarget = 'true';"), 'the same highlight as the old head');
+  assert.ok(panel.includes("} else if (finalHover.kind === 'allday' || finalHover.kind === 'list-head') {"), 'a drop there clears the time on that day');
+  assert.ok(read('TuTodayV4.module.css').includes('.root :global([data-v4-drop-target="true"]) { background: var(--v4-accbg) !important; outline: 2px dashed var(--v4-acc);'));
+});
+
+test("머리 3단계 v2 r1: 'FM 2건 옮기기'는 오늘 ⋯ / 보기 메뉴에 있다 (열린 할 일 2개 이상인 폴더)", () => {
+  const blocks = buildTaskBlocks(todayTasks(), [fm, home], TODAY);
+  const moves = todayFolderMoves(getBlock(blocks, 'day', TODAY).folders);
+  assert.deepEqual(moves, [{ folder: { id: 'f-fm', title: 'FM' }, ids: ['a1', 'a2'] }], '집 has one open task: no row');
+
+  const src = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  const rows = src.slice(src.indexOf("rows={tab==='today'?["), src.indexOf(']:undefined}/>}'));
+  assert.ok(rows.includes("todayFolderMoves(getBlock(projected,'day',today).folders)"));
+  assert.ok(rows.includes("label:m.folder.title+' '+m.ids.length+'건 옮기기',onClick:()=>setFolderMove({folder:m.folder,ids:m.ids,day:today,step:'move'})"),
+    'opens the same N건 옮기기 sheet');
+  const html = renderToStaticMarkup(React.createElement(TopMenu, {
+    store: { readOnly: false } as unknown as TuStore, close: () => {}, pc: true, titleOf: () => null,
+    rows: moves.map(m => ({ key: 'move/' + m.folder.id, label: m.folder.title + ' ' + m.ids.length + '건 옮기기', onClick: () => {} })),
+  }));
+  assert.match(html, /data-v4-top-row="move\/f-fm"[^>]*><span>FM 2건 옮기기<\/span>/);
+});
+
+test('머리 3단계 v2 r1: 빈 날 줄과 빈 "다음 주 안에" 줄은 빈 목록에서만 (쓰는 곳), 할 일이 있으면 숨김', () => {
+  // The rule.
+  const emptyRows = groupEmptyBuckets(planV4Rows({ start: TODAY, end: '2027-02-28', today: TODAY, dayHasContent: () => false, periodHasContent: () => false, buckets: true, foldEmpty: true }));
+  assert.equal(emptyWriteRowsShown(emptyRows, TODAY, false, false), true);
+  assert.equal(emptyWriteRowsShown(emptyRows, TODAY, true, false), false, 'a task on today');
+  assert.equal(emptyWriteRowsShown(emptyRows, TODAY, false, true), false, 'a period task');
+  const later = planV4Rows({ start: TODAY, end: '2027-02-28', today: TODAY, dayHasContent: d => d === MONDAY, periodHasContent: () => false, buckets: true, foldEmpty: true });
+  assert.equal(emptyWriteRowsShown(later, TODAY, false, false), false, 'a task on a later day');
+
+  for (const phone of [true, false]) {
+    const where = phone ? 'phone' : 'PC';
+    // An empty list: tomorrow's row and the '다음 주 안에' write row are how to start writing there.
+    const empty = renderDays([], phone, { ongoing: null }).html;
+    assert.ok(empty.includes('data-v4-empty="' + TOMORROW + '"') && empty.includes('6일 (일) · 내일'), where + ': empty list keeps tomorrow');
+    assert.ok(empty.includes('data-v4-week-write="' + MONDAY + '"'), where + ': empty list keeps 다음 주 안에');
+    // Writing on an empty day keeps the other write rows where they were (the row being written holds nothing yet).
+    const writing = renderDays([], phone, { ongoing: null, initialInlineWriteKey: 'day/' + TOMORROW }).html;
+    assert.ok(writing.includes('data-v4-inline-write="true"') && writing.includes('data-v4-week-write="' + MONDAY + '"'), where + ': rows stay while writing');
+    // Any task: empty days and the empty '다음 주 안에' row are not shown (next9 rule), and no '다가오는 일' over nothing.
+    const one = renderDays([mkTask('t1', '주간 회의')], phone, { ongoing: null }).html;
+    assert.ok(!one.includes('data-v4-empty=') && !one.includes('data-v4-week-write="' + MONDAY + '"'), where + ': hidden beside tasks');
+    assert.ok(!one.includes('data-v4-section-head="upcoming"'), where + ': nothing comes after today');
+  }
 });

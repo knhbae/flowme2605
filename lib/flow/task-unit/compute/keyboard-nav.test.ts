@@ -105,8 +105,8 @@ test('A1. stop order over a sample list covers tasks, today spacer, single empty
       ['task', 'task/t2'],
       ['folded-period', 'periods'],
       ['today-spacer', 'today-spacer'],
-      ['empty-day', 'empty/2026-11-27'],
       // 오늘 화면 정리 3 (12/5): folded empty-day runs and empty months are not shown, so they are no stops.
+      // 머리 3단계 v2 r1: on a list with tasks a single empty day (11/27) is not shown either.
       ['period', 'period/week/2026-11-30'],
       ['task', 'task/w2'],
       ['task', 'task/t3'],
@@ -116,7 +116,12 @@ test('A1. stop order over a sample list covers tasks, today spacer, single empty
   // Check exact hints
   assert.equal(stops.find(s => s.id === 'today-spacer')?.hint, TODAY_SPACER_HINT);
   assert.equal(TODAY_SPACER_HINT, '오늘(폴더 없이)');
-  assert.equal(stops.find(s => s.id === 'empty/2026-11-27')?.hint, '입력해 27일에 쓰기');
+  // An empty list keeps its empty day rows as the ways to write (tomorrow 11/27 first).
+  const emptyRows = groupEmptyBuckets(planV4Rows({
+    start: TODAY, end: '2027-02-28', today: TODAY, dayHasContent: () => false, periodHasContent: () => false, buckets: true, foldEmpty: true,
+  }));
+  const emptyStops = collectLayoutStops({ today: TODAY, phone: true, displayRows: emptyRows, hasFold: false, foldOpen: false, dayTasks: () => [], periodTasks: () => [] });
+  assert.equal(emptyStops.find(s => s.id === 'empty/2026-11-27')?.hint, '입력해 27일에 쓰기');
   assert.equal(emptyDayNavHint('2026-11-27'), '입력해 27일에 쓰기');
   assert.equal(FOLDED_ROW_HINT, 'Enter로 펼치기');
   assert.equal(periodNavHint('이번 주 안에'), '입력해 이번 주 안에 쓰기');
@@ -178,7 +183,8 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
   assert.ok(!phoneHtml.includes('data-tu-blank="true"'), 'no write line inserted before Enter or typing');
   // Hints rendered inside fixed-height stops
   assert.ok(phoneHtml.includes('data-v4-nav-stop="today-spacer"') && phoneHtml.includes('오늘(폴더 없이)'));
-  assert.ok(phoneHtml.includes('data-v4-nav-stop="empty-day"') && phoneHtml.includes('입력해 27일에 쓰기'));
+  // 머리 3단계 v2 r1: a list with tasks shows no empty day rows (r2-2 checks the empty list's).
+  assert.ok(!phoneHtml.includes('data-v4-nav-stop="empty-day"'));
   // 오늘 화면 정리 3 (12/5): no folded empty-day run, no empty month rows.
   assert.ok(!phoneHtml.includes('data-v4-nav-stop="folded-empty-days"') && phoneHtml.includes('Enter로 펼치기'));
   assert.ok(!phoneHtml.includes('data-v4-nav-stop="folded-months"'));
@@ -191,7 +197,7 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
     remainingToday: 1, dayOptions: () => ({}), phone: false,
   }));
   assert.ok(wideHtml.includes('data-v4-nav-stop="today-spacer"') && wideHtml.includes('오늘(폴더 없이)'));
-  assert.ok(wideHtml.includes('data-v4-nav-stop="empty-day"') && wideHtml.includes('입력해 27일에 쓰기'));
+  assert.ok(!wideHtml.includes('data-v4-nav-stop="empty-day"'));
   assert.ok(wideHtml.includes('data-v4-nav-stop="folded-period"') && wideHtml.includes('Enter로 펼치기'));
   assert.ok(!wideHtml.includes('data-v4-nav-stop="bucket-empty"'), 'an empty month row is not shown (12/5)');
 
@@ -285,10 +291,11 @@ test('A3 & A4. typing on a folded row is ignored; Enter and → expand (days & m
   const expandedMonths = new Set(['2026-12-01', '2027-01-01', '2027-02-01']);
   const expandedEmpty = new Set(['2026-11-28', '2026-11-29', '2026-11-30']);
   const ungroupedRows = groupEmptyBuckets(rows, b => expandedMonths.has(b.month));
+  // 머리 3단계 v2 r1: empty day rows are an empty list's write rows, so this list has nothing in it.
   const afterExpand = collectLayoutStops({
     today: TODAY, phone: true, displayRows: ungroupedRows,
     hasFold: false, foldOpen: false,
-    dayTasks: d => d === TODAY ? ['t1'] : [],
+    dayTasks: () => [],
     periodTasks: () => [],
     expandedEmpty,
     expandedBucketMonths: expandedMonths,
@@ -414,6 +421,8 @@ test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops eve
     assert.ok(html.includes('입력해 이번 주 안에 쓰기'), `이번 주 안에 hint (phone=${phone})`);
     assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-30" data-v4-nav-target="week/2026-11-30"'), `rendered 다음 주 안에 stop (phone=${phone})`);
     assert.ok(html.includes('입력해 다음 주 안에 쓰기'), `다음 주 안에 hint (phone=${phone})`);
+    // 머리 3단계 v2 r1: an empty list keeps its empty day write rows (tomorrow first).
+    assert.ok(html.includes('data-v4-nav-stop="empty-day"') && html.includes('입력해 27일에 쓰기'), `empty day write row (phone=${phone})`);
   }
 });
 
@@ -522,9 +531,11 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   }
 
   // 2. Empty day (11/27) inline write: stays 44px with no .blockWrap+.blockWrap +11px shift while typing; wraps after save.
-  const emptyBefore = renderList(false, null);
-  const emptyDuring = renderList(false, 'day/2026-11-27');
-  const savedTasks = [...tasks, mkTask('t-long', '매우 긴 할 일 제목이라서 저장한 뒤에는 여러 줄로 자연스럽게 줄바꿈되어야 합니다', { do_date: '2026-11-27' })];
+  // 머리 3단계 v2 r1: empty day rows are an empty list's write rows, so this starts from an empty list (wide: one row per
+  // empty day, 11/28 an empty 44px row too).
+  const emptyBefore = renderList(false, null, []);
+  const emptyDuring = renderList(false, 'day/2026-11-27', []);
+  const savedTasks = [mkTask('t-long', '매우 긴 할 일 제목이라서 저장한 뒤에는 여러 줄로 자연스럽게 줄바꿈되어야 합니다', { do_date: '2026-11-27' })];
   const emptyDuringAutosave = renderList(false, 'day/2026-11-27', savedTasks);
   const emptyAfterSave = renderList(false, null, savedTasks);
 
@@ -533,11 +544,9 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   const sliceHeight = (html: string, typedTextLines: number) => {
     const hasEmptyBtn = html.includes('data-v4-empty="2026-11-27"');
     const isInline = html.includes('data-tu-v4-block="day/2026-11-27"') && html.includes('data-v4-inline-write="true"');
-    const isSavedBlock = html.includes('data-tu-v4-block="day/2026-11-27"') && !isInline;
-    // Only non-inline blockWraps trigger `.blockWrap + .blockWrap` (+11px border on following 11/28 head).
-    const nextDayDividerBonus = isSavedBlock ? 11 : 0;
     const row27H = hasEmptyBtn ? 44 : isInline ? 44 : 52 + (typedTextLines > 1 ? 68 : 46);
-    const row28H = 52 + 42 + nextDayDividerBonus;
+    // 11/28 stays an empty row (44px, no .blockWrap) while 11/27 is written in, so no divider joins it.
+    const row28H = html.includes('data-v4-empty="2026-11-28"') ? 44 : 0;
     return { row27H, totalH: row27H + row28H };
   };
 
@@ -556,6 +565,8 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   const hAfterSaveLong = sliceHeight(emptyAfterSave, 3);
   assert.equal(hDuringLong.row27H, 44, 'empty day stays 44px while typing long text');
   assert.equal(hDuringLong.totalH, hBefore.totalH, 'list height unchanged while typing on empty day');
-  assert.equal(hDuringAutosaveLong.totalH, hBefore.totalH, 'list height unchanged while still typing after autosave');
+  // Static render has no writing lock: once 11/27 holds a saved line the list is no longer empty and 11/28's empty row
+  // goes. In the app the lock keeps the layout until writing ends; here the written row itself keeps 44px.
+  assert.equal(hDuringAutosaveLong.row27H, 44, 'empty day row stays 44px while still typing after autosave');
   assert.ok(hAfterSaveLong.row27H > 44, 'wrapping and full day block happen only after save');
 });

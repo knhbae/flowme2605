@@ -8,7 +8,7 @@ import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/comput
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
   activePhoneBucketMonth, bucketLabel, bucketOpenCount,
-  dismissRepeatHint, emptyDayLabel, FOLD_SUMMARY_HEAD, foldSummaryParts, groupEmptyBuckets, periodFold, periodRangeLabel,
+  dismissRepeatHint, emptyDayLabel, emptyWriteRowsShown, FOLD_SUMMARY_HEAD, foldSummaryParts, groupEmptyBuckets, periodFold, periodRangeLabel,
   phoneDateHeadLabel, planV4Rows, readOpenBuckets, readRepeatHintState, recordRepeatHintSeen, shouldShowRepeatHint,
   writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
@@ -366,11 +366,21 @@ export function V4Days({
     // Shown when the periods hold anything, done tasks included (nothing production lists may become unreachable),
     // or while actively writing into this week / this month from the bucket sheet.
     const foldWriting = writing === weekKey || live === weekKey || writing === monthKey || live === monthKey || writing === yearKey || live === yearKey;
-    const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length) || y.all > 0
+    const periodTasks = !!periodFold(w.all + dueWeek.length, m.all + dueMonth.length) || y.all > 0;
+    const fold = periodTasks
       ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, year: y.open, done: w.done + m.done + y.done }
       : foldWriting ? { week: 0, month: 0, year: 0, done: 0 } : null;
-    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap };
-  }, [today, rowsNow, weekKey, monthKey, yearKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, writing, live]);
+    // 머리 3단계 v2 r1: empty day rows and the empty '다음 주 안에' row are write rows of an empty list only (frozen with the
+    // rows). A row there only because it is being written in (or was picked) holds nothing yet: it does not hide them, so
+    // the rows around the line being written stay put; once saved they go when writing ends.
+    const holds = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date))
+      || !!subDays?.has(blockKey(unit, date)) || (unit === 'day' && memoDays.has(date));
+    const filled = rowsNow.flatMap<V4Row>(r => r.kind === 'day' || r.kind === 'period' ? (holds(r.kind === 'day' ? 'day' : r.unit, r.date) ? [r] : [])
+      : r.kind === 'bucket' ? [{ ...r, monthHasContent: r.monthHasContent && holds('month', r.month), days: r.days.filter(d => holds('day', d)), weeks: r.weeks.filter(ws => holds('week', ws)) }]
+      : [r]);
+    const emptyWrite = emptyWriteRowsShown(filled, today, roots(blockKey('day', today)).all > 0, periodTasks);
+    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, emptyWrite };
+  }, [today, rowsNow, weekKey, monthKey, yearKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, writing, live, subDays, memoDays]);
   const frozen = useRef<Layout | null>(null);
   // At midnight the layout follows the new day unless a text field is being written (a focused button, such as the
   // '끝낸 일' toggle, used to hold the old day until focus left; Codex 11/30 month-boundary check).
@@ -1222,10 +1232,12 @@ export function V4Days({
   // 머리 3단계 v2: '다가오는 일' heads the rows after today when any of them shows.
   const hasUpcoming = displayRows.some(r => (r.kind === 'day' && r.date > L.today) || r.kind === 'period' || r.kind === 'whead'
     || (r.kind === 'bucket' && (r.monthHasContent || r.days.length > 0 || r.weeks.length > 0))
-    || (r.kind === 'empty' && (!phone || r.dates.length === 1 || r.dates.includes(lNextWeek))));
+    || (r.kind === 'empty' && L.emptyWrite && (!phone || r.dates.length === 1 || r.dates.includes(lNextWeek))));
 
   return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{displayRows.map(row => {
     if (row.kind === 'empty') {
+      // 머리 3단계 v2 r1 (12/5): empty days (and the '다음 주 안에' write row before them) show on an empty list only.
+      if (!L.emptyWrite) return null;
       if (!phone) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
@@ -1384,7 +1396,7 @@ export function V4Days({
     const todayKey = blockKey('day', L.today);
     const todayEmpty = isToday && rootCount(getBlock(blocks, 'day', date)) === 0 && !repeatRows.all.has(todayKey);
     const writingTodayInline = isToday && inlineWriteKey === todayKey && (writing === todayKey || (liveBlank === todayKey && tailShown.current.has(todayKey)));
-    const nextWeekPrefix = !hasNextWeekRow && date === lNextWeek ? renderEmptyNextWeek() : null;
+    const nextWeekPrefix = L.emptyWrite && !hasNextWeekRow && date === lNextWeek ? renderEmptyNextWeek() : null;
     // 머리 3단계 v2 (12/5): today's block holds its period fold row, 하는 중 and 끝낸 일 (block()); then '다가오는 일'.
     if (phone && isToday) {
       return <Fragment key={row.key}>
@@ -1413,4 +1425,6 @@ export function V4Days({
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
 type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; year: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
-  openBuckets: ReadonlySet<string>; tempKey: string | null; expandedEmpty: ReadonlySet<string>; expandedBucketGroupMap: ReadonlyMap<string, readonly string[]> };
+  openBuckets: ReadonlySet<string>; tempKey: string | null; expandedEmpty: ReadonlySet<string>; expandedBucketGroupMap: ReadonlyMap<string, readonly string[]>;
+  /** 머리 3단계 v2 r1: an empty list shows its empty day rows and '다음 주 안에' write row (emptyWriteRowsShown). */
+  emptyWrite: boolean };

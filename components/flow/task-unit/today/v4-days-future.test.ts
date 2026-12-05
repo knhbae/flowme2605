@@ -119,13 +119,13 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   // 머리 3단계 v2 (12/5): the level-1 head '다가오는 일' replaces the thin divider before tomorrow.
   assert.ok(html.includes('data-v4-section-head="upcoming"') && !html.includes('data-v4-today-divider'), '다가오는 일 before tomorrow');
 
-  // Empty days (B): 11/27 single faint row, 12/02 single faint row; no "+ 쓰기".
-  // 오늘 화면 정리 3 (12/5): the folded run '29~30일 · 비어 있음' is not shown; the day words read '27일 (금)'.
-  assert.ok(html.includes('<b>27일 (금)</b>'));
+  // Empty days: 오늘 화면 정리 3 (12/5) hid the folded run '29~30일 · 비어 있음'; 머리 3단계 v2 r1 hides the single empty
+  // days too (11/27, 12/02) on a list with tasks — empty ranges are not shown. No "+ 쓰기".
+  assert.ok(!html.includes('<b>27일 (금)</b>') && !html.includes('<b>12월 2일 (수)</b>'));
+  assert.ok(!html.includes('data-v4-empty='), 'no empty day rows on a list with tasks');
   assert.ok(!html.includes('29~30일'));
   assert.ok(!html.includes('data-v4-empty-run'));
-  assert.ok(html.includes('<b>12월 2일 (수)</b>'));
-  assert.ok(!html.includes('+ 쓰기'), 'no + 쓰기 text on phone empty day rows');
+  assert.ok(!html.includes('+ 쓰기'), 'no + 쓰기 text');
 
   // Collapsed buckets: 12월 남은 날 (4 ▾), 2월 (1 ▾), no [날짜 고르기], no 3월; the empty 1월 is not shown (12/5)
   // 머리 3단계 v2: a month is a level-3 fold row, '12월 남은 날 · 4 ›' (the number its own lighter span, no ▾).
@@ -413,12 +413,15 @@ test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달�
   assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 (금)');
   assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 (금)');
 
-  // 2. Empty-day rows (including empty tomorrow never folded, folded runs, and expanded rows)
-  const emptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
+  // 2. Empty-day rows (including empty tomorrow never folded, folded runs, and expanded rows).
+  // 머리 3단계 v2 r1: they are write rows of an empty list only; a list with a task on today shows none of them.
+  const withToday = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
+  assert.ok(!withToday.includes('data-v4-empty=') && !withToday.includes('· 내일</b>'), 'no empty day rows beside tasks');
+  const emptyHtml = renderV4([]);
   assert.ok(emptyHtml.includes('<b>26일 (목) · 내일</b>'), 'tomorrow never folds');
   assert.ok(!emptyHtml.includes('27~30일 · 비어 있음'), 'Nov 27-30: the folded run is not shown (12/5)');
   assert.ok(!emptyHtml.includes('비어 있음'), 'Dec 1-2: not shown either');
-  const expandedEmptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })], {
+  const expandedEmptyHtml = renderV4([], {
     initialExpandedEmpty: ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
   });
   assert.ok(expandedEmptyHtml.includes('<b>27일 (금)</b>'));
@@ -634,8 +637,11 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   // Empty days are not B-folded on wide. PC 오늘 맞춤 (11/27): like the phone, no "+ 쓰기" text (the whole row writes)
   // and no [날짜 고르기] on month buckets (an empty month's row opens the calendar with '그달 안에 쓰기').
   assert.ok(!wideHtml.includes('+ 쓰기'));
-  assert.ok(wideHtml.includes('data-v4-empty="2026-11-28"') && wideHtml.includes('data-v4-empty="2026-11-29"'), 'each empty day is its own row');
-  assert.ok(!wideHtml.includes('28~29일 · 비어 있음'));
+  // 머리 3단계 v2 r1: beside tasks no empty day row shows on wide either; an empty list keeps one row per empty day.
+  assert.ok(!wideHtml.includes('data-v4-empty='), 'no empty day rows beside tasks');
+  const wideEmpty = renderV4([], { today: '2026-11-26', start: '2026-11-26', phone: false });
+  assert.ok(wideEmpty.includes('data-v4-empty="2026-11-28"') && wideEmpty.includes('data-v4-empty="2026-11-29"'), 'each empty day is its own row');
+  assert.ok(!wideHtml.includes('28~29일 · 비어 있음') && !wideEmpty.includes('28~29일 · 비어 있음'));
   assert.ok(!wideHtml.includes('날짜 고르기') && !wideHtml.includes('data-v4-bucket-pick'));
   // 오늘 화면 정리 3 (12/5): an empty month row is not shown on PC either.
   assert.ok(!wideHtml.includes('data-v4-bucket-toggle="2027-01-01"'), 'no empty month row');

@@ -146,6 +146,27 @@ type DragHover =
   | { kind: 'list-head'; day: string }
   | null;
 
+/** A later day's head or an empty day row in the list (a period's head is not a day: no drop there). */
+export const LIST_HEAD_DROP = '[data-tu-scroll="days"] h2[data-tu-date], [data-tu-scroll="days"] [data-v4-empty]';
+/** 머리 3단계 v2 r1 (12/5): today has no head, so its top date line and its section take a drop for today instead. */
+export const TODAY_DROP = '[data-v4-drop-day]';
+/** The period fold row sits in today's section with blocks of its own; a drop there is not a drop on today. */
+const NOT_TODAY_DROP = '[data-v4-row="periods"]';
+/**
+ * Where a block dragged out of the time panel lands in the list (no time, that day), and the element that lights up
+ * ([data-v4-drop-target], the same look the day head had): a day head / empty day row, else today's top line or section.
+ */
+export function listDropTarget(el: Pick<Element, 'closest'>): { day: string; el: HTMLElement } | null {
+  const head = el.closest<HTMLElement>(LIST_HEAD_DROP);
+  if (head) {
+    const day = head.dataset.tuDate || head.dataset.v4Empty;
+    return day && (!head.dataset.tuUnit || head.dataset.tuUnit === 'day') ? { day, el: head } : null;
+  }
+  const area = el.closest<HTMLElement>(TODAY_DROP);
+  const day = area?.dataset.v4DropDay;
+  return area && day && !el.closest(NOT_TODAY_DROP) ? { day, el: area } : null;
+}
+
 type DragState = {
   /** Block key ('blk|<blockId>', task id, or 'rep|<repeatId>|<day>'). */
   taskId: string;
@@ -1143,11 +1164,8 @@ export function PcTimePanel({
     }
 
     if (allowListHead) {
-      const listHead = el.closest<HTMLElement>('[data-tu-scroll="days"] h2[data-tu-date], [data-tu-scroll="days"] [data-v4-empty]');
-      const day = listHead?.dataset.tuDate || listHead?.dataset.v4Empty;
-      if (listHead && day && (!listHead.dataset.tuUnit || listHead.dataset.tuUnit === 'day')) {
-        return { hover: { kind: 'list-head', day }, headEl: listHead };
-      }
+      const target = listDropTarget(el);
+      if (target) return { hover: { kind: 'list-head', day: target.day }, headEl: target.el };
     }
 
     return { hover: null, headEl: null };

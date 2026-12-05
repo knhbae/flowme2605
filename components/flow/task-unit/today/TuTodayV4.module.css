@@ -1090,3 +1090,5 @@
 .root .bucketWrap.f3Wrap { margin: 0; }
 /* '어제 못 한 일' 상자 아래는 1px 선 하나. */
 .askSep { height: 1px; margin: 0 16px 4px; background: var(--v4-line); }
+/* PC 윗줄 '오늘 · 12월 5일 (토)': 시간 칸에서 끌어 온 블록을 받는 곳 (오늘 머리가 하던 일, 같은 [data-v4-drop-target] 빛). */
+.todayTop { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-inline: -4px; padding-inline: 4px; border-radius: 8px; }

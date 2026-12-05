@@ -282,6 +282,25 @@ export function emptyDayLabel(date: string, today: string): string {
 export function todayTopLabel(today: string): string {
   return Number(today.slice(5, 7)) + '월 ' + Number(today.slice(8)) + '일 (' + WEEKDAY_KO[weekday(today) - 1] + ')';
 }
+/**
+ * 머리 3단계 v2 r1 (12/5): an empty later day's write row ('26일 (목) · 내일') and the empty '다음 주 안에' write row show
+ * only on an empty list (nothing on today, no period tasks, nothing after today), where they are the ways to start writing.
+ * On any other list empty ranges are not shown (next9 rule); a later day is written from + 할 일 or the date sheet.
+ */
+export function emptyWriteRowsShown(rows: readonly (V4Row | V4BucketGroup)[], today: string, todayHasContent: boolean, hasPeriodTasks: boolean): boolean {
+  if (todayHasContent || hasPeriodTasks) return false;
+  return !rows.some(r => (r.kind === 'day' && r.date > today) || r.kind === 'period' || r.kind === 'whead'
+    || (r.kind === 'bucket' && (r.monthHasContent || r.days.length > 0 || r.weeks.length > 0)));
+}
+/**
+ * 머리 3단계 v2 r1 (12/5): today's folders holding two or more open tasks, for 'FM 3건 옮기기' in the today ⋯ / 보기 menu
+ * (a folder head on the today screen only folds now; the folder tab keeps its own menu).
+ */
+export function todayFolderMoves(folders: readonly { folder: { id: string; title: string }; lines: readonly TuTaskLine[] }[]): { folder: { id: string; title: string }; ids: string[] }[] {
+  return folders
+    .map(g => ({ folder: { id: g.folder.id, title: g.folder.title }, ids: g.lines.filter(l => !l.depth && l.task.status === 'open').map(l => l.task.id) }))
+    .filter(m => m.ids.length >= 2);
+}
 /** Today Tidy v1.3 (B): label for an empty day or folded run of 2+ same-month empty days ("28~29일 · 비어 있음", "12월 1~3일 · 비어 있음"). */
 export function emptyRunLabel(dates: readonly string[], today: string): string {
   if (dates.length <= 1) return emptyDayLabel(dates[0], today);

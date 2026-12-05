@@ -512,9 +512,11 @@ test('3. 끝낸 일 N ▾ 줄: 개수·정렬·내일 미리 체크 제외·여�
   );
   const doneIdx = v4Html.indexOf('data-v4-today-done=""');
   const spacerIdx = v4Html.indexOf('data-v4-today-spacer=""');
-  // 머리 3단계 v2: the level-1 head '다가오는 일' took the thin divider's place.
+  // 머리 3단계 v2: the level-1 head '다가오는 일' took the thin divider's place. r1: nothing comes after today here (empty
+  // days are not shown on a list with tasks), so there is no '다가오는 일' head and no empty day row.
   const upcomingIdx = v4Html.indexOf('data-v4-section-head="upcoming"');
-  assert.ok(doneIdx > 0 && spacerIdx > doneIdx && upcomingIdx > spacerIdx, 'done fold sits above today spacer and 다가오는 일');
+  assert.ok(doneIdx > 0 && spacerIdx > doneIdx, 'done fold sits above today spacer');
+  assert.ok(upcomingIdx === -1 && !v4Html.includes('data-v4-empty='), 'no 다가오는 일 over nothing');
 });
 
 test('4. localStorage(flowme:v4:today-done-open:v1): 당일 유지, 날짜가 바뀌면 자동 접힘, 스토리지 오류 안전 처리', () => {

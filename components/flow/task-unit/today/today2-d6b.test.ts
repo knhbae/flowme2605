@@ -53,8 +53,9 @@ test('완료 기준 1: 지난 날 opens with yesterday at the top', () => {
 test('완료 기준 2: no ✓ icon and no 지난 기록 보기 row; the ⋯ row 지난 날 opens the same screen', () => {
   assert.ok(!src.includes('data-v4-past-history') && !src.includes('pastHistoryBtn') && !src.includes('지난 기록 보기'));
   assert.ok(!css.includes('pastHistoryBtn'), 'its styles are gone too');
-  const rows = src.slice(src.indexOf("rows={!wide && tab==='today'?["), src.indexOf(']:undefined}/>}'));
-  assert.ok(rows.includes("{key:'past',label:'지난 날',onClick:openPast},"));
+  // 머리 3단계 v2 r1: the menu rows are on the today tab of every screen size (PC gets the folder 'N건 옮기기' rows only).
+  const rows = src.slice(src.indexOf("rows={tab==='today'?["), src.indexOf(']:undefined}/>}'));
+  assert.ok(rows.includes("...(!wide?[{key:'past',label:'지난 날',onClick:openPast},"));
   assert.ok(!rows.includes("key:'history'") && !rows.includes('지난 날 보기'));
   const html = renderToStaticMarkup(React.createElement(TopMenu, { store: { readOnly: false } as unknown as TuStore, close: () => {}, pc: false, titleOf: () => null,
     rows: [{ key: 'select', label: '고르기', onClick: () => {} }, { key: 'past', label: '지난 날', onClick: () => {} }] }));

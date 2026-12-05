@@ -185,6 +185,8 @@ export function TodayInlineBlock({
       data-tu-day={unit === 'day' ? date : unit === 'none' ? 'none' : undefined}
       data-tu-block={unit}
       data-v4-settling={settleOn && settleNow.size ? settleNow.size : undefined}
+      // 머리 3단계 v2 r1: today has no head; a block dragged out of the PC time panel lands on today's section instead.
+      data-v4-drop-day={v4?.hideHead && unit === 'day' && date === today ? date : undefined}
       aria-label={dayName}
       onCompositionStart={onCompositionStart}
       onCompositionEnd={onCompositionEnd}

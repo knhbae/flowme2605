@@ -2,7 +2,7 @@
 // Spec: GEMINI-REVIEW-KEYBOARD-NAV-20261126.md ("추천 규칙" & "총괄 판단").
 import { addDays } from './dates';
 import { isImeComposing, type ImeEventLike } from './line-input';
-import { bucketLabel, type V4BucketGroup, type V4Row } from './today-v4';
+import { bucketLabel, emptyWriteRowsShown, type V4BucketGroup, type V4Row } from './today-v4';
 import { periodStart } from './workspace';
 
 export { isImeComposing, type ImeEventLike };
@@ -283,6 +283,8 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
   const thisWeekKey = 'week/' + thisWeek;
   const nextWeekKey = 'week/' + nextWeek;
   const hasNextWeekRow = displayRows.some(r => r.kind === 'period' && r.key === nextWeekKey);
+  // 머리 3단계 v2 r1 (as V4Days): empty days and the '다음 주 안에' write row before them show on an empty list only.
+  const emptyWrite = emptyWriteRowsShown(displayRows, today, dayTasks(today).length > 0, hasFold);
 
   const pushEmptyNextWeek = () => {
     stops.push({
@@ -387,7 +389,7 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
     if (row.kind === 'day') {
       const isToday = row.date === today;
       if (isToday && !phone) pushPeriodFold();
-      if (!hasNextWeekRow && row.date === nextWeek) pushEmptyNextWeek();
+      if (emptyWrite && !hasNextWeekRow && row.date === nextWeek) pushEmptyNextWeek();
       pushDayTasks(row.date);
       if (isToday) {
         if (phone) pushPeriodFold();
@@ -409,7 +411,9 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
         stops.push({ id: 'task/' + id, kind: 'task', folded: false, collapsible: false, singleTarget: false, sectionStart: false });
       }
     } else if (row.kind === 'empty') {
-      if (!phone || row.dates.length === 1) {
+      if (!emptyWrite) {
+        // Not shown (empty ranges are hidden on a list that has anything in it), so no stop.
+      } else if (!phone || row.dates.length === 1) {
         const d = row.dates[0];
         if (!hasNextWeekRow && d === nextWeek) pushEmptyNextWeek();
         stops.push({
