@@ -78,6 +78,39 @@ function holdTitleSource(s:Snapshot,journalId:string,entry:TuJournalEntry){
     ops:[],source:{journalId,text:entry.text}});
   return true;
 }
+function applyTrackedCheck(
+  s:Snapshot,
+  chunk:readonly TuOp[],
+  apply:()=>void,
+):{opId:string;ids:string[]}|null{
+  const candidates:Array<{kind:'task';id:string}|{kind:'occ';id:string;key:string}>=[];
+  for(const op of chunk){
+    if((op.kind==='task.set' && op.group==='done' && op.value.status==='done') || (op.kind==='record.put' && !op.undoOf)){
+      const prev=value<TuTask>(s,'task',op.id);
+      if(prev && !prev.deleted_at && prev.status!=='done')candidates.push({kind:'task',id:op.id});
+    }else if(op.kind==='occ.put'){
+      const prevRep=value<TuRepeat>(s,'repeat',op.id);
+      const key=occurrenceKey(op.id,op.day);
+      const prevOcc=value<TuOccurrence>(s,'occurrence',key);
+      if(prevRep && !prevRep.deleted_at && (!prevOcc || (!prevOcc.deleted_at && prevOcc.status!=='done'))){
+        candidates.push({kind:'occ',id:op.id,key});
+      }
+    }
+  }
+  apply();
+  if(!candidates.length || !chunk[0]?.opId)return null;
+  const checkedIds=new Set<string>();
+  for(const c of candidates){
+    if(c.kind==='task'){
+      const next=value<TuTask>(s,'task',c.id);
+      if(next && !next.deleted_at && next.status==='done')checkedIds.add(c.id);
+    }else{
+      const next=value<TuOccurrence>(s,'occurrence',c.key);
+      if(next && !next.deleted_at && next.status==='done')checkedIds.add(c.id);
+    }
+  }
+  return checkedIds.size>0?{opId:chunk[0].opId,ids:[...checkedIds]}:null;
+}
 /** Pull cadence for a visible page: every 8 s while used, about once a minute after 10 minutes without an edit. */
 export const TU_ACTIVE_POLL_MS=8_000,TU_IDLE_POLL_MS=60_000,TU_IDLE_AFTER_MS=600_000;
 export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStore>{
@@ -146,6 +179,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let receiptNotice:ReturnType<typeof setTimeout>|undefined;
   let lateBatchId:string|undefined;
   let waitingCache:{snapshot:Snapshot;notes:readonly TuWaitingNote[]}|undefined;
+  let lastCheck:{opId:string;ids:string[]}|null=null;
   function watchReceipt(batch:Snapshot['meta']['batch']) {
     clearTimeout(receiptNotice);
     lateBatchId=undefined;
@@ -197,7 +231,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(!closed)void database.read().then(s=>{show(s,true);if(auto && s.outbox.size)sender?.schedule();}).catch(()=>{writeFailed=true;refreshStatus();});
   },{...tabOptions,now});
   const writable=()=>!closed && !tabs.readOnly && snapshot.meta.state==='moved';
-  async function write(kind:WriteKind,work:(s:Snapshot)=>void,localToken?:symbol):Promise<Snapshot>{
+  async function write(kind:WriteKind,work:(s:Snapshot)=>void,localToken?:symbol,onCommitted?:()=>void):Promise<Snapshot>{
     let ids:string[]=[];
     let holdsChanged=false;
     let oldDrafts:Map<string,TuJournalEntry>|undefined;
@@ -217,6 +251,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(database.durable)for(const memo of oldMemos)dayDrafts.clear(memo);
       if(localToken)pending.delete(localToken);
       if(database.durable)writeFailed=false;
+      onCommitted?.();
       show(s,kind!=='local',kind==='local'?new Set(ids.filter(k=>k.startsWith('task:')).map(k=>k.slice(5))):undefined);
       if(!closed && (kind!=='meta'||ids.length||holdsChanged))tabs.changed(ids);
       return s;
@@ -285,7 +320,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     pending.set(token,{ops});
     show(snapshot,false,new Set(ops.map(op=>op.id)));
     try{
+      let checkedCommand:{opId:string;ids:string[]}|null=null;
       await write('local',s=>{
+        checkedCommand=null;
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
         // If that first transaction aborted, restore its create as part of this structural change.
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
@@ -294,13 +331,16 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         for(let i=0;i<changes.length;i+=TU_COMMAND_OPS){
           const chunk=changes.slice(i,i+TU_COMMAND_OPS);
           checkNoteCapacity(s,chunk);
-          applyLocal(s,chunk,now(),logUndo,edit);
+          const tracked=logUndo
+            ? applyTrackedCheck(s,chunk,()=>applyLocal(s,chunk,now(),logUndo,edit))
+            : (applyLocal(s,chunk,now(),logUndo,edit),null);
+          if(tracked)checkedCommand=tracked;
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           const split=splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
           else enqueue(s,chunk,now(),changes.length<=TU_COMMAND_OPS);
         }
-      },token);
+      },token,()=>{if(checkedCommand)lastCheck=checkedCommand;});
       if(input && database.durable)journal.clear(input.id,input.entry);
     } finally {
       if(input && equal(consumed.get(input.id),input.entry))consumed.delete(input.id);
@@ -585,16 +625,19 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       // Mark these ops as in flight so staged-draft recovery waits instead of writing them a second time.
       const token=Symbol();
       pending.set(token,{ops:commands.flat()});
+      let checkedCommand:{opId:string;ids:string[]}|null=null;
       await write('local',s=>{
+        checkedCommand=null;
         if(s.meta.generation!==generation || s.meta.state!=='moved')throw new Error('epoch-mismatch');
         for(const ops of commands){
           checkNoteCapacity(s,ops);
-          applyLocal(s,ops,now(),true);
+          const tracked=applyTrackedCheck(s,ops,()=>applyLocal(s,ops,now(),true));
+          if(tracked)checkedCommand=tracked;
           const q=enqueue(s,ops,now(),false);
           s.outbox.set(q.key,{...q,trackReceipt:true});
           ids.push(q.cmdId);
         }
-      },token);
+      },token,()=>{if(checkedCommand)lastCheck=checkedCommand;});
       syncAfterInput();
       return ids;
     },
@@ -603,6 +646,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
     commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))],...(last.firstOpId?{firstOpId:last.firstOpId}:{})}:null;},
+    peekLocalCheck:()=>writable()?lastCheck:null,
     async undo(target,onQueued){
       if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}

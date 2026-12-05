@@ -53,7 +53,7 @@ export function D4Snackbar({ store, view, today }: { store: TuStore; view: (day:
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
       if (!s) return;
-      const fp = REWARD_V1 && !s.record ? footprint.take() : null;
+      const fp = REWARD_V1 && s.undo && !s.record ? footprint.take(s.undo) : null;
       if (s.finish) {
         const plan = planFinishBar(store, s, clock.current, { fallback: memory.current });
         clock.current = plan.clock;

@@ -116,6 +116,9 @@ export interface TuStore {
   /** today-v4 D (11/23): the rows the next plain undo() would touch, for "최근 변경 되돌리기 · 제목". Read only.
    * firstOpId (끝낼 때 한 줄 v2): that command as an undo target, so a later note does not take its place. */
   peekUndo?():{ids:string[];firstOpId?:string}|null;
+  /** 보상 장치 v1 r3: the most recent local user completion command (not-done → done) committed on this device.
+   * Never updated by undo, remote sync, move, delete, restore, or uncheck. Read only. */
+  peekLocalCheck?():{opId:string;ids:string[]}|null;
   undo(target?:TuFolderUndoTarget|TuCommandUndoTarget, onQueued?:(cmdId:string)=>void): Promise<void>;
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */

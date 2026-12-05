@@ -1,15 +1,15 @@
 'use client';
-// 보상 장치 v1 (2026-12-05): 폴더의 오늘 첫 완료를 감지해 정체성 발자국 토스트를 1회 전달한다.
-// - 같은 폴더 2번째 체크나 체크 해제 후 재체크에는 다시 띄우지 않는다.
-// - 작업 스토어는 로컬 체크를 undo 기록보다 먼저 낙관적으로 게시(create-store.ts)하므로,
-//   새 발자국 후보를 대기 상태로 들고 있다가 undo ID가 확정되거나(take/status/재게시) 350ms 단독 경로가 확정될 때 1회만 방출한다.
-// - 기존 되돌리기 토스트/FinishBar가 열리면 take()가 흡수해 2줄째로 얹고, 토스트 없는 경로는 단독 토스트로 띄운다.
+// 보상 장치 v1 (2026-12-05, r3):
+// 원칙: 발자국 토스트는 사용자가 체크한 순간(안 끝남 → 끝남)에만 판단하고, 폴더·날짜마다 한 번 보여 준다.
+// '보여 줬음' 표시는 실제로 화면에 낸 순간(단독 토스트든 되돌리기 막대/FinishBar 둘째 줄이든) 한 곳(claimPending)에서 기록하고,
+// 두 경로가 같은 기록(shownToday + storage)을 본다.
+// 옮기기·지우기·복원·원격 동기화·되돌리기 등 체크가 아닌 변화에서는 토스트를 띄우지 않는다.
 import { useEffect, useRef } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import {
   collectFolderFootprintDays,
-  collectFolderTodayEntityIds,
-  detectNewFolderFootprint,
+  collectNewlyCheckedTodayByFolder,
+  detectCheckedFolderFootprint,
   readFootprintShownToday,
   rewardStorage,
   writeFootprintShownToday,
@@ -17,7 +17,7 @@ import {
   type RewardStorage,
 } from '../../../../lib/flow/task-unit/compute/reward';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 
 export type { FootprintToast };
 
@@ -26,6 +26,8 @@ export const FOOTPRINT_WINDOW_MS = 3000;
 /** Wait briefly so a synchronous/microtask snack() from the check path claims take() first; otherwise show alone. */
 export const FOOTPRINT_ALONE_MS = 350;
 
+export type FootprintUndoRef = { firstOpId: string } | 'last';
+
 type PendingFootprint = {
   fp: FootprintToast;
   today: string;
@@ -33,6 +35,7 @@ type PendingFootprint = {
   seenBefore: Set<string>;
   at: number;
   confirmed: boolean;
+  confirmedOpId: string | null;
   aloneDue: boolean;
 };
 
@@ -43,14 +46,41 @@ export type FootprintWatcherOptions = {
 };
 
 export type FootprintWatcher = {
-  take(): FootprintToast | null;
+  take(undo?: FootprintUndoRef): FootprintToast | null;
   dispose(): void;
 };
 
+function taskMutatedWhileDone(prevTasks: readonly TuTask[], nextTasks: readonly TuTask[], ids: ReadonlySet<string>): boolean {
+  if (ids.size === 0) return false;
+  const prevById = new Map<string, TuTask>();
+  for (const t of prevTasks) {
+    if (ids.has(t.id)) prevById.set(t.id, t);
+  }
+  for (const next of nextTasks) {
+    if (!ids.has(next.id)) continue;
+    const prev = prevById.get(next.id);
+    if (!prev || prev.status !== 'done' || next.status !== 'done') continue;
+    if (
+      prev.title !== next.title ||
+      prev.folder_id !== next.folder_id ||
+      prev.parent_id !== next.parent_id ||
+      prev.do_unit !== next.do_unit ||
+      prev.do_date !== next.do_date ||
+      prev.do_time !== next.do_time ||
+      prev.due_date !== next.due_date ||
+      prev.memo !== next.memo
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * Watches store updates for a folder's first completion today.
- * Holds a newly detected footprint as pending until local undo confirms it (or the store has no peekUndo),
- * so optimistic check publishes (before undo is logged) are never dropped.
+ * Watches store updates for a folder's first user check (not-done -> done) today.
+ * Holds a newly detected footprint as pending until local check confirmation arrives
+ * (so optimistic check publishes before DB write/undo logging are never dropped),
+ * and records "shown" in a single place shared by both standalone toast and undo-bar paths.
  */
 export function createFootprintWatcher(
   store: TuStore,
@@ -60,16 +90,18 @@ export function createFootprintWatcher(
   const getToday = options.getToday ?? (() => localToday());
   const storage = options.storage !== undefined ? options.storage : rewardStorage();
   const now = options.now ?? (() => Date.now());
+  const hasLocalCheck = typeof store.peekLocalCheck === 'function';
+  const hasPeekUndo = typeof store.peekUndo === 'function';
 
-  let tasks: readonly TuTask[] | null = null;
-  let repeats: readonly TuRepeat[] | null = null;
-  let occurrences: readonly TuOccurrence[] | null = null;
+  let tasks: readonly TuTask[] = store.getTasks();
+  let repeats: readonly TuRepeat[] = store.getRepeats();
+  let occurrences: readonly TuOccurrence[] = store.getOccurrences();
+  let folders: readonly TuFolder[] = store.getFolders();
   let daysByFolder: Map<string, Set<string>> | null = null;
-  const seenUndo = new Set<string>();
+  const seenSignals = new Set<string>();
   let shownDay = '';
   let shownToday = new Set<string>();
   let pending: PendingFootprint | null = null;
-  let shownAlone: { fp: FootprintToast; at: number } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
@@ -77,8 +109,18 @@ export function createFootprintWatcher(
     if (shownDay !== today) {
       shownDay = today;
       shownToday = readFootprintShownToday(storage, store.owner, today);
+    } else {
+      for (const id of readFootprintShownToday(storage, store.owner, today)) {
+        shownToday.add(id);
+      }
     }
     return shownToday;
+  };
+
+  const recordShown = (today: string, folderId: string) => {
+    const shown = ensureShownForDay(today);
+    shown.add(folderId);
+    writeFootprintShownToday(storage, store.owner, today, shown);
   };
 
   const snapshotDays = () =>
@@ -89,9 +131,18 @@ export function createFootprintWatcher(
       folders: store.getFolders(),
     });
 
-  const notePeek = () => {
-    const id = store.peekUndo?.()?.firstOpId;
-    if (id) seenUndo.add(id);
+  const readCheckSignal = (): { opId: string; ids: readonly string[] } | null => {
+    if (hasLocalCheck) return store.peekLocalCheck!();
+    if (hasPeekUndo) {
+      const peek = store.peekUndo!();
+      return peek?.firstOpId ? { opId: peek.firstOpId, ids: peek.ids } : null;
+    }
+    return null;
+  };
+
+  const noteSignal = () => {
+    const id = readCheckSignal()?.opId;
+    if (id) seenSignals.add(id);
     return id ?? null;
   };
 
@@ -103,19 +154,24 @@ export function createFootprintWatcher(
 
   const tryConfirm = (p: PendingFootprint): boolean => {
     if (p.confirmed) return true;
-    if (typeof store.peekUndo !== 'function') {
+    if (!hasLocalCheck && !hasPeekUndo) {
       p.confirmed = true;
       return true;
     }
-    const peek = store.peekUndo();
-    if (!peek?.firstOpId || p.seenBefore.has(peek.firstOpId)) return false;
-    if (peek.ids.length > 0 && p.entityIds.size > 0 && !peek.ids.some(id => p.entityIds.has(id))) return false;
+    const sig = readCheckSignal();
+    if (!sig?.opId || p.seenBefore.has(sig.opId)) return false;
+    if (sig.ids.length > 0 && p.entityIds.size > 0 && !sig.ids.some(id => p.entityIds.has(id))) return false;
     p.confirmed = true;
-    seenUndo.add(peek.firstOpId);
+    p.confirmedOpId = sig.opId;
+    seenSignals.add(sig.opId);
     return true;
   };
 
-  const claimPending = (markShownAlone: boolean): FootprintToast | null => {
+  /**
+   * Single gate shared by BOTH paths (standalone toast and undo-bar / FinishBar second line).
+   * Checks and writes the single "already shown" record at the exact moment a footprint is released for display.
+   */
+  const claimPending = (undo?: FootprintUndoRef): FootprintToast | null => {
     const p = pending;
     if (!p) return null;
     const ts = now();
@@ -124,6 +180,9 @@ export function createFootprintWatcher(
       return null;
     }
     if (!tryConfirm(p)) return null;
+    if (undo && undo !== 'last' && p.confirmedOpId && undo.firstOpId !== p.confirmedOpId) {
+      return null;
+    }
     const currentDays = snapshotDays();
     daysByFolder = currentDays;
     if (!currentDays.get(p.fp.folderId)?.has(p.today)) {
@@ -135,12 +194,8 @@ export function createFootprintWatcher(
       clearPending();
       return null;
     }
-    shown.add(p.fp.folderId);
-    writeFootprintShownToday(storage, store.owner, p.today, shown);
+    recordShown(p.today, p.fp.folderId);
     clearPending();
-    if (markShownAlone) {
-      shownAlone = { fp: p.fp, at: ts };
-    }
     return p.fp;
   };
 
@@ -152,7 +207,7 @@ export function createFootprintWatcher(
       clearPending();
       return;
     }
-    const fp = claimPending(true);
+    const fp = claimPending();
     if (fp) alone(fp);
   };
 
@@ -162,18 +217,15 @@ export function createFootprintWatcher(
   };
 
   // Initialize baseline snapshot without emitting
-  tasks = store.getTasks();
-  repeats = store.getRepeats();
-  occurrences = store.getOccurrences();
   daysByFolder = snapshotDays();
-  notePeek();
+  noteSignal();
   const initToday = getToday();
   if (initToday) ensureShownForDay(initToday);
 
   const onStatus = () => {
     if (disposed) return;
     if (!pending) {
-      notePeek();
+      noteSignal();
       return;
     }
     if (tryConfirm(pending) && pending.aloneDue) {
@@ -186,63 +238,80 @@ export function createFootprintWatcher(
     const nextTasks = store.getTasks();
     const nextRepeats = store.getRepeats();
     const nextOccurrences = store.getOccurrences();
-    if (nextTasks === tasks && nextRepeats === repeats && nextOccurrences === occurrences) {
+    const nextFolders = store.getFolders();
+    if (nextTasks === tasks && nextRepeats === repeats && nextOccurrences === occurrences && nextFolders === folders) {
       if (pending) {
         if (tryConfirm(pending) && pending.aloneDue) scheduleDelayedAlone();
       } else {
-        notePeek();
+        noteSignal();
       }
       return;
     }
+    const prevTasks = tasks;
+    const prevRepeats = repeats;
+    const prevOccurrences = occurrences;
     const before = daysByFolder;
-    const seenBefore = new Set(seenUndo);
+    const seenBefore = new Set(seenSignals);
     tasks = nextTasks;
     repeats = nextRepeats;
     occurrences = nextOccurrences;
+    folders = nextFolders;
     const after = snapshotDays();
     daysByFolder = after;
 
     if (pending) {
       if (!after.get(pending.fp.folderId)?.has(pending.today)) {
         clearPending();
-      } else if (tryConfirm(pending) && pending.aloneDue) {
-        scheduleDelayedAlone();
+      } else if (tryConfirm(pending)) {
+        if (pending.aloneDue) scheduleDelayedAlone();
+      } else if (taskMutatedWhileDone(prevTasks, nextTasks, pending.entityIds)) {
+        // An unconfirmed (e.g. remote-synced) completion cannot be confirmed by a later non-check edit.
+        clearPending();
       }
     }
 
     const today = getToday();
     if (!before || !today) {
-      if (!pending) notePeek();
+      if (!pending) noteSignal();
       return;
     }
-    const shown = ensureShownForDay(today);
-    const fp = detectNewFolderFootprint({
-      before,
-      after,
-      folders: store.getFolders(),
+    const checkedByFolder = collectNewlyCheckedTodayByFolder({
+      prevTasks,
+      nextTasks,
+      prevRepeats,
+      nextRepeats,
+      prevOccurrences,
+      nextOccurrences,
+      folders: nextFolders,
       today,
-      shownToday: shown,
     });
-    if (!fp) {
-      if (!pending) notePeek();
+    if (checkedByFolder.size === 0) {
+      if (!pending) noteSignal();
       return;
     }
 
-    const entityIds = collectFolderTodayEntityIds({
-      folderId: fp.folderId,
+    const shown = ensureShownForDay(today);
+    const detected = detectCheckedFolderFootprint({
+      before,
+      after,
+      checkedByFolder,
+      folders: nextFolders,
       today,
-      tasks: nextTasks,
-      repeats: nextRepeats,
-      occurrences: nextOccurrences,
-      folders: store.getFolders(),
+      shownToday: shown,
     });
+    if (!detected) {
+      if (!pending) noteSignal();
+      return;
+    }
+
     const nextPending: PendingFootprint = {
-      fp,
+      fp: detected.fp,
       today,
-      entityIds,
+      entityIds: detected.entityIds,
       seenBefore,
       at: now(),
       confirmed: false,
+      confirmedOpId: null,
       aloneDue: false,
     };
     tryConfirm(nextPending);
@@ -255,14 +324,10 @@ export function createFootprintWatcher(
   const offStatus = typeof store.subscribeStatus === 'function' ? store.subscribeStatus(onStatus) : () => {};
 
   return {
-    /** Called by D4Snackbar when a toast/FinishBar opens: claims the pending footprint line once. */
-    take(): FootprintToast | null {
+    /** Called by D4Snackbar when an undo toast/FinishBar opens: claims the pending footprint line once. */
+    take(undo?: FootprintUndoRef): FootprintToast | null {
       if (disposed) return null;
-      const claimed = claimPending(false);
-      if (claimed) return claimed;
-      const shown = shownAlone;
-      shownAlone = null;
-      return shown && now() - shown.at <= FOOTPRINT_WINDOW_MS ? shown.fp : null;
+      return claimPending(undo);
     },
     dispose() {
       disposed = true;
@@ -302,9 +367,9 @@ export function useFootprintToast(
   }, [store, enabled]);
 
   return {
-    /** Called by D4Snackbar when a toast/FinishBar opens: claims the pending footprint line once. */
-    take(): FootprintToast | null {
-      return enabled ? (watcherRef.current?.take() ?? null) : null;
+    /** Called by D4Snackbar when an undo toast/FinishBar opens: claims the pending footprint line once. */
+    take(undo?: FootprintUndoRef): FootprintToast | null {
+      return enabled ? (watcherRef.current?.take(undo) ?? null) : null;
     },
   };
 }

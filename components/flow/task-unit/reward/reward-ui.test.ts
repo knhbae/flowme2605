@@ -6,8 +6,14 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { computeTodayTrace, formatFootprintToast, type RewardStorage } from '../../../../lib/flow/task-unit/compute/reward';
-import { newFolderId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import {
+  computeFolderFootprint,
+  computeTodayTrace,
+  formatFootprintToast,
+  readFootprintShownToday,
+  type RewardStorage,
+} from '../../../../lib/flow/task-unit/compute/reward';
+import { newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { TuOpenValue } from '../../../../lib/flow/task-unit/model/wire';
@@ -500,4 +506,280 @@ test('r2: 오늘 끝낸 것 시트 CSS는 긴 제목을 2줄까지 줄바꿈 후
   assert.match(titleBlock, /text-overflow\s*:\s*ellipsis/);
   assert.match(rightBlock, /flex\s*:\s*(?:none|0\s+0\s+auto)/, '시간 칸은 줄지 않게 고정');
   assert.match(rightBlock, /white-space\s*:\s*nowrap/);
+});
+
+test('r3-1: 단독 발자국이 뜬 직후 같은 폴더의 2번째 할 일을 체크해도 되돌리기 막대에 다시 나오지 않는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+
+  // Case A: 실제 createTuStore — 1번째 체크는 토스트 없는 경로(단독 350ms), 직후 2번째 체크는 되돌리기 막대(take)
+  {
+    const openVal: TuOpenValue = {
+      exists: true,
+      state: 'moved',
+      epoch: 1,
+      seq: 0,
+      purgeFloor: 0,
+      settings: { synthetic: true },
+      schemaVersion: 1,
+    };
+    const store = await createTuStore({
+      owner: 'owner-r3-1',
+      database: memoryDatabase({ durable: true }),
+      open: openVal,
+      autoSync: false,
+      now: () => Date.parse('2026-12-05T03:00:00.000Z'),
+    });
+    try {
+      const fEng = newFolderId();
+      const t1 = newTaskId();
+      const t2 = newTaskId();
+      const t3 = newTaskId();
+      await store.putFolder(fEng, '영어 공부', 'M');
+      await store.putTask(t1, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'A' });
+      await store.putTask(t2, { title: '리스닝', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'B' });
+      await store.putTask(t3, { title: '문법 정리', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'C' });
+
+      const storage = makeMemStorage();
+      const aloneShown: string[] = [];
+      let clock = 10_000;
+      const watcher = createFootprintWatcher(store, fp => aloneShown.push(fp.text), {
+        getToday: () => TODAY,
+        storage,
+        now: () => clock,
+      });
+
+      // 1) 1번째 체크 (snack 없음 -> 350ms 뒤 단독 토스트 1회)
+      await store.setDone(t1, true, TODAY);
+      clock += FOOTPRINT_ALONE_MS;
+      t.mock.timers.tick(FOOTPRINT_ALONE_MS + 10);
+      assert.deepEqual(aloneShown, ['영어 공부에 첫 발자국을 남겼어요']);
+      assert.equal(readFootprintShownToday(storage, store.owner, TODAY).has(fEng), true);
+
+      // 2) 직후 (100ms 뒤, FOOTPRINT_WINDOW_MS 안쪽) 같은 폴더 2번째 할 일 체크 -> 되돌리기 막대 take()는 null
+      clock += 100;
+      await store.setDone(t2, true, TODAY);
+      assert.equal(watcher.take('last'), null, '단독 발자국이 이미 떴으므로 되돌리기 막대에 중복 표시하지 않는다');
+      t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+      assert.deepEqual(aloneShown, ['영어 공부에 첫 발자국을 남겼어요']);
+
+      // 3) 1번째·2번째를 모두 체크 해제한 뒤 3번째 할 일을 체크해도 같은 날 같은 폴더는 무음
+      await store.setDone(t1, false, TODAY);
+      await store.setDone(t2, false, TODAY);
+      clock += 100;
+      await store.setDone(t3, true, TODAY);
+      assert.equal(watcher.take('last'), null);
+      t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+      assert.deepEqual(aloneShown, ['영어 공부에 첫 발자국을 남겼어요']);
+
+      watcher.dispose();
+    } finally {
+      store.close();
+    }
+  }
+
+  // Case B: mock store (peekUndo 폴백)에서도 단독 토스트 직후 take()는 재방출하지 않는다
+  {
+    const folders = [folder('f-eng', '영어 공부')];
+    const open1 = task('t1', { status: 'open', done_on: null });
+    const open2 = task('t2', { status: 'open', done_on: null });
+    const fake = makeFakeStore([open1, open2], folders);
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    let clock = 20_000;
+    const watcher = createFootprintWatcher(fake.store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+      now: () => clock,
+    });
+
+    const done1 = { ...open1, status: 'done' as const, done_on: TODAY };
+    fake.publishTasks([done1, open2]);
+    fake.setUndo({ ids: ['t1'], firstOpId: 'op-1' }, true);
+    clock += FOOTPRINT_ALONE_MS;
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 10);
+    assert.deepEqual(aloneShown, ['영어 공부에 첫 발자국을 남겼어요']);
+
+    // 직후 2번째 체크 + snack take()
+    clock += 50;
+    const done2 = { ...open2, status: 'done' as const, done_on: TODAY };
+    fake.publishTasks([done1, done2]);
+    fake.setUndo({ ids: ['t2'], firstOpId: 'op-2' }, true);
+    assert.equal(watcher.take(), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, ['영어 공부에 첫 발자국을 남겼어요']);
+
+    watcher.dispose();
+  }
+});
+
+test('r3-2: 이미 끝낸 일 폴더 이동·하위 할 일의 부모 이동·삭제/복원·되돌리기·원격 동기화에서는 발자국 토스트가 뜨지 않는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const openVal: TuOpenValue = {
+    exists: true,
+    state: 'moved',
+    epoch: 1,
+    seq: 0,
+    purgeFloor: 0,
+    settings: { synthetic: true },
+    schemaVersion: 1,
+  };
+  const store = await createTuStore({
+    owner: 'owner-r3-2',
+    database: memoryDatabase({ durable: true }),
+    open: openVal,
+    autoSync: false,
+    now: () => Date.parse('2026-12-05T03:00:00.000Z'),
+  });
+  try {
+    const fA = newFolderId();
+    const fB = newFolderId();
+    const fC = newFolderId();
+    const fUndo = newFolderId();
+    const fRep = newFolderId();
+    const tDone = newTaskId();
+    const tFolderless = newTaskId();
+    const tParent = newTaskId();
+    const tSubDone = newTaskId();
+    const tUndo = newTaskId();
+    const rRun = newRepeatId();
+
+    await store.putFolder(fA, '영어 공부', 'A');
+    await store.putFolder(fB, '독서', 'B');
+    await store.putFolder(fC, '운동', 'C');
+    await store.putFolder(fUndo, '글쓰기', 'D');
+    await store.putFolder(fRep, '달리기', 'E');
+
+    // 워처 시작 전에 미리 완료돼 있는 데이터 준비
+    await store.putTask(tDone, { title: '이미 끝낸 영어', do_unit: 'day', do_date: TODAY, folder_id: fA, sort_key: 'A' });
+    await store.setDone(tDone, true, TODAY);
+    await store.putTask(tFolderless, { title: '폴더 없이 끝낸 일', do_unit: 'day', do_date: TODAY, folder_id: null, sort_key: 'B' });
+    await store.setDone(tFolderless, true, TODAY);
+    await store.putTask(tParent, { title: '상위 일', do_unit: 'day', do_date: TODAY, folder_id: fA, sort_key: 'C' });
+    await store.putTask(tSubDone, { title: '이미 끝낸 하위', do_unit: 'day', do_date: TODAY, folder_id: null, parent_id: tParent, sort_key: 'A' });
+    await store.setDone(tSubDone, true, TODAY);
+    await store.commitOps([
+      {
+        id: rRun,
+        opId: newOpId(),
+        at: Date.parse('2026-12-05T03:00:00.000Z'),
+        kind: 'repeat.put',
+        row: {
+          title: '5km 달리기',
+          folder_id: fRep,
+          rule: { freq: 'daily' },
+          start_date: '2026-12-01',
+          ends: { kind: 'none' },
+          time: null,
+          memo: null,
+          checklist: [],
+          notify_off: false,
+        },
+      },
+    ]);
+
+    // 되돌리기 시나리오 준비: 이전 undo 항목이 스택에 남아 있는 상태에서 체크 해제 후 새로고침(워처 재마운트)
+    await store.putTask(tUndo, { title: '초안 쓰기', do_unit: 'day', do_date: TODAY, folder_id: fUndo, sort_key: 'A' });
+    await store.setDone(tUndo, true, TODAY);
+    await store.setDone(tUndo, false, TODAY);
+
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+    });
+
+    // 1) 체크 해제를 되돌리기(undo)해서 다시 done이 되어도 토스트 없음 (이전 undo 항목이 스택에서 노출돼도 무시)
+    await store.undo();
+    assert.equal(store.getTask(tUndo)?.status, 'done');
+    assert.equal(watcher.take('last'), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).has(fUndo), false);
+
+    // 2) 이미 끝낸 일을 fA -> fB로 옮겨도 토스트 없음 (단, fB의 발자국 숫자는 현재 데이터에 따라 1일이 됨)
+    await store.setFolder(tDone, fB);
+    assert.equal(watcher.take('last'), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+    assert.equal(
+      computeFolderFootprint({
+        folderId: fB,
+        tasks: store.getTasks(),
+        repeats: store.getRepeats(),
+        occurrences: store.getOccurrences(),
+        today: TODAY,
+        folders: store.getFolders(),
+      }).totalDays,
+      1,
+    );
+
+    // 3) 폴더 없는 이미 끝낸 일을 fC로 옮겨도 토스트 없음
+    await store.setFolder(tFolderless, fC);
+    assert.equal(watcher.take('last'), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+
+    // 4) 이미 끝낸 하위 할 일이 달린 상위 할 일을 fC로 옮겨도 토스트 없음
+    await store.setFolder(tParent, fC);
+    assert.equal(watcher.take('last'), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+
+    // 5) 완료된 할 일을 삭제했다가 복원해도 토스트 없음
+    await store.deleteTasks([tDone]);
+    await store.restoreTasks([tDone]);
+    assert.equal(watcher.take('last'), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+
+    // 6) 실제 반복 회차 체크(안 끝남 -> 끝남)는 정상적으로 1회 발화
+    const occOpId = newOpId();
+    await store.commitOps([
+      {
+        id: rRun,
+        opId: occOpId,
+        at: Date.parse('2026-12-05T03:05:00.000Z'),
+        kind: 'occ.put',
+        day: TODAY,
+        base: 0,
+        value: { status: 'done', percent: 100, done_on: TODAY },
+      },
+    ]);
+    const repToast = watcher.take({ firstOpId: occOpId });
+    assert.ok(repToast, '반복 회차 첫 체크는 발자국 토스트를 반환해야 한다');
+    assert.equal(repToast.text, '달리기에 첫 발자국을 남겼어요');
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+
+  // 7) 원격 동기화로 체크된 직후 로컬에서 제목 수정 등 비체크 편집을 해도 토스트가 뜨지 않는다
+  {
+    const folders = [folder('f-eng', '영어 공부')];
+    const open1 = task('t1', { status: 'open', done_on: null });
+    const fake = makeFakeStore([open1], folders);
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(fake.store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+      now: () => 5000,
+    });
+
+    // 원격 동기화로 done 도착 (로컬 undo/check 없음)
+    const syncedDone = { ...open1, status: 'done' as const, done_on: TODAY };
+    fake.publishTasks([syncedDone]);
+    assert.equal(watcher.take(), null);
+
+    // 이어서 로컬에서 제목만 고침 (같은 t1에 새 undo가 생겨도 체크가 아니므로 무음)
+    fake.publishTasks([{ ...syncedDone, title: '제목 수정' }]);
+    fake.setUndo({ ids: ['t1'], firstOpId: 'op-rename' }, true);
+    assert.equal(watcher.take(), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+
+    watcher.dispose();
+  }
 });

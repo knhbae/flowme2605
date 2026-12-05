@@ -6,9 +6,11 @@ import test from 'node:test';
 import {
   clampTodayBaseline,
   collectFolderFootprintDays,
+  collectNewlyCheckedTodayByFolder,
   computeFolderFootprint,
   computeTodayTrace,
   DEFAULT_TODAY_BASELINE,
+  detectCheckedFolderFootprint,
   detectNewFolderFootprint,
   formatFootprintToast,
   isFootprintMilestone,
@@ -481,4 +483,118 @@ test('정체성 발자국 토스트 문구 (⑦·⑨·⑩·⑪) 및 2번째 체�
   );
   // 다음 날에는 저장된 기록 자동 초기화
   assert.equal(readFootprintShownToday(storage, 'u1', '2026-12-06').size, 0);
+});
+
+test('r3: 발자국 토스트 감지는 안 끝남 → 끝남 체크 전환만 허용하고, 이동·복원 등 비체크 변화는 무시한다', () => {
+  const fA = makeFolder('f-a', '영어 공부');
+  const fB = makeFolder('f-b', '독서');
+  const folders = [fA, fB];
+
+  // 1) 이미 끝낸 일을 다른 폴더로 옮김 (done -> done): 감지 안 됨
+  const doneInA = makeTask('t1', { folder_id: 'f-a', status: 'done', done_on: TODAY });
+  const movedToB = { ...doneInA, folder_id: 'f-b' };
+  const moveChecked = collectNewlyCheckedTodayByFolder({
+    prevTasks: [doneInA],
+    nextTasks: [movedToB],
+    prevRepeats: [],
+    nextRepeats: [],
+    prevOccurrences: [],
+    nextOccurrences: [],
+    folders,
+    today: TODAY,
+  });
+  assert.equal(moveChecked.size, 0);
+  const moveBefore = collectFolderFootprintDays({ tasks: [doneInA], repeats: [], occurrences: [], folders });
+  const moveAfter = collectFolderFootprintDays({ tasks: [movedToB], repeats: [], occurrences: [], folders });
+  // 숫자는 현재 데이터 기준으로 바뀐다
+  assert.equal(moveAfter.get('f-b')?.has(TODAY), true);
+  assert.equal(
+    detectCheckedFolderFootprint({
+      before: moveBefore,
+      after: moveAfter,
+      checkedByFolder: moveChecked,
+      folders,
+      today: TODAY,
+      shownToday: new Set(),
+    }),
+    null,
+  );
+
+  // 2) 이미 끝낸 하위 할 일이 있는 상위 할 일을 다른 폴더로 옮김: 감지 안 됨
+  const parentA = makeTask('p1', { folder_id: 'f-a', status: 'open', done_on: null });
+  const doneChild = makeTask('c1', { parent_id: 'p1', folder_id: null, status: 'done', done_on: TODAY });
+  const parentMovedB = { ...parentA, folder_id: 'f-b' };
+  assert.equal(
+    collectNewlyCheckedTodayByFolder({
+      prevTasks: [parentA, doneChild],
+      nextTasks: [parentMovedB, doneChild],
+      prevRepeats: [],
+      nextRepeats: [],
+      prevOccurrences: [],
+      nextOccurrences: [],
+      folders,
+      today: TODAY,
+    }).size,
+    0,
+  );
+
+  // 3) 삭제됐던 완료 할 일을 복원: 감지 안 됨
+  const deletedDone = makeTask('t-del', { folder_id: 'f-b', status: 'done', done_on: TODAY, deleted_at: '2026-12-05T01:00:00Z' });
+  const restoredDone = { ...deletedDone, deleted_at: null };
+  assert.equal(
+    collectNewlyCheckedTodayByFolder({
+      prevTasks: [deletedDone],
+      nextTasks: [restoredDone],
+      prevRepeats: [],
+      nextRepeats: [],
+      prevOccurrences: [],
+      nextOccurrences: [],
+      folders,
+      today: TODAY,
+    }).size,
+    0,
+  );
+
+  // 4) 안 끝남 -> 끝남 (하위 할 일 체크 및 반복 회차 체크)은 정확히 감지
+  const openChild = makeTask('c2', { parent_id: 'p1', folder_id: null, status: 'open', done_on: null });
+  const checkedChild = { ...openChild, status: 'done' as const, done_on: TODAY };
+  const childChecked = collectNewlyCheckedTodayByFolder({
+    prevTasks: [parentMovedB, openChild],
+    nextTasks: [parentMovedB, checkedChild],
+    prevRepeats: [],
+    nextRepeats: [],
+    prevOccurrences: [],
+    nextOccurrences: [],
+    folders,
+    today: TODAY,
+  });
+  assert.deepEqual([...(childChecked.get('f-b') ?? [])], ['c2']);
+
+  // 반복 회차: 없던 회차가 done으로 생성되면 감지, 이미 done인 반복의 폴더만 바뀌면 무시
+  const rep = makeRepeat('r1', { folder_id: 'f-a', title: '매일 독서' });
+  const occDone = makeOcc('r1', TODAY, { status: 'done', done_on: TODAY });
+  const repChecked = collectNewlyCheckedTodayByFolder({
+    prevTasks: [],
+    nextTasks: [],
+    prevRepeats: [rep],
+    nextRepeats: [rep],
+    prevOccurrences: [],
+    nextOccurrences: [occDone],
+    folders,
+    today: TODAY,
+  });
+  assert.deepEqual([...(repChecked.get('f-a') ?? [])], ['r1']);
+
+  const repMoved = { ...rep, folder_id: 'f-b' };
+  const repMoveChecked = collectNewlyCheckedTodayByFolder({
+    prevTasks: [],
+    nextTasks: [],
+    prevRepeats: [rep],
+    nextRepeats: [repMoved],
+    prevOccurrences: [occDone],
+    nextOccurrences: [occDone],
+    folders,
+    today: TODAY,
+  });
+  assert.equal(repMoveChecked.size, 0);
 });

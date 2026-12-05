@@ -672,3 +672,128 @@ export function detectNewFolderFootprint(input: {
 
   return null;
 }
+
+/**
+ * Collects live task IDs and repeat IDs that genuinely transitioned from not-done -> done on `today`,
+ * grouped by their effective live folder ID.
+ * Moving an already-done task/subtask/repeat to another folder, deleting, or restoring a deleted done item
+ * does NOT produce any entry here.
+ */
+export function collectNewlyCheckedTodayByFolder(input: {
+  prevTasks: readonly TuTask[];
+  nextTasks: readonly TuTask[];
+  prevRepeats: readonly TuRepeat[];
+  nextRepeats: readonly TuRepeat[];
+  prevOccurrences: readonly TuOccurrence[];
+  nextOccurrences: readonly TuOccurrence[];
+  folders?: readonly Pick<TuFolder, 'id' | 'deleted_at'>[];
+  today: string;
+}): Map<string, Set<string>> {
+  const liveFolderIds = input.folders
+    ? new Set(input.folders.filter(f => !f.deleted_at).map(f => f.id))
+    : undefined;
+  const prevTaskById = new Map<string, TuTask>();
+  for (const t of input.prevTasks) prevTaskById.set(t.id, t);
+  const nextTaskById = new Map<string, TuTask>();
+  for (const t of input.nextTasks) nextTaskById.set(t.id, t);
+
+  const byFolder = new Map<string, Set<string>>();
+  const addId = (folderId: string, id: string) => {
+    let set = byFolder.get(folderId);
+    if (!set) {
+      set = new Set<string>();
+      byFolder.set(folderId, set);
+    }
+    set.add(id);
+  };
+
+  for (const next of input.nextTasks) {
+    if (next.deleted_at || next.status !== 'done') continue;
+    if (kstDateOf(next.done_on) !== input.today) continue;
+    const prev = prevTaskById.get(next.id);
+    if (!prev || prev.deleted_at || prev.status === 'done') continue;
+    const folderId = resolveTaskFolderId(next, nextTaskById, liveFolderIds);
+    if (!folderId) continue;
+    addId(folderId, next.id);
+  }
+
+  const prevLiveRepeats = new Map<string, TuRepeat>();
+  for (const r of input.prevRepeats) {
+    if (!r.deleted_at) prevLiveRepeats.set(r.id, r);
+  }
+  const nextLiveRepeats = new Map<string, TuRepeat>();
+  for (const r of input.nextRepeats) {
+    if (!r.deleted_at && r.folder_id && (!liveFolderIds || liveFolderIds.has(r.folder_id))) {
+      nextLiveRepeats.set(r.id, r);
+    }
+  }
+  const prevOccByKey = new Map<string, TuOccurrence>();
+  for (const o of input.prevOccurrences) {
+    prevOccByKey.set(o.repeat_id + '|' + o.day, o);
+  }
+
+  for (const next of input.nextOccurrences) {
+    if (next.deleted_at || next.status !== 'done') continue;
+    if (occurrenceDoneDay(next) !== input.today) continue;
+    const rep = nextLiveRepeats.get(next.repeat_id);
+    if (!rep || !rep.folder_id) continue;
+    if (!prevLiveRepeats.has(next.repeat_id)) continue;
+    const prev = prevOccByKey.get(next.repeat_id + '|' + next.day);
+    if (prev && (prev.deleted_at || prev.status === 'done')) continue;
+    addId(rep.folder_id, next.repeat_id);
+  }
+
+  return byFolder;
+}
+
+export type CheckedFolderFootprint = {
+  fp: FootprintToast;
+  entityIds: Set<string>;
+};
+
+/**
+ * Evaluates whether a genuine check (not-done -> done on `today`) produced a folder's first footprint today
+ * that has not yet been shown today.
+ */
+export function detectCheckedFolderFootprint(input: {
+  before: ReadonlyMap<string, ReadonlySet<string>>;
+  after: ReadonlyMap<string, ReadonlySet<string>>;
+  checkedByFolder: ReadonlyMap<string, ReadonlySet<string>>;
+  folders: readonly Pick<TuFolder, 'id' | 'title' | 'deleted_at'>[];
+  today: string;
+  shownToday: ReadonlySet<string>;
+}): CheckedFolderFootprint | null {
+  const folderById = new Map<string, Pick<TuFolder, 'id' | 'title' | 'deleted_at'>>();
+  for (const f of input.folders) {
+    if (!f.deleted_at) folderById.set(f.id, f);
+  }
+
+  for (const [folderId, ids] of input.checkedByFolder) {
+    if (ids.size === 0) continue;
+    const afterDays = input.after.get(folderId);
+    if (!afterDays?.has(input.today)) continue;
+    if (input.shownToday.has(folderId)) continue;
+    if (input.before.get(folderId)?.has(input.today)) continue;
+    const folder = folderById.get(folderId);
+    if (!folder) continue;
+
+    let prevLatest: string | null = null;
+    for (const d of afterDays) {
+      if (d < input.today && (prevLatest === null || d > prevLatest)) {
+        prevLatest = d;
+      }
+    }
+    const gapDays = prevLatest ? Math.round(daysBetween(prevLatest, input.today)) : null;
+    return {
+      fp: formatFootprintToast({
+        folderId,
+        folderTitle: folder.title,
+        totalDays: afterDays.size,
+        gapDays,
+      }),
+      entityIds: new Set(ids),
+    };
+  }
+
+  return null;
+}
