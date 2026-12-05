@@ -27,6 +27,8 @@ import styles from './TuToday.module.css';
 const TodayInlineBlock = v4Part('TodayInlineBlock');
 // 자세히·옮기기 v1 5절 (preview): subtasks with their own date on this day, '위 제목 › 하위 제목', at the top of the day.
 const SubDayRows = v4Part('SubDayRows');
+// 다음 할 일 v1 (12/5, mockup next-task-link-v1 ①): '→ 뒤 일 · 12:00' / '← 앞 일 다음' under a top-level row (lazy part).
+const AfterTail = v4Part('AfterTail');
 
 export type BlockOptions = {
   heading?: string; folderId?:string|null; doTime?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
@@ -268,6 +270,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         const adding = menuBlock===instance && childOf===id;
         const childPlace = {...base, parent_id:id};
         return <>{notice(id)}
+          {preview && !flat && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
           {(childIds.length > 0 || adding) && <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
             <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
               onEditing={childId => editing(childId, childPlace)} renderAfter={notice} />

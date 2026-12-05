@@ -9,15 +9,23 @@ import { FinishBar, planFinishBar, type FinishBarEnd, type FinishBarTarget } fro
 import { FINISH_DAY_OFF_TEXT, finishEngaged, finishIgnored, finishStorage, freshFinishClock, readFinishMemory, writeFinishMemory,
   type FinishMemory } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
+import { followMoveOps } from '../../../../lib/flow/task-unit/actions/after-move';
 import { NextTaskHost } from './after/NextTaskSheet';
 import { openNextTask } from './after/next-task-event';
+import { useFollowMove, type FollowOffer } from './after/follow-move';
 import d4 from './TodayD4.module.css';
 
 /** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기.
  * 끝낼 때 한 줄 v2: after one check the 미니바 (FinishBar) takes this notice's place when its rules let it show.
  * 저장 믿음 (12/1): a notice after a change says 보내는 중 until the server has it, then its text; a rejection or a wait
- * says so with 저장 상태 (send-watch.ts). Its 5 s start once the change has an answer. */
-type Shown = Snack & { n: number; watch?: SendWatch | null };
+ * says so with 저장 상태 (send-watch.ts). Its 5 s start once the change has an answer.
+ * 다음 할 일 v1 B-6: a notice for a move of a task others follow asks "뒤 일 '…'도 옮길까요? · 같이 옮기기" (follow-move.ts). */
+type Shown = Snack & { n: number; watch?: SendWatch | null;
+  /** The 같이 옮기기 question on this notice. */
+  follow?: FollowOffer;
+  /** 되돌리기 takes this command back too, after its own (같이 옮기기: the followers, then the move itself). */
+  undoAlso?: { firstOpId: string } };
+type Notice = Snack & Pick<Shown, 'follow' | 'undoAlso'>;
 export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string) => void }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [expired,setExpired]=useState(0);
@@ -26,11 +34,14 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const clock = useRef(freshFinishClock());
   // The day's ignore count lives in localStorage; this copy keeps it for the session where storage cannot be reached.
   const memory = useRef<FinishMemory | null>(null);
-  const present = (s: Snack) => {
+  const present = (s: Notice) => {
     const ids = s.record ? null : s.track ?? (s.undo ? store.commandIds?.(s.undo) : null);
     const watch = startSendWatch(store, ids, s.undo && s.undo !== 'last' ? s.undo.firstOpId : undefined);
     setShown({ ...s, n: ++n.current, watch });
   };
+  const presentRef = useRef(present); presentRef.current = present;
+  // A move by a path with no notice of its own: the question alone.
+  const follow = useFollowMove(store, offer => presentRef.current({ text: offer.ask, follow: offer, duration: 8000 }));
   useEffect(() => {
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
@@ -42,7 +53,9 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
       }
       // Another check within 3 s (a burst) or any other change: the bar steps aside without counting an ignore.
       setBar(null);
-      present(s);
+      // The move a notice reports (it has 되돌리기) may have open followers: the notice asks about them too.
+      const offer = s.undo && !s.record && !s.finish ? follow.take() : null;
+      present(offer ? { ...s, follow: offer, duration: Math.max(s.duration ?? 5000, 8000) } : s);
     };
     window.addEventListener(SNACK_EVENT, on);
     return () => window.removeEventListener(SNACK_EVENT, on);
@@ -99,7 +112,8 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
       })();
       return;
     }
-    void store.undo(target).then(() => {
+    void store.undo(target).then(async () => {
+      if (s.undoAlso) { try { await store.undo(s.undoAlso); } catch { /* the move was taken back elsewhere already */ } }
       const redo = s.redoDone;
       present({ text: '되돌렸어요', pending: '되돌리는 중이에요', ...(s.watch ? { track: s.watch.ids } : {}),
         ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
@@ -111,14 +125,30 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const text = s.record ? recordReceiptText(s.record.parts, results, s.record.undo) : sendNoticeText(phase, s.text, s.pending);
   // 끝냈어요 · + 다음 할 일 (the plain done notice, when the bar did not take its place).
   const nextFrom = !trouble && s.redoDone && store.getTask(s.redoDone)?.status === 'done' && nextTaskOffered(store, s.redoDone) ? s.redoDone : null;
+  // 같이 옮기기: the followers move by the same days in one command; its 되돌리기 takes back the move as well.
+  const offer = !trouble && !store.readOnly ? s.follow : undefined;
+  const moveTogether = (o: FollowOffer) => {
+    setShown(null);
+    let ops: ReturnType<typeof followMoveOps>;
+    try { ops = followMoveOps(store, o.ids, o.delta, localToday()); } catch { present({ text: '옮기지 못했어요. 다시 시도해 주세요.' }); return; }
+    if (!ops.length) return;
+    follow.skip(o.ids);
+    void store.commitOps(ops).then(
+      () => present({ text: o.done, undo: { firstOpId: ops[0].opId }, ...(o.firstOpId ? { undoAlso: { firstOpId: o.firstOpId } } : {}) }),
+      () => present({ text: '옮기지 못했어요. 다시 시도해 주세요.' }));
+  };
+  const alone = !!offer && s.text === offer.ask;
   return <>{finishBar}{nextHost}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined}
     data-v4-send={s.watch ? phase : undefined} key={s.n}>
     <div className={d4.snackBody}>
       <div className={d4.snackMain}><span>{text}</span>
         {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
         {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}
-        {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}</div>
+        {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
+        {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
+      {offer && !alone && <div className={d4.snackSub} data-v4-follow-ask="">{offer.ask}<span aria-hidden="true"> · </span>
+        <button type="button" className={d4.snackSubLink} data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></div>}
       {s.subLink && <div className={d4.snackSub}>{s.subLink.prefix}<button type="button" className={d4.snackSubLink} onClick={() => { setShown(null); s.subLink!.run(); }}>{s.subLink.label}</button></div>}
     </div>
     {canUndo && !store.readOnly && <button type="button" className={d4.snackUndo} onClick={undo}>되돌리기</button>}

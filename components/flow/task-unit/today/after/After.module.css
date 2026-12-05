@@ -49,3 +49,28 @@
 .when { flex: none; font-size: 12px; color: var(--v4-ink3, #8a8a95); }
 .empty { margin: 8px 0 0; padding: 0 8px; font-size: 13px; color: var(--v4-ink3, #8a8a95); }
 .icon { flex: none; width: 16px; height: 16px; color: var(--v4-ink3, #8a8a95); }
+
+/* ---------- 다음 할 일 v1 (mockup next-task-link-v1): the sheet's head and rows ---------- */
+.head { display: flex; flex-direction: column; min-width: 0; }
+.headFrom { display: block; font-size: 12px; font-weight: 400; color: var(--v4-ink3, #666770); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+.rowLabel { flex: none; width: 30px; font-size: 12px; color: var(--v4-ink3, #666770); }
+.row .chips { flex: 1; min-width: 0; margin-top: 0; }
+.timeInput { box-sizing: border-box; min-height: 44px; padding: 0 12px; border: 1px solid var(--v4-line); border-radius: 8px;
+  background: var(--v4-sheetfield); color: var(--v4-ink); font: inherit; font-size: 15px; }
+.goWide { display: block; width: 100%; margin-top: 16px; }
+
+/* ---------- tails under a row, '새로', the 2 s glow ---------- */
+.tails { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; margin: -8px 0 2px 44px; }
+.tailLine { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.tail { min-width: 0; max-width: 100%; min-height: 32px; padding: 0 4px 0 0; border: 0; background: none; color: var(--v4-flow-ink, #2146c2);
+  font: inherit; font-size: 13px; line-height: 18px; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.tailSoft { color: var(--v4-ink3, #666770); }
+.mark { flex: none; padding: 0 6px; border-radius: 6px; background: var(--v4-flow-bg, #e8edfd); color: var(--v4-flow-ink, #2146c2);
+  font-size: 11px; font-weight: 700; line-height: 18px; }
+.flash { background-color: #fff7d6 !important; border-radius: 8px; transition: background-color .4s ease; }
+@media (prefers-color-scheme: dark) { .flash { background-color: #3a3215 !important; } }
+/* timetable blocks (phone and PC) */
+.gridTail { display: block; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; font-weight: 400; line-height: 15px; color: var(--v4-flow-ink, #2146c2); cursor: pointer; }
+.gridMark { flex: none; margin-inline-end: 3px; font-size: 11px; font-weight: 700; color: var(--v4-flow-ink, #2146c2); }

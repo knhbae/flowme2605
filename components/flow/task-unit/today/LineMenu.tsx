@@ -17,6 +17,8 @@ import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { useFreeSlots } from './free-slots';
+import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
+import { openNextTask } from './after/next-task-event';
 export type MenuAction='move'|'copy'|'child'|'memo'|'progress'|'skip'|'folder'|'delete'|'detach'|'notify';
 export function LineMenu({task,choose,close,imported=false}:{
   task:TuTask;choose:(action:MenuAction)=>void;close:()=>void;imported?:boolean;
@@ -100,10 +102,12 @@ function MenuRow({r}:{r:MenuRowSpec}){
     data-v4-menu-row={r.key} {...r.attrs} onClick={r.onClick}>{body}</button>;
 }
 
-export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,date,dateMore,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
+export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,next,top,tiles,date,dateMore,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
   kind:MenuKind;title:React.ReactNode;badge?:React.ReactNode;meta:React.ReactNode;
   /** '자세히 ›' beside the date · folder line; absent: not offered. */
   detail?:()=>void;
+  /** 다음 할 일 v1 (mockup next-task-link-v1 ②): the row right under 자세히 ('→ 다음 할 일 넣기'). */
+  next?:MenuRowSpec|null;
   /** When set, moves '자세히' out of the head meta into a full-width 52px '자세히 보기' row below the tiles. */
   detailSub?:string;
   /** The 시간표 v5 slot (setMenuTop): one first row right under the head. */
@@ -143,6 +147,7 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,
     <div className={v4.menuTop}><SheetHead title={title} close={close}>{badge}</SheetHead></div>
     <div className={v4.menuMeta+' '+m.meta} data-v4-menu-meta=""><span>{meta}</span>
       {detail&&!detailSub&&<button type="button" className={m.detail} data-v4-detail="" onClick={detail}>자세히 ›</button>}</div>
+    {next&&<div className={v4.ls} data-v4-menu-group="next"><MenuRow r={next}/></div>}
     {top}
     <div className={v4.tiles} data-v4-menu-group="tiles">{tiles.map(t=><button type="button" key={t.key} data-v4-menu-tile={t.key} aria-pressed={t.pressed}
       disabled={t.disabled} onClick={t.onClick}><span className={v4.ico}>{t.glyph}</span><span className={v4.tlb}>{t.label}</span></button>)}</div>
@@ -267,6 +272,10 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     ...shared,
     original&&{key:'original',label:'예전 글에서 보기',href:original,glyph:menuIcons.original},
   ]);
-  return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} top={top?.render(close)}
+  // 다음 할 일 v1 (mockup ②): an open top-level task can get its next one before it is finished; the sheet opens at once.
+  const next:MenuRowSpec|null=root && task.status==='open' && store && nextTaskOffered(store,task.id)
+    ?{key:'next-task',label:'다음 할 일 넣기',glyph:<span aria-hidden="true">→</span>,attrs:{'data-v4-menu-next':''},
+      onClick:()=>{openNextTask(task.id);close();}}:null;
+  return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} next={next} top={top?.render(close)}
     tiles={tiles} date={date} dateMore={dateMore} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]} close={close} anchor={anchor}/>;
 }

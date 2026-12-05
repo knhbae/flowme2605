@@ -13,7 +13,7 @@ const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = new Proxy({}, { get: (_t, k) => (k === '__esModule' ? undefined : String(k)) }); };
 Object.assign(globalThis, { React });
 const { AfterSection, afterShown } = req('./AfterSection') as typeof import('./AfterSection');
-const { NextTaskSheet } = req('./NextTaskSheet') as typeof import('./NextTaskSheet');
+const { NextTaskSheet, nextTaskNotice } = req('./NextTaskSheet') as typeof import('./NextTaskSheet');
 const { FinishBar } = req('../FinishBar') as typeof import('../FinishBar');
 const { TodayDoneFold } = req('../TodayDoneFold') as typeof import('../TodayDoneFold');
 
@@ -30,25 +30,34 @@ const makeStore = (tasks: TuTask[], over: Partial<TuStore> = {}) => ({
 const section = (store: TuStore, t: TuTask, tasks: TuTask[], over: Record<string, unknown> = {}) =>
   renderToStaticMarkup(React.createElement(AfterSection, { store, task: t, tasks, today: DAY, readOnly: false, open: false, writeAfter: true, ...over }));
 
-test('자세히 · 이어진 일: ← 앞 할 일 with 끊기, → 이어짐 rows, a deleted previous task, and the buttons', () => {
-  const prev = task('p', { title: '자료 찾기', status: 'done' }), self = task('s', { title: '초안 쓰기', own_values: { after: 'p' }, status: 'done' });
-  const next = task('n', { title: '책', own_values: { after: 's' } });
-  const rows = [prev, self, next];
+test('자세히 · 이어진 일 (시안 ⑧): ← 앞 일 다음 · → 뒤 일 · 12/8, 끊기 on both, a deleted previous task, and the buttons', () => {
+  const prev = task('p', { title: '서류 출력', status: 'done' }), self = task('s', { title: '서명 받기', own_values: { after: 'p' }, status: 'done' });
+  const next = task('n', { title: '제출하기', do_date: '2026-12-08', own_values: { after: 's' } });
+  const same = task('m', { title: '복사', do_time: '15:00:00', own_values: { after: 's' } });
+  const rows = [prev, self, next, same];
   const html = section(makeStore(rows), self, rows);
   assert.match(html, /data-v4-detail-group="after">이어진 일</);
-  assert.match(html, /← 자료 찾기에서/);
+  assert.match(html, /← 서류 출력 다음</);
   assert.match(html, /data-v4-after-cut="">끊기</);
-  assert.match(html, /→ 책으로 이어짐/);
-  assert.match(html, /data-v4-after-write-next="">다음 할 일 쓰기</, 'a done task offers the next one');
+  assert.match(html, /→ 제출하기 · 12\/8</);
+  assert.match(html, /→ 복사 · 15:00</, 'the same day: the time only');
+  assert.match(html, /data-v4-after-cut-next="n">끊기</, 'a follower row has 끊기 too');
+  assert.match(html, /data-v4-after-cut-next="m">끊기</);
+  assert.match(html, /data-v4-after-write-next="">→ 다음 할 일 넣기</, 'a done task offers the next one');
   assert.doesNotMatch(html, /앞 할 일 고르기/, 'it already has one');
+  assert.doesNotMatch(html, /에서<|이어짐/, 'the earlier words are gone');
   const gone = section(makeStore([self]), self, [self]);
   assert.match(gone, /← 지워진 할 일에서/);
   assert.match(gone, /끊기/);
+  // An open task offers '→ 다음 할 일 넣기' as well (시안 ⑧ "열린 일에도"), before 앞 할 일 고르기.
+  const open = task('o', { title: '서명 받기' });
+  const opened = section(makeStore([open]), open, [open], { open: true });
+  assert.ok(opened.indexOf('data-v4-after-write-next') >= 0 && opened.indexOf('data-v4-after-write-next') < opened.indexOf('data-v4-after-pick'));
   // Read only or switch off: rows stay, nothing to change.
   const ro = section(makeStore(rows), self, rows, { readOnly: true });
-  assert.match(ro, /← 자료 찾기에서/);
-  assert.doesNotMatch(ro, /끊기|다음 할 일 쓰기/);
-  assert.doesNotMatch(section(makeStore(rows), self, rows, { writeAfter: false }), /끊기|다음 할 일 쓰기/);
+  assert.match(ro, /← 서류 출력 다음/);
+  assert.doesNotMatch(ro, /끊기|다음 할 일 넣기/);
+  assert.doesNotMatch(section(makeStore(rows), self, rows, { writeAfter: false }), /끊기|다음 할 일 넣기/);
 });
 
 test('자세히 · 이어진 일: nothing to show is null unless opened; opened shows 앞 할 일 고르기', () => {
@@ -60,60 +69,69 @@ test('자세히 · 이어진 일: nothing to show is null unless opened; opened 
   assert.equal(section(makeStore([t]), t, [t], { open: true, writeAfter: false }), '');
 });
 
-test('다음 할 일 sheet: caption, title field, S2 date chips (1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기), date picker, folder chip, 넣기', () => {
-  const from = task('f', { title: '장보기', folder_id: 'f1', do_date: '2026-12-06', status: 'done' });
-  const html = renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore([from]), fromId: 'f', close: () => {}, today: DAY }));
+const sheet = (tasks: TuTask[], over: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore(tasks), fromId: 'f', close: () => {}, today: DAY, ...over }));
+const pressed = (html: string) => [...html.matchAll(/aria-pressed="true"[^>]*data-v4-next-when="([^"]+)"[^>]*>([^<]*)</g)].map(m => m[1] + ':' + m[2]);
+
+test('다음 할 일 시트 (시안 ③): head "08:00 앞 일" + 다음에 할 일, chips 같은 날 · 내일 · 3일 뒤 · 7일 뒤 · 고르기 · 날짜 없음, 시각 · 폴더 rows', () => {
+  const from = task('f', { title: '아이 학원 데려다주기', folder_id: 'f1', do_time: '08:00:00', status: 'done' });
+  const html = sheet([from]);
   assert.match(html, /role="dialog" aria-modal="true" aria-label="다음 할 일"/);
-  assert.match(html, /← 장보기에서/);
+  assert.match(html, /<small class="headFrom" data-v4-next-from="">08:00 아이 학원 데려다주기<\/small>다음에 할 일/);
   assert.match(html, /data-v4-next-title=""/);
-  for (const label of ['오늘', '1일 뒤', '3일 뒤', '7일 뒤', '12/6', '날짜 없음', '날짜 고르기']) {
-    assert.ok(html.includes('>' + label + '</button>'), label);
-  }
-  assert.match(html, /aria-pressed="true" data-v4-next-when="own">12\/6</);
-  assert.match(html, /data-v4-next-folder="">집안일</);
+  assert.deepEqual([...html.matchAll(/data-v4-next-when="[^"]+">([^<]*)</g)].map(m => m[1]), ['같은 날', '내일', '3일 뒤', '7일 뒤', '고르기', '날짜 없음']);
+  assert.deepEqual(pressed(html), ['same:같은 날'], 'today (or a time): 같은 날 first');
+  assert.match(html, /data-v4-next-time-row=""/);
+  assert.match(html, /aria-pressed="true" data-v4-next-time="none">시각 없음</);
+  assert.match(html, /data-v4-next-time="pick">시각 고르기</);
+  assert.match(html, /data-v4-next-folder="">집안일 · 바꾸기</);
   assert.match(html, /data-v4-next-save="">넣기</);
+  assert.doesNotMatch(html, /← |에서</, 'no earlier caption');
 
-  // Opening with initialWhen = 3일 뒤 (2026-12-05) pre-selects 3일 뒤 chip; initialPick opens date picker.
-  const pickHtml = renderToStaticMarkup(
-    React.createElement(NextTaskSheet, {
-      store: makeStore([from]),
-      fromId: 'f',
-      close: () => {},
-      today: DAY,
-      initialWhen: { kind: 'day', date: '2026-12-05' },
-      initialPick: true,
-    }),
-  );
-  assert.match(pickHtml, /aria-pressed="true" data-v4-next-when="in-3d">3일 뒤</);
-  assert.match(pickHtml, /data-v4-next-date-picker=""/);
-
-  const today = renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore([{ ...from, do_date: '2026-11-30' }]), fromId: 'f', close: () => {}, today: DAY }));
-  assert.match(today, /aria-pressed="true" data-v4-next-when="today">오늘</);
-  assert.equal(renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore([]), fromId: 'f', close: () => {}, today: DAY })), '');
+  // A later day with a time: 같은 날 (that day). A later day without a time: the earlier default, its own day (같은 날 too).
+  assert.deepEqual(pressed(sheet([{ ...from, do_date: '2026-12-06' }])), ['same:같은 날']);
+  assert.deepEqual(pressed(sheet([{ ...from, do_date: '2026-12-06', do_time: null }])), ['same:같은 날']);
+  // No date: no 같은 날, 내일 first; no folder: 폴더 없음 · 바꾸기.
+  const undated = sheet([{ ...from, do_unit: 'none', do_date: null, do_time: null, folder_id: null }]);
+  assert.ok(!undated.includes('data-v4-next-when="same"'));
+  assert.deepEqual(pressed(undated), ['in-1d:내일']);
+  assert.match(undated, /data-v4-next-folder="">폴더 없음 · 바꾸기</);
+  // A past day without a time: today (the 고르기 chip says so).
+  assert.deepEqual(pressed(sheet([{ ...from, do_date: '2026-11-30', do_time: null }])), ['pick:오늘']);
+  // 날짜 없음 hides the time row; initialWhen 3일 뒤 + initialPick opens the date picker.
+  assert.doesNotMatch(sheet([from], { initialWhen: { kind: 'none' } }), /data-v4-next-time-row/);
+  const picked = sheet([from], { initialWhen: { kind: 'day', date: '2026-12-05' }, initialPick: true });
+  assert.ok(pressed(picked).includes('in-3d:3일 뒤'));
+  assert.match(picked, /data-v4-next-date-picker=""/);
+  assert.equal(sheet([]), '');
 });
 
-test('끝낼 때 바: + 다음 할 일 & S2 1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기 칩', () => {
+test('다음 할 일 시트: the notice after 넣기 (시안 ④ "이어 놓았어요 · 12:00 제목")', () => {
+  assert.equal(nextTaskNotice('아이 데리고 오기', { kind: 'day', date: DAY, time: '12:00' }, DAY), '이어 놓았어요 · 12:00 아이 데리고 오기');
+  assert.equal(nextTaskNotice('답 확인', { kind: 'day', date: '2026-12-08' }, DAY), '이어 놓았어요 · 12/8 답 확인');
+  assert.equal(nextTaskNotice('답 확인', { kind: 'day', date: '2026-12-08', time: '09:30' }, DAY), '이어 놓았어요 · 12/8 09:30 답 확인');
+  assert.equal(nextTaskNotice('정리', { kind: 'none' }, DAY), '이어 놓았어요 · 정리');
+});
+
+test('끝낼 때 바 (시안 ⑤): + 다음 할 일 opens the sheet at once, no 1·3·7일 뒤 chips', () => {
   const t = task('t1', { title: '장보기', status: 'done' });
-  const bar = (store: TuStore, afterWrite: boolean, initialNextOpen = false) => renderToStaticMarkup(React.createElement(FinishBar, {
-    store, target: { taskId: 't1', day: DAY, title: '장보기', undo: { firstOpId: 'op' } }, afterWrite, initialNextOpen, end: () => {}, engaged: () => {}, notice: () => {} }));
-  assert.match(bar(makeStore([t]), true), /data-v4-finish-next="">\+ 다음 할 일</);
+  const bar = (store: TuStore, afterWrite: boolean) => renderToStaticMarkup(React.createElement(FinishBar, {
+    store, target: { taskId: 't1', day: DAY, title: '장보기', undo: { firstOpId: 'op' } }, afterWrite, end: () => {}, engaged: () => {}, notice: () => {} }));
+  const html = bar(makeStore([t]), true);
+  assert.match(html, /aria-haspopup="dialog" data-v4-finish-next="">\+ 다음 할 일</);
+  assert.doesNotMatch(html, /data-v4-finish-next-chips|1일 뒤|날짜 고르기/);
   assert.doesNotMatch(bar(makeStore([t]), false), /다음 할 일/);
   assert.doesNotMatch(bar(makeStore([t], { readOnly: true }), true), /다음 할 일/);
   assert.doesNotMatch(bar(makeStore([{ ...t, parent_id: 'x' }]), true), /다음 할 일/);
-
-  const expanded = bar(makeStore([t]), true, true);
-  assert.match(expanded, /data-v4-finish-next-chips=""/);
-  for (const label of ['1일 뒤', '3일 뒤', '7일 뒤', '날짜 고르기']) {
-    assert.ok(expanded.includes('>' + label + '</button>'), 'FinishBar chip: ' + label);
-  }
 });
 
-test('TodayDoneFold: 방금 끝낸 1줄 아래에만 S2 다음 할 일 칩 표시 (이전 완료 줄에는 미표시)', () => {
+test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; a done row shows its tail (시안 ①)', () => {
   const t1 = task('t1', { title: '오래전 완료', status: 'done', done_on: DAY });
-  const t2 = task('t2', { title: '방금 완료', status: 'done', done_on: DAY });
+  const t2 = task('t2', { title: '견적 메일 보내기', status: 'done', done_on: DAY });
+  const reply = task('r', { title: '답 확인', do_date: '2026-12-08', own_values: { after: 't2' } });
   const html = renderToStaticMarkup(
     React.createElement(TodayDoneFold, {
-      store: makeStore([t1, t2]),
+      store: makeStore([t1, t2, reply]),
       today: DAY,
       entries: [
         { kind: 'task', key: 'task:t1', task: t1, folderTitle: null, time: null },
@@ -125,20 +143,68 @@ test('TodayDoneFold: 방금 끝낸 1줄 아래에만 S2 다음 할 일 칩 표�
       justFinishedTaskId: 't2',
     }),
   );
-  assert.ok(html.includes('data-v4-just-done-next="t2"'), 'chips under just-finished task');
-  assert.ok(!html.includes('data-v4-just-done-next="t1"'), 'no chips under older done task');
-  for (const label of ['1일 뒤', '3일 뒤', '7일 뒤', '날짜 고르기']) {
-    assert.ok(html.includes('>' + label + '</button>'), 'TodayDoneFold chip: ' + label);
-  }
+  assert.ok(html.includes('data-v4-just-done-next="t2"'), 'under the just-finished task');
+  assert.ok(!html.includes('data-v4-just-done-next="t1"'), 'not under an older done task');
+  assert.match(html, /data-v4-just-done-open="">\+ 다음 할 일<\/button>/);
+  assert.doesNotMatch(html, /1일 뒤|3일 뒤|7일 뒤|날짜 고르기/);
+  assert.match(html, /data-v4-after-tails="t2"[^>]*><div class="tailLine"><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="r">→ 답 확인 · 12\/8<\/button>/);
+  assert.ok(!html.includes('data-v4-after-tails="t1"'), 'no link: no tail');
 });
 
-test('wiring: the sheet lives in D4Snackbar\'s lazy chunk; the event file has no imports', () => {
+test('꼬리 (시안 ①⑥): under a list row through DayBlock, and a timetable block\'s line or small mark', async () => {
+  const { DayBlock } = req('../DayBlock') as typeof import('../DayBlock');
+  const { PreviewContext, loadV4Parts } = req('../preview-context') as typeof import('../preview-context');
+  const { buildTaskBlocks } = req('../../../../../lib/flow/task-unit/compute/today-window') as typeof import('../../../../../lib/flow/task-unit/compute/today-window');
+  const { getBlock } = req('../../../../../lib/flow/task-unit/compute/workspace') as typeof import('../../../../../lib/flow/task-unit/compute/workspace');
+  const { AfterGridTail } = req('./AfterTail') as typeof import('./AfterTail');
+  await loadV4Parts();
+  const drop = task('a', { title: '아이 학원 데려다주기', do_time: '08:00:00', sort_key: 'A' });
+  const pick = task('b', { title: '아이 데리고 오기', do_time: '12:00:00', sort_key: 'B', own_values: { after: 'a' } });
+  const sub = task('c', { title: '하위', parent_id: 'b', sort_key: 'C' });
+  const rows = [drop, pick, sub], store = makeStore(rows, { getRepeats: () => [], getOccurrences: () => [], getDayMemos: () => [], getConflicts: () => [] }), noop = () => {};
+  const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true }, React.createElement(DayBlock, {
+    block: getBlock(buildTaskBlocks(rows, [], DAY), 'day', DAY), today: DAY, store, menu: noop, menuBlock: null, childOf: null, memoId: null,
+    onMemoClose: noop, editing: noop, heldIds: new Set<string>(), conflicts: new Map(), showHeld: noop, choose: noop, moveGroup: noop, showBlank: false })));
+  assert.match(html, /data-v4-after-tails="a"[^>]*><div class="tailLine"><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="b">→ 아이 데리고 오기 · 12:00</);
+  assert.match(html, /data-v4-after-tail="prev" data-v4-after-to="a">← 아이 학원 데려다주기<span class="tailSoft"> 다음<\/span>/);
+  assert.ok(html.indexOf('data-tu-line="a"') < html.indexOf('data-v4-after-tails="a"'), 'under its row');
+  assert.ok(!html.includes('data-v4-after-tails="c"'), '하위 줄은 해당 없음');
+  const block = (t: TuTask, minutes: number, place: 'mark' | 'line', roomy = true) =>
+    renderToStaticMarkup(React.createElement(AfterGridTail, { store, task: t, minutes, roomy, place }));
+  assert.equal(block(drop, 60, 'line'), '<span class="gridTail" data-v4-after-tail="next" data-v4-after-to="b">→ 12:00 아이 데리고 오기</span>');
+  assert.equal(block(pick, 60, 'line'), '<span class="gridTail" data-v4-after-tail="prev" data-v4-after-to="a">← 08:00 아이 학원 데려다주기</span>');
+  assert.equal(block(drop, 60, 'mark'), '', 'a tail line, no mark');
+  assert.equal(block(drop, 20, 'line'), '', 'under 30 minutes: no line');
+  assert.equal(block(drop, 20, 'mark'), '<span class="gridMark" data-v4-after-mark="" aria-hidden="true">→</span>');
+  assert.equal(block(pick, 45, 'mark', false), '<span class="gridMark" data-v4-after-mark="" aria-hidden="true">←</span>', 'no room for a second line: the mark');
+});
+
+test('줄 ⋯ 메뉴 (시안 ②): "→ 다음 할 일 넣기" right under 자세히, for an open top-level task only', () => {
+  const { LineMenuV4 } = req('../LineMenu') as typeof import('../LineMenu');
+  const noop = () => {};
+  const menu = (t: TuTask, store = makeStore([t])) => renderToStaticMarkup(React.createElement(LineMenuV4, {
+    task: t, store, choose: noop, when: noop, close: noop, today: DAY, nextWeek: '2026-12-07', dayLabel: '오늘' }));
+  const html = menu(task('o', { title: '데려다주기' }));
+  const meta = html.indexOf('data-v4-menu-meta'), next = html.indexOf('data-v4-menu-group="next"'), tiles = html.indexOf('data-v4-menu-group="tiles"');
+  assert.ok(meta >= 0 && next > meta && tiles > next, '자세히 → 다음 할 일 넣기 → the rest');
+  assert.match(html, /data-v4-menu-row="next-task" data-v4-menu-next=""><span[^>]*><span aria-hidden="true">→<\/span><\/span><span[^>]*><span[^>]*>다음 할 일 넣기</);
+  assert.doesNotMatch(menu(task('d', { status: 'done' })), /data-v4-menu-next/, 'a done task: the finish bar, 자세히 and the done fold offer it');
+  assert.doesNotMatch(menu(task('s', { parent_id: 'o' })), /data-v4-menu-next/, '하위 할 일: no');
+  assert.doesNotMatch(menu(task('r'), makeStore([task('r')], { readOnly: true })), /data-v4-menu-next/);
+});
+
+test('wiring: the sheet lives in D4Snackbar\'s lazy chunk; the event file has no imports; tails and the menu row stay lazy', () => {
   const root = path.resolve(__dirname, '../../../../..');
   const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
   const snackbar = src('components/flow/task-unit/today/D4Snackbar.tsx');
   assert.match(snackbar, /<NextTaskHost store=\{store\} \/>/);
   assert.match(snackbar, /openNextTask\(nextFrom\)/);
+  assert.match(snackbar, /useFollowMove\(store,/);
   assert.doesNotMatch(src('components/flow/task-unit/today/after/next-task-event.ts'), /^import /m);
-  for (const f of ['components/flow/task-unit/today/TuToday.tsx', 'components/flow/task-unit/today/preview-context.ts', 'components/flow/task-unit/line/TuLine.tsx'])
-    assert.doesNotMatch(src(f), /after\/(AfterSection|NextTaskSheet)|actions\/next-task/, f);
+  for (const f of ['components/flow/task-unit/today/TuToday.tsx', 'components/flow/task-unit/today/preview-context.ts', 'components/flow/task-unit/line/TuLine.tsx',
+    'components/flow/task-unit/today/DayBlock.tsx', 'components/flow/task-unit/actions/TaskActions.tsx'])
+    assert.doesNotMatch(src(f), /after\/(AfterSection|NextTaskSheet|AfterTail|follow-move)|actions\/(next-task|after-move)|compute\/after-tail/, f);
+  // DayBlock (first load) reaches the tail through v4Part only.
+  assert.match(src('components/flow/task-unit/today/DayBlock.tsx'), /const AfterTail = v4Part\('AfterTail'\);/);
+  assert.match(src('components/flow/task-unit/today/v4-parts.ts'), /export \{ AfterTail \} from '\.\/after\/AfterTail';/);
 });

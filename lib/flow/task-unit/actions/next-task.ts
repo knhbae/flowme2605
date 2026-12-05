@@ -12,45 +12,52 @@ import { readSection } from '../model/task-base';
 import { checkCommand } from './commands';
 import { writeTitle } from './mobile-timetable-commands';
 
-/** Where the next task goes: a day, or no date. */
-export type NextWhen = { kind: 'day'; date: string } | { kind: 'none' };
+/** Where the next task goes: a day (and a time on it, 다음 할 일 v1), or no date. */
+export type NextWhen = { kind: 'day'; date: string; time?: string | null } | { kind: 'none' };
 export type NextChoice = { key: string; label: string; when: NextWhen | null; pick?: true };
 type Data = Pick<TuStore, 'getTasks' | 'deviceId'> & Partial<Pick<TuStore, 'getFolders'>>;
 
-/** The sheet's first choice: the finished task's own day when it is today or later, else today. */
+/** The task's own day (a day task with a valid date), else null. */
+const ownDay = (from: Pick<TuTask, 'do_unit' | 'do_date'>) => (from.do_unit === 'day' && from.do_date && isTuDate(from.do_date) ? from.do_date : null);
+
+/** The earlier first choice: the task's own day when it is today or later, else today. */
 export function nextTaskDefaultWhen(from: Pick<TuTask, 'do_unit' | 'do_date'>, today: string): NextWhen {
-  return from.do_unit === 'day' && from.do_date && isTuDate(from.do_date) && from.do_date >= today
-    ? { kind: 'day', date: from.do_date } : { kind: 'day', date: today };
+  const day = ownDay(from);
+  return day && day >= today ? { kind: 'day', date: day } : { kind: 'day', date: today };
 }
 
-/** S2 quick-review chips right after finishing a task: 1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기. */
-export function nextTaskReviewChoices(today: string): NextChoice[] {
+/**
+ * 다음 할 일 v1 (mockup next-task-link-v1 ③) — the sheet's first date: [같은 날] when the previous task is on today or has a
+ * time (a past day is never chosen for you: today then); [내일] when it has no day (no date, a week, a month); otherwise the
+ * earlier default (its own later day, else today).
+ */
+export function nextSheetDefaultWhen(from: Pick<TuTask, 'do_unit' | 'do_date' | 'do_time'>, today: string): NextWhen {
+  const day = ownDay(from);
+  if (!day) return { kind: 'day', date: addDays(today, 1) };
+  if (day >= today && (day === today || from.do_time)) return { kind: 'day', date: day };
+  return nextTaskDefaultWhen(from, today);
+}
+
+/** The date chips: [같은 날] (only when the previous task has a day) · 내일 · 3일 뒤 · 7일 뒤 · 고르기 · 날짜 없음. */
+export function nextSheetChoices(from: Pick<TuTask, 'do_unit' | 'do_date'>, today: string): NextChoice[] {
+  const day = ownDay(from);
   return [
-    { key: 'in-1d', label: '1일 뒤', when: { kind: 'day', date: addDays(today, 1) } },
+    ...(day ? [{ key: 'same', label: '같은 날', when: { kind: 'day', date: day } } as NextChoice] : []),
+    { key: 'in-1d', label: '내일', when: { kind: 'day', date: addDays(today, 1) } },
     { key: 'in-3d', label: '3일 뒤', when: { kind: 'day', date: addDays(today, 3) } },
     { key: 'in-7d', label: '7일 뒤', when: { kind: 'day', date: addDays(today, 7) } },
-    { key: 'pick', label: '날짜 고르기', when: null, pick: true },
+    { key: 'pick', label: '고르기', when: null, pick: true },
+    { key: 'none', label: '날짜 없음', when: { kind: 'none' } },
   ];
 }
 
-/** The date chips: 오늘 · 1일 뒤 · 3일 뒤 · 7일 뒤 · (the finished task's own later day) · 날짜 없음 · 날짜 고르기. */
-export function nextTaskChoices(from: Pick<TuTask, 'do_unit' | 'do_date'>, today: string): NextChoice[] {
-  const d1 = addDays(today, 1), d3 = addDays(today, 3), d7 = addDays(today, 7);
-  const def = nextTaskDefaultWhen(from, today);
-  const out: NextChoice[] = [
-    { key: 'today', label: '오늘', when: { kind: 'day', date: today } },
-    { key: 'in-1d', label: '1일 뒤', when: { kind: 'day', date: d1 } },
-    { key: 'in-3d', label: '3일 뒤', when: { kind: 'day', date: d3 } },
-    { key: 'in-7d', label: '7일 뒤', when: { kind: 'day', date: d7 } },
-  ];
-  if (def.kind === 'day' && def.date !== today && def.date !== d1 && def.date !== d3 && def.date !== d7)
-    out.push({ key: 'own', label: Number(def.date.slice(5, 7)) + '/' + Number(def.date.slice(8)), when: def });
-  out.push({ key: 'none', label: '날짜 없음', when: { kind: 'none' } });
-  out.push({ key: 'pick', label: '날짜 고르기', when: null, pick: true });
-  return out;
-}
-
+/** Same date (the time is not compared: the time row is apart from the date chips). */
 export const sameNextWhen = (a: NextWhen, b: NextWhen) => a.kind === b.kind && (a.kind === 'none' || a.date === (b as { date: string }).date);
+
+/** A time the sheet can save ('HH:MM'), or null. */
+export function nextTaskTime(value: unknown): string | null {
+  return typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.slice(0, 5)) ? value.slice(0, 5) : null;
+}
 
 /** The finished task's folder, or none when that folder is gone (no task.put names a removed folder). */
 export function nextTaskFolder(data: Partial<Pick<TuStore, 'getFolders'>>, from: Pick<TuTask, 'folder_id'>): string | null {
@@ -66,17 +73,28 @@ export function nextTaskOffered(store: Pick<TuStore, 'readOnly' | 'getTask'>, id
   return !!task && !task.deleted_at && task.parent_id === null && isAfterId(task.id);
 }
 
+/** A folder picked in the sheet, when it is still there (else the previous task's, as nextTaskFolder). */
+function pickedFolder(data: Partial<Pick<TuStore, 'getFolders'>>, from: TuTask, folderId: string | null | undefined): string | null {
+  if (folderId === undefined) return nextTaskFolder(data, from);
+  if (folderId === null) return null;
+  if (!data.getFolders) return folderId;
+  return data.getFolders().some(f => f.id === folderId && !f.deleted_at) ? folderId : nextTaskFolder(data, from);
+}
+
 /**
  * The new task (last among that folder's top-level lines of that day, or of no date) and its `after` = from.id, as one command.
+ * `when.time` (a day only) is its do_time; `place.folderId` (the sheet's 폴더 · 바꾸기) its folder, else the previous task's.
  * Empty: switch off, a blank title, `from` missing or deleted. Throws RangeError when there is no room for one more line.
  */
-export function nextTaskOps(data: Data, from: TuTask | undefined, title: string, when: NextWhen, today: string, writeAfter = AFTER_WRITE): TuOp[] {
+export function nextTaskOps(data: Data, from: TuTask | undefined, title: string, when: NextWhen, today: string, writeAfter = AFTER_WRITE,
+  place: { folderId?: string | null } = {}): TuOp[] {
   const clean = writeTitle(title);
   if (!writeAfter || !clean || !from || from.deleted_at || !isAfterId(from.id)) return [];
   const date = when.kind === 'day' ? when.date : null;
   if (date !== null && !isTuDate(date)) return [];
   const do_unit = date ? 'day' as const : 'none' as const;
-  const folder_id = nextTaskFolder(data, from);
+  const do_time = when.kind === 'day' ? nextTaskTime(when.time) : null;
+  const folder_id = pickedFolder(data, from, place.folderId);
   const section = folder_id && folder_id === from.folder_id ? readSection(from.own_values) : null;
   const own_values = section ? { after: from.id, section } : { after: from.id };
   const peers = data.getTasks().filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder_id && t.do_unit === do_unit && t.do_date === date)
@@ -87,7 +105,7 @@ export function nextTaskOps(data: Data, from: TuTask | undefined, title: string,
   const id = newTaskId(), at = Date.now();
   return checkCommand([
     { kind: 'task.put', id, opId: newOpId(), at,
-      row: { title: clean, folder_id, parent_id: null, do_unit, do_date: date, do_time: null, due_date: null, sort_key } },
+      row: { title: clean, folder_id, parent_id: null, do_unit, do_date: date, do_time, due_date: null, sort_key } },
     { kind: 'task.set', group: 'extra', id, opId: newOpId(), at, base: 0, value: { own_values } } as TuOp,
   ]);
 }

@@ -47,6 +47,7 @@ import { allDayShown, inlineKey, ongoingCandidates, slotAt } from './timetable-v
 import { ownDatedTimedOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { blockPeriodTail } from '../../../../lib/flow/task-unit/compute/today-window';
 import { revealLine } from './reveal';
+import { AfterGridTail } from './after/AfterTail';
 import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
 
@@ -1939,8 +1940,11 @@ export function PcTimePanel({
                           {twoLines ? (
                             <>
                               <span className={s.blockTitle + (activeHeight >= 54 && !taskDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>
-                                <span className={s.blockTitleText}>{item.title}</span>
+                                <span className={s.blockTitleText}>
+                                  <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="mark" />{item.title}</span>
                               </span>
+                              {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' under the title. */}
+                              <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="line" />
                               {(taskDisplay.showFolder || taskDisplay.showTime) && (
                                 <span className={s.blockSubRow}>
                                   {taskDisplay.showFolder && taskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder.leaf}</span>}
@@ -1951,7 +1955,8 @@ export function PcTimePanel({
                           ) : (
                             <span className={s.blockRow}>
                               <span className={s.blockTitle}>
-                                <span className={s.blockTitleText}>{item.title}</span>
+                                <span className={s.blockTitleText}>
+                                  <AfterGridTail store={store} task={item.task} minutes={activeDurMin} roomy={false} place="mark" />{item.title}</span>
                               </span>
                               {taskDisplay.showTime && <span className={s.blockMeta}>{taskMeta}</span>}
                             </span>

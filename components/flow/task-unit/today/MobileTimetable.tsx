@@ -36,6 +36,7 @@ import { folderColors } from '../folders/FolderIcon';
 import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
 import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { useOptionalTaskActions } from '../actions/TaskActions';
+import { AfterGridTail } from './after/AfterTail';
 import { setMenuTop } from './LineMenu';
 import { openRepeatDetail, snack } from './preview-context';
 import { RecordSheetFor } from './record/RecordSlots';
@@ -651,7 +652,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             }}>
             {/* r2: folder bar (--fc) · title · (60m+: leaf folder + time; 45-59m: leaf folder; <45m: time; narrow hides time -> folder). */}
             {item.done && <span className={s.dck} data-v4-tt-done="" aria-hidden="true">✓</span>}
-            <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
+            <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>
+              {item.kind === 'task' && <AfterGridTail store={store} task={item.task} minutes={minutes} place="mark" />}
+              {item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
+            {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' on the block's second line. */}
+            {item.kind === 'task' && <AfterGridTail store={store} task={item.task} minutes={minutes} place="line" />}
             {minutes < 45
               ? (display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>)
               : ((display.showFolder || display.showTime) && (

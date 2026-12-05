@@ -1,13 +1,16 @@
 'use client';
-// 이어진 일 (DETAIL-MOVE-v1.md 7행, 사용자 승인) in 자세히, with the detail rows' look (TaskDetail's head · dsec · drow):
+// 이어진 일 (DETAIL-MOVE-v1.md 7행, 사용자 승인) in 자세히, with the detail rows' look (TaskDetail's head · dsec · drow).
+// 다음 할 일 v1 (12/5, mockup next-task-link-v1 ⑧): the same words as the list tails, [끊기] on every row, and
+// '→ 다음 할 일 넣기' for an open task as well as a done one:
 //   이어진 일
-//   ← 자료 찾기에서                     [끊기]
-//   → 초안 쓰기로 이어짐
-//   [앞 할 일 고르기] [다음 할 일 쓰기]
-// `after` is stored on this task; "→ 이어짐" is found from the others (followersOf). Lazy: TaskDetail's chunk.
+//   ← 서류 출력 다음                    [끊기]
+//   → 제출하기 · 12/8                   [끊기]
+//   [→ 다음 할 일 넣기] [앞 할 일 고르기]
+// `after` is stored on this task; the followers are found from the others (followersOf). Lazy: TaskDetail's chunk.
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { hasAfterContent, recentDoneCandidates, roParticle } from '../../../../../lib/flow/task-unit/actions/next-task';
+import { hasAfterContent, recentDoneCandidates } from '../../../../../lib/flow/task-unit/actions/next-task';
 import { taskAfterOp } from '../../../../../lib/flow/task-unit/actions/after-commands';
+import { afterNextWhen } from '../../../../../lib/flow/task-unit/compute/after-tail';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
 import { AFTER_WRITE, followersOf, readAfter } from '../../../../../lib/flow/task-unit/model/task-after';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
@@ -52,9 +55,10 @@ export function AfterSection({ store, task, tasks, today, readOnly, open, onOpen
   const candidates = useMemo(() => picking ? recentDoneCandidates(tasks, task, query) : [], [picking, tasks, task, query]);
   const anyDone = useMemo(() => picking && recentDoneCandidates(tasks, task, '', 1).length > 0, [picking, tasks, task]);
 
-  async function write(after: string | null) {
+  /** Links `target` (this task, or a follower's [끊기]) to `after`; null unlinks. */
+  async function write(after: string | null, target: TuTask = task) {
     if (!canWrite || busy) return;
-    const now = store.getTask(task.id) ?? task;
+    const now = store.getTask(target.id) ?? target;
     const op: TuOp | null = taskAfterOp(now, after, writeAfter);
     if (!op) return;
     setBusy(true); setError('');
@@ -70,19 +74,25 @@ export function AfterSection({ store, task, tasks, today, readOnly, open, onOpen
       <button type="button" className={a.open} disabled={!prevLive || !onOpenTask} data-v4-after-prev={prevLive ? afterId : 'gone'}
         onClick={() => { if (prevLive) onOpenTask?.(afterId); }}>
         <AfterIcon back />
-        <span className={a.name + (prevLive ? '' : ' ' + a.gone)}>← {prevLive ? titleOf(prev!) + '에서' : '지워진 할 일에서'}</span>
+        <span className={a.name + (prevLive ? '' : ' ' + a.gone)}>← {prevLive ? titleOf(prev!) + ' 다음' : '지워진 할 일에서'}</span>
       </button>
       {canWrite && <button type="button" className={a.cut} disabled={busy} data-v4-after-cut="" onClick={() => void write(null)}>끊기</button>}
     </div>);
-  for (const f of followers) rows.push(
-    <div key={'next-' + f.id} className={v4.drow + ' ' + a.line} data-v4-detail-row="after-next">
-      <button type="button" className={a.open} disabled={!onOpenTask} data-v4-after-next={f.id} onClick={() => onOpenTask?.(f.id)}>
-        <AfterIcon />
-        <span className={a.name}>→ {titleOf(f)}{roParticle(titleOf(f))} 이어짐</span>
-      </button>
-    </div>);
+  for (const f of followers) {
+    const when = afterNextWhen(f, task);
+    rows.push(
+      <div key={'next-' + f.id} className={v4.drow + ' ' + a.line} data-v4-detail-row="after-next">
+        <button type="button" className={a.open} disabled={!onOpenTask} data-v4-after-next={f.id} onClick={() => onOpenTask?.(f.id)}>
+          <AfterIcon />
+          <span className={a.name}>→ {titleOf(f)}{when ? ' · ' + when : ''}</span>
+        </button>
+        {canWrite && !f.deleted_at && <button type="button" className={a.cut} disabled={busy} data-v4-after-cut-next={f.id}
+          onClick={() => void write(null, f)}>끊기</button>}
+      </div>);
+  }
   const canPick = canWrite && !afterId && open;
-  const canNext = canWrite && task.status === 'done' && task.parent_id === null;
+  // A done task always offers its next one; an open one does whenever the section shows (a link, or opened by its chip).
+  const canNext = canWrite && task.parent_id === null && (task.status === 'done' || (task.status === 'open' && (open || rows.length > 0)));
   if (!rows.length && !canPick && !canNext && !error) return null;
 
   return <>
@@ -90,10 +100,10 @@ export function AfterSection({ store, task, tasks, today, readOnly, open, onOpen
     <div className={v4.dsec} data-v4-dsec="after">
       {rows}
       {(canPick || canNext) && <div className={a.acts}>
+        {canNext && <button type="button" className={a.act} disabled={busy} data-v4-after-write-next=""
+          onClick={() => openNextTask(task.id)}>→ 다음 할 일 넣기</button>}
         {canPick && <button type="button" className={a.act} aria-expanded={picking} disabled={busy} data-v4-after-pick=""
           onClick={() => { setPicking(!picking); setQuery(''); }}>앞 할 일 고르기</button>}
-        {canNext && <button type="button" className={a.act} disabled={busy} data-v4-after-write-next=""
-          onClick={() => openNextTask(task.id)}>다음 할 일 쓰기</button>}
       </div>}
       {canPick && picking && <div className={a.picker} data-v4-after-picker="">
         <input className={a.find} value={query} placeholder="찾기" aria-label="앞 할 일 찾기" autoComplete="off" enterKeyHint="search"

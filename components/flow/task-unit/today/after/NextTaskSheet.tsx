@@ -1,28 +1,43 @@
 'use client';
-// 이어진 일 · 다음 할 일 (DETAIL-MOVE-v1.md 7행, 사용자 승인). A small sheet right where the task was finished:
-//   다음 할 일                                   ✕
-//   ← 장보기에서
+// 이어진 일 · 다음 할 일 (DETAIL-MOVE-v1.md 7행, 사용자 승인). 다음 할 일 v1 (12/5, mockup next-task-link-v1 ③④): every
+// entry (줄 ⋯ 메뉴, 자세히, 끝냄 막대, 끝낸 일 접기, 끝냈어요 알림) opens this one sheet at once, with no chip step:
+//   08:00 아이 학원 데려다주기                    ✕
+//   다음에 할 일
 //   [ 제목                                    ]
-//   [오늘] [내일] [날짜 없음]
-//   (폴더)                                  [넣기]
-// Enter (not while composing) or 넣기 writes the task and its `after` in one command. Esc · ✕ · the scrim close it.
+//   날짜 [같은 날][내일][3일 뒤][7일 뒤][고르기][날짜 없음]
+//   시각 [시각 없음][시각 고르기 | 12:00]          (only with a date)
+//   폴더 [폴더 없음 · 바꾸기]
+//   [넣기]
+// Enter (not while composing) or 넣기 writes the task (and its do_time) and its `after` in one command; the notice says
+// '이어 놓았어요 · 12:00 제목' with 되돌리기 and the new row glows for 2 s with '새로'. Esc · ✕ · the scrim close it.
 // NextTaskHost listens for openNextTask (next-task-event.ts) and is rendered by D4Snackbar (lazy v4 chunk).
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isTuDate, localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
-import { nextTaskChoices, nextTaskDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps, sameNextWhen, type NextWhen }
+import { nextSheetChoices, nextSheetDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps, nextTaskTime, sameNextWhen, type NextWhen }
   from '../../../../../lib/flow/task-unit/actions/next-task';
 import { TU_TITLE_LIMIT } from '../../../../../lib/flow/task-unit/model/limits';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
+import { AFTER_WRITE } from '../../../../../lib/flow/task-unit/model/task-after';
+import { FolderFind } from '../../line/FolderPicker';
 import { snack } from '../preview-context';
 import { SheetHead, useSheetClose } from '../SheetShell';
+import { showNewTask } from './AfterTail';
 import { OPEN_NEXT_TASK_EVENT, type NextTaskRequest } from './next-task-event';
 import a from './After.module.css';
 
 export const NEXT_TASK_SAVE_FAILED = '저장하지 못했습니다. 다시 시도해 주세요.';
 const titleOf = (t: { title: string } | undefined) => t?.title.trim() || '할 일';
+const monthDay = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+
+/** The notice after 넣기: "이어 놓았어요 · 12:00 아이 데리고 오기" (another day: "· 12/8 12:00 …"; no date: the title only). */
+export function nextTaskNotice(title: string, when: NextWhen, today: string): string {
+  const time = when.kind === 'day' ? nextTaskTime(when.time) : null;
+  const day = when.kind === 'day' && when.date !== today ? monthDay(when.date) : null;
+  return '이어 놓았어요 · ' + [day, time, title].filter(Boolean).join(' ');
+}
 
 /** Mounted once (D4Snackbar). The sheet is rendered inside the tap that asked for it, so a phone opens its keyboard. */
 export function NextTaskHost({ store }: { store: TuStore }) {
@@ -78,14 +93,20 @@ export function NextTaskSheet({
 }) {
   const from = store.getTask(fromId);
   const [when, setWhen] = useState<NextWhen>(() =>
-    initialWhen ? initialWhen : from ? nextTaskDefaultWhen(from, today) : { kind: 'day', date: today },
+    initialWhen ? initialWhen : from ? nextSheetDefaultWhen(from, today) : { kind: 'day', date: today },
   );
+  const [time, setTime] = useState<string | null>(null);
   const [pickOpen, setPickOpen] = useState(initialPick);
+  const [timeOpen, setTimeOpen] = useState(false);
+  /** undefined: the previous task's folder (nextTaskFolder); a pick from 바꾸기 otherwise. */
+  const [folderId, setFolderId] = useState<string | null | undefined>(undefined);
+  const [folderOpen, setFolderOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const box = useRef<HTMLElement>(null), own = useRef<HTMLInputElement>(null), composing = useRef(false);
   const field = inputRef ?? own;
   const shut = useRef(close); shut.current = close;
+  const folderShown = useRef(false); folderShown.current = folderOpen;
   // Swipe down on the head closes; Esc is handled below so it closes this sheet alone (not 자세히 under it).
   useSheetClose(close, box, { escape: false });
   useEffect(() => {
@@ -94,6 +115,8 @@ export function NextTaskSheet({
       // While composing, Esc only ends the composition: nothing under the sheet (자세히, the today screen) acts on it either.
       if (isImeComposing(e, composing.current)) { e.stopPropagation(); return; }
       e.preventDefault(); e.stopPropagation();
+      // The folder finder open: Esc closes it alone.
+      if (folderShown.current) { setFolderOpen(false); return; }
       shut.current();
     };
     window.addEventListener('keydown', onKey, true);
@@ -103,16 +126,20 @@ export function NextTaskSheet({
   useEffect(() => store.subscribe(() => { const t = store.getTask(fromId); if (!t || t.deleted_at) shut.current(); }), [store, fromId]);
   useEffect(() => { if (document.activeElement !== field.current) field.current?.focus({ preventScroll: true }); }, [field]);
   if (!from || from.deleted_at) return null;
-  const folderId = nextTaskFolder(store, from);
-  const folder = folderId ? store.getFolders().find(f => f.id === folderId)?.title ?? null : null;
-  const choices = nextTaskChoices(from, today);
+  const folderNow = folderId === undefined ? nextTaskFolder(store, from) : folderId;
+  const folders = store.getFolders();
+  const folderName = folderNow ? folders.find(f => f.id === folderNow && !f.deleted_at)?.title ?? null : null;
+  const choices = nextSheetChoices(from, today);
+  const fromTime = from.do_time ? from.do_time.slice(0, 5) + ' ' : '';
+  const dated = when.kind === 'day';
 
   async function submit() {
     if (busy) return;
     const text = field.current?.value ?? '';
     if (!text.trim()) { field.current?.focus({ preventScroll: true }); return; }
+    const target: NextWhen = when.kind === 'day' ? { ...when, time } : when;
     let ops: TuOp[];
-    try { ops = nextTaskOps(store, store.getTask(fromId), text, when, today); }
+    try { ops = nextTaskOps(store, store.getTask(fromId), text, target, today, AFTER_WRITE, { folderId }); }
     catch (e) { setError(e instanceof Error ? e.message : NEXT_TASK_SAVE_FAILED); return; }
     if (!ops.length) return;
     setBusy(true); setError('');
@@ -121,15 +148,16 @@ export function NextTaskSheet({
     close();
     const put = ops[0];
     const title = put.kind === 'task.put' ? put.row.title : text.trim();
-    snack({ text: '‘' + titleOf(from) + '’ 다음 할 일을 넣었어요', sub: '→ ' + title, undo: { firstOpId: put.opId },
-      ...(when.kind === 'day' ? { view: when.date } : {}) });
+    snack({ text: nextTaskNotice(title, target, today), undo: { firstOpId: put.opId },
+      ...(target.kind === 'day' && target.date !== today ? { view: target.date } : {}) });
+    showNewTask(put.id);
   }
 
   return <div className={a.overlay} data-v4-scrim="" data-v4-next-task="" onClick={close}>
     <section ref={box} className={a.sheet} role="dialog" aria-modal="true" aria-label="다음 할 일" data-v4-sheet="box"
       onClick={e => e.stopPropagation()}>
-      <SheetHead title="다음 할 일" close={close} />
-      <p className={a.from} data-v4-next-from="">← {titleOf(from)}에서</p>
+      <SheetHead close={close} title={<span className={a.head}>
+        <small className={a.headFrom} data-v4-next-from="">{fromTime}{titleOf(from)}</small>다음에 할 일</span>} />
       <input ref={field} className={a.title} placeholder="다음에 할 일" aria-label="다음 할 일 제목" maxLength={TU_TITLE_LIMIT}
         enterKeyHint="done" autoComplete="off" data-v4-next-title="" disabled={busy}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -138,63 +166,50 @@ export function NextTaskSheet({
           if (e.key === 'Enter') { if (!ime) { e.preventDefault(); void submit(); } return; }
           if (e.key === 'Tab' && ime) e.preventDefault();
         }} />
-      <div className={a.chips} role="group" aria-label="날짜">
-        {choices.map(c => {
-          if (c.pick) {
-            const matchedFixed = choices.some(x => x.when && sameNextWhen(x.when, when));
-            const custom = !matchedFixed && when.kind === 'day';
-            const label = custom ? `${Number(when.date.slice(5, 7))}/${Number(when.date.slice(8))} · 날짜 고르기` : c.label;
-            return (
-              <button
-                key={c.key}
-                type="button"
-                className={a.chip}
-                aria-pressed={pickOpen || custom}
-                data-v4-next-when={c.key}
-                onClick={() => setPickOpen(v => !v)}
-              >
-                {label}
-              </button>
-            );
-          }
-          return (
-            <button
-              key={c.key}
-              type="button"
-              className={a.chip}
-              aria-pressed={Boolean(c.when && sameNextWhen(c.when, when))}
-              data-v4-next-when={c.key}
-              onClick={() => {
-                if (c.when) setWhen(c.when);
-                setPickOpen(false);
-              }}
-            >
-              {c.label}
-            </button>
-          );
-        })}
+      <div className={a.row}>
+        <span className={a.rowLabel} id={'next-date-' + fromId}>날짜</span>
+        <div className={a.chips} role="group" aria-labelledby={'next-date-' + fromId}>
+          {choices.map(c => {
+            if (c.pick) {
+              const custom = dated && !choices.some(x => x.when && sameNextWhen(x.when, when));
+              const label = custom && when.kind === 'day' ? (when.date === today ? '오늘' : monthDay(when.date)) : c.label;
+              return <button key={c.key} type="button" className={a.chip} aria-pressed={pickOpen || custom} data-v4-next-when={c.key}
+                onClick={() => setPickOpen(v => !v)}>{label}</button>;
+            }
+            return <button key={c.key} type="button" className={a.chip} aria-pressed={Boolean(c.when && sameNextWhen(c.when, when))}
+              data-v4-next-when={c.key} onClick={() => { if (c.when) setWhen(c.when); setPickOpen(false); }}>{c.label}</button>;
+          })}
+        </div>
       </div>
       {pickOpen && (
         <div className={a.datePick} data-v4-next-date-picker="">
-          <input
-            type="date"
-            className={a.dateInput}
-            aria-label="다음 할 일 날짜"
-            value={when.kind === 'day' ? when.date : today}
-            min={today}
-            onChange={e => {
-              if (isTuDate(e.target.value)) {
-                setWhen({ kind: 'day', date: e.target.value });
-                setPickOpen(false);
-              }
-            }}
-          />
+          <input type="date" className={a.dateInput} aria-label="다음 할 일 날짜" value={when.kind === 'day' ? when.date : today} min={today}
+            onChange={e => { if (isTuDate(e.target.value)) { setWhen({ kind: 'day', date: e.target.value }); setPickOpen(false); } }} />
         </div>
       )}
-      <div className={a.foot}>
-        <span className={a.folder} data-v4-next-folder="">{folder ?? '폴더 없음'}</span>
-        <button type="button" className={a.go} disabled={busy} data-v4-next-save="" onClick={() => void submit()}>넣기</button>
+      {dated && <div className={a.row} data-v4-next-time-row="">
+        <span className={a.rowLabel} id={'next-time-' + fromId}>시각</span>
+        <div className={a.chips} role="group" aria-labelledby={'next-time-' + fromId}>
+          <button type="button" className={a.chip} aria-pressed={!time} data-v4-next-time="none"
+            onClick={() => { setTime(null); setTimeOpen(false); }}>시각 없음</button>
+          <button type="button" className={a.chip} aria-pressed={!!time || timeOpen} aria-expanded={timeOpen} data-v4-next-time="pick"
+            onClick={() => setTimeOpen(v => !v)}>{time ?? '시각 고르기'}</button>
+        </div>
+      </div>}
+      {dated && timeOpen && (
+        <div className={a.datePick} data-v4-next-time-picker="">
+          <input type="time" className={a.timeInput} aria-label="다음 할 일 시각" step={300} value={time ?? ''}
+            onChange={e => { const t = nextTaskTime(e.target.value); if (t) setTime(t); }} />
+        </div>
+      )}
+      <div className={a.row}>
+        <span className={a.rowLabel}>폴더</span>
+        <button type="button" className={a.chip} aria-expanded={folderOpen} data-v4-next-folder="" onClick={() => setFolderOpen(v => !v)}>
+          {(folderName ?? '폴더 없음') + ' · 바꾸기'}</button>
       </div>
+      {folderOpen && <FolderFind mode="inline" folders={folders} tasks={store.getTasks()} value={folderNow} title="폴더"
+        pick={id => { setFolderId(id); setFolderOpen(false); }} close={() => setFolderOpen(false)} />}
+      <button type="button" className={a.go + ' ' + a.goWide} disabled={busy} data-v4-next-save="" onClick={() => void submit()}>넣기</button>
       {error && <p className={a.err} role="alert" data-v4-next-error="">{error}</p>}
     </section>
   </div>;

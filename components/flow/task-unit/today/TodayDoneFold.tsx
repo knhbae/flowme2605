@@ -5,7 +5,6 @@
 // - Partial done ("여기까지") stays muted with ✓ and its meta label, without strikethrough.
 import { useEffect, useState } from 'react';
 import { buildUncheckRepeatCommand, buildUncheckTaskCommand } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
-import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { formatLineTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
 import type { TodayDoneEntry } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
@@ -13,6 +12,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import { AfterTail } from './after/AfterTail';
 import { openNextTask } from './after/next-task-event';
 import { openRepeatDetail, snack, SNACK_EVENT, type RepeatDetailTarget, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
@@ -30,7 +30,7 @@ export type TodayDoneFoldProps = {
   foldClass?: string;
   openDetail?: (id: string) => void;
   onOpenRepeatDetail?: (target: RepeatDetailTarget) => void;
-  /** Optional controlled override (e.g. tests): shows S2 next-task chips under ONLY this just-finished task id. */
+  /** Optional controlled override (e.g. tests): shows '+ 다음 할 일' under ONLY this just-finished task id. */
   justFinishedTaskId?: string | null;
 };
 
@@ -81,12 +81,6 @@ export function TodayDoneFold({
 
   if (entries.length === 0) return null;
   const openRepDetail = onOpenRepeatDetail ?? openRepeatDetail;
-  const reviewChips = [
-    { key: 'in-1d', label: '1일 뒤', date: addDays(today, 1) },
-    { key: 'in-3d', label: '3일 뒤', date: addDays(today, 3) },
-    { key: 'in-7d', label: '7일 뒤', date: addDays(today, 7) },
-    { key: 'pick', label: '날짜 고르기', date: null },
-  ] as const;
 
   const uncheckTaskInPlace = async (taskId: string, observedSeq: number) => {
     if (store.readOnly) return;
@@ -172,23 +166,23 @@ export function TodayDoneFold({
                       )}
                     </button>
                   </div>
+                  {/* 다음 할 일 v1 (mockup ①): '→ 아이 데리고 오기 · 12:00' under a done row too. */}
+                  <AfterTail store={store} id={item.task.id} openDetail={openDetail} />
+                  {/* 다음 할 일 v1 (mockup ⑤): one entry, the sheet at once (no 1·3·7일 뒤 chip step). */}
                   {showNextChips && (
-                    <div className={d4.justDoneNext} role="group" aria-label="다음 할 일" data-v4-just-done-next={item.task.id}>
-                      <span className={d4.justDoneLabel}>+ 다음 할 일</span>
-                      {reviewChips.map(c => (
-                        <button
-                          key={c.key}
-                          type="button"
-                          className={d4.justDoneChip}
-                          data-v4-just-done-chip={c.key}
-                          onClick={() => {
-                            setLiveJustFinished(null);
-                            openNextTask(item.task.id, c.date ? { date: c.date } : { pick: true });
-                          }}
-                        >
-                          {c.label}
-                        </button>
-                      ))}
+                    <div className={d4.justDoneNext} data-v4-just-done-next={item.task.id}>
+                      <button
+                        type="button"
+                        className={d4.justDoneChip}
+                        aria-haspopup="dialog"
+                        data-v4-just-done-open=""
+                        onClick={() => {
+                          setLiveJustFinished(null);
+                          openNextTask(item.task.id);
+                        }}
+                      >
+                        + 다음 할 일
+                      </button>
                     </div>
                   )}
                 </div>
