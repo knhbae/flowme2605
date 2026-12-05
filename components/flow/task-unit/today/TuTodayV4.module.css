@@ -184,7 +184,7 @@
 
 /* done fold of a later day or a period (머리 3단계 v2: a level-3 fold row '끝낸 일 1 ›', no ✓ badge, no '접기 ▴') */
 .donef { margin-block-start: 2px; }
-.donef > button { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 64px); min-height: 36px; margin: 0 16px 0 48px; padding: 0;
+.donef > button { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 62px); min-height: 36px; margin: 0 16px 0 46px; padding: 0;
   border-block-end: 1px solid var(--v4-line); font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v4-ink2); text-align: start; box-sizing: border-box; }
 .donef > button::after { content: ""; position: absolute; inset: -4px 0; }
 .donef > button > span:last-child { margin-inline-start: auto; width: 16px; flex: none; text-align: center; color: var(--v4-more); font-size: 16px; line-height: 16px; }
@@ -1077,9 +1077,9 @@
   font-size: 14px; line-height: 20px; font-weight: 700; color: var(--v4-ink); }
 .root :global([data-tu-scroll="days"]) .dh :is(.dn, .wd, .dm) { font-size: inherit; line-height: inherit; font-weight: inherit; letter-spacing: 0; color: inherit; }
 .root :global([data-tu-scroll="days"]) .dh .meta { display: none; }
-/* 3 접기 줄: 바탕 없음, 아래 1px 선, 높이 36px, 13/18 500 ink2, 숫자 400 ink3, 제목 세로선에서 시작, 누르는 곳 44px. */
-.root .f3 { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 64px); height: auto; min-height: 36px; max-height: none;
-  margin: 0 16px 0 48px; padding: 0; border: 0; border-block-end: 1px solid var(--v4-line); border-radius: 0; background: none; box-sizing: border-box;
+/* 3 접기 줄: 바탕 없음, 아래 1px 선, 높이 36px, 13/18 500 ink2, 숫자 400 ink3, 제목 세로선(왼쪽 46px)에서 시작, 누르는 곳 44px. */
+.root .f3 { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 62px); height: auto; min-height: 36px; max-height: none;
+  margin: 0 16px 0 46px; padding: 0; border: 0; border-block-end: 1px solid var(--v4-line); border-radius: 0; background: none; box-sizing: border-box;
   font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v4-ink2); text-align: start; }
 .root .f3::after { content: ""; position: absolute; inset: -4px 0; }
 .root .f3:active { background: var(--v4-press); }

@@ -420,6 +420,40 @@ test("머리 3단계 v2 r1: 'FM 2건 옮기기'는 오늘 ⋯ / 보기 메뉴에
   assert.match(html, /data-v4-top-row="move\/f-fm"[^>]*><span>FM 2건 옮기기<\/span>/);
 });
 
+test('머리 3단계 v2 r1 FIX (Codex 1): 접기 줄은 제목 세로선(왼쪽 46px)에서 시작한다', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const rule = (selector: string) => {
+    const at = css.indexOf(selector + ' {');
+    assert.ok(at >= 0, 'rule ' + selector);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  // Level-3 rows (기간 할 일, months, next week, 'N개 더', 마감 남은 일) and a later day's '끝낸 일' row: 46px from the left,
+  // 16px from the right.
+  for (const sel of ['.root .f3', '.donef > button']) {
+    assert.match(rule(sel), /width: calc\(100% - 62px\);/, sel);
+    assert.match(rule(sel), /margin: 0 16px 0 46px;/, sel);
+  }
+  assert.ok(!/margin: 0 16px 0 48px/.test(css), 'no fold row left at 48px');
+});
+
+test('머리 3단계 v2 r1 FIX (Codex 7): 폰 기간 줄을 펼쳐도 할 일이 있으면 빈 "다음 주 안에" 쓰기 줄이 없다', () => {
+  const thisWeek = '2026-11-30';
+  // A phone list with a task on today and no period task: the quiet line names only 이번 주 안에, and opened it has
+  // that write row alone.
+  const tasks = [mkTask('t1', '주간 회의')];
+  const quiet = renderDays(tasks, true, { ongoing: null }).html;
+  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span>이번 주 안에<\/span>/);
+  assert.ok(!quiet.includes('이번 주 안에 · 다음 주 안에'));
+  const opened = renderDays(tasks, true, { ongoing: null, initialFoldOpen: true }).html;
+  assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"'), '이번 주 안에 write row');
+  assert.ok(!opened.includes('data-v4-week-write="' + MONDAY + '"') && !opened.includes('다음 주 안에'), 'no empty 다음 주 안에 row');
+  // An empty list keeps both ways to start writing.
+  const emptyQuiet = renderDays([], true, { ongoing: null }).html;
+  assert.ok(emptyQuiet.includes('이번 주 안에 · 다음 주 안에'));
+  const emptyOpened = renderDays([], true, { ongoing: null, initialFoldOpen: true }).html;
+  assert.ok(emptyOpened.includes('data-v4-week-write="' + thisWeek + '"') && emptyOpened.includes('data-v4-week-write="' + MONDAY + '"'));
+});
+
 test('머리 3단계 v2 r1: 빈 날 줄과 빈 "다음 주 안에" 줄은 빈 목록에서만 (쓰는 곳), 할 일이 있으면 숨김', () => {
   // The rule.
   const emptyRows = groupEmptyBuckets(planV4Rows({ start: TODAY, end: '2027-02-28', today: TODAY, dayHasContent: () => false, periodHasContent: () => false, buckets: true, foldEmpty: true }));

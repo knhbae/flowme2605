@@ -1086,10 +1086,12 @@ export function V4Days({
       const range = periodRangeLabel('week', lThisWeek);
       // today v5 (빈 계정, 평가 L3): the period write rows wait behind one quiet line, so the first task goes on today.
       // 머리 3단계 v2: these are level-3 rows (one line, no box), as the folded period row is.
+      // r1 FIX (Codex 7): the empty '다음 주 안에' write row is an empty list's only (as the empty days); the line names
+      // only what it opens.
       if (phone && !foldOpen && writing !== lWeekKey && live !== lWeekKey) return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone=""
         data-v4-empty-periods="" className={v4.f3 + ' ' + v4.navRow} aria-expanded="false"
         data-v4-nav-stop="folded-period" data-v4-nav-id="periods" data-v4-nav-folded="true" data-v4-nav-section="true"
-        onClick={() => setFoldOpen(true)}><span>이번 주 안에 · 다음 주 안에</span><span className={v4.chev} aria-hidden="true">›</span></button>;
+        onClick={() => setFoldOpen(true)}><span>{L.emptyWrite ? '이번 주 안에 · 다음 주 안에' : '이번 주 안에'}</span><span className={v4.chev} aria-hidden="true">›</span></button>;
       if (phone) return <Fragment key="periods"><button type="button" data-v4-row="periods" data-v4-periods-phone=""
         data-v4-week-write={lThisWeek}
         data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}
@@ -1100,7 +1102,7 @@ export function V4Days({
         onClick={e => startInlineWrite(lWeekKey, e.currentTarget)}>
         <span>이번 주 안에</span><small>{range}</small>
         <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('이번 주 안에')}</span>
-      </button>{!hasNextWeekRow && renderEmptyNextWeek()}</Fragment>;
+      </button>{L.emptyWrite && !hasNextWeekRow && renderEmptyNextWeek()}</Fragment>;
       return <button type="button" key="periods" data-v4-row="periods"
         data-v4-week-write={lThisWeek}
         data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}
