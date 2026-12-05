@@ -14,7 +14,7 @@ import { NextTaskHost } from './after/NextTaskSheet';
 import { openNextTask } from './after/next-task-event';
 import { useFollowMove, type FollowOffer } from './after/follow-move';
 import { REWARD_V1 } from '../reward-flag';
-import { useFootprintToast, type FootprintToast } from '../reward/use-footprint-toast';
+import { useFootprintToast, type FootprintToast, type FootprintUndoRef } from '../reward/use-footprint-toast';
 import rw from '../reward/Reward.module.css';
 import d4 from './TodayD4.module.css';
 
@@ -23,19 +23,96 @@ import d4 from './TodayD4.module.css';
  * 저장 믿음 (12/1): a notice after a change says 보내는 중 until the server has it, then its text; a rejection or a wait
  * says so with 저장 상태 (send-watch.ts). Its 5 s start once the change has an answer.
  * 다음 할 일 v1 B-6: a notice for a move of a task others follow asks "뒤 일 '…'도 옮길까요? · 같이 옮기기" (follow-move.ts). */
-type Shown = Snack & { n: number; watch?: SendWatch | null;
+export type D4ShownNotice = Snack & { n: number; watch?: SendWatch | null;
   /** The 같이 옮기기 question on this notice. */
   follow?: FollowOffer;
   /** 되돌리기 takes this command back too, after its own (같이 옮기기: the followers, then the move itself). */
   undoAlso?: { firstOpId: string };
-  /** 보상 장치 v1: folder's first completion today — shown as the second line when overlapping with undo. */
-  footprint?: FootprintToast };
-type Notice = Snack & Pick<Shown, 'follow' | 'undoAlso' | 'footprint'>;
-export function D4Snackbar({ store, view, today }: { store: TuStore; view: (day: string) => void; today?: string }) {
-  const [shown, setShown] = useState<Shown | null>(null);
+  /** 보상 장치 v1: folder's first completion today — shown as the second line when overlapping with an existing notice. */
+  footprint?: FootprintToast;
+  /** True only when the footprint is rendered as a standalone toast (no existing notice or FinishBar on screen). */
+  footprintAlone?: boolean };
+export type D4BarNotice = FinishBarTarget & { n: number };
+export type D4NoticeState = { shown: D4ShownNotice | null; bar: D4BarNotice | null };
+type Shown = D4ShownNotice;
+type Notice = Snack & Pick<Shown, 'follow' | 'undoAlso' | 'footprint' | 'footprintAlone'>;
+
+/** Notices rendered outside D4Snackbar (TaskActions Toast, RepeatHistory notice, etc.) that a standalone footprint toast must never cover. */
+export const EXTERNAL_NOTICE_SELECTOR = '[data-tu-toast], [data-v4-history-notice], [data-v14-change-toast]';
+
+export function hasExternalNotice(doc: Pick<Document, 'querySelector'> | null | undefined = typeof document === 'undefined' ? null : document): boolean {
+  return !!doc?.querySelector(EXTERNAL_NOTICE_SELECTOR);
+}
+
+/** Extracts the undo/op ref from any check notice (plain undo or multi-part record save) so D4Snackbar absorbs the footprint as a 2nd line. */
+export function footprintRefOfSnack(s: Snack): FootprintUndoRef | null {
+  if (s.record) {
+    if (s.record.undo || !s.record.parts.length) return null;
+    return { firstOpIds: s.record.parts.map(p => p.firstOpId) };
+  }
+  return s.undo ?? null;
+}
+
+/**
+ * Principle (r4): a footprint NEVER replaces or covers an existing notice (undo, record save, FinishBar, or external notice).
+ * If a notice or FinishBar is already active without a footprint, alone() may attach as its 2nd line;
+ * if one already has a footprint or an external notice is active, skip without showing a standalone toast.
+ */
+export function canReceiveFootprintAlone(state: D4NoticeState, externalNotice = false): boolean {
+  if (state.bar) return !state.bar.footprint;
+  if (state.shown) return !state.shown.footprint;
+  return !externalNotice;
+}
+
+export function applyFootprintAlone(
+  state: D4NoticeState,
+  fp: FootprintToast,
+  nextN: () => number,
+  externalNotice = false,
+): D4NoticeState {
+  if (state.bar) {
+    return state.bar.footprint ? state : { ...state, bar: { ...state.bar, footprint: fp } };
+  }
+  if (state.shown) {
+    return state.shown.footprint ? state : { ...state, shown: { ...state.shown, footprint: fp } };
+  }
+  if (externalNotice) return state;
+  return {
+    bar: null,
+    shown: { text: fp.text, footprint: fp, footprintAlone: true, duration: 5000, n: nextN(), watch: null },
+  };
+}
+
+export function D4Snackbar({ store, view, today, initialShown = null, initialBar = null }: {
+  store: TuStore; view: (day: string) => void; today?: string;
+  initialShown?: D4ShownNotice | null; initialBar?: D4BarNotice | null;
+}) {
+  const [shown, setShownState] = useState<Shown | null>(initialShown);
+  const shownRef = useRef<Shown | null>(shown);
+  const setShown = (next: Shown | null | ((old: Shown | null) => Shown | null)) => {
+    if (typeof next === 'function') {
+      const value = next(shownRef.current);
+      shownRef.current = value;
+      setShownState(value);
+    } else {
+      shownRef.current = next;
+      setShownState(next);
+    }
+  };
   const [expired,setExpired]=useState(0);
-  const n = useRef(0);
-  const [bar, setBar] = useState<(FinishBarTarget & { n: number }) | null>(null);
+  const n = useRef(Math.max(initialShown?.n ?? 0, initialBar?.n ?? 0));
+  const [bar, setBarState] = useState<D4BarNotice | null>(initialBar);
+  const barRef = useRef<D4BarNotice | null>(bar);
+  const setBar = (next: D4BarNotice | null | ((old: D4BarNotice | null) => D4BarNotice | null)) => {
+    if (typeof next === 'function') {
+      const value = next(barRef.current);
+      barRef.current = value;
+      setBarState(value);
+    } else {
+      barRef.current = next;
+      setBarState(next);
+    }
+  };
   const clock = useRef(freshFinishClock());
   // The day's ignore count lives in localStorage; this copy keeps it for the session where storage cannot be reached.
   const memory = useRef<FinishMemory | null>(null);
@@ -47,13 +124,21 @@ export function D4Snackbar({ store, view, today }: { store: TuStore; view: (day:
   const presentRef = useRef(present); presentRef.current = present;
   // A move by a path with no notice of its own: the question alone.
   const follow = useFollowMove(store, offer => presentRef.current({ text: offer.ask, follow: offer, duration: 8000 }));
-  // 보상 장치 v1: a folder's first check today — absorbed into an undo toast/FinishBar, or shown alone when a path has no notice.
-  const footprint = useFootprintToast(store, fp => presentRef.current({ text: fp.text, footprint: fp, duration: 5000 }), REWARD_V1, today);
+  // 보상 장치 v1 (r4): never replace or cover an active notice/FinishBar; attach as a 2nd line, or show alone only when none exists.
+  const canShowFootprintAlone = () => canReceiveFootprintAlone({ shown: shownRef.current, bar: barRef.current }, hasExternalNotice());
+  const showFootprintAlone = (fp: FootprintToast) => {
+    const prev: D4NoticeState = { shown: shownRef.current, bar: barRef.current };
+    const next = applyFootprintAlone(prev, fp, () => ++n.current, hasExternalNotice());
+    if (next.bar !== prev.bar) setBar(next.bar);
+    if (next.shown !== prev.shown) setShown(next.shown);
+  };
+  const footprint = useFootprintToast(store, showFootprintAlone, REWARD_V1, today, canShowFootprintAlone);
   useEffect(() => {
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
       if (!s) return;
-      const fp = REWARD_V1 && s.undo && !s.record ? footprint.take(s.undo) : null;
+      const fpRef = REWARD_V1 ? footprintRefOfSnack(s) : null;
+      const fp = fpRef ? footprint.take(fpRef) : null;
       if (s.finish) {
         const plan = planFinishBar(store, s, clock.current, { fallback: memory.current });
         clock.current = plan.clock;
@@ -147,7 +232,7 @@ export function D4Snackbar({ store, view, today }: { store: TuStore; view: (day:
       () => present({ text: '옮기지 못했어요. 다시 시도해 주세요.' }));
   };
   const alone = !!offer && s.text === offer.ask;
-  const fpAlone = !!s.footprint && s.text === s.footprint.text && !canUndo;
+  const fpAlone = !!s.footprint && !!s.footprintAlone;
   return <>{finishBar}{nextHost}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined}
     data-v4-send={s.watch ? phase : undefined} data-reward-footprint-toast={fpAlone ? '' : undefined} data-milestone={fpAlone && s.footprint?.milestone ? '' : undefined} key={s.n}>
     <div className={d4.snackBody}>

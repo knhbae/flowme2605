@@ -26,7 +26,7 @@ export const FOOTPRINT_WINDOW_MS = 3000;
 /** Wait briefly so a synchronous/microtask snack() from the check path claims take() first; otherwise show alone. */
 export const FOOTPRINT_ALONE_MS = 350;
 
-export type FootprintUndoRef = { firstOpId: string } | 'last';
+export type FootprintUndoRef = { firstOpId: string } | { firstOpIds: readonly string[] } | 'last';
 
 type PendingFootprint = {
   fp: FootprintToast;
@@ -43,6 +43,8 @@ export type FootprintWatcherOptions = {
   getToday?: () => string;
   storage?: RewardStorage | null;
   now?: () => number;
+  /** Return false when an external notice or an already-footprinted bar is on screen so alone() never replaces or covers it. */
+  canEmitAlone?: () => boolean;
 };
 
 export type FootprintWatcher = {
@@ -180,8 +182,11 @@ export function createFootprintWatcher(
       return null;
     }
     if (!tryConfirm(p)) return null;
-    if (undo && undo !== 'last' && p.confirmedOpId && undo.firstOpId !== p.confirmedOpId) {
-      return null;
+    if (undo && undo !== 'last' && p.confirmedOpId) {
+      const matched = 'firstOpIds' in undo
+        ? undo.firstOpIds.includes(p.confirmedOpId)
+        : undo.firstOpId === p.confirmedOpId;
+      if (!matched) return null;
     }
     const currentDays = snapshotDays();
     daysByFolder = currentDays;
@@ -204,6 +209,10 @@ export function createFootprintWatcher(
     if (disposed || !pending) return;
     pending.aloneDue = true;
     if (now() - pending.at > FOOTPRINT_WINDOW_MS) {
+      clearPending();
+      return;
+    }
+    if (options.canEmitAlone && !options.canEmitAlone()) {
       clearPending();
       return;
     }
@@ -343,12 +352,15 @@ export function useFootprintToast(
   alone: (fp: FootprintToast) => void,
   enabled = true,
   todayOverride?: string,
+  canEmitAlone?: () => boolean,
 ) {
   const watcherRef = useRef<FootprintWatcher | null>(null);
   const showRef = useRef(alone);
   showRef.current = alone;
   const todayRef = useRef(todayOverride);
   todayRef.current = todayOverride;
+  const canEmitRef = useRef(canEmitAlone);
+  canEmitRef.current = canEmitAlone;
 
   useEffect(() => {
     if (!enabled) {
@@ -358,6 +370,7 @@ export function useFootprintToast(
     const watcher = createFootprintWatcher(store, fp => showRef.current(fp), {
       getToday: () => todayRef.current ?? localToday(),
       storage: rewardStorage(),
+      canEmitAlone: () => (canEmitRef.current ? canEmitRef.current() : true),
     });
     watcherRef.current = watcher;
     return () => {

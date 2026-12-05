@@ -17,9 +17,14 @@ import { newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/fl
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { TuOpenValue } from '../../../../lib/flow/task-unit/model/wire';
+import { historyFixOp } from '../../../../lib/flow/task-unit/compute/repeat-history';
+import { setAmount } from '../../../../lib/flow/task-unit/compute/record-kind';
+import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
+import { freshFinishClock } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import { REWARD_V1 } from '../reward-flag';
+import type { D4NoticeState } from '../today/D4Snackbar';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = m => {
@@ -29,7 +34,23 @@ Object.assign(globalThis, { React });
 
 const { TodayTraceBar, TodayDoneSheet, TodayBaselineSetting } = req('./TodayTrace') as typeof import('./TodayTrace');
 const { FolderFootprintBox } = req('./FolderFootprint') as typeof import('./FolderFootprint');
-const { FinishBar } = req('../today/FinishBar') as typeof import('../today/FinishBar');
+const { FinishBar, planFinishBar } = req('../today/FinishBar') as typeof import('../today/FinishBar');
+const {
+  D4Snackbar,
+  applyFootprintAlone,
+  canReceiveFootprintAlone,
+  footprintRefOfSnack,
+  hasExternalNotice,
+} = req('../today/D4Snackbar') as typeof import('../today/D4Snackbar');
+const { Toast } = req('../today/Toast') as typeof import('../today/Toast');
+const { parentDoneSnack } = req('../actions/parent-done-snack') as typeof import('../actions/parent-done-snack');
+const {
+  occurrenceView,
+  planOccurrenceRecordSheetCommands,
+  planTaskRecordSheetCommands,
+  sheetTaskView,
+  taskGoalOp,
+} = req('../today/record/record-model') as typeof import('../today/record/record-model');
 const { createFootprintWatcher, FOOTPRINT_ALONE_MS } = req('./use-footprint-toast') as typeof import('./use-footprint-toast');
 
 const TODAY = '2026-12-05';
@@ -782,4 +803,703 @@ test('r3-2: 이미 끝낸 일 폴더 이동·하위 할 일의 부모 이동·�
 
     watcher.dispose();
   }
+});
+
+// ---------------------------------------------------------------------------
+// r4: 발자국은 기존 알림(되돌리기·저장 알림·끝내기 바)을 절대 대신하거나 덮지 않는다.
+// ---------------------------------------------------------------------------
+async function createRealRewardStore(owner: string) {
+  const clock = Date.parse('2026-12-05T03:00:00.000Z');
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const openVal: TuOpenValue = {
+    exists: true,
+    state: 'moved',
+    epoch: 1,
+    seq: 0,
+    purgeFloor: 0,
+    settings: { synthetic: true },
+    schemaVersion: 1,
+  };
+  return createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: openVal,
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    transport: async req => backend.handle(owner, req),
+    wait: async () => {},
+  });
+}
+
+test('r4-1 단순 체크: 되돌리기 알림 둘째 줄로만 붙고, 외부 Toast가 떠 있으면 단독 토스트로 덮지 않는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = await createRealRewardStore('owner-r4-simple');
+  try {
+    const fEng = newFolderId();
+    const fSwipe = newFolderId();
+    const tPlain = newTaskId();
+    const tSwipe = newTaskId();
+    await store.putFolder(fEng, '영어 공부', 'A');
+    await store.putFolder(fSwipe, '독서', 'B');
+    await store.putTask(tPlain, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'A' });
+    await store.putTask(tSwipe, { title: '책 10쪽 읽기', do_unit: 'day', do_date: TODAY, folder_id: fSwipe, sort_key: 'B' });
+
+    let externalVisible = false;
+    let state: D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const storage = makeMemStorage();
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        state = applyFootprintAlone(state, fp, () => ++seq, externalVisible);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        canEmitAlone: () => canReceiveFootprintAlone(state, externalVisible),
+      },
+    );
+
+    // 1) 일반 체크 경로 (snack with undo: 'last')
+    await store.setDone(tPlain, true, TODAY);
+    const plainSnack = { text: '끝냈어요', undo: 'last' as const, redoDone: tPlain };
+    const fpRef = footprintRefOfSnack(plainSnack);
+    assert.equal(fpRef, 'last');
+    const fp = fpRef ? watcher.take(fpRef) : null;
+    assert.ok(fp);
+    state = { bar: null, shown: { ...plainSnack, footprint: fp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    const html = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(html, /끝냈어요/, '기존 문구가 유지된다');
+    assert.match(html, /되돌리기/, '되돌리기 버튼이 유지된다');
+    assert.match(html, /data-reward-footprint-line=""/, '발자국은 둘째 줄로만 붙는다');
+    assert.match(html, /영어 공부에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(html, /data-reward-footprint-toast=""/, '단독 토스트로 전환되지 않는다');
+
+    // 2) 스와이프 완료 등 외부 <Toast data-tu-toast="">가 뜬 경우: 단독 토스트로 덮지 않음
+    state = { shown: null, bar: null };
+    const toastHtml = renderToStaticMarkup(
+      React.createElement(Toast, { message: '끝냈어요', undo: () => {}, dismiss: () => {} }),
+    );
+    assert.match(toastHtml, /data-tu-toast=""/);
+    assert.match(toastHtml, /되돌리기/);
+    assert.equal(
+      hasExternalNotice({ querySelector: sel => (sel.includes('[data-tu-toast]') ? ({} as Element) : null) }),
+      true,
+    );
+
+    externalVisible = true;
+    await store.setDone(tSwipe, true, TODAY);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.equal(state.shown, null, '외부 Toast가 떠 있으면 단독 발자국 토스트를 띄우지 않는다');
+    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).has(fSwipe), false, '화면에 안 냈으므로 shownToday를 소모하지 않는다');
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r4-2 끝낼 때 한 줄 (FinishBar): 발자국은 둘째 줄에만 붙고, 지연 발화돼도 FinishBar와 되돌리기를 덮지 않는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = await createRealRewardStore('owner-r4-finish');
+  try {
+    const fEng = newFolderId();
+    const fRun = newFolderId();
+    const t1 = newTaskId();
+    const t2 = newTaskId();
+    await store.putFolder(fEng, '영어 공부', 'A');
+    await store.putFolder(fRun, '달리기', 'B');
+    await store.putTask(t1, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'A' });
+    await store.putTask(t2, { title: '5km 달리기', do_unit: 'day', do_date: TODAY, folder_id: fRun, sort_key: 'B' });
+
+    const storage = makeMemStorage();
+    let state: D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        state = applyFootprintAlone(state, fp, () => ++seq, false);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        canEmitAlone: () => canReceiveFootprintAlone(state, false),
+      },
+    );
+
+    // Case A: 일반 순서 (snack -> take -> FinishBar)
+    await store.setDone(t1, true, TODAY);
+    const s1 = { text: '끝냈어요', undo: 'last' as const, finish: { taskId: t1, day: TODAY } };
+    const fp1 = watcher.take(footprintRefOfSnack(s1)!);
+    assert.ok(fp1);
+    const plan1 = planFinishBar(store, s1, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
+    assert.ok(plan1.target);
+    state = { shown: null, bar: { ...plan1.target, footprint: fp1, n: ++seq } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.equal(state.shown, null, 'FinishBar가 열려 있을 때 단독 스낵바가 겹쳐 뜨지 않는다');
+
+    const html1 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialBar: state.bar }),
+    );
+    assert.match(html1, /data-v4-finish-bar=""/);
+    assert.match(html1, /끝냈어요/);
+    assert.match(html1, /되돌리기/);
+    assert.match(html1, /영어 공부에 첫 발자국을 남겼어요/);
+
+    // Case B: FinishBar가 이미 발자국 없이 열려 있는 상태에서 350ms alone이 늦게 도착해도 FinishBar를 유지하고 둘째 줄로만 붙음
+    await store.setDone(t2, true, TODAY);
+    const s2 = { text: '끝냈어요', undo: 'last' as const, finish: { taskId: t2, day: TODAY } };
+    const plan2 = planFinishBar(store, s2, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
+    assert.ok(plan2.target);
+    state = { shown: null, bar: { ...plan2.target, n: ++seq } };
+    const barSeqBefore = state.bar!.n;
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.equal(state.shown, null, '별도 단독 토스트가 생기지 않는다');
+    assert.equal(state.bar?.n, barSeqBefore, '기존 FinishBar 인스턴스를 교체하지 않는다');
+    assert.equal(state.bar?.footprint?.text, '달리기에 첫 발자국을 남겼어요');
+
+    const html2 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialBar: state.bar }),
+    );
+    assert.match(html2, /되돌리기/);
+    assert.match(html2, /달리기에 첫 발자국을 남겼어요/);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r4-3 목표 수치 + 한 줄 기록 함께 저장 (Codex r3 재현): 저장 알림과 되돌리기가 남고, 되돌리면 완료와 기록이 함께 복구된다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = await createRealRewardStore('owner-r4-goal-note');
+  try {
+    const fEng = newFolderId();
+    const fWater = newFolderId();
+    const tGoalNote = newTaskId();
+    const tGoalOnly = newTaskId();
+    await store.putFolder(fEng, '영어 공부', 'A');
+    await store.putFolder(fWater, '건강', 'B');
+    await store.putTask(tGoalNote, {
+      title: '영어 지문 10개',
+      do_unit: 'day',
+      do_date: TODAY,
+      do_time: null,
+      due_date: null,
+      folder_id: fEng,
+      parent_id: null,
+      sort_key: 'A',
+    });
+    await store.putTask(tGoalOnly, {
+      title: '물 8잔',
+      do_unit: 'day',
+      do_date: TODAY,
+      do_time: null,
+      due_date: null,
+      folder_id: fWater,
+      parent_id: null,
+      sort_key: 'B',
+    });
+    await store.flush();
+    await store.commitOps([taskGoalOp(store.getTask(tGoalNote)!, { target: 10, unit: '개' })]);
+    await store.commitOps([taskGoalOp(store.getTask(tGoalOnly)!, { target: 8, unit: '잔' })]);
+    await store.flush();
+
+    const storage = makeMemStorage();
+    let state: D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const aloneCalls: string[] = [];
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        aloneCalls.push(fp.text);
+        state = applyFootprintAlone(state, fp, () => ++seq, false);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        canEmitAlone: () => canReceiveFootprintAlone(state, false),
+      },
+    );
+
+    // 1) Codex r3 재현: 목표 수치(10/10 완료) + 한 줄 기록("집중 잘 됨") 함께 저장
+    const taskBefore = store.getTask(tGoalNote)!;
+    const viewBefore = sheetTaskView(taskBefore, store.getDayRecords(tGoalNote), TODAY);
+    const result = setAmount(viewBefore, 10, { part: false });
+    assert.equal(result.done, true);
+    const commands = planTaskRecordSheetCommands({
+      task: taskBefore,
+      view: viewBefore,
+      day: TODAY,
+      recordBase: taskBefore.seq,
+      opened: { amount: 0, base: taskBefore.seq, noteVersion: null },
+      result,
+      recValues: { note: '집중 잘 됨' },
+      writeNotes: true,
+    });
+    assert.equal(commands.length, 2, '수치 명령 + 메모 명령 2개');
+    const cmdIds = await store.commitRecordCommands(commands);
+    assert.equal(store.getTask(tGoalNote)?.status, 'done');
+
+    // RecordSlots.tsx가 띄우는 것과 동일한 record snack
+    const parts = commands.map(([op], i) => ({
+      firstOpId: op.opId,
+      cmdId: cmdIds[i],
+      note: op.kind === 'note.put' || op.kind === 'note.delete',
+    }));
+    const recordSnack = { text: '', record: { undo: false, parts } };
+    const fpRef = footprintRefOfSnack(recordSnack);
+    assert.ok(fpRef && fpRef !== 'last' && 'firstOpIds' in fpRef);
+    const fp = watcher.take(fpRef);
+    assert.ok(fp, 's.record 저장 알림도 발자국을 둘째 줄로 흡수해야 한다');
+    assert.equal(fp.text, '영어 공부에 첫 발자국을 남겼어요');
+
+    state = { bar: null, shown: { ...recordSnack, footprint: fp, n: ++seq, watch: null } };
+
+    // 350ms 경과해도 단독 토스트가 저장 알림을 덮지 않는다
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
+    assert.deepEqual(aloneCalls, [], '이미 흡수했으므로 단독 토스트 타이머가 울리지 않는다');
+    assert.equal(state.shown?.record?.parts.length, 2, '저장 알림 상태가 그대로 남아 있다');
+
+    // SSR 1: 서버 응답 대기(pending) 중에도 단독 토스트가 아니라 기존 저장 알림 + 발자국 둘째 줄
+    const pendingHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(pendingHtml, /data-record-receipts=""/);
+    assert.match(pendingHtml, /기기에 보관했어요\. 저장 결과를 기다리고 있어요/);
+    assert.match(pendingHtml, /data-reward-footprint-line=""/);
+    assert.match(pendingHtml, /영어 공부에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(pendingHtml, /data-reward-footprint-toast=""/);
+
+    // 실제 서버(TuMemoryBackend) 적용 후 기존 문구 + 발자국 둘째 줄 + 되돌리기 버튼이 모두 살아 있다
+    await store.flush();
+    assert.equal(store.getSavedNote('task', tGoalNote, TODAY).text, '집중 잘 됨');
+    const appliedHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(appliedHtml, /수치를 저장했어요\. 메모를 저장했어요/);
+    assert.match(appliedHtml, /data-reward-footprint-line=""/);
+    assert.match(appliedHtml, /영어 공부에 첫 발자국을 남겼어요/);
+    assert.match(appliedHtml, /되돌리기/, '목표 수치 + 한 줄 기록 저장 후에도 되돌리기 버튼이 반드시 남아야 한다');
+    assert.doesNotMatch(appliedHtml, /data-reward-footprint-toast=""/);
+
+    // D4Snackbar의 되돌리기 동작과 동일하게 역순 undo -> 완료와 한 줄 기록이 함께 복구
+    for (const part of [...parts].reverse()) {
+      await store.undo({ firstOpId: part.firstOpId });
+    }
+    await store.flush();
+    assert.equal(store.getTask(tGoalNote)?.status, 'open', '되돌리기 후 완료 상태가 복구된다');
+    assert.equal(store.getSavedNote('task', tGoalNote, TODAY).text, '', '되돌리기 후 한 줄 기록도 함께 복구된다');
+
+    // 2) 목표 수치만 저장(한 줄 기록 없음) 경로
+    const waterBefore = store.getTask(tGoalOnly)!;
+    const waterView = sheetTaskView(waterBefore, store.getDayRecords(tGoalOnly), TODAY);
+    const waterResult = setAmount(waterView, 8, { part: false });
+    const waterCmds = planTaskRecordSheetCommands({
+      task: waterBefore,
+      view: waterView,
+      day: TODAY,
+      recordBase: waterBefore.seq,
+      opened: { amount: 0, base: waterBefore.seq, noteVersion: null },
+      result: waterResult,
+      writeNotes: true,
+    });
+    assert.equal(waterCmds.length, 1);
+    await store.commitOps(waterCmds[0]);
+    const waterSnack = { text: waterResult.notice ?? '끝냈어요', undo: { firstOpId: waterCmds[0][0].opId } };
+    const waterFp = watcher.take(footprintRefOfSnack(waterSnack)!);
+    assert.ok(waterFp);
+    state = { bar: null, shown: { ...waterSnack, footprint: waterFp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    const waterHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(waterHtml, /되돌리기/);
+    assert.match(waterHtml, /건강에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(waterHtml, /data-reward-footprint-toast=""/);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r4-4 기록 탭: 과거 회차 기록 보정은 오늘 발자국을 띄우지 않고, 기록 탭 알림([data-v4-history-notice])은 덮지 않는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = await createRealRewardStore('owner-r4-history');
+  try {
+    const fRun = newFolderId();
+    const rRun = newRepeatId();
+    await store.putFolder(fRun, '달리기', 'A');
+    await store.commitOps([
+      {
+        id: rRun,
+        opId: newOpId(),
+        at: Date.parse('2026-12-05T03:00:00.000Z'),
+        kind: 'repeat.put',
+        row: {
+          title: '아침 달리기',
+          folder_id: fRun,
+          rule: { freq: 'daily' },
+          start_date: '2026-12-01',
+          ends: { kind: 'none' },
+          time: null,
+          memo: null,
+          checklist: [],
+          notify_off: false,
+        },
+      },
+    ]);
+
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+    });
+
+    // 기록 탭(RepeatHistory)에서 과거 빠진 날(2026-12-03)을 완료로 수정
+    const repeatRow = store.getRepeats().find(r => r.id === rRun)!;
+    const fixOp = historyFixOp(repeatRow, '2026-12-03', undefined, { kind: 'done' }, TODAY);
+    assert.ok(fixOp);
+    await store.commitOps([fixOp]);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, [], '과거 날짜 기록 보정에서는 오늘 발자국 토스트가 뜨지 않는다');
+    assert.equal(watcher.take({ firstOpId: fixOp.opId }), null);
+
+    // 기록 탭 자체 알림(data-v4-history-notice)이 떠 있을 때도 외부 알림으로 감지돼 단독 발자국이 덮지 않는다
+    assert.equal(
+      hasExternalNotice({ querySelector: sel => (sel.includes('[data-v4-history-notice]') ? ({} as Element) : null) }),
+      true,
+    );
+    const emptyState: D4NoticeState = { shown: null, bar: null };
+    assert.equal(canReceiveFootprintAlone(emptyState, true), false);
+    const dummyFp = formatFootprintToast({ folderId: fRun, folderTitle: '달리기', totalDays: 1, gapDays: null });
+    assert.deepEqual(applyFootprintAlone(emptyState, dummyFp, () => 1, true), emptyState);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r4-5 반복 회차: 단순 회차 체크와 반복 목표+한 줄 기록 저장 모두 되돌리기 버튼이 남고 발자국은 둘째 줄에만 붙는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = await createRealRewardStore('owner-r4-repeat');
+  try {
+    const fRun = newFolderId();
+    const fStretch = newFolderId();
+    const rPlain = newRepeatId();
+    const rGoal = newRepeatId();
+    await store.putFolder(fRun, '달리기', 'A');
+    await store.putFolder(fStretch, '스트레칭', 'B');
+    await store.commitOps([
+      {
+        id: rPlain,
+        opId: newOpId(),
+        at: Date.parse('2026-12-05T03:00:00.000Z'),
+        kind: 'repeat.put',
+        row: {
+          title: '5km 달리기',
+          folder_id: fRun,
+          rule: { freq: 'daily' },
+          start_date: '2026-12-01',
+          ends: { kind: 'none' },
+          time: null,
+          memo: null,
+          checklist: [],
+          notify_off: false,
+        },
+      },
+      {
+        id: rGoal,
+        opId: newOpId(),
+        at: Date.parse('2026-12-05T03:00:00.000Z'),
+        kind: 'repeat.put',
+        row: {
+          title: '스트레칭 15분',
+          folder_id: fStretch,
+          rule: { freq: 'daily' },
+          start_date: '2026-12-01',
+          ends: { kind: 'none' },
+          time: null,
+          memo: null,
+          checklist: [],
+          notify_off: false,
+          goal: { target: 15, unit: '분' },
+        },
+      },
+    ]);
+    await store.flush();
+
+    const storage = makeMemStorage();
+    let state: D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        state = applyFootprintAlone(state, fp, () => ++seq, false);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        canEmitAlone: () => canReceiveFootprintAlone(state, false),
+      },
+    );
+
+    // 1) 반복 회차 단순 체크 (RepeatRowV4)
+    const occOpId = newOpId();
+    await store.commitOps([
+      {
+        id: rPlain,
+        opId: occOpId,
+        at: Date.parse('2026-12-05T03:05:00.000Z'),
+        kind: 'occ.put',
+        day: TODAY,
+        base: 0,
+        value: { status: 'done', percent: 100, done_on: TODAY },
+      },
+    ]);
+    const plainRepSnack = { text: '끝냈어요', undo: { firstOpId: occOpId } };
+    const repFp = watcher.take(footprintRefOfSnack(plainRepSnack)!);
+    assert.ok(repFp);
+    state = { bar: null, shown: { ...plainRepSnack, footprint: repFp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    const html1 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(html1, /끝냈어요/);
+    assert.match(html1, /되돌리기/);
+    assert.match(html1, /달리기에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(html1, /data-reward-footprint-toast=""/);
+
+    // 2) 반복 회차 목표 수치 + 한 줄 기록 함께 저장 (OccurrenceRecordSheet)
+    const repRow = store.getRepeats().find(r => r.id === rGoal)!;
+    const occBefore = store.getOccurrences().find(o => o.repeat_id === rGoal && o.day === TODAY);
+    const repView = occurrenceView(repRow, occBefore, 'day');
+    const repResult = setAmount(repView, 15, { part: false });
+    assert.equal(repResult.done, true);
+    const repCmds = planOccurrenceRecordSheetCommands({
+      repeat: repRow,
+      occurrence: occBefore,
+      day: TODAY,
+      pressedOn: TODAY,
+      view: repView,
+      opened: { amount: 0, base: occBefore?.seq ?? 0, noteVersion: null },
+      result: repResult,
+      recValues: { note: '어깨가 시원함' },
+      writeNotes: true,
+    });
+    assert.equal(repCmds.length, 2);
+    const repCmdIds = await store.commitRecordCommands(repCmds);
+    const repParts = repCmds.map(([op], i) => ({
+      firstOpId: op.opId,
+      cmdId: repCmdIds[i],
+      note: op.kind === 'note.put' || op.kind === 'note.delete',
+    }));
+    const repRecordSnack = { text: '', record: { undo: false, parts: repParts } };
+    const repRecFp = watcher.take(footprintRefOfSnack(repRecordSnack)!);
+    assert.ok(repRecFp, '반복 회차 목표+메모 저장 알림도 발자국을 둘째 줄로 흡수해야 한다');
+    state = { bar: null, shown: { ...repRecordSnack, footprint: repRecFp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    await store.flush();
+    assert.equal(store.getSavedNote('repeat', rGoal, TODAY).text, '어깨가 시원함');
+    const html2 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(html2, /수치를 저장했어요\. 메모를 저장했어요/);
+    assert.match(html2, /스트레칭에 첫 발자국을 남겼어요/);
+    assert.match(html2, /되돌리기/);
+    assert.doesNotMatch(html2, /data-reward-footprint-toast=""/);
+
+    for (const part of [...repParts].reverse()) {
+      await store.undo({ firstOpId: part.firstOpId });
+    }
+    await store.flush();
+    const occAfterUndo = store.getOccurrences().find(o => !o.deleted_at && o.repeat_id === rGoal && o.day === TODAY);
+    assert.notEqual(occAfterUndo?.status, 'done', '되돌리기 후 반복 회차 완료 상태가 복구된다');
+    assert.equal(store.getSavedNote('repeat', rGoal, TODAY).text, '', '되돌리기 후 반복 한 줄 기록도 함께 복구된다');
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r4-6 하위 할 일: 하위 체크·상위 완료(같이 끝내기)·하위 목표+메모 저장 모두 되돌리기 버튼이 유지된다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const store = await createRealRewardStore('owner-r4-subtask');
+  try {
+    const fProj = newFolderId();
+    const fParent = newFolderId();
+    const fSubGoal = newFolderId();
+    const tParent1 = newTaskId();
+    const tSub1 = newTaskId();
+    const tParent2 = newTaskId();
+    const tSub2 = newTaskId();
+    const tParent3 = newTaskId();
+    const tSubGoal = newTaskId();
+
+    await store.putFolder(fProj, '기획서', 'A');
+    await store.putFolder(fParent, '발표 준비', 'B');
+    await store.putFolder(fSubGoal, '번역', 'C');
+    await store.putTask(tParent1, { title: '기획서 작성', do_unit: 'day', do_date: TODAY, do_time: null, due_date: null, folder_id: fProj, parent_id: null, sort_key: 'A' });
+    await store.putTask(tSub1, { title: '목차 잡기', do_unit: 'day', do_date: TODAY, do_time: null, due_date: null, folder_id: null, parent_id: tParent1, sort_key: 'A' });
+    await store.putTask(tParent2, { title: '발표 자료', do_unit: 'day', do_date: TODAY, do_time: null, due_date: null, folder_id: fParent, parent_id: null, sort_key: 'B' });
+    await store.putTask(tSub2, { title: '슬라이드 검수', do_unit: 'day', do_date: TODAY, do_time: null, due_date: null, folder_id: null, parent_id: tParent2, sort_key: 'A' });
+    await store.putTask(tParent3, { title: '문서 번역', do_unit: 'day', do_date: TODAY, do_time: null, due_date: null, folder_id: fSubGoal, parent_id: null, sort_key: 'C' });
+    await store.putTask(tSubGoal, {
+      title: '1장 번역 5쪽',
+      do_unit: 'day',
+      do_date: TODAY,
+      do_time: null,
+      due_date: null,
+      folder_id: null,
+      parent_id: tParent3,
+      sort_key: 'A',
+    });
+    await store.flush();
+    await store.commitOps([taskGoalOp(store.getTask(tSubGoal)!, { target: 5, unit: '쪽' })]);
+    await store.flush();
+
+    const storage = makeMemStorage();
+    let state: D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        state = applyFootprintAlone(state, fp, () => ++seq, false);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        canEmitAlone: () => canReceiveFootprintAlone(state, false),
+      },
+    );
+
+    // 1) 하위 할 일 단순 체크 (TuLine: quiet finish -> D4Snackbar undo 알림)
+    await store.setDone(tSub1, true, TODAY);
+    const subSnack = { text: '끝냈어요', undo: 'last' as const, redoDone: tSub1, finish: { quiet: true as const } };
+    const subPlan = planFinishBar(store, subSnack, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
+    assert.equal(subPlan.target, null, '하위 할 일은 FinishBar를 열지 않고 되돌리기 스낵바를 쓴다');
+    const subFp = watcher.take(footprintRefOfSnack(subSnack)!);
+    assert.ok(subFp);
+    state = { bar: null, shown: { ...subSnack, footprint: subFp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    const html1 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(html1, /끝냈어요/);
+    assert.match(html1, /되돌리기/);
+    assert.match(html1, /기획서에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(html1, /data-reward-footprint-toast=""/);
+
+    // 2) 열린 하위 할 일이 있는 상위 할 일 완료 -> parentDoneSnack([같이 끝내기] + 되돌리기 + 발자국 둘째 줄)
+    await store.setDone(tParent2, true, TODAY);
+    const parentSnack = parentDoneSnack(store, tParent2, '발표 자료', true, {
+      text: '끝냈어요',
+      undo: 'last',
+      finish: { taskId: tParent2, day: TODAY },
+    });
+    const parentFp = watcher.take(footprintRefOfSnack(parentSnack)!);
+    assert.ok(parentFp);
+    state = { bar: null, shown: { ...parentSnack, footprint: parentFp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    const html2 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(html2, /같이 끝내기/);
+    assert.match(html2, /되돌리기/);
+    assert.match(html2, /발표 준비에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(html2, /data-reward-footprint-toast=""/);
+
+    // 3) 하위 할 일 목표 수치 + 한 줄 기록 함께 저장
+    const subRow = store.getTask(tSubGoal)!;
+    const subView = sheetTaskView(subRow, store.getDayRecords(tSubGoal), TODAY);
+    const subRes = setAmount(subView, 5, { part: false });
+    const subCmds = planTaskRecordSheetCommands({
+      task: subRow,
+      view: subView,
+      day: TODAY,
+      recordBase: subRow.seq,
+      opened: { amount: 0, base: subRow.seq, noteVersion: null },
+      result: subRes,
+      recValues: { note: '용어 통일 완료' },
+      writeNotes: true,
+    });
+    const subCmdIds = await store.commitRecordCommands(subCmds);
+    const subParts = subCmds.map(([op], i) => ({
+      firstOpId: op.opId,
+      cmdId: subCmdIds[i],
+      note: op.kind === 'note.put' || op.kind === 'note.delete',
+    }));
+    const subRecordSnack = { text: '', record: { undo: false, parts: subParts } };
+    const subRecFp = watcher.take(footprintRefOfSnack(subRecordSnack)!);
+    assert.ok(subRecFp);
+    state = { bar: null, shown: { ...subRecordSnack, footprint: subRecFp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    await store.flush();
+    const html3 = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(html3, /수치를 저장했어요\. 메모를 저장했어요/);
+    assert.match(html3, /번역에 첫 발자국을 남겼어요/);
+    assert.match(html3, /되돌리기/);
+    assert.doesNotMatch(html3, /data-reward-footprint-toast=""/);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r4-7 방어 불변식: 기존 알림이 이미 떠 있을 때 지연 alone이 와도 덮지 않고 둘째 줄로만 붙이며, 알림이 전혀 없을 때만 단독 토스트가 뜬다', () => {
+  const fp1 = formatFootprintToast({ folderId: 'f-eng', folderTitle: '영어 공부', totalDays: 1, gapDays: null });
+  const fp2 = formatFootprintToast({ folderId: 'f-run', folderTitle: '달리기', totalDays: 3, gapDays: 1 });
+  let seq = 10;
+  const nextN = () => ++seq;
+
+  // 1) 이미 떠 있는 s.record 알림에 take 없이 지연 alone이 도착한 경우 -> 교체하지 않고 둘째 줄로만 붙임
+  const existingRecord: D4NoticeState = {
+    bar: null,
+    shown: {
+      n: 7,
+      text: '',
+      record: { undo: false, parts: [{ firstOpId: 'op-v', cmdId: 'c1', note: false }, { firstOpId: 'op-n', cmdId: 'c2', note: true }] },
+      watch: null,
+    },
+  };
+  assert.equal(canReceiveFootprintAlone(existingRecord, false), true);
+  const attached = applyFootprintAlone(existingRecord, fp1, nextN, false);
+  assert.equal(attached.shown?.n, 7, '기존 알림을 새 알림으로 교체하지 않는다');
+  assert.equal(attached.shown?.footprint?.text, fp1.text);
+  assert.equal(attached.shown?.footprintAlone, undefined, '단독 토스트 플래그를 켜지 않는다');
+  assert.equal(attached.shown?.record?.parts.length, 2, '기존 record/되돌리기 정보가 그대로 남는다');
+
+  // 2) 이미 발자국이 붙은 알림이 떠 있을 때 다른 발자국이 와도 덮지 않는다
+  assert.equal(canReceiveFootprintAlone(attached, false), false);
+  assert.equal(applyFootprintAlone(attached, fp2, nextN, false), attached);
+
+  // 3) 화면에 기존 알림·FinishBar·외부 알림이 하나도 없을 때만 단독 토스트로 뜬다
+  const empty: D4NoticeState = { shown: null, bar: null };
+  assert.equal(canReceiveFootprintAlone(empty, false), true);
+  const standalone = applyFootprintAlone(empty, fp1, nextN, false);
+  assert.equal(standalone.shown?.footprintAlone, true);
+  assert.equal(standalone.shown?.text, fp1.text);
+  const html = renderToStaticMarkup(
+    React.createElement(D4Snackbar, { store: makeStore([]), view: () => {}, today: TODAY, initialShown: standalone.shown }),
+  );
+  assert.match(html, /data-reward-footprint-toast=""/);
+  assert.match(html, /영어 공부에 첫 발자국을 남겼어요/);
 });
