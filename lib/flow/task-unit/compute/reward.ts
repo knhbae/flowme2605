@@ -412,6 +412,52 @@ export function collectFolderFootprintDays(input: {
   return byFolder;
 }
 
+/**
+ * Collects live task IDs (plus their ancestors) and live repeat IDs that contribute to `folderId`'s footprint on `today`.
+ * Used by `useFootprintToast` to confirm that a newly logged local undo command matches this folder's completion.
+ */
+export function collectFolderTodayEntityIds(input: {
+  folderId: string;
+  today: string;
+  tasks: readonly TuTask[];
+  repeats: readonly TuRepeat[];
+  occurrences: readonly TuOccurrence[];
+  folders?: readonly Pick<TuFolder, 'id' | 'deleted_at'>[];
+}): Set<string> {
+  const liveFolderIds = input.folders
+    ? new Set(input.folders.filter(f => !f.deleted_at).map(f => f.id))
+    : undefined;
+  const taskById = new Map<string, TuTask>();
+  for (const t of input.tasks) taskById.set(t.id, t);
+
+  const ids = new Set<string>();
+  for (const task of input.tasks) {
+    if (task.deleted_at || task.status !== 'done') continue;
+    if (kstDateOf(task.done_on) !== input.today) continue;
+    if (resolveTaskFolderId(task, taskById, liveFolderIds) !== input.folderId) continue;
+    let cur: TuTask | undefined = task;
+    while (cur && !ids.has(cur.id)) {
+      ids.add(cur.id);
+      cur = cur.parent_id ? taskById.get(cur.parent_id) : undefined;
+    }
+  }
+
+  const liveRepeats = new Map<string, TuRepeat>();
+  for (const r of input.repeats) {
+    if (!r.deleted_at && r.folder_id === input.folderId && (!liveFolderIds || liveFolderIds.has(r.folder_id))) {
+      liveRepeats.set(r.id, r);
+    }
+  }
+  for (const occ of input.occurrences) {
+    if (occ.deleted_at || occ.status !== 'done') continue;
+    if (!liveRepeats.has(occ.repeat_id)) continue;
+    if (occurrenceDoneDay(occ) !== input.today) continue;
+    ids.add(occ.repeat_id);
+  }
+
+  return ids;
+}
+
 export type FootprintDot = {
   date: string;
   active: boolean;

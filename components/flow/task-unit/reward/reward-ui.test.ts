@@ -6,9 +6,13 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { computeTodayTrace, formatFootprintToast } from '../../../../lib/flow/task-unit/compute/reward';
+import { computeTodayTrace, formatFootprintToast, type RewardStorage } from '../../../../lib/flow/task-unit/compute/reward';
+import { newFolderId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuOpenValue } from '../../../../lib/flow/task-unit/model/wire';
+import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
+import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { REWARD_V1 } from '../reward-flag';
 
 const req = createRequire(__filename);
@@ -20,6 +24,7 @@ Object.assign(globalThis, { React });
 const { TodayTraceBar, TodayDoneSheet, TodayBaselineSetting } = req('./TodayTrace') as typeof import('./TodayTrace');
 const { FolderFootprintBox } = req('./FolderFootprint') as typeof import('./FolderFootprint');
 const { FinishBar } = req('../today/FinishBar') as typeof import('../today/FinishBar');
+const { createFootprintWatcher, FOOTPRINT_ALONE_MS } = req('./use-footprint-toast') as typeof import('./use-footprint-toast');
 
 const TODAY = '2026-12-05';
 const task = (id: string, over: Partial<TuTask> = {}): TuTask => ({
@@ -246,4 +251,253 @@ test('오늘의 궤적·발자국 UI는 첫 로드 번들(TuApp.tsx 정적 그�
   assert.ok(!seen.has(path.resolve(__dirname, 'TodayTrace.tsx')), 'TodayTrace stays lazy in v4-parts');
   assert.ok(!seen.has(path.resolve(__dirname, 'FolderFootprint.tsx')), 'FolderFootprint stays lazy in v4-parts');
   assert.ok(!seen.has(path.resolve(__dirname, 'use-footprint-toast.ts')), 'use-footprint-toast stays lazy in v4-parts');
+});
+
+function makeMemStorage(): RewardStorage {
+  const m = new Map<string, string>();
+  return {
+    getItem: k => m.get(k) ?? null,
+    setItem: (k, v) => {
+      m.set(k, v);
+    },
+  };
+}
+
+function makeFakeStore(initialTasks: TuTask[], folders: TuFolder[]) {
+  let tasks = initialTasks;
+  const repeats: TuRepeat[] = [];
+  const occurrences: TuOccurrence[] = [];
+  let undo: { ids: string[]; firstOpId?: string } | null = null;
+  const listeners = new Set<() => void>();
+  const statusListeners = new Set<() => void>();
+  const store = {
+    owner: 'owner-r2',
+    deviceId: 'dev-1',
+    readOnly: false,
+    durable: true,
+    getTask: (id: string) => tasks.find(t => t.id === id),
+    getTasks: () => tasks,
+    getFolders: () => folders,
+    getRepeats: () => repeats,
+    getOccurrences: () => occurrences,
+    getDayRecords: () => [],
+    getRecordNotes: () => [],
+    peekUndo: () => undo,
+    subscribe: (fn: () => void) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+    subscribeStatus: (fn: () => void) => {
+      statusListeners.add(fn);
+      return () => statusListeners.delete(fn);
+    },
+  } as unknown as TuStore;
+  return {
+    store,
+    publishTasks(next: TuTask[]) {
+      tasks = next;
+      listeners.forEach(fn => fn());
+    },
+    setUndo(next: { ids: string[]; firstOpId?: string } | null, notifyStatus = false) {
+      undo = next;
+      if (notifyStatus) statusListeners.forEach(fn => fn());
+    },
+  };
+}
+
+const folder = (id: string, title: string): TuFolder => ({
+  id,
+  parent_id: null,
+  title,
+  color: 'indigo',
+  icon: null,
+  sort_key: 'M',
+  groups: {},
+  ext: {},
+  delete_batch: null,
+  pinned: false,
+  closed_on: null,
+  end_date: null,
+  source: null,
+  seq: 1,
+  created_at: '2026-10-01T00:00:00Z',
+  updated_at: '2026-12-05T00:00:00Z',
+  deleted_at: null,
+});
+
+test('r2: 체크 상태 선게시(undo 없음) → 나중에 undo ID 기록 순서에서 첫 체크 발자국 토스트가 반드시 1회 뜬다 (take & 350ms 단독)', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const folders = [folder('f-eng', '영어 공부')];
+  const open1 = task('t1', { status: 'open', done_on: null });
+  const open2 = task('t2', { status: 'open', done_on: null });
+
+  // Path A: 체크 게시(undo 없음) -> 나중에 undo 기록 + 재게시 -> snack의 take()로 1회 흡수
+  {
+    const fake = makeFakeStore([open1, open2], folders);
+    fake.setUndo({ ids: ['prev'], firstOpId: 'op-prev' });
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(fake.store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+      now: () => 1000,
+    });
+
+    // 1) 낙관적 게시: t1은 done이지만 아직 새 undo ID는 없음
+    const done1 = { ...open1, status: 'done' as const, done_on: TODAY };
+    fake.publishTasks([done1, open2]);
+    assert.equal(watcher.take(), null, 'undo ID가 아직 없으므로 조기 방출하지 않음');
+    assert.deepEqual(aloneShown, []);
+
+    // 2) 확정 시점: 새 undo ID가 기록됨 (데이터 재게시 여부와 무관하게 대기 중인 발자국이 확정)
+    fake.setUndo({ ids: ['t1'], firstOpId: 'op-check-1' });
+    fake.publishTasks([done1, open2]);
+
+    const taken = watcher.take();
+    assert.ok(taken, '첫 체크에서 발자국 토스트를 반드시 반환한다');
+    assert.equal(taken.text, '영어 공부에 첫 발자국을 남겼어요');
+    assert.equal(watcher.take(), null, '이미 소비한 토스트는 다시 주지 않는다');
+
+    // 350ms 지나도 단독 토스트로 중복 발화하지 않음
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+
+    // 같은 날 같은 폴더 2번째 체크는 무음
+    const done2 = { ...open2, status: 'done' as const, done_on: TODAY };
+    fake.publishTasks([done1, done2]);
+    fake.setUndo({ ids: ['t2'], firstOpId: 'op-check-2' });
+    assert.equal(watcher.take(), null);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneShown, []);
+
+    watcher.dispose();
+  }
+
+  // Path B: 토스트 없는 경로 — 체크 선게시(undo 없음) -> 나중에 undo 기록(재게시 없음) -> 350ms 뒤 단독 토스트 1회
+  {
+    const fake = makeFakeStore([open1], folders);
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(fake.store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+      now: () => 2000,
+    });
+
+    fake.publishTasks([{ ...open1, status: 'done', done_on: TODAY }]);
+    // create-store.ts처럼 동일 값 재게시 시 subscribe가 다시 안 불려도 undo만 기록되면 350ms 시점에 확정
+    fake.setUndo({ ids: ['t1'], firstOpId: 'op-check-alone' });
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS - 10);
+    assert.deepEqual(aloneShown, []);
+    t.mock.timers.tick(20);
+    assert.deepEqual(aloneShown, ['영어 공부에 첫 발자국을 남겼어요']);
+
+    watcher.dispose();
+  }
+
+  // Path C: 원격 동기화(undo ID 없음)는 무음, 로컬 롤백 후 재시도는 정상 1회 발화
+  {
+    const fake = makeFakeStore([open1], folders);
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(fake.store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+      now: () => 3000,
+    });
+
+    // 원격 동기화로 체크됨 (새 undo 없음)
+    fake.publishTasks([{ ...open1, status: 'done', done_on: TODAY }]);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.equal(watcher.take(), null);
+    assert.deepEqual(aloneShown, []);
+
+    // 롤백(open) 후 로컬 재체크 시 shownToday가 오염되지 않았으므로 정상 1회 발화
+    fake.publishTasks([open1]);
+    fake.publishTasks([{ ...open1, status: 'done', done_on: TODAY }]);
+    fake.setUndo({ ids: ['t1'], firstOpId: 'op-local-retry' });
+    const fp = watcher.take();
+    assert.ok(fp);
+    assert.equal(fp.text, '영어 공부에 첫 발자국을 남겼어요');
+
+    watcher.dispose();
+  }
+});
+
+test('r2: 실제 createTuStore의 setDone 낙관적 게시 → 비동기 write/undo 순서에서 첫 체크 발자국 토스트가 정상 동작한다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const openVal: TuOpenValue = {
+    exists: true,
+    state: 'moved',
+    epoch: 1,
+    seq: 0,
+    purgeFloor: 0,
+    settings: { synthetic: true },
+    schemaVersion: 1,
+  };
+  const store = await createTuStore({
+    owner: 'owner-r2-real',
+    database: memoryDatabase({ durable: true }),
+    open: openVal,
+    autoSync: false,
+    now: () => Date.parse('2026-12-05T03:00:00.000Z'),
+  });
+  try {
+    const fEng = newFolderId();
+    const fRun = newFolderId();
+    const tEng1 = newTaskId();
+    const tEng2 = newTaskId();
+    const tRun1 = newTaskId();
+    await store.putFolder(fEng, '영어 공부', 'M');
+    await store.putFolder(fRun, '달리기', 'N');
+    await store.putTask(tEng1, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'A' });
+    await store.putTask(tEng2, { title: '리스닝', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'B' });
+    await store.putTask(tRun1, { title: '5km 달리기', do_unit: 'day', do_date: TODAY, folder_id: fRun, sort_key: 'C' });
+
+    const storage = makeMemStorage();
+    const aloneShown: string[] = [];
+    const watcher = createFootprintWatcher(store, fp => aloneShown.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+    });
+
+    // 1) 일반 경로 (setDone 완료 직후 snack -> take())
+    await store.setDone(tEng1, true, TODAY);
+    const first = watcher.take();
+    assert.ok(first, '실제 createTuStore 첫 체크에서 take()가 발자국을 반환해야 한다');
+    assert.equal(first.text, '영어 공부에 첫 발자국을 남겼어요');
+
+    // 같은 폴더 2번째 체크는 무음
+    await store.setDone(tEng2, true, TODAY);
+    assert.equal(watcher.take(), null);
+
+    // 체크 취소 후 재체크도 무음
+    await store.setDone(tEng1, false, TODAY);
+    await store.setDone(tEng2, false, TODAY);
+    await store.setDone(tEng1, true, TODAY);
+    assert.equal(watcher.take(), null);
+
+    // 2) 단독 경로 (snack 없이 350ms 경과)
+    await store.setDone(tRun1, true, TODAY);
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 20);
+    assert.deepEqual(aloneShown, ['달리기에 첫 발자국을 남겼어요']);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('r2: 오늘 끝낸 것 시트 CSS는 긴 제목을 2줄까지 줄바꿈 후 말줄임하고 시간 칸은 줄지 않게 유지한다', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, 'Reward.module.css'), 'utf8');
+  const titleBlock = css.match(/\.sheetTitle\s*\{([^}]*)\}/)?.[1] ?? '';
+  const rightBlock = css.match(/\.sheetRight\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.ok(titleBlock.length > 0, '.sheetTitle rule must exist');
+  assert.doesNotMatch(titleBlock, /white-space\s*:\s*nowrap/, '긴 제목을 1줄로 자르지 않는다');
+  assert.match(titleBlock, /-webkit-line-clamp\s*:\s*2/);
+  assert.match(titleBlock, /line-clamp\s*:\s*2/);
+  assert.match(titleBlock, /overflow\s*:\s*hidden/);
+  assert.match(titleBlock, /text-overflow\s*:\s*ellipsis/);
+  assert.match(rightBlock, /flex\s*:\s*(?:none|0\s+0\s+auto)/, '시간 칸은 줄지 않게 고정');
+  assert.match(rightBlock, /white-space\s*:\s*nowrap/);
 });

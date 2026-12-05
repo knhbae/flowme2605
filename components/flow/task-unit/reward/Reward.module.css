@@ -198,12 +198,13 @@
 
 .sheetItem {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   padding: 10px 0;
   border-bottom: 1px solid var(--v4-line, #dfdfe3);
   font-size: 14px;
+  line-height: 1.4;
 }
 
 .sheetItem:last-child {
@@ -212,7 +213,7 @@
 
 .sheetLeft {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 9px;
   min-width: 0;
   flex: 1;
@@ -222,21 +223,31 @@
   flex: none;
   width: 7px;
   height: 7px;
+  margin-top: calc(0.7em - 3.5px);
   border-radius: 50%;
   background: var(--rw-primary);
 }
 
 .sheetTitle {
   min-width: 0;
+  flex: 1;
   color: var(--v4-ink, #141417);
+  line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
 }
 
 .sheetRight {
-  flex: none;
+  flex: 0 0 auto;
   font-size: 12px;
+  line-height: 1.4;
+  padding-top: 0.12em;
   color: var(--v4-ink3, #666770);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
