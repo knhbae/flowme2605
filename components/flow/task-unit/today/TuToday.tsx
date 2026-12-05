@@ -48,6 +48,7 @@ import { SheetHead, SheetSection } from './SheetShell';
 import { DoneCount, markDonePop, readDoneCountOn, writeDoneCountOn } from './done-count';
 import v4 from './TuTodayV4.module.css';
 import { V14_UI } from '../v14-flag';
+import { REWARD_V1 } from '../reward-flag';
 
 // Non-initial workspace tab & sheets share the existing v4-parts lazy chunk (no extra webpack runtime entries).
 const FoldersView = v4Part('FoldersView', <div className={styles.panel} aria-busy="true" />);
@@ -67,6 +68,8 @@ const MissedRepeatsBanner = v4Part('MissedRepeatsBanner');
 const DueSoonPastRows = v4Part('DueSoonPastRows');
 const DueWaitingFold = v4Part('DueWaitingFold');
 const YesterdayAsk = v4Part('YesterdayAsk'), LateDueRows = v4Part('LateDueRows');
+// 보상 장치 v1 (2026-12-05, gated behind REWARD_V1).
+const TodayTraceBar = v4Part('TodayTraceBar'), TodayBaselineSetting = v4Part('TodayBaselineSetting');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -696,6 +699,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
             data-tu-dwell={key==='grid' && dragToGrid?'seg':undefined}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
+        {/* 보상 장치 v1 (phone): 오늘 날짜 줄 바로 아래 '오늘의 궤적' 1줄 + 진행 막대 (지난 날·앞날·다른 날 시간표 제외). */}
+        {REWARD_V1 && preview && !wide && !dayScreen && !panel && !(v4Past && v4Past<today) && (!ttOn || (ttDay??today)===today) && (
+          <TodayTraceBar owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused}/>
+        )}
         {/* D5 (mockup s5a): while a line is lifted, the thumb's place at the bottom takes it to the timetable after 0.5 s. */}
         {dragToGrid && <div className={v4.dwellBand} data-tu-dwell="band" role="status">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>{DWELL_BAND_TEXT}</div>}
@@ -706,6 +713,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {render(getBlock(projected,'day',dayScreen),{showBlank:true,showGroupMove:true,history:history.get(dayScreen),
             v4:{head:null,hideHead:true,headClass:v4.dh,onHead:()=>{},foldDone:true,foldClass:v4.donef,sectionClass:v4.section}})}</div>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn || !!(preview && !wide && dayScreen)}>
+          {/* 보상 장치 v1 (PC/태블릿): 오늘 날짜 헤더 바로 아래 '오늘의 궤적' (지난 날·기간 드로어 제외). */}
+          {REWARD_V1 && preview && wide && (!panel || panel==='overdue') && !(v4Past && v4Past<today) && (
+            <TodayTraceBar owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} wide/>
+          )}
           {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
@@ -771,7 +782,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <button type="button" data-v4-nav="search" onClick={()=>setSheet('search')}>{navIcon('search')}<span>찾기</span></button>
       <button type="button" data-v4-nav="settings" onClick={()=>setSettings(true)}>{navIcon('settings')}<span>설정</span></button></nav>
     :<nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>}
-    {preview && <D4Snackbar store={store} view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
+    {preview && <D4Snackbar store={store} today={today} view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
     {preview && <RepeatDetailHost store={store} today={today}/>}
     {/* today v5 (phone): + is one round button at the bottom right (on a day's screen it writes on that day). */}
     {preview && !wide && tab==='today' && !past && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
@@ -817,6 +828,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <div id="tu-migration-settings"/>
       <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>
       {preview && !store.readOnly && <FinishAskSetting owner={store.owner}/>}
+      {REWARD_V1 && preview && !store.readOnly && <TodayBaselineSetting owner={store.owner}/>}
       <button type="button" disabled>캘린더 연결 · 준비 중</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 기록</button>
       {/* 자세히·옮기기 v1 (10): one '복구' place (휴지통 · 저장 안 된 글 · 가져오기 취소한 Flow) for preview accounts. */}

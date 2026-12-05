@@ -54,6 +54,8 @@ import {
   useStoreTick,
 } from './FolderJourneyParts';
 import { FolderMonthCalendar } from './FolderMonthCalendar';
+import { REWARD_V1 } from '../reward-flag';
+import { FolderFootprintBox } from '../reward/FolderFootprint';
 import s from './FolderJourney.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 
@@ -474,6 +476,9 @@ export function FolderJourneyDetail({
             </span>
             <span>{rhythm.text}</span>
           </div>
+        )}
+        {REWARD_V1 && (
+          <FolderFootprintBox folder={folder} tasks={tasks} repeats={repeats} occurrences={occurrences} today={today} />
         )}
 
         {/* 2. (기한 지남) 정리 줄 */}

@@ -13,6 +13,9 @@ import { followMoveOps } from '../../../../lib/flow/task-unit/actions/after-move
 import { NextTaskHost } from './after/NextTaskSheet';
 import { openNextTask } from './after/next-task-event';
 import { useFollowMove, type FollowOffer } from './after/follow-move';
+import { REWARD_V1 } from '../reward-flag';
+import { useFootprintToast, type FootprintToast } from '../reward/use-footprint-toast';
+import rw from '../reward/Reward.module.css';
 import d4 from './TodayD4.module.css';
 
 /** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기.
@@ -24,9 +27,11 @@ type Shown = Snack & { n: number; watch?: SendWatch | null;
   /** The 같이 옮기기 question on this notice. */
   follow?: FollowOffer;
   /** 되돌리기 takes this command back too, after its own (같이 옮기기: the followers, then the move itself). */
-  undoAlso?: { firstOpId: string } };
-type Notice = Snack & Pick<Shown, 'follow' | 'undoAlso'>;
-export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string) => void }) {
+  undoAlso?: { firstOpId: string };
+  /** 보상 장치 v1: folder's first completion today — shown as the second line when overlapping with undo. */
+  footprint?: FootprintToast };
+type Notice = Snack & Pick<Shown, 'follow' | 'undoAlso' | 'footprint'>;
+export function D4Snackbar({ store, view, today }: { store: TuStore; view: (day: string) => void; today?: string }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [expired,setExpired]=useState(0);
   const n = useRef(0);
@@ -42,20 +47,24 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const presentRef = useRef(present); presentRef.current = present;
   // A move by a path with no notice of its own: the question alone.
   const follow = useFollowMove(store, offer => presentRef.current({ text: offer.ask, follow: offer, duration: 8000 }));
+  // 보상 장치 v1: a folder's first check today — absorbed into an undo toast/FinishBar, or shown alone when a path has no notice.
+  const footprint = useFootprintToast(store, fp => presentRef.current({ text: fp.text, footprint: fp, duration: 5000 }), REWARD_V1, today);
   useEffect(() => {
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
       if (!s) return;
+      const fp = REWARD_V1 && !s.record ? footprint.take() : null;
       if (s.finish) {
         const plan = planFinishBar(store, s, clock.current, { fallback: memory.current });
         clock.current = plan.clock;
-        if (plan.target) { setShown(null); setBar({ ...plan.target, n: ++n.current }); return; }
+        if (plan.target) { setShown(null); setBar({ ...plan.target, ...(fp ? { footprint: fp } : {}), n: ++n.current }); return; }
       }
       // Another check within 3 s (a burst) or any other change: the bar steps aside without counting an ignore.
       setBar(null);
       // The move a notice reports (it has 되돌리기) may have open followers: the notice asks about them too.
       const offer = s.undo && !s.record && !s.finish ? follow.take() : null;
-      present(offer ? { ...s, follow: offer, duration: Math.max(s.duration ?? 5000, 8000) } : s);
+      const next: Notice = offer ? { ...s, follow: offer, duration: Math.max(s.duration ?? 5000, 8000) } : s;
+      present(fp ? { ...next, footprint: fp } : next);
     };
     window.addEventListener(SNACK_EVENT, on);
     return () => window.removeEventListener(SNACK_EVENT, on);
@@ -138,15 +147,20 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
       () => present({ text: '옮기지 못했어요. 다시 시도해 주세요.' }));
   };
   const alone = !!offer && s.text === offer.ask;
+  const fpAlone = !!s.footprint && s.text === s.footprint.text && !canUndo;
   return <>{finishBar}{nextHost}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined}
-    data-v4-send={s.watch ? phase : undefined} key={s.n}>
+    data-v4-send={s.watch ? phase : undefined} data-reward-footprint-toast={fpAlone ? '' : undefined} data-milestone={fpAlone && s.footprint?.milestone ? '' : undefined} key={s.n}>
     <div className={d4.snackBody}>
-      <div className={d4.snackMain}><span>{text}</span>
+      <div className={d4.snackMain}>{fpAlone
+        ? <span className={rw.fpToastRow}><span className={rw.fpMark + (s.footprint?.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{text}</span></span>
+        : <span>{text}</span>}
         {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
         {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
+      {s.footprint && !fpAlone && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
+        <span className={rw.fpMark + (s.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{s.footprint.text}</span></div>}
       {offer && !alone && <div className={d4.snackSub} data-v4-follow-ask="">{offer.ask}<span aria-hidden="true"> · </span>
         <button type="button" className={d4.snackSubLink} data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></div>}
       {s.subLink && <div className={d4.snackSub}>{s.subLink.prefix}<button type="button" className={d4.snackSubLink} onClick={() => { setShown(null); s.subLink!.run(); }}>{s.subLink.label}</button></div>}

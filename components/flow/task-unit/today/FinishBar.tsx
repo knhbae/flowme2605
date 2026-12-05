@@ -24,9 +24,11 @@ import { keyboardInset } from './reveal';
 import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { openNextTask } from './after/next-task-event';
+import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/reward';
+import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 
-export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string };
+export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast };
 /** How the bar went: 'ignored' counts toward the day's 3 (4 s, × or Esc with nothing chosen); the others do not. */
 export type FinishBarEnd = 'ignored' | 'closed' | 'undone';
 
@@ -313,6 +315,12 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       {!store.readOnly && phase !== 'failed' && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
       <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
     </div>
+    {target.footprint && (
+      <div className={rw.scope + ' ' + rw.fpBarLine} data-reward-footprint-line="" data-milestone={target.footprint.milestone ? '' : undefined}>
+        <span className={rw.fpMark + ' ' + rw.fpMarkBar + (target.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" />
+        <span>{target.footprint.text}</span>
+      </div>
+    )}
     {mode === 'write'
       ? <div className={s.row}>
           <input ref={input} className={s.line} defaultValue={fields().note ?? ''} placeholder={FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"

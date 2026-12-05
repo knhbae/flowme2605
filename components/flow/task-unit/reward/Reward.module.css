@@ -1,0 +1,451 @@
+/* 보상 장치 v1 (2026-12-05): 오늘의 궤적 + 정체성 발자국 + 설정 최소선 + 토스트 2줄.
+   FlowMe Parts rules v1.3 토큰(--v4-*)을 따르며 라이트/다크 모드를 자동 반영한다.
+   점수·%·빨강 경고 없음. */
+
+.scope {
+  --rw-calm: #3c4a3e;
+  --rw-calm-soft: #eef2ee;
+  --rw-primary: var(--v4-flow, #2c5b8c);
+  --rw-primary-soft: var(--v4-flow-bg, #edf3f9);
+}
+
+@media (prefers-color-scheme: dark) {
+  .scope {
+    --rw-calm: #9db5a0;
+    --rw-calm-soft: #1f2921;
+  }
+}
+
+/* ---------- 1. 오늘의 궤적 (Today Trace Bar) ---------- */
+.traceWrap {
+  flex: none;
+  padding: 6px 16px 8px;
+  background: var(--v4-bg, #ffffff);
+}
+
+.traceWrapWide {
+  padding: 2px 16px 10px;
+  background: transparent;
+}
+
+.traceBar {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--v4-line, #dfdfe3);
+  border-radius: 12px;
+  background: var(--v4-bg, #ffffff);
+  color: var(--v4-ink, #141417);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.traceBar:hover {
+  background: var(--v4-tint, #f3f3f5);
+}
+
+.traceBar:active {
+  background: var(--v4-press, #f0f0f2);
+}
+
+.traceNight {
+  background: var(--v4-tint, #f3f3f5);
+  border-color: var(--v4-line, #dfdfe3);
+}
+
+.traceTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.traceLeft {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.traceNum {
+  flex: none;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--v4-ink, #141417);
+}
+
+.traceNumMuted {
+  color: var(--v4-ink3, #666770);
+}
+
+.traceCopy {
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--v4-ink2, #5b5c66);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.traceCopyStrong {
+  color: var(--v4-ink, #141417);
+  font-weight: 600;
+}
+
+.traceChev {
+  flex: none;
+  font-size: 12px;
+  color: var(--v4-ink3, #666770);
+  line-height: 1;
+}
+
+.meterRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meterTrack {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--v4-field, #f3f3f5);
+  overflow: visible;
+}
+
+.meterFill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--rw-primary);
+  transition: width 260ms ease, background-color 200ms ease;
+}
+
+.meterCalm {
+  background: var(--rw-calm);
+}
+
+.meterSoft {
+  background: var(--v4-ink3, #666770);
+  opacity: 0.55;
+}
+
+.meterTick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 75%;
+  width: 1.5px;
+  border-radius: 1px;
+  background: var(--v4-cbb, #82828d);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.ringDot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid var(--v4-line, #dfdfe3);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+.ringClosed {
+  border-color: var(--rw-primary);
+  background: var(--rw-primary);
+  color: var(--v4-onacc, #ffffff);
+}
+
+.ringOverflow {
+  border-color: var(--rw-calm);
+  background: var(--rw-calm);
+  color: var(--v4-onacc, #ffffff);
+}
+
+.ringCheck {
+  width: 8px;
+  height: 8px;
+  display: block;
+}
+
+/* ---------- 2. '오늘 끝낸 것' 시트 (TodayDoneSheet) ---------- */
+.sheetSub {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--v4-ink2, #5b5c66);
+  font-variant-numeric: tabular-nums;
+}
+
+.sheetList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sheetItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--v4-line, #dfdfe3);
+  font-size: 14px;
+}
+
+.sheetItem:last-child {
+  border-bottom: 0;
+}
+
+.sheetLeft {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sheetDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rw-primary);
+}
+
+.sheetTitle {
+  min-width: 0;
+  color: var(--v4-ink, #141417);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheetRight {
+  flex: none;
+  font-size: 12px;
+  color: var(--v4-ink3, #666770);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sheetEmpty {
+  margin: 12px 0 8px;
+  padding: 18px 12px;
+  border-radius: 10px;
+  background: var(--v4-tint, #f3f3f5);
+  color: var(--v4-ink2, #5b5c66);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* ---------- 3. 설정: 오늘의 최소선 (1~5) ---------- */
+.baseSetting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--v4-line, #dfdfe3);
+  border-radius: 10px;
+  background: var(--v4-tint, #f3f3f5);
+}
+
+.baseHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.baseLabel {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v4-ink, #141417);
+}
+
+.baseVal {
+  font-size: 12.5px;
+  color: var(--v4-ink2, #5b5c66);
+  font-variant-numeric: tabular-nums;
+}
+
+.baseChoices {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.baseBtn {
+  min-height: 36px;
+  padding: 0;
+  border: 1px solid var(--v4-line, #dfdfe3);
+  border-radius: 8px;
+  background: var(--v4-bg, #ffffff);
+  color: var(--v4-ink, #141417);
+  font-size: 13.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.baseBtn[aria-pressed='true'] {
+  background: var(--v4-acc, #17171c);
+  border-color: var(--v4-acc, #17171c);
+  color: var(--v4-onacc, #ffffff);
+}
+
+/* ---------- 4. 폴더 상단 정체성 발자국 (FolderFootprintBox) ---------- */
+.fpBox {
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--v4-line, #dfdfe3);
+  border-radius: 12px;
+  background: var(--v4-tint, #f3f3f5);
+}
+
+.fpTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.fpHead {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.fpNum {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--rw-calm);
+}
+
+.fpNumEmpty {
+  color: var(--v4-ink3, #666770);
+}
+
+.fpSub {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--v4-ink2, #5b5c66);
+}
+
+.fpSince {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--v4-ink3, #666770);
+  white-space: nowrap;
+}
+
+.fpGrid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+
+.fpCell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 16px;
+}
+
+.fpDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--v4-line, #dfdfe3);
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.fpDotOn {
+  width: 10px;
+  height: 10px;
+  background: var(--rw-calm);
+}
+
+.fpDotToday {
+  outline: 1.5px solid var(--rw-calm);
+  outline-offset: 2px;
+}
+
+.fpLegend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--v4-ink3, #666770);
+}
+
+/* ---------- 5. 정체성 발자국 토스트 줄 (D4Snackbar / FinishBar) ---------- */
+.fpToastRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.fpToastSub {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 3px;
+}
+
+.fpBarLine {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--v4-ink2, #5b5c66);
+  line-height: 1.35;
+}
+
+.fpMark {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8fb996;
+}
+
+.fpMarkBar {
+  background: var(--rw-calm);
+}
+
+.fpMarkMilestone {
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 3px rgb(143 185 150 / 26%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .traceBar,
+  .meterFill,
+  .ringDot,
+  .fpDot {
+    transition: none;
+  }
+}

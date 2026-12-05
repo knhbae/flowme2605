@@ -48,6 +48,8 @@ import {
 } from '../v14-view';
 import { FolderIcon, folderColors } from './FolderIcon';
 import { FolderMonthCalendar } from './FolderMonthCalendar';
+import { REWARD_V1 } from '../reward-flag';
+import { FolderFootprintBox } from '../reward/FolderFootprint';
 
 // Flow 보내기 F2 (G-02): load the send sheet and folder-to-flow only when opened, never on the first load.
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
@@ -1249,6 +1251,9 @@ export function FolderV2Detail({
             {onReopen && <button type="button" className={s.btn + ' ' + s.btnS + ' ' + s.btnSm} disabled={store.readOnly}
               data-v14-folder-reopen="" onClick={onReopen}>다시 열기</button>}
           </div>
+        )}
+        {REWARD_V1 && (
+          <FolderFootprintBox folder={folder} tasks={tasks} repeats={repeats} occurrences={occurrences} today={today} />
         )}
       </header>
 
