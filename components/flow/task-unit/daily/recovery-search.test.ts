@@ -150,12 +150,13 @@ test('찾기: the four memo kinds are found and each result carries its kind', (
   ]);
   assert.equal(hits.find(h => h.kind === 'memo')!.title, '이사 견적 세 곳');
   assert.equal(hits.find(h => h.kind === 'finish')!.title, '적당 · 이사 업체 B로');
-  assert.deepEqual(Object.values(MEMO_KIND_LABEL), ['메모', '하루 메모', '기록', '끝낼 때 한 줄']);
+  // next12: 그날 메모 · 이번만 메모 · 반복(회차에서만 바꾼 제목) joined the four.
+  assert.deepEqual(Object.values(MEMO_KIND_LABEL), ['메모', '하루 메모', '기록', '끝낼 때 한 줄', '그날 메모', '이번만 메모', '반복']);
   assert.equal(memoDetail('record', '책 읽기', '2026-11-30'), '기록 · 책 읽기 · 11/30');
   assert.deepEqual(memoSearch(base, '', { tasks, repeats: [], dayMemos, notes }), base, 'nothing typed: nothing added');
-  // The sheet shows the kind first on the result's second line and marks the result with it (preview accounts).
+  // The sheet shows the kind first on the result's second line and marks the result with it (every account since next12).
   const sheet = src('./DailyScreens.tsx');
   assert.match(sheet, /data-search-kind=\{hit\.kind\}/);
   assert.match(sheet, /<b className=\{styles\.kind\}>\{MEMO_KIND_LABEL\[hit\.kind\]\}<\/b>/);
-  assert.match(sheet, /preview\?memoSearch\(rows,query,\{tasks,repeats,dayMemos,notes\}\):rows/);
+  assert.match(sheet, /sheetSearch\(query,\{tasks,folders,repeats,occurrences,dayMemos,notes,today:localToday\(\)\},query\.trim\(\)\?memoIndex\(\):null\)/);
 });

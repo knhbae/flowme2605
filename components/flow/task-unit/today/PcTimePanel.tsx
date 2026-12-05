@@ -1925,6 +1925,7 @@ export function PcTimePanel({
                           data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                           data-v4-slot-kind={item.slotKind}
                           data-v4-block-faint={item.faint ? 'true' : undefined}
+                          data-v4-block-task={item.task.id}
                           aria-label={`${item.title}${frac ? ' ' + frac : ''}${item.subLabel ? ' · ' + item.subLabel : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
                           aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
                           onMouseEnter={() => setHoveredKey(item.id)}

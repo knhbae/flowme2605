@@ -398,6 +398,9 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   assert.ok(phoneBlock('blk|' + b45Second.id).includes('2/2') && phoneBlock('blk|' + b45Second.id).includes('50%') && phoneBlock('blk|' + b45Second.id).includes('벤처 투자'), 'Phone 60m 2nd block shows folder + 2/2 + 50% + time');
   assert.ok(phoneBlock('t-goal').includes('3/8잔') && phoneBlock('t-goal').includes('운동'), 'Phone 60m goal block shows 3/8잔 and folder');
   assert.ok(phoneBlock('blk|' + bOgToday.id).includes('벤처 투자') && !phoneBlock('blk|' + bOgToday.id).includes('data-v4-tt-time'), 'Phone 45m 하는 중 time block shows folder (time omitted)');
+  // next12 C: a time block carries its task's id, so a 다음 할 일 tail can find the task placed only by blocks.
+  assert.ok(phoneBlock('blk|' + bOgToday.id).includes('data-v4-block-task="t-og"'), 'phone time block names its task');
+  assert.ok(phoneBlock('t-45').includes('data-v4-block-task="t-45"'), 'phone own-time block names its task too');
 
   // Phone block sheet for block: '○○ 폴더 열기 ›' at top + 한 칸 더 놓기 + 이 칸 시간 빼기 + 끝내기 multi-slot note
   const sheetHtml = renderToStaticMarkup(React.createElement(MobileTimetable, {
@@ -458,6 +461,7 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   assert.ok(pcBlockInner('blk|' + b45Second.id).includes('2/2') && pcBlockInner('blk|' + b45Second.id).includes('50%') && pcBlockInner('blk|' + b45Second.id).includes('벤처 투자'));
   assert.ok(pcBlockInner('blk|' + bOgToday.id).includes('벤처 투자'), 'PC 하는 중 45m time block shows folder');
   assert.ok(pcBlock('blk|' + bOrphanTom.id).includes('data-v4-block-faint="true"'), 'PC orphan block renders faint');
+  assert.ok(pcBlock('blk|' + bOgToday.id).includes('data-v4-block-task="t-og"'), 'next12 C: PC time block names its task');
   assert.ok(pcHtml.includes('data-v4-allday-chip="t-due"'), 'Item #6: deadline-today 50% task shows in PC today all-day');
   assert.ok(!pcHtml.includes('data-v4-allday-chip="t-og"'), '하는 중 already placed via block today is not duplicated in all-day');
 

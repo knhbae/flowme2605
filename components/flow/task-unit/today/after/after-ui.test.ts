@@ -188,6 +188,40 @@ test('꼬리 누르기: the other row is found by the bare task id in every kind
   const line = { attrs: { 'data-tu-line': 'p1' } }, block = { attrs: { 'data-v4-tt-block': 'p1' } };
   assert.equal((shownRowOf('p1', root([done, line])) as unknown as Row | null)?.attrs, line.attrs, 'the list line first');
   assert.equal((shownRowOf('p1', root([block])) as unknown as Row | null)?.attrs, block.attrs);
+  // next12 C: a task on screen only as time blocks ('blk|…' keys) is found by the block's data-v4-block-task.
+  const timeBlock = { attrs: { 'data-v4-tt-block': 'blk|b1', 'data-v4-block-task': 'p1' } };
+  const pcTimeBlock = { attrs: { 'data-v4-time-block': 'blk|b2', 'data-v4-block-task': 'p1' } };
+  assert.equal((shownRowOf('p1', root([timeBlock])) as unknown as Row | null)?.attrs, timeBlock.attrs, 'phone time block');
+  assert.equal((shownRowOf('p1', root([pcTimeBlock])) as unknown as Row | null)?.attrs, pcTimeBlock.attrs, 'PC time block');
+  assert.equal(shownRowOf('p1', root([{ ...timeBlock, shown: false }])), null, 'a block not drawn is not on screen');
+  assert.equal((shownRowOf('p1', root([timeBlock, line])) as unknown as Row | null)?.attrs, line.attrs, 'the list line still first');
+});
+
+test('꼬리 누르기 (next12 C): the other task shown only as a time block glows there for 2 s; 자세히 opens only when nothing is shown', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { goToAfter, AFTER_FLASH_MS } = req('./AfterTail') as typeof import('./AfterTail');
+  const classes = new Set<string>(), attrs = new Map<string, string>(), scrolled: unknown[] = [];
+  const block = {
+    getClientRects: () => [{}], closest: () => null, scrollIntoView: (o: unknown) => scrolled.push(o),
+    classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c) },
+    setAttribute: (k: string, v: string) => attrs.set(k, v), removeAttribute: (k: string) => attrs.delete(k),
+  };
+  const shown = { querySelectorAll: (sel: string) => (sel === '[data-v4-block-task="p1"]' ? [block] : []) };
+  const g = globalThis as { document?: unknown };
+  const before = g.document;
+  g.document = shown;
+  try {
+    const opened: string[] = [];
+    goToAfter('p1', id => opened.push(id));
+    assert.equal(opened.length, 0, '자세히 stays closed');
+    assert.equal(scrolled.length, 1, 'the block scrolls into view');
+    assert.ok(classes.has('flash') && attrs.has('data-v4-after-flash'), 'and glows like a row');
+    t.mock.timers.tick(AFTER_FLASH_MS);
+    assert.ok(!classes.has('flash') && !attrs.has('data-v4-after-flash'), 'for 2 s');
+    g.document = { querySelectorAll: () => [] };
+    goToAfter('p1', id => opened.push(id));
+    assert.deepEqual(opened, ['p1'], 'nothing on screen: 자세히');
+  } finally { g.document = before; }
 });
 
 test('꼬리 (시안 ①⑥): under a list row through DayBlock, and a timetable block\'s line or small mark', async () => {

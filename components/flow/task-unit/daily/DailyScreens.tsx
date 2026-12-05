@@ -1,21 +1,18 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
 import { completedHistoryGroups, pastFilterFolders } from '../../../../lib/flow/task-unit/compute/past-days';
-import { searchRows, searchMatcher } from '../../../../lib/flow/task-unit/compute/search';
 import { TRASH_DAYS, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { lastOccurrence, nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
-import { repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DailyDialog } from './DailyDialog';
 import { useSendPhase } from '../today/use-send-phase';
 import { sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { highlightDailyTarget, type DailyTarget } from './daily-target';
-import { memoSearch, MEMO_KIND_LABEL, type LabeledHit } from './memo-search';
+import { buildMemoIndex, sheetSearch, MEMO_KIND_LABEL, type LabeledHit, type MemoIndex } from './memo-search';
 import { openSaveStatus, usePreview } from '../today/preview-context';
 import { useFlows } from '../flows/FlowContext';
 import styles from './Daily.module.css';
@@ -29,28 +26,24 @@ export function SearchSheet({store,go,close}:SheetProps & Navigate) {
   const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
-  // 자세히·옮기기 v1 (10): preview accounts also find 하루 메모, 기록 and 끝낼 때 한 줄, each result labelled with its kind.
-  const preview=usePreview();
+  // 자세히·옮기기 v1 (10): 하루 메모, 그날 메모, 이번만 메모, 기록 and 끝낼 때 한 줄 are found too, each result labelled with its kind
+  // (every account since next12). The memo texts are decomposed once per data change, while the sheet sits open (idle), so
+  // a key press only scans them; a letter typed before that builds it then.
   const dayMemos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const notes=useSyncExternalStore(store.subscribe,store.getRecordNotes,store.getRecordNotes);
-  const hits=useMemo(():LabeledHit[]=>{
-    const rows=searchRows(tasks,folders,query);
-    if(!query.trim())return rows;
-    const matches=searchMatcher(query);
-    const today=localToday(),history=repeatHistory(repeats,occurrences,today);
-    for(const repeat of repeats){
-      if(repeat.deleted_at || !(matches(repeat.title) || matches(repeat.memo??'')))continue;
-      const schedule=history.schedule(repeat);
-      const day=lastOccurrence(schedule,today)??nextOccurrence(schedule,today);
-      if(!day)continue;
-      rows.push({target:{kind:'repeat',id:repeat.id,day,unit:repeatUnit(repeat.rule),folderId:repeat.folder_id},
-        title:repeat.title,detail:ruleLabel(repeat.rule),finished:false});
-    }
-    return preview?memoSearch(rows,query,{tasks,repeats,dayMemos,notes}):rows;
-  },[tasks,folders,repeats,occurrences,query,preview,dayMemos,notes]);
+  const memoIndex=useMemo(()=>{
+    let built:MemoIndex|null=null;
+    return ()=>built??=buildMemoIndex({tasks,repeats,dayMemos,notes,occurrences,dayRecords:tasks.flatMap(t=>store.getDayRecords(t.id))});
+  },[tasks,repeats,dayMemos,notes,occurrences,store]);
+  useEffect(()=>{
+    if(typeof window.requestIdleCallback==='function'){const id=window.requestIdleCallback(()=>{memoIndex();});return ()=>window.cancelIdleCallback(id);}
+    const id=window.setTimeout(()=>{memoIndex();},50);return ()=>window.clearTimeout(id);
+  },[memoIndex]);
+  const hits=useMemo(():LabeledHit[]=>sheetSearch(query,{tasks,folders,repeats,occurrences,dayMemos,notes,today:localToday()},query.trim()?memoIndex():null),
+    [tasks,folders,repeats,occurrences,dayMemos,notes,query,memoIndex]);
   function choose(target:DailyTarget){close();go(target);}
   return <DailyDialog title="찾기" close={close}>
-    <input data-daily-initial="" type="search" aria-label="찾을 말" placeholder={preview?'할 일, 폴더, 메모·하루 메모·기록 찾기':'할 일, 메모, 폴더 찾기'} value={query}
+    <input data-daily-initial="" type="search" aria-label="찾을 말" placeholder="할 일, 폴더, 메모·하루 메모·기록 찾기" value={query}
       onChange={event=>{setQuery(event.target.value);setVisible(40);}} onKeyDown={event=>{
         if(event.key==='Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode!==229 && hits[0]){event.preventDefault();choose(hits[0].target);}
       }}/>

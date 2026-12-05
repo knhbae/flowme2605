@@ -11,7 +11,9 @@ import {
 import { buildTimetableWrite } from '../../../../lib/flow/task-unit/actions/mobile-timetable-commands';
 import { gridDropKind, readDragId } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
-import { hm, TT_NO_FOLDER } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { hm, TT_NO_FOLDER, type TtTimed } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
+import { DETACH_NOTICE } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { OWN_TIME_SUB, ownDateOp, ownTimeText } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { formatDurationMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { euroRo, monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -187,6 +189,38 @@ export function ttFinish(store: TuStore, s: TtSubject, today: string): TtResult 
   if (occ?.status === 'done') return { ok: false };
   const res = occurrenceFinishOps(repeat, occ, s.day, today);
   return res.ops.length ? { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, finish: { quiet: true } } : { ok: false };
+}
+
+/**
+ * 다른 날로 옮기기 (next12 D, 12/5 피드백 "모바일에서 시간표에서 할일은 날짜 옮기기 어렵네"): what an open block's sheet offers.
+ * - 'task': the list ⋯'s 날짜 고르기 sheet (TaskActions moveWhen 'pick'). The task's own time goes along, so its block is at the
+ *   same time on the new day; a task with several slots on the day follows the list's move as it is (its time blocks on the
+ *   old day are taken off with '나눠 둔 시간 N개는 뺐어요').
+ * - 'once': a repeat occurrence today or later — the repeat row's 이번만 옮기기 (it becomes a task of its own at that time).
+ * - null: done, 하는 중 (its blocks may sit on any day), a week · month · undated task, or a lone time block that is not the
+ *   task's own time (the list's move would drop it, not carry it).
+ */
+export function ttDateMoveKind(item: TtTimed, day: string, today: string): 'task' | 'once' | null {
+  if (item.done) return null;
+  if (item.kind === 'repeat') return day >= today ? 'once' : null;
+  const t = item.task;
+  if (t.deleted_at || t.status !== 'open' || isOpenOngoing(t) || t.do_unit !== 'day') return null;
+  return item.slotKind === 'main' || (item.slotTotal ?? 1) > 1 ? 'task' : null;
+}
+
+/**
+ * 이번만 다른 날로 (next12 D): the repeat row's 이번만 옮기기 from a block — this occurrence leaves the series and becomes a
+ * task of its own on that day at the block's time (detachOps, one 되돌리기). The notice is the row's (DETACH_NOTICE).
+ */
+export function ttDetachOnce(store: TuStore, s: Extract<TtSubject, { kind: 'repeat' }>, toDay: string, minute: number): TtResult {
+  const repeat = repeatOf(store, s.repeat.id);
+  if (!repeat || repeat.deleted_at || toDay === s.day) return { ok: false };
+  try {
+    const ops = detachOps(store, repeat, s.day, { do_unit: 'day', do_date: toDay, do_time: hm(minute) }, occOf(store, repeat.id, s.day));
+    return ops.length ? { ok: true, ops, text: DETACH_NOTICE, undo: true } : { ok: false };
+  } catch {
+    return { ok: false, message: '옮기지 못했어요. 다시 시도해 주세요.' };
+  }
 }
 
 /** 완료 취소 on a done block: the PC grid's uncheck commands (the block's day for a task's record, this occurrence for a repeat). */

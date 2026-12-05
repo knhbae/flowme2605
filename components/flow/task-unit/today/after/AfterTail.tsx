@@ -27,10 +27,13 @@ function setFresh(id: string, on: boolean) {
 
 const escapeId = (id: string) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&'));
 /** The task's row now on screen: the list line first, then the done fold row, then a timetable block; never 자세히's own
- * title line or a sheet. Every kind of row is keyed by the bare task id (the done fold's task rows too, as revealDoneRow reads them). */
+ * title line or a sheet. Every kind of row is keyed by the bare task id (the done fold's task rows too, as revealDoneRow reads them).
+ * A block placed by a time block ('blk|…' key) carries its task's id in data-v4-block-task (next12), so a task that is on
+ * screen only as such a block glows there instead of opening 자세히. */
 export function shownRowOf(id: string, root: ParentNode = document): HTMLElement | null {
   const k = escapeId(id);
-  for (const sel of ['[data-tu-line="' + k + '"]', '[data-v4-done-kind="task"][data-v4-done-item="' + k + '"]', '[data-v4-time-block="' + k + '"]', '[data-v4-tt-block="' + k + '"]']) {
+  for (const sel of ['[data-tu-line="' + k + '"]', '[data-v4-done-kind="task"][data-v4-done-item="' + k + '"]', '[data-v4-time-block="' + k + '"]', '[data-v4-tt-block="' + k + '"]',
+    '[data-v4-block-task="' + k + '"]']) {
     const el = [...root.querySelectorAll<HTMLElement>(sel)]
       .find(x => x.getClientRects().length > 0 && !x.closest('[data-v4-detail-page], [data-v4-sheet], [role="dialog"]'));
     if (el) return el;

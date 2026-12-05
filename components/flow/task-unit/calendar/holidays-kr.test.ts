@@ -151,6 +151,31 @@ test('대체공휴일 규칙 순수 함수 및 2026~2028 표 검증', () => {
   assert.equal(y2025['2025-05-06'], '대체공휴일');
   assert.equal(y2025['2025-10-08'], '대체공휴일', '2025 추석 연휴 일요일(10/5)로 10/8 대체공휴일');
 
+  // 노동절(5/1)·제헌절(7/17): 2026-05-01 시행 개정령으로 공휴일, 토·일이면 다음 평일 대체
+  assert.equal(holidayName('2026-05-01'), '노동절', '2026 노동절(금)');
+  assert.equal(holidayName('2026-07-17'), '제헌절', '2026 제헌절(금)');
+  assert.equal(holidayName('2026-05-04'), null, '2026 노동절은 평일이라 대체 없음');
+  assert.equal(holidayName('2026-07-20'), null, '2026 제헌절은 평일이라 대체 없음');
+  assert.equal(holidayName('2027-05-01'), '노동절');
+  assert.equal(holidayName('2027-05-03'), '대체공휴일', '2027 노동절(토) -> 5/3(월) 대체');
+  assert.equal(holidayName('2027-07-17'), '제헌절');
+  assert.equal(holidayName('2027-07-19'), '대체공휴일', '2027 제헌절(토) -> 7/19(월) 대체');
+  assert.equal(holidayName('2028-05-01'), '노동절', '2028 노동절(월)');
+  assert.equal(holidayName('2028-07-17'), '제헌절', '2028 제헌절(월)');
+  assert.equal(holidayName('2028-04-12'), '국회의원선거', '2028 제23대 국회의원 선거일(수)');
+  const subs2028 = Object.entries(HOLIDAYS_KR)
+    .filter(([d, name]) => d.startsWith('2028-') && name.includes('대체공휴일'))
+    .map(([d]) => d);
+  assert.deepEqual(subs2028, ['2028-10-05'], '2028 대체공휴일은 10/5 하나뿐');
+  const subs2026 = Object.entries(HOLIDAYS_KR)
+    .filter(([d, name]) => d.startsWith('2026-') && name.includes('대체공휴일'))
+    .map(([d]) => d);
+  assert.deepEqual(subs2026, ['2026-03-02', '2026-05-25', '2026-08-17', '2026-10-05'], '2026 대체공휴일은 노동절·제헌절로 늘지 않음');
+  const subs2027 = Object.entries(HOLIDAYS_KR)
+    .filter(([d, name]) => d.startsWith('2027-') && name.includes('대체공휴일'))
+    .map(([d]) => d);
+  assert.deepEqual(subs2027, ['2027-02-09', '2027-05-03', '2027-07-19', '2027-08-16', '2027-10-04', '2027-10-11', '2027-12-27']);
+
   // 2029년 이후 표는 비어 있음
   assert.equal(holidayName('2029-01-01'), null);
   assert.equal(holidayName('2029-12-25'), null);

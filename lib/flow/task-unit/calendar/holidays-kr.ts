@@ -43,6 +43,7 @@ export const LUNAR_HOLIDAY_SEEDS: Readonly<Record<number, LunarHolidaySeed>> = {
 /** 확실한 선거일만 포함 (그 밖의 임시공휴일·미확정 선거일은 넣지 않음). */
 export const ELECTION_HOLIDAY_SEEDS: Readonly<Record<number, readonly ExtraHolidaySeed[]>> = {
   2026: [{ date: '2026-06-03', name: '전국동시지방선거' }],
+  2028: [{ date: '2028-04-12', name: '국회의원선거' }],
 };
 
 type HolidayBasis = 'solar' | 'lunar' | 'substitute' | 'election';
@@ -57,7 +58,8 @@ export type KoreanHolidayEntry = {
  * 한 해의 한국 공휴일 표를 대체공휴일 규칙까지 포함해 계산한다.
  * - 설날·추석 연휴: 일요일 또는 다른 공휴일과 겹치면 연휴 뒤 첫 평일이 대체공휴일.
  * - 어린이날: 토·일 또는 다른 공휴일과 겹치면 다음 평일이 대체공휴일.
- * - 삼일절·광복절·개천절·한글날·부처님오신날·성탄절: 토·일과 겹치면 다음 평일이 대체공휴일.
+ * - 삼일절·노동절·제헌절·광복절·개천절·한글날·부처님오신날·성탄절: 토·일과 겹치면 다음 평일이 대체공휴일.
+ *   (노동절 5/1·제헌절 7/17: 「관공서의 공휴일에 관한 규정」 개정령, 2026-05-01 시행)
  * - 신정·현충일: 대체공휴일 없음.
  */
 export function buildKoreanHolidaysForYear(
@@ -77,8 +79,10 @@ export function buildKoreanHolidaysForYear(
   const solarFixed: readonly [string, string, 'none' | 'weekend' | 'childrens'][] = [
     [`${y}-01-01`, '신정', 'none'],
     [`${y}-03-01`, '삼일절', 'weekend'],
+    [`${y}-05-01`, '노동절', 'weekend'],
     [`${y}-05-05`, '어린이날', 'childrens'],
     [`${y}-06-06`, '현충일', 'none'],
+    [`${y}-07-17`, '제헌절', 'weekend'],
     [`${y}-08-15`, '광복절', 'weekend'],
     [`${y}-10-03`, '개천절', 'weekend'],
     [`${y}-10-09`, '한글날', 'weekend'],
@@ -133,10 +137,12 @@ export function buildKoreanHolidaysForYear(
     addSubstitute(childrensDay);
   }
 
-  // 삼일절·광복절·개천절·한글날·부처님오신날·성탄절: 토·일과 겹치면 다음 평일
+  // 삼일절·노동절·제헌절·광복절·개천절·한글날·부처님오신날·성탄절: 토·일과 겹치면 다음 평일
   const weekendSubDates = [
     `${y}-03-01`,
+    `${y}-05-01`,
     lunar.buddha,
+    `${y}-07-17`,
     `${y}-08-15`,
     `${y}-10-03`,
     `${y}-10-09`,

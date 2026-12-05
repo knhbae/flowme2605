@@ -19,16 +19,24 @@ function jamo(character:string):string {
   return compound[modern]??modern;
 }
 function prepare(text:string) {return Array.from(text.normalize('NFC').toLowerCase().trim().replace(/\s+/gu,' '));}
+/** A text decomposed once for repeated searches: its letters as jamo and where each source letter starts. */
+export type SearchText = {full:string;starts:readonly number[]};
+export function searchText(text:string):SearchText {
+  const chunks=prepare(text).map(jamo),starts:number[]=[];
+  let offset=0;
+  for(const chunk of chunks){starts.push(offset);offset+=chunk.length;}
+  return {full:chunks.join(''),starts};
+}
+export function searchNeedle(query:string):string {return prepare(query).map(jamo).join('');}
+export function matchSearchText(needle:string,text:SearchText):boolean {
+  // Start at a source letter. A vowel or final consonant inside another syllable is not a word start.
+  if(!needle || text.full.indexOf(needle)<0)return false;
+  for(const offset of text.starts)if(text.full.startsWith(needle,offset))return true;
+  return false;
+}
 export function searchMatcher(query:string) {
-  const needle=prepare(query).map(jamo).join('');
-  return (text:string)=>{
-    if(!needle)return false;
-    const chunks=prepare(text).map(jamo), full=chunks.join('');
-    // Start at a source letter. A vowel or final consonant inside another syllable is not a word start.
-    let offset=0;
-    for(const chunk of chunks){if(full.startsWith(needle,offset))return true;offset+=chunk.length;}
-    return false;
-  };
+  const needle=searchNeedle(query);
+  return (text:string)=>!!needle && matchSearchText(needle,searchText(text));
 }
 export function searchRows(tasks:readonly TuTask[],folders:readonly TuFolder[],query:string):SearchHit[] {
   if(!query.trim())return [];
