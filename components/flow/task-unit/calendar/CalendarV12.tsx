@@ -8,7 +8,7 @@ import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { HOLIDAY_RANGE_LABEL, holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
 import {
   calendarDayEmpty, calendarDraftPending, calendarFolded, calendarSavedNotice, calendarWriteLabel, calendarWritePlaceholder, dayMark, periodLabels,
-  weekOf, yearMonthLabel, yearMonths,
+  weekOf, yearMonthLabel, yearMonths, type YearMonth,
 } from '../../../../lib/flow/task-unit/compute/calendar-v12';
 import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, rootCount, shiftMonth, type TaskBlocks }
   from '../../../../lib/flow/task-unit/compute/workspace';
@@ -36,6 +36,19 @@ function Keys() {
   return <ul className={cal.keys}>
     <li><i className={cal.dot}/>남은 일</li><li><em className={cal.check}>✓</em>다 끝냄</li>
     <li><i className={cal.dot} data-late="true"/>밀림</li><li><i className={cal.corner}/>마감</li></ul>;
+}
+
+/** A day's colour, the same for the month grid and the year tiles: 공휴일 and 일요일 red, 토요일 indigo. */
+export function calendarDayTone(date: string): 'hol' | 'sun' | 'sat' | undefined {
+  const wd = weekday(date);
+  return holidayName(date) ? 'hol' : wd === 7 ? 'sun' : wd === 6 ? 'sat' : undefined;
+}
+
+/** 년 보기 month tile's small calendar (next12 r1 FIX 1): one bar per day, edged in the month grid's day colour (no names, no
+ * numbers: the bars are 5px tall). */
+export function YearMini({ m }: { m: YearMonth }) {
+  return <span className={cal.mini} aria-hidden="true">{Array.from({ length: m.lead }, (_, i) => <i key={'x' + i} data-c="x"/>)}
+    {m.days.map((c, i) => <i key={i} data-c={c ?? undefined} data-day-tone={calendarDayTone(m.month + '-' + String(i + 1).padStart(2, '0'))}/>)}</span>;
 }
 
 export function CalendarV12({ day, today, select, tasks, folders, blocks, render, repeats, occurrences, hiddenFolders, store, onLabel }: Props) {
@@ -137,7 +150,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     const other = date.slice(0, 7) !== day.slice(0, 7);
     const wd = weekday(date);
     const holiday = other ? null : holidayName(date);
-    const tone = other ? undefined : holiday ? 'hol' : wd === 7 ? 'sun' : wd === 6 ? 'sat' : undefined;
+    const tone = other ? undefined : calendarDayTone(date);
     return <button type="button" key={date} data-tu-calendar-date={date} data-other={other} data-past={!other && date < today}
       data-we={wd >= 6} data-weekday={wd} data-day-tone={tone} data-holiday={holiday ? 'true' : undefined}
       aria-current={date === today ? 'date' : undefined} aria-pressed={day === date} tabIndex={day === date ? 0 : -1}
@@ -188,8 +201,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
           onClick={() => { select(m.current ? today : m.month + '-01'); setAnnual(false); }}>
           <strong>{Number(m.month.slice(5))}월</strong>
           <small>{label}{m.late > 0 && <>{label ? ' · ' : ''}<i>밀림 {m.late}</i></>}</small>
-          <span className={cal.mini} aria-hidden="true">{Array.from({ length: m.lead }, (_, i) => <i key={'x' + i} data-c="x"/>)}
-            {m.days.map((c, i) => <i key={i} data-c={c ?? undefined}/>)}</span>
+          <YearMini m={m} />
         </button>;
       })}</div>
       <ul className={cal.yearKeys} aria-label="년 보기 표시의 뜻"><li><i style={{ background: 'var(--v4-acc)' }}/>남은 일</li>

@@ -6,7 +6,7 @@
 // press only scans them.
 import { searchMatcher, searchRows, matchSearchText, searchNeedle, searchText, type DailyTarget, type SearchHit, type SearchText } from '../../../../lib/flow/task-unit/compute/search';
 import { mergeProgressNotes } from '../../../../lib/flow/task-unit/export/progress-notes';
-import type { RecordNote, TuDayMemo, TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import { occurrenceKey, type RecordNote, type TuDayMemo, type TuOccurrence, type TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuDayRecord, TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { lastOccurrence, nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import { repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -58,6 +58,10 @@ export function buildMemoIndex(data: MemoSearchData): MemoIndex {
     const root = task && !task.deleted_at ? rootOf(task, byId) : undefined;
     return task && root ? { task, root } : null;
   };
+  // r1 FIX 2c: a result that belongs to a task (그날 메모 · 기록 · 끝낼 때 한 줄) goes to where the task is now — its top
+  // task's day, or its 날짜 없음 group / folder — not to the day the note was written (that day stays in the detail).
+  const taskTarget = ({ task, root }: { task: TuTask; root: TuTask }): DailyTarget =>
+    ({ kind: 'task', id: task.id, day: root.do_date, unit: root.do_unit, folderId: root.folder_id });
   // 회차에서만 바꾼 제목: an occurrence keeps the series title in title_snapshot when it is finished, so only a different one counts.
   for (const occ of data.occurrences ?? []) {
     const repeat = liveRepeat(occ.repeat_id);
@@ -81,23 +85,28 @@ export function buildMemoIndex(data: MemoSearchData): MemoIndex {
   for (const record of liveRecords) {
     const place = record.memo?.trim() ? taskPlace(byId.get(record.task_id)) : null;
     if (!place || !record.memo) continue;
-    add(memos, record.memo, { target: { kind: 'task', id: place.task.id, day: record.day, unit: 'day', folderId: place.root.folder_id },
-      kind: 'task-day-memo', title: memoSnippet(record.memo), detail: memoDetail('task-day-memo', place.task.title, record.day),
+    add(memos, record.memo, { target: taskTarget(place), kind: 'task-day-memo', title: memoSnippet(record.memo), detail: memoDetail('task-day-memo', place.task.title, record.day),
       finished: place.task.status === 'done', skipped: place.task.status === 'skipped' });
   }
   memos.push(...occMemos);
   // 기록 · 끝낼 때 한 줄: the same merge as 내보내기 (old ext notes, then record_notes on top, deletions removing both).
-  for (const note of mergeProgressNotes({ dayRecords: liveRecords, occurrences: data.occurrences, recordNotes: data.notes }).values()) {
+  // 찾기 then leaves out (r1 FIX 2a) a deleted occurrence's notes, and (2b) a detached occurrence's note that its moved
+  // task carries with the same words (detachOps copies it), keeping the task's. 내보내기 is unchanged.
+  const merged = [...mergeProgressNotes({ dayRecords: liveRecords, occurrences: data.occurrences, recordNotes: data.notes }).values()];
+  const occurrenceAt = new Map((data.occurrences ?? []).map(o => [occurrenceKey(o.repeat_id, o.day), o]));
+  const taskNotes = new Set(merged.filter(n => n.target === 'task').map(n => n.id + '\n' + n.text));
+  for (const note of merged) {
     if (note.target === 'task') {
       const place = taskPlace(byId.get(note.id));
       if (!place) continue;
-      const { task, root } = place;
+      const { task } = place;
       const kind: MemoKind = note.feel || (task.status === 'done' && task.done_on === note.day) ? 'finish' : 'record';
-      add(memos, note.text, { target: { kind: 'task', id: task.id, day: root.do_date, unit: root.do_unit, folderId: root.folder_id }, kind,
+      add(memos, note.text, { target: taskTarget(place), kind,
         title: memoSnippet(note.text), detail: memoDetail(kind, task.title, note.day), finished: task.status === 'done', skipped: task.status === 'skipped' });
     } else {
-      const repeat = liveRepeat(note.id);
-      if (!repeat) continue;
+      const repeat = liveRepeat(note.id), occurrence = occurrenceAt.get(occurrenceKey(note.id, note.day));
+      if (!repeat || occurrence?.deleted_at) continue;
+      if (occurrence?.status === 'detached' && occurrence.detached_task_id && taskNotes.has(occurrence.detached_task_id + '\n' + note.text)) continue;
       const kind: MemoKind = note.feel ? 'finish' : 'record';
       add(memos, note.text, { target: { kind: 'repeat', id: repeat.id, day: note.day, unit: repeatUnit(repeat.rule), folderId: repeat.folder_id }, kind,
         title: memoSnippet(note.text), detail: memoDetail(kind, repeat.title, note.day), finished: false });

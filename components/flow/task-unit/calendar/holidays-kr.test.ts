@@ -338,6 +338,42 @@ test('CSS 크기 · 색 토큰 · 밝은/어두운 모드 4.5:1 이상 대비 �
   }
 });
 
+test('next12 r1 FIX 1: 년 보기 작은 달력도 월간 달력과 같은 색 — 공휴일·일요일 빨강, 토요일 파랑, 이름 없음', () => {
+  const { YearMini, calendarDayTone } = req('./CalendarV12') as typeof import('./CalendarV12');
+  const { yearMonths } = req('../../../../lib/flow/task-unit/compute/calendar-v12') as typeof import('../../../../lib/flow/task-unit/compute/calendar-v12');
+  const tones = (year: string, month: number) => {
+    const m = yearMonths(year, [], null, '2026-12-05')[month - 1];
+    const html = renderToStaticMarkup(React.createElement(YearMini, { m }));
+    const cells = [...html.matchAll(/<i([^>]*)><\/i>/g)].map(x => x[1]);
+    assert.equal(cells.length, m.lead + m.days.length);
+    return cells.slice(m.lead).map(attrs => /data-day-tone="(\w+)"/.exec(attrs)?.[1] ?? '');
+  };
+  const may26 = tones('2026', 5);
+  assert.deepEqual(may26.slice(0, 5), ['hol', 'sat', 'sun', '', 'hol'], '2026-05-01 노동절, 5/2 토, 5/3 일, 5/4, 5/5 어린이날');
+  assert.equal(may26[24], 'hol', '5/25 대체공휴일');
+  assert.equal(tones('2026', 7)[16], 'hol', '2026-07-17 제헌절');
+  const may27 = tones('2027', 5);
+  assert.deepEqual(may27.slice(0, 3), ['hol', 'sun', 'hol'], '2027-05-01(토) 노동절은 공휴일 색이 앞서고, 5/3 대체공휴일');
+  assert.equal(tones('2028', 4)[11], 'hol', '2028-04-12 국회의원선거');
+  assert.equal(tones('2029', 12)[24], '', '2029년 성탄절은 표 밖: 평일 색');
+  // The month grid and the year bars read one rule.
+  for (const date of ['2026-05-01', '2026-05-02', '2026-05-03', '2026-05-04', '2026-12-25']) {
+    const html = renderToStaticMarkup(React.createElement(CalendarV12, {
+      day: date, today: '2026-12-04', select: () => {}, tasks: [], folders: [], blocks: buildTaskBlocks([], []), repeats: [], occurrences: [],
+      store: { getTask: () => undefined } as unknown as TuStore, render: () => null,
+    }));
+    const cell = html.match(new RegExp('<button[^>]*data-tu-calendar-date="' + date + '"[^>]*>'))?.[0] ?? '';
+    assert.equal(/data-day-tone="(\w+)"/.exec(cell)?.[1], calendarDayTone(date), date);
+  }
+  // No holiday names in the tiles; the same tokens as the month grid's numbers.
+  const mini = renderToStaticMarkup(React.createElement(YearMini, { m: yearMonths('2026', [], null, '2026-12-05')[4] }));
+  assert.ok(!mini.includes('노동절') && !mini.includes('어린이날'));
+  const calCss = fs.readFileSync(path.join(__dirname, 'CalendarV12.module.css'), 'utf8');
+  assert.match(calCss, /\.mini i\[data-day-tone="sat"\] \{ box-shadow: inset 0 0 0 1px var\(--fc-indigo\); \}/);
+  assert.match(calCss, /\.mini i\[data-day-tone="sun"\],\s*\.mini i\[data-day-tone="hol"\] \{ box-shadow: inset 0 0 0 1px var\(--v4-red\); \}/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'CalendarV12.tsx'), 'utf8'), /<YearMini m=\{m\} \/>/, '년 보기 tiles use it');
+});
+
 test('reset lunar converter for other test files in the same process', () => {
   setLunarConverter(null);
 });

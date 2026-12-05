@@ -103,6 +103,63 @@ test('찾기: 메모 색인은 한 번 만들어 글자마다 다시 쓴다 (같
   assert.equal(index.memos.filter(e => e.hit.kind === 'task-day-memo').length, 1, 'the deleted day record is not indexed');
 });
 
+test('r1 FIX 2a·2b: 지운 회차의 기록은 없고, 떼어낸 회차와 옮겨진 할 일이 같은 기록이면 할 일 쪽 하나만 (내보내기는 그대로)', () => {
+  const t9 = task('t9', '물 마시기', { do_date: '2026-12-06' });
+  const fixData = {
+    ...data,
+    tasks: [...tasks, t9],
+    repeats: [...repeats, repeat('r2', '물 마시기')],
+    occurrences: [...occurrences,
+      occ('r2', '2026-12-02', { deleted_at: '2026-12-02T09:00:00Z', ext: { rec_values: { note: '유령삭제회차레거시' } } }),
+      occ('r2', '2026-12-01', { deleted_at: '2026-12-01T09:00:00Z' }),
+      occ('r2', '2026-12-03', { status: 'detached', detached_task_id: 't9', ext: { rec_values: { note: '분리기록중복검증' } } }),
+      occ('r2', '2026-11-29', { status: 'detached', detached_task_id: 't9', ext: { rec_values: { note: '분리 뒤 할 일엔 없는 기록' } } }),
+    ],
+    notes: [...notes,
+      note('repeat', 'r2', '2026-12-01', { note: '유령삭제회차새기록' }),
+      note('task', 't9', '2026-12-03', { note: '분리기록중복검증' }),
+    ],
+  };
+  const hits = (query: string) => sheetSearch(query, fixData);
+  assert.deepEqual(hits('유령삭제'), [], 'a deleted occurrence: neither its old ext note nor its record_notes row');
+  const dup = hits('분리기록중복검증');
+  assert.deepEqual(dup.map(h => [h.kind, h.title, h.detail]), [['record', '분리기록중복검증', '기록 · 물 마시기 · 12/3']], 'one result');
+  assert.deepEqual(dup[0].target, { kind: 'task', id: 't9', day: '2026-12-06', unit: 'day', folderId: 'f1' }, 'the moved task\'s');
+  assert.equal(hits('분리 뒤').length, 1, 'a detached occurrence\'s note the task does not carry is still found');
+  // 내보내기 keeps every merged note, as before.
+  const exported = progressNotesForText({ tasks: fixData.tasks, folders: [], dayRecords, repeats: fixData.repeats, occurrences: fixData.occurrences, recordNotes: fixData.notes });
+  assert.equal(exported.filter(n => n.text === '유령삭제회차레거시').length, 1);
+  assert.equal(exported.filter(n => n.text === '분리기록중복검증').length, 2);
+});
+
+test('r1 FIX 2c: 할 일에 딸린 결과는 그 할 일이 지금 있는 자리로 (날짜는 둘째 줄에 그대로), 하루 메모·회차는 그날', () => {
+  const t5 = task('t5', '이사 준비', { do_date: '2026-12-06' });
+  const t6 = task('t6', '짐 싸기', { parent_id: 't5', do_date: null, do_unit: 'none' });
+  const t7 = task('t7', '언젠가 할 일', { do_date: null, do_unit: 'none', folder_id: 'f3' });
+  const t8 = task('t8', '끝난 일', { do_date: '2026-12-01', status: 'done', done_on: '2026-12-03' });
+  const placeData = {
+    ...data,
+    tasks: [t5, t6, t7, t8],
+    dayRecords: [record('t5', '2026-12-03', { memo: '그날메모 상자 열 개' }), record('t7', '2026-12-02', { memo: '날짜없는 메모장' }),
+      record('t5', '2026-12-02', { ext: { rec_values: { note: '옛기록 테이프' } } })],
+    notes: [note('task', 't6', '2026-12-01', { note: '하위기록 책장' }), note('task', 't8', '2026-12-03', { note: '끝한줄 정리 끝' })],
+  };
+  const one = (query: string) => { const found = sheetSearch(query, placeData); assert.equal(found.length, 1, query); return found[0]; };
+  const dayMemoHit = one('그날메모');
+  assert.deepEqual(dayMemoHit.target, { kind: 'task', id: 't5', day: '2026-12-06', unit: 'day', folderId: 'f1' }, '그날 메모 → 12/6, not 12/3');
+  assert.equal(dayMemoHit.detail, '그날 메모 · 이사 준비 · 12/3', 'the written day stays in the second line');
+  assert.equal(one('옛기록').target.day, '2026-12-06', '옛 기록 too');
+  assert.deepEqual(one('하위기록').target, { kind: 'task', id: 't6', day: '2026-12-06', unit: 'day', folderId: 'f1' }, 'a sub-task: its top task\'s day');
+  assert.deepEqual(one('날짜없는').target, { kind: 'task', id: 't7', day: null, unit: 'none', folderId: 'f3' }, 'no date: as before');
+  const finish = one('끝한줄');
+  assert.equal(finish.kind, 'finish');
+  assert.equal(finish.target.day, '2026-12-01', '끝낼 때 한 줄: the task\'s own day');
+  // 하루 메모 and a repeat's occurrence keep their day.
+  assert.equal(sheetSearch('반납일', placeData)[0].target.day, '2026-12-01');
+  assert.equal(sheetSearch('무릎', placeData)[0].target.day, '2026-12-01');
+  assert.equal(sheetSearch('두 바퀴', placeData)[0].target.day, '2026-11-30');
+});
+
 test('하루 메모 결과: 대상은 그 메모, 선택자는 그날 줄·지난 날 메모 줄까지 찾는다', () => {
   Object.assign(globalThis, { CSS: { escape: (s: string) => s } });
   const hit = sheetSearch('반납일', data)[0];
