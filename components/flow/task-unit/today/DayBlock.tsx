@@ -54,7 +54,9 @@ export type BlockOptions = {
     /** Optional keyboard-nav attributes applied to the block header button (period write rows). */
     nav?:{stop:string;id:string;target?:string;collapsible?:string;section?:boolean};
     /** 폰 달력 (12/2): the head is words only (pressing it opens no keyboard) and this sits at its right (the '+' to write). */
-    headAction?:React.ReactNode};
+    headAction?:React.ReactNode;
+    /** 머리 3단계 v2 (12/5): a block under 다가오는 일 (or in a fold row) has no folder heads; each row shows its folder beside its time. */
+    flatFolders?:boolean};
   /** calendar-v1 K2: a past day's write line makes its task done on that day (as the past view's list does). */
   createDone?:string;
   /** 폰 달력 (12/2): the words of this block's own write line ('+ 12월 5일에 할 일 쓰기'). */
@@ -253,7 +255,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;
   }
-  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[]) {
+  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: string) {
     const roots: string[] = [];
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
@@ -265,7 +267,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
-      beforeBlank={beforeBlank} mixedItems={mixedItems} onEditing={id => editing(id, base)} renderAfter={id => {
+      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => {
         const childIds = childrenMap.get(id) ?? [];
         const adding = menuBlock===instance && childOf===id;
         const childPlace = {...base, parent_id:id};
@@ -278,11 +280,11 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         </>;
       }} />;
   }
-  function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank) {
+  function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank, lineTag?: string) {
     const base = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};
     const place = unit==='day' && doTime ? {...base, do_time:doTime} : base;
     return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={folderId??''} data-tu-parent-id="">
-      {renderLineList(lines, base, place, beforeBlank, blank)}</div>;
+      {renderLineList(lines, base, place, beforeBlank, blank, undefined, undefined, lineTag)}</div>;
   }
 
   const dayName=heading ?? groupTitle(unit,date);
@@ -342,7 +344,14 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const rows=repeatsByFolder.get(id)??[];rows.push(row);repeatsByFolder.set(id,rows);
   }
   if(v4?.writeFolder&&!groupFolders.some(g=>g.folder.id===v4.writeFolder)){const folder=store.getFolders().find(f=>f.id===v4.writeFolder&&!f.deleted_at);if(folder)groupFolders.push({folder,lines:[]});}
-  const groups = groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
+  // 머리 3단계 v2 (12/5): 다가오는 일 has the date as its group, so a folder adds no head there: its rows say '10:00 · FM'.
+  const flatGroups = v4?.flatFolders ? groupFolders.map(({folder,lines}) => {
+    const folderReps=repeatsByFolder.get(folder.id)??[];
+    const blank=v4.writeFolder===folder.id;
+    const repNodes=folderReps.map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>);
+    return <div key={folder.id} data-v4-folder-flat={folder.id}>{group(lines, folder.id, repNodes.length?repNodes:undefined, blank, folder.title)}</div>;
+  }) : null;
+  const groups = flatGroups ?? groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
     <div className={styles.groupHead} data-tu-folder-target={folder.id}>{preview && folderMove && showGroupMove && !store.readOnly
       ?<h3><button type="button" className={d4.folderHead} aria-haspopup="dialog" data-v4-folder-head="" aria-label={folder.title+' 폴더 메뉴'}
         onClick={()=>folderMove({id:folder.id,title:folder.title},lines.filter(line=>!line.depth && line.task.status==='open').map(line=>line.task.id),date)}>
@@ -365,8 +374,8 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     {beforeRows}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}
     {folded && doneCount>0 && !hideDone && <div className={v4!.foldClass} data-open={doneOpen||undefined}>
-      <button type="button" aria-expanded={doneOpen} onClick={()=>setDoneOpen(!doneOpen)}>
-        <span aria-hidden="true">✓</span><span>끝낸 일 {doneCount}</span><span aria-hidden="true">{doneOpen?'접기 ▴':'▾'}</span></button>
+      <button type="button" aria-expanded={doneOpen} aria-label={'끝낸 일 '+doneCount+(doneOpen?' 접기':' 펼치기')} onClick={()=>setDoneOpen(!doneOpen)}>
+        <span>끝낸 일 {doneCount}</span><span aria-hidden="true">{doneOpen?'⌄':'›'}</span></button>
       {doneOpen && <>{folded.unfiled.done.length>0 && group(folded.unfiled.done, scope, undefined, false)}
         {folded.folders.filter(g=>g.done.length).map(g=><div key={g.folder.id}>{group(g.done, g.folder.id, undefined, false)}</div>)}</>}
     </div>}

@@ -78,12 +78,14 @@ export type LineActions = {
   menu(id: string): void;
   closeMemo(id: string): void;
 };
-export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder}: {
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder, tag}: {
   id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
   /** 줄 쓰기 v2.1: the task right above in the same list, how a new line starts, and whether the list is a sub-task list. */
   above?: string | null; startKind?: StartKind; nested?: boolean;
   /** 폰 달력 (12/2): the write line's words with its date ('+ 12월 5일에 할 일 쓰기'); default '할 일 쓰기'. */
   blankPlaceholder?: string;
+  /** 머리 3단계 v2 (다가오는 일): the folder name beside the time ('10:00 · FM'), as the list there has no folder heads. */
+  tag?: string;
 }) {
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
@@ -299,6 +301,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     : (props.do_time ? props.do_time.slice(0, 5) : null);
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{timeText}</button> : null;
+  const tagged=!!tag && !!row && !props.parent_id;
   const status=preview && row ? rowEndStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   // v1.4 '오늘 마감' / '곧 마감 · N일 남음' (due-status dueSoonStatus): due today or within DUE_SOON_DAYS. v14Today is set
   // only when due_date is a date.
@@ -343,12 +346,12 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
+    <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton || tagged ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
       {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
-      {preview ? <div className={v4.titleCol + (timeButton ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
-        {timeButton && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}</div>}
+      {preview ? <div className={v4.titleCol + (timeButton || tagged ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
+        {(timeButton || tagged) && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}{tagged && <span data-v4-folder-tag="">{timeButton ? ' · ' : ''}{tag}</span>}</div>}
         {titleField}
       </div> : titleField}
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}

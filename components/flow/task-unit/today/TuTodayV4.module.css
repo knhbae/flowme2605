@@ -182,13 +182,12 @@
 .gl .perWrite { font-size: 13px; font-weight: 600; color: var(--v4-ink3); }
 .perx .section :global([data-tu-place]) > div { padding-inline: 0 2px; }
 
-/* done fold */
+/* done fold of a later day or a period (머리 3단계 v2: a level-3 fold row '끝낸 일 1 ›', no ✓ badge, no '접기 ▴') */
 .donef { margin-block-start: 2px; }
-.donef > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 16px; font-size: 13px; color: var(--v4-ink2); text-align: start; }
-.donef > button > span:first-child { width: 22px; height: 22px; border-radius: 50%; background: var(--v4-flow-bg); color: var(--v4-flow-ink);
-  display: grid; place-items: center; font-size: 12px; font-weight: 700; flex: none; }
-.donef > button > span:last-child { margin-inline-start: auto; color: var(--v4-ink3); font-size: 13px; }
-.donef[data-open] > button > span:last-child { color: var(--v4-accd); font-weight: 600; }
+.donef > button { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 64px); min-height: 36px; margin: 0 16px 0 48px; padding: 0;
+  border-block-end: 1px solid var(--v4-line); font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v4-ink2); text-align: start; box-sizing: border-box; }
+.donef > button::after { content: ""; position: absolute; inset: -4px 0; }
+.donef > button > span:last-child { margin-inline-start: auto; width: 16px; flex: none; text-align: center; color: var(--v4-more); font-size: 16px; line-height: 16px; }
 
 /* + button */
 .fab { position: fixed; right: 18px; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 16; width: 58px; height: 58px; border-radius: 50%;
@@ -989,7 +988,7 @@
 .dayGo { margin-inline-start: auto; padding-inline-start: 8px; font-size: 18px; color: var(--v4-ink3); }
 .root .dhGo > button { display: flex; align-items: center; }
 .root .wkQuiet { min-height: 44px; margin: 8px 16px; padding: 0 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); }
-.ogSec { margin-top: 8px; }
+.ogSec { margin-top: 0; }
 .ogHead { display: flex; align-items: center; gap: 4px; }
 .ogHead svg { width: 16px; height: 16px; fill: none; stroke: var(--v4-flow); stroke-width: 2; }
 .ogHead b { font-weight: 600; }
@@ -1047,3 +1046,47 @@
   border: 0; border-radius: var(--v4-r-md); background: var(--v4-field); color: var(--v4-ink2); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
 .root .pastPause b { color: var(--v4-ink); font-weight: 600; }
 .root .pastPause:active { background: var(--v4-press); }
+
+/* ---------- 머리 3단계 v2 (12/5, today-headers-v2): 1 구역 (하는 중 / 끝낸 일 / 다가오는 일) · 2 묶음 (폴더 · 날짜) ·
+   3 접기 줄. 머리에 그림 · '접기 ▴' · ▾ 없음, 오른쪽 끝에 › (닫힘) / ⌄ (열림) 하나. 위에 붙는 머리는 1단계뿐. ---------- */
+.root .s1 { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; margin: 8px 0 0; padding: 12px 16px 4px;
+  border: 0; border-block-start: 1px solid var(--v4-line); border-radius: 0; background: var(--v4-bg); box-sizing: border-box;
+  font-size: 15px; line-height: 22px; font-weight: 700; color: var(--v4-ink); text-align: start; }
+.root :global([data-tu-scroll="days"]) .s1 { position: sticky; top: 0; z-index: 3; }
+.root button.s1:active { background: var(--v4-press); }
+.root .s1 .n { font-weight: 500; color: var(--v4-ink3); }
+.n { font-weight: 400; color: var(--v4-ink3); }
+.chev { margin-inline-start: auto; width: 16px; flex: none; text-align: center; font-size: 16px; line-height: 16px; font-weight: 400; color: var(--v4-more); }
+.root .navHint + .chev { margin-inline-start: 6px; }
+/* 2 묶음 · 폴더: 13/18 600 ink2, 위 8px (구역 첫 줄이면 2px), 높이 32px, 누르는 곳 44px. 누르면 접고 펼침 (폴더 메뉴는 폴더 탭에만). */
+.root .section :global(section[data-v4-group]) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; }
+.root .section :global(section[data-v4-group] > [data-tu-folder-target]),
+.root .section :global(section[data-v4-group] > [data-v4-group-head]) { display: block; min-height: 0; padding: 0; }
+.root .section :global(section[data-v4-group] h3) { display: block; margin: 0; font: inherit; color: inherit; }
+.root .section :global(section[data-v4-group] h3)::before { content: none; display: none; }
+.root .section :global(section[data-v4-group]) .s2 { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px;
+  margin: 0; padding: 8px 16px 0; border: 0; border-radius: 0; background: none; box-sizing: border-box;
+  font-size: 13px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); text-align: start; }
+.root .section :global(section[data-v4-group]) .s2::after { content: ""; position: absolute; inset: -6px 0; }
+.root .section > :global(section[data-v4-group]:first-child) .s2 { padding-top: 2px; }
+.root .section :global(section[data-v4-group]) .s2:active { background: var(--v4-press); }
+.root .section :global(section[data-v4-group]) .s2 small { font-size: 13px; font-weight: 400; color: var(--v4-ink3); }
+/* 2 묶음 · 날짜 (다가오는 일): 14/20 700 ink, 위 16px, 높이 40px, 토 · 일 색 없음, 위에 붙지 않음. 꼬리표 칩 · 숫자 · › 없음. */
+.root :global([data-tu-scroll="days"]) .section > h2.dh { position: static; top: auto; z-index: auto; border-block-start: 0; background: none; }
+.root :global([data-tu-scroll="days"]) .section > h2.dh > button { gap: 0 4px; min-height: 40px; padding: 16px 16px 0; background: none;
+  font-size: 14px; line-height: 20px; font-weight: 700; color: var(--v4-ink); }
+.root :global([data-tu-scroll="days"]) .dh :is(.dn, .wd, .dm) { font-size: inherit; line-height: inherit; font-weight: inherit; letter-spacing: 0; color: inherit; }
+.root :global([data-tu-scroll="days"]) .dh .meta { display: none; }
+/* 3 접기 줄: 바탕 없음, 아래 1px 선, 높이 36px, 13/18 500 ink2, 숫자 400 ink3, 제목 세로선에서 시작, 누르는 곳 44px. */
+.root .f3 { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 64px); height: auto; min-height: 36px; max-height: none;
+  margin: 0 16px 0 48px; padding: 0; border: 0; border-block-end: 1px solid var(--v4-line); border-radius: 0; background: none; box-sizing: border-box;
+  font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v4-ink2); text-align: start; }
+.root .f3::after { content: ""; position: absolute; inset: -4px 0; }
+.root .f3:active { background: var(--v4-press); }
+.root .f3 .n { font-weight: 400; color: var(--v4-ink3); }
+.root .f3 small { font-size: 12px; font-weight: 400; color: var(--v4-ink3); }
+/* An opened fold row's body (기간 할 일, a month) has no box around it. */
+.root .perx.f3Body, .root .bucketBody.f3Body { margin: 0; padding: 0 0 4px; border: 0; border-radius: 0; background: none; }
+.root .bucketWrap.f3Wrap { margin: 0; }
+/* '어제 못 한 일' 상자 아래는 1px 선 하나. */
+.askSep { height: 1px; margin: 0 16px 4px; background: var(--v4-line); }

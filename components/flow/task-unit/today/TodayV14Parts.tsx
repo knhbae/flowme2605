@@ -16,9 +16,10 @@ import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/t
 import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
-import { FolderIcon, folderColors } from '../folders/FolderIcon';
+import { folderColors } from '../folders/FolderIcon';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import v4 from './TuTodayV4.module.css';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import {
   classifyOverdueAndDueWaiting,
@@ -66,25 +67,21 @@ export function TodayFolderFoldRow({
   open: boolean;
   onToggle: () => void;
 }) {
+  // 머리 3단계 v2 (12/5): a level-3 fold row under the folder head ('15개 더 ›' / '15개 ⌄'): no folder picture, no box,
+  // no preview words; the folder's name is in the head above it.
   return (
-    <div
-      className={s.fgl + (open ? ' ' + s.fglOpen : '')}
-      data-v14-today-folder-fold={folder.id}
-      data-v14-fold-open={open ? 'true' : 'false'}
-    >
-      <FolderIcon icon={folder.icon ?? 'folder'} color={folder.color} size={22} />
-      <div className={s.fglTx}>
-        <b>{folder.title}</b> · {open ? `${count}개` : `${count}개 더`}
-        {!open && <small>{preview}</small>}
-      </div>
+    <div data-v14-today-folder-fold={folder.id} data-v14-fold-open={open ? 'true' : 'false'}>
       <button
         type="button"
-        className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
+        className={v4.f3}
         aria-expanded={open}
+        aria-label={`${folder.title} ${open ? `${count}개 접기` : `${count}개 더 펼치기`}`}
+        title={open ? undefined : preview}
         data-v14-today-folder-toggle={folder.id}
         onClick={onToggle}
       >
-        {open ? '접기' : '펼치기'}
+        <span>{open ? `${count}개` : `${count}개 더`}</span>
+        <span className={v4.chev} aria-hidden="true">{open ? '⌄' : '›'}</span>
       </button>
     </div>
   );
@@ -299,6 +296,7 @@ export function YesterdayAsk({
   }
 
   return (
+    <>
     <section className={s.ask} aria-label={`어제 못 한 일 ${entries.length}`} data-v14-yesterday-ask={entries.length}>
       <div className={s.askHead}>
         <b>{`어제 못 한 일 ${entries.length}`}</b>
@@ -378,6 +376,9 @@ export function YesterdayAsk({
       })}
       <p className={s.askFoot}>오늘만 물어요. 그냥 두면 내일부터 &apos;밀린 일&apos;에만 있어요</p>
     </section>
+    {/* 머리 3단계 v2 (12/5): today's rows start under one 1px line, with no '오늘 할 일' head. */}
+    <div className={v4.askSep} data-v14-ask-sep="" aria-hidden="true" />
+    </>
   );
 }
 
@@ -549,22 +550,19 @@ export function DueWaitingFold({
 
   return (
     <section aria-label="마감 남은 일" data-v14-due-waiting={dueWaiting.length}>
-      <div className={s.fgl + (open ? ' ' + s.fglOpen : '')}>
-        <V14Icon name="clock" />
-        <div className={s.fglTx}>
-          <b>마감 남은 일</b> · {dueWaiting.length}개
-          {!open && <small>{preview}</small>}
-        </div>
-        <button
-          type="button"
-          className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
-          aria-expanded={open}
-          data-v14-due-waiting-toggle=""
-          onClick={() => setOpen(o => !o)}
-        >
-          {open ? '접기' : '펼치기'}
-        </button>
-      </div>
+      {/* 머리 3단계 v2 (12/5): a level-3 fold row '마감 남은 일 · 1 ›' (no clock picture, no box, no [펼치기] button). */}
+      <button
+        type="button"
+        className={v4.f3}
+        aria-expanded={open}
+        aria-label={`마감 남은 일 ${dueWaiting.length}개 ${open ? '접기' : '펼치기'}`}
+        title={open ? undefined : preview}
+        data-v14-due-waiting-toggle=""
+        onClick={() => setOpen(o => !o)}
+      >
+        <span>마감 남은 일 · </span><span className={v4.n}>{dueWaiting.length}</span>
+        <span className={v4.chev} aria-hidden="true">{open ? '⌄' : '›'}</span>
+      </button>
       {open &&
         dueWaiting.map(t => {
           const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;

@@ -16,6 +16,7 @@ import {
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { arrowKey } from '../line/line-arrows';
+import type { RenderBlock } from './DayBlock';
 import { computeVisibleBand } from './reveal';
 
 const req = createRequire(__filename);
@@ -283,7 +284,8 @@ test('5. Tablet landscape (1024x768 touch): "이번 달 안에" path stays unobs
   };
   const blocks = buildTaskBlocks([task], [], today);
   const storeStub = { readOnly: false, getFolders: () => [], getTasks: () => [task], getDayRecords: () => [], getRepeats: () => [], getOccurrences: () => [] };
-  const renderBlock = () => React.createElement('section', { store: storeStub } as Record<string, unknown>);
+  // 머리 3단계 v2: today's period rows sit in today's block (beforeDone).
+  const renderBlock: RenderBlock = (_block, options = {}) => React.createElement('section', { store: storeStub } as Record<string, unknown>, options.v4?.beforeDone ?? null);
 
   // Empty period row on wide keeps the single 이번 주 안에 button (no extra '+ 이번 달 안에' button)
   const wideHtml = renderToStaticMarkup(React.createElement(V4Days, {

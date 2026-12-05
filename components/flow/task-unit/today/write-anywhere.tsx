@@ -57,7 +57,9 @@ export function isFuzzedTextareaHit(field: HTMLTextAreaElement, clientY: number)
   return clientY < box.top || clientY > box.bottom;
 }
 
-const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page], [data-v4-ongoing-group]';
+const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page], [data-v4-ongoing-group], [data-v4-row="periods"]';
+/** 머리 3단계 v2 (12/5): today's section also holds its done fold and the period fold row (with its own blocks); their rows are not today's gaps. */
+const NOT_TODAY_ROWS = '[data-v4-today-done], [data-v4-row="periods"]';
 
 function isEditableNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
@@ -91,7 +93,7 @@ function isNodeInsidePop(node: unknown, popBox: HTMLElement | null): boolean {
 function measure(day: Element): WaLayout {
   const lines: WaLine[] = [];
   for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line], [data-v4-repeat-row]')) {
-    if (!el.getClientRects().length || el.closest('[data-v4-today-done]')) continue;
+    if (!el.getClientRects().length || el.closest(NOT_TODAY_ROWS)) continue;
     if (el.hasAttribute('data-v4-repeat-row')) {
       const field = el.querySelector<HTMLTextAreaElement>('textarea[data-v4-repeat-title]');
       if (!field) continue;
@@ -132,7 +134,7 @@ function measure(day: Element): WaLayout {
     return { id: section.dataset.tuFolder!, headTop: r.top, headBottom: r.bottom };
   });
   const repeatBands = [...day.querySelectorAll<HTMLElement>('[data-v4-repeat-band]')].flatMap(el => {
-    if (!el.getClientRects().length || el.closest('[data-v4-today-done]')) return [];
+    if (!el.getClientRects().length || el.closest(NOT_TODAY_ROWS)) return [];
     const r = el.getBoundingClientRect();
     if (!r.height) return [];
     return [{ folder: el.dataset.v4RepeatBandFolder || null, top: r.top, bottom: r.bottom }];
@@ -150,11 +152,11 @@ type Row = { inkTop: number; inkBottom: number; boxTop: number; boxBottom: numbe
 function rowsOf(day: Element): Row[] {
   const rows: Row[] = [];
   const box = (el: Element) => { const r = el.getBoundingClientRect(); return { inkTop: r.top, inkBottom: r.bottom, boxTop: r.top, boxBottom: r.bottom }; };
-  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], [data-v4-ongoing-group], section[data-tu-folder] [data-tu-folder-target], [data-v4-unfiled-head]')) {
+  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], [data-v4-ongoing-group], section[data-tu-folder] [data-tu-folder-target], [data-v4-unfiled-head], [data-v4-row="periods"], [data-v14-due-waiting], [data-v14-missed-repeats]')) {
     if (el.getClientRects().length) rows.push(box(el));
   }
   for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line], [data-v4-repeat-row]')) {
-    if (!el.getClientRects().length || el.closest('[data-v4-today-done]')) continue;
+    if (!el.getClientRects().length || el.closest(NOT_TODAY_ROWS)) continue;
     if (el.hasAttribute('data-v4-repeat-row')) {
       const field = el.querySelector<HTMLTextAreaElement>('textarea[data-v4-repeat-title]');
       if (!field) continue;

@@ -9,7 +9,7 @@ import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } 
 import { ownDatedSubtasks } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated-root';
-import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { pastDoneCount, todayTopLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, foldDueTasks, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, weekDueTasks, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -636,6 +636,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           tab==='folders' && noDate?<><button type="button" className={v4.back} data-v4-nodate-back="" onClick={closeNoDate}>‹ 폴더</button><span className={v4.title+' '+d4.title+' '+v4.noDateTitle} data-v4-nodate-title="">날짜 없는 일</span></>:
           <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='calendar' && calendarLabel && <span className={v4.mon} title={calendarLabel}>· {calendarLabel}</span>}
+          {/* 머리 3단계 v2 (12/5, 장면 ③): '오늘 · 12월 5일 (토)' — the list below has no '오늘' head of its own. */}
+          {tab==='today' && !dayScreen && <span className={v4.mon} data-v4-today-date="">· {todayTopLabel(today)}</span>}
           {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div>
             {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}

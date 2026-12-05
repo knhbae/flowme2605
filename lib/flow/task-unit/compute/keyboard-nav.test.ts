@@ -163,6 +163,8 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
         : null,
       roots.map(t => React.createElement('textarea', { key: t, 'data-tu-title': t, defaultValue: t })),
       options.showBlank ? React.createElement('textarea', { 'data-tu-blank': 'true' }) : null,
+      // 머리 3단계 v2: today's period fold row sits in today's block (beforeDone).
+      options.v4?.beforeDone ?? null,
     );
   };
 
@@ -379,7 +381,9 @@ test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops eve
   const store = makeStore(emptyTasks);
   const blocks = buildTaskBlocks(emptyTasks, [], TODAY);
   const renderBlock = (block: Parameters<React.ComponentProps<typeof V4Days>['render']>[0], options: Parameters<React.ComponentProps<typeof V4Days>['render']>[1] = {}) =>
-    React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), className: options.v4?.sectionClass, store } as Record<string, unknown>);
+    // 머리 3단계 v2: today's period rows sit in today's block (beforeDone).
+    React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), className: options.v4?.sectionClass, store } as Record<string, unknown>,
+      options.v4?.beforeDone ?? null);
 
   // Pure layout stop model includes both empty week stops on wide & phone
   for (const phone of [false, true]) {

@@ -31,9 +31,12 @@ test('반복 띠는 좌표 없이도 날짜와 폴더를 찾아 그 쓰기 줄�
   assert.ok(bandClick.includes("else writeNoFolder('day/' + bandDay, null)"));
   assert.ok(bandClick.includes('return;'), 'the band does not fall through to the gap choices');
   const days = read('V4Days.tsx');
+  // 머리 3단계 v2: both find the line through ownBlank (today's block now holds the period rows' own blocks).
+  const own = days.slice(days.indexOf('function ownBlank('), days.indexOf('function write('));
+  assert.ok(own.includes('textarea[data-tu-blank="true"]') && own.includes("closest('[data-tu-v4-block]') === el"));
   for (const [start, end] of [['function write(', 'const writeRef'], ['function writeIn(', 'const tailShown']]) {
     const write = days.slice(days.indexOf(start), days.indexOf(end));
-    assert.ok(write.includes('textarea[data-tu-blank="true"]'));
+    assert.ok(write.includes('ownBlank(key'));
     assert.ok(write.includes('t.focus({ preventScroll: true })'));
   }
 });

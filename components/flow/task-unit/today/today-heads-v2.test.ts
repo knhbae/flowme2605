@@ -1,0 +1,368 @@
+// 머리 3단계 v2 (12/5, mockup today-headers-v2): level 1 sections (하는 중 / 끝낸 일 / 다가오는 일), level 2 groups
+// (folder · date), level 3 fold rows. SSR checks of each level's words and attributes, the folder fold toggle, the missing
+// first-section head, and the folder words beside the time under 다가오는 일.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { BlockOptions, RenderBlock } from './DayBlock';
+
+// Node's static React renderer has no browser stylesheet loader.
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+
+const { V4Days } = req('./V4Days') as typeof import('./V4Days');
+const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
+const { PreviewContext, loadV4Parts } = req('./preview-context') as typeof import('./preview-context');
+const { readFoldedFolders, toggleFoldedFolder, FOLDED_FOLDERS_KEY } = req('./folder-fold') as typeof import('./folder-fold');
+const { UNFILED_FOLD_KEY } = req('./TodayInlineBlock') as typeof import('./TodayInlineBlock');
+
+const TODAY = '2026-12-05'; // 토
+const TOMORROW = '2026-12-06'; // 일
+const MONDAY = '2026-12-07';
+
+const mkTask = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: null, title, sort_key: 'm' + id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 0,
+  done_on: null, due_date: null, wait_since: null, first_date: null, postpone_count: 0,
+  moved_by_hand: false, notify_off: false, repeat_from: null, origin: null, own_values: {},
+  seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  ...over,
+});
+
+const mkFolder = (id: string, title: string, sortKey: string): TuFolder => ({
+  id, title, icon: null, color: null, end_date: null, parent_id: null, pinned: false, closed_on: null, source: null,
+  sort_key: sortKey, seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+  deleted_at: null, delete_batch: null, ext: {}, groups: {},
+});
+
+function makeStore(tasks: TuTask[], folders: TuFolder[] = []): TuStore {
+  return {
+    deviceId: 'dev-test',
+    readOnly: false,
+    subscribe: () => () => {},
+    subscribeStatus: () => () => {},
+    getTasks: () => tasks,
+    getTask: (id: string) => tasks.find(t => t.id === id),
+    getFolders: () => folders,
+    getFolder: (id: string) => folders.find(f => f.id === id),
+    getRepeats: () => [],
+    getOccurrences: () => [],
+    getDayMemos: () => [],
+    getDayRecords: () => [],
+    getConflicts: () => [],
+    getHeld: () => [],
+    getSyncNotice: () => null,
+    getStatus: () => ({ state: 'saved', pending: 0, held: 0, lastSavedAt: null }),
+    peekUndo: () => null,
+    commitOps: async () => {},
+    undo: async () => {},
+    setDone: async () => {},
+  } as unknown as TuStore;
+}
+
+function memStorage(init: Record<string, string> = {}): Storage {
+  const m = new Map(Object.entries(init));
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => { m.set(k, String(v)); },
+    removeItem: (k: string) => { m.delete(k); },
+    clear: () => m.clear(),
+    key: (i: number) => [...m.keys()][i] ?? null,
+    get length() { return m.size; },
+  };
+}
+
+/** Renders with this storage as the page's localStorage (the folder fold reads it on mount). */
+function withLocalStorage<T>(storage: Storage, fn: () => T): T {
+  const g = globalThis as { localStorage?: unknown };
+  const was = g.localStorage;
+  g.localStorage = storage;
+  try { return fn(); } finally { g.localStorage = was; }
+}
+
+/** The opening tag and body of the first button carrying this attribute. */
+function buttonWith(html: string, attr: string): string {
+  const at = html.indexOf(attr);
+  assert.ok(at >= 0, 'missing ' + attr);
+  const start = html.lastIndexOf('<button', at);
+  const end = html.indexOf('</button>', at);
+  return html.slice(start, end + '</button>'.length);
+}
+
+// ---------- V4Days: level 1 heads, no head on the first section, date heads, flat folders below today ----------
+
+type Call = { key: string; options: BlockOptions };
+// V4Days reads its store from a probe render's element props, as the real DayBlock element carries it.
+const capture = (calls: Call[], store: TuStore): RenderBlock => (block, options = {}) => {
+  const key = (block.unit ?? 'day') + '/' + (block.date ?? '');
+  if (options.v4) calls.push({ key, options });
+  return React.createElement('section', { 'data-test-block': key, store } as Record<string, unknown>,
+    options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
+    block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+    options.v4?.beforeDone ?? null,
+  );
+};
+
+function renderDays(tasks: TuTask[], phone: boolean) {
+  const calls: Call[] = [];
+  const html = renderToStaticMarkup(React.createElement(V4Days, {
+    today: TODAY,
+    start: TODAY,
+    end: '2027-02-28',
+    repeatEnd: '2027-01-02',
+    blocks: buildTaskBlocks(tasks, [], TODAY),
+    render: capture(calls, makeStore(tasks)),
+    repeats: [],
+    occurrences: [],
+    paused: new Set<string>(),
+    memoDays: new Set<string>(),
+    remainingToday: tasks.filter(t => t.do_unit === 'day' && t.do_date === TODAY && t.status === 'open').length,
+    dayOptions: () => ({}),
+    phone,
+    ongoing: {
+      count: 2,
+      body: React.createElement('div', { 'data-test-og': '' }, '하는 중 목록'),
+      pc: React.createElement('div', { 'data-test-pc-og': '' }),
+    },
+  }));
+  return { html, calls };
+}
+
+const dayTasks = () => [
+  mkTask('t1', '주간 회의'),
+  mkTask('t2', '은행 들르기', { do_date: TOMORROW }),
+  mkTask('t3', '가족 점심', { do_date: MONDAY }),
+  mkTask('m1', '연말 정산 서류', { do_unit: 'month', do_date: '2026-12-01' }),
+];
+
+for (const phone of [true, false]) {
+  const where = phone ? '폰' : 'PC';
+  test(`머리 3단계 v2 (${where}): 첫 구역 머리 없음, 1단계 하는 중 · 다가오는 일, 3단계 기간 접기 줄, 날짜 머리는 날짜만`, () => {
+    const { html, calls } = renderDays(dayTasks(), phone);
+
+    // No head on the first section: today's block gets no head (and asks DayBlock to drop it); no '오늘 할 일 N'.
+    const today = calls.find(c => c.key === 'day/' + TODAY);
+    assert.ok(today, 'today block rendered');
+    assert.equal(today.options.v4?.head, null, 'today has no head');
+    assert.equal(today.options.v4?.hideHead, true);
+    assert.ok(!html.includes('오늘 할 일'), 'no 오늘 할 일 head');
+    assert.equal(today.options.v4?.flatFolders, false, 'today keeps its folder heads');
+
+    // Level 1: 하는 중 N (no ◐) and 다가오는 일, both headings; 하는 중 sits in today's block before 다가오는 일.
+    assert.match(html, /<div data-v4-subhead="ongoing" data-v4-section-head="ongoing" role="heading" aria-level="2">하는 중 <span>2<\/span><\/div>/);
+    assert.match(html, /<div data-v4-row="upcoming-head" data-v4-section-head="upcoming" role="heading" aria-level="2">다가오는 일<\/div>/);
+    assert.ok(!html.includes('◐') && !html.includes('📁') && !html.includes('▾') && !html.includes('접기 ▴'), 'no head pictures, no ▾, no 접기 ▴');
+    const todayAt = html.indexOf('data-test-block="day/' + TODAY + '"');
+    const periodsAt = html.indexOf('data-v4-row="periods"');
+    const ongoingAt = html.indexOf('data-v4-section-head="ongoing"');
+    const upcomingAt = html.indexOf('data-v4-section-head="upcoming"');
+    const tomorrowAt = html.indexOf('data-test-block="day/' + TOMORROW + '"');
+    assert.ok(todayAt >= 0 && todayAt < periodsAt && periodsAt < ongoingAt && ongoingAt < upcomingAt && upcomingAt < tomorrowAt,
+      'today lines → 기간 할 일 row → 하는 중 → 다가오는 일 → tomorrow');
+    assert.ok(!html.includes('data-test-pc-og'), 'PC uses the same open 하는 중 section (no separate PC bar)');
+
+    // Level 3: the period fold row is one line '12월 안에 · 1 ›' — the number its own span, no bold words, › at the end.
+    const periods = buttonWith(html, 'data-v4-row="periods"');
+    assert.match(periods, /aria-expanded="false"/);
+    assert.match(periods, /<span data-v4-fold-only="">12월 안에 · <span>1<\/span><\/span>/);
+    assert.match(periods, /<span aria-hidden="true">›<\/span><\/button>$/);
+    assert.ok(!periods.includes('<b>'));
+
+    // Level 2 date heads: '6일 (일) · 내일', '7일 (월)' — no count, no ›; the days below today have no folder heads.
+    const headOf = (date: string) => {
+      const call = calls.find(c => c.key === 'day/' + date);
+      assert.ok(call, 'block for ' + date);
+      assert.equal(call.options.v4?.flatFolders, true, date + ' rows carry their folder beside the time');
+      return renderToStaticMarkup(React.createElement(React.Fragment, null, call.options.v4?.head));
+    };
+    assert.equal(headOf(TOMORROW), '<span>6일</span><span data-wd="7">(일)</span><span data-v4-tomorrow-word="">· 내일</span>');
+    assert.equal(headOf(MONDAY), '<span>7일</span><span data-wd="1">(월)</span>');
+  });
+}
+
+// ---------- Today's block: level 2 folder heads (fold toggle), level 1 끝낸 일 ----------
+
+const fm = mkFolder('f-fm', 'FM', 'a');
+const home = mkFolder('f-home', '집', 'b');
+const todayTasks = () => [
+  mkTask('a1', 'FM 회의', { folder_id: 'f-fm', do_time: '10:00', sort_key: 'a' }),
+  mkTask('a2', 'FM 메모 정리', { folder_id: 'f-fm', sort_key: 'b' }),
+  mkTask('b1', '빨래 개기', { folder_id: 'f-home' }),
+  mkTask('c1', '물 마시기'),
+  mkTask('d1', '아침 산책', { status: 'done', percent: 100, done_on: TODAY }),
+];
+
+function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode } = {}) {
+  const tasks = todayTasks();
+  const folders = [fm, home];
+  const store = makeStore(tasks, folders);
+  const noop = () => {};
+  return renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(DayBlock, {
+      block: getBlock(buildTaskBlocks(tasks, folders, TODAY), 'day', TODAY),
+      today: TODAY,
+      store,
+      flowFolders: folders,
+      todayRepeats: [],
+      menu: noop,
+      menuBlock: null,
+      childOf: null,
+      memoId: null,
+      onMemoClose: noop,
+      editing: noop,
+      heldIds: new Set<string>(),
+      conflicts: new Map(),
+      showHeld: noop,
+      choose: noop,
+      moveGroup: noop,
+      showGroupMove: true,
+      // The folder menu callback is still handed down; the today screen no longer opens it from a folder head.
+      folderMove: noop,
+      showBlank: false,
+      v4: {
+        head: null, hideHead: true, headClass: '', onHead: noop, foldDone: true, hideDone: false, todayFoldDone: true,
+        initialDoneOpen: opts.doneOpen ?? false, doneOpenStorage: memStorage(), foldClass: '', beforeDone: opts.beforeDone,
+      },
+    })));
+}
+
+test('머리 3단계 v2: 오늘 폴더 머리(2단계)는 접기 단추 하나 — 열림 "FM ⌄", 닫힘 "FM 2 ›", 폴더 메뉴 없음, 접힘은 이 기기에 남는다', async () => {
+  await loadV4Parts();
+  const storage = memStorage();
+
+  const open = withLocalStorage(storage, () => renderToday());
+  const fmOpen = buttonWith(open, 'data-v4-folder-fold="f-fm"');
+  assert.match(fmOpen, /aria-expanded="true"/);
+  assert.match(fmOpen, /aria-label="FM 접기"/);
+  assert.match(fmOpen, /><span>FM<\/span><span aria-hidden="true">⌄<\/span><\/button>$/, 'open: name and ⌄ only (no count, no icon)');
+  assert.ok(open.includes('FM 회의') && open.includes('FM 메모 정리'));
+  assert.ok(!open.includes('data-v4-folder-head') && !open.includes('폴더 메뉴'), 'no folder menu path on the today screen');
+  assert.ok(!/<h3><button[^>]*aria-haspopup/.test(open), 'a folder head opens no menu');
+  assert.ok(!fmOpen.includes('<svg'), 'no folder picture');
+  // 폴더 없음 is a folder head like the others (beside named folders), with its own fold key.
+  const unfiledOpen = buttonWith(open, 'data-v4-folder-fold="' + UNFILED_FOLD_KEY + '"');
+  assert.match(unfiledOpen, /><span>폴더 없음<\/span><span aria-hidden="true">⌄<\/span><\/button>$/);
+  assert.ok(!open.includes('오늘 할 일'), 'no 오늘 할 일 head in the first section');
+
+  // Tapping 'FM ⌄' folds it: stored in the existing fold key, the next render shows 'FM 2 ›' and hides its rows.
+  toggleFoldedFolder(readFoldedFolders(storage), 'f-fm', storage);
+  assert.equal(storage.getItem(FOLDED_FOLDERS_KEY), '["f-fm"]');
+  const closed = withLocalStorage(storage, () => renderToday());
+  const fmClosed = buttonWith(closed, 'data-v4-folder-fold="f-fm"');
+  assert.match(fmClosed, /aria-expanded="false"/);
+  assert.match(fmClosed, /aria-label="FM 펼치기"/);
+  assert.match(fmClosed, /><span>FM<\/span><span data-v4-group-count="">2<\/span><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.match(closed, /data-tu-folder="f-fm" data-v4-group="" data-v4-folder-folded=""/);
+  assert.ok(!closed.includes('FM 회의') && !closed.includes('FM 메모 정리'), 'a folded folder hides its rows');
+  assert.ok(closed.includes('빨래 개기'), 'other folders stay open');
+
+  // Tapping 'FM 2 ›' opens it again.
+  toggleFoldedFolder(readFoldedFolders(storage), 'f-fm', storage);
+  const reopened = withLocalStorage(storage, () => renderToday());
+  assert.match(buttonWith(reopened, 'data-v4-folder-fold="f-fm"'), /aria-expanded="true"/);
+  assert.ok(reopened.includes('FM 회의'));
+
+  // 폴더 없음 folds the same way.
+  toggleFoldedFolder(readFoldedFolders(storage), UNFILED_FOLD_KEY, storage);
+  const unfiledClosed = withLocalStorage(storage, () => renderToday());
+  assert.match(buttonWith(unfiledClosed, 'data-v4-folder-fold="' + UNFILED_FOLD_KEY + '"'),
+    /aria-expanded="false"[\s\S]*><span>폴더 없음<\/span><span data-v4-group-count="">1<\/span><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.ok(!unfiledClosed.includes('물 마시기'));
+});
+
+test('머리 3단계 v2: 끝낸 일은 1단계 구역 머리 "끝낸 일 1 ›" / "⌄" (✓ 표 · 접기 ▴ 없음), 그 앞에 기간 줄 · 하는 중 자리', async () => {
+  await loadV4Parts();
+  const marker = React.createElement('div', { 'data-test-before-done': '' });
+  const closed = withLocalStorage(memStorage(), () => renderToday({ beforeDone: marker }));
+  const head = buttonWith(closed, 'data-v4-section-head="done"');
+  assert.match(head, /aria-expanded="false"/);
+  assert.match(head, /aria-label="끝낸 일 1 펼치기"/);
+  assert.match(head, /><span>끝낸 일<\/span><span>1<\/span><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.ok(!head.includes('✓'), 'no ✓ badge in the head');
+  // Order inside today's block: today's rows → (기간 할 일 · 하는 중) → 끝낸 일.
+  const lastRow = closed.indexOf('물 마시기');
+  const before = closed.indexOf('data-test-before-done');
+  const done = closed.indexOf('data-v4-section-head="done"');
+  assert.ok(lastRow >= 0 && lastRow < before && before < done);
+
+  const open = withLocalStorage(memStorage(), () => renderToday({ doneOpen: true }));
+  const openHead = buttonWith(open, 'data-v4-section-head="done"');
+  assert.match(openHead, /aria-label="끝낸 일 1 접기"/);
+  assert.match(openHead, /<span aria-hidden="true">⌄<\/span><\/button>$/);
+  assert.ok(!open.includes('▴') && !open.includes('접기 ▴'));
+  assert.ok(open.includes('아침 산책'));
+});
+
+// ---------- 다가오는 일: no folder heads, '10:00 · FM' beside the time ----------
+
+test('머리 3단계 v2: 다가오는 일의 날은 폴더 머리 없이 줄마다 "시간 · 폴더 이름"을 단다', async () => {
+  await loadV4Parts();
+  const tasks = [
+    mkTask('u1', 'FM 발표', { folder_id: 'f-fm', do_date: MONDAY, do_time: '10:00', sort_key: 'a' }),
+    mkTask('u2', 'FM 자료 모으기', { folder_id: 'f-fm', do_date: MONDAY, sort_key: 'b' }),
+    mkTask('u3', '장보기', { do_date: MONDAY }),
+  ];
+  const folders = [fm];
+  const store = makeStore(tasks, folders);
+  const noop = () => {};
+  const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(DayBlock, {
+      block: getBlock(buildTaskBlocks(tasks, folders, TODAY), 'day', MONDAY),
+      today: TODAY, store, flowFolders: folders, menu: noop, menuBlock: null, childOf: null, memoId: null,
+      onMemoClose: noop, editing: noop, heldIds: new Set<string>(), conflicts: new Map(), showHeld: noop, choose: noop,
+      moveGroup: noop, showGroupMove: true, folderMove: noop, showBlank: false,
+      v4: { head: '7일 (월)', headClass: '', onHead: noop, foldDone: true, hideDone: false, foldClass: '', flatFolders: true },
+    })));
+
+  assert.ok(!html.includes('data-tu-folder="f-fm"') && !html.includes('<h3'), 'no folder head under 다가오는 일');
+  assert.ok(html.includes('data-v4-folder-flat="f-fm"'));
+  const tags = html.match(/<span data-v4-folder-tag="">[^]*?<\/span>/g) ?? [];
+  assert.equal(tags.length, 2, 'both FM rows name their folder; the unfiled row has none');
+  assert.match(html, /10:00[^<]*<\/button><span data-v4-folder-tag=""> · (<!-- -->)?FM<\/span>/, "'10:00 · FM' beside the time");
+  assert.ok(tags.some(t => /^<span data-v4-folder-tag="">(<!-- -->)?FM<\/span>$/.test(t)), "an untimed row reads 'FM' alone");
+  assert.ok(html.includes('FM 발표') && html.includes('FM 자료 모으기') && html.includes('장보기'));
+});
+
+// ---------- Sources and styles ----------
+
+test('머리 3단계 v2: 폴더 메뉴는 폴더 탭에 남고, 머리 크기 · 붙는 머리는 시안 규칙대로', () => {
+  const read = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+  assert.ok(read('TuToday.tsx').includes('data-v4-folder-menu-open'), 'the folder tab keeps its folder menu');
+  const inline = read('TodayInlineBlock.tsx');
+  assert.ok(!inline.includes('folderMove('), 'the today screen does not open the folder menu');
+  assert.ok(!inline.includes('FolderIcon'), 'no folder picture in today heads');
+
+  const css = read('TuTodayV4.module.css');
+  const block = css.slice(css.indexOf('/* ---------- 머리 3단계 v2'));
+  const rule = (selector: string) => {
+    const at = block.indexOf(selector + ' {');
+    assert.ok(at >= 0, 'rule ' + selector);
+    return block.slice(at, block.indexOf('}', at));
+  };
+  // Level 1: 15/22 700, sticks to the top of the days list (the only head that sticks).
+  assert.match(rule('.root .s1'), /font-size: 15px; line-height: 22px; font-weight: 700;/);
+  assert.match(rule('.root :global([data-tu-scroll="days"]) .s1'), /position: sticky; top: 0;/);
+  assert.equal(block.match(/position: sticky/g)?.length, 1, 'only level 1 sticks');
+  // Level 2: folder 13/18 600 ink2; date 14/20 700 ink, 16px above, not sticky, no weekend colour.
+  assert.match(rule('.root .section :global(section[data-v4-group]) .s2'), /font-size: 13px; line-height: 18px; font-weight: 600; color: var\(--v4-ink2\);/);
+  assert.match(rule('.root :global([data-tu-scroll="days"]) .section > h2.dh'), /position: static;/);
+  assert.match(rule('.root :global([data-tu-scroll="days"]) .section > h2.dh > button'), /padding: 16px 16px 0;[\s\S]*font-size: 14px; line-height: 20px; font-weight: 700; color: var\(--v4-ink\);/);
+  assert.match(rule('.root :global([data-tu-scroll="days"]) .dh :is(.dn, .wd, .dm)'), /color: inherit;/);
+  // Level 3: no background, 1px line under it, 36px tall, 13/18 500.
+  const f3 = rule('.root .f3');
+  assert.match(f3, /min-height: 36px;/);
+  assert.match(f3, /border-block-end: 1px solid var\(--v4-line\);/);
+  assert.match(f3, /background: none;/);
+  assert.match(f3, /font-size: 13px; line-height: 18px; font-weight: 500;/);
+  // Under the 어제 못 한 일 box: one 1px line.
+  assert.match(rule('.askSep'), /height: 1px;/);
+});

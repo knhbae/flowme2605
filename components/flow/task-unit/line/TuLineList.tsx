@@ -28,6 +28,8 @@ export type TuLineListProps = {
   createDone?: string;
   /** 폰 달력 (12/2): the write line's words with its date. */
   blankPlaceholder?: string;
+  /** 머리 3단계 v2: the folder name shown beside each row's time where the list has no folder head (다가오는 일). */
+  lineTag?: string;
   /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
   mixedItems?: readonly MixedListItem[];
 };
@@ -220,7 +222,7 @@ export function TuLineList(props: TuLineListProps) {
   const above = (index: number) => { for (let i = index - 1; i >= 0; i--) { const row = store.getTask(visible[i]); if (row && !row.deleted_at) return row.id; } return null; };
   const renderTaskRow = (id: string, index: number) => <Fragment key={id}>
       <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} above={above(index)}
-        startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} blankPlaceholder={props.blankPlaceholder} />
+        startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} blankPlaceholder={props.blankPlaceholder} tag={props.lineTag} />
       {props.renderAfter?.(id)}
     </Fragment>;
   if (props.mixedItems) {

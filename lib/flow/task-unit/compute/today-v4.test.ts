@@ -279,7 +279,7 @@ test('Future View v1.2: 7 empty days from tomorrow through +7, one row per day',
     ['2026-11-26'], ['2026-11-27'], ['2026-11-28'], ['2026-11-29'], ['2026-11-30'], ['2026-12-01'], ['2026-12-02'],
   ]);
   // 오늘 화면 정리 3 (12/5): the same words as a day head — '27일 (금)', another month '12월 2일 (수)'.
-  assert.equal(emptyDayLabel('2026-11-26', today), '내일 · 26일 (목)');
+  assert.equal(emptyDayLabel('2026-11-26', today), '26일 (목) · 내일') // 머리 3단계 v2: '내일' after the date;
   assert.equal(emptyDayLabel('2026-11-27', today), '27일 (금)');
   assert.equal(emptyDayLabel('2026-12-01', today), '12월 1일 (화)');
   assert.equal(emptyDayLabel('2026-12-02', today), '12월 2일 (수)');
@@ -415,7 +415,7 @@ test('Future View v1.2: aheadThroughNextMonth, phoneDateHeadLabel, and localStor
   assert.equal(BUCKET_SCROLL_MARGIN_TOP, 52);
   assert.equal(activePhoneBucketMonth(today, '2026-12-01', '2026-12-01'), '2026-12-01');
   assert.equal(activePhoneBucketMonth(today, '2026-12-01', null), null);
-  assert.equal(emptyDayLabel('2026-12-01', '2026-11-30'), '내일 · 12월 1일 (화)');
+  assert.equal(emptyDayLabel('2026-12-01', '2026-11-30'), '12월 1일 (화) · 내일');
 
   // localStorage persistence (including safe fallback when storage throws)
   const mem = new Map<string, string>();
@@ -490,7 +490,7 @@ test('Today Tidy v1.3 (B): empty-day folding, today/tomorrow never folding, mont
     ['2026-11-28', '2026-11-29', '2026-11-30'], // Nov run
     ['2026-12-01', '2026-12-02', '2026-12-03'], // Dec run starting with 12월 1일
   ]);
-  assert.equal(emptyRunLabel(allEmptyRuns[0].dates, today), '내일 · 27일 (금)');
+  assert.equal(emptyRunLabel(allEmptyRuns[0].dates, today), '27일 (금) · 내일');
   assert.equal(emptyRunLabel(allEmptyRuns[1].dates, today), '28~30일 · 비어 있음');
   assert.equal(emptyRunLabel(allEmptyRuns[2].dates, today), '12월 1~3일 · 비어 있음');
 

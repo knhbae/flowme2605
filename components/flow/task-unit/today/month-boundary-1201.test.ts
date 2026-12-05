@@ -38,7 +38,9 @@ const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => Rea
   'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store,
 } as Record<string, unknown>,
 options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
-block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+// 머리 3단계 v2: today's period fold row sits in today's block (beforeDone).
+options.v4?.beforeDone ?? null);
 
 function renderOn(today: string, tasks: TuTask[], phone: boolean) {
   const store = makeStore(tasks);

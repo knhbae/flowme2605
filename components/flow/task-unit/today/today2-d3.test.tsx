@@ -206,7 +206,9 @@ test("DayBlock: 오늘에 놓인 기간 일은 '이번 주 안에' 꼬리, 펼�
 // V4Days reads the store from the rendered element's props (as in month-boundary-1201.test.ts).
 const makeRender = (store = fakeStore([])): RenderBlock => (b, options = {}) => React.createElement('section', { 'data-test-block': (b.unit ?? 'day') + '/' + (b.date ?? ''), store } as Record<string, unknown>,
   options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
-  [...b.unfiled, ...b.folders.flatMap(g => g.lines)].filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+  [...b.unfiled, ...b.folders.flatMap(g => g.lines)].filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+  // 머리 3단계 v2: today's period fold row sits in today's block (beforeDone).
+  options.v4?.beforeDone ?? null);
 function days(tasks: TuTask[], phone: boolean, placed?: ReadonlySet<string>, initialFoldOpen = false) {
   return renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-31',
@@ -240,17 +242,19 @@ test("완료 기준 (다): 접힌 줄에 '올해 안에 N' (N > 0일 때만), �
   const placed = placedTodayIds(tasks, blocksNow, TODAY);
   const pc = days(tasks, false, placed);
   // 오늘 화면 정리 3 (12/5): the row says what it counts ('기간 할 일') and leaves out the zeros (이번 달 안에 0).
-  assert.ok(pc.includes('기간 할 일 · 이번 주 안에 <b>1</b> · 올해 안에 <b>1</b>'), 'PC row: the placed one left the count');
+  // 머리 3단계 v2: no bold words; the numbers are lighter spans (phone and PC the same).
+  assert.ok(pc.includes('기간 할 일 · 이번 주 안에 <span class="n">1</span> · 올해 안에 <span class="n">1</span>'), 'PC row: the placed one left the count');
   const phone = days(tasks, true, placed);
-  assert.match(phone, /올해 안에<\/b> 1/);
+  assert.match(phone, /올해 안에 <span class="n">1<\/span>/);
   const open = days(tasks, true, placed, true);
   assert.ok(open.includes('data-test-block="year/2026-01-01"'), 'opened: the year block');
   assert.ok(open.includes('올해 목표 점검'));
   const without = days([slides, minutes], false, placed);
   assert.ok(!without.includes('올해 안에'), 'no year tasks: no year part');
   const yearOnly = days([goal], true);
-  assert.match(yearOnly, /<b class="wkTitle">올해 안에<\/b><small class="wkRange">2026년<\/small>/, 'phone, year only: its own title and range');
-  assert.match(yearOnly, />1 ▾</);
+  // 머리 3단계 v2: one period alone reads '올해 안에 · 1 ›' (a level-3 fold row).
+  assert.match(yearOnly, /data-v4-fold-only="">올해 안에 · <span class="n">1<\/span><\/span>/, 'phone, year only: its own name and count');
+  assert.match(yearOnly, /<span class="chev" aria-hidden="true">›<\/span>/);
 });
 
 test('쓰기: 오늘에 놓인 기간 일 뒤에 엔터로 쓴 줄은 그날 일 (접힌 줄로 사라지지 않음)', () => {

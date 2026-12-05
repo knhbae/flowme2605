@@ -18,11 +18,14 @@ import d4 from './TodayD4.module.css';
 import { TodayDoneFold } from './TodayDoneFold';
 import { readFoldedFolders, toggleFoldedFolder } from './folder-fold';
 import styles from './TuToday.module.css';
+import v4css from './TuTodayV4.module.css';
 import { V14_UI } from '../v14-flag';
 import { planTodayFolderFold } from '../v14-view';
 import { TodayFolderFoldRow } from './TodayV14Parts';
 
 type ProjectedRepeat = ReturnType<typeof projectRepeats>[number];
+/** 머리 3단계 v2: the '폴더 없음' head folds like a folder; its state sits with the folded folders under this key. */
+export const UNFILED_FOLD_KEY = '__unfiled__';
 
 export type TodayInlineBlockProps = {
   block: TuDayBlock;
@@ -71,7 +74,6 @@ export function TodayInlineBlock({
   scope,
   doTime,
   showBlank,
-  showGroupMove,
   flowHead,
   flowFolders,
   todayRepeats,
@@ -81,7 +83,6 @@ export function TodayInlineBlock({
   tail,
   children,
   v4,
-  folderMove,
   dayName,
   headAttrs,
   sectionRef,
@@ -211,12 +212,15 @@ export function TodayInlineBlock({
       {before}
       {planned.namedFolders.map(({ folder, lines, repeats: folderReps, items }) => {
         // today v5 (답 6): folded only when the person folded it (kept on this device); a folder being written in stays open.
+        // 머리 3단계 v2 (12/5): the folder head is one fold button ('FM ⌄' ↔ 'FM 3 ›'); the folder menu is on the folder tab only.
         const writingHere = !!v4 && v4.writeFolder === folder.id;
-        const closed = foldedFolders.has(folder.id) && !writingHere;
+        const closed = !!v4 && foldedFolders.has(folder.id) && !writingHere;
         const openCount = lines.filter(line => !line.depth && line.task.status === 'open').length + folderReps.filter(r => r.status === 'open').length;
-        // v1.4 e5 (M5 ⑤~⑥): when V14_UI is on, folders with >= 5 foldable open items fold behind '폴더 · N개 더 [펼치기]',
-        // while timed / due-today / due-soon items stay pinned above the folded line.
-        if (V14_UI) {
+        let body: ReactNode = null;
+        let v14Folded = false;
+        if (!closed && V14_UI) {
+          // v1.4 e5 (M5 ⑤~⑥): folders with >= 5 foldable open items fold behind one fold row ('N개 더 ›'), while timed /
+          // due-today / due-soon items stay pinned above it.
           const foldInput = items.map(it => ({
             key: it.key,
             title: it.kind === 'task' ? it.task.title : it.entry.title,
@@ -227,8 +231,9 @@ export function TodayInlineBlock({
           const plan = planTodayFolderFold(foldInput, today);
           if (plan.folded) {
             const expanded = v14ExpandedFolders.has(folder.id) || writingHere;
-            return (
-              <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v14-today-folded={!expanded ? '' : undefined}>
+            v14Folded = !expanded;
+            body = (
+              <>
                 {plan.pinned.length > 0 && renderMixedGroup(plan.pinned.map(p => p.raw), folder.id, false)}
                 <TodayFolderFoldRow
                   folder={folder}
@@ -244,68 +249,71 @@ export function TodayInlineBlock({
                   }
                 />
                 {expanded && renderMixedGroup(plan.rest.map(r => r.raw), folder.id, writingHere)}
-              </section>
+              </>
             );
           }
         }
+        if (!closed && !body) body = renderMixedGroup(items, folder.id, v4 ? writingHere : showBlank);
+        const flowSmall = flowHead &&
+          flows?.imports
+            .filter(i => i.folderId === folder.id && !i.undone)
+            .map(i => {
+              const ids = new Set(lines.filter(l => !l.depth).map(l => l.task.id));
+              for (const r of folderReps) ids.add(r.repeat.id);
+              const item = i.items.find(row => ids.has(row.id));
+              const index = i.flow.steps.findIndex(s => s.id === item?.stepId);
+              return index < 0 ? null : (
+                <small key={i.id}> · {i.flow.steps.length}개 중 {index + 1}번째</small>
+              );
+            });
         return (
-        <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-folder-folded={closed ? '' : undefined}>
+        <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-group=""
+          data-v4-folder-folded={closed ? '' : undefined} data-v14-today-folded={v14Folded ? '' : undefined}>
           <div className={styles.groupHead} data-tu-folder-target={folder.id}>
-            {folderMove && showGroupMove && !store.readOnly ? (
-              <h3>
-                <button
-                  type="button"
-                  className={d4.folderHead}
-                  aria-haspopup="dialog"
-                  data-v4-folder-head=""
-                  aria-label={folder.title + ' 폴더 메뉴'}
-                  onClick={() =>
-                    folderMove(
-                      { id: folder.id, title: folder.title },
-                      lines.filter(line => !line.depth && line.task.status === 'open').map(line => line.task.id),
-                      date,
-                    )
-                  }
-                >
-                  {folder.title}
+            <h3>
+              {v4 ? (
+                <button type="button" className={v4css.s2} aria-expanded={!closed} data-v4-folder-fold={folder.id}
+                  aria-label={folder.title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, folder.id))}>
+                  <span>{folder.title}</span>
+                  {closed && openCount > 0 && <span className={v4css.n} data-v4-group-count="">{openCount}</span>}
+                  {flowSmall}
+                  <span className={v4css.chev} aria-hidden="true">{closed ? '›' : '⌄'}</span>
                 </button>
-              </h3>
-            ) : (
-              <h3>{folder.title}</h3>
-            )}
-            {flowHead &&
-              flows?.imports
-                .filter(i => i.folderId === folder.id && !i.undone)
-                .map(i => {
-                  const ids = new Set(lines.filter(l => !l.depth).map(l => l.task.id));
-                  for (const r of folderReps) ids.add(r.repeat.id);
-                  const item = i.items.find(row => ids.has(row.id));
-                  const index = i.flow.steps.findIndex(s => s.id === item?.stepId);
-                  return index < 0 ? null : (
-                    <small key={i.id}> · {i.flow.steps.length}개 중 {index + 1}번째</small>
-                  );
-                })}
-            {v4 && <button type="button" className={d4.folderFold} aria-expanded={!closed} data-v4-folder-fold={folder.id}
-              aria-label={folder.title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, folder.id))}>
-              {closed ? <>{openCount > 0 && <span>{openCount}개</span>}<span aria-hidden="true">›</span></> : <span aria-hidden="true">▾</span>}</button>}
+              ) : <>{folder.title}{flowSmall}</>}
+            </h3>
           </div>
-          {!closed && renderMixedGroup(items, folder.id, v4 ? v4.writeFolder === folder.id : showBlank)}
+          {body}
         </section>
       );})}
-      {(planned.unfiled.items.length > 0 || showBlank) && (
-        <section
-          key="unfiled-group"
-          className={planned.showUnfiledHead ? styles.folder + ' ' + d4.unfiledGroup : undefined}
-          data-v4-unfiled-group={planned.showUnfiledHead ? '' : undefined}
-        >
-          {planned.showUnfiledHead && (
-            <div className={styles.groupHead}>
-              <h3 className={d4.unfiledHead} data-v4-unfiled-head="">폴더 없음</h3>
-            </div>
-          )}
-          {renderMixedGroup(planned.unfiled.items, scope, showBlank)}
-        </section>
-      )}
+      {(planned.unfiled.items.length > 0 || showBlank) && (() => {
+        // 머리 3단계 v2: '폴더 없음' is a folder head like the others (last, foldable), shown only beside a named folder.
+        const unfiledClosed = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
+        return (
+          <section
+            key="unfiled-group"
+            className={planned.showUnfiledHead ? styles.folder + ' ' + d4.unfiledGroup : undefined}
+            data-v4-unfiled-group={planned.showUnfiledHead ? '' : undefined}
+            data-v4-group={planned.showUnfiledHead ? '' : undefined}
+            data-v4-folder-folded={unfiledClosed ? '' : undefined}
+          >
+            {planned.showUnfiledHead && (
+              <div className={styles.groupHead} data-v4-group-head="">
+                <h3 data-v4-unfiled-head="">
+                  {v4 ? (
+                    <button type="button" className={v4css.s2} aria-expanded={!unfiledClosed} data-v4-folder-fold={UNFILED_FOLD_KEY}
+                      aria-label={'폴더 없음' + (unfiledClosed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, UNFILED_FOLD_KEY))}>
+                      <span>폴더 없음</span>
+                      {unfiledClosed && <span className={v4css.n} data-v4-group-count="">{planned.unfiled.items.length}</span>}
+                      <span className={v4css.chev} aria-hidden="true">{unfiledClosed ? '›' : '⌄'}</span>
+                    </button>
+                  ) : '폴더 없음'}
+                </h3>
+              </div>
+            )}
+            {!unfiledClosed && renderMixedGroup(planned.unfiled.items, scope, showBlank)}
+          </section>
+        );
+      })()}
       {tail}
       {children}
       {v4?.beforeDone}
@@ -316,7 +324,6 @@ export function TodayInlineBlock({
         hasAnyFolder={hasAnyFolder}
         open={todayDoneOpen}
         onToggle={toggleTodayDone}
-        foldClass={v4?.foldClass}
         openDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
       />

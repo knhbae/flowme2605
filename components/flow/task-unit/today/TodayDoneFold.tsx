@@ -1,5 +1,5 @@
 'use client';
-// Today's done fold ("✓ 끝낸 일 N ▾") at the end of today's section (preview accounts only).
+// Today's done fold ("끝낸 일 N ›", a level-1 section head since 머리 3단계 v2) at the end of today's section (preview accounts only).
 // - Lists today's completed normal tasks and repeat occurrences together.
 // - Check tap undoes in place (with observed base seq + undo snackbar); title tap opens 자세히 (never inline edit).
 // - Partial done ("여기까지") stays muted with ✓ and its meta label, without strikethrough.
@@ -16,6 +16,7 @@ import { AfterTail } from './after/AfterTail';
 import { openNextTask } from './after/next-task-event';
 import { openRepeatDetail, snack, SNACK_EVENT, type RepeatDetailTarget, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
+import v4 from './TuTodayV4.module.css';
 
 type ProjectedRepeat = ReturnType<typeof projectRepeats>[number];
 
@@ -117,11 +118,12 @@ export function TodayDoneFold({
   };
 
   return (
-    <div className={(foldClass ?? '') + ' ' + d4.doneFold} data-v4-today-done="" data-open={open || undefined}>
-      <button type="button" className={d4.doneFoldBtn} data-v4-today-done-toggle="" aria-expanded={open} onClick={onToggle}>
-        <span className={d4.doneFoldCheck} aria-hidden="true">✓</span>
-        <span>끝낸 일 {entries.length}</span>
-        <span className={d4.doneFoldCaret} aria-hidden="true">{open ? '접기 ▴' : '▾'}</span>
+    <div className={foldClass ?? undefined} data-v4-today-done="" data-open={open || undefined}>
+      {/* 머리 3단계 v2 (12/5): a level-1 section head '끝낸 일 1 ›' / '끝낸 일 1 ⌄' (no ✓ badge, no '접기 ▴'). */}
+      <button type="button" className={v4.s1} data-v4-today-done-toggle="" data-v4-section-head="done" aria-expanded={open}
+        aria-label={'끝낸 일 ' + entries.length + (open ? ' 접기' : ' 펼치기')} onClick={onToggle}>
+        <span>끝낸 일</span><span className={v4.n}>{entries.length}</span>
+        <span className={v4.chev} aria-hidden="true">{open ? '⌄' : '›'}</span>
       </button>
       {open && (
         <div className={d4.doneFoldBody} data-v4-today-done-list="">

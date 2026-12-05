@@ -57,6 +57,8 @@ const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => {
     options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
     roots.map(t => React.createElement('div', { key: t }, t)),
     options.showBlank ? React.createElement('textarea', { 'data-tu-blank': 'true' }) : null,
+    // 머리 3단계 v2: today's period fold row and 하는 중 sit in today's block (beforeDone).
+    options.v4?.beforeDone ?? null,
   );
 };
 
@@ -114,7 +116,8 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   assert.ok(!todayBlock.includes('<h2>'), 'today drops its separate day head on phone');
   assert.ok(todayBlock.includes('주간 회의'));
   assert.ok(html.includes('data-v4-today-spacer=""'), 'fixed breathing-room spacer after today');
-  assert.ok(html.includes('data-v4-today-divider=""'), 'thin divider before tomorrow');
+  // 머리 3단계 v2 (12/5): the level-1 head '다가오는 일' replaces the thin divider before tomorrow.
+  assert.ok(html.includes('data-v4-section-head="upcoming"') && !html.includes('data-v4-today-divider'), '다가오는 일 before tomorrow');
 
   // Empty days (B): 11/27 single faint row, 12/02 single faint row; no "+ 쓰기".
   // 오늘 화면 정리 3 (12/5): the folded run '29~30일 · 비어 있음' is not shown; the day words read '27일 (금)'.
@@ -125,10 +128,12 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   assert.ok(!html.includes('+ 쓰기'), 'no + 쓰기 text on phone empty day rows');
 
   // Collapsed buckets: 12월 남은 날 (4 ▾), 2월 (1 ▾), no [날짜 고르기], no 3월; the empty 1월 is not shown (12/5)
+  // 머리 3단계 v2: a month is a level-3 fold row, '12월 남은 날 · 4 ›' (the number its own lighter span, no ▾).
   assert.ok(html.includes('12월 남은 날'));
-  assert.ok(html.includes('4 ▾'));
+  assert.match(html, /12월 남은 날<\/span><span aria-hidden="true">·<\/span><span>4<\/span>/);
   assert.ok(!html.includes('data-v4-bucket="2027-01-01"') && !html.includes('비어 있음'));
-  assert.ok(html.includes('2월') && html.includes('1 ▾'));
+  assert.match(html, />2월<\/span><span aria-hidden="true">·<\/span><span>1<\/span>/);
+  assert.ok(!html.includes('▾'));
   assert.ok(!html.includes('날짜 고르기'), '날짜 고르기 button removed on phone');
   assert.ok(!html.includes('data-v4-bucket="2027-03-01"'), 'empty 4th month is omitted');
 
@@ -154,7 +159,7 @@ test('V4Days 버킷 펼치기/접기: 펼치면 "N월 안에" → 날짜별 할 
   const expanded = renderV4(tasks, { initialOpenBuckets: ['2026-12-01'] });
   assert.ok(expanded.includes('data-v4-bucket="2026-12-01" data-v4-bucket-open="true"'));
   assert.ok(expanded.includes('aria-expanded="true"'));
-  assert.ok(expanded.includes('4 ▴'));
+  assert.match(expanded, /<span>4<\/span>[^]*?⌄/); // 머리 3단계 v2: ⌄ instead of ▴
   assert.ok(expanded.includes('data-v4-bucket-add="2026-12-01" data-v4-bucket-sheet="2026-12-01"'), '+ 12월 안에 쓰기 opens bucket sheet on phone');
 
   const order = [
@@ -401,15 +406,16 @@ test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달�
   const html = renderV4(tasks, { initialOpenBuckets: ['2026-12-01', '2027-01-01'] });
   // 오늘 화면 정리 3 (12/5): '7 월' read as July — a day head reads '1일 (화)', another month '12월 1일 (화)'.
   assert.ok(dayHeadingHtml(html, '2026-12-01').includes('<span>12월</span><span>1일</span><span data-wd="2">(화)</span>'));
-  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 (화) 1');
+  // 머리 3단계 v2 (12/5): a date head has no count; '내일' follows the date.
+  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 (화)');
   assert.ok(!dayHeadingText(html, '2026-12-01').includes('12월 1 화'), 'must include 일');
-  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 (금) 1');
-  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 (금) 1');
-  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 (금) 1');
+  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 (금)');
+  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 (금)');
+  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 (금)');
 
   // 2. Empty-day rows (including empty tomorrow never folded, folded runs, and expanded rows)
   const emptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
-  assert.ok(emptyHtml.includes('<b>내일 · 26일 (목)</b>'), 'tomorrow never folds');
+  assert.ok(emptyHtml.includes('<b>26일 (목) · 내일</b>'), 'tomorrow never folds');
   assert.ok(!emptyHtml.includes('27~30일 · 비어 있음'), 'Nov 27-30: the folded run is not shown (12/5)');
   assert.ok(!emptyHtml.includes('비어 있음'), 'Dec 1-2: not shown either');
   const expandedEmptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })], {
@@ -580,16 +586,16 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
   assert.ok(!html.includes('📅'));
   assert.ok(html.includes('<b>12월 18일 금</b>'));
 
-  // Order on phone: today tasks -> "이번 주 안에" small header -> fixed 64px spacer -> divider -> tomorrow
+  // Order on phone: today tasks -> "이번 주 안에" fold row -> fixed spacer -> 다가오는 일 (머리 3단계 v2) -> tomorrow
   const order = [
     '주간 회의',
     'data-v4-row="periods"',
     'data-v4-today-spacer=""',
-    'data-v4-today-divider=""',
+    'data-v4-section-head="upcoming"',
     '은행 들르기',
   ].map(s => html.indexOf(s));
   assert.ok(order.every(i => i >= 0), 'all sections present in order');
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'today tasks -> 이번 주 안에 -> spacer -> divider -> tomorrow');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'today tasks -> 이번 주 안에 -> spacer -> 다가오는 일 -> tomorrow');
   assert.ok(html.includes('이번 주 안에'));
 });
 
@@ -623,8 +629,8 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   // Today keeps its own heading and tomorrow bar on wide
   assert.ok(wideHtml.includes('오늘'));
   assert.ok(wideHtml.includes('data-v4-row="tomorrow-bar"'));
-  // Period fold stays ABOVE today on wide
-  assert.ok(wideHtml.indexOf('data-v4-row="periods"') < wideHtml.indexOf('data-test-block="day/2026-11-26"'));
+  // 머리 3단계 v2 (장면 ③): the period fold row sits under today's lines on wide too (it was above today)
+  assert.ok(wideHtml.indexOf('data-v4-row="periods"') > wideHtml.indexOf('data-test-block="day/2026-11-26"'));
   // Empty days are not B-folded on wide. PC 오늘 맞춤 (11/27): like the phone, no "+ 쓰기" text (the whole row writes)
   // and no [날짜 고르기] on month buckets (an empty month's row opens the calendar with '그달 안에 쓰기').
   assert.ok(!wideHtml.includes('+ 쓰기'));
@@ -691,10 +697,11 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.ok(!html.includes('data-v4-cal-icon'), 'A1 (today v5): the date head is the date alone');
   assert.ok(!html.includes('data-v4-past-btn='), 'A1 (today v5): 지난 날 is in ⋯');
 
-  // A2: unified fold arrows (▾/▴), bare numbers everywhere, no trailing ▾ after folder names
-  assert.ok(html.includes('이번 주 안에') && html.includes('1 ▾'), 'A2: 이번 주 안에 uses bare count + ▾');
+  // A2 (머리 3단계 v2): one fold mark at the right end (› / ⌄), bare numbers everywhere, no ▾ after folder names
+  assert.ok(/이번 주 안에 · <span>1<\/span><\/span>[^]*?›/.test(html), 'A2: 이번 주 안에 · 1 ›');
   assert.ok(html.includes('다음 주 안에') && !html.includes('>1개<'), 'A2: 다음 주 안에 uses bare count without 개');
-  assert.ok(html.includes('12월 남은 날') && html.includes('1 ▾'), 'A2: collapsed bucket uses bare count + ▾');
+  assert.ok(/12월 남은 날<\/span><span aria-hidden="true">·<\/span><span>1<\/span>/.test(html), 'A2: collapsed bucket · 1 ›');
+  assert.ok(!html.includes('▾'), 'A2: no ▾ left');
   const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
   assert.ok(!dayBlockSrc.includes('<span className={d4.caret} aria-hidden="true">▾</span>'), 'A2: trailing ▾ removed after folder names');
 
@@ -717,8 +724,9 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.ok(!todayWrap.includes('data-v4-future=""'), 'A4: today block is not marked as future');
   const tomorrowWrap = html.slice(html.indexOf('data-tu-v4-block="day/2026-11-27"'), html.indexOf('data-test-block="day/2026-11-27"'));
   assert.ok(tomorrowWrap.includes('data-v4-future=""'), 'A4: tomorrow block is marked as future');
-  const nextWeekWrap = html.slice(html.indexOf('data-tu-v4-block="week/2026-11-30"'), html.indexOf('data-test-block="week/2026-11-30"'));
-  assert.ok(nextWeekWrap.includes('data-v4-future=""'), 'A4: next-week period block is marked as future');
+  // 머리 3단계 v2: the next-week period is a folded level-3 row ('다음 주 안에 · 1 ›'); its block shows once opened.
+  assert.ok(html.includes('data-v4-period-fold="week/2026-11-30" aria-expanded="false"'), 'A4: next-week period folds to one row');
+  assert.ok(!html.includes('data-test-block="week/2026-11-30"'), 'A4: its lines wait behind the row');
 
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
   const rule = (sel: string) => {

@@ -361,7 +361,8 @@ test('2. 폴더 없음 묶음: 다른 폴더가 있을 때만 "폴더 없음" �
       mkRepeat('r-u', '물 마시기', { folder_id: null }),
     ],
   });
-  assert.ok(withFolderHtml.includes('data-v4-unfiled-head="">폴더 없음</h3>'), 'shows 폴더 없음 head when other folders exist');
+  // 머리 3단계 v2: '폴더 없음' is a fold button like a folder head (last, 'FM ⌄' look).
+  assert.match(withFolderHtml, /data-v4-unfiled-head=""><button[^>]*data-v4-folder-fold="__unfiled__"[^>]*><span>폴더 없음<\/span>/, 'shows 폴더 없음 head when other folders exist');
   assert.ok(withFolderHtml.includes('data-v4-unfiled-group=""'));
   assert.ok(!withFolderHtml.includes('data-tu-folder=""'), 'folderless section does not use data-tu-folder');
   const unfiledStart = withFolderHtml.indexOf('data-v4-unfiled-group=""');
@@ -511,8 +512,9 @@ test('3. 끝낸 일 N ▾ 줄: 개수·정렬·내일 미리 체크 제외·여�
   );
   const doneIdx = v4Html.indexOf('data-v4-today-done=""');
   const spacerIdx = v4Html.indexOf('data-v4-today-spacer=""');
-  const dividerIdx = v4Html.indexOf('data-v4-today-divider=""');
-  assert.ok(doneIdx > 0 && spacerIdx > doneIdx && dividerIdx > spacerIdx, 'done fold sits above today spacer and divider');
+  // 머리 3단계 v2: the level-1 head '다가오는 일' took the thin divider's place.
+  const upcomingIdx = v4Html.indexOf('data-v4-section-head="upcoming"');
+  assert.ok(doneIdx > 0 && spacerIdx > doneIdx && upcomingIdx > spacerIdx, 'done fold sits above today spacer and 다가오는 일');
 });
 
 test('4. localStorage(flowme:v4:today-done-open:v1): 당일 유지, 날짜가 바뀌면 자동 접힘, 스토리지 오류 안전 처리', () => {

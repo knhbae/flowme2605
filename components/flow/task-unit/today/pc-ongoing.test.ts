@@ -194,7 +194,7 @@ test('PcOngoingSection: 0개면 숨김, 기본 접힘 한 줄 요약(일반/좁�
   assert.match(pausedHtml, /잠시 쉰 프로젝트/);
 });
 
-test('V4Days 배치: PC(phone=false)는 날짜 머리 바로 아래, 폰(phone=true)은 오늘 목록 아래 그대로', () => {
+test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 오늘 할 일 아래 하는 중, 그 아래 끝낸 일', () => {
   const todayTask = mkTask('t1', '오늘 회의 자료');
   const ogTasks = [
     mkTask('og1', '이사 준비', { do_unit: 'none', do_date: null, ext: ogExt('active') }),
@@ -217,18 +217,20 @@ test('V4Days 배치: PC(phone=false)는 날짜 머리 바로 아래, 폰(phone=t
     pc: React.createElement(PcOngoingSection, { store, tasks: ogTasks, folders: [], today: TODAY, storage: memStorage(), initialWidth: 540 }),
   };
 
-  // PC(넓은 화면): 날짜 머리(h2) -> PcOngoingSection -> 오늘 할 일; 오늘 목록 아래에는 없음
+  // 머리 3단계 v2 (12/5, 장면 ③): PC는 폰과 같다 — 오늘 날짜 머리 없음, 오늘 할 일 → 1단계 '하는 중' 구역(열린 목록) → 끝낸 일.
+  // (예전: 날짜 머리 아래 PcOngoingSection 접힘 바)
   const pcHtml = renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
     blocks: buildTaskBlocks([todayTask], [], TODAY), render, repeats: [], occurrences: [],
     paused: new Set<string>(), memoDays: new Set<string>(), remainingToday: 1,
     dayOptions: () => ({}), phone: false, ongoing: ongoingProp,
   }));
-  const h2At = pcHtml.indexOf('data-test-head="2026-12-02"');
-  const pcOgAt = pcHtml.indexOf('data-v4-pc-ongoing="closed"');
+  assert.ok(!pcHtml.includes('data-test-head="2026-12-02"'), 'PC: no today head (the top line names the day)');
   const taskAt = pcHtml.indexOf('data-test-task="t1"');
-  assert.ok(h2At >= 0 && pcOgAt > h2At && taskAt > pcOgAt, 'PC: 날짜 머리 바로 아래에 하는 중 요약, 그 아래 오늘 할 일');
-  assert.doesNotMatch(pcHtml, /data-v4-row="ongoing"/, 'PC: 오늘 목록 아래 기존 하는 중 섹션 제거');
+  const pcOgAt = pcHtml.indexOf('data-v4-row="ongoing"');
+  const pcDoneAt = pcHtml.indexOf('data-test-done-fold=""', pcHtml.indexOf('data-test-block="day/' + TODAY + '"'));
+  assert.ok(taskAt >= 0 && pcOgAt > taskAt && pcDoneAt > pcOgAt, 'PC: 오늘 할 일 → 하는 중 → 끝낸 일');
+  assert.doesNotMatch(pcHtml, /data-v4-pc-ongoing/, 'PC: 접힘 요약 바는 오늘 목록에 쓰지 않음');
 
   // PC에서 0개면 칸 자체 숨김
   const pcEmpty = renderToStaticMarkup(React.createElement(V4Days, {

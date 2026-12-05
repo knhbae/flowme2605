@@ -37,7 +37,9 @@ const store = (tasks: TuTask[]): TuStore => ({
 } as unknown as TuStore);
 const render = (s: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store: s } as Record<string, unknown>,
   options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
-  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+  // 머리 3단계 v2: today's period fold row and 하는 중 sit in today's block (beforeDone).
+  options.v4?.beforeDone ?? null);
 function days(tasks: TuTask[], extra: Partial<React.ComponentProps<typeof V4Days>> = {}) {
   return renderToStaticMarkup(React.createElement(V4Days, { today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2027-01-02',
     blocks: buildTaskBlocks(tasks, [], TODAY), render: render(store(tasks)), repeats: [], occurrences: [], paused: new Set<string>(),
@@ -53,8 +55,9 @@ test('① 날짜 머리: "7일 (월)", 다른 달이면 "1월 2일 (토)" (폰·
   const tasks = [task('a', '책 B', { do_date: '2026-12-07' }), task('b', '신년 준비', { do_date: '2027-01-02' })];
   for (const phone of [true, false]) {
     const html = days(tasks, { phone, initialOpenBuckets: ['2027-01-01'] });
-    assert.equal(headOf(html, '2026-12-07'), '7일 (월) 1');
-    assert.equal(headOf(html, '2027-01-02'), '1월 2일 (토) 1');
+    // 머리 3단계 v2 (12/5): a date head has no count.
+    assert.equal(headOf(html, '2026-12-07'), '7일 (월)');
+    assert.equal(headOf(html, '2027-01-02'), '1월 2일 (토)');
   }
 });
 
@@ -65,13 +68,15 @@ test('③ 빈 줄 숨김: 빈 날 묶음·빈 달·"위에 N개 ↑" 없음; 기
   assert.ok(!/위에 \d+개/.test(html));
   assert.ok(!html.includes('data-v4-bucket="'), 'no empty month rows');
   // 이번 주 안에 0 · 12월 안에 1 · 끝냄 1 → 기간 할 일 · 12월 안에 1 · 끝냄 1
-  assert.match(html, /data-v4-fold-summary="">기간 할 일 · <b[^>]*>12월 안에<\/b> 1 · 끝냄 1<\/span>/);
-  assert.ok(!html.includes('이번 주 안에</b> 0'));
+  // 머리 3단계 v2: no bold words; the numbers are their own lighter spans.
+  assert.match(html, /data-v4-fold-summary="">기간 할 일 · 12월 안에 <span>1<\/span> · 끝냄 <span>1<\/span><\/span>/);
+  assert.ok(!html.includes('이번 주 안에 <span>0'));
   assert.equal(FOLD_SUMMARY_HEAD, '기간 할 일');
   assert.deepEqual(foldSummaryParts({ week: 0, month: 1, year: 0, done: 1 }, '12월 안에'), [['12월 안에', 1], ['끝냄', 1]]);
   assert.deepEqual(foldSummaryParts({ week: 0, month: 0, year: 0, done: 0 }, '12월 안에'), [], 'nothing to count: the row is hidden');
   const pc = days([task('m', '연말 정산', { do_unit: 'month', do_date: '2026-12-01' }), task('w', '주간', { do_unit: 'week', do_date: '2026-11-30' })], { phone: false });
-  assert.match(pc, /기간 할 일 · 이번 주 안에 <b>1<\/b> · 이번 달 안에 <b>1<\/b>/);
+  // 머리 3단계 v2: PC reads the same words as the phone.
+  assert.match(pc, /기간 할 일 · 이번 주 안에 <span>1<\/span> · 12월 안에 <span>1<\/span>/);
 });
 
 test('② 끝낸 일은 하는 중 아래: today block renders v4.beforeDone between its lines and the done fold', async () => {
@@ -86,9 +91,10 @@ test('② 끝낸 일은 하는 중 아래: today block renders v4.beforeDone bet
   })));
   const og = html.indexOf('data-test-ongoing=""'), done = html.indexOf('data-v4-today-done=""'), line = html.indexOf('data-tu-line="open"');
   assert.ok(line >= 0 && og > line && done > og, '오늘 남은 일 → 하는 중 → 끝낸 일');
-  // the phone list hands 하는 중 to today's block (PC keeps it under the date head)
+  // the list hands its period fold row and 하는 중 to today's block (머리 3단계 v2: PC too)
   const src = fs.readFileSync(path.join(__dirname, 'V4Days.tsx'), 'utf8');
-  assert.ok(src.includes('beforeDone: phone && isToday ? ongoingSection() : undefined'));
+  assert.ok(src.includes('const todayBeforeDone = isToday ? <>{todayAfter}{foldRow()}{todayEnd}{ongoingSection()}</> : undefined;'));
+  assert.ok(src.includes('beforeDone: todayBeforeDone'));
   assert.ok(!src.includes('{renderDay(date, false)}\n        {ongoingSection()}'));
 });
 

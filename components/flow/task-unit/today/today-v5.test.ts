@@ -77,8 +77,9 @@ test("today's folders fold only by hand and stay folded on this device", () => {
   assert.deepEqual([...readFoldedFolders(s)], []);
   assert.deepEqual([...readFoldedFolders({ getItem: () => '{bad', setItem: () => {} })], [], 'broken storage: nothing folded');
   const src = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
-  assert.match(src, /const closed = foldedFolders\.has\(folder\.id\) && !writingHere;/, 'a folder being written in stays open');
-  assert.match(src, /\{!closed && renderMixedGroup\(/);
+  // 머리 3단계 v2: the folder head itself folds (v4 only), with the same storage.
+  assert.match(src, /const closed = !!v4 && foldedFolders\.has\(folder\.id\) && !writingHere;/, 'a folder being written in stays open');
+  assert.match(src, /if \(!closed && !body\) body = renderMixedGroup\(/);
 });
 
 test('⋯ (phone 오늘): 되돌리기 first, then 고르기 · 지난 날 보기 · 지난 기록 보기 and the 끝낸 개수 switch', () => {
@@ -114,7 +115,9 @@ function days(tasks: TuTask[], extra: Record<string, unknown> = {}) {
     if (options.before) tops.set(key, options.before);
     return React.createElement('section', { 'data-test-block': key, store: store(tasks) } as Record<string, unknown>,
       options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null, options.before ?? null,
-      block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+      block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+      // 머리 3단계 v2: today's period rows sit in today's block (beforeDone).
+      options.v4?.beforeDone ?? null);
   };
   const html = renderToStaticMarkup(React.createElement(V4Days, { today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
     blocks: buildTaskBlocks(tasks, [], TODAY), render, repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
@@ -128,7 +131,9 @@ test("a later day's head opens that day's screen (›) instead of a write line; 
   assert.match(html, /모레 일/);
   heads.get('day/2026-12-04')?.();
   assert.deepEqual(opened, ['2026-12-04']);
-  assert.match(html, /<h2>[^]*?<span class="dayGo" aria-hidden="true">›<\/span><\/h2>/);
+  // 머리 3단계 v2 (12/5): a date head shows no › (no fold mark on date heads); the press still opens the day.
+  assert.match(html, /<h2>[^]*?4일[^]*?<\/h2>/);
+  assert.doesNotMatch(html, /dayGo|›<\/span><\/h2>/);
   const wide = days([task('x', '모레 일', { do_date: '2026-12-04' })], { phone: false, onDayScreen: (d: string) => opened.push(d) });
   assert.doesNotMatch(wide.html, /dayGo/, 'tablet/PC heads still write');
 });

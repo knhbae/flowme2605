@@ -269,14 +269,18 @@ export function bucketLabel(bucket: Pick<V4Bucket, 'month' | 'partial'>, today: 
   const prefix = sameHorizon ? '' : bucket.month.slice(0, 4) + '년 ';
   return prefix + monthNum + (bucket.partial ? '월 남은 날' : '월');
 }
-/** Label for an empty day row inside the 7-day window: "27일 (금)", "12월 1일 (화)", "내일 · 26일 (목)" — the same words as a
- * day head (오늘 화면 정리 3, 12/5): the month only when it is not today's month. */
+/** Label for an empty day row inside the 7-day window: "27일 (금)", "12월 1일 (화)", "26일 (목) · 내일" — the same words as a
+ * day head (오늘 화면 정리 3, 12/5; 머리 3단계 v2: '내일' after the date): the month only when it is not today's month. */
 export function emptyDayLabel(date: string, today: string): string {
   const wd = '(' + WEEKDAY_KO[weekday(date) - 1] + ')';
   const d = Number(date.slice(8));
   const m = Number(date.slice(5, 7));
   const core = date.slice(0, 7) !== today.slice(0, 7) ? m + '월 ' + d + '일 ' + wd : d + '일 ' + wd;
-  return date === addDays(today, 1) ? '내일 · ' + core : core;
+  return date === addDays(today, 1) ? core + ' · 내일' : core;
+}
+/** 머리 3단계 v2 (12/5): the PC top line names today ('오늘 · 12월 5일 (토)'), so today's list has no head of its own. */
+export function todayTopLabel(today: string): string {
+  return Number(today.slice(5, 7)) + '월 ' + Number(today.slice(8)) + '일 (' + WEEKDAY_KO[weekday(today) - 1] + ')';
 }
 /** Today Tidy v1.3 (B): label for an empty day or folded run of 2+ same-month empty days ("28~29일 · 비어 있음", "12월 1~3일 · 비어 있음"). */
 export function emptyRunLabel(dates: readonly string[], today: string): string {
