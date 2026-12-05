@@ -21,6 +21,7 @@ import { RepeatList } from '../repeat/RepeatList';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { pastRepeatDays, pastRepeatDone, pastRepeatFrom } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
+import { taskDailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { highlightDailyTarget, type DailyTarget } from '../daily/daily-target';
 import { DayHistory, useOverdue } from '../daily/overdue-core';
 import type { ErasureAccess } from '../account/AccountDeletion';
@@ -204,7 +205,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [repeatDetail,setRepeatDetail]=useState<RepeatDetailTarget|null>(null);
   const repeatDetailLatestRef=useRef<RepeatDetailTarget|null>(null);
   const openSideDetail=()=>{if(repeatDetailLatestRef.current){setRepeatDetail(repeatDetailLatestRef.current);repeatDetailLatestRef.current=null;}setSideAsk('detail');};
-  const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
+  const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[reveal,setReveal]=useState<{day:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
   // V12-D2: a past day picked on a wide calendar opens 지난 날 보기 there.
   const [pastFocus,setPastFocus]=useState<{date:string;n:number}|null>(null);
   // V12-D5: the PC folder page's calendar opens at the folder's own period.
@@ -424,7 +425,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     +projectRepeats(repeats,occurrences,today,today,today).filter(row=>row.unit==='day' && row.status==='done').length,[preview,tab,tasks,repeats,occurrences,today]);
   function jump(date:string) {
     setTab('today');setPanel(null);setPast(false);setDayScreen(null);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);setTtDay(date===today?null:date);
-    if(preview){setTopBucket(date>=addDays(today,8)?monthOf(date):null);setCalDay(null);setUnpin(null);}
+    if(preview){
+      const inBucket=date>=addDays(today,8);
+      setTopBucket(inBucket?monthOf(date):null);setCalDay(null);setUnpin(null);
+      if(inBucket)setReveal(old=>({day:date,n:(old?.n??0)+1}));
+    }
     const outside=date<range.from || date>range.to;
     if(outside)setRange(todayWindow(date));
     if(view.current && !outside)scrollToDay(view.current,date);
@@ -498,16 +503,17 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   function go(target:DailyTarget){
     setSheet(null);setSettings(false);
     if(target.kind==='folder')openFolder(target.id);
-    else if(target.day && target.unit==='day')jump(target.day);
-    else if(target.day){jump(target.day);setPanel(target.unit==='week'?'week':target.unit==='month'?'month':'other');}
+    else if(target.day && target.unit==='day'){setPhoneView('list');jump(target.day);}
+    else if(target.day){setPhoneView('list');jump(target.day);setPanel(target.unit==='week'?'week':target.unit==='month'?'month':'other');}
     else if(preview && target.kind==='task' && target.unit==='none'){
+      setPhoneView('list');
       const rootId=undatedRootTaskId(allTasks,target.id);
       if(rootId){openNoDate(rootId);highlightDailyTarget({...target,id:rootId});return;}
       if(target.folderId)openFolder(target.folderId);
       else {jump(today);setPanel('other');}
     }
     else if(target.folderId)openFolder(target.folderId);
-    else {jump(today);setPanel('other');}
+    else {setPhoneView('list');jump(today);setPanel('other');}
     highlightDailyTarget(target);
   }
   const archiveJump=useRef<string|null>(null);
@@ -520,8 +526,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     while(row.parent_id&&!visited.has(row.parent_id)){
       const parent=store.getTask(row.parent_id);if(!parent)break;visited.add(parent.id);row=parent;
     }
+    if(row.deleted_at||row.parent_id)return;
     archiveJump.current=id;
-    go({kind:'task',id,day:row.do_date,unit:row.do_unit,folderId:row.folder_id});
+    go(taskDailyTarget(task,row));
   },[tasks,store]);
   const period=(unit:PeriodUnit,ref:string=viewDay)=>getBlock(projected,unit,periodStart(unit,ref));
   const none=getBlock(projected,'none',null);
@@ -724,7 +731,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             phone={!wide} viewDay={viewDay} topBucket={topBucket} headHost={phoneHeadHost} onJumpPast={jump}
             onOpenPast={()=>{setCompact(false);setPast(true);}}
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
-            repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} subDays={subDays} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
+            repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} subDays={subDays} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} reveal={reveal} dropTemp={setUnpin}
             ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}

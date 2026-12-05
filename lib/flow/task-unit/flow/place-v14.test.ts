@@ -73,3 +73,34 @@ test('periods: a passed start whose 마감 is ahead moves to the import day; a �
   ]);
   assert.equal(placed[2].unreadable, true);
 });
+
+test('next14 #1: linked step whose start passed but 마감 is still open stays unpast with original start, due, and anchor', () => {
+  const d = draft([
+    step('shot1', { unit: 'day', offset: 0 }, { anchorKey: 'birth', dueOffset: 31 }),
+    step('reg', { unit: 'day', offset: 0 }, { anchorKey: 'birth', dueOffset: 31 }),
+    step('fixed-due', { unit: 'day', offset: 0 }, { anchorKey: 'birth', dueDate: '2026-12-28' }),
+    step('no-due', { unit: 'day', offset: 0 }, { anchorKey: 'birth' }),
+  ], { anchor: 'first', anchors: [{ key: 'birth', label: '출생일' }] });
+  const choice = { anchor: '2026-11-27', anchors: { birth: '2026-11-27' } };
+
+  // 12/01: start 11/27 passed, due 12/28 open -> not past; no-due IS past
+  const open = placeDraftV14(d, choice, '2026-12-01');
+  assert.deepEqual(open.map(p => [p.id, p.date, p.dueDate, p.past]), [
+    ['shot1', '2026-11-27', '2026-12-28', false],
+    ['reg', '2026-11-27', '2026-12-28', false],
+    ['fixed-due', '2026-11-27', '2026-12-28', false],
+    ['no-due', '2026-11-27', null, true],
+  ]);
+
+  // 12/28 (due day): still open (not past)
+  const onDue = placeDraftV14(d, choice, '2026-12-28');
+  assert.deepEqual(onDue.slice(0, 3).map(p => [p.date, p.dueDate, p.past]), [
+    ['2026-11-27', '2026-12-28', false],
+    ['2026-11-27', '2026-12-28', false],
+    ['2026-11-27', '2026-12-28', false],
+  ]);
+
+  // 12/29 (day after due): entire period is over -> past
+  const afterDue = placeDraftV14(d, choice, '2026-12-29');
+  assert.deepEqual(afterDue.slice(0, 3).map(p => p.past), [true, true, true]);
+});

@@ -66,8 +66,10 @@ import type { TuFolder, TuRepeat, TuTask } from '../model/types';
 import { occurrencesBetween } from '../repeat/engine';
 import type { FlowImport } from './api';
 import { planWordLine } from './paste-v14';
+import { offsetDate, stepDate } from './projection';
 import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
+import type { FolderOrigin, OriginStep } from './tasks';
 import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowOffset, type FlowSectionDef, type FlowStep, type FlowStepV14, type FlowWhen } from './types';
 
 // ───────── contract types ─────────
@@ -78,15 +80,21 @@ export type FlowSendTask = Pick<TuTask, 'id' | 'folder_id' | 'parent_id' | 'titl
 };
 export type FlowSendRepeat = Pick<TuRepeat, 'id' | 'folder_id' | 'title' | 'memo' | 'time' | 'checklist' | 'rule' | 'start_date' | 'ends'
   | 'stopped_on' | 'deleted_at'> & { goal?: TuRepeat['goal']; own_values?: TuRepeat['own_values'] };
-export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'>;
+export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'> &
+  Partial<Pick<FlowStep, 'when' | 'dueOffset' | 'repeat'>>;
 /** FlowState.imports items fit this as they are. */
-export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> & { flow: { title: string; steps: readonly FlowSendOriginStep[] } };
+export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> & {
+  anchor?: string | null;
+  flow: { title: string; steps: readonly FlowSendOriginStep[] };
+};
 export type FolderToFlowInput = {
   folder: Pick<TuFolder, 'id' | 'title'> & { ext?: TuFolder['ext'] | null };
   tasks: readonly FlowSendTask[];
   repeats?: readonly FlowSendRepeat[];
   imports?: readonly FlowSendOrigin[];
   sections?: readonly { key: string; label: string }[];
+  /** Plan origin (planOrigin / importOrigin) for preserving calendar-month spans when still matching the folder's dates. */
+  origin?: FolderOrigin | null;
 };
 export type FlowSendBasis = 'first' | 'last' | 'none';
 export type FolderToFlowOptions = {
@@ -456,6 +464,50 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     anchorByKey.set('m1', anchors[0]);
   }
 
+  // Calendar-month origin lookup (Diag #5): when basisDate matches the folder's origin anchor date, match each row by row ID
+  // or validated title order + dates so monthday / {months, days} spans stay calendar-based without guessing edited/plain dates.
+  const timingOf = new Map<string, OriginStep>();
+  if ((basis === 'first' || basis === 'last') && basisDate) {
+    const startMatches = (st: OriginStep, row: Row) =>
+      !!row.date && !row.period && st.when.unit !== 'none' && stepDate({ when: st.when }, basisDate!) === row.date;
+    const dueMatches = (st: OriginStep, row: Row) =>
+      row.due ? st.dueOffset != null && offsetDate(basisDate!, st.dueOffset) === row.due : st.dueOffset == null;
+    const bothMatch = (st: OriginStep, row: Row) =>
+      (row.date ? startMatches(st, row) : st.when.unit === 'none') && dueMatches(st, row);
+    const anyMatch = (st: OriginStep, row: Row) => startMatches(st, row) || (!!row.due && dueMatches(st, row));
+    const runMatches = !!run && isTuDate(run.anchor) && run.anchor === basisDate;
+    const originMatches = !!input.origin && isTuDate(input.origin.date) && input.origin.date === basisDate;
+    const seenTitle = new Map<string, number>();
+    const usedTitle = new Map<string, Set<number>>();
+    for (const row of rows) {
+      if (runMatches) {
+        const st = fromStep.get(row.key);
+        if (st?.when) {
+          timingOf.set(row.key, {
+            when: st.when, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
+            dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null,
+          });
+          continue;
+        }
+      }
+      if (!originMatches) continue;
+      const byIdStep = input.origin!.steps?.get(row.key);
+      if (byIdStep) { timingOf.set(row.key, byIdStep); continue; }
+      const candidates = input.origin!.byTitle?.get(row.title);
+      if (!candidates?.length) continue;
+      const nth = seenTitle.get(row.title) ?? 0;
+      seenTitle.set(row.title, nth + 1);
+      let used = usedTitle.get(row.title);
+      if (!used) { used = new Set(); usedTitle.set(row.title, used); }
+      let pick = -1;
+      if (nth < candidates.length && !used.has(nth) && bothMatch(candidates[nth], row)) pick = nth;
+      if (pick < 0) pick = candidates.findIndex((c, i) => !used!.has(i) && bothMatch(c, row));
+      if (pick < 0 && nth < candidates.length && !used.has(nth) && anyMatch(candidates[nth], row)) pick = nth;
+      if (pick < 0) pick = candidates.findIndex((c, i) => !used!.has(i) && anyMatch(c, row));
+      if (pick >= 0) { used.add(pick); timingOf.set(row.key, candidates[pick]); }
+    }
+  }
+
   // Where each row's dates go.
   const dated = anchors.filter(a => a.date);
   const nearestTo = (days: readonly string[], among: readonly AnchorInfo[]) => {
@@ -485,12 +537,38 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     if (basis === 'first' || basis === 'last') {
       if (!basisDate) return out;
       out.anchorKey = 'm1';
-      if (row.date && !lunar) out.when = { unit: 'day', offset: daysBetween(basisDate, row.date) };
-      if (row.due) out.dueOffset = daysBetween(basisDate, row.due);
+      const timing = timingOf.get(row.key) ?? null;
+      if (row.date && !lunar) {
+        if (timing && !row.period && timing.when.unit === 'monthday' && timing.when.offset !== 0 &&
+          stepDate({ when: timing.when }, basisDate) === row.date) {
+          out.when = { ...timing.when };
+        } else {
+          out.when = { unit: 'day', offset: daysBetween(basisDate, row.date) };
+        }
+      }
+      if (row.due) {
+        if (timing && timing.dueOffset != null && typeof timing.dueOffset === 'object' &&
+          offsetDate(basisDate, timing.dueOffset) === row.due) {
+          out.dueOffset = timing.dueOffset.first
+            ? { months: timing.dueOffset.months, days: timing.dueOffset.days, first: true }
+            : { months: timing.dueOffset.months, days: timing.dueOffset.days };
+        } else {
+          out.dueOffset = daysBetween(basisDate, row.due);
+        }
+      }
       if (r && !lunar) {
         const until = untilOf(r, r.start_date);
-        if (until) out.untilOffset = { months: 0, days: daysBetween(basisDate, until) };
-        else out.count = countOf(r);
+        if (until) {
+          const origUntil = timing?.repeat?.untilOffset;
+          if (origUntil != null && typeof origUntil === 'object' && origUntil.months !== 0 &&
+            offsetDate(basisDate, origUntil) === until) {
+            out.untilOffset = origUntil.first
+              ? { months: origUntil.months, days: origUntil.days, first: true }
+              : { months: origUntil.months, days: origUntil.days };
+          } else {
+            out.untilOffset = { months: 0, days: daysBetween(basisDate, until) };
+          }
+        } else out.count = countOf(r);
       } else if (r) out.count = countOf(r);
       if (out.when.unit === 'none' && out.dueOffset === null && out.untilOffset === null) delete out.anchorKey;
       out.kind = out.when.unit !== 'none' || out.dueOffset !== null ? 'linked' : 'none';

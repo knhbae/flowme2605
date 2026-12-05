@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { folderToFlowV14, type FolderToFlowInput } from '../flow/folder-to-flow';
 import { placeDraftV14 } from '../flow/place-v14';
-import type { FlowDraftV14, TakeChoiceV14 } from '../flow/types';
+import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../flow/types';
+import { buildTakeChoiceV14, fromFlowPublic } from '../../../../components/flow/task-unit/import/preview-model';
 import type { FlowState } from '../flow/api';
 import { newFolderId, newOpId } from '../model/ids';
 import { createFlowHandler, memoryFlow } from './flow-handler';
@@ -285,4 +286,110 @@ test('F3 item 5: a repeat with no day of its own (날짜 없이 순서만) publi
   const water = snap.tasks.find(t => t.folder_id === took.folderId && t.title === '물 마시기')!;
   assert.equal(water.do_unit, 'none');
   assert.equal(water.do_date, null);
+});
+
+test('next14 #1: F4 open period (11/27~12/28 on 12/01) imports open with original start/due/links; expired period defaults open on today, explicit done stays done', () => {
+  const f4Draft: FlowDraftV14 = {
+    title: '아기 맞이',
+    summary: '',
+    authorLabel: '',
+    source: { kind: 'mine', label: '', url: '' },
+    anchor: 'first',
+    anchors: [{ key: 'm1', label: '출생일' }],
+    steps: [
+      {
+        id: 'step-shot', title: '1차 접종 2가지', description: '', completion: '', sourceUrl: '', caution: '',
+        when: { unit: 'day', offset: 0 }, time: null, dueOffset: 31, anchorKey: 'm1',
+        subchecks: [{ id: 'sub-1', title: '예진표 작성' }], repeat: null,
+      },
+      {
+        id: 'step-reg', title: '출생신고', description: '', completion: '', sourceUrl: '', caution: '',
+        when: { unit: 'day', offset: 0 }, time: null, dueOffset: 31, anchorKey: 'm1',
+        subchecks: [], repeat: null,
+      },
+      {
+        id: 'step-rep', title: '매일 체온 기록', description: '', completion: '', sourceUrl: '', caution: '',
+        when: { unit: 'day', offset: 0 }, time: null, dueOffset: null, anchorKey: 'm1',
+        subchecks: [], repeat: { rule: { freq: 'daily' }, untilOffset: 10, count: null },
+      },
+    ],
+  };
+
+  const { backend, flowId, versionId } = published(f4Draft);
+  const runAt = (today: string, request: Record<string, unknown>) =>
+    memoryFlow(backend, owner, { requestId: crypto.randomUUID(), epoch: 1, ...request }, Date.parse(today + 'T01:00:00Z'), true) as FlowState;
+  const pubFlow: FlowPublicV14 = { ...f4Draft, flowId, versionId, number: 1, publishedAt: '2026-12-01T00:00:00Z' };
+  const baseChoice: TakeChoiceV14 = { anchor: '2026-11-27', anchors: { m1: '2026-11-27' }, selected: f4Draft.steps.map(s => s.id), past: {} };
+
+  // 1. 2026-12-01 default submit: open period 11/27~12/28 -> open / 0 / null, original start/due/links, subcheck open; past repeat -> open on today (no done occurrence)
+  const previewOpen = fromFlowPublic(pubFlow, baseChoice, '2026-12-01');
+  assert.equal(previewOpen.milestones[0].pastCount, 1, 'only repeat step without due is past on 12/01');
+  const sentOpen = buildTakeChoiceV14(previewOpen, baseChoice);
+  assert.deepEqual(sentOpen.past, {}, 'default submit sends no implicit done');
+  const tookOpen = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: sentOpen, folderName: '아기 맞이 1201', today: '2026-12-01' });
+  const snapOpen = backend.flowSnapshot(owner);
+  const openTasks = snapOpen.tasks.filter(t => t.folder_id === tookOpen.folderId || snapOpen.tasks.some(p => p.id === t.parent_id && p.folder_id === tookOpen.folderId));
+  const msOpen = openTasks.find(t => t.title === '출생일')!;
+  for (const title of ['1차 접종 2가지', '출생신고']) {
+    const row = openTasks.find(t => t.title === title)!;
+    assert.deepEqual([row.status, row.percent, row.done_on], ['open', 0, null], title);
+    assert.deepEqual([row.do_date, row.due_date], ['2026-11-27', '2026-12-28'], title);
+    assert.deepEqual(row.own_values, {
+      base: { id: msOpen.id, gap: { months: 0, days: 0 } },
+      due_base: { id: msOpen.id, gap: { months: 0, days: 31 } },
+    }, title);
+  }
+  const subOpen = openTasks.find(t => t.title === '예진표 작성')!;
+  assert.deepEqual([subOpen.status, subOpen.percent, subOpen.done_on], ['open', 0, null]);
+  const repOpen = snapOpen.repeats.find(r => r.folder_id === tookOpen.folderId)!;
+  assert.equal(repOpen.start_date, '2026-12-01');
+  assert.equal(snapOpen.occurrences.filter(o => o.repeat_id === repOpen.id).length, 0);
+
+  // 2. 2026-12-28 (due day): still open with 11/27~12/28 and both links
+  const previewDueDay = fromFlowPublic(pubFlow, baseChoice, '2026-12-28');
+  const sentDueDay = buildTakeChoiceV14(previewDueDay, baseChoice);
+  const tookDueDay = runAt('2026-12-28', { kind: 'import.create', flowId, versionId, choice: sentDueDay, folderName: '아기 맞이 1228', today: '2026-12-28' });
+  const dueDayTasks = backend.flowSnapshot(owner).tasks.filter(t => t.folder_id === tookDueDay.folderId);
+  const shotDueDay = dueDayTasks.find(t => t.title === '1차 접종 2가지')!;
+  assert.deepEqual([shotDueDay.status, shotDueDay.percent, shotDueDay.done_on, shotDueDay.do_date, shotDueDay.due_date],
+    ['open', 0, null, '2026-11-27', '2026-12-28']);
+
+  // 3. 2026-12-29 (day after due): expired period -> default moves to today as open; explicit done marks done on original day
+  const previewExpired = fromFlowPublic(pubFlow, baseChoice, '2026-12-29');
+  assert.equal(previewExpired.milestones[0].pastCount, 3);
+  const sentExpired = buildTakeChoiceV14(previewExpired, baseChoice);
+  assert.deepEqual(sentExpired.past, {});
+  const tookExpired = runAt('2026-12-29', { kind: 'import.create', flowId, versionId, choice: sentExpired, folderName: '아기 맞이 1229 기본', today: '2026-12-29' });
+  const expiredTasks = backend.flowSnapshot(owner).tasks.filter(t => t.folder_id === tookExpired.folderId);
+  const shotExpired = expiredTasks.find(t => t.title === '1차 접종 2가지')!;
+  assert.deepEqual([shotExpired.status, shotExpired.percent, shotExpired.done_on, shotExpired.do_date], ['open', 0, null, '2026-12-29']);
+
+  const explicitChoice: TakeChoiceV14 = {
+    ...baseChoice,
+    past: { 'step-shot': { action: 'done' }, 'step-rep': { action: 'done' } },
+  };
+  const previewExplicit = fromFlowPublic(pubFlow, explicitChoice, '2026-12-29');
+  const sentExplicit = buildTakeChoiceV14(previewExplicit, explicitChoice);
+  assert.deepEqual(sentExplicit.past, { 'step-shot': { action: 'done' }, 'step-rep': { action: 'done' } });
+  const tookExplicit = runAt('2026-12-29', { kind: 'import.create', flowId, versionId, choice: sentExplicit, folderName: '아기 맞이 1229 명시완료', today: '2026-12-29' });
+  const snapExplicit = backend.flowSnapshot(owner);
+  const explicitTasks = snapExplicit.tasks.filter(t => t.folder_id === tookExplicit.folderId || snapExplicit.tasks.some(p => p.id === t.parent_id && p.folder_id === tookExplicit.folderId));
+  const shotDone = explicitTasks.find(t => t.title === '1차 접종 2가지')!;
+  const subDone = explicitTasks.find(t => t.title === '예진표 작성')!;
+  const regOpen = explicitTasks.find(t => t.title === '출생신고')!;
+  assert.deepEqual([shotDone.status, shotDone.percent, shotDone.done_on, shotDone.do_date], ['done', 100, '2026-11-27', '2026-11-27']);
+  assert.deepEqual([subDone.status, subDone.percent, subDone.done_on], ['done', 100, '2026-11-27']);
+  assert.deepEqual([regOpen.status, regOpen.percent, regOpen.done_on, regOpen.do_date], ['open', 0, null, '2026-12-29']);
+  const repDone = snapExplicit.repeats.find(r => r.folder_id === tookExplicit.folderId)!;
+  assert.equal(repDone.start_date, '2026-11-27');
+  assert.deepEqual(snapExplicit.occurrences.filter(o => o.repeat_id === repDone.id).map(o => [o.day, o.status]), [['2026-11-27', 'done']]);
+
+  // 4. 기준 나중에 정하기 (anchor=null): all open, waiting, no past
+  const laterChoice: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: f4Draft.steps.map(s => s.id), past: {} };
+  const previewLater = fromFlowPublic(pubFlow, laterChoice, '2026-12-01');
+  assert.equal(previewLater.milestones[0].pastCount, 0);
+  const tookLater = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: '아기 맞이 미정', today: '2026-12-01' });
+  const laterTasks = backend.flowSnapshot(owner).tasks.filter(t => t.folder_id === tookLater.folderId);
+  const shotLater = laterTasks.find(t => t.title === '1차 접종 2가지')!;
+  assert.deepEqual([shotLater.status, shotLater.percent, shotLater.done_on, shotLater.do_date, shotLater.due_date], ['open', 0, null, null, null]);
 });

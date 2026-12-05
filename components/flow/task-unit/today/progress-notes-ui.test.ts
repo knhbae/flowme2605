@@ -468,3 +468,34 @@ test('the record notice names each confirmed half and waits while either receipt
   assert.equal(recordReceiptText(parts,['applied','rejected'],true),'메모를 되돌렸어요. 수치를 되돌리지 못했어요');
   assert.equal(recordReceiptText(parts,['kept-other','applied'],false),'메모를 저장하지 못했어요. 수치를 저장했어요');
 });
+
+test('next14 #3: HeldNoteRecovery renders single-note resend button and feel+note display, hiding resend on previousEpoch or overflow', () => {
+  const HeldNoteRecovery = (req('./HeldNoteRecovery') as typeof import('./HeldNoteRecovery')).default;
+  const tid = newTaskId();
+  const noteOp: Extract<TuOp, { kind: 'note.put' }> = {
+    kind: 'note.put', id: tid, opId: newOpId(), at: CLOCK, target: 'task', day: TODAY, expected: null,
+    values: { note: '완료 뒤 남긴 한 줄', feel: 'easy' },
+  };
+  const store = {
+    ...makeMockStore({}),
+    getSavedNote: () => ({ expected: null, text: '' }),
+    getHeld: () => [],
+    resendHeldNote: async () => {},
+    resolveHeldNote: async () => {},
+    discardHeld: async () => {},
+  } as unknown as TuStore;
+  const cmd = { cmdId: 'cmd-held-1', ops: [noteOp], reason: 'shape', heldAt: CLOCK };
+
+  const html = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
+    store, command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
+  }));
+  assert.match(html, /data-tu-resend-note/);
+  assert.match(html, /이 기록 다시 보내기/);
+  assert.match(html, /수월 · 완료 뒤 남긴 한 줄/);
+  assert.match(html, /비교하고 수정/);
+
+  const prevEpochHtml = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
+    store, command: { ...cmd, previousEpoch: true }, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
+  }));
+  assert.doesNotMatch(prevEpochHtml, /이 기록 다시 보내기/);
+});

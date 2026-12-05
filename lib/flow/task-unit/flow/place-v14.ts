@@ -186,6 +186,7 @@ export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, '
       out.dueDate = dueOf(today);
     }
     if (out.date && out.dueDate && out.dueDate < out.date) { out.dueDate = null; out.unreadable = true; }
+    if (out.kind === 'linked' && out.past && out.dueDate && out.dueDate >= today) out.past = false;
     if (out.kind !== 'linked' && out.date && out.date < today) {
       if (out.dueDate && out.dueDate >= today) { out.movedFrom = out.date; out.date = today; } else out.past = true;
     }

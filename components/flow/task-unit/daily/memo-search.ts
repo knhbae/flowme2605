@@ -4,7 +4,7 @@
 // when a task was finished), and 반복 (an occurrence whose title was changed for that day only). Pure; the sheet is
 // SearchSheet (every account since next12). The texts are decomposed once per data change (buildMemoIndex), so a key
 // press only scans them.
-import { searchMatcher, searchRows, matchSearchText, searchNeedle, searchText, type DailyTarget, type SearchHit, type SearchText } from '../../../../lib/flow/task-unit/compute/search';
+import { searchMatcher, searchRows, matchSearchText, searchNeedle, searchText, taskDailyTarget, type DailyTarget, type SearchHit, type SearchText } from '../../../../lib/flow/task-unit/compute/search';
 import { mergeProgressNotes } from '../../../../lib/flow/task-unit/export/progress-notes';
 import { occurrenceKey, type RecordNote, type TuDayMemo, type TuOccurrence, type TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuDayRecord, TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -58,10 +58,10 @@ export function buildMemoIndex(data: MemoSearchData): MemoIndex {
     const root = task && !task.deleted_at ? rootOf(task, byId) : undefined;
     return task && root ? { task, root } : null;
   };
-  // r1 FIX 2c: a result that belongs to a task (그날 메모 · 기록 · 끝낼 때 한 줄) goes to where the task is now — its top
-  // task's day, or its 날짜 없음 group / folder — not to the day the note was written (that day stays in the detail).
-  const taskTarget = ({ task, root }: { task: TuTask; root: TuTask }): DailyTarget =>
-    ({ kind: 'task', id: task.id, day: root.do_date, unit: root.do_unit, folderId: root.folder_id });
+  // r1 FIX 2c & next14 #11: a result that belongs to a task (그날 메모 · 기록 · 끝낼 때 한 줄) goes to where the task row
+  // lives now — an own-dated subtask's own day/period, else its top task's place (keeping task id & root folder), never to
+  // the day the note was written (that day stays in the detail).
+  const taskTarget = ({ task, root }: { task: TuTask; root: TuTask }): DailyTarget => taskDailyTarget(task, root);
   // 회차에서만 바꾼 제목: an occurrence keeps the series title in title_snapshot when it is finished, so only a different one counts.
   for (const occ of data.occurrences ?? []) {
     const repeat = liveRepeat(occ.repeat_id);

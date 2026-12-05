@@ -2,7 +2,7 @@
 /**
  * Flow 가져오기 시트 한 장 (batch-v1.3-m123.html M3 ①, ⑧, ⑨ · batch-v1.4-adds.html C ⑦~⑩).
  * - 이정표마다 날짜(▾, '나중에 정하기')
- * - 가져오는 중 생긴 '지난 날짜 N개 · 지난 일로 접어 둬요'
+ * - 가져오는 중 생긴 '지난 날짜 N개 · 오늘로 넣어요'
  * - 박힌 날짜와 연도 칩(누르면 바꿈, 반년 넘게 떨어지면 점선 '확인')
  * - 묶음 요약 한 줄(9개부터 '머리줄로 넣어요' 정보 줄, 500줄 넘음이면 ✕로 빼기)
  * - 아래에 붙은 '할 일 N개 · 새 폴더 X에' + 주 버튼 'N개 넣기'
@@ -271,7 +271,7 @@ export function FlowImportSheet({
                       )}
                       {!isLater && (ms.pastCount ?? 0) > 0 && (
                         <span className="tuImp14-nt" data-imp14-past-note="">
-                          지난 날짜 {ms.pastCount}개 · 지난 일로 접어 둬요
+                          지난 날짜 {ms.pastCount}개 · 오늘로 넣어요
                         </span>
                       )}
                     </div>

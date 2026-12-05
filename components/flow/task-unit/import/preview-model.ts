@@ -10,7 +10,7 @@ import { buildPreview } from '../../../../lib/flow/task-unit/flow/read/preview';
 import { readPlanText } from '../../../../lib/flow/task-unit/flow/read/plan';
 import type { ReadDropWhy } from '../../../../lib/flow/task-unit/flow/read/types';
 import type {
-  FlowAnchorDef, FlowPublic, FlowPublicV14, FlowStepV14, TakeChoice, TakeChoiceV14,
+  FlowAnchorDef, FlowPublic, FlowPublicV14, FlowStepV14, PastChoice, TakeChoice, TakeChoiceV14,
 } from '../../../../lib/flow/task-unit/flow/types';
 import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { relative } from '../flow-public/choices';
@@ -122,8 +122,10 @@ export type PreviewLine = {
   memoCount: number;
   /** ✔ / [x] 표시가 붙은 줄인지. */
   checked: boolean;
-  /** 가져올 때 이미 지난 날짜인지 ('지난 일로 접어 둬요'). */
+  /** 가져올 때 이미 지난 날짜인지 (기본은 오늘로 미완료; 직접 '끝낸 걸로'를 고른 줄만 done). */
   wasPast?: boolean;
+  /** 지난 줄에 대해 직접 고른 처리 ('done' | 'today' | 'date' | 'omit'). 비면 기본값(오늘로, 미완료). */
+  pastChoice?: PastChoice;
   /** 기간 시작이 지나 오늘로 당겨졌을 때의 안내 (예: '시작 11/20이 지나서 오늘로 넣어요'). */
   pulledToTodayNote?: string | null;
   /** 줄마다 ✕로 뺀 상태. */
@@ -776,8 +778,8 @@ export function buildPostImportNotice(summary: PostImportSummary): PostImportNot
  * - `anchors`는 판이 이정표를 가진 Flow일 때만, 뿌리 이정표만 싣는다 (사슬 이정표는 부모에서 셈하므로 주지 않음).
  *   이정표 키가 없는 Flow는 지금 가져오기와 같은 TakeChoice {anchor, selected, past}만 보낸다.
  * - 첫 이정표를 '나중에 정하기'로 두면 anchor도 null (원래 고른 기준일로 돌아가지 않음).
- * - 가져올 때 이미 지난 줄(wasPast)은 '지난 일로 접어 둬요'(BATCH-PLAN-v1.4 §9): 제 날짜에 끝낸 일로 간다
- *   (past {action:'done'}, projection resolveFlowSelection). 미리 보기에 보인 날짜 그대로 저장된다 (Codex int-v14 r1 FIX 4).
+ * - 가져올 때 기간이 전부 지난 줄(wasPast)의 기본값은 미완료('오늘로')이며, 직접 고른 처리(pastChoice/baseChoice.past)가
+ *   있을 때만 그 선택(예: 'done')을 보낸다. 미리 보기에 보인 날짜 그대로 저장된다.
  */
 export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeChoice): TakeChoiceV14 {
   const active = activeLinesOf(model);
@@ -787,7 +789,11 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   const droppedSections = model.sections.filter((s) => s.removed).map((s) => s.key);
   const firstAnchor = model.milestones.length ? model.milestones[0].date : baseChoice?.anchor ?? null;
   const past: TakeChoice['past'] = {};
-  for (const line of active) if (line.wasPast) past[line.id] = { action: 'done' };
+  for (const line of active) {
+    if (!line.wasPast) continue;
+    const pick = line.pastChoice ?? baseChoice?.past?.[line.id];
+    if (pick) past[line.id] = pick;
+  }
   // Codex next1 r1 FIX 3: a year picked on a 박힌 날짜 goes with the choice, so the save places it where the sheet shows it.
   const taken = new Set(active.map((l) => l.id));
   const years = Object.fromEntries(model.fixedDates.filter((fd) => fd.chosen && taken.has(fd.lineId)).map((fd) => [fd.lineId, fd.year]));
@@ -926,10 +932,14 @@ export function fromFlowPublic(
         ...(choice.years && Object.hasOwn(choice.years, step.id) ? { chosen: true } : {}),
       });
     }
+    const pick = p.past ? choice.past[step.id] : undefined;
+    const displayDate = p.past
+      ? (pick?.action === 'done' ? p.date : pick?.action === 'date' && pick.day ? pick.day : today)
+      : p.date;
     return {
       id: step.id,
       title: step.title,
-      date: p.date,
+      date: displayDate,
       time: step.time,
       dueDate: p.dueDate,
       linkTag: p.kind === 'linked' ? flowLinkTag(labelOf(p.anchorKey), step.when) : null,
@@ -939,6 +949,7 @@ export function fromFlowPublic(
       memoCount: step.description ? 1 : 0,
       checked: false,
       wasPast: p.past,
+      ...(pick ? { pastChoice: pick } : {}),
       pulledToTodayNote: p.movedFrom ? MOVED_NOTE(p.movedFrom) : null,
       removed: !selectedSet.has(step.id),
     };

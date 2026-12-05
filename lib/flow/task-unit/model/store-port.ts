@@ -86,6 +86,7 @@ export interface TuStore {
   waitingNotes?(): readonly TuWaitingNote[];
   retryHeld(cmdId: string): Promise<void>;
   getSavedNote(target:'task'|'repeat',id:string,day:string):{expected:string|null;text:string};
+  resendHeldNote?(cmdId: string): Promise<void>;
   resolveHeldNote(cmdId:string,edit:{expected:string|null;text:string;confirmed?:boolean}):Promise<void>;
   discardHeld(cmdId: string, copiedText?:string): Promise<void>;
   retrySync(): Promise<void>;

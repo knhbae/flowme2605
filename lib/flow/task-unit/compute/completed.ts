@@ -1,7 +1,7 @@
 import { endOfMonth, startOfWeek, addDays } from './dates';
 import { monthOf } from './workspace';
 import type { TuTask } from '../model/types';
-import type { DailyTarget } from './search';
+import { taskDailyTarget, type DailyTarget } from './search';
 
 export type FinishedItem={target:DailyTarget;title:string;doneDay:string|null;repeatLabel?:string};
 export function finishedTasks(tasks:readonly TuTask[]):FinishedItem[] {
@@ -13,7 +13,7 @@ export function finishedTasks(tasks:readonly TuTask[]):FinishedItem[] {
     const visited=new Set<string>();
     while(root?.parent_id && !root.deleted_at && !visited.has(root.id)){visited.add(root.id);root=byId.get(root.parent_id);}
     if(!root || root.deleted_at || root.parent_id)continue;
-    result.push({title:task.title,doneDay:task.done_on,target:{kind:'task',id:task.id,day:root.do_date,unit:root.do_unit,folderId:root.folder_id}});
+    result.push({title:task.title,doneDay:task.done_on,target:taskDailyTarget(task,root)});
   }
   return result;
 }

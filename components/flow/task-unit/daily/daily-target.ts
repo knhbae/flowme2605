@@ -14,18 +14,60 @@ export function dailyTargetSelector(target: DailyTarget): string {
     : '[data-tu-repeat="' + key + '"]' + (target.day ? '[data-tu-occ-day="' + target.day + '"]' : '');
 }
 
-export function highlightDailyTarget(target: DailyTarget) {
-  const root = document.querySelector('[data-tu-workspace]') ?? document.body;
+function doneItemSelector(target: DailyTarget): string {
+  const key = CSS.escape(target.id);
+  if (target.kind === 'task') return '[data-v4-done-item="task:' + key + '"]';
+  if (target.kind === 'repeat' && target.day) return '[data-v4-done-item="rep|' + key + '|' + CSS.escape(target.day) + '"]';
+  return '';
+}
+
+export function highlightDailyTarget(
+  target: DailyTarget,
+  doc: Pick<Document, 'querySelector' | 'body'> = document,
+  frame: (cb: () => void) => unknown = requestAnimationFrame,
+) {
   const selector = dailyTargetSelector(target);
+  const doneSelector = doneItemSelector(target);
+  const fullSelector = doneSelector ? selector + ',' + doneSelector : selector;
+  const opened = new Set<string>();
   let attempts = 0;
+  function clickOnce(container: Pick<ParentNode, 'querySelector'>, query: string): boolean {
+    if (opened.has(query)) return false;
+    const btn = container.querySelector<HTMLButtonElement>(query);
+    if (!btn || !btn.getClientRects().length) return false;
+    opened.add(query);
+    btn.click();
+    return true;
+  }
   function show() {
-    const matches = [...root.querySelectorAll<HTMLElement>(selector)].filter(el => el.getClientRects().length);
+    const root = doc.querySelector('[data-tu-workspace]') ?? doc.body;
+    const matches = [...root.querySelectorAll<HTMLElement>(fullSelector)].filter(el => el.getClientRects().length);
     const element = matches.find(el => target.kind === 'folder' ? el.closest('[data-tu-pane]') && el.tagName === 'HEADER' :
-      el.closest('[data-tu-day]')?.getAttribute('data-tu-day') === target.day) ?? matches[0];
-    if (!element) { if (++attempts < 30) requestAnimationFrame(show); return; }
+      target.unit === 'day' && target.day ? el.closest('[data-tu-day]')?.getAttribute('data-tu-day') === target.day :
+      target.unit !== 'none' ? el.closest('[data-tu-block]')?.getAttribute('data-tu-block') === target.unit : false) ?? matches[0];
+    if (!element) {
+      if (target.day && target.unit === 'day') {
+        const month = target.day.slice(0, 7) + '-01';
+        clickOnce(root, '[data-v4-bucket-toggle="' + month + '"][aria-expanded="false"]');
+        const daySec = root.querySelector<HTMLElement>('[data-tu-day="' + target.day + '"]');
+        if (daySec) {
+          clickOnce(daySec, '[data-v4-today-done-toggle][aria-expanded="false"]');
+          clickOnce(daySec, '[data-v4-day-done-toggle][aria-expanded="false"]');
+          if (target.folderId) {
+            const fKey = CSS.escape(target.folderId);
+            clickOnce(daySec, '[data-tu-folder="' + fKey + '"] [data-v4-folder-fold][aria-expanded="false"]');
+            clickOnce(daySec, '[data-v14-today-folder-toggle="' + fKey + '"][aria-expanded="false"]');
+          } else {
+            clickOnce(daySec, '[data-v4-unfiled-group] [data-v4-folder-fold][aria-expanded="false"]');
+          }
+        }
+      }
+      if (++attempts < 30) frame(show);
+      return;
+    }
     element.scrollIntoView({ block: 'nearest' });
     element.classList.add(styles.highlight);
     setTimeout(() => element.classList.remove(styles.highlight), 1500);
   }
-  requestAnimationFrame(show);
+  frame(show);
 }

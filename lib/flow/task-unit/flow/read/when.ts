@@ -82,7 +82,28 @@ function relatives(t: string): Rel[] {
     const minutes = +x[1] * 60 + (x[2] ? +x[2] : 0), s = x[3] === '전' ? -1 : 1;
     push(at(x, gap(0, s * Math.floor(minutes / 1440)), 'auto', 'hours'));
   }
-  for (const x of t.matchAll(new RegExp(GAP_SRC, 'g'))) push(at(x, gapFromWords(toInt(x[1]), x[2], x[3]), 'auto', 'gap'));
+  for (const x of t.matchAll(new RegExp(GAP_SRC, 'g'))) {
+    const g = gapFromWords(toInt(x[1]), x[2], x[3]);
+    const start = x.index!, end = start + x[0].length;
+    if (g.months !== 0 && g.days === 0) {
+      const rest = t.slice(end), lead = /^\s+/.exec(rest)?.[0].length ?? 0;
+      if (lead > 0) {
+        const afterLead = rest.slice(lead);
+        const dw = /^(?:전날(?!짜)|다음\s*날(?!짜)|이튿날)/.exec(afterLead);
+        if (dw) {
+          const d = /전날/.test(dw[0]) ? -1 : 1;
+          push({ start, end: end + lead + dw[0].length, gap: addGap(g, gap(0, d)), anchor: 'auto', form: 'gap', phrase: x[0] + rest.slice(0, lead + dw[0].length) });
+          continue;
+        }
+        const extra = firstGapAt(afterLead);
+        if (extra && extra.index === 0 && extra.gap.months === 0 && extra.gap.days !== 0) {
+          push({ start, end: end + lead + extra.len, gap: addGap(g, extra.gap), anchor: 'auto', form: 'gap', phrase: x[0] + rest.slice(0, lead + extra.len) });
+          continue;
+        }
+      }
+    }
+    push(at(x, g, 'auto', 'gap'));
+  }
   for (const x of t.matchAll(/(하루|이틀|사흘|나흘|보름|일주일)\s*(전|뒤|후)/g)) {
     const [mo, d] = WORD_GAP[x[1]], s = x[2] === '전' ? -1 : 1;
     push(at(x, gap(s * mo, s * d), 'auto', 'gap'));

@@ -6,8 +6,11 @@ import {
   folderToFlowV14, gapWords, NEAR_DAYS, planTextCheck, planTextOf,
   type FlowSendOrigin, type FlowSendRepeat, type FlowSendResult, type FlowSendTask, type FolderToFlowInput, type FolderToFlowOptions,
 } from './folder-to-flow';
+import { placeDraftV14 } from './place-v14';
+import { takeV14 } from './take-v14';
 import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
+import type { FolderOrigin } from './tasks';
 
 // ───────── fixtures: store rows with every column, layer ① (기획 §2-1) filled in so a leak would show ─────────
 const MOVE = 'folder-move-7f3a';
@@ -545,4 +548,96 @@ test('gap words read back to the same gap', () => {
   assert.deepEqual([{ months: 0, days: 0 }, { months: 0, days: -1 }, { months: 0, days: 1 }, { months: 0, days: -14 }, { months: 0, days: 10 },
     { months: 1, days: 0 }, { months: -12, days: 0 }, { months: 0, days: -1234 }].map(gapWords),
   ['당일', '전날', '다음 날', '2주 전', '10일 뒤', '1개월 뒤', '1년 전', 'D-1234']);
+});
+
+test('next14 #5: F4 month spans from origin keep calendar months on 11/27, 1/31, leap/common Feb, round-trip planText, and never guess edited or day-unit dates', () => {
+  const F = 'folder-f4-baby-0001';
+  const blankWords = { description: '', completion: '', sourceUrl: '', caution: '' };
+  const origin: FolderOrigin = {
+    anchor: 'first',
+    date: '2026-12-29',
+    byTitle: new Map([
+      ['1차 접종 2가지', [{ ...blankWords, when: { unit: 'monthday', offset: 0 }, dueOffset: { months: 1, days: 0 } }]],
+      ['출생신고', [{ ...blankWords, when: { unit: 'monthday', offset: 0 }, dueOffset: { months: 1, days: 0 } }]],
+      ['정해진 접종 2~3가지', [
+        { ...blankWords, when: { unit: 'monthday', offset: 2 }, dueOffset: { months: 3, days: -1 } },
+        { ...blankWords, when: { unit: 'monthday', offset: 4 }, dueOffset: { months: 5, days: -1 } },
+        { ...blankWords, when: { unit: 'monthday', offset: 6 }, dueOffset: { months: 7, days: -1 } },
+      ]],
+      ['이유식 시작 준비', [{ ...blankWords, when: { unit: 'monthday', offset: 4 }, dueOffset: { months: 7, days: -1 } }]],
+      ['28일 뒤 체크', [{ ...blankWords, when: { unit: 'day', offset: 28 }, dueOffset: null }]],
+    ]),
+  };
+  const f4Tasks = [
+    task('t-shot1', '1차 접종 2가지', day('2026-12-29', { due_date: '2027-01-29' }), F),
+    task('t-reg', '출생신고', day('2026-12-29', { due_date: '2027-01-29' }), F),
+    task('t-day28', '28일 뒤 체크', day('2027-01-26'), F),
+    task('t-m2', '정해진 접종 2~3가지', day('2027-02-28', { due_date: '2027-03-28' }), F),
+    task('t-m4', '정해진 접종 2~3가지', day('2027-04-29', { due_date: '2027-05-28' }), F),
+    task('t-m6', '정해진 접종 2~3가지', day('2027-06-29', { due_date: '2027-07-28' }), F),
+    task('t-food', '이유식 시작 준비', day('2027-04-29', { due_date: '2027-07-28' }), F),
+  ];
+
+  const sent = folderToFlowV14({ folder: { id: F, title: '아기 맞이' }, tasks: f4Tasks, origin });
+  assert.ok(validDraftV14(sent.draft));
+  assert.deepEqual(stepOf(sent, 't-shot1')!.dueOffset, { months: 1, days: 0 });
+  assert.deepEqual(stepOf(sent, 't-day28')!.when, { unit: 'day', offset: 28 }, 'explicit day-unit plan stays days');
+  assert.deepEqual([stepOf(sent, 't-m2')!.when, stepOf(sent, 't-m2')!.dueOffset], [{ unit: 'monthday', offset: 2 }, { months: 3, days: -1 }]);
+  assert.deepEqual([stepOf(sent, 't-m4')!.when, stepOf(sent, 't-m4')!.dueOffset], [{ unit: 'monthday', offset: 4 }, { months: 5, days: -1 }]);
+  assert.deepEqual([stepOf(sent, 't-m6')!.when, stepOf(sent, 't-m6')!.dueOffset], [{ unit: 'monthday', offset: 6 }, { months: 7, days: -1 }]);
+  assert.deepEqual([stepOf(sent, 't-food')!.when, stepOf(sent, 't-food')!.dueOffset], [{ unit: 'monthday', offset: 4 }, { months: 7, days: -1 }]);
+
+  // Taken on 2026-11-27: calendar same-day placement
+  const spansFor = (draft: typeof sent.draft, anchor: string, today = anchor) => {
+    const taken = takeV14(draft, { anchor, anchors: { m1: anchor }, selected: draft.steps.map(s => s.id), past: {} }, today);
+    return taken.rows
+      .filter((r): r is Extract<typeof r, { kind: 'task' }> => r.kind === 'task' && !r.milestone)
+      .map(r => [r.title, r.do_date, r.due_date]);
+  };
+  assert.deepEqual(spansFor(sent.draft, '2026-11-27'), [
+    ['1차 접종 2가지', '2026-11-27', '2026-12-27'],
+    ['출생신고', '2026-11-27', '2026-12-27'],
+    ['28일 뒤 체크', '2026-12-25', null],
+    ['정해진 접종 2~3가지', '2027-01-27', '2027-02-26'],
+    ['정해진 접종 2~3가지', '2027-03-27', '2027-04-26'],
+    ['이유식 시작 준비', '2027-03-27', '2027-06-26'],
+    ['정해진 접종 2~3가지', '2027-05-27', '2027-06-26'],
+  ]);
+
+  // 1/31 common year (2027-02-28) & leap year (2028-02-29) clamping
+  const common = placeDraftV14(sent.draft, { anchor: '2027-01-31', anchors: { m1: '2027-01-31' } }, '2027-01-31');
+  assert.deepEqual(common.slice(0, 4).map(p => [p.date, p.dueDate]), [
+    ['2027-01-31', '2027-02-28'],
+    ['2027-01-31', '2027-02-28'],
+    ['2027-02-28', null],
+    ['2027-03-31', '2027-04-29'],
+  ]);
+  const leap = placeDraftV14(sent.draft, { anchor: '2028-01-31', anchors: { m1: '2028-01-31' } }, '2028-01-31');
+  assert.deepEqual(leap.slice(0, 4).map(p => [p.date, p.dueDate]), [
+    ['2028-01-31', '2028-02-29'],
+    ['2028-01-31', '2028-02-29'],
+    ['2028-02-28', null],
+    ['2028-03-31', '2028-04-29'],
+  ]);
+
+  // Pasted planText round-trip preserves exact calendar-month dates
+  assertRoundTrip(sent, 'F4 month spans');
+  const pasted = planToFlowDraftV14(readPlanText(sent.planText), { title: sent.draft.title }).draft!;
+  assert.deepEqual(spansFor(pasted, '2026-11-27'), spansFor(sent.draft, '2026-11-27'));
+
+  // Deleting the 2-month duplicate still matches 4-month and 6-month steps; editing a date drops month guessing
+  const editedTasks = [
+    f4Tasks[0],
+    f4Tasks[4], // 4-month kept
+    task('t-m6-edited', '정해진 접종 2~3가지', day('2027-07-05', { due_date: '2027-07-30' }), F), // sender changed dates
+  ];
+  const editedSent = folderToFlowV14({ folder: { id: F, title: '아기 맞이' }, tasks: editedTasks, origin });
+  assert.deepEqual([stepOf(editedSent, 't-m4')!.when, stepOf(editedSent, 't-m4')!.dueOffset],
+    [{ unit: 'monthday', offset: 4 }, { months: 5, days: -1 }]);
+  assert.deepEqual([stepOf(editedSent, 't-m6-edited')!.when, stepOf(editedSent, 't-m6-edited')!.dueOffset],
+    [{ unit: 'day', offset: 188 }, 213], 'edited dates fall back to exact daysBetween without guessing months');
+
+  // Without origin, plain dated folder never guesses months
+  const noOrigin = folderToFlowV14({ folder: { id: F, title: '아기 맞이' }, tasks: f4Tasks });
+  assert.deepEqual(stepOf(noOrigin, 't-m4')!.when, { unit: 'day', offset: 121 });
 });

@@ -179,3 +179,193 @@ test('하루 메모 결과: 대상은 그 메모, 선택자는 그날 줄·지�
   const searchSheet = sheet.slice(sheet.indexOf('export function SearchSheet'), sheet.indexOf('export function CompletedSheet'));
   assert.doesNotMatch(searchSheet, /preview/);
 });
+
+test('next14 #11: 따로 정한 하위 할 일은 제목·기본 메모·그날 메모·기록·끝낼 때 한 줄 모두 하위 자신의 날짜·단위로 이동한다', () => {
+  const parent = task('p1', '이사 준비', { folder_id: 'f1', do_unit: 'day', do_date: '2026-12-07' });
+  const subDec = task('s1', '수도 계량기 확인', {
+    parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2026-12-10', memo: '관리실 열쇠 챙기기',
+  });
+  const subFar = task('s2', '보증금 정산 서류', {
+    parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2027-03-15', status: 'done', done_on: '2027-03-15', memo: '이체 확인증 보관',
+  });
+  const subSame = task('s3', '이사 박스 테이프', {
+    parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2026-12-07',
+  });
+  const subFollow = task('s4', '현관 번호 변경', {
+    parent_id: 'p1', folder_id: null, do_unit: 'none', do_date: null,
+  });
+  const subWeek = task('s5', '인터넷 이전 신청', {
+    parent_id: 'p1', folder_id: null, do_unit: 'week', do_date: '2026-12-07',
+  });
+  const subMonth = task('s6', '주소 이전 일괄', {
+    parent_id: 'p1', folder_id: null, do_unit: 'month', do_date: '2027-03-01',
+  });
+  const undatedRoot = task('p2', '집 정리 메모', { folder_id: 'f3', do_unit: 'none', do_date: null });
+  const subUndatedFollow = task('s7', '분리수거함 알아보기', {
+    parent_id: 'p2', folder_id: null, do_unit: 'none', do_date: null,
+  });
+  const deadRoot = task('p3', '지운 위 일', { folder_id: 'f1', do_unit: 'day', do_date: '2026-12-07', deleted_at: '2026-12-05T00:00:00Z' });
+  const subOrphan = task('s8', '유령 하위 일정', {
+    parent_id: 'p3', folder_id: null, do_unit: 'day', do_date: '2026-12-10',
+  });
+
+  const subData = {
+    tasks: [parent, subDec, subFar, subSame, subFollow, subWeek, subMonth, undatedRoot, subUndatedFollow, deadRoot, subOrphan],
+    folders: [],
+    repeats,
+    occurrences,
+    dayMemos,
+    dayRecords: [
+      record('s1', '2026-12-06', { memo: '계량기 사진 먼저 찍기' }),
+      record('s2', '2026-12-08', { memo: '보증금 영수증 스캔' }),
+      record('s1', '2026-12-07', { ext: { rec_values: { note: '계량기 옛진행기록' } } }),
+    ],
+    notes: [
+      note('task', 's1', '2026-12-08', { note: '계량기 방문 예약 완료' }),
+      note('task', 's2', '2027-03-15', { note: '보증금 전액 입금 확인', feel: 'easy' }),
+      note('task', 's4', '2026-12-06', { note: '현관 비밀번호 메모' }),
+    ],
+    today,
+  };
+  const one = (q: string) => { const hits = sheetSearch(q, subData); assert.equal(hits.length, 1, q); return hits[0]; };
+
+  // 12/7 parent -> 12/10 own-dated subtask: title, default memo, day memo, legacy/new record all land on 12/10 with sub id & root folder.
+  assert.deepEqual(one('수도 계량기').target, { kind: 'task', id: 's1', day: '2026-12-10', unit: 'day', folderId: 'f1' });
+  assert.deepEqual(one('관리실 열쇠').target, { kind: 'task', id: 's1', day: '2026-12-10', unit: 'day', folderId: 'f1' });
+  const dm = one('계량기 사진');
+  assert.deepEqual(dm.target, { kind: 'task', id: 's1', day: '2026-12-10', unit: 'day', folderId: 'f1' });
+  assert.equal(dm.detail, '그날 메모 · 수도 계량기 확인 · 12/6', 'written day stays in detail');
+  const legacyRec = one('옛진행기록');
+  assert.deepEqual(legacyRec.target, { kind: 'task', id: 's1', day: '2026-12-10', unit: 'day', folderId: 'f1' });
+  assert.equal(legacyRec.detail, '기록 · 수도 계량기 확인 · 12/7');
+  const rec = one('방문 예약');
+  assert.deepEqual(rec.target, { kind: 'task', id: 's1', day: '2026-12-10', unit: 'day', folderId: 'f1' });
+  assert.equal(rec.detail, '기록 · 수도 계량기 확인 · 12/8');
+
+  // Next-year 2027-03-15 own-dated subtask: title, memo, day memo, finish note.
+  assert.deepEqual(one('보증금 정산').target, { kind: 'task', id: 's2', day: '2027-03-15', unit: 'day', folderId: 'f1' });
+  assert.deepEqual(one('이체 확인증').target, { kind: 'task', id: 's2', day: '2027-03-15', unit: 'day', folderId: 'f1' });
+  assert.deepEqual(one('보증금 영수증').target, { kind: 'task', id: 's2', day: '2027-03-15', unit: 'day', folderId: 'f1' });
+  const fin = one('전액 입금');
+  assert.equal(fin.kind, 'finish');
+  assert.deepEqual(fin.target, { kind: 'task', id: 's2', day: '2027-03-15', unit: 'day', folderId: 'f1' });
+
+  // Same-day subtask, follows-parent subtask, week/month unit, undated, deleted ancestor.
+  assert.deepEqual(one('박스 테이프').target, { kind: 'task', id: 's3', day: '2026-12-07', unit: 'day', folderId: 'f1' });
+  assert.deepEqual(one('현관 번호').target, { kind: 'task', id: 's4', day: '2026-12-07', unit: 'day', folderId: 'f1' });
+  assert.deepEqual(one('비밀번호 메모').target, { kind: 'task', id: 's4', day: '2026-12-07', unit: 'day', folderId: 'f1' });
+  assert.deepEqual(one('인터넷 이전').target, { kind: 'task', id: 's5', day: '2026-12-07', unit: 'week', folderId: 'f1' });
+  assert.deepEqual(one('주소 이전').target, { kind: 'task', id: 's6', day: '2027-03-01', unit: 'month', folderId: 'f1' });
+  assert.deepEqual(one('분리수거함').target, { kind: 'task', id: 's7', day: null, unit: 'none', folderId: 'f3' });
+  assert.deepEqual(sheetSearch('유령 하위', subData), [], 'subtask under deleted ancestor is excluded');
+
+  // Repeat occurrence & day memo keep their own targets.
+  assert.equal(one('반납일').target.day, '2026-12-01');
+  assert.equal(one('무릎').target.day, '2026-12-01');
+});
+
+test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 한 번만 렌더하고, 같은 날 하위는 들여쓰기 한 번만 유지하며, 접힌 묶음/완료 접힘을 펼쳐 강조한다', async () => {
+  const React = req('react') as typeof import('react');
+  const { renderToStaticMarkup } = req('react-dom/server') as typeof import('react-dom/server');
+  Object.assign(globalThis, { React });
+  const { loadV4Parts, PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+  await loadV4Parts();
+  const { DayBlock } = req('../today/DayBlock') as typeof import('../today/DayBlock');
+  const { V4Days } = req('../today/V4Days') as typeof import('../today/V4Days');
+  const { buildTaskBlocks } = req('../../../../lib/flow/task-unit/compute/today-window') as typeof import('../../../../lib/flow/task-unit/compute/today-window');
+  const { getBlock } = req('../../../../lib/flow/task-unit/compute/workspace') as typeof import('../../../../lib/flow/task-unit/compute/workspace');
+  const { highlightDailyTarget } = req('./daily-target') as typeof import('./daily-target');
+
+  const parent = task('p1', '이사 준비', { folder_id: null, do_unit: 'day', do_date: '2026-12-07' });
+  const subDec = task('s1', '수도 계량기 확인', { parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2026-12-10' });
+  const subSame = task('s3', '이사 박스 테이프', { parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2026-12-07' });
+  const subFar = task('s2', '보증금 정산 서류', { parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2027-03-15' });
+  const allTasks = [parent, subDec, subSame, subFar];
+  const blocks = buildTaskBlocks(allTasks, [], today);
+  const byId = new Map(allTasks.map(t => [t.id, t]));
+  const fakeStore = {
+    owner: 'u1', deviceId: 'd1', readOnly: false,
+    subscribe: () => () => {}, subscribeStatus: () => () => {},
+    getTasks: () => allTasks, getTask: (id: string) => byId.get(id),
+    getFolders: () => [], getRepeats: () => [], getOccurrences: () => [],
+    getDayRecords: () => [], getDayMemos: () => [], getRecordNotes: () => [],
+    getTimeBlocks: () => [], getConflicts: () => [], getHeld: () => [],
+    getSyncNotice: () => null, getHasUnsent: () => false, getDayMemoDrafts: () => [],
+    getSettings: () => ({ displayName: 't' }),
+  } as unknown as import('../../../../lib/flow/task-unit/model/store-port').TuStore;
+
+  const blockProps = {
+    today, store: fakeStore, menu: () => {}, menuBlock: null, childOf: null, memoId: null,
+    onMemoClose: () => {}, editing: () => {}, heldIds: new Set<string>(), conflicts: new Map(),
+    showHeld: () => {}, choose: () => {}, moveGroup: () => {},
+  };
+  const countAttr = (html: string, id: string) => (html.match(new RegExp(`data-tu-line="${id}"`, 'g')) ?? []).length;
+
+  for (const preview of [false, true]) {
+    const wrap = (node: React.ReactElement) =>
+      preview ? React.createElement(PreviewContext.Provider, { value: true }, node) : node;
+    const dec10 = renderToStaticMarkup(wrap(React.createElement(DayBlock, { ...blockProps, block: getBlock(blocks, 'day', '2026-12-10') })));
+    assert.equal(countAttr(dec10, 's1'), 1, `preview=${preview}: 12/10 renders standalone own-dated subtask once`);
+    assert.ok(dec10.includes('수도 계량기 확인'), `preview=${preview}: subtask title visible on 12/10`);
+
+    const dec07 = renderToStaticMarkup(wrap(React.createElement(DayBlock, { ...blockProps, block: getBlock(blocks, 'day', '2026-12-07') })));
+    assert.equal(countAttr(dec07, 's3'), 1, `preview=${preview}: same-day subtask rendered once (indented, not duplicated)`);
+    assert.equal(countAttr(dec07, 's1'), 0, `preview=${preview}: other-day subtask folded out of parent block`);
+  }
+
+  // Preview V4Days with reveal={{ day: '2027-03-15', n: 1 }} expands collapsed 2027-03 bucket and renders s2 once.
+  const v4Html = renderToStaticMarkup(
+    React.createElement(PreviewContext.Provider, { value: true },
+      React.createElement(V4Days, {
+        today, start: today, end: '2027-03-15', repeatEnd: '2027-01-02', blocks,
+        render: (b, opts) => React.createElement(DayBlock, { ...blockProps, ...opts, block: b }),
+        repeats: [], occurrences: [], paused: new Set(), memoDays: new Set(),
+        subDays: new Set(['day/2026-12-10', 'day/2027-03-15']), remainingToday: 0,
+        dayOptions: () => ({}), pinned: '2027-03-15', reveal: { day: '2027-03-15', n: 1 },
+        initialOpenBuckets: [],
+      }),
+    ),
+  );
+  assert.ok(v4Html.includes('data-v4-bucket="2027-03-01" data-v4-bucket-open="true"'), 'reveal opens collapsed future month bucket');
+  assert.equal(countAttr(v4Html, 's2'), 1, 'next-year 2027-03-15 subtask renders once inside opened bucket');
+
+  // highlightDailyTarget expands collapsed bucket & done fold, scrolls into view, and applies highlight class.
+  Object.assign(globalThis, { CSS: { escape: (s: string) => s } });
+  let bucketOpen = false, doneOpen = false, scrolled = false;
+  const classes = new Set<string>();
+  const targetEl = {
+    getClientRects: () => (bucketOpen && doneOpen ? [{}] : []),
+    closest: (sel: string) => sel === '[data-tu-day]' ? { getAttribute: () => '2027-03-15' } : null,
+    scrollIntoView: () => { scrolled = true; },
+    classList: { add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c) },
+  };
+  const bucketBtn = { getClientRects: () => [{}], click: () => { bucketOpen = true; } };
+  const doneBtn = { getClientRects: () => [{}], click: () => { doneOpen = true; } };
+  const daySec = {
+    querySelector: (sel: string) => (sel.includes('data-v4-day-done-toggle') && !doneOpen ? doneBtn : null),
+  };
+  const mockRoot = {
+    querySelectorAll: (sel: string) => (sel.includes('data-tu-line="s2"') ? [targetEl] : []),
+    querySelector: (sel: string) => {
+      if (sel.includes('data-v4-bucket-toggle="2027-03-01"') && !bucketOpen) return bucketBtn;
+      if (sel === '[data-tu-day="2027-03-15"]' && bucketOpen) return daySec;
+      return null;
+    },
+  };
+  const queue: (() => void)[] = [];
+  highlightDailyTarget(
+    { kind: 'task', id: 's2', day: '2027-03-15', unit: 'day', folderId: 'f1' },
+    { querySelector: () => mockRoot, body: mockRoot } as unknown as Document,
+    cb => queue.push(cb),
+  );
+  while (queue.length) queue.shift()!();
+  assert.equal(bucketOpen, true, 'collapsed month bucket toggle clicked');
+  assert.equal(doneOpen, true, 'collapsed day done fold toggle clicked');
+  assert.equal(scrolled, true, 'target element scrolled into view');
+  assert.equal(classes.has('highlight'), true, 'target element highlighted');
+
+  // TuToday.go switches phone timetable back to list and opens collapsed future buckets via reveal.
+  const tuTodaySrc = fs.readFileSync(path.join(__dirname, '../today/TuToday.tsx'), 'utf8');
+  assert.match(tuTodaySrc, /function go\(target:DailyTarget\)\{[\s\S]*?setPhoneView\('list'\)/, 'go() switches phone timetable back to list');
+  assert.match(tuTodaySrc, /if\(inBucket\)setReveal\(/, 'jump() opens collapsed future month bucket via reveal');
+});

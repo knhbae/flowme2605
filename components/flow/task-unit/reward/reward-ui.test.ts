@@ -43,7 +43,9 @@ const {
   hasExternalNotice,
 } = req('../today/D4Snackbar') as typeof import('../today/D4Snackbar');
 const { Toast } = req('../today/Toast') as typeof import('../today/Toast');
-const { parentDoneSnack } = req('../actions/parent-done-snack') as typeof import('../actions/parent-done-snack');
+const { parentDoneSnack, swipeDoneSnack, SWIPE_DONE_DURATION_MS, SWIPE_DONE_TEXT } = req('../actions/parent-done-snack') as typeof import('../actions/parent-done-snack');
+const { batchTasks, checkCommand } = req('../../../../lib/flow/task-unit/actions/commands') as typeof import('../../../../lib/flow/task-unit/actions/commands');
+const { startSendWatch } = req('../../../../lib/flow/task-unit/compute/send-watch') as typeof import('../../../../lib/flow/task-unit/compute/send-watch');
 const {
   occurrenceView,
   planOccurrenceRecordSheetCommands,
@@ -1502,4 +1504,174 @@ test('r4-7 방어 불변식: 기존 알림이 이미 떠 있을 때 지연 alone
   );
   assert.match(html, /data-reward-footprint-toast=""/);
   assert.match(html, /영어 공부에 첫 발자국을 남겼어요/);
+});
+
+test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄에 첫 발자국을 1회만 붙이고, 저장 상태·되돌리기·중복 방지·원격/보상 끔을 지킨다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let rejectNext = false;
+  let holdOffline = false;
+  const owner = 'owner-next14-12';
+  const clock = Date.parse('2026-12-05T03:00:00.000Z');
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: { synthetic: true }, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => !holdOffline,
+    transport: async req => {
+      if (rejectNext && req.kind === 'apply') {
+        rejectNext = false;
+        return { ok: false, reason: 'invalid' as const };
+      }
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+  try {
+    const fRead = newFolderId();
+    const fRemote = newFolderId();
+    const t1 = newTaskId();
+    const t2 = newTaskId();
+    const t3 = newTaskId();
+    const tRemote = newTaskId();
+    await store.putFolder(fRead, '독서', 'A');
+    await store.putFolder(fRemote, '운동', 'B');
+    await store.putTask(t1, { title: '책 10쪽 읽기', do_unit: 'day', do_date: TODAY, folder_id: fRead, sort_key: 'A' });
+    await store.putTask(t2, { title: '책 20쪽 읽기', do_unit: 'day', do_date: TODAY, folder_id: fRead, sort_key: 'B' });
+    await store.putTask(t3, { title: '서평 적기', do_unit: 'day', do_date: TODAY, folder_id: fRead, sort_key: 'C' });
+    await store.putTask(tRemote, { title: '스트레칭', do_unit: 'day', do_date: TODAY, folder_id: fRemote, sort_key: 'D' });
+    await store.flush();
+
+    const storage = makeMemStorage();
+    let state: D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const aloneCalls: string[] = [];
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        aloneCalls.push(fp.text);
+        state = applyFootprintAlone(state, fp, () => ++seq, false);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        canEmitAlone: () => canReceiveFootprintAlone(state, false),
+      },
+    );
+
+    // 1) 첫 스와이프 완료 (phone, preview, reward on): D4Snackbar 둘째 줄 1회, 단독 토스트 0회, FinishBar 열지 않음, 기록 1건.
+    const ops1 = checkCommand(batchTasks(store, [t1], 'done', TODAY));
+    await store.commitOps(ops1);
+    const s1 = swipeDoneSnack(store, t1, '책 10쪽 읽기', { firstOpId: ops1[0].opId }, { preview: true, phone: true, reward: true });
+    assert.ok(s1);
+    assert.equal(s1.text, SWIPE_DONE_TEXT);
+    assert.equal(s1.duration, SWIPE_DONE_DURATION_MS);
+    assert.deepEqual(s1.finish, { quiet: true }, 'quiet finish skips FinishBar and unrelated follow.take()');
+    const plan1 = planFinishBar(store, s1, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
+    assert.equal(plan1.target, null, 'FinishBar does not open for plain swipe-done');
+    const fp1 = watcher.take(footprintRefOfSnack(s1)!);
+    assert.ok(fp1, 'first swipe claims footprint via exact firstOpId');
+    assert.equal(fp1.text, '독서에 첫 발자국을 남겼어요');
+
+    // 저장 대기 중 (flush 전, waiting/offline 상태): 저장 대기 문구 + 저장 상태 + 되돌리기 + 발자국 둘째 줄.
+    holdOffline = true;
+    const watch1 = startSendWatch(store, store.commandIds?.(s1.undo!), ops1[0].opId);
+    state = { bar: null, shown: { ...s1, footprint: fp1, n: ++seq, watch: watch1 } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneCalls, [], 'standalone footprint toast count is 0');
+    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).size, 1, 'footprint history count is 1');
+
+    const waitHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(waitHtml, /기기에 보관했어요\. 연결되면 보내요/);
+    assert.match(waitHtml, /저장 상태/);
+    assert.match(waitHtml, /되돌리기/);
+    assert.match(waitHtml, /data-reward-footprint-line=""/);
+    assert.match(waitHtml, /독서에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(waitHtml, /data-reward-footprint-toast=""/);
+
+    // 서버 반영 후: 완료 문구 + 발자국 둘째 줄 + 되돌리기.
+    holdOffline = false;
+    await store.flush();
+    const sentHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
+    );
+    assert.match(sentHtml, /끝냈습니다\./);
+    assert.match(sentHtml, /되돌리기/);
+    assert.match(sentHtml, /data-reward-footprint-line=""/);
+    assert.doesNotMatch(sentHtml, /data-reward-footprint-toast=""/);
+
+    // 정확한 firstOpId 되돌리기 -> open / 0 / null 복구.
+    await store.undo({ firstOpId: ops1[0].opId });
+    await store.flush();
+    const reverted = store.getTask(t1)!;
+    assert.equal(reverted.status, 'open');
+    assert.equal(reverted.percent, 0);
+    assert.equal(reverted.done_on, null);
+
+    // 2) 되돌린 뒤 재스와이프 및 같은 폴더 두 번째 스와이프 -> 중복 0건.
+    const ops1Again = checkCommand(batchTasks(store, [t1], 'done', TODAY));
+    await store.commitOps(ops1Again);
+    const s1Again = swipeDoneSnack(store, t1, '책 10쪽 읽기', { firstOpId: ops1Again[0].opId }, { preview: true, phone: true, reward: true })!;
+    assert.equal(watcher.take(footprintRefOfSnack(s1Again)!), null, 're-check after undo produces 0 duplicate footprint');
+    const ops2 = checkCommand(batchTasks(store, [t2], 'done', TODAY));
+    await store.commitOps(ops2);
+    const s2 = swipeDoneSnack(store, t2, '책 20쪽 읽기', { firstOpId: ops2[0].opId }, { preview: true, phone: true, reward: true })!;
+    assert.equal(watcher.take(footprintRefOfSnack(s2)!), null, 'second swipe in same folder produces 0 duplicate footprint');
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.deepEqual(aloneCalls, []);
+    await store.flush();
+
+    // 3) 저장 거절(HTTP 400): '저장하지 못했어요' + '저장 상태', 되돌리기 숨김.
+    rejectNext = true;
+    const ops3 = checkCommand(batchTasks(store, [t3], 'done', TODAY));
+    await store.commitOps(ops3);
+    const s3 = swipeDoneSnack(store, t3, '서평 적기', { firstOpId: ops3[0].opId }, { preview: true, phone: true, reward: true })!;
+    const watch3 = startSendWatch(store, store.commandIds?.(s3.undo!), ops3[0].opId);
+    await store.flush();
+    const failHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: { ...s3, n: ++seq, watch: watch3 } }),
+    );
+    assert.match(failHtml, /저장하지 못했어요/);
+    assert.match(failHtml, /저장 상태/);
+    assert.doesNotMatch(failHtml, /되돌리기/, 'rejected swipe hides undo');
+
+    // 4) 다른 기기의 원격 완료: 발자국 0건, 기록 0건.
+    const remoteTask = store.getTask(tRemote)!;
+    const remotePush = backend.handle(owner, {
+      kind: 'apply',
+      batch: {
+        batchId: 'remote-batch-1',
+        deviceId: 'other-device',
+        epoch: 1,
+        commands: [{
+          cmdId: 'remote-cmd-1',
+          ops: [{
+            kind: 'task.set', group: 'done', id: tRemote, opId: newOpId(), at: clock + 1000, base: remoteTask.seq,
+            value: { status: 'done', percent: 100, done_on: TODAY },
+          }],
+        }],
+      },
+    });
+    assert.equal(remotePush.ok, true);
+    await store.retrySync();
+    assert.equal(store.getTask(tRemote)?.status, 'done', 'remote completion synced into store');
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+    assert.equal(watcher.take(), null);
+    assert.deepEqual(aloneCalls, []);
+    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).has(fRemote), false, 'remote completion never triggers footprint');
+
+    // 5) TaskActions.tsx 연결 확인: phone + REWARD_V1 경로가 swipeDoneSnack을 사용한다.
+    const taSrc = fs.readFileSync(path.join(__dirname, '../actions/TaskActions.tsx'), 'utf8');
+    assert.match(taSrc, /const useD4=offer \|\| \(preview && !wide && REWARD_V1\)/);
+    assert.match(taSrc, /swipeDoneSnack\(store,id,title,target,\{preview,phone:!wide,reward:REWARD_V1\}\)/);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
 });

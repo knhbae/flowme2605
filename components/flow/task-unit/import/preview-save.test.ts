@@ -23,35 +23,44 @@ function compare(model: ImportPreviewModel, choice: TakeChoice) {
   const saved = new Map(resolveFlowSelection(flow as unknown as FlowDraft, choice, TODAY).steps.map(s => [s.step.id, s]));
   return activeLinesOf(model).map(l => {
     const s = saved.get(l.id)!;
-    return { id: l.id, shown: [l.date, l.dueDate, !!l.wasPast], saved: [s.date, s.dueDate, s.done] };
+    return { id: l.id, shown: [l.date, l.dueDate, l.pastChoice?.action === 'done'], saved: [s.date, s.dueDate, s.done] };
   });
 }
 
-test('FIX 4: a Flow without v1.4 keys previews exactly what the import saves (past folded as done, undated stays undated)', () => {
+test('FIX 4: a Flow without v1.4 keys previews exactly what the import saves (past defaults to today/open; explicit done stays done)', () => {
   const choice: TakeChoice = { anchor: TODAY, selected: flow.steps.map(s => s.id), past: {} };
   const model = fromFlowPublic(flow, choice, TODAY);
   const byId = Object.fromEntries(model.lines.map(l => [l.id, l]));
-  assert.deepEqual([byId.past.date, byId.past.wasPast], ['2026-12-01', true]);
+  assert.deepEqual([byId.past.date, byId.past.wasPast], [TODAY, true]);
   assert.deepEqual([byId['legacy-undated-with-due'].date, byId['legacy-undated-with-due'].dueDate], [null, '2026-12-13'], 'as saved: no date, 마감 12/13');
   assert.deepEqual([byId['due-before-day'].date, byId['due-before-day'].dueDate], ['2026-12-08', '2026-12-05'], 'the 마감 is kept, as saved');
   assert.equal(model.milestones[0].pastCount, 2, '12/1 and last month');
   const sent = buildTakeChoiceV14(model, choice);
-  assert.deepEqual(sent.past, { past: { action: 'done' }, 'last-month': { action: 'done' } });
+  assert.deepEqual(sent.past, {}, 'default past steps stay open on today (no auto-done)');
   for (const row of compare(model, sent)) assert.deepEqual(row.shown, row.saved, row.id);
+
+  // Explicit 'done' pick is preserved and previews/saves on its own past day as done
+  const explicitChoice: TakeChoice = { anchor: TODAY, selected: flow.steps.map(s => s.id), past: { past: { action: 'done' } } };
+  const explicitModel = fromFlowPublic(flow, explicitChoice, TODAY);
+  assert.equal(explicitModel.lines.find(l => l.id === 'past')!.date, '2026-12-01');
+  assert.equal(explicitModel.lines.find(l => l.id === 'last-month')!.date, TODAY);
+  const explicitSent = buildTakeChoiceV14(explicitModel, explicitChoice);
+  assert.deepEqual(explicitSent.past, { past: { action: 'done' } });
+  for (const row of compare(explicitModel, explicitSent)) assert.deepEqual(row.shown, row.saved, row.id);
 });
 
 test('FIX 4: changing the start date recounts every line and the past note; the sent choice saves what is shown', () => {
   const choice: TakeChoice = { anchor: '2026-12-10', selected: flow.steps.map(s => s.id), past: {} };
   const first = rereadFlowPreview(flow, fromFlowPublic(flow, choice, TODAY), TODAY, {}, choice);
   assert.equal(first.model.milestones[0].pastCount, 1, 'only last month is over from 12/10');
-  assert.deepEqual(Object.keys(first.choice.past), ['last-month']);
+  assert.deepEqual(first.choice.past, {});
   // The sheet's 기준일 ▾ → 12/3 (updateMilestoneDate changes only the milestone; the bridge reads the rest again).
   const edited = updateMilestoneDate(first.model, first.model.milestones[0].key, TODAY);
   const after = rereadFlowPreview(flow, edited, TODAY, {}, choice);
   assert.equal(after.choice.anchor, TODAY);
   assert.equal(after.model.milestones[0].pastCount, 2, 'the past note is counted again: 12/1 is over now');
-  assert.deepEqual(after.model.lines.find(l => l.id === 'past')!.date, '2026-12-01');
-  assert.deepEqual(after.choice.past, { past: { action: 'done' }, 'last-month': { action: 'done' } });
+  assert.equal(after.model.lines.find(l => l.id === 'past')!.date, TODAY);
+  assert.deepEqual(after.choice.past, {});
   for (const row of compare(after.model, after.choice)) assert.deepEqual(row.shown, row.saved, row.id);
   // 나중에 정하기: no date anywhere, nothing past, and that is what is saved.
   const later = rereadFlowPreview(flow, updateMilestoneDate(after.model, after.model.milestones[0].key, null), TODAY, {}, choice);
@@ -70,5 +79,6 @@ test('FIX 4: what the choice does not carry survives the re-read (a line taken o
   assert.equal(read.model.lines.find(l => l.id === 'current')!.removed, true);
   assert.equal(read.model.folder.name, '이사 준비');
   assert.ok(!read.choice.selected.includes('current'));
-  assert.equal(read.model.lines.find(l => l.id === 'past')!.date, '2026-12-02');
+  assert.equal(read.model.lines.find(l => l.id === 'past')!.date, TODAY);
+  assert.equal(read.model.lines.find(l => l.id === 'past')!.wasPast, true);
 });

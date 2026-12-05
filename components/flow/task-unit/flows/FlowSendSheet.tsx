@@ -29,6 +29,7 @@ import {
   type TaskSendTask,
   type TaskToFlowOptions,
 } from '../../../../lib/flow/task-unit/flow/task-to-flow';
+import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { SheetHead, SheetSection } from '../today/SheetShell';
@@ -49,6 +50,7 @@ export type FlowSendSheetProps = {
   repeats?: FolderToFlowInput['repeats'];
   imports?: FolderToFlowInput['imports'];
   sections?: FolderToFlowInput['sections'];
+  origin?: FolderToFlowInput['origin'];
   /** 예전 길(onExportFlow → FlowManager author-start). F3 전까지 [다른 방법] 맨 아래 작은 글씨로 유지. */
   onLegacyExport?: () => void;
   close: () => void;
@@ -691,6 +693,7 @@ function FolderSendSheet({
   repeats,
   imports,
   sections,
+  origin,
   onLegacyExport,
   close,
   copyText = defaultCopyText,
@@ -708,9 +711,16 @@ function FolderSendSheet({
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
 
+  const resolvedOrigin = useMemo(() => {
+    if (origin !== undefined) return origin;
+    if (!store?.deviceId || typeof window === 'undefined') return null;
+    try { return planOrigin(planSourceBox(window.localStorage, store.deviceId).get(folder.id)); }
+    catch { return null; }
+  }, [origin, store?.deviceId, folder.id]);
+
   const input = useMemo<FolderToFlowInput>(
-    () => ({ folder, tasks, repeats, imports, sections }),
-    [folder, tasks, repeats, imports, sections],
+    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin }),
+    [folder, tasks, repeats, imports, sections, resolvedOrigin],
   );
 
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.

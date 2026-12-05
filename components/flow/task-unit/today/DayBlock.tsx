@@ -6,7 +6,7 @@ import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { originalWhen } from '../flows/run-model';
 import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
 // G-02: from subtask-own (first load), so subtask-date.ts and the screens' helpers stay in the lazy parts.
-import { otherDaySubtasksLabel, subRowWhenLabel, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { otherDaySubtasksLabel, ownDatedSubtasks, subRowWhenLabel, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -288,9 +288,13 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   }
 
   const dayName=heading ?? groupTitle(unit,date);
-  // Rule A (12/4): hide a standalone subtask ONLY when its root is in THIS same block (on other-day blocks it was folded out of the root).
-  const shownRoots=preview && !flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].filter(l=>!l.depth).map(l=>l.task.id)) : undefined;
-  const subRows=preview && !flat && unit!=='none' && date ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownRoots={shownRoots} folderId={scope}/> : null;
+  // Rule A (12/4) & next14 #11: show own-dated standalone subtasks on both preview and classic day/period blocks,
+  // hidden ONLY when their root is in THIS same block (on other blocks buildTaskBlocks folded them out of the root).
+  const shownRoots=!flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].filter(l=>!l.depth).map(l=>l.task.id)) : undefined;
+  const hasSubRows=!flat && unit!=='none' && !!date && (preview || ownDatedSubtasks(store.getTasks()).some(s =>
+    s.task.do_unit === unit && s.task.do_date === date && !shownRoots!.has(s.root.id)
+    && (!scope || (s.root.folder_id ?? s.task.folder_id) === scope)));
+  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownRoots={shownRoots} folderId={scope}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
@@ -374,7 +378,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     {beforeRows}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}
     {folded && doneCount>0 && !hideDone && <div className={v4!.foldClass} data-open={doneOpen||undefined}>
-      <button type="button" aria-expanded={doneOpen} aria-label={'끝낸 일 '+doneCount+(doneOpen?' 접기':' 펼치기')} onClick={()=>setDoneOpen(!doneOpen)}>
+      <button type="button" data-v4-day-done-toggle="" aria-expanded={doneOpen} aria-label={'끝낸 일 '+doneCount+(doneOpen?' 접기':' 펼치기')} onClick={()=>setDoneOpen(!doneOpen)}>
         <span>끝낸 일 {doneCount}</span><span aria-hidden="true">{doneOpen?'⌄':'›'}</span></button>
       {doneOpen && <>{folded.unfiled.done.length>0 && group(folded.unfiled.done, scope, undefined, false)}
         {folded.folders.filter(g=>g.done.length).map(g=><div key={g.folder.id}>{group(g.done, g.folder.id, undefined, false)}</div>)}</>}

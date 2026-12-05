@@ -50,6 +50,12 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
         s.meta.undo=s.meta.undo.filter(entry=>entry.firstOpId!==q.undoContext!.firstOpId);
     }
     if(failed){
+      if(q.resendHeld && q.resolvesHeld && s.held.has(q.resolvesHeld)){
+        const existing=s.held.get(q.resolvesHeld)!;
+        s.held.set(q.resolvesHeld,{...existing,reason:failed.reason??failed.result});
+        s.outbox.delete(q.key);
+        continue;
+      }
       // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.
       const draft=heldDraft(q,failed.reason??failed.result,now);
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
@@ -273,6 +279,12 @@ export class Sender {
               if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
               // The envelope failed before the server could give any per-command results.
               for(const q of s.outbox.values())if(q.batchId===batch.batchId){
+                if(q.resendHeld && q.resolvesHeld && s.held.has(q.resolvesHeld)){
+                  const existing=s.held.get(q.resolvesHeld)!;
+                  s.held.set(q.resolvesHeld,{...existing,reason:'shape'});
+                  s.outbox.delete(q.key);
+                  continue;
+                }
                 holdRejected(s,q,'shape',this.p.now());
               }
               s.meta.batch=null;

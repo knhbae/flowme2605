@@ -77,9 +77,11 @@ test('고르기 막대 끝냄: one notice with [같이 끝내기] for open 하�
 
 test('swipe 끝냄 offers [같이 끝내기] like the other 끝냄 paths (preview accounts)', () => {
   const actions = read('TaskActions.tsx');
+  const helper = read('parent-done-snack.ts');
   assert.match(actions, /done:id=>act\.current\.swipeDone\(id\),/);
   assert.match(actions, /const offer=preview && openSubIds\(store\.getTasks\(\),id\)\.length>0;/);
-  assert.match(actions, /offer\?target=>parentDoneSnack\(store,id,title,true,\{text:doneText\(title\.trim\(\)\|\|'할 일',true\),undo:target\}\):undefined/);
+  assert.match(actions, /useD4\?target=>swipeDoneSnack\(store,id,title,target,\{preview,phone:!wide,reward:REWARD_V1\}\)!:undefined/);
+  assert.match(helper, /parentDoneSnack\(store, id, title, true, \{ text: doneText\(title\.trim\(\) \|\| '할 일', true\), undo: target \}, notify\)/);
 });
 
 test('자세히: the late hint sits under an own date; a 하위 line\'s 날짜 panel keeps it a 하위 할 일', () => {

@@ -25,6 +25,7 @@ const RecordMenuRow = lazy(() => import('../today/record/RecordSlots').then(m =>
 import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { V14_UI } from '../v14-flag';
+import { REWARD_V1 } from '../reward-flag';
 // F6 할 일에서 Flow 보내기 (preview accounts, V14_UI): the send sheet and its draft builder load only when it opens (G-02).
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 import { Toast } from '../today/Toast';
@@ -32,7 +33,7 @@ import { useSendPhase } from '../today/use-send-phase';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
 import { deleteWithSubsText, liveSubCount, openSubIds } from '../../../../lib/flow/task-unit/actions/parent-done';
-import { parentDoneSnack } from './parent-done-snack';
+import { parentDoneSnack, SWIPE_DONE_TEXT, swipeDoneSnack } from './parent-done-snack';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { ownSubsLeft, readDragId, staysNote } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import type { MoveV2Kit } from './move-v2-drag';
@@ -334,12 +335,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // 옮기기 v2: the drag's look loads with the preview parts (not on the first load); until then gestures work as before.
   const [kit,setKit]=useState<MoveV2Kit|null>(null);
   useEffect(()=>{if(preview)void loadV4Parts().then(m=>setKit(()=>m.moveV2Kit),()=>{});},[preview]);
-  // A swipe's 끝냄: 12/4 rule A (mockup s5) — a task with open 하위 할 일 gets the notice with [같이 끝내기] (preview accounts).
+  // A swipe's 끝냄: 12/4 rule A (mockup s5) — a task with open 하위 할 일 gets the notice with [같이 끝내기] (preview accounts);
+  // next14 #12 — on phone with reward enabled, a plain single-task swipe also routes through D4Snackbar so the first footprint attaches on the 2nd line.
   function swipeDone(id:string){
     const title=store.getTask(id)?.title??'';
     const offer=preview && openSubIds(store.getTasks(),id).length>0;
-    void run(()=>batchTasks(store,[id],'done'),'끝냈습니다.',
-      offer?target=>parentDoneSnack(store,id,title,true,{text:doneText(title.trim()||'할 일',true),undo:target}):undefined);
+    const useD4=offer || (preview && !wide && REWARD_V1);
+    void run(()=>batchTasks(store,[id],'done'),SWIPE_DONE_TEXT,
+      useD4?target=>swipeDoneSnack(store,id,title,target,{preview,phone:!wide,reward:REWARD_V1})!:undefined);
   }
   const act=useRef({deliver,start,run,lineOrder,swipeDone});act.current={deliver,start,run,lineOrder,swipeDone};
   useEffect(()=>{

@@ -135,18 +135,22 @@ test('F4 1: 생후 2·4·6개월 land on the birthday\'s day (1/27, 3/27, 5/27),
   assert.deepEqual(shots,[['day','2027-01-27'],['day','2027-03-27'],['day','2027-05-27']]);
 });
 
-test('F4 2: a birthday Flow counts forward, so its first steps already over may go to any later day', ()=>{
+test('F4 2: a birthday Flow counts forward; open period stays unpast on 12/1 and after due may go to any later day', ()=>{
   const r=plan(F4,'2026-11-27');
   assert.equal(r.draft.anchor,'first');
-  const past=resolveFlowSelection(r.draft,r.choice,TODAY).pastIds;
+  // Diag #1: on 2026-12-01, 11/27~12/27 still has due ahead -> not past, keeps original 11/27 start.
+  assert.deepEqual(resolveFlowSelection(r.draft,r.choice,TODAY).pastIds,[]);
+  // After due (2026-12-28): both steps are past and, counting forward, may move to any later day.
+  const AFTER='2026-12-28';
+  const past=resolveFlowSelection(r.draft,r.choice,AFTER).pastIds;
   assert.deepEqual(byDesc(r,'첫 접종과 신고').map(s=>s.id),past);
-  for(const id of past)assert.deepEqual(pastDateBounds(r.draft,r.choice,id,TODAY),{min:TODAY,max:null});
-  const moved=placed(r.draft,taken(r,'2026-11-27',{[past[0]]:{action:'date',day:'2026-12-05'}}));
-  assert.equal(moved.find(x=>x.step.id===past[0])!.date,'2026-12-05');
-  assert.ok(Object.values(spreadPast(r.draft,r.choice,TODAY).past).every(c=>c.action==='today'||c.action==='date'&&c.day!>=TODAY));
+  for(const id of past)assert.deepEqual(pastDateBounds(r.draft,r.choice,id,AFTER),{min:AFTER,max:null});
+  const moved=placed(r.draft,taken(r,'2026-11-27',{[past[0]]:{action:'date',day:'2027-01-05'}}),AFTER);
+  assert.equal(moved.find(x=>x.step.id===past[0])!.date,'2027-01-05');
+  assert.ok(Object.values(spreadPast(r.draft,r.choice,AFTER).past).every(c=>c.action==='today'||c.action==='date'&&c.day!>=AFTER));
   // A birthday Flow published before (saved as counted back from the birthday) is no longer stuck either.
   const old:FlowDraft={...r.draft,anchor:'last'};
-  for(const id of past){const b=pastDateBounds(old,r.choice,id,TODAY)!;assert.ok(b.max===null||b.max>=b.min,JSON.stringify(b));}
+  for(const id of past){const b=pastDateBounds(old,r.choice,id,AFTER)!;assert.ok(b.max===null||b.max>=b.min,JSON.stringify(b));}
   // A Flow counted back from a day still ahead (이사 12/24) keeps its cap.
   const f8=plan(F8,'2026-12-24');
   assert.equal(f8.draft.anchor,'last');
@@ -256,12 +260,16 @@ test('F4+F8 5: two Flows fallen behind by 12/8 each point at their own first ste
   }
   const rows=upcomingFlows(p.rows.folders,p.rows.tasks,p.rows.repeats,[],'2026-12-08',new Set());
   assert.deepEqual(rows.map(x=>[x.folderTitle,x.title,x.day,x.late??false,x.due??null]),[
-    ['수아 F4','1차 접종 2가지','2026-12-01',true,'2026-12-27'],
+    ['수아 F4','1차 접종 2가지','2026-11-27',true,'2026-12-27'],
     ['수아 F8','업체 견적 3곳','2026-12-01',true,null],
   ]);
-  // Nothing over yet: the next step coming up, as before.
+  // Before F8 starts (11/30): F4 (started 11/27, open until 12/27) is past its start, F8 (12/01) is coming up.
   assert.deepEqual(upcomingFlows(p.rows.folders,p.rows.tasks,p.rows.repeats,[],'2026-11-30',new Set()).map(x=>[x.folderTitle,x.day,x.late??false]),[
-    ['수아 F4','2026-12-01',false],['수아 F8','2026-12-01',false],
+    ['수아 F4','2026-11-27',true],['수아 F8','2026-12-01',false],
+  ]);
+  // Before F4 starts (11/26): F4 is coming up, not late.
+  assert.deepEqual(upcomingFlows(p.rows.folders,p.rows.tasks,p.rows.repeats,[],'2026-11-26',new Set()).map(x=>[x.folderTitle,x.day,x.late??false]),[
+    ['수아 F4','2026-11-27',false],
   ]);
 });
 

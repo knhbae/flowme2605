@@ -1,7 +1,23 @@
 import type { TuFolder, TuTask, TuUnit } from '../model/types';
+import { ownDated } from './subtask-own';
 
 export type DailyTarget = {kind:'task'|'folder'|'repeat';id:string;day:string|null;unit:TuUnit;folderId:string|null};
 export type SearchHit = {target:DailyTarget;title:string;detail:string;finished:boolean;skipped?:boolean};
+
+/** Where a task row lives: an own-dated subtask on its own day/period, else its top task's place (keeping task id & root folder). */
+export function taskDailyTarget(
+  task: Pick<TuTask, 'id' | 'parent_id' | 'do_unit' | 'do_date'>,
+  root: Pick<TuTask, 'do_unit' | 'do_date' | 'folder_id'>,
+): DailyTarget {
+  const own = ownDated(task);
+  return {
+    kind: 'task',
+    id: task.id,
+    day: own ? task.do_date : root.do_date,
+    unit: own ? task.do_unit : root.do_unit,
+    folderId: root.folder_id,
+  };
+}
 
 const leads='ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
 const vowels='ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
@@ -51,7 +67,7 @@ export function searchRows(tasks:readonly TuTask[],folders:readonly TuFolder[],q
     const seen=new Set<string>();
     while(root?.parent_id && !root.deleted_at && !seen.has(root.id)){seen.add(root.id);root=byId.get(root.parent_id);}
     if(!root || root.deleted_at || root.parent_id)continue;
-    hits.push({target:{kind:'task',id:task.id,day:root.do_date,unit:root.do_unit,folderId:root.folder_id},
+    hits.push({target:taskDailyTarget(task,root),
       title:task.title,detail:memoHit && !titleHit?task.memo!:task.parent_id?'하위 할 일 · '+root.title:names.get(root.folder_id??'')??'',finished:task.status==='done',skipped:task.status==='skipped'});
   }
   hits.sort((a,b)=>Number(a.finished)-Number(b.finished)||(a.target.day??'9999').localeCompare(b.target.day??'9999'));

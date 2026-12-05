@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newDeviceId, newFolderId, newOpId, newTaskId } from '../model/ids';
-import type { TuPutOp } from '../model/ops';
+import { finishNoteOp } from '../compute/finish-prompt';
+import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newTaskId } from '../model/ids';
+import type { TuOp, TuPutOp } from '../model/ops';
 import type { TuOpenValue, TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
@@ -204,4 +205,151 @@ test('Fix 2 a flush during the final pull drains newly committed work before its
     assert.deepEqual(requests.map(r=>r.kind),['pull','apply']);
     assert.equal((await f.database.read()).outbox.size,0);
   } finally {resume.release();sender.close();}
+});
+
+test('next14 #3: held completion note after HTTP 400 resends once preserving opId/expected/note+feel, clears stop, and leaves other held commands untouched',async()=>{
+  const TODAY='2026-12-01';
+  const database=memoryDatabase({durable:true});
+  const server=new TuMemoryBackend([owner],()=>now);
+  const data=new Map<string,string>();
+  const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>{data.set(k,v);},removeItem:(k:string)=>{data.delete(k);}};
+  const requests:TuRequest[]=[];
+  let failNote400=false;
+  const transport:TuTransport=async req=>{
+    requests.push(req);
+    if(failNote400 && req.kind==='apply' && req.batch.commands.some(c=>c.ops.some(o=>o.kind==='note.put')))
+      return {ok:false,reason:'invalid'};
+    return server.handle(owner,req);
+  };
+  const openStore=()=>createTuStore({owner,open,database,storage,transport,autoSync:false,now:()=>now,online:()=>true,wait:async()=>{}});
+  const taskId=newTaskId(),otherBadId=newTaskId();
+  let store=await openStore();
+  let originalNoteOp!:Extract<TuOp,{kind:'note.put'}>;
+  let heldNoteCmdId='';
+  try {
+    await store.putTask(taskId,{...place,do_unit:'day',do_date:TODAY,title:'완료 메모 테스트'});
+    await store.setDone(taskId,true,TODAY);
+    // Also create an unrelated held command to verify neither retrySync nor resendHeldNote sends it
+    await store.putTask(otherBadId,{...place,title:'다른 거절',folder_id:newFolderId()});
+    await store.flush();
+    assert.equal(store.getHeld().length,1,'unrelated held command present');
+
+    failNote400=true;
+    originalNoteOp=finishNoteOp(store.getRecordNotes(),taskId,TODAY,{note:'완료 뒤 한 줄',feel:'easy'},{writeNotes:true,writeFeel:true}) as Extract<TuOp,{kind:'note.put'}>;
+    assert.ok(originalNoteOp && originalNoteOp.kind==='note.put');
+    await store.commitOps([originalNoteOp]);
+    await store.flush();
+    assert.equal(store.getStatus().stopped,'invalid');
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.length??0,0);
+    const heldNote=store.getHeld().find(h=>h.ops[0]?.kind==='note.put');
+    assert.ok(heldNote);
+    heldNoteCmdId=heldNote.cmdId;
+  } finally {store.close();}
+
+  // Reopen: original text & feel survive; repeated 400 keeps held intact; global retrySync does not send held commands
+  store=await openStore();
+  try {
+    const reopenedHeld=store.getHeld().find(h=>h.cmdId===heldNoteCmdId);
+    assert.ok(reopenedHeld);
+    assert.deepEqual(reopenedHeld.ops,[originalNoteOp]);
+
+    // Repeat 400: stays held with same cmdId & original text/feel
+    await store.resendHeldNote!(heldNoteCmdId);
+    assert.equal(store.getStatus().stopped,'invalid');
+    assert.equal(store.getHeld().filter(h=>h.ops[0]?.kind==='note.put').length,1);
+    assert.equal(store.getHeld().find(h=>h.cmdId===heldNoteCmdId)?.reason,'shape');
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.length??0,0);
+
+    // Fault cleared: global retrySync alone clears stop but sends 0 held commands
+    failNote400=false;
+    const beforeApplies=requests.filter(r=>r.kind==='apply').length;
+    await store.retrySync();
+    assert.equal(requests.filter(r=>r.kind==='apply').length,beforeApplies,'retrySync does not resend held commands');
+    assert.equal(store.getHeld().length,2);
+
+    // Double-click resendHeldNote queues once with exact opId/expected/note+feel; held clears only on server receipt
+    await Promise.all([store.resendHeldNote!(heldNoteCmdId),store.resendHeldNote!(heldNoteCmdId)]);
+    await store.flush();
+    const sentNoteApplies=requests.filter((r):r is Extract<TuRequest,{kind:'apply'}>=>r.kind==='apply' && r.batch.commands.some(c=>c.ops.some(o=>o.opId===originalNoteOp.opId)));
+    const lastSent=sentNoteApplies.at(-1)!;
+    assert.deepEqual(lastSent.batch.commands[0].ops,[originalNoteOp]);
+    assert.equal(store.getHeld().some(h=>h.cmdId===heldNoteCmdId),false,'held note released after receipt');
+    assert.equal(store.getHeld().length,1,'unrelated held command remains untouched');
+    const savedNotes=server.inspectBackup(owner).rows.recordNotes??[];
+    assert.equal(savedNotes.length,1);
+    assert.deepEqual(savedNotes[0].fields,{note:'완료 뒤 한 줄',feel:'easy'});
+  } finally {store.close();}
+});
+
+test('next14 #3: resendHeldNote handles lost reply + reopen, peer newer note (kept-other), and approved compare-save clears stop while preserving feel',async()=>{
+  const TODAY='2026-12-01';
+  const database=memoryDatabase({durable:true});
+  const server=new TuMemoryBackend([owner],()=>now);
+  const data=new Map<string,string>();
+  const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>{data.set(k,v);},removeItem:(k:string)=>{data.delete(k);}};
+  let mode:'ok'|'invalid'|'drop-after-apply'='ok';
+  const transport:TuTransport=async req=>{
+    if(req.kind==='apply' && req.batch.commands.some(c=>c.ops.some(o=>o.kind==='note.put'))){
+      if(mode==='invalid')return {ok:false,reason:'invalid'};
+      if(mode==='drop-after-apply'){
+        server.handle(owner,req);
+        mode='ok';
+        throw new Error('reply lost');
+      }
+    }
+    return server.handle(owner,req);
+  };
+  const openStore=()=>createTuStore({owner,open,database,storage,transport,autoSync:false,now:()=>now,online:()=>true,wait:async()=>{}});
+  const task1=newTaskId(),task2=newTaskId();
+  let store=await openStore();
+  let held1='';
+  try {
+    await store.putTask(task1,{...place,do_unit:'day',do_date:TODAY,title:'응답 유실'});
+    await store.putTask(task2,{...place,do_unit:'day',do_date:TODAY,title:'비교와 완료감'});
+    await store.flush();
+    mode='invalid';
+    const op1=finishNoteOp(store.getRecordNotes(),task1,TODAY,{note:'유실 뒤 복구',feel:'ok'},{writeNotes:true,writeFeel:true})!;
+    await store.commitOps([op1]);
+    await store.flush();
+    held1=store.getHeld()[0].cmdId;
+    // Lose reply after server applied during resend -> held remains until confirmed on reopen
+    mode='drop-after-apply';
+    await store.resendHeldNote!(held1);
+  } finally {store.close();}
+
+  store=await openStore();
+  try {
+    await store.flush();
+    assert.equal(store.getHeld().length,0);
+    assert.equal(store.getStatus().state,'saved');
+    assert.deepEqual(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===task1)?.fields,{note:'유실 뒤 복구',feel:'ok'});
+
+    // Peer writes newer note with feel='hard'; local note.put hits 400 -> resend gets kept-other -> compare-save clears stop and keeps feel='hard'
+    const peerOp=finishNoteOp([],task2,TODAY,{note:'다른 기기 최신 메모',feel:'hard'},{writeNotes:true,writeFeel:true})!;
+    server.handle(owner,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:0,batchId:newBatchId(),deviceId:newDeviceId(),commands:[{cmdId:newCmdId(),ops:[peerOp]}]}});
+    mode='invalid';
+    const localOp=finishNoteOp([],task2,TODAY,{note:'내 완료 메모'},{writeNotes:true})!;
+    await store.commitOps([localOp]);
+    await store.flush();
+    const held2=store.getHeld()[0].cmdId;
+    assert.equal(store.getStatus().stopped,'invalid');
+
+    // Resend against newer peer version -> server returns kept-other, original stays held for compare
+    mode='ok';
+    await store.resendHeldNote!(held2);
+    const afterKept=store.getHeld().find(h=>h.cmdId===held2);
+    assert.ok(afterKept && afterKept.reason==='kept-other');
+    assert.equal(store.getSavedNote('task',task2,TODAY).text,'다른 기기 최신 메모');
+
+    // Unconfirmed overwrite still rejects (represents confirm dialog cancel)
+    const saved=store.getSavedNote('task',task2,TODAY);
+    await assert.rejects(store.resolveHeldNote(held2,{expected:saved.expected,text:'내 완료 메모',confirmed:false}),/confirm-note/);
+
+    // Now simulate stop='invalid' again before approved compare-save: resolveHeldNote itself clears stop and preserves feel='hard'
+    await database.change('meta',s=>{s.meta.stop='invalid';});
+    await store.resolveHeldNote(held2,{expected:saved.expected,text:'내 완료 메모',confirmed:true});
+    assert.equal(store.getHeld().length,0);
+    assert.equal(store.getStatus().state,'saved');
+    assert.deepEqual(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===task2)?.fields,{note:'내 완료 메모',feel:'hard'});
+  } finally {store.close();}
 });

@@ -14,7 +14,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { useOptionalTaskActions } from '../actions/TaskActions';
-import { snack } from './preview-context';
+import { snack, usePreview } from './preview-context';
 import dd from './TaskDetail.module.css';
 import line from '../line/TuLine.module.css';
 
@@ -29,9 +29,10 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, f
 }) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const actions = useOptionalTaskActions();
-  // A 하는 중 under today lists its subtasks itself (D1), so not again here.
+  const preview = usePreview();
+  // A 하는 중 under today lists its subtasks itself (D1, preview only), so not again here.
   const subs = ownDatedOn(tasks, unit, date, shownRoots).filter(s =>
-    !(unit === 'day' && date === today && isOpenOngoing(s.root)) &&
+    !(preview && unit === 'day' && date === today && isOpenOngoing(s.root)) &&
     (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId));
   if (!subs.length) return null;
   const toggle = async (task: TuTask) => {
@@ -48,7 +49,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, f
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     }
   };
-  const open = openDetail ?? actions?.openDetail;
+  const open = preview ? (openDetail ?? actions?.openDetail) : openDetail;
   return (
     <div className={dd.subDay} data-v4-subday="">
       {subs.map(({ task, parent }) => {

@@ -66,6 +66,8 @@ type Props = {
   due?: { week: readonly TuTask[]; month: readonly TuTask[] };
   /** A day picked on the calendar (V10-11); n changes on every pick. An empty day from today on gets a write line. */
   temp?: { date: string; n: number } | null;
+  /** next14 #11: a day jumped to from 찾기 or navigation — expands its collapsed month bucket without opening a write line. */
+  reveal?: { day: string; n: number } | null;
   /** Called with the picked day when its write line closed with nothing written in it. */
   dropTemp?: (date: string) => void;
 
@@ -206,7 +208,7 @@ function useSettledHeader() {
 }
 export function V4Days({
   today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, subDays,
-  remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
+  remainingToday, dayOptions, pinned, control, due, temp, reveal, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
   repeatHintStorage, initialDoneOpen, doneOpenStorage, ongoing = null, initialFoldOpen = false, onDayScreen, todayAfter = null, todayEnd = null,
@@ -282,8 +284,11 @@ export function V4Days({
     });
   }, [writing, live]);
   // Future View v1.2: expanded month buckets (YYYY-MM-01), kept on this device only via localStorage.
-  const [openBuckets, setOpenBuckets] = useState<ReadonlySet<string>>(() =>
-    initialOpenBuckets ? new Set(initialOpenBuckets) : readOpenBuckets(typeof localStorage !== 'undefined' ? localStorage : undefined));
+  const [openBuckets, setOpenBuckets] = useState<ReadonlySet<string>>(() => {
+    const base = initialOpenBuckets ? new Set(initialOpenBuckets) : readOpenBuckets(typeof localStorage !== 'undefined' ? localStorage : undefined);
+    if (reveal && reveal.day >= addDays(today, 8)) base.add(monthOf(reveal.day));
+    return base;
+  });
   const setBucketOpen = useCallback((month: string, open: boolean) => {
     setOpenBuckets(old => {
       if (old.has(month) === open) return old;
@@ -597,6 +602,12 @@ export function V4Days({
     !!subDays?.has(blockKey('day', date));
   const contentRef = useRef(hasContent);
   contentRef.current = hasContent;
+  const revealSeen = useRef(0);
+  useLayoutEffect(() => {
+    if (!reveal || reveal.n === revealSeen.current) return;
+    revealSeen.current = reveal.n;
+    if (reveal.day >= addDays(today, 8)) setBucketOpen(monthOf(reveal.day), true);
+  }, [reveal, today, setBucketOpen]);
   const tempSeen = useRef(0);
   useEffect(() => {
     if (!temp || temp.n === tempSeen.current) return;

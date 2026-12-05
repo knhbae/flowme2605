@@ -111,7 +111,9 @@ export function stepDue(step:Pick<FlowStep,'dueOffset'>,anchor:string):string|nu
 
 export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
   const span=weekSpan(step,anchor)?.length,date=stepStart(step,anchor),end=periodEnd(span?'week':flowTaskUnit(step.when.unit),date);
-  return {date,past:end!==null&&end<today};
+  const due=anchor?stepDue(step,anchor):null;
+  const open=date!==null&&due!==null&&due>=date&&due>=today;
+  return {date,past:end!==null&&end<today&&!open};
 }
 
 export function shiftedPlacement(unit:TuUnit,current:string,delta:number,limit:string|null){
