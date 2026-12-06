@@ -72,7 +72,6 @@ import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
 import type { FolderOrigin, OriginStep } from './tasks';
 import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowOffset, type FlowSectionDef, type FlowStep, type FlowStepV14, type FlowWhen } from './types';
-import { mergeWaitingRepeats, stripDatelessTimeLine, waitingRepeatsFromImports, type WaitingRepeatDef } from './waiting-repeats';
 
 // ───────── contract types ─────────
 export type FlowSendTask = Pick<TuTask, 'id' | 'folder_id' | 'parent_id' | 'title' | 'memo' | 'sort_key' | 'do_unit' | 'do_date' | 'do_time'
@@ -103,16 +102,12 @@ export type FolderToFlowInput = {
   sections?: readonly { key: string; label: string }[];
   /** Plan origin (planOrigin / importOrigin) for preserving anchor label/date, week spans, and calendar-month spans. */
   origin?: FolderOrigin | null;
-  /** next14 #6: waiting repeat definitions kept locally for repeats whose milestone had no date yet. */
-  waitingRepeats?: readonly WaitingRepeatDef[];
 };
 export type FlowSendBasis = 'first' | 'last' | 'none';
 export type FolderToFlowOptions = {
   basis?: FlowSendBasis; basisLabel?: string;
   /** Local-only custom reference date when sending a dated folder without origin; never leaves the device. */
   basisDate?: string;
-  /** next14 #6: per-row start basis override for post-milestone due-only tasks ('anchor' = 이삿날부터, 'import' = 가져온 날부터). */
-  dueStartMode?: Readonly<Record<string, 'anchor' | 'import'>>;
   rowsOff?: readonly string[]; sectionsOff?: readonly string[];
   memo?: boolean; extras?: boolean; valuesOff?: readonly string[];
   linkFixed?: readonly string[];
@@ -146,10 +141,6 @@ export type FlowSendRow = {
   values: FlowSendValue[];
   /** F6 (12/5, user option A): a 끝낸 할 일. It goes by default as an open step (a step has no done mark); its switch is rowsOff. */
   done: boolean;
-  /** next14 #6: post-milestone due-only task ('B 뒤까지') that can start from its milestone or import day. */
-  dueStartOption?: { anchorKey: string; anchorLabel: string; mode: 'anchor' | 'import' } | null;
-  /** next14 #6: task holding a waiting repeat rule whose milestone has no date yet. */
-  waitingRepeat?: boolean;
 };
 export type FlowSendIssueWhy =
   /** More than 3 이정표: the 4th on go as ordinary rows (with their own day). */
@@ -298,8 +289,6 @@ type Placed = {
   when: FlowWhen; anchorKey?: string; dueOffset: FlowOffset | null; dueDate?: string;
   untilOffset: FlowOffset | null; count: number | null; kind: FlowSendKind;
   near: FlowSendRow['near']; linkable: boolean; linked: boolean;
-  waitingRepeat?: WaitingRepeatDef | null;
-  dueStartOption?: FlowSendRow['dueStartOption'];
 };
 
 function sectionDefs(input: FolderToFlowInput): { key: string; label: string; anchorKey: string | null }[] {
@@ -466,11 +455,6 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(r.memo, r.own_values, o.from),
     });
   }
-
-  // next14 #6: waiting repeats kept locally or derived from FlowImport for tasks waiting on an undated milestone.
-  const waitingByTask = new Map(
-    mergeWaitingRepeats(input.waitingRepeats, waitingRepeatsFromImports(input.imports, folderId, tops)).map(w => [w.taskId, w]),
-  );
 
   // Plan / import origin (next14 #2, #4, #5): keeps the plan's own anchor date, anchor name, week spans, and month spans.
   const runOrigin: FolderOrigin | null = !input.origin && run && isTuDate(run.anchor)
@@ -641,24 +625,6 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     }
     // 이정표 folders: a link to an 이정표 goes as its gap; a day of its own goes as that calendar day (기획 §5-2).
     const t = row.task;
-    // next14 #6: a waiting repeat placeholder (undated task waiting on a milestone) keeps its repeat rule & gap on re-send.
-    if (t && !r && row.date === null) {
-      const wrep = waitingByTask.get(row.key);
-      if (wrep) {
-        const linkedStart = follow(t, 'base');
-        const anchor = linkedStart?.anchor ?? anchorByRow.get(wrep.milestoneId) ?? null;
-        if (anchor) {
-          const g = linkedStart ? gapOf(linkedStart.gaps, linkedStart.anchor.date, row.date) : null;
-          out.when = (g ? whenOfGap(g) : null) ?? { ...wrep.when };
-          out.anchorKey = anchor.key;
-          out.untilOffset = wrep.repeat.untilOffset;
-          out.count = wrep.repeat.untilOffset !== null ? null : wrep.repeat.count;
-          out.kind = 'linked';
-          out.waitingRepeat = wrep;
-          return out;
-        }
-      }
-    }
     let fixedStart: string | null = null, fixedDue: string | null = null;
     const start = t ? follow(t, 'base') : null;
     if (start) {
@@ -673,19 +639,6 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       if (g) {
         out.dueOffset = g.months && g.days && due.anchor.date && row.due ? daysBetween(due.anchor.date, row.due) : dueOfGap(g);
         out.anchorKey = due.anchor.key;
-        // next14 #6: post-milestone due-only task ('이삿날 2주 뒤까지') without its own `base` link can start from milestone or import day.
-        const isPosDue = g.months > 0 || (g.months === 0 && g.days > 0);
-        if (!start && isPosDue) {
-          const picked = options.dueStartMode?.[row.key];
-          out.dueStartOption = { anchorKey: due.anchor.key, anchorLabel: due.anchor.label, mode: picked === 'anchor' ? 'anchor' : 'import' };
-          if (picked === 'anchor') {
-            fixedStart = null;
-            out.when = { unit: 'day', offset: 0 };
-          } else if (picked === 'import') {
-            fixedStart = null;
-            out.when = { unit: 'none', offset: 0 };
-          }
-        }
       } else issue('uncounted-link', row.key);
     } else if (due) {
       const own = anchorByKey.get(out.anchorKey!);
@@ -769,19 +722,15 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       return { id, kind: v.kind, text: v.text, on: on && master && !valuesOff.has(id) };
     });
     let stepId: string | null = null;
-    const wrep = p.waitingRepeat ?? null;
     const repeat: FlowStepV14['repeat'] = row.repeat
       ? { rule: cleanRule(row.repeat.rule), untilOffset: p.untilOffset, count: p.untilOffset ? null : p.count }
-      : wrep
-        ? { rule: cleanRule(wrep.repeat.rule), untilOffset: p.untilOffset, count: p.untilOffset ? null : p.count }
-        : null;
+      : null;
     const timeOk = p.when.unit === 'day' || p.when.unit === 'monthday' || p.when.unit === 'fixed' || !!repeat;
-    const goal = row.goal ?? (wrep?.goal ? goalOf(wrep.goal) : null);
     const step: FlowStepV14 = {
       id: '', title: row.title, description: '', completion: '', sourceUrl: '', caution: '',
-      when: p.when, time: timeOk ? (wrep ? wrep.time : row.time) : null, dueOffset: p.dueOffset,
+      when: p.when, time: timeOk ? row.time : null, dueOffset: p.dueOffset,
       subchecks: [], repeat,
-      ...(goal ? { goal } : {}),
+      ...(row.goal ? { goal: row.goal } : {}),
       ...(p.anchorKey ? { anchorKey: p.anchorKey } : {}),
       ...(groupOf(row) ? { sectionKey: groupOf(row)! } : {}),
       ...(p.dueDate ? { dueDate: p.dueDate } : {}),
@@ -801,10 +750,8 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
         if (!v) continue;
         if (kind === 'supplies') add(`준비물: ${v.text}`);
         else if (kind === 'duration') add(`걸리는 시간: ${v.text}`);
-        else if (kind === 'memo') {
-          const cleanMemo = wrep?.time ? stripDatelessTimeLine(v.text, wrep.time) : v.text;
-          if (cleanMemo) add(cleanMemo);
-        } else if (kind === 'place') add(`장소: ${v.text}`);
+        else if (kind === 'memo') add(v.text);
+        else if (kind === 'place') add(`장소: ${v.text}`);
         else if (kind === 'cost') add(`비용: ${v.text}`);
         else for (const l of v.text.split('\n')) add(`링크: ${l}`);
       }
@@ -818,12 +765,10 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     }
     const lineDraft = { ...step, title: '' };
     outRows.push({
-      key: row.key, title: row.title, repeat: !!row.repeat || !!wrep, sectionKey: row.folderSection, on, stepId, kind: p.kind,
+      key: row.key, title: row.title, repeat: !!row.repeat, sectionKey: row.folderSection, on, stepId, kind: p.kind,
       whenText: dateWords(lineDraft, name => anchors.find(a => a.key === name)?.label ?? ''),
       mine: row.mine, edits: row.edits, near: p.near, linkable: p.linkable, linked: p.linked, values,
       done: row.task?.status === 'done',
-      ...(p.dueStartOption ? { dueStartOption: p.dueStartOption } : {}),
-      ...(wrep ? { waitingRepeat: true } : {}),
     });
   }
   if (steps.length > FLOW_V14_LIMITS.steps || subchecks > SUBCHECK_TOTAL) issue('step-limit');

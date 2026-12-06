@@ -31,10 +31,10 @@ import { isValidOwnValues, nextExtra, nextGoal } from '../model/task-extra';
 import { nextOccurrence, occurrencesBetween } from '../repeat/engine';
 import { choiceFitsDraft } from '../server/flow-wire';
 import { movedSeries } from './moved-series';
-import { canPickPast, draftAnchorKeys, draftMilestoneDates, isPostMilestoneDueOnly, placeDraftV14 } from './place-v14';
+import { canPickPast, draftAnchorKeys, draftMilestoneDates, placeDraftV14 } from './place-v14';
 import { stepDuration } from './plan-ops';
 import { datelessMemo, flowTaskUnit, offsetDate, stepStart, weekSpan } from './projection';
-import type { FlowCountedWhen, FlowDraftV14, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
+import type { FlowDraftV14, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
 
 /** A link to another row of the take, by its ref (a writer turns refs into row ids). */
 export type TakeV14Link = { ref: string; gap: TuGap };
@@ -56,14 +56,6 @@ export type TakeV14Task = {
   done: boolean; done_on: string | null;
   /** The step's offset (legacy origin.offset); 0 for an 이정표 or a step with none. */
   offset: number;
-  /** next14 #6: repeat definition kept in memory/local storage while waiting for an undated milestone (never written to own_values). */
-  waitingRepeat?: {
-    stepId: string;
-    milestoneRef: string;
-    when: FlowCountedWhen;
-    repeat: NonNullable<FlowStepV14['repeat']>;
-    time: string | null;
-  } | null;
 };
 export type TakeV14Repeat = {
   kind: 'repeat';
@@ -120,7 +112,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
   if (!isTuDate(today) || choice.anchor !== null && !isTuDate(choice.anchor)) fail('invalid');
   const selected = new Set(choice.selected);
   if (!choice.selected.length || selected.size !== choice.selected.length || !choice.selected.every(id => draft.steps.some(s => s.id === id))) fail('invalid');
-  if (('anchors' in choice || 'sections' in choice || 'years' in choice || 'startFromAnchor' in choice) && !choiceFitsDraft(choice, draft)) fail('invalid');
+  if (('anchors' in choice || 'sections' in choice || 'years' in choice) && !choiceFitsDraft(choice, draft)) fail('invalid');
   let placed: ReturnType<typeof placeDraftV14>;
   try { placed = placeDraftV14(draft, choice, today); } catch { return fail('invalid'); }
   const keys = draftAnchorKeys(draft), first = keys[0];
@@ -145,7 +137,6 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
   });
 
   let steps = 0, doneSkipped = 0;
-  const anchorStart = new Set(choice.startFromAnchor ?? []);
   draft.steps.forEach((step, index) => {
     if (!selected.has(step.id)) return;
     const p = placed[index];
@@ -178,26 +169,12 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
       }
     }
     // A repeat with no day (waiting, or none in its span) is one task with no date, its time in the note.
-    // next14 #6: when waiting for an undated milestone, keep its `base` link and structured `waitingRepeat` definition so
-    // re-sending preserves the repeat rule and setting the milestone date later promotes it into one repeat series.
     const dateless = !!step.repeat;
-    const waitingRepeat = dateless && p.waiting && p.kind === 'linked' && link && step.when.unit !== 'fixed' && step.when.unit !== 'none'
-      ? {
-          stepId: step.id,
-          milestoneRef: link,
-          when: { unit: step.when.unit, offset: step.when.offset } as FlowCountedWhen,
-          repeat: { rule: structuredClone(step.repeat!.rule), untilOffset: step.repeat!.untilOffset, count: step.repeat!.count },
-          time: step.time,
-        }
-      : null;
     const at = dateless ? null : date;
-    const startedFromAnchor = !dateless && anchorStart.has(step.id) && isPostMilestoneDueOnly(step);
-    const unit = !at ? 'none' : moved ? 'day' : startedFromAnchor ? 'day' : p.kind === 'linked' ? flowTaskUnit(step.when.unit as FlowStep['when']['unit']) : 'day';
+    const unit = !at ? 'none' : moved ? 'day' : p.kind === 'linked' ? flowTaskUnit(step.when.unit as FlowStep['when']['unit']) : 'day';
     let due = p.dueDate;
     if (at && due && due < at) due = moved ? at : null;
-    const gap = !moved && p.kind === 'linked'
-      ? (startedFromAnchor ? { months: 0, days: 0 } : (!dateless || waitingRepeat ? gapOfWhen(step) : null))
-      : null;
+    const gap = !moved && !dateless && p.kind === 'linked' ? gapOfWhen(step) : null;
     // A 마감 still counted from its 이정표 (not moved to the new day) keeps the link.
     const dueGap = !dateless && link && due === p.dueDate ? gapOfDue(step) : null;
     const words = dateless ? datelessMemo(step) : step.description;
@@ -210,7 +187,6 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
       milestone: false, base: gap && link ? { ref: link, gap } : null,
       due_base: dueGap && link ? { ref: link, gap: dueGap } : null,
       section: sectionOf(step.sectionKey), goal, duration, done, done_on: done ? at ?? today : null, offset,
-      ...(waitingRepeat ? { waitingRepeat } : {}),
     });
     step.subchecks.forEach((child, n) => rows.push({
       kind: 'task', ref: `${ref}#${n}`, stepId: step.id, anchorKey: null, parentRef: ref, title: child.title, memo: null,

@@ -38,7 +38,6 @@ export type FlowImportSheetProps = {
   close: () => void;
   busy?: boolean;
   presentation?: 'modal' | 'inline';
-  deviceOnlyWaitingRepeats?: boolean;
 };
 
 type SubSheet = 'none' | 'drop-milestone' | 'split-two' | 'extra-lines';
@@ -50,7 +49,6 @@ export function FlowImportSheet({
   close,
   busy = false,
   presentation = 'modal',
-  deviceOnlyWaitingRepeats = false,
 }: FlowImportSheetProps) {
   const [subSheet, setSubSheet] = useState<SubSheet>('none');
   const [editingMs, setEditingMs] = useState<string | null>(null);
@@ -63,8 +61,6 @@ export function FlowImportSheet({
   const demotedNotice = formatDemotedSectionsNotice(model.limit.demotedSections, activeSections.length);
   const activeLines = activeLinesOf(model);
   const pastLines = model.mode === 'flow' ? activeLines.filter(line => line.canPickPast || line.wasPast) : [];
-  const startBasisLines = model.mode === 'flow' ? activeLines.filter(line => !!line.startBasisChoice) : [];
-  const waitingRepeatLines = model.mode === 'flow' ? activeLines.filter(line => !!line.waitingRepeatText) : [];
   const checkedCount = activeLines.filter((l) => l.checked).length;
   const activeSkipped = model.skippedLines.filter((s) => !s.restored);
   const activeMemo = model.memoLines.filter((m) => !m.promoted);
@@ -308,75 +304,6 @@ export function FlowImportSheet({
           </label>
         );
       })}
-
-      {startBasisLines.length > 0 && (
-        <>
-          <div className="tuImp14-lab">기간 시작 기준</div>
-          <div className="tuImp14-lns" data-imp14-start-basis="">
-            {startBasisLines.map((line) => {
-              const sb = line.startBasisChoice!;
-              const setMode = (mode: 'anchor' | 'import') =>
-                onChange({
-                  ...model,
-                  lines: model.lines.map((l) => (l.id === line.id ? { ...l, startBasisChoice: { ...sb, mode } } : l)),
-                });
-              return (
-                <div key={line.id} className="tuImp14-ln tuImp14-ln-two" data-imp14-start-basis-row={line.id}>
-                  <span className="tuImp14-ln-n">
-                    {line.title}
-                    <small>
-                      {line.date && line.dueDate
-                        ? `${formatShortDateKo(line.date)} ~ ${formatShortDateKo(line.dueDate)}`
-                        : sb.mode === 'anchor'
-                          ? `${sb.anchorLabel} 정하면 시작`
-                          : '가져온 날부터 시작'}
-                    </small>
-                  </span>
-                  <div className="tuImp14-cg" role="group" aria-label={`${line.title} 시작 기준`}>
-                    <button
-                      type="button"
-                      className={'tuImp14-chip' + (sb.mode === 'anchor' ? ' tuImp14-chip-on' : '')}
-                      aria-pressed={sb.mode === 'anchor'}
-                      data-imp14-start-anchor={line.id}
-                      onClick={() => setMode('anchor')}
-                    >
-                      {sb.anchorLabel}부터
-                    </button>
-                    <button
-                      type="button"
-                      className={'tuImp14-chip' + (sb.mode === 'import' ? ' tuImp14-chip-on' : '')}
-                      aria-pressed={sb.mode === 'import'}
-                      data-imp14-start-import={line.id}
-                      onClick={() => setMode('import')}
-                    >
-                      가져온 날부터
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </>
-      )}
-
-      {waitingRepeatLines.length > 0 && (
-        <>
-          <div className="tuImp14-lab">날짜를 기다리는 반복 {waitingRepeatLines.length}</div>
-          {deviceOnlyWaitingRepeats && (
-            <p className="tuImp14-nt">이정표 날짜를 정할 때까지 반복 규칙은 이 브라우저에만 저장돼요. 다른 기기를 쓰거나 브라우저 데이터를 지우면 규칙을 불러올 수 없어요.</p>
-          )}
-          <div className="tuImp14-lns" data-imp14-waiting-repeats="">
-            {waitingRepeatLines.map((line) => (
-              <div key={line.id} className="tuImp14-ln tuImp14-ln-two" data-imp14-waiting-repeat={line.id}>
-                <span className="tuImp14-ln-n">
-                  {line.title}
-                  <small>{line.waitingRepeatText}</small>
-                </span>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
 
       {model.fixedDates.length > 0 && (
         <>

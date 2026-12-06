@@ -5,8 +5,7 @@
  */
 import { addDays, daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { TASK_CHECK_WORDS, type TaskCheck } from '../../../../lib/flow/task-unit/model/task-base';
-import { canPickPast, draftMilestoneDates, fixedDay, FLOW_FIRST_ANCHOR, isPostMilestoneDueOnly, placeDraftV14 } from '../../../../lib/flow/task-unit/flow/place-v14';
-import { ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { canPickPast, draftMilestoneDates, fixedDay, FLOW_FIRST_ANCHOR, placeDraftV14 } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { buildPreview } from '../../../../lib/flow/task-unit/flow/read/preview';
 import { readPlanText } from '../../../../lib/flow/task-unit/flow/read/plan';
 import type { ReadDropWhy } from '../../../../lib/flow/task-unit/flow/read/types';
@@ -131,10 +130,6 @@ export type PreviewLine = {
   pastChoice?: PastChoice;
   /** 기간 시작이 지나 오늘로 당겨졌을 때의 안내 (예: '시작 11/20이 지나서 오늘로 넣어요'). */
   pulledToTodayNote?: string | null;
-  /** next14 #6: 'B 뒤까지'처럼 마감만 적은 기간 단계의 시작 기준 선택 ('이삿날부터' / '가져온 날부터'). */
-  startBasisChoice?: { anchorKey: string; anchorLabel: string; mode: 'anchor' | 'import' } | null;
-  /** next14 #6: 이정표 날짜를 비워 둔 반복 단계 안내 ('시험일 정하면 시작 · 매일 7회'). */
-  waitingRepeatText?: string | null;
   /** 줄마다 ✕로 뺀 상태. */
   removed?: boolean;
 };
@@ -803,7 +798,6 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   // Codex next1 r1 FIX 3: a year picked on a 박힌 날짜 goes with the choice, so the save places it where the sheet shows it.
   const taken = new Set(active.map((l) => l.id));
   const years = Object.fromEntries(model.fixedDates.filter((fd) => fd.chosen && taken.has(fd.lineId)).map((fd) => [fd.lineId, fd.year]));
-  const startFromAnchor = active.filter((l) => l.startBasisChoice?.mode === 'anchor').map((l) => l.id);
   return {
     anchor: firstAnchor,
     selected: active.map((l) => l.id),
@@ -811,7 +805,6 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
     ...(named ? { anchors } : {}),
     ...(droppedSections.length ? { sections: droppedSections } : {}),
     ...(Object.keys(years).length ? { years } : {}),
-    ...(startFromAnchor.length ? { startFromAnchor } : {}),
   };
 }
 
@@ -920,7 +913,6 @@ export function fromFlowPublic(
   }));
 
   const selectedSet = new Set(choice.selected.length ? choice.selected : flow.steps.map((s) => s.id));
-  const anchorStartSet = new Set(choice.startFromAnchor ?? []);
   const fixedDates: PreviewFixedDate[] = [];
   const lines: PreviewLine[] = draft.steps.map((step, i) => {
     const p = placed[i];
@@ -942,13 +934,6 @@ export function fromFlowPublic(
       });
     }
     const stepAnchorKey = step.anchorKey ?? anchorDefs[0].key;
-    const stepAnchorLabel = labelOf(stepAnchorKey);
-    const startBasisChoice = draft.anchors?.length && isPostMilestoneDueOnly(step)
-      ? { anchorKey: stepAnchorKey, anchorLabel: stepAnchorLabel, mode: (anchorStartSet.has(step.id) ? 'anchor' : 'import') as 'anchor' | 'import' }
-      : null;
-    const waitingRepeatText = step.repeat && p.waiting
-      ? `${stepAnchorLabel} 정하면 시작 · ${ruleLabel(step.repeat.rule)}${step.repeat.count ? ` ${step.repeat.count}회` : ''}`
-      : null;
     const eligible = canPickPast(step, p, dates[stepAnchorKey] ?? null, today);
     const pick = eligible ? choice.past[step.id] : undefined;
     const displayDate = p.past || pick
@@ -960,7 +945,7 @@ export function fromFlowPublic(
       date: displayDate,
       time: step.time,
       dueDate: p.dueDate,
-      linkTag: startBasisChoice?.mode === 'anchor' ? `${stepAnchorLabel} 당일` : p.kind === 'linked' ? flowLinkTag(labelOf(p.anchorKey), step.when) : null,
+      linkTag: p.kind === 'linked' ? flowLinkTag(labelOf(p.anchorKey), step.when) : null,
       anchorKey: p.anchorKey,
       sectionKey: step.sectionKey ?? null,
       checks,
@@ -970,8 +955,6 @@ export function fromFlowPublic(
       canPickPast: eligible,
       ...(pick ? { pastChoice: pick } : {}),
       pulledToTodayNote: p.movedFrom ? MOVED_NOTE(p.movedFrom) : null,
-      ...(startBasisChoice ? { startBasisChoice } : {}),
-      ...(waitingRepeatText ? { waitingRepeatText } : {}),
       removed: !selectedSet.has(step.id),
     };
   });

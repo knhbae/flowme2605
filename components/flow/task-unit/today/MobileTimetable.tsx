@@ -83,7 +83,7 @@ const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
   : { kind: 'repeat', repeat: e.repeat, day: e.day, occurrence: e.occurrence, baseSeq: e.occurrence?.seq ?? 0 };
 
 type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number; at: number; x: number; y: number; lastY: number; grab: number; lifted: boolean; timer: ReturnType<typeof setTimeout> };
-type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number };
+type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number; moved: boolean };
 
 export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null }: MobileTimetableProps) {
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
@@ -257,8 +257,16 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const move = (e: PointerEvent) => {
       const rz = resizeRef.current;
       if (rz) {
-        const next = resizeDurationMinutesSnapped(rz.startMin, rz.initialMin, e.clientY - rz.startY, TT_HOUR_PX, BLOCK_SNAP_MINUTES);
-        if (next !== rz.minutes) { rz.minutes = next; setResizing({ key: rz.key, minutes: next }); }
+        const dy = e.clientY - rz.startY;
+        const next = resizeDurationMinutesSnapped(rz.startMin, rz.initialMin, dy, TT_HOUR_PX, BLOCK_SNAP_MINUTES);
+        if (!rz.moved && (Math.abs(dy) >= 4 || next !== rz.initialMin)) {
+          rz.moved = true;
+          rz.minutes = next;
+          setResizing({ key: rz.key, minutes: next });
+        } else if (rz.moved && next !== rz.minutes) {
+          rz.minutes = next;
+          setResizing({ key: rz.key, minutes: next });
+        }
         return;
       }
       const p = pressRef.current;
@@ -268,11 +276,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       else if (step === 'drag') { p.lastY = e.clientY; place(); }
     };
     // Once lifted or resizing, the finger moves the block, not the page.
-    const touchMove = (e: TouchEvent) => { if ((pressRef.current?.lifted || resizeRef.current) && e.cancelable) e.preventDefault(); };
+    const touchMove = (e: TouchEvent) => { if ((pressRef.current?.lifted || resizeRef.current?.moved) && e.cancelable) e.preventDefault(); };
     const up = () => {
       const rz = resizeRef.current;
       if (rz) {
         resizeRef.current = null;
+        if (!rz.moved) { setResizing(null); return; }
         suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;
         if (rz.minutes === rz.initialMin) { setResizing(null); return; }
         const { store: st } = live.current;
@@ -311,8 +320,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     e.stopPropagation();
     drag.current.end();
     const initialMin = blockDurationMinutes(item.durationInfo);
-    resizeRef.current = { key: item.key, subject: subjectOf(item), startMin: item.startMin, initialMin, minutes: initialMin, startY: e.clientY };
-    setResizing({ key: item.key, minutes: initialMin });
+    resizeRef.current = { key: item.key, subject: subjectOf(item), startMin: item.startMin, initialMin, minutes: initialMin, startY: e.clientY, moved: false };
   }
 
   function pressBlock(e: ReactPointerEvent<HTMLDivElement>, item: TtTimed) {
@@ -679,7 +687,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           const display = blockDisplayParts({ minutes, hasFolder: Boolean(fLabels), lanes: item.lanes });
           const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, item.slotTotal ?? 1) : null;
           const faint = item.kind === 'task' && !!item.faint;
-          const canResize = item.kind === 'task' && item.slotKind === 'block' && !!item.block && !store.readOnly && !item.done;
+          const canResize = item.kind === 'task' && item.slotKind === 'block' && !!item.block && !store.readOnly && !item.done
+            && (blockDurationMinutes(item.durationInfo) >= 45 || !!activeResize);
           const width = 100 / item.lanes;
           const height = activeResize
             ? Math.max(26, minuteY(Math.min(DAY_MINUTES, item.startMin + activeResize.minutes), startHour) - minuteY(item.startMin, startHour) - 4)
@@ -736,7 +745,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
                 </span>
               ))}
             {canResize && <span className={s.resizeHandle} data-v4-tt-resize={item.key} aria-hidden="true"
-              onClick={e => e.stopPropagation()} onPointerDown={e => startBlockResize(e, item)} />}
+              onPointerDown={e => startBlockResize(e, item)} />}
           </div>;
         })}
       </div>

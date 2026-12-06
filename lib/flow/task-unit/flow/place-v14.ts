@@ -87,14 +87,6 @@ export function fixedDay(date: FlowFixedDate): ReadDay | null {
 
 const counted = (s: FlowStepV14) => !isFixedWhen(s.when) && s.when.unit !== 'none';
 
-/** next14 #6: a due-only period after its milestone ('이삿날 2주 뒤까지 전입신고') where start may anchor on the milestone or import day. */
-export function isPostMilestoneDueOnly(step: Pick<FlowStepV14, 'when' | 'dueOffset' | 'dueDate' | 'repeat'>): boolean {
-  if (step.when.unit !== 'none' || step.repeat || step.dueDate || step.dueOffset === null) return false;
-  return typeof step.dueOffset === 'number'
-    ? step.dueOffset > 0
-    : step.dueOffset.months > 0 || (step.dueOffset.months === 0 && step.dueOffset.days > 0);
-}
-
 /**
  * No 이정표 or 묶음 and no step with anchorKey, sectionKey, dueDate, a 'fixed' day or a repeat with no day of its own: the
  * projection places it. Flow 보내기 F3: a repeat with no day ('날짜 없이 순서만', publishable since F3) starts on the import day
@@ -143,12 +135,11 @@ function yearDay(year: number, month: number, day: number): string | null {
 }
 
 /** `choice.years` (Codex next1 r1 FIX 3): a 박힌 날짜 whose year was picked in the preview is on that year, not rule '라'. */
-export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years' | 'startFromAnchor'>, today: string): PlacedStepV14[] {
+export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years'>, today: string): PlacedStepV14[] {
   if (!isTuDate(today)) throw new RangeError('today');
   if (placesAsProjection(draft)) return draft.steps.map(s => projected(s, choice.anchor, today));
   const first = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
-  const anchorStart = new Set(choice.startFromAnchor ?? []);
   return draft.steps.map((s, index): PlacedStepV14 => {
     const anchorKey = s.anchorKey ?? first;
     const anchorDate = dates[anchorKey] ?? null;
@@ -174,15 +165,6 @@ export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, '
         out.date = placed.date;
         out.past = placed.past;
         out.dueDate = s.dueDate ? dueOf(out.date) : stepDue(s, anchorDate);
-      }
-    } else if (anchorStart.has(s.id) && isPostMilestoneDueOnly(s)) {
-      out.kind = 'linked';
-      out.anchorKey = anchorKey;
-      if (!anchorDate) out.waiting = true;
-      else {
-        out.date = anchorDate;
-        out.dueDate = offsetDate(anchorDate, s.dueOffset!);
-        out.past = anchorDate < today && !(out.dueDate >= today);
       }
     } else if (isFixedWhen(s.when)) {
       out.kind = 'fixed';

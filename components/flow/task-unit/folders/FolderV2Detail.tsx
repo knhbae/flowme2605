@@ -630,6 +630,70 @@ type LastMoveUndo = {
   watch: SendWatch | null;
 };
 
+/** Estimate whether a completion memo overflows 2 lines before DOM measurement (SSR & initial render). */
+export function isLongPastMemo(text: string): boolean {
+  const lines = text.split('\n');
+  if (lines.length > 2) return true;
+  let units = 0;
+  for (const line of lines) {
+    units += Math.max(1, Math.ceil([...line].length / 26));
+  }
+  return units > 2;
+}
+
+function PastDoneMemo({
+  taskId,
+  text,
+  open,
+  onToggle,
+}: {
+  taskId: string;
+  text: string;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [expandable, setExpandable] = useState(() => isLongPastMemo(text));
+
+  useEffect(() => {
+    setExpandable(isLongPastMemo(text));
+  }, [text]);
+
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || open) return;
+    const measure = () => {
+      if (el.clientHeight > 0) {
+        setExpandable(el.scrollHeight > el.clientHeight + 1);
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text, open]);
+
+  if (!expandable && !open) {
+    return (
+      <div className={s.rowMemo + ' ' + s.rowMemoPlain} data-v14-past-memo={taskId}>
+        <span ref={textRef} className={s.rowMemoText}>{text}</span>
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={s.rowMemo + (open ? ' ' + s.rowMemoOpen : '')}
+      data-v14-past-memo={taskId}
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      <span ref={textRef} className={s.rowMemoText}>{text}</span>
+    </button>
+  );
+}
+
 export function FolderV2Detail({
   folder,
   store,
@@ -844,33 +908,6 @@ export function FolderV2Detail({
     //    the store's link rule (compute/linked-dates linkRuleOps, run in every commit) writes them, keeping each one's unit
     //    (week/month rows stay on their period) and link. plan.movedTasks is what it will write (linkedDateChanges), for the
     //    toast; one undo by firstOpId puts all of it back.
-    // 3. next14 #6: materialize any waiting repeats linked to this milestone into one repeat series each (idempotent).
-    if (nextDate && isTuDate(nextDate)) {
-      const hasCandidate = folderTasks.some(t => !t.deleted_at && t.status === 'open' && t.do_date === null);
-      if (hasCandidate) {
-        try {
-          const wr = await import('../../../../lib/flow/task-unit/flow/waiting-repeats');
-          const stored = wr.deviceWaitingRepeatBox(store.deviceId).get(folder.id);
-          const fromRun = run ? wr.waitingRepeatsFromImports([run], folder.id, folderTasks) : [];
-          const defs = wr.mergeWaitingRepeats(stored, fromRun);
-          if (defs.length) {
-            const promoted = wr.promoteWaitingRepeatsOps({
-              folderId: folder.id,
-              milestoneId,
-              milestoneDate: nextDate,
-              tasks,
-              repeats,
-              defs,
-              today,
-              at,
-            });
-            ops.push(...promoted.ops);
-          }
-        } catch {
-          /* waiting-repeats optional */
-        }
-      }
-    }
 
     if (!ops.length) return;
     try {
@@ -1257,15 +1294,12 @@ export function FolderV2Detail({
           )}
         </button>
         {opts.doneNote && (
-          <button
-            type="button"
-            className={s.rowMemo + (memoOpen ? ' ' + s.rowMemoOpen : '')}
-            data-v14-past-memo={task.id}
-            aria-expanded={memoOpen}
-            onClick={() => togglePastMemo(task.id)}
-          >
-            <span className={s.rowMemoText}>{opts.doneNote}</span>
-          </button>
+          <PastDoneMemo
+            taskId={task.id}
+            text={opts.doneNote}
+            open={memoOpen}
+            onToggle={() => togglePastMemo(task.id)}
+          />
         )}
         <button
           type="button"

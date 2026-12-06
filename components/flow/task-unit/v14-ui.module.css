@@ -368,6 +368,7 @@
   color: var(--v4-ink2);
   cursor: pointer;
 }
+.rowMemoPlain { cursor: default; }
 .rowMemoText {
   display: -webkit-box;
   -webkit-line-clamp: 2;

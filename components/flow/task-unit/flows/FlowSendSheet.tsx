@@ -32,7 +32,6 @@ import {
 import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/flow/types';
-import { deviceWaitingRepeatBox } from '../../../../lib/flow/task-unit/flow/waiting-repeats';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { snack } from '../today/preview-context';
 import { V14Icon } from '../v14-icons';
@@ -52,7 +51,6 @@ export type FlowSendSheetProps = {
   imports?: FolderToFlowInput['imports'];
   sections?: FolderToFlowInput['sections'];
   origin?: FolderToFlowInput['origin'];
-  waitingRepeats?: FolderToFlowInput['waitingRepeats'];
   /** 예전 길(onExportFlow → FlowManager author-start). F3 전까지 [다른 방법] 맨 아래 작은 글씨로 유지. */
   onLegacyExport?: () => void;
   close: () => void;
@@ -696,7 +694,6 @@ function FolderSendSheet({
   imports,
   sections,
   origin,
-  waitingRepeats,
   onLegacyExport,
   close,
   copyText = defaultCopyText,
@@ -721,14 +718,9 @@ function FolderSendSheet({
     catch { return null; }
   }, [origin, store?.deviceId, folder.id]);
 
-  const resolvedWaitingRepeats = useMemo(() => {
-    if (waitingRepeats !== undefined) return waitingRepeats;
-    return deviceWaitingRepeatBox(store?.deviceId).get(folder.id);
-  }, [waitingRepeats, store?.deviceId, folder.id]);
-
   const input = useMemo<FolderToFlowInput>(
-    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin, waitingRepeats: resolvedWaitingRepeats }),
-    [folder, tasks, repeats, imports, sections, resolvedOrigin, resolvedWaitingRepeats],
+    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin }),
+    [folder, tasks, repeats, imports, sections, resolvedOrigin],
   );
 
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.
@@ -855,14 +847,6 @@ function FolderSendSheet({
 
   const setBasis = (basis: FlowSendBasis) =>
     setOptions(prev => ({ ...prev, basis, basisLabel: undefined, basisDate: undefined }));
-
-  const setDueStartMode = (rowKey: string, mode: 'anchor' | 'import') =>
-    setOptions(prev => ({ ...prev, dueStartMode: { ...prev.dueStartMode, [rowKey]: mode } }));
-
-  const dueStartRows = useMemo(
-    () => result.rows.filter(r => r.on && !!r.dueStartOption),
-    [result.rows],
-  );
 
   const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
   const handleCopyPlanText = handleCopy;
@@ -1225,45 +1209,6 @@ function FolderSendSheet({
                         />
                       </>
                     )}
-                  </div>
-                )}
-
-                {dueStartRows.length > 0 && (
-                  <div data-flow-send-due-start-section="">
-                    <div className={s.lab}>
-                      기간 시작 기준
-                      <span>마감만 적은 기간의 시작을 골라요</span>
-                    </div>
-                    {dueStartRows.map(row => {
-                      const opt = row.dueStartOption!;
-                      return (
-                        <div key={row.key} data-flow-send-due-start-row={row.key}>
-                          <p className={s.note} style={{ marginTop: 4, marginBottom: 6 }}>
-                            {row.title} · {row.whenText}
-                          </p>
-                          <div className={s.cg} role="group" aria-label={`${row.title} 기간 시작 기준`}>
-                            <button
-                              type="button"
-                              className={s.chip + (opt.mode === 'anchor' ? ' ' + s.chipOn : '')}
-                              aria-pressed={opt.mode === 'anchor'}
-                              data-flow-send-due-start-anchor={row.key}
-                              onClick={() => setDueStartMode(row.key, 'anchor')}
-                            >
-                              {opt.anchorLabel}부터
-                            </button>
-                            <button
-                              type="button"
-                              className={s.chip + (opt.mode === 'import' ? ' ' + s.chipOn : '')}
-                              aria-pressed={opt.mode === 'import'}
-                              data-flow-send-due-start-import={row.key}
-                              onClick={() => setDueStartMode(row.key, 'import')}
-                            >
-                              가져온 날부터
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
                   </div>
                 )}
 

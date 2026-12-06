@@ -1,4 +1,4 @@
-// next14 #2, #4, #6: Flow 보내기·받기 날짜 통합 규칙 (F1 대회 날 · F2 훈련 4단계 · F8 전입신고 시작 기준 & 기다리는 반복).
+// next14 #2, #4 & r2: Flow 보내기·받기 날짜 규칙 (F1 대회 날 · F2 훈련 4단계 · 구버전 링크 & 요청 스키마 next14a 동일).
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -13,18 +13,17 @@ import type { TuOp } from '../model/ops';
 import { occurrencesBetween } from '../repeat/engine';
 import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
-import { validDraftV14, validPublic, validTakeChoiceV14 } from '../server/flow-wire';
+import { validDraftV14, validFlowRequest, validPublic, validTakeChoiceV14 } from '../server/flow-wire';
 import { TuMemoryBackend } from '../server/memory-backend';
-import { folderToFlowV14, planTextCheck, type FlowSendRepeat, type FlowSendTask } from './folder-to-flow';
+import { folderToFlowV14, planTextCheck, type FlowSendRepeat } from './folder-to-flow';
 import { placeDraftV14 } from './place-v14';
 import { planPutOps } from './plan-ops';
-import { buildPublicV14View } from './public-v14';
+import { buildPublicV14View, buildV14Choice } from './public-v14';
 import { putV14Ops } from './put-v14';
 import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
 import { takeV14 } from './take-v14';
 import type { FlowDraftV14, FlowPublic, FlowPublicV14, TakeChoiceV14 } from './types';
-import { mergeWaitingRepeats, promoteWaitingRepeatsOps, waitingRepeatBox, waitingRepeatsFromImports } from './waiting-repeats';
 import { buildTakeChoiceV14, fromFlowPublic, rereadFlowPreview } from '../../../../components/flow/task-unit/import/preview-model';
 
 const req = createRequire(__filename);
@@ -38,8 +37,8 @@ req.extensions['.css'] = m => {
 Object.assign(globalThis, { React });
 
 const { FlowImportSheet } = req('../../../../components/flow/task-unit/import/FlowImportSheet') as typeof import('../../../../components/flow/task-unit/import/FlowImportSheet');
-const { firstChoice, newFolderModel, saveNewFolder, FlowSendNewFolder } = req('../../../../components/flow/task-unit/flows/FlowSendNewFolder') as typeof import('../../../../components/flow/task-unit/flows/FlowSendNewFolder');
-const { PublicV14Page } = req('../../../../components/flow/task-unit/flow-public/PublicV14Page') as typeof import('../../../../components/flow/task-unit/flow-public/PublicV14Page');
+const { firstChoice, newFolderModel, FlowSendNewFolder } = req('../../../../components/flow/task-unit/flows/FlowSendNewFolder') as typeof import('../../../../components/flow/task-unit/flows/FlowSendNewFolder');
+const { PublicV14Page, buildV14ImportHandoff } = req('../../../../components/flow/task-unit/flow-public/PublicV14Page') as typeof import('../../../../components/flow/task-unit/flow-public/PublicV14Page');
 const { FlowSendSheet } = req('../../../../components/flow/task-unit/flows/FlowSendSheet') as typeof import('../../../../components/flow/task-unit/flows/FlowSendSheet');
 
 const TODAY = '2026-12-01';
@@ -297,218 +296,238 @@ test('next14 #4: F2 all-repeat folder keeps 4 staggered start weeks (12/7, 12/21
   }
 });
 
-// ───────── #6: F8 전입신고 시작 기준 칩 2개 & 날짜를 기다리는 반복 ─────────
-test('next14 #6: F8 move-in starts on moving day (and toggles to import day), study repeats stay waiting repeats across save -> reload -> send -> receive & promote once with 0 duplicates on retry', () => {
+// ───────── r2: #6 완전 제거 — F8이 실서버 next14a(7d3559a7)와 동일 ─────────
+test('next14 r2: #6 removed — F8 matches production next14a (no startFromAnchor, no start-basis chips, no waiting-repeat storage)', () => {
   const parsed = planToFlowDraftV14(readPlanText(F8_V14_TEXT), { title: '연말 이사 · 시험 준비' });
   assert.ok(parsed.draft);
   const draft = parsed.draft;
   const regStep = draft.steps.find(s => s.title === '전입신고')!;
-  const theoryStep = draft.steps.find(s => s.title === '이론 정리')!;
-  const examStep = draft.steps.find(s => s.title === '기출 풀이')!;
   assert.equal(regStep.when.unit, 'none');
   assert.equal(regStep.dueOffset, 14);
-  assert.deepEqual(theoryStep.repeat, { rule: { freq: 'daily' }, untilOffset: null, count: 7 });
-  assert.deepEqual(examStep.repeat, { rule: { freq: 'daily' }, untilOffset: null, count: 7 });
 
-  // 1. Author opens preview with all 3 milestones '나중에 정하기'; default startFromAnchor picks 이삿날부터 for 전입신고
+  // 1. firstChoice & buildV14Choice emit no startFromAnchor; flow-wire rejects startFromAnchor
   const initChoice = firstChoice(draft);
-  assert.deepEqual(initChoice.startFromAnchor, [regStep.id]);
+  assert.deepEqual(Object.keys(initChoice).sort(), ['anchor', 'past', 'selected']);
   assert.ok(validTakeChoiceV14(initChoice));
-  const pubFlow: FlowPublicV14 = { ...draft, flowId: '', versionId: '', number: 1, publishedAt: '' };
-  const preview = rereadFlowPreview(pubFlow, fromFlowPublic(pubFlow, initChoice, TODAY, { folderName: draft.title }), TODAY, {}, initChoice).model;
-  const sheetHtml = renderToStaticMarkup(
-    React.createElement(FlowImportSheet, { model: preview, onChange: () => {}, onSubmit: () => {}, close: () => {} }),
+  assert.equal(
+    validTakeChoiceV14({ ...initChoice, startFromAnchor: [regStep.id] }),
+    false,
+    'flow-wire must reject startFromAnchor',
   );
-  assert.ok(sheetHtml.includes('이삿날부터'), 'FlowImportSheet renders 이삿날부터 chip');
-  assert.ok(sheetHtml.includes('가져온 날부터'), 'FlowImportSheet renders 가져온 날부터 chip');
-  assert.ok(sheetHtml.includes('시험일 정하면 시작'), 'FlowImportSheet renders waiting repeat label');
-  assert.ok(!sheetHtml.includes('이 브라우저에만 저장'), 'published imports retain their source on the server');
+  const v14Choice = buildV14Choice(draft, { m1: '2026-12-24', m2: '2026-12-11', m3: null });
+  assert.deepEqual(Object.keys(v14Choice).sort(), ['anchor', 'anchors', 'past', 'selected']);
 
-  // 2. Author saves folder with all milestones null (시험일 미정 → 저장)
-  const { db, apply } = makeBackend();
-  const put = putV14Ops({ folders: [], tasks: [], repeats: [] }, { draft, choice: buildTakeChoiceV14(preview), folderName: draft.title, today: TODAY }, STAMP);
-  apply(put.ops);
-  assert.equal(put.waitingRepeats?.length, 2, '2 waiting repeats recorded');
-  const storage = memStorage();
-  const wbox = waitingRepeatBox(storage, 'dev-1');
-  wbox.keep(put.folderId, put.waitingRepeats!);
-
-  // 3. Reload from storage & re-send folder via folderToFlowV14 (다시 열기 → 링크 발급)
-  const reloadedWaiting = waitingRepeatBox(storage, 'dev-1').get(put.folderId);
-  const snap = db.flowSnapshot(OWNER);
-  const folder = snap.folders.find(f => f.id === put.folderId)!;
-  const sent = folderToFlowV14({ folder, tasks: snap.tasks, repeats: snap.repeats, waitingRepeats: reloadedWaiting });
-  assert.ok(validDraftV14(sent.draft));
-  assert.deepEqual(planTextCheck(sent.draft, sent.planText), { same: true, differs: [] });
-  assert.equal(sent.planText.includes('12/1'), false, 'no leaked import date 12/1');
-
-  const sentReg = sent.draft.steps.find(s => s.title === '전입신고')!;
-  assert.deepEqual(sentReg.when, { unit: 'day', offset: 0 }, '전입신고 starts on 이삿날');
-  assert.equal(sentReg.dueOffset, 14);
-  const sentTheory = sent.draft.steps.find(s => s.title === '이론 정리')!;
-  const sentExam = sent.draft.steps.find(s => s.title === '기출 풀이')!;
-  assert.deepEqual(sentTheory.when, { unit: 'day', offset: -14 });
-  assert.deepEqual(sentTheory.repeat, { rule: { freq: 'daily' }, untilOffset: null, count: 7 });
-  assert.deepEqual(sentExam.when, { unit: 'day', offset: -7 });
-  assert.deepEqual(sentExam.repeat, { rule: { freq: 'daily' }, untilOffset: null, count: 7 });
-
-  // 4. Receiver imports sent link with 이삿날 12/24, 여행일 12/11, 시험일 12/15 (수신자 날짜 지정)
-  const mKey = (label: string) => sent.draft.anchors!.find(a => a.label === label)!.key;
-  const recvChoice: TakeChoiceV14 = {
-    anchor: '2026-12-24',
-    anchors: { [mKey('이삿날')]: '2026-12-24', [mKey('여행일')]: '2026-12-11', [mKey('시험일')]: '2026-12-15' },
-    selected: sent.draft.steps.map(s => s.id),
-    past: {},
+  // 2. Preview & UI surfaces render no start-basis chips and no waiting-repeat storage notice
+  const pubFlow: FlowPublicV14 = {
+    ...draft,
+    flowId: 'flow-00000000-0000-4000-8000-0000000000f8',
+    versionId: 'fver-00000000-0000-4000-8000-0000000000f8',
+    number: 1,
+    publishedAt: '2026-12-01T00:00:00Z',
   };
-  const recvImp = importV14(db, sent.draft, recvChoice, '수신 F8', TODAY);
-  const regTask = recvImp.rows.tasks.find(t => t.title === '전입신고')!;
-  assert.deepEqual([regTask.do_date, regTask.due_date], ['2026-12-24', '2027-01-07']);
-  assert.equal(recvImp.rows.tasks.find(t => t.title === '환전하기')!.do_date, '2026-12-04');
-  // Move 이삿날 to 12/31 -> 전입신고 moves to 12/31 ~ 1/14, trip stays 12/4
-  const moveMs = recvImp.rows.tasks.find(t => t.title === '이삿날')!;
-  const changes = linkedDateChanges(rowsById(recvImp.rows.tasks), new Map([[moveMs.id, '2026-12-31']]));
+  const handoff = buildV14ImportHandoff(pubFlow, { m1: null, m2: null, m3: null }, TODAY);
+  assert.deepEqual(Object.keys(handoff.choice).sort(), ['anchor', 'anchors', 'past', 'selected']);
+
+  const sheetHtml = renderToStaticMarkup(
+    React.createElement(FlowImportSheet, { model: handoff.model, onChange: () => {}, onSubmit: () => {}, close: () => {} }),
+  );
+  const pubHtml = renderToStaticMarkup(React.createElement(PublicV14Page, { flow: pubFlow, today: TODAY }));
+  const newFolderHtml = renderToStaticMarkup(
+    React.createElement(FlowSendNewFolder, {
+      draft,
+      store: { readOnly: false, getTasks: () => [], getFolders: () => [], getRepeats: () => [], commitOps: async () => {} },
+      today: TODAY,
+      close: () => {},
+      onCreated: () => {},
+    }),
+  );
+  for (const html of [sheetHtml, pubHtml, newFolderHtml]) {
+    assert.equal(html.includes('이삿날부터'), false);
+    assert.equal(html.includes('가져온 날부터'), false);
+    assert.equal(html.includes('기간 시작 기준'), false);
+    assert.equal(html.includes('날짜를 기다리는 반복'), false);
+    assert.equal(html.includes('이 브라우저에만 저장'), false);
+  }
+
+  // 3. F8 import with 이삿날=12/24, 여행일=12/11, 시험일=null matches 7d3559a7 exactly
+  const { db, apply } = makeBackend();
+  const putModel = newFolderModel(draft, [], TODAY);
+  const put = putV14Ops(
+    { folders: [], tasks: [], repeats: [] },
+    { draft, choice: buildTakeChoiceV14(putModel), folderName: draft.title, today: TODAY },
+    STAMP,
+  );
+  assert.equal('waitingRepeats' in put, false);
+  apply(put.ops);
+
+  const impUnsetExam = importV14(db, draft, v14Choice, 'F8 시험미정', TODAY);
+  const regTask = impUnsetExam.rows.tasks.find(t => t.title === '전입신고')!;
+  const moveMs = impUnsetExam.rows.tasks.find(t => t.title === '이삿날')!;
+  const tripTask = impUnsetExam.rows.tasks.find(t => t.title === '환전하기')!;
+  const theoryTask = impUnsetExam.rows.tasks.find(t => t.title === '이론 정리')!;
+  const examTask = impUnsetExam.rows.tasks.find(t => t.title === '기출 풀이')!;
+  assert.deepEqual([regTask.do_unit, regTask.do_date, regTask.due_date], ['day', TODAY, '2027-01-07']);
+  assert.equal(regTask.own_values?.base ?? null, null);
+  assert.deepEqual(regTask.own_values?.due_base, { id: moveMs.id, gap: { months: 0, days: 14 } });
+  assert.equal(tripTask.do_date, '2026-12-04');
+  // Unset exam milestone -> repeats land as dateless tasks with no base link, 0 repeats (7d3559a7)
+  assert.equal(impUnsetExam.rows.repeats.length, 0);
+  assert.deepEqual([theoryTask.do_unit, theoryTask.do_date, theoryTask.own_values?.base ?? null], ['none', null, null]);
+  assert.deepEqual([examTask.do_unit, examTask.do_date, examTask.own_values?.base ?? null], ['none', null, null]);
+
+  // Moving 이삿날 shifts 전입신고's due_date only (do_date stays on import day)
+  const changes = linkedDateChanges(rowsById(impUnsetExam.rows.tasks), new Map([[moveMs.id, '2026-12-31']]));
   assert.deepEqual(
     changes.filter(c => c.id === regTask.id),
-    [{ id: regTask.id, field: 'do', date: '2026-12-31' }, { id: regTask.id, field: 'due', date: '2027-01-14' }],
+    [{ id: regTask.id, field: 'due', date: '2027-01-14' }],
   );
-  // Study repeats: daily 7 each, 12/1~12/7 and 12/8~12/14
-  const rTheory = recvImp.rows.repeats.find(r => r.title === '이론 정리')!;
-  const rExam = recvImp.rows.repeats.find(r => r.title === '기출 풀이')!;
-  const occTheory = occurrencesBetween({ rule: rTheory.rule, start_date: rTheory.start_date, ends: rTheory.ends, stopped_on: null, deleted_at: null }, rTheory.start_date, '2027-01-01');
-  const occExam = occurrencesBetween({ rule: rExam.rule, start_date: rExam.start_date, ends: rExam.ends, stopped_on: null, deleted_at: null }, rExam.start_date, '2027-01-01');
-  assert.deepEqual([occTheory.length, occTheory[0], occTheory.at(-1)], [7, '2026-12-01', '2026-12-07']);
-  assert.deepEqual([occExam.length, occExam[0], occExam.at(-1)], [7, '2026-12-08', '2026-12-14']);
 
-  // 5. Promote waiting repeats when 시험일 is later given a date in the author's folder; retry produces 0 duplicates
-  const examMs = snap.tasks.find(t => t.folder_id === put.folderId && t.title === '시험일')!;
-  const promo1 = promoteWaitingRepeatsOps({
-    folderId: put.folderId, milestoneId: examMs.id, milestoneDate: '2026-12-15',
-    tasks: snap.tasks, repeats: snap.repeats, defs: reloadedWaiting, today: TODAY, at: STAMP,
-  });
-  assert.equal(promo1.createdRepeatIds.length, 2);
-  apply(promo1.ops);
-  const afterPromo = db.flowSnapshot(OWNER);
-  const folderReps = afterPromo.repeats.filter(r => r.folder_id === put.folderId && !r.deleted_at);
-  assert.equal(folderReps.length, 2);
-  assert.deepEqual(folderReps.map(r => [r.title, r.start_date, r.ends]).sort(), [
-    ['기출 풀이', '2026-12-08', { kind: 'count', count: 7 }],
-    ['이론 정리', '2026-12-01', { kind: 'count', count: 7 }],
-  ]);
-  // Retry: 0 ops, 0 duplicates
-  const promoRetry = promoteWaitingRepeatsOps({
-    folderId: put.folderId, milestoneId: examMs.id, milestoneDate: '2026-12-15',
-    tasks: afterPromo.tasks, repeats: afterPromo.repeats, defs: reloadedWaiting, today: TODAY, at: STAMP,
-  });
-  assert.equal(promoRetry.ops.length, 0);
-  assert.equal(promoRetry.createdRepeatIds.length, 0);
-
-  // 6. Switching chip to 가져온 날부터 (startFromAnchor omitted / empty) preserves import-day start (backward compatibility)
-  const importStartChoice: TakeChoiceV14 = {
-    anchor: '2026-12-24',
-    anchors: { m1: '2026-12-24', m2: '2026-12-11', m3: '2026-12-15' },
-    selected: draft.steps.map(s => s.id),
-    past: {},
-  };
-  const legacyTake = takeV14(draft, importStartChoice, TODAY);
-  const legacyReg = legacyTake.rows.find(r => r.kind === 'task' && r.title === '전입신고') as Extract<typeof legacyTake.rows[number], { kind: 'task' }>;
-  assert.deepEqual([legacyReg.do_date, legacyReg.due_date, legacyReg.base], [TODAY, '2027-01-07', null]);
-  assert.ok(legacyReg.due_base);
-
-  // 7. Derived waiting repeats from FlowImport (published Flow taken with 시험일 = null)
-  const waitImp = importV14(db, sent.draft, {
-    anchor: '2026-12-24',
-    anchors: { [mKey('이삿날')]: '2026-12-24', [mKey('여행일')]: '2026-12-11', [mKey('시험일')]: null },
-    selected: sent.draft.steps.map(s => s.id),
-    past: {},
-  }, '수신 F8 시험미정', TODAY);
-  const impRow = waitImp.rows.imports[0];
-  const derived = waitingRepeatsFromImports(
-    [{ folderId: impRow.folder_id, undone: false, items: impRow.items, flow: sent.draft }],
-    impRow.folder_id,
-    waitImp.rows.tasks,
-  );
-  assert.equal(mergeWaitingRepeats(undefined, derived).length, 2);
-
-  // 8. PublicV14Page SSR renders start-basis chips and waiting-repeat label without crashing; old-shape link without anchors still works
-  const pubHtml = renderToStaticMarkup(
-    React.createElement(PublicV14Page, {
-      flow: { ...draft, flowId: 'flow-00000000-0000-4000-8000-0000000000f8', versionId: 'fver-00000000-0000-4000-8000-0000000000f8', number: 1, publishedAt: '2026-12-01T00:00:00Z' },
-      today: TODAY,
-    }),
-  );
-  assert.ok(pubHtml.includes('이삿날부터'), 'PublicV14Page shows 이삿날부터 chip');
-  assert.ok(pubHtml.includes('가져온 날부터'), 'PublicV14Page shows 가져온 날부터 chip');
-  assert.ok(pubHtml.includes('시험일 정하면 시작'), 'PublicV14Page shows waiting repeat label');
-
-  const oldShapePub: FlowPublic = {
-    title: '기존 링크',
-    summary: '',
-    authorLabel: '',
-    source: { kind: 'mine', label: '', url: '' },
-    anchor: 'first',
-    steps: [{
-      id: 's1', title: '첫 할 일', description: '', completion: '', sourceUrl: '', caution: '',
-      when: { unit: 'day', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null,
-    }],
-    flowId: 'flow-00000000-0000-4000-8000-000000000001',
-    versionId: 'fver-00000000-0000-4000-8000-000000000001',
-    number: 1,
-    publishedAt: '2026-11-01T00:00:00Z',
-  };
-  assert.ok(validPublic(oldShapePub));
-  const oldHtml = renderToStaticMarkup(
-    React.createElement(PublicV14Page, {
-      flow: oldShapePub,
-      today: TODAY,
-    }),
-  );
-  assert.ok(oldHtml.includes('첫 할 일'));
-  assert.equal(oldHtml.includes('가져온 날부터'), false, 'old-shape link does not render extra start-basis chips');
-
-  // 9. FlowSendSheet SSR shows waiting repeats and start-basis options without leaking real date into preview text
+  // FlowSendSheet renders without start-basis section
+  const snap = db.flowSnapshot(OWNER);
+  const folder = snap.folders.find(f => f.id === put.folderId)!;
   const sendHtml = renderToStaticMarkup(
-    React.createElement(FlowSendSheet, {
-      folder,
-      tasks: snap.tasks,
-      repeats: snap.repeats,
-      waitingRepeats: reloadedWaiting,
-      close: () => {},
-    }),
+    React.createElement(FlowSendSheet, { folder, tasks: snap.tasks, repeats: snap.repeats, close: () => {} }),
   );
-  assert.ok(sendHtml.includes('이론 정리'));
-  assert.ok(sendHtml.includes('기출 풀이'));
+  assert.equal(sendHtml.includes('기간 시작 기준'), false);
+  assert.equal(sendHtml.includes('가져온 날부터'), false);
 });
 
-test('새 폴더는 기기 보관을 미리 알리고 반복 규칙을 보관할 수 있을 때만 만든다', async () => {
-  const { draft } = planToFlowDraftV14(readPlanText(F8_V14_TEXT), { title: '이사와 시험' });
-  assert.ok(draft);
-  const applied: (readonly TuOp[])[] = [];
-  const store = {
-    readOnly: false, getTasks: () => [], getFolders: () => [], getRepeats: () => [],
-    commitOps: async (ops: readonly TuOp[]) => { applied.push(ops); },
+// ───────── r2: 구버전 공개 링크 (F1, F2, F4, F8) = next14a(7d3559a7) & 요청 스키마 호환 ─────────
+test('next14 r2: legacy F1, F2, F4, F8 published links match next14a(7d3559a7) rows, dates, links, repeats and request shape', () => {
+  const { db } = makeBackend();
+  const basePub = {
+    summary: '',
+    authorLabel: '',
+    source: { kind: 'mine' as const, label: '', url: '' },
+    flowId: 'flow-00000000-0000-4000-8000-0000000014a1',
+    versionId: 'fver-00000000-0000-4000-8000-0000000014a1',
+    number: 1,
+    publishedAt: '2026-11-20T00:00:00Z',
   };
-  const html = renderToStaticMarkup(React.createElement(FlowSendNewFolder, {
-    draft, store, today: TODAY, close: () => {}, onCreated: () => {},
-  }));
-  assert.match(html, /이 브라우저에만 저장/);
-  const model = newFolderModel(draft, [], TODAY);
-  const put = putV14Ops({ folders: [], tasks: [], repeats: [] }, {
-    draft, choice: buildTakeChoiceV14(model), folderName: draft.title, today: TODAY,
-  }, STAMP);
-  const defs = put.waitingRepeats;
-  assert.equal(defs?.length, 2);
-  assert.ok(defs);
-  const full = waitingRepeatBox({ getItem: () => null, setItem: () => { throw new Error('quota'); } }, 'dev');
-  await assert.rejects(saveNewFolder(store, put, full), /waiting-storage/);
-  assert.equal(applied.length, 0);
-  const storage = memStorage();
-  const box = waitingRepeatBox(storage, 'dev');
-  assert.ok(box.keep('earliest', defs));
-  for (let i = 0; i < 50; i++) assert.ok(box.keep('folder-' + i, defs));
-  assert.deepEqual(box.get('earliest'), defs);
-  await assert.rejects(saveNewFolder({ commitOps: async () => { throw new Error('refused'); } }, put, box), /refused/);
-  assert.deepEqual(box.get(put.folderId), []);
-  await saveNewFolder(store, put, box);
-  assert.equal(applied.length, 1);
-  assert.deepEqual(waitingRepeatBox(storage, 'dev').get(put.folderId), defs);
+  const runPreviewAndImport = (flow: FlowPublic | FlowPublicV14, initial: TakeChoiceV14, folderName: string, today = TODAY) => {
+    const opened = fromFlowPublic(flow, initial, today, { folderName });
+    const reread = rereadFlowPreview(flow, opened, today, {}, initial);
+    const reqPayload = {
+      kind: 'import.create' as const,
+      epoch: 1,
+      requestId: '00000000-0000-4000-8000-0000000014aa',
+      flowId: flow.flowId,
+      versionId: flow.versionId,
+      choice: reread.choice,
+      folderName,
+      today,
+    };
+    assert.ok(validFlowRequest(reqPayload, { v14: true }), `${folderName}: validFlowRequest(v14)`);
+    assert.equal('startFromAnchor' in reread.choice, false, `${folderName}: no startFromAnchor key`);
+    const s = db.flowSnapshot(OWNER);
+    const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
+    createImport(s, p, flow as FlowPublic, { choice: reread.choice, folderName, today }, new Date(STAMP).toISOString());
+    return { choice: reread.choice, plan: p };
+  };
+
+  // 1) Old-shape F1 (no anchors/sections/planText, anchor:'first', offsets 0/55/56/57)
+  const oldF1: FlowPublic = {
+    ...basePub,
+    title: '구버전 F1',
+    anchor: 'first',
+    steps: [
+      { id: 's1', title: '러닝화 점검', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null },
+      { id: 's2', title: '짐 싸기', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: 55 }, time: null, dueOffset: null, subchecks: [], repeat: null },
+      { id: 's3', title: '2시간 전 아침 먹기', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: 56 }, time: null, dueOffset: null, subchecks: [], repeat: null },
+      { id: 's4', title: '가볍게 걷기 20분', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: 57 }, time: null, dueOffset: null, subchecks: [], repeat: null },
+    ],
+  };
+  assert.ok(validPublic(oldF1));
+  const f1 = runPreviewAndImport(oldF1, { anchor: '2026-12-01', selected: oldF1.steps.map(s => s.id), past: {} }, '구F1');
+  assert.deepEqual(Object.keys(f1.choice).sort(), ['anchor', 'past', 'selected'], 'legacy F1 sends next14a TakeChoice keys only');
+  assert.ok(validFlowRequest({
+    kind: 'import.create', epoch: 1, requestId: '00000000-0000-4000-8000-0000000014ab',
+    flowId: oldF1.flowId, versionId: oldF1.versionId, choice: f1.choice, folderName: '구F1', today: TODAY,
+  }), 'legacy F1 request accepted even without v14 flag');
+  assert.deepEqual(
+    f1.plan.rows.tasks.map(t => [t.title, t.do_date, t.due_date, t.status]),
+    [
+      ['러닝화 점검', '2026-12-01', null, 'open'],
+      ['짐 싸기', '2027-01-25', null, 'open'],
+      ['2시간 전 아침 먹기', '2027-01-26', null, 'open'],
+      ['가볍게 걷기 20분', '2027-01-27', null, 'open'],
+    ],
+  );
+
+  // 2) Old-shape F2 (repeat-only published without origin -> when.unit:'none', starts on import day as in 7d3559a7)
+  const oldF2: FlowPublicV14 = {
+    ...basePub,
+    title: '구버전 F2',
+    anchor: 'first',
+    steps: [
+      { id: 's1', title: '1~2주차 훈련', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: 2 }, goal: { target: 3, unit: '회' } },
+      { id: 's2', title: '3~4주차 훈련', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: 2 }, goal: { target: 3, unit: '회' } },
+      { id: 's3', title: '5주차 훈련', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: 1 }, goal: { target: 3, unit: '회' } },
+      { id: 's4', title: '6주차 훈련', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: 1 }, goal: { target: 3, unit: '회' } },
+    ],
+  };
+  const f2 = runPreviewAndImport(oldF2, { anchor: null, selected: oldF2.steps.map(s => s.id), past: {} }, '구F2');
+  assert.deepEqual(Object.keys(f2.choice).sort(), ['anchor', 'past', 'selected']);
+  assert.deepEqual(
+    f2.plan.rows.repeats.map(r => [r.title, r.start_date, r.ends, r.goal]),
+    [
+      ['1~2주차 훈련', TODAY, { kind: 'count', count: 2 }, { target: 3, unit: '회' }],
+      ['3~4주차 훈련', TODAY, { kind: 'count', count: 2 }, { target: 3, unit: '회' }],
+      ['5주차 훈련', TODAY, { kind: 'count', count: 1 }, { target: 3, unit: '회' }],
+      ['6주차 훈련', TODAY, { kind: 'count', count: 1 }, { target: 3, unit: '회' }],
+    ],
+  );
+
+  // 3) Old-shape F4 (출산 예정일 11/27, dueOffset +31 = 12/28, imported on 12/01 -> open/0/null with both base & due_base)
+  const oldF4: FlowPublicV14 = {
+    ...basePub,
+    title: '구버전 F4',
+    anchor: 'first',
+    anchors: [{ key: 'm1', label: '출산 예정일' }],
+    steps: [
+      { id: 's1', title: '출생신고', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: 0 }, time: null, dueOffset: 31, anchorKey: 'm1', subchecks: [], repeat: null },
+    ],
+  };
+  const f4 = runPreviewAndImport(
+    oldF4,
+    { anchor: '2026-11-27', anchors: { m1: '2026-11-27' }, selected: ['s1'], past: {} },
+    '구F4',
+  );
+  assert.deepEqual(Object.keys(f4.choice).sort(), ['anchor', 'anchors', 'past', 'selected']);
+  const f4Ms = f4.plan.rows.tasks.find(t => t.title === '출산 예정일')!;
+  const f4Birth = f4.plan.rows.tasks.find(t => t.title === '출생신고')!;
+  assert.deepEqual([f4Birth.status, f4Birth.percent, f4Birth.done_on], ['open', 0, null]);
+  assert.deepEqual([f4Birth.do_date, f4Birth.due_date], ['2026-11-27', '2026-12-28']);
+  assert.deepEqual(f4Birth.own_values?.base, { id: f4Ms.id, gap: { months: 0, days: 0 } });
+  assert.deepEqual(f4Birth.own_values?.due_base, { id: f4Ms.id, gap: { months: 0, days: 31 } });
+
+  // 4) Old-shape F8 (published v1.4 draft with 3 milestones; both exam=12/15 and exam=null match 7d3559a7)
+  const parsedF8 = planToFlowDraftV14(readPlanText(F8_V14_TEXT), { title: '구버전 F8' });
+  assert.ok(parsedF8.draft);
+  const oldF8: FlowPublicV14 = { ...basePub, ...parsedF8.draft };
+  const f8Dated = runPreviewAndImport(
+    oldF8,
+    { anchor: '2026-12-24', anchors: { m1: '2026-12-24', m2: '2026-12-11', m3: '2026-12-15' }, selected: oldF8.steps.map(s => s.id), past: {} },
+    '구F8 날짜있음',
+  );
+  assert.deepEqual(Object.keys(f8Dated.choice).sort(), ['anchor', 'anchors', 'past', 'selected']);
+  const f8Reg = f8Dated.plan.rows.tasks.find(t => t.title === '전입신고')!;
+  const f8Move = f8Dated.plan.rows.tasks.find(t => t.title === '이삿날')!;
+  assert.deepEqual([f8Reg.do_date, f8Reg.due_date, f8Reg.own_values?.base ?? null], [TODAY, '2027-01-07', null]);
+  assert.deepEqual(f8Reg.own_values?.due_base, { id: f8Move.id, gap: { months: 0, days: 14 } });
+  assert.deepEqual(
+    f8Dated.plan.rows.repeats.map(r => [r.title, r.start_date, r.ends]),
+    [
+      ['이론 정리', '2026-12-01', { kind: 'count', count: 7 }],
+      ['기출 풀이', '2026-12-08', { kind: 'count', count: 7 }],
+    ],
+  );
+  const f8UndatedTake = takeV14(
+    oldF8,
+    { anchor: '2026-12-24', anchors: { m1: '2026-12-24', m2: '2026-12-11', m3: null }, selected: oldF8.steps.map(s => s.id), past: {} },
+    TODAY,
+  );
+  assert.equal(f8UndatedTake.rows.filter(r => r.kind === 'repeat').length, 0);
+  const f8Theory = f8UndatedTake.rows.find(r => r.kind === 'task' && r.title === '이론 정리') as Extract<typeof f8UndatedTake.rows[number], { kind: 'task' }>;
+  assert.deepEqual([f8Theory.do_unit, f8Theory.do_date, f8Theory.base], ['none', null, null]);
 });

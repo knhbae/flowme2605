@@ -679,6 +679,31 @@ test('next14 #8: phone + FAB lifts above bottom snackbar via --v4-fab-bar-top an
   assert.ok(css.includes('.root:has(textarea:focus, input:focus) .fab5 { display: none; }'), 'keyboard still hides + FAB');
 });
 
+test('next14 #7 r2: short (<45m, e.g. 23:30 30m) phone time block omits bottom resize handle so center tap opens block sheet; >=45m handle lets stationary taps bubble', () => {
+  const tLate = mkTask('t-2330', '밤 정리', { do_time: null });
+  const blk30 = {
+    id: 'blk-30', target_type: 'task' as const, target_id: 't-2330', day: DAY, start_min: 23 * 60 + 30, minutes: 30,
+    at_ms: 0, device_id: 'device-1', seq: 1, created_at: '', updated_at: '', deleted_at: null,
+  };
+  const blk45 = {
+    id: 'blk-45', target_type: 'task' as const, target_id: 't-2330', day: DAY, start_min: 20 * 60, minutes: 45,
+    at_ms: 0, device_id: 'device-1', seq: 1, created_at: '', updated_at: '', deleted_at: null,
+  };
+  const store = {
+    ...fakeStore([tLate]),
+    getTimeBlocks: () => [blk30, blk45],
+  } as unknown as TuStore;
+  const html = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store, tasks: [tLate], repeats: [], occurrences: [], paused: new Set<string>(), today: DAY, day: DAY, setDay: () => {}, showLine: () => {}, nowMinutes: 13 * 60,
+  })).replace(/<!-- -->/g, '');
+  assert.ok(html.includes('data-v4-tt-block="blk|blk-30"'), '30m 23:30 time block renders');
+  assert.equal(html.includes('data-v4-tt-resize="blk|blk-30"'), false, 'short 30m time block omits resize handle so center tap hits the block');
+  assert.ok(html.includes('data-v4-tt-resize="blk|blk-45"'), '45m time block keeps resize handle');
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.equal(src.includes('data-v4-tt-resize={item.key} aria-hidden="true"\n              onClick={e => e.stopPropagation()}'), false);
+  assert.ok(src.includes('if (!rz.moved) { setResizing(null); return; }'), 'stationary tap on resize handle does not suppress block click');
+});
+
 // The user (12/1): tasks with a progress record, tasks continued from another day and 하는 중 tasks sometimes missed the timetable.
 test('who is on the timetable: a percent/record task, a continued task, 하는 중 with and without a date or time (phone)', async () => {
   const pct = { goal: { target: 100, unit: '%' } };

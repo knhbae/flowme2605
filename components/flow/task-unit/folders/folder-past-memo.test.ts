@@ -25,7 +25,7 @@ const cssNames: Record<string, unknown> = new Proxy(
 req.extensions['.css'] = m => { m.exports = cssNames; };
 Object.assign(globalThis, { React });
 
-const { FolderV2Detail } = req('./FolderV2Detail') as typeof import('./FolderV2Detail');
+const { FolderV2Detail, isLongPastMemo } = req('./FolderV2Detail') as typeof import('./FolderV2Detail');
 
 const OWNER = 'synthetic-folder-past-memo';
 const NOW = Date.UTC(2026, 11, 7, 3);
@@ -60,14 +60,17 @@ test('next14 #10: confirmed done_on memo renders only when 지난 일 is expande
     const folderId = newFolderId();
     await store.putFolder(folderId, '생활', 'K0');
     const tDone = newTaskId();
+    const tShortDone = newTaskId();
     const tSameTitle = newTaskId();
     const tOtherDayOnly = newTaskId();
     const tDeleted = newTaskId();
     const tBlank = newTaskId();
     const longMemo = '전입신고 마치고 확정일자까지 한 번에 받았는데 주민센터 대기 20분 정도라 오전 9시 전에 가는 게 훨씬 빨랐어요. 다음엔 신분증이랑 임대차계약서 원본 먼저 챙기기.';
+    const shortMemo = '계량기 숫자 1482 입력 완료, 3분 걸림';
 
     for (const [idx, [id, title, day]] of ([
       [tDone, '주민센터 전입신고 · 확정일자', '2026-12-04'],
+      [tShortDone, '가스 자가 검침(완료 메모)', '2026-12-04'],
       [tSameTitle, '주민센터 전입신고 · 확정일자', '2026-12-04'],
       [tOtherDayOnly, '가스 자가 검침', '2026-12-04'],
       [tDeleted, '분리수거', '2026-12-03'],
@@ -82,6 +85,7 @@ test('next14 #10: confirmed done_on memo renders only when 지난 일 is expande
 
     // Complete tasks on specific done_on dates
     await store.setDone(tDone, true, '2026-12-04');
+    await store.setDone(tShortDone, true, '2026-12-04');
     await store.setDone(tSameTitle, true, '2026-12-04');
     await store.setDone(tOtherDayOnly, true, '2026-12-04');
     await store.setDone(tDeleted, true, '2026-12-03');
@@ -94,6 +98,7 @@ test('next14 #10: confirmed done_on memo renders only when 지난 일 is expande
     });
     await store.commitOps([
       putNote(tDone, '2026-12-04', longMemo),
+      putNote(tShortDone, '2026-12-04', shortMemo),
       // Progress note on an earlier day (12/01) while task was completed on 12/04 -> must NOT show
       putNote(tOtherDayOnly, '2026-12-01', '12월 1일 중간 진행 메모'),
       // Note written on 12/03 then deleted -> must NOT show
@@ -142,7 +147,10 @@ test('next14 #10: confirmed done_on memo renders only when 지난 일 is expande
     assert.equal(savedNoteCalls, 0, 'collapsed 지난 일 does not query saved notes');
     assert.equal(collapsedHtml.includes('data-v14-past-memo'), false);
 
-    // Expanded 지난 일: confirmed memo appears ONLY under tDone, as a sibling button separate from title & menu buttons
+    // Expanded 지난 일: long memo renders as expandable <button>, short memo renders as plain text <div> (matches mockup)
+    assert.equal(isLongPastMemo(longMemo), true);
+    assert.equal(isLongPastMemo(shortMemo), false);
+    assert.equal(isLongPastMemo('줄1\n줄2\n줄3'), true);
     const expandedHtml = renderToStaticMarkup(
       React.createElement(FolderV2Detail, {
         folder, store: spiedStore, tasks, today: TODAY, viewMode: 'date', onChangeViewMode: () => {}, initialPastOpen: true,
@@ -151,17 +159,26 @@ test('next14 #10: confirmed done_on memo renders only when 지난 일 is expande
     assert.ok(savedNoteCalls > 0);
     assert.ok(expandedHtml.includes(`data-v14-past-memo="${tDone}"`));
     assert.ok(expandedHtml.includes(longMemo));
+    assert.ok(expandedHtml.includes(`data-v14-past-memo="${tShortDone}"`));
+    assert.ok(expandedHtml.includes(shortMemo));
     assert.equal(expandedHtml.includes(`data-v14-past-memo="${tSameTitle}"`), false);
     assert.equal(expandedHtml.includes('12월 1일 중간 진행 메모'), false);
     assert.equal(expandedHtml.includes('지울 완료 메모'), false);
-    // Title button, memo button, and ⋯ menu button are siblings (no nested <button> inside <button>)
+    // Long memo: sibling <button class="rowMemo" aria-expanded="false">
     const rowSlice = expandedHtml.slice(
       expandedHtml.indexOf(`data-v14-task="${tDone}"`),
       expandedHtml.indexOf(`data-v14-task="${tDone}"`) + 1600,
     );
     assert.ok(rowSlice.includes('class="rowBodyBtn"'));
-    assert.ok(rowSlice.includes('class="rowMemo"'));
+    assert.ok(rowSlice.includes('<button type="button" class="rowMemo" data-v14-past-memo="' + tDone + '" aria-expanded="false">'));
     assert.ok(rowSlice.includes('class="rowDots"'));
+    // Short memo: plain text <div class="rowMemo rowMemoPlain"> (NOT an expandable button)
+    const shortSlice = expandedHtml.slice(
+      expandedHtml.indexOf(`data-v14-task="${tShortDone}"`),
+      expandedHtml.indexOf(`data-v14-task="${tShortDone}"`) + 1200,
+    );
+    assert.ok(shortSlice.includes('<div class="rowMemo rowMemoPlain" data-v14-past-memo="' + tShortDone + '">'));
+    assert.equal(shortSlice.includes('aria-expanded'), false);
   } finally {
     store.close();
   }
