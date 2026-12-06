@@ -372,6 +372,8 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
     const when: PlanWhen = lengthless && !task.repeatWeeks && !phaseRange && (found.when.kind === 'repeat' || found.when.kind === 'weekly')
       ? { ...found.when, open: true } : found.when;
     const { token, rest } = taskEditParts(task);
+    // A repeat phrase read from the line belongs in its title until it has an actual schedule.
+    const title = when.kind === 'none' && task.timing?.kind === 'repeat' && task.timingSource === 'line' ? task.text : task.title;
     const repeatNote = task.notes.find((n) => n.field?.key === 'repeat');
     taskCount++;
     if (included) {
@@ -380,7 +382,7 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
       if (kind !== 'none' && entries === 0) undatedCount++;
     }
     return {
-      id: task.id, lineIndex: task.lineIndex, title: task.title, name: rest, token,
+      id: task.id, lineIndex: task.lineIndex, title, name: rest, token,
       optional: !!task.optional, included, optionKey, when, entries: included ? entries : 0,
       details: detailsOf(task), repeatValue: repeatNote?.field?.value ?? null, weekdays: task.weekdays ?? null, goal: task.goal ?? weekCount(when),
     };

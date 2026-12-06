@@ -16,20 +16,22 @@ import { blankRows, type Plan } from '../server/flow-state';
 import { validDraftV14 } from '../server/flow-wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { folderToFlowV14, type FolderToFlowOptions } from './folder-to-flow';
+import { pastedV14Draft } from './paste-v14';
 import type { FolderOrigin } from './tasks';
 import { planPutOps } from './plan-ops';
 import type { FlowDraftV14, FlowPublic, FlowPublicV14, TakeChoiceV14 } from './types';
 
 const OWNER = '00000000-0000-4000-8000-0000000000a2';
+const READER = '00000000-0000-4000-8000-0000000000b2';
 const STAMP = Date.UTC(2026, 11, 1, 3);
 const TODAY = '2026-12-01';
 
 const F3 = '헬스 3분할 / 어학 매일\n기준 날: 시작하는 날\n헬스\n  주 4회 헬스 3분할\n    메모: 가슴·삼두 → 등·이두 → 하체·어깨 순환. 끝나는 날 없음.\n    메모: 매 회 무게·횟수 기록. 3회 연속 성공하면 무게 올리기.\n어학\n  매일 단어 20개\n    메모: 틀린 단어는 1일·3일·7일 뒤 다시.';
 
-function backend() {
-  const db = new TuMemoryBackend([OWNER], () => STAMP);
+function backend(owner = OWNER) {
+  const db = new TuMemoryBackend([owner], () => STAMP);
   const apply = (ops: TuOp[]) => {
-    const reply = db.handle(OWNER, {
+    const reply = db.handle(owner, {
       kind: 'apply',
       batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: newDeviceId(), commands: [{ cmdId: newCmdId(), ops }] },
     });
@@ -66,12 +68,12 @@ function send(a: ReturnType<typeof author>, origin: FolderOrigin | null, options
 
 /** The receiver takes the link (createImport, as import.create does) into a fresh account. */
 function receive(draft: FlowDraftV14, anchor: string | null, today = TODAY, past: TakeChoiceV14['past'] = {}) {
-  const { db } = backend();
+  const { db } = backend(READER);
   const pub = { ...draft, flowId: 'flow-00000000-0000-4000-8000-0000000000a2', versionId: 'fver-00000000-0000-4000-8000-0000000000a2',
     number: 1, publishedAt: '2026-12-01T00:00:00Z' } as FlowPublicV14;
   const keys = (draft.anchors ?? []).map((x) => x.key);
   const choice = { anchor, ...(keys.length ? { anchors: Object.fromEntries(keys.map((k) => [k, anchor])) } : {}), selected: draft.steps.map((s) => s.id), past };
-  const s = db.flowSnapshot(OWNER);
+  const s = db.flowSnapshot(READER);
   const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
   createImport(s, p, pub as unknown as FlowPublic, { choice, folderName: '받은 Flow', today } as Parameters<typeof createImport>[3], new Date(STAMP).toISOString());
   return p.rows;
@@ -265,6 +267,43 @@ test('flow-a1 #3 F5: 7~8월 · 반복: 14일마다 in a 매년 달력 plan is ev
   assert.deepEqual([step.when, step.repeat?.count], [{ unit: 'fixed', offset: 0, date: '07-01' }, 5]);
   const got = receive(sent.draft, null, '2027-03-02').repeats.find((r) => r.title === '필터 청소')!;
   assert.deepEqual(runsThrough(got, '2027-03-02', '2027-12-31'), ['2027-07-01', '2027-07-15', '2027-07-29', '2027-08-12', '2027-08-26']);
+});
+
+test('verbatim F5 and F6 retain the original task text and run only whole named cadences', () => {
+  const seeds = [
+    ['**F5 계절별 집 관리 / 초등 입학 준비 (형태 5, 고정 달력)**',
+      '- 집: 매년 5월 에어컨 점검, 7~8월 2주마다 필터 청소, 10월 보일러 시험 가동, 12월 동파 대비.',
+      '- 입학: 12월 취학통지서 확인, 1월 예비소집, 2월 준비물·예방접종 확인, 3월 입학식 뒤 돌봄 신청(선택).'],
+    ['**F6 에어컨 필터·차 소모품 (형태 6, 경과·사용량 반복)**',
+      '- 에어컨 필터: 마지막 청소한 날부터 2주마다.', '- 정수기 필터: 마지막 교체부터 6개월마다.',
+      '- 엔진오일: 1만 km 또는 12개월 중 먼저 오는 때.', '- 와이퍼: 1년마다.'],
+  ];
+  for (const [index, lines] of seeds.entries()) {
+    const text = lines.join('\n');
+    assert.equal(pastedV14Draft(text), null);
+    const a = author(text, null);
+    const titles = lines.slice(1).map((line) => line.slice(2));
+    assert.deepEqual(buildPreviewModel(a.view, TODAY).items.map((item) => item.title), titles);
+    const sent = send(a, planSendOrigin(a.source));
+    assert.deepEqual(sent.draft.steps.map((step) => step.title).sort(), [...titles].sort());
+    const got = receive(sent.draft, null, '2026-12-20');
+    assert.deepEqual([...got.tasks, ...got.repeats].map((row) => row.title).sort(), [...titles].sort());
+    if (index === 0) {
+      assert.equal(got.repeats.length, 0);
+      continue;
+    }
+    assert.equal(a.view.kind, 'none');
+    assert.equal(a.snap.repeats.length, 3);
+    assert.equal(sent.basis, 'none');
+    assert.deepEqual(got.tasks.map((task) => task.title), [titles[2]]);
+    const repeats = new Map(got.repeats.map((r) => [r.title, r]));
+    for (const repeat of repeats.values()) {
+      assert.deepEqual([repeat.start_date, repeat.ends, repeat.rule.from], ['2026-12-20', { kind: 'none' }, undefined]);
+    }
+    assert.deepEqual(runsThrough(repeats.get(titles[0])!, '2026-12-20', '2027-01-04'), ['2026-12-20', '2027-01-03']);
+    assert.deepEqual(runsThrough(repeats.get(titles[1])!, '2026-12-20', '2027-12-20'), ['2026-12-20', '2027-06-20', '2027-12-20']);
+    assert.deepEqual(runsThrough(repeats.get(titles[3])!, '2026-12-20', '2027-12-20'), ['2026-12-20', '2027-12-20']);
+  }
 });
 
 test('flow-a1 #1: a length written anywhere still ends the series there (반복 "· 6주", the plan name, a phase span)', () => {

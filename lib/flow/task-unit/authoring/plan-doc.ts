@@ -48,7 +48,7 @@ export function hasAnchorLine(doc: FlowTextDoc): boolean {
 /** Which kind of plan the text describes; text without a 기준 line is a date plan only when it has date words. */
 export function planKindOf(doc: FlowTextDoc): PlanKind {
   if (!hasAnchorLine(doc)) {
-    return doc.phases.some((p) => p.timing) || doc.tasks.some((t) => t.timing) ? 'date' : 'none';
+    return doc.phases.some((p) => p.timing) || doc.tasks.some((t) => t.timing && t.timingSource !== 'named-cadence') ? 'date' : 'none';
   }
   if (doc.anchor.kind === 'none') return 'none';
   if (doc.anchor.kind === 'calendar') return 'calendar';

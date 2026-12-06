@@ -170,9 +170,10 @@ export type FlowTask = {
   timing: FlowTiming | null;
   /**
    * v6.2: where `timing` came from — the task line, or its "반복:" detail line when the line has none. flow-a1 #3: or a
-   * "메모:" line that is only a repeat ("메모: 마지막 청소한 날부터 2주마다."), when neither has one.
+   * "메모:" line that is only a repeat ("메모: 마지막 청소한 날부터 2주마다."), when neither has one. A complete
+   * "할 일: 2주마다." with no plan date is a named cadence and does not introduce a date anchor.
    */
-  timingSource?: 'line' | 'repeat-field' | 'memo';
+  timingSource?: 'line' | 'repeat-field' | 'memo' | 'named-cadence';
   /** v6.2: a "[선택]" task, left out unless its id is in `include.optional`. */
   optional?: boolean;
   /** v6.2: weekdays written in the 반복 detail ("주 4회 (월·화·목·토)"), Monday = 1. */
@@ -1886,6 +1887,20 @@ function memoCadence(value: string, options: ParseTimingOptions): RepeatTiming |
   return CADENCE_LEAD_RE.test(text.slice(0, timing.start)) && !text.slice(timing.end).trim() ? timing : null;
 }
 
+/** A whole "할 일: 마지막 …부터 N주마다." line says how often without supplying a plan date. */
+function namedCadence(text: string, options: ParseTimingOptions): RepeatTiming | null {
+  const colon = text.search(/[:：]/);
+  if (colon < 1) return null;
+  const name = text.slice(0, colon).trim();
+  if (!name || /[,，;；]/.test(name)) return null;
+  const value = text.slice(colon + 1).trimStart();
+  const timing = memoCadence(value, options);
+  if (!timing || !timing.pattern.startsWith('every-n-')) return null;
+  if (parseTiming(name, 'task', { anchorKind: 'calendar' }) || parseTiming(name, 'task', { anchorKind: 'date' })) return null;
+  const offset = text.length - value.length;
+  return { ...timing, start: offset + timing.start, end: offset + timing.end };
+}
+
 /** v6.2: "주 4회 (월·화·목·토) · 6주" → weekdays [1,2,4,6] and 6 weeks. */
 function parseRepeatFieldExtras(value: string): { weekdays?: IsoWeekday[]; weeks?: number } {
   const out: { weekdays?: IsoWeekday[]; weeks?: number } = {};
@@ -2121,8 +2136,10 @@ export function parseFlowText(
       const marked = marker ? trimmed.slice(marker[0].length).trim() : trimmed;
       const optionalRes = parseTaskOptional(marked);
       const content = optionalRes.text;
-      const timing = parseTiming(content, 'task', timingOptions);
-      const taskTitle = stripTimingFromText(content, timing);
+      const named = timingOptions.anchorKind === 'none' || (!sawAnchor && !explicitAnchor && !explicitAnchorKind && !currentPhase?.timing)
+        ? namedCadence(content, timingOptions) : null;
+      const timing = named ?? parseTiming(content, 'task', timingOptions);
+      const taskTitle = named ? content : stripTimingFromText(content, timing);
       taskSeq += 1;
       const task: FlowTask = {
         id: `task-${taskSeq}`,
@@ -2131,7 +2148,7 @@ export function parseFlowText(
         text: content,
         title: taskTitle,
         timing,
-        ...(timing ? { timingSource: 'line' as const } : {}),
+        ...(timing ? { timingSource: named ? 'named-cadence' as const : 'line' as const } : {}),
         ...(optionalRes.optional ? { optional: true } : {}),
         phaseId: currentPhase ? currentPhase.id : null,
         phaseTitle: currentPhase ? currentPhase.title : null,
