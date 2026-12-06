@@ -9,7 +9,7 @@ import React from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { overdueMoveOps } from '../../../../lib/flow/task-unit/compute/overdue';
 import { newOpId, newTaskId, newTimeBlockId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuRequest } from '../../../../lib/flow/task-unit/model/wire';
+import { isTuLookupResult, type TuRequest } from '../../../../lib/flow/task-unit/model/wire';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
@@ -273,4 +273,60 @@ test('a stale tab cannot forget an ID still queued in the shared database', asyn
     getHeld:() => [], discardHeld:async () => { throw Error('no held commands'); }};
   assert.equal((await settleBusySent(store, new Set(), storage)).dropped, 0);
   assert.deepEqual(readBusySent(owner, storage), ['pending']);
+});
+
+test('a replay returning 400 with a partial receipt retains the full move and its dependent block command', async () => {
+  const owner = 'next14e-partial-receipt', now = Date.parse(TODAY + 'T03:00:00Z');
+  const backend = new TuMemoryBackend([owner], () => now), db = memoryDatabase({durable:true}), storage = memStorage();
+  const first = newTaskId(), second = newTaskId(), block = newTimeBlockId();
+  let active = false, complete = false;
+  const attempts: string[] = [];
+  const wire: string[][] = [];
+  const store = await createTuStore({owner, database:db, storage, now:() => now, autoSync:false, tabs:{}, wait:async()=>{},
+    timeBlocksWrite:true, open:{exists:true, state:'moved', epoch:1, seq:0, purgeFloor:0, settings:{}, schemaVersion:1},
+    transport: async req => {
+      if (active && req.kind === 'apply') {
+        wire.push(req.batch.commands.flatMap(cmd => cmd.ops.map(op => op.kind)));
+        if (wire.at(-1)?.includes('task.move')) {
+          attempts.push(JSON.stringify(req.batch));
+          if (attempts.length === 1) {
+            backend.handle(owner, req);
+            throw Error('lost accepted reply');
+          }
+          return {ok:false, reason:'invalid'};
+        }
+      }
+      const result = backend.handle(owner, req);
+      if (active && !complete && req.kind === 'lookup' && isTuLookupResult(result) && result.ok && result.value) {
+        return {ok:true, value:{results:result.value.results.slice(0, 1)}};
+      }
+      return result;
+    }});
+  try {
+    for (const id of [first, second]) await store.putTask(id, {title:id, do_unit:'day', do_date:YESTERDAY, sort_key:'A'});
+    await store.flush();
+    await store.commitOps([{kind:'block.put', id:block, target:'task', targetId:first, day:YESTERDAY, start:720, minutes:45, at:now, opId:newOpId()}]);
+    await store.flush();
+    const ops = [first,second].flatMap(id => overdueMoveOps(store.getTask(id)!, {do_unit:'day',do_date:TODAY,do_time:null}, TODAY, store.getTimeBlocks?.()));
+    active = true;
+    await store.commitOps(checkCommand(ops));
+    rememberBusySent(owner, ops.map(op => op.opId), storage);
+    await store.flush();
+    assert.equal(attempts.length, 2);
+    assert.equal(attempts[1], attempts[0]);
+    assert.equal((await db.read()).outbox.size, 2, JSON.stringify(wire));
+    assert.equal(store.getHeld().length, 0);
+    assert.equal((await settleBusySent(store, new Set(), storage, now + 3000)).dropped, 0);
+    assert.deepEqual(readBusySent(owner, storage), ops.map(op => op.opId));
+    const before = backend.inspectMigration(owner).rows;
+    assert(before.tasks.every(t => t.do_date === TODAY));
+    assert.equal(before.timeBlocks?.find(b => b.id === block)?.deleted_at, null);
+    complete = true;
+    await store.flush();
+    assert.equal((await db.read()).outbox.size, 0);
+    assert.equal(store.getHeld().length, 0);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(wire.at(-1), ['block.delete']);
+    assert(backend.inspectMigration(owner).rows.timeBlocks?.find(b => b.id === block)?.deleted_at);
+  } finally { store.close(); }
 });

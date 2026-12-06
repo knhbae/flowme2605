@@ -1093,13 +1093,15 @@ export function BusyTodayOverdue({
   useEffect(() => {
     if (store.readOnly || typeof store.subscribeStatus !== 'function') return;
     let alive = true, busy = false, again = false;
+    let awaitingResult = readBusySent(store.owner).length > 0;
     let recheck: ReturnType<typeof setTimeout> | undefined;
     const settle = (first: boolean) => {
-      if (!first && !(store.getHeld?.() ?? []).length) return;
+      if (!first && !awaitingResult && !(store.getHeld?.() ?? []).length) return;
       if (busy) { again = true; return; }
       busy = true;
       void settleBusySent(store, liveOpsRef.current).then(({ dropped, recheckIn }) => {
         if (!alive) return;
+        if (awaitingResult) awaitingResult = readBusySent(store.owner).length > 0;
         if (recheckIn !== null) { clearTimeout(recheck); recheck = setTimeout(() => settle(false), recheckIn); }
         if (!dropped) return;
         if (sheetOpenRef.current) pushToast({ text: BUSY_SAVE_FAILED, error: true, duration: BUSY_TODAY_ROW_TOAST_MS });

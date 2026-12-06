@@ -272,7 +272,7 @@ export class Sender {
             if(batch.commands.some(cmd=>cmd.ops.some(op=>op.kind==='task.move' || op.kind==='block.put' || op.kind==='block.delete'))){
               // A previous send of this batch may have reached the server. Its receipt and the current rows take
               // precedence over an envelope error. Until the read succeeds the batch stays intact for recovery.
-              const saved=await this.lookup(batch);
+              const saved=await this.lookup(batch,'wait');
               if(this.closed)return;
               await this.pull(saved?{batch,results:saved}:undefined);
               state=await this.p.read();
@@ -315,14 +315,14 @@ export class Sender {
     if(needPull && !this.closed)await this.pull();
     this.backoff=1500;this.p.network('ready');
   }
-  private async lookup(batch:TuBatch):Promise<TuOpResult[] | undefined> {
+  private async lookup(batch:TuBatch,partial:'replay'|'wait'='replay'):Promise<TuOpResult[] | undefined> {
     const r=await this.request({kind:'lookup',batchId:batch.batchId});
     if(!isTuLookupResult(r))throw new Error('lookup response');
     if(!r.ok) {await this.fail(r.reason);throw new TerminalReply('lookup failed');}
     const results=r.value?.results;
     if(!r.value)return;
     if(!results || !completeReceipt(batch,results)) {
-      if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return;
+      if(partial==='replay' && canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return;
       throw new Error('incomplete receipt');
     }
     const byId=new Map(results.map(r=>[r.opId,r]));
