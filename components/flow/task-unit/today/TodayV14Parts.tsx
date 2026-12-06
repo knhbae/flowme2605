@@ -21,6 +21,7 @@ import {
 } from '../../../../lib/flow/task-unit/compute/busy-today';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { dueLateLabel, overdueMoveOps, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { rewardStorage } from '../../../../lib/flow/task-unit/compute/reward';
 import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { isLargeTextScale, observeLargeTextScale } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -862,6 +863,81 @@ export async function discardRejectedBusyCommand(
   }
 }
 
+/**
+ * next14e #b (Codex next14c r3 #2): the sheet's moves are remembered on this device (op ids, per owner) until their result is
+ * known, so a 400 that arrives after the page was left or reloaded ends as it does in the open sheet: the command is dropped
+ * from held and the row reads its server date again (back in '밀린 일 정리'), instead of a '저장 못 함' card that only cleared
+ * on [다시 시도]. Same store calls as the open sheet (discardHeld); nothing new is sent.
+ */
+type BusySentStorage = Pick<Storage, 'getItem' | 'setItem'> & { removeItem?: Storage['removeItem'] };
+const BUSY_SENT_KEY = (owner: string) => 'flowme:tu-busy-sent:v1:' + owner;
+const BUSY_SENT_MAX = 200;
+
+export function readBusySent(owner: string, storage: BusySentStorage | null = rewardStorage()): string[] {
+  try {
+    const parsed = JSON.parse(storage?.getItem(BUSY_SENT_KEY(owner)) ?? '[]') as unknown;
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeBusySent(owner: string, ids: readonly string[], storage: BusySentStorage | null): void {
+  try {
+    if (!storage) return;
+    if (ids.length || !storage.removeItem) storage.setItem(BUSY_SENT_KEY(owner), JSON.stringify(ids.slice(-BUSY_SENT_MAX)));
+    else storage.removeItem(BUSY_SENT_KEY(owner));
+  } catch { /* storage full or blocked: the open sheet still handles its own result */ }
+}
+
+export function rememberBusySent(owner: string, opIds: readonly string[], storage: BusySentStorage | null = rewardStorage()): void {
+  const ids = readBusySent(owner, storage);
+  writeBusySent(owner, [...ids.filter(id => !opIds.includes(id)), ...opIds], storage);
+}
+
+export function forgetBusySent(owner: string, opIds: readonly string[], storage: BusySentStorage | null = rewardStorage()): void {
+  const ids = readBusySent(owner, storage);
+  if (!ids.length) return;
+  const drop = new Set(opIds);
+  const next = ids.filter(id => !drop.has(id));
+  if (next.length !== ids.length) writeBusySent(owner, next, storage);
+}
+
+/** A refusal is left this long to a sheet still watching it (in another tab of this device) before another sheet drops it. */
+export const BUSY_SETTLE_GRACE_MS = 2000;
+
+/**
+ * Drops held (400) sheet moves that no open sheet is watching (`live`), once held for BUSY_SETTLE_GRACE_MS, and forgets op ids
+ * that have left this device. `recheckIn`: ms until a newer refusal is due.
+ */
+export async function settleBusySent(
+  store: Pick<TuStore, 'owner' | 'readOnly' | 'getHeld' | 'discardHeld'> & Partial<Pick<TuStore, 'localOpState'>>,
+  live: ReadonlySet<string>,
+  storage: BusySentStorage | null = rewardStorage(),
+  now = Date.now(),
+): Promise<{ dropped: number; recheckIn: number | null }> {
+  if (store.readOnly) return { dropped: 0, recheckIn: null };
+  const ids = readBusySent(store.owner, storage);
+  if (!ids.length) return { dropped: 0, recheckIn: null };
+  const mine = new Set(ids.filter(id => !live.has(id)));
+  const matched = (store.getHeld?.() ?? []).filter(cmd => !cmd.previousEpoch && cmd.ops.some(op => mine.has(op.opId)));
+  const rejected = matched.filter(cmd => now - cmd.heldAt >= BUSY_SETTLE_GRACE_MS);
+  const fresh = matched.filter(cmd => now - cmd.heldAt < BUSY_SETTLE_GRACE_MS);
+  const recheckIn = fresh.length ? Math.max(50, Math.min(...fresh.map(cmd => BUSY_SETTLE_GRACE_MS - (now - cmd.heldAt)))) : null;
+  const done = new Set<string>();
+  for (const cmd of rejected) {
+    try {
+      await store.discardHeld(cmd.cmdId);
+    } catch { /* already dropped by another tab or the open sheet */ }
+    for (const op of cmd.ops) done.add(op.opId);
+  }
+  if (typeof store.localOpState === 'function') {
+    for (const id of mine) if (store.localOpState(id) === null) done.add(id);
+  }
+  if (done.size) forgetBusySent(store.owner, [...done], storage);
+  return { dropped: rejected.length, recheckIn };
+}
+
 export type BusyTodayToast = {
   text: string;
   undo?: { firstOpId: string; entityIds?: readonly string[] };
@@ -990,6 +1066,34 @@ export function BusyTodayOverdue({
     };
   }, []);
 
+  // next14e #b: moves this sheet watches itself; others it remembered before a reload or leaving are settled below.
+  const liveOpsRef = useRef<Set<string>>(new Set());
+  const sheetOpenRef = useRef(initialOpen);
+  sheetOpenRef.current = sheetOpen;
+  useEffect(() => {
+    if (store.readOnly || typeof store.subscribeStatus !== 'function') return;
+    let alive = true, busy = false, again = false;
+    let recheck: ReturnType<typeof setTimeout> | undefined;
+    const settle = (first: boolean) => {
+      if (!first && !(store.getHeld?.() ?? []).length) return;
+      if (busy) { again = true; return; }
+      busy = true;
+      void settleBusySent(store, liveOpsRef.current).then(({ dropped, recheckIn }) => {
+        if (!alive) return;
+        if (recheckIn !== null) { clearTimeout(recheck); recheck = setTimeout(() => settle(false), recheckIn); }
+        if (!dropped) return;
+        if (sheetOpenRef.current) pushToast({ text: BUSY_SAVE_FAILED, error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        else snack({ text: BUSY_SAVE_FAILED });
+      }, () => {}).finally(() => {
+        busy = false;
+        if (alive && again) { again = false; settle(false); }
+      });
+    };
+    settle(true);
+    const off = store.subscribeStatus(() => settle(false));
+    return () => { alive = false; clearTimeout(recheck); off(); };
+  }, [store]);
+
   function addPending(entries: readonly BusyPendingEntry[]) {
     for (const e of entries) pendingIdsRef.current.add(e.id);
     setPendingEntries(prev => {
@@ -1069,23 +1173,28 @@ export function BusyTodayOverdue({
       ...(ySnap ? { yEntry: ySnap } : {}),
       ...(sourceTab === 'over' ? { dRow: row } : {}),
     }]);
+    for (const id of opIds) liveOpsRef.current.add(id);
     try {
       await store.commitOps(checkCommand(ops));
+      rememberBusySent(store.owner, opIds);
       kickStoppedSync(store);
       const outcome = await watchBusyCommand(store, opIds, [row.id], {
         prevConflictStamps,
         onPhase: phase => updatePendingPhase([row.id], phase),
         signal: abortRef.current?.signal,
       });
+      // Left or reloaded while waiting: stay remembered, the next sheet settles it.
       if (!mountedRef.current) return;
       if (outcome !== 'confirmed') {
         if (outcome === 'rejected') await discardRejectedBusyCommand(store, opIds);
+        forgetBusySent(store.owner, opIds);
         if (!mountedRef.current) return;
         clearPending([row.id]);
         if (inSheet) pushToast({ text: busyFailText(outcome), error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
         else snack({ text: busyFailText(outcome) });
         return;
       }
+      forgetBusySent(store.owner, opIds);
       clearPending([row.id]);
       const undo = { firstOpId, entityIds: [row.id] };
       const text = how === 'today'
@@ -1103,6 +1212,8 @@ export function BusyTodayOverdue({
       if (!mountedRef.current) return;
       if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
       else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    } finally {
+      for (const id of opIds) liveOpsRef.current.delete(id);
     }
   }
 
@@ -1165,8 +1276,10 @@ export function BusyTodayOverdue({
     const movedCount = eligible.length;
     const prevConflictStamps = captureConflictStamps(store);
     addPending(eligible.map(e => ({ id: e.row.id, sourceTab: 'yest' as const, phase: 'sending' as const, yEntry: e })));
+    for (const id of opIds) liveOpsRef.current.add(id);
     try {
       await store.commitOps(checkCommand(allOps));
+      rememberBusySent(store.owner, opIds);
       kickStoppedSync(store);
       const outcome = await watchBusyCommand(store, opIds, ids, {
         prevConflictStamps,
@@ -1176,11 +1289,13 @@ export function BusyTodayOverdue({
       if (!mountedRef.current) return;
       if (outcome !== 'confirmed') {
         if (outcome === 'rejected') await discardRejectedBusyCommand(store, opIds);
+        forgetBusySent(store.owner, opIds);
         if (!mountedRef.current) return;
         clearPending(ids);
         pushToast({ text: busyFailText(outcome), error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
         return;
       }
+      forgetBusySent(store.owner, opIds);
       clearPending(ids);
       const undo = { firstOpId, entityIds: ids };
       const text = `어제 일 ${movedCount}개를 오늘로 옮겼어요.`;
@@ -1190,6 +1305,8 @@ export function BusyTodayOverdue({
       clearPending(ids);
       if (!mountedRef.current) return;
       pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+    } finally {
+      for (const id of opIds) liveOpsRef.current.delete(id);
     }
   }
 
