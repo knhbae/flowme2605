@@ -272,7 +272,9 @@ export class Sender {
             state=await this.p.write('ack',s=>{
               if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
               // The envelope failed before the server could give any per-command results.
-              for(const q of s.outbox.values())if(q.batchId===batch.batchId)holdRejected(s,q,'shape',this.p.now());
+              for(const q of s.outbox.values())if(q.batchId===batch.batchId){
+                holdRejected(s,q,'shape',this.p.now());
+              }
               s.meta.batch=null;
               s.meta.stop='invalid';
             });

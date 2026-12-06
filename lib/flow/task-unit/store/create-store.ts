@@ -572,7 +572,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const q=enqueue(s,[next],now(),false);
         s.outbox.set(q.key,{...q,trackReceipt:true,resolvesHeld:cmdId});
       });
-      if(auto)sender?.schedule();
+      syncAfterInput();
     },
     async discardHeld(cmdId,copiedText){
       if(!writable())throw new Error('read-only');

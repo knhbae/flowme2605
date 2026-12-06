@@ -38,7 +38,7 @@ function NoteConflict({store,command,op,text}:{store:TuStore;command:TuHeldComma
       {!valid && <p role="status">한 줄에 300자까지 저장할 수 있어요.</p>}
       {changed && <button type="button" onClick={()=>setEdit({...edit,expected:saved.expected})}>새로 저장된 {w} 확인</button>}
       <button type="button" disabled={changed || !valid} onClick={()=>void save()}>{!next?w+' 지우기':next===text?'이 글로 덮어쓰기':'저장'}</button>
-    </>:<button type="button" onClick={()=>setEdit({expected:saved.expected,text})}>비교하고 수정</button>)}
+    </>:<button type="button" onClick={()=>{setMessage('');setEdit({expected:saved.expected,text});}}>비교하고 수정</button>)}
     {message && <p role="status">{message}</p>}
   </>;
 }
