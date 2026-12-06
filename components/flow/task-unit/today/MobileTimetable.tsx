@@ -662,8 +662,10 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       choose={id => { setWFold(id); inputRef.current?.focus({ preventScroll: true }); }} find={seed => setWFind(seed)} />
     {wFind !== null && <FolderFind folders={folders} tasks={store.getTasks()} value={wFold} title="폴더 고르기" store={store} seed={wFind}
       back={() => setWFind(null)} close={() => { setWFind(null); inputRef.current?.focus({ preventScroll: true }); }}
-      // 되돌리기 of a folder made here: the sheet goes back to 폴더 없음, the text stays (Codex 12/1 FIX 2).
-      undoMade={made => { setWFold(f => (f === made ? null : f)); setWOrder(o => o.filter(id => id !== made)); }}
+      // 되돌리기 of a folder made here: the sheet goes back to 폴더 없음, the text stays (Codex 12/1 FIX 2), and (next14d 5)
+      // the field takes focus back from the notice once the undo has landed, unless something else was pressed meanwhile.
+      undoMade={made => { setWFold(f => (f === made ? null : f)); setWOrder(o => o.filter(id => id !== made));
+        return () => { const a = document.activeElement; if (!a || a === document.body || a.tagName === 'BUTTON') inputRef.current?.focus({ preventScroll: true }); }; }}
       pick={id => { setWFind(null); setWFold(id); setWOrder(o => withPicked(o, id)); inputRef.current?.focus({ preventScroll: true }); }} />}
   </>;
 

@@ -31,7 +31,7 @@ import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
 // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
 import './line-arrows';
-import type { LineActions, StartKind } from './TuLine';
+import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
 type Panel = 'folder' | 'folder-sheet' | 'date' | 'date-sheet' | 'time' | 'repeat' | null;
@@ -537,8 +537,13 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       // 찾기 창: one field finds a folder (초성 too, 최근 first) or names a new one; Esc goes back to the line, text kept.
       sheet = <FolderFind mode="inline" folders={folders} tasks={store.getTasks()} value={current} title="어느 폴더에 쓸까요" store={store}
         autoFocus={physical || undefined} close={() => { setPanel(null); ctx.restoreFocus(); }}
-        // 되돌리기 of a folder made here: a line still written in it goes back to where it was first.
-        undoMade={made => { if (ctx.isEditing() && ctx.place().folder_id === made) ctx.changePlace({ ...ctx.place(), folder_id: current }); }}
+        // 되돌리기 of a folder made here: a line still written in it goes back to where it was first. next14d 5: the press
+        // took focus off the line (the phone keyboard went with it); once the undo has landed, the line takes it back.
+        undoMade={made => {
+          if (ctx.isEditing() && ctx.place().folder_id === made) { ctx.changePlace({ ...ctx.place(), folder_id: current }); return; }
+          const at = ctx.place();
+          return () => followLine(id, at.do_unit ?? 'day', at.do_date ?? null);
+        }}
         pick={fid => { folderRow.current = withPicked(order, fid); pickFolder(fid); }} />;
     }
   } else if (panel === 'repeat') {
