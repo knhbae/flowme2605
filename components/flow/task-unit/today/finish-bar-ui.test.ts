@@ -261,7 +261,7 @@ test('next14c 2차 E: 다크 색 토큰(궤적·스낵바·FinishBar), "한 줄 
   assert.ok(fbSrc.includes("text: '한 줄을 남겼어요.'"), 'saved completion notice copy is "한 줄을 남겼어요."');
 });
 
-test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫지 않고 원문·저장하지 못했어요.·[다시 시도][✕] 유지, 다시 시도 200 시 저장·보관 해제', async () => {
+async function checkFinishNoteRetry(revisedText?: string) {
   const { submitFinishNote } = req('./FinishBar') as typeof import('./FinishBar');
   const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
   const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
@@ -303,10 +303,11 @@ test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫�
     await store.flush();
 
     // 1. 실제 note.put HTTP 400 -> rejected 판정 (닫히지 않고 원문 보관)
+    const original = '마트 세일 품목까지 정리함';
     const p1 = submitFinishNote(store, {
       taskId: tid,
       day: DAY,
-      text: '마트 세일 품목까지 정리함',
+      text: original,
       feelWrite: true,
       timeoutMs: 1_000,
     });
@@ -337,21 +338,29 @@ test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫�
     const res2 = await submitFinishNote(store, {
       taskId: tid,
       day: DAY,
-      text: '마트 세일 품목까지 정리함',
+      text: revisedText ?? original,
       feelWrite: true,
       failedOp: res1.status === 'rejected' ? res1.failedOp : null,
-      failedHeldCmdIds: res1.status === 'rejected' && res1.heldCmdId ? [res1.heldCmdId] : [],
       lastFailedOpId: res1.status === 'rejected' ? res1.opId : null,
       timeoutMs: 1_000,
     });
     assert.equal(res2.status, 'confirmed', '다시 시도 200이면 confirmed');
-    assert.equal(store.getHeld().length, 0, '다시 시도 성공 후 held 카드 자동 정리');
+    const remaining = store.getHeld().map(h => ({
+      note: h.ops[0].kind === 'note.put' ? h.ops[0].values.note : undefined,
+      superseded: h.superseded?.includes(h.ops[0].opId),
+    }));
+    assert.deepEqual(remaining, revisedText ? [{ note: original, superseded: true }] : []);
     const saved = store.getRecordNotes().find(n => n.target_type === 'task' && n.target_id === tid && n.day === DAY && !n.deleted_at);
-    assert.equal(saved?.fields.note, '마트 세일 품목까지 정리함', '원문 메모가 서버·스토어에 정상 저장');
+    assert.equal(saved?.fields.note, revisedText ?? original);
   } finally {
     store.close();
   }
-});
+}
+
+test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫지 않고 원문·저장하지 못했어요.·[다시 시도][✕] 유지, 다시 시도 200 시 저장·보관 해제',
+  () => checkFinishNoteRetry());
+test('완료 바에서 거절된 글을 고쳐 다시 보내면 다른 원문은 복사용 카드에 남는다',
+  () => checkFinishNoteRetry('새로 쓴 장보기 메모'));
 
 /**
  * Minimal stateful React 19 hook harness for interactive button-click tests without jsdom. FinishBar's effects listen on
