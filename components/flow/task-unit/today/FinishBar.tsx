@@ -137,17 +137,16 @@ export function waitForFinishNoteOutcome(
 export type FinishNoteSubmitResult =
   | { status: 'noop' }
   | { status: 'confirmed' | 'waiting'; written: string; had: string; wasRetry: boolean }
-  | { status: 'rejected'; opId: string | null; failedOp: FinishNotePutOp | null; heldCmdId: string | null }
-  | { status: 'conflict'; opId: string | null; failedOp: FinishNotePutOp | null; heldCmdId: string | null };
+  | { status: 'rejected'; opId: string | null; failedOp: FinishNotePutOp | null }
+  | { status: 'conflict'; opId: string | null; failedOp: FinishNotePutOp | null };
 
 /**
  * next14c r3 #1: Submits a completion note and awaits its server receipt.
- * Retrying resends the EXACT original failed note.put command (preserving its original `expected` version and all fields
- * such as `feel` + `note`) via `commitRecordCommands` so:
+ * A retry sends the current input with the failed command's expected version and other fields.
  * - A prior feel choice is never stripped on retry.
  * - If another device saved a note in the meantime, the server returns `kept-other` (no overwrite) and the held note
  *   comparison card stays intact with both texts.
- * - On confirmed success, prior failed held card(s) for this write are discarded and the caller shows '한 줄을 남겼어요.'.
+ * - The store reconciles held cards on acknowledgement, including when this bar has closed.
  */
 export async function submitFinishNote(
   store: TuStore,
@@ -158,7 +157,6 @@ export async function submitFinishNote(
     feelWrite: boolean;
     legacyExt?: unknown;
     failedOp?: FinishNotePutOp | null;
-    failedHeldCmdIds?: readonly string[];
     lastFailedOpId?: string | null;
     force?: boolean;
     timeoutMs?: number;
@@ -171,7 +169,6 @@ export async function submitFinishNote(
     feelWrite,
     legacyExt,
     failedOp = null,
-    failedHeldCmdIds = [],
     lastFailedOpId = null,
     force = false,
     timeoutMs,
@@ -214,7 +211,7 @@ export async function submitFinishNote(
       await store.commitOps([op]);
     }
   } catch {
-    return { status: 'rejected', opId: lastFailedOpId, failedOp: origOp ?? op, heldCmdId: null };
+    return { status: 'rejected', opId: lastFailedOpId, failedOp: origOp ?? op };
   }
 
   if (store.getStatus?.().stopped && typeof store.retrySync === 'function') {
@@ -222,32 +219,8 @@ export async function submitFinishNote(
   }
 
   const outcome = await waitForFinishNoteOutcome(store, op.opId, taskId, timeoutMs, cmdId);
-  if (outcome === 'conflict') {
-    // Another device wrote first: never overwrite, keep held card intact for side-by-side comparison.
-    return { status: 'conflict', opId: op.opId, failedOp: origOp ?? op, heldCmdId: cmdId };
-  }
-  if (outcome === 'rejected') {
-    const heldCmd = (store.getHeld?.() ?? []).find(cmd => !cmd.previousEpoch && (cmd.cmdId === cmdId || cmd.ops.some(o => o.opId === op.opId)));
-    return { status: 'rejected', opId: op.opId, failedOp: origOp ?? op, heldCmdId: heldCmd?.cmdId ?? cmdId };
-  }
-
-  if (outcome === 'confirmed' && typeof store.discardHeld === 'function') {
-    const discardIds = new Set<string>(failedHeldCmdIds);
-    if (matchedHeld) discardIds.add(matchedHeld.cmdId);
-    if (origOp) {
-      for (const h of store.getHeld?.() ?? []) {
-        if (!h.previousEpoch && !h.copyBeforeDiscard && h.ops.some(o => o.opId === origOp.opId)) {
-          discardIds.add(h.cmdId);
-        }
-      }
-    }
-    const currentHeld = new Map((store.getHeld?.() ?? []).map(h => [h.cmdId, h]));
-    for (const id of discardIds) {
-      const h = currentHeld.get(id);
-      if (h && !h.copyBeforeDiscard) {
-        try { await store.discardHeld(id); } catch { /* already cleaned or pending */ }
-      }
-    }
+  if (outcome === 'conflict' || outcome === 'rejected') {
+    return { status: outcome, opId: op.opId, failedOp: origOp ?? op };
   }
 
   return { status: outcome, written, had, wasRetry: Boolean(origOp) };
@@ -288,7 +261,6 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   const busy = useRef(false), failed = useRef(Boolean(initialError)), lastFailedOpId = useRef<string | null>(null);
   // r3 #1: the failed write's original command (base version, feel and text), resent as is by [다시 시도].
   const failedOpRef = useRef<FinishNotePutOp | null>(null);
-  const failedHeldCmdIdsRef = useRef<string[]>([]);
   // The server kept another device's line: nothing is resent from here; the held card in 저장 상태 has both texts.
   const conflicted = useRef(false);
   // 저장 믿음 (12/1): the check (and what this bar writes for the task) on its way to the server. A rejection or a wait shows
@@ -376,7 +348,6 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       feelWrite,
       legacyExt: legacyExt(),
       failedOp: failed.current ? failedOpRef.current : null,
-      failedHeldCmdIds: failed.current ? failedHeldCmdIdsRef.current : [],
       lastFailedOpId: failed.current ? lastFailedOpId.current : null,
       force: failed.current,
     });
@@ -386,9 +357,6 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (result.status === 'rejected' || result.status === 'conflict') {
       lastFailedOpId.current = result.opId;
       if (result.failedOp) failedOpRef.current = result.failedOp;
-      if (result.heldCmdId && !failedHeldCmdIdsRef.current.includes(result.heldCmdId)) {
-        failedHeldCmdIdsRef.current.push(result.heldCmdId);
-      }
       if (result.status === 'conflict') conflicted.current = true;
       saveFailed(result.status === 'conflict');
       return;
@@ -396,7 +364,6 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     failed.current = false;
     lastFailedOpId.current = null;
     failedOpRef.current = null;
-    failedHeldCmdIdsRef.current = [];
     finish('closed');
     if (result.status !== 'noop' && result.written && (result.wasRetry || result.written !== result.had)) {
       notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });

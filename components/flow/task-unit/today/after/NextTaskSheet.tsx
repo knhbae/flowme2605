@@ -163,7 +163,7 @@ export function NextTaskSheet({
       <SheetHead close={close} title={<span className={a.head}>
         <small className={a.headFrom} data-v4-next-from="">{fromTime}{titleOf(from)}</small>다음에 할 일</span>} />
       <input ref={field} className={a.title} placeholder="다음에 할 일" aria-label="다음 할 일 제목" maxLength={TU_TITLE_LIMIT}
-        enterKeyHint="done" autoComplete="off" data-v4-next-title="" disabled={busy}
+        enterKeyHint="done" autoComplete="off" data-v4-next-title="" data-back-original="" disabled={busy}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
         onKeyDown={e => {
           const ime = isImeComposing(e, composing.current);

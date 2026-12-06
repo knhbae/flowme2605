@@ -185,7 +185,7 @@ export function AccountSheet({store,displayName,saveName,signOut,close,erase}:Sh
     try{await signOut();close();}catch{setConfirm(false);setBusy(false);setNotice('로그아웃하지 못했습니다.');}
   }
   return <DailyDialog title="계정" close={close}><form onSubmit={e=>{e.preventDefault();void save();}}>
-    <label>표시 이름<input className={styles.name} maxLength={100} value={draft??original} disabled={store.readOnly || busy}
+    <label>표시 이름<input className={styles.name} maxLength={100} value={draft??original} data-back-original={original} disabled={store.readOnly || busy}
       onChange={e=>{setDraft(e.target.value);setConfirm(false);}}/></label>
     <button type="submit" disabled={store.readOnly || busy || !draft?.trim() || draft.trim()===original}>이름 저장</button>
     </form>{erase&&!confirm&&<button type="button" disabled={busy||store.readOnly} onClick={erase}>계정 지우기</button>}{confirm?<section><p role="alert">{unsent?'이 기기에 아직 보내지 못한 변경이 있습니다. ':draft!==null && draft.trim()!==original?'아직 저장하지 않은 표시 이름이 있습니다. ':''}로그아웃할까요?</p>

@@ -9,7 +9,11 @@ import test from 'node:test';
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = new Proxy({}, { get: (_t, k) => (k === '__esModule' ? undefined : String(k)) }); };
 const { installBackGuard, escapeDialog, BACK_KEY, BACK_NOTICE, BACK_HOLD_MS } = req('./back-guard') as typeof import('./back-guard');
-const { openLayer, closeTopLayer } = req('./SheetShell') as typeof import('./SheetShell');
+const { openLayer, closeTopLayer } = req('./back-layers') as typeof import('./back-layers');
+
+function documentStub(dialog: Element | null = null) {
+  return Object.assign(new EventTarget(), { querySelector: () => dialog, activeElement: null, isConnected: true }) as unknown as Document;
+}
 
 /** A tab's history: entries with states, back() moves down and dispatches popstate (or leaves the page at the first one). */
 function phone() {
@@ -21,6 +25,7 @@ function phone() {
   const history = {
     get state() { return entries[at]; },
     pushState(state: unknown) { entries.splice(at + 1); entries.push(structuredClone(state)); at = entries.length - 1; },
+    back() { back(); },
   };
   const back = () => {
     if (at === 0) { left++; return; }
@@ -35,7 +40,7 @@ function phone() {
     removeEventListener: (t: 'popstate', f: (e: PopStateEvent) => void) => target.removeEventListener(t, f as EventListener),
     setTimeout: (f: () => void, ms: number) => { const id = ++ids; timers.push({ f, due: clock + ms, id }); return id; },
     clearTimeout: (id: unknown) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
-    document: undefined as undefined | { querySelector(q: string): Element | null; activeElement: Element | null },
+    document: documentStub(),
   };
   const tick = (ms: number) => {
     clock += ms;
@@ -71,6 +76,29 @@ test('an open sheet: back closes only it, the entry comes back, and many open/cl
     assert.ok(ours(p.win.history.state));
   }
   off();
+});
+
+test('refresh in a nested Flow returns Today to one guard and asks on the first back', () => {
+  const p = phone();
+  let notices = 0;
+  const mount = () => installBackGuard(p.win, () => false, () => { notices++; });
+  const original = mount();
+  for (const depth of [1, 2, 3]) p.win.history.pushState({ ...(p.win.history.state as object), flowmePlan: depth });
+  original();
+  const firstMount = mount();
+  firstMount();
+  const restored = mount();
+  p.tick(0);
+  assert.equal(p.entries.length, 2);
+  assert.equal(p.at, 1);
+  assert.equal(p.left, 0);
+  assert.ok(ours(p.win.history.state));
+  assert.equal(notices, 0);
+  p.back();
+  assert.equal(notices, 1);
+  p.back();
+  assert.equal(p.left, 1);
+  restored();
 });
 
 test('two sheets: the newest closes first, then the older one', () => {
@@ -127,6 +155,57 @@ test('at 오늘 itself: after 2 s the entry is back, so the next back asks again
   off();
 });
 
+test('working again after the exit notice cancels the exit window; the next back only closes the menu', () => {
+  const p = phone();
+  let notices = 0, menus = 0;
+  const off = installBackGuard(p.win, () => false, () => notices++);
+  p.back();
+  p.win.document.dispatchEvent(new Event('click'));
+  const remove = openLayer(() => { menus++; remove(); });
+  p.back();
+  assert.deepEqual([notices, menus, p.left, p.entries.length], [1, 1, 0, 2]);
+  p.tick(BACK_HOLD_MS);
+  assert.equal(p.entries.length, 2);
+  off();
+});
+
+test('back keeps a composing field, then asks about its unsaved text; discard closes only that sheet', () => {
+  const p = phone();
+  const field = { value: '보낼 글 한', dataset: { backOriginal: '' } };
+  const sheet = { querySelectorAll: () => [field] } as unknown as Element;
+  let closed = 0, accept = false, prompts = 0;
+  const global = globalThis as Record<string, unknown>, before = global.window;
+  global.window = { confirm: () => { prompts++; return accept; } };
+  const off = installBackGuard(p.win, () => assert.fail('workspace moved'), () => assert.fail('exit notice'));
+  const remove = openLayer(() => { closed++; remove(); }, sheet);
+  try {
+    p.win.document.dispatchEvent(new Event('compositionstart'));
+    p.back();
+    assert.deepEqual([closed, prompts], [0, 0]);
+    p.win.document.dispatchEvent(new Event('compositionend'));
+    p.back();
+    assert.deepEqual([closed, prompts, field.value, p.entries.length], [0, 1, '보낼 글 한', 2]);
+    accept = true;
+    p.back();
+    assert.deepEqual([closed, prompts], [1, 2]);
+  } finally { off(); remove(); global.window = before; }
+});
+
+test('a Flow screen closes only sheets it owns; an open workspace menu behind it stays', () => {
+  const inside = { querySelectorAll: () => [] } as unknown as Element;
+  const outer = { contains: (node: Element) => node === inside } as unknown as Element;
+  const closed: string[] = [];
+  const a = openLayer(() => { closed.push('menu'); a(); });
+  const b = openLayer(() => { closed.push('make'); b(); }, inside);
+  try {
+    assert.ok(closeTopLayer(outer));
+    assert.equal(closeTopLayer(outer), false);
+    assert.deepEqual(closed, ['make']);
+    assert.ok(closeTopLayer());
+    assert.deepEqual(closed, ['make', 'menu']);
+  } finally { a(); b(); }
+});
+
 test('a screen with its own entries above ours (Flow 만들기) answers its own back; we do nothing', () => {
   const p = phone();
   let steps = 0;
@@ -136,6 +215,18 @@ test('a screen with its own entries above ours (Flow 만들기) answers its own 
   assert.equal(steps, 0);
   assert.ok(ours(p.win.history.state));
   assert.equal(p.entries.length, 3, 'its entry stays for forward; ours is under it');
+  off();
+});
+
+test('mounting the guard while a Flow editor is visible preserves its current screen', () => {
+  const p = phone();
+  p.win.history.pushState({ [BACK_KEY]: 1 });
+  p.win.history.pushState({ [BACK_KEY]: 1, flowmePlan: 1 });
+  p.win.document = documentStub({} as Element);
+  const off = installBackGuard(p.win, () => false, () => assert.fail('unexpected exit notice'));
+  p.tick(0);
+  assert.equal(p.at, 2);
+  assert.equal(p.entries.length, 3);
   off();
 });
 
@@ -153,7 +244,7 @@ test('an open dialog that is not a SheetShell sheet gets Esc', () => {
     // Through the guard: the dialog takes the press, the workspace does not move.
     const p = phone();
     let steps = 0;
-    p.win.document = { querySelector: q => (q.includes('aria-modal') ? dialog : null), activeElement: null };
+    p.win.document = documentStub(dialog);
     const off = installBackGuard(p.win, () => { steps++; return true; }, () => {});
     p.back();
     assert.deepEqual(got, ['Escape', 'Escape']);
@@ -171,7 +262,7 @@ test('the notice text, and the guard is in the lazy chunk, on touch screens only
   const parts = fs.readFileSync(path.join(__dirname, 'v4-parts.ts'), 'utf8');
   assert.ok(parts.includes("export { BackGuard } from './back-guard';"));
   const shell = fs.readFileSync(path.join(__dirname, 'SheetShell.tsx'), 'utf8');
-  assert.ok(shell.includes('shut = openLayer(() => latest.current())'), 'every SheetShell sheet is on the back list');
+  assert.ok(shell.includes('openLayer(() => latest.current(), box.current)'), 'every SheetShell sheet is on the back list');
 });
 
 test('the workspace step order: 고르기, 자세히, 오늘 안의 화면, 폴더 화면, 다른 탭·다른 날 → 오늘', () => {

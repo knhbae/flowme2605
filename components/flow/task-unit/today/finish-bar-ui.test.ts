@@ -261,7 +261,7 @@ test('next14c 2차 E: 다크 색 토큰(궤적·스낵바·FinishBar), "한 줄 
   assert.ok(fbSrc.includes("text: '한 줄을 남겼어요.'"), 'saved completion notice copy is "한 줄을 남겼어요."');
 });
 
-test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫지 않고 원문·저장하지 못했어요.·[다시 시도][✕] 유지, 다시 시도 200 시 저장·보관 해제', async () => {
+async function checkFinishNoteRetry(revisedText?: string) {
   const { submitFinishNote } = req('./FinishBar') as typeof import('./FinishBar');
   const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
   const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
@@ -303,10 +303,11 @@ test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫�
     await store.flush();
 
     // 1. 실제 note.put HTTP 400 -> rejected 판정 (닫히지 않고 원문 보관)
+    const original = '마트 세일 품목까지 정리함';
     const p1 = submitFinishNote(store, {
       taskId: tid,
       day: DAY,
-      text: '마트 세일 품목까지 정리함',
+      text: original,
       feelWrite: true,
       timeoutMs: 1_000,
     });
@@ -337,21 +338,29 @@ test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫�
     const res2 = await submitFinishNote(store, {
       taskId: tid,
       day: DAY,
-      text: '마트 세일 품목까지 정리함',
+      text: revisedText ?? original,
       feelWrite: true,
       failedOp: res1.status === 'rejected' ? res1.failedOp : null,
-      failedHeldCmdIds: res1.status === 'rejected' && res1.heldCmdId ? [res1.heldCmdId] : [],
       lastFailedOpId: res1.status === 'rejected' ? res1.opId : null,
       timeoutMs: 1_000,
     });
     assert.equal(res2.status, 'confirmed', '다시 시도 200이면 confirmed');
-    assert.equal(store.getHeld().length, 0, '다시 시도 성공 후 held 카드 자동 정리');
+    const remaining = store.getHeld().map(h => ({
+      note: h.ops[0].kind === 'note.put' ? h.ops[0].values.note : undefined,
+      superseded: h.superseded?.includes(h.ops[0].opId),
+    }));
+    assert.deepEqual(remaining, revisedText ? [{ note: original, superseded: true }] : []);
     const saved = store.getRecordNotes().find(n => n.target_type === 'task' && n.target_id === tid && n.day === DAY && !n.deleted_at);
-    assert.equal(saved?.fields.note, '마트 세일 품목까지 정리함', '원문 메모가 서버·스토어에 정상 저장');
+    assert.equal(saved?.fields.note, revisedText ?? original);
   } finally {
     store.close();
   }
-});
+}
+
+test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫지 않고 원문·저장하지 못했어요.·[다시 시도][✕] 유지, 다시 시도 200 시 저장·보관 해제',
+  () => checkFinishNoteRetry());
+test('완료 바에서 거절된 글을 고쳐 다시 보내면 다른 원문은 복사용 카드에 남는다',
+  () => checkFinishNoteRetry('새로 쓴 장보기 메모'));
 
 /**
  * Minimal stateful React 19 hook harness for interactive button-click tests without jsdom. FinishBar's effects listen on
@@ -758,4 +767,154 @@ test('next14c r3 #1b: 두 기기 충돌 — 내 글 400 보관 사이 다른 기
     storeA.close();
     storeB.close();
   }
+});
+
+test('next14c r4: 보관 카드의 실제 [비교하고 수정] → [이 글로 덮어쓰기]는 서버의 힘듦을 지키고, 나중 저장에 밀린 카드에는 [비교하고 수정]이 없다', async () => {
+  const HeldNoteRecovery = (req('./HeldNoteRecovery') as typeof import('./HeldNoteRecovery')).default;
+  const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
+  const { finishNoteOp } = await import('../../../../lib/flow/task-unit/compute/finish-prompt');
+  const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = await import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = await import('../../../../lib/flow/task-unit/store/idb');
+
+  const owner = 'owner-r4-held-card-buttons';
+  const clock = Date.parse('2026-12-06T10:00:00Z');
+  let rejectNoteText = false;
+  const sentPuts: Array<{ expected: unknown; values: Record<string, unknown> }> = [];
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async r => {
+      if (r.kind === 'apply') {
+        const puts = r.batch.commands.flatMap(c => c.ops).flatMap(op => op.kind === 'note.put' ? [op] : []);
+        for (const op of puts) sentPuts.push({ expected: op.expected, values: { ...op.values } });
+        if (rejectNoteText && puts.some(op => Boolean(op.values.note))) return { ok: false, reason: 'invalid' as const };
+      }
+      return backend.handle(owner, r);
+    },
+    wait: async () => {},
+  });
+  const serverFields = (id: string) => backend.inspectBackup(owner).rows.recordNotes?.find(n => n.target_id === id && n.day === DAY && !n.deleted_at)?.fields;
+  type El = React.ReactElement<Record<string, unknown>>;
+  const byText = (node: unknown, label: string, textOf: (n: unknown) => string): El | null => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) { for (const c of node) { const hit = byText(c, label, textOf); if (hit) return hit; } return null; }
+    if (!React.isValidElement<Record<string, unknown>>(node)) return null;
+    if (node.type === 'button' && textOf(node.props.children) === label) return node;
+    for (const v of Object.values(node.props ?? {})) {
+      if (v && typeof v === 'object') { const hit = byText(v, label, textOf); if (hit) return hit; }
+    }
+    return null;
+  };
+
+  let unmountOuter = () => {}, unmountInner = () => {};
+  try {
+    const tid = newTaskId();
+    await store.putTask(tid, { title: '장보기', do_unit: 'day', do_date: DAY, sort_key: 'A' });
+    await store.setDone(tid, true, DAY);
+    await store.flush();
+    // [힘듦] 저장(200) → 글 저장 400 → 보관 카드 1개
+    await store.commitOps([finishNoteOp(store.getRecordNotes(), tid, DAY, { feel: 'hard' }, { writeNotes: true, feelWrite: true })!]);
+    await store.flush();
+    assert.deepEqual(serverFields(tid), { feel: 'hard' });
+    rejectNoteText = true;
+    await store.commitRecordCommands([[finishNoteOp(store.getRecordNotes(), tid, DAY, { note: '영수증까지 정리' }, { writeNotes: true, feelWrite: true })!]]);
+    await store.flush();
+    rejectNoteText = false;
+    const card = store.getHeld()[0];
+    assert.ok(card, '보관 카드');
+    const feelVersion = store.getSavedNote('task', tid, DAY).expected;
+
+    // 실제 카드: HeldNoteRecovery(잠금·편집 권한) 안의 비교 블록을 그대로 마운트해 버튼을 누른다.
+    const outer = mountInteractive(HeldNoteRecovery, { store, command: card, text: '영수증까지 정리', copy: async () => true, oldest: false });
+    unmountOuter = outer.unmount;
+    const confirms: string[] = [];
+    (globalThis as unknown as { window: Record<string, unknown> }).window.confirm = (q: string) => { confirms.push(q); return true; };
+    const block = outer.find('access');
+    assert.ok(block, '비교 블록');
+    const inner = mountInteractive(block.type as (p: Record<string, unknown>) => React.ReactNode, block.props);
+    unmountInner = inner.unmount;
+    const compare = byText(inner.tree, '비교하고 수정', inner.textOf);
+    assert.ok(compare, '[비교하고 수정]');
+    (compare.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 30));
+    const overwrite = byText(inner.tree, '이 글로 덮어쓰기', inner.textOf);
+    assert.ok(overwrite && !overwrite.props.disabled, '[이 글로 덮어쓰기]');
+    (overwrite.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(confirms.length, 1, '덮어쓰기 확인 1회');
+    await store.retrySync(); // 저장 상태의 [기다리는 변경 다시 보내기]
+
+    assert.deepEqual(sentPuts.at(-1), { expected: feelVersion, values: { feel: 'hard', note: '영수증까지 정리' } }, '비교 저장은 같은 버전에 느낌과 글을 함께 보낸다');
+    assert.deepEqual(serverFields(tid), { feel: 'hard', note: '영수증까지 정리' }, '서버에 힘듦과 글이 함께 남는다');
+    assert.equal(store.getHeld().length, 0);
+  } finally {
+    unmountInner();
+    unmountOuter();
+    store.close();
+  }
+
+  // 나중 저장에 밀린(superseded) 다른 글 카드: 복사·버리기만 남고 [비교하고 수정]은 없다.
+  const noteOp = { kind: 'note.put' as const, id: 't-old', opId: 'op-old', at: clock, target: 'task' as const, day: DAY, expected: null, values: { note: '예전에 쓴 글' } };
+  const mock = makeStore([], {
+    subscribeStatus: () => () => {},
+    getStatus: () => ({ state: 'failed' as const, count: 1 }),
+    getSavedNote: () => ({ expected: 'op-new', text: '나중에 저장한 글' }),
+    heldNoteState: () => null,
+  } as Partial<TuStore>);
+  const render = (superseded?: string[]) => renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
+    store: mock, command: { cmdId: 'cmd-old', ops: [noteOp], reason: 'invalid', heldAt: clock, ...(superseded ? { superseded } : {}) },
+    text: '예전에 쓴 글', copy: async () => true, oldest: false,
+  }));
+  assert.match(render(), /비교하고 수정/, '대조: 유효한 카드에는 [비교하고 수정]');
+  const stale = render(['op-old']);
+  assert.doesNotMatch(stale, /비교하고 수정/);
+  assert.match(stale, /나중에 저장한 글/);
+  assert.match(stale, /예전에 쓴 글/);
+  assert.match(stale, /글로 복사/);
+  assert.match(stale, /이 변경 버리기/);
+});
+
+test('보관 카드가 먼저 정리돼도 비교 창에 새로 쓴 글은 복사할 수 있다', async () => {
+  const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
+  let held: ReturnType<TuStore['getHeld']> = [{
+    cmdId: 'card-a', heldAt: 1, reason: 'invalid',
+    ops: [{ kind: 'note.put', id: 'task-a', opId: 'op-a', at: 1, target: 'task', day: DAY,
+      expected: null, values: { note: '먼저 보낸 글' } }],
+  }];
+  const store = makeStore([], {
+    getHeld: () => held, subscribeStatus: () => () => {},
+    getStatus: () => ({ state: held.length ? 'failed' : 'saved', count: held.length }),
+    getSavedNote: () => ({ text: '먼저 보낸 글', expected: 'op-a' }),
+    getOccurrences: () => [], getDayMemoDrafts: () => [],
+  });
+  let open = true;
+  const mounted = mountInteractive(SaveSheet, { store, open, setOpen: (v: boolean) => { open = v; } });
+  try {
+    await import('./HeldNoteRecovery');
+    await new Promise<void>(done => setImmediate(done));
+    const card = mounted.find('onDraftChange');
+    assert.ok(card);
+    (card.props.onDraftChange as (id: string, text: string) => void)('card-a', '아직 보내지 않은 다음 문장');
+    mounted.rerender();
+    assert.equal(mounted.find('data-tu-unsaved-note'), null);
+    held = [];
+    mounted.rerender();
+    const recovery = mounted.find('data-tu-unsaved-note');
+    assert.ok(recovery);
+    assert.match(mounted.textOf(recovery), /아직 보내지 않은 다음 문장.*글로 복사/);
+    const close = mounted.find('data-tu-save-sheet')!.props.onClick as () => void;
+    window.confirm = () => false;
+    close();
+    assert.equal(open, true);
+    window.confirm = () => true;
+    close();
+    assert.equal(open, false);
+  } finally { mounted.unmount(); }
 });

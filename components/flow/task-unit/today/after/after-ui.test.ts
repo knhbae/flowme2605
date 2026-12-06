@@ -78,7 +78,7 @@ test('다음 할 일 시트 (시안 ③): head "08:00 앞 일" + 다음에 할 �
   const html = sheet([from]);
   assert.match(html, /role="dialog" aria-modal="true" aria-label="다음 할 일"/);
   assert.match(html, /<small class="headFrom" data-v4-next-from="">08:00 아이 학원 데려다주기<\/small>다음에 할 일/);
-  assert.match(html, /data-v4-next-title=""/);
+  assert.match(html, /data-v4-next-title=""[^>]*data-back-original=""/);
   assert.deepEqual([...html.matchAll(/data-v4-next-when="[^"]+">([^<]*)</g)].map(m => m[1]), ['같은 날', '내일', '3일 뒤', '7일 뒤', '고르기', '날짜 없음']);
   assert.deepEqual(pressed(html), ['same:같은 날'], 'today (or a time): 같은 날 first');
   assert.match(html, /data-v4-next-time-row=""/);

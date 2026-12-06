@@ -3,6 +3,7 @@
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useSheet } from '../today/sheet-focus';
+import { useBackLayer } from '../today/back-layers';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import type { SecondLine, StatusTag } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
@@ -136,6 +137,7 @@ export function FolderJourneyReuseSheet({
   today,
   openFolder,
   close,
+  onBack = close,
 }: {
   draft: FlowDraft;
   store: TuStore;
@@ -143,9 +145,11 @@ export function FolderJourneyReuseSheet({
   today: string;
   openFolder: (id: string) => void;
   close: () => void;
+  onBack?: () => void;
 }) {
   const existing = store.getFolders();
   const [folderName, setFolderName] = useState(() => uniqueFolderName(draft.title, existing));
+  const initialName = useRef(folderName);
   const sheetBox = useRef<HTMLElement>(null);
   // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard.
   useSheet(sheetBox);
@@ -161,6 +165,7 @@ export function FolderJourneyReuseSheet({
   );
   const canCreate = !busy && !store.readOnly && !!cleanName && cleanName.length <= 100 && !duplicate && draft.steps.length > 0 && (!hasDated || isTuDate(startDay));
   const safeClose = () => { if (!busy) close(); };
+  useBackLayer(sheetBox, () => { if (!busy) onBack(); });
 
   async function submit() {
     if (!canCreate) return;
@@ -215,6 +220,7 @@ export function FolderJourneyReuseSheet({
               maxLength={100}
               disabled={busy}
               value={folderName}
+              data-back-original={initialName.current}
               onChange={e => setFolderName(e.target.value)}
               data-journey-reuse-name=""
             />
@@ -386,6 +392,11 @@ export function FolderJourneyFlowSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reusing, setReusing] = useState(false);
+  useBackLayer(sheetBox, () => {
+    if (busy || reusing) return;
+    if ((myEdits.length || diffDraftEdits(opened, draft).length) && !window.confirm('아직 저장하지 않은 글을 버리고 닫을까요?')) return;
+    close();
+  });
   // 12/1 flow-dates: a new draft whose day to count from nobody knows asks for it before it can be saved.
   const needsAnchor = !v14Locked && !owned?.draft && !origin && initialDraft.steps.some(st => st.when.unit !== 'none');
   const [anchorPick, setAnchorPick] = useState<'first' | 'last' | null>(null);
@@ -730,6 +741,7 @@ export function FolderJourneyFlowSheet({
           today={today}
           openFolder={openFolder}
           close={() => { setReusing(false); close(); }}
+          onBack={() => setReusing(false)}
         />
       )}
     </>

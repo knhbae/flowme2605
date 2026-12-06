@@ -60,6 +60,26 @@ test('an unsent local row (no recVer yet, seq 0) left by the split also gives th
   assert.equal(shown([unsent])[0].repeat.id, B.id);
 });
 
+test('a split on the first day yields its carried title and time, and keeps a real record on the predecessor', () => {
+  const firstDay = { ...A, start_date: DAY };
+  const recorded = { ...leftRow, percent: 25, ext: { recVer: 7 } };
+  for (const order of [[firstDay, B], [B, firstDay]]) {
+    assert.deepEqual(shown([leftRow], DAY, DAY, order).map(row => row.repeat.id), [B.id]);
+    assert.equal(resolveRepeatOccurrence(order, [leftRow], firstDay, DAY, DAY).repeat.id, B.id);
+    assert.equal(resolveRepeatOccurrence(order, [recorded], B, DAY, DAY).occurrence, recorded);
+  }
+});
+
+test('two splits on the same day compare each carried edit with its own successor', () => {
+  const middle = { ...B, stopped_on: DAY, ends: A.ends };
+  const last = { ...B, id: 'repeat-00000000-0000-4000-8000-0000000000c1', prev_repeat_id: B.id, title: '밤 우편함 살피기', time: '21:00' };
+  const middleRow = occ(middle, DAY, { title_snapshot: last.title, time: last.time });
+  const order = [last, A, middle];
+  assert.deepEqual(shown([leftRow, middleRow], DAY, DAY, order).map(row => row.repeat.id), [last.id]);
+  const real = { ...leftRow, percent: 25, ext: { recVer: 2 } };
+  assert.equal(resolveRepeatOccurrence(order, [real, middleRow], last, DAY, DAY).occurrence, real);
+});
+
 test('anything A really holds on 12/1 keeps A as the owner (records, versions, memo, own values, other edits)', () => {
   const keeps: [string, TuOccurrence][] = [
     ['25% written before the split', { ...leftRow, percent: 25, ext: { recVer: 7 } }],

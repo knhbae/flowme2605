@@ -38,6 +38,7 @@ import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
 import s from './authoring.module.css';
 import { useSheet } from '../today/sheet-focus';
+import { closeTopLayer } from '../today/back-layers';
 
 export type FlowHubTab = 'examples' | 'mine';
 
@@ -138,7 +139,7 @@ export default function PlanAuthoring({
   onClose,
 }: PlanAuthoringProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  useCompositionGuard(rootRef);
+  const composing = useCompositionGuard(rootRef);
   // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside; a full screen whose lines keep their own place over
   // the keyboard (PlanLines), so no lift.
   useSheet(rootRef, true, true);
@@ -185,12 +186,20 @@ export default function PlanAuthoring({
   // Browser back walks the screens; the overlay owns one history entry per screen.
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const stackRef = useRef(stack);
+  stackRef.current = stack;
   useEffect(() => {
     // A second mount (development re-run) reuses the entry instead of stacking another one.
     if ((window.history.state as { flowmePlan?: number } | null)?.flowmePlan) window.history.replaceState({ ...window.history.state, flowmePlan: 1 }, '');
     else window.history.pushState({ ...(window.history.state ?? {}), flowmePlan: 1 }, '');
     const pop = (event: PopStateEvent) => {
       const depth = (event.state as { flowmePlan?: number } | null)?.flowmePlan;
+      const root = rootRef.current;
+      if (event.state?.flowmeBack && (depth ?? 0) < stackRef.current.length && root &&
+          (composing.current || closeTopLayer(root))) {
+        window.history.pushState({ ...event.state, flowmePlan: stackRef.current.length }, '');
+        return;
+      }
       if (!depth) closeRef.current();
       else setStack((prev) => (depth < prev.length ? prev.slice(0, depth) : prev));
       setToast(afterPop.current);
@@ -199,8 +208,6 @@ export default function PlanAuthoring({
     window.addEventListener('popstate', pop);
     return () => window.removeEventListener('popstate', pop);
   }, []);
-  const stackRef = useRef(stack);
-  stackRef.current = stack;
   const push = useCallback((next: Screen) => {
     const out = [...stackRef.current, next];
     stackRef.current = out;

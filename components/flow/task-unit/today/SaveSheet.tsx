@@ -47,8 +47,23 @@ export function SaveSheet({ store, open, setOpen, choose }: {
   const [copied, setCopied] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
+  // A retry can be acknowledged while someone is editing the earlier card.
+  // Keep their unsent text in the sheet when that card leaves the store.
+  const [editorDrafts, setEditorDrafts] = useState<ReadonlyMap<string,string>>(() => new Map());
+  const detachedDrafts = [...editorDrafts].filter(([id]) => !held.some(card => card.cmdId === id));
   const { label, count } = saveLabel(status);
-  function close() { setOpen(false); setCopied(false); setRetryFailed(false); setDiscardFailed(false); setManual(null); }
+  function rememberDraft(id: string, value: string | null) {
+    setEditorDrafts(current => {
+      if (current.get(id) === (value ?? undefined)) return current;
+      const next = new Map(current);
+      if (value === null) next.delete(id); else next.set(id, value);
+      return next;
+    });
+  }
+  function close() {
+    if (detachedDrafts.length && !window.confirm('아직 저장하지 않은 글을 버리고 닫을까요?')) return;
+    setOpen(false); setCopied(false); setRetryFailed(false); setDiscardFailed(false); setManual(null);
+  }
   async function copy(text: string) {
     setCopied(false); setManual(null);
     try { await navigator.clipboard.writeText(text); setCopied(true); return true; }
@@ -111,7 +126,7 @@ export function SaveSheet({ store, open, setOpen, choose }: {
         const draft = noteDraft(command);
         if (draft) {
           const oldest = held.find(h => h.copyBeforeDiscard && noteDraft(h)?.key === draft.key)?.cmdId === command.cmdId;
-          if (Recovery) return <Recovery key={command.cmdId} store={store} command={command} text={draft.text} copy={copy} oldest={oldest} />;
+          if (Recovery) return <Recovery key={command.cmdId} store={store} command={command} text={draft.text} copy={copy} oldest={oldest} onDraftChange={rememberDraft} />;
           const op = command.ops[0];
           return <div key={command.cmdId} className={heldStyles.held} data-tu-held-note="">
             <div className={heldStyles.heldHead} data-tu-held-head=""><strong>저장 못 한 기록</strong>{'day' in op && <span className={heldStyles.heldDate}>{op.day}</span>}</div>
@@ -144,6 +159,19 @@ export function SaveSheet({ store, open, setOpen, choose }: {
           </div>
         </div>;
       })}
+      {detachedDrafts.map(([id, text]) => <div key={id} className={heldStyles.held} data-tu-unsaved-note="">
+        <strong>아직 저장하지 않은 글</strong>
+        <p className={heldStyles.heldSource}>{text}</p>
+        <div className={heldStyles.heldActions}>
+          <button type="button" className={heldStyles.heldBtnSecondary} onClick={() => void copy(text)}>글로 복사</button>
+          <button type="button" className={heldStyles.heldBtnSecondary} onClick={() => {
+            if (window.confirm('편집하던 글을 버릴까요?')) {
+              rememberDraft(id, null);
+              if (manual === text) setManual(null);
+            }
+          }}>이 글 버리기</button>
+        </div>
+      </div>)}
       {(status.stopped || (status.state === 'failed' && (status.count === 0 || waitingNotes.length > 0 || held.some(h => store.heldNoteState?.(h.cmdId) === 'waiting'))) || status.state === 'offline') && <button type="button"
         onClick={() => { setRetryFailed(false); void store.retrySync().catch(() => setRetryFailed(true)); }}>{status.stopped || waitingNotes.length > 0 || held.some(h => store.heldNoteState?.(h.cmdId) === 'waiting') ? '기다리는 변경 다시 보내기' : '다시 시도'}</button>}
       {status.state === 'failed' && status.count === 0 && <button type="button" onClick={() =>
