@@ -21,6 +21,19 @@ export function swipeCloses(dy: number, dx: number) {
 }
 
 const stack: symbol[] = [];
+/** 뒤로 (next14d): every open sheet's close, oldest first; the back button closes the newest one (BackGuard). */
+const layers: (() => void)[] = [];
+/** Puts a close on the list; returns its removal. */
+export function openLayer(close: () => void) {
+  layers.push(close);
+  return () => { const at = layers.indexOf(close); if (at >= 0) layers.splice(at, 1); };
+}
+/** Closes the newest open sheet; false when none is open. */
+export function closeTopLayer() {
+  const top = layers[layers.length - 1];
+  if (top) top();
+  return !!top;
+}
 
 /**
  * An open sheet takes every tap (live 12/3: a tap in a sheet drawn inside the today list opened a write line in the card under
@@ -38,7 +51,7 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
   latest.current = close;
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const id = Symbol('sheet');
+    const id = Symbol('sheet'), shut = openLayer(() => latest.current());
     if (escape) stack.push(id);
     const key = (e: KeyboardEvent) => {
       if (!escapeCloses(stack, id, e)) return;
@@ -79,6 +92,7 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
       window.removeEventListener('pointercancel', up);
       const at = stack.indexOf(id);
       if (at >= 0) stack.splice(at, 1);
+      shut();
       if (release) release();
     };
   }, [box, escape, still]);

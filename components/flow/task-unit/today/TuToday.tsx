@@ -69,7 +69,7 @@ const DueSoonPastRows = v4Part('DueSoonPastRows');
 const DueWaitingFold = v4Part('DueWaitingFold');
 const BusyTodayOverdue = v4Part('BusyTodayOverdue');
 // 보상 장치 v1 (2026-12-05, gated behind REWARD_V1).
-const TodayTraceBar = v4Part('TodayTraceBar'), TodayBaselineSetting = v4Part('TodayBaselineSetting');
+const TodayTraceBar = v4Part('TodayTraceBar'), TodayBaselineSetting = v4Part('TodayBaselineSetting'), BackGuard = v4Part('BackGuard');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -621,6 +621,17 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const fabHidden=!!activeDetail || saveOpen || actions.modal || settings || !!sheet || topMenu || !!folderMove || !!conflict || panel==='overdue';
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
   const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail);
+  // 뒤로 (next14d 0): after the open sheets (BackGuard), the newest thing first — 고르기, 자세히, a page inside 오늘 (밀린 일·
+  // 기간, a day's screen, 지난 날), a folder page; then another tab or another day goes to today. False: nothing left.
+  const backStep=()=>{
+    if(actions.selecting||actions.picking)dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
+    else if(activeDetail && (!wide||sideNow==='detail')){actions.closeDetail();setRepeatDetail(null);}
+    else if(panel)setPanel(null);else if(dayScreen){setDayScreen(null);setTtDay(null);}else if(past)setPast(false);
+    else if(tab==='folders'&&(folderId||noDate)){setFolderId(null);setNoDate(null);}
+    else if(tab!=='today'||ttDay||v4Past||anchor!==today||viewDay!==today){navigate('today');if(view.current){markJump(view.current);view.current.scrollTop=0;}}
+    else return false;
+    return true;
+  };
   // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
@@ -804,6 +815,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {preview && <D4Snackbar store={store} today={today} showDoneList={ttOn ? () => setPhoneView('list') : undefined}
       view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
     {preview && <RepeatDetailHost store={store} today={today}/>}
+    {preview && <BackGuard step={backStep}/>}
     {/* today v5 (phone): + is one round button at the bottom right (on a day's screen it writes on that day). */}
     {preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
       aria-label={dayScreen?shortDayWithWeekday(dayScreen)+'에 할 일 쓰기':'할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>
