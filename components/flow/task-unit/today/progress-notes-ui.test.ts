@@ -469,30 +469,68 @@ test('the record notice names each confirmed half and waits while either receipt
   assert.equal(recordReceiptText(parts,['kept-other','applied'],false),'메모를 저장하지 못했어요. 수치를 저장했어요');
 });
 
-test('next14 r2: HeldNoteRecovery matches next13 (no single-note resend button; compare-save closes immediately after local queue)', () => {
+test('next14 r2: HeldNoteRecovery locks compare-saved cards while pending (online vs offline/stopped) and hides edit/discard/overwrite buttons', () => {
   const HeldNoteRecovery = (req('./HeldNoteRecovery') as typeof import('./HeldNoteRecovery')).default;
   const tid = newTaskId();
   const noteOp: Extract<TuOp, { kind: 'note.put' }> = {
     kind: 'note.put', id: tid, opId: newOpId(), at: CLOCK, target: 'task', day: TODAY, expected: null,
     values: { note: '완료 뒤 남긴 한 줄', feel: 'easy' },
   };
-  const store = {
+  const baseStore = {
     ...makeMockStore({}),
+    subscribeStatus: () => () => {},
+    getStatus: () => ({ state: 'failed' as const, count: 1 }),
     getSavedNote: () => ({ expected: null, text: '' }),
     getHeld: () => [],
     resolveHeldNote: async () => {},
     discardHeld: async () => {},
-  } as unknown as TuStore;
+  };
   const cmd = { cmdId: 'cmd-held-1', ops: [noteOp], reason: 'shape', heldAt: CLOCK };
 
-  const html = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
-    store, command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
+  // Unlocked card: compare-edit and discard buttons visible, no pending status text.
+  const unlockedHtml = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
+    store: { ...baseStore, heldNoteState: () => null } as unknown as TuStore,
+    command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
   }));
-  assert.doesNotMatch(html, /data-tu-resend-note/);
-  assert.doesNotMatch(html, /이 기록 다시 보내기/);
-  assert.match(html, /완료 뒤 남긴 한 줄/);
-  assert.match(html, /비교하고 수정/);
+  assert.doesNotMatch(unlockedHtml, /data-tu-resend-note/);
+  assert.doesNotMatch(unlockedHtml, /이 기록 다시 보내기/);
+  assert.doesNotMatch(unlockedHtml, /data-tu-held-pending/);
+  assert.doesNotMatch(unlockedHtml, /보내는 중이에요|연결되면 보내요/);
+  assert.match(unlockedHtml, /완료 뒤 남긴 한 줄/);
+  assert.match(unlockedHtml, /비교하고 수정/);
+  assert.match(unlockedHtml, /이 변경 버리기/);
+
+  // Locked (online / sending): only 보내는 중이에요 + copy; no compare-edit, discard, overwrite, or textarea.
+  const sendingHtml = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
+    store: { ...baseStore, heldNoteState: (id: string) => id === cmd.cmdId ? 'sending' : null } as unknown as TuStore,
+    command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
+  }));
+  assert.match(sendingHtml, /data-tu-held-pending="sending"/);
+  assert.match(sendingHtml, /보내는 중이에요/);
+  assert.doesNotMatch(sendingHtml, /연결되면 보내요/);
+  assert.doesNotMatch(sendingHtml, /비교하고 수정/);
+  assert.doesNotMatch(sendingHtml, /이 변경 버리기/);
+  assert.doesNotMatch(sendingHtml, /이 글로 덮어쓰기/);
+  assert.doesNotMatch(sendingHtml, /<textarea/);
+  assert.match(sendingHtml, /글로 복사/);
+
+  // Locked (offline / send-stopped): only 연결되면 보내요 + copy; no compare-edit, discard, overwrite, or textarea.
+  const waitingHtml = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
+    store: { ...baseStore, heldNoteState: (id: string) => id === cmd.cmdId ? 'waiting' : null } as unknown as TuStore,
+    command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
+  }));
+  assert.match(waitingHtml, /data-tu-held-pending="waiting"/);
+  assert.match(waitingHtml, /연결되면 보내요/);
+  assert.doesNotMatch(waitingHtml, /보내는 중이에요/);
+  assert.doesNotMatch(waitingHtml, /비교하고 수정/);
+  assert.doesNotMatch(waitingHtml, /이 변경 버리기/);
+  assert.doesNotMatch(waitingHtml, /이 글로 덮어쓰기/);
+  assert.doesNotMatch(waitingHtml, /<textarea/);
+  assert.match(waitingHtml, /글로 복사/);
+
   const src = fs.readFileSync(path.join(__dirname, 'HeldNoteRecovery.tsx'), 'utf8');
   assert.doesNotMatch(src, /resendHeldNote/);
-  assert.match(src, /setEdit\(null\);setMessage\('저장 요청을 보관했어요\.'\);/);
+  assert.match(src, /heldNoteState/);
+  assert.match(src, /setSaving\(true\);setEdit\(null\);setMessage\(''\);/);
+  assert.match(src, /useEffect\(\(\)=>\{if\(locked\)\{setEdit\(null\);setMessage\(''\);\}\},\[locked\]\);/);
 });

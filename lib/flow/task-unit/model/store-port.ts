@@ -10,6 +10,7 @@ export type TuDayMemoEdit = {id:string;body:string;base:number};
 export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected' | 'unknown';
 export type TuWaitingNote = { opId: string; target: 'task' | 'repeat'; id: string; day: string; text: string };
 export type TuSendState = 'sending' | 'waiting' | 'unknown' | 'sent';
+export type TuHeldNoteState = 'sending' | 'waiting' | null;
 export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config';
   /** '하는 중' 1단계: commands holding a 하는 중 change that wait on this device (switch off, or not sent yet). */
   ongoingWaiting?:number };
@@ -70,6 +71,8 @@ export interface TuStore {
   getSyncNotice(): TuSyncNotice|null;
   /** Commands and original values for the save-status sheet. subscribeStatus covers these changes. */
   getHeld(): readonly TuHeldCommand[];
+  /** Whether a held note card already has a queued compare-save awaiting server receipt. subscribeStatus covers changes. */
+  heldNoteState?(cmdId: string): TuHeldNoteState;
   /** 'queued' when this op id is durably in the local queue or held list, 'pending' while its local commit is still in flight. */
   localOpState?(opId: string): 'queued' | 'pending' | null;
   /** 저장 믿음 (12/1): where this device's changes to these rows stand on the way to the server. 'sending' while one is

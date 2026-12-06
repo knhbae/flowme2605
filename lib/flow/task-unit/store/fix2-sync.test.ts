@@ -272,3 +272,147 @@ test('next14 r2: held note matches next13 (no resendHeldNote, resolveHeldNote re
     assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t2)?.fields.note,'수정한 문장');
   } finally {reply.release();store.close();}
 });
+
+test('held note lock: (1) offline compare-save refuses discardHeld and keeps outbox intact; (2) pending receipt locks card until ack; (control) plain discard still works',async()=>{
+  const TODAY='2026-12-06';
+  const database=memoryDatabase({durable:true});
+  const server=new TuMemoryBackend([owner],()=>now);
+  const data=new Map<string,string>();
+  const storage={getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>{data.set(k,v);},removeItem:(k:string)=>{data.delete(k);}};
+  let online=true;
+  let mode:'ok'|'invalid'|'pause'='ok';
+  let paused=gate(),reply=gate();
+  const transport:TuTransport=async req=>{
+    if(req.kind==='apply' && req.batch.commands.some(c=>c.ops.some(o=>o.kind==='note.put'))){
+      if(mode==='invalid')return {ok:false,reason:'invalid'};
+      if(mode==='pause'){
+        const res=server.handle(owner,req);
+        paused.release();
+        await reply.promise;
+        return res;
+      }
+    }
+    return server.handle(owner,req);
+  };
+  const openStore=()=>createTuStore({owner,open,database,storage,transport,autoSync:false,now:()=>now,online:()=>online,wait:async()=>{}});
+  let store=await openStore();
+  const t1=newTaskId(),t1b=newTaskId(),t2=newTaskId(),t3=newTaskId(),t4=newTaskId();
+  try {
+    for(const [id,title] of [[t1,'경로1 수정'],[t1b,'경로1 덮어쓰기'],[t2,'경로2 응답대기'],[t3,'대조군 버리기'],[t4,'새400 재보관']] as const){
+      await store.putTask(id,{...place,do_unit:'day',do_date:TODAY,title});
+    }
+    await store.flush();
+
+    // (1a) HTTP 400 -> offline compare-save -> discardHeld rejects with pending-note & outbox stays 1 -> reconnect saves compare-saved text only.
+    mode='invalid';
+    const op1=finishNoteOp(store.getRecordNotes(),t1,TODAY,{note:'원래 메모'},{writeNotes:true});
+    assert.ok(op1 && op1.kind==='note.put');
+    await store.commitOps([op1]);
+    await store.flush();
+    const held1=store.getHeld().find(h=>h.ops[0]?.opId===op1.opId);
+    assert.ok(held1);
+    assert.equal(store.heldNoteState?.(held1.cmdId),null);
+    let statusNotified=0;
+    const unsub=store.subscribeStatus(()=>{statusNotified++;});
+    online=false;
+    await store.resolveHeldNote(held1.cmdId,{expected:null,text:'비교해서 고친 글',confirmed:false});
+    assert.ok(statusNotified>0,'subscribeStatus fires when a held card locks even though status stays failed');
+    assert.equal(store.heldNoteState?.(held1.cmdId),'waiting');
+    await assert.rejects(store.discardHeld(held1.cmdId),/pending-note/);
+    assert.equal(store.getHeld().length,1,'held card stays intact while compare-save is queued');
+    assert.equal((await database.read()).outbox.size,1,'outbox keeps the 1 compare-save command');
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t1),undefined);
+    unsub();
+    online=true;mode='ok';
+    await store.retrySync();
+    assert.equal(store.getHeld().length,0);
+    assert.equal((await database.read()).outbox.size,0);
+    assert.equal(store.heldNoteState?.(held1.cmdId),null);
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t1)?.fields.note,'비교해서 고친 글');
+
+    // (1b) After stop cleared by retrySync, offline overwrite still locks across reload, refuses discardHeld, and reconnect flush saves it once.
+    mode='invalid';
+    const op1b=finishNoteOp(store.getRecordNotes(),t1b,TODAY,{note:'원문 덮어쓰기'},{writeNotes:true});
+    assert.ok(op1b && op1b.kind==='note.put');
+    await store.commitOps([op1b]);
+    await store.flush();
+    const held1b=store.getHeld().find(h=>h.ops[0]?.opId===op1b.opId);
+    assert.ok(held1b);
+    mode='ok';
+    await store.retrySync(); // clears stop='invalid' while held card remains
+    assert.equal(store.getStatus().stopped,undefined);
+    online=false;
+    await store.resolveHeldNote(held1b.cmdId,{expected:null,text:'원문 덮어쓰기',confirmed:true});
+    assert.equal(store.heldNoteState?.(held1b.cmdId),'waiting');
+    await assert.rejects(store.discardHeld(held1b.cmdId),/pending-note/);
+    store.close();
+    store=await openStore();
+    assert.equal(store.heldNoteState?.(held1b.cmdId),'waiting','lock persists across store reload');
+    await assert.rejects(store.discardHeld(held1b.cmdId),/pending-note/);
+    online=true;
+    assert.equal(store.heldNoteState?.(held1b.cmdId),'sending');
+    await store.flush();
+    assert.equal(store.getHeld().length,0);
+    assert.equal((await database.read()).outbox.size,0);
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t1b)?.fields.note,'원문 덮어쓰기');
+
+    // (2) Compare-save awaiting delayed receipt locks card (cannot edit/resolve again or discard); receipt clears card and leaves 1 server note.
+    mode='invalid';
+    const op2=finishNoteOp(store.getRecordNotes(),t2,TODAY,{note:'응답 전 원문'},{writeNotes:true});
+    assert.ok(op2 && op2.kind==='note.put');
+    await store.commitOps([op2]);
+    await store.flush();
+    const held2=store.getHeld().find(h=>h.ops[0]?.opId===op2.opId);
+    assert.ok(held2);
+    await store.resolveHeldNote(held2.cmdId,{expected:null,text:'첫 비교 문장',confirmed:false});
+    // Send-stopped by 400 -> waiting until retrySync clears stop.
+    assert.equal(store.heldNoteState?.(held2.cmdId),'waiting');
+    paused=gate();reply=gate();
+    mode='pause';
+    const syncing=store.retrySync();
+    await paused.promise;
+    // Stop cleared, apply in flight -> locked as sending; neither re-edit nor discard can proceed.
+    assert.equal(store.heldNoteState?.(held2.cmdId),'sending');
+    await assert.rejects(store.resolveHeldNote(held2.cmdId,{expected:null,text:'둘째 비교 문장',confirmed:false}),/pending-note/);
+    await assert.rejects(store.discardHeld(held2.cmdId),/pending-note/);
+    reply.release();
+    await syncing;
+    assert.equal(store.getHeld().length,0);
+    assert.equal((await database.read()).outbox.size,0);
+    assert.equal(store.heldNoteState?.(held2.cmdId),null);
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t2)?.fields.note,'첫 비교 문장');
+
+    // (control) Without compare-save, offline discard works as before and server stays at 0 notes after reconnect.
+    mode='invalid';
+    const op3=finishNoteOp(store.getRecordNotes(),t3,TODAY,{note:'그냥 버릴 원문'},{writeNotes:true});
+    assert.ok(op3 && op3.kind==='note.put');
+    await store.commitOps([op3]);
+    await store.flush();
+    const held3=store.getHeld().find(h=>h.ops[0]?.opId===op3.opId);
+    assert.ok(held3);
+    assert.equal(store.heldNoteState?.(held3.cmdId),null);
+    online=false;
+    await store.discardHeld(held3.cmdId);
+    assert.equal(store.getHeld().length,0);
+    assert.equal((await database.read()).outbox.size,0);
+    online=true;mode='ok';
+    await store.retrySync();
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t3),undefined);
+
+    // (new 400) If server rejects the compare-save too, a new held card is created and lock releases.
+    mode='invalid';
+    const op4=finishNoteOp(store.getRecordNotes(),t4,TODAY,{note:'거절 원문'},{writeNotes:true});
+    assert.ok(op4 && op4.kind==='note.put');
+    await store.commitOps([op4]);
+    await store.flush();
+    const held4=store.getHeld().find(h=>h.ops[0]?.opId===op4.opId);
+    assert.ok(held4);
+    await store.resolveHeldNote(held4.cmdId,{expected:null,text:'다시 거절될 수정문',confirmed:false});
+    assert.equal(store.heldNoteState?.(held4.cmdId),'waiting');
+    await store.retrySync(); // still mode='invalid' -> server rejects compare-save too
+    assert.equal((await database.read()).outbox.size,0);
+    assert.equal(store.heldNoteState?.(held4.cmdId),null);
+    assert.ok(store.getHeld().some(h=>h.ops[0]?.kind==='note.put' && h.ops[0].values.note==='다시 거절될 수정문'));
+    assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t4),undefined);
+  } finally {reply.release();store.close();}
+});
