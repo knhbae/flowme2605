@@ -444,7 +444,8 @@
   color: var(--imp-ink2);
 }
 
-.tuImp14-dateInput {
+.tuImp14-dateInput,
+.tuImp14-scope .tuImp14-ln > select {
   height: 44px;
   padding: 0 10px;
   border: 1px solid var(--imp-line);
