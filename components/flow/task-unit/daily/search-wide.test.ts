@@ -280,7 +280,8 @@ test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 
   const subDec = task('s1', '수도 계량기 확인', { parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2026-12-10' });
   const subSame = task('s3', '이사 박스 테이프', { parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2026-12-07' });
   const subFar = task('s2', '보증금 정산 서류', { parent_id: 'p1', folder_id: null, do_unit: 'day', do_date: '2027-03-15' });
-  const allTasks = [parent, subDec, subSame, subFar];
+  const grandchild = task('grandchild', '계량기 사진', { parent_id: subDec.id, folder_id: null, do_unit: 'day', do_date: parent.do_date });
+  const allTasks = [parent, subDec, subSame, subFar, grandchild];
   const blocks = buildTaskBlocks(allTasks, [], today);
   const byId = new Map(allTasks.map(t => [t.id, t]));
   const fakeStore = {
@@ -309,6 +310,9 @@ test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 
     assert.ok(dec10.includes('수도 계량기 확인'), `preview=${preview}: subtask title visible on 12/10`);
 
     const dec07 = renderToStaticMarkup(wrap(React.createElement(DayBlock, { ...blockProps, block: getBlock(blocks, 'day', '2026-12-07') })));
+    assert.equal(countAttr(dec07, grandchild.id), 1, `preview=${preview}: same-day grandchild below a parent on 12/10 appears once on 12/7`);
+    assert.ok(dec07.includes('data-v4-subday-row="grandchild"'));
+    assert.equal(countAttr(dec10, grandchild.id), 0);
     assert.equal(countAttr(dec07, 's3'), 1, `preview=${preview}: same-day subtask rendered once (indented, not duplicated)`);
     assert.equal(countAttr(dec07, 's1'), 0, `preview=${preview}: other-day subtask folded out of parent block`);
   }

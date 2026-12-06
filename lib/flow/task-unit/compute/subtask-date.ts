@@ -6,6 +6,7 @@
 import type { TuTask, TuWhen } from '../model/types';
 import { addDays } from './dates';
 import { compareOrder } from '../model/sort-key';
+import { blockKey, buildTaskBlocks } from './today-window';
 
 import {
   followParentOp, followsParent, otherDaySubtasksLabel, ownDated, ownDateOp, ownDatedSubtasks,
@@ -31,13 +32,13 @@ export const OWN_TIME_SUB = '이 하위만 따로 정했어요';
 
 /**
  * Rule A (12/4): subtasks that show on one day block (unit + date) as their own standalone rows: own-dated on that block,
- * hidden ONLY when their root is in THIS same block (`shownRoots`, or when omitted, `root.do_unit === unit && root.do_date === date`).
- * When the root is on another day/period block, `buildTaskBlocks` folds this subtask out of the root, so it shows once here.
+ * A child on this date is already inline when its immediate parent is in the block's tree.
+ * A parent on another date can be folded out even when the root is here.
  */
-export function ownDatedOn(tasks: readonly TuTask[], unit: TuWhen['do_unit'], date: string | null, shownRoots?: ReadonlySet<string>): OwnDatedSub[] {
+export function ownDatedOn(tasks: readonly TuTask[], unit: TuWhen['do_unit'], date: string | null, shownParents?: ReadonlySet<string>): OwnDatedSub[] {
   if (!date || unit === 'none') return [];
-  return ownDatedSubtasks(tasks).filter(s => s.task.do_unit === unit && s.task.do_date === date &&
-    (shownRoots ? !shownRoots.has(s.root.id) : !(s.root.do_unit === unit && s.root.do_date === date)));
+  const parents = shownParents ?? new Set(buildTaskBlocks(tasks, []).get(blockKey(unit, date))?.unfiled.map(l => l.task.id));
+  return ownDatedSubtasks(tasks).filter(s => s.task.do_unit === unit && s.task.do_date === date && !parents.has(s.parent.id));
 }
 /**
  * The timetable's part (phone timetableDay / PC time grid): own-dated subtasks with a time on that day, as blocks in the

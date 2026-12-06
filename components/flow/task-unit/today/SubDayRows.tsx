@@ -20,10 +20,10 @@ import line from '../line/TuLine.module.css';
 
 const name = (t: string) => t.trim() || '제목 없음';
 
-export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, folderId = null }: {
+export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
-  /** Rule A (12/4): roots shown in THIS block only; subtasks whose root is in another block still show standalone here. */
-  shownRoots?: ReadonlySet<string>;
+  /** Rows in this block's inline tree, including nested parents. */
+  shownParents?: ReadonlySet<string>;
   /** Optional folder filter (e.g. calendar filtered by folder). */
   folderId?: string | null;
 }) {
@@ -31,7 +31,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, f
   const actions = useOptionalTaskActions();
   const preview = usePreview();
   // A 하는 중 under today lists its subtasks itself (D1, preview only), so not again here.
-  const subs = ownDatedOn(tasks, unit, date, shownRoots).filter(s =>
+  const subs = ownDatedOn(tasks, unit, date, shownParents).filter(s =>
     !(preview && unit === 'day' && date === today && isOpenOngoing(s.root)) &&
     (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId));
   if (!subs.length) return null;

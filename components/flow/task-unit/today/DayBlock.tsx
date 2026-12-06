@@ -289,12 +289,12 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
 
   const dayName=heading ?? groupTitle(unit,date);
   // Rule A (12/4) & next14 #11: show own-dated standalone subtasks on both preview and classic day/period blocks,
-  // hidden ONLY when their root is in THIS same block (on other blocks buildTaskBlocks folded them out of the root).
-  const shownRoots=!flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].filter(l=>!l.depth).map(l=>l.task.id)) : undefined;
+  // A subtask is already inline only if its immediate parent made it into this block's tree.
+  const shownParents=!flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].map(l=>l.task.id)) : undefined;
   const hasSubRows=!flat && unit!=='none' && !!date && (preview || (typeof store.getTasks==='function' && ownDatedSubtasks(store.getTasks()).some(s =>
-    s.task.do_unit === unit && s.task.do_date === date && !shownRoots!.has(s.root.id)
+    s.task.do_unit === unit && s.task.do_date === date && !shownParents!.has(s.parent.id)
     && (!scope || (s.root.folder_id ?? s.task.folder_id) === scope))));
-  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownRoots={shownRoots} folderId={scope}/> : null;
+  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};

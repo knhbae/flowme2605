@@ -124,7 +124,7 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.deepEqual(ownDatedOn(tasks, 'day', TODAY).map(s => s.task.id), ['call'], 'the parent is in its week: the subtask is its own row today');
   assert.deepEqual(ownDatedOn(tasks, 'day', TODAY, new Set(['move'])), [], 'the parent placed on today: only under it');
   const store = fakeStore(tasks);
-  assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, shownRoots: new Set(['move']) })), '');
+  assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, shownParents: new Set(['move']) })), '');
   const html = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, openDetail: () => {} }));
   assert.match(html, />관리실에 전화하기<\/span>/);
   assert.match(html.replace(/<[^>]+>/g, ''), /14:00 · ↳ 이사 준비 ›/, "Rule A: '14:00 · ↳ 이사 준비 ›'");
@@ -152,6 +152,24 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   (find(el, p => p['data-v4-subday-parent'] === 'move')?.onClick as () => void)();
   (find(el, p => typeof p.className === 'string' && /subMain/.test(p.className as string))?.onClick as () => void)();
   assert.deepEqual(opened, ['move', 'call']);
+});
+
+test('중간 부모만 다른 날짜면 손자는 자기 날짜에 한 줄로 보인다', () => {
+  const root = task('root', '윗일');
+  const parent = task('parent', '중간 일', { parent_id: root.id, do_date: '2026-12-10' });
+  const child = task('child', '손자', { parent_id: parent.id });
+  const sibling = task('sibling', '같은 날 직계 하위', { parent_id: root.id });
+  const tasks = [root, parent, child, sibling];
+  const block = getBlock(buildTaskBlocks(tasks, folders), 'day', TODAY);
+  const shownParents = new Set(block.folders.flatMap(g => g.lines.map(l => l.task.id)));
+  assert.deepEqual([...shownParents], ['root', 'sibling']);
+  for (const parents of [shownParents, undefined]) {
+    const html = renderToStaticMarkup(React.createElement(SubDayRows, {
+      store: fakeStore(tasks, []), unit: 'day', date: TODAY, today: TODAY, shownParents: parents,
+    }));
+    assert.deepEqual([...html.matchAll(/data-tu-line="([^"]+)"/g)].map(m => m[1]), ['child']);
+    assert.match(html, /data-v4-subday-parent="parent"/);
+  }
 });
 
 test("완료 기준 (나-2): 시간표 칸은 하위 이름 + 작은 '↳ 위 할 일' (폰·PC 같은 자료, 규칙 A)", () => {
@@ -193,7 +211,7 @@ test("DayBlock: 오늘에 놓인 기간 일은 '이번 주 안에' 꼬리, 펼�
   // SubDayRows is a lazy part (not rendered by react-dom/server here); its rows are checked above. DayBlock hands it the
   // tasks it lists, so a subtask of one of them is not listed twice.
   const src = readFileSync(join(__dirname, 'DayBlock.tsx'), 'utf8');
-  assert.ok(src.includes('shownRoots={shownRoots}'));
+  assert.ok(src.includes('shownParents={shownParents}'));
   assert.deepEqual(ownDatedOn(tasks, 'day', TODAY, new Set(['slides'])).map(s => s.task.id), ['call'], 'the subtask whose task moved to 12/5 stays on today as its own row');
   const week = dayBlock(getBlock(blocks, 'week', WEEK));
   assert.match(week, /data-v4-past-block="">어제 15:00 칸</);
