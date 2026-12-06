@@ -213,6 +213,7 @@ function renderSheet(
       repeats: input.repeats,
       imports: input.imports,
       sections: input.sections,
+      origin: input.origin,
       onLegacyExport: opts.onLegacyExport,
       close: () => {},
       initialOptions: opts.initialOptions,
@@ -224,6 +225,23 @@ function renderSheet(
 }
 
 const tag = (html: string, attr: string) => html.match(new RegExp('<[^>]*' + attr + '[^>]*>'))?.[0] ?? '';
+
+test('보내기 미리 보기에서 준비물과 원본의 주의가 보이고 개인 메모는 빠진다', () => {
+  const task = mkTask('birth', '출생신고', { memo: '개인 메모', own_values: { supplies: '출생증명서' } });
+  const input: FolderToFlowInput = {
+    folder: { id: MOVE, title: '행정 절차' },
+    tasks: [task],
+    origin: { anchor: 'first', date: null, byTitle: new Map([[task.title, [{
+      description: '', completion: '', sourceUrl: '', caution: '늦으면 과태료', when: { unit: 'none', offset: 0 },
+    }]]]) },
+  };
+  const html = renderSheet(input);
+  const preview = html.slice(html.indexOf('data-flow-send-receiver-preview'));
+  assert.match(preview, /출생증명서/);
+  assert.match(preview, /늦으면 과태료/);
+  assert.doesNotMatch(preview, /개인 메모/);
+  assert.doesNotMatch(renderSheet({ ...input, origin: null }), /늦으면 과태료/);
+});
 
 test('세 폴더 모양(이정표, 날짜만, 날짜 없음)과 빈 폴더에서 보내기 버튼 꺼짐', () => {
   // 1. 이정표 폴더

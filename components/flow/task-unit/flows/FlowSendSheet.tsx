@@ -252,6 +252,7 @@ function ReceiverPreview({
             const whenText = whenByStepId.get(st.id) ?? '';
             const details: string[] = [];
             if (st.description) details.push(st.description);
+            if (st.caution) details.push(`주의: ${st.caution}`);
             if (st.subchecks.length > 0) details.push(`하위 할 일 ${st.subchecks.length}개`);
             if (st.goal) details.push(`목표: ${st.goal.target}${st.goal.unit}`);
             return (
