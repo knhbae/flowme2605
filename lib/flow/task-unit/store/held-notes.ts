@@ -50,6 +50,11 @@ export function checkNoteCapacity(s:Snapshot,ops:readonly TuOp[]) {
   }
 }
 
+export function hasPendingHeldNote(s: Pick<Snapshot, 'outbox'>, cmdId: string): boolean {
+  for (const q of s.outbox.values()) if (q.resolvesHeld === cmdId) return true;
+  return false;
+}
+
 export function savedNote(s:Snapshot,target:NoteTarget,id:string,day:string) {
   const confirmed=(key:string)=>{
     const row=s.rows.get(key);

@@ -7,14 +7,14 @@ import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
-import {checkNoteCapacity,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
+import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
 import type { TuDayMemo } from '../model/stage3';
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
-import { activeHeldOps, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
+import { activeHeldOps, type TuHeldNoteState, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
@@ -171,6 +171,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const listeners=new Set<()=>void>();
   const pending=new Map<symbol,{ops:readonly TuOp[];journalCreate?:TuPutOp}>();
   let held:readonly TuHeldCommand[]=[...snapshot.held.values()];
+  let heldPending='';
   let status:TuSaveStatus={state:'saved',count:0};
   const initialNotice=snapshot.meta.syncNotice?.id;
   let notice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
@@ -188,6 +189,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       refreshStatus(true);
     },15000);
   }
+  const heldNoteMode=():'sending'|'waiting'=>!online() || network!=='ready' || snapshot.meta.stop ? 'waiting' : 'sending';
   const refreshStatus=(draftChanged=false)=>{
     const nextHeld=[...snapshot.held.values()].sort((a,b)=>a.key-b.key);
     const changedHeld=!equal(held,nextHeld);
@@ -207,9 +209,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const stagedDetailCount=readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage).length;
     const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||stagedDetailCount||nextHeld.some(h=>h.source||activeHeldOps(h).length||noteDraft(h))||writeFailed||journal.failed||dayDrafts.failed);
     const changedUnsent=nextUnsent!==unsent;unsent=nextUnsent;
+    const heldMode=heldNoteMode();
+    const nextHeldPending=[...snapshot.outbox.values()]
+      .flatMap(q=>q.resolvesHeld?[q.resolvesHeld]:[])
+      .sort()
+      .map(id=>id+':'+heldMode)
+      .join(',');
+    const changedHeldPending=nextHeldPending!==heldPending;
+    if(changedHeldPending)heldPending=nextHeldPending;
     const stateChanged=!equal(status,next);
     if(stateChanged)status=next;
-    if(stateChanged||changedHeld||noticeChanged||changedUnsent||draftChanged)listeners.forEach(fn=>fn());
+    if(stateChanged||changedHeld||changedHeldPending||noticeChanged||changedUnsent||draftChanged)listeners.forEach(fn=>fn());
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
@@ -489,6 +499,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     purgeExpired:()=>commit([{...head('account'),kind:'trash.purge'}]),
     getStatus:()=>status,getSyncNotice:()=>notice,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
     getHeld:()=>held,
+    heldNoteState(cmdId):TuHeldNoteState{
+      return hasPendingHeldNote(snapshot,cmdId) ? heldNoteMode() : null;
+    },
+    async readHeldNoteForReview(cmdId){
+      const current=await database.read();
+      if(!writable() || current.meta.state!=='moved' || hasPendingHeldNote(current,cmdId))return null;
+      return current.held.get(cmdId)??null;
+    },
     sendState(ids):TuSendState{
       if(!options.transport)return 'sent';
       const set=new Set(ids);
@@ -556,11 +574,12 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getSavedNote:(target,id,day)=>savedNote(snapshot,target,id,day),
     async resolveHeldNote(cmdId,edit){
       if(!writable() || !database.durable)throw Error('read-only');
+      if(hasPendingHeldNote(snapshot,cmdId))throw Error('pending-note');
       await write('local',s=>{
         const h=s.held.get(cmdId),op=h?.ops[0];
         if(!h || h.previousEpoch || h.copyBeforeDiscard || h.ops.length!==1 ||
           (op?.kind!=='note.put' && op?.kind!=='note.delete'))throw Error('review-note');
-        if([...s.outbox.values()].some(q=>q.resolvesHeld===cmdId))throw Error('pending-note');
+        if(hasPendingHeldNote(s,cmdId))throw Error('pending-note');
         const saved=savedNote(s,op.target,op.id,op.day),text=edit.text;
         if(saved.expected!==edit.expected)throw Error('note-changed');
         if(text && !isValidRecordValues({note:text}))throw Error('note-text');
@@ -576,9 +595,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     },
     async discardHeld(cmdId,copiedText){
       if(!writable())throw new Error('read-only');
+      if(hasPendingHeldNote(snapshot,cmdId))throw Error('pending-note');
       await write('local',s=>{
         const item=s.held.get(cmdId);
         if(!item)return;
+        if(hasPendingHeldNote(s,cmdId))throw Error('pending-note');
         if(item.copyBeforeDiscard){
           const draft=noteDraft(item);
           if(!draft || copiedText!==draft.text || [...s.held.values()].some(h=>h.copyBeforeDiscard && h.key<item.key && noteDraft(h)?.key===draft.key))
