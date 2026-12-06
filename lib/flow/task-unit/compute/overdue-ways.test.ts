@@ -66,19 +66,24 @@ test('완료 기준 2: 마감이 지난 일은 밀린 일 수에서 빠지고 �
   assert.deepEqual([done.due, done.items], [[], []]);
 });
 
-test('놓친 반복은 밀린 일 수와 목록에서 빠지고 (repeat), Flow 폴더 단계는 지금처럼 남는다 (quiet)', () => {
+test('놓친 반복은 밀린 일 수와 목록에서 빠지고 (repeat), 어제 Flow 단계는 내 일과 똑같이 어제 못 한 일(ask)에 중복 없이 보인다 (next14c #5)', () => {
   const missed = overdueItem({ id: 'walk', title: '점심 산책', do_date: '2026-12-03', do_unit: 'day', due_date: null, postpone_count: 0 }, '2026-12-04', 'repeat')!;
   assert.equal(overdueWay(missed), 'repeat', 'a repeat is over once its day passes: not 밀린 일');
   assert.equal(overdueWay(missed, true), 'repeat', 'in a Flow folder too');
-  const step = task('step', { folder_id: 'f-move' });
+  const yesterdayFlow = task('step-y', { folder_id: 'f-move', do_date: '2026-12-03' });
+  const olderFlow = task('step-old', { folder_id: 'f-move', do_date: '2026-12-02' });
   const flows = flowFolderIds([folder('f-move', 'imp-1'), folder('f-home'), folder('f-run')], ['f-run']);
   assert.deepEqual([...flows].sort(), ['f-move', 'f-run'], 'source.import_id or a live import');
-  const list = overdueList([step, task('mine')], '2026-12-04', [missed]);
-  const out = splitOverdue(list, id => (id === 'step' ? 'f-move' : 'f-home'), flows);
-  assert.deepEqual(out.ask.map(i => i.id), ['mine']);
-  assert.deepEqual(out.items.map(i => i.id), ['step'], "mockup s1c: the missed repeat is only on the '놓친 반복' line");
+  const list = overdueList([yesterdayFlow, olderFlow, task('mine')], '2026-12-04', [missed]);
+  const out = splitOverdue(list, id => (id.startsWith('step-') ? 'f-move' : 'f-home'), flows);
+  assert.deepEqual(out.ask.map(i => i.id).sort(), ['mine', 'step-y'], 'yesterday Flow task joins ask alongside personal tasks');
+  assert.deepEqual(out.items.map(i => i.id), ['step-old'], 'no duplication: yesterday Flow task is not in 밀린 일; 2+ days late Flow task stays in 밀린 일');
   assert.equal(out.total, 1);
   assert.ok(![...out.items, ...out.older, ...out.ask, ...out.due].some(i => i.kind === 'repeat'));
+  // The next day (12/05), yesterdayFlow moves to 밀린 일 with no duplication.
+  const outNext = splitOverdue(overdueList([yesterdayFlow], '2026-12-05'), () => 'f-move', flows);
+  assert.deepEqual(outNext.ask, []);
+  assert.deepEqual(outNext.items.map(i => i.id), ['step-y']);
   // An old missed repeat (folded 'older' part) leaves too.
   const old = overdueItem({ id: 'yoga', title: '요가', do_date: '2026-11-01', do_unit: 'day', due_date: null, postpone_count: 0 }, '2026-12-04', 'repeat')!;
   const out2 = splitOverdue(overdueList([], '2026-12-04', [missed, old]), () => null, flows);

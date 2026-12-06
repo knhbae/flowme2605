@@ -10,6 +10,7 @@ import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
+import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
@@ -538,6 +539,7 @@ export function RepeatRowV4({
   const goalRecordView = goalRow ? occurrenceView(liveRepeat, occurrence, recordUnit) : null;
   const intervalSub = intervalRowMeta(liveRepeat, allOccurrences);
   const isPartDone = view.status === 'done' && (occurrence?.done_kind === 'partial' || (!!goalRecordView && endedPart(goalRecordView)));
+  const doneNote = view.status === 'done' ? resolvedDoneNoteLine(store, 'repeat', liveRepeat.id, day, occurrence?.ext) : null;
 
   return (
     <div
@@ -696,6 +698,7 @@ export function RepeatRowV4({
       </div>
       {intervalSub && <p className={s.intervalSub} data-v4-repeat-sub="">{intervalSub.full}</p>}
       {goalRecordView && <RecordMeta view={goalRecordView} as="div" className={s.recordMeta} />}
+      {doneNote && <p className={s.recordMeta} data-v4-done-note={'rep|' + liveRepeat.id + '|' + day}>{doneNote}</p>}
 
       {Boolean(liveRepeat.checklist.length) && (
         <ul className={s.children}>

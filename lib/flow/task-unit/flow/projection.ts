@@ -181,7 +181,8 @@ export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:str
   for(const [i,{step,date,past,startPast}] of rows.entries()){
     let day=date,done=false;
     const pick=startPast?choice.past[step.id]:undefined;
-    const applyPast=past||pick!==undefined;
+    const keepOriginal=pick?.action==='date'&&date!==null&&pick.day===date;
+    const applyPast=(past||pick!==undefined)&&!keepOriginal;
     if(past)result.pastIds.push(step.id);
     if(applyPast){
       if(pick?.action==='omit'){result.omitted.push(step.id);continue;}

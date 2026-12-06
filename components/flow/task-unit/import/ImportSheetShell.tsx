@@ -116,12 +116,30 @@ export function ImportSheetShell({
     (tall ? ' tuImp14-sheet-tall' : '') +
     (foot ? ' tuImp14-hasf' : '');
 
+  if (presentation === 'inline') {
+    return (
+      <div className="tuImp14-scope" data-v4-sheet-inline={sheetKind}>
+        <div className={sheetClass}>
+          {sub && <div className="tuImp14-sub">{sub}</div>}
+          <div className="tuImp14-sbody" data-v4-sheet-body="">
+            {children}
+          </div>
+          {foot && (
+            <div className="tuImp14-sfoot" data-imp14-foot="">
+              {foot}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   const dialog = (
     <section
       ref={box}
       className={sheetClass}
       role="dialog"
-      aria-modal={presentation === 'modal' ? 'true' : undefined}
+      aria-modal="true"
       aria-label={label ?? (typeof title === 'string' ? title : '가져오기 미리 보기')}
       data-v4-sheet={sheetKind}
       onClick={(e) => e.stopPropagation()}
@@ -152,10 +170,6 @@ export function ImportSheetShell({
       )}
     </section>
   );
-
-  if (presentation === 'inline') {
-    return <div className="tuImp14-scope">{dialog}</div>;
-  }
 
   return (
     <div className="tuImp14-scope">

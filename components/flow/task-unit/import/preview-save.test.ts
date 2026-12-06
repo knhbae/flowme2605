@@ -95,3 +95,45 @@ test('FIX 4: what the choice does not carry survives the re-read (a line taken o
   assert.equal(read.model.lines.find(l => l.id === 'past')!.date, TODAY);
   assert.equal(read.model.lines.find(l => l.id === 'past')!.wasPast, true);
 });
+
+test('next14c #3: past choices (original, today, done, omit) keep wire shape, align preview counts with saved steps, and survive milestone edits', async () => {
+  const { validTakeChoiceV14 } = await import('../../../../lib/flow/task-unit/server/flow-wire');
+  const { takeV14 } = await import('../../../../lib/flow/task-unit/flow/take-v14');
+  const choice: TakeChoice = { anchor: TODAY, selected: flow.steps.map(s => s.id), past: {} };
+  const initial = fromFlowPublic(flow, choice, TODAY);
+  const pastLine = initial.lines.find(l => l.id === 'past')!;
+  assert.equal(pastLine.originalDate, '2026-12-01');
+
+  // 1) '원래 날짜로' on a fully past step uses existing { action: 'date', day: origDate } wire shape
+  const keepOrigModel = {
+    ...initial,
+    lines: initial.lines.map(l => (l.id === 'past' ? { ...l, date: l.originalDate!, pastChoice: { action: 'date' as const, day: l.originalDate! } } : l)),
+  };
+  const keepOrig = rereadFlowPreview(flow, keepOrigModel, TODAY, {}, choice);
+  assert.equal(validTakeChoiceV14(keepOrig.choice), true, 'wire shape unchanged');
+  assert.deepEqual(keepOrig.choice.past.past, { action: 'date', day: '2026-12-01' });
+  assert.equal(keepOrig.model.lines.find(l => l.id === 'past')!.date, '2026-12-01');
+  const resolvedOrig = resolveFlowSelection(flow as unknown as FlowDraft, keepOrig.choice, TODAY);
+  const savedOrig = resolvedOrig.steps.find(s => s.step.id === 'past')!;
+  assert.deepEqual([savedOrig.date, savedOrig.done], ['2026-12-01', false]);
+  const v14Orig = takeV14(flow as unknown as import('../../../../lib/flow/task-unit/flow/types').FlowDraftV14, keepOrig.choice, TODAY);
+  const v14Row = v14Orig.rows.find(r => r.kind === 'task' && r.stepId === 'past') as import('../../../../lib/flow/task-unit/flow/take-v14').TakeV14Task;
+  assert.deepEqual([v14Row.do_date, v14Row.done], ['2026-12-01', false]);
+
+  // Moving milestone by +1 day while '원래 날짜로' is chosen updates the original date cleanly (12/1 -> 12/2)
+  const shifted = rereadFlowPreview(flow, updateMilestoneDate(keepOrig.model, keepOrig.model.milestones[0].key, '2026-12-04'), TODAY, {}, choice);
+  assert.deepEqual(shifted.choice.past.past, { action: 'date', day: '2026-12-02' });
+  assert.equal(shifted.model.lines.find(l => l.id === 'past')!.date, '2026-12-02');
+
+  // 2) '빼고 넣기' decrements activeLineCount and matches resolved/imported step count
+  const omitModel = {
+    ...initial,
+    lines: initial.lines.map(l => (l.id === 'past' ? { ...l, pastChoice: { action: 'omit' as const } } : l)),
+  };
+  const omitted = rereadFlowPreview(flow, omitModel, TODAY, {}, choice);
+  assert.equal(validTakeChoiceV14(omitted.choice), true);
+  assert.deepEqual(omitted.choice.past.past, { action: 'omit' });
+  assert.equal(omitted.model.limit.activeLineCount, flow.steps.length - 1);
+  assert.equal(resolveFlowSelection(flow as unknown as FlowDraft, omitted.choice, TODAY).steps.length, omitted.model.limit.activeLineCount);
+  assert.equal(takeV14(flow as unknown as import('../../../../lib/flow/task-unit/flow/types').FlowDraftV14, omitted.choice, TODAY).steps, omitted.model.limit.activeLineCount);
+});

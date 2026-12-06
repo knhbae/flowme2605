@@ -674,7 +674,8 @@ test('6. 상단 "지난 기록 보기" 버튼 제거(D6b, SaveBadge 유지) 및 
   assert.ok(!tuTodaySrc.includes('data-v4-past-history'));
   assert.ok(!tuTodaySrc.includes('지난 기록 보기'));
   assert.ok(tuTodaySrc.includes("onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 기록</button>"));
-  assert.ok(tuTodaySrc.includes('<SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/>'));
+  assert.ok(tuTodaySrc.includes('<SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} inlineSheet={false}/>'));
+  assert.ok(tuTodaySrc.includes('<SaveSheet store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/>'));
   assert.ok(!tuTodaySrc.includes('setShowDone'), 'showDone toggle state removed from TuToday');
 });
 

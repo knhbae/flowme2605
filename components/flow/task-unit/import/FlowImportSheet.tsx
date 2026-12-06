@@ -22,6 +22,7 @@ import {
   restoreSkippedLine,
   promoteMemoLine,
   toggleSectionRemoved,
+  unremovedLinesOf,
   updateMilestoneDate,
   type FolderOption,
   type ImportPreviewModel,
@@ -60,7 +61,7 @@ export function FlowImportSheet({
   const shownSections = activeSections.slice(0, IMPORT_LIMITS.MAX_SECTIONS);
   const demotedNotice = formatDemotedSectionsNotice(model.limit.demotedSections, activeSections.length);
   const activeLines = activeLinesOf(model);
-  const pastLines = model.mode === 'flow' ? activeLines.filter(line => line.canPickPast || line.wasPast) : [];
+  const pastLines = model.mode === 'flow' ? unremovedLinesOf(model).filter(line => line.canPickPast || line.wasPast) : [];
   const checkedCount = activeLines.filter((l) => l.checked).length;
   const activeSkipped = model.skippedLines.filter((s) => !s.restored);
   const activeMemo = model.memoLines.filter((m) => !m.promoted);
@@ -71,7 +72,7 @@ export function FlowImportSheet({
     return (
       <DropMilestoneSheet
         model={model}
-        presentation={presentation}
+        presentation="modal"
         close={() => setSubSheet('none')}
         onConfirmDrop={(milestoneKey) => {
           const next = applyDropMilestone(model, milestoneKey);
@@ -87,7 +88,7 @@ export function FlowImportSheet({
     return (
       <SplitTwoSheet
         model={model}
-        presentation={presentation}
+        presentation="modal"
         close={() => setSubSheet('none')}
         onConfirmSplit={() => {
           const next = refreshPreviewModel(model, { kind: 'split-two' });
@@ -104,7 +105,7 @@ export function FlowImportSheet({
       <ExtraLinesSheet
         skippedLines={model.skippedLines}
         memoLines={model.memoLines}
-        presentation={presentation}
+        presentation="modal"
         close={() => setSubSheet('none')}
         onRestoreSkipped={(id) => onChange(restoreSkippedLine(model, id))}
         onPromoteMemo={(id) => onChange(promoteMemoLine(model, id))}
@@ -286,20 +287,35 @@ export function FlowImportSheet({
 
       {pastLines.map(line => {
         const keepDate = !line.wasPast && !line.pulledToTodayNote;
+        const orig = line.originalDate ?? line.date;
+        const isOriginalPick = line.pastChoice?.action === 'date' && !!orig && line.pastChoice.day === orig;
+        const value = isOriginalPick ? 'original' : line.pastChoice?.action ?? (keepDate ? 'original' : 'today');
         return (
           <label key={line.id} className="tuImp14-ln">
             <span className="tuImp14-ln-n">{line.title}</span>
-            <select aria-label={line.title + ' 지난 일 처리'} value={line.pastChoice?.action ?? (keepDate ? 'original' : 'today')}
+            <select aria-label={line.title + ' 지난 일 처리'} value={value}
               onChange={e => {
-                const value = e.target.value;
-                const pastChoice: typeof line.pastChoice = value === 'done' || value === 'today' ? { action: value } : undefined;
-                onChange({ ...model, lines: model.lines.map(l => l.id === line.id ? { ...l, pastChoice } : l) });
+                const picked = e.target.value;
+                const pastChoice: typeof line.pastChoice = picked === 'original'
+                  ? (keepDate ? undefined : orig ? { action: 'date', day: orig } : undefined)
+                  : picked === 'today' || picked === 'done' || picked === 'omit'
+                    ? { action: picked }
+                    : undefined;
+                const nextDate = picked === 'original' || picked === 'done'
+                  ? orig
+                  : picked === 'today'
+                    ? model.today
+                    : line.date;
+                onChange(refreshPreviewModel({
+                  ...model,
+                  lines: model.lines.map(l => l.id === line.id ? { ...l, date: nextDate, pastChoice } : l),
+                }));
               }}>
-              {keepDate && <option value="original">원래 날짜로</option>}
+              <option value="original">원래 날짜로</option>
               <option value="today">오늘로</option>
-              <option value="done">끝낸 걸로 넣기</option>
-              {line.pastChoice?.action === 'date' && <option value="date">{line.pastChoice.day}</option>}
-              {line.pastChoice?.action === 'omit' && <option value="omit">빼고 넣기</option>}
+              <option value="done">끝낸 걸로</option>
+              <option value="omit">빼고 넣기</option>
+              {line.pastChoice?.action === 'date' && !isOriginalPick && <option value="date">{line.pastChoice.day}</option>}
             </select>
           </label>
         );

@@ -29,6 +29,7 @@ import { noteAt, readRecordNoteFromExt } from '../../../../lib/flow/task-unit/mo
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+import { deleteTaskConfirmText, followersOf } from '../../../../lib/flow/task-unit/model/task-after';
 import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { recordTask } from '../line/TuLine';
@@ -454,7 +455,11 @@ export function OngoingSheet({ store, row, today, writable, close, record, detai
         <label className={og.dateField}>직접 고르기<input type="date" value={day} min={today} onChange={e => { if (e.target.value) setDay(e.target.value); }} /></label></div>
       <button type="button" className={og.confirm} disabled={ro || day < today} onClick={back}>{slashDay(day)} 일반 할 일로 되돌리기</button>
     </div>}
-    danger={actions ? [{ key: 'delete', label: '지우기', glyph: menuIcons.trash, disabled: ro, onClick: () => { close(); actions.remove(t.id); } }] : []}
+    danger={actions ? [{ key: 'delete', label: '지우기', glyph: menuIcons.trash, disabled: ro, onClick: () => {
+      const liveTasks = store.getTasks();
+      if (followersOf(liveTasks, t.id).length > 0 && !window.confirm(deleteTaskConfirmText(liveTasks, t.id))) return;
+      close(); actions.remove(t.id);
+    } }] : []}
     error={error && <p role="alert" className={og.error}>{error}</p>} />;
 }
 

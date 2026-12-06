@@ -76,7 +76,10 @@ test('M3 ① FlowImportSheet renders milestones, past fold note, 나중에 정�
     '지난 날짜 2개 · 오늘로 넣어요',
     '단계 1 지난 일 처리',
     '단계 2 지난 일 처리',
-    '끝낸 걸로 넣기',
+    '원래 날짜로',
+    '오늘로',
+    '끝낸 걸로',
+    '빼고 넣기',
     '잔금일',
     '나중에 정하기',
     '이어진 일 6개는 날짜를 기다려요',
@@ -393,4 +396,52 @@ test('import-v14.css follows PARTS-RULES v1.3: scrollable sbody, pinned sfoot, 4
   assert.match(css, /@media\s*\(prefers-color-scheme:\s*dark\)/);
   assert.match(css, /var\(--v4-bg/);
   assert.match(css, /var\(--v4-acc/);
+});
+
+test('next14c #3: inline FlowImportSheet renders body only (no nested dialog/close) while modal keeps one shell, and omitted past line updates counts', () => {
+  const model = sampleFlowModel();
+  const inlineHtml = render(
+    React.createElement(FlowImportSheet, {
+      model,
+      onChange: noop,
+      onSubmit: noop,
+      close: noop,
+      presentation: 'inline',
+    }),
+  );
+  assert.doesNotMatch(inlineHtml, /role="dialog"/, 'inline form has no nested dialog');
+  assert.doesNotMatch(inlineHtml, /aria-label="닫기"/, 'inline form has no second close button');
+  assert.doesNotMatch(inlineHtml, /tuImp14-handle/, 'inline form has no second handle');
+  assert.match(inlineHtml, /data-v4-sheet-inline="import-flow-v14"/);
+  assert.match(inlineHtml, /data-imp14-submit="">18개 넣기</);
+
+  const modalHtml = render(
+    React.createElement(FlowImportSheet, {
+      model,
+      onChange: noop,
+      onSubmit: noop,
+      close: noop,
+      presentation: 'modal',
+    }),
+  );
+  assert.equal((modalHtml.match(/role="dialog"/g) ?? []).length, 1);
+  assert.equal((modalHtml.match(/aria-label="닫기"/g) ?? []).length, 1);
+
+  const omittedModel = refreshPreviewModel({
+    ...model,
+    lines: model.lines.map((l, i) => (i === 0 ? { ...l, pastChoice: { action: 'omit' } } : l)),
+  });
+  assert.equal(omittedModel.limit.activeLineCount, 17);
+  const omitHtml = render(
+    React.createElement(FlowImportSheet, {
+      model: omittedModel,
+      onChange: noop,
+      onSubmit: noop,
+      close: noop,
+      presentation: 'inline',
+    }),
+  );
+  assert.ok(omitHtml.includes('할 일 17개'), 'footer reflects omitted past line');
+  assert.ok(omitHtml.includes('17개 넣기'), 'submit button reflects omitted past line');
+  assert.ok(omitHtml.includes('단계 1 지난 일 처리'), 'omitted past line stays selectable to change mind');
 });

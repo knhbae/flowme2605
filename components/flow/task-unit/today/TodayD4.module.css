@@ -177,6 +177,7 @@
 .doneTitlePart { text-decoration: none; }
 .doneMeta { flex: none; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; }
 .doneFolder { margin-inline-start: auto; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; }
+.doneNote { flex: 1 0 100%; min-width: 0; font-size: 13px; line-height: 1.35; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doneItemWrap { display: flex; flex-direction: column; min-width: 0; }
 .justDoneNext { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 2px 12px 6px 48px; }
 .justDoneChip { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box;

@@ -17,6 +17,7 @@ import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links'
 import { followParentOp, followsParent, ownDated, ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+import { deleteTaskConfirmText } from '../../../../lib/flow/task-unit/model/task-after';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   buildRepeatProgressTimeline, buildTaskProgressTimeline, DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT,
@@ -1919,7 +1920,7 @@ export function TaskDetail(props: TaskDetailProps) {
             </>
           )}
           <button type="button" className={dd.endBtn + ' ' + dd.endRed} data-v4-detail-delete="" disabled={store.readOnly}
-            onClick={() => { if (window.confirm('이 할 일을 지울까요?')) actions?.remove(taskId); }}>지우기</button>
+            onClick={() => { if (window.confirm(deleteTaskConfirmText(tasks, taskId))) actions?.remove(taskId); }}>지우기</button>
         </div>
       )}
     </>

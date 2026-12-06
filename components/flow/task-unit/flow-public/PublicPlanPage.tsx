@@ -367,6 +367,7 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
   </>);
   else if (sheet === 'ics') sheetNode = sheetFrame('캘린더 파일 받기', <>
     <p className={s.shP}>구글·삼성·애플 캘린더에 넣을 수 있는 파일이에요. 로그인은 필요 없어요.</p>
+    {!model.calendarCount && <p className={s.shP} data-public-ics-empty="">날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요</p>}
     <div data-put-choices="" />
     <div className={s.shActions}><button type="button" className={s.primary} disabled={!model.calendarCount}
       onClick={() => { void runOutsideAction('calendar', model).then((m) => { setSheet(null); if (m) setToast(m); }); }} data-public-ics="">

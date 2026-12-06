@@ -1056,3 +1056,22 @@ test("12/5 next5 QA P3: the '여기로 옮기기 / 한 칸 더 놓기' choice op
   assert.ok(src.includes('const pos = dropChoicePosition({'), 'the drop computes the cell position');
   assert.ok(src.includes('style={{ top: dropChoice.top, left: dropChoice.left }}'), 'the choice box uses it');
 });
+
+test('next14c #7 (Gemini 3a): PC 시간표 최초 스크롤 위치는 08:00 눈금 글자 위쪽 여백을 확보한다', async () => {
+  const { DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, INITIAL_SCROLL_TOP_MARGIN_PX, initialGridScrollTop, timeToPx } =
+    await import('../../../../lib/flow/task-unit/compute/time-grid');
+  const eightY = timeToPx(DEFAULT_SCROLL_HOUR * 60, DEFAULT_HOUR_PX);
+  assert.equal(eightY, 480);
+  const top = initialGridScrollTop(DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR);
+  assert.equal(top, eightY - INITIAL_SCROLL_TOP_MARGIN_PX);
+  assert.ok(top <= eightY - 12, 'leaves >= 12px clearance above 08:00 line so top: -8px label is never clipped');
+  assert.equal(initialGridScrollTop(DEFAULT_HOUR_PX, 0, 20), 0, 'clamps at 0');
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.match(src, /data-v4-hour-label=\{h\}/);
+  assert.match(src, /el\.scrollTop = initialGridScrollTop\(DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR,/);
+  const html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store: makeStore([]), tasks: [], repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 600,
+  }));
+  assert.ok(html.includes('data-v4-hour-label="8">08:00<'), 'renders data-v4-hour-label="8" for 08:00');
+});

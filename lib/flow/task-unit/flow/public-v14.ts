@@ -545,7 +545,12 @@ export function buildPublicV14Calendar(
   return {
     ...cal,
     datedSteps,
-    omittedNotice: cal.omittedUndated > 0 ? `${cal.omittedUndated}개는 날짜가 없어 빠져요` : null,
+    omittedNotice:
+      draft.steps.length > 0 && cal.eventCount === 0
+        ? '날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요'
+        : cal.omittedUndated > 0
+          ? `${cal.omittedUndated}개는 날짜가 없어 빠져요`
+          : null,
   };
 }
 

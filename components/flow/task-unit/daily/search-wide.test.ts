@@ -398,3 +398,124 @@ test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 
   assert.match(tuTodaySrc, /function go\(target:DailyTarget\)\{[\s\S]*?setPhoneView\('list'\)/, 'go() switches phone timetable back to list');
   assert.match(tuTodaySrc, /if\(inBucket\)setReveal\(/, 'jump() opens collapsed future month bucket via reveal');
 });
+
+test('next14c #6: PC 찾기 완료 메모 도착 행(DayBlock · TodayDoneFold · RepeatRowV4 · PastDays · FolderV2Detail)은 완료 행 제목 아래 그날 완료 메모 한 줄을 함께 보여 준다', async () => {
+  const React = req('react') as typeof import('react');
+  const { renderToStaticMarkup } = req('react-dom/server') as typeof import('react-dom/server');
+  Object.assign(globalThis, { React });
+  const { loadV4Parts, PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+  await loadV4Parts();
+  const { DayBlock } = req('../today/DayBlock') as typeof import('../today/DayBlock');
+  const { TodayDoneFold } = req('../today/TodayDoneFold') as typeof import('../today/TodayDoneFold');
+  const { PastDays } = req('../today/PastDays') as typeof import('../today/PastDays');
+  const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
+  const { buildTaskBlocks } = req('../../../../lib/flow/task-unit/compute/today-window') as typeof import('../../../../lib/flow/task-unit/compute/today-window');
+  const { getBlock } = req('../../../../lib/flow/task-unit/compute/workspace') as typeof import('../../../../lib/flow/task-unit/compute/workspace');
+  const { highlightDailyTarget } = req('./daily-target') as typeof import('./daily-target');
+
+  const donePast = task('d-past', '가스 자가 검침', { do_date: '2026-12-03', status: 'done', done_on: '2026-12-03' });
+  const doneSameTitle = task('d-same', '가스 자가 검침', { do_date: '2026-12-03', status: 'done', done_on: '2026-12-03' });
+  const doneOtherDay = task('d-other', '분리수거', { do_date: '2026-12-03', status: 'done', done_on: '2026-12-03' });
+  const doneToday = task('d-today', '영수증 정리', { do_date: today, status: 'done', done_on: today });
+  const rep = repeat('r-done', '저녁 산책');
+  const repOccPast = occ('r-done', '2026-12-03', { status: 'done', done_on: '2026-12-03', title_snapshot: '저녁 산책' });
+  const repOccToday = occ('r-done', today, { status: 'done', done_on: today, title_snapshot: '저녁 산책' });
+  const allTasks = [donePast, doneSameTitle, doneOtherDay, doneToday];
+  const allNotes: RecordNote[] = [
+    note('task', 'd-past', '2026-12-03', { note: '계량기 숫자 1482 입력 완료' }),
+    note('task', 'd-other', '2026-12-01', { note: '다른 날 중간 진행 메모' }),
+    note('task', 'd-today', today, { feel: 'easy', note: '공원 앞 문구점 영수증' }),
+    note('repeat', 'r-done', '2026-12-03', { note: '한강 공원 30분 걷기' }),
+    note('repeat', 'r-done', today, { note: '동네 한 바퀴 완료' }),
+  ];
+  const byId = new Map(allTasks.map(t => [t.id, t]));
+  const fakeStore = {
+    owner: 'u1', deviceId: 'd1', readOnly: false,
+    subscribe: () => () => {}, subscribeStatus: () => () => {},
+    getTasks: () => allTasks, getTask: (id: string) => byId.get(id),
+    getFolders: () => [], getRepeats: () => [rep], getOccurrences: () => [repOccPast, repOccToday],
+    getDayRecords: () => [], getDayMemos: () => [], getRecordNotes: () => allNotes,
+    getSavedNote: (target: 'task' | 'repeat', id: string, day: string) => {
+      const found = allNotes.find(n => n.target_type === target && n.target_id === id && n.day === day && !n.deleted_at);
+      return { expected: found?.version ?? null, text: found?.fields.note ?? '' };
+    },
+    getTimeBlocks: () => [], getConflicts: () => [], getHeld: () => [],
+    getSyncNotice: () => null, getHasUnsent: () => false, getDayMemoDrafts: () => [],
+    getSettings: () => ({ displayName: 't' }),
+  } as unknown as import('../../../../lib/flow/task-unit/model/store-port').TuStore;
+
+  // 1. Search finds the completion memo and targets the completed task's day.
+  const hit = sheetSearch('1482', { tasks: allTasks, folders: [], repeats: [rep], occurrences: [repOccPast], dayMemos: [], notes: allNotes, today })[0];
+  assert.equal(hit.kind, 'finish');
+  assert.equal(hit.target.id, 'd-past');
+  assert.equal(hit.target.day, '2026-12-03');
+
+  // 2. DayBlock (past day arrival) renders completion memo below d-past only (not d-same or other-day note d-other).
+  const blocks = buildTaskBlocks(allTasks, [], today);
+  const pastHtml = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(DayBlock, {
+      block: getBlock(blocks, 'day', '2026-12-03'), today, store: fakeStore,
+      menu: () => {}, menuBlock: null, childOf: null, memoId: null, onMemoClose: () => {},
+      editing: () => {}, heldIds: new Set(), conflicts: new Map(), showHeld: () => {}, choose: () => {}, moveGroup: () => {},
+    })));
+  assert.ok(pastHtml.includes('data-v4-done-note="d-past">계량기 숫자 1482 입력 완료<'), pastHtml);
+  assert.ok(!pastHtml.includes('data-v4-done-note="d-same"'), 'same-title task without note stays clean');
+  assert.ok(!pastHtml.includes('다른 날 중간 진행 메모'), 'other-day note is not attached to done_on');
+
+  // 3. TodayDoneFold (today arrival) renders completion memo below both done task and done repeat titles.
+  const todayFoldHtml = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(TodayDoneFold, {
+      store: fakeStore, today, hasAnyFolder: false, open: true, onToggle: () => {},
+      entries: [
+        { kind: 'task', key: 'd-today', task: doneToday, folderTitle: null },
+        {
+          kind: 'repeat', key: 'rep|r-done|' + today, folderTitle: null,
+          entry: { repeat: rep, day: today, occurrence: repOccToday, title: '저녁 산책', time: null, status: 'done', percent: 100, unit: 'day', doneIds: [] },
+        },
+      ],
+    })));
+  assert.ok(todayFoldHtml.includes('영수증 정리'));
+  assert.ok(todayFoldHtml.includes('data-v4-done-note="d-today">수월 · 공원 앞 문구점 영수증<'), todayFoldHtml);
+  assert.ok(todayFoldHtml.includes('data-v4-done-note="rep|r-done|' + today + '">동네 한 바퀴 완료<'), todayFoldHtml);
+
+  // 4. RepeatRowV4 (past repeat arrival) renders completion memo below the completed repeat row.
+  const repHtml = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(RepeatRowV4, {
+      store: fakeStore, repeat: rep, day: '2026-12-03', occurrence: repOccPast, today,
+      projected: { repeat: rep, day: '2026-12-03', occurrence: repOccPast, title: '저녁 산책', time: null, status: 'done', percent: 100, unit: 'day', doneIds: [] },
+    })));
+  assert.ok(repHtml.includes('data-v4-done-note="rep|r-done|2026-12-03">한강 공원 30분 걷기<'), repHtml);
+
+  // 5. PastDays ([끝낸 것만] & [모두]) renders completion memo under completed row title.
+  const pastDaysDoneHtml = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(PastDays, {
+      store: fakeStore, tasks: allTasks, today, overdue: 0, openOverdue: () => {},
+      history: new Map(), memos: new Map(), percentOn: () => null, initialMode: 'done',
+    })));
+  assert.ok(pastDaysDoneHtml.includes('data-v4-done-note="d-past">계량기 숫자 1482 입력 완료<'), pastDaysDoneHtml);
+
+  // 6. highlightDailyTarget expands collapsed FolderV2Detail 지난 일 ([data-v14-past-fold]) and highlights [data-v14-task].
+  Object.assign(globalThis, { CSS: { escape: (s: string) => s } });
+  let pastFoldOpen = false;
+  const cls = new Set<string>();
+  const folderTaskEl = {
+    getClientRects: () => (pastFoldOpen ? [{}] : []),
+    closest: () => null,
+    scrollIntoView: () => {},
+    classList: { add: (c: string) => cls.add(c), remove: (c: string) => cls.delete(c) },
+  };
+  const pastFoldBtn = { getClientRects: () => [{}], click: () => { pastFoldOpen = true; } };
+  const folderRoot = {
+    querySelectorAll: (sel: string) => (sel.includes('[data-v14-task="d-undated"]') ? [folderTaskEl] : []),
+    querySelector: (sel: string) => (sel.includes('data-v14-past-fold') && !pastFoldOpen ? pastFoldBtn : null),
+  };
+  const q: (() => void)[] = [];
+  highlightDailyTarget(
+    { kind: 'task', id: 'd-undated', day: null, unit: 'none', folderId: 'f1' },
+    { querySelector: () => folderRoot, body: folderRoot } as unknown as Document,
+    cb => q.push(cb),
+  );
+  while (q.length) q.shift()!();
+  assert.equal(pastFoldOpen, true, 'collapsed folder 지난 일 opened');
+  assert.equal(cls.has('highlight'), true, 'folder past task highlighted');
+});

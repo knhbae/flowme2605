@@ -19,6 +19,8 @@ export const RESIZE_HANDLE_HEIGHT_PX = 8;
 export const DEFAULT_BLOCK_MINUTES = 30;
 export const DEFAULT_HOUR_PX = 60;
 export const DEFAULT_SCROLL_HOUR = 8;
+/** Top clearance above the initial 08:00 line so the 08:00 tick label is never clipped at the top edge (next14c #7, Gemini 3a). */
+export const INITIAL_SCROLL_TOP_MARGIN_PX = 16;
 export const DURATION_CHIPS = ['30분', '1시간', '2시간'] as const;
 export type DurationChip = (typeof DURATION_CHIPS)[number];
 export const RECENT_DURATIONS_STORAGE_KEY = 'flowme:v4:recent-durations:v1';
@@ -46,6 +48,16 @@ const VALID_VIEWS: readonly PcSideView[] = ['day', '3day', 'week', 'month'];
 /** Converts minutes from midnight into vertical pixels on the time grid. */
 export function timeToPx(minutes: number, hourPx = DEFAULT_HOUR_PX, startHour = GRID_START_HOUR): number {
   return ((minutes - startHour * 60) / 60) * hourPx;
+}
+
+/** Initial vertical scrollTop for the time grid so the scroll-hour label sits wholly inside the viewport. */
+export function initialGridScrollTop(
+  hourPx = DEFAULT_HOUR_PX,
+  scrollHour = DEFAULT_SCROLL_HOUR,
+  topMarginPx = INITIAL_SCROLL_TOP_MARGIN_PX,
+  startHour = GRID_START_HOUR,
+): number {
+  return Math.max(0, timeToPx(scrollHour * 60, hourPx, startHour) - Math.max(0, topMarginPx));
 }
 
 /** Converts vertical pixels on the time grid into raw minutes from midnight. */

@@ -282,3 +282,19 @@ test('wiring: the sheet lives in D4Snackbar\'s lazy chunk; the event file has no
   assert.match(src('components/flow/task-unit/today/DayBlock.tsx'), /const AfterTail = v4Part\('AfterTail'\);/);
   assert.match(src('components/flow/task-unit/today/v4-parts.ts'), /export \{ AfterTail \} from '\.\/after\/AfterTail';/);
 });
+
+test("next14c #7: 앞 일 지우기 확인 문구에 '뒤 일은 남고 연결만 풀려요'를 보여 주고, 뒤 일이 없으면 기본 문구를 유지한다", async () => {
+  const { deleteTaskConfirmText } = await import('../../../../../lib/flow/task-unit/model/task-after');
+  const first = task('a', { title: '서류 출력' });
+  const follow = task('b', { title: '서명 받기', own_values: { after: 'a' } });
+  const deletedFollow = task('c', { title: '삭제된 뒤 일', own_values: { after: 'a' }, deleted_at: '2026-12-02T00:00:00Z' });
+  assert.equal(deleteTaskConfirmText([first, follow], 'a'), '이 할 일을 지울까요? 뒤 일은 남고 연결만 풀려요.');
+  assert.equal(deleteTaskConfirmText([first, deletedFollow], 'a'), '이 할 일을 지울까요?');
+  assert.equal(deleteTaskConfirmText([first, follow], 'b'), '이 할 일을 지울까요?');
+
+  const root = path.resolve(__dirname, '../../../../..');
+  const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
+  assert.match(src('components/flow/task-unit/today/TaskDetail.tsx'), /window\.confirm\(deleteTaskConfirmText\(tasks, taskId\)\)/);
+  assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /followersOf\(tasks,id\)\.length>0 && !window\.confirm\(deleteTaskConfirmText\(tasks,id\)\)/);
+  assert.match(src('components/flow/task-unit/today/OngoingSection.tsx'), /followersOf\(liveTasks, t\.id\)\.length > 0 && !window\.confirm\(deleteTaskConfirmText\(liveTasks, t\.id\)\)/);
+});

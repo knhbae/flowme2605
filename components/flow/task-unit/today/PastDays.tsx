@@ -22,6 +22,7 @@ import {
 import { pastPage } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuDayMemo } from '../../../../lib/flow/task-unit/model/stage3';
+import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuDayRecord, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
@@ -273,20 +274,24 @@ export function PastDays({
               onMenu={actions?.openMenu}
               renderAfter={id => {
                 const t = store.getTask(id);
-                if (!t?.parent_id) return null;
-                const p = store.getTask(t.parent_id);
-                if (!p || p.deleted_at) return null;
-                return (
-                  <div className={v4.pastDoneMeta} data-v4-past-sub-parent={p.id}>
-                    {actions?.openDetail ? (
-                      <button type="button" style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }} onClick={() => actions.openDetail(p.id)}>
-                        {subtaskTail(p.title)} ›
-                      </button>
-                    ) : (
-                      <span>{subtaskTail(p.title)}</span>
-                    )}
-                  </div>
-                );
+                const doneNote = t?.status === 'done' ? resolvedDoneNoteLine(store, 'task', id, t.done_on) : null;
+                const p = t?.parent_id ? store.getTask(t.parent_id) : undefined;
+                const liveParent = p && !p.deleted_at ? p : null;
+                if (!doneNote && !liveParent) return null;
+                return <>
+                  {doneNote && <div className={v4.pastDoneMeta} data-v4-done-note={id}>{doneNote}</div>}
+                  {liveParent && (
+                    <div className={v4.pastDoneMeta} data-v4-past-sub-parent={liveParent.id}>
+                      {actions?.openDetail ? (
+                        <button type="button" style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }} onClick={() => actions.openDetail(liveParent.id)}>
+                          {subtaskTail(liveParent.title)} ›
+                        </button>
+                      ) : (
+                        <span>{subtaskTail(liveParent.title)}</span>
+                      )}
+                    </div>
+                  )}
+                </>;
               }}
             />
           </div>
@@ -353,10 +358,14 @@ export function PastDays({
               const id = item.target.kind + ':' + item.target.id + ':' + (item.target.day ?? '');
               const folderTitle = folderTitleOf(item.target.folderId);
               const isRepeat = item.target.kind === 'repeat';
+              const occ = isRepeat ? occurrences.find(o => o.repeat_id === item.target.id && o.day === item.target.day && !o.deleted_at) : undefined;
+              const doneNote = resolvedDoneNoteLine(store, isRepeat ? 'repeat' : 'task', item.target.id, isRepeat ? item.target.day : item.doneDay, occ?.ext);
+              const noteKey = isRepeat ? 'rep|' + item.target.id + '|' + (item.target.day ?? '') : item.target.id;
               return <div key={id} className={v4.pastDoneRow} data-v4-past-done-row={id}>
                 <span className={v4.pastDoneMark} aria-hidden="true"><span>✓</span></span>
                 <button type="button" className={v4.pastDoneBody} onClick={() => openDoneDetail(item)}>
                   <span className={v4.pastDoneTitle}>{item.title}</span>
+                  {doneNote && <span className={v4.pastDoneMeta} data-v4-done-note={noteKey}>{doneNote}</span>}
                   {(folderTitle || isRepeat) && (
                     <span className={v4.pastDoneMeta}>
                       {folderTitle}

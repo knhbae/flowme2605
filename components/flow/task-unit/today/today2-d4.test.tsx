@@ -65,16 +65,16 @@ function probe(today: string, splitOn = true) {
   return out as unknown as ReturnType<typeof useOverdue>;
 }
 
-test('완료 기준 1 (useOverdue): 12/4 오늘 맨 위에서 묻는 일은 밀린 일 칩 수에서 빠지고, 12/5에는 칩에만 있다', () => {
+test('완료 기준 1 (useOverdue): 12/4 오늘 맨 위에서 묻는 일(어제 Flow 단계 포함)은 밀린 일 칩 수에서 빠지고, 12/5에는 칩에만 있다 (next14c #5)', () => {
   const d4 = probe('2026-12-04');
-  assert.deepEqual(d4.ask.map(i => i.id).sort(), ['laundry', 'report']);
+  assert.deepEqual(d4.ask.map(i => i.id).sort(), ['laundry', 'report', 'step'], 'yesterday Flow step joins 어제 못 한 일 with no duplication');
   assert.deepEqual(d4.due.map(i => i.id), ['tax']);
-  assert.deepEqual(d4.items.map(i => i.id), ['step'], 'a Flow folder step stays in 밀린 일');
-  assert.equal(d4.total, 1);
+  assert.deepEqual(d4.items.map(i => i.id), [], 'no duplication with 밀린 일');
+  assert.equal(d4.total, 0);
   const d5 = probe('2026-12-05');
   assert.deepEqual(d5.ask, []);
   assert.deepEqual(d5.items.map(i => i.id).sort(), ['laundry', 'report', 'step']);
-  assert.equal(d5.total, 3, "mockup s1c: '밀린 일' holds the one-off tasks from 12/5 on");
+  assert.equal(d5.total, 3, "mockup s1c: '밀린 일' holds all three tasks from 12/5 on");
   const off = probe('2026-12-04', false);
   assert.equal(off.total, 4, 'split off (not V14 preview): as before');
   assert.deepEqual([off.ask, off.due], [[], []]);

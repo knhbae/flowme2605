@@ -145,11 +145,13 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
     const pick = canPickPast(step, p, anchorDate, today) ? choice.past[step.id] : undefined;
     if (pick?.action === 'omit') return;
     steps++;
-    const applyPast = p.past || pick !== undefined;
+    const origDate = p.movedFrom ?? p.date;
+    const keepOriginal = pick?.action === 'date' && origDate !== null && pick.day === origDate;
+    const applyPast = (p.past || pick !== undefined) && !keepOriginal;
     const done = applyPast && pick?.action === 'done';
     const moved = applyPast && !done;
     if (moved && pick?.action === 'date' && !(isTuDate(pick.day) && pick.day >= today)) fail('invalid');
-    const date = moved ? (pick?.action === 'date' ? pick.day! : today) : done && p.movedFrom ? p.movedFrom : p.date;
+    const date = moved ? (pick?.action === 'date' ? pick.day! : today) : (done || keepOriginal) && p.movedFrom ? p.movedFrom : p.date;
     const link = named.has(anchorKey) ? 'm:' + anchorKey : null;
     const sort = anchors.length + index;
     const offset = isFixed(step) ? 0 : step.when.offset;

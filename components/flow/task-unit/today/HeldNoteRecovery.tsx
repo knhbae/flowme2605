@@ -50,17 +50,26 @@ function NoteConflict({store,command,op,text,locked,setSaving,access}:NoteConfli
       setSaving(false);
     }
   }
+  const primarySave=!!next && next!==text && !changed && valid;
   return <>
-    <strong>먼저 저장된 {w}</strong><p className={styles.heldSource}>{saved.text||'비어 있음'}</p>
-    <strong>내가 보낸 내용</strong><p className={styles.heldSource}>{text||w+' 지우기'}</p>
-    {!locked && !command.previousEpoch && !store.readOnly && (edit ? <>
+    <div className={styles.heldBlock} data-tu-held-block="saved">
+      <strong className={styles.heldLabel}>먼저 저장된 {w}</strong>
+      <p className={styles.heldSource}>{saved.text||'비어 있음'}</p>
+    </div>
+    <div className={styles.heldBlock} data-tu-held-block="mine">
+      <strong className={styles.heldLabel}>내 글</strong>
+      <p className={styles.heldSource}>{text||w+' 지우기'}</p>
+    </div>
+    {!locked && !command.previousEpoch && !store.readOnly && (edit ? <div className={styles.heldEdit}>
       <label>저장할 {w} <textarea value={edit.text} onChange={e=>setEdit({...edit,text:e.target.value})}/></label>
       {!valid && <p role="status">한 줄에 300자까지 저장할 수 있어요.</p>}
-      {changed && <button type="button" onClick={()=>setEdit({...edit,expected:saved.expected})}>새로 저장된 {w} 확인</button>}
-      <button type="button" disabled={changed || !valid} onClick={()=>void save()}>{!next?w+' 지우기':next===text?'이 글로 덮어쓰기':'저장'}</button>
-    </>:<button type="button" disabled={access.busyElsewhere} onClick={()=>void access.open(()=>{
+      <div className={styles.heldActions}>
+        {changed && <button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" onClick={()=>setEdit({...edit,expected:saved.expected})}>새로 저장된 {w} 확인</button>}
+        <button type="button" className={primarySave?styles.heldBtnPrimary:styles.heldBtnSecondary} data-tu-held-btn={primarySave?'primary':'secondary'} disabled={changed || !valid} onClick={()=>void save()}>{!next?w+' 지우기':next===text?'이 글로 덮어쓰기':'저장'}</button>
+      </div>
+    </div>:<div className={styles.heldActions}><button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" disabled={access.busyElsewhere} onClick={()=>void access.open(()=>{
       setMessage('');setEdit({expected:saved.expected,text});
-    }).catch(()=>setMessage(reviewMessage))}>비교하고 수정</button>)}
+    }).catch(()=>setMessage(reviewMessage))}>비교하고 수정</button></div>)}
     {!locked && message && <p role="status">{message}</p>}
   </>;
 }
@@ -85,23 +94,34 @@ export default function HeldNoteRecovery({store,command,text,copy,oldest}:Props)
       });
     } catch {setError('정리하지 못했어요. 가장 오래된 글부터 복사해 주세요.');}
   }
-  return <div className={styles.held}>
-    <strong>{op.kind==='note.undo'?'되돌리지 못한 '+w:'저장 못 한 '+w}</strong> {'day' in op && op.day}
+  return <div className={styles.held} data-tu-held-note="">
+    <div className={styles.heldHead} data-tu-held-head="">
+      <strong>{op.kind==='note.undo'?'되돌리지 못한 '+w:'저장 못 한 '+w}</strong>
+      {'day' in op && <span className={styles.heldDate}>{op.day}</span>}
+    </div>
     {command.copyBeforeDiscard?<><p>최근 10개보다 오래된 글이에요. 가장 오래된 글부터 복사한 뒤 정리할 수 있어요.</p>
-      <p className={styles.heldSource}>{text||w+' 지우기'}</p></>
+      <div className={styles.heldBlock} data-tu-held-block="mine">
+        <strong className={styles.heldLabel}>내 글</strong>
+        <p className={styles.heldSource}>{text||w+' 지우기'}</p>
+      </div></>
       :op.kind==='note.put'||op.kind==='note.delete'?<NoteConflict {...{store,command,op,text,locked,setSaving,access}}/>:
-      <><p className={styles.heldSource}>{text||'빈 '+w}</p>
-        {op.kind==='note.undo' && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
-          onClick={()=>void store.retryHeld(command.cmdId).catch(()=>setError('되돌리기를 다시 보내지 못했어요.'))}>다시 시도</button>}</>}
+      <><div className={styles.heldBlock} data-tu-held-block="mine">
+          <strong className={styles.heldLabel}>내 글</strong>
+          <p className={styles.heldSource}>{text||'빈 '+w}</p>
+        </div>
+        {op.kind==='note.undo' && !command.previousEpoch && !command.superseded?.length && <div className={styles.heldActions}><button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" disabled={store.readOnly}
+          onClick={()=>void store.retryHeld(command.cmdId).catch(()=>setError('되돌리기를 다시 보내지 못했어요.'))}>다시 시도</button></div>}</>}
     {locked && <p role="status" data-tu-held-pending={pendingMode}>{pendingMode==='sending'?'보내는 중이에요':'연결되면 보내요'}</p>}
-    <button type="button" onClick={async()=>{
-      if(!command.copyBeforeDiscard){await copy(text);return;}
-      try{await navigator.clipboard.writeText(text);setCopied(true);}catch{setManual(true);}
-    }}>글로 복사</button>
+    <div className={styles.heldActions}>
+      <button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" onClick={async()=>{
+        if(!command.copyBeforeDiscard){await copy(text);return;}
+        try{await navigator.clipboard.writeText(text);setCopied(true);}catch{setManual(true);}
+      }}>글로 복사</button>
+      {!locked && <button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" disabled={store.readOnly || access.busyElsewhere || !!command.copyBeforeDiscard && (!oldest || !copied)}
+        onClick={()=>void release()}>{command.copyBeforeDiscard?'복사한 원문 정리':'이 변경 버리기'}</button>}
+    </div>
     {manual && <textarea aria-label="복사할 원문" value={text} readOnly autoFocus onFocus={e=>e.target.select()}
       onCopy={e=>{e.clipboardData.setData('text/plain',text);e.preventDefault();setCopied(true);}}/>}
-    {!locked && <button type="button" disabled={store.readOnly || access.busyElsewhere || !!command.copyBeforeDiscard && (!oldest || !copied)}
-      onClick={()=>void release()}>{command.copyBeforeDiscard?'복사한 원문 정리':'이 변경 버리기'}</button>}
     {!locked && error && <p role="status">{error}</p>}
   </div>;
 }

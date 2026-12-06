@@ -753,9 +753,17 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.match(rule('.root .todaySpacer {'), /min-height:\s*32px/);
   assert.match(rule('.root .todaySpacer {'), /max-height:\s*32px/);
   assert.match(rule('.todayDivider {'), /height:\s*1px/);
-  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /color:\s*var\(--v4-ink2\)/);
+  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /color:\s*var\(--v4-ink\)/);
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /padding-block:\s*8px/); // parts rules v1.3: 4px steps
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /min-height:\s*42px/);
+
+  // next14c #4 (Gemini 6b): upcoming title uses primary text color, folder/time metadata above uses secondary muted color and 12px font.
+  assert.match(rule('.timeAbove {'), /font-size:\s*12px/);
+  assert.match(rule('.timeAbove {'), /color:\s*var\(--v4-ink2\)/);
+  assert.match(rule('.root .timeAbove > button {'), /color:\s*var\(--v4-ink2\)/);
+  assert.match(rule('.root .futureSection :global([data-tu-line] [data-v4-skipped] textarea) {'), /color:\s*var\(--v4-ink3\)/);
+  const lineSrc = fs.readFileSync(path.join(__dirname, '../line/TuLine.tsx'), 'utf8');
+  assert.match(lineSrc, /data-v4-skipped=\{preview && row\?\.status === 'skipped' \? '' : undefined\}/);
 
   const d4Css = fs.readFileSync(path.join(__dirname, 'TodayD4.module.css'), 'utf8');
   const d4Rule = (sel: string) => {

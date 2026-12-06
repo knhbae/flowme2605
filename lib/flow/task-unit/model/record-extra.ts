@@ -159,6 +159,35 @@ export function noteFields(row: RecordNote | undefined, legacyExt?: unknown): Tu
   return row ? row.fields : readRecordValuesFromExt(legacyExt);
 }
 
+/**
+ * next14c #6: confirmed completion-day memo line ("수월 · 한 줄" or "한 줄") for a done task/repeat row.
+ * Reads confirmed server notes when `store.getSavedNote` is present so held-only/deleted/other-day notes stay hidden.
+ */
+export function resolvedDoneNoteLine(
+  store: {
+    getRecordNotes?: () => readonly RecordNote[];
+    getDayRecords?: (taskId: string) => readonly { day: string; deleted_at?: string | null; ext?: unknown }[];
+    getSavedNote?: (target: NoteTarget, id: string, day: string) => { text: string };
+  },
+  target: NoteTarget,
+  id: string,
+  day: string | null | undefined,
+  legacyExt?: unknown,
+): string | null {
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const row = typeof store.getRecordNotes === 'function' ? noteAt(store.getRecordNotes(), target, id, day) : undefined;
+  if (typeof store.getSavedNote === 'function') {
+    const saved = store.getSavedNote(target, id, day).text.trim();
+    const feel = row && !row.deleted_at ? row.fields.feel : undefined;
+    return recordNoteLine({ ...(feel ? { feel } : {}), ...(saved ? { note: saved } : {}) });
+  }
+  const ext = legacyExt !== undefined ? legacyExt
+    : target === 'task' && typeof store.getDayRecords === 'function'
+      ? store.getDayRecords(id).find(r => !r.deleted_at && r.day === day)?.ext
+      : undefined;
+  return recordNoteLine(noteFields(row, ext));
+}
+
 /** Earlier unreleased queues sometimes bundled a stale copy of a value with a note.
  * Its intent cannot be reconstructed from the current row. Never replay that snapshot as a value command. */
 export function legacyRecordNote(op: TuOp): string | undefined {

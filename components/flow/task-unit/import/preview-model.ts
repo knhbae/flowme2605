@@ -124,6 +124,8 @@ export type PreviewLine = {
   checked: boolean;
   /** 가져올 때 이미 지난 날짜인지 (기본은 오늘로 미완료; 직접 '끝낸 걸로'를 고른 줄만 done). */
   wasPast?: boolean;
+  /** 지난 일에서 '원래 날짜로'를 고를 때 복원할 원래 계산 날짜 (YYYY-MM-DD). */
+  originalDate?: string | null;
   /** 시작 기간이 지나서 가져올 때 처리 방법을 직접 고를 수 있다. 마감은 남아 있을 수 있다. */
   canPickPast?: boolean;
   /** 지난 줄에 대해 직접 고른 처리 ('done' | 'today' | 'date' | 'omit'). 비면 기본값(오늘로, 미완료). */
@@ -341,10 +343,15 @@ export function formatDemotedSectionsNotice(demoted: readonly PreviewSection[], 
   return `묶음이 ${totalActiveSections}개예요. ${names} ${demoted.length}개는 머리줄로 넣어요.`;
 }
 
-/** 현재 활성(빼지 않은) 줄 목록. */
-export function activeLinesOf(model: Pick<ImportPreviewModel, 'lines' | 'sections'>): PreviewLine[] {
+/** 묶음·줄 ✕로 빼지 않은 줄 목록 ('빼고 넣기'를 고른 지난 일도 선택 변경용으로 포함). */
+export function unremovedLinesOf(model: Pick<ImportPreviewModel, 'lines' | 'sections'>): PreviewLine[] {
   const removedSections = new Set(model.sections.filter((s) => s.removed).map((s) => s.key));
   return model.lines.filter((line) => !line.removed && (!line.sectionKey || !removedSections.has(line.sectionKey)));
+}
+
+/** 현재 활성(빼지 않고, 지난 일 '빼고 넣기'도 아닌) 줄 목록. */
+export function activeLinesOf(model: Pick<ImportPreviewModel, 'lines' | 'sections'>): PreviewLine[] {
+  return unremovedLinesOf(model).filter((line) => line.pastChoice?.action !== 'omit');
 }
 
 /** 활성 줄 수 계산 (줄 목록이 축약된 큰 판에서는 묶음 줄 수 합을 대체로 사용). */
@@ -544,12 +551,17 @@ export function evaluateLimits(
 /** 모델의 limit 필드를 최신 상태로 동기화. */
 export function refreshPreviewModel(model: ImportPreviewModel, nextResolution?: LimitResolution): ImportPreviewModel {
   const resolution = nextResolution ?? model.limit.resolution;
+  const active = activeLinesOf(model);
+  const hasSectionedLines = model.lines.some((l) => l.sectionKey != null);
   let activeSecIndex = 0;
   const sections = model.sections.map((sec) => {
+    const lineCount = hasSectionedLines && !sec.removed
+      ? active.filter((l) => l.sectionKey === sec.key).length
+      : sec.lineCount;
     if (sec.removed) return { ...sec, demotedToHeading: false };
     const demotedToHeading = activeSecIndex >= IMPORT_LIMITS.MAX_SECTIONS;
     activeSecIndex++;
-    return { ...sec, demotedToHeading };
+    return { ...sec, lineCount, demotedToHeading };
   });
   const limit = evaluateLimits({ ...model, sections }, resolution);
   return { ...model, sections, limit };
@@ -784,6 +796,7 @@ export function buildPostImportNotice(summary: PostImportSummary): PostImportNot
  *   있을 때만 그 선택(예: 'done')을 보낸다. 미리 보기에 보인 날짜 그대로 저장된다.
  */
 export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeChoice): TakeChoiceV14 {
+  const unremoved = unremovedLinesOf(model);
   const active = activeLinesOf(model);
   const named = model.milestones.some((ms) => ms.key !== FLOW_FIRST_ANCHOR);
   const anchors: Record<string, string | null> = {};
@@ -791,7 +804,7 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   const droppedSections = model.sections.filter((s) => s.removed).map((s) => s.key);
   const firstAnchor = model.milestones.length ? model.milestones[0].date : baseChoice?.anchor ?? null;
   const past: TakeChoice['past'] = {};
-  for (const line of active) {
+  for (const line of unremoved) {
     const pick = line.pastChoice ?? (line.wasPast ? baseChoice?.past?.[line.id] : undefined);
     if (pick) past[line.id] = pick;
   }
@@ -800,7 +813,7 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   const years = Object.fromEntries(model.fixedDates.filter((fd) => fd.chosen && taken.has(fd.lineId)).map((fd) => [fd.lineId, fd.year]));
   return {
     anchor: firstAnchor,
-    selected: active.map((l) => l.id),
+    selected: unremoved.map((l) => l.id),
     past,
     ...(named ? { anchors } : {}),
     ...(droppedSections.length ? { sections: droppedSections } : {}),
@@ -808,13 +821,6 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   };
 }
 
-/**
- * 한 계산 길 (Codex int-v14 r1 FIX 4): after any change in the sheet, the model is read again from the Flow and the choice
- * that will be sent (fromFlowPublic → placeDraftV14; a Flow without v1.4 keys is the projection, the import's own save
- * path). So a milestone date change recounts every line, the past note and the past picks, and what is saved is what the
- * sheet shows. What the choice does not carry stays as the sheet set it: the folder, ✔ as done, lines taken out one by
- * one, a dropped milestone, a fixed day's year, the limit pick. Returns the model to show and the choice to send.
- */
 export function rereadFlowPreview(
   flow: FlowPublic | FlowPublicV14,
   next: ImportPreviewModel,
@@ -822,7 +828,13 @@ export function rereadFlowPreview(
   options: { anchorName?: string } = {},
   baseChoice?: TakeChoice,
 ): { model: ImportPreviewModel; choice: TakeChoiceV14 } {
-  let read = fromFlowPublic(flow, buildTakeChoiceV14(next, baseChoice), today, {
+  const keepOriginalIds = new Set(
+    next.lines
+      .filter((l) => l.pastChoice?.action === 'date' && !!l.originalDate && l.pastChoice.day === l.originalDate)
+      .map((l) => l.id),
+  );
+  const nextChoice = buildTakeChoiceV14(next, baseChoice);
+  let read = fromFlowPublic(flow, nextChoice, today, {
     ...options, folderName: next.folder.name, folderColor: next.folder.color, folderOptions: next.folderOptions,
   });
   const taken = new Map(next.lines.map((l) => [l.id, !!l.removed]));
@@ -830,7 +842,17 @@ export function rereadFlowPreview(
     ...read,
     folder: next.folder,
     importCheckedAsDone: next.importCheckedAsDone,
-    lines: read.lines.map((l) => (taken.has(l.id) ? { ...l, removed: taken.get(l.id) } : l)),
+    lines: read.lines.map((l) => {
+      let updated = taken.has(l.id) ? { ...l, removed: taken.get(l.id) } : l;
+      if (keepOriginalIds.has(l.id)) {
+        if ((l.wasPast || !!l.pulledToTodayNote) && l.originalDate) {
+          updated = { ...updated, date: l.originalDate, pastChoice: { action: 'date', day: l.originalDate } };
+        } else {
+          updated = { ...updated, pastChoice: undefined };
+        }
+      }
+      return updated;
+    }),
   };
   for (const ms of read.milestones) if (!next.milestones.some((m) => m.key === ms.key)) read = applyDropMilestone(read, ms.key);
   // A picked year is in the choice (years) and placed by the read; one not picked follows rule '라' with the new dates.
@@ -935,9 +957,10 @@ export function fromFlowPublic(
     }
     const stepAnchorKey = step.anchorKey ?? anchorDefs[0].key;
     const eligible = canPickPast(step, p, dates[stepAnchorKey] ?? null, today);
+    const origDate = p.movedFrom ?? p.date;
     const pick = eligible ? choice.past[step.id] : undefined;
     const displayDate = p.past || pick
-      ? (pick?.action === 'done' ? p.movedFrom ?? p.date : pick?.action === 'date' && pick.day ? pick.day : today)
+      ? (pick?.action === 'done' ? origDate : pick?.action === 'date' && pick.day ? pick.day : today)
       : p.date;
     return {
       id: step.id,
@@ -952,6 +975,7 @@ export function fromFlowPublic(
       memoCount: step.description ? 1 : 0,
       checked: false,
       wasPast: p.past,
+      originalDate: origDate,
       canPickPast: eligible,
       ...(pick ? { pastChoice: pick } : {}),
       pulledToTodayNote: p.movedFrom ? MOVED_NOTE(p.movedFrom) : null,

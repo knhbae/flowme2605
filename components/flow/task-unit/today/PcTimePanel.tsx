@@ -8,7 +8,7 @@ import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-inpu
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DAY_MINUTES, DEFAULT_BLOCK_MINUTES,
   DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, dropChoicePosition, exceedsMidnight, FLIP_HOLD_MS, FLIP_REPEAT_MS, FLOW_DRAG_TIP, formatDurationMinutes, gridFlipEdge, formatTimeMinutes, GRID_END_HOUR,
-  GRID_START_HOUR, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
+  GRID_START_HOUR, gridDays, gridRangeLabel, INITIAL_SCROLL_TOP_MARGIN_PX, initialGridScrollTop, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
   recordRecentDuration, REPEAT_DRAG_TIP, REPEAT_DRAG_TIP_NO_RESIZE, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
@@ -449,12 +449,15 @@ export function PcTimePanel({
   }, [fixedNow]);
 
   // Initial scroll to 08:00 once when a time grid view mounts (never triggered by list scroll).
+  // next14c #7 (Gemini 3a): keep top clearance for the 08:00 label's upward overhang (including 150% font scale).
   useLayoutEffect(() => {
     const el = scrollerRef.current;
     if (!el || pref.folded || pref.view === 'month') return;
     if (!scrolledOnce.current) {
       scrolledOnce.current = true;
-      el.scrollTop = timeToPx(DEFAULT_SCROLL_HOUR * 60, DEFAULT_HOUR_PX);
+      const lbl = el.querySelector<HTMLElement>('[data-v4-hour-label="' + DEFAULT_SCROLL_HOUR + '"]');
+      const overhang = lbl ? Math.ceil(Math.max(0, -lbl.offsetTop, lbl.offsetHeight / 2)) + 6 : INITIAL_SCROLL_TOP_MARGIN_PX;
+      el.scrollTop = initialGridScrollTop(DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, Math.max(INITIAL_SCROLL_TOP_MARGIN_PX, overhang));
     }
   }, [pref.folded, pref.view]);
 
@@ -1630,7 +1633,7 @@ export function PcTimePanel({
               return (
                 <div key={h}>
                   <div className={s.hr} style={{ top: y }}>
-                    <span>{String(h).padStart(2, '0')}:00</span>
+                    <span data-v4-hour-label={h}>{String(h).padStart(2, '0')}:00</span>
                   </div>
                   {h < GRID_END_HOUR && (
                     <div className={s.hr + ' ' + s.hrHalf} style={{ top: y + DEFAULT_HOUR_PX / 2 }} />

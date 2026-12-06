@@ -14,6 +14,7 @@ import {
   DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { taskRecordMetaInput } from '../../../../lib/flow/task-unit/compute/record-kind';
+import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/record-extra';
 import { LINK_MARK_LABEL, linkMarkText, taskHasLinks } from '../../../../lib/flow/task-unit/compute/link-mark';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { TuLineList, type LineGroup, type MixedListItem } from '../line/TuLineList';
@@ -234,8 +235,10 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     // Rule A (12/4): flat due rows (이번 주 마감 / 이번 달 마감) show '↳ 위 이름' on a subtask row.
     const flatParent=flat && task?.parent_id ? store.getTask(task.parent_id) : undefined;
     const subParentLabel=flatParent && !flatParent.deleted_at ? subtaskTail(flatParent.title) : null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen && !otherDayLabel && !subParentLabel) return null;
+    const doneNote=task?.status==='done' ? resolvedDoneNoteLine(store,'task',id,task.done_on) : null;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen && !otherDayLabel && !subParentLabel && !doneNote) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
+      {doneNote && <span className={d4.doneNote} data-v4-done-note={id}>{doneNote}</span>}
       {subWhen && <span data-v4-sub-when="">{subWhen}</span>}
       {subParentLabel && (openTaskDetail && flatParent
         ? <button type="button" className={d4.periodTag} data-v4-sub-parent={flatParent.id} onClick={() => openTaskDetail(flatParent.id)}>{subParentLabel} ›</button>

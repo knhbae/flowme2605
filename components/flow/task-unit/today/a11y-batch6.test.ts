@@ -352,3 +352,35 @@ test('6. Dark mode MoveSheet: raised sheet surface, dark time input token, and s
   assert.match(pbCss, /\.week > button\s*\{[^}]*white-space:\s*nowrap;[^}]*word-break:\s*keep-all;/);
   assert.match(pbCss, /\.week > button\s*\{[^}]*font-size:\s*clamp\(/);
 });
+
+test('next14c #7: … 대비 >= 4.5:1 (라이트/다크 모든 바탕) 및 폰 오늘 시간 글자 44×44px 누름 영역(보이는 크기 유지)', () => {
+  const { light, dark } = extractV4Tokens();
+  const surfaces = ['--v4-bg', '--v4-sheet', '--v4-field', '--v4-sheetfield', '--v4-accbg', '--v4-tint'] as const;
+  for (const [themeName, tokens] of [['light', light], ['dark', dark]] as const) {
+    for (const bg of surfaces) {
+      const ratio = contrastRatio(tokens['--v4-more'], tokens[bg]);
+      assert.ok(
+        ratio >= 4.5,
+        `${themeName} --v4-more (${tokens['--v4-more']}) on ${bg} (${tokens[bg]}) contrast ${ratio.toFixed(2)}:1 < 4.5:1`,
+      );
+    }
+  }
+
+  const v4Css = read('components/flow/task-unit/today/TuTodayV4.module.css');
+  const timeBtnRule = /\.root \.timeAbove > button \{([^}]*)\}/.exec(v4Css)?.[1] ?? '';
+  assert.match(timeBtnRule, /min-width:\s*44px/);
+  assert.match(timeBtnRule, /min-height:\s*44px/);
+  assert.match(timeBtnRule, /padding:\s*14px 14px 14px 0/);
+  assert.match(timeBtnRule, /margin:\s*-14px -14px -14px 0/);
+  assert.match(timeBtnRule, /font-size:\s*12px/);
+  assert.match(timeBtnRule, /line-height:\s*16px/);
+
+  const repCss = read('components/flow/task-unit/repeat/RepeatEdit.module.css');
+  const repTimeRule = /\.timeBtn \{([^}]*)\}/.exec(repCss)?.[1] ?? '';
+  assert.match(repTimeRule, /min-width:\s*44px/);
+  assert.match(repTimeRule, /min-height:\s*44px/);
+  assert.match(repTimeRule, /padding:\s*14px 14px 14px 0/);
+  assert.match(repTimeRule, /margin:\s*-14px -14px -14px 0/);
+  assert.match(repTimeRule, /font-size:\s*12px/);
+  assert.match(repTimeRule, /line-height:\s*16px/);
+});

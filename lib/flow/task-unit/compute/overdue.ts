@@ -121,13 +121,13 @@ export function overdueList(rows:readonly TuTask[],today:string,missed:readonly 
  * - 'repeat': a missed repeat occurrence. A repeat is over once its day passes, so it is not 밀린 일 at all: it leaves the
  *   count and the list and shows only on today's quiet '놓친 반복 N ›' line (MissedRepeatsBanner, mockup s1c '밀린 일 2').
  *   Which days count as missed stays planMissedRepeats' rule.
- * - 'quiet': everything else (older one-off tasks, a Flow folder's steps): only in '밀린 일'.
- * A Flow folder's late steps stay in 밀린 일 as before (one card per Flow, its own '전체 미루기').
+ * - 'quiet': everything else (older tasks, 2+ days past without a due date): only in '밀린 일'.
+ * next14c #5 (출처와 상관없이 같은 규칙): a Flow task whose day ended yesterday is asked in '어제 못 한 일' just like a
+ * personal task (and excluded from '밀린 일' on that day so there is no duplication); from the next day it stays in '밀린 일'.
  */
 export type OverdueWay='ask'|'due'|'repeat'|'quiet';
-export function overdueWay(item:Pick<OverdueItem,'kind'|'deadlineLate'|'lateDays'|'due'>,flowFolder=false):OverdueWay {
+export function overdueWay(item:Pick<OverdueItem,'kind'|'deadlineLate'|'lateDays'|'due'>,_flowFolder=false):OverdueWay {
   if(item.kind==='repeat')return 'repeat';
-  if(flowFolder)return 'quiet';
   if(item.deadlineLate)return 'due';
   return !item.due && item.lateDays===1?'ask':'quiet';
 }

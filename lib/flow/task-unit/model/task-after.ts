@@ -31,3 +31,10 @@ export function readAfter(own: unknown): string | null {
 export function followersOf<T extends { id: string; own_values?: unknown; deleted_at: string | null }>(tasks: readonly T[], id: string): T[] {
   return tasks.filter(t => !t.deleted_at && t.id !== id && readAfter(t.own_values) === id);
 }
+
+/** next14c #7: confirmation copy when deleting a task; warns when live following tasks are linked after it. */
+export function deleteTaskConfirmText<T extends { id: string; own_values?: unknown; deleted_at: string | null }>(tasks: readonly T[], id: string): string {
+  return followersOf(tasks, id).length > 0
+    ? '이 할 일을 지울까요? 뒤 일은 남고 연결만 풀려요.'
+    : '이 할 일을 지울까요?';
+}

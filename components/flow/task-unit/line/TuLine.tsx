@@ -347,7 +347,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
     <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton || tagged ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
-      data-v4-done={preview && row?.status === 'done' ? '' : undefined}>
+      data-v4-done={preview && row?.status === 'done' ? '' : undefined}
+      data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
       {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
       {preview ? <div className={v4.titleCol + (timeButton || tagged ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">

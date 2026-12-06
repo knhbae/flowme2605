@@ -145,3 +145,62 @@ test('r2: the head\'s + is a 48px button at the right, never stretched over the 
   assert.match(read('../today/TuTodayV4.module.css'), /\.dh > button \{[^}]*width: 100%/);
   assert.match(css, /\.headSplit > \[data-v4-head-words\] \{[^}]*flex: 1;[^}]*min-width: 0;/);
 });
+
+test('next14c #4 (Gemini 7a): selected today circle keeps --v4-onacc number color over weekday/Saturday pressed rules', () => {
+  const css = read('CalendarV12.module.css');
+  assert.match(css, /\.cells button\[aria-pressed="true"\]:not\(\[data-day-tone\]\):not\(\[aria-current="date"\]\) > b \{ color: var\(--v4-accd\); \}/);
+  assert.match(css, /\.cells button\[aria-pressed="true"\]\[data-day-tone="sat"\]:not\(\[aria-current="date"\]\) > b \{ color: var\(--v4-sat, var\(--fc-indigo\)\); \}/);
+  assert.match(css, /\.cells button\[aria-pressed="true"\]\[aria-current="date"\] > b \{ background: var\(--v4-acc\); color: var\(--v4-onacc\); font-weight: 700; \}/);
+});
+
+test('next14c #4 (Gemini 7b): calendar right list groups folder repeats under folder heads (including repeat-only folders) without duplicates', async () => {
+  const { projectRepeats } = await import('../../../../lib/flow/task-unit/repeat/projection');
+  const { DayBlock } = req('../today/DayBlock') as typeof import('../today/DayBlock');
+  const { RepeatList } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
+  const folder = {
+    id: 'f-read', title: '운동과 독서', color: null, start_date: null, end_date: null,
+    sort_key: 'a', seq: 1, created_at: '', updated_at: '', deleted_at: null,
+  };
+  const repeatA = {
+    id: 'r-book', folder_id: 'f-read', title: '잠들기 전 책 읽기', time: null, memo: null,
+    rule: { freq: 'daily' as const }, start_date: TODAY, ends: { kind: 'none' as const },
+    stopped_on: null, prev_repeat_id: null, checklist: [], goal: null, notify_off: false, origin: null,
+    ext: {}, delete_batch: null, groups: {}, seq: 1, created_at: '', updated_at: '', deleted_at: null,
+  };
+  const repeatB = { ...repeatA, id: 'r-walk', title: '동네 한 바퀴 걷기' };
+  const repeatUnfiled = { ...repeatA, id: 'r-free', folder_id: null, title: '스트레칭' };
+  const repeats = [repeatA, repeatB, repeatUnfiled];
+  const store = {
+    deviceId: 'd1',
+    readOnly: false,
+    subscribe: () => () => {},
+    getTasks: () => [],
+    getTask: () => undefined,
+    getFolders: () => [folder],
+    getRepeats: () => repeats,
+    getOccurrences: () => [],
+    getDayRecords: () => [],
+    getRecordNotes: () => [],
+    getTimeBlocks: () => [],
+    getConflicts: () => [],
+    getHeld: () => [],
+  } as unknown as TuStore;
+  const block = buildTaskBlocks([], [folder]).get('day:' + TODAY) ?? { unit: 'day' as const, date: TODAY, unfiled: [], folders: [] };
+  const projected = projectRepeats(store.getRepeats(), store.getOccurrences(), TODAY, TODAY, TODAY)
+    .filter(r => r.unit === 'day' && !!r.repeat.folder_id);
+  const omitFolders = new Map(projected.map(r => [r.repeat.folder_id!, true]));
+  const html = renderToStaticMarkup(React.createElement(DayBlock, {
+    block, store, today: TODAY, editing: () => {}, menu: () => {}, moveGroup: () => {},
+    heldIds: new Set(), conflicts: new Map(),
+    flowFolders: [folder], flowRepeats: projected,
+    children: React.createElement(RepeatList, { store, from: TODAY, to: TODAY, unit: 'day', omitFolders, today: TODAY }),
+  }));
+  assert.match(html, /data-tu-folder="f-read"[\s\S]*?<h3>운동과 독서<\/h3>/, 'repeat-only folder gets a folder head');
+  assert.equal((html.match(/잠들기 전 책 읽기/g) ?? []).length, 1, 'folder repeat renders once inside its folder');
+  assert.equal((html.match(/동네 한 바퀴 걷기/g) ?? []).length, 1, 'second folder repeat renders once inside its folder');
+  assert.equal((html.match(/스트레칭/g) ?? []).length, 1, 'unfiled repeat renders once in RepeatList');
+  assert.ok(html.indexOf('운동과 독서') < html.indexOf('잠들기 전 책 읽기'), 'folder head precedes its repeats');
+  const todaySrc = read('../today/TuToday.tsx');
+  assert.match(todaySrc, /const calRepeats=tab==='calendar'/, 'TuToday passes calendar folder repeats to DayBlock and omits them from RepeatList');
+  assert.match(todaySrc, /omitFolders=\{calOmit\?\?/);
+});

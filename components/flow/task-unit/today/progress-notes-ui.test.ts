@@ -557,3 +557,82 @@ test('next14 r2: HeldNoteRecovery locks compare-saved cards while pending (onlin
   assert.match(src, /setSaving\(true\);setEdit\(null\);setMessage\(''\);/);
   assert.match(src, /useEffect\(\(\)=>\{if\(locked\)\{setEdit\(null\);setMessage\(''\);\}\},\[locked\]\);/);
 });
+
+test('next14c #2: held note card separates head (title+date), 먼저 저장된 기록 / 내 글 blocks, primary save vs secondary copy/discard, and 400 retrySync sends completion note', async () => {
+  const HeldNoteRecovery = (req('./HeldNoteRecovery') as typeof import('./HeldNoteRecovery')).default;
+  const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+  const { finishNoteOp } = req('../../../../lib/flow/task-unit/compute/finish-prompt') as typeof import('../../../../lib/flow/task-unit/compute/finish-prompt');
+  const { TuMemoryBackend } = req('../../../../lib/flow/task-unit/server/memory-backend') as typeof import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = req('../../../../lib/flow/task-unit/store/create-store') as typeof import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = req('../../../../lib/flow/task-unit/store/idb') as typeof import('../../../../lib/flow/task-unit/store/idb');
+
+  const tid = newTaskId();
+  const noteOp: Extract<TuOp, { kind: 'note.put' }> = {
+    kind: 'note.put', id: tid, opId: newOpId(), at: CLOCK, target: 'task', day: TODAY, expected: null,
+    values: { note: '완료 뒤 남긴 한 줄' },
+  };
+  const cmd = { cmdId: 'cmd-held-2', ops: [noteOp], reason: 'shape', heldAt: CLOCK };
+  const storeMock = {
+    ...makeMockStore({}),
+    subscribeStatus: () => () => {},
+    getStatus: () => ({ state: 'failed' as const, count: 1, stopped: 'invalid' as const }),
+    getSavedNote: () => ({ expected: 'op-old', text: '기존 저장 글' }),
+    getHeld: () => [cmd],
+    heldNoteState: () => null,
+    resolveHeldNote: async () => {},
+    discardHeld: async () => {},
+  } as unknown as TuStore;
+
+  const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(HeldNoteRecovery, { store: storeMock, command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false })));
+  assert.match(html, /data-tu-held-head=""><strong>저장 못 한 기록<\/strong><span[^>]*>2026-11-26<\/span><\/div>/);
+  assert.match(html, /data-tu-held-block="saved"><strong[^>]*>먼저 저장된 기록<\/strong><p[^>]*>기존 저장 글<\/p><\/div>/);
+  assert.match(html, /data-tu-held-block="mine"><strong[^>]*>내 글<\/strong><p[^>]*>완료 뒤 남긴 한 줄<\/p><\/div>/);
+  assert.doesNotMatch(html, /data-tu-held-btn="primary"/, 'no filled primary button outside valid compare save');
+  assert.match(html, /data-tu-held-btn="secondary"[^>]*>글로 복사<\/button>/);
+  assert.match(html, /data-tu-held-btn="secondary"[^>]*>이 변경 버리기<\/button>/);
+  const src = fs.readFileSync(path.join(__dirname, 'HeldNoteRecovery.tsx'), 'utf8');
+  assert.match(src, /const primarySave=!!next && next!==text && !changed && valid;/);
+  assert.match(src, /className=\{primarySave\?styles\.heldBtnPrimary:styles\.heldBtnSecondary\}/);
+  const css = fs.readFileSync(path.join(__dirname, 'TuToday.module.css'), 'utf8');
+  assert.match(css, /\.sheet button\.heldBtnPrimary \{[^}]*background: var\(--v4-acc/);
+  assert.match(css, /\.sheet button\.heldBtnSecondary \{[^}]*border: 1px solid var\(--flowme-border\)/);
+
+  // End-to-end 400 -> compare/save -> 기다리는 변경 다시 보내기 (retrySync) sends the completion note.
+  const owner = 'neon-held-note-400';
+  const server = new TuMemoryBackend([owner], () => CLOCK);
+  let refuse = false;
+  const storageMap = new Map<string, string>();
+  const live = await createTuStore({
+    owner,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    database: memoryDatabase({ durable: true }),
+    storage: { getItem: k => storageMap.get(k) ?? null, setItem: (k, v) => { storageMap.set(k, v); }, removeItem: k => { storageMap.delete(k); } },
+    transport: async req => refuse && req.kind === 'apply' ? { ok: false, reason: 'invalid' } : server.handle(owner, req),
+    autoSync: false, now: () => CLOCK, online: () => true, wait: async () => {},
+  });
+  try {
+    const taskId = newTaskId();
+    await live.putTask(taskId, { do_unit: 'day', do_date: TODAY, do_time: null, folder_id: null, parent_id: null, sort_key: 'K', title: '장보기' });
+    await live.setDone(taskId, true, TODAY);
+    await live.flush();
+    refuse = true;
+    const op = finishNoteOp(live.getRecordNotes(), taskId, TODAY, { note: '원래 완료 메모' }, { writeNotes: true })!;
+    await live.commitOps([op]);
+    await live.flush();
+    assert.equal(live.getStatus().stopped, 'invalid');
+    assert.equal(live.getHeld().length, 1);
+    const heldCmd = live.getHeld()[0];
+    // Compare & edit queues the edited completion note while stopped.
+    await live.resolveHeldNote(heldCmd.cmdId, { expected: null, text: '수정한 완료 메모', confirmed: false });
+    assert.equal(live.heldNoteState?.(heldCmd.cmdId), 'waiting');
+    // '기다리는 변경 다시 보내기' -> store.retrySync() clears stop and sends the queued completion note.
+    refuse = false;
+    await live.retrySync();
+    assert.equal(live.getHeld().length, 0);
+    assert.equal(live.getSavedNote('task', taskId, TODAY).text, '수정한 완료 메모');
+    assert.equal(live.getStatus().state, 'saved');
+  } finally {
+    live.close();
+  }
+});

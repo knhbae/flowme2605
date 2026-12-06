@@ -577,3 +577,56 @@ test('첫 로드(TuApp, v4-parts) 정적 import 그래프 불변 · 기기 전�
   assert.match(css, /\.msClearBtn\s*\{[^}]*min-height:\s*44px/);
   assert.match(css, /\.btn\s*\{[^}]*min-height:\s*44px/);
 });
+
+test('next14c #5: 받는 화면 달력 파일이 날짜 없는 반복만 있어 0개면 안내 문구를 보여 준다', () => {
+  const undatedRepeatV14: FlowDraftV14 = {
+    title: '매일 루틴',
+    summary: '',
+    authorLabel: '',
+    source: { kind: 'mine', label: '', url: '' },
+    anchor: 'first',
+    anchors: [{ key: 'm1', label: '시작일' }],
+    steps: [
+      {
+        id: 'rep-1',
+        title: '아침 스트레칭',
+        description: '',
+        completion: '',
+        sourceUrl: '',
+        caution: '',
+        when: { unit: 'day', offset: 0 },
+        anchorKey: 'm1',
+        time: null,
+        dueOffset: null,
+        subchecks: [],
+        repeat: { rule: { freq: 'daily' }, untilOffset: null, count: null },
+      },
+    ],
+  };
+  const cal = buildPublicV14Calendar(undatedRepeatV14, { m1: null }, TODAY);
+  assert.equal(cal.eventCount, 0);
+  assert.equal(cal.omittedNotice, '날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요');
+  const html = renderV14({ flow: undatedRepeatV14, today: TODAY });
+  assert.ok(html.includes('날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요'));
+  assert.match(html, /disabled=""[^>]*data-v14-ics-btn=""/);
+
+  // Classic OutputPreview (undated repeat-only Flow) and PublicPlanPage ics sheet also explain 0 calendar events with the same copy.
+  const { OutputPreview } = req('./PublicFlowPage') as typeof import('./PublicFlowPage');
+  const classicFlow: FlowPublic = {
+    flowId: FLOW_ID, versionId: VERSION_ID, number: 1, publishedAt: '2026-12-04T00:00:00Z',
+    title: '매일 루틴', summary: '', authorLabel: '', anchor: 'first', source: { kind: 'mine', label: '', url: '' },
+    steps: [{
+      id: 'rep-1', title: '아침 스트레칭', description: '', completion: '', sourceUrl: '', caution: '',
+      when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [],
+      repeat: { rule: { freq: 'daily' }, untilOffset: null, count: null },
+    }],
+  };
+  const outHtml = renderToStaticMarkup(React.createElement(OutputPreview, {
+    format: 'calendar', flow: classicFlow, choice: { anchor: TODAY, selected: ['rep-1'], past: {} }, today: TODAY, back: () => {},
+  })).replace(/<!-- -->/g, '');
+  assert.ok(outHtml.includes('일정 0개'));
+  assert.ok(outHtml.includes('날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요'));
+
+  const planPageSrc = fs.readFileSync(path.join(__dirname, 'PublicPlanPage.tsx'), 'utf8');
+  assert.match(planPageSrc, /!model\.calendarCount && <p[^>]*data-public-ics-empty="">날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요<\/p>/);
+});

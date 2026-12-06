@@ -6,7 +6,7 @@
   --v4-bg: #ffffff; --v4-ink: #141417; --v4-ink2: #5b5c66; --v4-ink3: #666770; --v4-ink-dim: #666770; --v4-ink-off: #a9a9b2;
   --v4-acc: #17171c; --v4-accd: #24242c; --v4-accbg: #efeff2; --v4-tint: #f3f3f5; --v4-onacc: #ffffff; --v4-sel-line: #17171c;
   --v4-flow: #2a55dc; --v4-flow-ink: #2146c2; --v4-flow-bg: #e8edfd;
-  --v4-line: #dfdfe3; --v4-field: #f3f3f5; --v4-pill: #f3f3f5; --v4-cbb: #82828d; --v4-more: #82828d; --v4-press: #f0f0f2;
+  --v4-line: #dfdfe3; --v4-field: #f3f3f5; --v4-pill: #f3f3f5; --v4-cbb: #82828d; --v4-more: #666770; --v4-press: #f0f0f2;
   --v4-late: #77591a; --v4-latebg: #f4ecd9; --v4-red: #c0261a; --v4-now: #c0261a; --v4-redbg: #fce8e5; --v4-sat: #245e9a; --v4-sun: #a2383d;
   --v4-shadow: rgb(20 20 23 / 12%); --v4-sheet: #ffffff; --v4-sheetfield: #ececef; --v4-scrim: rgb(20 20 23 / 32%);
   --v4-toast: #141417; --v4-on-toast: #ffffff; --v4-toast-acc: #a6bbff; --v4-focus: #24242c;
@@ -28,7 +28,7 @@
     --v4-bg: #0f0f12; --v4-ink: #ededf0; --v4-ink2: #a9a9b3; --v4-ink3: #90909a; --v4-ink-dim: #90909a; --v4-ink-off: #5d5d66;
     --v4-acc: #ededf0; --v4-accd: #e3e3e8; --v4-accbg: #2a2a31; --v4-tint: #1b1b21; --v4-onacc: #111114; --v4-sel-line: #ededf0;
     --v4-flow: #7b9bff; --v4-flow-ink: #a6bbff; --v4-flow-bg: #1c2340;
-    --v4-line: #2d2d34; --v4-field: #1b1b21; --v4-pill: #1b1b21; --v4-cbb: #73737e; --v4-more: #73737e; --v4-press: #222228;
+    --v4-line: #2d2d34; --v4-field: #1b1b21; --v4-pill: #1b1b21; --v4-cbb: #73737e; --v4-more: #90909a; --v4-press: #222228;
     --v4-late: #e5b866; --v4-latebg: #322917; --v4-red: #ff8a7a; --v4-now: #e06c65; --v4-redbg: #3a1c19; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
     --v4-shadow: rgb(0 0 0 / 45%); --v4-sheet: #19191e; --v4-sheetfield: #26262d; --v4-scrim: rgb(0 0 0 / 55%);
     --v4-toast: #ededf0; --v4-on-toast: #0f0f12; --v4-toast-acc: #2146c2; --v4-focus: #e3e3e8;
@@ -422,9 +422,9 @@
   grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .titleCol { display: flex; flex-direction: column; min-width: 0; }
 .titleColTimed { padding-top: 8px; }
-.timeAbove { display: flex; align-items: center; min-height: 16px; line-height: 16px; margin-bottom: 1px; }
-.root .timeAbove > button { min-height: 0; padding: 0; background: none; border: 0; font-size: 12px; line-height: 16px;
-  font-variant-numeric: tabular-nums; color: var(--v4-ink-dim); white-space: nowrap; text-align: start; cursor: pointer; }
+.timeAbove { display: flex; align-items: center; min-height: 16px; font-size: 12px; line-height: 16px; color: var(--v4-ink2); margin-bottom: 1px; }
+.root .timeAbove > button { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 14px 14px 14px 0; margin: -14px -14px -14px 0; background: none; border: 0; font-size: 12px; line-height: 16px;
+  font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
 .mainTimed > button:first-child,
@@ -765,12 +765,13 @@
 .root .todayWriteSpacer:active { background: var(--v4-press); }
 .todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .futureRow { display: contents; }
-.root .futureSection :global([data-tu-line] textarea) { color: var(--v4-ink2); padding-block: 8px; min-height: 42px; }
+.root .futureSection :global([data-tu-line] textarea) { color: var(--v4-ink); padding-block: 8px; min-height: 42px; }
 .root .futureSection :global([data-tu-line]) .titleColTimed { padding-top: 8px; }
 .root .futureSection :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 30px; }
 .root .futureSection :global([data-tu-line] textarea:focus) { color: var(--v4-ink); }
 .root .futureSection :global([data-tu-line] button[aria-pressed="true"] + textarea),
-.root .futureSection :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx); }
+.root .futureSection :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx, var(--v4-ink3)); }
+.root .futureSection :global([data-tu-line] [data-v4-skipped] textarea) { color: var(--v4-ink3); }
 .root .futureSection :global([data-tu-line] button[aria-label="끝냄"]),
 .root .futureSection :global([data-tu-line] button[aria-label="끝냄 취소"]),
 .root .futureSection :global([data-tu-line] [data-tu-handle]) { min-height: 44px; }
@@ -1001,8 +1002,8 @@
 .root:has(:global([data-v4-tt-body])):has(:global([data-v4-finish-bar])):not(:has(:global([data-v4-snack]))) .fab5 { display: none; }
 /* The keyboard is up while a line is written: + steps aside (부품 규칙 5). */
 .root:has(textarea:focus, input:focus) .fab5 { display: none; }
-/* A repeat or pause sheet is open (portalled to body): + steps aside too. */
-:global(body:has([data-v4-repeat-sheet], [data-v4-repeat-pause-sheet])) .root .fab5 { display: none; }
+/* An open overlay (repeat/pause sheet, folder finder, detail, repeat history, save sheet): + steps aside too. */
+:global(body:has([data-v4-repeat-sheet], [data-v4-repeat-pause-sheet], [data-folder-find-layer], [data-v4-detail-page], [data-v4-repeat-history], [data-tu-save-sheet])) .root .fab5 { display: none; }
 /* 끝낼 때 보상감: the check circle fills cobalt, pops for 0.4s and its ring spreads (reduce motion: no movement). */
 .root :global(button[data-v4-pop]) { animation: v5pop .4s ease-out; }
 @keyframes v5pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 var(--v4-flow-bg); } 45% { transform: scale(1.18); } 100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; } }

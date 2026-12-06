@@ -17,7 +17,7 @@ export function dailyTargetSelector(target: DailyTarget): string {
 
 function doneItemSelector(target: DailyTarget): string {
   const key = CSS.escape(target.id);
-  if (target.kind === 'task') return '[data-v4-done-item="' + key + '"],[data-v4-done-item="task:' + key + '"]';
+  if (target.kind === 'task') return '[data-v4-done-item="' + key + '"],[data-v4-done-item="task:' + key + '"],[data-v14-task="' + key + '"]';
   if (target.kind === 'repeat' && target.day) return '[data-v4-done-item="rep|' + key + '|' + CSS.escape(target.day) + '"]';
   return '';
 }
@@ -48,6 +48,7 @@ export function highlightDailyTarget(
       target.unit === 'day' && target.day ? el.closest('[data-tu-day]')?.getAttribute('data-tu-day') === target.day :
       target.unit !== 'none' ? el.closest('[data-tu-block]')?.getAttribute('data-tu-block') === target.unit : false) ?? matches[0];
     if (!element) {
+      if (target.kind === 'task') clickOnce(root, '[data-v14-past-fold][aria-expanded="false"]');
       if (target.day && target.unit === 'day') {
         const month = target.day.slice(0, 7) + '-01';
         clickOnce(root, '[data-v4-bucket-toggle="' + month + '"][aria-expanded="false"]');

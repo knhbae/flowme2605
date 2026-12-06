@@ -120,16 +120,22 @@
   white-space: nowrap;
 }
 .timeBtn {
-  min-height: 0;
-  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 14px 14px 14px 0;
+  margin: -14px -14px -14px 0;
   border: 0;
   background: none;
-  color: var(--v4-ink-dim);
+  color: var(--v4-ink2);
   font: inherit;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   line-height: 16px;
   white-space: nowrap;
+  text-align: start;
   cursor: pointer;
 }
 .recordMeta {

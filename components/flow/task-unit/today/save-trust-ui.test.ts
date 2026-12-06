@@ -12,7 +12,7 @@ import { promoteActionLabel, promoteAppliedNotice, promoteFields } from '../../.
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 const req = createRequire(__filename); req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
-const { SaveBadge } = req('./SaveBadge') as typeof import('./SaveBadge');
+const { SaveBadge, SaveSheet } = req('./SaveBadge') as typeof import('./SaveBadge');
 const { ConflictPick } = req('./ConflictPick') as typeof import('./ConflictPick');
 const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT, NOTIFY_ONLY_MORNING } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
@@ -41,8 +41,10 @@ test('L1 P1: 저장 상태 lists each open conflict by task and field with 남�
   // TuToday closes the sheet and opens that conflict's window.
   const today = src('TuToday.tsx');
   assert.ok(today.includes('const chooseConflict=(id:string)=>{setSaveOpen(false);setConflictId(id);};'));
-  // today v5: the phone 오늘 top has its own SaveBadge too.
-  assert.equal(today.split('choose={chooseConflict}/>').length - 1, 4);
+  // today v5 + next14c #1: all 4 headers render SaveBadge with inlineSheet={false}; one shared SaveSheet sits at the common modal location outside <header> with choose={chooseConflict}.
+  assert.equal(today.split('<SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} inlineSheet={false}/>').length - 1, 4);
+  assert.equal(today.split('<SaveSheet store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/>').length - 1, 1);
+  assert.ok(today.indexOf('<SaveSheet store={store}') > today.lastIndexOf('</header>'), 'SaveSheet is outside every z-index 4 header');
 });
 
 test('1회차 2절 1: after a 503 the note written on this device shows in 저장 상태 and can be copied', () => {
@@ -153,4 +155,19 @@ test('Codex r2: screens with their own undo drop a refused step and never take b
   assert.ok(src('../line/LineV21.tsx').includes('!(made.opId && store.isRejected?.([made.opId]))'));
   assert.ok(src('../line/FolderPicker.tsx').includes("track: [op.id], action: { label: '되돌리기'"));
   assert.ok(src('FinishBar.tsx').includes("{!store.readOnly && phase !== 'failed' && <button type=\"button\" className={s.undo}"));
+});
+
+test('next14c #1: SaveSheet lives outside <header> and phone + hides while detail, save sheet, folder finder, or repeat history is open', () => {
+  const badgeOnly = renderToStaticMarkup(React.createElement(SaveBadge, { store: fakeStore(), open: true, setOpen: () => {}, inlineSheet: false }));
+  assert.ok(!badgeOnly.includes('data-tu-save-sheet'), 'inlineSheet={false} keeps the sheet out of the header');
+  const modalHtml = renderToStaticMarkup(React.createElement(SaveSheet, { store: fakeStore(), open: true, setOpen: () => {}, choose: () => {} }));
+  assert.match(modalHtml, /data-tu-save-sheet=""/);
+  assert.match(modalHtml, /role="dialog" aria-modal="true" aria-label="저장 상태"/);
+  const closedHtml = renderToStaticMarkup(React.createElement(SaveSheet, { store: fakeStore(), open: false, setOpen: () => {}, choose: () => {} }));
+  assert.equal(closedHtml, '');
+  const today = src('TuToday.tsx');
+  assert.match(today, /const fabHidden=!!activeDetail \|\| saveOpen \|\| actions\.modal \|\| settings \|\| !!sheet \|\| topMenu \|\| !!folderMove \|\| !!conflict \|\| panel==='overdue';/);
+  assert.match(today, /\{preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className=\{v4\.fab5\}/);
+  const css = src('TuTodayV4.module.css');
+  assert.match(css, /:global\(body:has\([^)]*\[data-folder-find-layer\][^)]*\[data-v4-detail-page\][^)]*\[data-v4-repeat-history\][^)]*\[data-tu-save-sheet\][^)]*\)\) \.root \.fab5 \{ display: none; \}/);
 });

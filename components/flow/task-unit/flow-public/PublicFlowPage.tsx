@@ -46,6 +46,7 @@ export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'
   }
   return <section><h2>{format==='memo'?'메모 미리 보기':'캘린더 미리 보기'}</h2>
     {calendar?<><p>일정 {calendar.eventCount}개{calendar.omittedUndated?' · 날짜가 없어 제외한 일 '+calendar.omittedUndated+'개':''}</p>
+      {!calendar.eventCount && <p data-public-ics-empty="">날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요</p>}
       {calendar.spans.map(s=><label key={s.id}><input type="checkbox" checked={!omitted.includes(s.id)} onChange={e=>{
         setOmitted(e.target.checked?omitted.filter(id=>id!==s.id):[...omitted,s.id]);setResult('');
       }}/>{s.from} ~ {s.to} · {s.title} 넣기</label>)}

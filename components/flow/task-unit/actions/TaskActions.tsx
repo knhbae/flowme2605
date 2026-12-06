@@ -33,6 +33,7 @@ import { useSendPhase } from '../today/use-send-phase';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
 import { deleteWithSubsText, liveSubCount, openSubIds } from '../../../../lib/flow/task-unit/actions/parent-done';
+import { deleteTaskConfirmText, followersOf } from '../../../../lib/flow/task-unit/model/task-after';
 import { parentDoneSnack, SWIPE_DONE_TEXT, swipeDoneSnack } from './parent-done-snack';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { ownSubsLeft, readDragId, staysNote } from '../../../../lib/flow/task-unit/actions/drag-ids';
@@ -226,7 +227,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     // 12/4 rule A (mockup s7): preview accounts see what changes first (FolderConvertSheet); the button runs the same command.
     if(action==='folder'){if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,task),'폴더로 만들었습니다.');return;}
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
-    if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),deletedText(id));
+    if(action==='delete'){
+      if(followersOf(tasks,id).length>0 && !window.confirm(deleteTaskConfirmText(tasks,id)))return;
+      void run(()=>batchTasks(store,[id],'delete'),deletedText(id));
+    }
   }
   // F6 (mockup flow-task-send-v2 ①, 기획 §4–5): offered for a top task with live 하위 할 일 (preview accounts, V14_UI, Flow
   // access); never for a 하위 할 일 or a task made from a repeat (반복 보내기 is hidden in the first version).

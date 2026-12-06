@@ -310,7 +310,7 @@ test('2. 시간 위치(미리보기): 제목 위 작은 회색 라벨, 제목 �
   assert.match(titleColRule, /flex-direction:\s*column/);
   const timeBtnRule = v4Css.slice(v4Css.indexOf('.root .timeAbove > button {'), v4Css.indexOf('}', v4Css.indexOf('.root .timeAbove > button {')) + 1);
   assert.match(timeBtnRule, /font-size:\s*12px/);
-  assert.match(timeBtnRule, /color:\s*var\(--v4-ink-dim\)/);
+  assert.match(timeBtnRule, /color:\s*var\(--v4-ink2\)/);
 
   // PC time grid blocks stay untouched (never use data-v4-time-above)
   const pcSrc = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
