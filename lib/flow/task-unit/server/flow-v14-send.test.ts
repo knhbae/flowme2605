@@ -5,7 +5,7 @@ import test from 'node:test';
 import { folderToFlowV14, type FolderToFlowInput } from '../flow/folder-to-flow';
 import { placeDraftV14 } from '../flow/place-v14';
 import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../flow/types';
-import { buildTakeChoiceV14, fromFlowPublic } from '../../../../components/flow/task-unit/import/preview-model';
+import { buildTakeChoiceV14, fromFlowPublic, rereadFlowPreview } from '../../../../components/flow/task-unit/import/preview-model';
 import type { FlowState } from '../flow/api';
 import { newFolderId, newOpId } from '../model/ids';
 import { createFlowHandler, memoryFlow } from './flow-handler';
@@ -344,6 +344,23 @@ test('next14 #1: F4 open period (11/27~12/28 on 12/01) imports open with origina
   const repOpen = snapOpen.repeats.find(r => r.folder_id === tookOpen.folderId)!;
   assert.equal(repOpen.start_date, '2026-12-01');
   assert.equal(snapOpen.occurrences.filter(o => o.repeat_id === repOpen.id).length, 0);
+
+  // Both 11/27 starts offer a choice while their 12/28 deadline is still ahead.
+  const dueRows = previewOpen.lines.filter(line => line.id === 'step-shot' || line.id === 'step-reg');
+  assert.equal(dueRows.length, 2);
+  assert.ok(dueRows.every(line => line.canPickPast && !line.wasPast && !line.pastChoice));
+  const selected = rereadFlowPreview(pubFlow, { ...previewOpen, lines: previewOpen.lines.map(line =>
+    line.id === 'step-shot' ? { ...line, pastChoice: { action: 'done' } } : line) }, '2026-12-01', {}, baseChoice);
+  assert.deepEqual(selected.choice.past, { 'step-shot': { action: 'done' } });
+  const tookOne = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: selected.choice, folderName: '아기 맞이 접종 완료', today: '2026-12-01' });
+  const pair = backend.flowSnapshot(owner).tasks.filter(t => t.folder_id === tookOne.folderId && ['1차 접종 2가지', '출생신고'].includes(t.title));
+  assert.deepEqual(pair.map(row => [row.title, row.status, row.percent, row.done_on, row.do_date, row.due_date]), [
+    ['1차 접종 2가지', 'done', 100, '2026-11-27', '2026-11-27', '2026-12-28'],
+    ['출생신고', 'open', 0, null, '2026-11-27', '2026-12-28'],
+  ]);
+  const reset = rereadFlowPreview(pubFlow, { ...selected.model, lines: selected.model.lines.map(line =>
+    line.id === 'step-shot' ? { ...line, pastChoice: undefined } : line) }, '2026-12-01', {}, selected.choice);
+  assert.deepEqual(reset.choice.past, {});
 
   // 2. 2026-12-28 (due day): still open with 11/27~12/28 and both links
   const previewDueDay = fromFlowPublic(pubFlow, baseChoice, '2026-12-28');

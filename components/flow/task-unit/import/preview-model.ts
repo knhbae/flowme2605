@@ -124,6 +124,8 @@ export type PreviewLine = {
   checked: boolean;
   /** 가져올 때 이미 지난 날짜인지 (기본은 오늘로 미완료; 직접 '끝낸 걸로'를 고른 줄만 done). */
   wasPast?: boolean;
+  /** 시작 기간이 지나서 가져올 때 처리 방법을 직접 고를 수 있다. 마감은 남아 있을 수 있다. */
+  canPickPast?: boolean;
   /** 지난 줄에 대해 직접 고른 처리 ('done' | 'today' | 'date' | 'omit'). 비면 기본값(오늘로, 미완료). */
   pastChoice?: PastChoice;
   /** 기간 시작이 지나 오늘로 당겨졌을 때의 안내 (예: '시작 11/20이 지나서 오늘로 넣어요'). */
@@ -931,7 +933,8 @@ export function fromFlowPublic(
         ...(choice.years && Object.hasOwn(choice.years, step.id) ? { chosen: true } : {}),
       });
     }
-    const pick = canPickPast(step, p, dates[step.anchorKey ?? anchorDefs[0].key] ?? null, today) ? choice.past[step.id] : undefined;
+    const eligible = canPickPast(step, p, dates[step.anchorKey ?? anchorDefs[0].key] ?? null, today);
+    const pick = eligible ? choice.past[step.id] : undefined;
     const displayDate = p.past || pick
       ? (pick?.action === 'done' ? p.movedFrom ?? p.date : pick?.action === 'date' && pick.day ? pick.day : today)
       : p.date;
@@ -948,6 +951,7 @@ export function fromFlowPublic(
       memoCount: step.description ? 1 : 0,
       checked: false,
       wasPast: p.past,
+      canPickPast: eligible,
       ...(pick ? { pastChoice: pick } : {}),
       pulledToTodayNote: p.movedFrom ? MOVED_NOTE(p.movedFrom) : null,
       removed: !selectedSet.has(step.id),

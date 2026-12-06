@@ -60,7 +60,7 @@ export function FlowImportSheet({
   const shownSections = activeSections.slice(0, IMPORT_LIMITS.MAX_SECTIONS);
   const demotedNotice = formatDemotedSectionsNotice(model.limit.demotedSections, activeSections.length);
   const activeLines = activeLinesOf(model);
-  const pastLines = model.mode === 'flow' ? activeLines.filter(line => line.wasPast || line.pastChoice) : [];
+  const pastLines = model.mode === 'flow' ? activeLines.filter(line => line.canPickPast || line.wasPast) : [];
   const checkedCount = activeLines.filter((l) => l.checked).length;
   const activeSkipped = model.skippedLines.filter((s) => !s.restored);
   const activeMemo = model.memoLines.filter((m) => !m.promoted);
@@ -284,21 +284,26 @@ export function FlowImportSheet({
         </>
       )}
 
-      {pastLines.map(line => (
-        <label key={line.id} className="tuImp14-ln">
-          <span className="tuImp14-ln-n">{line.title}</span>
-          <select aria-label={line.title + ' 지난 일 처리'} value={line.pastChoice?.action ?? 'today'}
-            onChange={e => {
-              const action = e.target.value === 'done' ? 'done' : 'today';
-              onChange({ ...model, lines: model.lines.map(l => l.id === line.id ? { ...l, pastChoice: { action } } : l) });
-            }}>
-            <option value="today">오늘로</option>
-            <option value="done">끝낸 걸로 넣기</option>
-            {line.pastChoice?.action === 'date' && <option value="date">{line.pastChoice.day}</option>}
-            {line.pastChoice?.action === 'omit' && <option value="omit">빼고 넣기</option>}
-          </select>
-        </label>
-      ))}
+      {pastLines.map(line => {
+        const keepDate = !line.wasPast && !line.pulledToTodayNote;
+        return (
+          <label key={line.id} className="tuImp14-ln">
+            <span className="tuImp14-ln-n">{line.title}</span>
+            <select aria-label={line.title + ' 지난 일 처리'} value={line.pastChoice?.action ?? (keepDate ? 'original' : 'today')}
+              onChange={e => {
+                const value = e.target.value;
+                const pastChoice: typeof line.pastChoice = value === 'done' || value === 'today' ? { action: value } : undefined;
+                onChange({ ...model, lines: model.lines.map(l => l.id === line.id ? { ...l, pastChoice } : l) });
+              }}>
+              {keepDate && <option value="original">원래 날짜로</option>}
+              <option value="today">오늘로</option>
+              <option value="done">끝낸 걸로 넣기</option>
+              {line.pastChoice?.action === 'date' && <option value="date">{line.pastChoice.day}</option>}
+              {line.pastChoice?.action === 'omit' && <option value="omit">빼고 넣기</option>}
+            </select>
+          </label>
+        );
+      })}
 
       {model.fixedDates.length > 0 && (
         <>
