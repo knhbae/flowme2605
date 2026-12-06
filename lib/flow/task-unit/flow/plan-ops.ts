@@ -14,18 +14,18 @@ import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
 import {movedSeries} from './moved-series';
 import {isGoal} from '../model/goal';
-import {nextExtra,nextExtraTexts,nextGoal} from '../model/task-extra';
+import {EXTRA_KEYS,nextExtra,nextExtraTexts,nextGoal} from '../model/task-extra';
 import {validDraft} from '../server/flow-wire';
 
 /** keep (개발-C, 계획 시작을 이번 주로): steps that stay on the day the plan gives them even when it is already over — the
  * plan starts this Monday, so what falls between Monday and today stays there instead of moving to today (Codex 24e P2). */
-export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string;keep?:readonly string[]};
+export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string;keep?:readonly string[];editingPlan?:boolean};
 /** firstOpId (개발-C): the command's first op, so the screen's 되돌리기 can undo exactly this put with store.undo({firstOpId})
  * — the folder, its tasks and its repeats (deleting the folder alone keeps the repeats). placed: the plan's items that went
  * in and show up — each top task, and each repeat with at least one day (the screen's "N개 넣었어요"). */
 export type PlanPutResult={folderId:string;firstOpId:string;affected:number;placed:number;tasks:number;repeats:number;doneSkipped:number};
 /** too-big: more than one command holds (flow/put-v14, Codex next1 r1 FIX 1); nothing is written. */
-export type PlanPutReason='invalid'|'folder-name'|'empty'|'limit'|'too-big';
+export type PlanPutReason='invalid'|'folder-name'|'empty'|'limit'|'too-big'|'supplies-too-long';
 export class PlanPutError extends Error{constructor(readonly reason:PlanPutReason){super(reason);}}
 type Current={folders:readonly TuFolder[];tasks:readonly TuTask[];repeats:readonly TuRepeat[]};
 type Ids={folder:()=>string;task:()=>string;repeat:()=>string;op:()=>string};
@@ -44,12 +44,15 @@ export function stepDuration(description:string|null|undefined):string|null{
 }
 /**
  * flow-a1 #5: the plan's "준비물: 배번, 시계, 젤 2개" goes into the task's or repeat's own 준비물 (own_values.supplies) and
- * leaves the memo, so Flow 보내기 sends it by default (a memo goes only when asked); the first such line, at most 500 letters.
+ * leaves the memo, so Flow 보내기 sends it by default (a memo goes only when asked).
+ * An oversized list stays intact in an existing draft's memo. A plan being edited can be corrected before the put.
  */
-const SUPPLIES_LINE=/^준비물:[ \t]*\S.*$/m;
-export function stepSupplies(description:string|null|undefined):string|null{
-  const m=/^준비물:[ \t]*(\S.*?)[ \t]*$/m.exec(description??'');
-  return m?[...m[1]].slice(0,500).join(''):null;
+const SUPPLIES_LINE=/^준비물:[ \t]*(\S.*?)[ \t]*$/gm;
+export function stepSupplies(description:string|null|undefined,editingPlan=false):string|null{
+  const value=Array.from((description??'').matchAll(SUPPLIES_LINE),match=>match[1]).join(', ');
+  if([...value].length<=EXTRA_KEYS.supplies.max)return value||null;
+  if(editingPlan)throw new PlanPutError('supplies-too-long');
+  return null;
 }
 const withoutLine=(words:string,line:RegExp)=>words.replace(line,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n');
 
@@ -102,7 +105,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
         const cap=r.draft.anchor==='last'?(end!==null&&end>anchor?end:anchor):null;
         ({start,end}=movedSeries(rule.rule,stepStart(step,anchor)??start,end,start,cap));
       }
-      const supplies=stepSupplies(step.description);
+      const supplies=stepSupplies(step.description,r.editingPlan);
       const words=supplies?withoutLine(step.description,SUPPLIES_LINE):step.description;
       const row:TuRepeatDraft={title:step.title,memo:words||null,folder_id:folderId,time:step.time,
         checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:fitRule(rule.rule,start),start_date:start,
@@ -125,7 +128,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     // and leaves the memo; a repeat has no such field, so it keeps the line in its memo (stepDuration reads it back).
     // 12/1 r6: a series with no day in its span goes in as a task with no date (projection emptySeries); its time joins the note.
     const words=step.repeat&&!date?datelessMemo(step):step.description;
-    const duration=stepDuration(words),supplies=stepSupplies(words);
+    const duration=stepDuration(words),supplies=stepSupplies(words,r.editingPlan);
     let memo=duration?words.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):words;
     if(supplies)memo=withoutLine(memo,SUPPLIES_LINE);
     ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:memo||null,folder_id:folderId,parent_id:null,

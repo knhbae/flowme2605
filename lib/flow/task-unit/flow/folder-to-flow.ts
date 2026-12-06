@@ -361,7 +361,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     if (ex.cost) out.push({ kind: 'cost', text: oneLine(ex.cost, 500) });
     const links = readLinks(own);
     if (links.length) out.push({ kind: 'links', text: links.map(linkText).join('\n') });
-    if (ex.supplies) out.push({ kind: 'supplies', text: oneLine(ex.supplies, 500) });
+    if (ex.supplies) out.push({ kind: 'supplies', text: oneLine(ex.supplies, PLAN_TEXT_MAX) });
     if (ex.duration) out.push({ kind: 'duration', text: oneLine(ex.duration, 500) });
     return out;
   };

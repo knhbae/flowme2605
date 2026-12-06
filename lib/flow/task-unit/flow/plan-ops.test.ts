@@ -25,6 +25,28 @@ function backend(){
   return {db,apply};
 }
 
+test('multiple supplies lines fit a single public field or stay intact in an older draft',()=>{
+  const current={folders:[],tasks:[],repeats:[]};
+  const first='🧤'.repeat(497);
+  for(const repeat of [null,{rule:{freq:'daily' as const},count:null,untilOffset:null}]){
+    const words=(last:string)=>`준비물: ${first}\n준비물: ${last}\n메모: 따로 보관`;
+    const request=(last:string)=>({draft:{...draft,steps:[step('supplies',0,{description:words(last),repeat})]},
+      choice:{...choice,selected:['supplies']},folderName:'준비',today});
+    const {db,apply}=backend();
+    apply(planPutOps(current,{...request('끈'),editingPlan:true}).ops);
+    const state=db.flowSnapshot(owner);
+    const item=repeat?state.repeats[0]:state.tasks[0];
+    assert.equal(item.own_values?.supplies,first+', 끈');
+    assert.equal(item.memo,'메모: 따로 보관');
+    assert.throws(()=>planPutOps(current,{...request('긴끈'),editingPlan:true}),
+      (error:unknown)=>error instanceof PlanPutError&&error.reason==='supplies-too-long');
+    const legacy=backend();
+    legacy.apply(planPutOps(current,request('긴끈')).ops);
+    const kept=legacy.db.flowSnapshot(owner);
+    assert.equal((repeat?kept.repeats[0]:kept.tasks[0]).memo,words('긴끈'));
+  }
+});
+
 test('an unpublished plan lands exactly where createImport would put it, as ordinary operations the server accepts',()=>{
   const {db,apply}=backend();
   // The server path for a published Flow, for comparison.

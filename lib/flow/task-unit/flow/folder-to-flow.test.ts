@@ -18,6 +18,14 @@ const OTHER = 'folder-other-91bc';
 type Row = FlowSendTask & Record<string, unknown>;
 type RepeatRow = FlowSendRepeat & Record<string, unknown>;
 let order = 0;
+test('a supplies field within its 500-character limit reaches the link in full', () => {
+  const supplies = '📦'.repeat(499) + '끝';
+  const sent = folderToFlowV14({ folder: { id: MOVE, title: '이사' },
+    tasks: [task('pack', '포장', { own_values: { supplies } })] });
+  assert.ok(validDraftV14(sent.draft));
+  assert.equal(sent.draft.steps[0].description, '준비물: ' + supplies);
+});
+
 function task(id: string, title: string, extra: Partial<Row> = {}, folder = MOVE): Row {
   order += 1;
   return {

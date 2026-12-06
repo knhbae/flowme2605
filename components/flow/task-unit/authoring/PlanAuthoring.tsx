@@ -97,6 +97,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 const PUT_FAILED: Record<string, string> = {
+  'supplies-too-long': '한 할 일의 준비물은 500자까지 넣을 수 있어요. 준비물 목록을 줄이거나 두 할 일로 나눠 주세요.',
   'folder-name': '같은 이름의 폴더가 이미 있어요. 계획 이름을 바꾼 뒤 다시 넣어 주세요.',
   empty: '넣을 할 일이 없어요.',
   limit: '할 일이나 폴더가 너무 많아 넣지 못했어요.',
@@ -106,7 +107,7 @@ const PUT_FAILED: Record<string, string> = {
 /** After a put the screen shows "할 일 N개 넣었어요 · 되돌리기" in place of the button, one per example or draft. */
 export type PutDone = { key: string; count: number; firstOpId: string; folderId: string };
 
-/** PlanPutError's reason, read by shape: importing plan-ops here would put a first-load module in this lazy chunk. */
+/** Read the put error without loading the writer into the editor. */
 function putReason(e: unknown): string | null {
   const reason = e && typeof e === 'object' && 'reason' in e ? (e as { reason: unknown }).reason : null;
   return typeof reason === 'string' && reason in PUT_FAILED ? reason : null;
@@ -332,7 +333,7 @@ export default function PlanAuthoring({
     puttingRef.current = true;
     setPutting(true);
     try {
-      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, ...(request.keep ? { keep: request.keep } : {}) });
+      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, editingPlan: true, ...(request.keep ? { keep: request.keep } : {}) });
       commit(source);
       // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
       setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);
