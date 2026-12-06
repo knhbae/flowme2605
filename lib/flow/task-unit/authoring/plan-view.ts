@@ -33,8 +33,12 @@ export type PlanWhen =
   | { kind: 'order' }
   | { kind: 'day'; date: string; relative: string | null }
   | { kind: 'range'; start: string; end: string; inherited: boolean }
-  | { kind: 'repeat'; dates: string[]; start: string; end: string; pattern: string }
-  | { kind: 'weekly'; count: number; start: string; end: string; weeks: number; weekdays: number[] | null; chunks: { start: string; end: string; count: number }[] }
+  /**
+   * flow-a1 (12/7): `open` — a series whose length is written nowhere (no "· N주" in its 반복, no span on its phase, no
+   * "N주" in a 반복 plan's name). It goes in with no end; dates and end here are only the first 4 weeks the preview shows.
+   */
+  | { kind: 'repeat'; dates: string[]; start: string; end: string; pattern: string; open?: true }
+  | { kind: 'weekly'; count: number; start: string; end: string; weeks: number; weekdays: number[] | null; chunks: { start: string; end: string; count: number }[]; open?: true }
   | { kind: 'none'; hint: string | null };
 
 export type PlanDetail = {
@@ -157,11 +161,16 @@ export function phaseDateFieldLabel(title: string, anchorName: string): string {
   return '이 단계의 날짜';
 }
 
-/** Weeks a phase-less repeat plan spans: "주 4회 홈트 6주" → 6, otherwise 4. */
-export function planWeeks(title: string): number {
+/** The weeks a repeat plan's name gives ("주 4회 홈트 6주" → 6), or null when it gives none. */
+export function planWeeksSaid(title: string): number | null {
   const m = /(\d{1,2})\s*주(?!\s*(?:\d|회|차|전|뒤|후|일))/.exec(title);
   const n = m ? Number(m[1]) : 0;
-  return n >= 1 && n <= 52 ? n : 4;
+  return n >= 1 && n <= 52 ? n : null;
+}
+
+/** Weeks a phase-less repeat plan spans: "주 4회 홈트 6주" → 6, otherwise 4 (what the preview shows of a series with no end). */
+export function planWeeks(title: string): number {
+  return planWeeksSaid(title) ?? 4;
 }
 
 function selectionFor(doc: FlowTextDoc, sel: PlanSelection) {
@@ -349,10 +358,15 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
   const weekCount = (when: PlanWhen): Goal | null =>
     when.kind === 'weekly' && !(when.weekdays ?? []).slice(0, when.count).length ? { target: when.count, unit: '회' } : null;
 
-  const viewTask = (task: FlowTask, phaseIncluded: boolean): ViewTask => {
+  // flow-a1: a 반복 plan whose name gives no weeks lets a series with no "· N주" and no phase span run on with no end.
+  const lengthless = kind === 'repeat' && planWeeksSaid(doc.title) === null;
+  const viewTask = (task: FlowTask, phaseIncluded: boolean, phaseRange: { start: string; end: string } | null): ViewTask => {
     const optionKey = optionKeyOfTask(task);
     const included = phaseIncluded && (!task.optional || on.has(optionKey));
-    const { when, entries } = whenOf(task, pickTask(task), kind);
+    const found = whenOf(task, pickTask(task), kind);
+    const { entries } = found;
+    const when: PlanWhen = lengthless && !task.repeatWeeks && !phaseRange && (found.when.kind === 'repeat' || found.when.kind === 'weekly')
+      ? { ...found.when, open: true } : found.when;
     const { token, rest } = taskEditParts(task);
     const repeatNote = task.notes.find((n) => n.field?.key === 'repeat');
     taskCount++;
@@ -378,10 +392,10 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
       id: phase.id, lineIndex: phase.lineIndex, title: phase.title, name: parts.name, token: parts.token, tokenFirst: parts.tokenFirst,
       optional: variant?.kind === 'optional', choice: variant?.kind === 'choice' ? variant.group : null, included, optionKey,
       range, ownDate: phase.timing?.kind === 'absolute-date' && range ? range.start : null,
-      tasks: phase.tasks.map((task) => viewTask(task, included)),
+      tasks: phase.tasks.map((task) => viewTask(task, included, range)),
     };
   });
-  const loose = doc.unphasedTasks.map((task) => viewTask(task, true));
+  const loose = doc.unphasedTasks.map((task) => viewTask(task, true, null));
 
   const hasPhaseDates = phases.some((p) => p.ownDate && p.included);
   const usesPlanDate = kind === 'date' && (

@@ -193,16 +193,18 @@ export function shownDetails(t: Pick<ViewTask, 'when' | 'weekdays' | 'details'>)
 /** "매주 월·수·금 · 6주", "매일 · 3주", "매주 안에 3번 · 6주" (+ " · 19:30~20:00", never on a 매주 안에 task). */
 export function repeatLine(when: PlanWhen, time: ClockInfo | null, picked: readonly number[] | null): string {
   const tm = time?.label ? ' · ' + time.label : '';
+  // flow-a1: a series with no length written goes on with no end ("계속"); its dates here are the first 4 weeks only.
   if (when.kind === 'weekly') {
     const days = picked && picked.length ? picked.slice(0, when.count) : null;
-    if (!days) return '매주 안에 ' + when.count + '번 · ' + when.weeks + '주';
+    const span = when.open ? '계속' : when.weeks + '주';
+    if (!days) return '매주 안에 ' + when.count + '번 · ' + span;
     const head = days.length === when.count ? '매주 ' + weekdayList(days) : '매주 ' + when.count + '회(' + weekdayList(days) + ')';
-    return head + ' · ' + when.weeks + '주' + tm;
+    return head + ' · ' + span + tm;
   }
   if (when.kind === 'repeat') {
     const weeks = Math.max(1, Math.round((daysBetween(when.start, when.end) + 1) / 7));
     const head = (when.pattern || '반복').replace(/\s*·\s*\d+\s*주.*$/, '');
-    return head + ' · ' + (daysBetween(when.start, when.end) >= 6 ? weeks + '주' : when.dates.length + '회') + tm;
+    return head + ' · ' + (when.open ? '계속' : daysBetween(when.start, when.end) >= 6 ? weeks + '주' : when.dates.length + '회') + tm;
   }
   return '';
 }
@@ -274,14 +276,14 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
         for (let d = w.start; d <= w.end; d = addDays(d, 1)) if (days.includes(isoWeekday(d))) dates.push(d);
         dateText = repeatLine(w, null, chosen);
         const by = days.map((d) => ICS_DAY[d]).filter(Boolean);
-        if (dates.length > 1 && by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + ';COUNT=' + dates.length;
+        if (dates.length > 1 && by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + (w.open ? '' : ';COUNT=' + dates.length);
       } else {
         perWeek = true;
         dayless = true;
         dates = periodWeekStarts(w.start, w.end);
         if (dates.length) period = { start: dates[0], end: addDays(dates[0], 6) };
         dateText = repeatLine(w, null, null);
-        if (dates.length > 1) rrule = 'FREQ=WEEKLY;COUNT=' + dates.length;
+        if (dates.length > 1) rrule = 'FREQ=WEEKLY' + (w.open ? '' : ';COUNT=' + dates.length);
       }
       dateCsv = dates.length ? dateText + ' (' + dates[0] + '~' + (perWeek ? addDays(dates[dates.length - 1], 6) : dates[dates.length - 1]) + ')' : dateText;
     } else if (w.kind === 'repeat') {
@@ -291,10 +293,10 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
       const wd = /^매주\s+(.+)$/.exec(w.pattern);
       if (wd && dates.length > 1) {
         const by = [...wd[1]].map((ch) => WEEKDAY_CHARS.indexOf(ch) + 1).filter((d) => d > 0).sort((a, b) => a - b).map((d) => ICS_DAY[d]);
-        if (by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + ';COUNT=' + dates.length;
+        if (by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + (w.open ? '' : ';COUNT=' + dates.length);
       } else if (dates.length > 1) {
         const step = Math.max(1, daysBetween(dates[0], dates[1]));
-        rrule = 'FREQ=DAILY' + (step > 1 ? ';INTERVAL=' + step : '') + ';COUNT=' + dates.length;
+        rrule = 'FREQ=DAILY' + (step > 1 ? ';INTERVAL=' + step : '') + (w.open ? '' : ';COUNT=' + dates.length);
       }
     } else if (w.kind === 'day') {
       dates = [w.date];
@@ -394,6 +396,9 @@ export function firstDayOf(o: PreviewOccurrence, today: string): string {
  */
 export function planDuration(view: PlanView, model: PreviewModel): string {
   if (view.kind === 'calendar') return '1년';
+  // flow-a1: a 반복 plan with a series whose length is written nowhere runs on with no end.
+  if (view.kind === 'repeat' && [...view.loose, ...view.phases.filter((p) => p.included).flatMap((p) => p.tasks)]
+    .some((t) => t.included && (t.when.kind === 'repeat' || t.when.kind === 'weekly') && t.when.open)) return '계속';
   const named = view.phases.filter((p) => p.included).length;
   if (view.kind === 'none') return named > 0 ? '단계 ' + named + '개' : '자유 기간';
   let min: string | null = null, max: string | null = null;

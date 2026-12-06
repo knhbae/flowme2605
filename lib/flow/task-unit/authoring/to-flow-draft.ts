@@ -18,6 +18,7 @@
  * - 매주 요일 / 매일 / N일마다 → a repeat rule from the span's first day (the rule finds its first day) until the last day;
  *   주 N회 with days → weekly on those days; 주 N회 without days → "매주 안에" over the same span (one week task for each
  *   week flow/projection periodWeekStarts gives for the span where it is taken, 12/1 r5) with "주 N회" in the note.
+ *   flow-a1 (12/7): a series whose length is written nowhere (plan-view `open`) has no last day: untilOffset and count null.
  * - 시각 → the start time (the end time goes to the note); 마감 → the due offset; "- " lines → sub-checks; 주의 → caution;
  *   the phase name and other details ("장소: …") → the note.
  */
@@ -158,20 +159,21 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
       // has none it goes in as one task with no date (flow/projection emptySeries).
       if (rule) {
         when = { unit: 'day', offset: daysBetween(base, w.start) };
-        repeat = { rule, untilOffset: daysBetween(base, w.end), count: null };
+        // flow-a1: a series with no length written (plan-view `open`) has no end: both end values stay null.
+        repeat = { rule, untilOffset: w.open ? null : daysBetween(base, w.end), count: null };
       }
     } else if (w.kind === 'weekly') {
       const days = (w.weekdays ?? []).slice(0, w.count);
       if (days.length) {
         when = { unit: 'day', offset: daysBetween(base, w.start) };
-        repeat = { rule: { freq: 'weekly', weekdays: [...days].sort((a, b) => a - b) }, untilOffset: daysBetween(base, w.end), count: null };
+        repeat = { rule: { freq: 'weekly', weekdays: [...days].sort((a, b) => a - b) }, untilOffset: w.open ? null : daysBetween(base, w.end), count: null };
         if (days.length < w.count) lossy.push(`"${title}": 주 ${w.count}회 중 요일 ${days.length}개만 골라 그 요일만 넣어요`);
       } else {
         // 12/1 flow-dates r5: its span (first and last day, each in the unit it was said in), not a count of weeks: the weeks
         // come from the span where the Flow is taken (flow/projection weekSpan), since a month or a mid-week span holds
         // another number of weeks from another date.
         when = { unit: 'day', offset: daysBetween(base, w.start) };
-        repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: daysBetween(base, w.end), count: null };
+        repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: w.open ? null : daysBetween(base, w.end), count: null };
         notes.unshift('주 ' + w.count + '회');
         // 기록 종류 v3: the count is the occurrence's goal (이번 주 0/N회, plan-view); the note stays for an app without it.
         lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (한 주에 ${t.goal ? t.goal.target + t.goal.unit : w.count + '회'})`);
