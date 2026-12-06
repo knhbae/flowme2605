@@ -997,6 +997,7 @@
   box-shadow: 0 8px 24px var(--v4-shadow); transition: bottom .18s ease; }
 .fab5 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; }
 .root .fab5:disabled { opacity: .45; }
+.root:has(:global([data-v4-tt-body])):has(:global([data-v4-finish-bar])):not(:has(:global([data-v4-snack]))) .fab5 { display: none; }
 /* The keyboard is up while a line is written: + steps aside (부품 규칙 5). */
 .root:has(textarea:focus, input:focus) .fab5 { display: none; }
 /* A repeat or pause sheet is open (portalled to body): + steps aside too. */

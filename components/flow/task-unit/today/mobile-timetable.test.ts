@@ -674,6 +674,8 @@ test('next14 #8: phone + FAB lifts above bottom snackbar via --v4-fab-bar-top an
   assert.ok(snackSrc.includes('useFabBarLift(Boolean(shown || bar))'));
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
   assert.ok(css.includes('bottom: max(calc(72px + env(safe-area-inset-bottom)), var(--v4-fab-bar-top, 0px))'));
+  assert.ok(css.includes('.root:has(:global([data-v4-tt-body])):has(:global([data-v4-finish-bar])):not(:has(:global([data-v4-snack]))) .fab5 { display: none; }'),
+    'the timetable finish bar leaves the next block clear, while a save snackbar keeps the add button available');
   assert.ok(css.includes('.root:has(textarea:focus, input:focus) .fab5 { display: none; }'), 'keyboard still hides + FAB');
 });
 
