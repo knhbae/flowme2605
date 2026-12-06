@@ -9,6 +9,7 @@ import { useEffect, useRef } from 'react';
 import {
   checkCompletionOpStatus,
   hasHeldDoneForTarget,
+  pendingDonePhaseForRow,
   type CompletionTarget,
 } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -63,12 +64,14 @@ export type FootprintWatcherOptions = {
   getToday?: () => string;
   storage?: RewardStorage | null;
   now?: () => number;
-  /** Return false when an external notice or an already-footprinted bar is on screen so alone() never replaces or covers it. */
-  canEmitAlone?: () => boolean;
+  /** Return false when an external notice or an incompatible/already-footprinted bar is on screen so alone() never replaces or mis-attaches. */
+  canEmitAlone?: (fp: FootprintToast) => boolean;
 };
 
 export type FootprintWatcher = {
-  take(undo?: FootprintUndoRef): FootprintToast | null;
+  take(undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast | null;
+  /** Claims all matching confirmed footprints (e.g. multi-folder bulk completion in one command). */
+  takeAll(undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast[];
   /** Re-attempts emitting any confirmed footprints that were deferred while another notice was on screen. */
   flush(): void;
   dispose(): void;
@@ -144,7 +147,8 @@ export function createFootprintWatcher(
   let folders: readonly TuFolder[] = store.getFolders();
   let daysByFolder: Map<string, Set<string>> | null = null;
   const seenSignals = new Set<string>();
-  const rewardedOpIds = new Set<string>();
+  const rewardedOpKeys = new Set<string>();
+  const opFolderKey = (opId: string, folderId: string) => opId + ':' + folderId;
   let shownDay = '';
   let shownToday = new Set<string>();
   const pendingMap = new Map<string, PendingFootprint>();
@@ -168,7 +172,8 @@ export function createFootprintWatcher(
     const records: PendingFootprintRecord[] = [];
     for (const p of pendingMap.values()) {
       if (p.today !== today) continue;
-      if (!p.confirmed || p.serverConfirmed) continue;
+      // Preserve across reload even after serverConfirmed until actually shown (claimEntry -> removePending).
+      if (!p.confirmed) continue;
       records.push({ folderId: p.fp.folderId, targets: p.targets, opId: p.confirmedOpId });
     }
     writePendingFootprints(storage, store.owner, today, records);
@@ -230,7 +235,7 @@ export function createFootprintWatcher(
         newlyLocalConfirmed = true;
       } else {
         const sig = readCheckSignal();
-        if (!sig?.opId || p.seenBefore.has(sig.opId) || rewardedOpIds.has(sig.opId)) return 'waiting-local';
+        if (!sig?.opId || p.seenBefore.has(sig.opId) || rewardedOpKeys.has(opFolderKey(sig.opId, p.fp.folderId))) return 'waiting-local';
         if (sig.ids.length > 0 && p.entityIds.size > 0 && !sig.ids.some(id => p.entityIds.has(id))) return 'waiting-local';
         p.confirmed = true;
         p.confirmedOpId = sig.opId;
@@ -238,7 +243,7 @@ export function createFootprintWatcher(
         newlyLocalConfirmed = true;
       }
     }
-    if (p.confirmedOpId && rewardedOpIds.has(p.confirmedOpId)) return 'rejected';
+    if (p.confirmedOpId && rewardedOpKeys.has(opFolderKey(p.confirmedOpId, p.fp.folderId))) return 'rejected';
     if (p.serverConfirmed) return 'confirmed';
     const srv = checkCompletionOpStatus(store, p.confirmedOpId, p.targets);
     if (srv === 'rejected') return 'rejected';
@@ -256,9 +261,10 @@ export function createFootprintWatcher(
    * Single gate shared by BOTH paths (standalone toast and undo-bar / FinishBar second line).
    * Checks and writes the single "already shown" record at the exact moment a server-confirmed footprint is released.
    */
-  const claimEntry = (key: string, undo?: FootprintUndoRef): FootprintToast | null => {
+  const claimEntry = (key: string, undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast | null => {
     const p = pendingMap.get(key);
     if (!p) return null;
+    if (allowedFolders && !allowedFolders.has(p.fp.folderId)) return null;
     const ts = now();
     const conf = tryConfirm(p);
     if (conf === 'rejected') {
@@ -294,7 +300,7 @@ export function createFootprintWatcher(
       removePending(key);
       return null;
     }
-    if (p.confirmedOpId) rewardedOpIds.add(p.confirmedOpId);
+    if (p.confirmedOpId) rewardedOpKeys.add(opFolderKey(p.confirmedOpId, p.fp.folderId));
     recordShown(p.today, p.fp.folderId);
     removePending(key);
     return p.fp;
@@ -321,7 +327,7 @@ export function createFootprintWatcher(
         removePending(key);
         continue;
       }
-      if (options.canEmitAlone && !options.canEmitAlone()) {
+      if (options.canEmitAlone && !options.canEmitAlone(p.fp)) {
         p.deferred = true;
         continue;
       }
@@ -402,8 +408,8 @@ export function createFootprintWatcher(
         if (!folderId || shown.has(folderId) || pendingMap.has(today + ':' + folderId)) continue;
         const target: CompletionTarget = { kind: 'task', id: t.id };
         if (hasHeldDoneForTarget(held, target)) continue;
-        const st = store.sendState([t.id]);
-        if (st === 'sent') continue;
+        // Never treat a non-completion edit (e.g. offline title edit on a remote or already-confirmed completion) as a pending completion.
+        if (pendingDonePhaseForRow(store, 'task', t.id, today, true) === null) continue;
         const list = recoveredByFolder.get(folderId) ?? [];
         list.push(target);
         recoveredByFolder.set(folderId, list);
@@ -420,8 +426,7 @@ export function createFootprintWatcher(
         if (shown.has(rep.folder_id) || pendingMap.has(today + ':' + rep.folder_id)) continue;
         const target: CompletionTarget = { kind: 'repeat', id: occ.repeat_id, day: occ.day };
         if (hasHeldDoneForTarget(held, target)) continue;
-        const st = store.sendState([occ.repeat_id]);
-        if (st === 'sent') continue;
+        if (pendingDonePhaseForRow(store, 'repeat', occ.repeat_id, occ.day, true) === null) continue;
         const list = recoveredByFolder.get(rep.folder_id) ?? [];
         list.push(target);
         recoveredByFolder.set(rep.folder_id, list);
@@ -595,14 +600,23 @@ export function createFootprintWatcher(
 
   return {
     /** Called by D4Snackbar when an undo toast/FinishBar opens: claims a matching pending footprint once. */
-    take(undo?: FootprintUndoRef): FootprintToast | null {
+    take(undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast | null {
       if (disposed || pendingMap.size === 0) return null;
       const keys = [...pendingMap.keys()].reverse();
       for (const key of keys) {
-        const claimed = claimEntry(key, undo);
+        const claimed = claimEntry(key, undo, allowedFolders);
         if (claimed) return claimed;
       }
       return null;
+    },
+    takeAll(undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast[] {
+      if (disposed || pendingMap.size === 0) return [];
+      const out: FootprintToast[] = [];
+      for (const key of [...pendingMap.keys()]) {
+        const claimed = claimEntry(key, undo, allowedFolders);
+        if (claimed) out.push(claimed);
+      }
+      return out;
     },
     flush() {
       if (disposed || pendingMap.size === 0) return;
@@ -622,7 +636,7 @@ export function useFootprintToast(
   alone: (fp: FootprintToast) => void,
   enabled = true,
   todayOverride?: string,
-  canEmitAlone?: () => boolean,
+  canEmitAlone?: (fp: FootprintToast) => boolean,
 ) {
   const watcherRef = useRef<FootprintWatcher | null>(null);
   const showRef = useRef(alone);
@@ -640,7 +654,7 @@ export function useFootprintToast(
     const watcher = createFootprintWatcher(store, fp => showRef.current(fp), {
       getToday: () => todayRef.current ?? localToday(),
       storage: rewardStorage(),
-      canEmitAlone: () => (canEmitRef.current ? canEmitRef.current() : true),
+      canEmitAlone: fp => (canEmitRef.current ? canEmitRef.current(fp) : true),
     });
     watcherRef.current = watcher;
     return () => {
@@ -651,8 +665,11 @@ export function useFootprintToast(
 
   return {
     /** Called by D4Snackbar when an undo toast/FinishBar opens: claims a pending footprint line once. */
-    take(undo?: FootprintUndoRef): FootprintToast | null {
-      return enabled ? (watcherRef.current?.take(undo) ?? null) : null;
+    take(undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast | null {
+      return enabled ? (watcherRef.current?.take(undo, allowedFolders) ?? null) : null;
+    },
+    takeAll(undo?: FootprintUndoRef, allowedFolders?: ReadonlySet<string> | null): FootprintToast[] {
+      return enabled ? (watcherRef.current?.takeAll(undo, allowedFolders) ?? []) : [];
     },
     flush() {
       if (enabled) watcherRef.current?.flush();

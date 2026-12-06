@@ -20,6 +20,7 @@ import { NextTaskHost } from './after/NextTaskSheet';
 import { openNextTask } from './after/next-task-event';
 import { useFollowMove, type FollowOffer } from './after/follow-move';
 import { REWARD_V1 } from '../reward-flag';
+import { resolveTaskFolderId } from '../../../../lib/flow/task-unit/compute/reward';
 import { useFootprintToast, type FootprintToast, type FootprintUndoRef } from '../reward/use-footprint-toast';
 import { useFabBarLift } from './bottom-space';
 import { revealDoneRow } from './done-reveal';
@@ -63,14 +64,84 @@ export function footprintRefOfSnack(s: Snack): FootprintUndoRef | null {
   return s.undo ?? null;
 }
 
+function resolveEntityFolders(store: TuStore, ids: Iterable<string>): Set<string> {
+  const tasks = store.getTasks?.() ?? [];
+  const taskById = new Map(tasks.map(t => [t.id, t]));
+  const folders = store.getFolders?.() ?? [];
+  const liveFolderIds = new Set(folders.filter(f => !f.deleted_at).map(f => f.id));
+  const repeats = store.getRepeats?.() ?? [];
+  const repeatById = new Map(repeats.filter(r => !r.deleted_at).map(r => [r.id, r]));
+  const out = new Set<string>();
+  for (const id of ids) {
+    const t = taskById.get(id);
+    if (t) {
+      const fid = resolveTaskFolderId(t, taskById, liveFolderIds);
+      if (fid) out.add(fid);
+      continue;
+    }
+    const r = repeatById.get(id);
+    if (r?.folder_id && liveFolderIds.has(r.folder_id)) out.add(r.folder_id);
+  }
+  return out;
+}
+
+/** Resolves the folder ID(s) that a completion notice/bar belongs to, or null if unscoped (empty / standalone / non-entity). */
+export function noticeFolderIds(store: TuStore, state: D4NoticeState): ReadonlySet<string> | null {
+  const ids = new Set<string>();
+  if (state.bar) {
+    ids.add(state.bar.taskId);
+  } else if (state.shown) {
+    if (state.shown.footprintAlone) return null;
+    if (state.shown.finish && !('quiet' in state.shown.finish)) ids.add(state.shown.finish.taskId);
+    if (state.shown.redoDone) ids.add(state.shown.redoDone);
+    for (const id of state.shown.watch?.ids ?? []) ids.add(id);
+    for (const id of state.shown.track ?? []) ids.add(id);
+  } else {
+    return null;
+  }
+  if (ids.size === 0) return null;
+  return resolveEntityFolders(store, ids);
+}
+
+function snackFolderIds(store: TuStore, s: Snack): ReadonlySet<string> | null {
+  const ids = new Set<string>();
+  if (s.finish && !('quiet' in s.finish)) ids.add(s.finish.taskId);
+  if (s.redoDone) ids.add(s.redoDone);
+  for (const id of s.track ?? []) ids.add(id);
+  if (s.undo) {
+    for (const id of store.commandIds?.(s.undo) ?? []) ids.add(id);
+  }
+  if (ids.size === 0) return null;
+  return resolveEntityFolders(store, ids);
+}
+
 /**
- * Principle (r4): a footprint NEVER replaces or covers an existing notice (undo, record save, FinishBar, or external notice).
- * If a notice or FinishBar is already active without a footprint, alone() may attach as its 2nd line;
- * if one already has a footprint or an external notice is active, skip without showing a standalone toast.
+ * Principle (r4 + next14c r3 #3): a footprint NEVER replaces or covers an existing notice, and when attached to a
+ * completion notice/FinishBar it ONLY attaches if the footprint's folder belongs to that notice's task(s).
  */
-export function canReceiveFootprintAlone(state: D4NoticeState, externalNotice = false): boolean {
-  if (state.bar) return !state.bar.footprint;
-  if (state.shown) return !state.shown.footprint || !!state.shown.footprintAlone;
+export function canReceiveFootprintAlone(
+  state: D4NoticeState,
+  externalNotice = false,
+  fp?: FootprintToast,
+  allowedFolders?: ReadonlySet<string> | null,
+): boolean {
+  if (state.bar) {
+    if (state.bar.footprint) return false;
+    if (allowedFolders != null && fp) return allowedFolders.has(fp.folderId);
+    return true;
+  }
+  if (state.shown) {
+    if (state.shown.footprintAlone) return true;
+    if (allowedFolders != null && fp) {
+      if (!allowedFolders.has(fp.folderId)) return false;
+      if (!state.shown.footprint) return true;
+      if (state.shown.footprint.folderId === fp.folderId || state.shown.extraFootprints?.some(f => f.folderId === fp.folderId)) {
+        return false;
+      }
+      return true;
+    }
+    return !state.shown.footprint;
+  }
   return !externalNotice;
 }
 
@@ -79,15 +150,28 @@ export function applyFootprintAlone(
   fp: FootprintToast,
   nextN: () => number,
   externalNotice = false,
+  allowedFolders?: ReadonlySet<string> | null,
 ): D4NoticeState {
   if (state.bar) {
-    return state.bar.footprint ? state : { ...state, bar: { ...state.bar, footprint: fp } };
+    if (state.bar.footprint) return state;
+    if (allowedFolders != null && !allowedFolders.has(fp.folderId)) return state;
+    return { ...state, bar: { ...state.bar, footprint: fp } };
   }
   if (state.shown) {
+    if (state.shown.footprintAlone) {
+      if (state.shown.footprint?.folderId === fp.folderId || state.shown.extraFootprints?.some(f => f.folderId === fp.folderId)) {
+        return state;
+      }
+      return {
+        ...state,
+        shown: { ...state.shown, extraFootprints: [...(state.shown.extraFootprints ?? []), fp] },
+      };
+    }
+    if (allowedFolders != null && !allowedFolders.has(fp.folderId)) return state;
     if (!state.shown.footprint) {
       return { ...state, shown: { ...state.shown, footprint: fp } };
     }
-    if (state.shown.footprintAlone) {
+    if (allowedFolders != null && allowedFolders.has(fp.folderId)) {
       if (state.shown.footprint.folderId === fp.folderId || state.shown.extraFootprints?.some(f => f.folderId === fp.folderId)) {
         return state;
       }
@@ -173,11 +257,14 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   const presentRef = useRef(present); presentRef.current = present;
   // A move by a path with no notice of its own: the question alone.
   const follow = useFollowMove(store, offer => presentRef.current({ text: offer.ask, follow: offer, duration: 8000 }));
-  // 보상 장치 v1 (r4): never replace or cover an active notice/FinishBar; attach as a 2nd line, or show alone only when none exists.
-  const canShowFootprintAlone = () => canReceiveFootprintAlone({ shown: shownRef.current, bar: barRef.current }, hasExternalNotice());
+  // 보상 장치 v1 (r4 + next14c r3 #3): never replace or cover an active notice/FinishBar, and only attach footprints whose folder matches the active notice.
+  const canShowFootprintAlone = (fp: FootprintToast) => {
+    const st: D4NoticeState = { shown: shownRef.current, bar: barRef.current };
+    return canReceiveFootprintAlone(st, hasExternalNotice(), fp, noticeFolderIds(store, st));
+  };
   const showFootprintAlone = (fp: FootprintToast) => {
     const prev: D4NoticeState = { shown: shownRef.current, bar: barRef.current };
-    const next = applyFootprintAlone(prev, fp, () => ++n.current, hasExternalNotice());
+    const next = applyFootprintAlone(prev, fp, () => ++n.current, hasExternalNotice(), noticeFolderIds(store, prev));
     if (next.bar !== prev.bar) setBar(next.bar);
     if (next.shown !== prev.shown) setShown(next.shown);
   };
@@ -212,18 +299,21 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
       const s = (e as CustomEvent<Snack>).detail;
       if (!s) return;
       const fpRef = REWARD_V1 ? footprintRefOfSnack(s) : null;
-      const fp = fpRef ? footprint.take(fpRef) : null;
+      const allowedFolders = REWARD_V1 ? snackFolderIds(store, s) : null;
       if (s.finish) {
         const plan = planFinishBar(store, s, clock.current, { fallback: memory.current });
         clock.current = plan.clock;
-        if (plan.target) { setShown(null); setBar({ ...plan.target, ...(fp ? { footprint: fp } : {}), n: ++n.current }); return; }
+        const barFp = plan.target && fpRef ? footprint.take(fpRef, REWARD_V1 ? resolveEntityFolders(store, [plan.target.taskId]) : null) : null;
+        if (plan.target) { setShown(null); setBar({ ...plan.target, ...(barFp ? { footprint: barFp } : {}), n: ++n.current }); return; }
       }
+      const fps = fpRef ? footprint.takeAll(fpRef, allowedFolders) : [];
+      const [fp, ...extraFootprints] = fps;
       // Another check within 3 s (a burst) or any other change: the bar steps aside without counting an ignore.
       setBar(null);
       // The move a notice reports (it has 되돌리기) may have open followers: the notice asks about them too.
       const offer = s.undo && !s.record && !s.finish ? follow.take() : null;
       const next: Notice = offer ? { ...s, follow: offer, duration: Math.max(s.duration ?? 5000, 8000) } : s;
-      present(fp ? { ...next, footprint: fp } : next);
+      present({ ...next, ...(fp ? { footprint: fp } : {}), ...(extraFootprints.length ? { extraFootprints } : {}) });
     };
     window.addEventListener(SNACK_EVENT, on);
     return () => window.removeEventListener(SNACK_EVENT, on);
@@ -333,6 +423,11 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
       ))}
       {s.footprint && !fpAlone && phase === 'sent' && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
         <span className={rw.fpMark + (s.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{s.footprint.text}</span></div>}
+      {!fpAlone && phase === 'sent' && s.extraFootprints?.map(efp => (
+        <div key={efp.folderId} className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={efp.milestone ? '' : undefined}>
+          <span className={rw.fpMark + (efp.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{efp.text}</span>
+        </div>
+      ))}
       {offer && !alone && <div className={d4.snackSub} data-v4-follow-ask="">{offer.ask}<span aria-hidden="true"> · </span>
         <button type="button" className={d4.snackSubLink} data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></div>}
       {s.subLink && <div className={d4.snackSub}>{s.subLink.prefix}<button type="button" className={d4.snackSubLink} onClick={() => { setShown(null); s.subLink!.run(); }}>{s.subLink.label}</button></div>}

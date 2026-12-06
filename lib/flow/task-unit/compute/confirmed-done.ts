@@ -3,8 +3,9 @@
 import { activeHeldOps, type TuHeldCommand, type TuSendState, type TuStore } from '../model/store-port';
 import type { OccPatch } from '../model/stage3';
 import type { TuOccurrence, TuRepeat, TuTask } from '../model/types';
+import { recordVersion } from '../model/version';
 import { noteDraft } from '../store/held-notes';
-import { kstDateOf } from './reward';
+import { kstDateOf, rewardStorage } from './reward';
 
 export type PendingDonePhase = 'sending' | 'waiting';
 
@@ -192,6 +193,9 @@ function hasHeldDoneForEntities(held: readonly TuHeldCommand[], entityIds: reado
 type StoreTracker = {
   /** Keys ('task:<id>' | 'rep:<repeatId>|<day>') already server-confirmed while remaining done. */
   confirmedKeys: Set<string>;
+  /** Exact completion stamps persisted per owner so non-completion edits (title/memo) after reload keep confirmed status. */
+  confirmedStamps: Map<string, string>;
+  stampsLoaded: boolean;
   /** Most recent local check opId associated with a specific completion target key while pending confirmation. */
   pendingOpByKey: Map<string, string>;
   /** Completion opIds already confirmed once (idempotency guard). */
@@ -199,14 +203,99 @@ type StoreTracker = {
 };
 
 const trackers = new WeakMap<object, StoreTracker>();
+const CONFIRMED_STAMPS_KEY = (owner: string) => 'flowme:tu-confirmed-done:v1:' + owner;
+
+function readPersistedStamps(owner: string): Map<string, string> {
+  const out = new Map<string, string>();
+  try {
+    const raw = rewardStorage()?.getItem(CONFIRMED_STAMPS_KEY(owner));
+    if (!raw) return out;
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== 'object') return out;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === 'string') out.set(k, v);
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
+function writePersistedStamps(owner: string, stamps: Map<string, string>): void {
+  try {
+    const storage = rewardStorage();
+    if (!storage) return;
+    // Keep map bounded to latest 200 entries so localStorage stays tiny.
+    if (stamps.size > 200) {
+      const drop = stamps.size - 200;
+      let i = 0;
+      for (const k of stamps.keys()) {
+        if (i++ >= drop) break;
+        stamps.delete(k);
+      }
+    }
+    storage.setItem(CONFIRMED_STAMPS_KEY(owner), JSON.stringify(Object.fromEntries(stamps)));
+  } catch { /* ignore */ }
+}
 
 function trackerFor(store: object): StoreTracker {
   let t = trackers.get(store);
   if (!t) {
-    t = { confirmedKeys: new Set(), pendingOpByKey: new Map(), confirmedOpIds: new Set() };
+    t = { confirmedKeys: new Set(), confirmedStamps: new Map(), stampsLoaded: false, pendingOpByKey: new Map(), confirmedOpIds: new Set() };
     trackers.set(store, t);
   }
   return t;
+}
+
+function ensureStampsLoaded(store: TuStore, tracker: StoreTracker): void {
+  if (tracker.stampsLoaded) return;
+  tracker.stampsLoaded = true;
+  if (!store.owner) return;
+  for (const [k, v] of readPersistedStamps(store.owner)) {
+    if (!tracker.confirmedStamps.has(k)) tracker.confirmedStamps.set(k, v);
+  }
+}
+
+function taskCompletionStamp(task: TuTask | undefined): string | null {
+  if (!task || task.deleted_at || task.status !== 'done') return null;
+  const done = task.groups?.done;
+  if (!done || done.s <= 0) return null;
+  return `${kstDateOf(task.done_on) ?? ''}|${done.s}|${done.t}`;
+}
+
+function occCompletionStamp(occ: TuOccurrence | undefined): string | null {
+  if (!occ || occ.deleted_at || occ.status !== 'done') return null;
+  const ver = recordVersion(occ);
+  if (occ.seq <= 0 || ver <= 0) return null;
+  return `${occDoneDay(occ) ?? ''}|${ver}`;
+}
+
+function recordConfirmedCompletion(store: TuStore, tracker: StoreTracker, kind: 'task' | 'repeat', id: string, day: string | null | undefined, key: string): void {
+  tracker.confirmedKeys.add(key);
+  ensureStampsLoaded(store, tracker);
+  const stamp = kind === 'task'
+    ? taskCompletionStamp(store.getTask?.(id))
+    : occCompletionStamp(store.getOccurrences?.().find(o => !o.deleted_at && o.repeat_id === id && o.day === (day ?? '')));
+  if (stamp && tracker.confirmedStamps.get(key) !== stamp) {
+    tracker.confirmedStamps.set(key, stamp);
+    if (store.owner) writePersistedStamps(store.owner, tracker.confirmedStamps);
+  }
+}
+
+function isConfirmedByStoredRow(store: TuStore, tracker: StoreTracker, kind: 'task' | 'repeat', id: string, day: string | null | undefined, key: string): boolean {
+  if (kind === 'task') {
+    const task = store.getTask?.(id);
+    if (!task || task.deleted_at || task.status !== 'done') return false;
+    // A completion written by another device could only arrive via the server, so local non-done edits (title/memo) never unconfirm it.
+    if (task.groups?.done && store.deviceId && task.groups.done.d !== store.deviceId) return true;
+    ensureStampsLoaded(store, tracker);
+    const stamp = taskCompletionStamp(task);
+    return !!stamp && tracker.confirmedStamps.get(key) === stamp;
+  }
+  const occ = store.getOccurrences?.().find(o => !o.deleted_at && o.repeat_id === id && o.day === (day ?? ''));
+  if (!occ || occ.deleted_at || occ.status !== 'done') return false;
+  if (store.deviceId && occ.device_id && occ.device_id !== store.deviceId && occ.seq > 0) return true;
+  ensureStampsLoaded(store, tracker);
+  const stamp = occCompletionStamp(occ);
+  return !!stamp && tracker.confirmedStamps.get(key) === stamp;
 }
 
 function bindLocalCheckOpForTarget(store: TuStore, tracker: StoreTracker, target: CompletionTarget, key: string) {
@@ -240,10 +329,13 @@ export function pendingDonePhaseForRow(
   if (!isDone) {
     tracker.confirmedKeys.delete(key);
     tracker.pendingOpByKey.delete(key);
+    if (tracker.confirmedStamps.delete(key) && store.owner) {
+      writePersistedStamps(store.owner, tracker.confirmedStamps);
+    }
     return null;
   }
   if (typeof store.sendState !== 'function') {
-    tracker.confirmedKeys.add(key);
+    recordConfirmedCompletion(store, tracker, kind, id, day, key);
     return null;
   }
   const held = store.getHeld?.() ?? [];
@@ -253,13 +345,17 @@ export function pendingDonePhaseForRow(
     return null;
   }
   if (tracker.confirmedKeys.has(key)) return null;
+  if (isConfirmedByStoredRow(store, tracker, kind, id, day, key)) {
+    tracker.confirmedKeys.add(key);
+    return null;
+  }
 
   bindLocalCheckOpForTarget(store, tracker, target, key);
   const opId = tracker.pendingOpByKey.get(key);
   if (opId) {
     const status = checkCompletionOpStatus(store, opId, [target]);
     if (status === 'confirmed') {
-      tracker.confirmedKeys.add(key);
+      recordConfirmedCompletion(store, tracker, kind, id, day, key);
       tracker.confirmedOpIds.add(opId);
       tracker.pendingOpByKey.delete(key);
       return null;
@@ -273,7 +369,7 @@ export function pendingDonePhaseForRow(
 
   const st = store.sendState([id]);
   if (st === 'sent') {
-    tracker.confirmedKeys.add(key);
+    recordConfirmedCompletion(store, tracker, kind, id, day, key);
     return null;
   }
   return phaseFromSendState(st);

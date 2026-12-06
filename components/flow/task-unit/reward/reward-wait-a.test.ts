@@ -26,7 +26,7 @@ Object.assign(globalThis, { React });
 
 const { TodayTraceBar, TodayDoneSheet } = req('./TodayTrace') as typeof import('./TodayTrace');
 const { createFootprintWatcher, FOOTPRINT_ALONE_MS } = req('./use-footprint-toast') as typeof import('./use-footprint-toast');
-const { applyFootprintAlone, canReceiveFootprintAlone, D4Snackbar, retryRejectedCheck } = req('../today/D4Snackbar') as typeof import('../today/D4Snackbar');
+const { applyFootprintAlone, canReceiveFootprintAlone, D4Snackbar, noticeFolderIds, retryRejectedCheck } = req('../today/D4Snackbar') as typeof import('../today/D4Snackbar');
 const { TodayDoneFold } = req('../today/TodayDoneFold') as typeof import('../today/TodayDoneFold');
 const { TodayInlineBlock } = req('../today/TodayInlineBlock') as typeof import('../today/TodayInlineBlock');
 const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
@@ -714,6 +714,310 @@ test('next14c r2 #3: 보내는 중/503 대기 완료는 settle(3.5초) 이후에
     const afterConfirm = renderInline();
     assert.doesNotMatch(afterConfirm.html, new RegExp('data-open-rep="rep\\|' + r1 + '\\|' + TODAY + '"'));
     assert.match(afterConfirm.html, /data-v4-today-done=""/, '서버 확인 뒤에만 끝낸 일로 접힘');
+  } finally {
+    store.close();
+  }
+});
+
+test('next14c r3 #3a: 다른 기기에서 끝낸 일의 제목만 오프라인에서 바꾼 뒤 다시 열어도 궤적 1 유지, 전송 후 내 발자국 0건', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const owner = 'owner-r3-remote-title-reopen';
+  let clock = Date.parse('2026-12-06T05:00:00Z');
+  let onlineA = true;
+  const dbA = memoryDatabase({ durable: true });
+  const dbB = memoryDatabase({ durable: true });
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const openVal = { exists: true as const, state: 'moved' as const, epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
+
+  const makeTransportA = () => async (req: import('../../../../lib/flow/task-unit/model/wire').TuRequest) => {
+    if (!onlineA && req.kind === 'apply') return { ok: false, reason: 'unavailable' as const };
+    return backend.handle(owner, req);
+  };
+
+  const storeA = await createTuStore({
+    owner, database: dbA, open: openVal, autoSync: false, tabs: {},
+    now: () => clock, online: () => onlineA, transport: makeTransportA(), wait: async () => {},
+  });
+  const storeB = await createTuStore({
+    owner, database: dbB, open: openVal, autoSync: false, tabs: {},
+    now: () => clock, online: () => true, transport: async req => backend.handle(owner, req), wait: async () => {},
+  });
+
+  const storageA = memStorage();
+  const fRead = newFolderId();
+  const t1 = newTaskId();
+  try {
+    await storeA.putFolder(fRead, '독서', 'A');
+    await storeA.putTask(t1, { title: '책 읽기', do_unit: 'day', do_date: TODAY, folder_id: fRead, sort_key: 'A' });
+    await storeA.flush();
+    await storeB.flush();
+
+    // 1) 다른 기기(B)가 완료 체크
+    clock += 1000;
+    await storeB.setDone(t1, true, TODAY);
+    await storeB.flush();
+
+    // 2) 기기 A 동기화 -> 궤적 1
+    await storeA.flush();
+    const partBefore = partitionTodayCompletions({
+      store: storeA, tasks: storeA.getTasks(), repeats: [], occurrences: [], today: TODAY,
+    });
+    assert.equal(computeTodayTrace({ tasks: partBefore.confirmedTasks, repeats: [], occurrences: [], today: TODAY }).count, 1);
+
+    // 3) 기기 A 오프라인에서 제목만 수정 후 닫고 재오픈
+    onlineA = false;
+    clock += 1000;
+    await storeA.setTitle(t1, '책 읽기 (제목 수정)');
+    await storeA.flush();
+  } finally {
+    storeA.close();
+    storeB.close();
+  }
+
+  // 4) 오프라인 상태로 같은 IndexedDB 재오픈 -> 궤적 1 유지 (0으로 떨어지지 않음)
+  const storeA2 = await createTuStore({
+    owner, database: dbA, open: openVal, autoSync: false, tabs: {},
+    now: () => clock, online: () => onlineA, transport: makeTransportA(), wait: async () => {},
+  });
+  const emitted: string[] = [];
+  const watcher = createFootprintWatcher(storeA2, fp => emitted.push(fp.text), {
+    getToday: () => TODAY, storage: storageA, now: () => clock,
+  });
+  try {
+    const partOffline = partitionTodayCompletions({
+      store: storeA2, tasks: storeA2.getTasks(), repeats: [], occurrences: [], today: TODAY,
+    });
+    assert.equal(
+      computeTodayTrace({ tasks: partOffline.confirmedTasks, repeats: [], occurrences: [], today: TODAY }).count,
+      1,
+      '다른 기기 완료의 제목만 오프라인 편집 후 재오픈해도 궤적이 1에서 0으로 떨어지지 않음',
+    );
+    assert.equal(pendingDonePhaseForRow(storeA2, 'task', t1, TODAY, true), null);
+
+    // 5) 온라인 복구 + 제목 편집 전송 -> 궤적 1 유지, 내 발자국 0건
+    onlineA = true;
+    await storeA2.flush();
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
+    assert.deepEqual(emitted, [], '제목 편집 전송으로 내 발자국이 생성되지 않음');
+    assert.equal(readFootprintShownToday(storageA, owner, TODAY).size, 0);
+  } finally {
+    watcher.dispose();
+    storeA2.close();
+  }
+});
+
+test('next14c r3 #3b: 서버 200 확정 직후 350ms 알림 전에 다시 열어도 저장된 확정 완료에서 재계산해 궤적 1·발자국 1 유지(중복 0)', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const owner = 'owner-r3-reopen-before-350ms';
+  const clock = Date.parse('2026-12-06T05:00:00Z');
+  const db = memoryDatabase({ durable: true });
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const openVal = { exists: true as const, state: 'moved' as const, epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
+  const storage = memStorage();
+
+  const store1 = await createTuStore({
+    owner, database: db, open: openVal, autoSync: false, tabs: {},
+    now: () => clock, online: () => true, transport: async req => backend.handle(owner, req), wait: async () => {},
+  });
+  const fEng = newFolderId();
+  const t1 = newTaskId();
+  const emitted1: string[] = [];
+  const watcher1 = createFootprintWatcher(store1, fp => emitted1.push(fp.text), {
+    getToday: () => TODAY, storage, now: () => clock,
+  });
+  try {
+    await store1.putFolder(fEng, '영어 공부', 'A');
+    await store1.putTask(t1, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fEng, sort_key: 'A' });
+    await store1.flush();
+
+    // 완료 체크 + 서버 200 확정, 단 350ms 단독 알림이 뜨기 전에(50ms 시점) 앱을 닫음
+    await store1.setDone(t1, true, TODAY);
+    await store1.flush();
+    t.mock.timers.tick(50);
+    assert.deepEqual(emitted1, [], '350ms 전이므로 첫 세션에서는 아직 알림 미노출');
+    assert.equal(readFootprintShownToday(storage, owner, TODAY).size, 0);
+  } finally {
+    watcher1.dispose();
+    store1.close();
+  }
+
+  // 같은 IndexedDB + storage로 재오픈 -> 궤적 1, 발자국 1회 정상 방출
+  const store2 = await createTuStore({
+    owner, database: db, open: openVal, autoSync: false, tabs: {},
+    now: () => clock, online: () => true, transport: async req => backend.handle(owner, req), wait: async () => {},
+  });
+  const emitted2: string[] = [];
+  const watcher2 = createFootprintWatcher(store2, fp => emitted2.push(fp.text), {
+    getToday: () => TODAY, storage, now: () => clock,
+  });
+  try {
+    t.mock.timers.tick(50);
+    const part = partitionTodayCompletions({
+      store: store2, tasks: store2.getTasks(), repeats: [], occurrences: [], today: TODAY,
+    });
+    assert.equal(computeTodayTrace({ tasks: part.confirmedTasks, repeats: [], occurrences: [], today: TODAY }).count, 1, '재오픈 시 궤적 1');
+    assert.deepEqual(emitted2, ['영어 공부에 첫 발자국을 남겼어요'], '확정 직후·알림 전 재오픈 시 발자국 1회 방출');
+    assert.equal(readFootprintShownToday(storage, owner, TODAY).has(fEng), true);
+
+    // 한 번 더 열면 중복 0
+    const emitted3: string[] = [];
+    const watcher3 = createFootprintWatcher(store2, fp => emitted3.push(fp.text), {
+      getToday: () => TODAY, storage, now: () => clock,
+    });
+    t.mock.timers.tick(50);
+    assert.deepEqual(emitted3, [], '표시 완료 후 재오픈 시 중복 발자국 없음');
+    watcher3.dispose();
+  } finally {
+    watcher2.dispose();
+    store2.close();
+  }
+});
+
+test('next14c r3 #3c: 선택 모드로 두 폴더의 일을 한 명령에 담아 완료하면 두 폴더 모두 발자국을 1회씩 받는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doneChosenOps } = await import('../../../../lib/flow/task-unit/actions/move-v2-select');
+  const owner = 'owner-r3-select-two-folders';
+  const clock = Date.parse('2026-12-06T05:00:00Z');
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => backend.handle(owner, req),
+    wait: async () => {},
+  });
+
+  try {
+    const fWrite = newFolderId();
+    const fHealth = newFolderId();
+    const tWrite = newTaskId();
+    const tHealth = newTaskId();
+    await store.putFolder(fWrite, '글쓰기', 'A');
+    await store.putFolder(fHealth, '건강', 'B');
+    await store.putTask(tWrite, { title: '초안 쓰기', do_unit: 'day', do_date: TODAY, folder_id: fWrite, sort_key: 'A' });
+    await store.putTask(tHealth, { title: '스트레칭', do_unit: 'day', do_date: TODAY, folder_id: fHealth, sort_key: 'B' });
+    await store.flush();
+
+    const storage = memStorage();
+    const emitted: string[] = [];
+    const watcher = createFootprintWatcher(store, fp => emitted.push(fp.text), {
+      getToday: () => TODAY, storage, now: () => clock,
+    });
+
+    // 한 명령에 두 폴더 할 일 동시 완료 (선택 모드 경로)
+    const ops = doneChosenOps(store, [tWrite, tHealth], TODAY);
+    assert.equal(ops.length, 2);
+    await store.commitOps(ops);
+    await store.flush();
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
+
+    assert.equal(emitted.length, 2, '한 명령의 두 폴더 모두 발자국 방출');
+    assert.ok(emitted.includes('글쓰기에 첫 발자국을 남겼어요'));
+    assert.ok(emitted.includes('건강에 첫 발자국을 남겼어요'));
+    const shown = readFootprintShownToday(storage, owner, TODAY);
+    assert.equal(shown.has(fWrite), true);
+    assert.equal(shown.has(fHealth), true);
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('next14c r3 #3d: 완료 알림 둘째 줄에는 그 알림의 할 일 폴더 발자국만 붙이고, 다른 폴더 발자국은 알림이 닫힌 뒤 따로 표시한다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const owner = 'owner-r3-folder-matched-notice';
+  let clock = Date.parse('2026-12-06T05:00:00Z');
+  let mode: 'ok' | 'unavailable' = 'ok';
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => mode === 'ok',
+    transport: async req => {
+      if (mode === 'unavailable' && req.kind === 'apply') return { ok: false, reason: 'unavailable' as const };
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  try {
+    const fWrite = newFolderId();
+    const fHealth = newFolderId();
+    const tWrite = newTaskId();
+    const tHealth = newTaskId();
+    await store.putFolder(fWrite, '글쓰기', 'A');
+    await store.putFolder(fHealth, '건강', 'B');
+    await store.putTask(tWrite, { title: '에세이 정리', do_unit: 'day', do_date: TODAY, folder_id: fWrite, sort_key: 'A' });
+    await store.putTask(tHealth, { title: '물 2L 마시기', do_unit: 'day', do_date: TODAY, folder_id: fHealth, sort_key: 'B' });
+    await store.flush();
+
+    const storage = memStorage();
+    let noticeState: import('../today/D4Snackbar').D4NoticeState = {
+      shown: null,
+      bar: { taskId: tWrite, day: TODAY, title: '에세이 정리', undo: { firstOpId: 'op-write' }, n: 1 },
+    };
+    let seq = 1;
+    const emitted: string[] = [];
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        emitted.push(fp.text);
+        noticeState = applyFootprintAlone(noticeState, fp, () => ++seq, false, noticeFolderIds(store, noticeState));
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        now: () => clock,
+        canEmitAlone: fp => canReceiveFootprintAlone(noticeState, false, fp, noticeFolderIds(store, noticeState)),
+      },
+    );
+
+    // 오프라인에서 '건강' 먼저, '글쓰기' 나중 체크 (또는 반대 순서 모두 동일 보장)
+    mode = 'unavailable';
+    await store.setDone(tHealth, true, TODAY);
+    clock += 100;
+    await store.setDone(tWrite, true, TODAY);
+    await store.flush();
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
+    assert.deepEqual(emitted, []);
+
+    // 온라인 복구 -> '글쓰기' FinishBar가 떠 있는 상태에서 둘 다 확정
+    mode = 'ok';
+    await store.flush();
+    t.mock.timers.tick(50);
+
+    // '글쓰기' 알림 둘째 줄에는 반드시 '글쓰기' 발자국만 붙어야 하며 '건강'이 붙으면 안 된다
+    assert.equal(noticeState.bar?.footprint?.folderId, fWrite, '글쓰기 완료 알림에는 글쓰기 폴더 발자국만 붙음');
+    assert.equal(noticeState.bar?.footprint?.text, '글쓰기에 첫 발자국을 남겼어요');
+    assert.deepEqual(emitted, ['글쓰기에 첫 발자국을 남겼어요'], '건강 발자국은 글쓰기 알림에 끼어들지 않고 보류');
+    // 화면: 그 상태로 그린 D4Snackbar(FinishBar)의 발자국 줄은 글쓰기 하나뿐
+    const barHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialBar: noticeState.bar }),
+    );
+    assert.equal(barHtml.split('data-reward-footprint-line').length - 1, 1, '완료 알림의 발자국 줄은 하나');
+    assert.ok(barHtml.includes('글쓰기에 첫 발자국을 남겼어요') && !barHtml.includes('건강에 첫 발자국'), '알림의 할 일 폴더(글쓰기) 발자국만 표시');
+
+    // '글쓰기' 알림이 닫힌 뒤 watcher.flush() -> 보류된 '건강' 발자국이 단독 토스트로 1회 표시
+    noticeState = { shown: null, bar: null };
+    watcher.flush();
+    assert.deepEqual(emitted, ['글쓰기에 첫 발자국을 남겼어요', '건강에 첫 발자국을 남겼어요']);
+    assert.equal(noticeState.shown?.footprintAlone, true);
+    assert.equal(noticeState.shown?.footprint?.folderId, fHealth);
+    const aloneHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: noticeState.shown }),
+    );
+    assert.ok(aloneHtml.includes('건강에 첫 발자국을 남겼어요') && !aloneHtml.includes('글쓰기에 첫 발자국'), '닫힌 뒤에는 건강 발자국만 따로 표시');
+
+    watcher.dispose();
   } finally {
     store.close();
   }
