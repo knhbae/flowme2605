@@ -24,7 +24,7 @@ import {
 } from '../../../../lib/flow/task-unit/actions/time-block-commands';
 import {
   BLOCK_SNAP_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay, folderDisplayLabels, folderOpenLabel,
-  isLargeTextScale, isOrphanBlock, openTaskProgressLabel, resizeDurationMinutesSnapped, slotFractionLabel,
+  isLargeTextScale, observeLargeTextScale, isOrphanBlock, openTaskProgressLabel, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { doneText, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -453,23 +453,7 @@ export function PcTimePanel({
 
   // Observe effective workspace/task text scale for PC 150% priority & 2-overlap padding.
   useEffect(() => {
-    if (largeTextProp !== undefined || typeof window === 'undefined' || typeof document === 'undefined') return;
-    const measure = () => setMeasuredLarge(isLargeTextScale(undefined, panelRef.current));
-    measure();
-    window.addEventListener('resize', measure);
-    let mo: MutationObserver | null = null;
-    if (typeof MutationObserver !== 'undefined') {
-      mo = new MutationObserver(measure);
-      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-      if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
-      const ws = panelRef.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
-      if (ws) mo.observe(ws, { attributes: true, attributeFilter: ['style', 'class'] });
-      if (document.head) mo.observe(document.head, { childList: true, subtree: true });
-    }
-    return () => {
-      window.removeEventListener('resize', measure);
-      mo?.disconnect();
-    };
+    if (largeTextProp === undefined) return observeLargeTextScale(() => panelRef.current, setMeasuredLarge);
   }, [largeTextProp]);
 
   // Initial scroll to 08:00 once when a time grid view mounts (never triggered by list scroll).

@@ -22,7 +22,7 @@ import {
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { dueLateLabel, overdueMoveOps, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
 import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
-import { isLargeTextScale } from '../../../../lib/flow/task-unit/compute/time-block-ui';
+import { isLargeTextScale, observeLargeTextScale } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -799,23 +799,7 @@ export function BusyTodayOverdue({
   const largeText = largeTextProp ?? measuredLarge;
 
   useEffect(() => {
-    if (largeTextProp !== undefined || typeof window === 'undefined' || typeof document === 'undefined') return;
-    const measure = () => setMeasuredLarge(isLargeTextScale(undefined, hostRef.current));
-    measure();
-    window.addEventListener('resize', measure);
-    let mo: MutationObserver | null = null;
-    if (typeof MutationObserver !== 'undefined') {
-      mo = new MutationObserver(measure);
-      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-      if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
-      const ws = hostRef.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
-      if (ws) mo.observe(ws, { attributes: true, attributeFilter: ['style', 'class'] });
-      if (document.head) mo.observe(document.head, { childList: true, subtree: true });
-    }
-    return () => {
-      window.removeEventListener('resize', measure);
-      mo?.disconnect();
-    };
+    if (largeTextProp === undefined) return observeLargeTextScale(() => hostRef.current, setMeasuredLarge);
   }, [largeTextProp]);
 
   const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);

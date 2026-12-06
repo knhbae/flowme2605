@@ -457,3 +457,58 @@ test('next14c r2 #4/#5: 서버 확인 뒤 성공·400/503 롤백·명령 단위 
     store.close();
   }
 });
+
+test('2건 칩은 루트 16px에서 제목만 24px로 바꿔도 나타나고 제목을 교체하면 다시 사라진다', async t => {
+  const { observeLargeTextScale } = await import('../../../../lib/flow/task-unit/compute/time-block-ui');
+  const { shouldCollapseBusyToday } = await import('../../../../lib/flow/task-unit/compute/busy-today');
+  class El {
+    px = 16;
+    constructor(readonly parent?: El) {}
+    contains(el: El): boolean { return this === el || Boolean(el.parent && this.contains(el.parent)); }
+  }
+  const html = new El(), body = new El(html), workspace = new El(body), other = new El(workspace);
+  let title = new El(workspace);
+  const doc = Object.assign(new EventTarget(), { documentElement: html, body,
+    querySelector: (selector: string) => selector.includes('textarea') ? title : workspace });
+  const observed = new Map<El, MutationObserverInit>();
+  let notify: (records: unknown[]) => void;
+  class Observer {
+    constructor(callback: typeof notify) { notify = callback; }
+    observe(el: El, options: MutationObserverInit) { observed.set(el, options); }
+    disconnect() { observed.clear(); }
+  }
+  function deliver(target: El, type: 'childList' | 'attributes', addedNodes: El[] = []) {
+    if ([...observed].some(([root, opts]) => opts[type] && (root === target || (opts.subtree && root.contains(target)))
+      && (type !== 'attributes' || !opts.attributeFilter || opts.attributeFilter.includes('style')))) {
+      notify([{ type, target, addedNodes }]);
+    }
+  }
+  const reads: El[] = [];
+  const globals = globalThis as Record<string, unknown>;
+  for (const [key, value] of Object.entries({
+    document: doc, window: new EventTarget(), MutationObserver: Observer,
+    getComputedStyle: (el: El) => { reads.push(el); return { fontSize: el.px + 'px' }; },
+  })) {
+    const descriptor = Object.getOwnPropertyDescriptor(globals, key);
+    t.after(() => { if (descriptor) Object.defineProperty(globals, key, descriptor); else delete globals[key]; });
+    globals[key] = value;
+  }
+
+  const collapsed: boolean[] = [];
+  const stop = observeLargeTextScale(() => null, large => collapsed.push(shouldCollapseBusyToday(2, 0, large)));
+  assert.deepEqual(collapsed, [false]);
+  reads.length = 0;
+  deliver(other, 'attributes');
+  assert.equal(reads.length, 0);
+  title.px = 24;
+  deliver(title, 'attributes');
+  assert.deepEqual(reads, [title]);
+  assert.deepEqual(collapsed, [false, true]);
+  title = new El(workspace);
+  deliver(workspace, 'childList', [title]);
+  assert.deepEqual(collapsed, [false, true, false]);
+  stop?.();
+  title.px = 24;
+  deliver(title, 'attributes');
+  assert.deepEqual(collapsed, [false, true, false]);
+});

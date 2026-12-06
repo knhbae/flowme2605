@@ -87,32 +87,25 @@ export function blockShowsFolderName(minutes: number, folderName: string | null 
   return blockDisplayParts({ minutes, hasFolder: Boolean(folderName && folderName.trim()) }).showFolder;
 }
 
-/**
- * Reads the effective body/workspace/task text size in px.
- * Checks not only html root font-size but also body, [data-tu-workspace], task title textareas, and an optional host
- * so scaling workspace/task text (16 -> 24px) with root kept at 16px is detected identically to root scaling.
- */
-export function readEffectiveFontPx(host?: Element | null): number {
-  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
-    return 16;
-  }
-  const candidates: (Element | null | undefined)[] = [
+function fontSamples(host?: Element | null): Element[] {
+  return [...new Set([
     document.documentElement,
     document.body,
     host?.closest?.('[data-tu-workspace]') ?? document.querySelector?.('[data-tu-workspace]'),
     document.querySelector?.('[data-tu-workspace] textarea[data-tu-title], [data-tu-workspace] [data-v4-repeat-title]'),
     host,
     host?.querySelector?.('[data-v14-busy-yest-row], [data-v14-busy-due-row]'),
-  ];
-  let maxPx = 16;
-  const seen = new Set<Element>();
-  for (const el of candidates) {
-    if (!el || seen.has(el)) continue;
-    seen.add(el);
-    const px = parseFloat(getComputedStyle(el).fontSize);
-    if (Number.isFinite(px) && px > maxPx) maxPx = px;
-  }
-  return maxPx;
+  ].filter((el): el is Element => el != null))];
+}
+
+function fontPx(el: Element): number {
+  const px = parseFloat(getComputedStyle(el).fontSize);
+  return Number.isFinite(px) ? px : 16;
+}
+
+export function readEffectiveFontPx(host?: Element | null): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof getComputedStyle !== 'function') return 16;
+  return Math.max(16, ...fontSamples(host).map(fontPx));
 }
 
 /** True when accessibility / workspace text scaling (e.g. 150%, >= 21px vs default 16px) is active. */
@@ -122,6 +115,44 @@ export function isLargeTextScale(fontPx?: number, host?: Element | null): boolea
       ? fontPx
       : readEffectiveFontPx(host);
   return Number.isFinite(px) && px >= 21;
+}
+
+/** Track the same font samples after mount, including inline title styles and replaced task rows. */
+export function observeLargeTextScale(host: () => Element | null, changed: (large: boolean) => void) {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof getComputedStyle !== 'function') return;
+  let sizes = new Map<Element, number>();
+  let large: boolean | undefined;
+  const measure = (records: MutationRecord[] = []) => {
+    const all = !records.length || records.some(r => document.head?.contains(r.target));
+    const samples = all || records.some(r => r.type === 'childList') ? fontSamples(host()) : sizes.keys();
+    const next = new Map<Element, number>();
+    for (const el of samples) {
+      const old = sizes.get(el);
+      // An unrelated edit (e.g. textarea autosizing) needs no font read for the rest of the page.
+      const affected = all || records.some(r => r.type === 'attributes'
+        ? r.target.contains(el)
+        : Array.from(r.addedNodes).some(node => node.contains(el)));
+      next.set(el, old === undefined || affected ? fontPx(el) : old);
+    }
+    sizes = next;
+    const value = isLargeTextScale(Math.max(16, ...sizes.values()));
+    if (value !== large) { large = value; changed(value); }
+  };
+  const refresh = () => measure();
+  const stylesheetLoaded = (event: Event) => {
+    if (event.target instanceof HTMLLinkElement && event.target.relList.contains('stylesheet')) refresh();
+  };
+  const observer = typeof MutationObserver === 'undefined' ? null : new MutationObserver(measure);
+  observer?.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class'] });
+  if (document.head) observer?.observe(document.head, { subtree: true, childList: true, characterData: true, attributes: true });
+  document.addEventListener('load', stylesheetLoaded, true);
+  window.addEventListener('resize', refresh);
+  refresh();
+  return () => {
+    observer?.disconnect();
+    document.removeEventListener('load', stylesheetLoaded, true);
+    window.removeEventListener('resize', refresh);
+  };
 }
 
 export type BlockPriorityInput = {

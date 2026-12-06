@@ -17,7 +17,7 @@ import {
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
   BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay,
-  dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, isLargeTextScale, resizeDurationMinutesSnapped, slotFractionLabel,
+  dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, isLargeTextScale, observeLargeTextScale, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -147,23 +147,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
 
   // Observe effective workspace/task text scale for 150% priority drop & 3-overlap 1-line ellipsis.
   useEffect(() => {
-    if (largeTextProp !== undefined || typeof window === 'undefined' || typeof document === 'undefined') return;
-    const measure = () => setMeasuredLarge(isLargeTextScale(undefined, rootRef.current));
-    measure();
-    window.addEventListener('resize', measure);
-    let mo: MutationObserver | null = null;
-    if (typeof MutationObserver !== 'undefined') {
-      mo = new MutationObserver(measure);
-      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
-      if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
-      const ws = rootRef.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
-      if (ws) mo.observe(ws, { attributes: true, attributeFilter: ['style', 'class'] });
-      if (document.head) mo.observe(document.head, { childList: true, subtree: true });
-    }
-    return () => {
-      window.removeEventListener('resize', measure);
-      mo?.disconnect();
-    };
+    if (largeTextProp === undefined) return observeLargeTextScale(() => rootRef.current, setMeasuredLarge);
   }, [largeTextProp]);
 
   // A new day opens at the now line (a third down the view) or at its first block / 08:00; open sheets close.
