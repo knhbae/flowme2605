@@ -36,7 +36,7 @@ test('multiple supplies lines fit a single public field or stay intact in an old
     apply(planPutOps(current,{...request('끈'),editingPlan:true}).ops);
     const state=db.flowSnapshot(owner);
     const item=repeat?state.repeats[0]:state.tasks[0];
-    assert.equal(item.own_values?.supplies,first+', 끈');
+    assert.deepEqual(item.own_values,{supplies:first+', 끈'});
     assert.equal(item.memo,'메모: 따로 보관');
     assert.throws(()=>planPutOps(current,{...request('긴끈'),editingPlan:true}),
       (error:unknown)=>error instanceof PlanPutError&&error.reason==='supplies-too-long');
