@@ -506,6 +506,22 @@ test('v5 bottom space: the bar’s height (+8) goes under the grid while the 끝
   assert.ok(src.includes('...(res.finish ? { finish: res.finish } : {})'));
 });
 
+test('next14 #7: a sliding finish bar reserves its final position on the first frame', () => {
+  const { readBottomBarMetrics } = req('./bottom-space') as typeof import('./bottom-space');
+  const style = { position: 'fixed', top: 'auto', bottom: '68px', display: 'block', visibility: 'visible' };
+  let animatedTop = 860;
+  const bar = {
+    ownerDocument: { defaultView: { getComputedStyle: () => style } },
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ top: animatedTop, height: 152 }),
+  };
+  const doc = { querySelectorAll: () => [bar] } as unknown as Pick<Document, 'querySelectorAll'>;
+  const expected = { space: 160, barTop: 624, topFromBottom: 220 };
+  assert.deepEqual(readBottomBarMetrics(doc, 844), expected);
+  animatedTop = 624;
+  assert.deepEqual(readBottomBarMetrics(doc, 844), expected);
+});
+
 test('next14 #7: bottom-bar layout shrinks visible scroll area (0px overlap), scrolls clipped next block, and excludes top-docked / hidden bars', () => {
   // 390x844 phone, 150% font: FinishBar top = 626, height = 150 -> topFromBottom = 218
   const m150 = v5.measureBottomBarLayout([{ top: 626, height: 150 }], 844);

@@ -8,13 +8,15 @@ import { measureBottomBarLayout, type BottomBarBox, type BottomBarMetrics } from
 const BARS = '[data-v4-finish-bar], [data-v4-snack]';
 const ZERO: BottomBarMetrics = { space: 0, barTop: null, topFromBottom: 0 };
 
-function readBarBox(el: HTMLElement): BottomBarBox {
-  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+function readBarBox(el: HTMLElement, viewportHeight: number): BottomBarBox {
+  const cs = el.ownerDocument.defaultView?.getComputedStyle(el);
   const hidden = cs ? cs.visibility === 'hidden' || cs.display === 'none' : false;
   const bottomAuto = cs ? cs.bottom === 'auto' && cs.top !== 'auto' : false;
   const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
   const height = rect && rect.height > 0 ? rect.height : el.offsetHeight;
-  const top = rect && rect.height > 0 ? rect.top : 0;
+  // A fixed bar can still be sliding into place when its ResizeObserver fires.
+  const bottom = cs?.position === 'fixed' && cs.bottom.endsWith('px') ? Number.parseFloat(cs.bottom) : NaN;
+  const top = Number.isFinite(bottom) && viewportHeight > 0 ? viewportHeight - bottom - height : rect?.top ?? 0;
   return { top, height, bottomAuto, hidden };
 }
 
@@ -22,7 +24,7 @@ export function readBottomBarMetrics(doc: Pick<Document, 'querySelectorAll'> = d
   const vh = viewportHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 0);
   const bars = [...doc.querySelectorAll<HTMLElement>(BARS)].filter(el => el.getClientRects().length > 0);
   if (!bars.length) return ZERO;
-  return measureBottomBarLayout(bars.map(readBarBox), vh);
+  return measureBottomBarLayout(bars.map(el => readBarBox(el, vh)), vh);
 }
 
 export function useBottomBarMetrics(): BottomBarMetrics {
@@ -41,8 +43,9 @@ export function useBottomBarMetrics(): BottomBarMetrics {
           bars.forEach(el => sized!.observe(el));
         }
       }
+      const vh = window.innerHeight;
       const next = bars.length
-        ? measureBottomBarLayout(bars.map(readBarBox), window.innerHeight)
+        ? measureBottomBarLayout(bars.map(el => readBarBox(el, vh)), vh)
         : ZERO;
       setMetrics(old => (old.space === next.space && old.barTop === next.barTop && old.topFromBottom === next.topFromBottom ? old : next));
     };
