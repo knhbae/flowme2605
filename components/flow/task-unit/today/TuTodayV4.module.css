@@ -973,7 +973,6 @@
 .dhead5 { flex-wrap: wrap; gap: 4px 8px; height: auto; min-height: 48px; max-height: none; padding: 2px 16px 2px 4px; box-sizing: border-box; }
 .dhead5 > .phoneHeadHost { flex: 0 1 auto; min-width: 0; }
 .dhead5 > .ttHead:not([hidden]) { flex: 0 0 auto; max-width: 100%; }
-.dhead5 > .ttSeg { margin-inline-start: auto; }
 .phoneTop5 { height: auto; min-height: 48px; max-height: none; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
 .root .phoneTop5 .phoneDateHead { height: auto; min-height: 44px; max-height: none; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
 .phoneTop5 .phoneDateHead b { font-size: 18px; line-height: 1.4; font-weight: 700; }

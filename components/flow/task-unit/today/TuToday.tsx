@@ -790,7 +790,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <button type="button" data-v4-nav="search" onClick={()=>setSheet('search')}>{navIcon('search')}<span>찾기</span></button>
       <button type="button" data-v4-nav="settings" onClick={()=>setSettings(true)}>{navIcon('settings')}<span>설정</span></button></nav>
     :<nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>}
-    {preview && <D4Snackbar store={store} today={today} view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
+    {preview && <D4Snackbar store={store} today={today} showDoneList={ttOn ? () => setPhoneView('list') : undefined}
+      view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
     {preview && <RepeatDetailHost store={store} today={today}/>}
     {/* today v5 (phone): + is one round button at the bottom right (on a day's screen it writes on that day). */}
     {preview && !wide && tab==='today' && !past && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""

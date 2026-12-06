@@ -66,8 +66,9 @@ const clipNote = (text: string) => text.length > 40 ? text.slice(0, 40) + '…' 
 const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
-export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, end, engaged, notice }: {
+export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice }: {
   store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
+  showInList?: () => void;
   /** 이어진 일: '+ 다음 할 일' opens NextTaskSheet straight away (12/5: no chip step). */
   afterWrite?: boolean;
   /** The bar is gone; D4Snackbar unmounts it and keeps the day's count. */
@@ -312,6 +313,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     onFocus={e => hold('focus', focusVisible(e.target))} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold('focus', false); }}>
     <div className={s.head}>
       <span className={s.say} role="status" aria-live="polite"><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</span>
+      {showInList && phase !== 'failed' && <button type="button" className={s.showInList} onClick={showInList}>목록에서 보기 ›</button>}
       {!store.readOnly && phase !== 'failed' && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
       <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
     </div>

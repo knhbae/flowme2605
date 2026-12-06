@@ -952,6 +952,11 @@ test('r4-2 끝낼 때 한 줄 (FinishBar): 발자국은 둘째 줄에만 붙고,
     assert.match(html1, /끝냈어요/);
     assert.match(html1, /되돌리기/);
     assert.match(html1, /영어 공부에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(html1, /목록에서 보기/);
+    const timetableBar = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, showDoneList: () => {}, today: TODAY, initialBar: state.bar }),
+    );
+    assert.match(timetableBar, /목록에서 보기 ›/);
 
     // Case B: FinishBar가 이미 발자국 없이 열려 있는 상태에서 350ms alone이 늦게 도착해도 FinishBar를 유지하고 둘째 줄로만 붙음
     await store.setDone(t2, true, TODAY);

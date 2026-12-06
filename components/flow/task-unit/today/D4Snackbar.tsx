@@ -16,6 +16,7 @@ import { useFollowMove, type FollowOffer } from './after/follow-move';
 import { REWARD_V1 } from '../reward-flag';
 import { useFootprintToast, type FootprintToast, type FootprintUndoRef } from '../reward/use-footprint-toast';
 import { useFabBarLift } from './bottom-space';
+import { revealDoneRow } from './done-reveal';
 import rw from '../reward/Reward.module.css';
 import d4 from './TodayD4.module.css';
 
@@ -84,8 +85,9 @@ export function applyFootprintAlone(
   };
 }
 
-export function D4Snackbar({ store, view, today, initialShown = null, initialBar = null }: {
+export function D4Snackbar({ store, view, today, showDoneList, initialShown = null, initialBar = null }: {
   store: TuStore; view: (day: string) => void; today?: string;
+  showDoneList?: () => void;
   initialShown?: D4ShownNotice | null; initialBar?: D4BarNotice | null;
 }) {
   const [shown, setShownState] = useState<Shown | null>(initialShown);
@@ -186,6 +188,11 @@ export function D4Snackbar({ store, view, today, initialShown = null, initialBar
   // next14 #8: lift the phone '+' FAB above any visible bottom snackbar / finish bar; returns to default on close.
   useFabBarLift(Boolean(shown || bar));
   const finishBar = bar && <FinishBar key={bar.n} store={store} target={bar} end={how => endBar(bar, how)}
+    showInList={showDoneList && (() => {
+      showDoneList();
+      view(bar.day);
+      revealDoneRow({ kind: 'task', id: bar.taskId }, bar.day === today, undefined, undefined, undefined, { store });
+    })}
     engaged={() => remember(finishEngaged(stored(), bar.day))} notice={present} />;
   // 이어진 일: the 다음 할 일 sheet (openNextTask from the bar, this notice or 자세히) lives here, in the same lazy chunk.
   const nextHost = <NextTaskHost store={store} />;
