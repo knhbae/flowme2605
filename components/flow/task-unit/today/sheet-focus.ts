@@ -22,10 +22,29 @@ export function useOpener(box: RefObject<HTMLElement | null>) {
   return opener;
 }
 
+/** Each open sheet's opener, and the open sheet that held it (a menu); `open` lists the sheets open now. */
+const openerOf = new WeakMap<Element, Element | null>(), outerOf = new WeakMap<Element, Element>(), open = new Set<Element>();
+/** Notes `el`'s opener; returns the hand-back for when `el` closes. next14d 6 (Codex next14c r2): an opener that was a row of a
+ * sheet closed since (the menu row 폴더 바꾸기 · 자세히) hands focus to that sheet's own opener, the line's menu button. */
+export function trackOpener(el: Element, opener: Element | null, phone: boolean): () => void {
+  openerOf.set(el, opener);
+  const outer = opener && [...open].find(s => s !== el && s.contains(opener));
+  if (outer) outerOf.set(el, outer);
+  open.add(el);
+  return () => {
+    open.delete(el);
+    let s: Element | undefined = el, to = opener;
+    while (to && !to.isConnected && (s = outerOf.get(s!))) to = openerOf.get(s) ?? null;
+    const at = document.activeElement;
+    if (to && to.isConnected && !(phone && to.matches(FIELD)) && (!at || at === document.body)) (to as HTMLElement).focus({ preventScroll: true });
+  };
+}
+
 /** The bundle for the open sheet `el`; returns its undo. An opener gone by now (its menu closed) gives way to the focus. */
 export function holdSheet(el: HTMLElement, opener: Element | null, still?: boolean): () => void {
   const now = document.activeElement, phone = phoneScreen();
   if (!opener || !opener.isConnected) opener = el.contains(now) ? null : now;
+  const giveBack = trackOpener(el, opener, phone);
   if (!el.contains(now) && !(now && now.matches(FIELD))) {
     const first = phone ? null : el.querySelector<HTMLElement>('[data-sheet-start]') || el.querySelector<HTMLElement>(FIELD) || focusablesIn(el)[0];
     if (!first) el.tabIndex = -1;
@@ -53,8 +72,7 @@ export function holdSheet(el: HTMLElement, opener: Element | null, still?: boole
   return () => {
     el.removeEventListener('keydown', tab);
     if (vv) { vv.removeEventListener('resize', place); vv.removeEventListener('scroll', place); if (kept) { style.marginBottom = kept[0]; style.maxHeight = kept[1]; } }
-    const at = document.activeElement;
-    if (opener && opener.isConnected && !(phone && opener.matches(FIELD)) && (!at || at === document.body)) (opener as HTMLElement).focus({ preventScroll: true });
+    giveBack();
   };
 }
 

@@ -191,8 +191,12 @@ export function applyFootprintAlone(
 
 const EMPTY_HELD: readonly import('../../../../lib/flow/task-unit/model/store-port').TuHeldCommand[] = [];
 
-/** next14c 2차 A: 400으로 풀린 체크를 다시 시도한다(전송 중지 상태면 retrySync 함께 호출). */
-export async function retryRejectedCheck(store: TuStore, targets: readonly RejectedCheckTarget[]): Promise<void> {
+/** next14d 6: what [다시 시도] says once the check is on its way again; the success line shows when the server has it. */
+export const CHECK_RETRIED_TEXT = '끝낸 표시를 저장했어요', CHECK_RETRYING_TEXT = '다시 보내는 중이에요';
+
+/** next14c 2차 A: 400으로 풀린 체크를 다시 시도한다(전송 중지 상태면 retrySync 함께 호출). queued: the checks are in the queue,
+ * before any answer (next14d 6: its notice watches them from there). */
+export async function retryRejectedCheck(store: TuStore, targets: readonly RejectedCheckTarget[], queued?: () => void): Promise<void> {
   if (store.readOnly) return;
   for (const t of targets) {
     if (t.kind === 'task') {
@@ -210,6 +214,7 @@ export async function retryRejectedCheck(store: TuStore, targets: readonly Rejec
       }]);
     }
   }
+  queued?.();
   if (store.getStatus?.().stopped && typeof store.retrySync === 'function') {
     await store.retrySync();
   }
@@ -291,7 +296,8 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     presentRef.current({
       text: CHECK_REJECTED_TEXT,
       duration: 8000,
-      action: { label: '다시 시도', run: () => { void retryRejectedCheck(store, targets); } },
+      action: { label: '다시 시도', run: () => { void retryRejectedCheck(store, targets, () => presentRef.current(
+        { text: CHECK_RETRIED_TEXT, pending: CHECK_RETRYING_TEXT, track: [...new Set(targets.map(t => t.id))] })); } },
     });
   }, [held, store, today]);
   useEffect(() => {

@@ -11,6 +11,7 @@
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
+import { useFocusBack } from './focus-back';
 import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
@@ -568,6 +569,9 @@ export function TaskDetail(props: TaskDetailProps) {
 
   const liveFolders = useMemo(() => folders.filter(f => !f.deleted_at).sort(compareOrder), [folders]);
 
+  // next14d 6: ‹ 뒤로 on the phone gives focus back to what opened this screen (the line's menu button), not the page.
+  const page = useRef<HTMLElement>(null);
+  useFocusBack(page, !pane);
   const cls = v4.detail + (pane ? ' ' + v4.dpane : '');
   const back = pane ? null : (
     <button type="button" className={v4.dback} disabled={isRepeat && busy}
@@ -576,7 +580,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
   if (!isRepeat && (!row || row.deleted_at)) {
     return (
-      <section className={cls} aria-label="자세히" data-v4-detail-page="">
+      <section ref={page} className={cls} aria-label="자세히" data-v4-detail-page="">
         <header className={v4.dhead}>{back}</header>
         <p className={v4.dnone}>이 할 일은 지워졌습니다.</p>
       </section>
@@ -584,7 +588,7 @@ export function TaskDetail(props: TaskDetailProps) {
   }
   if (isRepeat && (!series || series.deleted_at || !occResolution)) {
     return (
-      <section className={cls} aria-label="반복 자세히" data-v4-detail-page="" data-v4-repeat-detail="">
+      <section ref={page} className={cls} aria-label="반복 자세히" data-v4-detail-page="" data-v4-repeat-detail="">
         <header className={v4.dhead}>{back}</header>
         <p className={v4.dnone}>이 반복은 지워졌습니다.</p>
       </section>
@@ -1928,7 +1932,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
   const repeatSave = isRepeat && !pastRule;
   return (
-    <section className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}
+    <section ref={page} className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}
       data-v4-detail-kind={detailKind}>
       {(back || repeatSave) && (
         <header className={v4.dhead}>
