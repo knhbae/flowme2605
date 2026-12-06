@@ -403,13 +403,13 @@ test('Future View v1.2: aheadThroughNextMonth, phoneDateHeadLabel, and localStor
   );
   // 12월 남은 날 has 1 ("12월 안에") + 1 (12/04) + 2 (12/18) = 4; 12/01 is in the 7-day window and 2/10 is after next month.
   assert.equal(aheadThroughNextMonth(rows, today, countOf), 4);
-  assert.equal(phoneDateHeadLabel(today), '11월 25일 수');
-  assert.equal(phoneDateHeadLabel(today, '2026-11-28'), '11월 25일 수');
-  assert.equal(phoneDateHeadLabel(today, '2026-12-01', null), '11월 25일 수', 'Dec 1 in 7-day window stays on today head');
+  assert.equal(phoneDateHeadLabel(today), '11월 25일 (수)');
+  assert.equal(phoneDateHeadLabel(today, '2026-11-28'), '11월 25일 (수)');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-01', null), '11월 25일 (수)', 'Dec 1 in 7-day window stays on today head');
   assert.equal(phoneDateHeadLabel(today, '2026-12-01', '2026-12-01'), '12월', '12월 bucket at top switches head to 12월');
   assert.equal(phoneDateHeadLabel(today, '2026-12-03'), '12월');
   assert.equal(phoneDateHeadLabel(today, '2027-01-01'), '1월');
-  assert.equal(phoneDateHeadLabel(today, '2026-12-01', '2026-12-01', '2026-12-18'), '12월 18일 금', 'chosen write day overrides top date label');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-01', '2026-12-01', '2026-12-18'), '12월 18일 (금)', 'chosen write day overrides top date label');
   assert.equal(phoneDateHeadLabel('2026-11-10', '2026-11-18', '2026-11-01'), '11월', 'mid-month 11월 남은 날 bucket at top shows 11월');
   assert.equal(PHONE_TOP_ROW_HEIGHT, 44);
   assert.equal(BUCKET_SCROLL_MARGIN_TOP, 52);

@@ -1,7 +1,7 @@
 // Pure rules for the test-account-only "today-v4" preview screen.
 import { addDays, endOfMonth, isTuDate, weekday } from './dates';
 import { liveParentAndRoot, ownDated } from './subtask-own';
-import { monthOf, periodStart, shiftMonth, shortDayWithWeekday, type PeriodUnit } from './workspace';
+import { monthOf, periodStart, shiftMonth, type PeriodUnit } from './workspace';
 import type { TuTaskLine } from './today-window';
 import type { TuJsonObject, TuTask } from '../model/types';
 
@@ -377,9 +377,9 @@ export function activePhoneBucketMonth(today: string, viewDay?: string, topBucke
 }
 /**
  * Phone date head label (v1.3):
- * - While writing on a chosen date (date sheet -> day): that date ("12월 18일 금").
+ * - While writing on a chosen date (date sheet -> day): that date ("12월 18일 (금)").
  * - Scrolled into a month bucket: "12월" (year prefix from 12 months ahead).
- * - Otherwise: today's date ("11월 26일 목", without "오늘 ·").
+ * - Otherwise: today's date ("11월 26일 (목)", without "오늘 ·").
  */
 export function phoneDateHeadLabel(
   today: string,
@@ -389,14 +389,14 @@ export function phoneDateHeadLabel(
 ): string {
   if (chosenDay) {
     const sameHorizon = monthOf(chosenDay) < shiftMonth(monthOf(today), 12);
-    return (sameHorizon ? '' : chosenDay.slice(0, 4) + '년 ') + shortDayWithWeekday(chosenDay);
+    return (sameHorizon ? '' : chosenDay.slice(0, 4) + '년 ') + todayTopLabel(chosenDay);
   }
   const m = activePhoneBucketMonth(today, viewDay, topBucket);
   if (m) {
     const sameHorizon = m < shiftMonth(monthOf(today), 12);
     return (sameHorizon ? '' : m.slice(0, 4) + '년 ') + Number(m.slice(5, 7)) + '월';
   }
-  return shortDayWithWeekday(today);
+  return todayTopLabel(today);
 }
 /** Open task count inside a bucket: its "N월 안에" tasks plus its dated tasks (and any week tasks starting inside it). */
 export function bucketOpenCount(

@@ -104,8 +104,8 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   // 지난 날 moved into ⋯ and the '다음 달까지 N ›' shortcut left the head.
   assert.ok(!html.includes('📅'), 'no calendar emoji');
   assert.ok(!html.includes('data-v4-cal-icon'), 'no calendar icon in the one-line date head');
-  assert.ok(html.includes('<b>11월 25일 수</b>'), 'date button omits 오늘 · prefix');
-  assert.ok(!html.includes('오늘 · 11월 25일 수'), '오늘 is not repeated in date button');
+  assert.ok(html.includes('<b>11월 25일 (수)</b>'), 'date button omits 오늘 · prefix');
+  assert.ok(!html.includes('오늘 · 11월 25일 (수)'), '오늘 is not repeated in date button');
   assert.ok(!html.includes('‹ 지난 날'), '지난 날 is in ⋯, not the head');
   assert.ok(!html.includes('다음 달까지'), 'no 다음 달까지 shortcut in the head');
 
@@ -327,7 +327,7 @@ test('P2 회귀(Codex 재현): 2026-11-25 기준 12월 버킷(할 일 4개, 펼�
     topBucket: expandedHit.bucket,
   });
   assert.ok(expandedHtml.includes('<b>12월</b>'), 'date head must show 12월 when 12월 bucket is at top');
-  assert.ok(!expandedHtml.includes('오늘 · 11월 25일 수'), 'today date head must not remain');
+  assert.ok(!expandedHtml.includes('오늘 · 11월 25일 (수)'), 'today date head must not remain');
   assert.ok(!expandedHtml.includes('다음 달까지'), '"다음 달까지 n개 ›" must hide');
   assert.ok(expandedHtml.includes('data-v4-bucket="2026-12-01" data-v4-bucket-open="true" data-v4-bucket-from="2026-12-03"'));
 
@@ -362,7 +362,7 @@ test('P2 회귀(Codex 재현): 2026-11-25 기준 12월 버킷(할 일 4개, 펼�
     viewDay: windowHit.day ?? undefined,
     topBucket: windowHit.bucket,
   });
-  assert.ok(windowHtml.includes('<b>11월 25일 수</b>'));
+  assert.ok(windowHtml.includes('<b>11월 25일 (수)</b>'));
   assert.ok(!windowHtml.includes('다음 달까지'), 'today v5: no shortcut in the head');
 
   // 4. Scrolling further down to 1월 bucket switches head to "1월":
@@ -587,7 +587,7 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
 
   // Sim finding 8: chosen date shown in calendar button while writing (inline SVG, no emoji)
   assert.ok(!html.includes('📅'));
-  assert.ok(html.includes('<b>12월 18일 금</b>'));
+  assert.ok(html.includes('<b>12월 18일 (금)</b>'));
 
   // Order on phone: today tasks -> "이번 주 안에" fold row -> fixed spacer -> 다가오는 일 (머리 3단계 v2) -> tomorrow
   const order = [
