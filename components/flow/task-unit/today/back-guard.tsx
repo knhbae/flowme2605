@@ -18,7 +18,7 @@ export const BACK_HOLD_MS = 2000;
 
 type BackDocument = { querySelector(q: string): Element | null; activeElement: Element | null };
 export type BackWindow = {
-  history: Pick<History, 'state' | 'pushState'>;
+  history: Pick<History, 'state' | 'pushState' | 'back'>;
   addEventListener(type: 'popstate', f: (e: PopStateEvent) => void): void;
   removeEventListener(type: 'popstate', f: (e: PopStateEvent) => void): void;
   setTimeout(f: () => void, ms: number): unknown;
@@ -50,6 +50,10 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
   };
   const key = (e: KeyboardEvent) => { if (e.key.length === 1 || e.key === 'Enter') rearm(); };
   const doc = win.document;
+  // Refresh restores Today, while the browser can still be on a Flow editor entry.
+  // Walk only its marked entries, then replace the old forward stack with one workspace guard.
+  const orphanedFlow = ours(h.state) && h.state.flowmePlan > 0 && !doc?.querySelector('[data-plan-authoring]');
+  let restoring: 'flow' | 'workspace' | null = orphanedFlow ? 'flow' : null;
   // A history event carries no isComposing flag. A composing field must stay mounted.
   let composing: Element | null = null;
   const start = (e: Event) => { composing = e.target as Element; };
@@ -62,6 +66,16 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
   doc?.addEventListener('input', rearm, true);
   doc?.addEventListener('keydown', key, true);
   const pop = (e: PopStateEvent) => {
+    if (restoring) {
+      if (restoring === 'flow' && ours(e.state)) {
+        if (!e.state.flowmePlan) restoring = 'workspace';
+        h.back();
+      } else {
+        restoring = null;
+        mark();
+      }
+      return;
+    }
     // Back onto our own entry (a screen above it went back), or the second press after the notice: not ours to answer.
     if (ours(e.state) || armed) return;
     if (composing?.isConnected || closeTopLayer() || escapeDialog(doc) || step()) { mark(); return; }
@@ -69,10 +83,13 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
     notice();
     timer = win.setTimeout(rearm, hold);
   };
-  mark();
   win.addEventListener('popstate', pop);
+  // Scheduling the first step also lets a development effect remount cancel it before navigation.
+  const restoreTimer = restoring ? win.setTimeout(() => h.back(), 0) : undefined;
+  if (!restoring) mark();
   return () => {
     win.removeEventListener('popstate', pop);
+    if (restoreTimer !== undefined) win.clearTimeout(restoreTimer);
     if (armed) win.clearTimeout(timer);
     doc?.removeEventListener('click', rearm, true);
     doc?.removeEventListener('input', rearm, true);

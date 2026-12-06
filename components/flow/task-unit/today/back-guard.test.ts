@@ -25,6 +25,7 @@ function phone() {
   const history = {
     get state() { return entries[at]; },
     pushState(state: unknown) { entries.splice(at + 1); entries.push(structuredClone(state)); at = entries.length - 1; },
+    back() { back(); },
   };
   const back = () => {
     if (at === 0) { left++; return; }
@@ -75,6 +76,29 @@ test('an open sheet: back closes only it, the entry comes back, and many open/cl
     assert.ok(ours(p.win.history.state));
   }
   off();
+});
+
+test('refresh in a nested Flow returns Today to one guard and asks on the first back', () => {
+  const p = phone();
+  let notices = 0;
+  const mount = () => installBackGuard(p.win, () => false, () => { notices++; });
+  const original = mount();
+  for (const depth of [1, 2, 3]) p.win.history.pushState({ ...(p.win.history.state as object), flowmePlan: depth });
+  original();
+  const firstMount = mount();
+  firstMount();
+  const restored = mount();
+  p.tick(0);
+  assert.equal(p.entries.length, 2);
+  assert.equal(p.at, 1);
+  assert.equal(p.left, 0);
+  assert.ok(ours(p.win.history.state));
+  assert.equal(notices, 0);
+  p.back();
+  assert.equal(notices, 1);
+  p.back();
+  assert.equal(p.left, 1);
+  restored();
 });
 
 test('two sheets: the newest closes first, then the older one', () => {
@@ -191,6 +215,18 @@ test('a screen with its own entries above ours (Flow 만들기) answers its own 
   assert.equal(steps, 0);
   assert.ok(ours(p.win.history.state));
   assert.equal(p.entries.length, 3, 'its entry stays for forward; ours is under it');
+  off();
+});
+
+test('mounting the guard while a Flow editor is visible preserves its current screen', () => {
+  const p = phone();
+  p.win.history.pushState({ [BACK_KEY]: 1 });
+  p.win.history.pushState({ [BACK_KEY]: 1, flowmePlan: 1 });
+  p.win.document = documentStub({} as Element);
+  const off = installBackGuard(p.win, () => false, () => assert.fail('unexpected exit notice'));
+  p.tick(0);
+  assert.equal(p.at, 2);
+  assert.equal(p.entries.length, 3);
   off();
 });
 
