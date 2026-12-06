@@ -158,7 +158,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
     {hasTimer(view) && onTimer && <div className={s.quick}><button type="button" className={s.acc} data-record-timer="" onClick={onTimer}>{timerLabel}</button></div>}
     {writeNotes && <div className={s.notefield} data-record-note-field="">
       <label htmlFor="tu-record-note">{noteFieldLabel} <span>(선택)</span></label>
-      <input id="tu-record-note" type="text" value={note} maxLength={noteMax} enterKeyHint="done"
+      <input id="tu-record-note" type="text" value={note} data-back-original={initialNoteRef.current} maxLength={noteMax} enterKeyHint="done"
         placeholder="한 줄 기록 (예: 3장 정리까지)" data-record-note-input=""
         aria-label={noteFieldLabel + ' (선택)'}
         onCompositionStart={() => { composingRef.current = true; }}

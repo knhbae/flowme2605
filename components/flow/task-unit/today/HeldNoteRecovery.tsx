@@ -63,7 +63,7 @@ function NoteConflict({store,command,op,text,locked,setSaving,access,onDraftChan
       <p className={styles.heldSource}>{text||w+' 지우기'}</p>
     </div>
     {!locked && !command.previousEpoch && !store.readOnly && (edit ? <div className={styles.heldEdit}>
-      <label>저장할 {w} <textarea value={edit.text} onChange={e=>{
+      <label>저장할 {w} <textarea value={edit.text} data-back-original={text} onChange={e=>{
         const value=e.target.value;
         setEdit({...edit,text:value});
         onDraftChange?.(command.cmdId,value && value!==text ? value : null);

@@ -2,14 +2,14 @@
 // 뒤로 버튼 (next14d 0, 12/7 사용자 피드백): back = close the most recently opened thing first. While the workspace is open on
 // a touch screen, one history entry of ours (state.flowmeBack) sits on top of the page. A back press takes it off
 // (popstate); after closing one thing we put it back, so there is never more than one entry of ours, however often a sheet
-// opens and closes. The order: the newest open sheet or menu (SheetShell's list), another open dialog (as Esc would), then
+// opens and closes. The order: the newest registered sheet or menu, another open dialog (as Esc would), then
 // the workspace's own step (자세히, a page inside 오늘, a folder page, another tab → 오늘, another day → today's date).
 // At 오늘 itself the first press only says '한 번 더 누르면 닫혀요' for 2 s, and a second press in that time leaves the page
 // (the installed app closes). A screen of ours above this entry (Flow 만들기 keeps its own entries, spread from ours) answers
 // its own back. The entry keeps the Next.js router's state (spread from the current one), so the router stays as it was.
 // A PC (fine pointer) keeps the browser's own back and forward: nothing is added there.
 import { useEffect, useRef } from 'react';
-import { closeTopLayer } from './SheetShell';
+import { closeTopLayer, onLayerOpen } from './back-layers';
 import { snack } from './preview-context';
 
 export const BACK_KEY = 'flowmeBack';
@@ -23,7 +23,7 @@ export type BackWindow = {
   removeEventListener(type: 'popstate', f: (e: PopStateEvent) => void): void;
   setTimeout(f: () => void, ms: number): unknown;
   clearTimeout(id: unknown): void;
-  document?: BackDocument;
+  document?: Document;
 };
 
 const ours = (state: unknown) => !!state && typeof state === 'object' && BACK_KEY in state;
@@ -42,17 +42,46 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
   const h = win.history;
   let timer: unknown, armed = false;
   const mark = () => { if (!ours(h.state)) h.pushState({ ...(h.state ?? {}), [BACK_KEY]: 1 }, ''); };
+  const rearm = () => {
+    if (!armed) return;
+    armed = false;
+    win.clearTimeout(timer);
+    mark();
+  };
+  const key = (e: KeyboardEvent) => { if (e.key.length === 1 || e.key === 'Enter') rearm(); };
+  const doc = win.document;
+  // A history event carries no isComposing flag. A composing field must stay mounted.
+  let composing: Element | null = null;
+  const start = (e: Event) => { composing = e.target as Element; };
+  const end = (e: Event) => { if (e.target === composing) composing = null; };
+  doc?.addEventListener('compositionstart', start, true);
+  doc?.addEventListener('compositionend', end, true);
+  doc?.addEventListener('focusout', end, true);
+  const forgetOpen = onLayerOpen(rearm);
+  doc?.addEventListener('click', rearm, true);
+  doc?.addEventListener('input', rearm, true);
+  doc?.addEventListener('keydown', key, true);
   const pop = (e: PopStateEvent) => {
     // Back onto our own entry (a screen above it went back), or the second press after the notice: not ours to answer.
     if (ours(e.state) || armed) return;
-    if (closeTopLayer() || escapeDialog(win.document) || step()) { mark(); return; }
+    if (composing?.isConnected || closeTopLayer() || escapeDialog(doc) || step()) { mark(); return; }
     armed = true;
     notice();
-    timer = win.setTimeout(() => { armed = false; mark(); }, hold);
+    timer = win.setTimeout(rearm, hold);
   };
   mark();
   win.addEventListener('popstate', pop);
-  return () => { win.removeEventListener('popstate', pop); if (armed) win.clearTimeout(timer); };
+  return () => {
+    win.removeEventListener('popstate', pop);
+    if (armed) win.clearTimeout(timer);
+    doc?.removeEventListener('click', rearm, true);
+    doc?.removeEventListener('input', rearm, true);
+    doc?.removeEventListener('keydown', key, true);
+    doc?.removeEventListener('compositionstart', start, true);
+    doc?.removeEventListener('compositionend', end, true);
+    doc?.removeEventListener('focusout', end, true);
+    forgetOpen();
+  };
 }
 
 /** Mounted once by the workspace (preview); `step` closes the workspace's own top thing and says whether there was one. */

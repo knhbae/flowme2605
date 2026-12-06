@@ -1174,6 +1174,7 @@ export function RepeatRuleSheet({
                           className={styles.input}
                           aria-label={`하위 할 일 ${i + 1}`}
                           value={item.title}
+                          data-back-original={draft.checklist?.find(original => original.id === item.id)?.title ?? ''}
                           onChange={e => setItems(items.map(v => (v.id === item.id ? { ...v, title: e.target.value } : v)))}
                         />
                       </label>

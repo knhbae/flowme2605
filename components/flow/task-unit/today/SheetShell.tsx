@@ -5,6 +5,7 @@
 // through the one bundle (sheet-focus holdSheet: focus as it opens, Tab stays inside, it sits on the on-screen keyboard).
 import { useEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
 import { holdSheet, useOpener } from './sheet-focus';
+import { openLayer } from './back-layers';
 import v4 from './TuTodayV4.module.css';
 
 /** How far down the head has to travel before the sheet closes, and how tall the head (the swipe area) is. */
@@ -21,19 +22,6 @@ export function swipeCloses(dy: number, dx: number) {
 }
 
 const stack: symbol[] = [];
-/** 뒤로 (next14d): every open sheet's close, oldest first; the back button closes the newest one (BackGuard). */
-const layers: (() => void)[] = [];
-/** Puts a close on the list; returns its removal. */
-export function openLayer(close: () => void) {
-  layers.push(close);
-  return () => { const at = layers.indexOf(close); if (at >= 0) layers.splice(at, 1); };
-}
-/** Closes the newest open sheet; false when none is open. */
-export function closeTopLayer() {
-  const top = layers[layers.length - 1];
-  if (top) top();
-  return !!top;
-}
 
 /**
  * An open sheet takes every tap (live 12/3: a tap in a sheet drawn inside the today list opened a write line in the card under
@@ -51,7 +39,7 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
   latest.current = close;
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const id = Symbol('sheet'), shut = openLayer(() => latest.current());
+    const id = Symbol('sheet'), shut = openLayer(() => latest.current(), box.current);
     if (escape) stack.push(id);
     const key = (e: KeyboardEvent) => {
       if (!escapeCloses(stack, id, e)) return;

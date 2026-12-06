@@ -51,7 +51,7 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
       if (e.key === 'Escape') { e.preventDefault(); close(); }
     }}>
     {preview?<SheetHead title={folder?'폴더 고치기':'새 폴더'} close={close}/>:<h2>{folder?'폴더 고치기':'새 폴더'}</h2>}
-    <label className={styles.field}>폴더 이름<input maxLength={100} value={name}
+    <label className={styles.field}>폴더 이름<input maxLength={100} value={name} data-back-original={folder?.title??''}
       onCompositionStart={()=>{ composing.current = true; }}
       onCompositionEnd={e=>{ composing.current = false; setName(e.currentTarget.value); }}
       onChange={e=>setName(e.target.value)} /></label>

@@ -1932,6 +1932,7 @@ export function FolderV2Detail({
                 type="text"
                 className={s.dateInput}
                 value={renameText}
+                data-back-original={store.getTask(msRenameId)?.title ?? ''}
                 onChange={e => setRenameText(e.target.value)}
                 aria-label="이정표 이름"
               />

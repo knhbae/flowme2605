@@ -6,6 +6,7 @@ import { planWeeks, type PlanView, type ViewTask } from '../../../../lib/flow/ta
 import { exampleWeekdays, toggleDay, type WeekMode } from '../../../../lib/flow/task-unit/authoring/put-choices';
 import { composingKey } from './ime';
 import { useSheet } from '../today/sheet-focus';
+import { useBackLayer } from '../today/back-layers';
 import s from './authoring.module.css';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -14,6 +15,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   // on the sheet; Tab stays inside (Codex int-v14 r3 FIX 2), it sits on the on-screen keyboard, and closing goes back to
   // the button that opened it (r4).
   useSheet(ref);
+  useBackLayer(ref, onClose);
   return <div className={s.scrim} onClick={onClose} data-edit-card="">
     <section ref={ref} tabIndex={-1} className={s.sheet} role="dialog" aria-modal="true" aria-label={title}
       onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
@@ -224,7 +226,7 @@ export function DetailSheet({ task, text, onApply, onClose }: { task: ViewTask; 
     {shown.length > 0 && <ul className={s.list} aria-label="넣은 세부 정보">{shown.map((d) => <li key={d.lineIndex}>
       <span>{d.label}</span>
       {editLine === d.lineIndex
-        ? <span className={s.addRow}><input ref={inputRef} type="text" defaultValue={d.value} aria-label={d.label + ' 고치기'} autoFocus
+        ? <span className={s.addRow}><input ref={inputRef} type="text" defaultValue={d.value} data-back-original={d.value} aria-label={d.label + ' 고치기'} autoFocus
             onKeyDown={(e) => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); commitEdit(d); } }} />
             <button type="button" className={s.addBtn} onClick={() => commitEdit(d)}>저장</button></span>
         : <span className={s.row}><span>{d.value}</span>
@@ -247,7 +249,7 @@ export function DetailSheet({ task, text, onApply, onClose }: { task: ViewTask; 
         <div className={s.row}><button type="button" className={s.addBtn} onClick={() => commitAdd()}>넣기</button>
           <button type="button" className={s.tool} onClick={() => commitAdd('하루 종일')}>하루 종일</button></div>
       </> : <>
-        <div className={s.addRow}><input ref={inputRef} type="text" aria-label={adding.chip} placeholder={adding.placeholder} value={value}
+        <div className={s.addRow}><input ref={inputRef} type="text" aria-label={adding.chip} placeholder={adding.placeholder} value={value} data-back-original=""
           onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); commitAdd(); } }} />
           <button type="button" className={s.addBtn} onClick={() => commitAdd()}>넣기</button></div>
         {adding.presets && <div className={s.row}>{adding.presets.map((v) => <button type="button" key={v} className={s.chip} onClick={() => commitAdd(v)}>{v}</button>)}</div>}
