@@ -335,7 +335,8 @@ test('P1 & P2 & P3: imported Flow block opens normal duration/goal popover (tap 
 
   // P3: CSS hides "길이 미정" before title truncates on narrow blocks and clamps tall block titles to 2 lines
   const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
-  assert.ok(css.includes('container-type: inline-size;'));
+  // next14e #a: size (width and height) containers still answer the max-width queries below.
+  assert.ok(css.includes('container-type: size;'));
   assert.ok(css.includes('@container (max-width: 148px)'));
   assert.ok(css.includes('.blockUnknown .blockMeta'));
   assert.ok(css.includes('-webkit-line-clamp: 2;'));

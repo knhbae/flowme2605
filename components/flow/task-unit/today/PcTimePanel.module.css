@@ -343,7 +343,15 @@
 /* v5 r2: folder colour bar (3px) + 7px = the title 10px in from the left. */
 .block {
   position: absolute;
-  container-type: inline-size;
+  /* next14e #a: size (not only width) so a block's height can drop its time line (its height and width are always set). */
+  container-type: size;
+  /* next14e #a: the lines stack in a column that wraps. A line that does not fit whole moves to a second column outside the
+     block and is not seen, so a time line is shown whole or not at all, never cut at the block's bottom edge. */
+  display: flex;
+  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  column-gap: 24px;
   border: 0;
   border-radius: 8px;
   background: var(--tg-blk);
@@ -359,6 +367,23 @@
   touch-action: none;
   user-select: none;
   z-index: 1;
+}
+.block > :not(.doneMark):not(.resizeHandle) {
+  flex: none;
+  width: 100%;
+}
+/* next14e #a (Codex next14d 6a/6b): a one-line block lower than its line (15 minutes at 100%) hides its time instead of cutting
+   it; at 150% a block under ~63px (an hour) lets its own 앞 일 연결 line go first, so title + time fit whole
+   (제목 > 회차 > 시작 시각 > 앞 일 연결). */
+@container (max-height: 16px) {
+  .blockRow > .blockMeta {
+    display: none;
+  }
+}
+@container (max-height: 63px) {
+  .block[data-v4-large-text="true"] > [data-v4-after-tail] {
+    display: none;
+  }
 }
 /* next14c B + r2 #6: PC 150% 2-overlap vertical inner padding 4px (150% only); <30m keeps duration height & expands only hit area. */
 .block[data-v4-block-lanes="2"][data-v4-large-text="true"] {
