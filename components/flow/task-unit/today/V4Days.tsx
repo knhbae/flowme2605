@@ -1098,10 +1098,13 @@ export function V4Days({
       // 머리 3단계 v2: these are level-3 rows (one line, no box), as the folded period row is.
       // r1 FIX (Codex 7): the empty '다음 주 안에' write row is an empty list's only (as the empty days); the line names
       // only what it opens.
-      if (phone && !foldOpen && writing !== lWeekKey && live !== lWeekKey) return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone=""
+      // next14d 5 (평가 3회 A, 현우 PC): an empty list on PC does the same — its first line went into the week from the
+      // '이번 주 안에' write row right under 오늘 할 일을 써 보세요. PC shows '다음 주 안에' in its list, so the line names this week only.
+      if ((phone || L.emptyWrite) && !foldOpen && writing !== lWeekKey && live !== lWeekKey) return <button type="button" key="periods" data-v4-row="periods"
+        data-v4-periods-phone={phone ? '' : undefined}
         data-v4-empty-periods="" className={v4.f3 + ' ' + v4.navRow} aria-expanded="false"
         data-v4-nav-stop="folded-period" data-v4-nav-id="periods" data-v4-nav-folded="true" data-v4-nav-section="true"
-        onClick={() => setFoldOpen(true)}><span>{L.emptyWrite ? '이번 주 안에 · 다음 주 안에' : '이번 주 안에'}</span><span className={v4.chev} aria-hidden="true">›</span></button>;
+        onClick={() => setFoldOpen(true)}><span>{phone && L.emptyWrite ? '이번 주 안에 · 다음 주 안에' : '이번 주 안에'}</span><span className={v4.chev} aria-hidden="true">›</span></button>;
       if (phone) return <Fragment key="periods"><button type="button" data-v4-row="periods" data-v4-periods-phone=""
         data-v4-week-write={lThisWeek}
         data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}

@@ -454,6 +454,21 @@ test('머리 3단계 v2 r1 FIX (Codex 7): 폰 기간 줄을 펼쳐도 할 일이
   assert.ok(emptyOpened.includes('data-v4-week-write="' + thisWeek + '"') && emptyOpened.includes('data-v4-week-write="' + MONDAY + '"'));
 });
 
+test('next14d 5 (평가 3회 A, 현우 PC): PC의 빈 목록도 "이번 주 안에" 쓰기 줄을 조용한 줄 뒤에 두어, 첫 줄은 오늘에 쓴다', () => {
+  const thisWeek = '2026-11-30';
+  const quiet = renderDays([], false, { ongoing: null }).html;
+  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span>이번 주 안에<\/span>/, 'PC names this week only');
+  assert.ok(!quiet.includes('data-v4-periods-phone'), 'not marked as the phone row');
+  assert.ok(!quiet.includes('data-v4-week-write="' + thisWeek + '"'), 'no 이번 주 안에 write row under 오늘 할 일을 써 보세요');
+  assert.ok(quiet.indexOf('오늘 할 일을 써 보세요') < quiet.indexOf('data-v4-empty-periods'), 'today first');
+  assert.ok(quiet.includes('data-v4-week-write="' + MONDAY + '"'), "PC's list keeps 다음 주 안에");
+  const opened = renderDays([], false, { ongoing: null, initialFoldOpen: true }).html;
+  assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"') && !opened.includes('data-v4-empty-periods'), 'opened, the row writes into the week');
+  // Once today holds a task, PC shows the 이번 주 안에 write row at once, as before.
+  const one = renderDays([mkTask('t1', '주간 회의')], false, { ongoing: null }).html;
+  assert.ok(one.includes('data-v4-week-write="' + thisWeek + '"') && !one.includes('data-v4-empty-periods'));
+});
+
 test('머리 3단계 v2 r1: 빈 날 줄과 빈 "다음 주 안에" 줄은 빈 목록에서만 (쓰는 곳), 할 일이 있으면 숨김', () => {
   // The rule.
   const emptyRows = groupEmptyBuckets(planV4Rows({ start: TODAY, end: '2027-02-28', today: TODAY, dayHasContent: () => false, periodHasContent: () => false, buckets: true, foldEmpty: true }));
