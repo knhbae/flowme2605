@@ -76,22 +76,18 @@ export type DayNumberTiming = TimingSpan & {
   day: number;
 };
 
-/** Rule 5: 매주 월·수·금, 매일, 2일마다 */
-export type RepeatTiming =
-  | (TimingSpan & {
-      kind: 'repeat';
-      pattern: 'weekly';
-      weekdays: IsoWeekday[];
-    })
-  | (TimingSpan & {
-      kind: 'repeat';
-      pattern: 'daily';
-    })
-  | (TimingSpan & {
-      kind: 'repeat';
-      pattern: 'every-n-days';
-      intervalDays: number;
-    });
+/**
+ * Rule 5: 매주 월·수·금, 매일, 2일마다. flow-a1 #3 (12/7): 2주마다 · 격주 (every-n-weeks), 6개월마다 · 두 달마다 · 1년마다
+ * (every-n-months, a year as 12 months). An interval counts from the day a round is done ("마지막 청소한 날부터 2주마다"
+ * says the same); `from: 'plan'` when "정해진 날부터" comes right before it (the planned days whatever day a round is done).
+ */
+export type RepeatTiming = TimingSpan & { kind: 'repeat'; from?: 'plan' } & (
+  | { pattern: 'weekly'; weekdays: IsoWeekday[] }
+  | { pattern: 'daily' }
+  | { pattern: 'every-n-days'; intervalDays: number }
+  | { pattern: 'every-n-weeks'; intervalWeeks: number }
+  | { pattern: 'every-n-months'; intervalMonths: number }
+);
 
 /** Rule 6: 월요일, 토, 1주차 월 */
 export type WeekdayInWeekTiming = TimingSpan & {
@@ -172,8 +168,11 @@ export type FlowTask = {
   /** Task title with recognized timing words stripped. */
   title: string;
   timing: FlowTiming | null;
-  /** v6.2: where `timing` came from — the task line, or its "반복:" detail line when the line has none. */
-  timingSource?: 'line' | 'repeat-field';
+  /**
+   * v6.2: where `timing` came from — the task line, or its "반복:" detail line when the line has none. flow-a1 #3: or a
+   * "메모:" line that is only a repeat ("메모: 마지막 청소한 날부터 2주마다."), when neither has one.
+   */
+  timingSource?: 'line' | 'repeat-field' | 'memo';
   /** v6.2: a "[선택]" task, left out unless its id is in `include.optional`. */
   optional?: boolean;
   /** v6.2: weekdays written in the 반복 detail ("주 4회 (월·화·목·토)"), Monday = 1. */
@@ -487,6 +486,15 @@ const WEEKLY_COUNT_PARTICLE_RE =
 
 const PRECEDED_BY_SAENGHU_RE = /생후\s*$/;
 const PRECEDED_BY_COMPLETION_RE = /(?:끝낸\s*뒤|끝낸\s*후|완료\s*후)\s*$/;
+/**
+ * flow-a1 #3: "정해진 날부터 2주마다" keeps the planned days (from: 'plan'), and those words are part of the timing (they leave
+ * the task's name); otherwise an interval counts from the day a round is done.
+ */
+const PRECEDED_BY_PLAN_RE = /정해진\s*날(?:짜)?\s*부터\s*$/;
+function withPlanLead<T extends { start: number; raw: string }>(text: string, timing: T): T & { from?: 'plan' } {
+  const m = PRECEDED_BY_PLAN_RE.exec(text.slice(Math.max(0, timing.start - 12), timing.start));
+  return m ? { ...timing, start: timing.start - m[0].length, raw: m[0] + timing.raw, from: 'plan' } : timing;
+}
 
 /** v6.2: native Korean day counts used with 전/뒤/후 (하루 전, 사흘 뒤, 보름 전). */
 const KOREAN_DAY_WORDS: Record<string, number> = {
@@ -1281,7 +1289,35 @@ export function parseTiming(
         hasValidNumericStart(text, start) &&
         hasValidAfter(text, end, false)
       ) {
-        push({ kind: 'repeat', pattern: 'every-n-days', intervalDays, raw: m[0], start, end }, 50);
+        push(withPlanLead(text, { kind: 'repeat', pattern: 'every-n-days', intervalDays, raw: m[0], start, end }), 50);
+      }
+    }
+
+    // flow-a1 #3: 2주마다 · 격주 · 6개월마다 · 두 달마다 · 1년마다 (a year is 12 months; at most 52 weeks or 24 months).
+    const intervals: { re: RegExp; read: (m: RegExpExecArray) => { weeks: number } | { months: number }; numeric: boolean }[] = [
+      { re: /(?<!\d)(\d+)\s*주\s*마다/g, read: (x) => ({ weeks: Number(x[1]) }), numeric: true },
+      { re: /격주/g, read: () => ({ weeks: 2 }), numeric: false },
+      { re: /(?<!\d)(\d+)\s*(?:개월|달)\s*마다/g, read: (x) => ({ months: Number(x[1]) }), numeric: true },
+      { re: /(한|두|세|석|네|넉|다섯|여섯)\s*달\s*마다/g, read: (x) => ({ months: KOREAN_MONTH_WORDS[x[1]] }), numeric: false },
+      { re: /(?<!\d)(\d+)\s*년\s*마다/g, read: (x) => ({ months: Number(x[1]) * 12 }), numeric: true },
+    ];
+    for (const { re, read, numeric } of intervals) {
+      while ((m = re.exec(text)) !== null) {
+        const start = m.index;
+        const end = start + m[0].length;
+        const beforeSlice = text.slice(Math.max(0, start - 12), start);
+        const n = read(m);
+        const ok = 'weeks' in n ? n.weeks >= 1 && n.weeks <= 52 : n.months >= 1 && n.months <= 24;
+        if (
+          ok &&
+          !PRECEDED_BY_COMPLETION_RE.test(beforeSlice) &&
+          (numeric ? hasValidNumericStart(text, start) : hasValidBefore(text, start)) &&
+          hasValidAfter(text, end, false)
+        ) {
+          push(withPlanLead(text, 'weeks' in n
+            ? { kind: 'repeat' as const, pattern: 'every-n-weeks' as const, intervalWeeks: n.weeks, raw: m[0], start, end }
+            : { kind: 'repeat' as const, pattern: 'every-n-months' as const, intervalMonths: n.months, raw: m[0], start, end }), 50);
+        }
       }
     }
   }
@@ -1825,6 +1861,31 @@ function parseTaskOptional(text: string): { optional: boolean; text: string } {
   return rest ? { optional: true, text: rest } : { optional: false, text };
 }
 
+/**
+ * flow-a1 #3: a repeat in words, read as on a 정해진 날 plan's line (no other timing), for a 순서만 or 매년 plan's 반복 line:
+ * "반복: 2주마다" there says how often; its days come where the task is put (순서만) or in its months (매년).
+ */
+function repeatOnly(value: string, options: ParseTimingOptions): RepeatTiming | null {
+  if (options.anchorKind !== 'none' && options.anchorKind !== 'calendar') return null;
+  const timing = parseTiming(value, 'task', { ...options, anchorKind: 'date' });
+  return timing?.kind === 'repeat' ? timing : null;
+}
+
+/** What may come before the repeat in a memo that is only a repeat: "마지막 청소한 날부터", "끝낸 날부터", "정해진 날부터". */
+const CADENCE_LEAD_RE = /^(?:마지막[가-힣\s]{0,12}?부터|끝낸\s*날\s*부터|정해진\s*날(?:짜)?\s*부터)?\s*$/;
+
+/**
+ * flow-a1 #3: "메모: 마지막 청소한 날부터 2주마다." or "메모: 1년마다." — a memo line that is only how often the task comes
+ * (nothing else in it) gives a task with no other timing its repeat. A memo with more in it ("1만 km 또는 12개월 중 먼저
+ * 오는 때") stays words only.
+ */
+function memoCadence(value: string, options: ParseTimingOptions): RepeatTiming | null {
+  const text = value.trim().replace(/[.。!]+$/, '').trim();
+  const timing = parseTiming(text, 'task', { ...options, anchorKind: 'date' });
+  if (timing?.kind !== 'repeat') return null;
+  return CADENCE_LEAD_RE.test(text.slice(0, timing.start)) && !text.slice(timing.end).trim() ? timing : null;
+}
+
 /** v6.2: "주 4회 (월·화·목·토) · 6주" → weekdays [1,2,4,6] and 6 weeks. */
 function parseRepeatFieldExtras(value: string): { weekdays?: IsoWeekday[]; weeks?: number } {
   const out: { weekdays?: IsoWeekday[]; weeks?: number } = {};
@@ -2105,11 +2166,18 @@ export function parseFlowText(
         if (extras.weekdays) currentTask.weekdays = extras.weekdays;
         if (extras.weeks) currentTask.repeatWeeks = extras.weeks;
         if (!currentTask.timing) {
-          const fieldTiming = parseTiming(note.field.value, 'task', timingOptions);
+          // flow-a1 #3: in a 순서만 or 매년 plan the 반복 line still says how often (its days come at put).
+          const fieldTiming = parseTiming(note.field.value, 'task', timingOptions) ?? repeatOnly(note.field.value, timingOptions);
           if (fieldTiming) {
             currentTask.timing = fieldTiming;
             currentTask.timingSource = 'repeat-field';
           }
+        }
+      } else if (note.field?.key === 'note' && !currentTask.timing) {
+        const cadence = memoCadence(note.field.value, timingOptions);
+        if (cadence) {
+          currentTask.timing = cadence;
+          currentTask.timingSource = 'memo';
         }
       }
     } else if (currentPhase) {
@@ -2356,6 +2424,13 @@ function countRepeatInRange(timing: RepeatTiming, range: DateRange): number {
   if (timing.pattern === 'every-n-days') {
     return Math.floor(totalDays / timing.intervalDays) + 1;
   }
+  if (timing.pattern === 'every-n-weeks') {
+    return Math.floor(totalDays / (timing.intervalWeeks * 7)) + 1;
+  }
+  if (timing.pattern === 'every-n-months') {
+    // At most one a month: an upper bound good enough for the limit check (expandRepeatInRange counts exactly).
+    return Math.floor(totalDays / 28 / timing.intervalMonths) + 1;
+  }
 
   // weekly: exact O(1) count before allocating
   const allowed = new Set<IsoWeekday>(timing.weekdays);
@@ -2398,8 +2473,17 @@ function expandRepeatInRange(timing: RepeatTiming, range: DateRange): string[] |
     return dates;
   }
 
-  // every-n-days
-  const step = timing.intervalDays;
+  if (timing.pattern === 'every-n-months') {
+    // flow-a1 #3: every N months from the start; a day a shorter month lacks stays shorter after (as the repeat engine).
+    for (let day: string | null = range.start; ; day = tryAddMonthsClamped(day, timing.intervalMonths)) {
+      if (!day) return null;
+      if (day > range.end) return dates;
+      dates.push(day);
+    }
+  }
+
+  // every-n-days, every-n-weeks
+  const step = timing.pattern === 'every-n-weeks' ? timing.intervalWeeks * 7 : timing.intervalDays;
   for (let offset = 0; offset <= totalDays; offset += step) {
     const day = tryAddDays(range.start, offset);
     if (!day) return null;
@@ -2436,6 +2520,12 @@ function resolveTaskSchedule(
       if (!res.range) return { kind: 'none', reason: 'out-of-range' };
       if (timing.day !== undefined) return { kind: 'day', date: res.range.start };
       return { kind: 'range', start: res.range.start, end: res.range.end, inherited: false };
+    }
+    // flow-a1 #3: "7~8월 · 반복: 14일마다" — the repeat on its days within the phase's months.
+    if (timing?.kind === 'repeat' && phaseRange) {
+      const dates = expandRepeatInRange(timing, phaseRange);
+      if (!dates) return { kind: 'none', reason: 'repeat-limit-exceeded' };
+      return { kind: 'repeat', dates, range: { ...phaseRange } };
     }
     if (phaseRange) {
       return { kind: 'range', start: phaseRange.start, end: phaseRange.end, inherited: true };

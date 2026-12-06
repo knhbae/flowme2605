@@ -160,6 +160,83 @@ test('flow-a1 #2 F5: a 매년 달력 month or day is a yearly repeat from author
   }
 });
 
+// ───────── 3. N주마다 · 격주 · N개월마다 · N년마다 (F6-1, F6-2, F6-4; F5 7~8월 14일마다) ─────────
+const F6 = '에어컨 필터·차 소모품\n기준 없음\n필터\n  에어컨 필터 청소\n    메모: 마지막 청소한 날부터 2주마다.\n  정수기 필터 교체\n    메모: 마지막 교체부터 6개월마다.\n차\n  엔진오일 교환\n    메모: 1만 km 또는 12개월 중 먼저 오는 때.\n  와이퍼 교체\n    메모: 1년마다.';
+
+test('flow-a1 #3 F6: a 순서만 plan\'s "마지막 …부터 2주마다" · "6개월마다" · "1년마다" go in, out and back as repeats from the day done', () => {
+  const a = author(F6, null);
+  const rule = (title: string) => a.imp.draft.steps.find((s) => s.title === title)!.repeat;
+  assert.deepEqual(rule('에어컨 필터 청소'), { rule: { freq: 'daily', interval: 14 }, untilOffset: null, count: null });
+  assert.deepEqual(rule('정수기 필터 교체')?.rule, { freq: 'monthly', interval: 6, month_day: 1 });
+  assert.deepEqual(rule('와이퍼 교체')?.rule, { freq: 'monthly', interval: 12, month_day: 1 });
+  // "1만 km 또는 12개월 중 먼저 오는 때": not only a repeat, so it stays a task with its words (F6-3: usage, not here).
+  assert.equal(rule('엔진오일 교환'), null);
+  assert.ok(a.imp.draft.steps.every((s) => s.when.unit === 'none' && s.time === null));
+  // 내 달력에 넣기 on 12/1: each from that day, no end; the month rule holds the day it starts on.
+  const put = new Map(a.snap.repeats.map((r) => [r.title, r]));
+  assert.deepEqual([put.get('정수기 필터 교체')!.rule, put.get('정수기 필터 교체')!.start_date, put.get('정수기 필터 교체')!.ends],
+    [{ freq: 'monthly', interval: 6, month_day: 1 }, TODAY, { kind: 'none' }]);
+  assert.deepEqual(runsThrough(put.get('에어컨 필터 청소')!, TODAY, '2026-12-31'), ['2026-12-01', '2026-12-15', '2026-12-29']);
+  assert.deepEqual(runsThrough(put.get('와이퍼 교체')!, TODAY, '2028-12-31'), ['2026-12-01', '2027-12-01', '2028-12-01']);
+  assert.deepEqual(a.snap.tasks.filter((t) => !t.parent_id).map((t) => [t.title, t.do_unit]), [['엔진오일 교환', 'none']]);
+
+  // Flow 보내기 (no date to count from) → 가져오기 on 12/20: each from that day, every 14 days / 6 · 12 months, no end.
+  const sent = send(a, planOrigin(a.source));
+  assert.equal(sent.basis, 'none');
+  const got = new Map(receive(sent.draft, null, '2026-12-20').repeats.map((r) => [r.title, r]));
+  assert.deepEqual([...got.keys()].sort(), ['에어컨 필터 청소', '와이퍼 교체', '정수기 필터 교체']);
+  for (const r of got.values()) assert.deepEqual([r.start_date, r.ends], ['2026-12-20', { kind: 'none' }], r.title);
+  assert.deepEqual(got.get('에어컨 필터 청소')!.rule, { freq: 'daily', interval: 14 });
+  assert.equal(got.get('정수기 필터 교체')!.rule.interval, 6);
+  assert.deepEqual(runsThrough(got.get('정수기 필터 교체')!, '2026-12-20', '2027-12-31'), ['2026-12-20', '2027-06-20', '2027-12-20']);
+});
+
+test('flow-a1 #3: on a dated plan 2주마다 · 격주 · 6개월마다 · 1년마다 · 정해진 날부터 3주마다 are interval rules on the first day', () => {
+  const text = ['집 관리 1년', '기준 날: 시작하는 날', '1~52주차 · 한 해', '  필터 청소', '    반복: 2주마다', '  격주 분리수거 정리', '  6개월마다 정수기 필터 교체',
+    '  1년마다 와이퍼 교체', '  정해진 날부터 3주마다 화분 물 주기', '  두 달마다 환기구 닦기'].join('\n');
+  const a = author(text, '2026-12-01');
+  const step = (title: string) => a.imp.draft.steps.find((s) => s.title === title)!;
+  assert.deepEqual(step('필터 청소').repeat?.rule, { freq: 'weekly', interval: 2, weekdays: [2] });
+  assert.deepEqual(step('분리수거 정리').repeat?.rule, { freq: 'weekly', interval: 2, weekdays: [2] });
+  assert.deepEqual(step('정수기 필터 교체').repeat?.rule, { freq: 'monthly', interval: 6, month_day: 1 });
+  assert.deepEqual(step('와이퍼 교체').repeat?.rule, { freq: 'monthly', interval: 12, month_day: 1 });
+  assert.deepEqual(step('화분 물 주기').repeat?.rule, { freq: 'weekly', interval: 3, weekdays: [2], from: 'plan' });
+  assert.deepEqual(step('환기구 닦기').repeat?.rule, { freq: 'monthly', interval: 2, month_day: 1 });
+  // The preview shows the same days the store holds.
+  const shown = new Map(a.view.phases[0].tasks.map((t) => [t.title, t.when]));
+  const put = new Map(a.snap.repeats.map((r) => [r.title, r]));
+  for (const [title, w] of shown) {
+    assert.equal(w.kind, 'repeat', title);
+    if (w.kind !== 'repeat') continue;
+    const r = put.get(title)!;
+    assert.deepEqual(runsThrough(r, r.start_date, w.end), w.dates, title);
+  }
+  assert.deepEqual((shown.get('정수기 필터 교체') as { dates: string[] }).dates, ['2026-12-01', '2027-06-01']);
+  assert.equal(put.get('화분 물 주기')!.rule.from, 'plan');
+  // Taken with another start (a Monday): the series start there; the weekday the rule holds is only a label.
+  const sent = send(a, planOrigin(a.source));
+  const got = new Map(receive(sent.draft, '2026-12-14').repeats.map((r) => [r.title, r]));
+  assert.deepEqual(runsThrough(got.get('필터 청소')!, '2026-12-14', '2027-01-11'), ['2026-12-14', '2026-12-28', '2027-01-11']);
+  assert.deepEqual(runsThrough(got.get('정수기 필터 교체')!, '2026-12-14', '2027-12-13'), ['2026-12-14', '2027-06-14']);
+  assert.equal(got.get('화분 물 주기')!.rule.from, 'plan');
+});
+
+test('flow-a1 #3 F5: 7~8월 · 반복: 14일마다 in a 매년 달력 plan is every 14 days in the coming 7~8월, the months in its words', () => {
+  const a = author(F5, null);
+  const filter = a.imp.draft.steps.find((s) => s.title === '필터 청소')!;
+  assert.deepEqual(filter.repeat?.rule, { freq: 'daily', interval: 14 });
+  assert.match(filter.description, /^7~8월에만$/m);
+  assert.equal(a.imp.shared?.[filter.id], '7~8월에만');
+  const put = a.snap.repeats.find((r) => r.title === '필터 청소')!;
+  assert.deepEqual([put.start_date, put.ends], ['2027-07-01', { kind: 'until', date: '2027-08-31' }]);
+  // Sent from the 매년 달력 folder: the coming 7월 1일, the same 5 rounds.
+  const sent = send(a, planOrigin(a.source));
+  const step = sent.draft.steps.find((s) => s.title === '필터 청소')!;
+  assert.deepEqual([step.when, step.repeat?.count], [{ unit: 'fixed', offset: 0, date: '07-01' }, 5]);
+  const got = receive(sent.draft, null, '2027-03-02').repeats.find((r) => r.title === '필터 청소')!;
+  assert.deepEqual(runsThrough(got, '2027-03-02', '2027-12-31'), ['2027-07-01', '2027-07-15', '2027-07-29', '2027-08-12', '2027-08-26']);
+});
+
 test('flow-a1 #1: a length written anywhere still ends the series there (반복 "· 6주", the plan name, a phase span)', () => {
   const six = author('어학 매일\n기준 날: 시작하는 날\n어학\n  단어 20개\n    반복: 매일 · 6주', '2026-12-01');
   assert.deepEqual(six.imp.draft.steps[0].repeat, { rule: { freq: 'daily' }, untilOffset: { months: 0, days: 41 }, count: null });

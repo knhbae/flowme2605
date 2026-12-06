@@ -58,11 +58,15 @@ export function validPage(x:unknown):x is FlowPage{
     &&(x.checkedOn===null||isTuDate(x.checkedOn))
     &&(x.cover===null||fields(x.cover,'kind label')&&(FLOW_COVERS as readonly unknown[]).includes(x.cover.kind)&&cline(x.cover.label,60));
 }
-/** planText / page: a value sets it; null (on a save) removes it; leaving the key out keeps what the version has. */
-export function validDraft(x:unknown):x is FlowDraft{
+/**
+ * planText / page: a value sets it; null (on a save) removes it; leaving the key out keeps what the version has.
+ * `v14Rules` (flow-a1 #3, only for a plan put into the author's own folder, flow/plan-ops): a repeat rule may hold the v1.4
+ * keys the store takes (from: 'plan'). Every wire check keeps the default (refused, as on ad7c2f0a).
+ */
+export function validDraft(x:unknown,v14Rules=false):x is FlowDraft{
   return fields(x,'title summary authorLabel source anchor steps','planText page')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
     &&fields(x.source,'kind label url')&&isSourceKind(x.source.kind)&&line(x.source.label,500)&&url(x.source.url)
-    &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(s=>step(s))&&unique(x.steps.map(s=>s.id))
+    &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(s=>step(s,v14Rules))&&unique(x.steps.map(s=>s.id))
     &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500
     &&(x.planText===undefined||x.planText===null||planText(x.planText))&&(x.page===undefined||x.page===null||validPage(x.page));
 }

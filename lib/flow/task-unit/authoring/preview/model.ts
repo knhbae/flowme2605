@@ -291,9 +291,13 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
       dateText = repeatLine(w, null, null);
       dateCsv = dates.length ? dateText + ' (' + dates[0] + '~' + dates[dates.length - 1] + ')' : dateText;
       const wd = /^매주\s+(.+)$/.exec(w.pattern);
+      // flow-a1 #3: 6개월마다 · 1년마다 are months apart (a month's days differ).
+      const months = /^(\d+)(개월|년)마다$/.exec(w.pattern);
       if (wd && dates.length > 1) {
         const by = [...wd[1]].map((ch) => WEEKDAY_CHARS.indexOf(ch) + 1).filter((d) => d > 0).sort((a, b) => a - b).map((d) => ICS_DAY[d]);
         if (by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + (w.open ? '' : ';COUNT=' + dates.length);
+      } else if (months && dates.length > 1) {
+        rrule = 'FREQ=MONTHLY;INTERVAL=' + Number(months[1]) * (months[2] === '년' ? 12 : 1) + (w.open ? '' : ';COUNT=' + dates.length);
       } else if (dates.length > 1) {
         const step = Math.max(1, daysBetween(dates[0], dates[1]));
         rrule = 'FREQ=DAILY' + (step > 1 ? ';INTERVAL=' + step : '') + (w.open ? '' : ';COUNT=' + dates.length);

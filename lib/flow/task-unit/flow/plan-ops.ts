@@ -8,7 +8,7 @@ import type {TuOp} from '../model/ops';
 import type {TuFolder,TuTask} from '../model/types';
 import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
 import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,stepStart,weekSpan} from './projection';
-import {addDays,isTuDate,startOfWeek} from '../compute/dates';
+import {addDays,isTuDate,startOfWeek,weekday} from '../compute/dates';
 import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
@@ -47,10 +47,22 @@ export function stepDuration(description:string|null|undefined):string|null{
 // screen and its tests. authoring/to-flow-draft.ts movedRepeat mirrors it for the sheet (authoring/preview/past-repeat.test.ts).
 export {movedSeries};
 
+/**
+ * flow-a1 #3: an every-N-weeks or every-N-months rule holds the day it starts on (its one weekday, its day of the month; the
+ * engine counts from the start), so it is fitted to the day the series starts here.
+ */
+function fitRule(rule:TuRepeatDraft['rule'],start:string):TuRepeatDraft['rule']{
+  if(!rule.interval)return rule;
+  if(rule.freq==='weekly')return {...rule,weekdays:[weekday(start)]};
+  if(rule.freq==='monthly')return {...rule,month_day:Number(start.slice(8,10))};
+  return rule;
+}
+
 /** The operations for one plan, checked the way createImport checks an import (same folder-name, empty and size rules). */
 export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defaultIds):{ops:TuOp[]}&PlanPutResult{
   const name=r.folderName.trim();
-  if(!validDraft(r.draft)||!isTuDate(r.today)||!name||name.length>100||/[\r\n]/.test(name)||(r.choice.anchor!==null&&!isTuDate(r.choice.anchor))
+  // flow-a1 #3: the plan's own rules may say "정해진 날부터" (from: 'plan'), which the store takes; a Flow link still may not.
+  if(!validDraft(r.draft,true)||!isTuDate(r.today)||!name||name.length>100||/[\r\n]/.test(name)||(r.choice.anchor!==null&&!isTuDate(r.choice.anchor))
     ||!Array.isArray(r.choice.selected)||!r.choice.selected.length||r.choice.selected.length>500)throw new PlanPutError('invalid');
   if(current.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)))throw new PlanPutError('folder-name');
   if(current.folders.length>=1000)throw new PlanPutError('limit');
@@ -69,17 +81,19 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     if(wasPast&&!isDone&&keep.has(step.id)&&r.choice.anchor){date=stepStart(step,r.choice.anchor)??date;wasPast=false;}
     // A step moved to a later day keeps no due date before that day (Codex 24e P1: do 12/16, due 12/15).
     if(wasPast&&date&&dueDate&&dueDate<date)dueDate=date;
-    if(step.repeat&&date&&r.choice.anchor){
-      const rule=step.repeat,anchor=r.choice.anchor,weeks=weekSpan(step,anchor);
-      let start=date,end=rule.untilOffset===null||weeks?null:offsetDate(anchor,rule.untilOffset);
+    // flow-a1 #3: a repeat with no date (a 순서만 plan's "2주마다") starts today, with no end unless it has a count.
+    const undated=!!step.repeat&&step.when.unit==='none'&&!date;
+    if(step.repeat&&(undated||date&&r.choice.anchor)){
+      const rule=step.repeat,anchor=undated?null:r.choice.anchor,weeks=anchor?weekSpan(step,anchor):null;
+      let start=date??r.today,end=!anchor||rule.untilOffset===null||weeks?null:offsetDate(anchor,rule.untilOffset);
       // 12/1 flow-dates r5: a "매주 안에" span runs in as many weeks as it holds from this anchor (flow-import series).
-      if(weeks){if(wasPast&&!isDone)start=startOfWeek(date);}
-      else if(wasPast&&!isDone){
+      if(weeks){if(wasPast&&!isDone)start=startOfWeek(start);}
+      else if(wasPast&&!isDone&&anchor){
         const cap=r.draft.anchor==='last'?(end!==null&&end>anchor?end:anchor):null;
-        ({start,end}=movedSeries(rule.rule,stepStart(step,anchor)??date,end,date,cap));
+        ({start,end}=movedSeries(rule.rule,stepStart(step,anchor)??start,end,start,cap));
       }
       const row:TuRepeatDraft={title:step.title,memo:step.description||null,folder_id:folderId,time:step.time,
-        checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:rule.rule,start_date:start,
+        checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:fitRule(rule.rule,start),start_date:start,
         ends:weeks?{kind:'count',count:Math.max(1,weeks.length)}:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},
         ...(step.goal&&isGoal(step.goal)?{goal:{target:step.goal.target,unit:step.goal.unit}}:{})};
       const id=ids.repeat();ops.push({...head(id),kind:'repeat.put',row});repeats++;

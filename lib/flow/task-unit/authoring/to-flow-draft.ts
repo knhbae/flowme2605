@@ -20,6 +20,10 @@
  *   주 N회 with days → weekly on those days; 주 N회 without days → "매주 안에" over the same span (one week task for each
  *   week flow/projection periodWeekStarts gives for the span where it is taken, 12/1 r5) with "주 N회" in the note.
  *   flow-a1 (12/7): a series whose length is written nowhere (plan-view `open`) has no last day: untilOffset and count null.
+ *   flow-a1 #3: N주마다 · 격주 → every N weeks on the first day's weekday; N개월마다 · N년마다 → every N (12N) months; these
+ *   count from the day a round is done ("정해진 날부터" → from: 'plan'). A 순서만 plan's 반복 line or a memo that is only a
+ *   repeat ("마지막 청소한 날부터 2주마다.") → a repeat with no date (from the day it is put or taken, no end); a 매년 plan's
+ *   "7~8월 · 반복: 14일마다" → that rule in the coming 7~8월 only, "7~8월에만" in its words.
  * - 시각 → the start time (the end time goes to the note); 마감 → the due offset; "- " lines → sub-checks; 주의 → caution;
  *   the phase name and other details ("장소: …") → the note.
  */
@@ -74,11 +78,27 @@ function baseOf(view: PlanView): string | null {
   return view.anchorDate;
 }
 
-function repeatRule(task: FlowTask | undefined): TuRepeatRule | null {
+/**
+ * The stored rule for a task's repeat. flow-a1 #3: 2주마다 → every 2 weeks on the first day's weekday (no first day, as in a
+ * 순서만 plan: every 14 days); 6개월마다 · 1년마다 → every 6 · 12 months on the first day's day of the month (no first day: the
+ * 1st until it is put, flow/plan-ops fits it to the day it starts). An interval counts from the day a round is done, as the
+ * repeat engine does; "정해진 날부터" keeps the planned days (from: 'plan').
+ */
+function repeatRule(task: FlowTask | undefined, start: string | null): TuRepeatRule | null {
   const t = task?.timing;
   if (!t || t.kind !== 'repeat') return null;
+  const from = t.from === 'plan' ? { from: 'plan' as const } : {};
   if (t.pattern === 'daily') return { freq: 'daily' };
-  if (t.pattern === 'every-n-days') return t.intervalDays === 1 ? { freq: 'daily' } : { freq: 'daily', interval: t.intervalDays };
+  if (t.pattern === 'every-n-days') return t.intervalDays === 1 ? { freq: 'daily' } : { freq: 'daily', interval: t.intervalDays, ...from };
+  if (t.pattern === 'every-n-weeks') {
+    if (!start) return { freq: 'daily', interval: t.intervalWeeks * 7, ...from };
+    return t.intervalWeeks === 1 ? { freq: 'weekly', weekdays: [isoWeekday(start)] }
+      : { freq: 'weekly', interval: t.intervalWeeks, weekdays: [isoWeekday(start)], ...from };
+  }
+  if (t.pattern === 'every-n-months') {
+    const monthDay = start ? Number(start.slice(8, 10)) : 1;
+    return t.intervalMonths === 1 && start ? { freq: 'monthly', month_day: monthDay } : { freq: 'monthly', interval: t.intervalMonths, month_day: monthDay, ...from };
+  }
   return { freq: 'weekly', weekdays: [...t.weekdays] };
 }
 
@@ -177,13 +197,21 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
       when = { unit: 'day', offset: daysBetween(base, w.start) };
       if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
     } else if (w.kind === 'repeat') {
-      const rule = repeatRule(source);
+      const rule = repeatRule(source, w.dates[0] ?? w.start);
       // 12/1 r6: kept even with none of its days in the span from this date — from another date it may have some; where it
       // has none it goes in as one task with no date (flow/projection emptySeries).
       if (rule) {
         when = { unit: 'day', offset: daysBetween(base, w.start) };
         // flow-a1: a series with no length written (plan-view `open`) has no end: both end values stay null.
         repeat = { rule, untilOffset: w.open ? null : daysBetween(base, w.end), count: null };
+        if (view.kind === 'calendar') {
+          // flow-a1 #3: "7~8월 · 반복: 14일마다" — the coming 7~8월 only; a rule that comes back every year in those months
+          // only is not stored yet (calendarWindow), so the months go in its words.
+          const words = monthWords(w.start, w.end) + '에만';
+          notes.push(words);
+          shared.push(words);
+          lossy.push(`"${title}": ${w.pattern} ${words} — 다가오는 한 철만 (해마다 그 철에 다시는 아직 못 함)`);
+        }
       }
     } else if (w.kind === 'weekly') {
       const days = (w.weekdays ?? []).slice(0, w.count);
@@ -202,6 +230,11 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
         lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (한 주에 ${t.goal ? t.goal.target + t.goal.unit : w.count + '회'})`);
       }
     }
+  } else if (view.kind === 'none') {
+    // flow-a1 #3: a 순서만 plan's "반복: 2주마다" or "메모: 마지막 청소한 날부터 2주마다." — a repeat with no date: it starts
+    // the day it is put or taken, with no end.
+    const rule = repeatRule(source, null);
+    if (rule) repeat = { rule, untilOffset: null, count: null };
   }
   // 12/1 flow-dates (Codex r3·r4·r5, 원칙): each value is stored in the unit it was said in. A start said in months is in
   // months ('monthday', or 'month' for a calendar month's 1st); an end is in months only when the end itself was said in
@@ -228,7 +261,7 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
   if (weekAny) {
     if (time) lossy.push(`"${title}": 주 안에 아무 때나라 시각 ${time}과 알림은 넣지 않아요`);
     time = null;
-  } else if (when.unit !== 'day' && when.unit !== 'monthday' && !repeat) {
+  } else if (when.unit !== 'day' && when.unit !== 'monthday' && (!repeat || when.unit === 'none')) {
     if (time) lossy.push(`"${title}": 날짜가 하루가 아니라 시각 ${time}은 설명으로`);
     if (time && !notes.some((n) => n.startsWith('시각:'))) notes.push('시각: ' + timeValue);
     time = null;

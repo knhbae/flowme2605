@@ -248,6 +248,8 @@ function repeatPattern(task: FlowTask): string {
   if (!t || t.kind !== 'repeat') return '';
   if (t.pattern === 'daily') return '매일';
   if (t.pattern === 'every-n-days') return t.intervalDays + '일마다';
+  if (t.pattern === 'every-n-weeks') return t.intervalWeeks + '주마다';
+  if (t.pattern === 'every-n-months') return t.intervalMonths % 12 === 0 ? t.intervalMonths / 12 + '년마다' : t.intervalMonths + '개월마다';
   return '매주 ' + t.weekdays.map((d) => '일월화수목금토'[d % 7]).join('·');
 }
 
