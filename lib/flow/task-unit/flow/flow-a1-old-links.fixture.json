@@ -1,0 +1,1228 @@
+{
+ "F1": {
+  "title": "10km 대회 8주 준비",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "30분 달리기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -1
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 2
+    },
+    "goal": {
+     "target": 3,
+     "unit": "회"
+    },
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-2",
+    "title": "러닝화 점검",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": 13,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-3",
+    "title": "달리기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 13
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 3
+    },
+    "goal": {
+     "target": 3,
+     "unit": "회"
+    },
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-4",
+    "title": "대회 참가 신청",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 14
+    },
+    "time": null,
+    "dueOffset": 34,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-5",
+    "title": "가장 긴 달리기 8km 한 번",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 35
+    },
+    "time": null,
+    "dueOffset": 48,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-6",
+    "title": "대회 코스 확인",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 35
+    },
+    "time": null,
+    "dueOffset": 48,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-7",
+    "title": "거리 절반으로 줄이기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 49
+    },
+    "time": null,
+    "dueOffset": 55,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-8",
+    "title": "배번·기념품 수령",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 49
+    },
+    "time": null,
+    "dueOffset": 55,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-9",
+    "title": "짐 싸기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 55
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-10",
+    "title": "일찍 자기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 55
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-11",
+    "title": "2시간 전 아침 먹기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 56
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-12",
+    "title": "1시간 전 도착",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 56
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-13",
+    "title": "가볍게 걷기 20분",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 57
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-14",
+    "title": "기록 남기기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 57
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   }
+  ],
+  "anchors": [
+   {
+    "key": "m1",
+    "label": "첫날"
+   }
+  ]
+ },
+ "F2": {
+  "title": "6주 달리기 입문",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "1분 달리기 + 2분 걷기 × 8",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 2
+    },
+    "goal": {
+     "target": 3,
+     "unit": "회"
+    }
+   },
+   {
+    "id": "step-2",
+    "title": "3분 달리기 + 1분 걷기 × 6",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 2
+    },
+    "goal": {
+     "target": 3,
+     "unit": "회"
+    }
+   },
+   {
+    "id": "step-3",
+    "title": "10분 달리기 × 2",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 1
+    },
+    "goal": {
+     "target": 3,
+     "unit": "회"
+    }
+   },
+   {
+    "id": "step-4",
+    "title": "20분 쉬지 않고 달리기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 1
+    },
+    "goal": {
+     "target": 3,
+     "unit": "회"
+    }
+   }
+  ]
+ },
+ "F3": {
+  "title": "헬스 3분할 / 어학 매일",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "단어 20개",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "daily"
+     },
+     "untilOffset": null,
+     "count": 28
+    }
+   },
+   {
+    "id": "step-2",
+    "title": "헬스 3분할",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": {
+     "rule": {
+      "freq": "weekly",
+      "period_only": true
+     },
+     "untilOffset": null,
+     "count": 4
+    },
+    "goal": {
+     "target": 4,
+     "unit": "회"
+    }
+   }
+  ]
+ },
+ "F4": {
+  "title": "영유아 예방접종·검진",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "1차 접종 2가지",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 1,
+     "days": 0
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-2",
+    "title": "출생신고",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 1,
+     "days": 0
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-3",
+    "title": "정해진 접종 2~3가지",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "monthday",
+     "offset": 2
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 3,
+     "days": -1
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-4",
+    "title": "정해진 접종 2~3가지",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "monthday",
+     "offset": 4
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 5,
+     "days": -1
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-5",
+    "title": "1차 영유아 검진",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "monthday",
+     "offset": 4
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 7,
+     "days": -1
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-6",
+    "title": "정해진 접종 2~3가지",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "monthday",
+     "offset": 6
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 7,
+     "days": -1
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-7",
+    "title": "접종 3가지",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "monthday",
+     "offset": 12
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 16,
+     "days": -1
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-8",
+    "title": "2차 검진",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "monthday",
+     "offset": 12
+    },
+    "time": null,
+    "dueOffset": {
+     "months": 16,
+     "days": -1
+    },
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   }
+  ],
+  "anchors": [
+   {
+    "key": "m1",
+    "label": "첫날"
+   }
+  ]
+ },
+ "F5": {
+  "title": "계절별 집 관리 / 초등 입학 준비",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "동파 대비",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-2",
+    "title": "취학통지서 확인",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-3",
+    "title": "예비소집",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 31
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-4",
+    "title": "준비물·예방접종 확인",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 62
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-5",
+    "title": "에어컨 점검",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 151
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-6",
+    "title": "필터 청소",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 212
+    },
+    "time": null,
+    "dueOffset": 273,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   },
+   {
+    "id": "step-7",
+    "title": "보일러 시험 가동",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 304
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1"
+   }
+  ],
+  "anchors": [
+   {
+    "key": "m1",
+    "label": "첫날"
+   }
+  ]
+ },
+ "F6": {
+  "title": "에어컨 필터·차 소모품",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "에어컨 필터 청소",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-2",
+    "title": "정수기 필터 교체",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-3",
+    "title": "엔진오일 교환",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-4",
+    "title": "와이퍼 교체",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   }
+  ]
+ },
+ "F7": {
+  "title": "여권 발급 / 출생신고",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "사진 준비",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-2",
+    "title": "신분증 준비",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-3",
+    "title": "구청 신청",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-4",
+    "title": "수령",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   },
+   {
+    "id": "step-5",
+    "title": "출생신고",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null
+   }
+  ]
+ },
+ "F8": {
+  "title": "이사 4주 / 여행 D-7 / 자격증 2주",
+  "summary": "",
+  "authorLabel": "",
+  "source": {
+   "kind": "mine",
+   "label": "",
+   "url": ""
+  },
+  "anchor": "first",
+  "steps": [
+   {
+    "id": "step-1",
+    "title": "전입신고",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "fixed",
+     "offset": 0,
+     "date": "12-01"
+    },
+    "time": null,
+    "dueOffset": 14,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-2",
+    "title": "업체 견적 3곳 받기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -28
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-3",
+    "title": "계약",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -21
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-4",
+    "title": "버릴 짐 정리·인터넷 이전 신청",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -14
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-5",
+    "title": "관리비 정산 예약",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -7
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-6",
+    "title": "귀중품 따로 챙기기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -1
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-7",
+    "title": "이사",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m1",
+    "sectionKey": "s1"
+   },
+   {
+    "id": "step-8",
+    "title": "숙소 확인",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -7
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m2",
+    "sectionKey": "s2"
+   },
+   {
+    "id": "step-9",
+    "title": "환전·짐 목록",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -3
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m2",
+    "sectionKey": "s2"
+   },
+   {
+    "id": "step-10",
+    "title": "짐 싸기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -1
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m2",
+    "sectionKey": "s2"
+   },
+   {
+    "id": "step-11",
+    "title": "오답만 보기",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "day",
+     "offset": -1
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "anchorKey": "m3",
+    "sectionKey": "s3"
+   },
+   {
+    "id": "step-12",
+    "title": "이론 2장",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "sectionKey": "s3"
+   },
+   {
+    "id": "step-13",
+    "title": "기출 1회",
+    "description": "",
+    "completion": "",
+    "sourceUrl": "",
+    "caution": "",
+    "when": {
+     "unit": "none",
+     "offset": 0
+    },
+    "time": null,
+    "dueOffset": null,
+    "subchecks": [],
+    "repeat": null,
+    "sectionKey": "s3"
+   }
+  ],
+  "anchors": [
+   {
+    "key": "m1",
+    "label": "이삿날"
+   },
+   {
+    "key": "m2",
+    "label": "여행 출발일"
+   },
+   {
+    "key": "m3",
+    "label": "자격증 시험일"
+   }
+  ],
+  "sections": [
+   {
+    "key": "s1",
+    "label": "이사",
+    "anchorKey": "m1"
+   },
+   {
+    "key": "s2",
+    "label": "여행 D-7",
+    "anchorKey": "m2"
+   },
+   {
+    "key": "s3",
+    "label": "자격증 2주",
+    "anchorKey": "m3"
+   }
+  ]
+ }
+}
