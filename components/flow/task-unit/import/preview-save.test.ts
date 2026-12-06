@@ -70,6 +70,19 @@ test('FIX 4: changing the start date recounts every line and the past note; the 
   for (const row of compare(later.model, later.choice)) assert.deepEqual(row.shown, row.saved, row.id);
 });
 
+test('공개 시트는 시작만 지난 줄의 직접 선택을 유지하고, 미래로 옮기면 그 선택을 해제한다', () => {
+  const draft = { ...flow, steps: [step('chosen', { unit: 'day', offset: -2 }, 7), step('untouched', { unit: 'day', offset: -2 }, 7)] };
+  const choice: TakeChoice = { anchor: TODAY, selected: ['chosen', 'untouched'], past: { chosen: { action: 'done' } } };
+  const first = rereadFlowPreview(draft, fromFlowPublic(draft, choice, TODAY), TODAY, {}, choice);
+  assert.deepEqual(first.choice.past, { chosen: { action: 'done' } });
+  assert.equal(first.model.lines[0].date, '2026-12-01');
+  assert.equal(first.model.lines[1].pastChoice, undefined);
+  const later = updateMilestoneDate(first.model, first.model.milestones[0].key, '2026-12-15');
+  const moved = rereadFlowPreview(draft, later, TODAY, {}, first.choice);
+  assert.deepEqual(moved.choice.past, {});
+  assert.equal(moved.model.lines[0].date, '2026-12-13');
+});
+
 test('FIX 4: what the choice does not carry survives the re-read (a line taken out, the folder name)', () => {
   const choice: TakeChoice = { anchor: TODAY, selected: flow.steps.map(s => s.id), past: {} };
   let model = fromFlowPublic(flow, choice, TODAY, { folderName: '이사' });

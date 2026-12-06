@@ -5,7 +5,7 @@
  */
 import { addDays, daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { TASK_CHECK_WORDS, type TaskCheck } from '../../../../lib/flow/task-unit/model/task-base';
-import { draftMilestoneDates, fixedDay, FLOW_FIRST_ANCHOR, placeDraftV14 } from '../../../../lib/flow/task-unit/flow/place-v14';
+import { canPickPast, draftMilestoneDates, fixedDay, FLOW_FIRST_ANCHOR, placeDraftV14 } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { buildPreview } from '../../../../lib/flow/task-unit/flow/read/preview';
 import { readPlanText } from '../../../../lib/flow/task-unit/flow/read/plan';
 import type { ReadDropWhy } from '../../../../lib/flow/task-unit/flow/read/types';
@@ -790,8 +790,7 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   const firstAnchor = model.milestones.length ? model.milestones[0].date : baseChoice?.anchor ?? null;
   const past: TakeChoice['past'] = {};
   for (const line of active) {
-    if (!line.wasPast) continue;
-    const pick = line.pastChoice ?? baseChoice?.past?.[line.id];
+    const pick = line.pastChoice ?? (line.wasPast ? baseChoice?.past?.[line.id] : undefined);
     if (pick) past[line.id] = pick;
   }
   // Codex next1 r1 FIX 3: a year picked on a 박힌 날짜 goes with the choice, so the save places it where the sheet shows it.
@@ -932,9 +931,9 @@ export function fromFlowPublic(
         ...(choice.years && Object.hasOwn(choice.years, step.id) ? { chosen: true } : {}),
       });
     }
-    const pick = p.past ? choice.past[step.id] : undefined;
-    const displayDate = p.past
-      ? (pick?.action === 'done' ? p.date : pick?.action === 'date' && pick.day ? pick.day : today)
+    const pick = canPickPast(step, p, dates[step.anchorKey ?? anchorDefs[0].key] ?? null, today) ? choice.past[step.id] : undefined;
+    const displayDate = p.past || pick
+      ? (pick?.action === 'done' ? p.movedFrom ?? p.date : pick?.action === 'date' && pick.day ? pick.day : today)
       : p.date;
     return {
       id: step.id,

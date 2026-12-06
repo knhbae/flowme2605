@@ -13,9 +13,9 @@
 // them) is placed by the projection itself, step for step as flow-import saves it (resolveFlowSelection): an undated step
 // stays undated with its 마감 counted from the anchor (Codex int-v14 r1 FIX 4: the preview is the save).
 // Pure (no clock). The import preview reads it now; the Flow import reads it once V14 takes open (FLOWME_TU_DATES_WRITE).
-import { daysBetween, isTuDate } from '../compute/dates';
+import { daysBetween, isTuDate, periodEnd } from '../compute/dates';
 import { applyGap } from '../model/task-base';
-import { offsetDate, stepDue, stepPlacement } from './projection';
+import { flowTaskUnit, offsetDate, stepDue, stepPlacement, weekSpan } from './projection';
 import { placeDay } from './read/preview';
 import type { ReadDay } from './read/types';
 import type { FlowDraftV14, FlowFixedDate, FlowFixedWhen, FlowStep, FlowStepV14, FlowWhen, TakeChoiceV14 } from './types';
@@ -44,6 +44,15 @@ export type PlacedStepV14 = {
   /** A fixed day that has no place (02-29 with no leap year in reach), or a 마감 before its day: 'unreadable'. */
   unreadable: boolean;
 };
+
+/** A direct past choice can apply after the start period ends, even while its deadline is still ahead. */
+export function canPickPast(step: FlowStepV14, placed: PlacedStepV14, anchorDate: string | null, today: string): boolean {
+  if (placed.past || placed.movedFrom !== null) return true;
+  const unit = placed.kind !== 'linked' ? 'day'
+    : anchorDate && weekSpan(step as FlowStep, anchorDate) ? 'week' : flowTaskUnit(step.when.unit as FlowStep['when']['unit']);
+  const end = periodEnd(unit, placed.date);
+  return end !== null && end < today;
+}
 
 /** The milestone keys in order; a Flow without `anchors` has one, FLOW_FIRST_ANCHOR. */
 export function draftAnchorKeys(draft: Pick<FlowDraftV14, 'anchors'>): string[] {

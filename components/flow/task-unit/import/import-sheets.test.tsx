@@ -39,6 +39,7 @@ function sampleFlowModel(): ImportPreviewModel {
     checks: [],
     memoCount: 0,
     checked: false,
+    wasPast: i < 2,
   }));
   return refreshPreviewModel({
     mode: 'flow',
@@ -73,6 +74,9 @@ test('M3 ① FlowImportSheet renders milestones, past fold note, 나중에 정�
     '이삿날',
     '12/24 목',
     '지난 날짜 2개 · 오늘로 넣어요',
+    '단계 1 지난 일 처리',
+    '단계 2 지난 일 처리',
+    '끝낸 걸로 넣기',
     '잔금일',
     '나중에 정하기',
     '이어진 일 6개는 날짜를 기다려요',

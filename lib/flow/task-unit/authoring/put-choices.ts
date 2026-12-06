@@ -10,6 +10,7 @@
  * stays apart), so the counts here are checked against flow/plan-ops in authoring/preview/put-choices.test.ts.
  */
 import type { PastChoice } from '../flow/types';
+import { stepPlacement } from '../flow/projection';
 import { findPhase, findTask, parsePlan, setField } from './plan-doc';
 import { addDays, isoWeekday } from './plan-dates';
 import { buildPlanView, optionKeyOfPhase, type PlanView, type ViewPhase, type ViewTask } from './plan-view';
@@ -24,7 +25,7 @@ export type PutChoices = {
   week: Readonly<Record<number, { mode: WeekMode; days: readonly number[] }>>;
   /** By phase line: 0 = the whole month, 1–4 = from that day for that many weeks. Missing = as the text says. */
   span: Readonly<Record<number, number>>;
-  /** What to do with steps already over; null = the default (restart for 반복 plans, today otherwise). */
+  /** Null keeps the plan's default placement (restart for 반복 plans). */
   past: PastMode | null;
   /** 'each': by step id, as the dd131738 sheet picks them. */
   pastEach: Readonly<Record<string, PastChoice>>;
@@ -229,7 +230,13 @@ export function putPreview(plan: PlanInput, choices: PutChoices, today: string):
   const past = pastSteps(base, today);
   // 계획 시작을 이번 주로: what still falls before today (this Monday's day, a series from Monday) stays where the plan puts
   // it, as the preview shows (Codex 24e P2); otherwise each step over gets the chosen way.
-  const pastChoice: Record<string, PastChoice> = restarted ? {} : Object.fromEntries(past.map((st) => [st.id, pastChoiceOf(mode, choices, st.id)]));
+  const pastChoice: Record<string, PastChoice> = {};
+  if (!restarted && choices.past !== null) {
+    for (const st of past) {
+      const pick = mode === 'each' ? choices.pastEach[st.id] : pastChoiceOf(mode, choices, st.id);
+      if (pick) pastChoice[st.id] = pick;
+    }
+  }
   const request: PlanImport = { ...base, choice: { ...base.choice, past: pastChoice }, ...(restarted && past.length ? { keep: past.map((st) => st.id) } : {}) };
 
   const model = buildPreviewModel(view, today);
@@ -238,7 +245,8 @@ export function putPreview(plan: PlanInput, choices: PutChoices, today: string):
   let tasks = 0, calendar = 0;
   base.draft.steps.forEach((step, i) => {
     const it = model.items[i];
-    const c = pastChoice[step.id];
+    const expired = !restarted && pastIds.has(step.id) && stepPlacement(step, base.choice.anchor, today).past;
+    const c = pastChoice[step.id] ?? (expired ? { action: 'today' as const } : undefined);
     let n: number;
     if (c?.action === 'omit') n = 0;
     else if (!c || c.action === 'done' || !pastIds.has(step.id)) n = it ? entriesOf(it) : 1;

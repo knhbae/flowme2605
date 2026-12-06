@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planPutOps } from '../../flow/plan-ops';
+import { stepPlacement } from '../../flow/projection';
 import { newBatchId, newCmdId, newDeviceId } from '../../model/ids';
 import type { TuOp } from '../../model/ops';
 import type { TuRepeatDraft } from '../../model/stage3';
@@ -120,7 +121,8 @@ function check(label: string, text: string, anchorDate: string | null, today: st
     if (c?.action === 'omit') return;
     const got = step.repeat ? expand(repeats[ri++]) : [roots[ti++].do_date].filter((d): d is string => d !== null);
     const name = label + ' ' + step.title;
-    const moved = pastIds.has(step.id) && !keep.has(step.id) && c?.action !== 'done';
+    const moved = pastIds.has(step.id) && !keep.has(step.id) && c?.action !== 'done' &&
+      (c !== undefined || stepPlacement(step, pv.request.choice.anchor, today).past);
     if (!moved) assert.deepEqual(got, step.repeat ? it.dates : it.dates.slice(0, 1), name + ': stored days = preview days');
     else if (!step.repeat) assert.deepEqual(got, [c?.action === 'date' && c.day ? c.day : today], name + ': moved to the picked day');
     else {
@@ -173,9 +175,9 @@ test('text edits: 요일 정하기 writes the 반복 line only; 그날부터 M�
   assert.equal(setPhaseSpan(c, 3, 0), school);
 });
 
-test('all 99 examples × (아무 때나 | 요일) × (그 달 | 그날부터 2주) × 4 past choices: the sheet\'s numbers are what is stored', (t) => {
+test('all 99 examples × (아무 때나 | 요일) × (그 달 | 그날부터 2주) × default and 4 past choices: the sheet\'s numbers are what is stored', (t) => {
   const combos: Combo[] = [];
-  for (const week of ['any', 'days'] as const) for (const span of [0, 2]) for (const past of ['restart', 'today', 'done', 'skip'] as const) combos.push({ week, span, past });
+  for (const week of ['any', 'days'] as const) for (const span of [0, 2]) for (const past of [null, 'restart', 'today', 'done', 'skip'] as const) combos.push({ week, span, past });
   let runs = 0, withWeekly = 0, withMonths = 0, withPast = 0, restarted = 0;
   for (const x of items) {
     const first = buildPlanView(x.text, { today: TODAY, anchorDate: null, on: [], picks: {} });
@@ -335,7 +337,7 @@ test('next14 r2: A-18 with 2주 span honors explicit 오늘로/했어요/빼기 
   const a18 = byId('A-18');
   const plan = { text: a18, anchorDate: null, on: [] as string[], picks: {} };
   const targetTitle = '예산 상한선과 월 저축액 정하기';
-  const runChoice = (past: PastMode) => {
+  const runChoice = (past: PastMode | null) => {
     const pv = putPreview(plan, choicesFor(a18, null, TODAY, { week: 'any', span: 2, past }), TODAY);
     const res = planPutOps(EMPTY, { ...pv.request, today: TODAY });
     const put = res.ops.find((o): o is Extract<TuOp, { kind: 'task.put' }> => o.kind === 'task.put' && !o.row.parent_id && o.row.title === targetTitle);
@@ -360,11 +362,9 @@ test('next14 r2: A-18 with 2주 span honors explicit 오늘로/했어요/빼기 
   assert.equal(rSkip.res.placed, rSkip.pv.tasks);
 
   // 4) No explicit choice for the step -> new default: original date (2026-11-23), open, due kept
-  const unpickedReq = { ...rToday.pv.request, choice: { ...rToday.pv.request.choice, past: {} } };
-  const rDefault = planPutOps(EMPTY, { ...unpickedReq, today: TODAY });
-  const putDefault = rDefault.ops.find((o): o is Extract<TuOp, { kind: 'task.put' }> => o.kind === 'task.put' && !o.row.parent_id && o.row.title === targetTitle);
-  const doneDefault = putDefault ? rDefault.ops.find(o => o.kind === 'task.set' && o.group === 'done' && o.id === putDefault.id) : undefined;
-  assert.equal(putDefault?.row.do_date, '2026-11-23');
-  assert.equal(putDefault?.row.due_date, '2026-12-06');
-  assert.equal(doneDefault, undefined);
+  const unpicked = runChoice(null);
+  assert.deepEqual(unpicked.pv.request.choice.past, {});
+  assert.equal(unpicked.put?.row.do_date, '2026-11-23');
+  assert.equal(unpicked.put?.row.due_date, '2026-12-06');
+  assert.equal(unpicked.done, undefined);
 });

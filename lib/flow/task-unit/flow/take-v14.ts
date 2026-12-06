@@ -23,7 +23,7 @@
 //   shows a section key with no list entry under its own name (v14-view buildSectionGroups), so the name is the key.
 //   Repeats carry no 묶음: the database refuses the v1.4 keys on a repeat (tu_own_values_valid_v1 without allow_goal).
 // Every own_values is checked by model/task-extra isValidOwnValues (the app mirror of tu_own_values_valid_v1).
-import { isTuDate, periodEnd, startOfWeek } from '../compute/dates';
+import { isTuDate, startOfWeek } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
 import type { TuRepeatEnd, TuRepeatRule } from '../model/stage3';
 import type { TuGap } from '../model/task-base';
@@ -31,7 +31,7 @@ import { isValidOwnValues, nextExtra, nextGoal } from '../model/task-extra';
 import { nextOccurrence, occurrencesBetween } from '../repeat/engine';
 import { choiceFitsDraft } from '../server/flow-wire';
 import { movedSeries } from './moved-series';
-import { draftAnchorKeys, draftMilestoneDates, placeDraftV14 } from './place-v14';
+import { canPickPast, draftAnchorKeys, draftMilestoneDates, placeDraftV14 } from './place-v14';
 import { stepDuration } from './plan-ops';
 import { datelessMemo, flowTaskUnit, offsetDate, stepStart, weekSpan } from './projection';
 import type { FlowDraftV14, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
@@ -142,12 +142,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
     const p = placed[index];
     const anchorKey = step.anchorKey ?? first;
     const anchorDate = dates[anchorKey] ?? null;
-    const pUnit = p.kind === 'linked'
-      ? (anchorDate && weekSpan(step as unknown as FlowStep, anchorDate) ? 'week' : flowTaskUnit(step.when.unit as FlowStep['when']['unit']))
-      : 'day';
-    const end = p.date ? periodEnd(pUnit, p.date) : null;
-    const startPast = p.past || p.movedFrom !== null || (end !== null && end < today);
-    const pick = startPast ? choice.past[step.id] : undefined;
+    const pick = canPickPast(step, p, anchorDate, today) ? choice.past[step.id] : undefined;
     if (pick?.action === 'omit') return;
     steps++;
     const applyPast = p.past || pick !== undefined;

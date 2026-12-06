@@ -60,6 +60,7 @@ export function FlowImportSheet({
   const shownSections = activeSections.slice(0, IMPORT_LIMITS.MAX_SECTIONS);
   const demotedNotice = formatDemotedSectionsNotice(model.limit.demotedSections, activeSections.length);
   const activeLines = activeLinesOf(model);
+  const pastLines = model.mode === 'flow' ? activeLines.filter(line => line.wasPast || line.pastChoice) : [];
   const checkedCount = activeLines.filter((l) => l.checked).length;
   const activeSkipped = model.skippedLines.filter((s) => !s.restored);
   const activeMemo = model.memoLines.filter((m) => !m.promoted);
@@ -271,7 +272,7 @@ export function FlowImportSheet({
                       )}
                       {!isLater && (ms.pastCount ?? 0) > 0 && (
                         <span className="tuImp14-nt" data-imp14-past-note="">
-                          지난 날짜 {ms.pastCount}개 · 오늘로 넣어요
+                          지난 날짜 {ms.pastCount}개{pastLines.some(line => line.anchorKey === ms.key && line.pastChoice && line.pastChoice.action !== 'today') ? '' : ' · 오늘로 넣어요'}
                         </span>
                       )}
                     </div>
@@ -282,6 +283,22 @@ export function FlowImportSheet({
           </div>
         </>
       )}
+
+      {pastLines.map(line => (
+        <label key={line.id} className="tuImp14-ln">
+          <span className="tuImp14-ln-n">{line.title}</span>
+          <select aria-label={line.title + ' 지난 일 처리'} value={line.pastChoice?.action ?? 'today'}
+            onChange={e => {
+              const action = e.target.value === 'done' ? 'done' : 'today';
+              onChange({ ...model, lines: model.lines.map(l => l.id === line.id ? { ...l, pastChoice: { action } } : l) });
+            }}>
+            <option value="today">오늘로</option>
+            <option value="done">끝낸 걸로 넣기</option>
+            {line.pastChoice?.action === 'date' && <option value="date">{line.pastChoice.day}</option>}
+            {line.pastChoice?.action === 'omit' && <option value="omit">빼고 넣기</option>}
+          </select>
+        </label>
+      ))}
 
       {model.fixedDates.length > 0 && (
         <>

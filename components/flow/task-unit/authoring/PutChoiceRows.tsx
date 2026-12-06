@@ -17,7 +17,7 @@ import { useRef, type ReactNode } from 'react';
 import { isIsoDate, shortDate, shortDateWeekday } from '../../../../lib/flow/task-unit/authoring/plan-dates';
 import { rangeText } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import {
-  dayText, exampleWeekdays, isRepeatPlan, monthPicks, pastChoiceOf, phaseSpanToken, putBad, toggleDay, weeklyPicks,
+  dayText, exampleWeekdays, isRepeatPlan, monthPicks, phaseSpanToken, putBad, toggleDay, weeklyPicks,
   type PastMode, type PutChoices, type PutPreview, type WeekMode,
 } from '../../../../lib/flow/task-unit/authoring/put-choices';
 import { movedRepeat, pastStepLimit, type MovedRepeat } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
@@ -161,22 +161,23 @@ export function PutChoiceRows({ today, choices, onChoices, pv, rows = {} }: {
     const rep = isRepeatPlan(view);
     const mode = pv.pastMode;
     const limit = pastStepLimit(pv.request);
-    const derived = (id: string) => pastChoiceOf(mode, choices, id);
-    const setEach = (id: string, c: PastChoice) => set({ past: 'each', pastEach: { ...Object.fromEntries(pv.pastAsked.map((st) => [st.id, derived(st.id)])), [id]: c } });
+    const defaultMode = !rep && choices.past === null;
+    const setEach = (id: string, c: PastChoice) => set({ past: 'each', pastEach: { ...pv.request.choice.past, [id]: c } });
     const bad = putBad(pv, choices, today);
     const options: [PastMode, string][] = [
       ...(rep ? [['restart', '계획 시작을 이번 주로 (순서 유지)'] as [PastMode, string]] : []),
       ['today', '지난 할 일은 오늘로'], ['done', '지난 할 일은 했어요로'], ['skip', '지난 할 일은 빼고 넣기'],
     ];
-    const note = mode === 'restart'
+    const note = defaultMode ? '마감이 남은 일은 원래 날짜에, 기간이 끝난 일은 오늘 할 일로 넣어요.' : mode === 'restart'
       ? '넣으면 시작하는 날이 ' + shortDate(pv.anchorAfter ?? today) + '(이번 주 월요일)로 바뀌어요. 지금은 ' + shortDate(pv.anchorBefore ?? today) + '이고, 닫으면 그대로예요. 단계 순서와 간격은 그대로예요.'
       : mode === 'today' ? pn + '개가 오늘 할 일로 들어가요.' + (rep ? ' 1~2주차와 3~4주차처럼 나뉜 반복은 같은 주에 겹쳐요.' : '')
       : mode === 'done' ? pn + '개는 했어요 표시로 들어가요.'
       : mode === 'skip' ? pn + '개는 빼고 넣어요.'
       : '할 일마다 다르게 골랐어요.';
-    out.push(<div key="past" className={s.putRow} data-plan-past={mode}>
+    out.push(<div key="past" className={s.putRow} data-plan-past={defaultMode ? 'default' : mode}>
       <p className={s.putHead}><label htmlFor="plan-put-past">이미 지난 할 일 {pn}개</label><span className={s.putVal}>{rep ? '반복 계획' : '기준 날 계획'}</span></p>
-      <select id="plan-put-past" value={mode === 'each' ? '' : mode} onChange={(e) => { if (e.target.value) set({ past: e.target.value as PastMode, pastEach: {} }); }}>
+      <select id="plan-put-past" value={defaultMode ? 'default' : mode === 'each' ? '' : mode} onChange={(e) => { if (e.target.value) set({ past: e.target.value === 'default' ? null : e.target.value as PastMode, pastEach: {} }); }}>
+        {!rep && <option value="default">날짜에 맞춰 넣기</option>}
         {mode === 'each' && <option value="" disabled>할 일마다 다르게 골랐어요</option>}
         {options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
       </select>
@@ -184,18 +185,18 @@ export function PutChoiceRows({ today, choices, onChoices, pv, rows = {} }: {
       <details className={s.putEach} data-plan-put-each="past" open={mode === 'each' || undefined}>
         <summary>할 일마다 고르기</summary>
         {pv.pastAsked.map((st) => {
-          const c = derived(st.id);
-          const day = c.action === 'today' ? today : c.action === 'date' && c.day && isIsoDate(c.day) ? c.day : null;
+          const c = pv.request.choice.past[st.id];
+          const day = c?.action === 'today' ? today : c?.action === 'date' && c.day && isIsoDate(c.day) ? c.day : null;
           const moved = st.repeat && day && mode !== 'restart' ? movedRepeat(pv.request, st.id, day) : null;
           return <div key={st.id} className={s.pastRow}>
             <span className={s.pastTitle}>{st.title}<small>{rangeText(st.date, st.date, view.kind)}</small>
               {moved && <small data-plan-past-moved="">{movedLine(moved, day!)}</small>}</span>
-            <select aria-label={st.title + ' 지난 일 처리'} value={c.action} onChange={(e) => {
+            <select aria-label={st.title + ' 지난 일 처리'} value={c?.action ?? ''} onChange={(e) => {
               const action = e.target.value as PastChoice['action'];
               setEach(st.id, action === 'date' ? { action, day: today } : { action });
-            }}><option value="today">오늘로</option><option value="date" disabled={limit !== null && limit < today}>날짜 고르기</option>
+            }}>{!c && <option value="" disabled>계획 기본값</option>}<option value="today">오늘로</option><option value="date" disabled={limit !== null && limit < today}>날짜 고르기</option>
               <option value="done">했어요</option><option value="omit">빼기</option></select>
-            {c.action === 'date' && <input type="date" aria-label={st.title + ' 둘 날짜'} value={c.day ?? ''} min={today} max={limit ?? undefined}
+            {c?.action === 'date' && <input type="date" aria-label={st.title + ' 둘 날짜'} value={c.day ?? ''} min={today} max={limit ?? undefined}
               onChange={(e) => setEach(st.id, { action: 'date', day: e.target.value })} />}
           </div>;
         })}
