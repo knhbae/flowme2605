@@ -180,8 +180,17 @@ test("완료 기준 (나-2): 시간표 칸은 하위 이름 + 작은 '↳ 위 �
   const item = day.timed.find(t => t.key === 'call');
   assert.ok(item && item.kind === 'task' && item.title === '관리실에 전화하기' && item.subLabel === '↳ 이사 준비');
   // The phone block puts subLabel where the time goes (s3tt); the PC grid adds it after the time.
-  const mobile = readFileSync(join(__dirname, 'MobileTimetable.tsx'), 'utf8');
-  assert.ok(mobile.includes("subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`"));
+  const { MobileTimetable } = req('./MobileTimetable') as typeof import('./MobileTimetable');
+  const hour = { duration: '1시간' };
+  const tasks = [move, { ...call, own_values: hour }, task('solo', '시간 있는 일', { do_time: '10:00:00', own_values: hour })];
+  const mobile = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store: fakeStore(tasks), tasks, repeats: [], occurrences: [], paused: new Set<string>(),
+    today: TODAY, day: TODAY, nowMinutes: 600, setDay: () => {}, showLine: () => {},
+  }));
+  assert.match(mobile, /data-v4-tt-time=""[^>]*>↳ 이사 준비<\/small>/);
+  assert.match(mobile, /data-v4-tt-time=""[^>]*>10:00<\/small>/);
+  assert.match(mobile, /aria-label="관리실에 전화하기 · ↳ 이사 준비 14:00–15:00/);
+  assert.match(mobile, /aria-label="시간 있는 일 10:00–11:00/);
   const pc = readFileSync(join(__dirname, 'PcTimePanel.tsx'), 'utf8');
   assert.ok(pc.includes('subLabel: s.subLabel') && pc.includes('item.subLabel,'));
 });
