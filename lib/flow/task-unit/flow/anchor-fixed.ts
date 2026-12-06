@@ -22,9 +22,4 @@ export function anchorIsFixed(name: string | null | undefined): boolean {
   return words.some((word) => (FIXED_ANCHOR_WORDS.whole as readonly string[]).includes(word));
 }
 
-/** The anchor's name written in a Flow's plan text ("기준 날: 아기 생일" → "아기 생일"); null when the text names none. */
-export function planAnchorName(planText: string | null | undefined): string | null {
-  if (!planText) return null;
-  const m = /^\s*기준\s*날\s*[:：]\s*(.+?)\s*$/m.exec(planText.replace(/\r\n?/g, '\n'));
-  return m && m[1] ? m[1] : null;
-}
+export { planAnchorName } from './plan-anchor-name';

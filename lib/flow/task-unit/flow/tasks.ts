@@ -4,7 +4,7 @@ import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
 import type {FlowImport} from './api';
-import {planAnchorName} from './anchor-fixed';
+import {planAnchorName} from './plan-anchor-name';
 import {flowTaskUnit,offsetDate,stepDate,weekSpan} from './projection';
 import {readGoal} from '../model/task-extra';
 import type {TuGoal} from '../model/goal';

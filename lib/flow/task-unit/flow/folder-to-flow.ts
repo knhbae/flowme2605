@@ -65,7 +65,7 @@ import { readLinks } from '../model/task-links';
 import type { TuFolder, TuRepeat, TuTask } from '../model/types';
 import { occurrencesBetween } from '../repeat/engine';
 import type { FlowImport } from './api';
-import { planAnchorName } from './anchor-fixed';
+import { planAnchorName } from './plan-anchor-name';
 import { planWordLine } from './paste-v14';
 import { offsetDate, stepDate, weekSpan } from './projection';
 import { readPlanText } from './read/plan';

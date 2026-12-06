@@ -22,7 +22,7 @@ import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/auth
 import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import { mergeMyFlows, selectCatalogView, type MyFlowItem } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
-import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
+import { planAnchorName } from '../../../../lib/flow/task-unit/flow/plan-anchor-name';
 import { isV14Draft, V14_DRAFT_TEXT, type FlowDraft, type FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';

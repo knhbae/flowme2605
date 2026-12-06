@@ -16,7 +16,7 @@
  * the text would then show something the folder does not hold, so the caller decides (leave planText out, or ask).
  */
 
-import { planAnchorName } from '../flow/anchor-fixed';
+import { planAnchorName } from '../flow/plan-anchor-name';
 import type { FolderOrigin, OriginStep } from '../flow/tasks';
 
 export type PlanSource = {
