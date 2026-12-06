@@ -416,6 +416,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* next14d 6 (Codex next14c r2, mockup B): a block on its own keeps its start time whole and the title gives way (150% too);
+   the extras after the time go first (block-fit). */
+.blockRow .blockMeta[data-v4-time-first] {
+  flex: none;
+}
 .blockTitleTall {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -434,6 +439,9 @@
   .blockSub:not([data-v4-keep-time="true"]),
   .blockMeta:not([data-v4-keep-time="true"]) {
     display: none;
+  }
+  .blockSubRow > .blockSub:first-child:not([data-v4-keep-time="true"]) + [data-v4-after-tail]::before {
+    content: none;
   }
 }
 @container (max-width: 109px) {
@@ -988,10 +996,19 @@
   flex: 0 1 auto;
   min-width: 0;
 }
-.blockFolderLine + .blockSub::before {
+.blockFolderLine:not([hidden]) + .blockSub::before,
+.blockSubRow > .blockFolderLine:not([hidden]) + [data-v4-after-tail]::before,
+.blockSubRow > .blockSub + [data-v4-after-tail]::before,
+.blockSubRow > [data-v4-after-tail] + [data-v4-after-tail]::before {
   content: "·";
   margin-inline-end: 4px;
   color: var(--v4-ink3, #6b7671);
+}
+/* next14d 6 (Codex next14c r2): a 30–59 minute block's 앞 일 연결 shares the time line ('10:00 · ← 회의 메모 확인', mockup B);
+   it gives way before the time does. */
+.blockSubRow > [data-v4-after-tail] {
+  flex: 0 100 auto;
+  min-width: 0;
 }
 .blockFaint {
   opacity: .55;

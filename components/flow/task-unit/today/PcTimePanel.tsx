@@ -48,6 +48,7 @@ import { ownDatedTimedOn } from '../../../../lib/flow/task-unit/compute/subtask-
 import { blockPeriodTail } from '../../../../lib/flow/task-unit/compute/today-window';
 import { revealLine } from './reveal';
 import { AfterGridTail } from './after/AfterTail';
+import { useBlockFit } from './block-fit';
 import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
 
@@ -455,6 +456,8 @@ export function PcTimePanel({
   useEffect(() => {
     if (largeTextProp === undefined) return observeLargeTextScale(() => panelRef.current, setMeasuredLarge);
   }, [largeTextProp]);
+  // next14d 6: block time lines drop their extras instead of cutting words (block-fit).
+  useBlockFit(panelRef, largeText);
 
   // Initial scroll to 08:00 once when a time grid view mounts (never triggered by list scroll).
   // next14c #7 (Gemini 3a): keep top clearance for the 08:00 label's upward overhang (including 150% font scale).
@@ -1802,19 +1805,19 @@ export function PcTimePanel({
                             {(() => {
                               const title = item.done ? <><span className={s.blockTitleText}>{item.title}</span> ↻</> : <>{item.title} ↻</>;
                               const meta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
-                                : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
+                                : item.durationInfo.kind === 'goal' ? <>{startText}<span data-v4-fit-drop="">{' · ' + item.durationInfo.label}</span></>
                                 : startText;
                               return repTwoLines
                                 ? <>
                                     <span className={s.blockTitle + (tall && !repDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>{title}</span>
                                     {(repDisplay.showFolder || repShowTime) && (
-                                      <span className={s.blockSubRow}>
+                                      <span className={s.blockSubRow} data-v4-fit="">
                                         {repDisplay.showFolder && repFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{repFolder.leaf}</span>}
                                         {repShowTime && <span className={s.blockSub} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{meta}</span>}
                                       </span>
                                     )}
                                   </>
-                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repShowTime && <span className={s.blockMeta} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{meta}</span>}</span>;
+                                : <span className={s.blockRow} data-v4-fit=""><span className={s.blockTitle}>{title}</span>{repShowTime && <span className={s.blockMeta} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined} data-v4-time-first={item.lanes === 1 ? '' : undefined}>{meta}</span>}</span>;
                             })()}
                             {repCanResize && (
                               <span
@@ -1929,15 +1932,20 @@ export function PcTimePanel({
 
                       const baseTaskMeta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
                         : isResizing ? `${startText} · ${formatDurationMinutes(resize.durationMin)}`
-                        : rangeText ? startText
-                        : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
-                        : `${startText} · 길이 미정`;
-                      const taskMeta = [
-                        baseTaskMeta,
+                        : startText;
+                      // next14d 6: the start time stays whole; the rest shows only while the line has room (block-fit),
+                      // '길이 미정' going first.
+                      const lengthNote = item.done && item.partial || isResizing || rangeText ? null
+                        : item.durationInfo.kind === 'goal' ? item.durationInfo.label : '길이 미정';
+                      const taskMeta = <>{baseTaskMeta}{[
+                        lengthNote,
                         !item.done ? item.progressLabel : null,
                         item.periodLabel,
                         item.subLabel,
-                      ].filter(Boolean).join(' · ');
+                      ].map((x, i) => x ? <span key={i} data-v4-fit-drop={i === 0 && x === '길이 미정' ? '3' : ''}>{' · ' + x}</span> : null)}</>;
+                      // next14d 6 (Codex next14c r2): a 30–59 minute block puts 앞 일 연결 on the time line, as in the mockup,
+                      // so the start time is not pushed out of a 43px block.
+                      const tailInRow = taskPriority.showTail && activeDurMin < 60;
                       return (
                         <Fragment key={item.id}>
                         <button type="button"
@@ -2001,22 +2009,23 @@ export function PcTimePanel({
                                 </span>
                               )}
                               {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' under the title (gated by B priority). */}
-                              {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="line" />}
-                              {(taskDisplay.showFolder || taskShowTime) && (
-                                <span className={s.blockSubRow}>
+                              {taskPriority.showTail && !tailInRow && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="line" />}
+                              {(taskDisplay.showFolder || taskShowTime || tailInRow) && (
+                                <span className={s.blockSubRow} data-v4-fit="" data-v4-tail-row={tailInRow ? '' : undefined}>
                                   {taskDisplay.showFolder && taskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder.leaf}</span>}
                                   {taskShowTime && <span className={s.blockSub} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{taskMeta}</span>}
+                                  {tailInRow && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="line" />}
                                 </span>
                               )}
                             </>
                           ) : (
-                            <span className={s.blockRow}>
+                            <span className={s.blockRow} data-v4-fit="">
                               <span className={s.blockTitle}>
                                 <span className={s.blockTitleText}>
                                   {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} roomy={false} place="mark" />}{item.title}</span>
                               </span>
                               {taskShowPart && <span className={s.blockPart} data-v4-block-part="">{frac}</span>}
-                              {taskShowTime && <span className={s.blockMeta} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{taskMeta}</span>}
+                              {taskShowTime && <span className={s.blockMeta} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined} data-v4-time-first={item.lanes === 1 ? '' : undefined}>{taskMeta}</span>}
                             </span>
                           )}
                           {canResize && (
