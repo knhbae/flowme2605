@@ -3,8 +3,9 @@
 // - Lists today's completed normal tasks and repeat occurrences together.
 // - Check tap undoes in place (with observed base seq + undo snackbar); title tap opens 자세히 (never inline edit).
 // - Partial done ("여기까지") stays muted with ✓ and its meta label, without strikethrough.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { buildUncheckRepeatCommand, buildUncheckTaskCommand } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
+import { pendingDonePhaseForRow, pendingDoneStatusText } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { formatLineTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/record-extra';
@@ -49,6 +50,12 @@ export function TodayDoneFold({
 }: TodayDoneFoldProps) {
   const [liveJustFinished, setLiveJustFinished] = useState<string | null>(null);
   const activeJustFinished = justFinishedTaskId !== undefined ? justFinishedTaskId : liveJustFinished;
+  const subStatus = useCallback((fn: () => void) => (typeof store.subscribeStatus === 'function' ? store.subscribeStatus(fn) : () => {}), [store]);
+  const readStatusKey = useCallback(() => {
+    const st = store.getStatus?.();
+    return `${st?.state ?? ''}:${st?.count ?? 0}:${st?.unconfirmed ?? 0}:${store.getHeld?.().length ?? 0}`;
+  }, [store]);
+  useSyncExternalStore(subStatus, readStatusKey, () => '');
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || justFinishedTaskId !== undefined) return;
@@ -132,6 +139,7 @@ export function TodayDoneFold({
             if (item.kind === 'task') {
               const summary = taskDoneSummary(item.task, store.getDayRecords(item.task.id), today);
               const doneNote = resolvedDoneNoteLine(store, 'task', item.task.id, item.task.done_on);
+              const pendingPhase = pendingDonePhaseForRow(store, 'task', item.task.id, today, item.task.status === 'done');
               const timeLabel = item.task.do_time ? formatLineTimeLabel(item.task.do_time, item.task.own_values) : null;
               const showNextChips =
                 AFTER_WRITE && !store.readOnly && item.task.parent_id === null && activeJustFinished === item.task.id;
@@ -169,6 +177,12 @@ export function TodayDoneFold({
                         <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
                       )}
                       {doneNote && <span className={d4.doneNote} data-v4-done-note={item.task.id}>{doneNote}</span>}
+                      {pendingPhase && (
+                        <span className={d4.donePending} data-tu-done-pending={pendingPhase}>
+                          <i className={d4.donePendingDot} aria-hidden="true" />
+                          {pendingDoneStatusText(pendingPhase)}
+                        </span>
+                      )}
                     </button>
                   </div>
                   {/* 다음 할 일 v1 (mockup ①): '→ 아이 데리고 오기 · 12:00' under a done row too. */}
@@ -198,6 +212,7 @@ export function TodayDoneFold({
             const deletedRepeat = Boolean(liveRep.deleted_at);
             const summary = occurrenceDoneSummary(r.repeat, r.occurrence);
             const doneNote = resolvedDoneNoteLine(store, 'repeat', r.repeat.id, r.day, r.occurrence?.ext);
+            const pendingPhase = pendingDonePhaseForRow(store, 'repeat', r.repeat.id, r.day, r.status === 'done');
             const timeLabel = r.time ? r.time.slice(0, 5) : null;
             return (
               <div
@@ -239,6 +254,12 @@ export function TodayDoneFold({
                     <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
                   )}
                   {doneNote && <span className={d4.doneNote} data-v4-done-note={'rep|' + r.repeat.id + '|' + r.day}>{doneNote}</span>}
+                  {pendingPhase && (
+                    <span className={d4.donePending} data-tu-done-pending={pendingPhase}>
+                      <i className={d4.donePendingDot} aria-hidden="true" />
+                      {pendingDoneStatusText(pendingPhase)}
+                    </span>
+                  )}
                 </button>
               </div>
             );

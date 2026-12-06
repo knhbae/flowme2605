@@ -145,12 +145,12 @@ export function historyStats(days: ReadonlyMap<string, HistoryDay>, month: strin
   return { did, due, average: goal && due ? Math.round((sum / due) * 10) / 10 : null, streak, total };
 }
 
-/** The value on a record line: "3회", "2/3회", "했음", "넘김", "놓침" (진행률: "100%", "40%"). */
+/** The value on a record line: "3회", "2/3회", "끝낸 일", "이번은 안 함", "놓침" (진행률: "100%", "40%"). */
 export function historyValueText(d: Pick<HistoryDay, 'mark' | 'amount'>, goal: TuGoal | null): string {
-  if (d.mark === 'skip') return '넘김';
+  if (d.mark === 'skip') return '이번은 안 함';
   if (d.mark === 'miss') return '놓침';
   if (d.mark === 'rest') return '쉬는 날';
-  if (!goal) return d.mark === 'full' || d.mark === 'half' ? '했음' : '';
+  if (!goal) return d.mark === 'full' || d.mark === 'half' ? '끝낸 일' : '';
   const amount = d.amount ?? 0;
   if (goal.unit === '%') return num(amount) + '%';
   if (d.mark === 'half') return num(amount) + '/' + num(goal.target) + goal.unit;
@@ -158,10 +158,10 @@ export function historyValueText(d: Pick<HistoryDay, 'mark' | 'amount'>, goal: T
   return '';
 }
 
-/** The state on the fix line: "놓침", "덜 함 · 2/3회", "넘김", "했음 · 3회" ("했음" without a goal). */
+/** The state on the fix line: "놓침", "덜 함 · 2/3회", "이번은 안 함", "끝낸 일 · 3회" ("끝낸 일" without a goal). */
 export function historyStateText(d: Pick<HistoryDay, 'mark' | 'amount'>, goal: TuGoal | null): string {
   if (d.mark === 'half') return '덜 함 · ' + historyValueText(d, goal);
-  if (d.mark === 'full') return goal ? '했음 · ' + historyValueText(d, goal) : '했음';
+  if (d.mark === 'full') return goal ? '끝낸 일 · ' + historyValueText(d, goal) : '끝낸 일';
   return historyValueText(d, goal);
 }
 
@@ -265,10 +265,10 @@ export function historyFixOp(owner: TuRepeat, day: string, occurrence: TuOccurre
   return { kind: 'occ.put', id: owner.id, opId: newOpId(), at, day, base: occurrence?.seq ?? 0, value };
 }
 
-/** The notice over the fix line: "11/23을 했음으로 바꿨어요", "… 넘김으로 …", "… 2회로 …". */
+/** The notice over the fix line: "11/23을 끝낸 일로 바꿨어요", "… 이번은 안 함으로 …", "… 2회로 …". */
 export function historyFixNotice(day: string, fix: HistoryFix, goal: TuGoal | null): string {
   const d = Number(day.slice(5, 7)) + '/' + Number(day.slice(8));
-  const what = fix.kind === 'done' ? '했음' : fix.kind === 'skip' ? '넘김'
+  const what = fix.kind === 'done' ? '끝낸 일' : fix.kind === 'skip' ? '이번은 안 함'
     : fix.amount <= 0 ? '놓침' : num(fix.amount) + (goal?.unit ?? '');
   return d + eulReul(d) + ' ' + what + euroRo(what) + ' 바꿨어요';
 }

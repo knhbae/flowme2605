@@ -3,15 +3,17 @@
 /* ---------- the notice after a change: 5 s, 되돌리기, 보기 ---------- */
 .snack { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 18; margin: 0 auto; max-width: 520px;
   display: flex; align-items: center; gap: 8px; padding: 8px 8px 12px 16px; border-radius: 12px; overflow: hidden;
-  background: var(--v4-toast); color: var(--v4-on-toast); box-shadow: 0 8px 24px var(--v4-shadow); font-size: 16px; line-height: 1.4; }
+  background: var(--v4-toast); color: var(--v4-on-toast); border: 1px solid var(--v4-toast-bd, var(--v4-toast)); box-shadow: 0 8px 24px var(--v4-shadow); font-size: 16px; line-height: 1.4; }
+.snackErr { background: var(--v4-toast-err-bg, #331c1e); border-color: var(--v4-toast-err-bd, #e06c75); color: var(--v4-toast-err-ink, #ffd6d9); }
 :global([data-v4-layout="tablet"]) .snack, :global([data-v4-layout="pc"]) .snack { bottom: max(16px, env(safe-area-inset-bottom)); }
 .snackBody { flex: 1; min-width: 0; }
 .snackMain { overflow-wrap: anywhere; }
-.snackMain button, .snackUndo { min-height: 44px; padding: 0 8px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-acc); }
-.snackMain button { min-height: 44px; padding: 0 4px; text-decoration: underline; text-underline-offset: 3px; }
-.snackSub { margin-top: 2px; font-size: 13px; opacity: .8; overflow-wrap: anywhere; }
-.snackSubLink { min-height: 44px; padding: 0 4px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
-.snackUndo { flex: none; padding: 0 8px; }
+.snackMain button { min-height: 44px; padding: 0 4px; background: none; font: inherit; font-weight: 700; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
+.snackUndo { flex: none; min-height: 44px; padding: 0 8px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-sub, #d7dce5); }
+.snackSub { margin-top: 2px; font-size: 13px; color: var(--v4-toast-sub, #d7dce5); overflow-wrap: anywhere; }
+.snackSubLink { min-height: 44px; padding: 0 4px; background: none; font: inherit; font-weight: 700; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
+.snackErr .snackMain button, .snackErr .snackSubLink { color: var(--v4-toast-err-act, #ff9da4); }
+.snackErr .snackSub, .snackErr .snackUndo { color: var(--v4-toast-err-ink, #ffd6d9); }
 .snackBar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--v4-toast-acc); transform-origin: left; animation: d4bar 5s linear forwards; }
 /* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
    pressed and covers nothing in the sheet (Codex 12/1 FIX 2). */
@@ -178,6 +180,8 @@
 .doneMeta { flex: none; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; }
 .doneFolder { margin-inline-start: auto; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; }
 .doneNote { flex: 1 0 100%; min-width: 0; font-size: 13px; line-height: 1.35; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.donePending { flex: 1 0 100%; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1.35; color: var(--v4-ink3); }
+.donePendingDot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--v4-ink3); box-sizing: border-box; }
 .doneItemWrap { display: flex; flex-direction: column; min-width: 0; }
 .justDoneNext { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 2px 12px 6px 48px; }
 .justDoneChip { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box;

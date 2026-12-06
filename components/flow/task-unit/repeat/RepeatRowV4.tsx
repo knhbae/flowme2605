@@ -323,7 +323,7 @@ export function RepeatRowV4({
         await store.commitOps([op]);
         setModal(null);
         snack({
-          text: nextSkipped ? '이번은 안 하기로 했어요' : '다시 하기로 했어요',
+          text: nextSkipped ? '이번은 안 하기로 했어요' : '오늘 다시 하기로 했어요.',
           undo: { firstOpId: op.opId },
         });
       });
@@ -412,23 +412,41 @@ export function RepeatRowV4({
   ]);
   const menuFolder = liveRepeat.folder_id ? store.getFolders().find(f => f.id === liveRepeat.folder_id && !f.deleted_at)?.title ?? null : null;
 
+  const isSkipped = view.status === 'skipped';
   const status = view.status === 'missed'
     ? '하지 않음'
-    : view.status === 'skipped'
-      ? '이번은 안 함'
-      : !goalRow && view.percent && view.percent < 100
-        ? view.percent + '%'
-        : '';
+    : !isSkipped && !goalRow && view.percent && view.percent < 100
+      ? view.percent + '%'
+      : '';
 
   const mark = (
     <button
       type="button"
       className={s.mark}
       data-record-wait={goalRow ? 'o' + liveRepeat.id + '/' + day : undefined}
-      aria-label={view.status === 'done' ? '끝냄 취소' : '끝냄'}
+      data-v4-repeat-circle={view.status}
+      aria-label={isSkipped ? `${view.title} 이번은 안 함 · 누르면 취소` : view.status === 'done' ? '끝냄 취소' : '끝냄'}
       aria-pressed={view.status === 'done'}
       disabled={disabled}
       onClick={() => {
+        // next14c 2차 D: 점선 원('이번은 안 함') 누름 = 안 함 취소 -> '오늘 다시 하기로 했어요.' + [되돌리기].
+        // 취소 뒤 빈 원 누름 = 완료.
+        if (view.status === 'skipped') {
+          void runExclusive(async () => {
+            const op = buildOccurrenceEditOp(
+              liveRepeat,
+              day,
+              { status: 'open', percent: 0 },
+              occurrence,
+            );
+            await store.commitOps([op]);
+            snack({
+              text: '오늘 다시 하기로 했어요.',
+              undo: { firstOpId: op.opId },
+            });
+          });
+          return;
+        }
         const nextDone = view.status !== 'done';
         void runExclusive(async () => {
           const op = buildOccurrenceEditOp(
@@ -451,7 +469,14 @@ export function RepeatRowV4({
         });
       }}
     >
-      <span className={s.markCircle} aria-hidden="true">{view.status === 'done' ? '✓' : ''}</span>
+      {isSkipped ? (
+        <svg className={s.skipIcon} width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden="true" data-v4-skip-mark="">
+          <circle cx="11" cy="11" r="9.5" stroke="var(--skip-ring)" strokeWidth="1.5" strokeDasharray="3 2.5" />
+          <line x1="7" y1="11" x2="15" y2="11" stroke="var(--skip-dash)" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      ) : (
+        <span className={s.markCircle} aria-hidden="true">{view.status === 'done' ? '✓' : ''}</span>
+      )}
     </button>
   );
 
@@ -696,7 +721,13 @@ export function RepeatRowV4({
           …
         </button>
       </div>
-      {intervalSub && <p className={s.intervalSub} data-v4-repeat-sub="">{intervalSub.full}</p>}
+      {isSkipped ? (
+        <p className={s.skipMeta} data-v4-repeat-skip-meta="">
+          {[intervalSub?.full ?? ruleLabel(liveRepeat.rule), '이번은 안 함'].filter(Boolean).join(' · ')}
+        </p>
+      ) : (
+        intervalSub && <p className={s.intervalSub} data-v4-repeat-sub="">{intervalSub.full}</p>
+      )}
       {goalRecordView && <RecordMeta view={goalRecordView} as="div" className={s.recordMeta} />}
       {doneNote && <p className={s.recordMeta} data-v4-done-note={'rep|' + liveRepeat.id + '|' + day}>{doneNote}</p>}
 

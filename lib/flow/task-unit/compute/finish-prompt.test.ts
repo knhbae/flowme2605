@@ -283,7 +283,7 @@ test('되돌리기 when the typed line cannot be saved (Codex r2): nothing is un
   assert.deepEqual(steps.splice(0), ['save', 'undo', 'feel']);
   assert.equal(await run(true, true), 'undo-failed');
   assert.deepEqual(steps.splice(0), ['save', 'undo'], 'the check could not be undone: the feel stays too');
-  assert.equal(FINISH_SAVE_FAILED, '저장하지 못했어요. 다시 해 주세요.');
+  assert.equal(FINISH_SAVE_FAILED, '저장하지 못했어요.');
   // A store whose local write fails (IndexedDB quota): the check stays done, and the typed text is still the bar's to retry.
   await withStore(async store => {
     const id = newTaskId();

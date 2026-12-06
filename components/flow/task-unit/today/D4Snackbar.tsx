@@ -1,12 +1,18 @@
 'use client';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  CHECK_REJECTED_TEXT,
+  extractRejectedChecks,
+  type RejectedCheckTarget,
+} from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { openSaveStatus, SNACK_EVENT, type RecordSubmission, type Snack } from './preview-context';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { useSendPhase } from './use-send-phase';
 import { FinishBar, planFinishBar, type FinishBarEnd, type FinishBarTarget } from './FinishBar';
-import { FINISH_DAY_OFF_TEXT, finishEngaged, finishIgnored, finishStorage, freshFinishClock, readFinishMemory, writeFinishMemory,
+import { FINISH_DAY_OFF_TEXT, FINISH_SAVE_FAILED, finishEngaged, finishIgnored, finishStorage, freshFinishClock, readFinishMemory, writeFinishMemory,
   type FinishMemory } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
 import { followMoveOps } from '../../../../lib/flow/task-unit/actions/after-move';
@@ -85,6 +91,32 @@ export function applyFootprintAlone(
   };
 }
 
+const EMPTY_HELD: readonly import('../../../../lib/flow/task-unit/model/store-port').TuHeldCommand[] = [];
+
+/** next14c 2차 A: 400으로 풀린 체크를 다시 시도한다(전송 중지 상태면 retrySync 함께 호출). */
+export async function retryRejectedCheck(store: TuStore, targets: readonly RejectedCheckTarget[]): Promise<void> {
+  if (store.readOnly) return;
+  for (const t of targets) {
+    if (t.kind === 'task') {
+      await store.setDone(t.id, true, t.today);
+    } else {
+      const occ = store.getOccurrences().find(o => o.repeat_id === t.id && o.day === t.day && !o.deleted_at);
+      await store.commitOps([{
+        kind: 'occ.put',
+        id: t.id,
+        day: t.day,
+        opId: newOpId(),
+        at: Date.now(),
+        base: occ?.seq ?? 0,
+        value: { status: 'done', percent: 100, done_on: localToday() },
+      }]);
+    }
+  }
+  if (store.getStatus?.().stopped && typeof store.retrySync === 'function') {
+    await store.retrySync();
+  }
+}
+
 export function D4Snackbar({ store, view, today, showDoneList, initialShown = null, initialBar = null }: {
   store: TuStore; view: (day: string) => void; today?: string;
   showDoneList?: () => void;
@@ -136,6 +168,28 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     if (next.shown !== prev.shown) setShown(next.shown);
   };
   const footprint = useFootprintToast(store, showFootprintAlone, REWARD_V1, today, canShowFootprintAlone);
+  // next14c 2차 A: 체크만 400으로 거절되면 체크를 풀고(discardHeld) '저장하지 못해 체크를 풀었어요 [다시 시도]' 알림을 띄운다.
+  // 완료 메모 글이 포함된 거절은 isCheckOnlyHeld가 false이므로 기존 보관 메모 카드를 유지한다.
+  const readHeld = () => store.getHeld?.() ?? EMPTY_HELD;
+  const held = useSyncExternalStore(store.subscribeStatus, readHeld, readHeld);
+  const handledRejectedChecks = useRef(new Set<string>());
+  useEffect(() => {
+    const targets = extractRejectedChecks(held, store, today ?? localToday()).filter(
+      t => !handledRejectedChecks.current.has(t.cmdId),
+    );
+    if (!targets.length) return;
+    const cmdIds = [...new Set(targets.map(t => t.cmdId))];
+    for (const id of cmdIds) handledRejectedChecks.current.add(id);
+    if (!store.readOnly && typeof store.discardHeld === 'function') {
+      for (const id of cmdIds) void store.discardHeld(id).catch(() => {});
+    }
+    setBar(null);
+    presentRef.current({
+      text: CHECK_REJECTED_TEXT,
+      duration: 8000,
+      action: { label: '다시 시도', run: () => { void retryRejectedCheck(store, targets); } },
+    });
+  }, [held, store, today]);
   useEffect(() => {
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
@@ -243,7 +297,8 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   };
   const alone = !!offer && s.text === offer.ask;
   const fpAlone = !!s.footprint && !!s.footprintAlone;
-  return <>{finishBar}{nextHost}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined}
+  const isErrorSnack = phase === 'failed' || s.text === CHECK_REJECTED_TEXT || s.text === FINISH_SAVE_FAILED;
+  return <>{finishBar}{nextHost}<div className={d4.snack + (isErrorSnack ? ' ' + d4.snackErr : '')} role="status" aria-live="polite" data-v4-snack="" data-v4-snack-error={isErrorSnack ? 'true' : undefined} data-record-receipts={s.record ? '' : undefined}
     data-v4-send={s.watch ? phase : undefined} data-reward-footprint-toast={fpAlone ? '' : undefined} data-milestone={fpAlone && s.footprint?.milestone ? '' : undefined} key={s.n}>
     <div className={d4.snackBody}>
       <div className={d4.snackMain}>{fpAlone
@@ -254,7 +309,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
-      {s.footprint && !fpAlone && phase !== 'failed' && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
+      {s.footprint && !fpAlone && phase === 'sent' && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
         <span className={rw.fpMark + (s.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{s.footprint.text}</span></div>}
       {offer && !alone && <div className={d4.snackSub} data-v4-follow-ask="">{offer.ask}<span aria-hidden="true"> · </span>
         <button type="button" className={d4.snackSubLink} data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></div>}

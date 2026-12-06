@@ -43,7 +43,7 @@ export { SubDayRows } from './SubDayRows';
 export { AfterTail } from './after/AfterTail';
 // v1.4 Folder v2 & Today parts (gated behind V14_UI).
 export { FolderV2Detail, FolderMenuV14Sheet } from '../folders/FolderV2Detail';
-export { MissedRepeatsBanner, DueSoonPastRows, DueWaitingFold, DueSoonChip, LineDueChip, YesterdayAsk, LateDueRows } from './TodayV14Parts';
+export { MissedRepeatsBanner, DueSoonPastRows, DueWaitingFold, DueSoonChip, LineDueChip, YesterdayAsk, LateDueRows, BusyTodayOverdue } from './TodayV14Parts';
 // 보상 장치 v1 (2026-12-05, gated behind REWARD_V1).
 export { TodayTraceBar, TodayBaselineSetting } from '../reward/TodayTrace';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.

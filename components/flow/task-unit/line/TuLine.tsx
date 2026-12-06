@@ -92,6 +92,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const flows=useFlows();
   const preview = usePreview();
   const row = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const doneSendSub = useCallback((notify: () => void) => (preview && row?.status === 'done' && store.sendState ? store.subscribeStatus(notify) : () => {}), [preview, row?.status, store]);
+  const readDoneSend = useCallback(() => (preview && row?.status === 'done' && store.sendState ? store.sendState([id]) : 'sent'), [preview, row?.status, store, id]);
+  const doneSend = useSyncExternalStore(doneSendSub, readDoneSend, () => 'sent');
+  const confirmedDoneRef = useRef(row?.status === 'done' && doneSend === 'sent');
+  if (row?.status !== 'done') confirmedDoneRef.current = false;
+  else if (doneSend === 'sent') confirmedDoneRef.current = true;
+  const donePending = preview && row?.status === 'done' && !confirmedDoneRef.current && doneSend !== 'sent' ? (doneSend === 'sending' ? 'sending' : 'waiting') : null;
   const getBlocksKey = useCallback(() => {
     if (!preview || !store.getTimeBlocks) return '';
     let key = '';
@@ -354,6 +361,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       {preview ? <div className={v4.titleCol + (timeButton || tagged ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
         {(timeButton || tagged) && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}{tagged && <span data-v4-folder-tag="">{timeButton ? ' · ' : ''}{tag}</span>}</div>}
         {titleField}
+        {donePending && <div className={v4.donePending} data-tu-done-pending={donePending}><i className={v4.donePendingDot} aria-hidden="true" />{donePending === 'sending' ? '저장하는 중…' : '연결되면 저장돼요'}</div>}
       </div> : titleField}
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}
           onClick={()=>openProperty(sheet)}>→ {label}</button>)}

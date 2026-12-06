@@ -41,6 +41,10 @@
   border-radius: 8px; background: var(--v4-pill); box-shadow: inset 3px 0 0 var(--fc);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .t { display: block; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tRow { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.tRow .t { flex: 0 1 auto; min-width: 0; }
+/* next14c B: split part number (1/2) ranks above time and never drops in narrow @container rules. */
+.part { flex: none; font-size: 11px; line-height: 15px; font-weight: 700; color: var(--v4-ink2); font-variant-numeric: tabular-nums; }
 /* Accessibility (Batch 6, 150% text): tall blocks clamp cleanly to 2 lines with ellipsis; sheet shows full title. */
 .tClamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .metaRow { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
@@ -52,6 +56,12 @@
 .short { display: flex; align-items: center; gap: 6px; padding-block: 0; }
 .short .t { flex: 0 1 auto; min-width: 0; }
 .short .tm { flex: none; }
+/* next14c B: <30m blocks keep visual height proportional to duration while expanding only the vertical tap target to 44px. */
+.shortHit { overflow: visible; }
+.shortHit::before { content: ""; position: absolute; inset-inline: 0; top: 50%; transform: translateY(-50%); min-height: 44px; }
+@media (prefers-color-scheme: dark) {
+  .block { border: 1px solid rgb(255 255 255 / 12%); }
+}
 /* r2: narrow blocks hide time first (<160px), then folder name (<110px) to protect the title. */
 @container (max-width: 159px) {
   .tm { display: none; }

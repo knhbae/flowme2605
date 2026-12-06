@@ -7,11 +7,21 @@
 // - DueSoonPastRows (date-passed tasks within 3 days of due_date surfaced unfolded on Today)
 // - DueWaitingFold (date-passed + due > 3 days away -> bottom '마감 남은 일 · N개 [펼치기]')
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
+import {
+  BUSY_TODAY_BULK_TOAST_MS,
+  BUSY_TODAY_ROW_TOAST_MS,
+  busyTodayChipLabel,
+  busyTodayInlineHeading,
+  defaultBusyTodayTab,
+  shouldCollapseBusyToday,
+  type BusyTodayTab,
+} from '../../../../lib/flow/task-unit/compute/busy-today';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { dueLateLabel, overdueMoveOps, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
 import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { isLargeTextScale } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -125,7 +135,7 @@ export function MissedRepeatsBanner({
       await store.commitOps(checkCommand(ops));
       const latestShort = formatV14ShortDay(group.latestDay);
       const olderSub = group.olderDays.length
-        ? `${group.olderDays.map(formatV14ShortDay).join(', ')}은 넘김`
+        ? `${group.olderDays.map(formatV14ShortDay).join(', ')}은 이번은 안 함`
         : '';
       const nextSub = group.nextDay ? `다음 ${formatV14Day(group.nextDay)}` : '';
       snack({
@@ -146,7 +156,7 @@ export function MissedRepeatsBanner({
       await store.commitOps(checkCommand(ops));
       const nextPart = group.nextDay ? ` · 다음 ${formatV14Day(group.nextDay)}` : '';
       snack({
-        text: `${group.repeat.title} 놓친 ${group.count}번을 넘겼어요${nextPart}`,
+        text: `${group.repeat.title} 놓친 ${group.count}번을 이번은 안 함으로 바꿨어요${nextPart}`,
         undo: { firstOpId: ops[0].opId },
       });
     } finally {
@@ -184,7 +194,7 @@ export function MissedRepeatsBanner({
             onClick={e => e.stopPropagation()}
           >
             <SheetHead title={`놓친 반복 ${plan.totalRepeats}개`} close={() => setSheetOpen(false)} />
-            <p className={s.sheetSub}>[했음]은 가장 최근 회차 하나만 한 것으로 남겨요.</p>
+            <p className={s.sheetSub}>[끝낸 일]은 가장 최근 회차 하나만 한 것으로 남겨요.</p>
             <div className={s.sbody}>
               {plan.groups.map(group => (
                 <div key={group.repeat.id} className={s.mrow + ' ' + s.mrowWrap} data-v14-missed-sheet-row={group.repeat.id}>
@@ -210,7 +220,7 @@ export function MissedRepeatsBanner({
                     data-v14-missed-skip={group.repeat.id}
                     onClick={() => void actSkip(group)}
                   >
-                    넘김
+                    이번은 안 함
                   </button>
                   {/* 반복 기록 보기 (12/5, 규칙 6): the repeat's 기록 tab, on the latest missed day's month with that day chosen. */}
                   <button
@@ -431,7 +441,7 @@ export function LateDueRows({
             <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
               <div className={s.rowTitle}>{t.title}</div>
               <div className={s.rowMeta}>
-                <span className={s.info + ' ' + s.infoLate} data-v14-due-late="">{dueLateLabel(t.due_date, today)}</span>
+                <span className={s.info + ' ' + s.busyLate} data-v14-due-late="">{dueLateLabel(t.due_date, today)}</span>
                 {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
                 {folder && <FolderMark folder={folder} />}
               </div>
@@ -611,5 +621,463 @@ export function DueWaitingFold({
           );
         })}
     </section>
+  );
+}
+
+export type BusyTodayToast = {
+  text: string;
+  undo?: { firstOpId: string } | 'last';
+  error?: boolean;
+  duration?: number;
+};
+
+export type BusyTodayOverdueProps = {
+  store: TuStore;
+  askItems: readonly Pick<OverdueItem, 'id' | 'parentId' | 'parentTitle' | 'groupedUnderParent'>[];
+  dueItems: readonly Pick<OverdueItem, 'id'>[];
+  tasks: readonly TuTask[];
+  folders: readonly TuFolder[];
+  today: string;
+  /** PC/wide renders '밀린 일 정리' as a 420px right side panel; phone renders a bottom sheet. */
+  wide?: boolean;
+  openDetail?: (id: string) => void;
+  /** Test hooks. */
+  largeText?: boolean;
+  initialOpen?: boolean;
+  initialTab?: BusyTodayTab;
+  initialToast?: BusyTodayToast | null;
+};
+
+/**
+ * next14c 2차 C (바쁜 오늘):
+ * - Combined yesterday + late-due >= 4 (>= 2 at 150%): 1-line chip '어제 못 한 일 N · 지난 마감 M ›' (only non-zero side; hidden at 0).
+ * - Chip opens '밀린 일 정리' (phone bottom sheet / PC 420px right panel) with 2 tabs, [오늘로][날짜 빼기] per row,
+ *   check circle = complete on late-due rows, '어제 일 모두 오늘로' bulk footer with 5s undo toast,
+ *   in-sheet 1-line toast above footer (wrappable at 150%), neutral late-due numbers, and failure-safe row/check preservation.
+ * - Combined <= 3 (<= 1 at 150%): expanded inline under unified '지난 일 N' subhead with '어제' meta on yesterday rows.
+ */
+export function BusyTodayOverdue({
+  store,
+  askItems,
+  dueItems,
+  tasks,
+  folders,
+  today,
+  wide = false,
+  openDetail,
+  largeText: largeTextProp,
+  initialOpen = false,
+  initialTab,
+  initialToast = null,
+}: BusyTodayOverdueProps) {
+  const largeText = largeTextProp ?? isLargeTextScale();
+  const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
+  const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
+
+  const yesterdayEntries = useMemo(() => (
+    askItems
+      .map(item => ({ item, row: store.getTask(item.id) ?? byId.get(item.id) }))
+      .filter((e): e is { item: typeof askItems[number]; row: TuTask } => !!e.row && !e.row.deleted_at && e.row.status === 'open')
+  ), [askItems, store, byId]);
+
+  const lateDueEntries = useMemo(() => (
+    dueItems
+      .map(item => byId.get(item.id) ?? store.getTask(item.id))
+      .filter((t): t is TuTask => !!t && !t.deleted_at && (!t.parent_id || !!liveParentAndRoot(byId, t)) && t.status === 'open' && !ownPlaceOnList(t, today) && !!dueLateLabel(t.due_date, today))
+  ), [dueItems, byId, store, today]);
+
+  const yCount = yesterdayEntries.length;
+  const dCount = lateDueEntries.length;
+  const total = yCount + dCount;
+  const collapsed = shouldCollapseBusyToday(yCount, dCount, largeText);
+  const chipLabel = busyTodayChipLabel(yCount, dCount);
+
+  const [sheetOpen, setSheetOpen] = useState(initialOpen);
+  const [tab, setTab] = useState<BusyTodayTab>(() => initialTab ?? defaultBusyTodayTab(yCount, dCount));
+  const [busy, setBusy] = useState<string | null>(null);
+  const [sheetToast, setSheetToast] = useState<BusyTodayToast | null>(initialToast);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
+
+  // Esc closes PC right panel as well.
+  useEffect(() => {
+    if (!sheetOpen || !wide) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSheetOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sheetOpen, wide]);
+
+  function pushToast(next: BusyTodayToast) {
+    clearTimeout(toastTimer.current);
+    setSheetToast(next);
+    const ms = next.duration ?? BUSY_TODAY_ROW_TOAST_MS;
+    toastTimer.current = setTimeout(() => setSheetToast(null), ms);
+  }
+
+  function openOrganizer() {
+    setTab(defaultBusyTodayTab(yCount, dCount));
+    setSheetOpen(true);
+  }
+
+  function closeOrganizer() {
+    clearTimeout(toastTimer.current);
+    setSheetToast(null);
+    setSheetOpen(false);
+  }
+
+  async function actMove(row: TuTask, how: 'today' | 'undate', inSheet: boolean) {
+    if (store.readOnly || busy) return;
+    const when: TuWhen = how === 'today'
+      ? { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null }
+      : { do_unit: 'none', do_date: null, do_time: null };
+    const ops = overdueMoveOps(row, when, today, store.getTimeBlocks?.());
+    if (!ops.length) return;
+    setBusy(row.id);
+    try {
+      await store.commitOps(checkCommand(ops));
+      const undo = { firstOpId: ops[0].opId };
+      const text = how === 'today'
+        ? movedText(today, 1)
+        : (row.parent_id ? `'${row.title.trim() || '제목 없음'}' 날짜를 뺐어요. 위 할 일을 따라가요` : undatedNotice(row.title));
+      if (inSheet) {
+        pushToast({ text: how === 'today' ? '오늘로 옮겼어요.' : '날짜를 뺐어요.', undo, duration: BUSY_TODAY_ROW_TOAST_MS });
+      } else {
+        snack(how === 'today'
+          ? { text, pending: movingText(today, 1), sub: '“' + row.title + '”', view: today, undo }
+          : { text, undo });
+      }
+    } catch {
+      if (inSheet) pushToast({ text: '바꾸지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      else snack({ text: '바꾸지 못했어요. 다시 해 주세요' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function actDoneDue(row: TuTask, inSheet: boolean) {
+    if (store.readOnly || busy) return;
+    setBusy(row.id);
+    try {
+      await store.setDone(row.id, true, today);
+      if (inSheet) {
+        pushToast({ text: '마감 일을 끝냈어요.', undo: 'last', duration: BUSY_TODAY_ROW_TOAST_MS });
+      } else {
+        snack({ text: doneText(row.title, true), undo: 'last' });
+      }
+    } catch {
+      // Failure: row stays in place and check circle does not become completed.
+      if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function actBulkToday() {
+    if (store.readOnly || busy || !yesterdayEntries.length) return;
+    const allOps = yesterdayEntries.flatMap(({ row }) => {
+      const when: TuWhen = { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null };
+      return overdueMoveOps(row, when, today, store.getTimeBlocks?.());
+    });
+    if (!allOps.length) return;
+    const movedCount = yesterdayEntries.length;
+    setBusy('__bulk__');
+    try {
+      await store.commitOps(checkCommand(allOps));
+      const undo = { firstOpId: allOps[0].opId };
+      const text = `어제 일 ${movedCount}개를 오늘로 옮겼어요.`;
+      pushToast({ text, undo, duration: BUSY_TODAY_BULK_TOAST_MS });
+      snack({ text, duration: BUSY_TODAY_BULK_TOAST_MS, undo });
+    } catch {
+      pushToast({ text: '바꾸지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runSheetUndo(undo: NonNullable<BusyTodayToast['undo']>) {
+    if (store.readOnly) return;
+    clearTimeout(toastTimer.current);
+    setSheetToast(null);
+    try {
+      if (undo === 'last') await store.undo();
+      else await store.undo(undo);
+    } catch {
+      pushToast({ text: '되돌리지 못했어요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+    }
+  }
+
+  function renderYesterdayRow(entry: { item: typeof askItems[number]; row: TuTask }, inSheet: boolean) {
+    const { item, row } = entry;
+    const isSub = !!row.parent_id;
+    const indented = !inSheet && isSub && !!item.groupedUnderParent;
+    const parent = row.parent_id ? (store.getTask(row.parent_id) ?? byId.get(row.parent_id)) : undefined;
+    const parentId = item.parentId ?? row.parent_id;
+    const parentTitle = item.parentTitle ?? parent?.title ?? '';
+    const folder = row.folder_id ? folderById.get(row.folder_id) : undefined;
+    const period = row.do_unit === 'week' || row.do_unit === 'month' || row.do_unit === 'year'
+      ? todayPeriodLabel(row.do_unit, row.do_date ?? today, today, true) + ' 안에'
+      : null;
+    const time = row.do_unit === 'day' && row.do_time ? row.do_time.slice(0, 5) : null;
+    const whenMeta = period ?? (time ? `어제 ${time}` : '어제');
+    const meta = [whenMeta, folder?.title ?? null].filter(Boolean).join(' · ');
+    return (
+      <div
+        key={row.id}
+        className={s.askRow}
+        style={indented ? { paddingInlineStart: 18 } : undefined}
+        data-v14-ask-row={row.id}
+        data-v14-busy-yest-row={row.id}
+      >
+        {isSub && !indented && parentId ? (
+          <div className={s.askText}>
+            <button
+              type="button"
+              style={{ all: 'unset', cursor: 'pointer', display: 'block', width: '100%' }}
+              onClick={() => openDetail?.(row.id)}
+            >
+              <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
+            </button>
+            <span className={s.askMeta}>
+              {whenMeta} ·{' '}
+              <button
+                type="button"
+                data-v14-ask-parent={parentId}
+                style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }}
+                onClick={() => openDetail?.(parentId)}
+              >
+                {subtaskTail(parentTitle)} ›
+              </button>
+            </span>
+          </div>
+        ) : (
+          <button type="button" className={s.askText} onClick={() => openDetail?.(row.id)}>
+            <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
+            <span className={s.askMeta}>{meta}</span>
+          </button>
+        )}
+        <div className={s.askBt}>
+          <button
+            type="button"
+            className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
+            disabled={store.readOnly || !!busy}
+            data-v14-ask-today={row.id}
+            onClick={() => void actMove(row, 'today', inSheet)}
+          >
+            오늘로
+          </button>
+          <button
+            type="button"
+            className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
+            disabled={store.readOnly || !!busy}
+            data-v14-ask-undate={row.id}
+            onClick={() => void actMove(row, 'undate', inSheet)}
+          >
+            날짜 빼기
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderLateDueRow(t: TuTask, inSheet: boolean) {
+    const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;
+    const folderId = anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
+    const folder = folderId ? folderById.get(folderId) : undefined;
+    return (
+      <div key={t.id} className={inSheet ? s.busyDueRow : s.row} data-v14-due-late-task={t.id} data-v14-busy-due-row={t.id}>
+        <button
+          type="button"
+          className={inSheet ? s.busyRowCk : s.rowCk}
+          aria-label="끝냄"
+          aria-pressed="false"
+          data-v14-busy-due-check={t.id}
+          disabled={store.readOnly || !!busy}
+          onClick={() => void actDoneDue(t, inSheet)}
+        >
+          <i aria-hidden="true" />
+        </button>
+        <button type="button" className={inSheet ? s.askText : s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
+          <div className={s.rowTitle}>{t.title}</div>
+          <div className={s.rowMeta}>
+            <span className={s.info + ' ' + s.busyLate} data-v14-due-late="">{dueLateLabel(t.due_date, today)}</span>
+            {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
+            {folder && <FolderMark folder={folder} />}
+          </div>
+        </button>
+        {inSheet && (
+          <div className={s.askBt}>
+            <button
+              type="button"
+              className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
+              disabled={store.readOnly || !!busy}
+              data-v14-due-today={t.id}
+              onClick={() => void actMove(t, 'today', true)}
+            >
+              오늘로
+            </button>
+            <button
+              type="button"
+              className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
+              disabled={store.readOnly || !!busy}
+              data-v14-due-undate={t.id}
+              onClick={() => void actMove(t, 'undate', true)}
+            >
+              날짜 빼기
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (total === 0 && !sheetOpen) return null;
+
+  const organizerInner = (
+    <>
+      <div className={s.busyHead}>
+        <h3>밀린 일 정리</h3>
+        <button type="button" className={s.busyClose} data-v14-busy-close="" onClick={closeOrganizer}>닫기</button>
+      </div>
+      <div className={s.busyTabs} role="tablist" aria-label="밀린 일 분류">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'yest'}
+          className={s.busyTab}
+          data-v14-busy-tab="yest"
+          onClick={() => setTab('yest')}
+        >
+          어제 못 한 일 <span className={s.busyTabNum}>{yCount}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'over'}
+          className={s.busyTab}
+          data-v14-busy-tab="over"
+          onClick={() => setTab('over')}
+        >
+          지난 마감 <span className={s.busyTabNum}>{dCount}</span>
+        </button>
+      </div>
+      <div className={s.sbody} data-v14-busy-list={tab}>
+        {tab === 'yest'
+          ? (yesterdayEntries.length
+              ? yesterdayEntries.map(e => renderYesterdayRow(e, true))
+              : <p className={s.busyEmpty}>어제 못 한 일이 없어요.</p>)
+          : (lateDueEntries.length
+              ? lateDueEntries.map(t => renderLateDueRow(t, true))
+              : <p className={s.busyEmpty}>지난 마감 일이 없어요.</p>)}
+      </div>
+      {sheetToast && (
+        <div
+          className={s.busyToast + (sheetToast.error ? ' ' + s.busyToastErr : '')}
+          role="status"
+          aria-live="polite"
+          data-v14-busy-toast=""
+        >
+          <span className={s.busyToastMsg}>{sheetToast.text}</span>
+          <span className={s.busyToastActs}>
+            {sheetToast.undo && (
+              <button
+                type="button"
+                className={s.busyToastUndo}
+                data-v14-busy-toast-undo=""
+                onClick={() => void runSheetUndo(sheetToast.undo!)}
+              >
+                되돌리기
+              </button>
+            )}
+            <button
+              type="button"
+              className={s.busyToastX}
+              aria-label="알림 닫기"
+              onClick={() => { clearTimeout(toastTimer.current); setSheetToast(null); }}
+            >
+              ✕
+            </button>
+          </span>
+        </div>
+      )}
+      {tab === 'yest' && yesterdayEntries.length > 0 && (
+        <div className={s.sfoot} data-v14-busy-foot="">
+          <button
+            type="button"
+            className={s.btn + ' ' + s.btnP + ' ' + s.btnW}
+            disabled={store.readOnly || !!busy}
+            data-v14-busy-bulk-today=""
+            onClick={() => void actBulkToday()}
+          >
+            어제 일 모두 오늘로
+          </button>
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <>
+      {total > 0 && collapsed && chipLabel ? (
+        <button
+          type="button"
+          className={s.busyChip}
+          aria-haspopup="dialog"
+          aria-expanded={sheetOpen}
+          data-v14-busy-chip=""
+          data-v14-busy-counts={`${yCount}:${dCount}`}
+          onClick={openOrganizer}
+        >
+          <span className={s.busyChipTxt}>
+            {yCount > 0 && <span>어제 못 한 일 <b className={s.busyChipNum}>{yCount}</b></span>}
+            {yCount > 0 && dCount > 0 && <span aria-hidden="true"> · </span>}
+            {dCount > 0 && <span>지난 마감 <b className={s.busyChipNum}>{dCount}</b></span>}
+          </span>
+          <span className={s.busyChipGo} aria-hidden="true">›</span>
+        </button>
+      ) : total > 0 ? (
+        <>
+          <section className={s.ask} aria-label={busyTodayInlineHeading(yCount, dCount)} data-v14-busy-inline={total}>
+            <div className={s.askHead} data-v14-busy-heading="">
+              <b>{busyTodayInlineHeading(yCount, dCount)}</b>
+            </div>
+            {yesterdayEntries.map(e => renderYesterdayRow(e, false))}
+            {lateDueEntries.map(t => renderLateDueRow(t, false))}
+          </section>
+          <div className={v4.askSep} data-v14-ask-sep="" aria-hidden="true" />
+        </>
+      ) : null}
+
+      {sheetOpen && (wide ? (
+        <aside
+          className={s.busySidePanel}
+          role="dialog"
+          aria-modal="false"
+          aria-label="밀린 일 정리"
+          data-v14-busy-sheet="pc"
+          data-v4-sheet=""
+        >
+          {organizerInner}
+        </aside>
+      ) : (
+        <div className={s.scrim} data-v4-scrim="" onClick={closeOrganizer}>
+          <SheetSection
+            close={closeOrganizer}
+            className={s.sheet + ' ' + s.sheetTall + ' ' + s.sheetHasFoot}
+            role="dialog"
+            aria-modal="true"
+            aria-label="밀린 일 정리"
+            data-v14-busy-sheet="phone"
+            data-v4-sheet=""
+            onClick={e => e.stopPropagation()}
+          >
+            {organizerInner}
+          </SheetSection>
+        </div>
+      ))}
+    </>
   );
 }

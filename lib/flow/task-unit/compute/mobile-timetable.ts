@@ -161,7 +161,7 @@ export function gridHeight(startHour: number): number {
 export function layoutTimetable(timed: readonly TtTimed[], startHour: number): TtPlaced[] {
   return layoutDayBlocks(timed.map(t => ({ ...t, id: t.key })), TT_HOUR_PX).map(p => {
     const end = Math.min(DAY_MINUTES, p.startMin + blockDurationMinutes(p.durationInfo));
-    return { ...p, top: minuteY(p.startMin, startHour) + 2, height: Math.max(26, minuteY(end, startHour) - minuteY(p.startMin, startHour) - 4) };
+    return { ...p, top: minuteY(p.startMin, startHour) + 2, height: Math.max(14, Math.round(minuteY(end, startHour) - minuteY(p.startMin, startHour) - 4)) };
   });
 }
 

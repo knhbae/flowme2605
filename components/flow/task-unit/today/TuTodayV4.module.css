@@ -9,7 +9,11 @@
   --v4-line: #dfdfe3; --v4-field: #f3f3f5; --v4-pill: #f3f3f5; --v4-cbb: #82828d; --v4-more: #666770; --v4-press: #f0f0f2;
   --v4-late: #77591a; --v4-latebg: #f4ecd9; --v4-red: #c0261a; --v4-now: #c0261a; --v4-redbg: #fce8e5; --v4-sat: #245e9a; --v4-sun: #a2383d;
   --v4-shadow: rgb(20 20 23 / 12%); --v4-sheet: #ffffff; --v4-sheetfield: #ececef; --v4-scrim: rgb(20 20 23 / 32%);
-  --v4-toast: #141417; --v4-on-toast: #ffffff; --v4-toast-acc: #a6bbff; --v4-focus: #24242c;
+  --v4-toast: #1a1a1f; --v4-toast-bd: #1a1a1f; --v4-on-toast: #ffffff; --v4-toast-acc: #9db4ff; --v4-toast-sub: #d7dce5;
+  --v4-toast-in-bg: #2a2c33; --v4-toast-in-bd: #5c606d; --v4-toast-in-ph: #a6acb8;
+  --v4-toast-btn-bg: #82aaff; --v4-toast-btn-ink: #0b1020;
+  --v4-toast-err-bg: #331c1e; --v4-toast-err-bd: #e06c75; --v4-toast-err-ink: #ffd6d9; --v4-toast-err-act: #ff9da4;
+  --v4-focus: #24242c;
   /* One container spec: the 이번 주 row, folder blocks and sheet groups. */
   --v4-box-r: 12px; --v4-box-m: 16px;
   --v4-r-sm: 8px; --v4-r-md: 12px; --v4-r-lg: 20px; --v4-r-pill: 999px;
@@ -31,7 +35,11 @@
     --v4-line: #2d2d34; --v4-field: #1b1b21; --v4-pill: #1b1b21; --v4-cbb: #73737e; --v4-more: #90909a; --v4-press: #222228;
     --v4-late: #e5b866; --v4-latebg: #322917; --v4-red: #ff8a7a; --v4-now: #e06c65; --v4-redbg: #3a1c19; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
     --v4-shadow: rgb(0 0 0 / 45%); --v4-sheet: #19191e; --v4-sheetfield: #26262d; --v4-scrim: rgb(0 0 0 / 55%);
-    --v4-toast: #ededf0; --v4-on-toast: #0f0f12; --v4-toast-acc: #2146c2; --v4-focus: #e3e3e8;
+    --v4-toast: #2a2d32; --v4-toast-bd: #5e626e; --v4-on-toast: #f1f3f6; --v4-toast-acc: #93b9ff; --v4-toast-sub: #d7dce5;
+    --v4-toast-in-bg: #181a1f; --v4-toast-in-bd: #6b707d; --v4-toast-in-ph: #9da3b0;
+    --v4-toast-btn-bg: #82aaff; --v4-toast-btn-ink: #0b1020;
+    --v4-toast-err-bg: #331c1e; --v4-toast-err-bd: #e06c75; --v4-toast-err-ink: #ffd6d9; --v4-toast-err-act: #ff9da4;
+    --v4-focus: #e3e3e8;
     --fc-indigo: #5fb3ec; --fc-teal: #5cc2b6; --fc-green: #86cc75; --fc-amber: #e3b955; --fc-orange: #f39a5c; --fc-pink: #f088b0; --fc-purple: #b997f2; --fc-slate: #a3a7b2;
     color-scheme: dark;
   }
@@ -1096,3 +1104,6 @@
 .askSep { height: 1px; margin: 0 16px 4px; background: var(--v4-line); }
 /* PC 윗줄 '오늘 · 12월 5일 (토)': 시간 칸에서 끌어 온 블록을 받는 곳 (오늘 머리가 하던 일, 같은 [data-v4-drop-target] 빛). */
 .todayTop { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-inline: -4px; padding-inline: 4px; border-radius: 8px; }
+/* next14c 2차 A: 보내는 중/대기 완료 줄의 작은 대기 표시 (체크·취소선 유지, 다시 눌러 취소 가능). */
+.donePending { display: inline-flex; align-items: center; gap: 5px; margin-top: -2px; padding-bottom: 4px; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
+.donePendingDot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--v4-ink3); box-sizing: border-box; }

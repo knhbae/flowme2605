@@ -7,12 +7,22 @@
   --rw-calm-soft: #eef2ee;
   --rw-primary: var(--v4-flow, #2c5b8c);
   --rw-primary-soft: var(--v4-flow-bg, #edf3f9);
+  /* next14c 2차 E: 궤적 라이트 토큰 */
+  --traj-empty: #d4d8e0;
+  --traj-fill: #2146c2;
+  --traj-dot: #2a55dc;
+  --traj-txt: #4d5260;
 }
 
 @media (prefers-color-scheme: dark) {
   .scope {
     --rw-calm: #9db5a0;
     --rw-calm-soft: #1f2921;
+    /* next14c 2차 E: 궤적 다크 명도 보정 토큰 */
+    --traj-empty: #5e626e;
+    --traj-fill: #93b9ff;
+    --traj-dot: #b8d2ff;
+    --traj-txt: #d7dce5;
   }
 }
 
@@ -98,10 +108,29 @@
   font-weight: 600;
 }
 
+.trajRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 24px;
+}
+
+.traceLabel {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--traj-txt);
+  white-space: nowrap;
+}
+
 .traceChev {
   flex: none;
   font-size: 12px;
-  color: var(--v4-ink3, #666770);
+  color: var(--traj-txt);
   line-height: 1;
 }
 
@@ -114,17 +143,51 @@
 .meterTrack {
   position: relative;
   flex: 1;
-  height: 4px;
-  border-radius: 999px;
-  background: var(--v4-field, #f3f3f5);
+  min-width: 60px;
+  height: 14px;
+  display: flex;
+  align-items: center;
   overflow: visible;
 }
 
-.meterFill {
-  height: 100%;
+.meterEmpty {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 2px;
   border-radius: 999px;
-  background: var(--rw-primary);
-  transition: width 260ms ease, background-color 200ms ease;
+  background: var(--traj-empty);
+}
+
+.meterFill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 3px;
+  border-radius: 999px;
+  background: var(--traj-fill);
+  transition: width 220ms ease, background-color 200ms ease;
+}
+
+.meterDots {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.meterDot {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--traj-dot);
+  box-shadow: 0 0 0 1.5px var(--v4-bg, #ffffff);
 }
 
 .meterCalm {
@@ -261,6 +324,96 @@
   color: var(--v4-ink2, #5b5c66);
   font-size: 13px;
   text-align: center;
+}
+
+.pendingZone {
+  margin-top: 12px;
+  padding: 10px 12px 12px;
+  border-radius: 10px;
+  background: var(--v4-tint, #f3f3f5);
+  border: 1px solid var(--v4-line, #dfdfe3);
+}
+
+.pendingHead {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--v4-ink3, #666770);
+}
+
+.pendingList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pendingRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.pendingDot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--v4-ink3, #666770);
+  box-sizing: border-box;
+}
+
+.pendingTitle {
+  flex: 1;
+  min-width: 0;
+  color: var(--v4-ink3, #666770);
+  overflow-wrap: anywhere;
+}
+
+.pendingStatus {
+  flex: none;
+  font-size: 12px;
+  color: var(--v4-ink3, #666770);
+  white-space: nowrap;
+}
+
+.sheetVault {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--v4-latebg, #f4ecd9);
+  border: 1px solid var(--v4-line, #dfdfe3);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--v4-ink, #141417);
+}
+
+.sheetVault strong {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--v4-late, #77591a);
+}
+
+.sheetVault p {
+  margin: 0 0 8px;
+}
+
+.sheetVaultBtn {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--v4-line, #dfdfe3);
+  background: var(--v4-bg, #ffffff);
+  color: var(--v4-ink, #141417);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
 }
 
 /* ---------- 3. 설정: 오늘의 최소선 (1~5) ---------- */
@@ -430,7 +583,7 @@
   gap: 7px;
   margin-top: 4px;
   font-size: 12.5px;
-  color: var(--v4-ink2, #5b5c66);
+  color: var(--v4-toast-sub, #d7dce5);
   line-height: 1.35;
 }
 
@@ -443,7 +596,7 @@
 }
 
 .fpMarkBar {
-  background: var(--rw-calm);
+  background: #8fb996;
 }
 
 .fpMarkMilestone {

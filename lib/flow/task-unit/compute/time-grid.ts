@@ -135,7 +135,7 @@ export function blockHeightPx(
   info: DurationInfo,
   hourPx = DEFAULT_HOUR_PX,
   gapPx = 2,
-  minPx = 26,
+  minPx = 14,
 ): number {
   const mins = blockDurationMinutes(info);
   return Math.max(minPx, Math.round((mins / 60) * hourPx) - gapPx);

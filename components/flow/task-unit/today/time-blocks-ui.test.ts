@@ -394,10 +394,10 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   };
   assert.ok(!phoneBlock('t-short').includes('data-v4-tt-folder'), 'Phone <45m block hides folder name');
   assert.ok(phoneBlock('t-45').includes('<span class="fld" data-v4-tt-folder="">벤처 투자</span>'), 'Phone 45m ordinary block shows folder name');
-  assert.ok(!phoneBlock('t-45').includes('data-v4-tt-time'), 'r2: Phone 45m block with folder omits time');
+  assert.ok(phoneBlock('t-45').includes('data-v4-tt-time'), 'next14c B: Phone 45m standalone keeps start time');
   assert.ok(phoneBlock('blk|' + b45Second.id).includes('2/2') && phoneBlock('blk|' + b45Second.id).includes('50%') && phoneBlock('blk|' + b45Second.id).includes('벤처 투자'), 'Phone 60m 2nd block shows folder + 2/2 + 50% + time');
   assert.ok(phoneBlock('t-goal').includes('3/8잔') && phoneBlock('t-goal').includes('운동'), 'Phone 60m goal block shows 3/8잔 and folder');
-  assert.ok(phoneBlock('blk|' + bOgToday.id).includes('벤처 투자') && !phoneBlock('blk|' + bOgToday.id).includes('data-v4-tt-time'), 'Phone 45m 하는 중 time block shows folder (time omitted)');
+  assert.ok(phoneBlock('blk|' + bOgToday.id).includes('벤처 투자') && phoneBlock('blk|' + bOgToday.id).includes('data-v4-tt-time'), 'next14c B: Phone 45m 하는 중 block shows folder + time');
   // next12 C: a time block carries its task's id, so a 다음 할 일 tail can find the task placed only by blocks.
   assert.ok(phoneBlock('blk|' + bOgToday.id).includes('data-v4-block-task="t-og"'), 'phone time block names its task');
   assert.ok(phoneBlock('t-45').includes('data-v4-block-task="t-45"'), 'phone own-time block names its task too');
@@ -457,7 +457,7 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   };
   assert.ok(!pcBlockInner('t-short').includes('data-v4-block-folder'), 'PC <45m block hides folder name');
   assert.ok(!pcBlock('t-short').includes('title='), 'r2: PC block uses custom tooltip, not native title');
-  assert.ok(pcBlockInner('t-45').includes('data-v4-block-folder=""') && pcBlockInner('t-45').includes('벤처 투자') && !pcBlockInner('t-45').includes('10:00–10:45'), 'r2: PC 45m block with folder shows folder and omits visible time');
+  assert.ok(pcBlockInner('t-45').includes('data-v4-block-folder=""') && pcBlockInner('t-45').includes('벤처 투자') && pcBlockInner('t-45').includes('10:00–10:45'), 'next14c B: PC 45m standalone keeps folder + time');
   assert.ok(pcBlockInner('blk|' + b45Second.id).includes('2/2') && pcBlockInner('blk|' + b45Second.id).includes('50%') && pcBlockInner('blk|' + b45Second.id).includes('벤처 투자'));
   assert.ok(pcBlockInner('blk|' + bOgToday.id).includes('벤처 투자'), 'PC 하는 중 45m time block shows folder');
   assert.ok(pcBlock('blk|' + bOrphanTom.id).includes('data-v4-block-faint="true"'), 'PC orphan block renders faint');
@@ -630,10 +630,10 @@ test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs f
     return mobHtml.slice(at, mobHtml.indexOf('</div>', at));
   };
   assert.ok(mobBlock('r2-60').includes('>기획</span>') && !mobBlock('r2-60').includes('회사 › 기획</span>') && mobBlock('r2-60').includes('09:00–10:00'), 'Phone 60m: leaf folder + time');
-  assert.ok(mobBlock('r2-45').includes('>기획</span>') && !mobBlock('r2-45').includes('data-v4-tt-time'), 'Phone 45m: leaf folder, no time');
+  assert.ok(mobBlock('r2-45').includes('>기획</span>') && mobBlock('r2-45').includes('data-v4-tt-time'), 'next14c B: Phone 45m standalone keeps folder + time at 100%');
   assert.ok(!mobBlock('r2-30').includes('data-v4-tt-folder') && mobBlock('r2-30').includes('12:00–12:30'), 'Phone 30m: colour bar only + time');
   assert.ok(!mobBlock('r2-none').includes('data-v4-tt-folder') && !mobBlock('r2-none').includes('폴더 없음'), 'Phone no folder: left empty');
-  assert.ok(mobBlock('r2-ov-a').includes('>기획</span>') && !mobBlock('r2-ov-a').includes('data-v4-tt-time'), 'Phone 2-lane overlap: hides time first, keeps folder');
+  assert.ok(mobBlock('r2-ov-a').includes('>기획</span>') && mobBlock('r2-ov-a').includes('data-v4-tt-time'), 'next14c B: Phone 60m 2-lane overlap keeps time at 100%');
   assert.ok(!mobBlock('r2-tri-a').includes('data-v4-tt-folder') && !mobBlock('r2-tri-a').includes('data-v4-tt-time'), 'Phone 3-lane overlap: hides time and folder');
 
   // Phone block sheet: full nested path + '○○ 폴더 열기 ›', and empty when no folder
@@ -666,10 +666,10 @@ test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs f
     return raw.slice(raw.indexOf('>') + 1);
   };
   assert.ok(pcBlkInner('r2-60').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && pcBlkInner('r2-60').includes('09:00–10:00'), 'PC 60m: leaf folder + time');
-  assert.ok(pcBlkInner('r2-45').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && !pcBlkInner('r2-45').includes('11:00–11:45') && !pcBlkInner('r2-45').includes('class="blockSub"'), 'PC 45m: leaf folder, no visible time');
+  assert.ok(pcBlkInner('r2-45').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && pcBlkInner('r2-45').includes('11:00–11:45'), 'next14c B: PC 45m standalone keeps folder + time at 100%');
   assert.ok(!pcBlkInner('r2-30').includes('data-v4-block-folder') && pcBlkInner('r2-30').includes('12:00–12:30'), 'PC 30m: colour bar only + time');
-  assert.ok(pcBlkInner('r2-ov-a').includes('data-v4-block-folder=""') && !pcBlkInner('r2-ov-a').includes('15:00–16:00') && !pcBlkInner('r2-ov-a').includes('class="blockSub"'), 'PC 2-lane overlap: hides time first, keeps folder');
-  assert.ok(!pcBlkInner('r2-tri-a').includes('data-v4-block-folder') && !pcBlkInner('r2-tri-a').includes('17:00–18:00') && !pcBlkInner('r2-tri-a').includes('class="blockSub"'), 'PC 3-lane overlap: hides time and folder');
+  assert.ok(pcBlkInner('r2-ov-a').includes('data-v4-block-folder=""') && pcBlkInner('r2-ov-a').includes('15:00–16:00'), 'next14c B: PC 60m 2-lane overlap keeps time at 100%');
+  assert.ok(!pcBlkInner('r2-tri-a').includes('data-v4-block-folder') && pcBlkInner('r2-tri-a').includes('17:00–18:00'), 'next14c B: PC 60m 3-lane overlap hides folder and keeps time at 100%');
   assert.ok(!pcBlk('r2-30').includes('title='), 'PC block removes native title attribute');
   assert.ok(pcBlk('r2-30').includes('aria-describedby="v4-block-tip-r2-30"'), 'focused/hovered PC block links custom tooltip via aria-describedby');
   assert.ok(pcHtml.includes('id="v4-block-tip-r2-30" role="tooltip" data-v4-block-tooltip="r2-30"') && pcHtml.includes('<span>회사 › 기획</span>'), 'PC custom tooltip shows full nested path');
@@ -1028,4 +1028,119 @@ test('Round 3 P3(b): overdue, continue-day, line-kind, and organize moves drop s
     assert.equal(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.deleted_at, null, 'organize undo brings block back');
     assert.equal(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.minutes, 45);
   });
+});
+
+test('next14c 2차 B: narrow timetable block priority (제목 > 회차 > 시작 시각 > 앞 일 연결), <30m proportional height + hit expansion, 150% early drop & PC 2-overlap 4px padding', () => {
+  const { blockPriorityParts, isLargeTextScale } = req('../../../../lib/flow/task-unit/compute/time-block-ui') as typeof import('../../../../lib/flow/task-unit/compute/time-block-ui');
+  assert.equal(isLargeTextScale(16), false);
+  assert.equal(isLargeTextScale(24), true);
+
+  // Pure priority matrix verification (mockup B table)
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 1, device: 'phone', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: true, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 45, lanes: 1, device: 'phone', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 20, lanes: 1, device: 'phone', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: false, showTail: false, inlineTime: false, expandHit: true });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 2, device: 'phone', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 3, device: 'phone', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: false, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 20, lanes: 3, device: 'phone', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: false, showTime: false, showTail: false, inlineTime: false, expandHit: true });
+
+  // Phone 150%
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 1, device: 'phone', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 45, lanes: 1, device: 'phone', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: false, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 2, device: 'phone', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: false, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 3, device: 'phone', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: false, showTime: false, showTail: false, inlineTime: false, expandHit: false });
+
+  // PC 100% & 150%
+  assert.deepEqual(blockPriorityParts({ minutes: 20, lanes: 1, device: 'pc', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: true, expandHit: true });
+  assert.deepEqual(blockPriorityParts({ minutes: 20, lanes: 1, device: 'pc', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: false, showTail: false, inlineTime: true, expandHit: true });
+  assert.deepEqual(blockPriorityParts({ minutes: 45, lanes: 1, device: 'pc', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: true, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 2, device: 'pc', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: true, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 2, device: 'pc', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 3, device: 'pc', hasPart: true, hasTail: true }),
+    { showTitle: true, showPart: true, showTime: true, showTail: false, inlineTime: false, expandHit: false });
+  assert.deepEqual(blockPriorityParts({ minutes: 60, lanes: 3, device: 'pc', hasPart: true, hasTail: true, largeText: true }),
+    { showTitle: true, showPart: true, showTime: false, showTail: false, inlineTime: false, expandHit: false });
+
+  // <30m visual height stays proportional to duration (not inflated to 26px)
+  const t15 = mkTask('b-15', '약국 들르기', { do_time: '10:00', own_values: { duration: '15분' } });
+  const tPrev = mkTask('b-prev', '냉장고 확인', { do_time: '08:00', own_values: { duration: '30분' } });
+  const t60 = mkTask('b-60', '주간 장보기 정리', { do_time: '09:00', own_values: { duration: '1시간', after: 'b-prev' } });
+  const b60Second = mkBlock('b-60', TODAY, 15 * 60, 60);
+  const tOvA = mkTask('b-ova', '집안일 정리', { do_time: '12:00', own_values: { duration: '1시간', after: 'b-prev' } });
+  const bOvASecond = mkBlock('b-ova', TODAY, 16 * 60, 20);
+  const tOvB = mkTask('b-ovb', '세탁기 돌리기', { do_time: '12:00', own_values: { duration: '1시간' } });
+  const tasks = [tPrev, t60, t15, tOvA, tOvB];
+  const blocks = [b60Second, bOvASecond];
+  const store = fakeStore(tasks, blocks, []);
+
+  const { timed } = timetableDay({ tasks, repeats: [], occurrences: [], paused: new Set(), day: TODAY, today: TODAY, timeBlocks: blocks });
+  const mobPlaced = layoutTimetable(timed, 6);
+  const p15 = mobPlaced.find(p => p.key === 'b-15')!;
+  assert.equal(p15.height, 16, 'phone 15m block height stays proportional (20-4=16px, not inflated)');
+  const pcPlaced = layoutDayBlocks(timed.map(t => ({ ...t, id: t.key })), DEFAULT_HOUR_PX);
+  assert.equal(pcPlaced.find(p => p.id === 'b-15')!.height, 14, 'PC 15m block height stays proportional');
+
+  // Rendered Phone 100% vs 150%
+  const phone100 = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, largeText: false,
+  })).replace(/<!-- -->/g, '');
+  const phone150 = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, largeText: true,
+  })).replace(/<!-- -->/g, '');
+  const pBlock = (html: string, id: string) => {
+    const at = html.indexOf(`data-v4-tt-block="${id}"`);
+    assert.ok(at >= 0, `missing phone block ${id}`);
+    return html.slice(at, html.indexOf('</div>', at));
+  };
+  assert.ok(pBlock(phone100, 'b-15').includes('data-v4-short-hit="true"') && !pBlock(phone100, 'b-15').includes('data-v4-tt-time'), 'Phone <30m expands hit area and hides time');
+  assert.ok(pBlock(phone100, 'blk|' + bOvASecond.id).includes('data-v4-tt-part="">2/2</span>') && !pBlock(phone100, 'blk|' + bOvASecond.id).includes('data-v4-tt-time'), 'Phone 20m keeps 2/2 part while hiding time');
+  assert.ok(pBlock(phone100, 'b-60').includes('data-v4-tt-part="">1/2</span>') && pBlock(phone100, 'b-60').includes('data-v4-after-tail'), 'Phone 60m standalone 100% keeps part + time + tail');
+  assert.ok(pBlock(phone150, 'b-60').includes('data-v4-tt-part="">1/2</span>') && pBlock(phone150, 'b-60').includes('data-v4-tt-time') && !pBlock(phone150, 'b-60').includes('data-v4-after-tail'), 'Phone 60m standalone 150% hides tail first');
+  assert.ok(pBlock(phone150, 'b-ova').includes('data-v4-tt-part="">1/2</span>') && !pBlock(phone150, 'b-ova').includes('data-v4-tt-time'), 'Phone 60m 2-lane 150% drops time, keeps 1/2');
+
+  // Rendered PC 100% vs 150%
+  const pc100 = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60, initialPref: { view: 'day', folded: false }, largeText: false,
+  })).replace(/<!-- -->/g, '');
+  const pc150 = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60, initialPref: { view: 'day', folded: false }, largeText: true,
+  })).replace(/<!-- -->/g, '');
+  const cBlock = (html: string, id: string) => {
+    const at = html.indexOf(`data-v4-time-block="${id}"`);
+    assert.ok(at >= 0, `missing PC block ${id}`);
+    return html.slice(at, html.indexOf('</button>', at));
+  };
+  const cBlockInner = (html: string, id: string) => {
+    const raw = cBlock(html, id);
+    return raw.slice(raw.indexOf('>') + 1);
+  };
+  assert.ok(cBlock(pc100, 'b-15').includes('data-v4-short-hit="true"') && cBlockInner(pc100, 'b-15').includes('10:00–10:15'), 'PC 15m 100% expands hit & keeps inline time');
+  assert.ok(!cBlockInner(pc150, 'b-15').includes('10:00–10:15'), 'PC 15m 150% hides time');
+  assert.ok(cBlock(pc100, 'b-ova').includes('data-v4-block-lanes="2"') && cBlockInner(pc100, 'b-ova').includes('data-v4-after-tail'), 'PC 60m 2-lane 100% keeps tail');
+  assert.ok(cBlockInner(pc150, 'b-ova').includes('data-v4-block-part="">1/2</span>') && cBlockInner(pc150, 'b-ova').includes('12:00–13:00') && !cBlockInner(pc150, 'b-ova').includes('data-v4-after-tail'), 'PC 60m 2-lane 150% hides tail, keeps 1/2 + time');
+
+  // CSS invariants: <30m hit expansion (44px phone / 36px PC) & PC 2-overlap 4px vertical padding
+  const mobCss = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
+  const pcCss = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  assert.ok(mobCss.includes('.shortHit::before') && mobCss.includes('min-height: 44px;'), 'phone <30m expands tap target to 44px');
+  assert.ok(pcCss.includes('.blockShortHit::before') && pcCss.includes('min-height: 36px;'), 'PC <30m expands tap target to 36px');
+  assert.ok(pcCss.includes('.block[data-v4-block-lanes="2"]') && pcCss.includes('padding-block: 4px;'), 'PC 2-overlap vertical inner padding 4px');
 });

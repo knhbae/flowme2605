@@ -2,7 +2,7 @@
 // today screen does not pull the calendar and stats into the first load (Codex next7 r2). Type-only import: no code.
 import type { TuGoal } from '../model/goal';
 
-/** [했음 3회] with a goal (진행률: [했음]), [했음] without. */
+/** [끝낸 일 3회] with a goal (진행률: [끝낸 일]), [끝낸 일] without. */
 export function doneButtonText(goal: TuGoal | null | undefined): string {
-  return goal && goal.unit !== '%' ? '했음 ' + String(Math.round(goal.target * 10) / 10) + goal.unit : '했음';
+  return goal && goal.unit !== '%' ? '끝낸 일 ' + String(Math.round(goal.target * 10) / 10) + goal.unit : '끝낸 일';
 }

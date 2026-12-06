@@ -1,7 +1,14 @@
 'use client';
-// 보상 장치 v1 (2026-12-05): 오늘의 궤적 막대 + '오늘 끝낸 것' 시트 + 설정 '오늘의 최소선' (1~5).
-// 목업: reward-mockup-v1.html ①~⑥. 점수·%·빨강 경고 없음. '오늘 마감' 버튼은 이번 v1에 넣지 않는다.
-import { useEffect, useMemo, useState } from 'react';
+// 보상 장치 v1 + next14c 2차 A·E:
+// - 서버가 저장을 확인한 완료만 궤적·'오늘 끝낸 것' 시트 숫자에 집계
+// - 보내는 중/대기 완료는 시트 아래 '저장하는 중' 구역에 별도 표시
+// - 확정 0건이면 궤적 옆 문구 숨김(빈 트랙만), 확정 1건 이상은 '오늘 N개 끝냈어요'
+// - 400 보관 메모가 있을 때 시트 안에도 '보관 메모 보기' 버튼 표시
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import {
+  partitionTodayCompletions,
+  type PendingDoneItem,
+} from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import {
   computeTodayTrace,
   kstHourOf,
@@ -12,9 +19,11 @@ import {
   writeTodayBaseline,
   type TodayTraceSummary,
 } from '../../../../lib/flow/task-unit/compute/reward';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { D4Sheet } from '../today/D4Parts';
+import { openSaveStatus } from '../today/preview-context';
 import rw from './Reward.module.css';
 
 /** Dispatched when the user adjusts '오늘의 최소선' in Settings so TodayTraceBar updates at once. */
@@ -25,17 +34,34 @@ const BASELINE_OPTIONS = Array.from(
   (_, i) => MIN_TODAY_BASELINE + i,
 );
 
-/** '오늘 끝낸 것' 시트 (목업 ⑥). 완료 목록과 요약만 보여 주며 '오늘 마감' 버튼은 두지 않는다. */
-export function TodayDoneSheet({ trace, close }: { trace: TodayTraceSummary; close: () => void }) {
+const NO_PENDING: readonly PendingDoneItem[] = [];
+const DOT_STEP_PCT = 14;
+const MAX_DOTS = 7;
+
+/** '오늘 끝낸 것' 시트 (next14c 2차 A: 확정 목록 + '저장하는 중' 구역 + 400 보관 메모 보기). */
+export function TodayDoneSheet({
+  trace,
+  pendingItems = NO_PENDING,
+  hasHeldNote = false,
+  close,
+}: {
+  trace: TodayTraceSummary;
+  pendingItems?: readonly PendingDoneItem[];
+  hasHeldNote?: boolean;
+  close: () => void;
+}) {
+  const title = trace.count > 0 ? `오늘 ${trace.count}개 끝냈어요` : '오늘 끝낸 것';
   return (
-    <D4Sheet title="오늘 끝낸 것" close={close}>
+    <D4Sheet title={title} close={close}>
       <div className={rw.scope} data-reward-sheet="">
-        <p className={rw.sheetSub} data-reward-sheet-sub="">
-          {trace.sheetSub}
-        </p>
+        {trace.count > 0 && (
+          <p className={rw.sheetSub} data-reward-sheet-sub="">
+            {trace.sheetSub}
+          </p>
+        )}
         {trace.items.length === 0 ? (
           <p className={rw.sheetEmpty} data-reward-sheet-empty="">
-            아직 기록된 완료가 없어요
+            아직 끝낸 일이 없어요.
           </p>
         ) : (
           <ul className={rw.sheetList} data-reward-sheet-list="">
@@ -50,13 +76,53 @@ export function TodayDoneSheet({ trace, close }: { trace: TodayTraceSummary; clo
             ))}
           </ul>
         )}
+        {pendingItems.length > 0 && (
+          <div className={rw.pendingZone} data-reward-pending-zone="">
+            <p className={rw.pendingHead}>저장하는 중</p>
+            <ul className={rw.pendingList}>
+              {pendingItems.map(item => (
+                <li
+                  key={item.key}
+                  className={rw.pendingRow}
+                  data-reward-pending-item={item.key}
+                  data-reward-pending-phase={item.phase}
+                >
+                  <span className={rw.pendingDot} aria-hidden="true" />
+                  <span className={rw.pendingTitle}>{item.title}</span>
+                  <span className={rw.pendingStatus}>{item.statusText}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {hasHeldNote && (
+          <div className={rw.sheetVault} data-reward-sheet-vault="" role="status">
+            <strong>저장하지 못해 보관 메모에 담아뒀어요</strong>
+            <p>보관 메모에서 저장하지 못한 기록을 확인하고 다시 보낼 수 있어요.</p>
+            <button
+              type="button"
+              className={rw.sheetVaultBtn}
+              data-reward-sheet-vault-open=""
+              onClick={() => {
+                close();
+                openSaveStatus();
+              }}
+            >
+              보관 메모 보기
+            </button>
+          </div>
+        )}
       </div>
     </D4Sheet>
   );
 }
 
-/** 오늘 화면 날짜 줄 바로 아래 1줄 요약 + 진행 막대 + 링 점 (목업 ①~⑤). 탭하면 '오늘 끝낸 것' 시트가 열린다. */
+const noopSubscribe = () => () => {};
+const zeroTick = () => 0;
+
+/** 오늘 화면 날짜 줄 바로 아래 궤적 바 + 점. 탭하면 '오늘 끝낸 것' 시트가 열린다. */
 export function TodayTraceBar({
+  store,
   owner,
   tasks,
   repeats,
@@ -68,6 +134,7 @@ export function TodayTraceBar({
   hour,
   baseline: baselineOverride,
 }: {
+  store?: TuStore;
   owner: string;
   tasks: readonly TuTask[];
   repeats: readonly TuRepeat[];
@@ -84,6 +151,20 @@ export function TodayTraceBar({
   const [storedBaseline, setStoredBaseline] = useState(() => readTodayBaseline(rewardStorage(), owner));
   const [liveHour, setLiveHour] = useState(() => hour ?? kstHourOf());
   const [open, setOpen] = useState(false);
+
+  // Re-evaluate whenever save/outbox/held status changes so confirmed/pending split updates immediately.
+  const subscribeStatus = useCallback(
+    (notify: () => void) => (store && typeof store.subscribeStatus === 'function' ? store.subscribeStatus(notify) : noopSubscribe()),
+    [store],
+  );
+  const readStatusKey = useCallback(() => {
+    if (!store) return '0';
+    const st = store.getStatus?.();
+    const heldLen = store.getHeld?.().length ?? 0;
+    const chk = store.peekLocalCheck?.()?.opId ?? '';
+    return `${st?.state ?? ''}:${st?.count ?? 0}:${st?.unconfirmed ?? 0}:${st?.stopped ?? ''}:${heldLen}:${chk}`;
+  }, [store]);
+  const statusKey = useSyncExternalStore(subscribeStatus, readStatusKey, zeroTick);
 
   useEffect(() => {
     setStoredBaseline(readTodayBaseline(rewardStorage(), owner));
@@ -111,32 +192,39 @@ export function TodayTraceBar({
   }, [hour]);
 
   const effectiveBaseline = baselineOverride ?? storedBaseline;
-  const trace = useMemo(
+  const partitioned = useMemo(
     () =>
-      computeTodayTrace({
+      partitionTodayCompletions({
+        store,
         tasks,
         repeats,
         occurrences,
+        today,
+        paused,
+      }),
+    // statusKey triggers recomputation when outbox/held/sendState changes without changing task array refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, tasks, repeats, occurrences, today, paused, statusKey],
+  );
+
+  const trace = useMemo(
+    () =>
+      computeTodayTrace({
+        tasks: partitioned.confirmedTasks,
+        repeats,
+        occurrences: partitioned.confirmedOccurrences,
         timeBlocks,
         today,
         baseline: effectiveBaseline,
         hour: hour ?? liveHour,
         paused,
       }),
-    [tasks, repeats, occurrences, timeBlocks, today, effectiveBaseline, hour, liveHour, paused],
+    [partitioned.confirmedTasks, repeats, partitioned.confirmedOccurrences, timeBlocks, today, effectiveBaseline, hour, liveHour, paused],
   );
 
-  const fillClass =
-    rw.meterFill +
-    (trace.barTone === 'calm' ? ' ' + rw.meterCalm : trace.barTone === 'soft' ? ' ' + rw.meterSoft : '');
-  const ringClass =
-    rw.ringDot +
-    (trace.ringState === 'closed'
-      ? ' ' + rw.ringClosed
-      : trace.ringState === 'overflow'
-        ? ' ' + rw.ringOverflow
-        : '');
-  const strongCopy = trace.kind === 'reached' || trace.kind === 'overflow';
+  const dotCount = Math.max(0, Math.min(trace.count, MAX_DOTS));
+  const fillPct = dotCount * DOT_STEP_PCT;
+  const ariaLabel = trace.count > 0 ? `오늘의 궤적 · 오늘 ${trace.count}개 끝냈어요` : '오늘의 궤적 · 오늘 끝낸 것';
 
   return (
     <div className={rw.scope + ' ' + rw.traceWrap + (wide ? ' ' + rw.traceWrapWide : '')} data-reward-trace-wrap="">
@@ -145,38 +233,41 @@ export function TodayTraceBar({
         className={rw.traceBar + (trace.kind === 'night' ? ' ' + rw.traceNight : '')}
         data-reward-trace={trace.kind}
         data-reward-count={trace.count}
+        data-reward-pending={partitioned.pendingItems.length}
         data-reward-baseline={trace.baseline}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`오늘의 궤적 · ${trace.count}개 / 최소선 ${trace.baseline}개 · ${trace.copy}`}
+        aria-label={ariaLabel}
         onClick={() => setOpen(true)}
       >
-        <div className={rw.traceTop}>
-          <div className={rw.traceLeft}>
-            <span className={rw.traceNum + (trace.count === 0 ? ' ' + rw.traceNumMuted : '')}>
-              {trace.count} / {trace.baseline}
+        <div className={rw.trajRow}>
+          <div className={rw.meterTrack} aria-hidden="true">
+            <div className={rw.meterEmpty} />
+            <div className={rw.meterFill} style={{ width: `${fillPct}%` }} />
+            <div className={rw.meterDots}>
+              {Array.from({ length: dotCount }, (_, i) => (
+                <span key={i} className={rw.meterDot} style={{ left: `${(i + 1) * DOT_STEP_PCT}%` }} />
+              ))}
+            </div>
+          </div>
+          {trace.count > 0 && (
+            <span className={rw.traceLabel} data-reward-trace-label="">
+              <span>{trace.copy}</span>
+              <span className={rw.traceChev} aria-hidden="true">
+                ›
+              </span>
             </span>
-            <span className={rw.traceCopy + (strongCopy ? ' ' + rw.traceCopyStrong : '')}>{trace.copy}</span>
-          </div>
-          <span className={rw.traceChev} aria-hidden="true">
-            ›
-          </span>
-        </div>
-        <div className={rw.meterRow} aria-hidden="true">
-          <div className={rw.meterTrack}>
-            <div className={fillClass} style={{ width: `${trace.barWidth}%` }} />
-            <span className={rw.meterTick} />
-          </div>
-          <span className={ringClass} data-reward-ring={trace.ringState}>
-            {(trace.ringState === 'closed' || trace.ringState === 'overflow') && (
-              <svg className={rw.ringCheck} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M2.5 6.3 5 8.8 9.5 3.6" />
-              </svg>
-            )}
-          </span>
+          )}
         </div>
       </button>
-      {open && <TodayDoneSheet trace={trace} close={() => setOpen(false)} />}
+      {open && (
+        <TodayDoneSheet
+          trace={trace}
+          pendingItems={partitioned.pendingItems}
+          hasHeldNote={partitioned.hasHeldNote}
+          close={() => setOpen(false)}
+        />
+      )}
     </div>
   );
 }

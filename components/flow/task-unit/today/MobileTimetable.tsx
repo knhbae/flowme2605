@@ -16,8 +16,8 @@ import {
   TT_ADJUST_MIN, TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
-  BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, canPlaceBlockOnDay,
-  dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, resizeDurationMinutesSnapped, slotFractionLabel,
+  BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay,
+  dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, isLargeTextScale, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -70,6 +70,7 @@ export type MobileTimetableProps = {
   nowMinutes?: number;
   initialSheet?: TtSheet | null;
   initialPickingExtraTaskId?: string | null;
+  largeText?: boolean;
 };
 
 /** 목록에서 보기 for a done block opens today's '끝낸 일' fold (done-reveal.ts; the PC done menu uses it too). */
@@ -85,7 +86,8 @@ const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
 type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number; at: number; x: number; y: number; lastY: number; grab: number; lifted: boolean; timer: ReturnType<typeof setTimeout> };
 type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number; moved: boolean };
 
-export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null }: MobileTimetableProps) {
+export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null, largeText: largeTextProp }: MobileTimetableProps) {
+  const largeText = largeTextProp ?? isLargeTextScale();
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const getBlocks = () => store.getTimeBlocks?.() ?? EMPTY_BLOCKS;
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
@@ -686,37 +688,46 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           const fLabels = folderLabels(item.folderId);
           const display = blockDisplayParts({ minutes, hasFolder: Boolean(fLabels), lanes: item.lanes });
           const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, item.slotTotal ?? 1) : null;
+          const priority = blockPriorityParts({
+            minutes, lanes: item.lanes, device: 'phone', hasPart: Boolean(frac), hasTail: true, largeText,
+          });
+          const showPart = priority.showPart && Boolean(frac);
+          const showTime = priority.showTime;
           const faint = item.kind === 'task' && !!item.faint;
           const canResize = item.kind === 'task' && item.slotKind === 'block' && !!item.block && !store.readOnly && !item.done
             && (blockDurationMinutes(item.durationInfo) >= 45 || !!activeResize);
           const width = 100 / item.lanes;
           const height = activeResize
-            ? Math.max(26, minuteY(Math.min(DAY_MINUTES, item.startMin + activeResize.minutes), startHour) - minuteY(item.startMin, startHour) - 4)
+            ? Math.max(14, Math.round(minuteY(Math.min(DAY_MINUTES, item.startMin + activeResize.minutes), startHour) - minuteY(item.startMin, startHour) - 4))
             : item.height;
           const style = {
             '--fc': folderColor(item.folderId),
             top: lifted ? minuteY(lifted.at, startHour) + 2 : item.top, height,
-            left: `calc(${item.lane * width}% + 4px)`, width: `calc(${width}% - ${item.lanes > 1 ? 6 : 12}px)`,
+            left: `calc(${item.lane * width}% + ${item.lanes > 1 ? 2 : 4}px)`, width: `calc(${width}% - ${item.lanes > 1 ? 4 : 12}px)`,
           } as CSSProperties;
           // 오늘 화면 정리 2 — D3 (mockup today2-v3 s3tt): a subtask block reads '하위 · 위 할 일' under its name (its place
           // on the grid gives the time); a period task's block ends with '이번 주 안에'.
           const subLabel = item.kind === 'task' ? item.subLabel : undefined;
           const timeMeta = [
             subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`,
-            frac,
             item.kind === 'task' ? item.progressLabel : null,
             isOngoing(item) ? '하는 중' : null,
             item.kind === 'task' ? item.periodLabel : null,
           ].filter(Boolean).join(' · ');
           const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder;
+          const titleEl = <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>
+            {item.kind === 'task' && priority.showTail && <AfterGridTail store={store} task={item.task} minutes={minutes} place="mark" />}
+            {item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>;
           return <div key={item.key} role="button" tabIndex={0}
             className={[
-              s.block, minutes < 45 && s.short, item.done && s.done, faint && s.faint,
+              s.block, minutes < 45 && s.short, priority.expandHit && s.shortHit, item.done && s.done, faint && s.faint,
               pressKey === item.key && s.pressing, (lifted || activeResize) && s.lifted,
             ].filter(Boolean).join(' ')}
             style={style} data-v4-tt-block={item.key} data-v4-tt-kind={item.kind}
             data-v4-tt-slot-kind={item.kind === 'task' ? item.slotKind : undefined}
             data-v4-tt-faint={faint ? 'true' : undefined}
+            data-v4-tt-lanes={item.lanes}
+            data-v4-short-hit={priority.expandHit ? 'true' : undefined}
             data-v4-block-task={item.kind === 'task' ? item.task.id : undefined}
             data-time={lifted ? hm(lifted.at) : activeResize ? `${activeResize.minutes}분` : undefined}
             aria-label={`${item.title}${subLabel ? ' · ' + subLabel : ''}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
@@ -729,21 +740,27 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
               e.preventDefault();
               setSheet({ kind: 'block', key: item.key });
             }}>
-            {/* r2: folder bar (--fc) · title · (60m+: leaf folder + time; 45-59m: leaf folder; <45m: time; narrow hides time -> folder). */}
+            {/* next14c B: priority 제목 > 회차(1/2) > 시작 시각 > 앞 일 연결. */}
             {item.done && <span className={s.dck} data-v4-tt-done="" aria-hidden="true">✓</span>}
-            <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>
-              {item.kind === 'task' && <AfterGridTail store={store} task={item.task} minutes={minutes} place="mark" />}
-              {item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
-            {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' on the block's second line. */}
-            {item.kind === 'task' && <AfterGridTail store={store} task={item.task} minutes={minutes} place="line" />}
-            {minutes < 45
-              ? (display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>)
-              : ((display.showFolder || display.showTime) && (
-                <span className={s.metaRow}>
-                  {display.showFolder && fLabels && <span className={s.fld} data-v4-tt-folder="">{fLabels.leaf}</span>}
-                  {display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
-                </span>
-              ))}
+            {minutes < 45 ? (
+              <>
+                {titleEl}
+                {showPart && <span className={s.part} data-v4-tt-part="">{frac}</span>}
+                {showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
+              </>
+            ) : (
+              <>
+                {showPart ? <span className={s.tRow}>{titleEl}<span className={s.part} data-v4-tt-part="">{frac}</span></span> : titleEl}
+                {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' on the block's second line. */}
+                {item.kind === 'task' && priority.showTail && <AfterGridTail store={store} task={item.task} minutes={minutes} place="line" />}
+                {(display.showFolder || showTime) && (
+                  <span className={s.metaRow}>
+                    {display.showFolder && fLabels && <span className={s.fld} data-v4-tt-folder="">{fLabels.leaf}</span>}
+                    {showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
+                  </span>
+                )}
+              </>
+            )}
             {canResize && <span className={s.resizeHandle} data-v4-tt-resize={item.key} aria-hidden="true"
               onPointerDown={e => startBlockResize(e, item)} />}
           </div>;

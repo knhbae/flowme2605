@@ -15,7 +15,7 @@ import v4 from '../today/TuTodayV4.module.css';
 import h from './RepeatHistory.module.css';
 
 const WEEK = ['월', '화', '수', '목', '금', '토', '일'];
-const MARK_WORD: Record<HistoryMark, string> = { full: '했음', half: '덜 함', skip: '넘김', miss: '놓침', rest: '쉬는 날', open: '', none: '' };
+const MARK_WORD: Record<HistoryMark, string> = { full: '끝낸 일', half: '덜 함', skip: '이번은 안 함', miss: '놓침', rest: '쉬는 날', open: '', none: '' };
 const MARK_CLASS: Record<HistoryMark, string> = { full: '', half: '', skip: '', miss: '', rest: h.rest, open: h.open, none: h.none };
 
 /** The five dots of 규칙 4: 꽉 찬 원 · 반 원 · 가로선 · 점선 원 · 작은 점. Open and none days have no dot. */
@@ -211,7 +211,7 @@ export function RepeatHistory({
                     onClick={() => { setError(''); setAmountDraft(String(chosen.mark === 'skip' ? 0 : chosen.amount ?? 0)); }}>양 고치기</button>
                 )}
                 <button type="button" className={h.fbtn} disabled={disabled || chosen.mark === 'skip'} aria-pressed={chosen.mark === 'skip'}
-                  data-v4-history-act="skip" onClick={() => void fix(chosen, { kind: 'skip' })}>넘김</button>
+                  data-v4-history-act="skip" onClick={() => void fix(chosen, { kind: 'skip' })}>이번은 안 함</button>
               </div>
             ) : (
               <div className={h.amount}>
@@ -233,7 +233,7 @@ export function RepeatHistory({
         {error && <p className={h.err} role="alert">{error}</p>}
 
         <div className={h.legend} aria-label="점 뜻" data-v4-history-legend="">
-          {legend.map(m => <span key={m}>{historyDot(m)}{m === 'full' ? (goal ? '목표 채움' : '했음') : MARK_WORD[m]}</span>)}
+          {legend.map(m => <span key={m}>{historyDot(m)}{m === 'full' ? (goal ? '목표 채움' : '끝낸 일') : MARK_WORD[m]}</span>)}
         </div>
 
         <div className={h.rechead}>최근 기록</div>

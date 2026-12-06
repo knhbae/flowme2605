@@ -31,7 +31,7 @@ import { useUndoWatch } from './undo-watch';
 import { anchorScroll, heldRoom, markJump, scrollToDay, takeJump } from './scroll-anchor';
 import { showDayPlan } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { StartLine, WriteAnywhere, WriteGuide, waTop } from './write-anywhere';
+import { StartLine, WriteAnywhere, waTop } from './write-anywhere';
 import { PhoneCalendarSheet, type PhoneCalendarMode } from './PhoneCalendarSheet';
 
 const WEEKDAY = '월화수목금토일';
@@ -985,10 +985,9 @@ export function V4Days({
     const isTodayInline = isToday && inlineWriteKey === key && shown;
     // 원하는 줄에 쓰기 v3.3: a day with tasks has no bottom write line (taps between lines write); an empty today starts from
     // its start line; the first-time guide sits under today's head.
-    // today v5 (빈 계정): an empty today's start line writes on today straight away; the guide is one small note under it.
-    const top = !isToday ? null : empty ? (shown && !isTodayInline ? null : <><StartLine onOpen={button => phone ? write(key, button) : openHead(key, button)} />
-      {phone && <WriteGuide show writing={typing} gapWrites={gapWrites} />}</>)
-      : <WriteGuide show writing={typing} gapWrites={gapWrites} />;
+    // today v5 (빈 계정): an empty today's start line writes on today straight away.
+    // next14c 2차 C (GEMINI-TASK-REVIEW-v2): remove '할 일 사이를 누르면…' tip line.
+    const top = !isToday ? null : empty ? (shown && !isTodayInline ? null : <StartLine onOpen={button => phone ? write(key, button) : openHead(key, button)} />) : null;
     // 머리 3단계 v2 (12/5, phone and PC): today's section has no head (the top line names the day); under its lines come the
     // period fold row (level 3), then the level-1 sections 하는 중 and 끝낸 일 (today's done fold).
     const { hideHead: hideOwnHead = false, ...blockExtra } = extra;

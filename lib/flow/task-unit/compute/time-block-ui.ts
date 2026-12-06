@@ -87,6 +87,129 @@ export function blockShowsFolderName(minutes: number, folderName: string | null 
   return blockDisplayParts({ minutes, hasFolder: Boolean(folderName && folderName.trim()) }).showFolder;
 }
 
+/** True when accessibility text scaling (e.g. 150%, root >= 21px vs default 16px) is active. */
+export function isLargeTextScale(rootFontPx?: number): boolean {
+  const px =
+    typeof rootFontPx === 'number' && Number.isFinite(rootFontPx)
+      ? rootFontPx
+      : typeof window !== 'undefined' && typeof document !== 'undefined' && typeof getComputedStyle === 'function'
+        ? parseFloat(getComputedStyle(document.documentElement).fontSize)
+        : 16;
+  return Number.isFinite(px) && px >= 21;
+}
+
+export type BlockPriorityInput = {
+  /** Block duration in minutes. */
+  minutes: number;
+  /** Number of overlapping side-by-side lanes (default 1). */
+  lanes?: number;
+  device: 'phone' | 'pc';
+  /** True when this block carries a split part number (e.g. 1/2). */
+  hasPart?: boolean;
+  /** True when this block has a linked task tail (← 앞 일 / → 뒤 일). */
+  hasTail?: boolean;
+  /** True when font scale is ~150% (track height stays fixed; narrow blocks drop lower priorities earlier). */
+  largeText?: boolean;
+};
+
+export type BlockPriorityParts = {
+  showTitle: true;
+  /** Priority 2: 회차 (1/2). */
+  showPart: boolean;
+  /** Priority 3: 시작 시각 / 시각 메타. */
+  showTime: boolean;
+  /** Priority 4: 앞 일 연결 꼬리 (← 앞 일 / → 뒤 일). */
+  showTail: boolean;
+  /** Place time inline on row 1 instead of row 2 (PC < 30m, PC 150% 30..59m standalone). */
+  inlineTime: boolean;
+  /** < 30m keeps visual height proportional to duration while expanding only the hit area. */
+  expandHit: boolean;
+};
+
+/**
+ * next14c 2차 B: fixed drop priority in narrow/overlapping/short timetable blocks:
+ * 제목 > 회차(1/2) > 시작 시각 > 앞 일 연결(꼬리).
+ */
+export function blockPriorityParts(input: BlockPriorityInput): BlockPriorityParts {
+  const minutes = Number.isFinite(input.minutes) ? input.minutes : 0;
+  const lanes = Math.max(1, Math.floor(input.lanes ?? 1));
+  const hasPart = Boolean(input.hasPart);
+  const hasTail = Boolean(input.hasTail);
+  const large = Boolean(input.largeText);
+  const expandHit = minutes < 30;
+
+  if (minutes < 30) {
+    if (input.device === 'phone') {
+      return {
+        showTitle: true,
+        showPart: hasPart && lanes < 3,
+        showTime: false,
+        showTail: false,
+        inlineTime: false,
+        expandHit,
+      };
+    }
+    return {
+      showTitle: true,
+      showPart: hasPart,
+      showTime: !large && lanes < 3,
+      showTail: false,
+      inlineTime: true,
+      expandHit,
+    };
+  }
+
+  if (minutes < 60) {
+    if (input.device === 'phone') {
+      return {
+        showTitle: true,
+        showPart: hasPart && (lanes < 3 || !large),
+        showTime: !large && lanes < 3,
+        showTail: false,
+        inlineTime: false,
+        expandHit,
+      };
+    }
+    if (lanes >= 3) {
+      return {
+        showTitle: true,
+        showPart: hasPart,
+        showTime: !large,
+        showTail: false,
+        inlineTime: false,
+        expandHit,
+      };
+    }
+    return {
+      showTitle: true,
+      showPart: hasPart,
+      showTime: true,
+      showTail: !large && hasTail,
+      inlineTime: large && lanes === 1,
+      expandHit,
+    };
+  }
+
+  // >= 60 minutes
+  if (input.device === 'phone') {
+    if (lanes === 1) {
+      return { showTitle: true, showPart: hasPart, showTime: true, showTail: !large && hasTail, inlineTime: false, expandHit };
+    }
+    if (lanes === 2) {
+      return { showTitle: true, showPart: hasPart, showTime: !large, showTail: false, inlineTime: false, expandHit };
+    }
+    return { showTitle: true, showPart: hasPart && !large, showTime: false, showTail: false, inlineTime: false, expandHit };
+  }
+
+  if (lanes === 1) {
+    return { showTitle: true, showPart: hasPart, showTime: true, showTail: hasTail, inlineTime: false, expandHit };
+  }
+  if (lanes === 2) {
+    return { showTitle: true, showPart: hasPart, showTime: true, showTail: !large && hasTail, inlineTime: false, expandHit };
+  }
+  return { showTitle: true, showPart: hasPart, showTime: !large, showTail: false, inlineTime: false, expandHit };
+}
+
 export type FolderRef = Pick<TuFolder, 'id' | 'title' | 'parent_id' | 'deleted_at'>;
 export type FolderLabels = {
   /** End (leaf) folder name shown inside a timetable block (e.g. "기획"). */

@@ -17,7 +17,7 @@ const req = createRequire(__filename);
 const cssNames: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === 'default' ? cssNames : key === '__esModule' || typeof key !== 'string' ? undefined : key) });
 req.extensions['.css'] = (m) => { m.exports = cssNames; };
 (globalThis as { React?: typeof React }).React = React;
-const { YesterdayAsk, LateDueRows, MissedRepeatsBanner } = req('./TodayV14Parts') as typeof import('./TodayV14Parts');
+const { YesterdayAsk, LateDueRows, MissedRepeatsBanner, BusyTodayOverdue } = req('./TodayV14Parts') as typeof import('./TodayV14Parts');
 const { OverduePanel } = req('../daily/OverduePanel') as typeof import('../daily/OverduePanel');
 const { useOverdue } = req('../daily/overdue-core') as typeof import('../daily/overdue-core');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
@@ -167,7 +167,7 @@ test('연결: 오늘 맨 위 어제 못 한 일 → 마감 지난 일, 놓친 �
   const src = (p: string) => readFileSync(join(__dirname, p), 'utf8');
   const today = src('TuToday.tsx');
   assert.ok(today.includes('useOverdue(store,today,paused,V14_UI && preview)'), 'the split is on for V14 preview only');
-  assert.ok(today.indexOf('<YesterdayAsk ') < today.indexOf('<LateDueRows ') && today.indexOf('<LateDueRows ') < today.indexOf('<DueSoonPastRows '));
+  assert.ok(today.indexOf('<BusyTodayOverdue ') >= 0 && today.indexOf('<BusyTodayOverdue ') < today.indexOf('<DueSoonPastRows '));
   assert.match(today, /todayEnd=\{V14_UI\?<MissedRepeatsBanner /);
   // 12/4 rule A R1: the fold filter moved to compute/workspace.ts foldDueTasks (it also counts 하위 할 일 with a due).
   assert.ok(today.includes('foldDueTasks(listed,today,V14_UI)') && src('../../../../lib/flow/task-unit/compute/workspace.ts').includes('if(v14Ui && row.due_date<today)return false;'), 'a late due leaves the folded row (shown on today instead)');
@@ -184,4 +184,127 @@ test('밀린 일 화면 줄: 한 번짜리 일 앞에 [오늘로][날짜 빼기]
   assert.ok(html.includes('data-overdue-today="laundry"'));
   assert.ok(html.indexOf('data-overdue-today="report"') < html.indexOf('>끝냄<', html.indexOf('data-overdue-today="report"')), 'the two buttons come first');
   assert.ok(html.includes('날짜가 지났고 마감이 없는 일이에요. 하나씩 정하거나 그냥 두세요.'));
+});
+
+test('next14c 2차 C (바쁜 오늘): 임계치(보통 4 / 150% 2), 한쪽 0 칩, 지난 일 N 펼침, 폰 바텀시트 / PC 420px 패널, 5초 일괄 알림, 중립색, 사이 안내 제거', () => {
+  const {
+    BUSY_TODAY_BULK_TOAST_MS, busyTodayChipLabel, busyTodayInlineHeading, defaultBusyTodayTab, shouldCollapseBusyToday,
+  } = req('../../../../lib/flow/task-unit/compute/busy-today') as typeof import('../../../../lib/flow/task-unit/compute/busy-today');
+
+  // Threshold: 4 at 100%, 2 at 150%
+  assert.equal(shouldCollapseBusyToday(2, 1, false), false);
+  assert.equal(shouldCollapseBusyToday(2, 2, false), true);
+  assert.equal(shouldCollapseBusyToday(1, 0, true), false);
+  assert.equal(shouldCollapseBusyToday(1, 1, true), true);
+  assert.equal(BUSY_TODAY_BULK_TOAST_MS, 5000, 'bulk move undo toast lasts 5 seconds');
+
+  // Chip label: both sides, single side, 0 hidden
+  assert.equal(busyTodayChipLabel(14, 23), '어제 못 한 일 14 · 지난 마감 23');
+  assert.equal(busyTodayChipLabel(3, 0), '어제 못 한 일 3');
+  assert.equal(busyTodayChipLabel(0, 5), '지난 마감 5');
+  assert.equal(busyTodayChipLabel(0, 0), null);
+  assert.equal(busyTodayInlineHeading(2, 1), '지난 일 3');
+  assert.equal(defaultBusyTodayTab(0, 4), 'over');
+  assert.equal(defaultBusyTodayTab(2, 4), 'yest');
+
+  const y1 = task('y1', '어제 일 1');
+  const y2 = task('y2', '어제 일 2', { folder_id: 'f-home' });
+  const y3 = task('y3', '어제 일 3');
+  const d1 = task('d1', '지난 마감 1', { do_date: '2026-12-01', due_date: '2026-12-02' });
+  const d2 = task('d2', '지난 마감 2', { do_date: '2026-12-01', due_date: '2026-12-01' });
+  const five = [y1, y2, y3, d1, d2];
+
+  // Combined 3 (<=3 at 100%) -> inline expanded with unified '지난 일 3' and '어제' meta
+  const inlineHtml = preview(React.createElement(BusyTodayOverdue, {
+    store: fakeStore([y1, y2, d1]),
+    askItems: [{ id: 'y1' }, { id: 'y2' }],
+    dueItems: [{ id: 'd1' }],
+    tasks: [y1, y2, d1],
+    folders,
+    today: '2026-12-04',
+    largeText: false,
+  })).replace(/<!-- -->/g, '');
+  assert.ok(inlineHtml.includes('data-v14-busy-inline="3"') && inlineHtml.includes('<b>지난 일 3</b>'));
+  assert.ok(inlineHtml.includes('어제 · 회사') && inlineHtml.includes('어제 · 집'), 'yesterday rows show 어제 meta');
+  assert.ok(inlineHtml.includes('class="info busyLate"') && !inlineHtml.includes('infoLate'), 'late due uses neutral tone, not red');
+
+  // Same 3 items at 150% (>=2) -> collapsed chip!
+  const largeChipHtml = preview(React.createElement(BusyTodayOverdue, {
+    store: fakeStore([y1, y2, d1]),
+    askItems: [{ id: 'y1' }, { id: 'y2' }],
+    dueItems: [{ id: 'd1' }],
+    tasks: [y1, y2, d1],
+    folders,
+    today: '2026-12-04',
+    largeText: true,
+  })).replace(/<!-- -->/g, '');
+  assert.ok(largeChipHtml.includes('data-v14-busy-chip=""') && largeChipHtml.includes('어제 못 한 일 <b class="busyChipNum">2</b>'));
+  assert.ok(largeChipHtml.includes('지난 마감 <b class="busyChipNum">1</b>'));
+
+  // One side 0 -> chip shows ONLY the non-zero side
+  const onlyDueHtml = preview(React.createElement(BusyTodayOverdue, {
+    store: fakeStore([d1, d2]),
+    askItems: [],
+    dueItems: [{ id: 'd1' }, { id: 'd2' }],
+    tasks: [d1, d2],
+    folders,
+    today: '2026-12-04',
+    largeText: true,
+  })).replace(/<!-- -->/g, '');
+  assert.ok(onlyDueHtml.includes('지난 마감 <b class="busyChipNum">2</b>') && !onlyDueHtml.includes('어제 못 한 일'));
+
+  // Combined 0 -> renders empty (chip disappears)
+  assert.equal(preview(React.createElement(BusyTodayOverdue, {
+    store: fakeStore([]),
+    askItems: [],
+    dueItems: [],
+    tasks: [],
+    folders,
+    today: '2026-12-04',
+  })), '');
+
+  // Phone bottom sheet: 2 tabs, [오늘로][날짜 빼기], bulk '어제 일 모두 오늘로', in-sheet toast
+  const phoneSheet = preview(React.createElement(BusyTodayOverdue, {
+    store: fakeStore(five),
+    askItems: [{ id: 'y1' }, { id: 'y2' }, { id: 'y3' }],
+    dueItems: [{ id: 'd1' }, { id: 'd2' }],
+    tasks: five,
+    folders,
+    today: '2026-12-04',
+    wide: false,
+    largeText: false,
+    initialOpen: true,
+    initialTab: 'yest',
+    initialToast: { text: '어제 일 3개를 오늘로 옮겼어요.', undo: { firstOpId: 'op1' } },
+  })).replace(/<!-- -->/g, '');
+  assert.ok(phoneSheet.includes('data-v14-busy-sheet="phone"') && phoneSheet.includes('<h3>밀린 일 정리</h3>'));
+  assert.ok(phoneSheet.includes('data-v14-busy-tab="yest"') && phoneSheet.includes('data-v14-busy-tab="over"'));
+  assert.ok(phoneSheet.includes('data-v14-busy-bulk-today=""') && phoneSheet.includes('어제 일 모두 오늘로'));
+  assert.ok(phoneSheet.includes('data-v14-busy-toast=""') && phoneSheet.includes('되돌리기'));
+
+  // Late due tab: check circle = complete (aria-pressed="false"), plus [오늘로] and [날짜 빼기]
+  const dueTabHtml = preview(React.createElement(BusyTodayOverdue, {
+    store: fakeStore(five),
+    askItems: [{ id: 'y1' }, { id: 'y2' }, { id: 'y3' }],
+    dueItems: [{ id: 'd1' }, { id: 'd2' }],
+    tasks: five,
+    folders,
+    today: '2026-12-04',
+    wide: true,
+    largeText: false,
+    initialOpen: true,
+    initialTab: 'over',
+  })).replace(/<!-- -->/g, '');
+  assert.ok(dueTabHtml.includes('data-v14-busy-sheet="pc"'), 'PC opens 420px right side panel');
+  assert.ok(dueTabHtml.includes('data-v14-busy-due-check="d1"') && dueTabHtml.includes('aria-pressed="false"'));
+  assert.ok(dueTabHtml.includes('data-v14-due-today="d1"') && dueTabHtml.includes('data-v14-due-undate="d1"'));
+  assert.ok(!dueTabHtml.includes('data-v14-busy-bulk-today'), 'bulk yesterday button hidden on late due tab');
+
+  // CSS & source invariants: PC 420px panel, neutral late color, wrappable 150% toast, WriteGuide removed
+  const v14Css = readFileSync(join(__dirname, '../v14-ui.module.css'), 'utf8');
+  assert.ok(v14Css.includes('.busySidePanel') && v14Css.includes('width: 420px;'), 'PC panel width 420px');
+  assert.ok(v14Css.includes('.busyToast') && v14Css.includes('flex-wrap: wrap;') && v14Css.includes('overflow-wrap: anywhere;'), 'in-sheet toast wraps cleanly at 150%');
+  assert.ok(v14Css.includes('.busyLate') && !v14Css.slice(v14Css.indexOf('.busyLate'), v14Css.indexOf('}', v14Css.indexOf('.busyLate'))).includes('red'));
+  const { WriteGuide } = req('./write-anywhere') as typeof import('./write-anywhere');
+  assert.equal(renderToStaticMarkup(React.createElement(WriteGuide, { show: true, writing: false, gapWrites: 0 })), '', '할 일 사이를 누르면… tip line removed');
 });

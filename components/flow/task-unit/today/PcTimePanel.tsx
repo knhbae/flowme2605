@@ -23,8 +23,8 @@ import {
   buildMoveTimeBlock, buildPlaceTaskSlot, buildRemoveTaskSlot, buildResizeTimeBlock,
 } from '../../../../lib/flow/task-unit/actions/time-block-commands';
 import {
-  BLOCK_SNAP_MINUTES, blockDisplayParts, canPlaceBlockOnDay, folderDisplayLabels, folderOpenLabel,
-  isOrphanBlock, openTaskProgressLabel, resizeDurationMinutesSnapped, slotFractionLabel,
+  BLOCK_SNAP_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay, folderDisplayLabels, folderOpenLabel,
+  isLargeTextScale, isOrphanBlock, openTaskProgressLabel, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { doneText, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -285,6 +285,7 @@ export type PcTimePanelProps = {
   initialDonePopoverKey?: string | null;
   initialHoverTipKey?: string | null;
   nowMinutes?: number;
+  largeText?: boolean;
 };
 
 function currentLocalMinutes(): number {
@@ -300,8 +301,9 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
 export function PcTimePanel({
   store, tasks, repeats, occurrences, paused, today, monthCalendar,
   hasDetail = false, onOpenDetail, onOpenTaskDetail, onOpenFolder, onShowDay, modalOpen = false,
-  initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow,
+  initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow, largeText: largeTextProp,
 }: PcTimePanelProps) {
+  const largeText = largeTextProp ?? isLargeTextScale();
   const getBlocks = useCallback(() => store.getTimeBlocks?.() ?? EMPTY_BLOCKS, [store]);
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
   const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? loadPref());
@@ -1712,6 +1714,9 @@ export function PcTimePanel({
                         const repFolder = folderLabelsOf(item.repeat.folder_id);
                         const repDur = resize?.taskId === item.id ? resize.durationMin : blockDurationMinutes(item.durationInfo);
                         const repDisplay = blockDisplayParts({ minutes: repDur, hasFolder: Boolean(repFolder), lanes: item.lanes });
+                        const repPriority = blockPriorityParts({ minutes: repDur, lanes: item.lanes, device: 'pc', hasPart: false, hasTail: false, largeText });
+                        const repShowTime = repPriority.showTime;
+                        const repTwoLines = twoLines && !repPriority.inlineTime;
                         const openRepDone = () => {
                           setPopover(null);
                           setRepeatTip(null);
@@ -1741,6 +1746,7 @@ export function PcTimePanel({
                             className={[
                               s.block,
                               s.blockRepeat,
+                              repPriority.expandHit ? s.blockShortHit : '',
                               checkButton ? s.blockWithCheck : '',
                               repResizing ? s.blockResizing : '',
                               item.done ? s.blockDone : '',
@@ -1750,6 +1756,8 @@ export function PcTimePanel({
                             ].filter(Boolean).join(' ')}
                             style={repStyle}
                             data-v4-repeat-block={item.id}
+                            data-v4-block-lanes={item.lanes}
+                            data-v4-short-hit={repPriority.expandHit ? 'true' : undefined}
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                             aria-label={`${item.title} 반복 할 일${repFolder ? ' · ' + repFolder.path : ''}${item.done ? ' (끝냄)' : ''}`}
@@ -1789,17 +1797,17 @@ export function PcTimePanel({
                               const meta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
                                 : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
                                 : `${startText}\u2013${formatTimeMinutes(repEndMin)}`;
-                              return twoLines
+                              return repTwoLines
                                 ? <>
                                     <span className={s.blockTitle + (tall && !repDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>{title}</span>
-                                    {(repDisplay.showFolder || repDisplay.showTime) && (
+                                    {(repDisplay.showFolder || repShowTime) && (
                                       <span className={s.blockSubRow}>
                                         {repDisplay.showFolder && repFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{repFolder.leaf}</span>}
-                                        {repDisplay.showTime && <span className={s.blockSub}>{meta}</span>}
+                                        {repShowTime && <span className={s.blockSub}>{meta}</span>}
                                       </span>
                                     )}
                                   </>
-                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repDisplay.showTime && <span className={s.blockMeta}>{meta}</span>}</span>;
+                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repShowTime && <span className={s.blockMeta}>{meta}</span>}</span>;
                             })()}
                             {repCanResize && (
                               <span
@@ -1845,8 +1853,15 @@ export function PcTimePanel({
                       const taskFolder = folderLabelsOf(item.task.folder_id);
                       const taskDisplay = blockDisplayParts({ minutes: activeDurMin, hasFolder: Boolean(taskFolder), lanes: item.lanes });
                       const frac = slotFractionLabel(item.slotIndex, item.slotTotal);
+                      const taskPriority = blockPriorityParts({
+                        minutes: activeDurMin, lanes: item.lanes, device: 'pc', hasPart: Boolean(frac), hasTail: true, largeText,
+                      });
+                      const taskShowPart = taskPriority.showPart && Boolean(frac);
+                      const taskShowTime = taskPriority.showTime;
+                      const taskTwoLines = twoLines && !taskPriority.inlineTime;
                       const cls = [
                         s.block,
+                        taskPriority.expandHit ? s.blockShortHit : '',
                         item.durationInfo.kind === 'unknown' ? s.blockUnknown : '',
                         item.durationInfo.kind === 'goal' ? s.blockGoal : '',
                         isFlow ? s.blockFlow : '',
@@ -1911,7 +1926,6 @@ export function PcTimePanel({
                         : `${startText} · 길이 미정`;
                       const taskMeta = [
                         baseTaskMeta,
-                        frac,
                         !item.done ? item.progressLabel : null,
                         item.periodLabel,
                         item.subLabel,
@@ -1929,6 +1943,8 @@ export function PcTimePanel({
                           data-v4-slot-kind={item.slotKind}
                           data-v4-block-faint={item.faint ? 'true' : undefined}
                           data-v4-block-task={item.task.id}
+                          data-v4-block-lanes={item.lanes}
+                          data-v4-short-hit={taskPriority.expandHit ? 'true' : undefined}
                           aria-label={`${item.title}${frac ? ' ' + frac : ''}${item.subLabel ? ' · ' + item.subLabel : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
                           aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
                           onMouseEnter={() => setHoveredKey(item.id)}
@@ -1959,18 +1975,28 @@ export function PcTimePanel({
                             });
                           }}>
                           {doneMark}
-                          {twoLines ? (
+                          {taskTwoLines ? (
                             <>
-                              <span className={s.blockTitle + (activeHeight >= 54 && !taskDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>
-                                <span className={s.blockTitleText}>
-                                  <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="mark" />{item.title}</span>
-                              </span>
-                              {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' under the title. */}
-                              <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="line" />
-                              {(taskDisplay.showFolder || taskDisplay.showTime) && (
+                              {taskShowPart ? (
+                                <span className={s.blockRow}>
+                                  <span className={s.blockTitle + (activeHeight >= 54 && !taskDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>
+                                    <span className={s.blockTitleText}>
+                                      {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="mark" />}{item.title}</span>
+                                  </span>
+                                  <span className={s.blockPart} data-v4-block-part="">{frac}</span>
+                                </span>
+                              ) : (
+                                <span className={s.blockTitle + (activeHeight >= 54 && !taskDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>
+                                  <span className={s.blockTitleText}>
+                                    {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="mark" />}{item.title}</span>
+                                </span>
+                              )}
+                              {/* 다음 할 일 v1 (mockup ⑥): '→ 12:00 데리고 오기' under the title (gated by B priority). */}
+                              {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} place="line" />}
+                              {(taskDisplay.showFolder || taskShowTime) && (
                                 <span className={s.blockSubRow}>
                                   {taskDisplay.showFolder && taskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder.leaf}</span>}
-                                  {taskDisplay.showTime && <span className={s.blockSub}>{taskMeta}</span>}
+                                  {taskShowTime && <span className={s.blockSub}>{taskMeta}</span>}
                                 </span>
                               )}
                             </>
@@ -1978,9 +2004,10 @@ export function PcTimePanel({
                             <span className={s.blockRow}>
                               <span className={s.blockTitle}>
                                 <span className={s.blockTitleText}>
-                                  <AfterGridTail store={store} task={item.task} minutes={activeDurMin} roomy={false} place="mark" />{item.title}</span>
+                                  {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} roomy={false} place="mark" />}{item.title}</span>
                               </span>
-                              {taskDisplay.showTime && <span className={s.blockMeta}>{taskMeta}</span>}
+                              {taskShowPart && <span className={s.blockPart} data-v4-block-part="">{frac}</span>}
+                              {taskShowTime && <span className={s.blockMeta}>{taskMeta}</span>}
                             </span>
                           )}
                           {canResize && (

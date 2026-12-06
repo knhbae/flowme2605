@@ -63,8 +63,8 @@ test('1회차 2절 1·2: notices wait for the server; the bar and the notice ste
   assert.ok(snack.includes('sendNoticeText(phase, s.text, s.pending)'));
   assert.ok(snack.includes("if (!shown || pending || phase === 'sending') return;"), 'no 5 s countdown before an answer');
   assert.ok(snack.includes("!!s.undo && phase !== 'failed'"), 'a refused change offers 저장 상태, not 되돌리기');
-  // 한 줄 남겼어요 only once the server has the note.
-  assert.ok(bar.includes("notice({ text: '한 줄 남겼어요', pending: '한 줄 보내는 중이에요', track: [taskId]"));
+  // 한 줄을 남겼어요. only once the server has the note.
+  assert.ok(bar.includes("notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId]"));
   assert.ok(bar.includes('startSendWatch(store, [taskId], target.undo.firstOpId)') && bar.includes('data-v4-finish-send={phase}'));
   // 다시 시도 in the sheet is not covered (1회차 2절 2).
   assert.match(src('FinishBar.module.css'), /:global\(body:has\(\[data-tu-save-sheet\]\)\) \.bar \{ visibility: hidden; \}/);

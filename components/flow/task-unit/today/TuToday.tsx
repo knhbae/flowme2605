@@ -67,7 +67,7 @@ const MobileTimetable = v4Part('MobileTimetable');
 const MissedRepeatsBanner = v4Part('MissedRepeatsBanner');
 const DueSoonPastRows = v4Part('DueSoonPastRows');
 const DueWaitingFold = v4Part('DueWaitingFold');
-const YesterdayAsk = v4Part('YesterdayAsk'), LateDueRows = v4Part('LateDueRows');
+const BusyTodayOverdue = v4Part('BusyTodayOverdue');
 // 보상 장치 v1 (2026-12-05, gated behind REWARD_V1).
 const TodayTraceBar = v4Part('TodayTraceBar'), TodayBaselineSetting = v4Part('TodayBaselineSetting');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
@@ -720,7 +720,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
         {/* 보상 장치 v1 (phone): 오늘 날짜 줄 바로 아래 '오늘의 궤적' 1줄 + 진행 막대 (지난 날·앞날·다른 날 시간표 제외). */}
         {REWARD_V1 && preview && !wide && !dayScreen && !panel && !(v4Past && v4Past<today) && (!ttOn || (ttDay??today)===today) && (
-          <TodayTraceBar owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused}/>
+          <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused}/>
         )}
         {/* D5 (mockup s5a): while a line is lifted, the thumb's place at the bottom takes it to the timetable after 0.5 s. */}
         {dragToGrid && <div className={v4.dwellBand} data-tu-dwell="band" role="status">
@@ -734,7 +734,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn || !!(preview && !wide && dayScreen)}>
           {/* 보상 장치 v1 (PC/태블릿): 오늘 날짜 헤더 바로 아래 '오늘의 궤적' (지난 날·기간 드로어 제외). */}
           {REWARD_V1 && preview && wide && (!panel || panel==='overdue') && !(v4Past && v4Past<today) && (
-            <TodayTraceBar owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} wide/>
+            <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} wide/>
           )}
           {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
@@ -748,7 +748,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}
             todayEnd={V14_UI?<MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/>:null}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><YesterdayAsk store={store} items={overdue.ask} folders={folders} today={today} openDetail={actions.openDetail}/><LateDueRows store={store} items={overdue.due} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><BusyTodayOverdue store={store} askItems={overdue.ask} dueItems={overdue.due} tasks={tasks} folders={folders} today={today} wide={wide} openDetail={actions.openDetail}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),

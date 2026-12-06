@@ -208,12 +208,12 @@ test('오늘의 최소선 저장: 기본 3, 1~5 클램프, 소유자별 분리',
 // 2. 오늘의 궤적 계산 (5가지 상태, 시간표 블록 합산, 반복, 체크 해제)
 // ============================================================================
 
-test('오늘의 궤적 5가지 상태와 목업 문구 일치 + %/점수 없음', () => {
-  // ① empty (0개, 낮)
+test('오늘의 궤적 5가지 상태와 next14c A 문구("오늘 N개 끝냈어요", 0건 빈 문구) + %/점수 없음', () => {
+  // ① empty (0개, 낮) — 0건은 궤적 옆 문구 숨김
   const s1 = computeTodayTrace({ tasks: [], repeats: [], occurrences: [], today: TODAY, baseline: 3, hour: 10 });
   assert.equal(s1.kind, 'empty');
   assert.equal(s1.count, 0);
-  assert.equal(s1.copy, '오늘 첫 걸음을 기다리고 있어요');
+  assert.equal(s1.copy, '');
   assert.equal(s1.barWidth, 0);
   assert.equal(s1.ringState, 'open');
 
@@ -227,7 +227,7 @@ test('오늘의 궤적 5가지 상태와 목업 문구 일치 + %/점수 없음'
   assert.equal(s2.kind, 'low');
   assert.equal(s2.count, 1);
   assert.equal(s2.totalMinutes, 40);
-  assert.equal(s2.copy, '1개 끝냈어요 · 40분');
+  assert.equal(s2.copy, '오늘 1개 끝냈어요');
   assert.equal(s2.barWidth, 25);
   assert.equal(s2.ringState, 'open');
 
@@ -238,10 +238,10 @@ test('오늘의 궤적 5가지 상태와 목업 문구 일치 + %/점수 없음'
   assert.equal(s3.kind, 'reached');
   assert.equal(s3.count, 3);
   assert.equal(s3.totalMinutes, 60);
-  assert.equal(s3.copy, '오늘 최소선 3개를 채웠어요');
+  assert.equal(s3.copy, '오늘 3개 끝냈어요');
   assert.equal(s3.barWidth, 75);
   assert.equal(s3.ringState, 'closed');
-  assert.equal(s3.sheetSub, '할 일 3개 · 시간표 1시간 (최소선 3개 채움)');
+  assert.equal(s3.sheetSub, '할 일 3개 · 시간표 1시간');
   // 시각 순 정렬: 08:00 -> 09:30 -> 13:10
   assert.deepEqual(
     s3.items.map(i => [i.title, i.rightLabel]),
@@ -270,7 +270,7 @@ test('오늘의 궤적 5가지 상태와 목업 문구 일치 + %/점수 없음'
   assert.equal(s4.kind, 'overflow');
   assert.equal(s4.count, 4);
   assert.equal(s4.totalMinutes, 150);
-  assert.equal(s4.copy, '4개 · 2시간 30분을 남겼어요');
+  assert.equal(s4.copy, '오늘 4개 끝냈어요');
   assert.equal(s4.barTone, 'calm');
   assert.equal(s4.ringState, 'overflow');
   assert.ok(s4.barWidth > 75 && s4.barWidth <= 100);
@@ -278,12 +278,12 @@ test('오늘의 궤적 5가지 상태와 목업 문구 일치 + %/점수 없음'
   // ⑤ night (22시 이후 미달: 0개 & 1개)
   const s5a = computeTodayTrace({ tasks: [], repeats: [], occurrences: [], today: TODAY, baseline: 3, hour: 22 });
   assert.equal(s5a.kind, 'night');
-  assert.equal(s5a.copy, '오늘은 여기서 쉬어도 괜찮아요');
+  assert.equal(s5a.copy, '');
   assert.equal(s5a.barTone, 'soft');
 
   const s5b = computeTodayTrace({ tasks: [t1], repeats: [], occurrences: [], today: TODAY, baseline: 3, hour: 23 });
   assert.equal(s5b.kind, 'night');
-  assert.equal(s5b.copy, '오늘 1개 해냈어요 · 나머진 내일로');
+  assert.equal(s5b.copy, '오늘 1개 끝냈어요');
   assert.equal(s5b.barTone, 'soft');
 
   // 금지어(%) 없음 확인
@@ -331,7 +331,7 @@ test('오늘의 궤적: 반복 인스턴스 완료·하위 할 일 제외·체�
   });
   assert.equal(afterUncheck.count, 2);
   assert.equal(afterUncheck.kind, 'low');
-  assert.equal(afterUncheck.copy, '2개 끝냈어요 · 1시간');
+  assert.equal(afterUncheck.copy, '오늘 2개 끝냈어요');
 });
 
 // ============================================================================

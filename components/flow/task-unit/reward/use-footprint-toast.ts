@@ -5,6 +5,7 @@
 // 두 경로가 같은 기록(shownToday + storage)을 본다.
 // 옮기기·지우기·복원·원격 동기화·되돌리기 등 체크가 아닌 변화에서는 토스트를 띄우지 않는다.
 import { useEffect, useRef } from 'react';
+import { checkCompletionOpStatus } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import {
   collectFolderFootprintDays,
@@ -35,6 +36,8 @@ type PendingFootprint = {
   seenBefore: Set<string>;
   at: number;
   confirmed: boolean;
+  serverConfirmed: boolean;
+  confirmedAt: number | null;
   confirmedOpId: string | null;
   aloneDue: boolean;
 };
@@ -101,6 +104,7 @@ export function createFootprintWatcher(
   let folders: readonly TuFolder[] = store.getFolders();
   let daysByFolder: Map<string, Set<string>> | null = null;
   const seenSignals = new Set<string>();
+  const rewardedOpIds = new Set<string>();
   let shownDay = '';
   let shownToday = new Set<string>();
   let pending: PendingFootprint | null = null;
@@ -154,34 +158,53 @@ export function createFootprintWatcher(
     timer = undefined;
   };
 
-  const tryConfirm = (p: PendingFootprint): boolean => {
-    if (p.confirmed) return true;
-    if (!hasLocalCheck && !hasPeekUndo) {
-      p.confirmed = true;
-      return true;
+  const tryConfirm = (p: PendingFootprint): 'confirmed' | 'waiting-local' | 'waiting-server' | 'rejected' => {
+    if (!p.confirmed) {
+      if (!hasLocalCheck && !hasPeekUndo) {
+        p.confirmed = true;
+      } else {
+        const sig = readCheckSignal();
+        if (!sig?.opId || p.seenBefore.has(sig.opId) || rewardedOpIds.has(sig.opId)) return 'waiting-local';
+        if (sig.ids.length > 0 && p.entityIds.size > 0 && !sig.ids.some(id => p.entityIds.has(id))) return 'waiting-local';
+        p.confirmed = true;
+        p.confirmedOpId = sig.opId;
+        seenSignals.add(sig.opId);
+      }
     }
-    const sig = readCheckSignal();
-    if (!sig?.opId || p.seenBefore.has(sig.opId)) return false;
-    if (sig.ids.length > 0 && p.entityIds.size > 0 && !sig.ids.some(id => p.entityIds.has(id))) return false;
-    p.confirmed = true;
-    p.confirmedOpId = sig.opId;
-    seenSignals.add(sig.opId);
-    return true;
+    if (p.confirmedOpId && rewardedOpIds.has(p.confirmedOpId)) return 'rejected';
+    if (p.serverConfirmed) return 'confirmed';
+    const srv = checkCompletionOpStatus(store, p.confirmedOpId, [...p.entityIds]);
+    if (srv === 'rejected') return 'rejected';
+    if (srv === 'pending') return 'waiting-server';
+    p.serverConfirmed = true;
+    p.confirmedAt = now();
+    return 'confirmed';
   };
 
   /**
    * Single gate shared by BOTH paths (standalone toast and undo-bar / FinishBar second line).
-   * Checks and writes the single "already shown" record at the exact moment a footprint is released for display.
+   * Checks and writes the single "already shown" record at the exact moment a server-confirmed footprint is released.
    */
   const claimPending = (undo?: FootprintUndoRef): FootprintToast | null => {
     const p = pending;
     if (!p) return null;
     const ts = now();
-    if (ts - p.at > FOOTPRINT_WINDOW_MS) {
+    const conf = tryConfirm(p);
+    if (conf === 'rejected') {
       clearPending();
       return null;
     }
-    if (!tryConfirm(p)) return null;
+    if (conf === 'waiting-local') {
+      if (ts - p.at > FOOTPRINT_WINDOW_MS) clearPending();
+      return null;
+    }
+    if (conf === 'waiting-server') {
+      return null;
+    }
+    if (p.confirmedAt !== null && ts - p.confirmedAt > FOOTPRINT_WINDOW_MS) {
+      clearPending();
+      return null;
+    }
     if (undo && undo !== 'last' && p.confirmedOpId) {
       const matched = 'firstOpIds' in undo
         ? undo.firstOpIds.includes(p.confirmedOpId)
@@ -199,6 +222,7 @@ export function createFootprintWatcher(
       clearPending();
       return null;
     }
+    if (p.confirmedOpId) rewardedOpIds.add(p.confirmedOpId);
     recordShown(p.today, p.fp.folderId);
     clearPending();
     return p.fp;
@@ -208,7 +232,19 @@ export function createFootprintWatcher(
     timer = undefined;
     if (disposed || !pending) return;
     pending.aloneDue = true;
-    if (now() - pending.at > FOOTPRINT_WINDOW_MS) {
+    const conf = tryConfirm(pending);
+    if (conf === 'rejected') {
+      clearPending();
+      return;
+    }
+    if (conf === 'waiting-server') {
+      return;
+    }
+    if (conf === 'waiting-local') {
+      if (now() - pending.at > FOOTPRINT_WINDOW_MS) clearPending();
+      return;
+    }
+    if (pending.confirmedAt !== null && now() - pending.confirmedAt > FOOTPRINT_WINDOW_MS) {
       clearPending();
       return;
     }
@@ -237,7 +273,12 @@ export function createFootprintWatcher(
       noteSignal();
       return;
     }
-    if (tryConfirm(pending) && pending.aloneDue) {
+    const conf = tryConfirm(pending);
+    if (conf === 'rejected') {
+      clearPending();
+      return;
+    }
+    if (conf === 'confirmed' && pending.aloneDue) {
       scheduleDelayedAlone();
     }
   };
@@ -250,7 +291,9 @@ export function createFootprintWatcher(
     const nextFolders = store.getFolders();
     if (nextTasks === tasks && nextRepeats === repeats && nextOccurrences === occurrences && nextFolders === folders) {
       if (pending) {
-        if (tryConfirm(pending) && pending.aloneDue) scheduleDelayedAlone();
+        const conf = tryConfirm(pending);
+        if (conf === 'rejected') clearPending();
+        else if (conf === 'confirmed' && pending.aloneDue) scheduleDelayedAlone();
       } else {
         noteSignal();
       }
@@ -271,11 +314,16 @@ export function createFootprintWatcher(
     if (pending) {
       if (!after.get(pending.fp.folderId)?.has(pending.today)) {
         clearPending();
-      } else if (tryConfirm(pending)) {
-        if (pending.aloneDue) scheduleDelayedAlone();
-      } else if (taskMutatedWhileDone(prevTasks, nextTasks, pending.entityIds)) {
-        // An unconfirmed (e.g. remote-synced) completion cannot be confirmed by a later non-check edit.
-        clearPending();
+      } else {
+        const conf = tryConfirm(pending);
+        if (conf === 'rejected') {
+          clearPending();
+        } else if (conf === 'confirmed') {
+          if (pending.aloneDue) scheduleDelayedAlone();
+        } else if (conf === 'waiting-local' && taskMutatedWhileDone(prevTasks, nextTasks, pending.entityIds)) {
+          // An unconfirmed (e.g. remote-synced) completion cannot be confirmed by a later non-check edit.
+          clearPending();
+        }
       }
     }
 
@@ -320,11 +368,14 @@ export function createFootprintWatcher(
       seenBefore,
       at: now(),
       confirmed: false,
+      serverConfirmed: false,
+      confirmedAt: null,
       confirmedOpId: null,
       aloneDue: false,
     };
-    tryConfirm(nextPending);
+    const initConf = tryConfirm(nextPending);
     clearPending();
+    if (initConf === 'rejected') return;
     pending = nextPending;
     timer = setTimeout(flushAlone, FOOTPRINT_ALONE_MS);
   };

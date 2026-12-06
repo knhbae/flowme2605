@@ -175,7 +175,7 @@ export function finishPlacement(layout: string | null | undefined, column: { lef
   }
   return keyboard > 0 ? { bottom: keyboard + 8 } : undefined;
 }
-export const FINISH_SAVE_FAILED = '저장하지 못했어요. 다시 해 주세요.';
+export const FINISH_SAVE_FAILED = '저장하지 못했어요.';
 /**
  * 되돌리기 (Codex r2): the typed line is saved first; when that save fails nothing is undone, the bar stays with the text and says
  * so. Only after it is saved (or there is nothing to save) the check goes, then this bar's feel.

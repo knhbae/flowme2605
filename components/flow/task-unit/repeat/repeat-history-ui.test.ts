@@ -185,7 +185,7 @@ test('기록: a past 놓침 fixed to 했음 3회 moves 11월 14/15일 → 15/15�
     assert.equal(byAttr(tree, 'data-v4-history-fix')[0].props['data-v4-history-fix'], '2026-11-23');
     assert.equal(text(byAttr(tree, 'data-v4-history-state')[0]), '놓침');
     const acts = () => byAttr(tree, 'data-v4-history-act');
-    assert.deepEqual(acts().map(b => [b.props['data-v4-history-act'], text(b)]), [['done', '했음 3회'], ['amount', '양 고치기'], ['skip', '넘김']]);
+    assert.deepEqual(acts().map(b => [b.props['data-v4-history-act'], text(b)]), [['done', '끝낸 일 3회'], ['amount', '양 고치기'], ['skip', '이번은 안 함']]);
     const before = store.getOccurrences().filter(o => !o.deleted_at).length;
 
     click(acts()[0]);
@@ -193,8 +193,8 @@ test('기록: a past 놓침 fixed to 했음 3회 moves 11월 14/15일 → 15/15�
     assert.deepEqual(cardsOf(tree), [['11월', '15/15일'], ['평균', '2.9회 / 3회'], ['연속', '19일']], 'the numbers move at once');
     assert.equal(markOf(tree, '2026-11-23'), 'full');
     const notice = byAttr(tree, 'data-v4-history-notice')[0];
-    assert.match(text(notice), /^11\/23을 했음으로 바꿨어요되돌리기$/);
-    assert.equal(text(byAttr(tree, 'data-v4-history-state')[0]), '했음 · 3회');
+    assert.match(text(notice), /^11\/23을 끝낸 일로 바꿨어요되돌리기$/);
+    assert.equal(text(byAttr(tree, 'data-v4-history-state')[0]), '끝낸 일 · 3회');
     const saved = store.getOccurrences().filter(o => !o.deleted_at && o.repeat_id === id && o.day === '2026-11-23');
     assert.deepEqual(saved.map(o => [o.status, o.done_on, o.amount, o.done_kind]), [['done', '2026-11-23', 3, 'full']], 'that day only, done on the day itself');
     assert.equal(store.getOccurrences().filter(o => !o.deleted_at).length, before + 1, 'no other day changed');
@@ -247,8 +247,8 @@ test('놓친 반복 시트: [했음 3회] · [넘김] · 기록에서 보기 ›
     click(byAttr(tree, 'data-v14-missed-open')[0]);
     tree = render();
     assert.ok(byAttr(tree, 'data-v14-missed-sheet').length, 'the sheet is open');
-    assert.equal(text(byAttr(tree, 'data-v14-missed-once', id)[0]), '했음 3회');
-    assert.equal(text(byAttr(tree, 'data-v14-missed-skip', id)[0]), '넘김');
+    assert.equal(text(byAttr(tree, 'data-v14-missed-once', id)[0]), '끝낸 일 3회');
+    assert.equal(text(byAttr(tree, 'data-v14-missed-skip', id)[0]), '이번은 안 함');
     const link = byAttr(tree, 'data-v14-missed-history', id)[0];
     assert.equal(text(link), '기록에서 보기 ›');
 

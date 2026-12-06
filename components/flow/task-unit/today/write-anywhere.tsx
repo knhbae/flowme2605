@@ -12,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { createPortal, flushSync } from 'react-dom';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
-import { placeWritePop, primaryChoiceHint, WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
+import { placeWritePop, primaryChoiceHint, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
 import { insertLineBelow } from '../line/TuLineList';
 import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
 import { defaultFolder, imeHoldsKey } from '../../../../lib/flow/task-unit/compute/folder-picker';
@@ -214,7 +214,6 @@ type Pop = { line: number; top: number; above: number; left?: number; maxWidth?:
 /** The top choices for a day (date head, start line, above everything), opened by V4Days. */
 export const waTop: { open?: (day: string, anchor: HTMLElement) => void } = {};
 export const GUIDE_KEY = 'flowme-write-anywhere-guide/1';
-const guideSeen = () => { try { return localStorage.getItem(GUIDE_KEY) === 'seen'; } catch { return true; } };
 
 /**
  * The line and the buttons a tap between lines brings, for the day list under `root`. `writeNoFolder(day, anchor)` opens
@@ -547,27 +546,11 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
 }
 
 /**
- * The first-time guide at the top of today (once per device): on a day with a task, not while something is being written
- * (an empty day's first task brings it once that writing ends). [알겠어요] closes it; a write started from a gap while it
- * shows closes it when that writing ends. `gapWrites` counts the gap writes (V4Days).
+ * next14c 2차 C (GEMINI-TASK-REVIEW-v2): the '할 일 사이를 누르면…' tip line was removed to keep Today uncluttered.
+ * Export kept as a no-op stub for backwards compatibility with any external import.
  */
-export function WriteGuide({ show, writing, gapWrites }: { show: boolean; writing: boolean; gapWrites: number }): ReactNode {
-  const [open, setOpen] = useState(() => !guideSeen());
-  // It first shows only while nothing is written; once shown it stays through a write (closing it then would move lines).
-  const [shown, setShown] = useState(false);
-  useEffect(() => { if (open && show && !writing) setShown(true); }, [open, show, writing]);
-  const close = () => { try { localStorage.setItem(GUIDE_KEY, 'seen'); } catch { /* storage off */ } setOpen(false); };
-  // A gap write counts only if it started while the guide showed (not the empty day's first write, made before it showed),
-  // and it closes the guide when that writing ends (the write starts a moment before its line takes focus).
-  const seen = useRef(gapWrites), armed = useRef(false), wasWriting = useRef(writing);
-  useEffect(() => {
-    if (gapWrites !== seen.current) { seen.current = gapWrites; if (shown) armed.current = true; }
-    if (wasWriting.current && !writing && armed.current && open) { armed.current = false; close(); }
-    wasWriting.current = writing;
-  }, [gapWrites, writing, shown, open]);
-  if (!open || !shown || !show) return null;
-  return <div className={s.guide} role="note" data-wa-guide=""><span>{WA_GUIDE}</span>
-    <button type="button" onClick={close}>알겠어요</button></div>;
+export function WriteGuide(_props: { show: boolean; writing: boolean; gapWrites: number }): ReactNode {
+  return null;
 }
 
 /** An empty today: a faint start line under the head; a tap offers where to write (the top choices). */

@@ -122,7 +122,7 @@ test('REWARD_V1 기본 스위치는 true이며 모든 진입점이 이 스위치
   }
 });
 
-test('TodayTraceBar SSR: 5가지 상태, 목업 문구, 퍼센트/점수 미표시', () => {
+test('TodayTraceBar SSR: 확정 0건 문구 숨김·확정 N건 "오늘 N개 끝냈어요"·분수/퍼센트/점수 미표시', () => {
   const emptyHtml = renderToStaticMarkup(
     React.createElement(TodayTraceBar, {
       owner: 'u1',
@@ -135,9 +135,9 @@ test('TodayTraceBar SSR: 5가지 상태, 목업 문구, 퍼센트/점수 미표�
     }),
   );
   assert.match(emptyHtml, /data-reward-trace="empty"/);
-  assert.match(emptyHtml, /0 \/ 3/);
-  assert.match(emptyHtml, /오늘 첫 걸음을 기다리고 있어요/);
-  assert.match(emptyHtml, /data-reward-ring="open"/);
+  assert.match(emptyHtml, /data-reward-count="0"/);
+  assert.doesNotMatch(emptyHtml, /data-reward-trace-label/, '확정 0건이면 궤적 옆 문구 숨김');
+  assert.doesNotMatch(emptyHtml, /0 \/ 3/, '보상 진행률 분수 표기 금지');
 
   const reachedHtml = renderToStaticMarkup(
     React.createElement(TodayTraceBar, {
@@ -151,9 +151,8 @@ test('TodayTraceBar SSR: 5가지 상태, 목업 문구, 퍼센트/점수 미표�
     }),
   );
   assert.match(reachedHtml, /data-reward-trace="reached"/);
-  assert.match(reachedHtml, /3 \/ 3/);
-  assert.match(reachedHtml, /오늘 최소선 3개를 채웠어요/);
-  assert.match(reachedHtml, /data-reward-ring="closed"/);
+  assert.match(reachedHtml, /오늘 3개 끝냈어요/);
+  assert.doesNotMatch(reachedHtml, /3 \/ 3/);
 
   const overflowHtml = renderToStaticMarkup(
     React.createElement(TodayTraceBar, {
@@ -167,9 +166,8 @@ test('TodayTraceBar SSR: 5가지 상태, 목업 문구, 퍼센트/점수 미표�
     }),
   );
   assert.match(overflowHtml, /data-reward-trace="overflow"/);
-  assert.match(overflowHtml, /4 \/ 3/);
-  assert.match(overflowHtml, /4개 · 2시간 40분을 남겼어요/);
-  assert.match(overflowHtml, /data-reward-ring="overflow"/);
+  assert.match(overflowHtml, /오늘 4개 끝냈어요/);
+  assert.doesNotMatch(overflowHtml, /4 \/ 3/);
 
   const nightHtml = renderToStaticMarkup(
     React.createElement(TodayTraceBar, {
@@ -183,11 +181,11 @@ test('TodayTraceBar SSR: 5가지 상태, 목업 문구, 퍼센트/점수 미표�
     }),
   );
   assert.match(nightHtml, /data-reward-trace="night"/);
-  assert.match(nightHtml, /오늘 1개 해냈어요 · 나머진 내일로/);
+  assert.match(nightHtml, /오늘 1개 끝냈어요/);
   assert.doesNotMatch(nightHtml, /오늘 마감/);
 });
 
-test('TodayDoneSheet SSR: 완료 목록과 요약을 보여 주며 "오늘 마감" 버튼이 없다', () => {
+test('TodayDoneSheet SSR: 완료 목록·저장하는 중 구역·400 보관 메모 보기 버튼, "오늘 마감" 없음', () => {
   const trace = computeTodayTrace({
     tasks: [
       task('t1', { title: '영양제 먹기', do_time: '08:00', own_values: null }),
@@ -200,11 +198,24 @@ test('TodayDoneSheet SSR: 완료 목록과 요약을 보여 주며 "오늘 마�
     baseline: 3,
     hour: 15,
   });
-  const html = renderToStaticMarkup(React.createElement(TodayDoneSheet, { trace, close: () => {} }));
-  assert.match(html, /오늘 끝낸 것/);
-  assert.match(html, /할 일 3개 · 시간표 1시간 40분 \(최소선 3개 채움\)/);
+  const html = renderToStaticMarkup(
+    React.createElement(TodayDoneSheet, {
+      trace,
+      pendingItems: [{ key: 'task:p1', kind: 'task', id: 'p1', title: '저녁 장보기', phase: 'waiting', statusText: '연결되면 저장돼요' }],
+      hasHeldNote: true,
+      close: () => {},
+    }),
+  );
+  assert.match(html, /오늘 3개 끝냈어요/);
+  assert.match(html, /할 일 3개 · 시간표 1시간 40분/);
   assert.match(html, /영양제 먹기/);
   assert.match(html, /09:30 · 1시간 20분/);
+  assert.match(html, /data-reward-pending-zone=""/);
+  assert.match(html, /저장하는 중/);
+  assert.match(html, /저녁 장보기/);
+  assert.match(html, /연결되면 저장돼요/);
+  assert.match(html, /data-reward-sheet-vault=""/);
+  assert.match(html, /보관 메모 보기/);
   assert.doesNotMatch(html, /오늘 마감/, '오늘 마감 버튼은 이번 v1에 넣지 않는다');
 });
 
@@ -863,8 +874,9 @@ test('r4-1 단순 체크: 되돌리기 알림 둘째 줄로만 붙고, 외부 To
       },
     );
 
-    // 1) 일반 체크 경로 (snack with undo: 'last')
+    // 1) 일반 체크 경로 (snack with undo: 'last') — 서버 확인(flush) 뒤 발자국 흡수
     await store.setDone(tPlain, true, TODAY);
+    await store.flush();
     const plainSnack = { text: '끝냈어요', undo: 'last' as const, redoDone: tPlain };
     const fpRef = footprintRefOfSnack(plainSnack);
     assert.equal(fpRef, 'last');
@@ -896,6 +908,7 @@ test('r4-1 단순 체크: 되돌리기 알림 둘째 줄로만 붙고, 외부 To
 
     externalVisible = true;
     await store.setDone(tSwipe, true, TODAY);
+    await store.flush();
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
     assert.equal(state.shown, null, '외부 Toast가 떠 있으면 단독 발자국 토스트를 띄우지 않는다');
     assert.equal(readFootprintShownToday(storage, store.owner, TODAY).has(fSwipe), false, '화면에 안 냈으므로 shownToday를 소모하지 않는다');
@@ -934,8 +947,9 @@ test('r4-2 끝낼 때 한 줄 (FinishBar): 발자국은 둘째 줄에만 붙고,
       },
     );
 
-    // Case A: 일반 순서 (snack -> take -> FinishBar)
+    // Case A: 일반 순서 (snack -> flush 확정 -> take -> FinishBar)
     await store.setDone(t1, true, TODAY);
+    await store.flush();
     const s1 = { text: '끝냈어요', undo: 'last' as const, finish: { taskId: t1, day: TODAY } };
     const fp1 = watcher.take(footprintRefOfSnack(s1)!);
     assert.ok(fp1);
@@ -958,13 +972,14 @@ test('r4-2 끝낼 때 한 줄 (FinishBar): 발자국은 둘째 줄에만 붙고,
     );
     assert.match(timetableBar, /목록에서 보기 ›/);
 
-    // Case B: FinishBar가 이미 발자국 없이 열려 있는 상태에서 350ms alone이 늦게 도착해도 FinishBar를 유지하고 둘째 줄로만 붙음
+    // Case B: FinishBar가 이미 발자국 없이 열려 있는 상태에서 서버 확정 뒤 지연 alone이 도착해도 FinishBar를 유지하고 둘째 줄로만 붙음
     await store.setDone(t2, true, TODAY);
     const s2 = { text: '끝냈어요', undo: 'last' as const, finish: { taskId: t2, day: TODAY } };
     const plan2 = planFinishBar(store, s2, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
     assert.ok(plan2.target);
     state = { shown: null, bar: { ...plan2.target, n: ++seq } };
     const barSeqBefore = state.bar!.n;
+    await store.flush();
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
     assert.equal(state.shown, null, '별도 단독 토스트가 생기지 않는다');
     assert.equal(state.bar?.n, barSeqBefore, '기존 FinishBar 인스턴스를 교체하지 않는다');
@@ -1062,29 +1077,28 @@ test('r4-3 목표 수치 + 한 줄 기록 함께 저장 (Codex r3 재현): 저�
     const recordSnack = { text: '', record: { undo: false, parts } };
     const fpRef = footprintRefOfSnack(recordSnack);
     assert.ok(fpRef && fpRef !== 'last' && 'firstOpIds' in fpRef);
-    const fp = watcher.take(fpRef);
-    assert.ok(fp, 's.record 저장 알림도 발자국을 둘째 줄로 흡수해야 한다');
-    assert.equal(fp.text, '영어 공부에 첫 발자국을 남겼어요');
+    // next14c 2차 A: 서버 확인(flush) 전에는 발자국을 내보내지 않는다.
+    assert.equal(watcher.take(fpRef), null, '서버 확인 전에는 발자국 대기');
+    state = { bar: null, shown: { ...recordSnack, n: ++seq, watch: null } };
 
-    state = { bar: null, shown: { ...recordSnack, footprint: fp, n: ++seq, watch: null } };
-
-    // 350ms 경과해도 단독 토스트가 저장 알림을 덮지 않는다
-    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
-    assert.deepEqual(aloneCalls, [], '이미 흡수했으므로 단독 토스트 타이머가 울리지 않는다');
-    assert.equal(state.shown?.record?.parts.length, 2, '저장 알림 상태가 그대로 남아 있다');
-
-    // SSR 1: 서버 응답 대기(pending) 중에도 단독 토스트가 아니라 기존 저장 알림 + 발자국 둘째 줄
+    // SSR 1: 서버 응답 대기(pending) 중에는 기존 저장 알림만 보이고 발자국 둘째 줄은 미노출
     const pendingHtml = renderToStaticMarkup(
       React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
     );
     assert.match(pendingHtml, /data-record-receipts=""/);
     assert.match(pendingHtml, /기기에 보관했어요\. 저장 결과를 기다리고 있어요/);
-    assert.match(pendingHtml, /data-reward-footprint-line=""/);
-    assert.match(pendingHtml, /영어 공부에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(pendingHtml, /data-reward-footprint-line=""/);
     assert.doesNotMatch(pendingHtml, /data-reward-footprint-toast=""/);
 
-    // 실제 서버(TuMemoryBackend) 적용 후 기존 문구 + 발자국 둘째 줄 + 되돌리기 버튼이 모두 살아 있다
+    // 실제 서버(TuMemoryBackend) 적용 후 발자국이 흡수되어 기존 문구 + 발자국 둘째 줄 + 되돌리기 버튼이 모두 살아 있다
     await store.flush();
+    const fp = watcher.take(fpRef);
+    assert.ok(fp, '서버 확인 후 s.record 저장 알림도 발자국을 둘째 줄로 흡수해야 한다');
+    assert.equal(fp.text, '영어 공부에 첫 발자국을 남겼어요');
+    state = { bar: null, shown: { ...recordSnack, footprint: fp, n: ++seq, watch: null } };
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
+    assert.deepEqual(aloneCalls, [], '이미 흡수했으므로 단독 토스트 타이머가 울리지 않는다');
+    assert.equal(state.shown?.record?.parts.length, 2, '저장 알림 상태가 그대로 남아 있다');
     assert.equal(store.getSavedNote('task', tGoalNote, TODAY).text, '집중 잘 됨');
     const appliedHtml = renderToStaticMarkup(
       React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
@@ -1118,6 +1132,7 @@ test('r4-3 목표 수치 + 한 줄 기록 함께 저장 (Codex r3 재현): 저�
     });
     assert.equal(waterCmds.length, 1);
     await store.commitOps(waterCmds[0]);
+    await store.flush();
     const waterSnack = { text: waterResult.notice ?? '끝냈어요', undo: { firstOpId: waterCmds[0][0].opId } };
     const waterFp = watcher.take(footprintRefOfSnack(waterSnack)!);
     assert.ok(waterFp);
@@ -1273,6 +1288,7 @@ test('r4-5 반복 회차: 단순 회차 체크와 반복 목표+한 줄 기록 �
         value: { status: 'done', percent: 100, done_on: TODAY },
       },
     ]);
+    await store.flush();
     const plainRepSnack = { text: '끝냈어요', undo: { firstOpId: occOpId } };
     const repFp = watcher.take(footprintRefOfSnack(plainRepSnack)!);
     assert.ok(repFp);
@@ -1306,6 +1322,7 @@ test('r4-5 반복 회차: 단순 회차 체크와 반복 목표+한 줄 기록 �
     });
     assert.equal(repCmds.length, 2);
     const repCmdIds = await store.commitRecordCommands(repCmds);
+    await store.flush();
     const repParts = repCmds.map(([op], i) => ({
       firstOpId: op.opId,
       cmdId: repCmdIds[i],
@@ -1317,7 +1334,6 @@ test('r4-5 반복 회차: 단순 회차 체크와 반복 목표+한 줄 기록 �
     state = { bar: null, shown: { ...repRecordSnack, footprint: repRecFp, n: ++seq, watch: null } };
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
 
-    await store.flush();
     assert.equal(store.getSavedNote('repeat', rGoal, TODAY).text, '어깨가 시원함');
     const html2 = renderToStaticMarkup(
       React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
@@ -1394,6 +1410,7 @@ test('r4-6 하위 할 일: 하위 체크·상위 완료(같이 끝내기)·하�
 
     // 1) 하위 할 일 단순 체크 (TuLine: quiet finish -> D4Snackbar undo 알림)
     await store.setDone(tSub1, true, TODAY);
+    await store.flush();
     const subSnack = { text: '끝냈어요', undo: 'last' as const, redoDone: tSub1, finish: { quiet: true as const } };
     const subPlan = planFinishBar(store, subSnack, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
     assert.equal(subPlan.target, null, '하위 할 일은 FinishBar를 열지 않고 되돌리기 스낵바를 쓴다');
@@ -1412,6 +1429,7 @@ test('r4-6 하위 할 일: 하위 체크·상위 완료(같이 끝내기)·하�
 
     // 2) 열린 하위 할 일이 있는 상위 할 일 완료 -> parentDoneSnack([같이 끝내기] + 되돌리기 + 발자국 둘째 줄)
     await store.setDone(tParent2, true, TODAY);
+    await store.flush();
     const parentSnack = parentDoneSnack(store, tParent2, '발표 자료', true, {
       text: '끝냈어요',
       undo: 'last',
@@ -1445,6 +1463,7 @@ test('r4-6 하위 할 일: 하위 체크·상위 완료(같이 끝내기)·하�
       writeNotes: true,
     });
     const subCmdIds = await store.commitRecordCommands(subCmds);
+    await store.flush();
     const subParts = subCmds.map(([op], i) => ({
       firstOpId: op.opId,
       cmdId: subCmdIds[i],
@@ -1456,7 +1475,6 @@ test('r4-6 하위 할 일: 하위 체크·상위 완료(같이 끝내기)·하�
     state = { bar: null, shown: { ...subRecordSnack, footprint: subRecFp, n: ++seq, watch: null } };
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
 
-    await store.flush();
     const html3 = renderToStaticMarkup(
       React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
     );
@@ -1567,7 +1585,8 @@ test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄�
       },
     );
 
-    // 1) 첫 스와이프 완료 (phone, preview, reward on): D4Snackbar 둘째 줄 1회, 단독 토스트 0회, FinishBar 열지 않음, 기록 1건.
+    // 1) 첫 스와이프 완료 (phone, preview, reward on): next14c 2차 A — 저장 확인 전(오프라인/대기)에는 발자국을 내보내지 않고,
+    // 서버 200 확정 뒤에 정확히 1회만 방출한다.
     const ops1 = checkCommand(batchTasks(store, [t1], 'done', TODAY));
     await store.commitOps(ops1);
     const s1 = swipeDoneSnack(store, t1, '책 10쪽 읽기', { firstOpId: ops1[0].opId }, { preview: true, phone: true, reward: true });
@@ -1577,17 +1596,15 @@ test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄�
     assert.deepEqual(s1.finish, { quiet: true }, 'quiet finish skips FinishBar and unrelated follow.take()');
     const plan1 = planFinishBar(store, s1, freshFinishClock(), { fallback: null, storage: null, writeNotes: true });
     assert.equal(plan1.target, null, 'FinishBar does not open for plain swipe-done');
-    const fp1 = watcher.take(footprintRefOfSnack(s1)!);
-    assert.ok(fp1, 'first swipe claims footprint via exact firstOpId');
-    assert.equal(fp1.text, '독서에 첫 발자국을 남겼어요');
+    assert.equal(watcher.take(footprintRefOfSnack(s1)!), null, '저장 확인 전에는 발자국을 내보내지 않는다');
 
-    // 저장 대기 중 (flush 전, waiting/offline 상태): 저장 대기 문구 + 저장 상태 + 되돌리기 + 발자국 둘째 줄.
+    // 저장 대기 중 (flush 전, waiting/offline 상태): 저장 대기 문구 + 저장 상태 + 되돌리기, 발자국 미노출.
     holdOffline = true;
     const watch1 = startSendWatch(store, store.commandIds?.(s1.undo!), ops1[0].opId);
-    state = { bar: null, shown: { ...s1, footprint: fp1, n: ++seq, watch: watch1 } };
+    state = { bar: null, shown: { ...s1, n: ++seq, watch: watch1 } };
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
-    assert.deepEqual(aloneCalls, [], 'standalone footprint toast count is 0');
-    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).size, 1, 'footprint history count is 1');
+    assert.deepEqual(aloneCalls, [], '저장 대기 중 단독 발자국 토스트 0회');
+    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).size, 0, '저장 확인 전 shownToday 기록 0건');
 
     const waitHtml = renderToStaticMarkup(
       React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
@@ -1595,13 +1612,18 @@ test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄�
     assert.match(waitHtml, /기기에 보관했어요\. 연결되면 보내요/);
     assert.match(waitHtml, /저장 상태/);
     assert.match(waitHtml, /되돌리기/);
-    assert.match(waitHtml, /data-reward-footprint-line=""/);
-    assert.match(waitHtml, /독서에 첫 발자국을 남겼어요/);
+    assert.doesNotMatch(waitHtml, /data-reward-footprint-line=""/, '대기 중에는 발자국 둘째 줄을 숨긴다');
     assert.doesNotMatch(waitHtml, /data-reward-footprint-toast=""/);
 
-    // 서버 반영 후: 완료 문구 + 발자국 둘째 줄 + 되돌리기.
+    // 서버 반영(200 확정) 후: 발자국 1회 방출되어 둘째 줄에 붙고, 완료 문구 + 되돌리기 함께 표시.
     holdOffline = false;
     await store.flush();
+    t.mock.timers.tick(10);
+    assert.equal(aloneCalls.length, 1, '서버 200 확정 시 발자국이 정확히 1회 방출된다');
+    assert.equal(aloneCalls[0], '독서에 첫 발자국을 남겼어요');
+    assert.equal(readFootprintShownToday(storage, store.owner, TODAY).size, 1, '확정 후 shownToday 기록 1건');
+    const fp1 = state.shown!.footprint!;
+    assert.ok(fp1);
     const sentHtml = renderToStaticMarkup(
       React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: state.shown }),
     );
@@ -1628,7 +1650,7 @@ test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄�
     const s2 = swipeDoneSnack(store, t2, '책 20쪽 읽기', { firstOpId: ops2[0].opId }, { preview: true, phone: true, reward: true })!;
     assert.equal(watcher.take(footprintRefOfSnack(s2)!), null, 'second swipe in same folder produces 0 duplicate footprint');
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
-    assert.deepEqual(aloneCalls, []);
+    assert.equal(aloneCalls.length, 1);
     await store.flush();
 
     // 3) 저장 거절(HTTP 400): '저장하지 못했어요' + '저장 상태', 되돌리기 숨김.
@@ -1670,7 +1692,7 @@ test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄�
     assert.equal(store.getTask(tRemote)?.status, 'done', 'remote completion synced into store');
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 50);
     assert.equal(watcher.take(), null);
-    assert.deepEqual(aloneCalls, []);
+    assert.equal(aloneCalls.length, 1);
     assert.equal(readFootprintShownToday(storage, store.owner, TODAY).has(fRemote), false, 'remote completion never triggers footprint');
 
     // 5) TaskActions.tsx 연결 확인: phone + REWARD_V1 경로가 swipeDoneSnack을 사용한다.

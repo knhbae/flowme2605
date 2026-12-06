@@ -269,33 +269,31 @@ export function computeTodayTrace(input: {
 
   if (count > baseline) {
     kind = 'overflow';
-    copy = durLabel
-      ? `${count}개 · ${durLabel}${eulReul(durLabel)} 남겼어요`
-      : `${count}개를 남겼어요`;
+    copy = `오늘 ${count}개 끝냈어요`;
     barWidth = Math.min(100, 75 + Math.round(((count - baseline) / Math.max(2, baseline)) * 25));
     barTone = 'calm';
     ringState = 'overflow';
   } else if (count === baseline) {
     kind = 'reached';
-    copy = `오늘 최소선 ${baseline}개를 채웠어요`;
+    copy = `오늘 ${count}개 끝냈어요`;
     barWidth = 75;
     barTone = 'primary';
     ringState = 'closed';
   } else if (isNight) {
     kind = 'night';
-    copy = count === 0 ? '오늘은 여기서 쉬어도 괜찮아요' : `오늘 ${count}개 해냈어요 · 나머진 내일로`;
+    copy = count === 0 ? '' : `오늘 ${count}개 끝냈어요`;
     barWidth = Math.round((count / baseline) * 75);
     barTone = 'soft';
     ringState = 'open';
   } else if (count === 0) {
     kind = 'empty';
-    copy = '오늘 첫 걸음을 기다리고 있어요';
+    copy = '';
     barWidth = 0;
     barTone = 'primary';
     ringState = 'open';
   } else {
     kind = 'low';
-    copy = durLabel ? `${count}개 끝냈어요 · ${durLabel}` : `${count}개 끝냈어요`;
+    copy = `오늘 ${count}개 끝냈어요`;
     barWidth = Math.round((count / baseline) * 75);
     barTone = 'primary';
     ringState = 'open';
@@ -303,10 +301,10 @@ export function computeTodayTrace(input: {
 
   let sheetSub: string;
   if (count === 0) {
-    sheetSub = `아직 끝낸 일이 없어요 (최소선 ${baseline}개)`;
+    sheetSub = '아직 끝낸 일이 없어요.';
   } else {
     const parts = [`할 일 ${count}개`, ...(durLabel ? [`시간표 ${durLabel}`] : [])];
-    sheetSub = parts.join(' · ') + (count === baseline ? ` (최소선 ${baseline}개 채움)` : '');
+    sheetSub = parts.join(' · ');
   }
 
   return {

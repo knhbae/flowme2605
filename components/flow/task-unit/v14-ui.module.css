@@ -764,3 +764,209 @@
   color: var(--v4-ink);
   font-weight: 700;
 }
+
+/* next14c 2차 C (바쁜 오늘): neutral late-due tone, 1-line collapse chip, PC 420px right panel, wrappable in-sheet toast. */
+.busyLate {
+  background: var(--v4-field);
+  color: var(--v4-ink2);
+}
+.busyChip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: calc(100% - 32px);
+  min-height: 44px;
+  margin: 8px 16px 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--v4-line);
+  border-radius: 12px;
+  background: var(--v4-field);
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.busyChipTxt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.busyChipNum {
+  font-weight: 700;
+  color: var(--v4-ink);
+  font-variant-numeric: tabular-nums;
+}
+.busyChipGo {
+  flex: none;
+  font-size: 18px;
+  color: var(--v4-ink3);
+}
+.busySidePanel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 32;
+  width: 420px;
+  max-width: calc(100vw - 24px);
+  background: var(--v4-sheet);
+  color: var(--v4-ink);
+  border-inline-start: 1px solid var(--v4-line);
+  box-shadow: -8px 0 24px var(--v4-shadow);
+  padding: 0 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.busyHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 0 10px;
+}
+.busyHead h3 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 24px;
+  font-weight: 700;
+  color: var(--v4-ink);
+}
+.busyClose {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--v4-ink2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.busyTabs {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--v4-line);
+}
+.busyTab {
+  flex: 1 1 0;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--v4-line);
+  border-radius: 10px;
+  background: var(--v4-field);
+  color: var(--v4-ink2);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.busyTab[aria-selected="true"] {
+  background: var(--v4-sheet);
+  border-color: var(--v4-sel-line, var(--v4-ink));
+  color: var(--v4-ink);
+  font-weight: 700;
+}
+.busyTabNum {
+  color: var(--v4-ink2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.busyDueRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--v4-line);
+}
+.busyRowCk {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-inline-start: -8px;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.busyRowCk i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--v4-cbb);
+  display: grid;
+  place-items: center;
+}
+.busyEmpty {
+  margin: 24px 0;
+  text-align: center;
+  font-size: 14px;
+  color: var(--v4-ink3);
+}
+/* In-sheet 1-line toast above footer; allows line wrapping at 150% text scale. */
+.busyToast {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 6px 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--v4-toast);
+  color: var(--v4-on-toast);
+  font-size: 13px;
+  line-height: 18px;
+}
+.busyToastErr {
+  background: #331c1e;
+  border: 1px solid #e06c75;
+  color: #ffd6d9;
+}
+.busyToastMsg {
+  flex: 1 1 160px;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.busyToastActs {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.busyToastUndo {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--v4-toast-acc);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.busyToastX {
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  opacity: 0.85;
+  font: inherit;
+  cursor: pointer;
+}

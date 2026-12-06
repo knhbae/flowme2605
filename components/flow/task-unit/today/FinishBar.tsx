@@ -66,7 +66,7 @@ const clipNote = (text: string) => text.length > 40 ? text.slice(0, 40) + '…' 
 const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
-export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice }: {
+export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice, initialMode = 'chips', initialError = '' }: {
   store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
   showInList?: () => void;
   /** 이어진 일: '+ 다음 할 일' opens NextTaskSheet straight away (12/5: no chip step). */
@@ -75,11 +75,13 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   end: (how: FinishBarEnd) => void;
   /** A chip or the line was used: the ignore streak starts over. */
   engaged: () => void;
-  /** A short notice in the usual snackbar spot (한 줄 남겼어요, 되돌렸어요 · 다시 끝내기, 저장하지 못했어요). */
+  /** A short notice in the usual snackbar spot (한 줄을 남겼어요., 되돌렸어요 · 다시 끝내기, 저장하지 못했어요.). */
   notice: (s: Snack) => void;
+  initialMode?: Mode;
+  initialError?: string;
 }) {
   const { taskId, day } = target;
-  const [mode, setMode] = useState<Mode>('chips');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [chosen, setChosen] = useState<FinishFeel | null>(null);
   const [paused, setPaused] = useState(false);
   const [timerKey, setTimerKey] = useState(0);
@@ -92,9 +94,11 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   const legacyExt = () => store.getDayRecords(taskId).find(r => !r.deleted_at && r.day === day)?.ext;
   const fields = () => finishCurrentFields(store.getRecordNotes(), taskId, day, legacyExt());
   const [hasNote, setHasNote] = useState(() => !!fields().note);
+  const [draftText, setDraftText] = useState(() => fields().note ?? '');
+  const [saving, setSaving] = useState(false);
   // A save that failed keeps the bar and the typed text, with the reason in the bar itself (not a notice that can be replaced).
-  const [error, setError] = useState('');
-  const busy = useRef(false), failed = useRef(false);
+  const [error, setError] = useState(initialError);
+  const busy = useRef(false), failed = useRef(Boolean(initialError));
   // 저장 믿음 (12/1): the check (and what this bar writes for the task) on its way to the server. A rejection or a wait shows
   // in the bar with 저장 상태, and the bar stays until it is closed.
   const [watch] = useState(() => startSendWatch(store, [taskId], target.undo.firstOpId));
@@ -138,7 +142,10 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   /** × · Esc · a swipe: nothing chosen is one ignore; after a chip or a line it just closes. */
   function dismiss() {
     // ✕ after a failed save closes without another try (the user saw the failure and chose to close).
-    if (live.current.mode === 'write' && !failed.current) { void saveLine(); return; }
+    if (live.current.mode === 'write' && !failed.current) {
+      const current = input.current?.value ?? draft.current ?? draftText;
+      if (current.trim()) { void saveLine(); return; }
+    }
     finish(touched.current ? 'closed' : 'ignored');
   }
   function pickFeel(feel: FinishFeel) {
@@ -155,22 +162,27 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     flushSync(() => setMode('write'));
     input.current?.focus({ preventScroll: true });
   }
-  /** 남기기 · Enter · a tap outside · ✕ while writing: the line is saved (emptied: the earlier line goes), then the bar closes.
-   * A failed save keeps the bar open with the text (Codex r2). */
-  async function saveLine() {
+  /** 저장 · Enter · a tap outside · ✕ while writing: non-empty line is saved, then the bar closes.
+   * Empty input cannot be saved (next14c 2차 E). A failed save keeps the bar open with the text (Codex r2). */
+  async function saveLine(fromOutside = false) {
     if (ended.current || busy.current) return;
-    const text = input.current?.value ?? draft.current ?? '';
+    const text = input.current?.value ?? draft.current ?? draftText;
+    if (!text.trim()) {
+      if (fromOutside) { finish(touched.current ? 'closed' : 'ignored'); return; }
+      input.current?.focus({ preventScroll: true });
+      return;
+    }
     const had = fields().note ?? '';
     // After a failed save, a value that only looks stored is written again (Codex r3).
     const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt: legacyExt(), force: failed.current });
     const written = op?.kind === 'note.put' ? op.values.note ?? '' : '';
-    busy.current = true; setError('');
+    busy.current = true; setSaving(true); setError('');
     const ok = await commit(op, false);
-    busy.current = false;
+    busy.current = false; setSaving(false);
     if (!ok) { saveFailed(); return; }
     failed.current = false;
     finish('closed');
-    if (written && written !== had) notice({ text: '한 줄 남겼어요', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(written) + '”' });
+    if (written && written !== had) notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(written) + '”' });
   }
   /** + 다음 할 일 (next-task-link-v1 ⑤, 12/5): the 다음 할 일 sheet opens at once (date and time are chosen in it). */
   function openNext() {
@@ -208,8 +220,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     ended.current = false;
     startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
     return () => {
-      // Replaced by a newer notice or another check while writing: what was typed is kept.
-      if (!ended.current && live.current.mode === 'write' && draft.current !== null) {
+      // Replaced by a newer notice or another check while writing: what was typed is kept (non-empty only).
+      if (!ended.current && live.current.mode === 'write' && draft.current !== null && draft.current.trim()) {
         const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: draft.current }, { feelWrite, legacyExt: legacyExt() });
         if (op?.kind === 'note.put') void commit(op);
       }
@@ -270,7 +282,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (mode !== 'write') return;
     const el = input.current;
     if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
-    const onDown = (e: PointerEvent) => { if (!failed.current && root.current && !root.current.contains(e.target as Node)) void saveLine(); };
+    const onDown = (e: PointerEvent) => { if (!failed.current && root.current && !root.current.contains(e.target as Node)) void saveLine(true); };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -307,48 +319,59 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     const next = at < 0 ? null : finishArrowIndex(at, buttons.length, e.key);
     if (next !== null) { e.preventDefault(); buttons[next].focus(); }
   };
-  return <section ref={root} className={s.bar + (mode === 'write' ? ' ' + s.write : '')} style={dock} aria-label="끝낸 일 기록"
-    data-v4-finish-bar="" data-finish-mode={mode} onKeyDown={onKeyDown}
+  const canSaveLine = draftText.trim().length > 0 && !saving;
+  const isErrorState = Boolean(error);
+  return <section ref={root} className={s.bar + (mode === 'write' ? ' ' + s.write : '') + (isErrorState ? ' ' + s.barError : '')} style={dock} aria-label="끝낸 일 기록"
+    data-v4-finish-bar="" data-finish-mode={mode} data-finish-error={isErrorState ? 'true' : undefined} onKeyDown={onKeyDown}
     onPointerEnter={e => { if (e.pointerType === 'mouse') hold('hover', true); }} onPointerLeave={e => { if (e.pointerType === 'mouse') hold('hover', false); }}
     onFocus={e => hold('focus', focusVisible(e.target))} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold('focus', false); }}>
     <div className={s.head}>
-      <span className={s.say} role="status" aria-live="polite">{showInList
-        ? <><b className={s.title}>{`'${target.title}'`}</b> 끝냄</>
-        : <><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</>}</span>
-      {showInList && phase !== 'failed' && <button type="button" className={s.showInList} onClick={showInList}>목록에서 보기 ›</button>}
-      {!store.readOnly && phase !== 'failed' && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
-      <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
+      {isErrorState ? (
+        <>
+          <span className={s.say} role="alert" data-v4-finish-error="">{error}</span>
+          <button type="button" className={s.retry} data-v4-finish-retry="" disabled={saving} onClick={() => void saveLine()}>다시 시도</button>
+          <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
+        </>
+      ) : (
+        <>
+          <span className={s.say} role="status" aria-live="polite">{showInList
+            ? <><b className={s.title}>{`'${target.title}'`}</b> 끝냄</>
+            : <><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</>}</span>
+          {showInList && phase !== 'failed' && <button type="button" className={s.showInList} onClick={showInList}>목록에서 보기 ›</button>}
+          {!store.readOnly && phase !== 'failed' && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
+          <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
+        </>
+      )}
     </div>
-    {target.footprint && (
+    {target.footprint && phase === 'sent' && !isErrorState && (
       <div className={rw.scope + ' ' + rw.fpBarLine} data-reward-footprint-line="" data-milestone={target.footprint.milestone ? '' : undefined}>
         <span className={rw.fpMark + ' ' + rw.fpMarkBar + (target.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" />
         <span>{target.footprint.text}</span>
       </div>
     )}
-    {(mode === 'write' || showInList) && <div className={s.row}>
-          <input ref={input} className={s.line} defaultValue={fields().note ?? ''} placeholder={showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
-            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input=""
+    {(mode === 'write' || showInList || isErrorState) && <div className={s.row}>
+          <input ref={input} className={s.line} value={draftText} placeholder={showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
+            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving}
             onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
-            onChange={e => { draft.current = e.currentTarget.value; }}
+            onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={e => {
               if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); void saveLine(); } return; }
-              if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); void saveLine(); }
+              if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); dismiss(); }
             }} />
-          <button type="button" className={s.go} data-v4-finish-save="" onClick={() => void saveLine()}>{showInList ? '저장' : '남기기'}</button>
+          {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine()}>{saving ? '저장 중…' : '저장'}</button>}
         </div>}
-    {mode === 'chips' && <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
+    {mode === 'chips' && !isErrorState && <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
-          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>}
+          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '한 줄 있음' : '한 줄 남기기'}</button>}
           {nextTaskOffered(store, taskId, afterWrite) && (
             <button type="button" className={s.next} aria-haspopup="dialog" data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>
           )}
         </div>}
-    {error && <p className={s.error} role="alert" data-v4-finish-error="">{error}</p>}
     {!error && trouble && <p className={s.error} role="status" data-v4-finish-send={phase}>{trouble}
       <button type="button" className={s.status} onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button></p>}
-    {mode === 'chips' && phase !== 'failed' && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
+    {mode === 'chips' && phase !== 'failed' && !isErrorState && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
   </section>;
 }
 

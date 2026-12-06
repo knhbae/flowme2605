@@ -61,7 +61,7 @@ test('a past month: 11월 14/15일 (넘김 left out of M), 평균 2.7회, six we
   const cell = (day: string) => v.cells.find(c => c?.day === day)!;
   assert.deepEqual(['2026-11-01', '2026-11-23', '2026-11-24', '2026-11-28'].map(d => cell(d).mark), ['none', 'miss', 'skip', 'rest']);
   assert.equal(cell('2026-11-01').editable, false);
-  assert.deepEqual(v.recent.map(d => historyValueText(d, GOAL)), ['넘김', '넘김', '넘김'], 'the last three records of the month shown');
+  assert.deepEqual(v.recent.map(d => historyValueText(d, GOAL)), ['이번은 안 함', '이번은 안 함', '이번은 안 함'], 'the last three records of the month shown');
   // Asking past either end lands on the first or the current month.
   assert.equal(repeatHistoryView({ repeats: [rep('r1')], occurrences: pullups(), repeatId: 'r1', today: TODAY, month: '2026-08-01' })!.month, '2026-11-01');
   assert.equal(repeatHistoryView({ repeats: [rep('r1')], occurrences: pullups(), repeatId: 'r1', today: TODAY, month: '2027-02-01' })!.month, '2026-12-01');
@@ -83,7 +83,7 @@ test('without a goal: 이번 달 · 연속 · 모두 N번; today done counts, to
   const notYet = repeatHistoryView({ repeats: [daily], occurrences: base, repeatId: 's1', today: TODAY, month: TODAY })!;
   assert.deepEqual(values(notYet), [['이번 달', '2/3일'], ['연속', '1일'], ['모두', '2번']]);
   assert.equal(notYet.cells.find(c => c?.day === TODAY)!.mark, 'open');
-  assert.deepEqual(notYet.recent.map(d => historyValueText(d, null)), ['넘김', '했음', '놓침']);
+  assert.deepEqual(notYet.recent.map(d => historyValueText(d, null)), ['이번은 안 함', '끝낸 일', '놓침']);
   // Something done today already counts (규칙 1: 조금이라도 했으면 한 날).
   const goalDaily = { ...daily, goal: { target: 8, unit: '잔' } };
   const some = repeatHistoryView({ repeats: [goalDaily], occurrences: [...base, occ('s1', TODAY, 'open', { amount: 2 })], repeatId: 's1', today: TODAY, month: TODAY })!;
@@ -167,15 +167,15 @@ test('fix commands: one occ.put on that day only, done_on the day itself; today 
 });
 
 test('words: buttons, fix line, notice', () => {
-  assert.equal(doneButtonText(GOAL), '했음 3회');
-  assert.equal(doneButtonText({ target: 100, unit: '%' }), '했음');
-  assert.equal(doneButtonText(null), '했음');
+  assert.equal(doneButtonText(GOAL), '끝낸 일 3회');
+  assert.equal(doneButtonText({ target: 100, unit: '%' }), '끝낸 일');
+  assert.equal(doneButtonText(null), '끝낸 일');
   assert.equal(historyStateText({ mark: 'miss', amount: 0 }, GOAL), '놓침');
   assert.equal(historyStateText({ mark: 'half', amount: 2 }, GOAL), '덜 함 · 2/3회');
-  assert.equal(historyStateText({ mark: 'full', amount: 3 }, GOAL), '했음 · 3회');
-  assert.equal(historyStateText({ mark: 'full', amount: null }, null), '했음');
-  assert.equal(historyFixNotice('2026-11-23', { kind: 'done' }, GOAL), '11/23을 했음으로 바꿨어요');
-  assert.equal(historyFixNotice('2026-11-23', { kind: 'skip' }, GOAL), '11/23을 넘김으로 바꿨어요');
+  assert.equal(historyStateText({ mark: 'full', amount: 3 }, GOAL), '끝낸 일 · 3회');
+  assert.equal(historyStateText({ mark: 'full', amount: null }, null), '끝낸 일');
+  assert.equal(historyFixNotice('2026-11-23', { kind: 'done' }, GOAL), '11/23을 끝낸 일로 바꿨어요');
+  assert.equal(historyFixNotice('2026-11-23', { kind: 'skip' }, GOAL), '11/23을 이번은 안 함으로 바꿨어요');
   assert.equal(historyFixNotice('2026-11-22', { kind: 'amount', amount: 2 }, GOAL), '11/22를 2회로 바꿨어요');
   assert.deepEqual(['2', '2.5', '0', ' 3 ', 'x', '-1', '1.234'].map(s => cleanFixAmount(s, GOAL)), [2, 2.5, 0, 3, null, null, null]);
   assert.deepEqual(['40', '101', '40.5'].map(s => cleanFixAmount(s, { target: 100, unit: '%' })), [40, null, null]);

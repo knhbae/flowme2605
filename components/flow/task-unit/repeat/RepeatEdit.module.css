@@ -2,8 +2,19 @@
 
 /* ---------- occurrence row (inline edit + 이번만 tag) ---------- */
 .occ {
+  /* next14c 2차 D: '이번은 안 함' 점선 원·제목 중립 회색 토큰 */
+  --skip-ring: #767b87;
+  --skip-dash: #767b87;
+  --skip-txt: #707580;
   min-width: 0;
   padding: 0 2px 0 4px;
+}
+@media (prefers-color-scheme: dark) {
+  .occ {
+    --skip-ring: #8b919f;
+    --skip-dash: #b5bac6;
+    --skip-txt: #8d93a0;
+  }
 }
 .row {
   display: flex;
@@ -69,6 +80,9 @@
   opacity: .5;
   cursor: default;
 }
+.skipIcon {
+  display: block;
+}
 .titleInput {
   flex: 1;
   min-width: 0;
@@ -100,10 +114,13 @@
   outline-offset: 0 !important;
 }
 .occ[data-tu-occ-status="done"] .titleInput,
-.occ[data-tu-occ-status="skipped"] .titleInput,
 .occ[data-tu-occ-status="missed"] .titleInput {
   color: var(--v4-donetx, var(--v4-ink3));
   text-decoration: line-through;
+}
+.occ[data-tu-occ-status="skipped"] .titleInput {
+  color: var(--skip-txt);
+  text-decoration: none;
 }
 .occ[data-tu-occ-status="done"][data-tu-occ-part="true"] .titleInput {
   text-decoration: none;
@@ -654,3 +671,5 @@
 .itemMemoAsk button { min-height: 44px; padding: 0 10px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-pill, #f3f3f5); background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--v4-line, #dfdfe3); color: var(--v4-ink, #141417); font: inherit; font-size: 13px; }
 /* 간격 반복 부제 (S1): '↻ 2주마다 · 마지막 11/20' / '↻ 2주마다 · 원래 날짜' */
 .intervalSub { margin: -4px 0 4px; padding: 0 12px 0 44px; font-size: 12px; line-height: 16px; color: var(--v4-ink3); overflow-wrap: anywhere; }
+/* next14c 2차 D: '이번은 안 함' 보조 줄 ('매주 화·목·일 · 이번은 안 함') */
+.skipMeta { margin: -4px 0 4px; padding: 0 12px 0 44px; font-size: 12px; line-height: 16px; color: var(--skip-txt); overflow-wrap: anywhere; }
