@@ -18,8 +18,8 @@ export function D4Calendar({ value, pick }: { value: string; pick: (day: string)
   const last = endOfMonth(month), today = localToday();
   return <div className={d4.cal} role="group" aria-label="날짜 고르기">
     <div className={d4.calHead}><b>{month.slice(0, 4)}년 {Number(month.slice(5, 7))}월</b>
-      <button type="button" aria-label="이전 달" onClick={() => setMonth(addDays(month, -1).slice(0, 8) + '01')}>‹</button>
-      <button type="button" aria-label="다음 달" onClick={() => setMonth(addDays(last, 1))}>›</button></div>
+      <button type="button" aria-label="지난달 보기" onClick={() => setMonth(addDays(month, -1).slice(0, 8) + '01')}>‹</button>
+      <button type="button" aria-label="다음 달 보기" onClick={() => setMonth(addDays(last, 1))}>›</button></div>
     <div className={d4.calGrid}>
       {'월화수목금토일'.split('').map(w => <span key={w} className={d4.calWd}>{w}</span>)}
       {Array.from({ length: weekday(month) - 1 }, (_, i) => <span key={'s' + i} />)}

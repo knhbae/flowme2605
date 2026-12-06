@@ -14,13 +14,15 @@ export function sameDayMonthsOn(day: string, step: number): string {
   return first.slice(0, 8) + String(Math.min(Number(day.slice(8)), last)).padStart(2, '0');
 }
 
-/** 오늘 · 내일 · 다음 주 (same weekday, +7 days) · 다음 달 (same day next month, clamped). */
+/** 오늘 · 내일 · 다음 주 (same weekday, +7 days) · 한 달 뒤 (same day next month, clamped). next14d 5 (평가 3회 A): the
+ * month arrow beside it was also named '다음 달' and a press meant to page the calendar saved 1/1; the chip says how far it
+ * moves the date and the arrows say they only show another month (다음 달 보기 · 지난달 보기). */
 export function dateQuickChips(today: string): DateQuickChip[] {
   return [
     { key: 'today', label: '오늘', date: today },
     { key: 'tomorrow', label: '내일', date: addDays(today, 1) },
     { key: 'next-week', label: '다음 주', date: addDays(today, 7) },
-    { key: 'next-month', label: '다음 달', date: sameDayMonthsOn(today, 1) },
+    { key: 'next-month', label: '한 달 뒤', date: sameDayMonthsOn(today, 1) },
   ];
 }
 

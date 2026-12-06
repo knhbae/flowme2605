@@ -95,11 +95,11 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
     >
       <SheetHead title={isBucket ? monthTitle + '에 쓰기' : mode === 'pick' ? '날짜 고르기' : '날짜로 가기'} close={onClose} />
       <div className={v4.calHead}>
-        <button type="button" aria-label={isBucket ? '앞 달' : '이전 달'} onClick={() => setViewMonth(m => shiftMonth(m, -1))}>‹</button>
+        <button type="button" aria-label="지난달 보기" onClick={() => setViewMonth(m => shiftMonth(m, -1))}>‹</button>
         {isBucket ? <span>{monthTitle}</span>
           : <span><button type="button" className={ymTitleClass} data-dp-ym-title="" aria-expanded={ymOpen}
             aria-label={monthTitle + ', 해와 달 고르기'} onClick={() => setYmOpen(open => !open)}>{monthTitle} <span aria-hidden="true">▾</span></button></span>}
-        <button type="button" aria-label="다음 달" onClick={() => setViewMonth(m => shiftMonth(m, 1))}>›</button>
+        <button type="button" aria-label="다음 달 보기" onClick={() => setViewMonth(m => shiftMonth(m, 1))}>›</button>
       </div>
       {isBucket ? (
         <button

@@ -132,11 +132,11 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
       {startTomorrow && <button type="button" disabled={!!maxDay&&today>maxDay} onClick={()=>pick('day',today)}>오늘</button>}
       {preview && <DateQuickChips today={today} keys={['next-week','next-month']} maxDay={maxDay} value={!when||when.do_unit==='day'?value:null}
         onPick={day=>{setMonth(day.slice(0,7)+'-01');pick('day',day);}}/>}
-      <div className={styles.month}><button type="button" aria-label="지난달" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>
+      <div className={styles.month}><button type="button" aria-label="지난달 보기" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>
         {preview?<button type="button" data-dp-ym-title="" aria-expanded={ym} aria-label={month.slice(0,4)+'년 '+Number(month.slice(5,7))+'월, 해와 달 고르기'}
           onClick={()=>setYm(!ym)}>{month.slice(0,4)}년 {Number(month.slice(5,7))}월 <span aria-hidden="true">▾</span></button>
           :<span>{month.slice(0,4)}년 {Number(month.slice(5,7))}월</span>}
-        <button type="button" aria-label="다음 달" onClick={()=>setMonth(addDays(last,1))}>›</button></div>
+        <button type="button" aria-label="다음 달 보기" onClick={()=>setMonth(addDays(last,1))}>›</button></div>
       {preview && ym ? <YearMonthGrid month={month} today={today} onPick={next=>{setMonth(next);setYm(false);}}/> : <div className={styles.calendar}>
         {Array.from({length:weekday(month)-1},(_,i)=><span key={'space'+i}/>)}
         {Array.from({length:Number(last.slice(8))},(_,i)=>{

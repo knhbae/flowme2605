@@ -2,12 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { dateQuickChips, monthStart, sameDayMonthsOn, yearMonthTitle, yearRowStart } from './date-pick';
 
-test('빠른 칩: 오늘 · 내일 · 다음 주(같은 요일 +7) · 다음 달(같은 날, 말일로 맞춤)', () => {
+test('빠른 칩: 오늘 · 내일 · 다음 주(같은 요일 +7) · 한 달 뒤(같은 날, 말일로 맞춤)', () => {
   assert.deepEqual(dateQuickChips('2026-12-01'), [
     { key: 'today', label: '오늘', date: '2026-12-01' },
     { key: 'tomorrow', label: '내일', date: '2026-12-02' },
     { key: 'next-week', label: '다음 주', date: '2026-12-08' },
-    { key: 'next-month', label: '다음 달', date: '2027-01-01' },
+    { key: 'next-month', label: '한 달 뒤', date: '2027-01-01' },
   ]);
   assert.equal(dateQuickChips('2027-01-31')[3].date, '2027-02-28');
   assert.equal(dateQuickChips('2028-01-31')[3].date, '2028-02-29');

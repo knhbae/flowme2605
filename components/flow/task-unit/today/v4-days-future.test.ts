@@ -253,8 +253,8 @@ test('PhoneCalendarSheet: 빠른 칩(오늘/다음 주/다음 달/석 달 뒤), 
     onClose: () => {},
   }));
   assert.ok(bucketHtml.includes('data-v4-cal-sheet="bucket"'));
-  assert.ok(bucketHtml.includes('aria-label="앞 달"'));
-  assert.ok(bucketHtml.includes('aria-label="다음 달"'));
+  assert.ok(bucketHtml.includes('aria-label="지난달 보기"'));
+  assert.ok(bucketHtml.includes('aria-label="다음 달 보기"'));
   assert.ok(bucketHtml.includes('<span>12월</span>'));
   assert.ok(bucketHtml.includes('data-v4-cal-inmonth="2026-12-01" data-v4-cal-target="month/2026-12-01"'));
   assert.ok(bucketHtml.includes('+ 12월 안에 쓰기'));

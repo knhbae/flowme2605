@@ -56,6 +56,27 @@ test("PhoneCalendarSheet: 고르기·가기 시트의 달 머리는 '2027년 3�
   assert.ok(!bucket.includes('data-dp-ym-title') && bucket.includes('<span>12월</span>'));
 });
 
+test("next14d 5: 달을 넘기는 화살표는 '다음 달 보기·지난달 보기', 날짜를 바로 정하는 칩은 '한 달 뒤' — 같은 이름이 둘 없다", () => {
+  // 평가 3회 A: the chip and the arrow were both '다음 달', and a press meant to page the calendar saved 1/1.
+  const names = (html: string) => [...html.matchAll(/<button[^>]*?(?:aria-label="([^"]*)"[^>]*)?>([^<]*)/g)].map(m => m[1] || m[2]).filter(Boolean);
+  const chips = renderToStaticMarkup(<DateQuickChips today={TODAY} value={null} onPick={() => {}} keys={['next-week', 'next-month']} />);
+  assert.ok(chips.includes('data-dp-chip="next-month"') && chips.includes('>한 달 뒤<'));
+  assert.ok(!chips.includes('>다음 달<'));
+  const { D4Calendar } = req('./D4Parts') as typeof import('./D4Parts');
+  const cal = renderToStaticMarkup(<D4Calendar value={TODAY} pick={() => {}} />);
+  assert.ok(cal.includes('aria-label="지난달 보기"') && cal.includes('aria-label="다음 달 보기"'));
+  const base = { today: TODAY, hasDot: () => false, onConfirm: () => {}, onClose: () => {} };
+  for (const mode of ['pick', 'jump', 'bucket'] as const) {
+    const html = renderToStaticMarkup(<PhoneCalendarSheet {...base} initial="2026-12-04" mode={mode} onWriteMonth={() => {}} />);
+    assert.ok(html.includes('aria-label="지난달 보기"') && html.includes('aria-label="다음 달 보기"'), mode);
+    const list = names(html);
+    assert.equal(list.length, new Set(list).size, mode + ': every button has its own name');
+  }
+  const src = fs.readFileSync(path.join(__dirname, '../line/DateSheet.tsx'), 'utf8');
+  assert.ok(src.includes('aria-label="지난달 보기"') && src.includes('aria-label="다음 달 보기"'));
+  assert.ok(!src.includes('aria-label="다음 달"'));
+});
+
 test('DateSheet: 미리보기에서만 해·달 버튼과 다음 주·다음 달 칩, 둘 다 v4 parts에서 (첫 화면 크기 그대로)', () => {
   const src = fs.readFileSync(path.join(__dirname, '../line/DateSheet.tsx'), 'utf8');
   assert.ok(src.includes("const YearMonthGrid = v4Part('YearMonthGrid');") && src.includes("const DateQuickChips = v4Part('DateQuickChips');"));
