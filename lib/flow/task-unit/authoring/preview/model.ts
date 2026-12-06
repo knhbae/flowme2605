@@ -280,7 +280,7 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
       } else {
         perWeek = true;
         dayless = true;
-        dates = periodWeekStarts(w.start, w.end);
+        dates = w.open ? w.chunks.map((chunk) => mondayOf(chunk.start)) : periodWeekStarts(w.start, w.end);
         if (dates.length) period = { start: dates[0], end: addDays(dates[0], 6) };
         dateText = repeatLine(w, null, null);
         if (dates.length > 1) rrule = 'FREQ=WEEKLY' + (w.open ? '' : ';COUNT=' + dates.length);

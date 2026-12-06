@@ -55,7 +55,7 @@
 // as gaps; row ids never leave (step ids are 'step-N'); links resolve inside this folder only, so no other folder's
 // words go out; memo · 장소 · 비용 · 링크 go only when their switch is on and the row's value is not turned off. Your
 // folder is never written: this returns new values only.
-import { daysBetween, isTuDate, periodEnd } from '../compute/dates';
+import { daysBetween, isTuDate, periodEnd, startOfWeek } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
 import { compareOrder } from '../model/sort-key';
 import type { TuRepeatRule } from '../model/stage3';
@@ -613,7 +613,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
         out.count = null;
       } else {
         if (row.date && !lunar) {
-          if (timing && !row.period && timing.when.unit === 'monthday' && timing.when.offset !== 0 &&
+          if (r?.rule.freq === 'weekly' && r.rule.period_only && r.ends.kind === 'none') {
+            out.when = { unit: 'week', offset: daysBetween(startOfWeek(basisDate), startOfWeek(row.date)) / 7 };
+          } else if (timing && !row.period && timing.when.unit === 'monthday' && timing.when.offset !== 0 &&
             stepDate({ when: timing.when }, basisDate) === row.date) {
             out.when = { ...timing.when };
           } else {

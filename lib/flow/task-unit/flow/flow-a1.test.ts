@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildPlanView } from '../authoring/plan-view';
+import { buildPreviewModel } from '../authoring/preview/model';
 import { isPlanSource, originSteps, planSendOrigin, type PlanSource } from '../authoring/plan-source';
 import { planToFlowDraft } from '../authoring/to-flow-draft';
 import { newBatchId, newCmdId, newDeviceId } from '../model/ids';
@@ -93,13 +94,16 @@ test('flow-a1 #1 F3: a series with no length written goes in, out and back with 
   // 내 달력에 넣기: both series with no end.
   assert.deepEqual(a.snap.repeats.map((r) => [r.title, r.start_date, r.ends]).sort(), [
     ['단어 20개', '2026-12-01', { kind: 'none' }],
-    ['헬스 3분할', '2026-12-01', { kind: 'none' }],
+    ['헬스 3분할', '2026-11-30', { kind: 'none' }],
   ]);
 
   // Flow 보내기 from this device (plan source: 시작하는 날) and from another device (no source: 날짜 없이).
   const here = send(a, planSendOrigin(a.source));
   assert.deepEqual(here.draft.anchors, [{ key: 'm1', label: '시작하는 날' }]);
-  for (const st of here.draft.steps) assert.deepEqual([st.when, st.repeat?.untilOffset, st.repeat?.count], [{ unit: 'day', offset: 0 }, null, null], st.title);
+  for (const st of here.draft.steps) {
+    const unit = st.repeat?.rule.period_only ? 'week' : 'day';
+    assert.deepEqual([st.when, st.repeat?.untilOffset, st.repeat?.count], [{ unit, offset: 0 }, null, null], st.title);
+  }
   const elsewhere = send(a, null);
   assert.equal(elsewhere.basis, 'none');
   for (const st of elsewhere.draft.steps) assert.deepEqual([st.when.unit, st.repeat?.untilOffset, st.repeat?.count], ['none', null, null], st.title);
@@ -116,6 +120,31 @@ test('flow-a1 #1 F3: a series with no length written goes in, out and back with 
     ['단어 20개', TODAY, { kind: 'none' }],
     ['헬스 3분할', TODAY, { kind: 'none' }],
   ]);
+});
+
+test('open 주 4회 starts in the anchor week across weekdays; a written four-week span keeps its original weeks', () => {
+  for (const anchor of ['2026-12-01', '2026-12-04', '2026-12-06']) {
+    const a = author(F3, anchor, anchor);
+    const gym = a.snap.repeats.find((r) => r.title === '헬스 3분할')!;
+    const item = buildPreviewModel(a.view, anchor).items.find((t) => t.title === gym.title)!;
+    assert.equal(item.dates[0], '2026-11-30');
+    assert.deepEqual(runsThrough(gym, '2026-11-30', '2026-12-13'), ['2026-11-30', '2026-12-07']);
+    const sent = send(a, planSendOrigin(a.source));
+    for (const [start, today, monday] of [
+      ['2026-12-15', '2026-12-18', '2026-12-14'], ['2026-12-20', '2026-12-15', '2026-12-14'],
+      ['2026-12-15', '2026-12-27', '2026-12-21'],
+    ]) {
+      const got = receive(sent.draft, start, today).repeats.find((r) => r.title === gym.title)!;
+      assert.deepEqual([got.start_date, got.ends], [monday, { kind: 'none' }]);
+      assert.deepEqual(runsThrough(got, monday, addDays(monday, 13)), [monday, addDays(monday, 7)]);
+    }
+  }
+  const finite = author('헬스 4주\n기준 날: 시작하는 날\n헬스\n  주 4회 운동', '2026-12-04', '2026-12-04');
+  const sent = send(finite, planSendOrigin(finite.source));
+  const [step] = sent.draft.steps;
+  assert.deepEqual([step.when, step.repeat?.untilOffset], [{ unit: 'day', offset: 0 }, { months: 0, days: 27 }]);
+  const [taken] = receive(sent.draft, '2026-12-18', '2026-12-18').repeats;
+  assert.deepEqual([taken.start_date, taken.ends], ['2026-12-21', { kind: 'count', count: 4 }]);
 });
 
 // ───────── 2. 해마다 한 번 / 한 번뿐인 입학 (F5) ─────────

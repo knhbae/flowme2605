@@ -228,7 +228,9 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
         // 12/1 flow-dates r5: its span (first and last day, each in the unit it was said in), not a count of weeks: the weeks
         // come from the span where the Flow is taken (flow/projection weekSpan), since a month or a mid-week span holds
         // another number of weeks from another date.
-        when = { unit: 'day', offset: daysBetween(base, w.start) };
+        when = w.open
+          ? { unit: 'week', offset: daysBetween(startOfWeek(base), startOfWeek(w.start)) / 7 }
+          : { unit: 'day', offset: daysBetween(base, w.start) };
         repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: w.open ? null : daysBetween(base, w.end), count: null };
         notes.unshift('주 ' + w.count + '회');
         // 기록 종류 v3: the count is the occurrence's goal (이번 주 0/N회, plan-view); the note stays for an app without it.
