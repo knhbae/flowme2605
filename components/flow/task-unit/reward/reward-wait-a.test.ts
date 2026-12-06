@@ -353,7 +353,7 @@ test('next14c r2 #2a: 두 폴더를 오프라인에서 체크한 뒤 함께 확�
     await store.setDone(tB, true, TODAY);
     await store.flush();
     t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
-    assert.deepEqual(emitted, [], '오프라인 대기 중에는 발자국 0건');
+    assert.equal(emitted.length, 0, '오프라인 대기 중에는 발자국 0건');
     assert.equal(readFootprintShownToday(storage, owner, TODAY).size, 0);
 
     // 온라인 복구 -> 둘 다 서버 확정 -> 발자국 2건 모두 방출 + 표시 이력 2폴더 + D4Snackbar에 두 줄 모두 표시

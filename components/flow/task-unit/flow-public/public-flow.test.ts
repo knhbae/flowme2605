@@ -160,5 +160,5 @@ test('repeat import suggests a fresh folder name and an anchor that actually con
 test('next14c r2 #1: 400 invalid reply from an older handler shows failure copy and never claims anything was saved',()=>{
   const msg=importErrorText(Error('invalid'));
   assert.match(msg,/가져오지 못했어요/);
-  assert.throws(()=>importReceipt({epoch:1,imports:[],folderNames:[],dayCounts:{}} as FlowState,flow));
+  assert.throws(()=>importReceipt({epoch:1,cursor:0,flows:[],imports:[],folderNames:[],dayCounts:{}},flow));
 });
