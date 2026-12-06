@@ -15,7 +15,9 @@ type Item={id:string;goal:TuGoal|null;title:string;unit:FlowStep['when']['unit']
 /** The words a step carries besides its title and dates (shareable: they come from a Flow or a plan's own text). */
 export type StepWords=Pick<FlowStep,'description'|'completion'|'sourceUrl'|'caution'>;
 /** A step as it went into a folder: its words and its timing (its due and last repeat day too, when known). */
-export type OriginStep=StepWords&Pick<FlowStep,'when'>&{dueOffset?:FlowStep['dueOffset'];repeat?:{untilOffset:FlowStep['dueOffset']}|null};
+export type OriginStep=StepWords&Pick<FlowStep,'when'>&{dueOffset?:FlowStep['dueOffset'];repeat?:{untilOffset:FlowStep['dueOffset']}|null;
+  /** flow-a1 (12/7): words of a plan's step that go out with it by default (authoring/to-flow-draft PlanImport.shared). */
+  shared?:string};
 /**
  * 12/1 flow-dates: where a folder came from, so 'Flow로 만들기' keeps what it counted from. anchor and date: the Flow's or
  * the plan's own (대회 날 · 생일 · 이사 날), not the folder's first or last task. steps: by task or repeat id, the step it was
@@ -23,7 +25,9 @@ export type OriginStep=StepWords&Pick<FlowStep,'when'>&{dueOffset?:FlowStep['due
  * 만들기 on this device (authoring/plan-source planOrigin; the k-th task of a title is the k-th step of it). Their
  * words (설명, 주의, 완료 기준, 출처) go into the draft; a task's own memo never does (it is private).
  */
-export type FolderOrigin={anchor:'first'|'last';date:string|null;label?:string|null;steps?:ReadonlyMap<string,OriginStep>;byTitle?:ReadonlyMap<string,readonly OriginStep[]>};
+export type FolderOrigin={anchor:'first'|'last';date:string|null;label?:string|null;steps?:ReadonlyMap<string,OriginStep>;byTitle?:ReadonlyMap<string,readonly OriginStep[]>;
+  /** flow-a1 #2 (12/7): put in from a 매년 달력 plan: its days are calendar days, never counted from one date. */
+  calendar?:boolean};
 
 /** The Flow a folder was taken from (not undone): its anchor, date and the step behind each task and repeat. */
 export function importOrigin(imports:readonly FlowImport[],folderId:string):FolderOrigin|null{

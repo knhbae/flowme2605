@@ -52,6 +52,8 @@ test('dates survive the trip: each step lands on the day, week, month or start t
       const { step, date } = placed[i];
       const w = t.when;
       if (w.kind === 'day') assert.equal(date, w.date, item.id + ' ' + t.title);
+      // flow-a1 #2: a 매년 달력 span repeats every year from its first day, or from today when it is already under way.
+      else if (w.kind === 'range' && step.repeat?.rule.freq === 'yearly') assert.equal(date, w.start < TODAY && TODAY <= w.end ? TODAY : w.start, item.id + ' ' + t.title);
       else if (w.kind === 'range' && step.when.unit === 'day') assert.equal(date, w.start, item.id + ' ' + t.title);
       else if (w.kind === 'range' && step.when.unit === 'month') assert.equal(date, w.start, item.id + ' ' + t.title);
       else if (w.kind === 'range' && step.when.unit === 'monthday') assert.equal(date, w.start, item.id + ' ' + t.title);
@@ -115,17 +117,26 @@ test('a written plan: phase date, repeat with days, details, due and time', () =
   assert.deepEqual(rows.repeats[0].ends, { kind: 'until', date: '2026-12-13' });
 });
 
-test('순서만 and 매년: no date, or the coming months from the earliest task', () => {
+test('순서만 and 매년: no date, or a yearly repeat on each task\'s day of the year', () => {
   const move = importRows(byId('v6-move').text);
   assert.equal(move.out.choice.anchor, null);
   assert.ok(move.out.draft.steps.every((s) => s.when.unit === 'none' && s.time === null));
   assert.equal(move.rows.tasks.filter((t) => !t.parent_id).length, 7);
+  // flow-a1 #2: 매년 달력 tasks repeat every year (no "올해 한 번만", no "다시 가져오기"); the month goes in the description.
   const car = importRows(byId('C-21').text);
   assert.equal(car.out.draft.anchor, 'first');
   assert.equal(car.out.choice.anchor, '2026-11-01');
-  const months = car.rows.tasks.filter((t) => !t.parent_id).map((t) => [t.do_unit, t.do_date]);
-  assert.ok(months.every(([unit, date]) => unit === 'month' && String(date) >= '2026-11-01'));
-  assert.ok(car.out.lossy.some((l) => /다시 가져오기/.test(l)));
+  assert.equal(car.rows.tasks.filter((t) => !t.parent_id).length, 0);
+  assert.equal(car.rows.repeats.length, 8);
+  assert.ok(car.rows.repeats.every((r) => r.rule.freq === 'yearly' && r.ends.kind === 'none' && r.start_date >= TODAY));
+  const battery = car.rows.repeats.find((r) => r.title === '배터리·부동액·워셔액 점검하기')!;
+  // 11월 is under way on 11/23: it starts today and comes back every 11월 23일.
+  assert.equal(battery.start_date, TODAY);
+  assert.deepEqual([battery.rule.month, battery.rule.month_day], [11, 23]);
+  const wiper = car.rows.repeats.find((r) => r.title === '와이퍼 상태 확인하고 교체하기')!;
+  assert.equal(wiper.start_date, '2027-06-01');
+  assert.ok(car.out.draft.steps.every((s) => /(^|\n)\d+월 중$/.test(s.description)));
+  assert.ok(!car.out.lossy.some((l) => /다시 가져오기|올해 한 번만/.test(l)));
 });
 
 test('optional items left off stay out of the import; turned on they come in', () => {

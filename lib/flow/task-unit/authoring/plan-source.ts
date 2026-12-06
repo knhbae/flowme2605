@@ -107,8 +107,11 @@ export function planOrigin(source: PlanSource | null): FolderOrigin | null {
     if (list) list.push(step); else byTitle.set(title, [step]);
   });
   const label = source.anchorLabel?.trim() || planAnchorName(source.text) || null;
-  return { anchor: source.anchor, date: source.anchorDate, ...(label ? { label } : {}), byTitle };
+  return { anchor: source.anchor, date: source.anchorDate, ...(label ? { label } : {}), byTitle, ...(CALENDAR_PLAN_RE.test(source.text) ? { calendar: true } : {}) };
 }
+
+/** A 매년 달력 plan's 기준 line (authoring/flow-text ANCHOR_CALENDAR_RE, read here without loading the parser). */
+const CALENDAR_PLAN_RE = /^[ \t]*(?:기준\s*[:：]\s*)?매년\s*달력(?:\s*[:：]\s*\d{4}년?)?[ \t]*$/m;
 
 export type PlanSourceBox = {
   get(folderId: string): PlanSource | null;

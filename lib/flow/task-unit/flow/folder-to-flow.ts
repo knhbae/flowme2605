@@ -475,8 +475,10 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   const taskRows = rows.filter(r => !r.repeat);
   const hasTaskDates = taskRows.some(r => r.date || r.due);
   const hasOriginRepeatDates = !hasTaskDates && hasDatedOrigin && rows.some(r => !!r.repeat && !!r.date);
+  // flow-a1 #2 (12/7): a folder put in from a 매년 달력 plan counts from no date: its days go as calendar days (below).
+  const calendarOrigin = !!effectiveOrigin?.calendar;
   const shape: FlowSendShape = !rows.length ? 'empty' : anchors.length ? 'milestones'
-    : (hasTaskDates || hasOriginRepeatDates) ? 'dates' : 'undated';
+    : calendarOrigin ? 'undated' : (hasTaskDates || hasOriginRepeatDates) ? 'dates' : 'undated';
   const originBasis: FlowSendBasis | null = hasDatedOrigin ? effectiveOrigin!.anchor : null;
   const suggestedBasis: FlowSendBasis | null = shape === 'dates' ? (originBasis ?? 'first') : shape === 'undated' ? 'none' : null;
   const basis: FlowSendBasis | null = shape === 'dates'
@@ -570,6 +572,13 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const r = row.repeat, lunar = r?.rule.calendar === 'lunar';
     if (row.period && row.date && basis !== 'none') issue('period-as-day', row.key);
     if (basis === 'none') {
+      // flow-a1 #2: in a 매년 달력 folder a day goes as that month and day ('fixed', the coming one where it is taken); a
+      // yearly rule needs none (it holds its own month and day, from the day it is taken).
+      if (calendarOrigin && !lunar && !(r && r.rule.freq === 'yearly' && !r.rule.interval)) {
+        if (row.date) out.when = { unit: 'fixed', offset: 0, date: md(row.date) };
+        if (row.due && !r) out.dueDate = md(row.due);
+        out.kind = out.when.unit === 'fixed' || out.dueDate ? 'fixed' : 'none';
+      }
       if (r) out.count = countOf(r);
       return out;
     }

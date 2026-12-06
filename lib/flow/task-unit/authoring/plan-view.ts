@@ -109,6 +109,8 @@ export type PlanView = {
   mixedPhaseDates: boolean;
   /** Every dated phase has its own date and nothing uses the plan's date (각 단계의 시험일 기준으로 계산돼요). */
   onlyPhaseDates: boolean;
+  /** flow-a1 (12/7): the day the view was built for (settings.today): a 매년 month already under way starts its series then. */
+  today?: string;
 };
 
 const FIELD_LABELS: Record<FlowFieldKey, string> = {
@@ -410,5 +412,6 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
     phases, loose, choiceGroups, taskCount, includedCount,
     entryCount: kind === 'none' ? includedCount : entryCount,
     undatedCount, mixedPhaseDates: hasPhaseDates && usesPlanDate, onlyPhaseDates: hasPhaseDates && !usesPlanDate,
+    today: settings.today,
   };
 }

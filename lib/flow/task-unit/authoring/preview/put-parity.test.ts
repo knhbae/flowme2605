@@ -18,7 +18,8 @@ import { addDays } from '../plan-dates';
 const TODAY = '2026-11-24';
 const items = catalog as unknown as { id: string; text: string }[];
 
-type Stored = { title: string; dates: string[]; spanEnd: string | null; due: string | null };
+/** yearly: a 매년 달력 task, stored as a yearly repeat (flow-a1 #2): its first day is the preview's day, or a day of its span. */
+type Stored = { title: string; dates: string[]; spanEnd: string | null; due: string | null; yearly?: boolean };
 
 function stored(text: string, anchorDate: string | null, today = TODAY, past: Record<string, { action: 'today' | 'date' | 'done' | 'omit'; day?: string }> = {}) {
   const view = buildPlanView(text, { today, anchorDate, on: [], picks: {} });
@@ -31,7 +32,8 @@ function stored(text: string, anchorDate: string | null, today = TODAY, past: Re
       const r = o.row;
       const until = r.ends.kind === 'until' ? r.ends.date : addDays(r.start_date, 800);
       const dates = occurrencesBetween({ rule: r.rule, start_date: r.start_date, ends: r.ends, stopped_on: null, deleted_at: null }, r.start_date, until);
-      out.push({ title: r.title, dates, spanEnd: r.rule.period_only && dates.length ? addDays(dates[dates.length - 1], 6) : null, due: null });
+      out.push({ title: r.title, dates, spanEnd: r.rule.period_only && dates.length ? addDays(dates[dates.length - 1], 6) : null, due: null,
+        ...(r.rule.freq === 'yearly' ? { yearly: true } : {}) });
     } else if (o.kind === 'task.put' && !o.row.parent_id) {
       const t = o.row;
       const spanEnd = t.do_date && t.do_unit === 'week' ? addDays(t.do_date, 6)
@@ -48,6 +50,12 @@ function differences(model: PreviewModel, out: Stored[]) {
   model.items.forEach((it, i) => {
     const s = out[i];
     assert.equal(s.title, it.title);
+    if (s.yearly) {
+      const first = s.dates[0], again = s.dates[1];
+      const fits = it.period ? !!first && first >= it.period.start && first <= it.period.end : it.dates.length === 1 && it.dates[0] === first;
+      if (!fits || !again || again !== String(Number(first.slice(0, 4)) + 1) + first.slice(4)) diffs.push(it.title + ': preview ' + it.dates.join(',') + ' / stored yearly ' + s.dates.join(','));
+      return;
+    }
     if (JSON.stringify(it.dates) !== JSON.stringify(s.dates)) diffs.push(it.title + ': preview ' + it.dates.join(',') + ' / stored ' + s.dates.join(','));
     const spans = model.occurrences.filter((o) => o.item === it && o.period);
     if (s.spanEnd && (!spans.length || spans[spans.length - 1].end !== s.spanEnd)) diffs.push(it.title + ': span end ' + spans.at(-1)?.end + ' / stored ' + s.spanEnd);

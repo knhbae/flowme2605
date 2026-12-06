@@ -81,7 +81,8 @@ function check(label: string, text: string, anchorDate: string | null, today: st
     if (o.kind === 'repeat.put') {
       const dates = expand(o.row);
       assert.ok(dates.length >= 1, label + ': every stored repeat has a day');
-      stored += dates.length;
+      // flow-a1 #2: a 매년 달력 task is a yearly repeat with no end; the sheet counts this year's entry.
+      stored += o.row.rule.freq === 'yearly' ? 1 : dates.length;
       repeats.push(o.row);
     } else if (o.kind === 'task.put' && !o.row.parent_id) {
       if (o.row.do_date) stored += 1; // a task with no day is not a calendar entry (순서만, 날짜 없음)
@@ -119,8 +120,15 @@ function check(label: string, text: string, anchorDate: string | null, today: st
     const it = pv.model.items[i];
     const c = pv.request.choice.past[step.id];
     if (c?.action === 'omit') return;
-    const got = step.repeat ? expand(repeats[ri++]) : [roots[ti++].do_date].filter((d): d is string => d !== null);
     const name = label + ' ' + step.title;
+    if (step.repeat?.rule.freq === 'yearly') {
+      const first = expand(repeats[ri++])[0];
+      const fits = it.period ? first >= it.period.start && first <= it.period.end : it.dates[0] === first;
+      assert.ok(fits, name + ': the yearly series starts on the preview day ' + first);
+      assert.equal(1, pv.entries.get(it.lineIndex) ?? -1, name + ': the sheet counts this year\'s entry');
+      return;
+    }
+    const got = step.repeat ? expand(repeats[ri++]) : [roots[ti++].do_date].filter((d): d is string => d !== null);
     const moved = pastIds.has(step.id) && !keep.has(step.id) && c?.action !== 'done' &&
       (c !== undefined || stepPlacement(step, pv.request.choice.anchor, today).past);
     if (!moved) assert.deepEqual(got, step.repeat ? it.dates : it.dates.slice(0, 1), name + ': stored days = preview days');

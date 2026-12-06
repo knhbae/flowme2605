@@ -119,6 +119,47 @@ test('flow-a1 #1 F3: a series with no length written goes in, out and back with 
   ]);
 });
 
+// ───────── 2. 해마다 한 번 (F5-1 집 관리; F5-2 입학 months go yearly too, see the report) ─────────
+const F5 = '계절별 집 관리 / 초등 입학 준비\n매년 달력\n5월 · 냉방 준비\n  에어컨 점검\n7~8월 · 냉방 중\n  필터 청소\n    반복: 14일마다\n10월 · 난방 준비\n  보일러 시험 가동\n12월 · 겨울과 입학 준비\n  동파 대비\n  취학통지서 확인\n1월 · 입학 준비\n  예비소집\n2월 · 입학 준비\n  준비물·예방접종 확인\n3월 · 입학\n  [선택] 입학식 뒤 돌봄 신청';
+
+const firstOn = (r: Parameters<typeof runsThrough>[0], from: string) => runsThrough(r, from, '2099-12-31')[0] ?? null;
+
+test('flow-a1 #2 F5: a 매년 달력 month or day is a yearly repeat from author to receiver, from the day it is taken', () => {
+  const a = author(F5, null);
+  const yearly = (title: string) => a.imp.draft.steps.find((s) => s.title === title)!;
+  assert.deepEqual(yearly('에어컨 점검').repeat, { rule: { freq: 'yearly', month: 5, month_day: 1 }, untilOffset: null, count: null });
+  assert.deepEqual(yearly('보일러 시험 가동').repeat?.rule, { freq: 'yearly', month: 10, month_day: 1 });
+  assert.deepEqual(yearly('동파 대비').repeat?.rule, { freq: 'yearly', month: 12, month_day: 1 });
+  assert.match(yearly('에어컨 점검').description, /^5월 중$/m);
+  assert.equal(a.imp.shared?.[yearly('에어컨 점검').id], '5월 중');
+  assert.ok(!a.imp.lossy.some((l) => l.includes('올해 한 번만')));
+  // 내 달력에 넣기: from the coming one, every year.
+  const put = new Map(a.snap.repeats.map((r) => [r.title, r]));
+  assert.deepEqual([put.get('에어컨 점검')!.start_date, put.get('에어컨 점검')!.ends], ['2027-05-01', { kind: 'none' }]);
+  assert.deepEqual(runsThrough(put.get('에어컨 점검')!, '2027-01-01', '2029-12-31'), ['2027-05-01', '2028-05-01', '2029-05-01']);
+  assert.equal(firstOn(put.get('동파 대비')!, TODAY), '2026-12-01');
+
+  // Flow 보내기 (this device: 매년 달력 source): no date to count from; each yearly rule goes as it is.
+  const sent = send(a, planOrigin(a.source));
+  assert.equal(sent.shape, 'undated');
+  assert.equal(sent.draft.anchors, undefined);
+  const step = (title: string) => sent.draft.steps.find((s) => s.title === title)!;
+  for (const title of ['에어컨 점검', '보일러 시험 가동', '동파 대비', '취학통지서 확인', '예비소집', '준비물·예방접종 확인']) {
+    assert.equal(step(title).when.unit, 'none', title);
+    assert.equal(step(title).repeat?.rule.freq, 'yearly', title);
+    assert.deepEqual([step(title).repeat?.untilOffset, step(title).repeat?.count], [null, null], title);
+  }
+  // 가져오기 on 12/1 and on 6/10: each lands on its own month, again the next year.
+  for (const today of ['2026-12-01', '2027-06-10']) {
+    const got = new Map(receive(sent.draft, null, today).repeats.map((r) => [r.title, r]));
+    const next = (title: string) => firstOn(got.get(title)!, today);
+    assert.equal(next('에어컨 점검'), today === TODAY ? '2027-05-01' : '2028-05-01', today);
+    assert.equal(next('보일러 시험 가동'), '2027-10-01', today);
+    assert.equal(next('동파 대비'), today === TODAY ? '2026-12-01' : '2027-12-01', today);
+    assert.equal(runsThrough(got.get('예비소집')!, '2028-01-01', '2028-12-31').length, 1, today);
+  }
+});
+
 test('flow-a1 #1: a length written anywhere still ends the series there (반복 "· 6주", the plan name, a phase span)', () => {
   const six = author('어학 매일\n기준 날: 시작하는 날\n어학\n  단어 20개\n    반복: 매일 · 6주', '2026-12-01');
   assert.deepEqual(six.imp.draft.steps[0].repeat, { rule: { freq: 'daily' }, untilOffset: { months: 0, days: 41 }, count: null });

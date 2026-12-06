@@ -10,7 +10,8 @@
  * Mapping (each choice listed in `lossy` when it is not exact):
  * - 정해진 날 plan → anchor 'last' at the plan's date ('first' when every step is on or after it, 12/1: 아이 생일); 반복 plan →
  *   'first' at its start day; 순서만 → no date (anchor null);
- *   매년 → 'first' at the coming occurrence of the earliest task (FlowMe's 다시 가져오기 brings next year's).
+ *   매년 → 'first' at the coming occurrence of the earliest task; flow-a1 #2 (12/7): each of its tasks is a yearly repeat
+ *   on its first day (매년 5월 → every 5월 1일, "5월 중" in its words), no longer this year's only.
  * - "N개월 뒤/전" on a task, or a "N개월 뒤" phase → {monthday, N} (the plan date's own day N months on, 12/1);
  * - one day → {day, offset}; a span → its first day with the last day as the due date (12/1 r5: a span that happens to be a
  *   Monday–Sunday week or a whole month from this date is still days, since from another date it is not; a whole month
@@ -38,11 +39,15 @@ export type PlanImport = {
   lossy: string[];
   /** Steps that keep their own day even when it is over (계획 시작을 이번 주로; flow/plan-ops PlanPut.keep). */
   keep?: string[];
+  /**
+   * flow-a1 (12/7): by step id, words the plan adds that go out with the step by default when its folder is sent as a Flow
+   * ("7~8월 중": what a yearly or seasonal rule cannot hold). They are also in the step's description; the plan source keeps
+   * them (authoring/plan-source OriginStep.shared) since a folder's memo never goes by default.
+   */
+  shared?: Record<string, string>;
 };
 
 const startOfWeek = (date: string) => addDays(date, 1 - isoWeekday(date));
-const monthDiff = (from: string, to: string) =>
-  (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
 const oneLine = (s: string, max: number) => s.replace(/\s*[\r\n]+\s*/g, ' ').trim().slice(0, max);
 const CLOCK_RE = /(?:^|\D)([01]?\d|2[0-3]):([0-5]\d)/;
 
@@ -106,8 +111,15 @@ function monthSpan(phase: ViewPhase | null, source: FlowTask | undefined, base: 
   return { start: { months: -t.from, days: 0 }, end: null, first: false };
 }
 
+/** "5월", "7~8월": the calendar months a span covers. */
+function monthWords(start: string, end: string): string {
+  const a = Number(start.slice(5, 7)), b = Number(end.slice(5, 7));
+  return a === b ? a + '월' : a + '~' + b + '월';
+}
+
+/** `shared`: the step's words that go public with it by default (PlanImport.shared). */
 function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefined, base: string | null, view: PlanView,
-  index: number, lossy: string[]): FlowStep {
+  index: number, lossy: string[], shared: string[]): FlowStep {
   const title = oneLine(t.title || t.name || '(이름 없음)', 2000);
   const notes: string[] = [];
   if (phase?.title) notes.push('단계 · ' + phase.title);
@@ -146,13 +158,24 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
     for (let i = notes.length - 1; i >= 0; i--) if (/^(?:시각|알림): /.test(notes[i])) notes.splice(i, 1);
   }
   if (base) {
-    if (w.kind === 'day') when = { unit: 'day', offset: daysBetween(base, w.date) };
-    else if (w.kind === 'range') {
-      if (view.kind === 'calendar' && isWholeMonth(w.start, w.end)) when = { unit: 'month', offset: monthDiff(base, w.start) };
-      else {
-        when = { unit: 'day', offset: daysBetween(base, w.start) };
-        if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
+    if (view.kind === 'calendar' && (w.kind === 'day' || w.kind === 'range')) {
+      // flow-a1 #2 (12/7): a 매년 달력 task is a yearly repeat on its first day, from the coming one: 매년 11월 20일 → that day;
+      // a month or months (5월 · 7~8월) → the 1st of the first month, with "5월 중" / "7~8월 중" in its words for the rest. A
+      // month already under way (11월 on 11/24) starts that day, so this year's still comes (then every 11/24).
+      const today = view.today;
+      const first = w.kind === 'day' ? w.date : today && w.start < today && today <= w.end ? today : w.start;
+      when = { unit: 'day', offset: daysBetween(base, first) };
+      repeat = { rule: { freq: 'yearly', month: Number(first.slice(5, 7)), month_day: Number(first.slice(8, 10)) }, untilOffset: null, count: null };
+      if (w.kind === 'range' && w.start !== w.end) {
+        const words = monthWords(w.start, w.end) + ' 중';
+        notes.push(words);
+        shared.push(words);
+        lossy.push(`"${title}": 매년 ${Number(first.slice(5, 7))}월 ${Number(first.slice(8, 10))}일에 반복 (${words}은 설명으로)`);
       }
+    } else if (w.kind === 'day') when = { unit: 'day', offset: daysBetween(base, w.date) };
+    else if (w.kind === 'range') {
+      when = { unit: 'day', offset: daysBetween(base, w.start) };
+      if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
     } else if (w.kind === 'repeat') {
       const rule = repeatRule(source);
       // 12/1 r6: kept even with none of its days in the span from this date — from another date it may have some; where it
@@ -210,7 +233,6 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
     if (time && !notes.some((n) => n.startsWith('시각:'))) notes.push('시각: ' + timeValue);
     time = null;
   }
-  if (view.kind === 'calendar' && w.kind !== 'none') lossy.push('매년 하는 일은 올해 한 번만 들어가요 (다음 해는 다시 가져오기)');
   if (phase?.title) lossy.push(`단계 "${phase.title}"는 그 할 일들의 설명 첫 줄로`);
   return {
     id: 'step-' + (index + 1), title, description: notes.join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution, when, time,
@@ -238,9 +260,13 @@ export function planToFlowDraft(view: PlanView): PlanImport {
   const byLine = new Map(view.doc.tasks.map((t) => [t.lineIndex, t]));
   const lossy: string[] = [];
   const steps: FlowStep[] = [];
+  const shared: Record<string, string> = {};
   const push = (t: ViewTask, phase: ViewPhase | null) => {
     if (!t.included) return;
-    steps.push(stepFor(t, phase, byLine.get(t.lineIndex), base, view, steps.length, lossy));
+    const words: string[] = [];
+    const step = stepFor(t, phase, byLine.get(t.lineIndex), base, view, steps.length, lossy, words);
+    if (words.length) shared[step.id] = words.join('\n');
+    steps.push(step);
   };
   for (const t of view.loose) push(t, null);
   for (const phase of view.phases) if (phase.included) for (const t of phase.tasks) push(t, phase);
@@ -249,7 +275,8 @@ export function planToFlowDraft(view: PlanView): PlanImport {
     title: folderName, summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' },
     anchor: view.kind === 'date' && !countsForward(steps) ? 'last' : 'first', steps,
   };
-  return { draft, choice: { anchor: base, selected: steps.map((s) => s.id), past: {} }, folderName, lossy: [...new Set(lossy)] };
+  return { draft, choice: { anchor: base, selected: steps.map((s) => s.id), past: {} }, folderName, lossy: [...new Set(lossy)],
+    ...(Object.keys(shared).length ? { shared } : {}) };
 }
 
 export type PastStep = { id: string; title: string; date: string; repeat: boolean };
