@@ -9,15 +9,16 @@ import {useHeldNoteEditAccess} from './held-note-edit-access';
 /** 자세히·옮기기 v1 (10): what a held note is called — a day's 기록 for preview accounts, 메모 as before for the others. */
 const noteWord=(preview:boolean)=>preview?'기록':'메모';
 
-type Props={store:TuStore;command:TuHeldCommand;text:string;copy:(text:string)=>Promise<boolean>;oldest:boolean};
-type NoteConflictProps = Pick<Props,'store'|'command'|'text'> & {
+type Props={store:TuStore;command:TuHeldCommand;text:string;copy:(text:string)=>Promise<boolean>;oldest:boolean;
+  onDraftChange?:(cmdId:string,text:string|null)=>void};
+type NoteConflictProps = Pick<Props,'store'|'command'|'text'|'onDraftChange'> & {
   op:Extract<NoteOp,{kind:'note.put'|'note.delete'}>;
   locked:boolean;
   setSaving:(saving:boolean)=>void;
   access:ReturnType<typeof useHeldNoteEditAccess>;
 };
 
-function NoteConflict({store,command,op,text,locked,setSaving,access}:NoteConflictProps){
+function NoteConflict({store,command,op,text,locked,setSaving,access,onDraftChange}:NoteConflictProps){
   const w=noteWord(usePreview());
   const read=()=>JSON.stringify(store.getSavedNote(op.target,op.id,op.day));
   const saved=JSON.parse(useSyncExternalStore(store.subscribe,read,read)) as ReturnType<TuStore['getSavedNote']>;
@@ -37,6 +38,7 @@ function NoteConflict({store,command,op,text,locked,setSaving,access}:NoteConfli
     setSaving(true);setEdit(null);setMessage('');
     try {
       await store.resolveHeldNote(command.cmdId,{expected:draft.expected,text:next,confirmed:confirm});
+      onDraftChange?.(command.cmdId,null);
       access.finish();
     } catch (error) {
       if(error instanceof Error && error.message==='pending-note')access.finish();
@@ -61,7 +63,11 @@ function NoteConflict({store,command,op,text,locked,setSaving,access}:NoteConfli
       <p className={styles.heldSource}>{text||w+' 지우기'}</p>
     </div>
     {!locked && !command.previousEpoch && !store.readOnly && (edit ? <div className={styles.heldEdit}>
-      <label>저장할 {w} <textarea value={edit.text} onChange={e=>setEdit({...edit,text:e.target.value})}/></label>
+      <label>저장할 {w} <textarea value={edit.text} onChange={e=>{
+        const value=e.target.value;
+        setEdit({...edit,text:value});
+        onDraftChange?.(command.cmdId,value && value!==text ? value : null);
+      }}/></label>
       {!valid && <p role="status">한 줄에 300자까지 저장할 수 있어요.</p>}
       <div className={styles.heldActions}>
         {changed && <button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" onClick={()=>setEdit({...edit,expected:saved.expected})}>새로 저장된 {w} 확인</button>}
@@ -74,7 +80,7 @@ function NoteConflict({store,command,op,text,locked,setSaving,access}:NoteConfli
   </>;
 }
 
-export default function HeldNoteRecovery({store,command,text,copy,oldest}:Props){
+export default function HeldNoteRecovery({store,command,text,copy,oldest,onDraftChange}:Props){
   const op=command.ops[0];
   const w=noteWord(usePreview());
   const access=useHeldNoteEditAccess(store,command);
@@ -90,7 +96,10 @@ export default function HeldNoteRecovery({store,command,text,copy,oldest}:Props)
     if(locked)return;
     try {
       await access.run(async()=>{
-        if(window.confirm('이 기기에 보관한 변경을 정리할까요?'))await store.discardHeld(command.cmdId,copied?text:undefined);
+        if(window.confirm('이 기기에 보관한 변경을 정리할까요?')){
+          await store.discardHeld(command.cmdId,copied?text:undefined);
+          onDraftChange?.(command.cmdId,null);
+        }
       });
     } catch {setError('정리하지 못했어요. 가장 오래된 글부터 복사해 주세요.');}
   }
@@ -104,7 +113,7 @@ export default function HeldNoteRecovery({store,command,text,copy,oldest}:Props)
         <strong className={styles.heldLabel}>내 글</strong>
         <p className={styles.heldSource}>{text||w+' 지우기'}</p>
       </div></>
-      :op.kind==='note.put'||op.kind==='note.delete'?<NoteConflict {...{store,command,op,text,locked,setSaving,access}}/>:
+      :op.kind==='note.put'||op.kind==='note.delete'?<NoteConflict {...{store,command,op,text,locked,setSaving,access,onDraftChange}}/>:
       <><div className={styles.heldBlock} data-tu-held-block="mine">
           <strong className={styles.heldLabel}>내 글</strong>
           <p className={styles.heldSource}>{text||'빈 '+w}</p>
