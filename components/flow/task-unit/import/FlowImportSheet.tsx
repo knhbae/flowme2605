@@ -38,6 +38,7 @@ export type FlowImportSheetProps = {
   close: () => void;
   busy?: boolean;
   presentation?: 'modal' | 'inline';
+  deviceOnlyWaitingRepeats?: boolean;
 };
 
 type SubSheet = 'none' | 'drop-milestone' | 'split-two' | 'extra-lines';
@@ -49,6 +50,7 @@ export function FlowImportSheet({
   close,
   busy = false,
   presentation = 'modal',
+  deviceOnlyWaitingRepeats = false,
 }: FlowImportSheetProps) {
   const [subSheet, setSubSheet] = useState<SubSheet>('none');
   const [editingMs, setEditingMs] = useState<string | null>(null);
@@ -360,6 +362,9 @@ export function FlowImportSheet({
       {waitingRepeatLines.length > 0 && (
         <>
           <div className="tuImp14-lab">날짜를 기다리는 반복 {waitingRepeatLines.length}</div>
+          {deviceOnlyWaitingRepeats && (
+            <p className="tuImp14-nt">이정표 날짜를 정할 때까지 반복 규칙은 이 브라우저에만 저장돼요. 다른 기기를 쓰거나 브라우저 데이터를 지우면 규칙을 불러올 수 없어요.</p>
+          )}
           <div className="tuImp14-lns" data-imp14-waiting-repeats="">
             {waitingRepeatLines.map((line) => (
               <div key={line.id} className="tuImp14-ln tuImp14-ln-two" data-imp14-waiting-repeat={line.id}>

@@ -850,9 +850,7 @@ export function FolderV2Detail({
       if (hasCandidate) {
         try {
           const wr = await import('../../../../lib/flow/task-unit/flow/waiting-repeats');
-          const stored = store.deviceId && typeof window !== 'undefined'
-            ? wr.waitingRepeatBox(window.localStorage, store.deviceId).get(folder.id)
-            : [];
+          const stored = wr.deviceWaitingRepeatBox(store.deviceId).get(folder.id);
           const fromRun = run ? wr.waitingRepeatsFromImports([run], folder.id, folderTasks) : [];
           const defs = wr.mergeWaitingRepeats(stored, fromRun);
           if (defs.length) {

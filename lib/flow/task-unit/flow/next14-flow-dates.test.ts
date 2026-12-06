@@ -13,7 +13,7 @@ import type { TuOp } from '../model/ops';
 import { occurrencesBetween } from '../repeat/engine';
 import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
-import { validDraftV14, validTakeChoiceV14 } from '../server/flow-wire';
+import { validDraftV14, validPublic, validTakeChoiceV14 } from '../server/flow-wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { folderToFlowV14, planTextCheck, type FlowSendRepeat, type FlowSendTask } from './folder-to-flow';
 import { placeDraftV14 } from './place-v14';
@@ -38,7 +38,7 @@ req.extensions['.css'] = m => {
 Object.assign(globalThis, { React });
 
 const { FlowImportSheet } = req('../../../../components/flow/task-unit/import/FlowImportSheet') as typeof import('../../../../components/flow/task-unit/import/FlowImportSheet');
-const { firstChoice } = req('../../../../components/flow/task-unit/flows/FlowSendNewFolder') as typeof import('../../../../components/flow/task-unit/flows/FlowSendNewFolder');
+const { firstChoice, newFolderModel, saveNewFolder, FlowSendNewFolder } = req('../../../../components/flow/task-unit/flows/FlowSendNewFolder') as typeof import('../../../../components/flow/task-unit/flows/FlowSendNewFolder');
 const { PublicV14Page } = req('../../../../components/flow/task-unit/flow-public/PublicV14Page') as typeof import('../../../../components/flow/task-unit/flow-public/PublicV14Page');
 const { FlowSendSheet } = req('../../../../components/flow/task-unit/flows/FlowSendSheet') as typeof import('../../../../components/flow/task-unit/flows/FlowSendSheet');
 
@@ -322,6 +322,7 @@ test('next14 #6: F8 move-in starts on moving day (and toggles to import day), st
   assert.ok(sheetHtml.includes('이삿날부터'), 'FlowImportSheet renders 이삿날부터 chip');
   assert.ok(sheetHtml.includes('가져온 날부터'), 'FlowImportSheet renders 가져온 날부터 chip');
   assert.ok(sheetHtml.includes('시험일 정하면 시작'), 'FlowImportSheet renders waiting repeat label');
+  assert.ok(!sheetHtml.includes('이 브라우저에만 저장'), 'published imports retain their source on the server');
 
   // 2. Author saves folder with all milestones null (시험일 미정 → 저장)
   const { db, apply } = makeBackend();
@@ -431,32 +432,34 @@ test('next14 #6: F8 move-in starts on moving day (and toggles to import day), st
   // 8. PublicV14Page SSR renders start-basis chips and waiting-repeat label without crashing; old-shape link without anchors still works
   const pubHtml = renderToStaticMarkup(
     React.createElement(PublicV14Page, {
-      flow: { ...draft, flowId: 'flow-f8', versionId: 'fver-f8', number: 1, publishedAt: '2026-12-01T00:00:00Z' },
+      flow: { ...draft, flowId: 'flow-00000000-0000-4000-8000-0000000000f8', versionId: 'fver-00000000-0000-4000-8000-0000000000f8', number: 1, publishedAt: '2026-12-01T00:00:00Z' },
       today: TODAY,
-      shareUrl: 'https://example.com/flow/f8',
-      loggedIn: true,
     }),
   );
   assert.ok(pubHtml.includes('이삿날부터'), 'PublicV14Page shows 이삿날부터 chip');
   assert.ok(pubHtml.includes('가져온 날부터'), 'PublicV14Page shows 가져온 날부터 chip');
   assert.ok(pubHtml.includes('시험일 정하면 시작'), 'PublicV14Page shows waiting repeat label');
 
-  const oldShapePub: FlowPublicV14 = {
-    version: 14,
+  const oldShapePub: FlowPublic = {
     title: '기존 링크',
+    summary: '',
+    authorLabel: '',
+    source: { kind: 'mine', label: '', url: '' },
     anchor: 'first',
-    steps: [{ id: 's1', title: '첫 할 일', when: { unit: 'day', offset: 0 } }],
-    flowId: 'flow-old',
-    versionId: 'fver-old',
+    steps: [{
+      id: 's1', title: '첫 할 일', description: '', completion: '', sourceUrl: '', caution: '',
+      when: { unit: 'day', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null,
+    }],
+    flowId: 'flow-00000000-0000-4000-8000-000000000001',
+    versionId: 'fver-00000000-0000-4000-8000-000000000001',
     number: 1,
     publishedAt: '2026-11-01T00:00:00Z',
   };
+  assert.ok(validPublic(oldShapePub));
   const oldHtml = renderToStaticMarkup(
     React.createElement(PublicV14Page, {
       flow: oldShapePub,
       today: TODAY,
-      shareUrl: 'https://example.com/flow/old',
-      loggedIn: true,
     }),
   );
   assert.ok(oldHtml.includes('첫 할 일'));
@@ -474,4 +477,38 @@ test('next14 #6: F8 move-in starts on moving day (and toggles to import day), st
   );
   assert.ok(sendHtml.includes('이론 정리'));
   assert.ok(sendHtml.includes('기출 풀이'));
+});
+
+test('새 폴더는 기기 보관을 미리 알리고 반복 규칙을 보관할 수 있을 때만 만든다', async () => {
+  const { draft } = planToFlowDraftV14(readPlanText(F8_V14_TEXT), { title: '이사와 시험' });
+  assert.ok(draft);
+  const applied: (readonly TuOp[])[] = [];
+  const store = {
+    readOnly: false, getTasks: () => [], getFolders: () => [], getRepeats: () => [],
+    commitOps: async (ops: readonly TuOp[]) => { applied.push(ops); },
+  };
+  const html = renderToStaticMarkup(React.createElement(FlowSendNewFolder, {
+    draft, store, today: TODAY, close: () => {}, onCreated: () => {},
+  }));
+  assert.match(html, /이 브라우저에만 저장/);
+  const model = newFolderModel(draft, [], TODAY);
+  const put = putV14Ops({ folders: [], tasks: [], repeats: [] }, {
+    draft, choice: buildTakeChoiceV14(model), folderName: draft.title, today: TODAY,
+  }, STAMP);
+  const defs = put.waitingRepeats;
+  assert.equal(defs?.length, 2);
+  assert.ok(defs);
+  const full = waitingRepeatBox({ getItem: () => null, setItem: () => { throw new Error('quota'); } }, 'dev');
+  await assert.rejects(saveNewFolder(store, put, full), /waiting-storage/);
+  assert.equal(applied.length, 0);
+  const storage = memStorage();
+  const box = waitingRepeatBox(storage, 'dev');
+  assert.ok(box.keep('earliest', defs));
+  for (let i = 0; i < 50; i++) assert.ok(box.keep('folder-' + i, defs));
+  assert.deepEqual(box.get('earliest'), defs);
+  await assert.rejects(saveNewFolder({ commitOps: async () => { throw new Error('refused'); } }, put, box), /refused/);
+  assert.deepEqual(box.get(put.folderId), []);
+  await saveNewFolder(store, put, box);
+  assert.equal(applied.length, 1);
+  assert.deepEqual(waitingRepeatBox(storage, 'dev').get(put.folderId), defs);
 });

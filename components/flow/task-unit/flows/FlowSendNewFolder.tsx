@@ -15,7 +15,7 @@ import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-
 import { isPostMilestoneDueOnly } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
 import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
-import { waitingRepeatBox } from '../../../../lib/flow/task-unit/flow/waiting-repeats';
+import { deviceWaitingRepeatBox, type WaitingRepeatBox } from '../../../../lib/flow/task-unit/flow/waiting-repeats';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 
@@ -29,6 +29,7 @@ export const PUT_ERROR_TEXT: Record<string, string> = {
   'too-big': '할 일이 너무 많아 한 번에 만들 수 없어요. 줄을 덜고 다시 넣어 주세요.',
   invalid: '날짜와 할 일을 확인한 뒤 다시 해 주세요.',
   'read-only': '이 탭에서는 읽을 수만 있어 새 폴더를 만들지 못했어요.',
+  'waiting-storage': '이 브라우저에 반복 규칙을 저장할 수 없어요. 이정표 날짜를 정한 뒤 다시 넣어 주세요.',
 };
 
 /** The draft as the preview reads a Flow. It has no Flow id: it never leaves this device. */
@@ -60,6 +61,19 @@ export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTask
     { draft, choice: read.choice, folderName: read.model.folder.name, today });
 }
 
+export async function saveNewFolder(store: Pick<NewFolderStore, 'commitOps'>, put: ReturnType<typeof newFolderOps>, box: WaitingRepeatBox) {
+  const { ops, ...result } = put;
+  const pending = result.waitingRepeats;
+  if (pending?.length && !box.keep(result.folderId, pending)) throw new Error('waiting-storage');
+  try {
+    await store.commitOps(ops);
+  } catch (error) {
+    if (pending?.length) box.drop(result.folderId);
+    throw error;
+  }
+  return result;
+}
+
 export function FlowSendNewFolder({ draft, store, today, close, onCreated, say = text => snack({ text }) }: {
   draft: FlowDraftV14;
   store: NewFolderStore;
@@ -78,11 +92,8 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, say =
     if (store.readOnly) { say(PUT_ERROR_TEXT['read-only']); return; }
     setBusy(true);
     try {
-      const { ops, ...result } = newFolderOps(store, draft, final, today);
-      await store.commitOps(ops);
-      if (result.waitingRepeats?.length && store.deviceId && typeof window !== 'undefined') {
-        try { waitingRepeatBox(window.localStorage, store.deviceId).keep(result.folderId, result.waitingRepeats); } catch { /* storage unavailable */ }
-      }
+      const put = newFolderOps(store, draft, final, today);
+      const result = await saveNewFolder(store, put, deviceWaitingRepeatBox(store.deviceId));
       const folderName = final.folder.name.trim();
       onCreated({ ...result, folderName });
       snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId } });
@@ -100,6 +111,7 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, say =
       close={() => { if (!busy) close(); }}
       busy={busy}
       presentation="modal"
+      deviceOnlyWaitingRepeats
     />
   );
 }

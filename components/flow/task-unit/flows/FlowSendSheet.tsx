@@ -32,7 +32,7 @@ import {
 import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/flow/types';
-import { waitingRepeatBox } from '../../../../lib/flow/task-unit/flow/waiting-repeats';
+import { deviceWaitingRepeatBox } from '../../../../lib/flow/task-unit/flow/waiting-repeats';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { snack } from '../today/preview-context';
 import { V14Icon } from '../v14-icons';
@@ -723,9 +723,7 @@ function FolderSendSheet({
 
   const resolvedWaitingRepeats = useMemo(() => {
     if (waitingRepeats !== undefined) return waitingRepeats;
-    if (!store?.deviceId || typeof window === 'undefined') return undefined;
-    try { return waitingRepeatBox(window.localStorage, store.deviceId).get(folder.id); }
-    catch { return undefined; }
+    return deviceWaitingRepeatBox(store?.deviceId).get(folder.id);
   }, [waitingRepeats, store?.deviceId, folder.id]);
 
   const input = useMemo<FolderToFlowInput>(

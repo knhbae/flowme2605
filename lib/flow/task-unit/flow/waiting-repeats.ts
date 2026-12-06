@@ -33,7 +33,6 @@ type StoredEntry = { v: 1; folderId: string; defs: WaitingRepeatDef[]; at: numbe
 export type WaitingRepeatStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 const PREFIX = 'flowme-waiting-repeats/1:';
-const MAX_FOLDERS = 50;
 const COUNTED_UNITS = new Set(['day', 'week', 'month', 'monthday']);
 
 export function waitingRepeatKey(deviceId: string): string {
@@ -68,6 +67,16 @@ export type WaitingRepeatBox = {
   drop(folderId: string): boolean;
   dropTasks(folderId: string, taskIds: readonly string[]): boolean;
 };
+
+export function deviceWaitingRepeatBox(deviceId?: string): WaitingRepeatBox {
+  let storage: WaitingRepeatStorage | null = null;
+  try {
+    if (deviceId && typeof window !== 'undefined') storage = window.localStorage;
+  } catch {
+    // The browser can deny access to localStorage itself.
+  }
+  return waitingRepeatBox(storage, deviceId ?? '');
+}
 
 export function waitingRepeatBox(storage: WaitingRepeatStorage | null | undefined, deviceId: string): WaitingRepeatBox {
   const key = waitingRepeatKey(deviceId);
@@ -106,7 +115,7 @@ export function waitingRepeatBox(storage: WaitingRepeatStorage | null | undefine
       const filtered = rows.filter(r => !(isStoredEntry(r) && r.folderId === folderId));
       if (!defs.length) return filtered.length === rows.length ? true : write(filtered);
       const next = [...filtered, { v: 1 as const, folderId, defs: [...defs], at: Date.now() }];
-      return write(next.slice(Math.max(0, next.length - MAX_FOLDERS)));
+      return write(next);
     },
     drop(folderId) {
       const rows = read();
