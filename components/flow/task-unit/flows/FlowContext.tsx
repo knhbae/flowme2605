@@ -2,7 +2,7 @@ import {createContext,useContext} from 'react';
 import type {FlowImport,FlowState,FlowRequest,FlowReply,FlowWrite,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import type {FlowDraft,FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
-import type {PlanPut,PlanPutResult} from '../../../../lib/flow/task-unit/flow/plan-ops';
+import type {PlanPut,PlanPutResult,planPutOps} from '../../../../lib/flow/task-unit/flow/plan-ops';
 type Strip<T>=T extends unknown?Omit<T,'requestId'|'epoch'>:never;
 export type FlowCommand=Strip<FlowWrite>;
 export type FlowTransport=(body:FlowRequest,signal:AbortSignal)=>Promise<FlowReply>;
@@ -11,8 +11,8 @@ export function publicFlowPath(base:ShareBase,flowId:string){return base+'/'+enc
 export type FlowAccess={base:ShareBase;state:FlowState|null;imports:readonly FlowImport[];setFoldersVisible:(visible:boolean)=>void;openLibrary:()=>void;startDraft:(folderId:string)=>void;
   openRun:(folderId:string,action?:'anchor'|'copy')=>void;limit:(task:TuTask)=>string|null;move:(task:TuTask,when:TuWhen)=>boolean;
   /** "내 달력에 넣기" for an unpublished plan (개발-C): one new folder with the plan placed like an import, saved as ordinary
-   * edits (lib/flow/task-unit/flow/plan-ops.ts). Rejects with PlanPutError: invalid | folder-name | empty | limit. */
-  putPlan:(request:PlanPut)=>Promise<PlanPutResult>;
+   * edits. Editors bring their copy of planPutOps so a disconnect after opening the editor still permits a local put. */
+  putPlan:(request:PlanPut,buildOps?:typeof planPutOps)=>Promise<PlanPutResult>;
   /** 폴더 탭 여정판 1단계: save or create a folder's private Flow draft directly (uses tu_flow_versions_v1 draft). */
   saveDraft?:(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>,onError?:(reason:string)=>void)=>Promise<FlowState|null>;
   /** Flow 흐름 v1 (12/1): false while public Flow pages are closed for this account (only private drafts). */

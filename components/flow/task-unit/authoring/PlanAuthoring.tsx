@@ -23,6 +23,7 @@ import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit
 import { mergeMyFlows, selectCatalogView, type MyFlowItem } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { planAnchorName } from '../../../../lib/flow/task-unit/flow/plan-anchor-name';
+import { planPutOps } from '../../../../lib/flow/task-unit/flow/plan-ops';
 import { isV14Draft, V14_DRAFT_TEXT, type FlowDraft, type FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -333,7 +334,7 @@ export default function PlanAuthoring({
     puttingRef.current = true;
     setPutting(true);
     try {
-      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, editingPlan: true, ...(request.keep ? { keep: request.keep } : {}) });
+      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, editingPlan: true, ...(request.keep ? { keep: request.keep } : {}) }, planPutOps);
       commit(source);
       // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
       setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);

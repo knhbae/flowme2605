@@ -11,6 +11,7 @@ import {
   uniqueFolderName,
 } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
+import { planPutOps } from '../../../../lib/flow/task-unit/flow/plan-ops';
 import { cleanSource } from '../../../../lib/flow/task-unit/flow/source';
 import { folderDraft, importOrigin, type FolderOrigin } from '../../../../lib/flow/task-unit/flow/tasks';
 import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
@@ -171,7 +172,7 @@ export function FolderJourneyReuseSheet({
         source: cleanSource(draft.source),
       };
       const choice = reuseTakeChoice(cleanDraft, startDay);
-      const result = await flows.putPlan({ draft: cleanDraft, choice, folderName: cleanName, today });
+      const result = await flows.putPlan({ draft: cleanDraft, choice, folderName: cleanName, today }, planPutOps);
       close();
       openFolder(result.folderId);
       snack({
