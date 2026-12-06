@@ -9,6 +9,7 @@ import { planToFlowDraft } from '../authoring/to-flow-draft';
 import { newBatchId, newCmdId, newDeviceId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { occurrencesBetween } from '../repeat/engine';
+import { addDays, startOfWeek } from '../compute/dates';
 import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { validDraftV14 } from '../server/flow-wire';
@@ -272,4 +273,48 @@ test('flow-a1 #5 F7: 준비물 is the task\'s own 준비물 and 주의 goes with
   const got = receive(here.draft, null).tasks.find((t) => t.title === '출생신고' && !t.parent_id)!;
   assert.equal(got.memo, '준비물: 출생증명서, 신고인 신분증');
   assert.ok(got.origin);
+});
+
+// ───────── 4. 기준일 역산 (F1) · 시작일 주차 (F2) in a new link ─────────
+const F1 = '10km 대회 8주 준비\n기준 날: 대회 날\n8~7주 전 · 러닝화와 기본 훈련\n  주 3회 30분 달리기\n  러닝화 점검\n6~4주 전 · 긴 달리기와 접수\n  주 3회 달리기\n    메모: 그중 하루는 60분 달리기\n  대회 참가 신청\n3~2주 전 · 마지막 장거리\n  가장 긴 달리기 8km 한 번\n  대회 코스 확인\n1주 전 · 거리 줄이기\n  거리 절반으로 줄이기\n  배번·기념품 수령\n전날 · 짐과 휴식\n  짐 싸기\n    준비물: 배번, 시계, 젤 2개\n  일찍 자기\n당일 · 대회\n  2시간 전 아침 먹기\n  1시간 전 도착\n다음 날 · 회복\n  가볍게 걷기 20분\n  기록 남기기';
+const F2 = '6주 달리기 입문\n기준 날: 시작하는 날\n1~2주차 · 달리기와 걷기\n  주 3회 1분 달리기 + 2분 걷기 × 8\n    메모: 요일 자유. 하루 쉬고 다음 날. 빠지면 그 회차부터 다시 한다.\n3~4주차 · 달리기 늘리기\n  주 3회 3분 달리기 + 1분 걷기 × 6\n5주차 · 10분씩 달리기\n  주 3회 10분 달리기 × 2\n6주차 · 20분 쉬지 않고 달리기\n  주 3회 20분 쉬지 않고 달리기\n    메모: 끝나면 기록.';
+
+test('flow-a1 #4 F1: counted back from 대회 날, the link keeps 전날 · 당일 · 다음 날 and the 준비물 wherever the race is', () => {
+  const a = author(F1, '2027-01-24');
+  assert.equal(a.imp.draft.anchor, 'last');
+  const sent = send(a, planSendOrigin(a.source));
+  assert.deepEqual(sent.draft.anchors, [{ key: 'm1', label: '대회 날' }]);
+  const step = (title: string) => sent.draft.steps.find((s) => s.title === title)!;
+  assert.deepEqual(step('짐 싸기').when, { unit: 'day', offset: -1 });
+  assert.match(step('짐 싸기').description, /^준비물: 배번, 시계, 젤 2개$/m);
+  assert.deepEqual(step('기록 남기기').when, { unit: 'day', offset: 1 });
+  assert.doesNotMatch(JSON.stringify(sent.draft), /60분 달리기/, 'a 메모 stays mine');
+  for (const race of ['2027-01-24', '2027-02-21']) {
+    const rows = receive(sent.draft, race);
+    const on = (title: string) => rows.tasks.find((t) => t.title === title && !t.parent_id)?.do_date;
+    assert.equal(on('짐 싸기'), addDays(race, -1), race);
+    assert.equal(on('2시간 전 아침 먹기'), race, race);
+    assert.equal(on('기록 남기기'), addDays(race, 1), race);
+    assert.equal(on('배번·기념품 수령'), addDays(race, -7), race);
+  }
+  // 8~7주 전 (D-56 ~ D-43) is two 매주 안에 weeks wherever the race is: for 1/24 the weeks of 11/30 and 12/7, for 2/21 the
+  // weeks of 12/28 and 1/4 (the weeks the span holds, from its first Monday).
+  for (const [race, monday] of [['2027-01-24', '2026-11-30'], ['2027-02-21', '2026-12-28']]) {
+    const weekly = receive(sent.draft, race).repeats.find((r) => r.title === '30분 달리기')!;
+    assert.deepEqual([weekly.rule, weekly.start_date, weekly.ends], [{ freq: 'weekly', period_only: true }, monday, { kind: 'count', count: 2 }], race);
+    assert.equal(startOfWeek(monday), monday);
+  }
+});
+
+test('flow-a1 #4 F2: from 시작하는 날, each phase starts its own week (1·3·5·6주차) in a new link', () => {
+  const a = author(F2, '2026-12-01');
+  const starts = (rows: { title: string; start_date: string; ends: unknown }[]) => rows.map((r) => [r.start_date, r.ends]);
+  const expectFrom = (mon: string) => [[mon, { kind: 'count', count: 2 }], [addDays(mon, 14), { kind: 'count', count: 2 }],
+    [addDays(mon, 28), { kind: 'count', count: 1 }], [addDays(mon, 35), { kind: 'count', count: 1 }]];
+  assert.deepEqual(starts(a.snap.repeats), expectFrom('2026-11-30'));
+  const sent = send(a, planSendOrigin(a.source));
+  assert.deepEqual(sent.draft.anchors, [{ key: 'm1', label: '시작하는 날' }]);
+  assert.deepEqual(starts(receive(sent.draft, '2026-12-01').repeats), expectFrom('2026-11-30'));
+  assert.deepEqual(starts(receive(sent.draft, '2027-01-05', '2027-01-05').repeats), expectFrom('2027-01-04'));
+  assert.doesNotMatch(JSON.stringify(sent.draft), /요일 자유/, 'a 메모 stays mine');
 });
