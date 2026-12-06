@@ -135,7 +135,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     finally{if(!controller.signal.aborted){locked.current=false;setBusy(false);}}
   }
   if(pending)return <section><h2>{pending.kind==='import.undo'?'되돌리기 결과 확인':'가져온 결과 확인'}</h2>
-    {pending.kind!=='import.undo'&&<p>{pending.folderName} · 선택한 단계 {pending.choice.selected.length}개</p>}
+    {pending.kind!=='import.undo'&&<p>{pending.folderName} · 선택한 단계 {pending.choice.selected.filter(id=>pending.choice.past[id]?.action!=='omit').length}개</p>}
     {busy?<p role="status">요청을 확인하고 있습니다.</p>:<button type="button" onClick={()=>void write()}>같은 요청으로 결과 확인</button>}
     {message&&<p role="alert">{message}</p>}</section>;
   if(undone)return <section><h2>가져오기를 되돌렸습니다</h2><p>휴지통으로 {undone.affected}개{undone.kept?' · 고친 일 '+undone.kept+'개 남김':''}</p>

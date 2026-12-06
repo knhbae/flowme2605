@@ -231,8 +231,8 @@ test('next14c 2차 E: 다크 색 토큰(궤적·스낵바·FinishBar), "한 줄 
   function findAttr(node: unknown, attr: string): El | null {
     if (!node || typeof node !== 'object') return null;
     if (Array.isArray(node)) { for (const c of node) { const h = findAttr(c, attr); if (h) return h; } return null; }
-    if (!('$$typeof' in node)) return null;
-    const el = node as El;
+    if (!React.isValidElement<Record<string, unknown>>(node)) return null;
+    const el = node;
     if (el.props?.[attr] !== undefined) return el;
     for (const v of Object.values(el.props ?? {})) {
       if (v && typeof v === 'object' && (Array.isArray(v) || '$$typeof' in v)) { const h = findAttr(v, attr); if (h) return h; }

@@ -108,7 +108,7 @@ export async function retryRejectedCheck(store: TuStore, targets: readonly Rejec
         opId: newOpId(),
         at: Date.now(),
         base: occ?.seq ?? 0,
-        value: { status: 'done', percent: 100, done_on: localToday() },
+        value: t.value,
       }]);
     }
   }

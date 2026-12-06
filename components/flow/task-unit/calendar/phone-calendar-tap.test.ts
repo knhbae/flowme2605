@@ -158,7 +158,8 @@ test('next14c #4 (Gemini 7b): calendar right list groups folder repeats under fo
   const { DayBlock } = req('../today/DayBlock') as typeof import('../today/DayBlock');
   const { RepeatList } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
   const folder = {
-    id: 'f-read', title: '운동과 독서', color: null, start_date: null, end_date: null,
+    id: 'f-read', title: '운동과 독서', parent_id: null, color: null, end_date: null,
+    icon: null, pinned: false, closed_on: null, source: null, groups: {}, ext: {}, delete_batch: null,
     sort_key: 'a', seq: 1, created_at: '', updated_at: '', deleted_at: null,
   };
   const repeatA = {
@@ -191,7 +192,8 @@ test('next14c #4 (Gemini 7b): calendar right list groups folder repeats under fo
   const omitFolders = new Map(projected.map(r => [r.repeat.folder_id!, true]));
   const html = renderToStaticMarkup(React.createElement(DayBlock, {
     block, store, today: TODAY, editing: () => {}, menu: () => {}, moveGroup: () => {},
-    heldIds: new Set(), conflicts: new Map(),
+    menuBlock: null, childOf: null, memoId: null, onMemoClose: () => {},
+    heldIds: new Set<string>(), conflicts: new Map(), showHeld: () => {}, choose: () => {},
     flowFolders: [folder], flowRepeats: projected,
     children: React.createElement(RepeatList, { store, from: TODAY, to: TODAY, unit: 'day', omitFolders, today: TODAY }),
   }));

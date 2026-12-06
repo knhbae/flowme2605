@@ -1096,11 +1096,11 @@ test('next14c 2차 B: narrow timetable block priority (제목 > 회차 > 시작 
 
   // Rendered Phone 100% vs 150%
   const phone100 = renderToStaticMarkup(React.createElement(MobileTimetable, {
-    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, largeText: false,
   })).replace(/<!-- -->/g, '');
   const phone150 = renderToStaticMarkup(React.createElement(MobileTimetable, {
-    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, largeText: true,
   })).replace(/<!-- -->/g, '');
   const pBlock = (html: string, id: string) => {
@@ -1116,11 +1116,11 @@ test('next14c 2차 B: narrow timetable block priority (제목 > 회차 > 시작 
 
   // Rendered PC 100% vs 150%
   const pc100 = renderToStaticMarkup(React.createElement(PcTimePanel, {
-    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
     monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60, initialPref: { view: 'day', folded: false }, largeText: false,
   })).replace(/<!-- -->/g, '');
   const pc150 = renderToStaticMarkup(React.createElement(PcTimePanel, {
-    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
     monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60, initialPref: { view: 'day', folded: false }, largeText: true,
   })).replace(/<!-- -->/g, '');
   const cBlock = (html: string, id: string) => {

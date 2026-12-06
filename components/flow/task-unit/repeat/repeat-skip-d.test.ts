@@ -47,8 +47,8 @@ function walk(node: unknown, pred: (el: El) => boolean, out: El[] = []): El[] {
     for (const c of node) walk(c, pred, out);
     return out;
   }
-  if (!('$$typeof' in node)) return out;
-  const el = node as El;
+  if (!React.isValidElement<Record<string, unknown>>(node)) return out;
+  const el = node;
   if (pred(el)) out.push(el);
   for (const v of Object.values(el.props ?? {})) {
     if (v && typeof v === 'object' && (Array.isArray(v) || '$$typeof' in v)) walk(v, pred, out);

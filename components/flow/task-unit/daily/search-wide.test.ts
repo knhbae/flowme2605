@@ -456,7 +456,7 @@ test('next14c #6: PC 찾기 완료 메모 도착 행(DayBlock · TodayDoneFold �
     React.createElement(DayBlock, {
       block: getBlock(blocks, 'day', '2026-12-03'), today, store: fakeStore,
       menu: () => {}, menuBlock: null, childOf: null, memoId: null, onMemoClose: () => {},
-      editing: () => {}, heldIds: new Set(), conflicts: new Map(), showHeld: () => {}, choose: () => {}, moveGroup: () => {},
+      editing: () => {}, heldIds: new Set<string>(), conflicts: new Map(), showHeld: () => {}, choose: () => {}, moveGroup: () => {},
     })));
   assert.ok(pastHtml.includes('data-v4-done-note="d-past">계량기 숫자 1482 입력 완료<'), pastHtml);
   assert.ok(!pastHtml.includes('data-v4-done-note="d-same"'), 'same-title task without note stays clean');
@@ -467,9 +467,9 @@ test('next14c #6: PC 찾기 완료 메모 도착 행(DayBlock · TodayDoneFold �
     React.createElement(TodayDoneFold, {
       store: fakeStore, today, hasAnyFolder: false, open: true, onToggle: () => {},
       entries: [
-        { kind: 'task', key: 'd-today', task: doneToday, folderTitle: null },
+        { kind: 'task', key: 'd-today', task: doneToday, folderTitle: null, time: null },
         {
-          kind: 'repeat', key: 'rep|r-done|' + today, folderTitle: null,
+          kind: 'repeat', key: 'rep|r-done|' + today, folderTitle: null, time: null,
           entry: { repeat: rep, day: today, occurrence: repOccToday, title: '저녁 산책', time: null, status: 'done', percent: 100, unit: 'day', doneIds: [] },
         },
       ],

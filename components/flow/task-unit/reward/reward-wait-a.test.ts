@@ -13,7 +13,7 @@ import {
   pendingDonePhaseForRow,
 } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { computeTodayTrace, readFootprintShownToday, type RewardStorage } from '../../../../lib/flow/task-unit/compute/reward';
-import { newFolderId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
@@ -105,7 +105,7 @@ test('next14c A: 503·오프라인 대기 중 보상 미반영 + 줄에 체크·
       React.createElement(TodayDoneFold, {
         store,
         today: TODAY,
-        entries: [{ kind: 'task', key: 'task:' + t1, task: store.getTask(t1)!, folderTitle: '장보기', order: 0 }],
+        entries: [{ kind: 'task', key: 'task:' + t1, task: store.getTask(t1)!, folderTitle: '장보기', time: null }],
         hasAnyFolder: true,
         open: true,
         onToggle: () => {},
@@ -239,6 +239,34 @@ test('next14c A: 체크만 400 거절 시 체크 풀기 + 다시 시도 성공 (
     await store.flush();
     assert.equal(store.getTask(t1)?.status, 'done');
     assert.equal(pendingDonePhaseForRow(store, 'task', t1, TODAY, true), null);
+
+    // A partial goal record must keep its amount, percentage, and original completion day after a 400.
+    const repeatId = newRepeatId();
+    const priorDay = '2026-12-05';
+    await store.commitOps([{ kind: 'repeat.put', id: repeatId, opId: newOpId(), at: clock,
+      row: { title: '스트레칭', rule: { freq: 'daily' }, start_date: priorDay, ends: { kind: 'none' } } }]);
+    await store.flush();
+    const check = { kind: 'occ.put' as const, id: repeatId, opId: newOpId(), at: clock, day: priorDay, base: 0,
+      value: { status: 'done' as const, percent: 100, done_on: priorDay } };
+    rejectApply = true;
+    await store.commitOps([check]);
+    await store.flush();
+    const priorCheck = extractRejectedChecks(store.getHeld(), store, TODAY);
+    assert.equal(priorCheck.length, 1);
+    await store.discardHeld(priorCheck[0].cmdId);
+    await retryRejectedCheck(store, priorCheck);
+    await store.flush();
+    assert.equal(store.getOccurrences().find(o => o.repeat_id === repeatId && o.day === priorDay)?.done_on, priorDay);
+    const partial = { ...check, opId: newOpId(), day: TODAY,
+      value: { status: 'done' as const, percent: 33, done_on: TODAY, done_kind: 'partial' as const, amount: 1 } };
+    rejectApply = true;
+    await store.commitOps([partial]);
+    await store.flush();
+    const [heldRecord] = store.getHeld();
+    assert.deepEqual(extractRejectedChecks(store.getHeld(), store, TODAY), []);
+    assert.deepEqual(heldRecord.ops[0], partial);
+    await store.discardHeld(heldRecord.cmdId);
+    await store.retrySync();
 
     // Case 2: 완료 메모 글이 포함된 400 거절 -> isCheckOnlyHeld = false, 보관 메모 유지
     rejectApply = true;

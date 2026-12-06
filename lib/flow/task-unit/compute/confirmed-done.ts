@@ -1,6 +1,7 @@
 // next14c 2차 A: 서버가 저장을 확인한 완료만 보상에 반영하기 위한 순수 판정·추적 헬퍼.
 // lib/flow/task-unit/store/* 는 수정하지 않고 공개 읽기 API(sendState, localOpState, isRejected, getHeld, peekLocalCheck)만 읽는다.
 import { activeHeldOps, type TuHeldCommand, type TuSendState, type TuStore } from '../model/store-port';
+import type { OccPatch } from '../model/stage3';
 import type { TuOccurrence, TuRepeat, TuTask } from '../model/types';
 import { noteDraft } from '../store/held-notes';
 import { kstDateOf } from './reward';
@@ -19,7 +20,7 @@ export type PendingDoneItem = {
 
 export type RejectedCheckTarget =
   | { cmdId: string; kind: 'task'; id: string; today: string; title: string }
-  | { cmdId: string; kind: 'repeat'; id: string; day: string; title: string };
+  | { cmdId: string; kind: 'repeat'; id: string; day: string; value: OccPatch; title: string };
 
 export const PENDING_SENDING_TEXT = '저장하는 중…';
 export const PENDING_WAITING_TEXT = '연결되면 저장돼요';
@@ -39,14 +40,13 @@ export function isCheckOnlyHeld(cmd: TuHeldCommand): boolean {
   const ops = activeHeldOps(cmd);
   if (ops.length === 0) return false;
   return ops.every(op => {
-    if (op.kind === 'task.set' && op.group === 'done' && op.value.status === 'done') return true;
+    if (op.kind === 'task.set' && op.group === 'done') return op.value.status === 'done' && op.value.percent === 100;
     if (
       op.kind === 'occ.put' &&
       op.value.status === 'done' &&
-      !('memo' in op.value) &&
-      !('title_snapshot' in op.value) &&
-      !('time' in op.value) &&
-      !('item' in op.value)
+      op.value.percent === 100 &&
+      !('add' in op) && !('startedFrom' in op) &&
+      Object.keys(op.value).every(key => key === 'status' || key === 'percent' || key === 'done_on')
     ) {
       return true;
     }
@@ -74,7 +74,7 @@ export function extractRejectedChecks(
         out.push({ cmdId: cmd.cmdId, kind: 'task', id: op.id, today: op.value.done_on ?? today, title });
       } else if (op.kind === 'occ.put' && op.value.status === 'done') {
         const title = store.getRepeats().find(r => r.id === op.id)?.title?.trim() || '반복';
-        out.push({ cmdId: cmd.cmdId, kind: 'repeat', id: op.id, day: op.day, title });
+        out.push({ cmdId: cmd.cmdId, kind: 'repeat', id: op.id, day: op.day, value: op.value, title });
       }
     }
   }

@@ -118,7 +118,7 @@ export function TodayDoneSheet({
 }
 
 const noopSubscribe = () => () => {};
-const zeroTick = () => 0;
+const emptyStatusKey = () => '0';
 
 /** 오늘 화면 날짜 줄 바로 아래 궤적 바 + 점. 탭하면 '오늘 끝낸 것' 시트가 열린다. */
 export function TodayTraceBar({
@@ -164,7 +164,7 @@ export function TodayTraceBar({
     const chk = store.peekLocalCheck?.()?.opId ?? '';
     return `${st?.state ?? ''}:${st?.count ?? 0}:${st?.unconfirmed ?? 0}:${st?.stopped ?? ''}:${heldLen}:${chk}`;
   }, [store]);
-  const statusKey = useSyncExternalStore(subscribeStatus, readStatusKey, zeroTick);
+  const statusKey = useSyncExternalStore(subscribeStatus, readStatusKey, emptyStatusKey);
 
   useEffect(() => {
     setStoredBaseline(readTodayBaseline(rewardStorage(), owner));
