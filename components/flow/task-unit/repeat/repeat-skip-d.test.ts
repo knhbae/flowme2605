@@ -294,6 +294,7 @@ test('D 보상 제외: skipped 반복은 궤적·오늘 끝낸 것 시트·발�
     repeats: [repeat],
     occurrences: [skippedOcc],
     today: TODAY,
+    hour: 18, // CLOCK is 18:00 in Seoul.
   });
   assert.equal(trace.count, 0, 'skipped occurrence is excluded from TodayTrace count');
   assert.equal(trace.items.length, 0, 'skipped occurrence is excluded from TodayDoneSheet items');
@@ -305,6 +306,7 @@ test('D 보상 제외: skipped 반복은 궤적·오늘 끝낸 것 시트·발�
     repeats: [repeat],
     occurrences: [skippedOcc],
     today: TODAY,
+    hour: 18,
   }));
   assert.ok(!barHtml.includes('오늘 1개 끝냈어요'), 'trace bar does not count skipped repeat');
   assert.ok(!barHtml.includes('영양제 먹기'), 'skipped repeat is not listed in trace');

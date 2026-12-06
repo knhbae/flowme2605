@@ -354,7 +354,7 @@ test('FinishBar retry (Codex r3): after a failed save the same line is written a
   assert.equal(finishNoteOp([], id, DAY, { note: '  ' }, { force: true }), null, 'nothing to write is still nothing');
   const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/FinishBar.tsx'), 'utf8').replace(/\r/g, '');
   const save = src.slice(src.indexOf('async function saveLine'), src.indexOf('function removeChosenFeel'));
-  assert.ok(save.includes('force: failed.current }'), '남기기 retry is forced');
+  assert.match(save, /submitFinishNote\(store,\s*\{[^}]*\bforce:\s*failed\.current\b/, '남기기 passes the failed-save flag to the submission helper');
   const undo = src.slice(src.indexOf('async function undoCheck'), src.indexOf('// 4 s, then down'));
   assert.ok(undo.includes('force: failed.current }'), '되돌리기 retry is forced');
   const storeSrc = fs.readFileSync(path.resolve(__dirname, '../store/create-store.ts'), 'utf8');

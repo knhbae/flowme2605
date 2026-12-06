@@ -579,13 +579,19 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const h=s.held.get(cmdId),op=h?.ops[0];
         if(!h || h.previousEpoch || h.copyBeforeDiscard || h.ops.length!==1 ||
           (op?.kind!=='note.put' && op?.kind!=='note.delete'))throw Error('review-note');
+        // A later save of this note already went through (outbox.ts supersedeHeld): the card is copy-only (r4).
+        if(h.superseded?.length)throw Error('superseded');
         if(hasPendingHeldNote(s,cmdId))throw Error('pending-note');
         const saved=savedNote(s,op.target,op.id,op.day),text=edit.text;
         if(saved.expected!==edit.expected)throw Error('note-changed');
         if(text && !isValidRecordValues({note:text}))throw Error('note-text');
         if((!text || text===noteDraft(h)?.text) && !edit.confirmed)throw Error('confirm-note');
         const head={id:op.id,day:op.day,target:op.target,at:now(),opId:newOpId(),expected:edit.expected};
-        const next:TuOp=text?{...head,kind:'note.put',values:{note:text}}:{...head,kind:'note.delete'};
+        // note.put replaces the whole row: only the text is the person's edit, every other field (feel…) stays as the
+        // version they compared against (r4, Codex r3 #1). Removing the text keeps those fields too.
+        const {note:_text,...kept}=saved.fields;
+        const values=text?{...kept,note:text}:kept;
+        const next:TuOp=Object.keys(values).length?{...head,kind:'note.put',values}:{...head,kind:'note.delete'};
         checkNoteCapacity(s,[next]);
         applyLocal(s,[next],now(),true);
         const q=enqueue(s,[next],now(),false);

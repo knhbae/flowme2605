@@ -63,5 +63,7 @@ export function savedNote(s:Snapshot,target:NoteTarget,id:string,day:string) {
   const note=confirmed(rowKey('recordNote',noteKey(target,id,day))) as RecordNote|undefined;
   const record=confirmed(rowKey(target==='task'?'record':'occurrence',occurrenceKey(id,day)));
   const legacy=record && 'deleted_at' in record && !record.deleted_at && 'ext' in record ? record.ext : undefined;
-  return {expected:note?.version??null,text:noteFields(note,legacy).note??''};
+  const fields=noteFields(note,legacy);
+  // fields: every confirmed field of that version (feel…), so a held-card save can keep what the person did not change (r4).
+  return {expected:note?.version??null,text:fields.note??'',fields};
 }

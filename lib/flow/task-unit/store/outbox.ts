@@ -359,6 +359,8 @@ function cell(op: TuOp): string {
   return JSON.stringify([op.id,field]);
 }
 
+/** The note text a note.put / note.delete leaves on the server ('' when none). */
+const savedNoteText = (op: TuOp) => op.kind === 'note.put' ? op.values.note ?? '' : op.kind === 'note.delete' ? '' : undefined;
 export function supersedeHeld(s:Snapshot, saved:Queued) {
   if (!s.held.size) return;
   const cells = new Set(saved.ops.filter(op=>op.kind!=='folder.set').map(cell));
@@ -371,6 +373,14 @@ export function supersedeHeld(s:Snapshot, saved:Queued) {
   for (const [cmdId,held] of s.held) {
     if (held.previousEpoch || held.key >= saved.key) continue;
     const obsolete = held.ops.filter(op => cells.has(cell(op))).map(op=>op.opId);
+    // r4: a held note card whose text this later save already carried (다시 시도 that went through after a reload) has
+    // nothing left to recover; it goes, so it cannot be edited and sent again. Another text stays as a copy-only card.
+    const note = held.ops.length === 1 ? held.ops[0] : undefined;
+    if (note && obsolete.length && (note.kind === 'note.put' || note.kind === 'note.delete') &&
+        saved.ops.some(op => cell(op) === cell(note) && savedNoteText(op) === savedNoteText(note))) {
+      s.held.delete(cmdId);
+      continue;
+    }
     const supersededFields={...held.supersededFields};
     let partial=false;
     for(const op of held.ops)if(op.kind==='folder.set' && folderFields.has(op.id)){
