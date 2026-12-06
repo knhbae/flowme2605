@@ -10,6 +10,7 @@ import { planToFlowDraft } from '../authoring/to-flow-draft';
 import { linkedDateChanges, rowsById } from '../compute/linked-dates';
 import { newBatchId, newCmdId, newDeviceId } from '../model/ids';
 import type { TuOp } from '../model/ops';
+import type { TuTask } from '../model/types';
 import { occurrencesBetween } from '../repeat/engine';
 import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
@@ -44,6 +45,12 @@ const { FlowSendSheet } = req('../../../../components/flow/task-unit/flows/FlowS
 const TODAY = '2026-12-01';
 const OWNER = '00000000-0000-4000-8000-000000000014';
 const STAMP = Date.UTC(2026, 11, 1, 3);
+
+function savedValues(task: TuTask) {
+  const values = task.own_values ?? {};
+  assert.ok(typeof values === 'object' && !Array.isArray(values));
+  return values;
+}
 
 function memStorage() {
   const map = new Map<string, string>();
@@ -367,13 +374,13 @@ test('next14 r2: #6 removed — F8 matches production next14a (no startFromAncho
   const theoryTask = impUnsetExam.rows.tasks.find(t => t.title === '이론 정리')!;
   const examTask = impUnsetExam.rows.tasks.find(t => t.title === '기출 풀이')!;
   assert.deepEqual([regTask.do_unit, regTask.do_date, regTask.due_date], ['day', TODAY, '2027-01-07']);
-  assert.equal(regTask.own_values?.base ?? null, null);
-  assert.deepEqual(regTask.own_values?.due_base, { id: moveMs.id, gap: { months: 0, days: 14 } });
+  assert.equal(savedValues(regTask).base ?? null, null);
+  assert.deepEqual(savedValues(regTask).due_base, { id: moveMs.id, gap: { months: 0, days: 14 } });
   assert.equal(tripTask.do_date, '2026-12-04');
   // Unset exam milestone -> repeats land as dateless tasks with no base link, 0 repeats (7d3559a7)
   assert.equal(impUnsetExam.rows.repeats.length, 0);
-  assert.deepEqual([theoryTask.do_unit, theoryTask.do_date, theoryTask.own_values?.base ?? null], ['none', null, null]);
-  assert.deepEqual([examTask.do_unit, examTask.do_date, examTask.own_values?.base ?? null], ['none', null, null]);
+  assert.deepEqual([theoryTask.do_unit, theoryTask.do_date, savedValues(theoryTask).base ?? null], ['none', null, null]);
+  assert.deepEqual([examTask.do_unit, examTask.do_date, savedValues(examTask).base ?? null], ['none', null, null]);
 
   // Moving 이삿날 shifts 전입신고's due_date only (do_date stays on import day)
   const changes = linkedDateChanges(rowsById(impUnsetExam.rows.tasks), new Map([[moveMs.id, '2026-12-31']]));
@@ -417,7 +424,7 @@ test('next14 r2: legacy F1, F2, F4, F8 published links match next14a(7d3559a7) r
       folderName,
       today,
     };
-    assert.ok(validFlowRequest(reqPayload, { v14: true }), `${folderName}: validFlowRequest(v14)`);
+    assert.ok(validFlowRequest(reqPayload, true), `${folderName}: validFlowRequest(v14)`);
     assert.equal('startFromAnchor' in reread.choice, false, `${folderName}: no startFromAnchor key`);
     const s = db.flowSnapshot(OWNER);
     const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
@@ -498,8 +505,8 @@ test('next14 r2: legacy F1, F2, F4, F8 published links match next14a(7d3559a7) r
   const f4Birth = f4.plan.rows.tasks.find(t => t.title === '출생신고')!;
   assert.deepEqual([f4Birth.status, f4Birth.percent, f4Birth.done_on], ['open', 0, null]);
   assert.deepEqual([f4Birth.do_date, f4Birth.due_date], ['2026-11-27', '2026-12-28']);
-  assert.deepEqual(f4Birth.own_values?.base, { id: f4Ms.id, gap: { months: 0, days: 0 } });
-  assert.deepEqual(f4Birth.own_values?.due_base, { id: f4Ms.id, gap: { months: 0, days: 31 } });
+  assert.deepEqual(savedValues(f4Birth).base, { id: f4Ms.id, gap: { months: 0, days: 0 } });
+  assert.deepEqual(savedValues(f4Birth).due_base, { id: f4Ms.id, gap: { months: 0, days: 31 } });
 
   // 4) Old-shape F8 (published v1.4 draft with 3 milestones; both exam=12/15 and exam=null match 7d3559a7)
   const parsedF8 = planToFlowDraftV14(readPlanText(F8_V14_TEXT), { title: '구버전 F8' });
@@ -513,8 +520,8 @@ test('next14 r2: legacy F1, F2, F4, F8 published links match next14a(7d3559a7) r
   assert.deepEqual(Object.keys(f8Dated.choice).sort(), ['anchor', 'anchors', 'past', 'selected']);
   const f8Reg = f8Dated.plan.rows.tasks.find(t => t.title === '전입신고')!;
   const f8Move = f8Dated.plan.rows.tasks.find(t => t.title === '이삿날')!;
-  assert.deepEqual([f8Reg.do_date, f8Reg.due_date, f8Reg.own_values?.base ?? null], [TODAY, '2027-01-07', null]);
-  assert.deepEqual(f8Reg.own_values?.due_base, { id: f8Move.id, gap: { months: 0, days: 14 } });
+  assert.deepEqual([f8Reg.do_date, f8Reg.due_date, savedValues(f8Reg).base ?? null], [TODAY, '2027-01-07', null]);
+  assert.deepEqual(savedValues(f8Reg).due_base, { id: f8Move.id, gap: { months: 0, days: 14 } });
   assert.deepEqual(
     f8Dated.plan.rows.repeats.map(r => [r.title, r.start_date, r.ends]),
     [
