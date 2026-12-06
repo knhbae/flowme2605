@@ -27,6 +27,7 @@ export type BackWindow = {
 };
 
 const ours = (state: unknown) => !!state && typeof state === 'object' && BACK_KEY in state;
+const flowDepth = (state: unknown) => ours(state) && 'flowmePlan' in state && typeof state.flowmePlan === 'number' ? state.flowmePlan : 0;
 
 /** An open dialog that is not one of SheetShell's sheets (its own close is not on the list) gets the Esc a keyboard would send. */
 export function escapeDialog(doc: BackDocument | undefined) {
@@ -52,7 +53,7 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
   const doc = win.document;
   // Refresh restores Today, while the browser can still be on a Flow editor entry.
   // Walk only its marked entries, then replace the old forward stack with one workspace guard.
-  const orphanedFlow = ours(h.state) && h.state.flowmePlan > 0 && !doc?.querySelector('[data-plan-authoring]');
+  const orphanedFlow = flowDepth(h.state) > 0 && !doc?.querySelector('[data-plan-authoring]');
   let restoring: 'flow' | 'workspace' | null = orphanedFlow ? 'flow' : null;
   // A history event carries no isComposing flag. A composing field must stay mounted.
   let composing: Element | null = null;
@@ -68,7 +69,7 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
   const pop = (e: PopStateEvent) => {
     if (restoring) {
       if (restoring === 'flow' && ours(e.state)) {
-        if (!e.state.flowmePlan) restoring = 'workspace';
+        if (!flowDepth(e.state)) restoring = 'workspace';
         h.back();
       } else {
         restoring = null;
