@@ -7,7 +7,7 @@ import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import {V14_DRAFT_TEXT,type FlowDraft,type FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
-import {planPutOps,type PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
+import type {PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
 import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
 import {dayLabel} from '../line/DateSheet';
@@ -142,6 +142,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     }
     // 개발-C "내 달력에 넣기": the plan's operations go through the store like any edit (offline included); no Flow request.
     async function putPlan(request:PlanPut){
+      const {planPutOps}=await import('../../../../lib/flow/task-unit/flow/plan-ops');
       if(store.readOnly)throw Error('read-only');
       const {ops,...result}=planPutOps({folders:store.getFolders(),tasks:store.getTasks(),repeats:store.getRepeats()},request);
       await store.commitOps(ops);
