@@ -8,7 +8,7 @@ import test from 'node:test';
 import React from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { overdueMoveOps } from '../../../../lib/flow/task-unit/compute/overdue';
-import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { newOpId, newTaskId, newTimeBlockId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuRequest } from '../../../../lib/flow/task-unit/model/wire';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
@@ -127,4 +127,150 @@ test('wiring: the sheet remembers its moves after commit, forgets them on a resu
   assert.ok(src.includes('recheck = setTimeout(() => settle(false), recheckIn);'), 'a fresh refusal is looked at again after the grace');
   // Failure words reuse the sheet's existing ones.
   assert.ok(src.includes('if (sheetOpenRef.current) pushToast({ text: BUSY_SAVE_FAILED, error: true, duration: BUSY_TODAY_ROW_TOAST_MS });'));
+});
+
+test('a refused move cannot send its dependent block deletion after discard; a later edit to that same task still saves', async () => {
+  const owner = 'next14e-refused-block';
+  const now = Date.parse(TODAY + 'T03:00:00Z');
+  const backend = new TuMemoryBackend([owner], () => now);
+  const db = memoryDatabase({ durable: true });
+  const storage = memStorage();
+  const id = newTaskId(), block = newTimeBlockId();
+  let refuse = false;
+  const sent: string[][] = [];
+  const open = () => createTuStore({ owner, autoSync: false, tabs: {}, database: db, timeBlocksWrite: true,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    now: () => now, storage, transport: async r => {
+      if (r.kind === 'apply') {
+        sent.push(r.batch.commands.flatMap(cmd => cmd.ops.map(op => op.kind)));
+        if (refuse) return { ok: false, reason: 'invalid' };
+      }
+      return backend.handle(owner, r);
+    } });
+  let store = await open();
+  try {
+    await store.putTask(id, {title: '기존 제목', do_unit: 'day', do_date: YESTERDAY, do_time: '09:00', sort_key: 'A'});
+    await store.flush();
+    await store.commitOps([{kind: 'block.put', id: block, target: 'task', targetId: id, day: YESTERDAY, start: 720, minutes: 45, at: now, opId: newOpId()}]);
+    await store.flush();
+    const ops = overdueMoveOps(store.getTask(id)!, {do_unit: 'day', do_date: TODAY, do_time: '09:00'}, TODAY, store.getTimeBlocks?.());
+    assert.deepEqual(ops.map(o => o.kind), ['task.move', 'block.delete']);
+    await store.commitOps(checkCommand(ops));
+    rememberBusySent(owner, ops.map(op => op.opId), storage);
+    // This edit followed the same gesture on the same row, but does not depend on its date being accepted.
+    await store.setTitle(id, '나중에 고친 제목');
+    store.close();
+    store = await open();
+    refuse = true;
+    await store.flush();
+    assert.equal(store.getHeld().length, 1);
+    const settled = await settleBusySent(store, new Set(), storage, now + BUSY_SETTLE_GRACE_MS);
+    assert.equal(settled.dropped, 1);
+    const firstRetry = sent.length;
+    refuse = false;
+    await store.retrySync();
+    const server = backend.inspectMigration(owner).rows;
+    const task = server.tasks.find(t => t.id === id)!;
+    assert.equal(task.title, '나중에 고친 제목');
+    assert.equal(task.do_date, YESTERDAY);
+    assert.equal(server.timeBlocks?.find(b => b.id === block)?.deleted_at, null, JSON.stringify(sent));
+    assert.equal(store.getTimeBlocks?.().find(b => b.id === block)?.deleted_at, null);
+    assert.deepEqual(sent.slice(firstRetry).flat(), ['task.set']);
+  } finally {
+    store.close();
+  }
+});
+
+test('a date saved by another device while this sheet was away must be visible after HTTP 400', async () => {
+  const owner = 'next14e-remote-date', id = newTaskId();
+  const now = Date.parse(TODAY + 'T03:00:00Z'), serverDay = '2026-12-09';
+  const backend = new TuMemoryBackend([owner], () => now);
+  const storage = memStorage(), db = memoryDatabase({durable:true});
+  let refuse = false;
+  const open = (database: ReturnType<typeof memoryDatabase>, remote = false) => createTuStore({
+    owner, autoSync: false, tabs: {}, database, storage,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    now: () => now, transport: async r => refuse && !remote && r.kind === 'apply'
+      ? {ok: false, reason:'invalid'} : backend.handle(owner, r)
+  });
+  let local = await open(db);
+  const other = await open(memoryDatabase({durable:true}), true);
+  try {
+    await local.putTask(id, {title:'서버 날짜', do_unit:'day', do_date:YESTERDAY, sort_key:'A'});
+    await local.flush();
+    await other.flush();
+    const ops = overdueMoveOps(local.getTask(id)!, {do_unit:'day', do_date:TODAY, do_time:null}, TODAY);
+    await local.commitOps(checkCommand(ops));
+    rememberBusySent(owner, ops.map(op => op.opId), storage);
+    local.close();
+    await other.moveTask(id, {do_unit:'day', do_date:serverDay, do_time:null}, 'A', TODAY);
+    await other.setMemo(id, '다른 기기에 저장한 메모');
+    await other.flush();
+    local = await open(db);
+    refuse = true;
+    await local.flush();
+    await settleBusySent(local, new Set(), storage, now + BUSY_SETTLE_GRACE_MS);
+    const server = backend.inspectMigration(owner).rows.tasks.find(task => task.id === id)!;
+    assert.equal(server.do_date, serverDay);
+    assert.equal(server.memo, '다른 기기에 저장한 메모');
+    assert.equal(local.getTask(id)?.do_date, serverDay);
+    assert.equal(local.getTask(id)?.memo, server.memo);
+  } finally {
+    local.close();
+    other.close();
+  }
+});
+
+test('a committed batch with an error response is confirmed by lookup; a failed read keeps the original command', async () => {
+  for (const committed of [true, false]) {
+    const owner = 'next14e-move-receipt-' + committed, id = newTaskId();
+    const now = Date.parse(TODAY + 'T03:00:00Z'), db = memoryDatabase({durable:true}), storage = memStorage();
+    const backend = new TuMemoryBackend([owner], () => now);
+    let testing = false, allowRead = false;
+    const trace: string[] = [];
+    const store = await createTuStore({owner, database:db, storage, now: () => now, autoSync:false, tabs:{},
+      open:{exists:true, state:'moved', epoch:1, seq:0, purgeFloor:0, settings:{}, schemaVersion:1},
+      transport: async r => {
+        if (testing) {
+          trace.push(r.kind);
+          if (r.kind === 'apply') {
+            if (committed) backend.handle(owner, r);
+            return {ok:false, reason:'invalid'};
+          }
+          if (r.kind === 'pull' && !allowRead) throw Error('connection lost');
+        }
+        return backend.handle(owner, r);
+      }});
+    try {
+      await store.putTask(id, {title:'재진입', do_unit:'day', do_date:YESTERDAY, sort_key:'A'});
+      await store.flush();
+      testing = true;
+      const ops = overdueMoveOps(store.getTask(id)!, {do_unit:'day',do_date:TODAY,do_time:null}, TODAY);
+      await store.commitOps(checkCommand(ops));
+      rememberBusySent(owner, ops.map(op => op.opId), storage);
+      await store.flush();
+      assert.deepEqual(trace, ['apply', 'lookup', 'pull']);
+      assert.equal(store.getHeld().length, 0);
+      assert.equal((await db.read()).outbox.size, 1);
+      assert.equal((await settleBusySent(store, new Set(), storage, now + 3000)).dropped, 0);
+      assert.equal(readBusySent(owner, storage).length, 1);
+      allowRead = true;
+      await store.flush();
+      const settled = await settleBusySent(store, new Set(), storage, now + 3000);
+      assert.equal(settled.dropped, committed ? 0 : 1);
+      assert.deepEqual(readBusySent(owner, storage), []);
+      assert.equal(store.getTask(id)?.do_date, committed ? TODAY : YESTERDAY);
+      assert.equal(backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.do_date, store.getTask(id)?.do_date);
+      assert.equal(trace.filter(kind => kind === 'apply').length, committed ? 1 : 2);
+    } finally { store.close(); }
+  }
+});
+
+test('a stale tab cannot forget an ID still queued in the shared database', async () => {
+  const owner = 'next14e-stale-tab', storage = memStorage();
+  rememberBusySent(owner, ['pending', 'accepted'], storage);
+  const store = {owner, readOnly:false, localOpState:() => null, readQueuedOpIds:async () => new Set(['pending']),
+    getHeld:() => [], discardHeld:async () => { throw Error('no held commands'); }};
+  assert.equal((await settleBusySent(store, new Set(), storage)).dropped, 0);
+  assert.deepEqual(readBusySent(owner, storage), ['pending']);
 });

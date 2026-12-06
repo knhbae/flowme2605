@@ -77,6 +77,8 @@ export interface TuStore {
   readHeldNoteForReview?(cmdId: string): Promise<TuHeldCommand | null>;
   /** 'queued' when this op id is durably in the local queue or held list, 'pending' while its local commit is still in flight. */
   localOpState?(opId: string): 'queued' | 'pending' | null;
+  /** Recheck IDs in durable storage before another tab's stale memory can forget a pending marker. */
+  readQueuedOpIds?(): Promise<ReadonlySet<string>>;
   /** 저장 믿음 (12/1): where this device's changes to these rows stand on the way to the server. 'sending' while one is
    * being written or waits to go, 'waiting' when it waits because the server cannot be reached (offline, sign-in, a stop),
    * 'unknown' when it went but its reply was lost, 'sent' when none is left (also a store with no server). A rejected one

@@ -905,13 +905,22 @@ export function forgetBusySent(owner: string, opIds: readonly string[], storage:
 
 /** A refusal is left this long to a sheet still watching it (in another tab of this device) before another sheet drops it. */
 export const BUSY_SETTLE_GRACE_MS = 2000;
+const BUSY_WATCH_LOCK = 'flowme:tu-busy-watch:';
+
+// The issuing tab owns the result even when Chrome suspends its timers. Navigating away releases the lock.
+function watchBusyInTab(ids: readonly string[]): () => void {
+  let release = () => {};
+  const finished = new Promise<void>(resolve => { release = resolve; });
+  void globalThis.navigator?.locks?.request(BUSY_WATCH_LOCK + ids.join(','), () => finished).catch(() => {});
+  return release;
+}
 
 /**
  * Drops held (400) sheet moves that no open sheet is watching (`live`), once held for BUSY_SETTLE_GRACE_MS, and forgets op ids
  * that have left this device. `recheckIn`: ms until a newer refusal is due.
  */
 export async function settleBusySent(
-  store: Pick<TuStore, 'owner' | 'readOnly' | 'getHeld' | 'discardHeld'> & Partial<Pick<TuStore, 'localOpState'>>,
+  store: Pick<TuStore, 'owner' | 'readOnly' | 'getHeld' | 'discardHeld' | 'localOpState' | 'readQueuedOpIds'>,
   live: ReadonlySet<string>,
   storage: BusySentStorage | null = rewardStorage(),
   now = Date.now(),
@@ -919,23 +928,34 @@ export async function settleBusySent(
   if (store.readOnly) return { dropped: 0, recheckIn: null };
   const ids = readBusySent(store.owner, storage);
   if (!ids.length) return { dropped: 0, recheckIn: null };
-  const mine = new Set(ids.filter(id => !live.has(id)));
+  let locks: LockManagerSnapshot | undefined;
+  try { locks = await globalThis.navigator?.locks?.query(); }
+  catch { return { dropped: 0, recheckIn: BUSY_SETTLE_GRACE_MS }; }
+  const watched = new Set([...(locks?.held ?? []), ...(locks?.pending ?? [])].flatMap(lock =>
+    lock.name?.startsWith(BUSY_WATCH_LOCK) ? lock.name.slice(BUSY_WATCH_LOCK.length).split(',') : []));
+  const mine = new Set(ids.filter(id => !live.has(id) && !watched.has(id)));
   const matched = (store.getHeld?.() ?? []).filter(cmd => !cmd.previousEpoch && cmd.ops.some(op => mine.has(op.opId)));
   const rejected = matched.filter(cmd => now - cmd.heldAt >= BUSY_SETTLE_GRACE_MS);
   const fresh = matched.filter(cmd => now - cmd.heldAt < BUSY_SETTLE_GRACE_MS);
-  const recheckIn = fresh.length ? Math.max(50, Math.min(...fresh.map(cmd => BUSY_SETTLE_GRACE_MS - (now - cmd.heldAt)))) : null;
+  const watchedElsewhere = (store.getHeld?.() ?? []).some(cmd => cmd.ops.some(op => watched.has(op.opId) && !live.has(op.opId)));
+  const recheckIn = fresh.length ? Math.max(50, Math.min(...fresh.map(cmd => BUSY_SETTLE_GRACE_MS - (now - cmd.heldAt))))
+    : watchedElsewhere ? BUSY_SETTLE_GRACE_MS : null;
   const done = new Set<string>();
+  let dropped = 0;
   for (const cmd of rejected) {
     try {
       await store.discardHeld(cmd.cmdId);
-    } catch { /* already dropped by another tab or the open sheet */ }
-    for (const op of cmd.ops) done.add(op.opId);
+      dropped++;
+      for (const op of cmd.ops) done.add(op.opId);
+    } catch { /* keep the marker when the local transaction failed */ }
   }
-  if (typeof store.localOpState === 'function') {
-    for (const id of mine) if (store.localOpState(id) === null) done.add(id);
+  const absent = [...mine].filter(id => !done.has(id) && store.localOpState?.(id) === null);
+  if (absent.length && store.readQueuedOpIds) {
+    const queued = await store.readQueuedOpIds();
+    for (const id of absent) if (!queued.has(id)) done.add(id);
   }
   if (done.size) forgetBusySent(store.owner, [...done], storage);
-  return { dropped: rejected.length, recheckIn };
+  return { dropped, recheckIn };
 }
 
 export type BusyTodayToast = {
@@ -1174,11 +1194,12 @@ export function BusyTodayOverdue({
       ...(sourceTab === 'over' ? { dRow: row } : {}),
     }]);
     for (const id of opIds) liveOpsRef.current.add(id);
+    const releaseWatch = watchBusyInTab(opIds);
     try {
       await store.commitOps(checkCommand(ops));
       rememberBusySent(store.owner, opIds);
       kickStoppedSync(store);
-      const outcome = await watchBusyCommand(store, opIds, [row.id], {
+      const outcome = await watchBusyCommand(store, opIds, ops.map(op => op.id), {
         prevConflictStamps,
         onPhase: phase => updatePendingPhase([row.id], phase),
         signal: abortRef.current?.signal,
@@ -1214,6 +1235,7 @@ export function BusyTodayOverdue({
       else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     } finally {
       for (const id of opIds) liveOpsRef.current.delete(id);
+      releaseWatch();
     }
   }
 
@@ -1277,11 +1299,12 @@ export function BusyTodayOverdue({
     const prevConflictStamps = captureConflictStamps(store);
     addPending(eligible.map(e => ({ id: e.row.id, sourceTab: 'yest' as const, phase: 'sending' as const, yEntry: e })));
     for (const id of opIds) liveOpsRef.current.add(id);
+    const releaseWatch = watchBusyInTab(opIds);
     try {
       await store.commitOps(checkCommand(allOps));
       rememberBusySent(store.owner, opIds);
       kickStoppedSync(store);
-      const outcome = await watchBusyCommand(store, opIds, ids, {
+      const outcome = await watchBusyCommand(store, opIds, allOps.map(op => op.id), {
         prevConflictStamps,
         onPhase: phase => updatePendingPhase(ids, phase),
         signal: abortRef.current?.signal,
@@ -1307,6 +1330,7 @@ export function BusyTodayOverdue({
       pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
     } finally {
       for (const id of opIds) liveOpsRef.current.delete(id);
+      releaseWatch();
     }
   }
 

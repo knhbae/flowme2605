@@ -269,6 +269,16 @@ export class Sender {
         if(!isTuApplyResult(raw))throw new Error('apply response');
         if(!raw.ok){
           if(raw.reason==='invalid'){
+            if(batch.commands.some(cmd=>cmd.ops.some(op=>op.kind==='task.move' || op.kind==='block.put' || op.kind==='block.delete'))){
+              // A previous send of this batch may have reached the server. Its receipt and the current rows take
+              // precedence over an envelope error. Until the read succeeds the batch stays intact for recovery.
+              const saved=await this.lookup(batch);
+              if(this.closed)return;
+              await this.pull(saved?{batch,results:saved}:undefined);
+              state=await this.p.read();
+              if(this.closed || state.meta.stop)return;
+              if(saved){needPull=false;continue;}
+            }
             state=await this.p.write('ack',s=>{
               if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
               // The envelope failed before the server could give any per-command results.

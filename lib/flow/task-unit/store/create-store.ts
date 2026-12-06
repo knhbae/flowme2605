@@ -548,6 +548,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       for(const p of pending.values())if(p.ops.some(op=>op.opId===opId))return 'pending';
       return null;
     },
+    async readQueuedOpIds(){
+      const s=await database.read();
+      return new Set([...s.outbox.values(),...s.held.values()].flatMap(cmd=>cmd.ops.map(op=>op.opId)));
+    },
     async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
       await write('local',s=>{
@@ -613,6 +617,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         }
         s.held.delete(cmdId);
         organizeHeldNotes(s);
+        // A rejected move's unsent block changes may run only if that move succeeded.
+        for(const [key,q] of s.outbox)if(q.after===cmdId && !q.batchId)s.outbox.delete(key);
         if(!item.source)reapplyPending(s,now());
       });
     },
