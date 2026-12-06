@@ -339,6 +339,8 @@ test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫�
       day: DAY,
       text: '마트 세일 품목까지 정리함',
       feelWrite: true,
+      failedOp: res1.status === 'rejected' ? res1.failedOp : null,
+      failedHeldCmdIds: res1.status === 'rejected' && res1.heldCmdId ? [res1.heldCmdId] : [],
       lastFailedOpId: res1.status === 'rejected' ? res1.opId : null,
       timeoutMs: 1_000,
     });
@@ -348,5 +350,412 @@ test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫�
     assert.equal(saved?.fields.note, '마트 세일 품목까지 정리함', '원문 메모가 서버·스토어에 정상 저장');
   } finally {
     store.close();
+  }
+});
+
+/**
+ * Minimal stateful React 19 hook harness for interactive button-click tests without jsdom. FinishBar's effects listen on
+ * `document` (Esc, a tap outside) and its notices go through `window`, so a bare listener-only `document`/`window` is put
+ * in place while mounted and removed again by unmount(). Create stores BEFORE mounting (the store picks its tab channel
+ * from `window` when it opens) and always unmount + close them in `finally`, or their handles keep the test process alive.
+ */
+function mountInteractive<P>(Comp: (p: P) => React.ReactNode, initialProps: P) {
+  const g = globalThis as Record<string, unknown>;
+  const hadDocument = 'document' in g, hadWindow = 'window' in g;
+  const prevDocument = g.document, prevWindow = g.window;
+  const target = () => ({ addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => true });
+  if (!prevDocument) g.document = { ...target(), activeElement: null, body: null, querySelector: () => null, documentElement: { clientWidth: 0 } };
+  if (!prevWindow) g.window = { ...target(), innerWidth: 0, innerHeight: 0 };
+  const restoreGlobals = () => {
+    if (hadDocument) g.document = prevDocument; else delete g.document;
+    if (hadWindow) g.window = prevWindow; else delete g.window;
+  };
+  const hooks = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const states: unknown[] = [];
+  const refs: Array<{ current: unknown }> = [];
+  const memos: Array<{ value: unknown; deps?: readonly unknown[] }> = [];
+  const effects: Array<{ fn: () => void | (() => void); deps?: readonly unknown[]; cleanup?: () => void }> = [];
+  const unsubs = new Map<number, () => void>();
+  let props = initialProps;
+  let tree: React.ReactNode = null;
+  let pendingRender = false;
+  let unmounted = false;
+  const sameDeps = (a?: readonly unknown[], b?: readonly unknown[]) =>
+    Boolean(a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i])));
+
+  function render(): React.ReactNode {
+    let sIdx = 0, rIdx = 0, mIdx = 0, eIdx = 0, extIdx = 0;
+    const prev = hooks?.H;
+    const pendingEffects: number[] = [];
+    if (hooks) {
+      hooks.H = {
+        useState: (init: unknown) => {
+          const i = sIdx++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+          const set = (next: unknown) => {
+            const val = typeof next === 'function' ? (next as (p: unknown) => unknown)(states[i]) : next;
+            if (!Object.is(val, states[i])) {
+              states[i] = val;
+              scheduleRender();
+            }
+          };
+          return [states[i], set];
+        },
+        useMemo: (fn: () => unknown, deps?: readonly unknown[]) => {
+          const i = mIdx++;
+          const prevMemo = memos[i];
+          if (prevMemo && sameDeps(prevMemo.deps, deps)) return prevMemo.value;
+          const value = fn();
+          memos[i] = { value, deps };
+          return value;
+        },
+        useCallback: (fn: unknown, deps?: readonly unknown[]) => {
+          const i = mIdx++;
+          const prevMemo = memos[i];
+          if (prevMemo && sameDeps(prevMemo.deps, deps)) return prevMemo.value;
+          memos[i] = { value: fn, deps };
+          return fn;
+        },
+        useRef: (init: unknown) => {
+          const i = rIdx++;
+          if (!refs[i]) refs[i] = { current: init };
+          return refs[i];
+        },
+        useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+          const i = eIdx++;
+          const prevEff = effects[i];
+          if (!prevEff || !sameDeps(prevEff.deps, deps)) {
+            effects[i] = { fn, deps, cleanup: prevEff?.cleanup };
+            pendingEffects.push(i);
+          }
+        },
+        useLayoutEffect: () => {},
+        useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+        useSyncExternalStore: (sub: (fn: () => void) => () => void, getSnap: () => unknown) => {
+          const i = extIdx++;
+          if (!unsubs.has(i)) unsubs.set(i, sub(() => scheduleRender()));
+          return getSnap();
+        },
+      };
+    }
+    try {
+      tree = Comp(props);
+    } finally {
+      if (hooks) hooks.H = prev;
+    }
+    for (const i of pendingEffects) {
+      effects[i].cleanup?.();
+      const res = effects[i].fn();
+      effects[i].cleanup = typeof res === 'function' ? res : undefined;
+    }
+    return tree;
+  }
+
+  function scheduleRender() {
+    if (pendingRender || unmounted) return;
+    pendingRender = true;
+    queueMicrotask(() => {
+      pendingRender = false;
+      if (!unmounted) render();
+    });
+  }
+
+  type El = React.ReactElement<Record<string, unknown>>;
+  function findAttr(node: unknown, attr: string, val?: string): El | null {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) { for (const c of node) { const h = findAttr(c, attr, val); if (h) return h; } return null; }
+    if (!React.isValidElement<Record<string, unknown>>(node)) return null;
+    if (node.props?.[attr] !== undefined && (val === undefined || String(node.props[attr]) === val)) return node;
+    for (const v of Object.values(node.props ?? {})) {
+      if (v && typeof v === 'object' && (Array.isArray(v) || '$$typeof' in v)) { const h = findAttr(v, attr, val); if (h) return h; }
+    }
+    return null;
+  }
+  function textOf(node: unknown): string {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join('');
+    if (React.isValidElement<Record<string, unknown>>(node)) return textOf(node.props?.children);
+    return '';
+  }
+
+  function unmount() {
+    if (unmounted) return;
+    unmounted = true;
+    try {
+      for (const eff of effects) eff?.cleanup?.();
+      for (const off of unsubs.values()) off();
+      unsubs.clear();
+    } finally {
+      restoreGlobals();
+    }
+  }
+  try {
+    render();
+  } catch (e) {
+    unmount();
+    throw e;
+  }
+  return {
+    get tree() { return tree; },
+    rerender(next?: P) { if (next !== undefined) props = next; return unmounted ? tree : render(); },
+    find(attr: string, val?: string) { return findAttr(tree, attr, val); },
+    textOf,
+    unmount,
+  };
+}
+
+test('next14c r3 #1a: 힘듦 저장 뒤 글 400 -> FinishBar [다시 시도] 200에서 느낌(hard) 유지·보관 카드 정리·"한 줄을 남겼어요." 문구 노출', async () => {
+  const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
+  const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = await import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = await import('../../../../lib/flow/task-unit/store/idb');
+
+  const owner = 'owner-r3-finish-feel-retry';
+  let clock = Date.parse('2026-12-06T08:00:00Z');
+  let rejectNoteText = false;
+  const sentNotePuts: Array<{ expected: unknown; values: Record<string, unknown> }> = [];
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => {
+      if (req.kind === 'apply') {
+        for (const c of req.batch.commands) for (const op of c.ops) {
+          if (op.kind === 'note.put') sentNotePuts.push({ expected: op.expected, values: { ...op.values } });
+        }
+      }
+      if (
+        req.kind === 'apply'
+        && rejectNoteText
+        && req.batch.commands.some(c => c.ops.some(op => op.kind === 'note.put' && Boolean(op.values.note)))
+      ) {
+        return { ok: false, reason: 'invalid' as const };
+      }
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  const notices: Snack[] = [];
+  const ends: string[] = [];
+  let unmount = () => {};
+  try {
+    const tid = newTaskId();
+    await store.putTask(tid, { title: '장보기', do_unit: 'day', do_date: DAY, sort_key: 'A' });
+    await store.setDone(tid, true, DAY);
+    await store.flush();
+
+    const mounted = mountInteractive(FinishBar, {
+      store,
+      target: { taskId: tid, day: DAY, title: '장보기', undo: { firstOpId: 'op-check' } },
+      feelWrite: true,
+      end: (how: string) => { ends.push(how); },
+      engaged: () => {},
+      notice: (s: Snack) => { notices.push(s); },
+    });
+    unmount = mounted.unmount;
+
+    // 1. [힘듦] 버튼 클릭 -> 서버 200 확정
+    const hardBtn = mounted.find('data-v4-finish-feel', 'hard');
+    assert.ok(hardBtn, '힘듦 버튼 존재');
+    (hardBtn.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 20));
+    await store.flush();
+    mounted.rerender();
+
+    const afterFeel = store.getRecordNotes().find(n => n.target_type === 'task' && n.target_id === tid && n.day === DAY && !n.deleted_at);
+    assert.equal(afterFeel?.fields.feel, 'hard', '힘듦이 먼저 서버에 저장됨');
+
+    // 2. [한 줄 남기기] -> 원문 입력 -> HTTP 400 상태에서 [저장] 클릭
+    const penBtn = mounted.find('data-v4-finish-pen');
+    assert.ok(penBtn);
+    (penBtn.props.onClick as () => void)();
+    mounted.rerender();
+
+    const inputEl = mounted.find('data-v4-finish-input');
+    assert.ok(inputEl);
+    (inputEl.props.onChange as (e: { currentTarget: { value: string } }) => void)({
+      currentTarget: { value: '장보기 끝내고 영수증 정리' },
+    });
+    mounted.rerender();
+
+    rejectNoteText = true;
+    const saveBtn = mounted.find('data-v4-finish-save');
+    assert.ok(saveBtn && !saveBtn.props.disabled);
+    (saveBtn.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 20));
+    await store.flush();
+    await new Promise(r => setTimeout(r, 30));
+    mounted.rerender();
+
+    assert.equal(ends.length, 0, '400 실패 시 FinishBar는 닫히지 않음');
+    assert.equal(notices.length, 0, '400 실패 시 성공 알림 없음');
+    assert.ok(mounted.find('data-v4-finish-error'), '실패 문구 표시');
+    assert.equal(store.getHeld().length, 1, '실패한 원래 명령이 held에 보관됨');
+
+    // 3. 서버 정상화 뒤 [다시 시도] 버튼 클릭 -> 200 확정
+    rejectNoteText = false;
+    const retryBtn = mounted.find('data-v4-finish-retry');
+    assert.ok(retryBtn, '[다시 시도] 버튼 존재');
+    (retryBtn.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 80));
+    mounted.rerender();
+
+    assert.equal(ends.length, 1, '재시도 200 성공 후 FinishBar 닫힘');
+    assert.equal(store.getHeld().length, 0, '재시도 성공 후 보관 카드 정리');
+    assert.equal(notices.length, 1, '재시도 성공 문구 1회 노출');
+    assert.equal(notices[0].text, '한 줄을 남겼어요.', '재시도 성공 문구 정확히 일치');
+
+    const finalNote = store.getRecordNotes().find(n => n.target_type === 'task' && n.target_id === tid && n.day === DAY && !n.deleted_at);
+    assert.equal(finalNote?.fields.feel, 'hard', '재시도 200 후에도 기존 느낌(힘듦) 유지');
+    assert.equal(finalNote?.fields.note, '장보기 끝내고 영수증 정리', '재시도 200 후 원문 글 저장');
+
+    // 다시 시도는 처음 보낸 명령 그대로: 같은 기준 버전(expected)과 같은 필드(느낌+글)
+    const textPuts = sentNotePuts.filter(op => op.values.note);
+    assert.equal(textPuts.length, 2, '글 쓰기 명령은 400 한 번 + 다시 시도 한 번');
+    assert.equal(textPuts[1].expected, textPuts[0].expected, '다시 시도는 처음 명령의 기준 버전 그대로');
+    assert.deepEqual(textPuts[1].values, textPuts[0].values, '다시 시도는 처음 명령의 모든 필드(느낌·글) 그대로');
+    assert.equal(textPuts[1].values.feel, 'hard');
+  } finally {
+    unmount();
+    store.close();
+  }
+});
+
+test('next14c r3 #1b: 두 기기 충돌 — 내 글 400 보관 사이 다른 기기가 먼저 쓴 뒤 [다시 시도]하면 덮어쓰지 않고 보관 카드에 양쪽 글 다 남는다', async () => {
+  const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
+  const { FINISH_NOTE_CONFLICT } = req('./FinishBar') as typeof import('./FinishBar');
+  const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+  const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
+  const { finishNoteOp } = await import('../../../../lib/flow/task-unit/compute/finish-prompt');
+  const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = await import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = await import('../../../../lib/flow/task-unit/store/idb');
+
+  const owner = 'owner-r3-finish-two-device';
+  let clock = Date.parse('2026-12-06T09:00:00Z');
+  let rejectDeviceA = false;
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const openVal = { exists: true as const, state: 'moved' as const, epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
+
+  const storeA = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: openVal,
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => {
+      if (
+        req.kind === 'apply'
+        && rejectDeviceA
+        && req.batch.commands.some(c => c.ops.some(op => op.kind === 'note.put' && Boolean(op.values.note)))
+      ) {
+        return { ok: false, reason: 'invalid' as const };
+      }
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+  const storeB = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: openVal,
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => backend.handle(owner, req),
+    wait: async () => {},
+  });
+
+  const notices: Snack[] = [];
+  let unmount = () => {};
+  try {
+    const tid = newTaskId();
+    await storeA.putTask(tid, { title: '운동', do_unit: 'day', do_date: DAY, sort_key: 'A' });
+    await storeA.setDone(tid, true, DAY);
+    await storeA.flush();
+    await storeB.flush();
+
+    const mounted = mountInteractive(FinishBar, {
+      store: storeA,
+      target: { taskId: tid, day: DAY, title: '운동', undo: { firstOpId: 'op-check' } },
+      feelWrite: true,
+      end: () => {},
+      engaged: () => {},
+      notice: (s: Snack) => { notices.push(s); },
+    });
+    unmount = mounted.unmount;
+
+    // 1. 기기 A에서 '힘듦' 저장 -> 기기 B도 동기화
+    (mounted.find('data-v4-finish-feel', 'hard')!.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    await storeB.flush();
+    mounted.rerender();
+
+    // 2. 기기 A에서 '내 기기 글' 저장 시도 -> HTTP 400으로 보관
+    (mounted.find('data-v4-finish-pen')!.props.onClick as () => void)();
+    mounted.rerender();
+    (mounted.find('data-v4-finish-input')!.props.onChange as (e: { currentTarget: { value: string } }) => void)({
+      currentTarget: { value: '내 기기 글' },
+    });
+    mounted.rerender();
+
+    rejectDeviceA = true;
+    (mounted.find('data-v4-finish-save')!.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    await new Promise(r => setTimeout(r, 30));
+    mounted.rerender();
+    assert.equal(storeA.getHeld().length, 1);
+
+    // 3. 그 사이 기기 B가 같은 날짜에 '다른 기기 글'을 먼저 서버에 200 저장
+    clock += 1000;
+    const opB = finishNoteOp(storeB.getRecordNotes(), tid, DAY, { note: '다른 기기 글' }, { feelWrite: true, at: clock })!;
+    await storeB.commitOps([opB]);
+    await storeB.flush();
+    assert.equal(storeB.getSavedNote('task', tid, DAY).text, '다른 기기 글');
+
+    // 4. 통신 정상화 뒤 기기 A에서 [다시 시도] 클릭 -> 원래 expected 버전 그대로 전송 -> 충돌(kept-other), 덮어쓰기 금지!
+    rejectDeviceA = false;
+    const retryBtn = mounted.find('data-v4-finish-retry');
+    assert.ok(retryBtn);
+    (retryBtn.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 80));
+    mounted.rerender();
+
+    assert.equal(notices.length, 0, '충돌 시 "한 줄을 남겼어요." 성공 알림 미노출');
+    await storeB.flush();
+    assert.equal(storeB.getSavedNote('task', tid, DAY).text, '다른 기기 글', '다른 기기의 글이 덮어쓰이지 않음');
+    assert.equal(storeA.getSavedNote('task', tid, DAY).text, '다른 기기 글', '기기 A의 저장된 글도 다른 기기 글로 동기화됨');
+    assert.equal(storeA.getHeld().length, 1, '보관 메모 카드가 사라지지 않고 남아 있음(같은 글 카드는 하나로)');
+    assert.equal(storeA.getCommandReceipt(storeA.getHeld()[0].cmdId), 'kept-other', '남은 카드는 서버가 다른 기기 글을 지킨 다시 시도 명령');
+
+    // 바에는 충돌 문구 + [저장 상태]만, 같은 명령을 또 보내는 [다시 시도]는 없음
+    assert.equal(mounted.textOf(mounted.find('data-v4-finish-error')), FINISH_NOTE_CONFLICT);
+    assert.ok(mounted.find('data-v4-finish-status'), '[저장 상태]로 보관 카드를 연다');
+    assert.equal(mounted.find('data-v4-finish-retry'), null, '충돌 뒤에는 [다시 시도] 없음');
+
+    // 5. [저장 상태] 시트의 보관 메모 카드에 양쪽 글('먼저 저장된 기록'과 '내 글') 모두 표시
+    const sheetHtml = renderToStaticMarkup(
+      React.createElement(PreviewContext.Provider, { value: true },
+        React.createElement(SaveSheet, { store: storeA, open: true, setOpen: () => {} })),
+    );
+    assert.ok(sheetHtml.includes('먼저 저장된 기록') && sheetHtml.includes('다른 기기 글'), '먼저 저장된 다른 기기 글 표시');
+    assert.ok(sheetHtml.includes('내 글') && sheetHtml.includes('내 기기 글'), '내 보관 글도 함께 표시');
+  } finally {
+    unmount();
+    storeA.close();
+    storeB.close();
   }
 });

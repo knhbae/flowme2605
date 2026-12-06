@@ -14,8 +14,10 @@ import {
   finishUndoNoteOp, runFinishUndo,
   readFinishAsk, readFinishMemory, writeFinishAsk, type FinishClock, type FinishFeel, type FinishMemory, type FinishStorage,
 } from '../../../../lib/flow/task-unit/compute/finish-prompt';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { NoteOp } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { openSaveStatus, type Snack } from './preview-context';
 import { SAVE_STATUS_LABEL, SEND_UNKNOWN_TEXT, SEND_WAITING_TEXT, startSendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
@@ -62,20 +64,31 @@ export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, 
 
 type Mode = 'chips' | 'write';
 export const FINISH_CHECK_FAILED = '끝낸 표시를 저장하지 못했어요';
+/** The server kept another device's line (kept-other): the held card in 저장 상태 shows both texts; no blind retry. */
+export const FINISH_NOTE_CONFLICT = '다른 기기에서 먼저 쓴 한 줄이 있어요.';
 const clipNote = (text: string) => text.length > 40 ? text.slice(0, 40) + '…' : text;
 const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
-export type FinishNoteWaitOutcome = 'confirmed' | 'rejected' | 'waiting';
+export type FinishNotePutOp = Extract<NoteOp, { kind: 'note.put' }>;
+export type FinishNoteWaitOutcome = 'confirmed' | 'rejected' | 'conflict' | 'waiting';
 
-/** Waits for a committed completion-note op to be confirmed (200), rejected (400 -> held), or paused/offline ('waiting'). */
+/** Waits for a committed completion-note op to be confirmed (200), conflicted (kept-other), rejected (400 -> held), or paused/offline ('waiting'). */
 export function waitForFinishNoteOutcome(
-  store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'getHeld'> & Partial<Pick<TuStore, 'subscribe'>>,
+  store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'getHeld'> & Partial<Pick<TuStore, 'subscribe' | 'getCommandReceipt'>>,
   opId: string,
   taskId: string,
   timeoutMs = 15_000,
+  cmdId?: string | null,
 ): Promise<FinishNoteWaitOutcome> {
   const evaluate = (): FinishNoteWaitOutcome | null => {
+    if (cmdId && typeof store.getCommandReceipt === 'function') {
+      const receipt = store.getCommandReceipt(cmdId);
+      if (receipt === 'applied' || receipt === 'noop') return 'confirmed';
+      if (receipt === 'kept-other') return 'conflict';
+      if (receipt === 'rejected') return 'rejected';
+      if (receipt === 'unknown') return 'waiting';
+    }
     if (store.isRejected?.([opId])) return 'rejected';
     const held = store.getHeld?.() ?? [];
     if (held.some(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === opId))) return 'rejected';
@@ -123,12 +136,18 @@ export function waitForFinishNoteOutcome(
 
 export type FinishNoteSubmitResult =
   | { status: 'noop' }
-  | { status: 'confirmed' | 'waiting'; written: string; had: string }
-  | { status: 'rejected'; opId: string | null };
+  | { status: 'confirmed' | 'waiting'; written: string; had: string; wasRetry: boolean }
+  | { status: 'rejected'; opId: string | null; failedOp: FinishNotePutOp | null; heldCmdId: string | null }
+  | { status: 'conflict'; opId: string | null; failedOp: FinishNotePutOp | null; heldCmdId: string | null };
 
 /**
- * next14c r2 #6E: Submits a completion note and awaits its server outcome so HTTP 400 keeps FinishBar open
- * with the original text, '저장하지 못했어요.' and [다시 시도][✕]. Retrying resolves the held note cleanly.
+ * next14c r3 #1: Submits a completion note and awaits its server receipt.
+ * Retrying resends the EXACT original failed note.put command (preserving its original `expected` version and all fields
+ * such as `feel` + `note`) via `commitRecordCommands` so:
+ * - A prior feel choice is never stripped on retry.
+ * - If another device saved a note in the meantime, the server returns `kept-other` (no overwrite) and the held note
+ *   comparison card stays intact with both texts.
+ * - On confirmed success, prior failed held card(s) for this write are discarded and the caller shows '한 줄을 남겼어요.'.
  */
 export async function submitFinishNote(
   store: TuStore,
@@ -138,55 +157,100 @@ export async function submitFinishNote(
     text: string;
     feelWrite: boolean;
     legacyExt?: unknown;
+    failedOp?: FinishNotePutOp | null;
+    failedHeldCmdIds?: readonly string[];
     lastFailedOpId?: string | null;
     force?: boolean;
     timeoutMs?: number;
   },
 ): Promise<FinishNoteSubmitResult> {
-  const { taskId, day, text, feelWrite, legacyExt, lastFailedOpId = null, force = false, timeoutMs } = params;
-  const had = finishCurrentFields(store.getRecordNotes(), taskId, day, legacyExt).note ?? '';
-  const heldCmd = lastFailedOpId
-    ? (store.getHeld?.() ?? []).find(
-        cmd => !cmd.previousEpoch && !cmd.copyBeforeDiscard && cmd.ops.length === 1
-          && (cmd.ops[0].kind === 'note.put' || cmd.ops[0].kind === 'note.delete')
-          && cmd.ops[0].opId === lastFailedOpId,
-      )
-    : undefined;
+  const {
+    taskId,
+    day,
+    text,
+    feelWrite,
+    legacyExt,
+    failedOp = null,
+    failedHeldCmdIds = [],
+    lastFailedOpId = null,
+    force = false,
+    timeoutMs,
+  } = params;
 
-  if (heldCmd && typeof store.resolveHeldNote === 'function') {
+  const had = typeof store.getSavedNote === 'function'
+    ? store.getSavedNote('task', taskId, day).text
+    : (finishCurrentFields(store.getRecordNotes(), taskId, day, legacyExt).note ?? '');
+
+  const heldList = store.getHeld?.() ?? [];
+  const matchedHeld = lastFailedOpId
+    ? heldList.find(cmd => !cmd.previousEpoch && cmd.ops.length === 1 && cmd.ops[0].opId === lastFailedOpId)
+    : undefined;
+  const origOp: FinishNotePutOp | null = failedOp
+    ?? (matchedHeld?.ops[0]?.kind === 'note.put' ? matchedHeld.ops[0] : null);
+
+  let op: FinishNotePutOp;
+  if (origOp) {
     const clean = finishNoteFields({}, { note: text }, false).note ?? '';
     if (!clean) return { status: 'noop' };
-    const saved = store.getSavedNote?.('task', taskId, day);
-    try {
-      await store.resolveHeldNote(heldCmd.cmdId, { expected: saved?.expected ?? null, text: clean, confirmed: true });
-    } catch {
-      return { status: 'rejected', opId: lastFailedOpId };
-    }
-    const retryOpId = [...(store.waitingNotes?.() ?? [])].reverse()
-      .find(n => n.target === 'task' && n.id === taskId && n.day === day)?.opId ?? null;
-    if (store.getStatus?.().stopped && typeof store.retrySync === 'function') {
-      try { await store.retrySync(); } catch { /* outcome evaluated below */ }
-    }
-    if (!retryOpId) return { status: 'confirmed', written: clean, had };
-    const outcome = await waitForFinishNoteOutcome(store, retryOpId, taskId, timeoutMs);
-    if (outcome === 'rejected') return { status: 'rejected', opId: retryOpId };
-    return { status: outcome, written: clean, had };
+    op = {
+      ...origOp,
+      opId: newOpId(),
+      at: Date.now(),
+      values: { ...origOp.values, note: clean },
+    };
+  } else {
+    const built = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt, force: force || Boolean(lastFailedOpId) });
+    if (!built || built.kind !== 'note.put') return { status: 'noop' };
+    op = built;
   }
 
-  const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt, force: force || Boolean(lastFailedOpId) });
-  if (!op) return { status: 'noop' };
-  const written = op.kind === 'note.put' ? op.values.note ?? '' : '';
+  const written = op.values.note ?? '';
+  let cmdId: string | null = null;
   try {
-    await store.commitOps([op]);
+    if (typeof store.commitRecordCommands === 'function' && store.durable !== false) {
+      const ids = await store.commitRecordCommands([[op]]);
+      cmdId = ids[0] ?? null;
+    } else {
+      await store.commitOps([op]);
+    }
   } catch {
-    return { status: 'rejected', opId: null };
+    return { status: 'rejected', opId: lastFailedOpId, failedOp: origOp ?? op, heldCmdId: null };
   }
+
   if (store.getStatus?.().stopped && typeof store.retrySync === 'function') {
     try { await store.retrySync(); } catch { /* outcome evaluated below */ }
   }
-  const outcome = await waitForFinishNoteOutcome(store, op.opId, taskId, timeoutMs);
-  if (outcome === 'rejected') return { status: 'rejected', opId: op.opId };
-  return { status: outcome, written, had };
+
+  const outcome = await waitForFinishNoteOutcome(store, op.opId, taskId, timeoutMs, cmdId);
+  if (outcome === 'conflict') {
+    // Another device wrote first: never overwrite, keep held card intact for side-by-side comparison.
+    return { status: 'conflict', opId: op.opId, failedOp: origOp ?? op, heldCmdId: cmdId };
+  }
+  if (outcome === 'rejected') {
+    const heldCmd = (store.getHeld?.() ?? []).find(cmd => !cmd.previousEpoch && (cmd.cmdId === cmdId || cmd.ops.some(o => o.opId === op.opId)));
+    return { status: 'rejected', opId: op.opId, failedOp: origOp ?? op, heldCmdId: heldCmd?.cmdId ?? cmdId };
+  }
+
+  if (outcome === 'confirmed' && typeof store.discardHeld === 'function') {
+    const discardIds = new Set<string>(failedHeldCmdIds);
+    if (matchedHeld) discardIds.add(matchedHeld.cmdId);
+    if (origOp) {
+      for (const h of store.getHeld?.() ?? []) {
+        if (!h.previousEpoch && !h.copyBeforeDiscard && h.ops.some(o => o.opId === origOp.opId)) {
+          discardIds.add(h.cmdId);
+        }
+      }
+    }
+    const currentHeld = new Map((store.getHeld?.() ?? []).map(h => [h.cmdId, h]));
+    for (const id of discardIds) {
+      const h = currentHeld.get(id);
+      if (h && !h.copyBeforeDiscard) {
+        try { await store.discardHeld(id); } catch { /* already cleaned or pending */ }
+      }
+    }
+  }
+
+  return { status: outcome, written, had, wasRetry: Boolean(origOp) };
 }
 
 export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice, initialMode = 'chips', initialError = '' }: {
@@ -222,6 +286,11 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   // A save that failed keeps the bar and the typed text, with the reason in the bar itself (not a notice that can be replaced).
   const [error, setError] = useState(initialError);
   const busy = useRef(false), failed = useRef(Boolean(initialError)), lastFailedOpId = useRef<string | null>(null);
+  // r3 #1: the failed write's original command (base version, feel and text), resent as is by [다시 시도].
+  const failedOpRef = useRef<FinishNotePutOp | null>(null);
+  const failedHeldCmdIdsRef = useRef<string[]>([]);
+  // The server kept another device's line: nothing is resent from here; the held card in 저장 상태 has both texts.
+  const conflicted = useRef(false);
   // 저장 믿음 (12/1): the check (and what this bar writes for the task) on its way to the server. A rejection or a wait shows
   // in the bar with 저장 상태, and the bar stays until it is closed.
   const [watch] = useState(() => startSendWatch(store, [taskId], target.undo.firstOpId));
@@ -232,7 +301,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (!op) return Promise.resolve(true);
     return store.commitOps([op]).then(() => true, () => { if (report) notice({ text: FINISH_SAVE_FAILED }); return false; });
   }
-  function saveFailed() { failed.current = true; setMode('write'); setError(FINISH_SAVE_FAILED); }
+  function saveFailed(conflict = false) { failed.current = true; setMode('write'); setError(conflict ? FINISH_NOTE_CONFLICT : FINISH_SAVE_FAILED); }
   function stopTimer() { const t = timer.current; if (t?.handle) clearTimeout(t.handle); timer.current = null; }
   function runTimer() {
     const t = timer.current;
@@ -289,7 +358,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
    * Empty input cannot be saved (next14c 2차 E). HTTP 400 or local failure keeps the bar open with the original text,
    * '저장하지 못했어요.' and [다시 시도][✕] (next14c r2 #6E). */
   async function saveLine(fromOutside = false) {
-    if (ended.current || busy.current) return;
+    if (ended.current || busy.current || conflicted.current) return;
     const text = input.current?.value ?? draft.current ?? draftText;
     if (!text.trim()) {
       if (fromOutside) { finish(touched.current ? 'closed' : 'ignored'); return; }
@@ -301,19 +370,35 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     setDraftText(text);
     busy.current = true; setSaving(true); setError('');
     const result = await submitFinishNote(store, {
-      taskId, day, text, feelWrite, legacyExt: legacyExt(), lastFailedOpId: failed.current ? lastFailedOpId.current : null, force: failed.current });
+      taskId,
+      day,
+      text,
+      feelWrite,
+      legacyExt: legacyExt(),
+      failedOp: failed.current ? failedOpRef.current : null,
+      failedHeldCmdIds: failed.current ? failedHeldCmdIdsRef.current : [],
+      lastFailedOpId: failed.current ? lastFailedOpId.current : null,
+      force: failed.current,
+    });
     busy.current = false;
     if (ended.current) return;
     setSaving(false);
-    if (result.status === 'rejected') {
+    if (result.status === 'rejected' || result.status === 'conflict') {
       lastFailedOpId.current = result.opId;
-      saveFailed();
+      if (result.failedOp) failedOpRef.current = result.failedOp;
+      if (result.heldCmdId && !failedHeldCmdIdsRef.current.includes(result.heldCmdId)) {
+        failedHeldCmdIdsRef.current.push(result.heldCmdId);
+      }
+      if (result.status === 'conflict') conflicted.current = true;
+      saveFailed(result.status === 'conflict');
       return;
     }
     failed.current = false;
     lastFailedOpId.current = null;
+    failedOpRef.current = null;
+    failedHeldCmdIdsRef.current = [];
     finish('closed');
-    if (result.status !== 'noop' && result.written && result.written !== result.had) {
+    if (result.status !== 'noop' && result.written && (result.wasRetry || result.written !== result.had)) {
       notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });
     }
   }
@@ -462,7 +547,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       {isErrorState ? (
         <>
           <span className={s.say} role="alert" data-v4-finish-error="">{error}</span>
-          <button type="button" className={s.retry} data-v4-finish-retry="" disabled={saving} onClick={() => void saveLine()}>다시 시도</button>
+          {error === FINISH_NOTE_CONFLICT
+            ? <button type="button" className={s.retry} data-v4-finish-status="" onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button>
+            : <button type="button" className={s.retry} data-v4-finish-retry="" disabled={saving} onClick={() => void saveLine()}>다시 시도</button>}
           <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
         </>
       ) : (
@@ -484,7 +571,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     )}
     {(mode === 'write' || showInList || isErrorState) && <div className={s.row}>
           <input ref={input} className={s.line} value={draftText} placeholder={showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
-            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving}
+            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
             onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
             onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
