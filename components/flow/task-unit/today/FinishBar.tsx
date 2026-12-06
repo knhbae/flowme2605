@@ -137,7 +137,8 @@ export function waitForFinishNoteOutcome(
 export type FinishNoteSubmitResult =
   | { status: 'noop' }
   | { status: 'confirmed' | 'waiting'; written: string; had: string; wasRetry: boolean }
-  | { status: 'rejected' | 'conflict'; opId: string | null; failedOp: FinishNotePutOp | null };
+  | { status: 'rejected'; opId: string | null; failedOp: FinishNotePutOp | null }
+  | { status: 'conflict'; opId: string | null; failedOp: FinishNotePutOp | null };
 
 /**
  * next14c r3 #1: Submits a completion note and awaits its server receipt.

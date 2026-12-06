@@ -880,3 +880,41 @@ test('next14c r4: 보관 카드의 실제 [비교하고 수정] → [이 글로 
   assert.match(stale, /글로 복사/);
   assert.match(stale, /이 변경 버리기/);
 });
+
+test('보관 카드가 먼저 정리돼도 비교 창에 새로 쓴 글은 복사할 수 있다', async () => {
+  const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
+  let held: ReturnType<TuStore['getHeld']> = [{
+    cmdId: 'card-a', heldAt: 1, reason: 'invalid',
+    ops: [{ kind: 'note.put', id: 'task-a', opId: 'op-a', at: 1, target: 'task', day: DAY,
+      expected: null, values: { note: '먼저 보낸 글' } }],
+  }];
+  const store = makeStore([], {
+    getHeld: () => held, subscribeStatus: () => () => {},
+    getStatus: () => ({ state: held.length ? 'failed' : 'saved', count: held.length }),
+    getSavedNote: () => ({ text: '먼저 보낸 글', expected: 'op-a' }),
+    getOccurrences: () => [], getDayMemoDrafts: () => [],
+  });
+  let open = true;
+  const mounted = mountInteractive(SaveSheet, { store, open, setOpen: (v: boolean) => { open = v; } });
+  try {
+    await import('./HeldNoteRecovery');
+    await new Promise<void>(done => setImmediate(done));
+    const card = mounted.find('onDraftChange');
+    assert.ok(card);
+    (card.props.onDraftChange as (id: string, text: string) => void)('card-a', '아직 보내지 않은 다음 문장');
+    mounted.rerender();
+    assert.equal(mounted.find('data-tu-unsaved-note'), null);
+    held = [];
+    mounted.rerender();
+    const recovery = mounted.find('data-tu-unsaved-note');
+    assert.ok(recovery);
+    assert.match(mounted.textOf(recovery), /아직 보내지 않은 다음 문장.*글로 복사/);
+    const close = mounted.find('data-tu-save-sheet')!.props.onClick as () => void;
+    window.confirm = () => false;
+    close();
+    assert.equal(open, true);
+    window.confirm = () => true;
+    close();
+    assert.equal(open, false);
+  } finally { mounted.unmount(); }
+});
