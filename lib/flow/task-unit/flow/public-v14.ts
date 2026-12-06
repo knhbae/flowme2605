@@ -1,7 +1,7 @@
 // Flow 보내기 F4 (FLOW-WRITE-SEND-PLAN-v2 §5-5, §2): pure receiver-side projection for v1.4 drafts and published Flows.
 // Reads ONLY F1 allowlisted draft keys (never private memos, real sender milestone dates, task/folder/user ids).
 // Loaded only from /f public routes — never imported on the app's first load (TuApp / v4-parts).
-import { isTuDate } from '../compute/dates';
+import { addDays, isTuDate } from '../compute/dates';
 import { buildPublicCalendar, type PublicCalendarStep } from '../export/calendar';
 import { isGoal, type TuGoal } from '../model/goal';
 import type { TuRepeatEnd, TuRepeatRule } from '../model/stage3';
@@ -235,7 +235,9 @@ function stepRepeatText(
   let end = '';
   if (step.repeat.untilOffset !== null) {
     if (anchorDate) {
-      const endDay = offsetDate(anchorDate, step.repeat.untilOffset);
+      const weeks = step.when.unit === 'fixed' ? null : weekSpan({ when: step.when, repeat: step.repeat }, anchorDate);
+      const lastWeek = weeks?.at(-1);
+      const endDay = lastWeek ? addDays(lastWeek, 6) : offsetDate(anchorDate, step.repeat.untilOffset);
       end = `${formatV14ShortDate(endDay)}까지`;
     } else {
       const g = gapWords(gapFromOffset(step.repeat.untilOffset));

@@ -279,6 +279,10 @@ test('next14 #4: F2 all-repeat folder keeps 4 staggered start weeks (12/7, 12/21
 
     // Receiver takes on mid-week Tuesday 2026-12-01: first week 11/30 stays current week (not pushed to next week)
     const tueChoice: TakeChoiceV14 = { anchor: '2026-12-01', anchors: { m1: '2026-12-01' }, selected: sent.draft.steps.map(s => s.id), past: {} };
+    const tueView = buildPublicV14View(sent.draft, { m1: '2026-12-01' }, TODAY);
+    assert.deepEqual(tueView.groups.flatMap(group => group.steps.map(item => item.repeatLabel)), [
+      '주 3회 (12/13 일까지)', '주 3회 (12/27 일까지)', '주 3회 (1/3 일까지)', '주 3회 (1/10 일까지)',
+    ]);
     const tuePlaced = placeDraftV14(sent.draft, tueChoice, TODAY);
     assert.ok(tuePlaced.every(p => !p.past), 'first week already started on 11/30 is not past on 12/01');
     const tueImp = importV14(db, sent.draft, tueChoice, 'F2 화요일 ' + authorAnchor, TODAY);
