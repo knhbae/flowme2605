@@ -50,7 +50,7 @@ export function checkNoteCapacity(s:Snapshot,ops:readonly TuOp[]) {
   }
 }
 
-export function savedNoteFields(s:Snapshot,target:NoteTarget,id:string,day:string) {
+export function savedNote(s:Snapshot,target:NoteTarget,id:string,day:string) {
   const confirmed=(key:string)=>{
     const row=s.rows.get(key);
     return row?.local?row.local.server:row?.value;
@@ -58,9 +58,5 @@ export function savedNoteFields(s:Snapshot,target:NoteTarget,id:string,day:strin
   const note=confirmed(rowKey('recordNote',noteKey(target,id,day))) as RecordNote|undefined;
   const record=confirmed(rowKey(target==='task'?'record':'occurrence',occurrenceKey(id,day)));
   const legacy=record && 'deleted_at' in record && !record.deleted_at && 'ext' in record ? record.ext : undefined;
-  return {expected:note?.version??null,fields:noteFields(note,legacy)};
-}
-export function savedNote(s:Snapshot,target:NoteTarget,id:string,day:string) {
-  const {expected,fields}=savedNoteFields(s,target,id,day);
-  return {expected,text:fields.note??''};
+  return {expected:note?.version??null,text:noteFields(note,legacy).note??''};
 }

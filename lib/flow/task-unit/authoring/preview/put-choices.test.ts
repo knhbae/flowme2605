@@ -330,3 +330,41 @@ test('Codex 24e P2: 요일 정하기 with every day off cannot be put; a 주 안
   const days = buildPlanView(text.replace('주 3회 · 2주', '주 3회 (월·수·금) · 2주'), { today: TODAY, anchorDate: '2026-11-30', on: [], picks: {} }).loose[0];
   assert.deepEqual(shownDetails(days).map((d) => d.label), ['반복', '시각', '알림', '장소']);
 });
+
+test('next14 r2: A-18 with 2주 span honors explicit 오늘로/했어요/빼기 choices, and unpicked open-due step keeps original date & open', () => {
+  const a18 = byId('A-18');
+  const plan = { text: a18, anchorDate: null, on: [] as string[], picks: {} };
+  const targetTitle = '예산 상한선과 월 저축액 정하기';
+  const runChoice = (past: PastMode) => {
+    const pv = putPreview(plan, choicesFor(a18, null, TODAY, { week: 'any', span: 2, past }), TODAY);
+    const res = planPutOps(EMPTY, { ...pv.request, today: TODAY });
+    const put = res.ops.find((o): o is Extract<TuOp, { kind: 'task.put' }> => o.kind === 'task.put' && !o.row.parent_id && o.row.title === targetTitle);
+    const done = put ? res.ops.find((o): o is Extract<TuOp, { kind: 'task.set'; group: 'done' }> => o.kind === 'task.set' && o.group === 'done' && o.id === put.id) : undefined;
+    return { pv, res, put, done };
+  };
+
+  // 1) 오늘로 -> today (2026-11-24), open
+  const rToday = runChoice('today');
+  assert.equal(rToday.put?.row.do_date, '2026-11-24');
+  assert.equal(rToday.done, undefined);
+
+  // 2) 했어요 -> original date (2026-11-23), done
+  const rDone = runChoice('done');
+  assert.equal(rDone.put?.row.do_date, '2026-11-23');
+  assert.equal(rDone.done?.value.status, 'done');
+  assert.equal(rDone.done?.value.done_on, '2026-11-23');
+
+  // 3) 빼고 넣기 -> omitted (0 rows)
+  const rSkip = runChoice('skip');
+  assert.equal(rSkip.put, undefined);
+  assert.equal(rSkip.res.placed, rSkip.pv.tasks);
+
+  // 4) No explicit choice for the step -> new default: original date (2026-11-23), open, due kept
+  const unpickedReq = { ...rToday.pv.request, choice: { ...rToday.pv.request.choice, past: {} } };
+  const rDefault = planPutOps(EMPTY, { ...unpickedReq, today: TODAY });
+  const putDefault = rDefault.ops.find((o): o is Extract<TuOp, { kind: 'task.put' }> => o.kind === 'task.put' && !o.row.parent_id && o.row.title === targetTitle);
+  const doneDefault = putDefault ? rDefault.ops.find(o => o.kind === 'task.set' && o.group === 'done' && o.id === putDefault.id) : undefined;
+  assert.equal(putDefault?.row.do_date, '2026-11-23');
+  assert.equal(putDefault?.row.due_date, '2026-12-06');
+  assert.equal(doneDefault, undefined);
+});

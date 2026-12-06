@@ -469,7 +469,7 @@ test('the record notice names each confirmed half and waits while either receipt
   assert.equal(recordReceiptText(parts,['kept-other','applied'],false),'메모를 저장하지 못했어요. 수치를 저장했어요');
 });
 
-test('next14 #3: HeldNoteRecovery renders single-note resend button and feel+note display, hiding resend on previousEpoch or overflow', () => {
+test('next14 r2: HeldNoteRecovery matches next13 (no single-note resend button; compare-save closes immediately after local queue)', () => {
   const HeldNoteRecovery = (req('./HeldNoteRecovery') as typeof import('./HeldNoteRecovery')).default;
   const tid = newTaskId();
   const noteOp: Extract<TuOp, { kind: 'note.put' }> = {
@@ -480,7 +480,6 @@ test('next14 #3: HeldNoteRecovery renders single-note resend button and feel+not
     ...makeMockStore({}),
     getSavedNote: () => ({ expected: null, text: '' }),
     getHeld: () => [],
-    resendHeldNote: async () => {},
     resolveHeldNote: async () => {},
     discardHeld: async () => {},
   } as unknown as TuStore;
@@ -489,13 +488,11 @@ test('next14 #3: HeldNoteRecovery renders single-note resend button and feel+not
   const html = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
     store, command: cmd, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
   }));
-  assert.match(html, /data-tu-resend-note/);
-  assert.match(html, /이 기록 다시 보내기/);
-  assert.match(html, /수월 · 완료 뒤 남긴 한 줄/);
+  assert.doesNotMatch(html, /data-tu-resend-note/);
+  assert.doesNotMatch(html, /이 기록 다시 보내기/);
+  assert.match(html, /완료 뒤 남긴 한 줄/);
   assert.match(html, /비교하고 수정/);
-
-  const prevEpochHtml = renderToStaticMarkup(React.createElement(HeldNoteRecovery, {
-    store, command: { ...cmd, previousEpoch: true }, text: '완료 뒤 남긴 한 줄', copy: async () => true, oldest: false,
-  }));
-  assert.doesNotMatch(prevEpochHtml, /이 기록 다시 보내기/);
+  const src = fs.readFileSync(path.join(__dirname, 'HeldNoteRecovery.tsx'), 'utf8');
+  assert.doesNotMatch(src, /resendHeldNote/);
+  assert.match(src, /setEdit\(null\);setMessage\('저장 요청을 보관했어요\.'\);/);
 });

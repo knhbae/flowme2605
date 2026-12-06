@@ -6,8 +6,8 @@ import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-ba
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
-import {isValidRecordValues,readRecordValues} from '../model/record-extra';
-import {checkNoteCapacity,noteDraft,organizeHeldNotes,savedNote,savedNoteFields} from './held-notes';
+import {isValidRecordValues} from '../model/record-extra';
+import {checkNoteCapacity,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
 import type { TuDayMemo } from '../model/stage3';
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
@@ -437,7 +437,6 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(activeEdit===id){activeEdit='';editSession='';memory.end(lastWrite);}
     if(auto)sender?.schedule();
   }
-  const inFlightResends=new Map<string,Promise<void>>();
   const api:TuActiveStore={
     owner:options.owner,
     get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
@@ -555,27 +554,6 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       else if(auto)sender?.schedule();
     },
     getSavedNote:(target,id,day)=>savedNote(snapshot,target,id,day),
-    async resendHeldNote(cmdId){
-      if(!writable() || !database.durable)throw Error('read-only');
-      const existing=inFlightResends.get(cmdId);
-      if(existing)return existing;
-      const run=(async()=>{
-        await write('local',s=>{
-          const h=s.held.get(cmdId),op=h?.ops[0];
-          if(!h || h.source || h.previousEpoch || h.copyBeforeDiscard || h.superseded?.length || h.reason==='legacy-note' ||
-            h.ops.length!==1 || op?.kind!=='note.put' ||
-            !isValidRecordValues(op.values,{allowNull:false}) || !Object.keys(op.values).length)throw Error('review-note');
-          if([...s.outbox.values()].some(q=>q.resolvesHeld===cmdId || q.ops.some(o=>o.opId===op.opId)))return;
-          checkNoteCapacity(s,[op]);
-          const q=enqueue(s,[op],now(),false);
-          s.outbox.set(q.key,{...q,trackReceipt:true,resolvesHeld:cmdId,resendHeld:true});
-        });
-        if(isSendStop(snapshot.meta.stop))await sender?.retry();
-        else if(auto)await sender?.flush();
-      })().finally(()=>{inFlightResends.delete(cmdId);});
-      inFlightResends.set(cmdId,run);
-      return run;
-    },
     async resolveHeldNote(cmdId,edit){
       if(!writable() || !database.durable)throw Error('read-only');
       await write('local',s=>{
@@ -583,25 +561,18 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(!h || h.previousEpoch || h.copyBeforeDiscard || h.ops.length!==1 ||
           (op?.kind!=='note.put' && op?.kind!=='note.delete'))throw Error('review-note');
         if([...s.outbox.values()].some(q=>q.resolvesHeld===cmdId))throw Error('pending-note');
-        const saved=savedNoteFields(s,op.target,op.id,op.day),text=edit.text;
+        const saved=savedNote(s,op.target,op.id,op.day),text=edit.text;
         if(saved.expected!==edit.expected)throw Error('note-changed');
         if(text && !isValidRecordValues({note:text}))throw Error('note-text');
         if((!text || text===noteDraft(h)?.text) && !edit.confirmed)throw Error('confirm-note');
-        const otherFields:Record<string,string>={};
-        if(op.kind==='note.put'){
-          for(const [k,v] of Object.entries(readRecordValues(op.values)))if(k!=='note')otherFields[k]=v;
-        }
-        for(const [k,v] of Object.entries(saved.fields))if(k!=='note')otherFields[k]=v;
-        const values=text?{...otherFields,note:text}:otherFields;
         const head={id:op.id,day:op.day,target:op.target,at:now(),opId:newOpId(),expected:edit.expected};
-        const next:TuOp=Object.keys(values).length?{...head,kind:'note.put',values}:{...head,kind:'note.delete'};
+        const next:TuOp=text?{...head,kind:'note.put',values:{note:text}}:{...head,kind:'note.delete'};
         checkNoteCapacity(s,[next]);
         applyLocal(s,[next],now(),true);
         const q=enqueue(s,[next],now(),false);
         s.outbox.set(q.key,{...q,trackReceipt:true,resolvesHeld:cmdId});
       });
-      if(isSendStop(snapshot.meta.stop))await sender?.retry();
-      else if(auto)await sender?.flush();
+      if(auto)sender?.schedule();
     },
     async discardHeld(cmdId,copiedText){
       if(!writable())throw new Error('read-only');

@@ -16,7 +16,7 @@ export function dailyTargetSelector(target: DailyTarget): string {
 
 function doneItemSelector(target: DailyTarget): string {
   const key = CSS.escape(target.id);
-  if (target.kind === 'task') return '[data-v4-done-item="task:' + key + '"]';
+  if (target.kind === 'task') return '[data-v4-done-item="' + key + '"],[data-v4-done-item="task:' + key + '"]';
   if (target.kind === 'repeat' && target.day) return '[data-v4-done-item="rep|' + key + '|' + CSS.escape(target.day) + '"]';
   return '';
 }
@@ -71,3 +71,6 @@ export function highlightDailyTarget(
   }
   frame(show);
 }
+
+/** Lazy kit exported via v4-parts so TuToday keeps daily-target off the initial JS bundle (G-02). */
+export const dailyTargetKit = { highlight: highlightDailyTarget };

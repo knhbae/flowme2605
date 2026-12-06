@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
-import { ownDatedSubtasks } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { ownDated, ownDatedSubtasks } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated-root';
 import { pastDoneCount, todayFolderMoves, todayTopLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
@@ -21,8 +21,7 @@ import { RepeatList } from '../repeat/RepeatList';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { pastRepeatDays, pastRepeatDone, pastRepeatFrom } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
-import { taskDailyTarget } from '../../../../lib/flow/task-unit/compute/search';
-import { highlightDailyTarget, type DailyTarget } from '../daily/daily-target';
+import type { DailyTarget } from '../daily/daily-target';
 import { DayHistory, useOverdue } from '../daily/overdue-core';
 import type { ErasureAccess } from '../account/AccountDeletion';
 import { CalendarView } from '../calendar/CalendarView';
@@ -42,7 +41,7 @@ import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from
 import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
 import { DWELL_BAND_TEXT, TT_SWITCH_EVENT } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import { revealLine } from './reveal';
-import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
+import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
@@ -500,6 +499,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
     v4Write.current?.(blockKey('day',today));
   }
+  const highlight=(target:DailyTarget)=>{void loadV4Parts().then(m=>m.dailyTargetKit.highlight(target),()=>{});};
   function go(target:DailyTarget){
     setSheet(null);setSettings(false);
     if(target.kind==='folder')openFolder(target.id);
@@ -508,13 +508,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     else if(preview && target.kind==='task' && target.unit==='none'){
       setPhoneView('list');
       const rootId=undatedRootTaskId(allTasks,target.id);
-      if(rootId){openNoDate(rootId);highlightDailyTarget({...target,id:rootId});return;}
+      if(rootId){openNoDate(rootId);highlight({...target,id:rootId});return;}
       if(target.folderId)openFolder(target.folderId);
       else {jump(today);setPanel('other');}
     }
     else if(target.folderId)openFolder(target.folderId);
     else {setPhoneView('list');jump(today);setPanel('other');}
-    highlightDailyTarget(target);
+    highlight(target);
   }
   const archiveJump=useRef<string|null>(null);
   useEffect(()=>{const id=new URLSearchParams(location.search).get('folderId');if(id&&archiveJump.current!==id&&folders.some(f=>f.id===id&&!f.deleted_at)){archiveJump.current=id;openFolder(id);}},[folders,openFolder]);
@@ -528,7 +528,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     if(row.deleted_at||row.parent_id)return;
     archiveJump.current=id;
-    go(taskDailyTarget(task,row));
+    const own=ownDated(task);
+    go({kind:'task',id:task.id,day:own?task.do_date:row.do_date,unit:own?task.do_unit:row.do_unit,folderId:row.folder_id});
   },[tasks,store]);
   const period=(unit:PeriodUnit,ref:string=viewDay)=>getBlock(projected,unit,periodStart(unit,ref));
   const none=getBlock(projected,'none',null);
@@ -821,7 +822,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {sheet==='erase'&&erasure&&<AccountDeletionEntry access={erasure} backup={backup} today={today} close={()=>setSheet('account')}/>}
     {sheet==='notifications' && <NotificationSettings store={store} owner={owner} push={push} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
       open={item=>{setSheet(null);jump(item.targetDay);if(item.kind==='morning' && (preview || !desktop) && overdue.total)setPanel('overdue');
-        if(item.taskId)highlightDailyTarget({kind:repeats.some(row=>row.id===item.taskId)?'repeat':'task',id:item.taskId,day:item.targetDay,unit:'day',folderId:null});
+        if(item.taskId)highlight({kind:repeats.some(row=>row.id===item.taskId)?'repeat':'task',id:item.taskId,day:item.targetDay,unit:'day',folderId:null});
         else requestAnimationFrame(()=>{
           const area=app.current;if(!area)return;
           const elements=item.kind==='morning'?[...area.querySelectorAll<HTMLElement>('[aria-label="밀린 일"]'),

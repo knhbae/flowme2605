@@ -319,7 +319,7 @@ test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 
       React.createElement(V4Days, {
         today, start: today, end: '2027-03-15', repeatEnd: '2027-01-02', blocks,
         render: (b, opts) => React.createElement(DayBlock, { ...blockProps, ...opts, block: b }),
-        repeats: [], occurrences: [], paused: new Set(), memoDays: new Set(),
+        repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
         subDays: new Set(['day/2026-12-10', 'day/2027-03-15']), remainingToday: 0,
         dayOptions: () => ({}), pinned: '2027-03-15', reveal: { day: '2027-03-15', n: 1 },
         initialOpenBuckets: [],
@@ -345,7 +345,7 @@ test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 
     querySelector: (sel: string) => (sel.includes('data-v4-day-done-toggle') && !doneOpen ? doneBtn : null),
   };
   const mockRoot = {
-    querySelectorAll: (sel: string) => (sel.includes('data-tu-line="s2"') ? [targetEl] : []),
+    querySelectorAll: (sel: string) => (sel.includes('data-tu-line="s2"') || sel.includes('data-v4-done-item="s2"') ? [targetEl] : []),
     querySelector: (sel: string) => {
       if (sel.includes('data-v4-bucket-toggle="2027-03-01"') && !bucketOpen) return bucketBtn;
       if (sel === '[data-tu-day="2027-03-15"]' && bucketOpen) return daySec;
@@ -363,6 +363,31 @@ test('next14 #11: 일반·미리보기 DayBlock 모두 다른 날 하위 줄을 
   assert.equal(doneOpen, true, 'collapsed day done fold toggle clicked');
   assert.equal(scrolled, true, 'target element scrolled into view');
   assert.equal(classes.has('highlight'), true, 'target element highlighted');
+
+  // Today's folded done task uses bare id in data-v4-done-item="<id>" (not only "task:<id>").
+  let todayDoneOpen = false;
+  const doneClasses = new Set<string>();
+  const doneEl = {
+    getClientRects: () => (todayDoneOpen ? [{}] : []),
+    closest: (sel: string) => sel === '[data-tu-day]' ? { getAttribute: () => today } : null,
+    scrollIntoView: () => {},
+    classList: { add: (c: string) => doneClasses.add(c), remove: (c: string) => doneClasses.delete(c) },
+  };
+  const todayDoneBtn = { getClientRects: () => [{}], click: () => { todayDoneOpen = true; } };
+  const todaySec = { querySelector: (sel: string) => (sel.includes('data-v4-today-done-toggle') && !todayDoneOpen ? todayDoneBtn : null) };
+  const todayRoot = {
+    querySelectorAll: (sel: string) => (sel.includes('[data-v4-done-item="t-done"]') ? [doneEl] : []),
+    querySelector: (sel: string) => (sel === `[data-tu-day="${today}"]` ? todaySec : null),
+  };
+  const q2: (() => void)[] = [];
+  highlightDailyTarget(
+    { kind: 'task', id: 't-done', day: today, unit: 'day', folderId: null },
+    { querySelector: () => todayRoot, body: todayRoot } as unknown as Document,
+    cb => q2.push(cb),
+  );
+  while (q2.length) q2.shift()!();
+  assert.equal(todayDoneOpen, true, 'today done fold opened');
+  assert.equal(doneClasses.has('highlight'), true, 'bare-id done item highlighted');
 
   // TuToday.go switches phone timetable back to list and opens collapsed future buckets via reveal.
   const tuTodaySrc = fs.readFileSync(path.join(__dirname, '../today/TuToday.tsx'), 'utf8');

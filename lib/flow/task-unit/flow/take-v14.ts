@@ -23,7 +23,7 @@
 //   shows a section key with no list entry under its own name (v14-view buildSectionGroups), so the name is the key.
 //   Repeats carry no 묶음: the database refuses the v1.4 keys on a repeat (tu_own_values_valid_v1 without allow_goal).
 // Every own_values is checked by model/task-extra isValidOwnValues (the app mirror of tu_own_values_valid_v1).
-import { isTuDate, startOfWeek } from '../compute/dates';
+import { isTuDate, periodEnd, startOfWeek } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
 import type { TuRepeatEnd, TuRepeatRule } from '../model/stage3';
 import type { TuGap } from '../model/task-base';
@@ -140,15 +140,21 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
   draft.steps.forEach((step, index) => {
     if (!selected.has(step.id)) return;
     const p = placed[index];
-    const pick = p.past ? choice.past[step.id] : undefined;
-    if (pick?.action === 'omit') return;
-    steps++;
-    const done = p.past && pick?.action === 'done';
-    const moved = p.past && !done;
-    if (moved && pick?.action === 'date' && !(isTuDate(pick.day) && pick.day >= today)) fail('invalid');
-    const date = moved ? (pick?.action === 'date' ? pick.day! : today) : p.date;
     const anchorKey = step.anchorKey ?? first;
     const anchorDate = dates[anchorKey] ?? null;
+    const pUnit = p.kind === 'linked'
+      ? (anchorDate && weekSpan(step as unknown as FlowStep, anchorDate) ? 'week' : flowTaskUnit(step.when.unit as FlowStep['when']['unit']))
+      : 'day';
+    const end = p.date ? periodEnd(pUnit, p.date) : null;
+    const startPast = p.past || p.movedFrom !== null || (end !== null && end < today);
+    const pick = startPast ? choice.past[step.id] : undefined;
+    if (pick?.action === 'omit') return;
+    steps++;
+    const applyPast = p.past || pick !== undefined;
+    const done = applyPast && pick?.action === 'done';
+    const moved = applyPast && !done;
+    if (moved && pick?.action === 'date' && !(isTuDate(pick.day) && pick.day >= today)) fail('invalid');
+    const date = moved ? (pick?.action === 'date' ? pick.day! : today) : done && p.movedFrom ? p.movedFrom : p.date;
     const link = named.has(anchorKey) ? 'm:' + anchorKey : null;
     const sort = anchors.length + index;
     const offset = isFixed(step) ? 0 : step.when.offset;

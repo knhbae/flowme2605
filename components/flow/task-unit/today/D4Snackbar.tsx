@@ -244,7 +244,7 @@ export function D4Snackbar({ store, view, today, initialShown = null, initialBar
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
-      {s.footprint && !fpAlone && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
+      {s.footprint && !fpAlone && phase !== 'failed' && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
         <span className={rw.fpMark + (s.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{s.footprint.text}</span></div>}
       {offer && !alone && <div className={d4.snackSub} data-v4-follow-ask="">{offer.ask}<span aria-hidden="true"> · </span>
         <button type="button" className={d4.snackSubLink} data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></div>}

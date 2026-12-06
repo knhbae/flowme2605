@@ -1634,17 +1634,20 @@ test('next14 #12: 폰 일반 단건 스와이프 완료는 D4 알림 둘째 줄�
     const watch3 = startSendWatch(store, store.commandIds?.(s3.undo!), ops3[0].opId);
     await store.flush();
     const failHtml = renderToStaticMarkup(
-      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: { ...s3, n: ++seq, watch: watch3 } }),
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: { ...s3, footprint: fp1, n: ++seq, watch: watch3 } }),
     );
     assert.match(failHtml, /저장하지 못했어요/);
     assert.match(failHtml, /저장 상태/);
     assert.doesNotMatch(failHtml, /되돌리기/, 'rejected swipe hides undo');
+    assert.doesNotMatch(failHtml, /data-reward-footprint-line/, 'rejected swipe hides footprint line');
 
     // 4) 다른 기기의 원격 완료: 발자국 0건, 기록 0건.
     const remoteTask = store.getTask(tRemote)!;
     const remotePush = backend.handle(owner, {
       kind: 'apply',
       batch: {
+        schema: 'flowme-tu-batch/1',
+        cursor: 0,
         batchId: 'remote-batch-1',
         deviceId: 'other-device',
         epoch: 1,

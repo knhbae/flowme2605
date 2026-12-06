@@ -23,6 +23,7 @@ export { FolderJourneyDetail } from '../folders/FolderJourneyDetail';
 export { UndatedView } from '../folders/UndatedView';
 export { FoldersView } from '../folders/FoldersView';
 export { SearchSheet, CompletedSheet, TrashSheet, AccountSheet } from '../daily/DailyScreens';
+export { dailyTargetKit } from '../daily/daily-target';
 export { OverduePanel, OverdueSide } from '../daily/OverduePanel';
 export { ExportSheet } from '../export/ExportSheet';
 export { NotificationSettings } from '../settings/NotificationSettings';

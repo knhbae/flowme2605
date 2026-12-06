@@ -109,11 +109,16 @@ export function stepDue(step:Pick<FlowStep,'dueOffset'>,anchor:string):string|nu
   return step.dueOffset===null?null:offsetDate(anchor,step.dueOffset);
 }
 
-export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
+function stepStatus(step:FlowStep,anchor:string|null,today:string){
   const span=weekSpan(step,anchor)?.length,date=stepStart(step,anchor),end=periodEnd(span?'week':flowTaskUnit(step.when.unit),date);
   const due=anchor?stepDue(step,anchor):null;
-  const open=date!==null&&due!==null&&due>=date&&due>=today;
-  return {date,past:end!==null&&end<today&&!open};
+  const startPast=end!==null&&end<today;
+  return {date,startPast,past:startPast&&!(date!==null&&due!==null&&due>=date&&due>=today)};
+}
+
+export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
+  const {date,past}=stepStatus(step,anchor,today);
+  return {date,past};
 }
 
 export function shiftedPlacement(unit:TuUnit,current:string,delta:number,limit:string|null){
@@ -126,7 +131,7 @@ export function shiftedPlacement(unit:TuUnit,current:string,delta:number,limit:s
 function selection(flow:FlowDraft,choice:TakeChoice,today:string){
   if(!isTuDate(today)||choice.anchor!==null&&!isTuDate(choice.anchor))throw RangeError('invalid date');
   const selected=new Set(choice.selected);
-  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>({step,...stepPlacement(step,choice.anchor,today)}));
+  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>({step,...stepStatus(step,choice.anchor,today)}));
   if(selected.size!==choice.selected.length||rows.length!==selected.size)throw RangeError('invalid selection');
   return rows;
 }
@@ -173,11 +178,12 @@ export function spreadPast(draft:FlowDraft,choice:TakeChoice,today:string):TakeC
 export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:string):FlowSelection{
   const rows=selection(draft,choice,today);
   const result:FlowSelection={steps:[],pastIds:[],omitted:[]};
-  for(const [i,{step,date,past}] of rows.entries()){
+  for(const [i,{step,date,past,startPast}] of rows.entries()){
     let day=date,done=false;
-    if(past){
-      result.pastIds.push(step.id);
-      const pick=choice.past[step.id];
+    const pick=startPast?choice.past[step.id]:undefined;
+    const applyPast=past||pick!==undefined;
+    if(past)result.pastIds.push(step.id);
+    if(applyPast){
       if(pick?.action==='omit'){result.omitted.push(step.id);continue;}
       if(pick?.action==='done')done=true;
       else if(pick?.action==='date'){
@@ -186,7 +192,7 @@ export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:str
         day=pick.day;
       }else day=today;
     }
-    result.steps.push({step,date:day,done,wasPast:past,dueDate:choice.anchor?stepDue(step,choice.anchor):null});
+    result.steps.push({step,date:day,done,wasPast:applyPast,dueDate:choice.anchor?stepDue(step,choice.anchor):null});
   }
   return result;
 }

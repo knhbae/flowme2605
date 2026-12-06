@@ -67,6 +67,8 @@ test('CalendarView stays static (zero blank transition) while non-initial tab & 
     "from '../account/AccountRemovalResult'",
     "from './ConflictPick'",
     "from './D4Parts'",
+    "compute/search",
+    "highlightDailyTarget",
   ]) {
     assert.equal(tuTodaySrc.includes(staticForbidden), false, `TuToday.tsx must lazy-load ${staticForbidden}`);
   }
