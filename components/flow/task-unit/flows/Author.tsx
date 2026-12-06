@@ -59,6 +59,18 @@ export function chooseStepRepeat(step:FlowStep,freq:NonNullable<FlowStep['repeat
   return {...(step.when.unit==='none'?{when:{unit:'day' as const,offset:0}}:{}),
     repeat:{rule:{freq,...(freq==='weekly'?{weekdays:[1]}:freq==='monthly'?{month_day:1}:freq==='yearly'?{month:1,month_day:1}:{})},untilOffset:null,count:null}};
 }
+export function StepRepeatSelect({step,editStep}:{step:FlowStep;editStep:(id:string,change:Partial<FlowStep>)=>void}){
+  const rule=step.repeat?.rule;
+  return <><label>반복<select value={rule?.interval?'interval':rule?.freq??''} onChange={e=>{
+    const value=e.currentTarget.value;
+    if(value!=='interval')editStep(step.id,chooseStepRepeat(step,value as NonNullable<FlowStep['repeat']>['rule']['freq']|''));
+  }}>
+    <option value="">반복 없음</option>
+    {rule?.interval&&<option value="interval">{ruleLabel(rule)}</option>}
+    <option value="daily">매일</option><option value="weekdays">평일</option><option value="weekly">매주</option>
+    <option value="monthly">매달</option><option value="yearly">매년</option>
+  </select></label>{rule&&!rule.interval&&<small>{ruleLabel(rule)}</small>}</>;
+}
 export function authorCommand(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>):FlowCommand{
   if(owned?.draft)return {kind:'draft.save',flowId:owned.id,base:owned.seq,draft};
   return {kind:'draft.create',folderId,draft,...(owned?{flowId:owned.id,base:owned.seq}:{})};
@@ -100,13 +112,10 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
       {s.when.unit!=='none'&&<label>기준일에서 얼마나 떨어져 있나요? (이전은 음수)<input type="number" step="1" value={s.when.offset} onChange={e=>editStep(s.id,{when:{...s.when,offset:Number(e.target.value)}})}/><small>{originalWhen(s.when)}</small></label>}
       {(s.when.unit==='day'||s.when.unit==='monthday')&&<label>시간<input type="time" value={s.time??''} onChange={e=>editStep(s.id,{time:e.target.value||null})}/></label>}
       <label>하위 확인 (한 줄에 하나)<textarea value={s.subchecks.map(c=>c.title).join('\n')} onChange={e=>editStep(s.id,{subchecks:e.target.value?e.target.value.split('\n').map((title,index)=>({title,id:s.subchecks[index]?.id??'check-'+crypto.randomUUID()})):[]})}/></label>
-      <label>반복<select value={s.repeat?.rule.freq??''} onChange={e=>{
-        const freq=e.target.value as NonNullable<FlowStep['repeat']>['rule']['freq'];
-        editStep(s.id,chooseStepRepeat(s,freq));
-      }}><option value="">반복 없음</option>{[['daily','매일'],['weekdays','평일'],['weekly','매주'],['monthly','매달'],['yearly','매년']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
-      {s.repeat&&<><small>{ruleLabel(s.repeat.rule)}</small>
-        {s.repeat.rule.freq==='weekly'&&<div>{['월','화','수','목','금','토','일'].map((label,index)=><label key={label}><input type="checkbox" checked={s.repeat!.rule.weekdays?.includes(index+1)??false} onChange={e=>{const days=new Set(s.repeat!.rule.weekdays??[]);if(e.target.checked)days.add(index+1);else days.delete(index+1);if(days.size)editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,weekdays:[...days].sort()}}});}}/>{label}</label>)}</div>}
-        {(s.repeat.rule.freq==='monthly'||s.repeat.rule.freq==='yearly')&&<label>반복일<input type="number" min="1" max="31" value={s.repeat.rule.month_day??''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,nth:undefined,month_day:Number(e.target.value)}}})}/></label>}
+      <StepRepeatSelect step={s} editStep={editStep}/>
+      {s.repeat&&<>
+        {!s.repeat.rule.interval&&s.repeat.rule.freq==='weekly'&&<div>{['월','화','수','목','금','토','일'].map((label,index)=><label key={label}><input type="checkbox" checked={s.repeat!.rule.weekdays?.includes(index+1)??false} onChange={e=>{const days=new Set(s.repeat!.rule.weekdays??[]);if(e.target.checked)days.add(index+1);else days.delete(index+1);if(days.size)editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,weekdays:[...days].sort()}}});}}/>{label}</label>)}</div>}
+        {!s.repeat.rule.interval&&(s.repeat.rule.freq==='monthly'||s.repeat.rule.freq==='yearly')&&<label>반복일<input type="number" min="1" max="31" value={s.repeat.rule.month_day??''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,nth:undefined,month_day:Number(e.target.value)}}})}/></label>}
         {s.repeat.rule.freq==='yearly'&&<label>반복 월<input type="number" min="1" max="12" value={s.repeat.rule.month??1} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,month:Number(e.target.value)}}})}/></label>}
         <label>반복 종료일 (기준일에서 며칠 뒤){typeof s.repeat.untilOffset==='object'&&s.repeat.untilOffset&&<small> {s.repeat.untilOffset.months?'지금은 개월로 셉니다':'지금은 계획 글의 기간으로 셉니다'}: {offsetWords(s.repeat.untilOffset)}. 숫자를 넣으면 일 수로 바뀝니다.</small>}<input type="number" min="-36500" max="36500" value={typeof s.repeat.untilOffset==='number'?s.repeat.untilOffset:''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,untilOffset:e.target.value?Number(e.target.value):null,count:null}})}/></label>
         <label>반복 횟수 (계속하면 비워 두세요)<input type="number" min="1" value={s.repeat.count??''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,count:e.target.value?Number(e.target.value):null,untilOffset:null}})}/></label></>}

@@ -129,6 +129,31 @@ test('first draft and fresh edition preserve every public editorial field, and t
     for(const value of [step.completion,step.caution,step.sourceUrl,'value="-7"','끝내는 기준','마감일'])assert(html.includes(value));
   }
 });
+test('the step editor shows an interval as selected and preserves it until a regular frequency is chosen',()=>{
+  const {DraftEditor,savedDraft}=req('./Author') as typeof import('./Author');
+  const base=pickDraft(entry().flow);
+  const render=(initial:typeof base)=>renderToStaticMarkup(React.createElement(DraftEditor,{initial,folderId,busy:false,send:async()=>null,after:()=>{}}));
+  const cases:[TuRepeat['rule'],string][]=[
+    [{freq:'weekly',interval:2,weekdays:[2]},'2주마다'],
+    [{freq:'monthly',interval:6,month_day:17,from:'plan'},'6개월마다'],
+  ];
+  for(const [rule,label] of cases){
+    const repeat={rule,count:3,untilOffset:null};
+    const step={...base.steps[0],repeat},draft={...base,steps:[step]};
+    const html=render(draft);
+    assert.ok(html.includes('<option value="interval" selected="">'+label+'</option>'));
+    assert.doesNotMatch(html,/type="checkbox"|반복일<input/);
+    const owned={id:'flow-owned',seq:2,draft:{...draft,number:1,versionId:'version-owned'}};
+    const command=authorCommand(folderId,savedDraft(draft,draft),owned);
+    assert.ok(command.kind==='draft.save');
+    assert.deepEqual(command.draft.steps[0].repeat,repeat);
+    const regular=editDraftStep(draft,step.id,chooseStepRepeat(step,rule.freq));
+    const changed=render(regular);
+    assert.ok(!changed.includes('value="interval"'));
+    assert.ok(changed.includes('<option value="'+rule.freq+'" selected="">'));
+    assert.match(changed,rule.freq==='weekly'?/type="checkbox"/:/반복일<input/);
+  }
+});
 test('a day with only an imported repeated step has one Flow folder heading and the occurrence inside that group',()=>{
   const item=entry(),step=item.flow.steps[1],id='repeat-fixture';
   const rule:TuRepeat={id,title:'매일 연습',memo:null,folder_id:folderId,time:null,checklist:[],rule:{freq:'daily'},start_date:today,ends:{kind:'none'},notify_off:false,

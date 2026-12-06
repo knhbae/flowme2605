@@ -18,8 +18,7 @@ import { isV14Draft, V14_DRAFT_TEXT, type FlowDraft, type FlowStep } from '../..
 import { normalizedFolderTitle } from '../../../../lib/flow/task-unit/model/folders';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
-import { ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
-import { chooseStepRepeat, chooseStepUnit, editDraftStep, sameSteps, savedDraft } from '../flows/Author';
+import { StepRepeatSelect, chooseStepUnit, editDraftStep, sameSteps, savedDraft } from '../flows/Author';
 import type { FlowAccess } from '../flows/FlowContext';
 import { pickDraft } from '../flows/FlowManager';
 import { snack } from '../today/preview-context';
@@ -655,21 +654,7 @@ export function FolderJourneyFlowSheet({
                           />
                         </label>
                       )}
-                      <label>
-                        반복
-                        <select
-                          value={step.repeat?.rule.freq ?? ''}
-                          onChange={e => editStep(step.id, chooseStepRepeat(step, e.target.value as NonNullable<FlowStep['repeat']>['rule']['freq'] | ''))}
-                        >
-                          <option value="">반복 없음</option>
-                          <option value="daily">매일</option>
-                          <option value="weekdays">평일</option>
-                          <option value="weekly">매주</option>
-                          <option value="monthly">매달</option>
-                          <option value="yearly">매년</option>
-                        </select>
-                      </label>
-                      {step.repeat && <small>{ruleLabel(step.repeat.rule)}</small>}
+                      <StepRepeatSelect step={step} editStep={editStep} />
                       <div className={s.fstepBtns}>
                         <button type="button" disabled={index === 0} onClick={() => shiftStep(index, -1)}>위로</button>
                         <button type="button" disabled={index === draft.steps.length - 1} onClick={() => shiftStep(index, 1)}>아래로</button>
