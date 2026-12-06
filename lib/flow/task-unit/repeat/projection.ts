@@ -1,6 +1,8 @@
 import { localToday, periodEnd } from '../compute/dates';
 import type { TuRepeat,TuOccurrence } from '../model/types';
+import { occurrenceHasRecord, recordVersion } from '../model/version';
 import { intervalSchedule,lastOccurrence, latestMissed, occurrenceCountThrough, occurrencesBetween, repeatUnit } from './engine';
+import { roundMemos } from './memo';
 
 export function describeOccurrence(repeat:TuRepeat,day:string,occurrence?:TuOccurrence,today=localToday(),latest?:string|null){
   const unit=repeatUnit(repeat.rule);
@@ -15,6 +17,24 @@ export function describeOccurrence(repeat:TuRepeat,day:string,occurrence?:TuOccu
 }
 
 const occOrderSeq=(occ:TuOccurrence)=>Number.isFinite(occ.seq) && occ.seq>0?occ.seq:Infinity;
+
+const clock=(time:string|null|undefined)=>(time??'').slice(0,5);
+/**
+ * next14d 1 (Codex 재현 12/6 22:08): a row a split left on its day under the earlier repeat. On 12/1 only the title and time
+ * were changed (the row A has 12/1 for), then 앞으로 모두에 적용 split A at 12/1 into B with that title and time. That row holds
+ * nothing of its own: no record (open, 0%, no number, timer, ending or checked items), record version 0 (never written as a
+ * record; a row of the old format, with no recVer, reads its seq and stays), no memo but the series' own, no 이번만 values,
+ * and a title and time that are B's (carried forward) or A's (never changed). Such a row does not own the day: `range`, the
+ * repeat whose own dates hold it, does — so the list, 자세히 and the record sheet read and write B's row for 12/1, as on a day
+ * where A had no row. Anything A really holds there keeps A as the owner, as before.
+ */
+function leftBySplit(occ:TuOccurrence,member:TuRepeat|undefined,range:TuRepeat){
+  if(!member || member.id===range.id || member.start_date>=range.start_date || occurrenceHasRecord(occ) || recordVersion(occ)!==0)return false;
+  const own=occ.ext?.own_values;
+  if(own && typeof own==='object' && Object.keys(own).length)return false;
+  if(roundMemos(member,occ).once!==null && roundMemos(range,occ).once!==null)return false;
+  return (occ.title_snapshot===range.title || occ.title_snapshot===member.title) && (clock(occ.time)===clock(range.time) || clock(occ.time)===clock(member.time));
+}
 
 function isLaterOccurrence(candidate:TuOccurrence,current:TuOccurrence,candidateDepth:number,currentDepth:number){
   const aSeq=occOrderSeq(candidate),bSeq=occOrderSeq(current);
@@ -80,20 +100,33 @@ export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly T
     if(byId.has(start.id))for(const id of memberIds)lineageById.set(id,group);
     return group;
   }
+  /** The live member whose own dates hold `day`: the latest start on or before it (deeper split on a tie). */
+  function rangeOf(group:{memberIds:string[];depth:Map<string,number>},day:string){
+    let range:TuRepeat|undefined;
+    for(const id of group.memberIds){
+      const r=byId.get(id);
+      if(!r || r.deleted_at || r.start_date>day)continue;
+      if(!range || r.start_date>range.start_date || r.start_date===range.start_date && (group.depth.get(id)??0)>(group.depth.get(range.id)??0))range=r;
+    }
+    return range;
+  }
   function owner(repeat:TuRepeat,day:string){
     if(day<=today){
       const group=lineageOf(repeat);
       if(group){
-        let bestId:string|null=null,bestOcc:TuOccurrence|undefined,bestDepth=-1;
+        let bestId:string|null=null,bestOcc:TuOccurrence|undefined,bestDepth=-1,left=false;
+        const range=rangeOf(group,day);
         for(const id of group.memberIds){
           const occ=byRule.get(id)?.get(day);
           if(!occ)continue;
+          if(range && leftBySplit(occ,byId.get(id),range)){left=true;continue;}
           const d=group.depth.get(id)??0;
           if(!bestOcc || isLaterOccurrence(occ,bestOcc,d,bestDepth)){
             bestId=id;bestOcc=occ;bestDepth=d;
           }
         }
         if(bestId && bestOcc)return {repeat:byId.get(bestId)??repeat,day,occurrence:bestOcc};
+        if(left && range)return {repeat:range,day,occurrence:undefined as TuOccurrence|undefined};
       }
     }
     return {repeat,day,occurrence:byRule.get(repeat.id)?.get(day)};
