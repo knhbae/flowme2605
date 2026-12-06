@@ -28,12 +28,12 @@ const clock=(time:string|null|undefined)=>(time??'').slice(0,5);
  * repeat whose own dates hold it, does — so the list, 자세히 and the record sheet read and write B's row for 12/1, as on a day
  * where A had no row. Anything A really holds there keeps A as the owner, as before.
  */
-function leftBySplit(occ:TuOccurrence,member:TuRepeat|undefined,range:TuRepeat){
-  if(!member || member.id===range.id || member.start_date>=range.start_date || occurrenceHasRecord(occ) || recordVersion(occ)!==0)return false;
+function leftBySplit(occ:TuOccurrence,member:TuRepeat|undefined,successor:TuRepeat){
+  if(!member || successor.start_date>occ.day || occurrenceHasRecord(occ) || recordVersion(occ)!==0)return false;
   const own=occ.ext?.own_values;
   if(own && typeof own==='object' && Object.keys(own).length)return false;
-  if(roundMemos(member,occ).once!==null && roundMemos(range,occ).once!==null)return false;
-  return (occ.title_snapshot===range.title || occ.title_snapshot===member.title) && (clock(occ.time)===clock(range.time) || clock(occ.time)===clock(member.time));
+  if(roundMemos(member,occ).once!==null && roundMemos(successor,occ).once!==null)return false;
+  return (occ.title_snapshot===successor.title || occ.title_snapshot===member.title) && (clock(occ.time)===clock(successor.time) || clock(occ.time)===clock(member.time));
 }
 
 function isLaterOccurrence(candidate:TuOccurrence,current:TuOccurrence,candidateDepth:number,currentDepth:number){
@@ -116,10 +116,16 @@ export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly T
       if(group){
         let bestId:string|null=null,bestOcc:TuOccurrence|undefined,bestDepth=-1,left=false;
         const range=rangeOf(group,day);
+        // Follow the actual split links. Consecutive edits can share a start date and carry a different title at each split.
+        const successors=new Map<string,TuRepeat>();
+        for(let child=range;child?.prev_repeat_id && !successors.has(child.prev_repeat_id);child=byId.get(child.prev_repeat_id)){
+          successors.set(child.prev_repeat_id,child);
+        }
         for(const id of group.memberIds){
           const occ=byRule.get(id)?.get(day);
           if(!occ)continue;
-          if(range && leftBySplit(occ,byId.get(id),range)){left=true;continue;}
+          const next=successors.get(id);
+          if(next && leftBySplit(occ,byId.get(id),next)){left=true;continue;}
           const d=group.depth.get(id)??0;
           if(!bestOcc || isLaterOccurrence(occ,bestOcc,d,bestDepth)){
             bestId=id;bestOcc=occ;bestDepth=d;
