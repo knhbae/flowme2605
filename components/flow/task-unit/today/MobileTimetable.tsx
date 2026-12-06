@@ -714,9 +714,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           // 오늘 화면 정리 2 — D3 (mockup today2-v3 s3tt): a subtask block reads '하위 · 위 할 일' under its name (its place
           // on the grid gives the time); a period task's block ends with '이번 주 안에'.
           const subLabel = item.kind === 'task' ? item.subLabel : undefined;
-          const timeText = item.lanes >= 2
-            ? (subLabel ?? hm(lifted ? lifted.at : item.startMin))
-            : (subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`);
+          const timeText = subLabel ?? hm(lifted ? lifted.at : item.startMin);
           const timeMeta = [
             timeText,
             item.kind === 'task' ? item.progressLabel : null,

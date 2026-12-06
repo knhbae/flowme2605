@@ -629,9 +629,10 @@ test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs f
     assert.ok(at >= 0, `missing phone block ${id}`);
     return mobHtml.slice(at, mobHtml.indexOf('</div>', at));
   };
-  assert.ok(mobBlock('r2-60').includes('>기획</span>') && !mobBlock('r2-60').includes('회사 › 기획</span>') && mobBlock('r2-60').includes('09:00–10:00'), 'Phone 60m: leaf folder + time');
-  assert.ok(mobBlock('r2-45').includes('>기획</span>') && mobBlock('r2-45').includes('data-v4-tt-time'), 'next14c B: Phone 45m standalone keeps folder + time at 100%');
-  assert.ok(!mobBlock('r2-30').includes('data-v4-tt-folder') && mobBlock('r2-30').includes('12:00–12:30'), 'Phone 30m: colour bar only + time');
+  assert.ok(mobBlock('r2-60').includes('>기획</span>') && !mobBlock('r2-60').includes('회사 › 기획</span>') && mobBlock('r2-60').includes('data-v4-tt-time="">09:00</small>'), 'Phone 60m shows the leaf folder and start time');
+  assert.ok(mobBlock('r2-45').includes('>기획</span>') && mobBlock('r2-45').includes('data-v4-tt-time="">11:00</small>'), 'Phone 45m shows the folder and start time at 100%');
+  assert.ok(!mobBlock('r2-30').includes('data-v4-tt-folder') && mobBlock('r2-30').includes('data-v4-tt-time="">12:00</small>'), 'Phone 30m shows the colour bar and start time');
+  assert.ok(mobBlock('r2-60').includes('09:00–10:00') && mobBlock('r2-45').includes('11:00–11:45') && mobBlock('r2-30').includes('12:00–12:30'), 'accessible names retain all three full intervals');
   assert.ok(!mobBlock('r2-none').includes('data-v4-tt-folder') && !mobBlock('r2-none').includes('폴더 없음'), 'Phone no folder: left empty');
   assert.ok(mobBlock('r2-ov-a').includes('>기획</span>') && mobBlock('r2-ov-a').includes('data-v4-tt-time="" data-v4-keep-time="true">15:00</small>'), 'next14c B r2: Phone 60m 2-lane overlap keeps visible start time only at 100%');
   assert.ok(!mobBlock('r2-tri-a').includes('data-v4-tt-folder') && !mobBlock('r2-tri-a').includes('data-v4-tt-time'), 'Phone 3-lane overlap: hides time and folder');
