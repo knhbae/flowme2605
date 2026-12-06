@@ -67,7 +67,7 @@ function NoteConflict({store,command,op,text,locked,setSaving,access}:NoteConfli
         {changed && <button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" onClick={()=>setEdit({...edit,expected:saved.expected})}>새로 저장된 {w} 확인</button>}
         <button type="button" className={primarySave?styles.heldBtnPrimary:styles.heldBtnSecondary} data-tu-held-btn={primarySave?'primary':'secondary'} disabled={changed || !valid} onClick={()=>void save()}>{!next?w+' 지우기':next===text?'이 글로 덮어쓰기':'저장'}</button>
       </div>
-    </div>:<div className={styles.heldActions}><button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" disabled={access.busyElsewhere} onClick={()=>void access.open(()=>{
+    </div>:!command.superseded?.length && <div className={styles.heldActions}><button type="button" className={styles.heldBtnSecondary} data-tu-held-btn="secondary" disabled={access.busyElsewhere} onClick={()=>void access.open(()=>{
       setMessage('');setEdit({expected:saved.expected,text});
     }).catch(()=>setMessage(reviewMessage))}>비교하고 수정</button></div>)}
     {!locked && message && <p role="status">{message}</p>}
