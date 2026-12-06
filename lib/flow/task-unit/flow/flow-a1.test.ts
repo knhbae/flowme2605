@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildPlanView } from '../authoring/plan-view';
-import { planOrigin, type PlanSource } from '../authoring/plan-source';
+import { isPlanSource, originSteps, planSendOrigin, type PlanSource } from '../authoring/plan-source';
 import { planToFlowDraft } from '../authoring/to-flow-draft';
 import { newBatchId, newCmdId, newDeviceId } from '../model/ids';
 import type { TuOp } from '../model/ops';
@@ -47,11 +47,9 @@ function author(text: string, anchorDate: string | null, today = TODAY) {
   const source: PlanSource = {
     v: 1, folderId: put.folderId, text, anchorDate: imp.choice.anchor, on: [], picks: {}, from: null, cat: null, left: '',
     titles: imp.draft.steps.map((s) => s.title), at: STAMP, anchor: imp.draft.anchor,
-    steps: imp.draft.steps.map((st) => ({
-      when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
-      dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null,
-    })),
+    steps: originSteps(imp.draft.steps, imp.shared),
   };
+  assert.ok(isPlanSource(JSON.parse(JSON.stringify(source))), 'the source as this device keeps it reads back');
   const snap = db.flowSnapshot(OWNER);
   const folder = snap.folders.find((f) => f.id === put.folderId)!;
   return { view, imp, put, snap, folder, source };
@@ -98,7 +96,7 @@ test('flow-a1 #1 F3: a series with no length written goes in, out and back with 
   ]);
 
   // Flow 보내기 from this device (plan source: 시작하는 날) and from another device (no source: 날짜 없이).
-  const here = send(a, planOrigin(a.source));
+  const here = send(a, planSendOrigin(a.source));
   assert.deepEqual(here.draft.anchors, [{ key: 'm1', label: '시작하는 날' }]);
   for (const st of here.draft.steps) assert.deepEqual([st.when, st.repeat?.untilOffset, st.repeat?.count], [{ unit: 'day', offset: 0 }, null, null], st.title);
   const elsewhere = send(a, null);
@@ -140,7 +138,7 @@ test('flow-a1 #2 F5: a 매년 달력 month or day is a yearly repeat from author
   assert.equal(firstOn(put.get('동파 대비')!, TODAY), '2026-12-01');
 
   // Flow 보내기 (this device: 매년 달력 source): no date to count from; each yearly rule goes as it is.
-  const sent = send(a, planOrigin(a.source));
+  const sent = send(a, planSendOrigin(a.source));
   assert.equal(sent.shape, 'undated');
   assert.equal(sent.draft.anchors, undefined);
   const step = (title: string) => sent.draft.steps.find((s) => s.title === title)!;
@@ -181,7 +179,7 @@ test('flow-a1 #3 F6: a 순서만 plan\'s "마지막 …부터 2주마다" · "6�
   assert.deepEqual(a.snap.tasks.filter((t) => !t.parent_id).map((t) => [t.title, t.do_unit]), [['엔진오일 교환', 'none']]);
 
   // Flow 보내기 (no date to count from) → 가져오기 on 12/20: each from that day, every 14 days / 6 · 12 months, no end.
-  const sent = send(a, planOrigin(a.source));
+  const sent = send(a, planSendOrigin(a.source));
   assert.equal(sent.basis, 'none');
   const got = new Map(receive(sent.draft, null, '2026-12-20').repeats.map((r) => [r.title, r]));
   assert.deepEqual([...got.keys()].sort(), ['에어컨 필터 청소', '와이퍼 교체', '정수기 필터 교체']);
@@ -214,7 +212,7 @@ test('flow-a1 #3: on a dated plan 2주마다 · 격주 · 6개월마다 · 1년�
   assert.deepEqual((shown.get('정수기 필터 교체') as { dates: string[] }).dates, ['2026-12-01', '2027-06-01']);
   assert.equal(put.get('화분 물 주기')!.rule.from, 'plan');
   // Taken with another start (a Monday): the series start there; the weekday the rule holds is only a label.
-  const sent = send(a, planOrigin(a.source));
+  const sent = send(a, planSendOrigin(a.source));
   const got = new Map(receive(sent.draft, '2026-12-14').repeats.map((r) => [r.title, r]));
   assert.deepEqual(runsThrough(got.get('필터 청소')!, '2026-12-14', '2027-01-11'), ['2026-12-14', '2026-12-28', '2027-01-11']);
   assert.deepEqual(runsThrough(got.get('정수기 필터 교체')!, '2026-12-14', '2027-12-13'), ['2026-12-14', '2027-06-14']);
@@ -230,7 +228,7 @@ test('flow-a1 #3 F5: 7~8월 · 반복: 14일마다 in a 매년 달력 plan is ev
   const put = a.snap.repeats.find((r) => r.title === '필터 청소')!;
   assert.deepEqual([put.start_date, put.ends], ['2027-07-01', { kind: 'until', date: '2027-08-31' }]);
   // Sent from the 매년 달력 folder: the coming 7월 1일, the same 5 rounds.
-  const sent = send(a, planOrigin(a.source));
+  const sent = send(a, planSendOrigin(a.source));
   const step = sent.draft.steps.find((s) => s.title === '필터 청소')!;
   assert.deepEqual([step.when, step.repeat?.count], [{ unit: 'fixed', offset: 0, date: '07-01' }, 5]);
   const got = receive(sent.draft, null, '2027-03-02').repeats.find((r) => r.title === '필터 청소')!;
@@ -245,4 +243,33 @@ test('flow-a1 #1: a length written anywhere still ends the series there (반복 
   assert.deepEqual(named.imp.draft.steps[0].repeat?.untilOffset, { months: 0, days: 27 });
   const phased = author('달리기\n기준 날: 시작하는 날\n1~2주차 · 시작\n  매일 걷기', '2026-12-01');
   assert.deepEqual(phased.imp.draft.steps[0].repeat?.untilOffset, { months: 0, days: 13 });
+});
+
+// ───────── 5. 함께 가는 말: 준비물 · 주의 go by default, 메모 stays mine (F7-3, F1-6) ─────────
+const F7 = '여권 발급 / 출생신고\n기준 없음\n여권\n  사진 준비\n  신분증 준비\n  [선택] 18세 미만이면 부모 동의서\n  구청 신청\n    메모: 처음 발급 / 재발급 / 군 미필자(추가 서류).\n  수령\n    메모: 신청 약 1~2주 뒤.\n출생신고\n  출생신고\n    준비물: 출생증명서, 신고인 신분증\n    주의: 출생 후 1개월 안. 늦으면 과태료.';
+
+test('flow-a1 #5 F7: 준비물 is the task\'s own 준비물 and 주의 goes with the step; a 메모 goes only when asked', () => {
+  const a = author(F7, null);
+  const birth = a.snap.tasks.find((t) => t.title === '출생신고' && !t.parent_id)!;
+  assert.equal((birth.own_values as Record<string, unknown> | null)?.supplies, '출생증명서, 신고인 신분증');
+  assert.doesNotMatch(birth.memo ?? '', /준비물/);
+  assert.match(a.snap.tasks.find((t) => t.title === '구청 신청')!.memo ?? '', /군 미필자/);
+
+  // This device (its plan source): 준비물 and 주의 go; the 메모 stays.
+  const here = send(a, planSendOrigin(a.source));
+  const step = (d: FlowDraftV14, title: string) => d.steps.find((s) => s.title === title)!;
+  assert.match(step(here.draft, '출생신고').description, /^준비물: 출생증명서, 신고인 신분증$/m);
+  assert.equal(step(here.draft, '출생신고').caution, '출생 후 1개월 안. 늦으면 과태료.');
+  assert.doesNotMatch(step(here.draft, '구청 신청').description, /군 미필자/);
+  assert.doesNotMatch(JSON.stringify(here.draft), /신청 약 1~2주 뒤/);
+  // 메모도 같이 보내기: then the memo goes too.
+  assert.match(step(send(a, planSendOrigin(a.source), { memo: true }).draft, '구청 신청').description, /군 미필자/);
+  // Another device (no plan source): 준비물 still goes (it is the task's own); 주의 lived only in the plan text.
+  const elsewhere = send(a, null);
+  assert.match(step(elsewhere.draft, '출생신고').description, /준비물: 출생증명서, 신고인 신분증/);
+  assert.equal(step(elsewhere.draft, '출생신고').caution, '');
+  // 가져오기: the receiver's task holds the 준비물 in its words (주의 stays on the Flow's step its task points to).
+  const got = receive(here.draft, null).tasks.find((t) => t.title === '출생신고' && !t.parent_id)!;
+  assert.equal(got.memo, '준비물: 출생증명서, 신고인 신분증');
+  assert.ok(got.origin);
 });

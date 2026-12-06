@@ -14,7 +14,7 @@ import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
 import {movedSeries} from './moved-series';
 import {isGoal} from '../model/goal';
-import {nextExtra,nextGoal} from '../model/task-extra';
+import {nextExtra,nextExtraTexts,nextGoal} from '../model/task-extra';
 import {validDraft} from '../server/flow-wire';
 
 /** keep (개발-C, 계획 시작을 이번 주로): steps that stay on the day the plan gives them even when it is already over — the
@@ -42,6 +42,16 @@ export function stepDuration(description:string|null|undefined):string|null{
   const m=/^걸리는 시간:[ \t]*(\S.*?)[ \t]*$/m.exec(description??'');
   return m?m[1]:null;
 }
+/**
+ * flow-a1 #5: the plan's "준비물: 배번, 시계, 젤 2개" goes into the task's or repeat's own 준비물 (own_values.supplies) and
+ * leaves the memo, so Flow 보내기 sends it by default (a memo goes only when asked); the first such line, at most 500 letters.
+ */
+const SUPPLIES_LINE=/^준비물:[ \t]*\S.*$/m;
+export function stepSupplies(description:string|null|undefined):string|null{
+  const m=/^준비물:[ \t]*(\S.*?)[ \t]*$/m.exec(description??'');
+  return m?[...m[1]].slice(0,500).join(''):null;
+}
+const withoutLine=(words:string,line:RegExp)=>words.replace(line,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n');
 
 // movedSeries lives in ./moved-series (shared with 가져오기, server/flow-import.ts); re-exported here for the authoring
 // screen and its tests. authoring/to-flow-draft.ts movedRepeat mirrors it for the sheet (authoring/preview/past-repeat.test.ts).
@@ -92,10 +102,13 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
         const cap=r.draft.anchor==='last'?(end!==null&&end>anchor?end:anchor):null;
         ({start,end}=movedSeries(rule.rule,stepStart(step,anchor)??start,end,start,cap));
       }
-      const row:TuRepeatDraft={title:step.title,memo:step.description||null,folder_id:folderId,time:step.time,
+      const supplies=stepSupplies(step.description);
+      const words=supplies?withoutLine(step.description,SUPPLIES_LINE):step.description;
+      const row:TuRepeatDraft={title:step.title,memo:words||null,folder_id:folderId,time:step.time,
         checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:fitRule(rule.rule,start),start_date:start,
         ends:weeks?{kind:'count',count:Math.max(1,weeks.length)}:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},
-        ...(step.goal&&isGoal(step.goal)?{goal:{target:step.goal.target,unit:step.goal.unit}}:{})};
+        ...(step.goal&&isGoal(step.goal)?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),
+        ...(supplies?{own_values:nextExtraTexts(null,'supplies',supplies)}:{})};
       const id=ids.repeat();ops.push({...head(id),kind:'repeat.put',row});repeats++;
       const schedule={rule:row.rule,start_date:start,ends:row.ends,stopped_on:null,deleted_at:null};
       if(nextOccurrence(schedule,start)!==null)placed++;
@@ -112,12 +125,15 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     // and leaves the memo; a repeat has no such field, so it keeps the line in its memo (stepDuration reads it back).
     // 12/1 r6: a series with no day in its span goes in as a task with no date (projection emptySeries); its time joins the note.
     const words=step.repeat&&!date?datelessMemo(step):step.description;
-    const duration=stepDuration(words),memo=duration?words.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):words;
+    const duration=stepDuration(words),supplies=stepSupplies(words);
+    let memo=duration?words.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):words;
+    if(supplies)memo=withoutLine(memo,SUPPLIES_LINE);
     ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:memo||null,folder_id:folderId,parent_id:null,
       do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,sort_key:rank(index)}});tasks++;placed++;
     // 기록 종류 v3: the step's goal (and 걸리는 시간) in the new task's own_values (task-extra), as the edit sheet would set them.
     let own=step.goal&&isGoal(step.goal)?nextGoal(null,step.goal):null;
     if(duration)own=nextExtra(own,'duration',duration);
+    if(supplies)own=nextExtra(own,'supplies',supplies);
     if(own)ops.push({...head(rootId),kind:'task.set',group:'extra',base:0,value:{own_values:own}});
     if(isDone)done(rootId,date);
     for(const [n,child] of step.subchecks.entries()){

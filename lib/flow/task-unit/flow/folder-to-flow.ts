@@ -549,6 +549,21 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     }
   }
 
+  // flow-a1 #5 (12/7): a row put in from a plan on this device (no Flow behind it) takes the plan's own 주의 and the words it
+  // shares by default ("7~8월에만"): its matched step above, else the k-th step of its title. The plan's 메모 lines and the
+  // row's memo stay out (private) unless 메모도 같이 보내기 is on.
+  const wordsOf = new Map<string, OriginStep>();
+  if (effectiveOrigin) {
+    const seen = new Map<string, number>();
+    for (const row of rows) {
+      if (row.from) continue;
+      const nth = seen.get(row.title) ?? 0;
+      seen.set(row.title, nth + 1);
+      const st = timingOf.get(row.key) ?? effectiveOrigin.steps?.get(row.key) ?? effectiveOrigin.byTitle?.get(row.title)?.[nth];
+      if (st) wordsOf.set(row.key, st);
+    }
+  }
+
   // Where each row's dates go.
   const dated = anchors.filter(a => a.date);
   const nearestTo = (days: readonly string[], among: readonly AnchorInfo[]) => {
@@ -752,7 +767,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       // Words: the Flow step's own (public), then the values that go (준비물, 걸리는 시간 by default; the rest by switch).
       const lines: string[] = [];
       const add = (line: string) => { if (line && !lines.includes(line)) lines.push(line); };
+      const words = row.from ? null : wordsOf.get(row.key) ?? null;
       if (row.from?.description) add(block(row.from.description, 20000));
+      else if (words?.shared) for (const l of block(words.shared, 2000).split('\n')) add(l);
       for (const kind of ['supplies', 'duration', 'memo', 'place', 'cost', 'links'] as const) {
         const v = values.find(x => x.kind === kind && x.on);
         if (!v) continue;
@@ -768,7 +785,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
         step.completion = block(row.from.completion, 2000);
         step.caution = block(row.from.caution, 2000);
         step.sourceUrl = safeUrl(row.from.sourceUrl);
-      }
+      } else if (words?.caution) step.caution = block(words.caution, 2000);
       steps.push(step);
     }
     const lineDraft = { ...step, title: '' };

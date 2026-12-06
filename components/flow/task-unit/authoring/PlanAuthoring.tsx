@@ -15,7 +15,7 @@ import {
   type CatalogItem,
 } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { draftBox, isBlankPlanText, newDraftId, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
-import { leftNote, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
+import { leftNote, originSteps, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
@@ -345,8 +345,8 @@ export default function PlanAuthoring({
         from: example?.id ?? null, cat: example?.cat ?? null, left: example ? leftNote(example.check) : '',
         titles: went.map((st) => st.title), at: Date.now(), anchor: request.draft.anchor,
         ...(anchorLabel ? { anchorLabel } : {}),
-        steps: went.map((st) => ({ when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
-          dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null })) });
+        // flow-a1 #5: with the words each step shares by default ("7~8월에만"), for a later Flow 보내기.
+        steps: originSteps(went, request.shared) });
       setToast(null);
     } catch (e) {
       const reason = putReason(e);

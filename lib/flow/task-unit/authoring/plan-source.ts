@@ -18,6 +18,7 @@
 
 import { planAnchorName } from '../flow/plan-anchor-name';
 import type { FolderOrigin, OriginStep } from '../flow/tasks';
+import type { FlowStep } from '../flow/types';
 
 export type PlanSource = {
   v: 1;
@@ -90,7 +91,20 @@ function isOriginStep(x: unknown): x is OriginStep {
   return ['description', 'completion', 'sourceUrl', 'caution'].every((k) => typeof r[k] === 'string')
     && !!w && typeof w === 'object' && UNITS.includes(String(w.unit)) && Number.isSafeInteger(w.offset)
     && (r.dueOffset === undefined || r.dueOffset === null || isOffset(r.dueOffset))
-    && (rep === undefined || rep === null || (typeof rep === 'object' && (rep.untilOffset === null || isOffset(rep.untilOffset))));
+    && (rep === undefined || rep === null || (typeof rep === 'object' && (rep.untilOffset === null || isOffset(rep.untilOffset))))
+    && (r.shared === undefined || typeof r.shared === 'string');
+}
+
+/**
+ * The steps a plan source keeps for the steps that went in: timing and words, and (flow-a1 #5) the words each one shares by
+ * default when its folder is sent (authoring/to-flow-draft PlanImport.shared: "7~8월에만", "준비물: …").
+ */
+export function originSteps(steps: readonly FlowStep[], shared?: Readonly<Record<string, string>>): OriginStep[] {
+  return steps.map((st) => ({
+    when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
+    dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null,
+    ...(shared?.[st.id] ? { shared: shared[st.id] } : {}),
+  }));
 }
 
 /**
@@ -108,6 +122,24 @@ export function planOrigin(source: PlanSource | null): FolderOrigin | null {
   });
   const label = source.anchorLabel?.trim() || planAnchorName(source.text) || null;
   return { anchor: source.anchor, date: source.anchorDate, ...(label ? { label } : {}), byTitle, ...(CALENDAR_PLAN_RE.test(source.text) ? { calendar: true } : {}) };
+}
+
+/**
+ * flow-a1 #5: what Flow 보내기 reads from this device's plan source: planOrigin, or for a plan with no date (순서만) its steps'
+ * words alone (date null: nothing counts from it), so the plan's 주의 and shared words still go with each step.
+ */
+export function planSendOrigin(source: PlanSource | null): FolderOrigin | null {
+  if (!source) return null;
+  const dated = planOrigin(source);
+  if (dated || !source.steps?.length) return dated;
+  const byTitle = new Map<string, OriginStep[]>();
+  source.steps.forEach((step, i) => {
+    const title = source.titles[i];
+    if (title === undefined) return;
+    const list = byTitle.get(title);
+    if (list) list.push(step); else byTitle.set(title, [step]);
+  });
+  return { anchor: source.anchor ?? 'first', date: null, byTitle, ...(CALENDAR_PLAN_RE.test(source.text) ? { calendar: true } : {}) };
 }
 
 /** A 매년 달력 plan's 기준 line (authoring/flow-text ANCHOR_CALENDAR_RE, read here without loading the parser). */

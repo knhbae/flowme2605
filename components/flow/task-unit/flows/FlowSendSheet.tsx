@@ -29,7 +29,7 @@ import {
   type TaskSendTask,
   type TaskToFlowOptions,
 } from '../../../../lib/flow/task-unit/flow/task-to-flow';
-import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
+import { planSendOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { SheetHead, SheetSection } from '../today/SheetShell';
@@ -714,7 +714,8 @@ function FolderSendSheet({
   const resolvedOrigin = useMemo(() => {
     if (origin !== undefined) return origin;
     if (!store?.deviceId || typeof window === 'undefined') return null;
-    try { return planOrigin(planSourceBox(window.localStorage, store.deviceId).get(folder.id)); }
+    // flow-a1 #5: a plan with no date still lends its steps' 주의 and shared words (planSendOrigin).
+    try { return planSendOrigin(planSourceBox(window.localStorage, store.deviceId).get(folder.id)); }
     catch { return null; }
   }, [origin, store?.deviceId, folder.id]);
 
