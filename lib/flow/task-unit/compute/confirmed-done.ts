@@ -8,6 +8,14 @@ import { kstDateOf } from './reward';
 
 export type PendingDonePhase = 'sending' | 'waiting';
 
+export type CompletionTarget =
+  | { kind: 'task'; id: string }
+  | { kind: 'repeat'; id: string; day: string };
+
+export function completionTargetKey(target: CompletionTarget): string {
+  return target.kind === 'task' ? 'task:' + target.id : 'rep:' + target.id + '|' + target.day;
+}
+
 export type PendingDoneItem = {
   key: string;
   kind: 'task' | 'repeat';
@@ -83,28 +91,88 @@ export function extractRejectedChecks(
 
 type ConfirmationStatus = 'confirmed' | 'pending' | 'rejected';
 
+function isCompletionTarget(x: CompletionTarget | string): x is CompletionTarget {
+  return typeof x === 'object' && x !== null && 'kind' in x && 'id' in x;
+}
+
+/**
+ * Checks whether any non-epoch held command rejects a completion for the exact target
+ * (task ID, or repeat ID + occurrence day). Another day of the same repeat never matches.
+ */
+export function hasHeldDoneForTarget(
+  held: readonly TuHeldCommand[],
+  target: CompletionTarget,
+  opId?: string | null,
+): boolean {
+  if (!held.length) return false;
+  for (const cmd of held) {
+    if (cmd.previousEpoch) continue;
+    for (const op of activeHeldOps(cmd)) {
+      if (opId && op.opId === opId) return true;
+      if (target.kind === 'task') {
+        if (op.kind === 'task.set' && op.group === 'done' && op.value.status === 'done' && op.id === target.id) {
+          return true;
+        }
+      } else if (
+        op.kind === 'occ.put' &&
+        op.value.status === 'done' &&
+        op.id === target.id &&
+        op.day === target.day
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasHeldDoneForTargets(
+  held: readonly TuHeldCommand[],
+  targets: readonly (CompletionTarget | string)[],
+  opId?: string | null,
+): boolean {
+  if (!held.length || !targets.length) return false;
+  for (const t of targets) {
+    if (isCompletionTarget(t)) {
+      if (hasHeldDoneForTarget(held, t, opId)) return true;
+    } else if (hasHeldDoneForEntities(held, [t])) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Checks whether a local completion op (from peekLocalCheck / peekUndo) has been confirmed by the server.
- * - Minimal fake stores without sendState: immediately confirmed.
- * - Local-only stores without transport (sendState === 'sent' and not rejected): confirmed.
- * - Stores with transport: pending while in pending/outbox, rejected if moved to held, confirmed once acknowledged.
+ * Distinguishes targets by task ID, or repeat ID + occurrence day, AND command opId so a rejection or
+ * in-flight command on another occurrence of the same repeat never hides an already-confirmed completion.
  */
 export function checkCompletionOpStatus(
   store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'getHeld'>,
   opId: string | null | undefined,
-  entityIds: readonly string[],
+  targets: readonly (CompletionTarget | string)[],
 ): ConfirmationStatus {
   if (opId && store.isRejected?.([opId])) return 'rejected';
-  if (entityIds.length > 0 && hasHeldDoneForEntities(store.getHeld?.() ?? [], entityIds)) return 'rejected';
+  const entityIds = [...new Set(targets.map(t => (isCompletionTarget(t) ? t.id : t)))];
+  const held = store.getHeld?.() ?? [];
+
+  if (opId && typeof store.localOpState === 'function') {
+    const opState = store.localOpState(opId);
+    if (opState === null) {
+      // This exact command left both outbox and held without being rejected.
+      return 'confirmed';
+    }
+    if (typeof store.sendState !== 'function') return 'confirmed';
+    if (hasHeldDoneForTargets(held, targets, opId)) return 'rejected';
+    const st: TuSendState = entityIds.length > 0 ? store.sendState(entityIds) : 'sent';
+    return st === 'sent' ? 'confirmed' : 'pending';
+  }
+
+  if (targets.length > 0 && hasHeldDoneForTargets(held, targets, opId)) return 'rejected';
   if (typeof store.sendState !== 'function') return 'confirmed';
 
   const st: TuSendState = entityIds.length > 0 ? store.sendState(entityIds) : 'sent';
-  if (st === 'sent') return 'confirmed';
-  if (opId && typeof store.localOpState === 'function') {
-    const opState = store.localOpState(opId);
-    if (opState === null) return 'confirmed';
-  }
-  return 'pending';
+  return st === 'sent' ? 'confirmed' : 'pending';
 }
 
 function hasHeldDoneForEntities(held: readonly TuHeldCommand[], entityIds: readonly string[]): boolean {
@@ -124,8 +192,8 @@ function hasHeldDoneForEntities(held: readonly TuHeldCommand[], entityIds: reado
 type StoreTracker = {
   /** Keys ('task:<id>' | 'rep:<repeatId>|<day>') already server-confirmed while remaining done. */
   confirmedKeys: Set<string>;
-  /** Most recent local check opId associated with an entity id while pending confirmation. */
-  pendingOpByEntity: Map<string, string>;
+  /** Most recent local check opId associated with a specific completion target key while pending confirmation. */
+  pendingOpByKey: Map<string, string>;
   /** Completion opIds already confirmed once (idempotency guard). */
   confirmedOpIds: Set<string>;
 };
@@ -135,22 +203,19 @@ const trackers = new WeakMap<object, StoreTracker>();
 function trackerFor(store: object): StoreTracker {
   let t = trackers.get(store);
   if (!t) {
-    t = { confirmedKeys: new Set(), pendingOpByEntity: new Map(), confirmedOpIds: new Set() };
+    t = { confirmedKeys: new Set(), pendingOpByKey: new Map(), confirmedOpIds: new Set() };
     trackers.set(store, t);
   }
   return t;
 }
 
-function syncLocalCheckTracker(store: TuStore, tracker: StoreTracker) {
+function bindLocalCheckOpForTarget(store: TuStore, tracker: StoreTracker, target: CompletionTarget, key: string) {
+  if (tracker.confirmedKeys.has(key)) return;
   const sig = store.peekLocalCheck?.();
-  if (!sig?.opId) return;
-  if (tracker.confirmedOpIds.has(sig.opId)) return;
-  for (const id of sig.ids) {
-    if (!tracker.pendingOpByEntity.has(id)) {
-      tracker.pendingOpByEntity.set(id, sig.opId);
-    } else if (tracker.pendingOpByEntity.get(id) !== sig.opId) {
-      tracker.pendingOpByEntity.set(id, sig.opId);
-    }
+  if (!sig?.opId || tracker.confirmedOpIds.has(sig.opId)) return;
+  if (!sig.ids.includes(target.id)) return;
+  if (!tracker.pendingOpByKey.has(key)) {
+    tracker.pendingOpByKey.set(key, sig.opId);
   }
 }
 
@@ -169,36 +234,38 @@ export function pendingDonePhaseForRow(
   day: string | null | undefined,
   isDone: boolean,
 ): PendingDonePhase | null {
-  const key = kind === 'task' ? 'task:' + id : 'rep:' + id + '|' + (day ?? '');
+  const target: CompletionTarget = kind === 'task' ? { kind: 'task', id } : { kind: 'repeat', id, day: day ?? '' };
+  const key = completionTargetKey(target);
   const tracker = trackerFor(store);
   if (!isDone) {
     tracker.confirmedKeys.delete(key);
-    tracker.pendingOpByEntity.delete(id);
+    tracker.pendingOpByKey.delete(key);
     return null;
   }
   if (typeof store.sendState !== 'function') {
     tracker.confirmedKeys.add(key);
     return null;
   }
-  syncLocalCheckTracker(store, tracker);
   const held = store.getHeld?.() ?? [];
-  if (hasHeldDoneForEntities(held, [id])) {
+  if (hasHeldDoneForTarget(held, target)) {
     tracker.confirmedKeys.delete(key);
+    tracker.pendingOpByKey.delete(key);
     return null;
   }
   if (tracker.confirmedKeys.has(key)) return null;
 
-  const opId = tracker.pendingOpByEntity.get(id);
+  bindLocalCheckOpForTarget(store, tracker, target, key);
+  const opId = tracker.pendingOpByKey.get(key);
   if (opId) {
-    const status = checkCompletionOpStatus(store, opId, [id]);
+    const status = checkCompletionOpStatus(store, opId, [target]);
     if (status === 'confirmed') {
       tracker.confirmedKeys.add(key);
       tracker.confirmedOpIds.add(opId);
-      tracker.pendingOpByEntity.delete(id);
+      tracker.pendingOpByKey.delete(key);
       return null;
     }
     if (status === 'rejected') {
-      tracker.pendingOpByEntity.delete(id);
+      tracker.pendingOpByKey.delete(key);
       return null;
     }
     return phaseFromSendState(store.sendState([id]));
@@ -241,7 +308,6 @@ export function partitionTodayCompletions(input: {
   }
 
   const tracker = trackerFor(store);
-  syncLocalCheckTracker(store, tracker);
   const held = store.getHeld?.() ?? [];
   const hasHeldNote = hasHeldCompletionNote(held);
 
@@ -256,15 +322,17 @@ export function partitionTodayCompletions(input: {
   for (const task of tasks) {
     if (task.deleted_at || task.parent_id || task.status !== 'done') {
       tracker.confirmedKeys.delete('task:' + task.id);
+      tracker.pendingOpByKey.delete('task:' + task.id);
       continue;
     }
     if (paused && task.folder_id && paused.has(task.folder_id)) continue;
     if (kstDateOf(task.done_on) !== today) continue;
     activeDoneTaskIds.add(task.id);
 
-    if (hasHeldDoneForEntities(held, [task.id])) {
+    if (hasHeldDoneForTarget(held, { kind: 'task', id: task.id })) {
       excludedTaskIds.add(task.id);
       tracker.confirmedKeys.delete('task:' + task.id);
+      tracker.pendingOpByKey.delete('task:' + task.id);
       continue;
     }
     const phase = pendingDonePhaseForRow(store, 'task', task.id, today, true);
@@ -292,6 +360,7 @@ export function partitionTodayCompletions(input: {
     const occKey = occ.repeat_id + '|' + occ.day;
     if (occ.deleted_at || occ.status !== 'done') {
       tracker.confirmedKeys.delete('rep:' + occKey);
+      tracker.pendingOpByKey.delete('rep:' + occKey);
       continue;
     }
     const rep = liveRepeats.get(occ.repeat_id);
@@ -299,9 +368,10 @@ export function partitionTodayCompletions(input: {
     if (occDoneDay(occ) !== today) continue;
     activeDoneOccKeys.add(occKey);
 
-    if (hasHeldDoneForEntities(held, [occ.repeat_id])) {
+    if (hasHeldDoneForTarget(held, { kind: 'repeat', id: occ.repeat_id, day: occ.day })) {
       excludedOccKeys.add(occKey);
       tracker.confirmedKeys.delete('rep:' + occKey);
+      tracker.pendingOpByKey.delete('rep:' + occKey);
       continue;
     }
     const phase = pendingDonePhaseForRow(store, 'repeat', occ.repeat_id, occ.day, true);

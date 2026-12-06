@@ -594,9 +594,11 @@ test('next14c #2: held note card separates head (title+date), 먼저 저장된 �
   const src = fs.readFileSync(path.join(__dirname, 'HeldNoteRecovery.tsx'), 'utf8');
   assert.match(src, /const primarySave=!!next && next!==text && !changed && valid;/);
   assert.match(src, /className=\{primarySave\?styles\.heldBtnPrimary:styles\.heldBtnSecondary\}/);
-  const css = fs.readFileSync(path.join(__dirname, 'TuToday.module.css'), 'utf8');
-  assert.match(css, /\.sheet button\.heldBtnPrimary \{[^}]*background: var\(--v4-acc/);
-  assert.match(css, /\.sheet button\.heldBtnSecondary \{[^}]*border: 1px solid var\(--flowme-border\)/);
+  const css = fs.readFileSync(path.join(__dirname, 'SaveSheet.module.css'), 'utf8');
+  assert.match(css, /\.heldActions button\.heldBtnPrimary \{[^}]*background: var\(--v4-acc/);
+  assert.match(css, /\.heldActions button\.heldBtnSecondary \{[^}]*border: 1px solid var\(--flowme-border\)/);
+  const firstLoadCss = fs.readFileSync(path.join(__dirname, 'TuToday.module.css'), 'utf8');
+  assert.doesNotMatch(firstLoadCss, /\.heldBtnPrimary|\.heldHead|\.heldBlock/, 'held-card CSS moved off first-load TuToday.module.css');
 
   // End-to-end 400 -> compare/save -> 기다리는 변경 다시 보내기 (retrySync) sends the completion note.
   const owner = 'neon-held-note-400';

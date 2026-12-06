@@ -11,7 +11,7 @@ import type {FlowState} from '../../../../lib/flow/task-unit/flow/api';
 import {allowsPublicFixture,anonymousRequest,publicRoute} from './route';
 import {canonicalPublic} from './canonical';
 import {choiceKey,duration,freshChoice,nextFolderName,normalizeChoice,recoverChoice,safeSource,saveChoice,suggestedAnchor} from './choices';
-import {durableRequest,importReceipt,placement} from './ImportFolder';
+import {durableRequest,importErrorText,importReceipt,placement} from './ImportFolder';
 import {PastSteps} from './PastSteps';
 import {watchFlowUser} from './Access';
 import {ALPHA_AUTH_STORAGE_KEY} from '../../../../lib/flow/integrated-poc/alpha-auth/config';
@@ -156,4 +156,9 @@ test('repeat import suggests a fresh folder name and an anchor that actually con
   }
   assert.equal(nextFolderName('이사 준비',[' 이사   준비 ','이사 준비 (둘째)']),'이사 준비 (셋째)');
   assert(nextFolderName('a'.repeat(100),['a'.repeat(100)]).length<=100);assert(duration(flow));
+});
+test('next14c r2 #1: 400 invalid reply from an older handler shows failure copy and never claims anything was saved',()=>{
+  const msg=importErrorText(Error('invalid'));
+  assert.match(msg,/가져오지 못했어요/);
+  assert.throws(()=>importReceipt({epoch:1,imports:[],folderNames:[],dayCounts:{}} as FlowState,flow));
 });

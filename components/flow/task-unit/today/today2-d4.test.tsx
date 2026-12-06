@@ -308,3 +308,152 @@ test('next14c 2차 C (바쁜 오늘): 임계치(보통 4 / 150% 2), 한쪽 0 칩
   const { WriteGuide } = req('./write-anywhere') as typeof import('./write-anywhere');
   assert.equal(renderToStaticMarkup(React.createElement(WriteGuide, { show: true, writing: false, gapWrites: 0 })), '', '할 일 사이를 누르면… tip line removed');
 });
+
+test('next14c r2 #4/#5: 서버 확인 뒤 성공·400/503 롤백·명령 단위 되돌리기·날짜 없는 지난 마감 버튼 숨김·작업영역 150% 감지', async () => {
+  const { waitForBusyCommand, revertFailedBusyCommand, BusyTodayOverdue } = req('./TodayV14Parts') as typeof import('./TodayV14Parts');
+  const { overdueMoveOps } = await import('../../../../lib/flow/task-unit/compute/overdue');
+  const { canUndateTask } = await import('../../../../lib/flow/task-unit/compute/busy-today');
+  const { isLargeTextScale } = await import('../../../../lib/flow/task-unit/compute/time-block-ui');
+  const { newOpId, newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
+  const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = await import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = await import('../../../../lib/flow/task-unit/store/idb');
+
+  const TODAY = '2026-12-06';
+  const YEST = '2026-12-05';
+  const owner = 'owner-r2-busy';
+  let clock = Date.parse('2026-12-06T05:00:00Z');
+  let mode: 'ok' | '400' | '503' = 'ok';
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => {
+      if (req.kind === 'apply' && mode === '400') return { ok: false, reason: 'invalid' as const };
+      if (req.kind === 'apply' && mode === '503') return { ok: false, reason: 'unavailable' as const };
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  try {
+    const tYest = newTaskId();
+    const tDueDated = newTaskId();
+    const tDueUndated = newTaskId();
+    const tOther = newTaskId();
+    await store.putTask(tYest, { title: '어제 일', do_unit: 'day', do_date: YEST, folder_id: null, sort_key: 'A' });
+    await store.putTask(tDueDated, { title: '날짜 있는 지난 마감', do_unit: 'day', do_date: '2026-12-02', due_date: '2026-12-03', folder_id: null, sort_key: 'B' });
+    await store.putTask(tDueUndated, { title: '날짜 없는 지난 마감', do_unit: 'none', do_date: null, due_date: '2026-12-03', folder_id: null, sort_key: 'C' });
+    await store.putTask(tOther, { title: '오늘 다른 일', do_unit: 'day', do_date: TODAY, folder_id: null, sort_key: 'D' });
+    await store.flush();
+
+    // 1) 지난 마감 '날짜 빼기': 날짜 없는 지난 마감은 버튼 미표시, 날짜 있는 지난 마감만 표시
+    assert.equal(canUndateTask(store.getTask(tDueDated)!), true);
+    assert.equal(canUndateTask(store.getTask(tDueUndated)!), false);
+    const overHtml = preview(React.createElement(BusyTodayOverdue, {
+      store,
+      askItems: [{ id: tYest }],
+      dueItems: [{ id: tDueDated }, { id: tDueUndated }],
+      tasks: store.getTasks(),
+      folders: [],
+      today: TODAY,
+      wide: true,
+      initialOpen: true,
+      initialTab: 'over',
+    })).replace(/<!-- -->/g, '');
+    assert.ok(overHtml.includes(`data-v14-due-undate="${tDueDated}"`), '날짜 있는 지난 마감에는 날짜 빼기 표시');
+    assert.ok(!overHtml.includes(`data-v14-due-undate="${tDueUndated}"`), '이미 날짜 없는 지난 마감에는 날짜 빼기 숨김');
+
+    // 2) 400 거절: 오늘로 이동 실패 시 행이 원래 어제 날짜로 유지되고 성공으로 처리되지 않음
+    mode = '400';
+    const move400Ops = overdueMoveOps(store.getTask(tYest)!, { do_unit: 'day', do_date: TODAY, do_time: null }, TODAY);
+    await store.commitOps(move400Ops);
+    const wait400 = waitForBusyCommand(store, move400Ops[0].opId, [tYest], 1_000);
+    await store.flush();
+    assert.equal(await wait400, 'rejected');
+    await revertFailedBusyCommand(store, move400Ops[0].opId, 'rejected');
+    assert.equal(store.getTask(tYest)?.do_date, YEST, '400 뒤 어제 행이 그대로 남음');
+    mode = 'ok';
+    await store.retrySync();
+
+    // 3) 503 실패: 마감 완료가 503이면 실패 판정 + undo 롤백되어 open 상태 유지 (재연결 뒤에도 open 유지, 1초 안에 즉시 반환)
+    mode = '503';
+    const done503Op = {
+      kind: 'task.set' as const,
+      group: 'done' as const,
+      id: tDueDated,
+      opId: newOpId(),
+      at: clock,
+      base: store.getTask(tDueDated)!.seq,
+      value: { status: 'done' as const, percent: 100, done_on: TODAY },
+    };
+    await store.commitOps([done503Op]);
+    const t503Start = Date.now();
+    const wait503 = waitForBusyCommand(store, done503Op.opId, [tDueDated], 1_000);
+    await store.flush();
+    assert.equal(await wait503, 'failed');
+    assert.ok(Date.now() - t503Start < 500, '503 실패는 타임아웃 없이 즉시 판정되어야 함');
+    await revertFailedBusyCommand(store, done503Op.opId, 'failed');
+    assert.equal(store.getTask(tDueDated)?.status, 'open', '503 뒤 마감 행은 완료되지 않고 그대로 남음');
+    mode = 'ok';
+    await store.flush();
+    assert.equal(store.getTask(tDueDated)?.status, 'open', '재연결 뒤에도 503 실패 마감은 open 유지');
+
+    // 4) 200 확정 + 다른 할 일 체크 후 명령 단위 되돌리기: 마감만 open으로 돌아가고 다른 할 일은 done 유지
+    const done200Op = {
+      kind: 'task.set' as const,
+      group: 'done' as const,
+      id: tDueDated,
+      opId: newOpId(),
+      at: clock,
+      base: store.getTask(tDueDated)!.seq,
+      value: { status: 'done' as const, percent: 100, done_on: TODAY },
+    };
+    let settled = false;
+    await store.commitOps([done200Op]);
+    const wait200 = waitForBusyCommand(store, done200Op.opId, [tDueDated], 1_000).then(r => { settled = true; return r; });
+    await Promise.resolve();
+    assert.equal(settled, false, '서버 응답 전에는 성공 확정되지 않음');
+    await store.flush();
+    assert.equal(await wait200, 'confirmed');
+    assert.equal(store.getTask(tDueDated)?.status, 'done');
+
+    // 다른 할 일(tOther)을 추가로 체크한 뒤 마감 완료의 firstOpId로 되돌리기
+    await store.setDone(tOther, true, TODAY);
+    await store.flush();
+    assert.equal(store.getTask(tOther)?.status, 'done');
+    await store.undo({ firstOpId: done200Op.opId });
+    await store.flush();
+    assert.equal(store.getTask(tDueDated)?.status, 'open', '되돌리기 대상인 마감만 open으로 복구');
+    assert.equal(store.getTask(tOther)?.status, 'done', '다른 할 일 체크는 건드리지 않음');
+
+    // 5) 150% 판단: html root=16px이어도 작업 영역/할 일 제목 글자가 24px이면 150%로 감지
+    const g = globalThis as Record<string, unknown>;
+    const prevWin = g.window, prevDoc = g.document, prevGcs = g.getComputedStyle;
+    const htmlEl = { id: 'html' } as unknown as Element;
+    const bodyEl = { id: 'body' } as unknown as Element;
+    const wsEl = { id: 'ws' } as unknown as Element;
+    const titleEl = { id: 'title' } as unknown as Element;
+    g.window = {};
+    g.document = {
+      documentElement: htmlEl,
+      body: bodyEl,
+      querySelector: (sel: string) => (sel.includes('textarea') ? titleEl : sel.includes('[data-tu-workspace]') ? wsEl : null),
+    };
+    g.getComputedStyle = (el: Element) => ({ fontSize: el === titleEl ? '24px' : '16px' });
+    try {
+      assert.equal(isLargeTextScale(), true, '루트 16px + 할 일 글자 24px이면 150%로 판단');
+    } finally {
+      g.window = prevWin;
+      g.document = prevDoc;
+      g.getComputedStyle = prevGcs;
+    }
+  } finally {
+    store.close();
+  }
+});

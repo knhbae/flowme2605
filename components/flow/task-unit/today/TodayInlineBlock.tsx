@@ -1,6 +1,7 @@
 'use client';
 // Preview-only today inline repeats, "폴더 없음" grouping, and today's done fold (loaded lazily via v4-parts).
-import { useEffect, useRef, useState, type CompositionEvent, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CompositionEvent, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { pendingDonePhaseForRow } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import {
   planTodayDoneItems, planTodayGroups, readTodayDoneOpen, writeTodayDoneOpen, type TodayGroupItem,
 } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
@@ -114,15 +115,37 @@ export function TodayInlineBlock({
     });
   };
 
+  const subStatus = useCallback((fn: () => void) => (typeof store.subscribeStatus === 'function' ? store.subscribeStatus(fn) : () => {}), [store]);
+  const readStatusKey = useCallback(() => {
+    const st = store.getStatus?.();
+    const heldLen = store.getHeld?.().length ?? 0;
+    const chk = store.peekLocalCheck?.()?.opId ?? '';
+    return `${st?.state ?? ''}:${st?.count ?? 0}:${st?.unconfirmed ?? 0}:${st?.stopped ?? ''}:${heldLen}:${chk}`;
+  }, [store]);
+  useSyncExternalStore(subStatus, readStatusKey, () => '');
+
   const repeatKey = (r: ProjectedRepeat) => 'rep|' + r.repeat.id + '|' + r.day;
-  const [unfiledSettled, ...folderSettled] = settleOn
-    ? settlingLines([block.unfiled, ...block.folders.map(g => g.lines)], settleNow)
+  const rawRepeats = todayRepeats ?? [];
+  // next14c r2 #3: 보내는 중/대기 중인 완료는 3초 뒤에도 '끝낸 일'로 접히지 않고 원래 자리에 남아 다시 눌러 취소할 수 있다.
+  // 서버가 저장을 확인(pendingDonePhaseForRow === null)한 뒤에만 '끝낸 일'로 접힌다.
+  const effectiveSettle = new Set(settleNow);
+  for (const line of [...block.unfiled, ...block.folders.flatMap(g => g.lines)]) {
+    if (!line.depth && line.task.status === 'done' && pendingDonePhaseForRow(store, 'task', line.task.id, today, true)) {
+      effectiveSettle.add(line.task.id);
+    }
+  }
+  for (const r of rawRepeats) {
+    if (r.status === 'done' && pendingDonePhaseForRow(store, 'repeat', r.repeat.id, r.day, true)) {
+      effectiveSettle.add(repeatKey(r));
+    }
+  }
+  const [unfiledSettled, ...folderSettled] = settleOn || effectiveSettle.size > 0
+    ? settlingLines([block.unfiled, ...block.folders.map(g => g.lines)], effectiveSettle)
     : [block.unfiled, ...block.folders.map(g => g.lines)];
   const splitUnfiled = splitDoneLines(unfiledSettled);
   const splitFolders = block.folders.map((g, i) => ({ folder: g.folder, ...splitDoneLines(folderSettled[i]) }));
-  const rawRepeats = todayRepeats ?? [];
-  const openRepeats = rawRepeats.filter(r => r.status !== 'done' || settleNow.has(repeatKey(r)));
-  const doneRepeats = rawRepeats.filter(r => r.day === date && r.status === 'done' && !settleNow.has(repeatKey(r)));
+  const openRepeats = rawRepeats.filter(r => r.status !== 'done' || effectiveSettle.has(repeatKey(r)));
+  const doneRepeats = rawRepeats.filter(r => r.day === date && r.status === 'done' && !effectiveSettle.has(repeatKey(r)));
   const allFolders = flowFolders ?? store.getFolders();
   const planned = planTodayGroups({
     unfiledLines: splitUnfiled.open,

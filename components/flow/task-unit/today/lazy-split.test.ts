@@ -66,6 +66,7 @@ test('CalendarView stays static (zero blank transition) while non-initial tab & 
     "from '../settings/NotificationSettings'",
     "from '../account/AccountRemovalResult'",
     "from './ConflictPick'",
+    "from './SaveSheet'",
     "from './D4Parts'",
     "compute/search",
     "highlightDailyTarget",
@@ -87,9 +88,54 @@ test('CalendarView stays static (zero blank transition) while non-initial tab & 
     v4Parts.TaskDetail, v4Parts.RepeatDetail, v4Parts.PcTimePanel, v4Parts.PastDays,
     v4Parts.OrganizeMode, v4Parts.FolderJourneyDetail,
     v4Parts.FoldersView, v4Parts.SearchSheet, v4Parts.CompletedSheet, v4Parts.ExportSheet,
-    v4Parts.NotificationSettings, v4Parts.OverduePanel,
+    v4Parts.NotificationSettings, v4Parts.OverduePanel, v4Parts.SaveSheet,
   ]) {
     assert.equal(typeof fn, 'function');
+  }
+});
+
+test('next14c r2 #7 (G-02 first load): SaveSheet body, held helpers, and held-card CSS stay out of TuApp static import graph', () => {
+  const root = path.resolve(__dirname, '../../../..');
+  const seen = new Set<string>();
+  const cssSeen = new Set<string>();
+  const resolve = (from: string, spec: string) => {
+    const base = path.resolve(path.dirname(from), spec);
+    for (const c of [base, base + '.ts', base + '.tsx', path.join(base, 'index.ts'), path.join(base, 'index.tsx')])
+      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+    return null;
+  };
+  const walk = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const m of fs.readFileSync(file, 'utf8').matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm)) {
+      if (/\.css$/.test(m[1])) {
+        const cssFile = resolve(file, m[1]);
+        if (cssFile) cssSeen.add(path.relative(root, cssFile).split(path.sep).join('/'));
+        continue;
+      }
+      const next = resolve(file, m[1]);
+      if (next) walk(next);
+    }
+  };
+  walk(path.join(root, 'components/flow/task-unit/TuApp.tsx'));
+  const files = [...seen].map(f => path.relative(root, f).split(path.sep).join('/'));
+  assert.ok(files.includes('components/flow/task-unit/today/TuToday.tsx'), 'walk reached TuToday');
+  assert.ok(files.includes('components/flow/task-unit/today/SaveBadge.tsx'), 'walk reached SaveBadge');
+  for (const lazy of [
+    'components/flow/task-unit/today/SaveSheet.tsx',
+    'components/flow/task-unit/today/HeldNoteRecovery.tsx',
+    'lib/flow/task-unit/compute/conflict-list.ts',
+  ]) {
+    assert.equal(files.includes(lazy), false, `${lazy} must stay out of first-load static graph`);
+  }
+  const saveBadgeSrc = fs.readFileSync(path.join(__dirname, 'SaveBadge.tsx'), 'utf8');
+  for (const moved of ['SaveSheet.tsx', './SaveSheet', 'held-text', 'conflict-list', 'held-notes', 'SheetShell']) {
+    assert.equal(saveBadgeSrc.includes(moved), false, `SaveBadge.tsx must not statically import ${moved}`);
+  }
+  assert.equal(cssSeen.has('components/flow/task-unit/today/SaveSheet.module.css'), false, 'SaveSheet.module.css must stay out of first-load CSS');
+  const tuTodayCss = fs.readFileSync(path.join(__dirname, 'TuToday.module.css'), 'utf8');
+  for (const cls of ['.heldHead', '.heldBlock', '.heldLabel', '.heldEdit', '.heldActions', '.heldBtnPrimary', '.heldBtnSecondary']) {
+    assert.equal(tuTodayCss.includes(cls), false, `TuToday.module.css must not bundle held-card-only ${cls}`);
   }
 });
 

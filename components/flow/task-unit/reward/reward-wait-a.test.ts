@@ -26,8 +26,13 @@ Object.assign(globalThis, { React });
 
 const { TodayTraceBar, TodayDoneSheet } = req('./TodayTrace') as typeof import('./TodayTrace');
 const { createFootprintWatcher, FOOTPRINT_ALONE_MS } = req('./use-footprint-toast') as typeof import('./use-footprint-toast');
-const { retryRejectedCheck } = req('../today/D4Snackbar') as typeof import('../today/D4Snackbar');
+const { applyFootprintAlone, canReceiveFootprintAlone, D4Snackbar, retryRejectedCheck } = req('../today/D4Snackbar') as typeof import('../today/D4Snackbar');
 const { TodayDoneFold } = req('../today/TodayDoneFold') as typeof import('../today/TodayDoneFold');
+const { TodayInlineBlock } = req('../today/TodayInlineBlock') as typeof import('../today/TodayInlineBlock');
+const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
+const { PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+const { buildTaskBlocks, blockKey } = req('../../../../lib/flow/task-unit/compute/today-window') as typeof import('../../../../lib/flow/task-unit/compute/today-window');
+const { projectRepeats } = req('../../../../lib/flow/task-unit/repeat/projection') as typeof import('../../../../lib/flow/task-unit/repeat/projection');
 
 const TODAY = '2026-12-06';
 
@@ -288,6 +293,427 @@ test('next14c A: 체크만 400 거절 시 체크 풀기 + 다시 시도 성공 (
     assert.equal(heldAfterNote.length, 1);
     assert.equal(isCheckOnlyHeld(heldAfterNote[0]), false, '완료 메모 글이 있으면 체크만 거절로 취급하지 않음');
     assert.equal(hasHeldCompletionNote(heldAfterNote), true, '시트 400 보관 메모 보기 버튼 노출 대상');
+  } finally {
+    store.close();
+  }
+});
+
+test('next14c r2 #2a: 두 폴더를 오프라인에서 체크한 뒤 함께 확인되면 두 폴더 모두 발자국 알림과 표시 이력에 남는다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const owner = 'owner-r2-two-folders';
+  let clock = Date.parse('2026-12-06T05:00:00Z');
+  let mode: 'ok' | 'unavailable' = 'ok';
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => mode === 'ok',
+    transport: async req => {
+      if (mode === 'unavailable' && req.kind === 'apply') return { ok: false, reason: 'unavailable' as const };
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  try {
+    const fA = newFolderId();
+    const fB = newFolderId();
+    const tA = newTaskId();
+    const tB = newTaskId();
+    await store.putFolder(fA, '영어 공부', 'A');
+    await store.putFolder(fB, '운동', 'B');
+    await store.putTask(tA, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fA, sort_key: 'A' });
+    await store.putTask(tB, { title: '달리기', do_unit: 'day', do_date: TODAY, folder_id: fB, sort_key: 'B' });
+    await store.flush();
+
+    const storage = memStorage();
+    let noticeState: import('../today/D4Snackbar').D4NoticeState = { shown: null, bar: null };
+    let seq = 0;
+    const emitted: string[] = [];
+    const watcher = createFootprintWatcher(
+      store,
+      fp => {
+        emitted.push(fp.text);
+        noticeState = applyFootprintAlone(noticeState, fp, () => ++seq, false);
+      },
+      {
+        getToday: () => TODAY,
+        storage,
+        now: () => clock,
+        canEmitAlone: () => canReceiveFootprintAlone(noticeState, false),
+      },
+    );
+
+    mode = 'unavailable';
+    await store.setDone(tA, true, TODAY);
+    await store.setDone(tB, true, TODAY);
+    await store.flush();
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
+    assert.deepEqual(emitted, [], '오프라인 대기 중에는 발자국 0건');
+    assert.equal(readFootprintShownToday(storage, owner, TODAY).size, 0);
+
+    // 온라인 복구 -> 둘 다 서버 확정 -> 발자국 2건 모두 방출 + 표시 이력 2폴더 + D4Snackbar에 두 줄 모두 표시
+    mode = 'ok';
+    await store.flush();
+    t.mock.timers.tick(50);
+
+    assert.equal(emitted.length, 2, '두 폴더 동시 확정 시 발자국 둘 다 방출');
+    assert.ok(emitted.includes('영어 공부에 첫 발자국을 남겼어요'));
+    assert.ok(emitted.includes('운동에 첫 발자국을 남겼어요'));
+    const shown = readFootprintShownToday(storage, owner, TODAY);
+    assert.equal(shown.has(fA), true);
+    assert.equal(shown.has(fB), true);
+
+    const snackHtml = renderToStaticMarkup(
+      React.createElement(D4Snackbar, { store, view: () => {}, today: TODAY, initialShown: noticeState.shown }),
+    );
+    assert.ok(snackHtml.includes('영어 공부에 첫 발자국을 남겼어요'));
+    assert.ok(snackHtml.includes('운동에 첫 발자국을 남겼어요'));
+
+    watcher.dispose();
+  } finally {
+    store.close();
+  }
+});
+
+test('next14c r2 #2b: 응답 유실 뒤 같은 IndexedDB로 다시 열어도 확정된 완료의 궤적과 발자국은 정확히 한 번 회복한다', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const owner = 'owner-r2-lost-reply';
+  let clock = Date.parse('2026-12-06T05:00:00Z');
+  let dropReply = false;
+  let online = true;
+  const db = memoryDatabase({ durable: true });
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const openVal = { exists: true as const, state: 'moved' as const, epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
+
+  const makeTransport = () => async (req: import('../../../../lib/flow/task-unit/model/wire').TuRequest) => {
+    if (!online) throw new Error('network-down');
+    const reply = await backend.handle(owner, req);
+    if (dropReply && req.kind === 'apply') {
+      online = false;
+      throw new Error('network-lost-after-server-apply');
+    }
+    return reply;
+  };
+
+  const store1 = await createTuStore({
+    owner,
+    database: db,
+    open: openVal,
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => online,
+    transport: makeTransport(),
+    wait: async () => {},
+  });
+
+  const storage = memStorage();
+  const fA = newFolderId();
+  const tA = newTaskId();
+  const emitted1: string[] = [];
+  const watcher1 = createFootprintWatcher(store1, fp => emitted1.push(fp.text), {
+    getToday: () => TODAY,
+    storage,
+    now: () => clock,
+  });
+
+  try {
+    await store1.putFolder(fA, '영어 공부', 'A');
+    await store1.putTask(tA, { title: '단어 외우기', do_unit: 'day', do_date: TODAY, folder_id: fA, sort_key: 'A' });
+    await store1.flush();
+
+    // 서버는 200 적용했지만 응답이 유실됨
+    dropReply = true;
+    await store1.setDone(tA, true, TODAY);
+    await store1.flush().catch(() => {});
+    t.mock.timers.tick(FOOTPRINT_ALONE_MS + 100);
+    assert.deepEqual(emitted1, [], '응답 유실 상태에서는 발자국 0회');
+    assert.equal(readFootprintShownToday(storage, owner, TODAY).size, 0);
+  } finally {
+    watcher1.dispose();
+    store1.close();
+  }
+
+  // 같은 IndexedDB로 다시 열기 (reopen, 네트워크 정상)
+  dropReply = false;
+  online = true;
+  const store2 = await createTuStore({
+    owner,
+    database: db,
+    open: openVal,
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: makeTransport(),
+    wait: async () => {},
+  });
+
+  const emitted2: string[] = [];
+  const watcher2 = createFootprintWatcher(store2, fp => emitted2.push(fp.text), {
+    getToday: () => TODAY,
+    storage,
+    now: () => clock,
+  });
+
+  try {
+    await store2.flush();
+    t.mock.timers.tick(50);
+
+    const part = partitionTodayCompletions({
+      store: store2,
+      tasks: store2.getTasks(),
+      repeats: store2.getRepeats(),
+      occurrences: store2.getOccurrences(),
+      today: TODAY,
+    });
+    const trace = computeTodayTrace({ tasks: part.confirmedTasks, repeats: [], occurrences: [], today: TODAY });
+    assert.equal(trace.count, 1, '재진입 후 궤적 1건 회복');
+    assert.deepEqual(emitted2, ['영어 공부에 첫 발자국을 남겼어요'], '응답 유실 뒤 다시 열어도 발자국 1회 방출');
+    assert.equal(readFootprintShownToday(storage, owner, TODAY).has(fA), true);
+
+    // 한 번 더 열어도 중복 방출 없음 (0회)
+    const emitted3: string[] = [];
+    const watcher3 = createFootprintWatcher(store2, fp => emitted3.push(fp.text), {
+      getToday: () => TODAY,
+      storage,
+      now: () => clock,
+    });
+    t.mock.timers.tick(50);
+    assert.deepEqual(emitted3, [], '이미 표시된 발자국은 재진입 시 중복 방출되지 않음');
+    watcher3.dispose();
+  } finally {
+    watcher2.dispose();
+    store2.close();
+  }
+});
+
+test('next14c r2 #2c: 같은 반복의 다른 회차(어제)가 400 거절돼도 이미 확정된 오늘 회차는 궤적에서 사라지지 않는다', async () => {
+  const owner = 'owner-r2-repeat-day';
+  let clock = Date.parse('2026-12-06T06:00:00Z');
+  let rejectDay: string | null = null;
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => {
+      if (
+        rejectDay &&
+        req.kind === 'apply' &&
+        req.batch.commands.some(c => c.ops.some(op => op.kind === 'occ.put' && op.day === rejectDay))
+      ) {
+        return { ok: false, reason: 'invalid' as const };
+      }
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  try {
+    const repId = newRepeatId();
+    const yesterday = '2026-12-05';
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: repId,
+      opId: newOpId(),
+      at: clock,
+      row: { title: '스트레칭', rule: { freq: 'daily' }, start_date: yesterday, ends: { kind: 'none' } },
+    }]);
+    await store.flush();
+
+    // 1) 오늘(12/6) 회차 완료 + 서버 200 확정 -> 궤적 1건
+    await store.commitOps([{
+      kind: 'occ.put',
+      id: repId,
+      opId: newOpId(),
+      at: clock,
+      day: TODAY,
+      base: 0,
+      value: { status: 'done', percent: 100, done_on: TODAY },
+    }]);
+    await store.flush();
+
+    const beforePart = partitionTodayCompletions({
+      store,
+      tasks: store.getTasks(),
+      repeats: store.getRepeats(),
+      occurrences: store.getOccurrences(),
+      today: TODAY,
+    });
+    assert.equal(
+      computeTodayTrace({ tasks: beforePart.confirmedTasks, repeats: store.getRepeats(), occurrences: beforePart.confirmedOccurrences, today: TODAY }).count,
+      1,
+    );
+
+    // 2) 같은 반복의 어제(12/5) 회차가 400 거절되어 held에 들어가도 오늘 확정 회차는 궤적에서 1 유지 (1 -> 0 금지)
+    rejectDay = yesterday;
+    await store.commitOps([{
+      kind: 'occ.put',
+      id: repId,
+      opId: newOpId(),
+      at: clock,
+      day: yesterday,
+      base: 0,
+      value: { status: 'done', percent: 100, done_on: TODAY },
+    }]);
+    await store.flush();
+    assert.equal(store.getHeld().length, 1);
+
+    const afterPart = partitionTodayCompletions({
+      store,
+      tasks: store.getTasks(),
+      repeats: store.getRepeats(),
+      occurrences: store.getOccurrences(),
+      today: TODAY,
+    });
+    assert.equal(
+      computeTodayTrace({ tasks: afterPart.confirmedTasks, repeats: store.getRepeats(), occurrences: afterPart.confirmedOccurrences, today: TODAY }).count,
+      1,
+      '다른 회차가 400 거절돼도 이미 확정된 오늘 회차는 궤적에서 유지된다',
+    );
+    assert.equal(pendingDonePhaseForRow(store, 'repeat', repId, TODAY, true), null);
+  } finally {
+    store.close();
+  }
+});
+
+test('next14c r2 #3: 보내는 중/503 대기 완료는 settle(3.5초) 이후에도 끝낸 일로 접히지 않고 원래 자리에 남아 취소 가능, 서버 확인 뒤에만 접힌다', async () => {
+  const owner = 'owner-r2-pending-unfolded';
+  let clock = Date.parse('2026-12-06T06:00:00Z');
+  let mode: 'ok' | 'unavailable' = 'ok';
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => mode === 'ok',
+    transport: async req => {
+      if (mode === 'unavailable' && req.kind === 'apply') return { ok: false, reason: 'unavailable' as const };
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  try {
+    const fId = newFolderId();
+    const t1 = newTaskId();
+    const r1 = newRepeatId();
+    await store.putFolder(fId, '장보기', 'A');
+    await store.putTask(t1, { title: '우유 사기', do_unit: 'day', do_date: TODAY, folder_id: fId, sort_key: 'A' });
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: r1,
+      opId: newOpId(),
+      at: clock,
+      row: { title: '영양제 먹기', folder_id: fId, rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' } },
+    }]);
+    await store.flush();
+
+    // 503 상태에서 할 일과 반복 회차 모두 완료 체크
+    mode = 'unavailable';
+    await store.setDone(t1, true, TODAY);
+    await store.commitOps([{
+      kind: 'occ.put',
+      id: r1,
+      opId: newOpId(),
+      at: clock,
+      day: TODAY,
+      base: 0,
+      value: { status: 'done', percent: 100, done_on: TODAY },
+    }]);
+    await store.flush();
+
+    const renderInline = () => {
+      const blocks = buildTaskBlocks(store.getTasks(), store.getFolders(), TODAY);
+      const block = blocks.get(blockKey('day', TODAY)) ?? { unit: 'day' as const, date: TODAY, unfiled: [], folders: [] };
+      const todayReps = projectRepeats(store.getRepeats(), store.getOccurrences(), TODAY, TODAY, TODAY).filter(r => r.unit === 'day');
+      const renderedOpenIds: string[] = [];
+      const html = renderToStaticMarkup(
+        React.createElement(
+          PreviewContext.Provider,
+          { value: true },
+          React.createElement(TodayInlineBlock, {
+            block,
+            today: TODAY,
+            store,
+            unit: 'day',
+            date: TODAY,
+            scope: null,
+            doTime: null,
+            showBlank: false,
+            showGroupMove: false,
+            flowFolders: store.getFolders(),
+            todayRepeats: todayReps,
+            dayName: '오늘',
+            headAttrs: {},
+            sectionRef: { current: null },
+            settleOn: true,
+            // 3.5초 settle 타이머가 이미 끝난 상태(settleNow = empty)
+            settleNow: new Set<string>(),
+            v4: {
+              head: '오늘',
+              headClass: '',
+              onHead: () => {},
+              foldDone: true,
+              todayFoldDone: true,
+              foldClass: '',
+            },
+            renderLineList: (lines, _b, _p, _bb, _bl, _k, mixedItems) => {
+              for (const l of lines) if (!l.depth) renderedOpenIds.push(l.task.id);
+              return React.createElement(
+                'div',
+                { 'data-open-group': '' },
+                ...(mixedItems ?? []).map(it =>
+                  it.kind === 'repeat'
+                    ? React.createElement('div', { key: it.key, 'data-open-rep': it.key }, it.node)
+                    : React.createElement('div', { key: it.id, 'data-open-task': it.id }, store.getTask(it.id)?.title),
+                ),
+              );
+            },
+          }),
+        ),
+      );
+      return { html, renderedOpenIds };
+    };
+
+    // 1) settleNow가 비어도 503 대기 중이면 '끝낸 일'로 접히지 않고 원래 자리에 남는다
+    const whileWaiting = renderInline();
+    assert.ok(whileWaiting.renderedOpenIds.includes(t1), '503 대기 할 일은 원래 자리에 남음');
+    assert.ok(whileWaiting.html.includes('data-open-rep="rep|' + r1 + '|' + TODAY + '"'), '503 대기 반복도 원래 자리에 남음');
+    const repRowHtml = renderToStaticMarkup(
+      React.createElement(RepeatRowV4, {
+        store,
+        repeat: store.getRepeats().find(r => r.id === r1)!,
+        day: TODAY,
+        today: TODAY,
+      }),
+    );
+    assert.ok(repRowHtml.includes('연결되면 저장돼요'), '대기 반복 줄에 연결되면 저장돼요 표시');
+    assert.doesNotMatch(whileWaiting.html, /data-v4-today-done=""/, '확정 완료 0건이므로 끝낸 일로 접히지 않음');
+
+    // 2) 원래 자리에서 할 일 체크 취소 -> open으로 돌아감
+    await store.setDone(t1, false, TODAY);
+    assert.equal(store.getTask(t1)?.status, 'open');
+
+    // 3) 온라인 복구 + 서버 200 확정 -> 남은 반복 완료가 이제 '끝낸 일'로 접힌다
+    mode = 'ok';
+    await store.flush();
+    const afterConfirm = renderInline();
+    assert.doesNotMatch(afterConfirm.html, new RegExp('data-open-rep="rep\\|' + r1 + '\\|' + TODAY + '"'));
+    assert.match(afterConfirm.html, /data-v4-today-done=""/, '서버 확인 뒤에만 끝낸 일로 접힘');
   } finally {
     store.close();
   }

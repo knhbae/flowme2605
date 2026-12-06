@@ -18,6 +18,7 @@ export type RewardStorage = Pick<Storage, 'getItem' | 'setItem'>;
 
 const baselineKey = (owner: string) => 'flowme:tu-today-baseline:v1:' + owner;
 const footprintShownKey = (owner: string) => 'flowme:tu-footprint-shown:v1:' + owner;
+const footprintPendingKey = (owner: string) => 'flowme:tu-footprint-pending:v1:' + owner;
 
 export function rewardStorage(): RewardStorage | null {
   try {
@@ -628,6 +629,64 @@ export function writeFootprintShownToday(
   }
 }
 
+export type CheckedFootprintTarget =
+  | { kind: 'task'; id: string }
+  | { kind: 'repeat'; id: string; day: string };
+
+export type PendingFootprintRecord = {
+  folderId: string;
+  targets: CheckedFootprintTarget[];
+  opId: string | null;
+};
+
+/** Per-device pending footprint completions awaiting server confirmation (survives response loss + reload). */
+export function readPendingFootprints(
+  storage: RewardStorage | null | undefined,
+  owner: string,
+  today: string,
+): PendingFootprintRecord[] {
+  try {
+    const raw = storage?.getItem(footprintPendingKey(owner));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as { day?: unknown; items?: unknown } | null;
+    if (!parsed || typeof parsed !== 'object' || parsed.day !== today || !Array.isArray(parsed.items)) return [];
+    const out: PendingFootprintRecord[] = [];
+    for (const item of parsed.items) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as { folderId?: unknown; targets?: unknown; opId?: unknown };
+      if (typeof rec.folderId !== 'string' || !Array.isArray(rec.targets)) continue;
+      const targets: CheckedFootprintTarget[] = [];
+      for (const t of rec.targets) {
+        if (!t || typeof t !== 'object') continue;
+        const o = t as { kind?: unknown; id?: unknown; day?: unknown };
+        if (o.kind === 'task' && typeof o.id === 'string') targets.push({ kind: 'task', id: o.id });
+        else if (o.kind === 'repeat' && typeof o.id === 'string' && typeof o.day === 'string') {
+          targets.push({ kind: 'repeat', id: o.id, day: o.day });
+        }
+      }
+      if (targets.length > 0) {
+        out.push({ folderId: rec.folderId, targets, opId: typeof rec.opId === 'string' ? rec.opId : null });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+export function writePendingFootprints(
+  storage: RewardStorage | null | undefined,
+  owner: string,
+  today: string,
+  items: readonly PendingFootprintRecord[],
+): void {
+  try {
+    storage?.setItem(footprintPendingKey(owner), JSON.stringify({ day: today, items }));
+  } catch {
+    /* storage unavailable: session memory only */
+  }
+}
+
 /**
  * Compares previous vs current folder footprint days on `today` and returns the footprint toast for the first folder
  * that newly gained a completion today (and has not already toasted today). Returns null otherwise.
@@ -677,7 +736,11 @@ export function detectNewFolderFootprint(input: {
  * Moving an already-done task/subtask/repeat to another folder, deleting, or restoring a deleted done item
  * does NOT produce any entry here.
  */
-export function collectNewlyCheckedTodayByFolder(input: {
+/**
+ * Collects live task targets and repeat occurrence (id + day) targets that genuinely transitioned from
+ * not-done -> done on `today`, grouped by their effective live folder ID.
+ */
+export function collectNewlyCheckedTargetsByFolder(input: {
   prevTasks: readonly TuTask[];
   nextTasks: readonly TuTask[];
   prevRepeats: readonly TuRepeat[];
@@ -686,7 +749,7 @@ export function collectNewlyCheckedTodayByFolder(input: {
   nextOccurrences: readonly TuOccurrence[];
   folders?: readonly Pick<TuFolder, 'id' | 'deleted_at'>[];
   today: string;
-}): Map<string, Set<string>> {
+}): Map<string, CheckedFootprintTarget[]> {
   const liveFolderIds = input.folders
     ? new Set(input.folders.filter(f => !f.deleted_at).map(f => f.id))
     : undefined;
@@ -695,14 +758,14 @@ export function collectNewlyCheckedTodayByFolder(input: {
   const nextTaskById = new Map<string, TuTask>();
   for (const t of input.nextTasks) nextTaskById.set(t.id, t);
 
-  const byFolder = new Map<string, Set<string>>();
-  const addId = (folderId: string, id: string) => {
-    let set = byFolder.get(folderId);
-    if (!set) {
-      set = new Set<string>();
-      byFolder.set(folderId, set);
+  const byFolder = new Map<string, CheckedFootprintTarget[]>();
+  const addTarget = (folderId: string, target: CheckedFootprintTarget) => {
+    let list = byFolder.get(folderId);
+    if (!list) {
+      list = [];
+      byFolder.set(folderId, list);
     }
-    set.add(id);
+    list.push(target);
   };
 
   for (const next of input.nextTasks) {
@@ -712,7 +775,7 @@ export function collectNewlyCheckedTodayByFolder(input: {
     if (!prev || prev.deleted_at || prev.status === 'done') continue;
     const folderId = resolveTaskFolderId(next, nextTaskById, liveFolderIds);
     if (!folderId) continue;
-    addId(folderId, next.id);
+    addTarget(folderId, { kind: 'task', id: next.id });
   }
 
   const prevLiveRepeats = new Map<string, TuRepeat>();
@@ -738,16 +801,91 @@ export function collectNewlyCheckedTodayByFolder(input: {
     if (!prevLiveRepeats.has(next.repeat_id)) continue;
     const prev = prevOccByKey.get(next.repeat_id + '|' + next.day);
     if (prev && (prev.deleted_at || prev.status === 'done')) continue;
-    addId(rep.folder_id, next.repeat_id);
+    addTarget(rep.folder_id, { kind: 'repeat', id: next.repeat_id, day: next.day });
   }
 
+  return byFolder;
+}
+
+export function collectNewlyCheckedTodayByFolder(input: {
+  prevTasks: readonly TuTask[];
+  nextTasks: readonly TuTask[];
+  prevRepeats: readonly TuRepeat[];
+  nextRepeats: readonly TuRepeat[];
+  prevOccurrences: readonly TuOccurrence[];
+  nextOccurrences: readonly TuOccurrence[];
+  folders?: readonly Pick<TuFolder, 'id' | 'deleted_at'>[];
+  today: string;
+}): Map<string, Set<string>> {
+  const byFolder = new Map<string, Set<string>>();
+  for (const [folderId, targets] of collectNewlyCheckedTargetsByFolder(input)) {
+    byFolder.set(folderId, new Set(targets.map(t => t.id)));
+  }
   return byFolder;
 }
 
 export type CheckedFolderFootprint = {
   fp: FootprintToast;
   entityIds: Set<string>;
+  targets?: CheckedFootprintTarget[];
 };
+
+export function buildFolderFootprintToast(input: {
+  folderId: string;
+  folderTitle: string;
+  afterDays: ReadonlySet<string>;
+  today: string;
+}): FootprintToast {
+  let prevLatest: string | null = null;
+  for (const d of input.afterDays) {
+    if (d < input.today && (prevLatest === null || d > prevLatest)) {
+      prevLatest = d;
+    }
+  }
+  const gapDays = prevLatest ? Math.round(daysBetween(prevLatest, input.today)) : null;
+  return formatFootprintToast({
+    folderId: input.folderId,
+    folderTitle: input.folderTitle,
+    totalDays: input.afterDays.size,
+    gapDays,
+  });
+}
+
+/**
+ * Evaluates ALL folders whose genuine check (not-done -> done on `today`) produced a folder's first footprint today
+ * that has not yet been shown today.
+ */
+export function detectCheckedFolderFootprints(input: {
+  before: ReadonlyMap<string, ReadonlySet<string>>;
+  after: ReadonlyMap<string, ReadonlySet<string>>;
+  checkedTargetsByFolder: ReadonlyMap<string, readonly CheckedFootprintTarget[]>;
+  folders: readonly Pick<TuFolder, 'id' | 'title' | 'deleted_at'>[];
+  today: string;
+  shownToday: ReadonlySet<string>;
+}): Array<{ fp: FootprintToast; entityIds: Set<string>; targets: CheckedFootprintTarget[] }> {
+  const folderById = new Map<string, Pick<TuFolder, 'id' | 'title' | 'deleted_at'>>();
+  for (const f of input.folders) {
+    if (!f.deleted_at) folderById.set(f.id, f);
+  }
+
+  const out: Array<{ fp: FootprintToast; entityIds: Set<string>; targets: CheckedFootprintTarget[] }> = [];
+  for (const [folderId, targets] of input.checkedTargetsByFolder) {
+    if (targets.length === 0) continue;
+    const afterDays = input.after.get(folderId);
+    if (!afterDays?.has(input.today)) continue;
+    if (input.shownToday.has(folderId)) continue;
+    if (input.before.get(folderId)?.has(input.today)) continue;
+    const folder = folderById.get(folderId);
+    if (!folder) continue;
+
+    out.push({
+      fp: buildFolderFootprintToast({ folderId, folderTitle: folder.title, afterDays, today: input.today }),
+      entityIds: new Set(targets.map(t => t.id)),
+      targets: [...targets],
+    });
+  }
+  return out;
+}
 
 /**
  * Evaluates whether a genuine check (not-done -> done on `today`) produced a folder's first footprint today
@@ -775,20 +913,8 @@ export function detectCheckedFolderFootprint(input: {
     const folder = folderById.get(folderId);
     if (!folder) continue;
 
-    let prevLatest: string | null = null;
-    for (const d of afterDays) {
-      if (d < input.today && (prevLatest === null || d > prevLatest)) {
-        prevLatest = d;
-      }
-    }
-    const gapDays = prevLatest ? Math.round(daysBetween(prevLatest, input.today)) : null;
     return {
-      fp: formatFootprintToast({
-        folderId,
-        folderTitle: folder.title,
-        totalDays: afterDays.size,
-        gapDays,
-      }),
+      fp: buildFolderFootprintToast({ folderId, folderTitle: folder.title, afterDays, today: input.today }),
       entityIds: new Set(ids),
     };
   }

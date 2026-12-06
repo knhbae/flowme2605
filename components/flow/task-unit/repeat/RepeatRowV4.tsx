@@ -5,7 +5,8 @@
 // - Occurrence menu in exact v1.1 order (no "제목 고치기" / "시간 바꾸기")
 // - Promote to all future (notice + menu confirm with memo checkbox defaulting to off) -> single repeat.split with base
 // - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
-import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { pendingDonePhaseForRow, pendingDoneStatusText } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -39,6 +40,7 @@ import { openOverdue, openRepeatDetail, snack } from '../today/preview-context';
 import { endedPart } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
+import v4css from '../today/TuTodayV4.module.css';
 import s from './RepeatEdit.module.css';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
@@ -74,6 +76,14 @@ export function RepeatRowV4({
 }: RepeatRowV4Props) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const subStatus = useCallback((fn: () => void) => (typeof store.subscribeStatus === 'function' ? store.subscribeStatus(fn) : () => {}), [store]);
+  const readStatusKey = useCallback(() => {
+    const st = store.getStatus?.();
+    const heldLen = store.getHeld?.().length ?? 0;
+    const chk = store.peekLocalCheck?.()?.opId ?? '';
+    return `${st?.state ?? ''}:${st?.count ?? 0}:${st?.unconfirmed ?? 0}:${st?.stopped ?? ''}:${heldLen}:${chk}`;
+  }, [store]);
+  useSyncExternalStore(subStatus, readStatusKey, () => '');
 
   const allOccurrences = occProp && !occurrences.some(o => o.repeat_id === occProp.repeat_id && o.day === occProp.day)
     ? [...occurrences, occProp]
@@ -565,6 +575,7 @@ export function RepeatRowV4({
   const intervalSub = intervalRowMeta(liveRepeat, allOccurrences);
   const isPartDone = view.status === 'done' && (occurrence?.done_kind === 'partial' || (!!goalRecordView && endedPart(goalRecordView)));
   const doneNote = view.status === 'done' ? resolvedDoneNoteLine(store, 'repeat', liveRepeat.id, day, occurrence?.ext) : null;
+  const donePending = view.status === 'done' ? pendingDonePhaseForRow(store, 'repeat', liveRepeat.id, day, true) : null;
 
   return (
     <div
@@ -696,6 +707,12 @@ export function RepeatRowV4({
               void runExclusive(() => commitTitleText(value, occBase, repBase));
             }}
           />
+          {donePending && (
+            <div className={v4css.donePending} data-tu-done-pending={donePending}>
+              <i className={v4css.donePendingDot} aria-hidden="true" />
+              {pendingDoneStatusText(donePending)}
+            </div>
+          )}
         </div>
         <span className={s.badges}>
           {compactMark

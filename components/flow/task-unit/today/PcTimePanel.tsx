@@ -303,7 +303,8 @@ export function PcTimePanel({
   hasDetail = false, onOpenDetail, onOpenTaskDetail, onOpenFolder, onShowDay, modalOpen = false,
   initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow, largeText: largeTextProp,
 }: PcTimePanelProps) {
-  const largeText = largeTextProp ?? isLargeTextScale();
+  const [measuredLarge, setMeasuredLarge] = useState(() => largeTextProp ?? isLargeTextScale());
+  const largeText = largeTextProp ?? measuredLarge;
   const getBlocks = useCallback(() => store.getTimeBlocks?.() ?? EMPTY_BLOCKS, [store]);
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
   const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? loadPref());
@@ -449,6 +450,27 @@ export function PcTimePanel({
     const timer = setInterval(update, 60_000);
     return () => clearInterval(timer);
   }, [fixedNow]);
+
+  // Observe effective workspace/task text scale for PC 150% priority & 2-overlap padding.
+  useEffect(() => {
+    if (largeTextProp !== undefined || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const measure = () => setMeasuredLarge(isLargeTextScale(undefined, panelRef.current));
+    measure();
+    window.addEventListener('resize', measure);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(measure);
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
+      const ws = panelRef.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
+      if (ws) mo.observe(ws, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (document.head) mo.observe(document.head, { childList: true, subtree: true });
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      mo?.disconnect();
+    };
+  }, [largeTextProp]);
 
   // Initial scroll to 08:00 once when a time grid view mounts (never triggered by list scroll).
   // next14c #7 (Gemini 3a): keep top clearance for the 08:00 label's upward overhang (including 150% font scale).
@@ -1757,6 +1779,7 @@ export function PcTimePanel({
                             style={repStyle}
                             data-v4-repeat-block={item.id}
                             data-v4-block-lanes={item.lanes}
+                            data-v4-large-text={largeText ? 'true' : undefined}
                             data-v4-short-hit={repPriority.expandHit ? 'true' : undefined}
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
@@ -1796,18 +1819,18 @@ export function PcTimePanel({
                               const title = item.done ? <><span className={s.blockTitleText}>{item.title}</span> ↻</> : <>{item.title} ↻</>;
                               const meta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
                                 : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
-                                : `${startText}\u2013${formatTimeMinutes(repEndMin)}`;
+                                : startText;
                               return repTwoLines
                                 ? <>
                                     <span className={s.blockTitle + (tall && !repDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>{title}</span>
                                     {(repDisplay.showFolder || repShowTime) && (
                                       <span className={s.blockSubRow}>
                                         {repDisplay.showFolder && repFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{repFolder.leaf}</span>}
-                                        {repShowTime && <span className={s.blockSub}>{meta}</span>}
+                                        {repShowTime && <span className={s.blockSub} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{meta}</span>}
                                       </span>
                                     )}
                                   </>
-                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repShowTime && <span className={s.blockMeta}>{meta}</span>}</span>;
+                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repShowTime && <span className={s.blockMeta} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{meta}</span>}</span>;
                             })()}
                             {repCanResize && (
                               <span
@@ -1921,7 +1944,8 @@ export function PcTimePanel({
                       };
 
                       const baseTaskMeta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
-                        : rangeText ? rangeText + (isResizing ? ` · ${formatDurationMinutes(resize.durationMin)}` : '')
+                        : isResizing ? `${startText} · ${formatDurationMinutes(resize.durationMin)}`
+                        : rangeText ? startText
                         : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
                         : `${startText} · 길이 미정`;
                       const taskMeta = [
@@ -1944,6 +1968,7 @@ export function PcTimePanel({
                           data-v4-block-faint={item.faint ? 'true' : undefined}
                           data-v4-block-task={item.task.id}
                           data-v4-block-lanes={item.lanes}
+                          data-v4-large-text={largeText ? 'true' : undefined}
                           data-v4-short-hit={taskPriority.expandHit ? 'true' : undefined}
                           aria-label={`${item.title}${frac ? ' ' + frac : ''}${item.subLabel ? ' · ' + item.subLabel : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
                           aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
@@ -1996,7 +2021,7 @@ export function PcTimePanel({
                               {(taskDisplay.showFolder || taskShowTime) && (
                                 <span className={s.blockSubRow}>
                                   {taskDisplay.showFolder && taskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder.leaf}</span>}
-                                  {taskShowTime && <span className={s.blockSub}>{taskMeta}</span>}
+                                  {taskShowTime && <span className={s.blockSub} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{taskMeta}</span>}
                                 </span>
                               )}
                             </>
@@ -2007,7 +2032,7 @@ export function PcTimePanel({
                                   {taskPriority.showTail && <AfterGridTail store={store} task={item.task} minutes={activeDurMin} roomy={false} place="mark" />}{item.title}</span>
                               </span>
                               {taskShowPart && <span className={s.blockPart} data-v4-block-part="">{frac}</span>}
-                              {taskShowTime && <span className={s.blockMeta}>{taskMeta}</span>}
+                              {taskShowTime && <span className={s.blockMeta} data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{taskMeta}</span>}
                             </span>
                           )}
                           {canResize && (

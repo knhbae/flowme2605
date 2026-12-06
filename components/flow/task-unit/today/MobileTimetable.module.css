@@ -62,9 +62,9 @@
 @media (prefers-color-scheme: dark) {
   .block { border: 1px solid rgb(255 255 255 / 12%); }
 }
-/* r2: narrow blocks hide time first (<160px), then folder name (<110px) to protect the title. */
+/* r2: narrow blocks hide time first (<160px) unless B priority explicitly kept start time (e.g. phone 60m 2-overlap), then folder (<110px). */
 @container (max-width: 159px) {
-  .tm { display: none; }
+  .tm:not([data-v4-keep-time="true"]) { display: none; }
 }
 @container (max-width: 109px) {
   .fld { display: none; }

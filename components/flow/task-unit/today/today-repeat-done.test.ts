@@ -1023,9 +1023,10 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
     assert.deepEqual(before.childKeys, ['.$' + taskAId, '.$rep|' + repeatBId + '|' + TODAY, '.$' + taskCId]);
     assert.deepEqual(before.doneKeys, []);
 
-    // 2. B completes -> starts 3s settle wait; meanwhile user focuses C and begins Korean IME composition.
+    // 2. B completes (and server confirms) -> starts 3s settle wait; meanwhile user focuses C and begins Korean IME composition.
     const liveRep = store.getRepeats().find(r => r.id === repeatBId)!;
     await setOccurrence(store, liveRep, TODAY, { status: 'done', percent: 100 });
+    await store.flush();
     const afterComplete = inspectMixed(dayHarness.render(makeProps()));
     assert.equal(afterComplete.listKey, 'f-' + folderId);
     assert.deepEqual(afterComplete.childKeys, ['.$' + taskAId, '.$rep|' + repeatBId + '|' + TODAY, '.$' + taskCId], 'B stays in place during settle');

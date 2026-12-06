@@ -360,8 +360,8 @@
   user-select: none;
   z-index: 1;
 }
-/* next14c B: PC 150% 2-overlap vertical inner padding 4px; <30m keeps duration height & expands only hit area. */
-.block[data-v4-block-lanes="2"] {
+/* next14c B + r2 #6: PC 150% 2-overlap vertical inner padding 4px (150% only); <30m keeps duration height & expands only hit area. */
+.block[data-v4-block-lanes="2"][data-v4-large-text="true"] {
   padding-block: 4px;
 }
 .blockShortHit {
@@ -429,10 +429,10 @@
     display: none;
   }
 }
-/* r2: narrow blocks hide time first (<160px), then folder name (<110px) to protect the title. */
+/* r2: narrow blocks hide time first (<160px) unless B priority explicitly kept start time, then folder name (<110px). */
 @container (max-width: 159px) {
-  .blockSub,
-  .blockMeta {
+  .blockSub:not([data-v4-keep-time="true"]),
+  .blockMeta:not([data-v4-keep-time="true"]) {
     display: none;
   }
 }

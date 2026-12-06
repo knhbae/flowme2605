@@ -23,7 +23,7 @@ function stateOf(reply:unknown):FlowState {
     !value.folderNames.every(n=>typeof n==='string')||!value.dayCounts||typeof value.dayCounts!=='object')throw Error('invalid');
   return value;
 }
-function errorText(error:unknown){
+export function importErrorText(error:unknown){
   const reason=error instanceof Error?error.message:'';
   if(['unauthenticated','session-changed'].includes(reason))return '로그인을 다시 확인해 주세요.';
   if(['not-enabled','not-moved'].includes(reason))return '내 공간에서 새 할 일 화면으로 옮긴 뒤 가져올 수 있습니다.';
@@ -31,8 +31,10 @@ function errorText(error:unknown){
   if(reason==='stale'||reason==='epoch-mismatch')return '다른 기기에서 상태가 바뀌었습니다. 최신 내용을 확인한 뒤 다시 선택해 주세요.';
   if(reason==='not-found')return '이 판을 가져올 수 없습니다. 공개 링크를 다시 열어 최신 판을 확인해 주세요.';
   if(reason==='limit')return '가져올 수 있는 항목 수를 넘었습니다. 범위를 줄여 주세요.';
+  if(reason==='invalid')return '가져오지 못했어요. 선택을 확인한 뒤 다시 해 주세요.';
   return '요청 결과를 확인하지 못했습니다. 다시 확인해 주세요.';
 }
+const errorText=importErrorText;
 type Receipt={id:string;folderId:string;seq:number;affected:number;epoch:number};
 export function importReceipt(state:FlowState,flow:FlowPublic|FlowPublicV14):Receipt {
   const row=state.imports.find(r=>r.id===state.importId&&r.folderId===state.folderId&&r.flowId===flow.flowId&&r.versionId===flow.versionId&&!r.undone);

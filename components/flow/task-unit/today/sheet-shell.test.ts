@@ -103,7 +103,7 @@ test('every sheet component uses the shell: the head (or ✕), the swipe, the ma
     ['ConflictPick.tsx', /<SheetHead title="두 기기에서 고침"/],
     ['record/RecordParts.tsx', /<SheetHead title=\{title \+ ' 기록'\}/],
     ['PhoneCalendarSheet.tsx', /<SheetHead title=/],
-    ['SaveBadge.tsx', /<SheetHead title=/],
+    ['SaveSheet.tsx', /<SheetHead title=/],
     ['TuToday.tsx', /<SheetHead title="설정"/],
     ['../calendar/CalendarV12.tsx', /<SheetHead title="폴더로 걸러 보기"/],
     ['../settings/NotificationSettings.tsx', /<SheetHead title="알림"/],
@@ -123,7 +123,7 @@ test('every sheet component uses the shell: the head (or ✕), the swipe, the ma
   for (const file of ['OngoingSection.tsx', 'ContinueParts.tsx', 'record/RecordParts.tsx', '../calendar/CalendarV12.tsx']) {
     assert.doesNotMatch(src(file), />닫기<\/button>/, file);
   }
-  for (const file of ['ConflictPick.tsx', 'SaveBadge.tsx', '../settings/NotificationSettings.tsx', '../folders/FolderForm.tsx']) {
+  for (const file of ['ConflictPick.tsx', 'SaveSheet.tsx', '../settings/NotificationSettings.tsx', '../folders/FolderForm.tsx']) {
     assert.match(src(file), /\{!(preview|v4) ?&& ?<button type="button" onClick=\{close\}>닫기<\/button>\}/, file + ': 닫기 only off the preview');
   }
 });

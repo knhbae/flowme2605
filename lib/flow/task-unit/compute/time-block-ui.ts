@@ -87,14 +87,40 @@ export function blockShowsFolderName(minutes: number, folderName: string | null 
   return blockDisplayParts({ minutes, hasFolder: Boolean(folderName && folderName.trim()) }).showFolder;
 }
 
-/** True when accessibility text scaling (e.g. 150%, root >= 21px vs default 16px) is active. */
-export function isLargeTextScale(rootFontPx?: number): boolean {
+/**
+ * Reads the effective body/workspace/task text size in px.
+ * Checks not only html root font-size but also body, [data-tu-workspace], task title textareas, and an optional host
+ * so scaling workspace/task text (16 -> 24px) with root kept at 16px is detected identically to root scaling.
+ */
+export function readEffectiveFontPx(host?: Element | null): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof getComputedStyle !== 'function') {
+    return 16;
+  }
+  const candidates: (Element | null | undefined)[] = [
+    document.documentElement,
+    document.body,
+    host?.closest?.('[data-tu-workspace]') ?? document.querySelector?.('[data-tu-workspace]'),
+    document.querySelector?.('[data-tu-workspace] textarea[data-tu-title], [data-tu-workspace] [data-v4-repeat-title]'),
+    host,
+    host?.querySelector?.('[data-v14-busy-yest-row], [data-v14-busy-due-row]'),
+  ];
+  let maxPx = 16;
+  const seen = new Set<Element>();
+  for (const el of candidates) {
+    if (!el || seen.has(el)) continue;
+    seen.add(el);
+    const px = parseFloat(getComputedStyle(el).fontSize);
+    if (Number.isFinite(px) && px > maxPx) maxPx = px;
+  }
+  return maxPx;
+}
+
+/** True when accessibility / workspace text scaling (e.g. 150%, >= 21px vs default 16px) is active. */
+export function isLargeTextScale(fontPx?: number, host?: Element | null): boolean {
   const px =
-    typeof rootFontPx === 'number' && Number.isFinite(rootFontPx)
-      ? rootFontPx
-      : typeof window !== 'undefined' && typeof document !== 'undefined' && typeof getComputedStyle === 'function'
-        ? parseFloat(getComputedStyle(document.documentElement).fontSize)
-        : 16;
+    typeof fontPx === 'number' && Number.isFinite(fontPx)
+      ? fontPx
+      : readEffectiveFontPx(host);
   return Number.isFinite(px) && px >= 21;
 }
 

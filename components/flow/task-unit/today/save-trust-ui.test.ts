@@ -12,7 +12,8 @@ import { promoteActionLabel, promoteAppliedNotice, promoteFields } from '../../.
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 const req = createRequire(__filename); req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
-const { SaveBadge, SaveSheet } = req('./SaveBadge') as typeof import('./SaveBadge');
+const { SaveBadge } = req('./SaveBadge') as typeof import('./SaveBadge');
+const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
 const { ConflictPick } = req('./ConflictPick') as typeof import('./ConflictPick');
 const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT, NOTIFY_ONLY_MORNING } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
@@ -31,7 +32,7 @@ function fakeStore(over: Partial<TuStore> = {}): TuStore {
 }
 
 test('L1 P1: 저장 상태 lists each open conflict by task and field with 남길 값 고르기, and the window names it', () => {
-  const html = renderToStaticMarkup(React.createElement(SaveBadge, { store: fakeStore(), open: true, setOpen: () => {}, choose: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(SaveSheet, { store: fakeStore(), open: true, setOpen: () => {}, choose: () => {} }));
   assert.match(html, /data-tu-save-sheet=""/);
   assert.equal(html.split('data-tu-conflict-item=""').length - 1, 2);
   assert.ok(html.includes('“두 화면 같은 할 일”의 제목') && html.includes('“두 화면 같은 할 일”의 날짜'), html);
@@ -50,7 +51,7 @@ test('L1 P1: 저장 상태 lists each open conflict by task and field with 남�
 test('1회차 2절 1: after a 503 the note written on this device shows in 저장 상태 and can be copied', () => {
   const store = fakeStore({ getStatus: () => ({ state: 'failed', count: 0 }), getConflicts: () => [],
     waitingNotes: () => [{ opId: 'op-1', target: 'task', id: 'task-a', day: '2026-12-01', text: '생각보다 빨리 끝남' }] });
-  const html = renderToStaticMarkup(React.createElement(SaveBadge, { store, open: true, setOpen: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(SaveSheet, { store, open: true, setOpen: () => {} }));
   assert.ok(html.includes('기기에서 기다리는 기록'), html); // 이름 정리 (묶음 5): a held note is a 기록
   assert.ok(html.includes('12/1 “두 화면 같은 할 일” · 생각보다 빨리 끝남'), html);
   assert.ok(/data-tu-waiting-note="">[\s\S]*?글로 복사/.test(html));

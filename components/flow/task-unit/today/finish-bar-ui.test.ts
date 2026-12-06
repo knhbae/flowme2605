@@ -260,3 +260,93 @@ test('next14c 2차 E: 다크 색 토큰(궤적·스낵바·FinishBar), "한 줄 
   const fbSrc = read('components/flow/task-unit/today/FinishBar.tsx');
   assert.ok(fbSrc.includes("text: '한 줄을 남겼어요.'"), 'saved completion notice copy is "한 줄을 남겼어요."');
 });
+
+test('next14c r2 #6E: 실제 완료 메모 쓰기 HTTP 400이면 입력을 닫지 않고 원문·저장하지 못했어요.·[다시 시도][✕] 유지, 다시 시도 200 시 저장·보관 해제', async () => {
+  const { submitFinishNote } = req('./FinishBar') as typeof import('./FinishBar');
+  const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
+  const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = await import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = await import('../../../../lib/flow/task-unit/store/idb');
+
+  const owner = 'owner-r2-finish-400';
+  let clock = Date.parse('2026-12-06T08:00:00Z');
+  let rejectNote = true;
+  const storageMap = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => storageMap.get(k) ?? null,
+    setItem: (k: string, v: string) => { storageMap.set(k, v); },
+    removeItem: (k: string) => { storageMap.delete(k); },
+  };
+  const backend = new TuMemoryBackend([owner], () => clock);
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    storage,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    online: () => true,
+    transport: async req => {
+      if (req.kind === 'apply' && rejectNote && req.batch.commands.some(c => c.ops.some(op => op.kind === 'note.put'))) {
+        return { ok: false, reason: 'invalid' as const };
+      }
+      return backend.handle(owner, req);
+    },
+    wait: async () => {},
+  });
+
+  try {
+    const tid = newTaskId();
+    await store.putTask(tid, { title: '장보기', do_unit: 'day', do_date: DAY, sort_key: 'A' });
+    await store.setDone(tid, true, DAY);
+    await store.flush();
+
+    // 1. 실제 note.put HTTP 400 -> rejected 판정 (닫히지 않고 원문 보관)
+    const p1 = submitFinishNote(store, {
+      taskId: tid,
+      day: DAY,
+      text: '마트 세일 품목까지 정리함',
+      feelWrite: true,
+      timeoutMs: 1_000,
+    });
+    await new Promise(r => setTimeout(r, 10));
+    await store.flush();
+    const res1 = await p1;
+    assert.equal(res1.status, 'rejected', 'HTTP 400 완료 메모는 rejected 반환(입력을 닫지 않음)');
+    assert.ok(res1.status === 'rejected' && res1.opId, '거절된 opId 보관');
+    assert.equal(store.getHeld().length, 1, '원문은 IndexedDB held에 보관');
+
+    // FinishBar 오류 UI 검증: 원문 유지 + '저장하지 못했어요.' + [다시 시도] [✕], 저장 상태 버튼 없음
+    const errHtml = renderToStaticMarkup(React.createElement(FinishBar, {
+      store,
+      target: { taskId: tid, day: DAY, title: '장보기', undo: { firstOpId: 'op-check' } },
+      end: () => {},
+      engaged: () => {},
+      notice: () => {},
+      initialMode: 'write',
+      initialError: '저장하지 못했어요.',
+    }));
+    assert.ok(errHtml.includes('저장하지 못했어요.'));
+    assert.ok(errHtml.includes('data-v4-finish-retry="">다시 시도</button>'));
+    assert.ok(errHtml.includes('data-v4-finish-close="">✕</button>'));
+    assert.ok(!errHtml.includes('저장 상태'), '메모 400 오류 중에는 저장 상태 버튼만 남기지 않음');
+
+    // 2. 서버 정상화 뒤 [다시 시도] -> held 메모를 해소하고 200 확정
+    rejectNote = false;
+    const res2 = await submitFinishNote(store, {
+      taskId: tid,
+      day: DAY,
+      text: '마트 세일 품목까지 정리함',
+      feelWrite: true,
+      lastFailedOpId: res1.status === 'rejected' ? res1.opId : null,
+      timeoutMs: 1_000,
+    });
+    assert.equal(res2.status, 'confirmed', '다시 시도 200이면 confirmed');
+    assert.equal(store.getHeld().length, 0, '다시 시도 성공 후 held 카드 자동 정리');
+    const saved = store.getRecordNotes().find(n => n.target_type === 'task' && n.target_id === tid && n.day === DAY && !n.deleted_at);
+    assert.equal(saved?.fields.note, '마트 세일 품목까지 정리함', '원문 메모가 서버·스토어에 정상 저장');
+  } finally {
+    store.close();
+  }
+});

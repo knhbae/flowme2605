@@ -48,3 +48,12 @@ export function defaultBusyTodayTab(yesterdayCount: number, lateDueCount: number
   if (lateDueCount > 0) return 'over';
   return 'yest';
 }
+
+/**
+ * True when '날짜 빼기' would actually change the task (moves a dated task to undated '날짜 없는 일').
+ * Late-due tasks that already have no scheduled date (do_unit === 'none' && do_date === null && do_time === null)
+ * have nothing for '날짜 빼기' to remove, so the button is hidden for them.
+ */
+export function canUndateTask(row: { do_unit: string; do_date: string | null; do_time: string | null }): boolean {
+  return row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null;
+}

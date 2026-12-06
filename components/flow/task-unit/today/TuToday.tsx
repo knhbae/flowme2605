@@ -33,7 +33,7 @@ import type { TuExportScope } from '../../../../lib/flow/task-unit/export/types'
 import { FolderIcon } from '../folders/FolderIcon';
 import type { LineGroup } from '../line/TuLineList';
 import { DayBlock, type RenderBlock } from './DayBlock';
-import { SaveBadge, SaveSheet } from './SaveBadge';
+import { SaveBadge } from './SaveBadge';
 import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-anchor';
@@ -54,7 +54,7 @@ import { REWARD_V1 } from '../reward-flag';
 const FoldersView = v4Part('FoldersView', <div className={styles.panel} aria-busy="true" />);
 const SearchSheet = v4Part('SearchSheet'), CompletedSheet = v4Part('CompletedSheet'), TrashSheet = v4Part('TrashSheet'), AccountSheet = v4Part('AccountSheet');
 const OverduePanel = v4Part('OverduePanel'), ExportSheet = v4Part('ExportSheet'), NotificationSettings = v4Part('NotificationSettings');
-const AccountDeletionEntry = v4Part('AccountDeletionEntry'), ConflictPick = v4Part('ConflictPick');
+const AccountDeletionEntry = v4Part('AccountDeletionEntry'), ConflictPick = v4Part('ConflictPick'), SaveSheet = v4Part('SaveSheet');
 const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('FolderMoveSheet'), SideDayList = v4Part('SideDayList'), TopMenu = v4Part('TopMenu');
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.

@@ -14,6 +14,7 @@ import {
   BUSY_TODAY_ROW_TOAST_MS,
   busyTodayChipLabel,
   busyTodayInlineHeading,
+  canUndateTask,
   defaultBusyTodayTab,
   shouldCollapseBusyToday,
   type BusyTodayTab,
@@ -24,6 +25,8 @@ import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/c
 import { isLargeTextScale } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { folderColors } from '../folders/FolderIcon';
@@ -294,6 +297,12 @@ export function YesterdayAsk({
     setBusy(row.id);
     try {
       await store.commitOps(checkCommand(ops));
+      const outcome = await waitForBusyCommand(store, ops[0].opId, [row.id]);
+      if (outcome !== 'confirmed') {
+        await revertFailedBusyCommand(store, ops[0].opId, outcome);
+        snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+        return;
+      }
       const undo = { firstOpId: ops[0].opId };
       snack(how === 'today'
         ? { text: movedText(today, 1), pending: movingText(today, 1), sub: '“' + row.title + '”', view: today, undo }
@@ -434,7 +443,31 @@ export function LateDueRows({
               aria-label="끝냄"
               aria-pressed="false"
               disabled={store.readOnly}
-              onClick={() => void store.setDone(t.id, true, today).then(() => snack({ text: doneText(t.title, true), undo: 'last' }))}
+              onClick={() => {
+                const op: TuOp = {
+                  kind: 'task.set',
+                  group: 'done',
+                  id: t.id,
+                  opId: newOpId(),
+                  at: Date.now(),
+                  base: t.seq,
+                  value: { status: 'done', percent: 100, done_on: today },
+                };
+                void (async () => {
+                  try {
+                    await store.commitOps([op]);
+                    const outcome = await waitForBusyCommand(store, op.opId, [t.id]);
+                    if (outcome !== 'confirmed') {
+                      await revertFailedBusyCommand(store, op.opId, outcome);
+                      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+                      return;
+                    }
+                    snack({ text: doneText(t.title, true), undo: { firstOpId: op.opId } });
+                  } catch {
+                    snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+                  }
+                })();
+              }}
             >
               <i aria-hidden="true" />
             </button>
@@ -624,9 +657,99 @@ export function DueWaitingFold({
   );
 }
 
+export type BusyCommandOutcome = 'confirmed' | 'rejected' | 'failed';
+
+/**
+ * Waits until a committed busy-today command is confirmed by the server (200), rejected (400 -> held),
+ * or fails to reach the server (503 / offline -> 'waiting' | 'unknown').
+ * Local-only stores without transport resolve immediately as 'confirmed'.
+ */
+export function waitForBusyCommand(
+  store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'getHeld'> & Partial<Pick<TuStore, 'subscribe'>>,
+  firstOpId: string,
+  entityIds: readonly string[],
+  timeoutMs = 15_000,
+): Promise<BusyCommandOutcome> {
+  const evaluate = (): BusyCommandOutcome | null => {
+    if (store.isRejected?.([firstOpId])) return 'rejected';
+    const held = store.getHeld?.() ?? [];
+    if (held.some(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === firstOpId))) return 'rejected';
+    if (typeof store.sendState !== 'function') return 'confirmed';
+    const st = entityIds.length > 0 ? store.sendState(entityIds) : 'sent';
+    if (st === 'waiting' || st === 'unknown') return 'failed';
+    if (typeof store.localOpState === 'function') {
+      const opState = store.localOpState(firstOpId);
+      if (opState === null) return 'confirmed';
+      if (st === 'sent') return 'confirmed';
+      return null;
+    }
+    return st === 'sent' ? 'confirmed' : null;
+  };
+
+  const immediate = evaluate();
+  if (immediate) return Promise.resolve(immediate);
+
+  return new Promise<BusyCommandOutcome>(resolve => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let unsubStatus: (() => void) | undefined;
+    let unsubStore: (() => void) | undefined;
+    const finish = (outcome: BusyCommandOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      unsubStatus?.();
+      unsubStore?.();
+      resolve(outcome);
+    };
+    const check = () => {
+      const next = evaluate();
+      if (next) finish(next);
+    };
+    if (typeof store.subscribeStatus === 'function') unsubStatus = store.subscribeStatus(check);
+    if (typeof store.subscribe === 'function') unsubStore = store.subscribe(check);
+    check();
+    if (done) return;
+    // Fallback check covers transitions where saveStatus.state was already 'failed' (e.g. an earlier held item)
+    // and network flipping to 'offline' (503) does not emit a status-change event.
+    poll = setInterval(check, 50);
+    timer = setTimeout(() => finish('failed'), timeoutMs);
+  });
+}
+
+/** Reverts a failed (400/503) busy-today command cleanly so the row stays intact in its original list. */
+export async function revertFailedBusyCommand(
+  store: Pick<TuStore, 'readOnly' | 'getHeld' | 'discardHeld' | 'canUndoCommand' | 'undo'>,
+  firstOpId: string,
+  outcome: 'rejected' | 'failed',
+): Promise<void> {
+  if (store.readOnly) return;
+  if (outcome === 'rejected') {
+    const held = store.getHeld?.() ?? [];
+    const match = held.find(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === firstOpId));
+    if (match && typeof store.discardHeld === 'function') {
+      try {
+        await store.discardHeld(match.cmdId);
+      } catch {
+        /* Already discarded by D4Snackbar or another handler. */
+      }
+    }
+    return;
+  }
+  if (typeof store.canUndoCommand === 'function' ? store.canUndoCommand({ firstOpId }) : true) {
+    try {
+      await store.undo({ firstOpId });
+    } catch {
+      /* Command no longer undoable. */
+    }
+  }
+}
+
 export type BusyTodayToast = {
   text: string;
-  undo?: { firstOpId: string } | 'last';
+  undo?: { firstOpId: string };
   error?: boolean;
   duration?: number;
 };
@@ -649,12 +772,12 @@ export type BusyTodayOverdueProps = {
 };
 
 /**
- * next14c 2차 C (바쁜 오늘):
+ * next14c 2차 C + r2 #4/#5 (바쁜 오늘):
  * - Combined yesterday + late-due >= 4 (>= 2 at 150%): 1-line chip '어제 못 한 일 N · 지난 마감 M ›' (only non-zero side; hidden at 0).
- * - Chip opens '밀린 일 정리' (phone bottom sheet / PC 420px right panel) with 2 tabs, [오늘로][날짜 빼기] per row,
+ * - Chip opens '밀린 일 정리' (phone bottom sheet / PC 420px right panel via SheetSection) with 2 tabs, [오늘로][날짜 빼기] per row,
  *   check circle = complete on late-due rows, '어제 일 모두 오늘로' bulk footer with 5s undo toast,
- *   in-sheet 1-line toast above footer (wrappable at 150%), neutral late-due numbers, and failure-safe row/check preservation.
- * - Combined <= 3 (<= 1 at 150%): expanded inline under unified '지난 일 N' subhead with '어제' meta on yesterday rows.
+ *   server-confirmed success notices only, 400/503 rollback keeping rows intact, command-scoped undo (firstOpId),
+ *   and workspace/task-text-aware 150% detection.
  */
 export function BusyTodayOverdue({
   store,
@@ -670,21 +793,63 @@ export function BusyTodayOverdue({
   initialTab,
   initialToast = null,
 }: BusyTodayOverdueProps) {
-  const largeText = largeTextProp ?? isLargeTextScale();
+  const hostRef = useRef<HTMLDivElement>(null);
+  const chipRef = useRef<HTMLButtonElement>(null);
+  const [measuredLarge, setMeasuredLarge] = useState(() => largeTextProp ?? isLargeTextScale());
+  const largeText = largeTextProp ?? measuredLarge;
+
+  useEffect(() => {
+    if (largeTextProp !== undefined || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const measure = () => setMeasuredLarge(isLargeTextScale(undefined, hostRef.current));
+    measure();
+    window.addEventListener('resize', measure);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(measure);
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
+      const ws = hostRef.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
+      if (ws) mo.observe(ws, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (document.head) mo.observe(document.head, { childList: true, subtree: true });
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      mo?.disconnect();
+    };
+  }, [largeTextProp]);
+
   const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
   const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
 
-  const yesterdayEntries = useMemo(() => (
+  const [pendingYest, setPendingYest] = useState<readonly { item: typeof askItems[number]; row: TuTask }[]>([]);
+  const [pendingDue, setPendingDue] = useState<readonly TuTask[]>([]);
+
+  const rawYesterdayEntries = useMemo(() => (
     askItems
       .map(item => ({ item, row: store.getTask(item.id) ?? byId.get(item.id) }))
       .filter((e): e is { item: typeof askItems[number]; row: TuTask } => !!e.row && !e.row.deleted_at && e.row.status === 'open')
   ), [askItems, store, byId]);
 
-  const lateDueEntries = useMemo(() => (
+  const rawLateDueEntries = useMemo(() => (
     dueItems
       .map(item => byId.get(item.id) ?? store.getTask(item.id))
       .filter((t): t is TuTask => !!t && !t.deleted_at && (!t.parent_id || !!liveParentAndRoot(byId, t)) && t.status === 'open' && !ownPlaceOnList(t, today) && !!dueLateLabel(t.due_date, today))
   ), [dueItems, byId, store, today]);
+
+  // Keep rows in place while waiting for server confirmation so they never vanish before 200 (and stay on 400/503).
+  const yesterdayEntries = useMemo(() => {
+    if (!pendingYest.length) return rawYesterdayEntries;
+    const present = new Set(rawYesterdayEntries.map(e => e.row.id));
+    const extras = pendingYest.filter(e => !present.has(e.row.id));
+    return extras.length ? [...rawYesterdayEntries, ...extras] : rawYesterdayEntries;
+  }, [rawYesterdayEntries, pendingYest]);
+
+  const lateDueEntries = useMemo(() => {
+    if (!pendingDue.length) return rawLateDueEntries;
+    const present = new Set(rawLateDueEntries.map(t => t.id));
+    const extras = pendingDue.filter(t => !present.has(t.id));
+    return extras.length ? [...rawLateDueEntries, ...extras] : rawLateDueEntries;
+  }, [rawLateDueEntries, pendingDue]);
 
   const yCount = yesterdayEntries.length;
   const dCount = lateDueEntries.length;
@@ -693,22 +858,32 @@ export function BusyTodayOverdue({
   const chipLabel = busyTodayChipLabel(yCount, dCount);
 
   const [sheetOpen, setSheetOpen] = useState(initialOpen);
+  const wasOpenRef = useRef(initialOpen);
   const [tab, setTab] = useState<BusyTodayTab>(() => initialTab ?? defaultBusyTodayTab(yCount, dCount));
   const [busy, setBusy] = useState<string | null>(null);
   const [sheetToast, setSheetToast] = useState<BusyTodayToast | null>(initialToast);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const mountedRef = useRef(true);
 
-  useEffect(() => () => clearTimeout(toastTimer.current), []);
-
-  // Esc closes PC right panel as well.
   useEffect(() => {
-    if (!sheetOpen || !wide) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSheetOpen(false);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimeout(toastTimer.current);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [sheetOpen, wide]);
+  }, []);
+
+  // Ensure closing the PC/phone organizer returns focus to the chip if focus fell to document.body.
+  useEffect(() => {
+    const prev = wasOpenRef.current;
+    wasOpenRef.current = sheetOpen;
+    if (prev && !sheetOpen && typeof document !== 'undefined') {
+      const active = document.activeElement;
+      if ((!active || active === document.body) && chipRef.current?.isConnected) {
+        chipRef.current.focus({ preventScroll: true });
+      }
+    }
+  }, [sheetOpen]);
 
   function pushToast(next: BusyTodayToast) {
     clearTimeout(toastTimer.current);
@@ -728,17 +903,31 @@ export function BusyTodayOverdue({
     setSheetOpen(false);
   }
 
-  async function actMove(row: TuTask, how: 'today' | 'undate', inSheet: boolean) {
+  async function actMove(row: TuTask, how: 'today' | 'undate', inSheet: boolean, sourceTab: BusyTodayTab) {
     if (store.readOnly || busy) return;
+    if (how === 'undate' && !canUndateTask(row)) return;
     const when: TuWhen = how === 'today'
       ? { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null }
       : { do_unit: 'none', do_date: null, do_time: null };
     const ops = overdueMoveOps(row, when, today, store.getTimeBlocks?.());
     if (!ops.length) return;
+    const firstOpId = ops[0].opId;
+    const ySnap = sourceTab === 'yest' ? yesterdayEntries.find(e => e.row.id === row.id) : undefined;
     setBusy(row.id);
+    if (ySnap) setPendingYest([ySnap]);
+    else if (sourceTab === 'over') setPendingDue([row]);
     try {
       await store.commitOps(checkCommand(ops));
-      const undo = { firstOpId: ops[0].opId };
+      const outcome = await waitForBusyCommand(store, firstOpId, [row.id]);
+      if (outcome !== 'confirmed') {
+        await revertFailedBusyCommand(store, firstOpId, outcome);
+        if (!mountedRef.current) return;
+        if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+        return;
+      }
+      if (!mountedRef.current) return;
+      const undo = { firstOpId };
       const text = how === 'today'
         ? movedText(today, 1)
         : (row.parent_id ? `'${row.title.trim() || '제목 없음'}' 날짜를 뺐어요. 위 할 일을 따라가요` : undatedNotice(row.title));
@@ -750,51 +939,95 @@ export function BusyTodayOverdue({
           : { text, undo });
       }
     } catch {
-      if (inSheet) pushToast({ text: '바꾸지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
-      else snack({ text: '바꾸지 못했어요. 다시 해 주세요' });
+      if (!mountedRef.current) return;
+      if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     } finally {
-      setBusy(null);
+      if (mountedRef.current) {
+        setPendingYest([]);
+        setPendingDue([]);
+        setBusy(null);
+      }
     }
   }
 
   async function actDoneDue(row: TuTask, inSheet: boolean) {
     if (store.readOnly || busy) return;
+    const op: TuOp = {
+      kind: 'task.set',
+      group: 'done',
+      id: row.id,
+      opId: newOpId(),
+      at: Date.now(),
+      base: row.seq,
+      value: { status: 'done', percent: 100, done_on: today },
+    };
     setBusy(row.id);
+    setPendingDue([row]);
     try {
-      await store.setDone(row.id, true, today);
+      await store.commitOps([op]);
+      const outcome = await waitForBusyCommand(store, op.opId, [row.id]);
+      if (outcome !== 'confirmed') {
+        await revertFailedBusyCommand(store, op.opId, outcome);
+        if (!mountedRef.current) return;
+        if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+        return;
+      }
+      if (!mountedRef.current) return;
+      const undo = { firstOpId: op.opId };
       if (inSheet) {
-        pushToast({ text: '마감 일을 끝냈어요.', undo: 'last', duration: BUSY_TODAY_ROW_TOAST_MS });
+        pushToast({ text: '마감 일을 끝냈어요.', undo, duration: BUSY_TODAY_ROW_TOAST_MS });
       } else {
-        snack({ text: doneText(row.title, true), undo: 'last' });
+        snack({ text: doneText(row.title, true), undo });
       }
     } catch {
-      // Failure: row stays in place and check circle does not become completed.
+      if (!mountedRef.current) return;
       if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
       else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     } finally {
-      setBusy(null);
+      if (mountedRef.current) {
+        setPendingDue([]);
+        setBusy(null);
+      }
     }
   }
 
   async function actBulkToday() {
     if (store.readOnly || busy || !yesterdayEntries.length) return;
-    const allOps = yesterdayEntries.flatMap(({ row }) => {
+    const snapshotEntries = [...yesterdayEntries];
+    const allOps = snapshotEntries.flatMap(({ row }) => {
       const when: TuWhen = { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null };
       return overdueMoveOps(row, when, today, store.getTimeBlocks?.());
     });
     if (!allOps.length) return;
-    const movedCount = yesterdayEntries.length;
+    const firstOpId = allOps[0].opId;
+    const ids = snapshotEntries.map(e => e.row.id);
+    const movedCount = snapshotEntries.length;
     setBusy('__bulk__');
+    setPendingYest(snapshotEntries);
     try {
       await store.commitOps(checkCommand(allOps));
-      const undo = { firstOpId: allOps[0].opId };
+      const outcome = await waitForBusyCommand(store, firstOpId, ids);
+      if (outcome !== 'confirmed') {
+        await revertFailedBusyCommand(store, firstOpId, outcome);
+        if (!mountedRef.current) return;
+        pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        return;
+      }
+      if (!mountedRef.current) return;
+      const undo = { firstOpId };
       const text = `어제 일 ${movedCount}개를 오늘로 옮겼어요.`;
       pushToast({ text, undo, duration: BUSY_TODAY_BULK_TOAST_MS });
       snack({ text, duration: BUSY_TODAY_BULK_TOAST_MS, undo });
     } catch {
-      pushToast({ text: '바꾸지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      if (!mountedRef.current) return;
+      pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
     } finally {
-      setBusy(null);
+      if (mountedRef.current) {
+        setPendingYest([]);
+        setBusy(null);
+      }
     }
   }
 
@@ -803,8 +1036,7 @@ export function BusyTodayOverdue({
     clearTimeout(toastTimer.current);
     setSheetToast(null);
     try {
-      if (undo === 'last') await store.undo();
-      else await store.undo(undo);
+      await store.undo(undo);
     } catch {
       pushToast({ text: '되돌리지 못했어요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
     }
@@ -865,7 +1097,7 @@ export function BusyTodayOverdue({
             className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
             disabled={store.readOnly || !!busy}
             data-v14-ask-today={row.id}
-            onClick={() => void actMove(row, 'today', inSheet)}
+            onClick={() => void actMove(row, 'today', inSheet, 'yest')}
           >
             오늘로
           </button>
@@ -874,7 +1106,7 @@ export function BusyTodayOverdue({
             className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
             disabled={store.readOnly || !!busy}
             data-v14-ask-undate={row.id}
-            onClick={() => void actMove(row, 'undate', inSheet)}
+            onClick={() => void actMove(row, 'undate', inSheet, 'yest')}
           >
             날짜 빼기
           </button>
@@ -915,19 +1147,21 @@ export function BusyTodayOverdue({
               className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
               disabled={store.readOnly || !!busy}
               data-v14-due-today={t.id}
-              onClick={() => void actMove(t, 'today', true)}
+              onClick={() => void actMove(t, 'today', true, 'over')}
             >
               오늘로
             </button>
-            <button
-              type="button"
-              className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
-              disabled={store.readOnly || !!busy}
-              data-v14-due-undate={t.id}
-              onClick={() => void actMove(t, 'undate', true)}
-            >
-              날짜 빼기
-            </button>
+            {canUndateTask(t) && (
+              <button
+                type="button"
+                className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
+                disabled={store.readOnly || !!busy}
+                data-v14-due-undate={t.id}
+                onClick={() => void actMove(t, 'undate', true, 'over')}
+              >
+                날짜 빼기
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1020,9 +1254,10 @@ export function BusyTodayOverdue({
   );
 
   return (
-    <>
+    <div ref={hostRef} data-v14-busy-host="">
       {total > 0 && collapsed && chipLabel ? (
         <button
+          ref={chipRef}
           type="button"
           className={s.busyChip}
           aria-haspopup="dialog"
@@ -1052,7 +1287,9 @@ export function BusyTodayOverdue({
       ) : null}
 
       {sheetOpen && (wide ? (
-        <aside
+        <SheetSection
+          close={closeOrganizer}
+          still
           className={s.busySidePanel}
           role="dialog"
           aria-modal="false"
@@ -1061,7 +1298,7 @@ export function BusyTodayOverdue({
           data-v4-sheet=""
         >
           {organizerInner}
-        </aside>
+        </SheetSection>
       ) : (
         <div className={s.scrim} data-v4-scrim="" onClick={closeOrganizer}>
           <SheetSection
@@ -1078,6 +1315,6 @@ export function BusyTodayOverdue({
           </SheetSection>
         </div>
       ))}
-    </>
+    </div>
   );
 }

@@ -1,20 +1,31 @@
 'use client';
-// 보상 장치 v1 (2026-12-05, r3):
-// 원칙: 발자국 토스트는 사용자가 체크한 순간(안 끝남 → 끝남)에만 판단하고, 폴더·날짜마다 한 번 보여 준다.
-// '보여 줬음' 표시는 실제로 화면에 낸 순간(단독 토스트든 되돌리기 막대/FinishBar 둘째 줄이든) 한 곳(claimPending)에서 기록하고,
-// 두 경로가 같은 기록(shownToday + storage)을 본다.
-// 옮기기·지우기·복원·원격 동기화·되돌리기 등 체크가 아닌 변화에서는 토스트를 띄우지 않는다.
+// 보상 장치 v1 + next14c r2:
+// 원칙: 발자국 토스트는 사용자가 체크한 순간(안 끝남 → 끝남)에만 판단하고, 서버 저장 확인 뒤 폴더·날짜마다 한 번 보여 준다.
+// - 다중 폴더 동시 대기·확정 지원(pendingMap)
+// - 확인 대상을 할 일 ID + (반복이면 회차 날짜) + 명령(opId)으로 구분
+// - 응답 유실 뒤 재진입(같은 IndexedDB/storage)에서도 확정된 완료의 발자국을 1회 방출
+// '보여 줬음' 표시는 실제로 화면에 낸 순간(단독 토스트든 되돌리기 막대/FinishBar 둘째 줄이든) 한 곳(claimEntry)에서 기록한다.
 import { useEffect, useRef } from 'react';
-import { checkCompletionOpStatus } from '../../../../lib/flow/task-unit/compute/confirmed-done';
+import {
+  checkCompletionOpStatus,
+  hasHeldDoneForTarget,
+  type CompletionTarget,
+} from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import {
+  buildFolderFootprintToast,
   collectFolderFootprintDays,
-  collectNewlyCheckedTodayByFolder,
-  detectCheckedFolderFootprint,
+  collectNewlyCheckedTargetsByFolder,
+  detectCheckedFolderFootprints,
+  kstDateOf,
   readFootprintShownToday,
+  readPendingFootprints,
+  resolveTaskFolderId,
   rewardStorage,
   writeFootprintShownToday,
+  writePendingFootprints,
   type FootprintToast,
+  type PendingFootprintRecord,
   type RewardStorage,
 } from '../../../../lib/flow/task-unit/compute/reward';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -24,14 +35,18 @@ export type { FootprintToast };
 
 /** A notice arriving within this window after a check absorbs the footprint line into its second line. */
 export const FOOTPRINT_WINDOW_MS = 3000;
+/** Deferred confirmed footprints (waiting for an existing notice to clear) stay eligible up to this window. */
+export const FOOTPRINT_DEFERRED_WINDOW_MS = 15000;
 /** Wait briefly so a synchronous/microtask snack() from the check path claims take() first; otherwise show alone. */
 export const FOOTPRINT_ALONE_MS = 350;
 
 export type FootprintUndoRef = { firstOpId: string } | { firstOpIds: readonly string[] } | 'last';
 
 type PendingFootprint = {
+  key: string;
   fp: FootprintToast;
   today: string;
+  targets: CompletionTarget[];
   entityIds: Set<string>;
   seenBefore: Set<string>;
   at: number;
@@ -40,6 +55,8 @@ type PendingFootprint = {
   confirmedAt: number | null;
   confirmedOpId: string | null;
   aloneDue: boolean;
+  deferred: boolean;
+  timer?: ReturnType<typeof setTimeout>;
 };
 
 export type FootprintWatcherOptions = {
@@ -52,8 +69,14 @@ export type FootprintWatcherOptions = {
 
 export type FootprintWatcher = {
   take(undo?: FootprintUndoRef): FootprintToast | null;
+  /** Re-attempts emitting any confirmed footprints that were deferred while another notice was on screen. */
+  flush(): void;
   dispose(): void;
 };
+
+function occDoneDay(occ: Pick<TuOccurrence, 'done_on' | 'at_ms' | 'day'>): string | null {
+  return kstDateOf(occ.done_on) ?? (occ.at_ms != null ? kstDateOf(occ.at_ms) : null) ?? kstDateOf(occ.day);
+}
 
 function taskMutatedWhileDone(prevTasks: readonly TuTask[], nextTasks: readonly TuTask[], ids: ReadonlySet<string>): boolean {
   if (ids.size === 0) return false;
@@ -81,10 +104,27 @@ function taskMutatedWhileDone(prevTasks: readonly TuTask[], nextTasks: readonly 
   return false;
 }
 
+function isTargetStillDoneToday(
+  target: CompletionTarget,
+  today: string,
+  tasks: readonly TuTask[],
+  repeats: readonly TuRepeat[],
+  occurrences: readonly TuOccurrence[],
+): boolean {
+  if (target.kind === 'task') {
+    const t = tasks.find(row => row.id === target.id);
+    return !!t && !t.deleted_at && t.status === 'done' && kstDateOf(t.done_on) === today;
+  }
+  const rep = repeats.find(r => r.id === target.id && !r.deleted_at);
+  if (!rep) return false;
+  const occ = occurrences.find(o => o.repeat_id === target.id && o.day === target.day && !o.deleted_at);
+  return !!occ && occ.status === 'done' && occDoneDay(occ) === today;
+}
+
 /**
- * Watches store updates for a folder's first user check (not-done -> done) today.
- * Holds a newly detected footprint as pending until local check confirmation arrives
- * (so optimistic check publishes before DB write/undo logging are never dropped),
+ * Watches store updates for each folder's first user check (not-done -> done) today.
+ * Holds newly detected footprints per folder in pendingMap until both local check confirmation
+ * and server confirmation arrive, persists unconfirmed entries across reload/response loss,
  * and records "shown" in a single place shared by both standalone toast and undo-bar paths.
  */
 export function createFootprintWatcher(
@@ -107,8 +147,8 @@ export function createFootprintWatcher(
   const rewardedOpIds = new Set<string>();
   let shownDay = '';
   let shownToday = new Set<string>();
-  let pending: PendingFootprint | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const pendingMap = new Map<string, PendingFootprint>();
+  let flushTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
 
   const ensureShownForDay = (today: string) => {
@@ -121,6 +161,17 @@ export function createFootprintWatcher(
       }
     }
     return shownToday;
+  };
+
+  const syncPersistedPending = (today: string) => {
+    if (!today) return;
+    const records: PendingFootprintRecord[] = [];
+    for (const p of pendingMap.values()) {
+      if (p.today !== today) continue;
+      if (!p.confirmed || p.serverConfirmed) continue;
+      records.push({ folderId: p.fp.folderId, targets: p.targets, opId: p.confirmedOpId });
+    }
+    writePendingFootprints(storage, store.owner, today, records);
   };
 
   const recordShown = (today: string, folderId: string) => {
@@ -152,16 +203,31 @@ export function createFootprintWatcher(
     return id ?? null;
   };
 
-  const clearPending = () => {
-    pending = null;
-    clearTimeout(timer);
-    timer = undefined;
+  const removePending = (key: string) => {
+    const existing = pendingMap.get(key);
+    if (!existing) return;
+    clearTimeout(existing.timer);
+    existing.timer = undefined;
+    pendingMap.delete(key);
+    syncPersistedPending(existing.today);
+  };
+
+  const clearAllPending = () => {
+    for (const p of pendingMap.values()) {
+      clearTimeout(p.timer);
+      p.timer = undefined;
+    }
+    pendingMap.clear();
+    clearTimeout(flushTimer);
+    flushTimer = undefined;
   };
 
   const tryConfirm = (p: PendingFootprint): 'confirmed' | 'waiting-local' | 'waiting-server' | 'rejected' => {
+    let newlyLocalConfirmed = false;
     if (!p.confirmed) {
       if (!hasLocalCheck && !hasPeekUndo) {
         p.confirmed = true;
+        newlyLocalConfirmed = true;
       } else {
         const sig = readCheckSignal();
         if (!sig?.opId || p.seenBefore.has(sig.opId) || rewardedOpIds.has(sig.opId)) return 'waiting-local';
@@ -169,15 +235,20 @@ export function createFootprintWatcher(
         p.confirmed = true;
         p.confirmedOpId = sig.opId;
         seenSignals.add(sig.opId);
+        newlyLocalConfirmed = true;
       }
     }
     if (p.confirmedOpId && rewardedOpIds.has(p.confirmedOpId)) return 'rejected';
     if (p.serverConfirmed) return 'confirmed';
-    const srv = checkCompletionOpStatus(store, p.confirmedOpId, [...p.entityIds]);
+    const srv = checkCompletionOpStatus(store, p.confirmedOpId, p.targets);
     if (srv === 'rejected') return 'rejected';
-    if (srv === 'pending') return 'waiting-server';
+    if (srv === 'pending') {
+      if (newlyLocalConfirmed) syncPersistedPending(p.today);
+      return 'waiting-server';
+    }
     p.serverConfirmed = true;
     p.confirmedAt = now();
+    syncPersistedPending(p.today);
     return 'confirmed';
   };
 
@@ -185,24 +256,25 @@ export function createFootprintWatcher(
    * Single gate shared by BOTH paths (standalone toast and undo-bar / FinishBar second line).
    * Checks and writes the single "already shown" record at the exact moment a server-confirmed footprint is released.
    */
-  const claimPending = (undo?: FootprintUndoRef): FootprintToast | null => {
-    const p = pending;
+  const claimEntry = (key: string, undo?: FootprintUndoRef): FootprintToast | null => {
+    const p = pendingMap.get(key);
     if (!p) return null;
     const ts = now();
     const conf = tryConfirm(p);
     if (conf === 'rejected') {
-      clearPending();
+      removePending(key);
       return null;
     }
     if (conf === 'waiting-local') {
-      if (ts - p.at > FOOTPRINT_WINDOW_MS) clearPending();
+      if (ts - p.at > FOOTPRINT_WINDOW_MS) removePending(key);
       return null;
     }
     if (conf === 'waiting-server') {
       return null;
     }
-    if (p.confirmedAt !== null && ts - p.confirmedAt > FOOTPRINT_WINDOW_MS) {
-      clearPending();
+    const maxWindow = p.deferred ? FOOTPRINT_DEFERRED_WINDOW_MS : FOOTPRINT_WINDOW_MS;
+    if (p.confirmedAt !== null && ts - p.confirmedAt > maxWindow) {
+      removePending(key);
       return null;
     }
     if (undo && undo !== 'last' && p.confirmedOpId) {
@@ -214,73 +286,204 @@ export function createFootprintWatcher(
     const currentDays = snapshotDays();
     daysByFolder = currentDays;
     if (!currentDays.get(p.fp.folderId)?.has(p.today)) {
-      clearPending();
+      removePending(key);
       return null;
     }
     const shown = ensureShownForDay(p.today);
     if (shown.has(p.fp.folderId)) {
-      clearPending();
+      removePending(key);
       return null;
     }
     if (p.confirmedOpId) rewardedOpIds.add(p.confirmedOpId);
     recordShown(p.today, p.fp.folderId);
-    clearPending();
+    removePending(key);
     return p.fp;
   };
 
-  const flushAlone = () => {
-    timer = undefined;
-    if (disposed || !pending) return;
-    pending.aloneDue = true;
-    const conf = tryConfirm(pending);
-    if (conf === 'rejected') {
-      clearPending();
-      return;
+  const flushConfirmed = () => {
+    flushTimer = undefined;
+    if (disposed || pendingMap.size === 0) return;
+    for (const [key, p] of [...pendingMap.entries()]) {
+      if (!pendingMap.has(key)) continue;
+      const conf = tryConfirm(p);
+      if (conf === 'rejected') {
+        removePending(key);
+        continue;
+      }
+      if (conf === 'waiting-server') continue;
+      if (conf === 'waiting-local') {
+        if (now() - p.at > FOOTPRINT_WINDOW_MS) removePending(key);
+        continue;
+      }
+      if (!p.aloneDue) continue;
+      const maxWindow = p.deferred ? FOOTPRINT_DEFERRED_WINDOW_MS : FOOTPRINT_WINDOW_MS;
+      if (p.confirmedAt !== null && now() - p.confirmedAt > maxWindow) {
+        removePending(key);
+        continue;
+      }
+      if (options.canEmitAlone && !options.canEmitAlone()) {
+        p.deferred = true;
+        continue;
+      }
+      const fp = claimEntry(key);
+      if (fp) alone(fp);
     }
-    if (conf === 'waiting-server') {
-      return;
-    }
-    if (conf === 'waiting-local') {
-      if (now() - pending.at > FOOTPRINT_WINDOW_MS) clearPending();
-      return;
-    }
-    if (pending.confirmedAt !== null && now() - pending.confirmedAt > FOOTPRINT_WINDOW_MS) {
-      clearPending();
-      return;
-    }
-    if (options.canEmitAlone && !options.canEmitAlone()) {
-      clearPending();
-      return;
-    }
-    const fp = claimPending();
-    if (fp) alone(fp);
   };
 
-  const scheduleDelayedAlone = () => {
-    if (disposed || timer !== undefined) return;
-    timer = setTimeout(flushAlone, 0);
+  const scheduleFlush = () => {
+    if (disposed || flushTimer !== undefined) return;
+    flushTimer = setTimeout(flushConfirmed, 0);
   };
 
-  // Initialize baseline snapshot without emitting
+  const scheduleEntryAlone = (p: PendingFootprint) => {
+    clearTimeout(p.timer);
+    p.timer = setTimeout(() => {
+      p.timer = undefined;
+      if (disposed || !pendingMap.has(p.key)) return;
+      p.aloneDue = true;
+      flushConfirmed();
+    }, FOOTPRINT_ALONE_MS);
+  };
+
+  const seedRecoveryOnMount = (today: string) => {
+    if (!today || !daysByFolder) return;
+    const shown = ensureShownForDay(today);
+    const held = store.getHeld?.() ?? [];
+    const folderById = new Map<string, TuFolder>();
+    for (const f of folders) {
+      if (!f.deleted_at) folderById.set(f.id, f);
+    }
+
+    let needsImmediateFlush = false;
+
+    // 1) Recover explicitly persisted pending footprints (handles both in-flight AND already-confirmed-during-startup).
+    const persisted = readPendingFootprints(storage, store.owner, today);
+    for (const rec of persisted) {
+      if (shown.has(rec.folderId)) continue;
+      const folder = folderById.get(rec.folderId);
+      const afterDays = daysByFolder.get(rec.folderId);
+      if (!folder || !afterDays?.has(today)) continue;
+      const activeTargets = rec.targets.filter(
+        t => isTargetStillDoneToday(t, today, tasks, repeats, occurrences) && !hasHeldDoneForTarget(held, t, rec.opId),
+      );
+      if (activeTargets.length === 0) continue;
+      const key = today + ':' + rec.folderId;
+      const entry: PendingFootprint = {
+        key,
+        fp: buildFolderFootprintToast({ folderId: rec.folderId, folderTitle: folder.title, afterDays, today }),
+        today,
+        targets: activeTargets,
+        entityIds: new Set(activeTargets.map(t => t.id)),
+        seenBefore: new Set(seenSignals),
+        at: now(),
+        confirmed: true,
+        serverConfirmed: false,
+        confirmedAt: null,
+        confirmedOpId: rec.opId,
+        aloneDue: true,
+        deferred: false,
+      };
+      const conf = tryConfirm(entry);
+      if (conf === 'rejected') continue;
+      pendingMap.set(key, entry);
+      if (conf === 'confirmed') needsImmediateFlush = true;
+    }
+
+    // 2) Fallback: recover any unconfirmed today-done completion carried over in IndexedDB (e.g. lost response -> 'unknown').
+    if (typeof store.sendState === 'function') {
+      const liveFolderIds = new Set(folderById.keys());
+      const taskById = new Map<string, TuTask>();
+      for (const t of tasks) taskById.set(t.id, t);
+      const recoveredByFolder = new Map<string, CompletionTarget[]>();
+
+      for (const t of tasks) {
+        if (t.deleted_at || t.status !== 'done' || kstDateOf(t.done_on) !== today) continue;
+        const folderId = resolveTaskFolderId(t, taskById, liveFolderIds);
+        if (!folderId || shown.has(folderId) || pendingMap.has(today + ':' + folderId)) continue;
+        const target: CompletionTarget = { kind: 'task', id: t.id };
+        if (hasHeldDoneForTarget(held, target)) continue;
+        const st = store.sendState([t.id]);
+        if (st === 'sent') continue;
+        const list = recoveredByFolder.get(folderId) ?? [];
+        list.push(target);
+        recoveredByFolder.set(folderId, list);
+      }
+
+      const liveRepeats = new Map<string, TuRepeat>();
+      for (const r of repeats) {
+        if (!r.deleted_at && r.folder_id && liveFolderIds.has(r.folder_id)) liveRepeats.set(r.id, r);
+      }
+      for (const occ of occurrences) {
+        if (occ.deleted_at || occ.status !== 'done' || occDoneDay(occ) !== today) continue;
+        const rep = liveRepeats.get(occ.repeat_id);
+        if (!rep || !rep.folder_id) continue;
+        if (shown.has(rep.folder_id) || pendingMap.has(today + ':' + rep.folder_id)) continue;
+        const target: CompletionTarget = { kind: 'repeat', id: occ.repeat_id, day: occ.day };
+        if (hasHeldDoneForTarget(held, target)) continue;
+        const st = store.sendState([occ.repeat_id]);
+        if (st === 'sent') continue;
+        const list = recoveredByFolder.get(rep.folder_id) ?? [];
+        list.push(target);
+        recoveredByFolder.set(rep.folder_id, list);
+      }
+
+      for (const [folderId, targets] of recoveredByFolder) {
+        const folder = folderById.get(folderId);
+        const afterDays = daysByFolder.get(folderId);
+        if (!folder || !afterDays?.has(today)) continue;
+        const key = today + ':' + folderId;
+        const entry: PendingFootprint = {
+          key,
+          fp: buildFolderFootprintToast({ folderId, folderTitle: folder.title, afterDays, today }),
+          today,
+          targets,
+          entityIds: new Set(targets.map(t => t.id)),
+          seenBefore: new Set(seenSignals),
+          at: now(),
+          confirmed: true,
+          serverConfirmed: false,
+          confirmedAt: null,
+          confirmedOpId: null,
+          aloneDue: true,
+          deferred: false,
+        };
+        pendingMap.set(key, entry);
+      }
+    }
+
+    syncPersistedPending(today);
+    if (needsImmediateFlush) scheduleFlush();
+  };
+
+  // Initialize baseline snapshot and recover any unconfirmed completions from before reload.
   daysByFolder = snapshotDays();
   noteSignal();
   const initToday = getToday();
-  if (initToday) ensureShownForDay(initToday);
+  if (initToday) {
+    ensureShownForDay(initToday);
+    seedRecoveryOnMount(initToday);
+  }
+
+  const recheckAllPending = () => {
+    let anyReady = false;
+    for (const [key, p] of [...pendingMap.entries()]) {
+      const conf = tryConfirm(p);
+      if (conf === 'rejected') {
+        removePending(key);
+      } else if (conf === 'confirmed' && p.aloneDue) {
+        anyReady = true;
+      }
+    }
+    if (anyReady) scheduleFlush();
+  };
 
   const onStatus = () => {
     if (disposed) return;
-    if (!pending) {
+    if (pendingMap.size === 0) {
       noteSignal();
       return;
     }
-    const conf = tryConfirm(pending);
-    if (conf === 'rejected') {
-      clearPending();
-      return;
-    }
-    if (conf === 'confirmed' && pending.aloneDue) {
-      scheduleDelayedAlone();
-    }
+    recheckAllPending();
   };
 
   const look = () => {
@@ -290,13 +493,8 @@ export function createFootprintWatcher(
     const nextOccurrences = store.getOccurrences();
     const nextFolders = store.getFolders();
     if (nextTasks === tasks && nextRepeats === repeats && nextOccurrences === occurrences && nextFolders === folders) {
-      if (pending) {
-        const conf = tryConfirm(pending);
-        if (conf === 'rejected') clearPending();
-        else if (conf === 'confirmed' && pending.aloneDue) scheduleDelayedAlone();
-      } else {
-        noteSignal();
-      }
+      if (pendingMap.size > 0) recheckAllPending();
+      else noteSignal();
       return;
     }
     const prevTasks = tasks;
@@ -311,28 +509,32 @@ export function createFootprintWatcher(
     const after = snapshotDays();
     daysByFolder = after;
 
-    if (pending) {
-      if (!after.get(pending.fp.folderId)?.has(pending.today)) {
-        clearPending();
-      } else {
-        const conf = tryConfirm(pending);
+    if (pendingMap.size > 0) {
+      let anyReady = false;
+      for (const [key, p] of [...pendingMap.entries()]) {
+        if (!after.get(p.fp.folderId)?.has(p.today)) {
+          removePending(key);
+          continue;
+        }
+        const conf = tryConfirm(p);
         if (conf === 'rejected') {
-          clearPending();
+          removePending(key);
         } else if (conf === 'confirmed') {
-          if (pending.aloneDue) scheduleDelayedAlone();
-        } else if (conf === 'waiting-local' && taskMutatedWhileDone(prevTasks, nextTasks, pending.entityIds)) {
+          if (p.aloneDue) anyReady = true;
+        } else if (conf === 'waiting-local' && taskMutatedWhileDone(prevTasks, nextTasks, p.entityIds)) {
           // An unconfirmed (e.g. remote-synced) completion cannot be confirmed by a later non-check edit.
-          clearPending();
+          removePending(key);
         }
       }
+      if (anyReady) scheduleFlush();
     }
 
     const today = getToday();
     if (!before || !today) {
-      if (!pending) noteSignal();
+      if (pendingMap.size === 0) noteSignal();
       return;
     }
-    const checkedByFolder = collectNewlyCheckedTodayByFolder({
+    const checkedTargetsByFolder = collectNewlyCheckedTargetsByFolder({
       prevTasks,
       nextTasks,
       prevRepeats,
@@ -342,58 +544,75 @@ export function createFootprintWatcher(
       folders: nextFolders,
       today,
     });
-    if (checkedByFolder.size === 0) {
-      if (!pending) noteSignal();
+    if (checkedTargetsByFolder.size === 0) {
+      if (pendingMap.size === 0) noteSignal();
       return;
     }
 
     const shown = ensureShownForDay(today);
-    const detected = detectCheckedFolderFootprint({
+    const detectedList = detectCheckedFolderFootprints({
       before,
       after,
-      checkedByFolder,
+      checkedTargetsByFolder,
       folders: nextFolders,
       today,
       shownToday: shown,
     });
-    if (!detected) {
-      if (!pending) noteSignal();
+    if (detectedList.length === 0) {
+      if (pendingMap.size === 0) noteSignal();
       return;
     }
 
-    const nextPending: PendingFootprint = {
-      fp: detected.fp,
-      today,
-      entityIds: detected.entityIds,
-      seenBefore,
-      at: now(),
-      confirmed: false,
-      serverConfirmed: false,
-      confirmedAt: null,
-      confirmedOpId: null,
-      aloneDue: false,
-    };
-    const initConf = tryConfirm(nextPending);
-    clearPending();
-    if (initConf === 'rejected') return;
-    pending = nextPending;
-    timer = setTimeout(flushAlone, FOOTPRINT_ALONE_MS);
+    for (const detected of detectedList) {
+      const key = today + ':' + detected.fp.folderId;
+      const existing = pendingMap.get(key);
+      if (existing) removePending(key);
+      const nextPending: PendingFootprint = {
+        key,
+        fp: detected.fp,
+        today,
+        targets: detected.targets,
+        entityIds: detected.entityIds,
+        seenBefore,
+        at: now(),
+        confirmed: false,
+        serverConfirmed: false,
+        confirmedAt: null,
+        confirmedOpId: null,
+        aloneDue: false,
+        deferred: false,
+      };
+      const initConf = tryConfirm(nextPending);
+      if (initConf === 'rejected') continue;
+      pendingMap.set(key, nextPending);
+      scheduleEntryAlone(nextPending);
+    }
+    syncPersistedPending(today);
   };
 
   const off = store.subscribe(look);
   const offStatus = typeof store.subscribeStatus === 'function' ? store.subscribeStatus(onStatus) : () => {};
 
   return {
-    /** Called by D4Snackbar when an undo toast/FinishBar opens: claims the pending footprint line once. */
+    /** Called by D4Snackbar when an undo toast/FinishBar opens: claims a matching pending footprint once. */
     take(undo?: FootprintUndoRef): FootprintToast | null {
-      if (disposed) return null;
-      return claimPending(undo);
+      if (disposed || pendingMap.size === 0) return null;
+      const keys = [...pendingMap.keys()].reverse();
+      for (const key of keys) {
+        const claimed = claimEntry(key, undo);
+        if (claimed) return claimed;
+      }
+      return null;
+    },
+    flush() {
+      if (disposed || pendingMap.size === 0) return;
+      flushConfirmed();
     },
     dispose() {
       disposed = true;
       off();
       offStatus();
-      clearPending();
+      clearAllPending();
     },
   };
 }
@@ -431,9 +650,12 @@ export function useFootprintToast(
   }, [store, enabled]);
 
   return {
-    /** Called by D4Snackbar when an undo toast/FinishBar opens: claims the pending footprint line once. */
+    /** Called by D4Snackbar when an undo toast/FinishBar opens: claims a pending footprint line once. */
     take(undo?: FootprintUndoRef): FootprintToast | null {
       return enabled ? (watcherRef.current?.take(undo) ?? null) : null;
+    },
+    flush() {
+      if (enabled) watcherRef.current?.flush();
     },
   };
 }

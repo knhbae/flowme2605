@@ -87,7 +87,8 @@ type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number
 type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number; moved: boolean };
 
 export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null, largeText: largeTextProp }: MobileTimetableProps) {
-  const largeText = largeTextProp ?? isLargeTextScale();
+  const [measuredLarge, setMeasuredLarge] = useState(() => largeTextProp ?? isLargeTextScale());
+  const largeText = largeTextProp ?? measuredLarge;
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const getBlocks = () => store.getTimeBlocks?.() ?? EMPTY_BLOCKS;
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
@@ -143,6 +144,27 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const t = setInterval(() => setNowMin(nowMinutesOf()), 60_000);
     return () => clearInterval(t);
   }, [fixedNow]);
+
+  // Observe effective workspace/task text scale for 150% priority drop & 3-overlap 1-line ellipsis.
+  useEffect(() => {
+    if (largeTextProp !== undefined || typeof window === 'undefined' || typeof document === 'undefined') return;
+    const measure = () => setMeasuredLarge(isLargeTextScale(undefined, rootRef.current));
+    measure();
+    window.addEventListener('resize', measure);
+    let mo: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mo = new MutationObserver(measure);
+      mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (document.body) mo.observe(document.body, { attributes: true, attributeFilter: ['style', 'class'] });
+      const ws = rootRef.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
+      if (ws) mo.observe(ws, { attributes: true, attributeFilter: ['style', 'class'] });
+      if (document.head) mo.observe(document.head, { childList: true, subtree: true });
+    }
+    return () => {
+      window.removeEventListener('resize', measure);
+      mo?.disconnect();
+    };
+  }, [largeTextProp]);
 
   // A new day opens at the now line (a third down the view) or at its first block / 08:00; open sheets close.
   const shownDay = useRef(day);
@@ -708,13 +730,17 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           // 오늘 화면 정리 2 — D3 (mockup today2-v3 s3tt): a subtask block reads '하위 · 위 할 일' under its name (its place
           // on the grid gives the time); a period task's block ends with '이번 주 안에'.
           const subLabel = item.kind === 'task' ? item.subLabel : undefined;
+          const timeText = item.lanes >= 2
+            ? (subLabel ?? hm(lifted ? lifted.at : item.startMin))
+            : (subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`);
           const timeMeta = [
-            subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`,
+            timeText,
             item.kind === 'task' ? item.progressLabel : null,
             isOngoing(item) ? '하는 중' : null,
             item.kind === 'task' ? item.periodLabel : null,
           ].filter(Boolean).join(' · ');
-          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder;
+          // next14c r2 #6: phone 150% 3-overlap title keeps 1-line ellipsis (no 2-line clamp).
+          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder && !(largeText && item.lanes >= 3);
           const titleEl = <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>
             {item.kind === 'task' && priority.showTail && <AfterGridTail store={store} task={item.task} minutes={minutes} place="mark" />}
             {item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>;
@@ -746,7 +772,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
               <>
                 {titleEl}
                 {showPart && <span className={s.part} data-v4-tt-part="">{frac}</span>}
-                {showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
+                {showTime && <small className={s.tm} data-v4-tt-time="" data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{timeMeta}</small>}
               </>
             ) : (
               <>
@@ -756,7 +782,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
                 {(display.showFolder || showTime) && (
                   <span className={s.metaRow}>
                     {display.showFolder && fLabels && <span className={s.fld} data-v4-tt-folder="">{fLabels.leaf}</span>}
-                    {showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
+                    {showTime && <small className={s.tm} data-v4-tt-time="" data-v4-keep-time={item.lanes >= 2 ? 'true' : undefined}>{timeMeta}</small>}
                   </span>
                 )}
               </>

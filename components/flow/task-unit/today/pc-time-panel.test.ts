@@ -681,9 +681,9 @@ test('v5 r2 + T3 blocks: folder bar · title · folder (>=45m) · time · hover 
   assert.ok(!blockOf(day, 't-short').includes('title='), 'PC block does not use native browser title');
   const tipHtml = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false }, initialHoverTipKey: 't-short' }));
   assert.ok(tipHtml.includes('role="tooltip"') && tipHtml.includes('data-v4-block-tooltip="t-short"') && tipHtml.includes('벤처 투자'), 'PC custom tooltip shows full folder info');
-  // (CSS classes are stubbed empty here: the row is title · time in one span, the tall block a title then a sub row with folder + time.)
-  assert.match(blockOf(day, 't-short'), /><span><span><span>추가 작업 확인하기<\/span><\/span><span>09:00–09:30<\/span><\/span>/);
-  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span><span data-v4-block-folder="">벤처 투자<\/span><span>13:00–14:00<\/span><\/span>/);
+  // (CSS classes are stubbed empty here: the row is title · start time in one span, the tall block a title then a sub row with folder + start time; next14c r2 #6B.)
+  assert.match(blockOf(day, 't-short'), /><span><span><span>추가 작업 확인하기<\/span><\/span><span>09:00<\/span><\/span>/);
+  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span><span data-v4-block-folder="">벤처 투자<\/span><span>13:00<\/span><\/span>/);
   assert.ok(/style="[^"]*--fc:var\(--fc-slate, #5f6470\)"[^>]*data-v4-time-block="t-gone"/.test(day), 'a deleted folder: the grey bar');
   assert.ok(!/style="[^"]*--fc:var\(--fc-slate[^"]*"[^>]*data-v4-time-block="t-short"/.test(day), 'a folder: its colour');
   const done = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, tasks: [...tasks, mkTask('t-done', '끝낸 회의', { do_time: '16:00', status: 'done', own_values: { duration: '1시간' } })],

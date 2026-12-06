@@ -38,6 +38,8 @@ export type D4ShownNotice = Snack & { n: number; watch?: SendWatch | null;
   undoAlso?: { firstOpId: string };
   /** 보상 장치 v1: folder's first completion today — shown as the second line when overlapping with an existing notice. */
   footprint?: FootprintToast;
+  /** next14c r2: additional simultaneous confirmed footprints when multiple folders confirm together. */
+  extraFootprints?: FootprintToast[];
   /** True only when the footprint is rendered as a standalone toast (no existing notice or FinishBar on screen). */
   footprintAlone?: boolean };
 export type D4BarNotice = FinishBarTarget & { n: number };
@@ -68,7 +70,7 @@ export function footprintRefOfSnack(s: Snack): FootprintUndoRef | null {
  */
 export function canReceiveFootprintAlone(state: D4NoticeState, externalNotice = false): boolean {
   if (state.bar) return !state.bar.footprint;
-  if (state.shown) return !state.shown.footprint;
+  if (state.shown) return !state.shown.footprint || !!state.shown.footprintAlone;
   return !externalNotice;
 }
 
@@ -82,7 +84,19 @@ export function applyFootprintAlone(
     return state.bar.footprint ? state : { ...state, bar: { ...state.bar, footprint: fp } };
   }
   if (state.shown) {
-    return state.shown.footprint ? state : { ...state, shown: { ...state.shown, footprint: fp } };
+    if (!state.shown.footprint) {
+      return { ...state, shown: { ...state.shown, footprint: fp } };
+    }
+    if (state.shown.footprintAlone) {
+      if (state.shown.footprint.folderId === fp.folderId || state.shown.extraFootprints?.some(f => f.folderId === fp.folderId)) {
+        return state;
+      }
+      return {
+        ...state,
+        shown: { ...state.shown, extraFootprints: [...(state.shown.extraFootprints ?? []), fp] },
+      };
+    }
+    return state;
   }
   if (externalNotice) return state;
   return {
@@ -168,6 +182,9 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     if (next.shown !== prev.shown) setShown(next.shown);
   };
   const footprint = useFootprintToast(store, showFootprintAlone, REWARD_V1, today, canShowFootprintAlone);
+  useEffect(() => {
+    if (!shown && !bar) footprint.flush();
+  }, [shown, bar]);
   // next14c 2차 A: 체크만 400으로 거절되면 체크를 풀고(discardHeld) '저장하지 못해 체크를 풀었어요 [다시 시도]' 알림을 띄운다.
   // 완료 메모 글이 포함된 거절은 isCheckOnlyHeld가 false이므로 기존 보관 메모 카드를 유지한다.
   const readHeld = () => store.getHeld?.() ?? EMPTY_HELD;
@@ -309,6 +326,11 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
+      {fpAlone && s.extraFootprints?.map(efp => (
+        <div key={efp.folderId} className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={efp.milestone ? '' : undefined}>
+          <span className={rw.fpMark + (efp.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{efp.text}</span>
+        </div>
+      ))}
       {s.footprint && !fpAlone && phase === 'sent' && <div className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={s.footprint.milestone ? '' : undefined}>
         <span className={rw.fpMark + (s.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{s.footprint.text}</span></div>}
       {offer && !alone && <div className={d4.snackSub} data-v4-follow-ask="">{offer.ask}<span aria-hidden="true"> · </span>

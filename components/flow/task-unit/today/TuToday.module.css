@@ -30,23 +30,7 @@
 .sheet button:hover, .sheet button:focus-visible { background: var(--flowme-soft); }
 .sheet textarea { width: 100%; border: 1px solid var(--flowme-border); }
 .choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(120px, 100%), 1fr)); gap: 8px; }
-.choices > div, .held { padding: 8px; border: 1px solid var(--flowme-border); border-radius: 8px; }
-.heldHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 8px; margin-block-end: 8px; }
-.heldDate { font-size: 13px; color: var(--flowme-text-secondary); font-variant-numeric: tabular-nums; }
-.heldBlock { margin-block: 8px; }
-.heldLabel { display: block; font-size: 13px; font-weight: 600; color: var(--flowme-text-secondary); margin-block-end: 4px; }
-.heldBlock .heldSource { margin-block: 0; }
-.heldEdit { display: flex; flex-direction: column; gap: 6px; margin-block: 8px; }
-.heldEdit label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--flowme-text-secondary); }
-.heldActions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
-.sheet button.heldBtnPrimary { background: var(--v4-acc, var(--flowme-action)); color: var(--v4-onacc, #fff); border: 1px solid transparent; padding: 8px 14px; font-weight: 600; }
-.sheet button.heldBtnPrimary:hover, .sheet button.heldBtnPrimary:focus-visible { background: var(--v4-accd, var(--flowme-action)); color: var(--v4-onacc, #fff); }
-.sheet button.heldBtnSecondary { background: transparent; color: var(--flowme-text, inherit); border: 1px solid var(--flowme-border); padding: 8px 12px; font-weight: 600; }
-.sheet button.heldBtnSecondary:hover, .sheet button.heldBtnSecondary:focus-visible { background: var(--flowme-soft); }
-.sheet button.heldBtnPrimary:disabled, .sheet button.heldBtnSecondary:disabled { opacity: 0.45; cursor: default; }
-.heldSource { margin-block: 8px; max-height: 6rem; overflow: auto; }
-.heldDiscard { margin-block-start: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--flowme-border); text-align: end; }
-.heldDiscard button { color: var(--flowme-text-secondary); }
+.choices > div { padding: 8px; border: 1px solid var(--flowme-border); border-radius: 8px; }
 .choices p { min-height: 42px; }
 .toast { position: fixed; inset: auto 10px max(12px, env(safe-area-inset-bottom)); z-index: 12; width: fit-content; max-width: calc(100% - 20px);
   margin-inline: auto; padding: 2px 8px 2px 16px; border-radius: 8px; color: white; background: #253329; }
