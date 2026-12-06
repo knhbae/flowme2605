@@ -896,7 +896,7 @@ export function V4Days({
         e.preventDefault();
         if (stop.kind === 'folded-period') {
           flushSync(() => actions.setFoldOpen(true));
-          const next = view.querySelector<HTMLElement>('[data-v4-row="periods"] [data-v4-nav-stop]');
+          const next = view.querySelector<HTMLElement>('[data-v4-row="periods"][data-v4-nav-stop="period"], [data-v4-row="periods"] [data-v4-nav-stop]');
           if (next) { next.focus({ preventScroll: true }); revealLine(next); }
         } else if (stop.kind === 'folded-empty-days') {
           const dates = (currentEl.dataset.v4NavExpandDates ?? '').split(',').filter(Boolean);

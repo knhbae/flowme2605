@@ -409,14 +409,18 @@ test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops eve
     assert.ok(thisWeekStop && thisWeekStop.kind === 'period' && thisWeekStop.singleTarget, `this-week stop present (phone=${phone})`);
     assert.ok(nextWeekStop && nextWeekStop.kind === 'period' && nextWeekStop.singleTarget, `next-week stop present (phone=${phone})`);
 
-    // Rendered V4Days markup exposes both week stops with week-scoped targets
-    const html = renderToStaticMarkup(React.createElement(V4Days, {
+    const renderPeriods = (initialFoldOpen: boolean) => renderToStaticMarkup(React.createElement(V4Days, {
       today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2026-12-23',
       blocks, render: renderBlock, repeats: [], occurrences: [],
       paused: new Set<string>(), memoDays: new Set<string>(),
-      // today v5: on the phone an empty account's period rows open from one quiet line (Enter on it opens them).
-      remainingToday: 0, dayOptions: () => ({}), phone, initialFoldOpen: phone,
+      remainingToday: 0, dayOptions: () => ({}), phone, initialFoldOpen,
     }));
+    const closed = renderPeriods(false);
+    const head = closed.match(/<button\b[^>]*data-v4-row="periods"[^>]*>/)?.[0];
+    assert.ok(head?.includes('data-v4-nav-stop="folded-period"') && head.includes('aria-expanded="false"'), `folded keyboard target (phone=${phone})`);
+    assert.ok(!closed.includes('data-v4-nav-target="week/2026-11-23"'), `this week opens on request (phone=${phone})`);
+    // Expanding the quiet row exposes both week-scoped writes on an empty list.
+    const html = renderPeriods(true);
     assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-23" data-v4-nav-target="week/2026-11-23"'), `rendered 이번 주 안에 stop (phone=${phone})`);
     assert.ok(html.includes('입력해 이번 주 안에 쓰기'), `이번 주 안에 hint (phone=${phone})`);
     assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-30" data-v4-nav-target="week/2026-11-30"'), `rendered 다음 주 안에 stop (phone=${phone})`);
