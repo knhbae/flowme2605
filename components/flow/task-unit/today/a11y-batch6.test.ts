@@ -190,11 +190,16 @@ test('2. Hit targets outside timetable are at least 44px', () => {
   assert.match(read('components/flow/task-unit/line/FolderPicker.module.css'), /\.chips \.chip\s*\{[^}]*min-height:\s*44px;/);
 });
 
-test('3. 150% text: phone top bar keeps fixed single-line height with ellipsis + title; button grids wrap cleanly', () => {
+test('3. 150% text: phone date row wraps [목록|시간표] to row 2 with unlocked height (next14 #9) and button grids wrap cleanly', () => {
   const v4Css = read('components/flow/task-unit/today/TuTodayV4.module.css');
+  const d4Css = read('components/flow/task-unit/today/TodayD4.module.css');
   assert.match(v4Css, /\.phoneTop\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*height:\s*44px;\s*min-height:\s*44px;\s*max-height:\s*44px;/);
-  assert.match(v4Css, /\.phoneTop5\s*\{[^}]*height:\s*48px;\s*min-height:\s*48px;\s*max-height:\s*48px;[^}]*flex-wrap:\s*nowrap;/);
-  assert.match(v4Css, /\.dhead5\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(v4Css, /\.phoneTop5\s*\{[^}]*height:\s*auto;\s*min-height:\s*48px;\s*max-height:\s*none;/);
+  assert.match(v4Css, /\.dhead5\s*\{[^}]*flex-wrap:\s*wrap;[^}]*height:\s*auto;\s*min-height:\s*48px;\s*max-height:\s*none;/);
+  assert.match(v4Css, /\.dhead5 > \.ttHead:not\(\[hidden\]\)\s*\{[^}]*flex:\s*0 0 auto;\s*max-width:\s*100%;/);
+  assert.match(v4Css, /\.dayNav\s*\{[^}]*flex:\s*0 0 auto;\s*max-width:\s*100%;/);
+  assert.match(v4Css, /\.root \.ttSeg > button\s*\{[^}]*white-space:\s*nowrap;/);
+  assert.match(d4Css, /\.todayNav:not\(\[hidden\]\)\s*\{[^}]*flex:\s*0 0 auto;\s*max-width:\s*100%;/);
   assert.match(v4Css, /\.mon\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
   assert.match(v4Css, /\.r1 > \.odb\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;/);
   assert.match(v4Css, /\.top5 \.r1\s*\{[^}]*flex-wrap:\s*wrap;/);

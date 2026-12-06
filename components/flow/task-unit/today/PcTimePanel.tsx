@@ -40,7 +40,7 @@ import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import { openRepeatDetail, snack } from './preview-context';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import { RecordSheetFor } from './record/RecordSlots';
-import { revealDoneRow } from './done-reveal';
+import { revealDoneRow, type DoneRevealTarget } from './done-reveal';
 import { ttOwnTime, ttWrite } from './timetable-actions';
 import { staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { allDayShown, inlineKey, ongoingCandidates, slotAt } from './timetable-v5';
@@ -806,11 +806,11 @@ export function PcTimePanel({
     requestAnimationFrame(find);
   }, [onShowDay, closeMenus]);
 
-  // 시간표 v5: '목록에서 보기' on a done block — the day in the list, then today's '끝낸 일' fold opens on that row.
-  const showDoneInList = (key: string, day: string) => {
+  // 시간표 v5 + next14 #7: '목록에서 보기' on a done block — the day in the list, then today's '끝낸 일' fold opens on that row.
+  const showDoneInList = (target: DoneRevealTarget, day: string) => {
     closeMenus();
     onShowDay?.(day);
-    if (typeof document !== 'undefined') revealDoneRow(key, day === today);
+    if (typeof document !== 'undefined') revealDoneRow(target, day === today, undefined, undefined, undefined, { store });
   };
 
   // 시간표 v5: the empty slot's one line. Enter saves a new task at that day and time (the phone timetable's write command,
@@ -2327,7 +2327,12 @@ export function PcTimePanel({
                   {(donePopover.kind === 'task' || repeatLineShown(donePopover.day)) && (
                     // v5: back to the list; on today the '끝낸 일' fold opens on that row.
                     <button type="button" className={s.donePopSec} data-v4-done-line=""
-                      onClick={() => showDoneInList(donePopover.key, donePopover.day)}>
+                      onClick={() => showDoneInList(
+                        donePopover.kind === 'task'
+                          ? { kind: 'task', id: donePopover.taskId }
+                          : { kind: 'repeat', id: donePopover.repeatId, day: donePopover.day },
+                        donePopover.day,
+                      )}>
                       목록에서 보기
                     </button>
                   )}

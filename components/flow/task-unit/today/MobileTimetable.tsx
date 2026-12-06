@@ -40,13 +40,13 @@ import { AfterGridTail } from './after/AfterTail';
 import { setMenuTop } from './LineMenu';
 import { openRepeatDetail, snack } from './preview-context';
 import { RecordSheetFor } from './record/RecordSlots';
-import { useBottomBarSpace } from './bottom-space';
+import { useBottomBarMetrics } from './bottom-space';
 import { placeMenuTop } from './TimetablePlaceRow';
-import { adrSummary, ongoingCandidates, periodCandidates } from './timetable-v5';
+import { adrSummary, ongoingCandidates, periodCandidates, timetableBarCut, timetableScrollForClipped } from './timetable-v5';
 import { keyboardInset } from './reveal';
 import { TT_FOLDER_GONE, ttClearTime, ttDateMoveKind, ttDetachOnce, ttFinish, ttLength, ttOwnTime, ttSetTime, ttUncheck, ttWrite, type TtDropResult, type TtResult, type TtSubject } from './timetable-actions';
 import { D4Sheet, QuickDayList } from './D4Parts';
-import { revealDoneRow } from './done-reveal';
+import { cancelDoneReveal, revealDoneRow } from './done-reveal';
 import { SheetSection } from './SheetShell';
 import s from './MobileTimetable.module.css';
 
@@ -94,7 +94,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const [record, setRecord] = useState<string | null>(null);
   /** next12 D: 이번만 다른 날로 — the repeat row's 이번만 옮기기 sheet for this occurrence, at the block's time. */
   const [once, setOnce] = useState<{ subject: Extract<TtSubject, { kind: 'repeat' }>; minute: number } | null>(null);
-  const barSpace = useBottomBarSpace();
+  const barMetrics = useBottomBarMetrics();
+  const [barCut, setBarCut] = useState(0);
   const [nowMin, setNowMin] = useState(() => fixedNow ?? nowMinutesOf());
   const [sheet, setSheet] = useState<TtSheet | null>(initialSheet);
   const [pickingExtra, setPickingExtra] = useState<TuTask | null>(() => (
@@ -110,7 +111,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const [lift, setLift] = useState<{ key: string; at: number } | null>(null);
   const [resizing, setResizing] = useState<{ key: string; minutes: number } | null>(null);
   const [inset, setInset] = useState(0);
-  const bodyRef = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null), inputRef = useRef<HTMLInputElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null), bodyRef = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null), inputRef = useRef<HTMLInputElement>(null);
   const composing = useRef(false), suppressUntil = useRef(0), pressRef = useRef<Press | null>(null), resizeRef = useRef<ResizeDrag | null>(null);
 
   const model = useMemo(() => timetableDay({
@@ -144,21 +145,46 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   // A new day opens at the now line (a third down the view) or at its first block / 08:00; open sheets close.
   const shownDay = useRef(day);
   useLayoutEffect(() => {
-    if (shownDay.current !== day) { shownDay.current = day; setSheet(null); setPickingExtra(null); }
+    if (shownDay.current !== day) { shownDay.current = day; cancelDoneReveal(); setSheet(null); setPickingExtra(null); }
     const body = bodyRef.current;
     if (!body) return;
     const first = day === today ? nowMinutesOf() : Math.min(8 * 60, ...model.timed.map(t => t.startMin));
     body.scrollTop = Math.max(0, minuteY(first, startHour) - (day === today ? body.clientHeight / 3 : TT_SLOT_PX));
   }, [day]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 시간표 v5: the 끝낸 일 바 / 되돌리기 notice adds its height under the grid; a view scrolled to the end follows it up.
-  const lastSpace = useRef(0);
+  // 시간표 v5 + next14 #7: shrink the visible scroll viewport above FinishBar / bottom snackbar (0px overlap)
+  // and scroll just enough when a previously visible block (e.g. next slot) or bottom block was clipped.
   useLayoutEffect(() => {
-    const body = bodyRef.current, before = lastSpace.current;
-    lastSpace.current = barSpace;
-    if (!body || barSpace <= before) return;
-    if (body.scrollHeight - body.scrollTop - body.clientHeight <= barSpace - before + 4) body.scrollTop += barSpace - before;
-  }, [barSpace]);
+    const rootBottom = rootRef.current?.getBoundingClientRect().bottom ?? 0;
+    const next = timetableBarCut(rootBottom, barMetrics.barTop, barMetrics.space);
+    setBarCut(old => (old === next ? old : next));
+  }, [barMetrics.barTop, barMetrics.space]);
+
+  const lastCut = useRef(0);
+  useLayoutEffect(() => {
+    const body = bodyRef.current, before = lastCut.current;
+    lastCut.current = barCut;
+    if (!body || barCut <= before) return;
+    const delta = barCut - before;
+    const bodyRect = body.getBoundingClientRect();
+    const grid = gridRef.current;
+    const blocks = grid
+      ? [...grid.querySelectorAll<HTMLElement>('[data-v4-tt-block]')].map(el => {
+          const r = el.getBoundingClientRect();
+          return { top: r.top, bottom: r.bottom, done: el.classList.contains(s.done) };
+        })
+      : [];
+    const shift = timetableScrollForClipped({
+      bodyTop: bodyRect.top,
+      oldBottom: bodyRect.bottom + delta,
+      newBottom: bodyRect.bottom,
+      scrollTop: body.scrollTop,
+      scrollHeight: body.scrollHeight,
+      oldClientHeight: body.clientHeight + delta,
+      blocks,
+    });
+    if (shift > 0) body.scrollTop += shift;
+  }, [barCut]);
   // The menu row '오늘 빈 시간에 놓기' belongs to this view; it goes with it.
   useEffect(() => () => setMenuTop(null), []);
 
@@ -512,7 +538,16 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           showLine(item.kind === 'task'
             ? { kind: 'task', id: item.task.id, day: item.task.do_date ?? day, unit: item.task.do_unit, folderId: item.folderId }
             : { kind: 'repeat', id: item.repeat.id, day, unit: 'day', folderId: item.folderId });
-          if (item.done) revealDoneRow(item.key, day === today);
+          if (item.done) {
+            revealDoneRow(
+              item.kind === 'task' ? { kind: 'task', id: item.task.id } : { kind: 'repeat', id: item.repeat.id, day },
+              day === today,
+              undefined,
+              undefined,
+              undefined,
+              { store },
+            );
+          }
         }}>목록에서 보기<small>기록·진행률·폴더는 여기서</small></button>
           : item.kind === 'repeat' && <button type="button" className={s.act} data-v4-tt-act="detail" onClick={() => {
             close();
@@ -616,7 +651,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       pick={id => { setWFind(null); setWFold(id); setWOrder(o => withPicked(o, id)); inputRef.current?.focus({ preventScroll: true }); }} />}
   </>;
 
-  return <div className={s.root} data-v4-timetable={day}>
+  return <div ref={rootRef} className={s.root} data-v4-timetable={day}>
     {head && typeof document !== 'undefined' ? createPortal(nav, head) : nav}
     {pickingExtra && (
       <div className={s.pickbar} role="status" data-v4-tt-pickbar="">
@@ -627,8 +662,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     {/* v5: '시간 없음 N · 이번 주 안에 N ›' with the first titles in grey (mockup .adr); it opens the candidates. */}
     <button type="button" className={s.adr} data-v4-tt-adr="" onClick={() => openPick(null)}>
       <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span><span className={s.adrGo} aria-hidden="true">›</span></button>
-    <div ref={bodyRef} className={s.body} data-v4-tt-body="" data-v4-tt-space={barSpace || undefined}
-      style={barSpace ? { paddingBottom: `calc(80px + ${barSpace}px)` } : undefined}>
+    <div ref={bodyRef} className={s.body} data-v4-tt-body="" data-v4-tt-space={barCut || barMetrics.space || undefined}
+      style={barCut ? { marginBottom: barCut } : undefined}>
       <div ref={gridRef} className={s.grid} style={{ height: gridHeight(startHour) }} data-v4-tt-grid="" data-v4-tt-start={startHour}>
         {slots.map(m => <Slot key={m} m={m} startHour={startHour} target={m === target}
           onPick={() => pickSlot(m)} />)}

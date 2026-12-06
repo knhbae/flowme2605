@@ -1,4 +1,5 @@
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
+import { openDoneFoldOnce } from '../today/done-reveal';
 import styles from './Daily.module.css';
 
 export type { DailyTarget };
@@ -36,7 +37,8 @@ export function highlightDailyTarget(
     const btn = container.querySelector<HTMLButtonElement>(query);
     if (!btn || !btn.getClientRects().length) return false;
     opened.add(query);
-    btn.click();
+    if (query.includes('data-v4-today-done-toggle')) openDoneFoldOnce(btn);
+    else btn.click();
     return true;
   }
   function show() {

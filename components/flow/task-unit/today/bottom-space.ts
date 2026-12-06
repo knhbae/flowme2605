@@ -1,29 +1,94 @@
 'use client';
-// 시간표 v5: while the 끝낸 일 바 (FinishBar) or the 되돌리기 notice is up, the timetable gets that much room at its bottom so the
-// last block can scroll above it. The bars are found by their data attributes; nothing else is watched.
+// 시간표 v5 + next14 #7/#8: measures active bottom-docked bars (FinishBar / D4Snackbar), excluding hidden and
+// top-positioned notices. Reused by MobileTimetable (shrink visible scroll area -> 0px overlap) and D4Snackbar
+// (lift the phone '+' FAB above bottom snackbars via --v4-fab-bar-top without adding first-load JS).
 import { useEffect, useState } from 'react';
-import { bottomSpace } from './timetable-v5';
+import { measureBottomBarLayout, type BottomBarBox, type BottomBarMetrics } from './timetable-v5';
 
 const BARS = '[data-v4-finish-bar], [data-v4-snack]';
+const ZERO: BottomBarMetrics = { space: 0, barTop: null, topFromBottom: 0 };
 
-export function useBottomBarSpace(): number {
-  const [space, setSpace] = useState(0);
+function readBarBox(el: HTMLElement): BottomBarBox {
+  const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+  const hidden = cs ? cs.visibility === 'hidden' || cs.display === 'none' : false;
+  const bottomAuto = cs ? cs.bottom === 'auto' && cs.top !== 'auto' : false;
+  const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+  const height = rect && rect.height > 0 ? rect.height : el.offsetHeight;
+  const top = rect && rect.height > 0 ? rect.top : 0;
+  return { top, height, bottomAuto, hidden };
+}
+
+export function readBottomBarMetrics(doc: Pick<Document, 'querySelectorAll'> = document, viewportHeight?: number): BottomBarMetrics {
+  const vh = viewportHeight ?? (typeof window !== 'undefined' ? window.innerHeight : 0);
+  const bars = [...doc.querySelectorAll<HTMLElement>(BARS)].filter(el => el.getClientRects().length > 0);
+  if (!bars.length) return ZERO;
+  return measureBottomBarLayout(bars.map(readBarBox), vh);
+}
+
+export function useBottomBarMetrics(): BottomBarMetrics {
+  const [metrics, setMetrics] = useState<BottomBarMetrics>(ZERO);
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') return;
-    let sized: ResizeObserver | null = null, seen: readonly Element[] = [];
+    let sized: ResizeObserver | null = null;
+    let seen: readonly Element[] = [];
     const measure = () => {
       const bars = [...document.querySelectorAll<HTMLElement>(BARS)].filter(el => el.getClientRects().length > 0);
       if (bars.length !== seen.length || bars.some((el, i) => el !== seen[i])) {
         sized?.disconnect();
         seen = bars;
-        if (bars.length && typeof ResizeObserver !== 'undefined') { sized = new ResizeObserver(measure); bars.forEach(el => sized!.observe(el)); }
+        if (bars.length && typeof ResizeObserver !== 'undefined') {
+          sized = new ResizeObserver(measure);
+          bars.forEach(el => sized!.observe(el));
+        }
       }
-      setSpace(bottomSpace(bars.map(el => el.offsetHeight)));
+      const next = bars.length
+        ? measureBottomBarLayout(bars.map(readBarBox), window.innerHeight)
+        : ZERO;
+      setMetrics(old => (old.space === next.space && old.barTop === next.barTop && old.topFromBottom === next.topFromBottom ? old : next));
     };
     const added = new MutationObserver(measure);
-    added.observe(document.body, { childList: true, subtree: true });
+    added.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
+    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
+    if (typeof window !== 'undefined') window.addEventListener('resize', measure);
+    vv?.addEventListener('resize', measure);
+    vv?.addEventListener('scroll', measure);
     measure();
-    return () => { added.disconnect(); sized?.disconnect(); };
+    return () => {
+      added.disconnect();
+      sized?.disconnect();
+      if (typeof window !== 'undefined') window.removeEventListener('resize', measure);
+      vv?.removeEventListener('resize', measure);
+      vv?.removeEventListener('scroll', measure);
+    };
   }, []);
-  return space;
+  return metrics;
+}
+
+export function useBottomBarSpace(): number {
+  return useBottomBarMetrics().space;
+}
+
+/**
+ * next14 #8: lifts the phone '+' FAB above any visible bottom-docked snackbar or finish bar by setting
+ * --v4-fab-bar-top on [data-tu-workspace] (or documentElement). Called from lazy D4Snackbar -> 0B first-load JS.
+ */
+export function useFabBarLift(active: boolean): void {
+  const metrics = useBottomBarMetrics();
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const host = document.querySelector<HTMLElement>('[data-tu-workspace]') ?? document.documentElement;
+    if (!host) return;
+    const lift = active && metrics.topFromBottom > 0 ? metrics.topFromBottom + 12 : 0;
+    if (lift > 0) {
+      host.style.setProperty('--v4-fab-bar-top', lift + 'px');
+      host.setAttribute('data-v4-fab-lifted', 'true');
+    } else {
+      host.style.removeProperty('--v4-fab-bar-top');
+      host.removeAttribute('data-v4-fab-lifted');
+    }
+    return () => {
+      host.style.removeProperty('--v4-fab-bar-top');
+      host.removeAttribute('data-v4-fab-lifted');
+    };
+  }, [active, metrics.topFromBottom]);
 }

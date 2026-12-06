@@ -1004,7 +1004,7 @@ test('v5 PC done block menu: 목록에서 보기 shows the day in the list (and 
   (btn.props.onClick as () => void)();
   assert.deepEqual(shown, [TODAY]);
   const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
-  assert.ok(src.includes("if (typeof document !== 'undefined') revealDoneRow(key, day === today);"), 'the same fold-opening reveal as the phone');
+  assert.ok(src.includes("if (typeof document !== 'undefined') revealDoneRow(target, day === today, undefined, undefined, undefined, { store });"), 'the same fold-opening reveal as the phone');
 });
 test("today2 r1 P2: a 30-minute sub-task cell keeps '↳ 이사 준비' in its accessible name and its tooltip", () => {
   const parent = mkTask('move', '이사 준비', { do_unit: 'week', do_date: '2026-11-23' });

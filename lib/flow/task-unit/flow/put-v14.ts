@@ -17,10 +17,11 @@ import { checkCommand } from '../actions/commands';
 import { PlanPutError, type PlanPutResult } from './plan-ops';
 import { takeOwnValues, takeV14, TakeV14Error, type TakeV14 } from './take-v14';
 import type { FlowDraftV14, TakeChoiceV14 } from './types';
+import type { WaitingRepeatDef } from './waiting-repeats';
 
 export type PutV14 = { draft: FlowDraftV14; choice: TakeChoiceV14; folderName: string; today: string };
 /** affected: the steps taken; milestones: the 이정표 tasks made; placed: the steps that show up (a task, or a repeat with a day). */
-export type PutV14Result = PlanPutResult & { milestones: number };
+export type PutV14Result = PlanPutResult & { milestones: number; waitingRepeats?: WaitingRepeatDef[] };
 type Current = { folders: readonly TuFolder[]; tasks: readonly TuTask[]; repeats: readonly TuRepeat[] };
 type Ids = { folder: () => string; task: () => string; repeat: () => string; op: () => string };
 const defaultIds: Ids = { folder: newFolderId, task: newTaskId, repeat: newRepeatId, op: newOpId };
@@ -42,6 +43,7 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
   const rowIds = new Map(take.rows.map(row => [row.ref, row.kind === 'repeat' ? ids.repeat() : ids.task()]));
   const idOf = (ref: string) => { const id = rowIds.get(ref); if (!id) throw new PlanPutError('invalid'); return id; };
   let tasks = 0, repeats = 0, placed = 0;
+  const waitingRepeats: WaitingRepeatDef[] = [];
   for (const row of take.rows) {
     const id = idOf(row.ref);
     if (row.kind === 'repeat') {
@@ -62,11 +64,25 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
     try { own = takeOwnValues(row, idOf); }
     catch (e) { if (e instanceof TakeV14Error) throw new PlanPutError(e.reason); throw e; }
     if (own) ops.push({ ...head(id), kind: 'task.set', group: 'extra', base: 0, value: { own_values: own as TuTask['own_values'] } } as TuOp);
+    if (row.waitingRepeat) {
+      waitingRepeats.push({
+        taskId: id,
+        stepId: row.waitingRepeat.stepId,
+        milestoneId: idOf(row.waitingRepeat.milestoneRef),
+        when: row.waitingRepeat.when,
+        repeat: row.waitingRepeat.repeat,
+        time: row.waitingRepeat.time,
+        goal: row.goal,
+      });
+    }
     if (row.done) ops.push({ ...head(id), kind: 'task.set', group: 'done', base: 0, value: { status: 'done', percent: 100, done_on: row.done_on ?? r.today } });
   }
   if (current.tasks.length + tasks > 50000 || current.repeats.length + repeats > 5000) throw new PlanPutError('limit');
   // One command or none (Codex next1 r1 FIX 1): past TU_COMMAND_OPS operations or the batch size, the store would split the
   // command and its one 되돌리기 would take back only a part. Refused before anything is written; never split.
   try { checkCommand(ops); } catch { throw new PlanPutError('too-big'); }
-  return { ops, folderId, firstOpId: ops[0].opId, affected: take.steps, placed, tasks, repeats, doneSkipped: take.doneSkipped, milestones: take.milestones };
+  return {
+    ops, folderId, firstOpId: ops[0].opId, affected: take.steps, placed, tasks, repeats, doneSkipped: take.doneSkipped, milestones: take.milestones,
+    ...(waitingRepeats.length ? { waitingRepeats } : {}),
+  };
 }

@@ -566,7 +566,7 @@ test('상단 고정 영역 높이·너비 불변: 바로가기 표시/숨김 및
     assert.ok(idx >= 0, 'missing CSS rule ' + sel);
     return css.slice(idx, css.indexOf('}', idx) + 1);
   };
-  assert.match(rule('.phoneTop5 {'), /height: 48px; min-height: 48px; max-height: 48px/);
+  assert.match(rule('.phoneTop5 {'), /height: auto; min-height: 48px; max-height: none/);
   assert.match(rule('.root .phoneDateHead {'), /flex-wrap:\s*nowrap/);
   assert.match(rule('.phoneDateHead b {'), /white-space:\s*nowrap/);
 
@@ -741,7 +741,7 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
     return css.slice(idx, css.indexOf('}', idx) + 1);
   };
   assert.match(rule('.phoneTop {'), /justify-content:\s*space-between/);
-  assert.match(rule('.phoneTop5 {'), /height: 48px; min-height: 48px; max-height: 48px/);
+  assert.match(rule('.phoneTop5 {'), /height: auto; min-height: 48px; max-height: none/);
   assert.match(rule('.root .phoneDateHead {'), /background:\s*var\(--v4-pill\)/);
   assert.match(rule('.lb {'), /font-size:\s*13px/); // parts rules v1.3: 14 → 13 (t4)
   assert.match(rule('.lb {'), /font-weight:\s*600/);

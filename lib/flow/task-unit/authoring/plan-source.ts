@@ -16,6 +16,7 @@
  * the text would then show something the folder does not hold, so the caller decides (leave planText out, or ask).
  */
 
+import { planAnchorName } from '../flow/anchor-fixed';
 import type { FolderOrigin, OriginStep } from '../flow/tasks';
 
 export type PlanSource = {
@@ -41,6 +42,8 @@ export type PlanSource = {
    * (flow/tasks FolderOrigin). The words are the plan's own text, never a task's memo.
    */
   anchor?: 'first' | 'last';
+  /** next14 #2: the plan's own anchor name (e.g. '대회 날', '시작하는 날'). Absent on older records (planAnchorName reads text). */
+  anchorLabel?: string;
   steps?: OriginStep[];
 };
 
@@ -73,7 +76,9 @@ export function isPlanSource(x: unknown): x is PlanSource {
   return r.v === 1 && typeof r.folderId === 'string' && typeof r.text === 'string' && (r.anchorDate === null || typeof r.anchorDate === 'string')
     && strings(r.on) && !!r.picks && typeof r.picks === 'object' && (r.from === null || typeof r.from === 'string')
     && (r.cat === null || typeof r.cat === 'string') && typeof r.left === 'string' && strings(r.titles) && typeof r.at === 'number'
-    && (r.anchor === undefined || r.anchor === 'first' || r.anchor === 'last') && (r.steps === undefined || (Array.isArray(r.steps) && r.steps.every(isOriginStep)));
+    && (r.anchor === undefined || r.anchor === 'first' || r.anchor === 'last')
+    && (r.anchorLabel === undefined || typeof r.anchorLabel === 'string')
+    && (r.steps === undefined || (Array.isArray(r.steps) && r.steps.every(isOriginStep)));
 }
 
 const UNITS = ['none', 'day', 'week', 'month', 'monthday'];
@@ -101,7 +106,8 @@ export function planOrigin(source: PlanSource | null): FolderOrigin | null {
     const list = byTitle.get(title);
     if (list) list.push(step); else byTitle.set(title, [step]);
   });
-  return { anchor: source.anchor, date: source.anchorDate, byTitle };
+  const label = source.anchorLabel?.trim() || planAnchorName(source.text) || null;
+  return { anchor: source.anchor, date: source.anchorDate, ...(label ? { label } : {}), byTitle };
 }
 
 export type PlanSourceBox = {

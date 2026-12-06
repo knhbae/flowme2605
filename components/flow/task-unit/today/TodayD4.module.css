@@ -92,9 +92,9 @@
 .add.add { min-height: 44px; border-radius: 12px; white-space: nowrap; }
 .aimX { flex: none; width: 44px; min-height: 44px; padding: 0; background: none; color: var(--v4-ink3); font-size: 13px; }
 .menuBtn.menuBtn { min-height: 44px; padding: 0 4px 0 8px; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }
-/* 오늘 화면 정리 2 — D6b (phone 오늘): the date head as a day screen's — ‹ 12월 4일 금 ✓ 2 › — ‹ 지난 날, › 내일. One group
-   with no inner gap, so the date keeps its room at 375px beside [목록 | 시간표]. */
-.todayNav:not([hidden]) { display: flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 0; }
+/* 오늘 화면 정리 2 — D6b + next14 #9 (phone 오늘): date + arrows keep priority width so [목록 | 시간표] wraps
+   to row 2 at 150% font instead of truncating '12월 1일 (화)' into '12월 …', while staying 1 line at 100%. */
+.todayNav:not([hidden]) { display: flex; align-items: center; gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0; }
 .todayNav > :global([data-v4-phone-head-host]) { flex: 0 1 auto; min-width: 0; }
 .todayNav.todayNav :global([data-v4-phone-top]) :global([data-v4-date-head]) { padding: 0 6px 0 0; }
 .dayStep.dayStep { flex: none; width: 44px; min-width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;

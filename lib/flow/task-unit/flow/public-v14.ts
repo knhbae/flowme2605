@@ -9,7 +9,7 @@ import type { TuGap } from '../model/task-base';
 import { nextOccurrence } from '../repeat/engine';
 import { isPublicKey } from '../server/flow-wire';
 import { gapWords, planTextOf, ruleWords } from './folder-to-flow';
-import { draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlacedStepV14 } from './place-v14';
+import { draftAnchorKeys, draftMilestoneDates, isPostMilestoneDueOnly, placeDraftV14, type PlacedStepV14 } from './place-v14';
 import { flowTaskUnit, offsetDate, weekSpan } from './projection';
 import type {
   FlowAnchorDef,
@@ -159,10 +159,17 @@ export function initialAnchorDates(
   return out;
 }
 
+/** next14 #6: default startFromAnchor for due-only post-milestone periods ('이삿날 2주 뒤까지 전입신고' -> 이삿날부터). */
+export function defaultStartFromAnchor(draft: Pick<FlowDraftV14, 'anchors' | 'steps'>): string[] {
+  if (!draft.anchors?.length) return [];
+  return draft.steps.filter(s => isPostMilestoneDueOnly(s)).map(s => s.id);
+}
+
 /** TakeChoiceV14 matching the draft's exact step list and receiver-entered root milestone dates. */
 export function buildV14Choice(
   draft: FlowDraftV14,
   anchorDates: Readonly<Record<string, string | null>>,
+  startFromAnchor?: readonly string[],
 ): TakeChoiceV14 {
   const roots = (draft.anchors ?? []).filter(a => !a.base);
   const anchorsMap: Record<string, string | null> = {};
@@ -171,11 +178,14 @@ export function buildV14Choice(
     anchorsMap[r.key] = v && isTuDate(v) ? v : null;
   }
   const firstAnchor = roots.length ? anchorsMap[roots[0].key] ?? null : null;
+  const dueOnlyIds = new Set(defaultStartFromAnchor(draft));
+  const pickedStart = (startFromAnchor ?? [...dueOnlyIds]).filter(id => dueOnlyIds.has(id));
   return {
     anchor: firstAnchor,
     selected: draft.steps.map(s => s.id),
     past: {},
     ...(roots.length ? { anchors: anchorsMap } : {}),
+    ...(pickedStart.length ? { startFromAnchor: pickedStart } : {}),
   };
 }
 
@@ -271,6 +281,10 @@ export type PublicV14StepItem = {
   repeatLabel: string | null;
   fixed: boolean;
   waiting: boolean;
+  /** next14 #6: waiting repeat badge copy ('시험일 정하면 시작'). */
+  waitingRepeatLabel: string | null;
+  /** next14 #6: start basis chip toggle for post-milestone due-only steps ('이삿날부터' / '가져온 날부터'). */
+  dueStartOption: { anchorKey: string; anchorLabel: string; mode: 'anchor' | 'import' } | null;
   past: boolean;
   hasDate: boolean;
 };
@@ -301,14 +315,16 @@ export function buildPublicV14View(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
+  startFromAnchor?: readonly string[],
 ): PublicV14ViewModel {
   const draft = allowlistedDraftV14(raw);
-  const choice = buildV14Choice(draft, anchorDates);
+  const choice = buildV14Choice(draft, anchorDates, startFromAnchor);
   const firstKey = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
   const placed = placeDraftV14(draft, choice, today);
   const anchors = draft.anchors ?? [];
   const labelByKey = new Map(anchors.map(a => [a.key, a.label]));
+  const startSet = new Set(choice.startFromAnchor ?? []);
 
   const milestones: PublicV14MilestoneItem[] = anchors.map(a => {
     const date = dates[a.key] ?? null;
@@ -338,17 +354,25 @@ export function buildPublicV14View(
     const anchorDate = dates[anchorKey] ?? null;
     const fixed = step.when.unit === 'fixed';
     const hasDate = !p.unreadable && (!!p.date || !!p.dueDate);
+    const dueStartOption = anchors.length && isPostMilestoneDueOnly(step)
+      ? { anchorKey, anchorLabel: anchorLabel || '이정표', mode: (startSet.has(step.id) ? 'anchor' : 'import') as 'anchor' | 'import' }
+      : null;
+    const waitingRepeatLabel = step.repeat && p.waiting
+      ? `${anchorLabel || '기준 날'} 정하면 시작`
+      : null;
     return {
       step,
       placed: p,
       sectionKey: step.sectionKey && knownSections.has(step.sectionKey) ? step.sectionKey : null,
       date: p.date,
       dateLabel: p.date ? formatV14ShortDate(p.date) : null,
-      relativeLabel: stepRelativeText(step, anchorLabel),
+      relativeLabel: dueStartOption?.mode === 'anchor' ? `${dueStartOption.anchorLabel} 당일` : stepRelativeText(step, anchorLabel),
       dueLabel: stepDueText(step, p, anchorLabel),
       repeatLabel: stepRepeatText(step, anchorLabel, anchorDate),
       fixed,
       waiting: p.waiting,
+      waitingRepeatLabel,
+      dueStartOption,
       past: p.past,
       hasDate,
     };
@@ -388,6 +412,8 @@ export function buildPublicV14View(
       repeatLabel: item.repeatLabel,
       fixed: item.fixed,
       waiting: item.waiting,
+      waitingRepeatLabel: item.waitingRepeatLabel,
+      dueStartOption: item.dueStartOption,
       past: item.past,
       hasDate: item.hasDate,
     })),
@@ -451,9 +477,10 @@ export function buildPublicV14Calendar(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
+  startFromAnchor?: readonly string[],
 ): PublicV14CalendarResult {
   const draft = allowlistedDraftV14(raw);
-  const choice = buildV14Choice(draft, anchorDates);
+  const choice = buildV14Choice(draft, anchorDates, startFromAnchor);
   const firstKey = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
   const placed = placeDraftV14(draft, choice, today);

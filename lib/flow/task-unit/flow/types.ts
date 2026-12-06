@@ -79,7 +79,8 @@ export function isV14Draft(d:{anchors?:unknown;sections?:unknown;steps:readonly 
 export const V14_DRAFT_TEXT='이 초안은 새 보내기 화면에서 고칠 수 있어요';
 export type FlowPublicV14=FlowDraftV14 & {flowId:string;versionId:string;number:number;publishedAt:string};
 /** v1.4 take: a date per root milestone (null = 나중에 정하기; chained ones are counted) and the 묶음 left out. `years`
- *  (Codex next1 r1 FIX 3): the year picked in the preview for a 박힌 날짜 (its step id → year), in place of rule '라'. */
-export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[];years?:Record<string,number>};
+ *  (Codex next1 r1 FIX 3): the year picked in the preview for a 박힌 날짜 (its step id → year), in place of rule '라'.
+ *  `startFromAnchor` (next14 #6): step ids of due-only post-milestone periods ('B 뒤까지') started from their milestone. */
+export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[];years?:Record<string,number>;startFromAnchor?:string[]};
 export type ResolvedFlowStep={step:FlowStep;date:string|null;dueDate:string|null;done:boolean;wasPast:boolean};
 export type FlowSelection={steps:ResolvedFlowStep[];pastIds:string[];omitted:string[]};

@@ -18,6 +18,7 @@ import {
   buildPublicV14PlanText,
   buildPublicV14View,
   buildV14Choice,
+  defaultStartFromAnchor,
   initialAnchorDates,
   type PublicV14Input,
 } from '../../../../lib/flow/task-unit/flow/public-v14';
@@ -42,6 +43,8 @@ export type PublicV14PageProps = {
   today?: string;
   /** Optional device-local seed milestone dates (for tests or initial state; never stored). */
   initialDates?: Readonly<Record<string, string | null>>;
+  /** Optional device-local seed startFromAnchor step ids (for tests). */
+  initialStartFromAnchor?: readonly string[];
   /** Optional initial sheet state for deterministic SSR tests. */
   initialSheet?: PublicV14Sheet;
   /** Optional root milestone key whose date picker opens initially (for tests). */
@@ -75,9 +78,10 @@ export function buildV14ImportHandoff(
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
   folderName?: string,
+  startFromAnchor?: readonly string[],
 ): { flow: FlowPublicV14; choice: TakeChoiceV14; model: ImportPreviewModel } {
   const flow = toPreviewFlow(raw);
-  const choice = buildV14Choice(flow, anchorDates);
+  const choice = buildV14Choice(flow, anchorDates, startFromAnchor);
   const opened = fromFlowPublic(flow, choice, today, { folderName: folderName ?? flow.title });
   const read = rereadFlowPreview(flow, opened, today, {}, choice);
   return { flow, choice: read.choice, model: read.model };
@@ -116,6 +120,7 @@ export function PublicV14Page({
   config = null,
   today: initialToday,
   initialDates,
+  initialStartFromAnchor,
   initialSheet = 'none',
   initialEditingAnchor = null,
   copyText = defaultCopyText,
@@ -131,11 +136,22 @@ export function PublicV14Page({
   const [anchorDates, setAnchorDates] = useState<Record<string, string | null>>(() =>
     initialAnchorDates(previewFlow, initialDates),
   );
+  const [startFromAnchor, setStartFromAnchor] = useState<string[]>(() =>
+    initialStartFromAnchor ? [...initialStartFromAnchor] : defaultStartFromAnchor(previewFlow),
+  );
   const [editingAnchor, setEditingAnchor] = useState<string | null>(initialEditingAnchor);
   const [sheet, setSheet] = useState<PublicV14Sheet>(initialSheet);
   const [status, setStatus] = useState<string | null>(null);
   const [importModel, setImportModel] = useState<ImportPreviewModel | null>(() =>
-    initialSheet === 'import' ? buildV14ImportHandoff(previewFlow, initialAnchorDates(previewFlow, initialDates), initialToday || localToday()).model : null,
+    initialSheet === 'import'
+      ? buildV14ImportHandoff(
+          previewFlow,
+          initialAnchorDates(previewFlow, initialDates),
+          initialToday || localToday(),
+          undefined,
+          initialStartFromAnchor ?? defaultStartFromAnchor(previewFlow),
+        ).model
+      : null,
   );
   const [pendingChoice, setPendingChoice] = useState<TakeChoiceV14 | null>(null);
 
@@ -157,8 +173,8 @@ export function PublicV14Page({
     if (owner && sheet === 'login') setSheet('import');
   }, [owner, sheet]);
 
-  const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today), [previewFlow, anchorDates, today]);
-  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today), [previewFlow, anchorDates, today]);
+  const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, startFromAnchor), [previewFlow, anchorDates, today, startFromAnchor]);
+  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today, startFromAnchor), [previewFlow, anchorDates, today, startFromAnchor]);
   const planText = useMemo(() => buildPublicV14PlanText(previewFlow), [previewFlow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -170,8 +186,17 @@ export function PublicV14Page({
     setStatus(null);
   }
 
+  function setStepStartMode(stepId: string, mode: 'anchor' | 'import') {
+    setStartFromAnchor(prev => {
+      const has = prev.includes(stepId);
+      if (mode === 'anchor') return has ? prev : [...prev, stepId];
+      return has ? prev.filter(id => id !== stepId) : prev;
+    });
+    setStatus(null);
+  }
+
   function openImport() {
-    const handoff = buildV14ImportHandoff(previewFlow, anchorDates, today);
+    const handoff = buildV14ImportHandoff(previewFlow, anchorDates, today, undefined, startFromAnchor);
     setImportModel(handoff.model);
     setPendingChoice(handoff.choice);
     setSheet('import');
@@ -375,7 +400,11 @@ export function PublicV14Page({
                           ) : item.relativeLabel ? (
                             <>
                               <span className={s.tlRel}>{item.relativeLabel}</span>
-                              {item.waiting && <span className={s.tlTag}>나중에 정하기</span>}
+                              {item.waiting && (
+                                <span className={s.tlTag} data-v14-waiting-repeat={item.waitingRepeatLabel ? '' : undefined}>
+                                  {item.waitingRepeatLabel ?? '나중에 정하기'}
+                                </span>
+                              )}
                             </>
                           ) : (
                             <span className={s.tlTag}>날짜 없음</span>
@@ -385,6 +414,29 @@ export function PublicV14Page({
                         </p>
 
                         <h2 className={s.tlTitle}>{item.step.title}</h2>
+
+                        {item.dueStartOption && (
+                          <div className={s.msPicker} role="group" aria-label={`${item.step.title} 시작 기준`} data-v14-start-basis={item.step.id}>
+                            <button
+                              type="button"
+                              className={`${s.msClearBtn}${item.dueStartOption.mode === 'anchor' ? ` ${s.msClearBtnOn}` : ''}`}
+                              aria-pressed={item.dueStartOption.mode === 'anchor'}
+                              data-v14-start-anchor={item.step.id}
+                              onClick={() => setStepStartMode(item.step.id, 'anchor')}
+                            >
+                              {item.dueStartOption.anchorLabel}부터
+                            </button>
+                            <button
+                              type="button"
+                              className={`${s.msClearBtn}${item.dueStartOption.mode === 'import' ? ` ${s.msClearBtnOn}` : ''}`}
+                              aria-pressed={item.dueStartOption.mode === 'import'}
+                              data-v14-start-import={item.step.id}
+                              onClick={() => setStepStartMode(item.step.id, 'import')}
+                            >
+                              가져온 날부터
+                            </button>
+                          </div>
+                        )}
 
                         {item.repeatLabel && (
                           <p className={s.tlRepeat} data-v14-step-repeat="">

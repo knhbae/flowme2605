@@ -72,7 +72,7 @@ test('styles: ‹ › are 44px touch targets with existing tokens only; the date
   assert.match(step, /width: 44px; min-width: 44px; height: 44px; min-height: 44px;/);
   assert.match(step, /color: var\(--v4-ink2\)/);
   assert.match(rule('.dayStep:active {'), /background: var\(--v4-press\)/);
-  assert.match(rule('.todayNav:not([hidden]) {'), /gap: 0; flex: 0 1 auto; min-width: 0;/);
+  assert.match(rule('.todayNav:not([hidden]) {'), /gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0;/);
   assert.match(rule('.todayNav > :global([data-v4-phone-head-host]) {'), /min-width: 0;/);
   for (const sel of ['.todayNav', '.dayStep']) {
     const block = css.slice(css.indexOf(sel), css.indexOf('/* ----', css.indexOf(sel)));

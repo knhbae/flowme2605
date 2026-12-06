@@ -4,6 +4,7 @@ import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
 import type {FlowImport} from './api';
+import {planAnchorName} from './anchor-fixed';
 import {flowTaskUnit,offsetDate,stepDate,weekSpan} from './projection';
 import {readGoal} from '../model/task-extra';
 import type {TuGoal} from '../model/goal';
@@ -22,7 +23,7 @@ export type OriginStep=StepWords&Pick<FlowStep,'when'>&{dueOffset?:FlowStep['due
  * 만들기 on this device (authoring/plan-source planOrigin; the k-th task of a title is the k-th step of it). Their
  * words (설명, 주의, 완료 기준, 출처) go into the draft; a task's own memo never does (it is private).
  */
-export type FolderOrigin={anchor:'first'|'last';date:string|null;steps?:ReadonlyMap<string,OriginStep>;byTitle?:ReadonlyMap<string,readonly OriginStep[]>};
+export type FolderOrigin={anchor:'first'|'last';date:string|null;label?:string|null;steps?:ReadonlyMap<string,OriginStep>;byTitle?:ReadonlyMap<string,readonly OriginStep[]>};
 
 /** The Flow a folder was taken from (not undone): its anchor, date and the step behind each task and repeat. */
 export function importOrigin(imports:readonly FlowImport[],folderId:string):FolderOrigin|null{
@@ -31,7 +32,8 @@ export function importOrigin(imports:readonly FlowImport[],folderId:string):Fold
   const byStep=new Map(item.flow.steps.map(step=>[step.id,step]));
   const steps=new Map<string,OriginStep>();
   for(const link of item.items){const step=byStep.get(link.stepId);if(step&&!link.parentId)steps.set(link.id,step);}
-  return {anchor:item.flow.anchor,date:item.anchor,steps};
+  const label=planAnchorName(item.flow.planText);
+  return {anchor:item.flow.anchor,date:item.anchor,...(label?{label}:{}),steps};
 }
 
 function relative(unit:Item['unit'],base:string|null,day:string|null):FlowStep['when']{

@@ -356,7 +356,7 @@ test('Codex fix 2: 목록에서 보기 on a done block opens today’s 끝낸 �
   for (let i = 0; i < 70 && frames.length; i++) frames.shift()!();
   assert.equal(open, false);
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
-  assert.ok(src.includes('if (item.done) revealDoneRow(item.key, day === today);'));
+  assert.ok(src.includes("item.kind === 'task' ? { kind: 'task', id: item.task.id } : { kind: 'repeat', id: item.repeat.id, day }"));
 });
 
 test('Codex fix 3 (v5 r2: no circle): Enter / Space on the block opens its sheet, whose first row is 끝내기', () => {
@@ -499,11 +499,166 @@ test('v5 bottom space: the bar’s height (+8) goes under the grid while the 끝
   assert.equal(v5.bottomSpace([0]), 0);
   assert.equal(v5.bottomSpace([72, 48.4]), 80);
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
-  assert.ok(src.includes('style={barSpace ? { paddingBottom: `calc(80px + ${barSpace}px)` } : undefined}'));
+  assert.ok(src.includes('style={barCut ? { marginBottom: barCut } : undefined}'));
   const hook = fs.readFileSync(path.join(__dirname, 'bottom-space.ts'), 'utf8');
   assert.ok(hook.includes("'[data-v4-finish-bar], [data-v4-snack]'"));
   // The block's 끝내기 notice carries finish, so the 끝낸 일 바 may replace it.
   assert.ok(src.includes('...(res.finish ? { finish: res.finish } : {})'));
+});
+
+test('next14 #7: bottom-bar layout shrinks visible scroll area (0px overlap), scrolls clipped next block, and excludes top-docked / hidden bars', () => {
+  // 390x844 phone, 150% font: FinishBar top = 626, height = 150 -> topFromBottom = 218
+  const m150 = v5.measureBottomBarLayout([{ top: 626, height: 150 }], 844);
+  assert.deepEqual(m150, { space: 158, barTop: 626, topFromBottom: 218 });
+  // Top-docked write-sheet snackbar (top: 12, bottomAuto: true) and hidden save-sheet bar are excluded
+  const topOnly = v5.measureBottomBarLayout([
+    { top: 12, height: 52, bottomAuto: true },
+    { top: 680, height: 90, hidden: true },
+  ], 844);
+  assert.deepEqual(topOnly, { space: 0, barTop: null, topFromBottom: 0 });
+  // Upper-half bar without bottomAuto is also excluded
+  const upperHalf = v5.measureBottomBarLayout([{ top: 20, height: 50 }], 844);
+  assert.deepEqual(upperHalf, { space: 0, barTop: null, topFromBottom: 0 });
+
+  // Phone timetable rootBottom = 788, FinishBar top = 670 -> cut = 788 - 670 + 8 = 126 -> visible body bottom = 662 (0px overlap with bar at 670)
+  const cut = v5.timetableBarCut(788, 670, m150.space);
+  assert.equal(cut, 126);
+  const newBodyBottom = 788 - cut;
+  assert.ok(newBodyBottom <= 670, 'visible scroll viewport ends above FinishBar');
+
+  // 16:00 done (top 620..660), 16:30 next open block (top 660..706 -> overlapped bar by 36px before scroll)
+  const shift = v5.timetableScrollForClipped({
+    bodyTop: 140,
+    oldBottom: 788,
+    newBottom: newBodyBottom,
+    scrollTop: 400,
+    scrollHeight: 1520,
+    oldClientHeight: 648,
+    blocks: [
+      { top: 620, bottom: 660, done: true },
+      { top: 660, bottom: 706, done: false },
+    ],
+  });
+  assert.equal(shift, 44, 'scrolls just enough so 16:30 block bottom (706 - 44 = 662) sits above bar top (670) with 0px overlap');
+  assert.ok(706 - shift <= 670, 'after scroll, next block bottom <= bar top (0px overlap)');
+
+  // 23:30 last block when already scrolled to the bottom: scrolls by full delta
+  const bottomShift = v5.timetableScrollForClipped({
+    bodyTop: 140,
+    oldBottom: 788,
+    newBottom: 662,
+    scrollTop: 872,
+    scrollHeight: 1520,
+    oldClientHeight: 648,
+    blocks: [{ top: 740, bottom: 780, done: false }],
+  });
+  assert.equal(bottomShift, 126);
+
+  // No clipped block in the bottom band: does not jump scroll position
+  const noShift = v5.timetableScrollForClipped({
+    bodyTop: 140,
+    oldBottom: 788,
+    newBottom: 662,
+    scrollTop: 200,
+    scrollHeight: 1520,
+    oldClientHeight: 648,
+    blocks: [{ top: 200, bottom: 240, done: false }],
+  });
+  assert.equal(noShift, 0);
+});
+
+test('next14 #7: revealDoneRow waits out 3s settling, normalizes task/repeat targets (no blk|...), opens fold once without double-toggle, and cancels on undo', () => {
+  const { doneRevealKey, openDoneFoldOnce, cancelDoneReveal } = req('./done-reveal') as typeof import('./done-reveal');
+  assert.equal(doneRevealKey({ kind: 'task', id: 'task-42' }), 'task-42');
+  assert.equal(doneRevealKey({ kind: 'repeat', id: 'rep-9', day: DAY }), `rep|rep-9|${DAY}`);
+
+  // Same-frame double-click guard: two calls on the same collapsed button click only once
+  let clicks = 0;
+  const attrs = new Map<string, string>([['aria-expanded', 'false']]);
+  const btn = {
+    getAttribute: (k: string) => attrs.get(k) ?? null,
+    setAttribute: (k: string, v: string) => { attrs.set(k, v); },
+    removeAttribute: (k: string) => { attrs.delete(k); },
+    click: () => { clicks++; },
+  };
+  assert.equal(openDoneFoldOnce(btn), true);
+  assert.equal(openDoneFoldOnce(btn), false, 'second caller in same frame does not close the fold');
+  assert.equal(clicks, 1);
+
+  // 3-second settling flow: live row visible for 3 frames -> moves into collapsed done fold -> opens fold once -> highlights done row
+  const frames: (() => void)[] = [];
+  const visible = { getClientRects: () => [1] };
+  let phase: 'settling' | 'folded' | 'open' = 'settling';
+  let foldClicks = 0;
+  const liveHits: string[] = [];
+  const doneHits: string[] = [];
+  const liveRow = { ...visible, scrollIntoView: () => liveHits.push('scroll'), classList: { add: (c: string) => liveHits.push(c), remove: () => {} } };
+  const doneRow = { ...visible, scrollIntoView: () => doneHits.push('scroll'), classList: { add: (c: string) => doneHits.push(c), remove: () => {} } };
+  const toggleAttrs = new Map<string, string>([['aria-expanded', 'false']]);
+  const toggle = {
+    ...visible,
+    getAttribute: (k: string) => toggleAttrs.get(k) ?? null,
+    setAttribute: (k: string, v: string) => { toggleAttrs.set(k, v); },
+    removeAttribute: (k: string) => { toggleAttrs.delete(k); },
+    click: () => { foldClicks++; toggleAttrs.set('aria-expanded', 'true'); phase = 'open'; },
+  };
+  const root = {
+    querySelector: (sel: string) => {
+      if (sel === '[data-tu-line="task-1"]') return phase === 'settling' ? liveRow : null;
+      if (sel === '[data-v4-done-item="task-1"]') return phase === 'open' ? doneRow : null;
+      if (sel.startsWith('[data-v4-today-done-toggle]')) return phase === 'folded' ? toggle : null;
+      return null;
+    },
+  };
+  const doc = { querySelector: (sel: string) => (sel === '[data-tu-workspace]' ? root : null) } as unknown as Document;
+  let taskStatus: 'done' | 'open' = 'done';
+  const listeners = new Set<() => void>();
+  const mockStore = {
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); },
+    getTask: (id: string) => (id === 'task-1' ? ({ id: 'task-1', status: taskStatus, deleted_at: null } as TuTask) : undefined),
+    getOccurrences: () => [],
+  };
+  revealDoneRow({ kind: 'task', id: 'task-1' }, true, doc, cb => frames.push(cb), 'hl', { store: mockStore });
+  // Frame 1 & 2: still settling -> live row highlighted, watcher stays alive
+  frames.shift()!();
+  assert.deepEqual(liveHits, ['scroll', 'hl']);
+  assert.equal(foldClicks, 0);
+  assert.equal(frames.length, 1, 'watcher keeps running while settling');
+  // Now row settles into collapsed fold
+  phase = 'folded';
+  frames.shift()!();
+  assert.equal(foldClicks, 1, 'fold opened once after settling');
+  // Next frame: done row is visible -> scrolled and highlighted
+  frames.shift()!();
+  assert.deepEqual(doneHits, ['scroll', 'hl']);
+  assert.equal(frames.length, 0, 'watcher finishes after revealing done row');
+
+  // Undo while waiting cancels the reveal without opening the fold
+  phase = 'settling';
+  foldClicks = 0;
+  toggleAttrs.set('aria-expanded', 'false');
+  toggleAttrs.delete('data-v4-done-opening');
+  revealDoneRow({ kind: 'task', id: 'task-1' }, true, doc, cb => frames.push(cb), 'hl', { store: mockStore });
+  frames.shift()!();
+  taskStatus = 'open';
+  listeners.forEach(fn => fn());
+  phase = 'folded';
+  while (frames.length) frames.shift()!();
+  assert.equal(foldClicks, 0, 'undo cancelled pending reveal before fold opened');
+  cancelDoneReveal();
+});
+
+test('next14 #8: phone + FAB lifts above bottom snackbar via --v4-fab-bar-top and D4Snackbar drives it lazily', () => {
+  // 1-line and 2-line bottom snackbars produce lift > 72px; top-docked snackbar produces 0
+  const oneLine = v5.measureBottomBarLayout([{ top: 720, height: 56 }], 844);
+  assert.equal(oneLine.topFromBottom, 124);
+  const twoLine = v5.measureBottomBarLayout([{ top: 684, height: 92 }], 844);
+  assert.equal(twoLine.topFromBottom, 160);
+  const snackSrc = fs.readFileSync(path.join(__dirname, 'D4Snackbar.tsx'), 'utf8');
+  assert.ok(snackSrc.includes('useFabBarLift(Boolean(shown || bar))'));
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  assert.ok(css.includes('bottom: max(calc(72px + env(safe-area-inset-bottom)), var(--v4-fab-bar-top, 0px))'));
+  assert.ok(css.includes('.root:has(textarea:focus, input:focus) .fab5 { display: none; }'), 'keyboard still hides + FAB');
 });
 
 // The user (12/1): tasks with a progress record, tasks continued from another day and 하는 중 tasks sometimes missed the timetable.

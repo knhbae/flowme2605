@@ -115,3 +115,88 @@ export function bottomSpace(heights: readonly number[]): number {
   const h = Math.max(0, ...heights);
   return h > 0 ? Math.ceil(h) + 8 : 0;
 }
+
+export type BottomBarBox = {
+  /** Viewport top of the bar (getBoundingClientRect().top). */
+  top: number;
+  /** Visual height of the bar (rect.height or offsetHeight). */
+  height: number;
+  /** True when computed bottom is 'auto' (bar was moved to the top, e.g. write sheet open). */
+  bottomAuto?: boolean;
+  /** True when hidden (visibility: hidden or display: none). */
+  hidden?: boolean;
+};
+
+export type BottomBarMetrics = {
+  /** Tallest active bottom bar + 8px (legacy bottomSpace contract). */
+  space: number;
+  /** Smallest viewport top among active bottom-docked bars (null when none or no geometry). */
+  barTop: number | null;
+  /** Distance from the viewport bottom to the top edge of the highest active bottom bar. */
+  topFromBottom: number;
+};
+
+/**
+ * next14 #7 & #8: measures active bottom-docked bars (FinishBar / D4Snackbar), excluding hidden bars and bars
+ * docked at the top of the screen (e.g. write-sheet snackbar with top: 12px; bottom: auto).
+ */
+export function measureBottomBarLayout(bars: readonly BottomBarBox[], viewportHeight: number): BottomBarMetrics {
+  const heights: number[] = [];
+  let minTop = Infinity;
+  for (const b of bars) {
+    if (b.hidden || b.bottomAuto || b.height <= 0) continue;
+    const hasGeo = viewportHeight > 0 && Number.isFinite(b.top) && (b.top > 0 || b.height > 0);
+    // Exclude bars docked in the upper half of the viewport (top-positioned notices).
+    if (hasGeo && b.top >= 0 && b.top + b.height / 2 < viewportHeight / 2) continue;
+    heights.push(b.height);
+    if (viewportHeight > 0 && Number.isFinite(b.top) && b.top > 0 && b.top < minTop) minTop = b.top;
+  }
+  const space = bottomSpace(heights);
+  const barTop = Number.isFinite(minTop) ? minTop : null;
+  const topFromBottom = barTop !== null && viewportHeight > 0 ? Math.ceil(Math.max(0, viewportHeight - barTop)) : 0;
+  return { space, barTop, topFromBottom };
+}
+
+/**
+ * next14 #7: how many pixels to shrink the phone timetable's visible scroll viewport from the bottom so the
+ * exposed grid never extends behind the finish bar or bottom snackbar (0px overlap).
+ */
+export function timetableBarCut(rootBottom: number, barTop: number | null, fallbackSpace: number, gap = 8): number {
+  if (barTop !== null && rootBottom > 0) return Math.max(0, Math.ceil(rootBottom - barTop + gap));
+  return fallbackSpace;
+}
+
+export type TimetableBlockRect = { top: number; bottom: number; done: boolean };
+
+/**
+ * next14 #7: minimum scroll delta when the timetable viewport shrinks by a bottom bar, keeping the last block
+ * anchored if already at the bottom or scrolling just enough so a previously visible next block isn't clipped.
+ */
+export function timetableScrollForClipped(params: {
+  bodyTop: number;
+  oldBottom: number;
+  newBottom: number;
+  scrollTop: number;
+  scrollHeight: number;
+  oldClientHeight: number;
+  blocks: readonly TimetableBlockRect[];
+}): number {
+  const { bodyTop, oldBottom, newBottom, scrollTop, scrollHeight, oldClientHeight, blocks } = params;
+  const delta = oldBottom - newBottom;
+  if (delta <= 0) return 0;
+  if (scrollHeight - scrollTop - oldClientHeight <= 4) return Math.ceil(delta);
+  const clipped = blocks.filter(b => b.bottom > bodyTop && b.top < oldBottom && b.bottom > newBottom);
+  if (!clipped.length) return 0;
+  const open = clipped.filter(b => !b.done);
+  const pool = open.length ? open : clipped;
+  const fullyVisibleBefore = pool.filter(b => b.bottom <= oldBottom + 2);
+  let target: TimetableBlockRect;
+  if (fullyVisibleBefore.length) {
+    target = fullyVisibleBefore.reduce((a, b) => (b.bottom > a.bottom ? b : a));
+  } else {
+    target = pool.reduce((a, b) => (b.top < a.top ? b : a));
+  }
+  const need = Math.min(delta, target.bottom - newBottom);
+  const maxWithoutHidingTop = Math.max(0, target.top - bodyTop);
+  return Math.max(0, Math.ceil(Math.min(need, maxWithoutHidingTop)));
+}

@@ -726,7 +726,7 @@
 .ttHead { flex: 1; min-width: 0; display: flex; align-items: center; }
 .ttSeg { flex: none; display: flex; padding: 2px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); }
 /* Accessibility (Batch 6): 44px touch height while keeping the visual pill compact via transparent border + padding-box. */
-.root .ttSeg > button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; font-size: 13px; color: var(--v4-ink2); }
+.root .ttSeg > button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }
 .root .ttSeg > button[aria-pressed="true"] { background: var(--v4-sheet); background-clip: padding-box; color: var(--v4-accd); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 /* 오늘 화면 정리 2 — D5 (mockup s5a–s5b): while a line is lifted, [시간표] and the bottom band take it; resting 0.5 s fills them. */
 .root .ttSeg > button[data-tu-dwell] { color: var(--v4-flow-ink); font-weight: 600; box-shadow: inset 0 0 0 2px var(--v4-flow); }
@@ -969,20 +969,21 @@
 .root .lateChip[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--v4-late); }
 .root .more { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;
   font-size: 20px; line-height: 1; color: var(--v4-ink2); }
-.dhead5 { flex-wrap: nowrap; gap: 8px; height: 48px; min-height: 48px; max-height: 48px; padding: 0 16px 0 4px; box-sizing: border-box; }
+/* next14 #9: keep one line at 100%, wrap [목록 | 시간표] intact to row 2 at 150% font so the date never truncates. */
+.dhead5 { flex-wrap: wrap; gap: 4px 8px; height: auto; min-height: 48px; max-height: none; padding: 2px 16px 2px 4px; box-sizing: border-box; }
 .dhead5 > .phoneHeadHost { flex: 0 1 auto; min-width: 0; }
-.dhead5 > .ttHead:not([hidden]) { flex: 1; }
+.dhead5 > .ttHead:not([hidden]) { flex: 0 0 auto; max-width: 100%; }
 .dhead5 > .ttSeg { margin-inline-start: auto; }
-.phoneTop5 { height: 48px; min-height: 48px; max-height: 48px; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
-.root .phoneTop5 .phoneDateHead { height: 44px; min-height: 44px; max-height: 44px; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
-.phoneTop5 .phoneDateHead b { font-size: 18px; line-height: 26px; font-weight: 700; }
+.phoneTop5 { height: auto; min-height: 48px; max-height: none; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
+.root .phoneTop5 .phoneDateHead { height: auto; min-height: 44px; max-height: none; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
+.phoneTop5 .phoneDateHead b { font-size: 18px; line-height: 1.4; font-weight: 700; }
 .doneCnt { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--v4-ink2); }
 .doneCnt svg { width: 14px; height: 14px; fill: none; stroke: var(--v4-flow); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .doneCnt .bump { display: inline-block; animation: v5bump .45s ease-out; }
 @keyframes v5bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); color: var(--v4-flow); } 100% { transform: scale(1); } }
-.dayNav { display: flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 0; }
+.dayNav { display: flex; align-items: center; gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0; }
 .root .dayNav > button { min-width: 44px; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); }
-.dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--v4-ink); }
+.dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 1.4; font-weight: 700; color: var(--v4-ink); }
 .dayScreen { padding-bottom: 96px; }
 .dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: 88px; }
 .dayGo { margin-inline-start: auto; padding-inline-start: 8px; font-size: 18px; color: var(--v4-ink3); }
@@ -992,9 +993,9 @@
 .ogHead { display: flex; align-items: center; gap: 4px; }
 .ogHead svg { width: 16px; height: 16px; fill: none; stroke: var(--v4-flow); stroke-width: 2; }
 .ogHead b { font-weight: 600; }
-.root .fab5 { position: fixed; right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 6; display: grid; place-items: center;
+.root .fab5 { position: fixed; right: 16px; bottom: max(calc(72px + env(safe-area-inset-bottom)), var(--v4-fab-bar-top, 0px)); z-index: 6; display: grid; place-items: center;
   width: 56px; height: 56px; min-height: 56px; padding: 0; border: 0; border-radius: 999px; background: var(--v4-acc); color: var(--v4-onacc);
-  box-shadow: 0 8px 24px var(--v4-shadow); }
+  box-shadow: 0 8px 24px var(--v4-shadow); transition: bottom .18s ease; }
 .fab5 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; }
 .root .fab5:disabled { opacity: .45; }
 /* The keyboard is up while a line is written: + steps aside (부품 규칙 5). */
@@ -1006,6 +1007,7 @@
 @keyframes v5pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 var(--v4-flow-bg); } 45% { transform: scale(1.18); } 100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; } }
 @media (prefers-reduced-motion: reduce) {
   .root :global(button[data-v4-pop]), .doneCnt .bump { animation: none; }
+  .root .fab5 { transition: none; }
 }
 
 /* ---- today2 D6a: 지난 날 [모두 | 끝낸 것만] + [폴더 ▾] ---- */

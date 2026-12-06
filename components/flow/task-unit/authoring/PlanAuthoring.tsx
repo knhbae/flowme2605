@@ -22,6 +22,7 @@ import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/auth
 import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import { mergeMyFlows, selectCatalogView, type MyFlowItem } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
+import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { isV14Draft, V14_DRAFT_TEXT, type FlowDraft, type FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -339,9 +340,11 @@ export default function PlanAuthoring({
       const omitted = new Set(Object.entries(request.choice.past).filter(([, c]) => c.action === 'omit').map(([id]) => id));
       const went = request.draft.steps.filter((st) => request.choice.selected.includes(st.id) && !omitted.has(st.id));
       // 12/1 flow-dates: how the plan counts its dates and each step's timing and words, for a later 'Flow로 만들기'.
+      const anchorLabel = planAnchorName(source.text);
       sources.keep({ v: 1, folderId: result.folderId, text: source.text, anchorDate: request.choice.anchor, on: [...source.on], picks: { ...source.picks },
         from: example?.id ?? null, cat: example?.cat ?? null, left: example ? leftNote(example.check) : '',
         titles: went.map((st) => st.title), at: Date.now(), anchor: request.draft.anchor,
+        ...(anchorLabel ? { anchorLabel } : {}),
         steps: went.map((st) => ({ when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
           dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null })) });
       setToast(null);

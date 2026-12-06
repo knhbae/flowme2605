@@ -13,6 +13,7 @@ import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { RecordNote } from '../../../../lib/flow/task-unit/model/stage3';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
@@ -40,6 +41,7 @@ import {
   readTaskChecks,
   readTaskSection,
   resolveLinkedDate,
+  resolvePastTaskDoneNote,
   summarizeMilestones,
   type V14BundleRemovePlan,
   type V14MilestoneMovePlan,
@@ -57,6 +59,10 @@ const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 export type FolderV14ViewMode = 'date' | 'section';
 
 export { archiveFolderOp, isFolderArchived } from './folder-archive';
+
+const EMPTY_RECORD_NOTES: readonly RecordNote[] = [];
+const NOOP_UNSUB = () => {};
+const NOOP_SUBSCRIBE = () => NOOP_UNSUB;
 
 function iGa(word: string): '이' | '가' {
   return eulReul(word) === '을' ? '이' : '가';
@@ -641,6 +647,7 @@ export function FolderV2Detail({
   onOpenTask,
   onReopen,
   onOpenFolder,
+  initialPastOpen = false,
 }: {
   folder: TuFolder;
   store: TuStore;
@@ -663,10 +670,16 @@ export function FolderV2Detail({
   onReopen?: () => void;
   /** Flow 보내기 F3: opens the folder '이 Flow로 새 폴더 만들기' just made. */
   onOpenFolder?: (id: string) => void;
+  /** Optional initial expanded state of '지난 일' (used by deterministic SSR tests). */
+  initialPastOpen?: boolean;
 }) {
   const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const getRecordNotes = () => store.getRecordNotes?.() ?? EMPTY_RECORD_NOTES;
+  const getSaveStatus = () => store.getStatus?.() ?? null;
+  const recordNotes = useSyncExternalStore(store.subscribe, getRecordNotes, getRecordNotes);
+  const saveStatus = useSyncExternalStore(store.subscribeStatus ?? NOOP_SUBSCRIBE, getSaveStatus, getSaveStatus);
 
   const folderTasks = useMemo(
     () => tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id),
@@ -723,7 +736,26 @@ export function FolderV2Detail({
   }, [run]);
 
   // UI states
-  const [pastOpen, setPastOpen] = useState(false);
+  const [pastOpen, setPastOpen] = useState(initialPastOpen);
+  const [expandedPastMemos, setExpandedPastMemos] = useState<ReadonlySet<string>>(() => new Set());
+  // next14 #10: only look up saved completion memos when '지난 일' is actually expanded.
+  const pastDoneNotes = useMemo(() => {
+    if (!pastOpen || pastFold.tasks.length === 0) return new Map<string, string>();
+    const map = new Map<string, string>();
+    for (const t of pastFold.tasks) {
+      const note = resolvePastTaskDoneNote(store, t);
+      if (note) map.set(t.id, note);
+    }
+    return map;
+    // recordNotes & saveStatus trigger refresh when notes save/delete/confirm on the server.
+  }, [pastOpen, pastFold.tasks, store, recordNotes, saveStatus]);
+  const togglePastMemo = (id: string) => {
+    setExpandedPastMemos(old => {
+      const next = new Set(old);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  };
   const [collapsedBundles, setCollapsedBundles] = useState<ReadonlySet<string>>(() => new Set());
   const [openRepeatFolds, setOpenRepeatFolds] = useState<ReadonlySet<string>>(() => new Set());
   const [dateSheetMsId, setDateSheetMsId] = useState<string | null>(null);
@@ -812,6 +844,35 @@ export function FolderV2Detail({
     //    the store's link rule (compute/linked-dates linkRuleOps, run in every commit) writes them, keeping each one's unit
     //    (week/month rows stay on their period) and link. plan.movedTasks is what it will write (linkedDateChanges), for the
     //    toast; one undo by firstOpId puts all of it back.
+    // 3. next14 #6: materialize any waiting repeats linked to this milestone into one repeat series each (idempotent).
+    if (nextDate && isTuDate(nextDate)) {
+      const hasCandidate = folderTasks.some(t => !t.deleted_at && t.status === 'open' && t.do_date === null);
+      if (hasCandidate) {
+        try {
+          const wr = await import('../../../../lib/flow/task-unit/flow/waiting-repeats');
+          const stored = store.deviceId && typeof window !== 'undefined'
+            ? wr.waitingRepeatBox(window.localStorage, store.deviceId).get(folder.id)
+            : [];
+          const fromRun = run ? wr.waitingRepeatsFromImports([run], folder.id, folderTasks) : [];
+          const defs = wr.mergeWaitingRepeats(stored, fromRun);
+          if (defs.length) {
+            const promoted = wr.promoteWaitingRepeatsOps({
+              folderId: folder.id,
+              milestoneId,
+              milestoneDate: nextDate,
+              tasks,
+              repeats,
+              defs,
+              today,
+              at,
+            });
+            ops.push(...promoted.ops);
+          }
+        } catch {
+          /* waiting-repeats optional */
+        }
+      }
+    }
 
     if (!ops.length) return;
     try {
@@ -1149,9 +1210,10 @@ export function FolderV2Detail({
     );
   }
 
-  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null } = {}) {
+  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
     const isFresh = freshMovedIds.has(task.id);
     const isDone = task.status === 'done', flag = milestoneFlag(task);
+    const memoOpen = expandedPastMemos.has(task.id);
     return (
       <div
         key={task.id}
@@ -1196,6 +1258,17 @@ export function FolderV2Detail({
             </div>
           )}
         </button>
+        {opts.doneNote && (
+          <button
+            type="button"
+            className={s.rowMemo + (memoOpen ? ' ' + s.rowMemoOpen : '')}
+            data-v14-past-memo={task.id}
+            aria-expanded={memoOpen}
+            onClick={() => togglePastMemo(task.id)}
+          >
+            <span className={s.rowMemoText}>{opts.doneNote}</span>
+          </button>
+        )}
         <button
           type="button"
           className={s.rowDots}
@@ -1455,6 +1528,7 @@ export function FolderV2Detail({
                 pastFold.tasks.map(t =>
                   renderTaskRow(t, {
                     dateLabel: t.done_on ? `끝냄 · ${formatV14ShortDay(t.done_on)}` : '끝냄',
+                    doneNote: pastDoneNotes.get(t.id) ?? null,
                   }),
                 )}
             </>

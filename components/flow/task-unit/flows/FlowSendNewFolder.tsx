@@ -12,8 +12,10 @@ import '../import/import-v14.css';
 import { FlowImportSheet } from '../import/FlowImportSheet';
 import { fromFlowPublic, rereadFlowPreview, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
+import { isPostMilestoneDueOnly } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
 import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
+import { waitingRepeatBox } from '../../../../lib/flow/task-unit/flow/waiting-repeats';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 
@@ -35,7 +37,15 @@ export function previewFlowOf(draft: FlowDraftV14): FlowPublicV14 {
 }
 /** Every step taken; every 이정표 '나중에 정하기' until a date is chosen in the sheet. */
 export function firstChoice(draft: FlowDraftV14): TakeChoiceV14 {
-  return { anchor: null, selected: draft.steps.map(s => s.id), past: {} };
+  const startFromAnchor = draft.anchors?.length
+    ? draft.steps.filter(s => isPostMilestoneDueOnly(s)).map(s => s.id)
+    : [];
+  return {
+    anchor: null,
+    selected: draft.steps.map(s => s.id),
+    past: {},
+    ...(startFromAnchor.length ? { startFromAnchor } : {}),
+  };
 }
 /** The preview model the sheet opens with (folder name: the Flow's title, made unique among my folders). */
 export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string): ImportPreviewModel {
@@ -70,6 +80,9 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, say =
     try {
       const { ops, ...result } = newFolderOps(store, draft, final, today);
       await store.commitOps(ops);
+      if (result.waitingRepeats?.length && store.deviceId && typeof window !== 'undefined') {
+        try { waitingRepeatBox(window.localStorage, store.deviceId).keep(result.folderId, result.waitingRepeats); } catch { /* storage unavailable */ }
+      }
       const folderName = final.folder.name.trim();
       onCreated({ ...result, folderName });
       snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId } });

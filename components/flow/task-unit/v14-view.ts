@@ -10,6 +10,8 @@ import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/toda
 import { goalKind } from '../../../lib/flow/task-unit/model/goal';
 import { newOpId } from '../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../lib/flow/task-unit/model/ops';
+import { noteAt, noteFields } from '../../../lib/flow/task-unit/model/record-extra';
+import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
 import {
   applyGap as countGap, BASE_DEPTH_LIMIT, baseRefusal, isMilestone, readBase, readChecks, readDueBase, readSection,
   TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
@@ -1258,6 +1260,32 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
     pastFold: { count: doneTasks.length, subtitle, tasks: doneTasks },
     groups,
   };
+}
+
+export type PastDoneNoteStore = Pick<TuStore, 'getRecordNotes' | 'getDayRecords'> &
+  Partial<Pick<TuStore, 'getSavedNote'>>;
+
+/**
+ * next14 #10: resolves the confirmed saved completion memo for a completed task on its exact `done_on` date.
+ * Reuses `store.getSavedNote` (confirmed server rows + `noteFields` merge rules for independent notes, legacy
+ * day-record notes, and deletion markers, ignoring held-only drafts and other-day progress notes).
+ */
+export function resolvePastTaskDoneNote(
+  store: PastDoneNoteStore,
+  task: Pick<TuTask, 'id' | 'done_on'>,
+): string | null {
+  const day = task.done_on;
+  if (!day || !isTuDate(day)) return null;
+  let text = '';
+  if (typeof store.getSavedNote === 'function') {
+    text = store.getSavedNote('task', task.id, day).text;
+  } else {
+    const note = noteAt(store.getRecordNotes(), 'task', task.id, day);
+    const rec = store.getDayRecords(task.id).find(r => !r.deleted_at && r.day === day);
+    text = noteFields(note, rec?.ext).note ?? '';
+  }
+  const trimmed = text.trim();
+  return trimmed || null;
 }
 
 export function buildOwnValuesPatch(

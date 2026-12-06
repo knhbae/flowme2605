@@ -179,14 +179,15 @@ export function lenientPublicV14(x:unknown):FlowPublicV14|null{
 /** A v1.4 take choice on its own: up to 3 milestone dates (null = 나중에 정하기) and the 묶음 left out. */
 export function validTakeChoiceV14(x:unknown):x is TakeChoiceV14{
   if(!obj(x))return false;
-  const {anchors,sections,years,...rest}=x;
+  const {anchors,sections,years,startFromAnchor,...rest}=x;
   return choice(rest)
     &&(anchors===undefined||obj(anchors)&&Object.keys(anchors).length>=1&&Object.keys(anchors).length<=FLOW_V14_LIMITS.anchors
       &&Object.entries(anchors).every(([k,v])=>id(k)&&(v===null||isTuDate(v))))
     &&(sections===undefined||Array.isArray(sections)&&sections.length<=FLOW_V14_LIMITS.sections&&sections.every(id)&&unique(sections))
     // a 박힌 날짜's year picked in the preview (Codex next1 r1 FIX 3): step id → a year the app's dates reach
     &&(years===undefined||obj(years)&&Object.keys(years).length>=1&&Object.keys(years).length<=FLOW_V14_LIMITS.steps
-      &&Object.entries(years).every(([k,v])=>id(k)&&integer(v,1900,2200)));
+      &&Object.entries(years).every(([k,v])=>id(k)&&integer(v,1900,2200)))
+    &&(startFromAnchor===undefined||Array.isArray(startFromAnchor)&&startFromAnchor.length<=FLOW_V14_LIMITS.steps&&startFromAnchor.every(id)&&unique(startFromAnchor));
 }
 /**
  * The choice against the version it takes: a date (or null) for every root milestone and none for a chained one (counted
@@ -199,7 +200,10 @@ export function choiceFitsDraft(c:TakeChoiceV14,d:FlowDraftV14):boolean{
   const sectionKeys=new Set((d.sections??[]).map(s=>s.key));
   // a year only for a step of the version with a 박힌 날짜
   const fixed=new Set(d.steps.filter(s=>s.when.unit==='fixed').map(s=>s.id));
-  return (c.sections??[]).every(k=>sectionKeys.has(k))&&Object.keys(c.years??{}).every(k=>fixed.has(k));
+  const dueOnly=new Set(d.steps.filter(s=>s.when.unit==='none'&&!s.repeat&&!s.dueDate&&s.dueOffset!==null
+    &&(typeof s.dueOffset==='number'?s.dueOffset>0:s.dueOffset.months>0||s.dueOffset.months===0&&s.dueOffset.days>0)).map(s=>s.id));
+  return (c.sections??[]).every(k=>sectionKeys.has(k))&&Object.keys(c.years??{}).every(k=>fixed.has(k))
+    &&(c.startFromAnchor??[]).every(k=>dueOnly.has(k));
 }
 /** flow-import-v1: past-step choices sent with the first date of an undated import (step id → choice). */
 function pastMap(x:unknown):boolean{
