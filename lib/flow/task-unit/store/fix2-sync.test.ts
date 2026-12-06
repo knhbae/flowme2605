@@ -312,12 +312,14 @@ test('held note lock: (1) offline compare-save refuses discardHeld and keeps out
     const held1=store.getHeld().find(h=>h.ops[0]?.opId===op1.opId);
     assert.ok(held1);
     assert.equal(store.heldNoteState?.(held1.cmdId),null);
+    assert.equal((await store.readHeldNoteForReview?.(held1.cmdId))?.cmdId,held1.cmdId);
     let statusNotified=0;
     const unsub=store.subscribeStatus(()=>{statusNotified++;});
     online=false;
     await store.resolveHeldNote(held1.cmdId,{expected:null,text:'비교해서 고친 글',confirmed:false});
     assert.ok(statusNotified>0,'subscribeStatus fires when a held card locks even though status stays failed');
     assert.equal(store.heldNoteState?.(held1.cmdId),'waiting');
+    assert.equal(await store.readHeldNoteForReview?.(held1.cmdId),null);
     await assert.rejects(store.discardHeld(held1.cmdId),/pending-note/);
     assert.equal(store.getHeld().length,1,'held card stays intact while compare-save is queued');
     assert.equal((await database.read()).outbox.size,1,'outbox keeps the 1 compare-save command');
@@ -328,6 +330,7 @@ test('held note lock: (1) offline compare-save refuses discardHeld and keeps out
     assert.equal(store.getHeld().length,0);
     assert.equal((await database.read()).outbox.size,0);
     assert.equal(store.heldNoteState?.(held1.cmdId),null);
+    assert.equal(await store.readHeldNoteForReview?.(held1.cmdId),null);
     assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t1)?.fields.note,'비교해서 고친 글');
 
     // (1b) After stop cleared by retrySync, offline overwrite still locks across reload, refuses discardHeld, and reconnect flush saves it once.

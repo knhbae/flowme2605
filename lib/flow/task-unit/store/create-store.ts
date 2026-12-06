@@ -502,6 +502,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     heldNoteState(cmdId):TuHeldNoteState{
       return hasPendingHeldNote(snapshot,cmdId) ? heldNoteMode() : null;
     },
+    async readHeldNoteForReview(cmdId){
+      const current=await database.read();
+      if(!writable() || current.meta.state!=='moved' || hasPendingHeldNote(current,cmdId))return null;
+      return current.held.get(cmdId)??null;
+    },
     sendState(ids):TuSendState{
       if(!options.transport)return 'sent';
       const set=new Set(ids);

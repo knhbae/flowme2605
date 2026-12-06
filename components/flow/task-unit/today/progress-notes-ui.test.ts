@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import {withHeldNoteLock} from './held-note-edit-access';
 import type { RecordView } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -467,6 +468,28 @@ test('the record notice names each confirmed half and waits while either receipt
   assert.equal(recordReceiptText(parts,['kept-other','applied'],true),'메모를 되돌리지 못했어요. 수치를 되돌렸어요');
   assert.equal(recordReceiptText(parts,['applied','rejected'],true),'메모를 되돌렸어요. 수치를 되돌리지 못했어요');
   assert.equal(recordReceiptText(parts,['kept-other','applied'],false),'메모를 저장하지 못했어요. 수치를 저장했어요');
+});
+
+test('another card editor owns the lock: re-enable after release without replaying edit or discard', async () => {
+  const control = new AbortController();
+  const busy: boolean[] = [];
+  let ran = 0;
+  let release!: () => void;
+  const closed = new Promise<void>(resolve => { release = resolve; });
+  const locks = {async request(name: string, options: LockOptions, work: LockGrantedCallback) {
+    assert.equal(name, 'flowme-tu-held-note-one');
+    if (options.ifAvailable) return work(null);
+    assert.equal(options.mode, 'shared');
+    assert.equal(options.signal, control.signal);
+    await closed;
+    return work({name, mode: 'shared'});
+  }} as LockManager;
+  const attempt = withHeldNoteLock(locks, 'one', control.signal, value => busy.push(value), async () => { ran++; });
+  assert.deepEqual(busy, [true]);
+  release();
+  await attempt;
+  assert.deepEqual(busy, [true, false]);
+  assert.equal(ran, 0);
 });
 
 test('next14 r2: HeldNoteRecovery locks compare-saved cards while pending (online vs offline/stopped) and hides edit/discard/overwrite buttons', () => {

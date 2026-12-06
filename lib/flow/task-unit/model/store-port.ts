@@ -73,6 +73,8 @@ export interface TuStore {
   getHeld(): readonly TuHeldCommand[];
   /** Whether a held note card already has a queued compare-save awaiting server receipt. subscribeStatus covers changes. */
   heldNoteState?(cmdId: string): TuHeldNoteState;
+  /** Recheck the durable card after acquiring its editor lock, even if the other tab's notification is still in flight. */
+  readHeldNoteForReview?(cmdId: string): Promise<TuHeldCommand | null>;
   /** 'queued' when this op id is durably in the local queue or held list, 'pending' while its local commit is still in flight. */
   localOpState?(opId: string): 'queued' | 'pending' | null;
   /** 저장 믿음 (12/1): where this device's changes to these rows stand on the way to the server. 'sending' while one is
