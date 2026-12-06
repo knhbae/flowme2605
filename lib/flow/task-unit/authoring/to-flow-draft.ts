@@ -10,8 +10,8 @@
  * Mapping (each choice listed in `lossy` when it is not exact):
  * - 정해진 날 plan → anchor 'last' at the plan's date ('first' when every step is on or after it, 12/1: 아이 생일); 반복 plan →
  *   'first' at its start day; 순서만 → no date (anchor null);
- *   매년 → 'first' at the coming occurrence of the earliest task; flow-a1 #2 (12/7): each of its tasks is a yearly repeat
- *   on its first day (매년 5월 → every 5월 1일, "5월 중" in its words), no longer this year's only.
+ *   매년 달력 → 'first' at the earliest coming task. An explicit annual month and day repeats. A month or range
+ *   stays a single window because a yearly rule fixes the day for everyone who takes the link.
  * - "N개월 뒤/전" on a task, or a "N개월 뒤" phase → {monthday, N} (the plan date's own day N months on, 12/1);
  * - one day → {day, offset}; a span → its first day with the last day as the due date (12/1 r5: a span that happens to be a
  *   Monday–Sunday week or a whole month from this date is still days, since from another date it is not; a whole month
@@ -178,24 +178,29 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
     for (let i = notes.length - 1; i >= 0; i--) if (/^(?:시각|알림): /.test(notes[i])) notes.splice(i, 1);
   }
   if (base) {
-    if (view.kind === 'calendar' && (w.kind === 'day' || w.kind === 'range')) {
-      // flow-a1 #2 (12/7): a 매년 달력 task is a yearly repeat on its first day, from the coming one: 매년 11월 20일 → that day;
-      // a month or months (5월 · 7~8월) → the 1st of the first month, with "5월 중" / "7~8월 중" in its words for the rest. A
-      // month already under way (11월 on 11/24) starts that day, so this year's still comes (then every 11/24).
-      const today = view.today;
-      const first = w.kind === 'day' ? w.date : today && w.start < today && today <= w.end ? today : w.start;
-      when = { unit: 'day', offset: daysBetween(base, first) };
-      repeat = { rule: { freq: 'yearly', month: Number(first.slice(5, 7)), month_day: Number(first.slice(8, 10)) }, untilOffset: null, count: null };
-      if (w.kind === 'range' && w.start !== w.end) {
-        const words = monthWords(w.start, w.end) + ' 중';
-        notes.push(words);
-        shared.push(words);
-        lossy.push(`"${title}": 매년 ${Number(first.slice(5, 7))}월 ${Number(first.slice(8, 10))}일에 반복 (${words}은 설명으로)`);
-      }
+    const timing = view.kind === 'calendar'
+      ? source?.timing ?? (phase && view.doc.phases.find((p) => p.id === phase.id)?.timing)
+      : null;
+    const annual = timing?.kind === 'calendar-month' && (timing.yearly || /^(?:매년|해마다|매해)$/.test(t.repeatValue?.trim() ?? '')) ? timing : null;
+    if (annual?.day !== undefined
+        && (w.kind === 'day' || w.kind === 'range')) {
+      const date = w.kind === 'day' ? w.date : w.start;
+      when = { unit: 'day', offset: daysBetween(base, date) };
+      repeat = { rule: { freq: 'yearly', month: annual.startMonth, month_day: annual.day }, untilOffset: null, count: null };
     } else if (w.kind === 'day') when = { unit: 'day', offset: daysBetween(base, w.date) };
     else if (w.kind === 'range') {
-      when = { unit: 'day', offset: daysBetween(base, w.start) };
-      if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
+      if (view.kind === 'calendar' && isWholeMonth(w.start, w.end)) {
+        when = { unit: 'month', offset: monthOffsetOf(base, w.start, true).months };
+      } else {
+        when = { unit: 'day', offset: daysBetween(base, w.start) };
+        if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
+      }
+      if (annual) {
+        const words = '매년 ' + monthWords(w.start, w.end) + ' 중';
+        notes.push(words);
+        shared.push(words);
+        lossy.push('매년 하는 일은 월과 일을 함께 써야 반복돼요. 달만 쓴 일은 이번 한 번 들어가요.');
+      }
     } else if (w.kind === 'repeat') {
       const rule = repeatRule(source, w.dates[0] ?? w.start);
       // 12/1 r6: kept even with none of its days in the span from this date — from another date it may have some; where it

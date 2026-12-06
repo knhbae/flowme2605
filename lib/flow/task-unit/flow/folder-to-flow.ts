@@ -55,7 +55,7 @@
 // as gaps; row ids never leave (step ids are 'step-N'); links resolve inside this folder only, so no other folder's
 // words go out; memo · 장소 · 비용 · 링크 go only when their switch is on and the row's value is not turned off. Your
 // folder is never written: this returns new values only.
-import { daysBetween, isTuDate } from '../compute/dates';
+import { daysBetween, isTuDate, periodEnd } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
 import { compareOrder } from '../model/sort-key';
 import type { TuRepeatRule } from '../model/stage3';
@@ -587,11 +587,14 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const r = row.repeat, lunar = r?.rule.calendar === 'lunar';
     if (row.period && row.date && basis !== 'none') issue('period-as-day', row.key);
     if (basis === 'none') {
-      // flow-a1 #2: in a 매년 달력 folder a day goes as that month and day ('fixed', the coming one where it is taken); a
-      // yearly rule needs none (it holds its own month and day, from the day it is taken).
+      // A one-off keeps its actual year and whole period. The existing importer places a still-open window on
+      // the receiver's today. A seasonal repeat uses the coming season; an annual day is carried by the rule itself.
       if (calendarOrigin && !lunar && !(r && r.rule.freq === 'yearly' && !r.rule.interval)) {
-        if (row.date) out.when = { unit: 'fixed', offset: 0, date: md(row.date) };
-        if (row.due && !r) out.dueDate = md(row.due);
+        if (row.date) out.when = { unit: 'fixed', offset: 0, date: r ? md(row.date) : row.date };
+        if (!r) {
+          const end = row.due ?? (row.period && row.task ? periodEnd(row.task.do_unit, row.date) : null);
+          if (end) out.dueDate = end;
+        }
         out.kind = out.when.unit === 'fixed' || out.dueDate ? 'fixed' : 'none';
       }
       if (r) out.count = countOf(r);

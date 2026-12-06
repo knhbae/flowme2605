@@ -17,7 +17,7 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { folderToFlowV14, type FolderToFlowOptions } from './folder-to-flow';
 import type { FolderOrigin } from './tasks';
 import { planPutOps } from './plan-ops';
-import type { FlowDraftV14, FlowPublic, FlowPublicV14 } from './types';
+import type { FlowDraftV14, FlowPublic, FlowPublicV14, TakeChoiceV14 } from './types';
 
 const OWNER = '00000000-0000-4000-8000-0000000000a2';
 const STAMP = Date.UTC(2026, 11, 1, 3);
@@ -39,14 +39,14 @@ function backend() {
 }
 
 /** The author: plan text → draft → put into a new folder, and the plan source this device keeps (PlanAuthoring put). */
-function author(text: string, anchorDate: string | null, today = TODAY) {
-  const view = buildPlanView(text, { today, anchorDate, on: [], picks: {} });
+function author(text: string, anchorDate: string | null, today = TODAY, on: string[] = []) {
+  const view = buildPlanView(text, { today, anchorDate, on, picks: {} });
   const imp = planToFlowDraft(view);
   const { db, apply } = backend();
   const put = planPutOps({ folders: [], tasks: [], repeats: [] }, { ...imp, today }, STAMP);
   apply(put.ops);
   const source: PlanSource = {
-    v: 1, folderId: put.folderId, text, anchorDate: imp.choice.anchor, on: [], picks: {}, from: null, cat: null, left: '',
+    v: 1, folderId: put.folderId, text, anchorDate: imp.choice.anchor, on, picks: {}, from: null, cat: null, left: '',
     titles: imp.draft.steps.map((s) => s.title), at: STAMP, anchor: imp.draft.anchor,
     steps: originSteps(imp.draft.steps, imp.shared),
   };
@@ -64,12 +64,12 @@ function send(a: ReturnType<typeof author>, origin: FolderOrigin | null, options
 }
 
 /** The receiver takes the link (createImport, as import.create does) into a fresh account. */
-function receive(draft: FlowDraftV14, anchor: string | null, today = TODAY) {
+function receive(draft: FlowDraftV14, anchor: string | null, today = TODAY, past: TakeChoiceV14['past'] = {}) {
   const { db } = backend();
   const pub = { ...draft, flowId: 'flow-00000000-0000-4000-8000-0000000000a2', versionId: 'fver-00000000-0000-4000-8000-0000000000a2',
     number: 1, publishedAt: '2026-12-01T00:00:00Z' } as FlowPublicV14;
   const keys = (draft.anchors ?? []).map((x) => x.key);
-  const choice = { anchor, ...(keys.length ? { anchors: Object.fromEntries(keys.map((k) => [k, anchor])) } : {}), selected: draft.steps.map((s) => s.id), past: {} };
+  const choice = { anchor, ...(keys.length ? { anchors: Object.fromEntries(keys.map((k) => [k, anchor])) } : {}), selected: draft.steps.map((s) => s.id), past };
   const s = db.flowSnapshot(OWNER);
   const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
   createImport(s, p, pub as unknown as FlowPublic, { choice, folderName: '받은 Flow', today } as Parameters<typeof createImport>[3], new Date(STAMP).toISOString());
@@ -118,45 +118,47 @@ test('flow-a1 #1 F3: a series with no length written goes in, out and back with 
   ]);
 });
 
-// ───────── 2. 해마다 한 번 (F5-1 집 관리; F5-2 입학 months go yearly too, see the report) ─────────
+// ───────── 2. 해마다 한 번 / 한 번뿐인 입학 (F5) ─────────
 const F5 = '계절별 집 관리 / 초등 입학 준비\n매년 달력\n5월 · 냉방 준비\n  에어컨 점검\n7~8월 · 냉방 중\n  필터 청소\n    반복: 14일마다\n10월 · 난방 준비\n  보일러 시험 가동\n12월 · 겨울과 입학 준비\n  동파 대비\n  취학통지서 확인\n1월 · 입학 준비\n  예비소집\n2월 · 입학 준비\n  준비물·예방접종 확인\n3월 · 입학\n  [선택] 입학식 뒤 돌봄 신청';
 
-const firstOn = (r: Parameters<typeof runsThrough>[0], from: string) => runsThrough(r, from, '2099-12-31')[0] ?? null;
-
-test('flow-a1 #2 F5: a 매년 달력 month or day is a yearly repeat from author to receiver, from the day it is taken', () => {
+test('flow-a1 #2 F5: unmarked months in the mixed home and school plan go as one-off windows, including selected care', () => {
   const a = author(F5, null);
-  const yearly = (title: string) => a.imp.draft.steps.find((s) => s.title === title)!;
-  assert.deepEqual(yearly('에어컨 점검').repeat, { rule: { freq: 'yearly', month: 5, month_day: 1 }, untilOffset: null, count: null });
-  assert.deepEqual(yearly('보일러 시험 가동').repeat?.rule, { freq: 'yearly', month: 10, month_day: 1 });
-  assert.deepEqual(yearly('동파 대비').repeat?.rule, { freq: 'yearly', month: 12, month_day: 1 });
-  assert.match(yearly('에어컨 점검').description, /^5월 중$/m);
-  assert.equal(a.imp.shared?.[yearly('에어컨 점검').id], '5월 중');
-  assert.ok(!a.imp.lossy.some((l) => l.includes('올해 한 번만')));
-  // 내 달력에 넣기: from the coming one, every year.
-  const put = new Map(a.snap.repeats.map((r) => [r.title, r]));
-  assert.deepEqual([put.get('에어컨 점검')!.start_date, put.get('에어컨 점검')!.ends], ['2027-05-01', { kind: 'none' }]);
-  assert.deepEqual(runsThrough(put.get('에어컨 점검')!, '2027-01-01', '2029-12-31'), ['2027-05-01', '2028-05-01', '2029-05-01']);
-  assert.equal(firstOn(put.get('동파 대비')!, TODAY), '2026-12-01');
+  assert.deepEqual(a.snap.repeats.map((r) => r.title), ['필터 청소']);
+  const care = a.view.phases.flatMap((phase) => phase.tasks).find((t) => t.optional)!;
+  assert.equal(a.snap.tasks.some((t) => t.title === care.title), false);
+  const selected = author(F5, null, TODAY, [care.optionKey]);
+  const sent = send(selected, planSendOrigin(selected.source));
+  const got = receive(sent.draft, null, '2026-12-07');
+  assert.deepEqual(got.repeats.map((r) => r.title), ['필터 청소']);
+  const tasks = new Map(got.tasks.map((t) => [t.title, [t.do_date, t.due_date]]));
+  assert.deepEqual(tasks.get('취학통지서 확인'), ['2026-12-07', '2026-12-31']);
+  assert.deepEqual(tasks.get('예비소집'), ['2027-01-01', '2027-01-31']);
+  assert.deepEqual(tasks.get('준비물·예방접종 확인'), ['2027-02-01', '2027-02-28']);
+  assert.deepEqual(tasks.get(care.title), ['2027-03-01', '2027-03-31']);
+});
 
-  // Flow 보내기 (this device: 매년 달력 source): no date to count from; each yearly rule goes as it is.
+test('flow-a1 #2: explicit annual dates repeat; an annual month stays open for recipients on different days', () => {
+  const text = ['점검', '매년 달력', '매년 11월 · 겨울', '  겨울 준비', '  매년 11월 24일 외부 점검',
+    '  11월 28일 첫 방문', '  11월 29일 계약 갱신', '    반복: 매년', '매년 2월 15일 · 소집', '  연락처 확인'].join('\n');
+  const a = author(text, null, '2026-11-24');
   const sent = send(a, planSendOrigin(a.source));
-  assert.equal(sent.shape, 'undated');
-  assert.equal(sent.draft.anchors, undefined);
-  const step = (title: string) => sent.draft.steps.find((s) => s.title === title)!;
-  for (const title of ['에어컨 점검', '보일러 시험 가동', '동파 대비', '취학통지서 확인', '예비소집', '준비물·예방접종 확인']) {
-    assert.equal(step(title).when.unit, 'none', title);
-    assert.equal(step(title).repeat?.rule.freq, 'yearly', title);
-    assert.deepEqual([step(title).repeat?.untilOffset, step(title).repeat?.count], [null, null], title);
+  const window = sent.draft.steps.find((s) => s.title === '겨울 준비')!;
+  assert.deepEqual([window.when, window.dueDate, window.repeat], [{ unit: 'fixed', offset: 0, date: '2026-11-01' }, '2026-11-30', null]);
+  assert.match(window.description, /^매년 11월 중$/m);
+  for (const today of ['2026-11-24', '2026-11-25']) {
+    const got = receive(sent.draft, null, today);
+    const tasks = new Map(got.tasks.map((t) => [t.title, [t.do_date, t.due_date]]));
+    assert.deepEqual(tasks.get('겨울 준비'), [today, '2026-11-30']);
+    assert.deepEqual(tasks.get('첫 방문'), ['2026-11-28', null]);
+    const repeats = new Map(got.repeats.map((r) => [r.title, r]));
+    const days = runsThrough(repeats.get('외부 점검')!, today, '2027-12-31');
+    assert.deepEqual(days, today === '2026-11-24' ? [today, '2027-11-24'] : ['2027-11-24']);
+    assert.deepEqual(runsThrough(repeats.get('계약 갱신')!, today, '2027-12-31'), ['2026-11-29', '2027-11-29']);
+    assert.deepEqual(runsThrough(repeats.get('연락처 확인')!, today, '2028-03-01'), ['2027-02-15', '2028-02-15']);
   }
-  // 가져오기 on 12/1 and on 6/10: each lands on its own month, again the next year.
-  for (const today of ['2026-12-01', '2027-06-10']) {
-    const got = new Map(receive(sent.draft, null, today).repeats.map((r) => [r.title, r]));
-    const next = (title: string) => firstOn(got.get(title)!, today);
-    assert.equal(next('에어컨 점검'), today === TODAY ? '2027-05-01' : '2028-05-01', today);
-    assert.equal(next('보일러 시험 가동'), '2027-10-01', today);
-    assert.equal(next('동파 대비'), today === TODAY ? '2026-12-01' : '2027-12-01', today);
-    assert.equal(runsThrough(got.get('예비소집')!, '2028-01-01', '2028-12-31').length, 1, today);
-  }
+  const edited = receive(sent.draft, null, '2026-11-25', { [window.id]: { action: 'date', day: '2026-11-27' } });
+  const picked = edited.tasks.find((t) => t.title === '겨울 준비')!;
+  assert.deepEqual([picked.do_date, picked.due_date], ['2026-11-27', '2026-11-30']);
 });
 
 // ───────── 3. N주마다 · 격주 · N개월마다 · N년마다 (F6-1, F6-2, F6-4; F5 7~8월 14일마다) ─────────
