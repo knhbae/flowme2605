@@ -721,7 +721,7 @@
 
 /* ---------- Future View v1.2 + Today Tidy v1.3 B (phone) ---------- */
 .phoneHeadHost { flex: none; background: var(--v4-bg); }
-/* 모바일 시간표: [목록 | 시간표] at the right of the phone 오늘 tab; in 시간표 the day nav (‹ 11.30 (월) ›) sits at its left. */
+/* Mobile timetable: the day navigation precedes [목록 | 시간표] in the phone's 오늘 tab. */
 .ttRow { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 0 12px 0 8px; background: var(--v4-bg); }
 .ttHead { flex: 1; min-width: 0; display: flex; align-items: center; }
 .ttSeg { flex: none; display: flex; padding: 2px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); }
@@ -995,6 +995,7 @@
 .root .fab5 { position: fixed; right: 16px; bottom: max(calc(72px + env(safe-area-inset-bottom)), var(--v4-fab-bar-top, 0px)); z-index: 6; display: grid; place-items: center;
   width: 56px; height: 56px; min-height: 56px; padding: 0; border: 0; border-radius: 999px; background: var(--v4-acc); color: var(--v4-onacc);
   box-shadow: 0 8px 24px var(--v4-shadow); transition: bottom .18s ease; }
+:global([data-v4-fab-lifted]) .fab5 { transition: none; }
 .fab5 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; }
 .root .fab5:disabled { opacity: .45; }
 .root:has(:global([data-v4-tt-body])):has(:global([data-v4-finish-bar])):not(:has(:global([data-v4-snack]))) .fab5 { display: none; }

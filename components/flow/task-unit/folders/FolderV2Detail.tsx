@@ -2,7 +2,7 @@
 // v1.4 Folder Screen v2 (M1), Change Toast & Detail Sheet (M2), Section Removal Modal (e6 / adds C ⑥),
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
@@ -655,24 +655,20 @@ function PastDoneMemo({
   const textRef = useRef<HTMLSpanElement>(null);
   const [expandable, setExpandable] = useState(() => isLongPastMemo(text));
 
-  useEffect(() => {
-    setExpandable(isLongPastMemo(text));
-  }, [text]);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = textRef.current;
     if (!el || open) return;
     const measure = () => {
-      if (el.clientHeight > 0) {
-        setExpandable(el.scrollHeight > el.clientHeight + 1);
-      }
+      if (!el.clientHeight) return;
+      const lineHeight = Number.parseFloat(getComputedStyle(el).lineHeight);
+      setExpandable(el.scrollHeight > lineHeight * 2 + 1);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [text, open]);
+  }, [text, open, expandable]);
 
   if (!expandable && !open) {
     return (

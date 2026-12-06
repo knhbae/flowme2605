@@ -70,9 +70,16 @@ test('setting off and the day off are read from this device; a burst gives the p
   assert.equal(fallback.target, null, 'no localStorage: the session copy still turns the day off');
 });
 
-const bar = (store: TuStore, feelWrite?: boolean) => renderToStaticMarkup(React.createElement(FinishBar, {
+const bar = (store: TuStore, feelWrite?: boolean, showInList?: () => void) => renderToStaticMarkup(React.createElement(FinishBar, {
   store, target: { taskId: 't1', day: DAY, title: '장보기', undo: { firstOpId: 'op-check' } }, end: () => {}, engaged: () => {}, notice: () => {},
-  ...(feelWrite === undefined ? {} : { feelWrite }) }));
+  showInList, ...(feelWrite === undefined ? {} : { feelWrite }) }));
+
+test('phone timetable immediately offers the note field, save and the completed list', () => {
+  const html = bar(makeStore([task('t1')]), true, () => {});
+  assert.ok(html.includes('끝낸 한 줄 남기기 (선택)') && html.includes('data-v4-finish-input'));
+  assert.ok(html.includes('>저장</button>') && html.includes('목록에서 보기 ›'));
+  assert.ok(!html.includes('data-v4-finish-pen') && html.includes('data-v4-finish-undo'));
+});
 
 test('switch off: no feel chips, only "✎ 한 줄"; 되돌리기 and ✕ are there', () => {
   const html = bar(makeStore([task('t1')]), false);

@@ -9,11 +9,12 @@
 //   폴더 [폴더 없음 · 바꾸기]
 //   [넣기]
 // Enter (not while composing) or 넣기 writes the task (and its do_time) and its `after` in one command; the notice says
-// '이어 놓았어요 · 12:00 제목' with 되돌리기 and the new row glows for 2 s with '새로'. Esc · ✕ · the scrim close it.
+// which task was linked, with 되돌리기, and the new row glows for 2 s with '새로'. Esc · ✕ · the scrim close it.
 // NextTaskHost listens for openNextTask (next-task-event.ts) and is rendered by D4Snackbar (lazy v4 chunk).
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import { isTuDate, localToday } from '../../../../../lib/flow/task-unit/compute/dates';
+import { eulReul } from '../../../../../lib/flow/task-unit/compute/today-d4';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
 import { nextSheetChoices, nextSheetChosen, nextSheetDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps, nextTaskTime, type NextWhen }
   from '../../../../../lib/flow/task-unit/actions/next-task';
@@ -32,11 +33,13 @@ export const NEXT_TASK_SAVE_FAILED = '저장하지 못했습니다. 다시 시�
 const titleOf = (t: { title: string } | undefined) => t?.title.trim() || '할 일';
 const monthDay = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
 
-/** The notice after 넣기: "이어 놓았어요 · 12:00 아이 데리고 오기" (another day: "· 12/8 12:00 …"; no date: the title only). */
+/** Keep the chosen day and time visible when confirming the linked task. */
 export function nextTaskNotice(title: string, when: NextWhen, today: string): string {
   const time = when.kind === 'day' ? nextTaskTime(when.time) : null;
   const day = when.kind === 'day' && when.date !== today ? monthDay(when.date) : null;
-  return '이어 놓았어요 · ' + [day, time, title].filter(Boolean).join(' ');
+  const schedule = [day, time].filter(Boolean).join(' ');
+  const notice = `'${title}'${eulReul(title)} 이어서 넣었어요`;
+  return schedule ? notice + ' · ' + schedule : notice;
 }
 
 /** Mounted once (D4Snackbar). The sheet is rendered inside the tap that asked for it, so a phone opens its keyboard. */
@@ -149,7 +152,7 @@ export function NextTaskSheet({
     close();
     const put = ops[0];
     const title = put.kind === 'task.put' ? put.row.title : text.trim();
-    snack({ text: nextTaskNotice(title, target, today), undo: { firstOpId: put.opId },
+    snack({ text: nextTaskNotice(title, target, today), duration: 4000, undo: { firstOpId: put.opId },
       ...(target.kind === 'day' && target.date !== today ? { view: target.date } : {}) });
     showNewTask(put.id);
   }

@@ -60,7 +60,7 @@ export type MobileTimetableProps = {
   today: string;
   day: string;
   setDay: (day: string) => void;
-  /** The segment row's left slot: the day nav (‹ 11.30 (월) ›) goes there; without it, on top of the strip. */
+  /** The segment row's left slot for day navigation. Without it, the dates sit above the strip. */
   head?: HTMLElement | null;
   /** 목록에서 보기: the list comes back and the line is shown there. */
   showLine: (target: DailyTarget) => void;

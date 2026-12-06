@@ -82,7 +82,7 @@ export type FlowSendTask = Pick<TuTask, 'id' | 'folder_id' | 'parent_id' | 'titl
 export type FlowSendRepeat = Pick<TuRepeat, 'id' | 'folder_id' | 'title' | 'memo' | 'time' | 'checklist' | 'rule' | 'start_date' | 'ends'
   | 'stopped_on' | 'deleted_at'> & { goal?: TuRepeat['goal']; own_values?: TuRepeat['own_values'] };
 export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'> &
-  Partial<Pick<FlowStep, 'when' | 'dueOffset' | 'repeat' | 'time' | 'goal'>> & { anchorKey?: string };
+  Partial<Pick<FlowStep, 'when' | 'dueOffset' | 'repeat'>>;
 /** FlowState.imports items fit this as they are. */
 export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> & {
   anchor?: string | null;
@@ -90,7 +90,6 @@ export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> &
     title: string;
     anchor?: 'first' | 'last';
     planText?: string | null;
-    anchors?: readonly { key: string }[];
     steps: readonly FlowSendOriginStep[];
   };
 };

@@ -122,11 +122,12 @@ test('다음 할 일 시트: a chip on the same date as an earlier one is droppe
   assert.deepEqual(pressed(sheet([task('f')], { initialWhen: { kind: 'day', date: '2026-12-20' } })), ['pick:12/20']);
 });
 
-test('다음 할 일 시트: the notice after 넣기 (시안 ④ "이어 놓았어요 · 12:00 제목")', () => {
-  assert.equal(nextTaskNotice('아이 데리고 오기', { kind: 'day', date: DAY, time: '12:00' }, DAY), '이어 놓았어요 · 12:00 아이 데리고 오기');
-  assert.equal(nextTaskNotice('답 확인', { kind: 'day', date: '2026-12-08' }, DAY), '이어 놓았어요 · 12/8 답 확인');
-  assert.equal(nextTaskNotice('답 확인', { kind: 'day', date: '2026-12-08', time: '09:30' }, DAY), '이어 놓았어요 · 12/8 09:30 답 확인');
-  assert.equal(nextTaskNotice('정리', { kind: 'none' }, DAY), '이어 놓았어요 · 정리');
+test('다음 할 일 시트: 저장한 뒤 연결한 제목과 선택한 날짜·시각을 보여 준다', () => {
+  assert.equal(nextTaskNotice('아이 데리고 오기', { kind: 'day', date: DAY }, DAY), "'아이 데리고 오기'를 이어서 넣었어요");
+  assert.equal(nextTaskNotice('아이 데리고 오기', { kind: 'day', date: DAY, time: '12:00' }, DAY), "'아이 데리고 오기'를 이어서 넣었어요 · 12:00");
+  assert.equal(nextTaskNotice('답 확인', { kind: 'day', date: '2026-12-08' }, DAY), "'답 확인'을 이어서 넣었어요 · 12/8");
+  assert.equal(nextTaskNotice('답 확인', { kind: 'day', date: '2026-12-08', time: '09:30' }, DAY), "'답 확인'을 이어서 넣었어요 · 12/8 09:30");
+  assert.equal(nextTaskNotice('정리', { kind: 'none' }, DAY), "'정리'를 이어서 넣었어요");
 });
 
 test('끝낼 때 바 (시안 ⑤): + 다음 할 일 opens the sheet at once, no 1·3·7일 뒤 chips', () => {

@@ -9,7 +9,6 @@ import { compareOrder } from '../model/sort-key';
 import { liveTimeBlocks, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../model/time-blocks';
 import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
 import { projectRepeats } from '../repeat/projection';
-import { weekday } from './dates';
 import { taskDoneSummary } from './record-kind';
 import { ownDatedTimedOn } from './subtask-date';
 import { blockPeriodTail } from './today-window';
@@ -276,8 +275,4 @@ export function blockKeyOpens(e: { key: string; target: unknown; currentTarget: 
 }
 
 export const hm = formatTimeMinutes;
-const WEEKDAY_KO = '월화수목금토일';
-/** "11.30 (월)" (mockup). */
-export function ttDayLabel(day: string): string {
-  return Number(day.slice(5, 7)) + '.' + Number(day.slice(8)) + ' (' + WEEKDAY_KO[weekday(day) - 1] + ')';
-}
+export { todayTopLabel as ttDayLabel } from './today-v4';

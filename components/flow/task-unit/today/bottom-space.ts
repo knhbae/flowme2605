@@ -2,7 +2,7 @@
 // 시간표 v5 + next14 #7/#8: measures active bottom-docked bars (FinishBar / D4Snackbar), excluding hidden and
 // top-positioned notices. Reused by MobileTimetable (shrink visible scroll area -> 0px overlap) and D4Snackbar
 // (lift the phone '+' FAB above bottom snackbars via --v4-fab-bar-top without adding first-load JS).
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { measureBottomBarLayout, type BottomBarBox, type BottomBarMetrics } from './timetable-v5';
 
 const BARS = '[data-v4-finish-bar], [data-v4-snack]';
@@ -77,13 +77,13 @@ export function useBottomBarSpace(): number {
  */
 export function useFabBarLift(active: boolean): void {
   const metrics = useBottomBarMetrics();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const host = document.querySelector<HTMLElement>('[data-tu-workspace]') ?? document.documentElement;
     if (!host) return;
-    const lift = active && metrics.topFromBottom > 0 ? metrics.topFromBottom + 12 : 0;
-    if (lift > 0) {
-      host.style.setProperty('--v4-fab-bar-top', lift + 'px');
+    const barHeight = active ? readBottomBarMetrics().topFromBottom : 0;
+    if (barHeight > 0) {
+      host.style.setProperty('--v4-fab-bar-top', (barHeight + 12) + 'px');
       host.setAttribute('data-v4-fab-lifted', 'true');
     } else {
       host.style.removeProperty('--v4-fab-bar-top');

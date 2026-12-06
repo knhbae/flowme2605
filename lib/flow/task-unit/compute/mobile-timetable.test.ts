@@ -152,8 +152,8 @@ test('write sheet folder: 폴더 없음 by default; the previous folder only wit
 });
 
 test('day label and the [목록 | 시간표] choice kept on this device', () => {
-  assert.equal(ttDayLabel('2026-11-30'), '11.30 (월)');
-  assert.equal(ttDayLabel('2026-12-01'), '12.1 (화)');
+  assert.equal(ttDayLabel('2026-11-30'), '11월 30일 (월)');
+  assert.equal(ttDayLabel('2026-12-01'), '12월 1일 (화)');
   const mem = new Map<string, string>();
   const storage = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); } };
   assert.equal(readPhoneView(storage), 'list');

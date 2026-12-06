@@ -66,7 +66,7 @@ const sampleTasks = () => [
 
 test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title · time with no circle, a done block dimmed with ✓', () => {
   const html = render(sampleTasks(), [mkRepeat('r1', '영양제 먹기', null)]).replace(/<!-- -->/g, '');
-  assert.ok(html.includes('aria-label="이전 날"') && html.includes('11.30 (월)') && html.includes('aria-label="다음 날"'));
+  assert.ok(html.includes('aria-label="이전 날"') && html.includes('11월 30일 (월)') && html.includes('aria-label="다음 날"'));
   assert.ok(!html.includes('data-v4-tt-strip') && !html.includes('미배치'), 'the old strip is gone');
   assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0</b><span class="adrT">세탁기 돌리기 · 영양제 먹기</span>'));
   // Blocks: bar colour, title, folder (>=45m), time range (>=60m or <45m); no circle.

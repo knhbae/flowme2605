@@ -312,7 +312,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     onPointerEnter={e => { if (e.pointerType === 'mouse') hold('hover', true); }} onPointerLeave={e => { if (e.pointerType === 'mouse') hold('hover', false); }}
     onFocus={e => hold('focus', focusVisible(e.target))} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold('focus', false); }}>
     <div className={s.head}>
-      <span className={s.say} role="status" aria-live="polite"><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</span>
+      <span className={s.say} role="status" aria-live="polite">{showInList
+        ? <><b className={s.title}>{`'${target.title}'`}</b> 끝냄</>
+        : <><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</>}</span>
       {showInList && phase !== 'failed' && <button type="button" className={s.showInList} onClick={showInList}>목록에서 보기 ›</button>}
       {!store.readOnly && phase !== 'failed' && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
       <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
@@ -323,22 +325,22 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
         <span>{target.footprint.text}</span>
       </div>
     )}
-    {mode === 'write'
-      ? <div className={s.row}>
-          <input ref={input} className={s.line} defaultValue={fields().note ?? ''} placeholder={FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
+    {(mode === 'write' || showInList) && <div className={s.row}>
+          <input ref={input} className={s.line} defaultValue={fields().note ?? ''} placeholder={showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
             maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input=""
+            onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
             onChange={e => { draft.current = e.currentTarget.value; }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={e => {
               if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); void saveLine(); } return; }
               if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); void saveLine(); }
             }} />
-          <button type="button" className={s.go} data-v4-finish-save="" onClick={() => void saveLine()}>남기기</button>
-        </div>
-      : <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
+          <button type="button" className={s.go} data-v4-finish-save="" onClick={() => void saveLine()}>{showInList ? '저장' : '남기기'}</button>
+        </div>}
+    {mode === 'chips' && <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
-          <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>
+          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>}
           {nextTaskOffered(store, taskId, afterWrite) && (
             <button type="button" className={s.next} aria-haspopup="dialog" data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>
           )}
