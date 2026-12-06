@@ -294,12 +294,15 @@ export function YesterdayAsk({
       : { do_unit: 'none', do_date: null, do_time: null };
     const ops = overdueMoveOps(row, when, today, store.getTimeBlocks?.());
     if (!ops.length) return;
+    const opIds = ops.map(o => o.opId);
+    const prevConflictStamps = captureConflictStamps(store);
     setBusy(row.id);
     try {
       await store.commitOps(checkCommand(ops));
-      const outcome = await waitForBusyCommand(store, ops[0].opId, [row.id]);
+      kickStoppedSync(store);
+      const outcome = await watchBusyCommand(store, opIds, [row.id], { prevConflictStamps });
       if (outcome !== 'confirmed') {
-        await revertFailedBusyCommand(store, ops[0].opId, outcome);
+        if (outcome === 'rejected') await discardRejectedBusyCommand(store, opIds);
         snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
         return;
       }
@@ -454,11 +457,13 @@ export function LateDueRows({
                   value: { status: 'done', percent: 100, done_on: today },
                 };
                 void (async () => {
+                  const prevConflictStamps = captureConflictStamps(store);
                   try {
                     await store.commitOps([op]);
-                    const outcome = await waitForBusyCommand(store, op.opId, [t.id]);
+                    kickStoppedSync(store);
+                    const outcome = await watchBusyCommand(store, [op.opId], [t.id], { prevConflictStamps });
                     if (outcome !== 'confirmed') {
-                      await revertFailedBusyCommand(store, op.opId, outcome);
+                      if (outcome === 'rejected') await discardRejectedBusyCommand(store, [op.opId]);
                       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
                       return;
                     }
@@ -657,33 +662,126 @@ export function DueWaitingFold({
   );
 }
 
-export type BusyCommandOutcome = 'confirmed' | 'rejected' | 'failed';
+export const BUSY_SAVE_FAILED = '저장하지 못했어요. 다시 시도해 주세요.';
+/** A date/field conflict: the server kept the other device's value and 저장 상태 asks which one stays. */
+export const BUSY_SAVE_CONFLICT = '다른 기기에서 먼저 바꿔서 저장하지 못했어요. 저장 상태에서 골라 주세요.';
+export const BUSY_UNDO_FAILED = '되돌리지 못했어요.';
+export const busyFailText = (outcome: BusyCommandOutcome) => outcome === 'conflict' ? BUSY_SAVE_CONFLICT : BUSY_SAVE_FAILED;
+
+export type BusyCommandOutcome = 'confirmed' | 'rejected' | 'conflict' | 'waiting';
+export type BusyWatchOutcome = 'confirmed' | 'rejected' | 'conflict';
+export type BusyRowPhase = 'sending' | 'waiting';
+
+/** Captures open conflict (id:seq) stamps before committing a command so server-returned conflicts are never mistaken for success. */
+export function captureConflictStamps(store: Partial<Pick<TuStore, 'getConflicts'>>): Set<string> {
+  const out = new Set<string>();
+  for (const c of store.getConflicts?.() ?? []) {
+    if (!c.resolved_at) out.add(c.id + ':' + c.seq);
+  }
+  return out;
+}
 
 /**
- * Waits until a committed busy-today command is confirmed by the server (200), rejected (400 -> held),
- * or fails to reach the server (503 / offline -> 'waiting' | 'unknown').
- * Local-only stores without transport resolve immediately as 'confirmed'.
+ * If an earlier HTTP 400 ('invalid') left the sender stopped, clear the stop via retrySync() so a newly committed
+ * command actually goes to the server instead of sitting unsent behind `meta.stop`.
  */
-export function waitForBusyCommand(
-  store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'getHeld'> & Partial<Pick<TuStore, 'subscribe'>>,
-  firstOpId: string,
+function kickStoppedSync(store: Partial<Pick<TuStore, 'getStatus' | 'retrySync'>>): void {
+  if (store.getStatus?.().stopped && typeof store.retrySync === 'function') {
+    void store.retrySync().catch(() => {});
+  }
+}
+
+/**
+ * Watches a single committed busy-today command (or undo) until the server produces a definitive result:
+ * - 'confirmed': applied / revived / noop with no rejection or conflict
+ * - 'rejected': 400 / server rejected (held)
+ * - 'conflict': server returned a date/field conflict or kept-other
+ * On 503 / offline ('waiting' / 'unknown'), notifies `onPhase('waiting')` and keeps watching without ever sending
+ * an inverse command; when reconnection succeeds or fails, resolves with the server's real result.
+ */
+export function watchBusyCommand(
+  store: Partial<Pick<TuStore, 'deviceId' | 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'subscribe' | 'getHeld' | 'getConflicts' | 'getSyncNotice' | 'getCommandReceipt'>>,
+  opIds: readonly string[],
   entityIds: readonly string[],
-  timeoutMs = 15_000,
+  options: {
+    cmdId?: string | null;
+    prevConflictStamps?: ReadonlySet<string>;
+    onPhase?: (phase: BusyRowPhase) => void;
+    returnOnWaiting?: boolean;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<BusyCommandOutcome> {
+  const { cmdId = null, prevConflictStamps, onPhase, returnOnWaiting = false, timeoutMs, signal } = options;
+  const opIdSet = new Set(opIds);
+  const entitySet = new Set(entityIds);
+  let lastPhase: BusyRowPhase | null = null;
+
+  const notifyPhase = (phase: BusyRowPhase) => {
+    if (lastPhase !== phase) {
+      lastPhase = phase;
+      onPhase?.(phase);
+    }
+  };
+
   const evaluate = (): BusyCommandOutcome | null => {
-    if (store.isRejected?.([firstOpId])) return 'rejected';
-    const held = store.getHeld?.() ?? [];
-    if (held.some(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === firstOpId))) return 'rejected';
-    if (typeof store.sendState !== 'function') return 'confirmed';
-    const st = entityIds.length > 0 ? store.sendState(entityIds) : 'sent';
-    if (st === 'waiting' || st === 'unknown') return 'failed';
-    if (typeof store.localOpState === 'function') {
-      const opState = store.localOpState(firstOpId);
-      if (opState === null) return 'confirmed';
+    if (cmdId && typeof store.getCommandReceipt === 'function') {
+      // A receipt-tracked command (the sheet's undo) is judged by its own receipt only.
+      const receipt = store.getCommandReceipt(cmdId);
+      if (receipt === 'applied' || receipt === 'noop') return 'confirmed';
+      if (receipt === 'kept-other') return 'conflict';
+      if (receipt === 'rejected') return 'rejected';
+      const st = entityIds.length > 0 && typeof store.sendState === 'function' ? store.sendState(entityIds) : 'sending';
+      if (receipt === 'unknown' || st === 'waiting' || st === 'unknown') {
+        if (returnOnWaiting) return 'waiting';
+        notifyPhase('waiting');
+        return null;
+      }
+      // Left the queue without being held and without a kept receipt (the receipt list keeps the last 500): accepted.
       if (st === 'sent') return 'confirmed';
+      notifyPhase('sending');
       return null;
     }
-    return st === 'sent' ? 'confirmed' : null;
+    if (opIds.length > 0 && store.isRejected?.(opIds)) return 'rejected';
+    const held = store.getHeld?.() ?? [];
+    if (held.some(cmd => !cmd.previousEpoch && ((cmdId && cmd.cmdId === cmdId) || cmd.ops.some(op => opIdSet.has(op.opId))))) {
+      return 'rejected';
+    }
+    if (typeof store.sendState !== 'function') return 'confirmed';
+
+    const st = entityIds.length > 0 ? store.sendState(entityIds) : 'sent';
+    const opInFlight = opIds.length > 0 && typeof store.localOpState === 'function'
+      ? opIds.some(id => store.localOpState!(id) !== null)
+      : (cmdId ? st !== 'sent' : st !== 'sent');
+
+    if (opInFlight) {
+      if (st === 'waiting' || st === 'unknown') {
+        if (returnOnWaiting) return 'waiting';
+        notifyPhase('waiting');
+        return null;
+      }
+      if (st === 'sending') {
+        notifyPhase('sending');
+        return null;
+      }
+      // Local-only store without transport: sendState is always 'sent'.
+      return 'confirmed';
+    }
+
+    // Op left outbox and is not held: a conflict the server recorded for this command (a new open conflict on these rows
+    // that carries this device's proposal) or a kept-other notice for these ops is a failure, never a success.
+    const hasConflict = entitySet.size > 0 && (store.getConflicts?.() ?? []).some(c =>
+      !c.resolved_at
+      && entitySet.has(c.entity_id)
+      && (!prevConflictStamps || !prevConflictStamps.has(c.id + ':' + c.seq))
+      && (!store.deviceId || c.other.some(o => o.d === store.deviceId)),
+    );
+    if (hasConflict) return 'conflict';
+
+    const sn = store.getSyncNotice?.();
+    if (sn && sn.kind === 'kept-other' && opIdSet.size > 0 && opIdSet.has(sn.id)) return 'conflict';
+
+    return 'confirmed';
   };
 
   const immediate = evaluate();
@@ -695,6 +793,7 @@ export function waitForBusyCommand(
     let poll: ReturnType<typeof setInterval> | undefined;
     let unsubStatus: (() => void) | undefined;
     let unsubStore: (() => void) | undefined;
+    const onAbort = () => finish('waiting');
     const finish = (outcome: BusyCommandOutcome) => {
       if (done) return;
       done = true;
@@ -702,56 +801,80 @@ export function waitForBusyCommand(
       clearInterval(poll);
       unsubStatus?.();
       unsubStore?.();
+      signal?.removeEventListener('abort', onAbort);
       resolve(outcome);
     };
     const check = () => {
       const next = evaluate();
       if (next) finish(next);
     };
+    if (signal?.aborted) { finish('waiting'); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
     if (typeof store.subscribeStatus === 'function') unsubStatus = store.subscribeStatus(check);
     if (typeof store.subscribe === 'function') unsubStore = store.subscribe(check);
     check();
     if (done) return;
-    // Fallback check covers transitions where saveStatus.state was already 'failed' (e.g. an earlier held item)
-    // and network flipping to 'offline' (503) does not emit a status-change event.
     poll = setInterval(check, 50);
-    timer = setTimeout(() => finish('failed'), timeoutMs);
+    if (timeoutMs !== undefined) {
+      timer = setTimeout(() => finish('waiting'), timeoutMs);
+    }
   });
 }
 
-/** Reverts a failed (400/503) busy-today command cleanly so the row stays intact in its original list. */
-export async function revertFailedBusyCommand(
-  store: Pick<TuStore, 'readOnly' | 'getHeld' | 'discardHeld' | 'canUndoCommand' | 'undo'>,
+/**
+ * Waits until a committed busy-today command is confirmed (200), conflicted, rejected (400 -> held), or waiting (503/offline).
+ */
+export function waitForBusyCommand(
+  store: Partial<Pick<TuStore, 'deviceId' | 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'subscribe' | 'getHeld' | 'getConflicts' | 'getSyncNotice' | 'getCommandReceipt'>>,
   firstOpId: string,
-  outcome: 'rejected' | 'failed',
+  entityIds: readonly string[],
+  timeoutMs = 15_000,
+  prevConflictStamps?: ReadonlySet<string>,
+): Promise<BusyCommandOutcome> {
+  return watchBusyCommand(store, [firstOpId], entityIds, {
+    prevConflictStamps,
+    returnOnWaiting: true,
+    timeoutMs,
+  });
+}
+
+/**
+ * Discards a rejected (400) busy-today command from held so the local row immediately reflects its real server state.
+ * Never sends an inverse command (503/offline stays queued as '연결되면 저장돼요').
+ */
+export async function discardRejectedBusyCommand(
+  store: Pick<TuStore, 'readOnly' | 'getHeld' | 'discardHeld'>,
+  opIds: readonly string[],
+  cmdId?: string | null,
 ): Promise<void> {
-  if (store.readOnly) return;
-  if (outcome === 'rejected') {
-    const held = store.getHeld?.() ?? [];
-    const match = held.find(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === firstOpId));
-    if (match && typeof store.discardHeld === 'function') {
-      try {
-        await store.discardHeld(match.cmdId);
-      } catch {
-        /* Already discarded by D4Snackbar or another handler. */
-      }
-    }
-    return;
-  }
-  if (typeof store.canUndoCommand === 'function' ? store.canUndoCommand({ firstOpId }) : true) {
+  if (store.readOnly || typeof store.discardHeld !== 'function') return;
+  const opIdSet = new Set(opIds);
+  const held = store.getHeld?.() ?? [];
+  const matches = held.filter(cmd =>
+    !cmd.previousEpoch && ((cmdId && cmd.cmdId === cmdId) || cmd.ops.some(op => opIdSet.has(op.opId))),
+  );
+  for (const match of matches) {
     try {
-      await store.undo({ firstOpId });
+      await store.discardHeld(match.cmdId);
     } catch {
-      /* Command no longer undoable. */
+      /* Already discarded by D4Snackbar or another handler. */
     }
   }
 }
 
 export type BusyTodayToast = {
   text: string;
-  undo?: { firstOpId: string };
+  undo?: { firstOpId: string; entityIds?: readonly string[] };
   error?: boolean;
   duration?: number;
+};
+
+type BusyPendingEntry = {
+  id: string;
+  sourceTab: BusyTodayTab;
+  phase: BusyRowPhase;
+  yEntry?: { item: Pick<OverdueItem, 'id' | 'parentId' | 'parentTitle' | 'groupedUnderParent'>; row: TuTask };
+  dRow?: TuTask;
 };
 
 export type BusyTodayOverdueProps = {
@@ -805,8 +928,10 @@ export function BusyTodayOverdue({
   const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
   const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
 
-  const [pendingYest, setPendingYest] = useState<readonly { item: typeof askItems[number]; row: TuTask }[]>([]);
-  const [pendingDue, setPendingDue] = useState<readonly TuTask[]>([]);
+  const [pendingEntries, setPendingEntries] = useState<readonly BusyPendingEntry[]>([]);
+  const pendingById = useMemo(() => new Map(pendingEntries.map(e => [e.id, e])), [pendingEntries]);
+  const pendingIdsRef = useRef<Set<string>>(new Set());
+  const abortRef = useRef<AbortController | null>(null);
 
   const rawYesterdayEntries = useMemo(() => (
     askItems
@@ -820,20 +945,26 @@ export function BusyTodayOverdue({
       .filter((t): t is TuTask => !!t && !t.deleted_at && (!t.parent_id || !!liveParentAndRoot(byId, t)) && t.status === 'open' && !ownPlaceOnList(t, today) && !!dueLateLabel(t.due_date, today))
   ), [dueItems, byId, store, today]);
 
-  // Keep rows in place while waiting for server confirmation so they never vanish before 200 (and stay on 400/503).
+  // Keep rows visible while sending ('저장 중') or queued offline/503 ('연결되면 저장돼요').
   const yesterdayEntries = useMemo(() => {
-    if (!pendingYest.length) return rawYesterdayEntries;
+    const extras = pendingEntries
+      .filter((e): e is BusyPendingEntry & { yEntry: NonNullable<BusyPendingEntry['yEntry']> } => e.sourceTab === 'yest' && !!e.yEntry)
+      .map(e => e.yEntry);
+    if (!extras.length) return rawYesterdayEntries;
     const present = new Set(rawYesterdayEntries.map(e => e.row.id));
-    const extras = pendingYest.filter(e => !present.has(e.row.id));
-    return extras.length ? [...rawYesterdayEntries, ...extras] : rawYesterdayEntries;
-  }, [rawYesterdayEntries, pendingYest]);
+    const missing = extras.filter(e => !present.has(e.row.id));
+    return missing.length ? [...rawYesterdayEntries, ...missing] : rawYesterdayEntries;
+  }, [rawYesterdayEntries, pendingEntries]);
 
   const lateDueEntries = useMemo(() => {
-    if (!pendingDue.length) return rawLateDueEntries;
+    const extras = pendingEntries
+      .filter((e): e is BusyPendingEntry & { dRow: TuTask } => e.sourceTab === 'over' && !!e.dRow)
+      .map(e => e.dRow);
+    if (!extras.length) return rawLateDueEntries;
     const present = new Set(rawLateDueEntries.map(t => t.id));
-    const extras = pendingDue.filter(t => !present.has(t.id));
-    return extras.length ? [...rawLateDueEntries, ...extras] : rawLateDueEntries;
-  }, [rawLateDueEntries, pendingDue]);
+    const missing = extras.filter(t => !present.has(t.id));
+    return missing.length ? [...rawLateDueEntries, ...missing] : rawLateDueEntries;
+  }, [rawLateDueEntries, pendingEntries]);
 
   const yCount = yesterdayEntries.length;
   const dCount = lateDueEntries.length;
@@ -844,18 +975,50 @@ export function BusyTodayOverdue({
   const [sheetOpen, setSheetOpen] = useState(initialOpen);
   const wasOpenRef = useRef(initialOpen);
   const [tab, setTab] = useState<BusyTodayTab>(() => initialTab ?? defaultBusyTodayTab(yCount, dCount));
-  const [busy, setBusy] = useState<string | null>(null);
   const [sheetToast, setSheetToast] = useState<BusyTodayToast | null>(initialToast);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mountedRef = useRef(true);
 
   useEffect(() => {
     mountedRef.current = true;
+    const ac = new AbortController();
+    abortRef.current = ac;
     return () => {
       mountedRef.current = false;
+      ac.abort();
       clearTimeout(toastTimer.current);
     };
   }, []);
+
+  function addPending(entries: readonly BusyPendingEntry[]) {
+    for (const e of entries) pendingIdsRef.current.add(e.id);
+    setPendingEntries(prev => {
+      const next = new Map(prev.map(e => [e.id, e]));
+      for (const e of entries) next.set(e.id, e);
+      return [...next.values()];
+    });
+  }
+
+  function updatePendingPhase(ids: readonly string[], phase: BusyRowPhase) {
+    if (!mountedRef.current) return;
+    const idSet = new Set(ids);
+    setPendingEntries(prev => {
+      let changed = false;
+      const next = prev.map(e => {
+        if (!idSet.has(e.id) || e.phase === phase) return e;
+        changed = true;
+        return { ...e, phase };
+      });
+      return changed ? next : prev;
+    });
+  }
+
+  function clearPending(ids: readonly string[]) {
+    for (const id of ids) pendingIdsRef.current.delete(id);
+    if (!mountedRef.current) return;
+    const idSet = new Set(ids);
+    setPendingEntries(prev => prev.filter(e => !idSet.has(e.id)));
+  }
 
   // Ensure closing the PC/phone organizer returns focus to the chip if focus fell to document.body.
   useEffect(() => {
@@ -888,7 +1051,7 @@ export function BusyTodayOverdue({
   }
 
   async function actMove(row: TuTask, how: 'today' | 'undate', inSheet: boolean, sourceTab: BusyTodayTab) {
-    if (store.readOnly || busy) return;
+    if (store.readOnly || pendingIdsRef.current.has(row.id)) return;
     if (how === 'undate' && !canUndateTask(row)) return;
     const when: TuWhen = how === 'today'
       ? { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null }
@@ -896,22 +1059,35 @@ export function BusyTodayOverdue({
     const ops = overdueMoveOps(row, when, today, store.getTimeBlocks?.());
     if (!ops.length) return;
     const firstOpId = ops[0].opId;
+    const opIds = ops.map(o => o.opId);
+    const prevConflictStamps = captureConflictStamps(store);
     const ySnap = sourceTab === 'yest' ? yesterdayEntries.find(e => e.row.id === row.id) : undefined;
-    setBusy(row.id);
-    if (ySnap) setPendingYest([ySnap]);
-    else if (sourceTab === 'over') setPendingDue([row]);
+    addPending([{
+      id: row.id,
+      sourceTab,
+      phase: 'sending',
+      ...(ySnap ? { yEntry: ySnap } : {}),
+      ...(sourceTab === 'over' ? { dRow: row } : {}),
+    }]);
     try {
       await store.commitOps(checkCommand(ops));
-      const outcome = await waitForBusyCommand(store, firstOpId, [row.id]);
+      kickStoppedSync(store);
+      const outcome = await watchBusyCommand(store, opIds, [row.id], {
+        prevConflictStamps,
+        onPhase: phase => updatePendingPhase([row.id], phase),
+        signal: abortRef.current?.signal,
+      });
+      if (!mountedRef.current) return;
       if (outcome !== 'confirmed') {
-        await revertFailedBusyCommand(store, firstOpId, outcome);
+        if (outcome === 'rejected') await discardRejectedBusyCommand(store, opIds);
         if (!mountedRef.current) return;
-        if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
-        else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+        clearPending([row.id]);
+        if (inSheet) pushToast({ text: busyFailText(outcome), error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        else snack({ text: busyFailText(outcome) });
         return;
       }
-      if (!mountedRef.current) return;
-      const undo = { firstOpId };
+      clearPending([row.id]);
+      const undo = { firstOpId, entityIds: [row.id] };
       const text = how === 'today'
         ? movedText(today, 1)
         : (row.parent_id ? `'${row.title.trim() || '제목 없음'}' 날짜를 뺐어요. 위 할 일을 따라가요` : undatedNotice(row.title));
@@ -919,24 +1095,19 @@ export function BusyTodayOverdue({
         pushToast({ text: how === 'today' ? '오늘로 옮겼어요.' : '날짜를 뺐어요.', undo, duration: BUSY_TODAY_ROW_TOAST_MS });
       } else {
         snack(how === 'today'
-          ? { text, pending: movingText(today, 1), sub: '“' + row.title + '”', view: today, undo }
-          : { text, undo });
+          ? { text, pending: movingText(today, 1), sub: '“' + row.title + '”', view: today, undo: { firstOpId } }
+          : { text, undo: { firstOpId } });
       }
     } catch {
+      clearPending([row.id]);
       if (!mountedRef.current) return;
       if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
       else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
-    } finally {
-      if (mountedRef.current) {
-        setPendingYest([]);
-        setPendingDue([]);
-        setBusy(null);
-      }
     }
   }
 
   async function actDoneDue(row: TuTask, inSheet: boolean) {
-    if (store.readOnly || busy) return;
+    if (store.readOnly || pendingIdsRef.current.has(row.id)) return;
     const op: TuOp = {
       kind: 'task.set',
       group: 'done',
@@ -946,88 +1117,125 @@ export function BusyTodayOverdue({
       base: row.seq,
       value: { status: 'done', percent: 100, done_on: today },
     };
-    setBusy(row.id);
-    setPendingDue([row]);
+    const prevConflictStamps = captureConflictStamps(store);
+    addPending([{ id: row.id, sourceTab: 'over', phase: 'sending', dRow: row }]);
     try {
       await store.commitOps([op]);
-      const outcome = await waitForBusyCommand(store, op.opId, [row.id]);
+      kickStoppedSync(store);
+      const outcome = await watchBusyCommand(store, [op.opId], [row.id], {
+        prevConflictStamps,
+        onPhase: phase => updatePendingPhase([row.id], phase),
+        signal: abortRef.current?.signal,
+      });
+      if (!mountedRef.current) return;
       if (outcome !== 'confirmed') {
-        await revertFailedBusyCommand(store, op.opId, outcome);
+        if (outcome === 'rejected') await discardRejectedBusyCommand(store, [op.opId]);
         if (!mountedRef.current) return;
-        if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
-        else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+        clearPending([row.id]);
+        if (inSheet) pushToast({ text: busyFailText(outcome), error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        else snack({ text: busyFailText(outcome) });
         return;
       }
-      if (!mountedRef.current) return;
-      const undo = { firstOpId: op.opId };
+      clearPending([row.id]);
+      const undo = { firstOpId: op.opId, entityIds: [row.id] };
       if (inSheet) {
         pushToast({ text: '마감 일을 끝냈어요.', undo, duration: BUSY_TODAY_ROW_TOAST_MS });
       } else {
-        snack({ text: doneText(row.title, true), undo });
+        snack({ text: doneText(row.title, true), undo: { firstOpId: op.opId } });
       }
     } catch {
+      clearPending([row.id]);
       if (!mountedRef.current) return;
       if (inSheet) pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
       else snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
-    } finally {
-      if (mountedRef.current) {
-        setPendingDue([]);
-        setBusy(null);
-      }
     }
   }
 
   async function actBulkToday() {
-    if (store.readOnly || busy || !yesterdayEntries.length) return;
-    const snapshotEntries = [...yesterdayEntries];
-    const allOps = snapshotEntries.flatMap(({ row }) => {
+    const eligible = yesterdayEntries.filter(e => !pendingIdsRef.current.has(e.row.id));
+    if (store.readOnly || !eligible.length) return;
+    const allOps = eligible.flatMap(({ row }) => {
       const when: TuWhen = { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null };
       return overdueMoveOps(row, when, today, store.getTimeBlocks?.());
     });
     if (!allOps.length) return;
     const firstOpId = allOps[0].opId;
-    const ids = snapshotEntries.map(e => e.row.id);
-    const movedCount = snapshotEntries.length;
-    setBusy('__bulk__');
-    setPendingYest(snapshotEntries);
+    const opIds = allOps.map(o => o.opId);
+    const ids = eligible.map(e => e.row.id);
+    const movedCount = eligible.length;
+    const prevConflictStamps = captureConflictStamps(store);
+    addPending(eligible.map(e => ({ id: e.row.id, sourceTab: 'yest' as const, phase: 'sending' as const, yEntry: e })));
     try {
       await store.commitOps(checkCommand(allOps));
-      const outcome = await waitForBusyCommand(store, firstOpId, ids);
+      kickStoppedSync(store);
+      const outcome = await watchBusyCommand(store, opIds, ids, {
+        prevConflictStamps,
+        onPhase: phase => updatePendingPhase(ids, phase),
+        signal: abortRef.current?.signal,
+      });
+      if (!mountedRef.current) return;
       if (outcome !== 'confirmed') {
-        await revertFailedBusyCommand(store, firstOpId, outcome);
+        if (outcome === 'rejected') await discardRejectedBusyCommand(store, opIds);
         if (!mountedRef.current) return;
-        pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+        clearPending(ids);
+        pushToast({ text: busyFailText(outcome), error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
         return;
       }
-      if (!mountedRef.current) return;
-      const undo = { firstOpId };
+      clearPending(ids);
+      const undo = { firstOpId, entityIds: ids };
       const text = `어제 일 ${movedCount}개를 오늘로 옮겼어요.`;
       pushToast({ text, undo, duration: BUSY_TODAY_BULK_TOAST_MS });
-      snack({ text, duration: BUSY_TODAY_BULK_TOAST_MS, undo });
+      snack({ text, duration: BUSY_TODAY_BULK_TOAST_MS, undo: { firstOpId } });
     } catch {
+      clearPending(ids);
       if (!mountedRef.current) return;
       pushToast({ text: '저장하지 못했어요. 다시 시도해 주세요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
-    } finally {
-      if (mountedRef.current) {
-        setPendingYest([]);
-        setBusy(null);
-      }
     }
   }
 
+  /**
+   * [되돌리기] on a confirmed sheet command: a new command (store.undo), judged by its own receipt. Its rows read '저장 중'
+   * (or '연결되면 저장돼요') and stay locked until then; a refusal drops the held undo so the rows are drawn from what is
+   * stored again, with '되돌리지 못했어요.'.
+   */
   async function runSheetUndo(undo: NonNullable<BusyTodayToast['undo']>) {
     if (store.readOnly) return;
+    const ids = (undo.entityIds ?? []).filter(id => !pendingIdsRef.current.has(id));
+    if ((undo.entityIds?.length ?? 0) > ids.length) return;
     clearTimeout(toastTimer.current);
     setSheetToast(null);
+    const sourceTab = tab;
+    let undoCmdId: string | undefined;
+    addPending(ids.map(id => ({ id, sourceTab, phase: 'sending' as const })));
     try {
-      await store.undo(undo);
+      await store.undo({ firstOpId: undo.firstOpId }, id => { undoCmdId = id; });
     } catch {
-      pushToast({ text: '되돌리지 못했어요.', error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      clearPending(ids);
+      if (mountedRef.current) pushToast({ text: BUSY_UNDO_FAILED, error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      return;
     }
+    kickStoppedSync(store);
+    const outcome = undoCmdId
+      ? await watchBusyCommand(store, [], ids, {
+        cmdId: undoCmdId,
+        onPhase: phase => updatePendingPhase(ids, phase),
+        signal: abortRef.current?.signal,
+      })
+      : 'confirmed';
+    if (!mountedRef.current) return;
+    if (outcome !== 'confirmed') {
+      if (undoCmdId) await discardRejectedBusyCommand(store, [], undoCmdId);
+      clearPending(ids);
+      if (mountedRef.current) pushToast({ text: BUSY_UNDO_FAILED, error: true, duration: BUSY_TODAY_ROW_TOAST_MS });
+      return;
+    }
+    clearPending(ids);
   }
 
   function renderYesterdayRow(entry: { item: typeof askItems[number]; row: TuTask }, inSheet: boolean) {
     const { item, row } = entry;
+    const pending = pendingById.get(row.id);
+    const rowLocked = store.readOnly || !!pending;
     const isSub = !!row.parent_id;
     const indented = !inSheet && isSub && !!item.groupedUnderParent;
     const parent = row.parent_id ? (store.getTask(row.parent_id) ?? byId.get(row.parent_id)) : undefined;
@@ -1040,6 +1248,7 @@ export function BusyTodayOverdue({
     const time = row.do_unit === 'day' && row.do_time ? row.do_time.slice(0, 5) : null;
     const whenMeta = period ?? (time ? `어제 ${time}` : '어제');
     const meta = [whenMeta, folder?.title ?? null].filter(Boolean).join(' · ');
+    const statusText = pending ? (pending.phase === 'waiting' ? '연결되면 저장돼요' : '저장 중') : null;
     return (
       <div
         key={row.id}
@@ -1047,6 +1256,7 @@ export function BusyTodayOverdue({
         style={indented ? { paddingInlineStart: 18 } : undefined}
         data-v14-ask-row={row.id}
         data-v14-busy-yest-row={row.id}
+        data-v14-busy-row-state={pending?.phase}
       >
         {isSub && !indented && parentId ? (
           <div className={s.askText}>
@@ -1068,18 +1278,20 @@ export function BusyTodayOverdue({
                 {subtaskTail(parentTitle)} ›
               </button>
             </span>
+            {statusText && <span className={s.busyRowStatus} data-v14-busy-row-status={pending!.phase}>{statusText}</span>}
           </div>
         ) : (
           <button type="button" className={s.askText} onClick={() => openDetail?.(row.id)}>
             <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
             <span className={s.askMeta}>{meta}</span>
+            {statusText && <span className={s.busyRowStatus} data-v14-busy-row-status={pending!.phase}>{statusText}</span>}
           </button>
         )}
         <div className={s.askBt}>
           <button
             type="button"
             className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
-            disabled={store.readOnly || !!busy}
+            disabled={rowLocked}
             data-v14-ask-today={row.id}
             onClick={() => void actMove(row, 'today', inSheet, 'yest')}
           >
@@ -1088,7 +1300,7 @@ export function BusyTodayOverdue({
           <button
             type="button"
             className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
-            disabled={store.readOnly || !!busy}
+            disabled={rowLocked}
             data-v14-ask-undate={row.id}
             onClick={() => void actMove(row, 'undate', inSheet, 'yest')}
           >
@@ -1100,18 +1312,27 @@ export function BusyTodayOverdue({
   }
 
   function renderLateDueRow(t: TuTask, inSheet: boolean) {
+    const pending = pendingById.get(t.id);
+    const rowLocked = store.readOnly || !!pending;
+    const statusText = pending ? (pending.phase === 'waiting' ? '연결되면 저장돼요' : '저장 중') : null;
     const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;
     const folderId = anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
     const folder = folderId ? folderById.get(folderId) : undefined;
     return (
-      <div key={t.id} className={inSheet ? s.busyDueRow : s.row} data-v14-due-late-task={t.id} data-v14-busy-due-row={t.id}>
+      <div
+        key={t.id}
+        className={inSheet ? s.busyDueRow : s.row}
+        data-v14-due-late-task={t.id}
+        data-v14-busy-due-row={t.id}
+        data-v14-busy-row-state={pending?.phase}
+      >
         <button
           type="button"
           className={inSheet ? s.busyRowCk : s.rowCk}
           aria-label="끝냄"
           aria-pressed="false"
           data-v14-busy-due-check={t.id}
-          disabled={store.readOnly || !!busy}
+          disabled={rowLocked}
           onClick={() => void actDoneDue(t, inSheet)}
         >
           <i aria-hidden="true" />
@@ -1123,13 +1344,14 @@ export function BusyTodayOverdue({
             {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
             {folder && <FolderMark folder={folder} />}
           </div>
+          {statusText && <span className={s.busyRowStatus} data-v14-busy-row-status={pending!.phase}>{statusText}</span>}
         </button>
         {inSheet && (
           <div className={s.askBt}>
             <button
               type="button"
               className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
-              disabled={store.readOnly || !!busy}
+              disabled={rowLocked}
               data-v14-due-today={t.id}
               onClick={() => void actMove(t, 'today', true, 'over')}
             >
@@ -1139,7 +1361,7 @@ export function BusyTodayOverdue({
               <button
                 type="button"
                 className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
-                disabled={store.readOnly || !!busy}
+                disabled={rowLocked}
                 data-v14-due-undate={t.id}
                 onClick={() => void actMove(t, 'undate', true, 'over')}
               >
@@ -1226,7 +1448,7 @@ export function BusyTodayOverdue({
           <button
             type="button"
             className={s.btn + ' ' + s.btnP + ' ' + s.btnW}
-            disabled={store.readOnly || !!busy}
+            disabled={store.readOnly || yesterdayEntries.every(e => pendingById.has(e.row.id))}
             data-v14-busy-bulk-today=""
             onClick={() => void actBulkToday()}
           >

@@ -914,6 +914,13 @@
   font-size: 14px;
   color: var(--v4-ink3);
 }
+.busyRowStatus {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--v4-ink2);
+}
 /* In-sheet 1-line toast above footer; allows line wrapping at 150% text scale. */
 .busyToast {
   flex: none;
