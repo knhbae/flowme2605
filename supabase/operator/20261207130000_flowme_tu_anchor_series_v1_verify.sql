@@ -1,0 +1,86 @@
+-- Read-only post-apply verification of 20261207130000_flowme_tu_anchor_series_v1. Changes nothing.
+begin read only;
+set local search_path=pg_catalog;
+do $guard$
+declare r record; got text;
+begin
+  for r in select * from (values
+      ('tu_apply_v1(text,text)','cb2fe1b028064d343dfa982f2040fd77'),
+      ('tu_pull_v1(bigint,integer)','405cb4e12052be95ba9be1d812fe9770'),
+      ('tu_page_internal_v1(bigint,bigint,integer,boolean)','5822ead5975edf3ebd6db5a58ff106ad'),
+      ('tu_backup_document_v1()','9c9a0dd1fae9db38acb3f063e2a695dc'),
+      ('tu_backup_v1()','a4d3d84c0734084b7fa613c372de6253'),
+      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6'),
+      ('tu_anchor_series_op_v1(jsonb,jsonb)','8b413380a487a085740a1a2eac9d7aea'),
+      ('tu_operation_internal_v2(jsonb,jsonb)','cd4b6fba8925a55a032cf78c0538e0f6'),
+      ('tu_page_internal_v2(bigint,bigint,integer,boolean)','cb64ad2763a201d3b2f8ba7824e54f60'),
+      ('tu_pull_v2(bigint,integer)','e2a802e19aee451b12a6b5f703aa8e11'),
+      ('tu_apply_v2(text,text)','b798c3baf087775102f69d4ed8f6854b'),
+      ('tu_backup_document_v2()','a6f5302911f1dbdfbd33b648da08ed01'),
+      ('tu_backup_v2()','986a2808cd9124228b91f440e0673b3a'),
+      ('tu_flow_publish_v2(text,text)','2a7657418087b6a9f202efedacdf4dca')
+    ) v(signature,want) loop
+    select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
+    if got is distinct from r.want then
+      raise exception 'BASE_CHANGED % expected % got %',r.signature,r.want,got;
+    end if;
+  end loop;
+  for r in select * from (values
+      ('flowme_tu_pull_v2(bigint,integer)','cad44c80a82fb0bb3776c520de635e87'),
+      ('flowme_tu_apply_v2(text,text)','43ae2e14b28cdb07d3391675a6130d8f'),
+      ('flowme_tu_backup_v2()','24ac286936a8a729e434f19a22add456'),
+      ('flowme_tu_flow_publish_v2(text,text)','686b2225eb84315c972e5e859b834df4')
+    ) v(signature,want) loop
+    select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('public.'||r.signature);
+    if got is distinct from r.want then
+      raise exception 'BASE_CHANGED public.% expected % got %',r.signature,r.want,got;
+    end if;
+  end loop;
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_account_clear_v1()');
+  if got is null or got not in ('645453af51ad52c144485fba3aa76e07','cc4eb79b093e8570ee0561474e17771d') then
+    raise exception 'BASE_CHANGED tu_account_clear_v1() expected 645453af51ad52c144485fba3aa76e07 or cc4eb79b093e8570ee0561474e17771d got %',got;
+  end if;
+end;
+$guard$;
+do $acl$
+begin
+  if exists(select from (values ('anon'),('authenticated'),('service_role')) actor(role_name)
+       where has_function_privilege(actor.role_name,'flowme_private.tu_anchor_series_op_v1(jsonb,jsonb)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_operation_internal_v2(jsonb,jsonb)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_page_internal_v2(bigint,bigint,integer,boolean)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_backup_document_v2()','execute')
+          or has_table_privilege(actor.role_name,'flowme_private.tu_anchor_series_v1','select')
+          or has_table_privilege(actor.role_name,'flowme_private.tu_anchor_series_v1','insert')
+          or has_table_privilege(actor.role_name,'flowme_private.tu_anchor_series_v1','update')) then
+    raise exception 'ANCHOR_SERIES_ACL_CHANGED internal';
+  end if;
+  if exists(select from (values ('anon'),('service_role')) actor(role_name)
+       where has_function_privilege(actor.role_name,'flowme_private.tu_pull_v2(bigint,integer)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_apply_v2(text,text)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_backup_v2()','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_flow_publish_v2(text,text)','execute')
+          or has_function_privilege(actor.role_name,'public.flowme_tu_pull_v2(bigint,integer)','execute')
+          or has_function_privilege(actor.role_name,'public.flowme_tu_apply_v2(text,text)','execute')
+          or has_function_privilege(actor.role_name,'public.flowme_tu_backup_v2()','execute')
+          or has_function_privilege(actor.role_name,'public.flowme_tu_flow_publish_v2(text,text)','execute')) then
+    raise exception 'ANCHOR_SERIES_ACL_CHANGED entry';
+  end if;
+  if not (has_function_privilege('authenticated','flowme_private.tu_pull_v2(bigint,integer)','execute')
+      and has_function_privilege('authenticated','flowme_private.tu_apply_v2(text,text)','execute')
+      and has_function_privilege('authenticated','flowme_private.tu_backup_v2()','execute')
+      and has_function_privilege('authenticated','flowme_private.tu_flow_publish_v2(text,text)','execute')
+      and has_function_privilege('authenticated','public.flowme_tu_pull_v2(bigint,integer)','execute')
+      and has_function_privilege('authenticated','public.flowme_tu_apply_v2(text,text)','execute')
+      and has_function_privilege('authenticated','public.flowme_tu_backup_v2()','execute')
+      and has_function_privilege('authenticated','public.flowme_tu_flow_publish_v2(text,text)','execute')) then
+    raise exception 'ANCHOR_SERIES_ACL_MISSING authenticated';
+  end if;
+  if not (select c.relrowsecurity from pg_class c where c.oid='flowme_private.tu_anchor_series_v1'::regclass) then
+    raise exception 'ANCHOR_SERIES_RLS_OFF';
+  end if;
+end;
+$acl$;
+-- How many series exist (0 until FLOWME_TU_SERIES_WRITE is turned on).
+select count(*) as series, count(*) filter (where deleted_at is null) as live_series,
+  count(*) filter (where deleted_at is null and projection_id is null) as waiting from flowme_private.tu_anchor_series_v1;
+rollback;

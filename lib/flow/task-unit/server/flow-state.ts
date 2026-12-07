@@ -69,7 +69,7 @@ export type ImportRow={id:string;folder_id:string;flow_ref:{flow:FlowPublic;undo
 export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];versions:Version[];imports:ImportRow[];repeatableFlows:string[];
   dayMemos:TuDayMemo[];dayRecords:TuDayRecord[];tasks:TuTask[];folders:TuFolder[];repeats:TuRepeat[];occurrences:TuOccurrence[]};
 export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>&{
-  /** 날짜 미정 일정 보관: series an import keeps (tu_flow_publish_v1 data_rows.anchorSeries, 20261207120000). */
+  /** 날짜 미정 일정 보관: series an import keeps (tu_flow_publish_v2 data_rows.anchorSeries, 20261207130000). */
   anchorSeries?:import('../model/anchor-series').TuAnchorSeries[]};
 export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null};
 export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]};}

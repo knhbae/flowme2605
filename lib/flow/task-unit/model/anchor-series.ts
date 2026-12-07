@@ -1,7 +1,7 @@
 // 날짜 미정 일정 보관 (6번, 12/7; Codex 설계 inbox/codex-item6-design-20261206-2140.md, 시안 next14d v6 A).
 // A repeat that counts from an 이정표 (기준 날) keeps its rule here, on the server, while the 이정표 has no date, and keeps it
 // after: one row per series in tu_anchor_series_v1 (SQL flowme_private.tu_anchor_series_op_v1,
-// supabase/migrations/20261207120000_flowme_tu_anchor_series_v1.sql). The repeat the screens show (its projection, an ordinary
+// supabase/migrations/20261207130000_flowme_tu_anchor_series_v1.sql). The repeat the screens show (its projection, an ordinary
 // tu_repeats_v1 row) is made from it when the 이정표 gets a date and made again when the date changes
 // (compute/anchor-series-rule.ts). Old apps never see this family (wire knownRows) and read the projection as any repeat.
 import type { TuDecision, TuDecisionContext } from './conflict';

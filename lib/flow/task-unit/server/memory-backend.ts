@@ -53,12 +53,13 @@ type Live={deleted_at:string|null};
 /**
  * 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; SQL tu_apply_v2): a save that changes an 이정표's date carries every live series
  * of it (with the seq the device read, which anchorSeriesDecision checks). A device that does not know them (an old screen,
- * or one that has not read them yet) is refused whole, so no series keeps rounds placed from another date.
+ * or one that has not read them yet) is refused whole, so no series keeps rounds placed from another date. An op already
+ * stored answers as stored (a replay is never refused here).
  */
 function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
   const carried=new Set(ops.filter(op=>op.kind.startsWith('series.')).map(op=>op.id));
   for(const op of ops){
-    if(op.kind!=='task.move')continue;
+    if(op.kind!=='task.move'||a.ops.has(op.opId))continue;
     const to=(op as {to:{do_unit:string;do_date?:string|null}}).to,t=a.tasks.get(op.id);
     if(!t||t.do_unit===to.do_unit&&t.do_date===(to.do_date??null))continue;
     for(const [k,row] of a.s3)if(k.startsWith('anchorSeries:')){

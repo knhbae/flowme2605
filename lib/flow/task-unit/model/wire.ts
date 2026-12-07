@@ -145,7 +145,7 @@ const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),t
 // 기록 종류 v3: optional on drafts and on rows (rows written before have no goal).
 // Repeat extras (20261126): optional own_values validated by the same EXTRA_KEYS registry as tasks.
 const repeatGoal={goal:nullable(isGoal),own_values:isRepeatOwnValues};
-// 날짜 미정 일정 보관 (20261207120000): a series keeps a repeat draft without its days, and when it starts and ends.
+// 날짜 미정 일정 보관 (20261207130000): a series keeps a repeat draft without its days, and when it starts and ends.
 const seriesOffset:Check=v=>int(-36500,36500)(v)||fields(v,{months:int(-1200,1200),days:int(-36500,36500)},{first:x=>x===true});
 const seriesFields={folder_id:nullable(id),anchor_task_id:nullable(id),anchor_title:title(TU_TITLE_LIMIT,1),start_unit:oneOf('day','week','month','monthday'),
   start_offset:int(-36500,36500),end_count:nullable(int(1,1000000)),until_offset:nullable(seriesOffset),projection_id:nullable(id),origin:json,ext:jsonObject,

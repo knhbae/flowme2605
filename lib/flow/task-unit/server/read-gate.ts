@@ -22,7 +22,7 @@ export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off' | 'd
 export const FIELDS_MIN_READ = 2;
 /** 묶음 v1.4 (20261204100000): base · due_base · milestone · checks · section, repeat months · from · calendar, Flow 이정표·묶음. */
 export const DATES_MIN_READ = 3;
-/** 날짜 미정 일정 보관 (20261207120000): anchorSeries rows (model/anchor-series.ts). */
+/** 날짜 미정 일정 보관 (20261207130000): anchorSeries rows (model/anchor-series.ts). */
 export const SERIES_MIN_READ = 4;
 
 /**
