@@ -17,24 +17,27 @@ Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { supports
 test.after(() => { if (cssBefore) Object.defineProperty(globalThis, 'CSS', cssBefore); else Reflect.deleteProperty(globalThis, 'CSS'); });
 
 function fixture(id: string) {
-  const area = {
+  type Area = { value: string; selectionStart: number; selectionEnd: number; setSelectionRange(start: number, end: number): void;
+    setRangeText(text: string, start?: number, end?: number, mode?: SelectionMode): void };
+  const area: Area = {
     value: '', selectionStart: 0, selectionEnd: 0,
-    setSelectionRange(start: number, end: number) { this.selectionStart = start; this.selectionEnd = end; },
-    setRangeText(text: string, start = this.selectionStart, end = this.selectionEnd, mode?: SelectionMode) {
-      this.value = this.value.slice(0, start) + text + this.value.slice(end);
-      if (mode === 'end') this.selectionStart = this.selectionEnd = start + text.length;
+    setSelectionRange(start, end) { area.selectionStart = start; area.selectionEnd = end; },
+    setRangeText(text, start = area.selectionStart, end = area.selectionEnd, mode) {
+      area.value = area.value.slice(0, start) + text + area.value.slice(end);
+      if (mode === 'end') area.selectionStart = area.selectionEnd = start + text.length;
     },
-  } as HTMLTextAreaElement;
+  };
+  const el = area as unknown as HTMLTextAreaElement;
   const splits: { parts: string[]; done: ReturnType<typeof takePaste> }[] = [];
   const place: TuPlace = { do_unit: 'none', do_date: null, folder_id: 'f', parent_id: null, sort_key: 'X' };
   const store = { getTask: () => undefined, beginEdit() {}, endEdit() {}, noteInput() {} } as unknown as TuStore;
-  const control = createLineInput(() => ({ id, store, field: { current: area }, place: () => place,
+  const control = createLineInput(() => ({ id, store, field: { current: el }, place: () => place,
     // TuLineList's split takes the paste's notice for this line as it commits.
     split: parts => splits.push({ parts, done: takePaste(id) }), back: () => {}, finish: () => {}, limit: () => {} }));
   control.begin();
   const paste = (text: string) => {
     let prevented = false;
-    control.paste({ currentTarget: area, clipboardData: { types: ['text/plain'], getData: () => text },
+    control.paste({ currentTarget: el, clipboardData: { types: ['text/plain'], getData: () => text },
       preventDefault() { prevented = true; } } as unknown as ClipboardEvent<HTMLTextAreaElement>);
     return prevented;
   };

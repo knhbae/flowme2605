@@ -12,8 +12,7 @@ import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
-import type { TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { RecordNote } from '../../../../lib/flow/task-unit/model/stage3';
 import { useOptionalTaskActions } from '../actions/TaskActions';
@@ -36,7 +35,6 @@ import {
   computeGap,
   folderBelowPlan,
   folderPeersAfter,
-  folderSectionOps,
   folderShownAfter,
   folderShownRows,
   formatDependentPinNote,
@@ -60,6 +58,9 @@ import {
 } from '../v14-view';
 import { FolderIcon, folderColors } from './FolderIcon';
 import { FolderMonthCalendar } from './FolderMonthCalendar';
+import { belowIds, belowPassed, type BelowLine } from './folder-write';
+import { FolderWriteLine, freshWrite } from './FolderWriteLine';
+import { settleSections, wantSection } from './section-queue';
 import { REWARD_V1 } from '../reward-flag';
 import { FolderFootprintBox } from '../reward/FolderFootprint';
 
@@ -885,9 +886,8 @@ export function FolderV2Detail({
   // until the writing ends, then shows as rows in their place (the order key puts them right under the row).
   // QA r1 (12/7): the key follows the rows as shown (P1 the same key, ③ a 주 task among 일 ones), and a 묶음's row keeps its
   // line in that 묶음 (④). `after` is the row the line opens under: past rows sharing the row's key, where it is shown once saved.
-  const [below, setBelow] = useState<{
-    after: string; seed: { id: string; place: TuPlace }; before: string[]; seen: string[]; section: string | null;
-  } | null>(null);
+  // QA r2 P2-3 (12/8): when an Enter's new line was saved past the next row (no room in the keys) the line moves there.
+  const [below, setBelow] = useState<BelowLine | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const belowBox = useRef<HTMLDivElement>(null);
   const shownLists = useMemo((): FolderShownRow[][] => effectiveMode === 'date'
@@ -906,7 +906,7 @@ export function FolderV2Detail({
       try {
         plan = folderBelowPlan(row, folderShownAfter(shownRef.current, id) ?? folderPeersAfter(row, store.getTasks()), store.deviceId.slice(-2));
       } catch { return false; }
-      flushSync(() => setBelow({ after: plan.after, seed: plan.seed, before: plan.before, seen: [plan.seed.id],
+      flushSync(() => setBelow({ after: plan.after, seed: plan.seed, before: plan.before, box: [plan.seed.id],
         section: readTaskSection(row.own_values) }));
       const field = box.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.seed.id) + '"]');
       if (!field) { setBelow(null); return false; }
@@ -916,32 +916,35 @@ export function FolderV2Detail({
   }), [store, folder.id]);
   // A row whose task left this folder (or was deleted) takes its line along.
   useEffect(() => { if (below && !folderTasks.some(t => t.id === below.after)) setBelow(null); }, [below, folderTasks]);
-  // Each line written under a 묶음's row joins it once saved (asked once per line: a refused change is not repeated).
-  const sectioned = useRef(new Set<string>());
-  useEffect(() => {
-    if (!below?.section || store.readOnly) return;
-    const made = below.seen.map(id => store.getTask(id)).filter((t): t is TuTask => !!t && !sectioned.current.has(t.id));
-    const ops = folderSectionOps(made, below.section);
-    for (const op of ops) sectioned.current.add(op.id);
-    if (ops.length) void store.commitOps(ops).catch(() => {});
-  }, [below, tasks, store]);
+  // Each line written under a 묶음's row joins it once saved (QA r2 P2-1·P2-2: the lines an Enter or a paste made too, and a
+  // failed local write is tried again — section-queue). Wishes left from before a reload are written when the page opens.
+  useEffect(() => { if (!store.readOnly) void settleSections(store); }, [store]);
   const belowEditing = (id: string | null) => {
-    if (id) { setBelow(b => (b && !b.seen.includes(id) ? { ...b, seen: [...b.seen, id] } : b)); return; }
+    if (id) {
+      if (below?.section) wantSection(store, [id], below.section);
+      setBelow(b => (b && !b.box.includes(id) ? { ...b, box: [...b.box, id] } : b));
+      return;
+    }
     setTimeout(() => { if (!belowBox.current?.contains(document.activeElement)) setBelow(null); }, 0);
   };
   function belowLine() {
     if (!below) return null;
-    const saved = below.seen.map(id => store.getTask(id)).filter((t): t is TuTask => !!t && !t.deleted_at).sort(compareOrder).map(t => t.id);
-    const ids = saved.includes(below.seed.id) ? saved : [below.seed.id, ...saved];
     const at = below.seed.place;
     const group = { folder_id: at.folder_id, do_unit: at.do_unit, do_date: at.do_date, do_time: null, parent_id: null };
+    const lines = belowIds(below, id => store.getTask(id));
     return (
       <div ref={belowBox} data-v14-below-line={below.after}>
-        <TuLineList store={store} ids={ids} place={group} seed={below.seed} before={below.before} onEditing={belowEditing}
-          onMenu={id => taskActions?.openMenu(id, 'folder-row')} />
+        <TuLineList store={store} ids={lines} place={group} seed={below.seed} before={below.before}
+          onEditing={belowEditing} onMenu={id => taskActions?.openMenu(id, 'folder-row')}
+          onCreated={ids => { if (below?.section) wantSection(store, ids, below.section); setBelow(b => (b ? { ...b, box: [...b.box, ...ids.filter(id => !b.box.includes(id))] } : b)); }}
+          onPassed={m => setBelow(b => (b ? belowPassed(b, m) : b))} />
       </div>
     );
   }
+  // G (다음 묶음 ①, 12/8): the page's own write line at the top of the list; its task shows there while it is written.
+  const [write, setWrite] = useState(() => freshWrite(folder.id));
+  if (write.folder !== folder.id) setWrite(freshWrite(folder.id));
+  const folderEmpty = !folderTasks.some(t => t.id !== write.id) && folderRepeats.length === 0;
 
   function openMilestoneDatePicker(ms: V14MilestoneSummary<TuTask>) {
     if (store.readOnly) return;
@@ -1316,8 +1319,8 @@ export function FolderV2Detail({
   }
 
   function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
-    // A task being written in the line under a row shows there, not as a row as well.
-    if (below?.seen.includes(task.id)) return null;
+    // A task being written in the top line or the line under a row shows there, not as a row as well.
+    if (task.id === write.id || below?.box.includes(task.id)) return null;
     const isFresh = freshMovedIds.has(task.id);
     const isDone = task.status === 'done', flag = milestoneFlag(task);
     const memoOpen = expandedPastMemos.has(task.id);
@@ -1435,6 +1438,11 @@ export function FolderV2Detail({
           <FolderFootprintBox folder={folder} tasks={tasks} repeats={repeats} occurrences={occurrences} today={today} />
         )}
       </header>
+
+      {/* G① 폴더 맨 위 입력줄 ('이사 준비에 할 일 쓰기'; 빈 폴더는 첫 줄 + 붙여 넣기 안내) */}
+      {!store.readOnly && !isTuDate(folder.closed_on) && (
+        <FolderWriteLine key={folder.id} store={store} folder={folder} rows={folderTasks} empty={folderEmpty} write={write} setWrite={setWrite} />
+      )}
 
       {/* 폴더 맨 위 이정표 줄 */}
       {topMilestones.map((ms, idx) => renderMilestoneStrip(ms, { stacked: idx > 0 }))}
