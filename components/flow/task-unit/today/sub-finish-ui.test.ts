@@ -97,7 +97,11 @@ test('wiring: every 하위 check sends finish with its id (the bar), with the la
   const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
   const line = src('components/flow/task-unit/line/TuLine.tsx');
   assert.match(line, /subDoneSnack\(store, id, done, parentDoneSnack\(/);
-  assert.equal(/quiet: true/.test(line), false, 'no quiet 하위 check on the line');
+  // 다음 묶음 통합 (12/8): the one quiet left is ③ B 1단계's freed time (the notice keeps '남은 시간 …은 비웠어요'), for any
+  // task; a 하위 check as such is never quiet.
+  assert.equal(line.match(/quiet: true/g)?.length, 1);
+  assert.match(line, /finish: freed \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
+  assert.doesNotMatch(line, /parent_id[^;\n]*\{ quiet: true \}/, 'no quiet 하위 check on the line');
   assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /subDoneSnack\(store,id,done,/);
   assert.match(src('components/flow/task-unit/today/OngoingSection.tsx'), /subDoneSnack\(store, now\.id, nextDone,/);
 });
