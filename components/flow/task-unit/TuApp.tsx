@@ -1,5 +1,5 @@
 'use client';
-import {forgetDevice,reconcileDevice,type PushCall} from './settings/push-client';
+import {forgetDevice,noteDevice,reconcileDevice,type PushCall} from './settings/push-client';
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
 import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
@@ -243,7 +243,8 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} push={pushRequest} migrationEntry={config?(settings,onLink)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings} onLink={onLink}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     // Morning summary: this browser stops receiving this account's pushes (preview accounts; nothing if never turned on).
-    if(screen.preview)await forgetDevice(pushRequest,undefined,owner).catch(()=>undefined);
+    // 시각 알림 r2 (Codex P2-1): this device's note goes whatever the preview flag says now.
+    if(screen.preview)await forgetDevice(pushRequest,undefined,owner).catch(()=>undefined);else noteDevice(owner,false);
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the

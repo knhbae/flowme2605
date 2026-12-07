@@ -164,7 +164,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(sheet!=='notifications')return [];
     const virtual=projectRepeats(repeats,occurrences,today,addDays(today,1),today).filter(item=>item.status==='open');
     return [...tasks,...virtual.map(item=>({id:item.repeat.id,title:item.title,parent_id:null,status:'open' as const,
-      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off,deleted_at:null}))];
+      // 시각 알림 r2 (Codex P2-2): a round muted on its own (ext.notify_off) is left out like a muted repeat.
+      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off||item.occurrence?.ext.notify_off===true,deleted_at:null}))];
   },[sheet,tasks,repeats,occurrences,today]);
   const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false),[land,setLand]=useState(false);
   const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);

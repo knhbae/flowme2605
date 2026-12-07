@@ -6,7 +6,8 @@ import { alarmFire, alarmLedgerKey, alarmLine, alarmUrl, clockLabel, hourLabel, 
   QUIET_TO_CHOICES, type AlarmLineInput } from './alarm-plan';
 import { alarmScope } from './alarm-scope';
 import { notificationDefaults, notificationPreferences } from './notification-plan';
-import { alarmArrival, alphaWorkspaceRoute } from '../alpha-routes';
+import { alarmArrival, alarmIdOk, alphaWorkspaceRoute } from '../alpha-routes';
+import { isTuOp } from '../model/wire';
 
 const prefs = { ...notificationDefaults };
 const line = (o: Partial<AlarmLineInput>) => alarmLine({ day: '2026-12-07', time: '14:00', itemOff: false, prefs, device: 'on', ...o });
@@ -77,6 +78,14 @@ test('자세히 알림 line: each state in the order the design table gives', ()
   assert.equal(line({ itemOff: true, device: 'off' })!.toggle, 'off');
 });
 
+test('r2: a paused Flow says it will not ring (P1-5); a server not switched on yet says 준비 중, not a time (P1-8)', () => {
+  assert.deepEqual(line({ paused: true }), { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' });
+  assert.deepEqual(line({ paused: true, itemOff: true }), { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' });
+  assert.equal(line({ paused: true, seriesOff: true })!.text, '이 반복은 알리지 않아요');
+  assert.deepEqual(line({ device: 'soon' }), { text: '시작 전 알림은 준비 중이에요', toggle: 'none' });
+  assert.equal(line({ device: 'soon', itemOff: true })!.toggle, 'off', 'the item switch still works while it is 준비 중');
+});
+
 test('the push link: exactly the allowed shapes open the new screen; the scope is not the account id', () => {
   const owner = '00000000-0000-4000-8000-0000000000a1', scope = alarmScope(owner);
   assert.match(scope, /^[0-9a-f]{8}$/);
@@ -88,10 +97,19 @@ test('the push link: exactly the allowed shapes open the new screen; the scope i
   assert.deepEqual(alarmArrival(params('from=push-test')), { from: 'push-test' });
   assert.deepEqual(alarmArrival(params('from=morning&task=t1')), { from: 'morning' });
   for (const bad of ['from=push-test&id=1', 'from=timed&kind=task&id=t&day=2026-12-07', 'from=timed&kind=task&id=t&day=2026-12-07&scope=ABCDEF12',
-    'from=timed&kind=memo&id=t&day=2026-12-07&scope=0a1b2c3d', 'from=timed&kind=task&id=a%20b&day=2026-12-07&scope=0a1b2c3d',
+    'from=timed&kind=memo&id=t&day=2026-12-07&scope=0a1b2c3d', 'from=timed&kind=task&id=%20%20&day=2026-12-07&scope=0a1b2c3d',
+    'from=timed&kind=task&id=a%00b&day=2026-12-07&scope=0a1b2c3d', 'from=timed&kind=task&id=' + 'x'.repeat(161) + '&day=2026-12-07&scope=0a1b2c3d',
     'from=timed&kind=task&id=t&day=2026-12-07&scope=0a1b2c3d&x=1', 'from=timed&from=timed&kind=task&id=t&day=2026-12-07',
     'from=timed&kind=task&id=t&day=7-12-2026&scope=0a1b2c3d', 'from=other'])
     assert.equal(alarmArrival(params(bad)), null, bad);
+  // r2 (Codex P2-5): every id the store accepts opens (model/wire.ts: up to 160 code points, spaces and Korean allowed).
+  const stored = (id: string) => isTuOp({ opId: 'o1', kind: 'repeat.restore', id, at: Date.UTC(2026, 11, 7) });
+  for (const id of ['  ', 'a\0b', 'x'.repeat(161), '가'.repeat(161), '\uD800x', 'a b', '😀'.repeat(160)])
+    assert.equal(alarmIdOk(id), stored(id), JSON.stringify(id));
+  for (const id of ['a b', '치과 예약-1', 'x'.repeat(160), '가'.repeat(160)]) {
+    assert.equal(stored(id), true, id);
+    assert.deepEqual(alarmArrival(params(alarmUrl(owner, 'task', id, '2026-12-08').slice(7))), { from: 'timed', kind: 'task', id, day: '2026-12-08', scope }, id);
+  }
   // The route: the allowed shapes go to the new screen; anything else keeps the old rule (old screen / closed notice).
   assert.deepEqual(alphaWorkspaceRoute('/alpha', params(url.slice(7)), true), { kind: 'rewrite', pathname: '/alpha/tu' });
   assert.deepEqual(alphaWorkspaceRoute('/alpha', params('from=push-test'), true), { kind: 'rewrite', pathname: '/alpha/tu' });

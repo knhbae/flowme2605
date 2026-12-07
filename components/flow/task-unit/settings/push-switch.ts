@@ -35,8 +35,9 @@ export function waitActive(reg: ServiceWorkerRegistration, timeoutMs = WORKER_WA
   });
 }
 
-/** timed: the server also sends this device 시각 있는 할 일 (a device switched on here says yes to both). */
-export type TurnOnResult = { ok: true; timed: boolean } | { ok: false; reason: 'unsupported' | 'denied' | 'no-key' | 'server' | 'worker' };
+/** timed: the server also sends this device 시각 있는 할 일 (a device switched on here says yes to both, with set.timed).
+ * live: the new schedule is switched on (otherwise 시작 전 알림 is 준비 중). */
+export type TurnOnResult = { ok: true; timed: boolean; live: boolean } | { ok: false; reason: 'unsupported' | 'denied' | 'no-key' | 'server' | 'worker' };
 /**
  * Switch on: register the worker, wait for it, ask permission, subscribe, save the subscription on the server.
  * A subscription left on this browser (another account, or an earlier switch) is dropped first, so each account that
@@ -53,18 +54,24 @@ export async function turnOn(call: PushCall, publicKey: string | null, signal: A
   const old = await reg.pushManager.getSubscription();
   await old?.unsubscribe().catch(() => false);
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-  const reply = await call({ kind: 'set', subscription: { endpoint: sub.endpoint, p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) } }, signal);
-  if (reply.ok) { const timed = reply.value.timedDevice === true; noteDevice(owner, true, timed); return { ok: true, timed }; }
+  const reply = await call({ kind: 'set', timed: true, subscription: { endpoint: sub.endpoint, p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) } }, signal);
+  if (reply.ok) {
+    const timed = reply.value.timedDevice === true, live = reply.value.live === true;
+    noteDevice(owner, true, timed, live);
+    return { ok: true, timed, live };
+  }
   await sub.unsubscribe().catch(() => false);
   return { ok: false, reason: 'server' };
 }
 /**
  * Switch off: remove the server copy first, then unsubscribe this browser. The worker stays (it only shows pushes).
  * 시각 알림 1단계: with no subscription on this browser, this device is already off; nothing is asked of the server (the
- * old endpoint-less remove deleted every device of the account).
+ * old endpoint-less remove deleted every device of the account). r2 (Codex P1-9): a browser that cannot say whether it has
+ * a subscription has not been switched off; false, and this device's note stays.
  */
 export async function turnOff(call: PushCall, signal: AbortSignal, owner?: string): Promise<boolean> {
-  const sub = await currentSubscription().catch(() => null);
+  let sub: PushSubscription | null;
+  try { sub = await currentSubscription(); } catch { return false; }
   if (sub) {
     const reply = await call({ kind: 'remove', endpoint: sub.endpoint }, signal);
     if (!reply.ok) return false;

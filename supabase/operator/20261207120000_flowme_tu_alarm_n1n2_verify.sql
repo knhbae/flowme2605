@@ -16,34 +16,34 @@ BEGIN
     ('flowme_private.tu_account_clear_v1()', 'dc133fcfb20ccf9932efb49178136188'),
     ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)', '77095afb906675c4901f420fbaa54476'),
     ('flowme_private.tu_alarm_device_generation_v1()', '6592a0ceda9a0d05d83352fa98cf764b'),
-    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'f9a6b9d555bb59a9e8c99d2ec3e0d741'),
+    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'c4d835dc42d4cc9f296783a3bfc4088a'),
     ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)', 'edb406534554fd3c7406ed917769984b'),
     ('flowme_private.tu_alarm_enabled_v1()', '1874b68a3a8c7f8603357694eb6cb89b'),
     ('flowme_private.tu_alarm_finish_v1(uuid,text)', '23fbbf83616cbaae899e2191649daa65'),
     ('flowme_private.tu_alarm_folder_live_v1(uuid,text)', 'a9a151baf7ec68e115c72c71b6f1fcd3'),
     ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)', '24743c50322ba5f6c998302c539f5803'),
-    ('flowme_private.tu_alarm_legacy_morning_v1(uuid,text)', 'b436c77c06aa40253a15c5b375f19a06'),
+    ('flowme_private.tu_alarm_legacy_claim_v1(date)', '4dffa8b4293e24173dae1227768316b7'),
     ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)', '34a561015dceb8bbd6ba551288f1d08a'),
     ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)', '9b48e80aa0e5c982d2fd76d45d6f1813'),
     ('flowme_private.tu_alarm_month_day_v1(jsonb,date)', 'f3c633927d4c0db053dc88a168189396'),
-    ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)', 'e51867a5ac7715500f17764e68a4b182'),
+    ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)', '4207332636b0ed5441ea8a69b9fa4492'),
     ('flowme_private.tu_alarm_prefs_v1(jsonb)', '5eaf4b7d41477645a60f1532be127d10'),
     ('flowme_private.tu_alarm_prepare_v1(uuid)', '28aa76f8fe3ba49b570ea266ac7a5d57'),
     ('flowme_private.tu_alarm_prune_v1()', 'ff0d37292cf56833b4bfd6322282e8fe'),
     ('flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)', '36a0f25f5a590d3687937ad47c754e24'),
-    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', '1e7b623253dc27c58cf05cf81f831724'),
+    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', 'c599367415128f6fd2ea4fca6393f50c'),
     ('flowme_private.tu_alarm_summary_v1(uuid,date)', 'dd58e0e53aad55cfc37f7ebf010d3b0f'),
     ('flowme_private.tu_alarm_switch_v1(boolean)', '7fc7d10d07f546a22bd74588d2dbfce6'),
     ('flowme_private.tu_alarm_take_v1(integer)', 'ed36b1c1afe8ee8dd404e69c3a521520'),
     ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '7e345370b6c9a379936670b56df93ce2'),
-    ('flowme_private.tu_alarm_tick_v1(text)', 'cbc7244e31ff196a50e7d677886b29e8'),
-    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '673a26785ab99e545f79ae6e8064478a'),
+    ('flowme_private.tu_alarm_tick_v1(text)', '1baee85047a5e35964f193cac12539d9'),
+    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '98ef1ae8f1a75254be08f97582875fa6'),
     ('flowme_private.tu_morning_rows_internal_v1(uuid,date)', '48e3db00a94964f570523d5678f063cc'),
     ('flowme_private.tu_occ_record_version_v1()', 'c1f5aaa923bdcd8e57fb0a66174c08b2'),
     ('public.flowme_tu_alarm_device_v1(text,jsonb)', 'd603ceb8e1169a3cafaa9fa601e92ea9'),
     ('public.flowme_tu_alarm_enabled_v1()', 'db755fddaf4f54ac638c76e1ed89505a'),
     ('public.flowme_tu_alarm_finish_v1(uuid,text)', 'f9011533af9ca5037ff4fe72161a6e5d'),
-    ('public.flowme_tu_alarm_legacy_morning_v1(uuid,text)', '6bb238469121d10c46a98640eb6571c0'),
+    ('public.flowme_tu_alarm_legacy_claim_v1(date)', 'd0b82dbae9d5edf4362e1be40ebd10fb'),
     ('public.flowme_tu_alarm_prepare_v1(uuid)', '6ec827bbbe2bb69175317911c82e37dd'),
     ('public.flowme_tu_alarm_prune_v1()', '25e6bf7b6a41d9160a80b300d7dad53d'),
     ('public.flowme_tu_alarm_take_v1(integer)', 'e1e0562db9b800fc9a3ead5280e8f254'),
@@ -65,7 +65,7 @@ WITH roles AS (SELECT to_regrole('anon') AS anon, to_regrole('authenticated') AS
   ('device_v1(text,jsonb)',true,false,'plpgsql'),('take_v1(integer)',false,true,'sql'),
   ('prepare_v1(uuid)',false,true,'plpgsql'),('finish_v1(uuid,text)',false,true,'plpgsql'),
   ('test_gone_v1(uuid,uuid,timestamptz)',false,true,'sql'),('enabled_v1()',false,true,'sql'),('prune_v1()',false,true,'plpgsql'),
-  ('legacy_morning_v1(uuid,text)',false,true,'sql')),
+  ('legacy_claim_v1(date)',false,true,'sql')),
  expected AS (SELECT r.* ,p.*,n.prefix||p.suffix AS sig,n.definer FROM roles r CROSS JOIN policies p
    CROSS JOIN (VALUES ('public.flowme_tu_alarm_',false),('flowme_private.tu_alarm_',true)) n(prefix,definer))
 SELECT e.sig,
@@ -85,7 +85,7 @@ WITH expected(sig,result) AS (VALUES
  ('public.flowme_tu_alarm_device_v1(text,jsonb)','jsonb'),('public.flowme_tu_alarm_take_v1(integer)','TABLE(token uuid)'),
  ('public.flowme_tu_alarm_prepare_v1(uuid)','jsonb'),('public.flowme_tu_alarm_finish_v1(uuid,text)','boolean'),
  ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','void'),('public.flowme_tu_alarm_enabled_v1()','boolean'),('public.flowme_tu_alarm_prune_v1()','void'),
- ('public.flowme_tu_alarm_legacy_morning_v1(uuid,text)','jsonb'))
+ ('public.flowme_tu_alarm_legacy_claim_v1(date)','jsonb'))
 SELECT sig,CASE WHEN pg_get_function_result(to_regprocedure(sig))=result THEN 'PASS' ELSE 'HOLD' END AS rpc_result_shape
 FROM expected ORDER BY sig;
 
@@ -105,7 +105,7 @@ WITH api(suffix,private_sig,public_sig) AS (VALUES
  ('test_gone_v1','flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)'),
  ('enabled_v1','flowme_private.tu_alarm_enabled_v1()','public.flowme_tu_alarm_enabled_v1()'),
  ('prune_v1','flowme_private.tu_alarm_prune_v1()','public.flowme_tu_alarm_prune_v1()'),
- ('legacy_morning_v1','flowme_private.tu_alarm_legacy_morning_v1(uuid,text)','public.flowme_tu_alarm_legacy_morning_v1(uuid,text)')),
+ ('legacy_claim_v1','flowme_private.tu_alarm_legacy_claim_v1(date)','public.flowme_tu_alarm_legacy_claim_v1(date)')),
 roles AS (SELECT oid FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')),
 checked AS (SELECT p.*, n.nspname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE (n.nspname='public' AND p.proname::text ~ '^flowme_tu_alarm_') OR (n.nspname='flowme_private' AND p.proname::text ~ '^tu_alarm_'))

@@ -77,7 +77,12 @@ test('only the allowed addresses are opened: timed with its five keys, push-test
   assert.equal(await open(timedUrl), timedUrl);
   assert.equal(await open('/alpha?from=timed&kind=repeat&id=r_1&day=2026-12-08&scope=0a1b2c3d'), '/alpha?from=timed&kind=repeat&id=r_1&day=2026-12-08&scope=0a1b2c3d');
   assert.equal(await open('/alpha?from=push-test'), '/alpha?from=push-test');
-  for (const bad of [timedUrl + '&x=1', timedUrl.replace('kind=task', 'kind=folder'), timedUrl.replace('scope=0a1b2c3d', 'scope=XYZ'),
+  // r2 (Codex P2-5): any id the store accepts (up to 160 code points, spaces and Korean too) opens its own address.
+  for (const id of ['x'.repeat(160), '가'.repeat(160), '치과 예약-1']) {
+    const url = '/alpha?' + new URLSearchParams({ from: 'timed', kind: 'task', id, day: '2026-12-07', scope: '0a1b2c3d' }).toString();
+    assert.equal(await open(url), url, id);
+  }
+  for (const bad of [timedUrl.replace('id=t-1', 'id=' + 'x'.repeat(161)), timedUrl.replace('id=t-1', 'id=%20'), timedUrl + '&x=1', timedUrl.replace('kind=task', 'kind=folder'), timedUrl.replace('scope=0a1b2c3d', 'scope=XYZ'),
     timedUrl.replace('day=2026-12-07', 'day=12/7'), '/alpha?from=push-test&id=1', '/alpha/tu?from=timed', '/alphax?from=push-test',
     '//evil.example/alpha?from=push-test', '/alpha?from=timed&from=morning'])
     assert.equal(await open(bad), '/alpha?from=morning', bad);

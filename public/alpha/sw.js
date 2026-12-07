@@ -8,6 +8,8 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 
 // The addresses a notice may open (lib/flow/task-unit/alpha-routes.ts alarmArrival reads the same shapes).
 const HOME = '/alpha?from=morning';
+// Any id the store accepts (model/wire.ts id: 1-160 code points, no NUL or lone surrogate, not blank).
+const idOk = id => typeof id === 'string' && !/[\0\uD800-\uDFFF]/u.test(id) && id.length <= 320 && [...id].length <= 160 && /\S/.test(id);
 function safePath(raw) {
   if (typeof raw !== 'string' || !raw.startsWith('/alpha')) return HOME;
   let url;
@@ -20,7 +22,7 @@ function safePath(raw) {
   if (from[0] !== 'timed' || keys.length !== 5) return HOME;
   const one = k => (p.getAll(k).length === 1 ? p.get(k) : null);
   const kind = one('kind'), id = one('id'), day = one('day'), scope = one('scope');
-  if ((kind !== 'task' && kind !== 'repeat') || !/^[A-Za-z0-9_.:-]{1,120}$/.test(id || '') || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')
+  if ((kind !== 'task' && kind !== 'repeat') || !idOk(id) || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')
     || !/^[0-9a-f]{8}$/.test(scope || '')) return HOME;
   return '/alpha?' + new URLSearchParams({ from: 'timed', kind, id, day, scope }).toString();
 }

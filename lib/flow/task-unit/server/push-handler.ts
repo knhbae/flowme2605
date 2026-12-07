@@ -14,10 +14,13 @@ import type { TuMemoryBackend } from './memory-backend';
 
 type Env = Record<string, string | undefined>;
 export type PushSubscriptionJson = { endpoint: string; p256dh: string; auth: string };
-export type PushRequest = { kind: 'state'; endpoint?: string } | { kind: 'set'; subscription: PushSubscriptionJson } |
+/** set.timed (r2, Codex P1-1): this screen's switch says yes to 시각 알림 too. An older screen's set (아침 요약 only) has no
+ * timed and registers the device alone. */
+export type PushRequest = { kind: 'state'; endpoint?: string } | { kind: 'set'; subscription: PushSubscriptionJson; timed?: true } |
   { kind: 'remove'; endpoint?: string } | { kind: 'test'; endpoint?: string; requestId?: string } | { kind: 'enable-timed'; endpoint: string };
-/** timedDevice: this device also takes 시각 있는 할 일 pushes (tu_push_v1.alarm_timed_enabled); absent before 20261207120000. */
-export type PushReply = { ok: true; value: { on: boolean; publicKey: string | null; sent?: number; timedDevice?: boolean } } | { ok: false; reason: string };
+/** timedDevice: this device also takes 시각 있는 할 일 pushes (tu_push_v1.alarm_timed_enabled); absent before 20261207120000.
+ * live (r2, Codex P1-8): the new schedule (N1 at the chosen time, N2) is switched on; absent before 20261207120000. */
+export type PushReply = { ok: true; value: { on: boolean; publicKey: string | null; sent?: number; timedDevice?: boolean; live?: boolean } } | { ok: false; reason: string };
 
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const reply = (body: PushReply, status = 200) => Response.json(body, { status, headers });
@@ -49,7 +52,7 @@ export function validPushRequest(x: unknown): x is PushRequest {
   const endpoint = (v: unknown) => v === undefined || (typeof v === 'string' && v.length <= 1000 && v.startsWith('https://'));
   switch (r.kind) {
     case 'state': case 'remove': return (keys === 'kind' || keys === 'endpoint,kind') && endpoint(r.endpoint);
-    case 'set': return keys === 'kind,subscription' && validSubscription(r.subscription);
+    case 'set': return (keys === 'kind,subscription' || (keys === 'kind,subscription,timed' && r.timed === true)) && validSubscription(r.subscription);
     // An old app's test has no endpoint: still a valid request, answered 'device-required'.
     case 'test': return keys === 'kind' || (keys === 'endpoint,kind,requestId' && endpoint(r.endpoint) && typeof r.requestId === 'string' && requestId.test(r.requestId));
     case 'enable-timed': return keys === 'endpoint,kind' && typeof r.endpoint === 'string' && endpoint(r.endpoint);
@@ -61,7 +64,9 @@ const requestId = /^[A-Za-z0-9-]{8,64}$/;
 /** Synthetic store: owner -> endpoint -> subscription. Shared by the route module and the QA preload. */
 type MemoryPush = { subs: Map<string, Map<string, PushSubscriptionJson>>; tests: { owner: string; at: number; endpoint?: string; requestId?: string }[];
   /** 시각 알림 1단계: endpoints that also take 시각 있는 할 일 pushes (tu_push_v1.alarm_timed_enabled). */
-  timed?: Set<string> };
+  timed?: Set<string>;
+  /** The new schedule's switch (tu_alarm_enabled_v1); QA sets false to see the 준비 중 screens. Default on. */
+  live?: boolean };
 export function memoryPush(): MemoryPush {
   const g = globalThis as typeof globalThis & { flowmeTuSyntheticPush?: MemoryPush };
   return g.flowmeTuSyntheticPush ??= { subs: new Map(), tests: [] };
@@ -69,13 +74,15 @@ export function memoryPush(): MemoryPush {
 export function memoryPushReply(owner: string, body: PushRequest, publicKey: string | null): PushReply {
   const store = memoryPush(), mine = store.subs.get(owner) ?? new Map<string, PushSubscriptionJson>(), timed = store.timed ??= new Set();
   const on = (endpoint?: string) => endpoint ? mine.has(endpoint) : mine.size > 0;
-  const state = (endpoint?: string): PushReply => ({ ok: true, value: { on: on(endpoint), publicKey, ...(endpoint ? { timedDevice: mine.has(endpoint) && timed.has(endpoint) } : {}) } });
+  const state = (endpoint?: string): PushReply => ({ ok: true, value: { on: endpoint ? on(endpoint) : false, publicKey,
+    timedDevice: !!endpoint && mine.has(endpoint) && timed.has(endpoint), live: store.live ?? true } });
   if (body.kind === 'set') {
-    // One owner per endpoint: a browser that another account used is now this account's.
-    for (const [other, subs] of store.subs) if (other !== owner) subs.delete(body.subscription.endpoint);
+    // One owner per endpoint: a browser that another account used is now this account's (and its consent goes with it).
+    for (const [other, subs] of store.subs) if (other !== owner && subs.delete(body.subscription.endpoint)) timed.delete(body.subscription.endpoint);
     mine.delete(body.subscription.endpoint); mine.set(body.subscription.endpoint, body.subscription);
     while (mine.size > 5) { const first = mine.keys().next().value!; mine.delete(first); timed.delete(first); }
-    store.subs.set(owner, mine); timed.add(body.subscription.endpoint);
+    store.subs.set(owner, mine);
+    if (body.timed) timed.add(body.subscription.endpoint);
     return state(body.subscription.endpoint);
   }
   if (body.kind === 'remove') {
@@ -126,7 +133,7 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
           headers: { apikey: config!.publishableKey, Authorization: authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
         if (res.status === 401 || res.status === 403) throw Object.assign(new Error('unauthenticated'), { reason: 'unauthenticated' });
         const data: unknown = await res.json().catch(() => null);
-        return { status: res.status, data: data as { ok?: boolean; reason?: string; on?: boolean; timedDevice?: boolean;
+        return { status: res.status, data: data as { ok?: boolean; reason?: string; on?: boolean; timedDevice?: boolean; live?: boolean;
           value?: { on?: boolean; devices?: number }; sent?: number } | null };
       };
       // Switching off and the test need this device: never the account-wide forms (old apps send them without it).
@@ -136,14 +143,18 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
         return new Response(null, { status: 404, headers });
       if (body.kind === 'test') {
         if (!publicKey) return fail('not-configured', 503);
-        const sent = await call('/functions/v1/morning-push', { mode: 'test', endpoint: body.endpoint, requestId: body.requestId });
-        return sent.data?.ok ? reply({ ok: true, value: { on: true, publicKey, sent: sent.data.sent ?? 0 } })
-          : fail(sent.data?.reason ?? 'unavailable', sent.status >= 500 ? 503 : 400);
+        // r2 (Codex P1-12): "device-test" is a mode the 11/23 function does not know (it answers invalid), so this route on
+        // an old function never reaches its account-wide test. Deploy the function before the app.
+        const sent = await call('/functions/v1/morning-push', { mode: 'device-test', endpoint: body.endpoint, requestId: body.requestId });
+        if (sent.data?.ok) return reply({ ok: true, value: { on: true, publicKey, sent: sent.data.sent ?? 0 } });
+        return sent.data?.reason === 'invalid' ? fail('not-ready', 503) : fail(sent.data?.reason ?? 'unavailable', sent.status >= 500 ? 503 : 400);
       }
       const endpoint = body.kind === 'set' ? body.subscription.endpoint : body.endpoint;
-      // 20261207120000: this device's own row (and its 시각 알림 consent); before it is applied, the 11/23 RPCs.
-      let rpc = endpoint ? await call('/rest/v1/rpc/flowme_tu_alarm_device_v1', { action: body.kind,
-        sub: body.kind === 'set' ? body.subscription : { endpoint } }) : null;
+      // 20261207120000: this device's own row (and its 시각 알림 consent); before it is applied, the 11/23 RPCs. An older
+      // screen's set registers the device only; this screen's set (timed) says yes to 시각 알림 too (Codex r2 P1-1).
+      const action = body.kind === 'set' && body.timed ? 'set-timed' : body.kind;
+      let rpc = endpoint || body.kind === 'state' ? await call('/rest/v1/rpc/flowme_tu_alarm_device_v1', { action,
+        sub: body.kind === 'set' ? body.subscription : endpoint ? { endpoint } : {} }) : null;
       if (!rpc || rpc.status === 404) {
         if (body.kind === 'enable-timed') return fail('not-ready', 503);
         rpc = body.kind === 'set' ? await call('/rest/v1/rpc/flowme_tu_push_set_v1', { sub: body.subscription })
@@ -156,7 +167,8 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
       if (rpc.data?.reason === 'endpoint-required') return fail('device-required', 400);
       if (!rpc.data?.ok) return fail(rpc.data?.reason ?? 'unavailable', rpc.data?.reason === 'invalid' ? 400 : 503);
       const timedDevice = typeof rpc.data.timedDevice === 'boolean' ? { timedDevice: rpc.data.timedDevice } : {};
-      return reply({ ok: true, value: { on: !!(rpc.data.on ?? rpc.data.value?.on), publicKey, ...timedDevice } });
+      const live = typeof rpc.data.live === 'boolean' ? { live: rpc.data.live } : {};
+      return reply({ ok: true, value: { on: !!(rpc.data.on ?? rpc.data.value?.on), publicKey, ...timedDevice, ...live } });
     } catch (e) {
       return (e as { reason?: string }).reason === 'unauthenticated' ? fail('unauthenticated', 401) : fail('unavailable', 503);
     }

@@ -128,16 +128,20 @@ returns boolean language sql stable security invoker set search_path = '' as $bo
     and not exists(select from flowme_private.tu_flow_imports_v1 i where i.owner_id=actor and i.folder_id=folder
                and i.paused_at is not null and i.flow_ref->>'undone' is distinct from 'true'))
 $body$;
+-- r2 (Codex P1-5): 위 할 일이 모두 살아 있고, 위 할 일이 속한 폴더도 쉬는 중인 Flow가 아니어야 한다.
+-- 가져온 Flow의 하위 할 일은 folder_id가 비어 있어 위 할 일의 폴더로 판단한다.
 create function flowme_private.tu_alarm_parents_live_v1(actor uuid, task_id text, parent text)
 returns boolean language sql stable security invoker set search_path = '' as $body$
-  with recursive walk(id, seen) as (
-    select parent,array[task_id]
+  with recursive walk(id, folder, seen) as (
+    select parent,null::text,array[task_id]
     union all
-    select a.parent_id,w.seen||a.id from walk w
+    select a.parent_id,a.folder_id,w.seen||a.id from walk w
     join flowme_private.tu_tasks_v1 a on a.owner_id=actor and a.id=w.id
     where a.deleted_at is null and a.id<>all(w.seen)
   )
   select exists(select from walk where id is null)
+    and not exists(select from walk w where w.folder is not null
+                   and not flowme_private.tu_alarm_folder_live_v1(actor,w.folder))
 $body$;
 
 create function flowme_private.tu_alarm_items_v1(actor uuid, on_day date, as_of date, at_min time)
@@ -263,6 +267,8 @@ end
 $body$;
 
 -- 인증된 자기 기기. target 생략을 계정 전체 삭제로 해석하지 않는다.
+-- r2 (Codex P1-1): 'set'은 기기 등록만 한다(구버전 '아침 요약 받기' 화면도 같은 요청을 보낸다). 시각 알림 동의는 새 화면이
+-- 명시해 보내는 'set-timed'와 'enable-timed'로만 받는다. r2 (P1-8): live는 새 예약이 켜져 있는지(tu_alarm_enabled_v1)다.
 create function flowme_private.tu_alarm_device_v1(action text, sub jsonb)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $body$
 declare
@@ -272,21 +278,26 @@ declare
   p flowme_private.tu_push_v1%rowtype;
 begin
   if actor is null or flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}'; end if;
+  if action='state' and target is null then
+    -- 구독이 없는 브라우저: 이 기기는 꺼져 있고, 새 예약이 켜져 있는지만 알려 준다.
+    if not flowme_private.tu_push_preview_internal_v1(actor) then return '{"ok":false,"reason":"not-enabled"}'; end if;
+    return jsonb_build_object('ok',true,'on',false,'timedDevice',false,'live',flowme_private.tu_alarm_enabled_v1());
+  end if;
   if target is null or length(target) not between 12 and 1000 then return '{"ok":false,"reason":"endpoint-required"}'; end if;
   if action='remove' then
     registered:=flowme_private.tu_push_remove_v1(target);
     if (registered->>'ok')::boolean is not true then return registered; end if;
-    return jsonb_build_object('ok',true,'on',false,'timedDevice',false);
+    return jsonb_build_object('ok',true,'on',false,'timedDevice',false,'live',flowme_private.tu_alarm_enabled_v1());
   end if;
   if not flowme_private.tu_push_preview_internal_v1(actor) then return '{"ok":false,"reason":"not-enabled"}'; end if;
-  if action='set' then
+  if action in ('set','set-timed') then
     registered:=flowme_private.tu_push_set_v1(sub);
     if (registered->>'ok')::boolean is not true then return registered; end if;
   end if;
-  if action in ('set','enable-timed') then
+  if action in ('set-timed','enable-timed') then
     update flowme_private.tu_push_v1 b set alarm_timed_enabled=true
     where b.owner_id=actor and b.endpoint=target and b.morning;
-  elsif action not in ('state','test') or action is null then return '{"ok":false,"reason":"invalid"}';
+  elsif action not in ('set','state','test') or action is null then return '{"ok":false,"reason":"invalid"}';
   end if;
   select b.* into p from flowme_private.tu_push_v1 b where b.owner_id=actor and b.endpoint=target and b.morning;
   if action='test' then
@@ -294,7 +305,8 @@ begin
     return jsonb_build_object('ok',true,'owner',actor,'device',p.alarm_device_id,'version',p.updated_at,
       'sub',jsonb_build_object('endpoint',p.endpoint,'p256dh',p.p256dh,'auth',p.auth));
   end if;
-  return jsonb_build_object('ok',true,'on',p.endpoint is not null,'timedDevice',coalesce(p.alarm_timed_enabled,false));
+  return jsonb_build_object('ok',true,'on',p.endpoint is not null,'timedDevice',coalesce(p.alarm_timed_enabled,false),
+    'live',flowme_private.tu_alarm_enabled_v1());
 end
 $body$;
 create function public.flowme_tu_alarm_device_v1(action text, sub jsonb)
@@ -319,12 +331,16 @@ returns void language sql volatile security invoker set search_path = '' as $bod
   select flowme_private.tu_alarm_prune_v1()
 $body$;
 
+-- r2 (Codex P1-6): 보낼 차례인 행 40개마다 발송 호출 하나(최대 8개)를 함께 건다. 호출 하나는 약 50건까지 처리하고 행은
+-- skip locked로 나눠 가지므로, 1분에 약 400건까지 유효시간(최대 2분) 안에 보낸다. 남은 행은 다음 분 tick이 다시 부른다.
 create function flowme_private.tu_alarm_tick_v1(mode text)
 returns void language plpgsql volatile security invoker set search_path = '' as $body$
 declare
   tick timestamptz := date_trunc('minute',statement_timestamp());
   callback_url text;
   callback_token text;
+  ready integer;
+  calls integer;
 begin
   if mode not in ('morning','timed') or mode is null then raise exception 'unknown alarm mode'; end if;
   perform 1 from flowme_private.tu_alarm_control_v1 where singleton and enabled for share;
@@ -346,14 +362,19 @@ begin
         state=excluded.state,next_try=excluded.next_try,lease_token=null,lease_until=null
     where old.fire_at<>excluded.fire_at and old.state in ('queued','leased','quiet','stale') and old.attempts=0;
   -- 기존 상태가 quiet인 같은 시각은 개인 푸시로 뒤늦게 보내지 않는다.
-  if exists(select from flowme_private.tu_alarm_log_v1
+  select count(*) into ready from (select from flowme_private.tu_alarm_log_v1
             where fire_at<=statement_timestamp() and expires_at>statement_timestamp()
-              and ((state='queued' and next_try<=statement_timestamp()) or (state='leased' and lease_until<=statement_timestamp()))) then
+              and ((state='queued' and next_try<=statement_timestamp()) or (state='leased' and lease_until<=statement_timestamp()))
+            limit 320) due;
+  if ready>0 then
     select decrypted_secret into callback_url from vault.decrypted_secrets where name='flowme_morning_push_url';
     select decrypted_secret into callback_token from vault.decrypted_secrets where name='flowme_morning_push_cron_token';
     if callback_url is null or callback_token is null then raise exception 'alarm callback unavailable'; end if;
-    perform net.http_post(url:=callback_url,headers:=jsonb_build_object('Content-Type','application/json',
-        'Authorization','Bearer '||callback_token),body:='{"mode":"dispatch"}'::jsonb,timeout_milliseconds:=30000);
+    calls:=least(8,(ready+39)/40);
+    for i in 1..calls loop
+      perform net.http_post(url:=callback_url,headers:=jsonb_build_object('Content-Type','application/json',
+          'Authorization','Bearer '||callback_token),body:='{"mode":"dispatch"}'::jsonb,timeout_milliseconds:=30000);
+    end loop;
   end if;
 end
 $body$;
@@ -452,25 +473,37 @@ create function flowme_private.tu_alarm_enabled_v1()
 returns boolean language sql stable security definer set search_path = '' as $body$
   select coalesce((select enabled from flowme_private.tu_alarm_control_v1 where singleton),false)
 $body$;
--- 구 예약으로 운영 복귀할 때도 N2만 켠 기기나 다른 아침 시각을 고른 사용자를 08시에 깨우지 않는다.
--- 구 daily claim의 (owner,endpoint)를 전달받아, 지금도 유효한 같은 구독 키만 다시 읽는다.
-create function flowme_private.tu_alarm_legacy_morning_v1(actor uuid,target text)
-returns jsonb language sql stable security definer set search_path = '' as $body$
-  select jsonb_build_object('device',p.alarm_device_id,'version',p.updated_at,
-    'sub',jsonb_build_object('endpoint',p.endpoint,'p256dh',p.p256dh,'auth',p.auth))
-  from flowme_private.tu_push_v1 p join flowme_private.tu_accounts_v1 a on a.owner_id=p.owner_id
-  cross join lateral flowme_private.tu_alarm_prefs_v1(a.settings->'notifications') f
-  cross join lateral (select (statement_timestamp() at time zone 'Asia/Seoul')::time as hhmm) n
-  where p.owner_id=actor and p.endpoint=target and p.morning and f.morning and f.morning_time=time '08:00'
-    and n.hhmm>=time '08:00' and n.hhmm<time '08:05'
-    and not flowme_private.tu_alarm_quiet_v1(n.hhmm,f.quiet,f.quiet_from,f.quiet_to)
-    and not flowme_private.tu_alarm_quiet_v1(time '08:00',f.quiet,f.quiet_from,f.quiet_to)
-    and a.state='moved' and a.settings->>'ui_preview'='today-v4'
-    and exists(select from flowme_private.tu_alarm_control_v1 where singleton and not enabled)
+-- 구 예약(08:00 daily)으로 운영할 때의 당일 처리. N2만 켠 기기나 다른 아침 시각을 고른 사용자를 08시에 깨우지 않는다.
+-- r2 (Codex P0-2): 기기마다 발송 자격 확인과 당일 처리 표시(last_sent_on)를 이 UPDATE 한 문장에서 함께 한다. 기기별
+-- 재확인 호출이 없으므로 기기 한 대의 조회 오류가 다른 기기의 그날 요약을 소진하지 않는다. 호출이 실패하면 아무것도
+-- 표시되지 않아 같은 날 다시 부를 수 있다. 11/23 함수(tu_morning_claim_v1)는 바꾸지 않고 03이 없을 때만 쓴다.
+-- 돌려주는 구독마다 기기 ID와 구독 버전을 붙여, 410이면 같은 버전의 그 기기 행만 지운다(P1-7, tu_alarm_test_gone_v1).
+create function flowme_private.tu_alarm_legacy_claim_v1(today date)
+returns jsonb language sql volatile security definer set search_path = '' as $body$
+  with claimed as (
+    update flowme_private.tu_push_v1 p set last_sent_on=today
+    from flowme_private.tu_accounts_v1 a
+    cross join lateral flowme_private.tu_alarm_prefs_v1(a.settings->'notifications') f
+    cross join lateral (select statement_timestamp() at time zone 'Asia/Seoul' as here) n
+    where a.owner_id=p.owner_id and p.morning and p.last_sent_on is distinct from today and today=n.here::date
+      and f.morning and f.morning_time=time '08:00'
+      and n.here::time>=time '08:00' and n.here::time<time '08:05'
+      and not flowme_private.tu_alarm_quiet_v1(n.here::time,f.quiet,f.quiet_from,f.quiet_to)
+      and not flowme_private.tu_alarm_quiet_v1(time '08:00',f.quiet,f.quiet_from,f.quiet_to)
+      and a.state='moved' and a.settings->>'ui_preview'='today-v4'
+      and exists(select from flowme_private.tu_alarm_control_v1 where singleton and not enabled)
+    returning p.owner_id,p.endpoint,p.p256dh,p.auth,p.alarm_device_id,p.updated_at,p.created_at
+  ), owners as (
+    select c.owner_id,jsonb_agg(jsonb_build_object('endpoint',c.endpoint,'p256dh',c.p256dh,'auth',c.auth,
+      'device',c.alarm_device_id,'version',c.updated_at) order by c.created_at) subs
+    from claimed c group by c.owner_id
+  )
+  select coalesce(jsonb_agg(flowme_private.tu_morning_rows_internal_v1(o.owner_id,today)||jsonb_build_object('subs',o.subs)),'[]'::jsonb)
+  from owners o
 $body$;
-create function public.flowme_tu_alarm_legacy_morning_v1(actor uuid,target text)
-returns jsonb language sql stable security invoker set search_path = '' as $body$
-  select flowme_private.tu_alarm_legacy_morning_v1(actor,target)
+create function public.flowme_tu_alarm_legacy_claim_v1(today date)
+returns jsonb language sql volatile security invoker set search_path = '' as $body$
+  select flowme_private.tu_alarm_legacy_claim_v1(today)
 $body$;
 create function public.flowme_tu_alarm_take_v1(batch_size integer)
 returns table(token uuid) language sql volatile security invoker set search_path = '' as $body$
@@ -552,8 +585,8 @@ begin
     'flowme_private.tu_alarm_enabled_v1()','public.flowme_tu_alarm_device_v1(text,jsonb)',
     'public.flowme_tu_alarm_take_v1(integer)','public.flowme_tu_alarm_prepare_v1(uuid)',
     'public.flowme_tu_alarm_finish_v1(uuid,text)','public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)',
-    'public.flowme_tu_alarm_enabled_v1()','flowme_private.tu_alarm_legacy_morning_v1(uuid,text)',
-    'public.flowme_tu_alarm_legacy_morning_v1(uuid,text)'] loop
+    'public.flowme_tu_alarm_enabled_v1()','flowme_private.tu_alarm_legacy_claim_v1(date)',
+    'public.flowme_tu_alarm_legacy_claim_v1(date)'] loop
     execute format('revoke all on function %s from public, anon, authenticated, service_role',fn);
   end loop;
 end
@@ -565,7 +598,7 @@ grant execute on function flowme_private.tu_alarm_take_v1(integer),public.flowme
   flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz),public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz),
   flowme_private.tu_alarm_enabled_v1(),public.flowme_tu_alarm_enabled_v1(),
   flowme_private.tu_alarm_prune_v1(),public.flowme_tu_alarm_prune_v1(),
-  flowme_private.tu_alarm_legacy_morning_v1(uuid,text),public.flowme_tu_alarm_legacy_morning_v1(uuid,text) to service_role;
+  flowme_private.tu_alarm_legacy_claim_v1(date),public.flowme_tu_alarm_legacy_claim_v1(date) to service_role;
 
 notify pgrst,'reload schema';
 commit;

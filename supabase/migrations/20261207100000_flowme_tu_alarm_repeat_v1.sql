@@ -310,11 +310,12 @@ language sql stable strict security invoker set search_path = ''
 as $rounds$
   with recursive series as materialized (
     select r.id, r.prev_repeat_id, r.start_date, r.stopped_on, r.ends, r.deleted_at,
-           r.rule, r."time", r.title, r.notify_off, r.seq
+           r.rule, r."time", r.title, r.notify_off, r.seq, r.memo
     from flowme_private.tu_repeats_v1 r where r.owner_id = p_owner
   ), day_hits as materialized (
     -- A tombstone from undoing the first occ.put removes the exception. A real skip has status=skipped.
-    select o.repeat_id, o.status, o.detached_task_id, o."time", o.title_snapshot, o.ext, o.seq, o.updated_at
+    select o.repeat_id, o.status, o.detached_task_id, o."time", o.title_snapshot, o.ext, o.seq, o.updated_at,
+           o.percent, o.amount, o.started_at, o.done_kind, o.done_on, o.done_item_ids, o.memo
     from flowme_private.tu_occurrences_v1 o
     where o.owner_id = p_owner and o.day = p_day and o.deleted_at is null
   ), lineage(seed, member, predecessor, trail) as (
@@ -334,10 +335,43 @@ as $rounds$
     -- Purge can remove a predecessor template while its completed/open history survives
     -- (repeat/engine.test.ts). It must participate in ranking before live-source checks.
     select f.family, f.family, 0 from families f
+  ), ranges as (
+    -- r2 (Codex P1-3, repeat/projection.ts rangeOf): the live member whose own dates hold the day, deeper split on a tie.
+    select distinct on (f.family) f.family, s.id as range_id
+    from family_members f join series s on s.id = f.seed
+    where s.deleted_at is null and s.start_date <= p_day
+    order by f.family, s.start_date desc, f.depth desc
+  ), split_pairs as (
+    -- The split links from that member back to the root: (earlier repeat, the repeat split from it).
+    select l.predecessor as member_id, l.member as successor_id
+    from ranges g join lineage l on l.seed = g.range_id
+    where l.predecessor is not null
+  ), left_rows as (
+    -- repeat/projection.ts leftBySplit (next14d): a row a split left on its day holds nothing of its own (no record, record
+    -- version 0, no 이번만 values, no second memo, a title and HH:MM that are the successor's or its own repeat's). It does
+    -- not own the day; with no other row the range member's virtual round does. notify_off alone does not keep it.
+    select h.repeat_id
+    from split_pairs sp
+    join day_hits h on h.repeat_id = sp.member_id
+    join series m on m.id = sp.member_id
+    join series n on n.id = sp.successor_id
+    where n.start_date <= p_day
+      and h.status = 'open' and coalesce(h.percent, 0) = 0 and h.amount is null and h.started_at is null
+      and h.done_kind is null and h.done_on is null and coalesce(jsonb_array_length(h.done_item_ids), 0) = 0
+      and coalesce((h.ext->>'recVer')::bigint,
+                   case when (h.ext#>>'{version,row}')::bigint = h.seq then (h.ext#>>'{version,s}')::bigint else h.seq end) = 0
+      and not (jsonb_typeof(h.ext->'own_values') in ('object', 'array') and h.ext->'own_values' not in ('{}'::jsonb, '[]'::jsonb))
+      and (nullif(btrim(h.memo, E' \t\r\n'), '') is null
+           or nullif(btrim(h.memo, E' \t\r\n'), '') = nullif(btrim(m.memo, E' \t\r\n'), '')
+           or nullif(btrim(h.memo, E' \t\r\n'), '') = nullif(btrim(n.memo, E' \t\r\n'), ''))
+      and (h.title_snapshot = n.title or h.title_snapshot = m.title)
+      and (coalesce(to_char(h."time", 'HH24:MI'), '') = coalesce(to_char(n."time", 'HH24:MI'), '')
+           or coalesce(to_char(h."time", 'HH24:MI'), '') = coalesce(to_char(m."time", 'HH24:MI'), ''))
   ), winner as (
     -- Closed/detached rows must participate in ranking so an older or virtual open round cannot reappear.
     select distinct on (f.family) f.family, h.repeat_id
     from family_members f join day_hits h on h.repeat_id = f.seed
+    where not exists (select 1 from left_rows x where x.repeat_id = h.repeat_id)
     order by f.family, (case when h.seq > 0 then h.seq end) desc nulls first,
              h.updated_at desc, f.depth desc, h.repeat_id collate "C" desc
   ), chosen as (
@@ -357,6 +391,7 @@ as $rounds$
     from chosen a
     join series stored_series on stored_series.id = a.detail_id and stored_series.deleted_at is null
     left join day_hits h on h.repeat_id = a.detail_id
+      and not exists (select 1 from left_rows x where x.repeat_id = h.repeat_id)
     where (h.repeat_id is null or (h.status = 'open' and h.detached_task_id is null))
       and flowme_private.tu_alarm_day_check_v1(
             p_owner, jsonb_build_object('id', a.id, 'start_date', a.start_date, 'rule', a.rule, 'ends', a.ends,

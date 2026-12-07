@@ -10,11 +10,15 @@ export const PUSH_SCOPE = '/alpha/';
  * 시각 알림 1단계: this browser's note of its own state for the account ('timed': it takes 시각 알림 too, 'morning': only the
  * summary), written whenever the server answers about this device, so 자세히 can say "기기 알림이 꺼져 있어요" without a
  * request (alarm-device.ts reads it). The key is the account's 'notifications' key, so deleting the account clears it.
+ * r2 (Codex P1-8): ':soon' when the server said the new schedule is not switched on yet (시작 전 알림 준비 중).
  */
 export const deviceNoteKey = (owner: string) => 'flowme:tu:notifications:' + owner + ':device';
-export function noteDevice(owner: string | undefined, on: boolean, timed = false) {
+export function noteDevice(owner: string | undefined, on: boolean, timed = false, live = false) {
   if (!owner) return;
-  try { if (on) localStorage.setItem(deviceNoteKey(owner), timed ? 'timed' : 'morning'); else localStorage.removeItem(deviceNoteKey(owner)); } catch { /* private mode */ }
+  try {
+    if (on) localStorage.setItem(deviceNoteKey(owner), (timed ? 'timed' : 'morning') + (live ? '' : ':soon'));
+    else localStorage.removeItem(deviceNoteKey(owner));
+  } catch { /* private mode */ }
 }
 
 type Env = { navigator: Navigator; Notification?: typeof Notification; PushManager?: unknown; isSecureContext: boolean };
@@ -34,14 +38,16 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 /**
  * Opening the new screen: a subscription on this browser that the server does not hold for this account (it was another
  * account's, or it was removed elsewhere) is dropped here, so this browser never shows someone else's summary.
- * Only a clear "not on" answer drops it; a failed check leaves it for next time.
+ * Only a clear "not on" answer drops it; a failed check leaves it (and this device's note) for next time. r2 (Codex P1-9):
+ * a browser that cannot say whether it has a subscription is a failed check too, not "none".
  */
 export async function reconcileDevice(call: PushCall, signal: AbortSignal, owner?: string): Promise<'kept' | 'dropped' | 'none'> {
-  const sub = await currentSubscription().catch(() => null);
+  let sub: PushSubscription | null;
+  try { sub = await currentSubscription(); } catch { return 'kept'; }
   if (!sub) { noteDevice(owner, false); return 'none'; }
   const reply = await call({ kind: 'state', endpoint: sub.endpoint }, signal);
   if (signal.aborted || !reply.ok) return 'kept';
-  noteDevice(owner, reply.value.on, reply.value.timedDevice === true);
+  noteDevice(owner, reply.value.on, reply.value.timedDevice === true, reply.value.live === true);
   if (reply.value.on) return 'kept';
   await sub.unsubscribe().catch(() => false);
   return 'dropped';

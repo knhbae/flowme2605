@@ -13,7 +13,7 @@ declare
   dispatcher regprocedure := pg_catalog.to_regprocedure('flowme_private.tu_dispatch_stage3(jsonb,jsonb)');
   matcher regprocedure := pg_catalog.to_regprocedure('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)');
   base_md5 constant text := '25dd38209b311797ba0020bc5760665c';
-  next_md5 constant text := '673a26785ab99e545f79ae6e8064478a';
+  next_md5 constant text := '98ef1ae8f1a75254be08f97582875fa6';
   begin_mark constant text := E'/* FLOWME-ALARM-02-BEGIN */\n';
   end_mark constant text := E'/* FLOWME-ALARM-02-END */\n';
   original_body text;
@@ -105,7 +105,16 @@ $add$),
         end if;
 $add$),
       ($anchor$        -- 20261124140000: an add lands on what the occurrence holds now;$anchor$,
-       $add$        -- 알림만 바꿨을 때에는 기존 시각, 진행률, 완료 상태, 분리한 할 일을 다시 쓰지 않는다.
+       $add$        -- 알림만 바꾼 쓰기는 진행 기록의 작성이 아니다. 기존 회차는 기록의 작성 기기와 시각을 그대로 두고(알림의
+        -- 작성자는 textMarks.notify_off에 남는다), 새로 만드는 회차는 기록 시각을 0으로 둔다(stage3-decision.ts와 같은 규칙).
+        if alarm_only then
+          if old is not null and old->>'deleted_at' is null then
+            fresh := fresh || jsonb_build_object('at_ms', old->'at_ms', 'device_id', old->'device_id');
+          else
+            fresh := fresh || '{"at_ms":0}'::jsonb;
+          end if;
+        end if;
+        -- 알림만 바꿨을 때에는 기존 시각, 진행률, 완료 상태, 분리한 할 일을 다시 쓰지 않는다.
         if not alarm_only then
 $add$),
       ($anchor$    end case;

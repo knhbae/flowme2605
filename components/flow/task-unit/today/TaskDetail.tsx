@@ -616,7 +616,9 @@ export function TaskDetail(props: TaskDetailProps) {
   for (let guard = 0; rootRow?.parent_id && guard < 64; guard++) rootRow = tasks.find(t => t.id === rootRow!.parent_id && !t.deleted_at);
   const subOwn = taskRow ? ownDated(taskRow) : false;
   const detailKind: DetailKind = isRepeat ? 'repeat' : isSub ? 'sub' : ongoing ? 'ongoing' : 'task';
-  const timed = taskRow ? !!taskRow.do_time && (root || subOwn) : repeatUnit(rule) === 'day' && !!time;
+  // 시각 알림 r2 (Codex P1-11): a round with its own time (the repeat has none) rings too, so its line shows.
+  const roundTime = occResolution?.occurrence && !occResolution.occurrence.deleted_at ? occResolution.occurrence.time : null;
+  const timed = taskRow ? !!taskRow.do_time && (root || subOwn) : repeatUnit(rule) === 'day' && (!!time || !!roundTime);
   const taskFolder = taskRow ? folders.find(f => f.id === taskRow.folder_id && !f.deleted_at) : null;
   const extra: TuExtraTextValues = isRepeat ? repExtras : (taskRow ? readExtraTexts(taskRow.own_values) : {});
   // 자세히 정리: 장소 joins the other extras — a row only with a value (or while typing), else a '+' chip.
@@ -738,12 +740,21 @@ export function TaskDetail(props: TaskDetailProps) {
   };
   const alarmPrefs = notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
   const liveOcc = occurrence && !occurrence.deleted_at ? occurrence : undefined;
+  // 시각 알림 r2 (Codex P1-5, 03 tu_alarm_folder_live_v1/parents_live_v1): nothing rings for a paused Flow — the task's own
+  // folder or the folder of any task above it (a Flow's sub-task has no folder of its own), or the repeat's folder.
+  const flowPaused = (folderId: string | null | undefined) => !!folderId && !!folders.find(f => f.id === folderId)?.ext?.flow_paused_at;
+  let alarmPaused = isRepeat ? flowPaused(occOwner?.folder_id) : false;
+  for (let at = taskRow ?? undefined, guard = 0; at && !alarmPaused && guard < 64; guard++) {
+    alarmPaused = flowPaused(at.folder_id);
+    const up = at.parent_id;
+    at = up ? tasks.find(t => t.id === up && !t.deleted_at) : undefined;
+  }
   const taskAlarm: AlarmLine | null = !isRepeat && taskRow ? alarmLine({
     day: taskRow.do_date ?? today, time: taskRow.do_unit === 'day' && taskRow.do_date ? taskRow.do_time : null,
-    finished: taskRow.status === 'done' ? 'done' : null, itemOff: taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
+    finished: taskRow.status === 'done' ? 'done' : null, paused: alarmPaused, itemOff: taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
   }) : null;
   const roundAlarm: AlarmLine | null = isRepeat && occOwner && ALARM_ONCE_WRITE && occUnit === 'day' ? alarmLine({
-    day: effectiveDay, time: liveOcc ? liveOcc.time : occOwner.time, round: true, seriesOff: occOwner.notify_off,
+    day: effectiveDay, time: liveOcc ? liveOcc.time : occOwner.time, round: true, seriesOff: occOwner.notify_off, paused: alarmPaused,
     finished: liveOcc?.status === 'done' ? 'done' : liveOcc?.status === 'skipped' ? 'skipped' : null,
     itemOff: liveOcc?.ext.notify_off === true, prefs: alarmPrefs, device: alarmDevice,
   }) : null;

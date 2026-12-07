@@ -48,8 +48,9 @@ export function alarmFire(day: string, time: string, lead: number): { day: strin
 /** Whether a morning summary is received at all (so a quiet-time task can say it goes there). */
 export const morningReceives = (prefs: NotificationPreferences) => prefs.morning && !inQuietHours(prefs.morningTime, prefs);
 
-/** This device, as the server last answered about it (settings/alarm-device.ts reads the note; no request). */
-export type AlarmDevice = 'on' | 'off' | 'timed-off';
+/** This device, as the server last answered about it (settings/alarm-device.ts reads the note; no request). 'soon': on, but
+ * the server's new schedule is not switched on yet, so nothing rings before a start (r2, Codex P1-8). */
+export type AlarmDevice = 'on' | 'off' | 'timed-off' | 'soon';
 export type AlarmLineInput = {
   /** The task's day, or the round's day. */
   day: string;
@@ -60,6 +61,8 @@ export type AlarmLineInput = {
   round?: boolean;
   /** The repeat itself is off (반복의 모든 차례). */
   seriesOff?: boolean;
+  /** Its Flow is paused (쉬는 중): the server sends nothing for it (r2, Codex P1-5). */
+  paused?: boolean;
   /** task.notify_off, or the round's ext.notify_off. */
   itemOff: boolean;
   prefs: NotificationPreferences;
@@ -73,9 +76,11 @@ export function alarmLine(x: AlarmLineInput): AlarmLine | null {
   if (!x.time) return null;
   if (x.finished) return { text: x.finished === 'skipped' ? '건너뛴 차례라 알리지 않아요' : '끝낸 일이라 알리지 않아요', toggle: 'disabled' };
   if (x.seriesOff) return { text: '이 반복은 알리지 않아요', toggle: 'disabled' };
+  if (x.paused) return { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' };
   if (x.itemOff) return { text: x.round ? '이번 차례만 알리지 않아요' : '이 할 일은 알리지 않아요', toggle: 'off' };
   if (!x.prefs.timed) return { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
   if (x.device === 'off') return { text: '기기 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
+  if (x.device === 'soon') return { text: '시작 전 알림은 준비 중이에요', toggle: 'none' };
   if (x.device === 'timed-off') return { text: '이 기기에서는 시각 알림을 받지 않아요', toggle: 'none', link: 'settings' };
   const fire = alarmFire(x.day, x.time, x.prefs.leadMinutes);
   if (inQuietHours(fire.time, x.prefs))

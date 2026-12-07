@@ -154,6 +154,15 @@ test('r2 P0-1: a mute keeps the round record\'s writer — B saves 50, A\'s held
     assert.equal(send(A, early, base, { percent: 5 }), 'kept-other');
     row = serverRow();
     assert.deepEqual([row.percent, row.ext.notify_off], [50, true]);
+    // A mute that creates the round is not a record write either: B's older offline 30 on DAY2 still lands after A mutes it.
+    const day2 = (device: string, at: number, value: Record<string, unknown>) => {
+      const r = backend.handle(OWNER, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: device,
+        commands: [{ cmdId: newCmdId(), ops: [{ ...occ(rep.id, DAY2, value, 0), at } as TuOp] }] } });
+      assert.ok(isTuApplyResult(r) && r.ok);
+      return r.value.results[0].result;
+    };
+    assert.equal(day2(A, CLOCK, { notify_off: true }), 'applied');
+    assert.equal(day2(B, early, { percent: 30 }), 'applied');
   });
 });
 

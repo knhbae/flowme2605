@@ -31,8 +31,39 @@ const TEST_NOTE: Record<string, string> = {
   unauthenticated: '다시 로그인한 뒤 보내 주세요.',
 };
 const SAVE_FAILED = '알림 설정을 저장하지 못했어요. 다시 시도해 주세요.';
+/** r2 (Codex P1-10): a change kept on this device but not yet on the server (offline, or its reply was lost). */
+const SAVE_WAITING = '아직 서버에 저장하지 못했어요. 연결되면 저장하고, 그 전까지는 이전 설정으로 알려요.';
+const SAVE_UNKNOWN = '저장됐는지 확인하지 못했어요. 잠시 뒤 이 화면을 다시 열어 확인해 주세요.';
+/** r2 (Codex P1-8): before the new schedule is switched on, only the 08:00 summary goes out and nothing rings before a start. */
+const MORNING_SOON = '지금은 오전 8:00에만 보내요. 다른 시각은 준비 중이에요.';
+const MORNING_SOON_OTHER = '고른 시각은 준비가 끝나면 적용돼요. 그 전에는 아침 요약이 오지 않아요.';
+const TIMED_SOON = '시작 전 알림은 준비 중이에요. 준비가 끝나면 이 설정대로 알려 드려요.';
+const LEGACY_MORNING = '08:00';
 
-type Device = { on: boolean; timed: boolean; publicKey: string | null };
+type Device = { on: boolean; timed: boolean; publicKey: string | null; live: boolean };
+type Settled = 'sent' | 'refused' | 'waiting' | 'unknown';
+/**
+ * Waits for the server's answer to a settings change (r2, Codex P1-10: updateSettings resolves once this device has it).
+ * 'refused': the command was held (the server turned it down); 'waiting': it waits on this device (offline, sign-in);
+ * 'unknown': its reply was lost or no answer came in time.
+ */
+function settleSettings(store: TuStore, heldBefore: ReadonlySet<string>, timeoutMs = 20_000): Promise<Settled> {
+  if (typeof store.sendState !== 'function') return Promise.resolve('sent');
+  return new Promise(resolve => {
+    let done = false;
+    const check = () => {
+      if (done) return;
+      const refused = store.getHeld().some(h => !heldBefore.has(h.cmdId) && h.ops.some(op => op.kind === 'settings.set'));
+      const state = store.sendState!(['account']);
+      const out: Settled | null = refused ? 'refused' : state === 'sent' ? 'sent' : state === 'waiting' ? 'waiting' : state === 'unknown' ? 'unknown' : null;
+      if (out) finish(out);
+    };
+    const finish = (out: Settled) => { done = true; clearTimeout(timer); stopA(); stopB(); resolve(out); };
+    const timer = setTimeout(() => finish('unknown'), timeoutMs);
+    const stopA = store.subscribe(check), stopB = store.subscribeStatus(check);
+    check();
+  });
+}
 const withCurrent = <T,>(choices: readonly T[], current: T, order: (x: T, y: T) => number) =>
   choices.includes(current) ? choices : [...choices, current].sort(order);
 const byText = (x: string, y: string) => x.localeCompare(y), byNumber = (x: number, y: number) => x - y;
@@ -52,7 +83,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
     const controller = new AbortController();
     deviceState(call, controller.signal, owner).then(d => { if (!controller.signal.aborted) setDevice(d); }, () => {
       if (controller.signal.aborted) return;
-      setDevice({ on: false, timed: false, publicKey: null }); setNote('알림 상태를 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.');
+      setDevice({ on: false, timed: false, publicKey: null, live: false }); setNote('알림 상태를 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.');
     });
     return () => { controller.abort(); job.current?.abort(); };
   }, [call, owner]);
@@ -66,13 +97,13 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   }
   const toggleDevice = () => run(async signal => {
     if (device?.on) {
-      if (await turnOff(call, signal, owner)) { setDevice(d => ({ on: false, timed: false, publicKey: d?.publicKey ?? null })); setNote('이 기기에서 알림을 껐어요.'); }
+      if (await turnOff(call, signal, owner)) { setDevice(d => ({ on: false, timed: false, publicKey: d?.publicKey ?? null, live: d?.live ?? false })); setNote('이 기기에서 알림을 껐어요.'); }
       else setNote('끄지 못했어요. 다시 시도해 주세요.');
       return;
     }
     const result = await turnOn(call, device?.publicKey ?? null, signal, owner);
     if (!result.ok) { setNote(TURN_ON_NOTE[result.reason]); return; }
-    setDevice(d => ({ on: true, timed: result.timed, publicKey: d?.publicKey ?? null })); setNote('이 기기에서 알림을 받아요.');
+    setDevice(d => ({ on: true, timed: result.timed, publicKey: d?.publicKey ?? null, live: result.live })); setNote('이 기기에서 알림을 받아요.');
   });
   const consent = () => run(async signal => {
     if (await enableTimed(call, signal, owner)) { setDevice(d => d && { ...d, timed: true }); setNote('이 기기에서 시각 있는 할 일 알림도 받아요.'); }
@@ -82,12 +113,18 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
     const reply = await sendTest(call, signal, requestId());
     setNote(reply.ok ? '시험 알림을 보냈어요. 잠시 뒤 이 기기에 도착해요.' : TEST_NOTE[reply.reason] ?? '보내지 못했어요. 잠시 뒤 다시 시도해 주세요.');
   });
-  /** Saved at once; a refused change goes back to what it was. */
+  /** Saved at once; the note says so only once the server took it (r2, Codex P1-10). A refused change goes back to what it
+   * was; one still on the way says it is not on the server yet (the server sends with the previous settings until then). */
   function save(patch: Partial<NotificationPreferences>, said: string) {
     if (store.readOnly) return;
     const before = Object.fromEntries((Object.keys(patch) as (keyof NotificationPreferences)[]).map(key => [key, prefs[key]])) as Partial<NotificationPreferences>;
+    const back = () => { setPrefs(p => ({ ...p, ...before })); setNote(SAVE_FAILED); };
+    const heldBefore = new Set(store.getHeld().map(h => h.cmdId));
     setPrefs(p => ({ ...p, ...patch })); setNote('');
-    store.updateSettings({ notifications: patch }).then(() => setNote(said), () => { setPrefs(p => ({ ...p, ...before })); setNote(SAVE_FAILED); });
+    store.updateSettings({ notifications: patch }).then(() => settleSettings(store, heldBefore)).then(out => {
+      if (out === 'refused') back();
+      else setNote(out === 'sent' ? said : out === 'waiting' ? SAVE_WAITING : SAVE_UNKNOWN);
+    }, back);
   }
 
   const supported = typeof window !== 'undefined' && pushSupported();
@@ -101,7 +138,9 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const sw = (checked: boolean, label: string, flip: () => void, disabled = false) =>
     <button type="button" role="switch" className={v4.dtg} aria-checked={checked} aria-label={label} disabled={disabled} onClick={flip}><i /></button>;
   const quietText = prefs.quietFrom === prefs.quietTo ? '하루 종일' : hourLabel(prefs.quietFrom) + '~' + hourLabel(prefs.quietTo);
-  const mornings = withCurrent(MORNING_CHOICES, prefs.morningTime, byText);
+  // The new schedule is not switched on yet (r2, Codex P1-8): the 08:00 summary is all that goes out.
+  const soon = device !== null && !device.live;
+  const mornings = withCurrent(soon ? [LEGACY_MORNING] : MORNING_CHOICES, prefs.morningTime, byText);
   const leads = withCurrent(LEAD_CHOICES, prefs.leadMinutes, byNumber);
   const froms = withCurrent(QUIET_FROM_CHOICES, draft.from, byEvening), tos = withCurrent(QUIET_TO_CHOICES, draft.to, byText);
   const openQuiet = () => { setDraft({ from: prefs.quietFrom, to: prefs.quietTo }); setPicker(p => p === 'quiet' ? null : 'quiet'); };
@@ -130,8 +169,9 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
         {sw(prefs.morning, '아침 요약', () => save({ morning: !prefs.morning }, prefs.morning ? '아침 요약을 껐어요.' : '아침 요약을 켰어요 · ' + clockLabel(prefs.morningTime)))}
       </div>
       <p className={a.sub}>{ALARM_MORNING_SUB}</p>
+      {soon && prefs.morning && <p className={a.sub} data-alarm-soon="morning">{prefs.morningTime === LEGACY_MORNING ? MORNING_SOON : MORNING_SOON_OTHER}</p>}
       {picker === 'morning' && prefs.morning && <div className={a.pick} role="group" aria-label="아침 요약 시각 고르기" data-alarm-pick="morning">
-        <p className={a.cap}>오전 6:00~11:00 · 30분 단위</p>
+        <p className={a.cap}>{soon ? '지금은 오전 8:00만 고를 수 있어요' : '오전 6:00~11:00 · 30분 단위'}</p>
         <div className={a.chips}>{mornings.map(t => <button type="button" key={t} aria-pressed={prefs.morningTime === t} onClick={() => {
           setPicker(null);
           if (t !== prefs.morningTime) save({ morningTime: t }, '아침 요약 시각을 바꿨어요 · ' + clockLabel(t));
@@ -145,6 +185,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
         {leads.map(m => <button type="button" key={m} aria-pressed={prefs.leadMinutes === m} disabled={!prefs.timed}
           onClick={() => { if (m !== prefs.leadMinutes) save({ leadMinutes: m }, '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.'); }}>{leadLabel(m)}</button>)}
       </div>
+      {soon && prefs.timed && <p className={a.sub} data-alarm-soon="timed">{TIMED_SOON}</p>}
       <div className={a.row} data-alarm-row="quiet">
         <span className={a.name}>알리지 않는 시간 · {prefs.quiet ? quietText : '꺼짐'}</span>
         <button type="button" className={a.change} disabled={!prefs.quiet} aria-expanded={picker === 'quiet'} onClick={openQuiet}>바꾸기 ›</button>

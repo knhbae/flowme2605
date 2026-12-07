@@ -7,16 +7,19 @@
 //   nothing today (overdue-only days included), are left out. No scheduled send 22:00–07:00 KST. Subscriptions the push
 //   service answers 404/410 are deleted for that owner only.
 //   12/7: once 20261207120000 is applied, the new schedule's switch being on makes daily send nothing (and claim nothing);
-//   while it is off, each claimed device is checked again (flowme_tu_alarm_legacy_morning_v1: morning on, 08:00 chosen,
-//   outside quiet time) and the 30-day ledger prune runs once a day. Before it is applied both calls answer 404 and daily
-//   works as on 11/23.
+//   while it is off, flowme_tu_alarm_legacy_claim_v1 checks and marks each device in one statement (morning on, 08:00
+//   chosen, outside quiet time; r2 Codex P0-2: no per-device call can fail after the day is marked), its 404/410 deletes
+//   that device row only at the same subscription version (P1-7), and the 30-day ledger prune runs once a day. Before it
+//   is applied the state call answers 404 and daily works as on 11/23.
 // POST {"mode":"dispatch"} with the same cron token: called by flowme_private.tu_alarm_tick_v1 (pg_net) when ledger rows
 //   are due. take → prepare → send → finish, at most 50 rows and about 15 s per call; prepare re-reads everything right
 //   before each send and hands out one device's keys only. 2xx accepted, 404/410 gone (that device row only, same
 //   subscription version), 429 with Retry-After ≤ 30 s retry once, other refusals failed, 5xx/timeout unknown (never resent).
-// POST {"mode":"test","endpoint":…,"requestId":…} with the signed-in user's access token: the 시험 알림 button. Sends to
-//   that one device only (flowme_tu_alarm_device_v1 runs as the user, checks the preview flag and that the endpoint is
-//   theirs). Without an endpoint: 'device-required' (never every device). Allowed at any hour.
+// POST {"mode":"device-test","endpoint":…,"requestId":…} with the signed-in user's access token: the 시험 알림 button.
+//   Sends to that one device only (flowme_tu_alarm_device_v1 runs as the user, checks the preview flag and that the
+//   endpoint is theirs). Without an endpoint: 'device-required' (never every device). Allowed at any hour. r2 (Codex
+//   P1-12): the route asks for "device-test", a mode the 11/23 function does not know (400 invalid), so a new route on an
+//   old function never sends to every device; deploy this function before the app. "test" with an endpoint is the same.
 //
 // Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, MORNING_PUSH_CRON_TOKEN. An Edge Function secret wins when
 // set; otherwise the value comes from the Vault through flowme_tu_push_config_v1 (service_role only, one call per
@@ -26,8 +29,11 @@ import { koreaDay, ledgerMessage, morningText, quietHour, testMessage, type Morn
 import { pushOutcome, sendPush, type PushSubscriptionKeys, type VapidKeys } from '../_shared/morning/webpush.ts';
 import { loadPushConfig } from '../_shared/morning/config.ts';
 
-type Row = MorningDay & { owner: string; subs: PushSubscriptionKeys[] };
-type Tally = { sent: number; failed: number; skipped: number; gone: { owner: string; endpoint: string }[] };
+/** device/version: set by flowme_tu_alarm_legacy_claim_v1 (a 404/410 deletes that device row at that version only). */
+type Sub = PushSubscriptionKeys & { device?: string; version?: string };
+type Row = MorningDay & { owner: string; subs: Sub[] };
+type Gone = { owner: string; endpoint: string; device?: string; version?: string };
+type Tally = { sent: number; failed: number; skipped: number; gone: Gone[] };
 type Prepared = { kind: string; item: string; day: string; startMin: number; owner: string; expiresAt: string; content: unknown; sub: PushSubscriptionKeys };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const env = (name: string) => { const v = Deno.env.get(name); if (!v) throw new Error('missing ' + name); return v; };
@@ -59,8 +65,9 @@ async function deliver(rows: Row[], keys: VapidKeys, test: boolean): Promise<Tal
     if (!text) { tally.skipped++; continue; }
     for (const sub of row.subs) {
       try {
-        const result = await sendPush(sub, { title: text.title, body: text.body, url: '/alpha?from=morning', tag: test ? 'morning-test' : 'morning' }, keys);
-        if (result.gone) tally.gone.push({ owner: row.owner, endpoint: sub.endpoint });
+        const keysOnly: PushSubscriptionKeys = { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth };
+        const result = await sendPush(keysOnly, { title: text.title, body: text.body, url: '/alpha?from=morning', tag: test ? 'morning-test' : 'morning' }, keys);
+        if (result.gone) tally.gone.push({ owner: row.owner, endpoint: sub.endpoint, device: sub.device, version: sub.version });
         else if (result.status >= 200 && result.status < 300) tally.sent++;
         else tally.failed++;
       } catch { tally.failed++; /* one bad subscription does not stop the others */ }
@@ -70,21 +77,11 @@ async function deliver(rows: Row[], keys: VapidKeys, test: boolean): Promise<Tal
 }
 const outcome = (t: Tally) => ({ sent: t.sent, failed: t.failed, skipped: t.skipped, dropped: t.gone.length });
 
-/** 12/7 rollback mode: keep only the devices the new schedule would also wake at 08:00 (404: before 20261207120000). */
-async function legacyRows(rows: Row[], service: string): Promise<Row[]> {
-  const kept: Row[] = [];
-  for (const row of rows) {
-    const subs: PushSubscriptionKeys[] = [];
-    for (const sub of row.subs) {
-      const check = await post('flowme_tu_alarm_legacy_morning_v1', { actor: row.owner, target: sub.endpoint }, service, service);
-      if (check.status === 404) return rows;
-      if (check.status !== 200) throw new Error('legacy check ' + check.status);
-      const fresh = (check.data as { sub?: PushSubscriptionKeys } | null)?.sub;
-      if (fresh?.endpoint === sub.endpoint) subs.push(fresh);
-    }
-    if (subs.length) kept.push({ ...row, subs });
-  }
-  return kept;
+/** Drops what the push service said is gone: by subscription version when known (03), else the 11/23 owner+endpoint. */
+async function dropGone(gone: Gone[], service: string) {
+  const versioned = gone.filter(g => g.device && g.version), plain = gone.filter(g => !(g.device && g.version));
+  for (const g of versioned) await rpc('flowme_tu_alarm_test_gone_v1', { actor: g.owner, device: g.device, version: g.version }, service, service);
+  if (plain.length) await rpc('flowme_tu_push_drop_v1', { gone: plain.map(g => ({ owner: g.owner, endpoint: g.endpoint })) }, service, service);
 }
 
 /** One ledger row: prepare (re-checks everything), send with the time it has left, close it. */
@@ -146,14 +143,16 @@ Deno.serve(async (request: Request) => {
       const managed = enabled.status === 200;
       if (managed && enabled.data === true) return json({ ok: true, sent: 0, failed: 0, skipped: 0, dropped: 0, reason: 'scheduled' });
       if (managed) await post('flowme_tu_alarm_prune_v1', {}, service, service).catch(() => null);
-      const claimed = await rpc('flowme_tu_morning_claim_v1', { day }, service, service) as Row[];
-      const rows = managed ? await legacyRows(Array.isArray(claimed) ? claimed : [], service) : claimed;
+      // Managed (03 applied, new schedule off): each device's check and its "sent today" mark are one statement; a failed
+      // call marks nothing, so a second call the same day still sends. 11/23: the original claim.
+      const rows = await rpc(managed ? 'flowme_tu_alarm_legacy_claim_v1' : 'flowme_tu_morning_claim_v1',
+        managed ? { today: day } : { day }, service, service) as Row[];
       const tally = await deliver(Array.isArray(rows) ? rows : [], keys, false);
-      if (tally.gone.length) await rpc('flowme_tu_push_drop_v1', { gone: tally.gone }, service, service);
+      if (tally.gone.length) await dropGone(tally.gone, service);
       // All attempts failing is not a success.
       return json({ ok: !(tally.failed > 0 && tally.sent === 0), ...outcome(tally) }, tally.failed > 0 && tally.sent === 0 ? 502 : 200);
     }
-    if (body.mode === 'test') {
+    if (body.mode === 'device-test' || body.mode === 'test') {
       if (!bearer) return json({ ok: false, reason: 'unauthenticated' }, 401);
       const endpoint = typeof body.endpoint === 'string' && body.endpoint.length <= 1000 ? body.endpoint : null;
       const requestId = typeof body.requestId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(body.requestId) ? body.requestId : null;

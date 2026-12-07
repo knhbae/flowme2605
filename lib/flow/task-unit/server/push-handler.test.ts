@@ -35,8 +35,13 @@ test('push requests and subscriptions are checked before anything is saved', () 
 test('시각 알림 1단계: a device switched on takes 시각 알림 too; an older device says yes with enable-timed', async () => {
   memoryPush().subs.clear(); memoryPush().timed?.clear();
   const db = backend(), handle = createTuPushHandler(env, fetch, db);
-  const value = async (body: unknown) => ((await (await handle(post(preview, body))).json()) as { value: { on: boolean; timedDevice?: boolean } }).value;
-  assert.deepEqual(await value({ kind: 'set', subscription: sub }), { on: true, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: true });
+  const value = async (body: unknown) => ((await (await handle(post(preview, body))).json()) as { value: { on: boolean; timedDevice?: boolean; live?: boolean } }).value;
+  // r2 (Codex P1-1): an older screen's set (아침 요약 받기) registers the device only; only this screen's set says yes to 시각 알림.
+  assert.ok(validPushRequest({ kind: 'set', subscription: sub, timed: true }) && !validPushRequest({ kind: 'set', subscription: sub, timed: false }));
+  assert.deepEqual(await value({ kind: 'set', subscription: sub }), { on: true, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: false, live: true });
+  assert.deepEqual(await value({ kind: 'set', subscription: sub, timed: true }), { on: true, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: true, live: true });
+  // Saving the same device again from an older screen keeps the consent it has.
+  assert.equal((await value({ kind: 'set', subscription: sub })).timedDevice, true);
   // A device registered before 20261207120000 (morning only).
   memoryPush().timed!.delete(sub.endpoint);
   assert.equal((await value({ kind: 'state', endpoint: sub.endpoint })).timedDevice, false);
@@ -44,15 +49,55 @@ test('시각 알림 1단계: a device switched on takes 시각 알림 too; an ol
   assert.equal((await value({ kind: 'state', endpoint: sub.endpoint })).timedDevice, true);
   // Off: neither, and enable-timed cannot bring back a device that is not there.
   await value({ kind: 'remove', endpoint: sub.endpoint });
-  assert.deepEqual(await value({ kind: 'enable-timed', endpoint: sub.endpoint }), { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: false });
+  assert.deepEqual(await value({ kind: 'enable-timed', endpoint: sub.endpoint }), { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: false, live: true });
   assert.equal(memoryPush().timed!.has(sub.endpoint), false);
+  // r2 (P1-8): the new schedule's switch reaches the screen (off: 준비 중).
+  memoryPush().live = false;
+  try { assert.equal((await value({ kind: 'state' })).live, false); } finally { delete memoryPush().live; }
+});
+
+test('r2: the real route asks for 시각 알림 consent only on this screen\'s set, passes live, and tests with device-test (Codex P1-1, P1-8, P1-12)', async () => {
+  const realEnv = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_ENABLED: 'development-only', FLOWME_ALPHA_STAGE: 'test', FLOWME_ALPHA_PROJECT_REF: 'wkmzcxpnojobxrgebapw',
+    FLOWME_ALPHA_SUPABASE_URL: 'https://wkmzcxpnojobxrgebapw.supabase.co', FLOWME_ALPHA_PUBLISHABLE_KEY: 'sb_publishable_flowme_synthetic_qa',
+    FLOWME_ALPHA_REDIRECT_URL: 'http://localhost:3104/auth/callback', FLOWME_ALPHA_PUSH_PUBLIC_KEY: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY };
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  let edge: { status: number; body: unknown } = { status: 200, body: { ok: true, sent: 1 } };
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(realEnv.FLOWME_ALPHA_SUPABASE_URL, ''), body = JSON.parse(String(init?.body ?? '{}'));
+    calls.push({ path, body });
+    if (path === '/rest/v1/rpc/flowme_tu_open_v1') return Response.json({ ok: true, value: { settings: { ui_preview: 'today-v4' } } });
+    if (path === '/rest/v1/rpc/flowme_tu_alarm_device_v1') return Response.json({ ok: true, on: body.action !== 'state' || !!(body.sub as { endpoint?: string }).endpoint, timedDevice: body.action === 'set-timed', live: false });
+    if (path === '/functions/v1/morning-push') return Response.json(edge.body, { status: edge.status });
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  const handle = createTuPushHandler(realEnv, fetcher);
+  const call = async (body: unknown) => {
+    const res = await handle(new Request('http://localhost:3104/api/alpha/tasks/push', { method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + 'r'.repeat(40), origin: 'http://localhost:3104' }, body: JSON.stringify(body) }));
+    return { status: res.status, body: await res.json() as { ok: boolean; reason?: string; value?: { timedDevice?: boolean; live?: boolean; on: boolean } } };
+  };
+  const device = () => calls.filter(c => c.path.endsWith('flowme_tu_alarm_device_v1')).at(-1)!.body;
+  // An older screen's 아침 요약 받기 (no timed): the device is registered, 시각 알림 is not agreed to.
+  assert.equal((await call({ kind: 'set', subscription: sub })).body.value?.timedDevice, false);
+  assert.equal(device().action, 'set');
+  assert.equal((await call({ kind: 'set', subscription: sub, timed: true })).body.value?.timedDevice, true);
+  assert.equal(device().action, 'set-timed');
+  // A browser with no subscription still learns whether the new schedule is on.
+  const state = await call({ kind: 'state' });
+  assert.deepEqual([state.body.value?.on, state.body.value?.live, device().action, device().sub], [false, false, 'state', {}]);
+  const test = { kind: 'test', endpoint: sub.endpoint, requestId: 'req-0001-abcd' };
+  assert.equal((await call(test)).body.ok, true);
+  assert.deepEqual(calls.at(-1)!.body, { mode: 'device-test', endpoint: sub.endpoint, requestId: 'req-0001-abcd' });
+  // The 11/23 function does not know device-test: refused as not ready, never an account-wide send.
+  edge = { status: 400, body: { ok: false, reason: 'invalid' } };
+  assert.deepEqual(await call(test), { status: 503, body: { ok: false, reason: 'not-ready' } });
 });
 
 test('the morning switch saves and removes this browser\'s subscription (preview accounts only)', async () => {
   memoryPush().subs.clear();
   const db = backend(), handle = createTuPushHandler(env, fetch, db);
   const json = async (r: Response) => ({ status: r.status, body: r.status === 404 ? null : await r.json() });
-  assert.deepEqual(await json(await handle(post(preview, { kind: 'state' }))), { status: 200, body: { ok: true, value: { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY } } });
+  assert.deepEqual(await json(await handle(post(preview, { kind: 'state' }))), { status: 200, body: { ok: true, value: { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: false, live: true } } });
   const test = { kind: 'test', endpoint: sub.endpoint, requestId: 'req-0001-abcd' };
   assert.equal((await json(await handle(post(preview, test)))).body.reason, 'no-subscription');
   assert.equal((await json(await handle(post(preview, { kind: 'set', subscription: sub })))).body.value.on, true);

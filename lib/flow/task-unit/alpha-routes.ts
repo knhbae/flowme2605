@@ -14,6 +14,8 @@ const oldClosedArrival = (key: string, values: string[]) => key === 'old' && val
  */
 export type AlarmArrival = { from: 'morning' } | { from: 'push-test' } |
   { from: 'timed'; kind: 'task' | 'repeat'; id: string; day: string; scope: string };
+/** r2 (Codex P2-5): any id the store accepts (model/wire.ts id: 1-160 code points, no NUL or lone surrogate, not blank). */
+export const alarmIdOk = (id: string) => !/[\0\uD800-\uDFFF]/u.test(id) && id.length <= 320 && [...id].length <= 160 && /\S/.test(id);
 export function alarmArrival(params: URLSearchParams): AlarmArrival | null {
   const one = (k: string) => { const v = params.getAll(k); return v.length === 1 ? v[0] : null; };
   const from = one('from'), count = [...params.keys()].length;
@@ -21,7 +23,7 @@ export function alarmArrival(params: URLSearchParams): AlarmArrival | null {
   if (from === 'push-test') return count === 1 ? { from } : null;
   if (from !== 'timed' || count !== 5) return null;
   const kind = one('kind'), id = one('id'), day = one('day'), scope = one('scope');
-  if ((kind !== 'task' && kind !== 'repeat') || !id || !/^[A-Za-z0-9_.:-]{1,120}$/.test(id) || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+  if ((kind !== 'task' && kind !== 'repeat') || !id || !alarmIdOk(id) || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day)
     || !scope || !/^[0-9a-f]{8}$/.test(scope)) return null;
   return { from, kind, id, day, scope };
 }
