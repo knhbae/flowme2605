@@ -56,6 +56,7 @@ import { AfterGridTail } from './after/AfterTail';
 import { useBlockFit } from './block-fit';
 import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const WEEKDAY_KO = '월화수목금토일';
 const VIEW_TABS: readonly { key: PcSideView; label: string }[] = [
@@ -406,7 +407,7 @@ export function PcTimePanel({
         startMin,
         endMin,
         title: (occ.title_snapshot || rep.title).trim() || '제목 없음',
-        baseSeq: occ.seq,
+        baseSeq: seenSeq(occ),
         partial: summary.partial,
         top: Math.round(timeToPx(startMin)),
         colIndex: 0,
@@ -1108,7 +1109,7 @@ export function PcTimePanel({
       : task ? readTaskDuration(task.own_values) : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
     if (info.kind === 'goal') return;
     const resizeKey = block ? 'blk|' + block.id : task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
-    const baseSeq = task ? task.seq : rep!.occurrence?.seq ?? 0;
+    const baseSeq = task ? task.seq : seenSeq(rep!.occurrence);
     const baseDuration = task && !block ? readExtra(task.own_values).duration ?? null : null;
     const initialDurationMin = blockDurationMinutes(info);
     const title = (task ? task.title : rep!.title).trim() || '제목 없음';
@@ -1229,7 +1230,7 @@ export function PcTimePanel({
     const block = subject.kind === 'task' ? subject.block : undefined;
     const rep = subject.kind === 'repeat' ? subject : null;
     const dragKey = block ? 'blk|' + block.id : task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
-    const baseSeq = task ? task.seq : rep!.occurrence?.seq ?? 0;
+    const baseSeq = task ? task.seq : seenSeq(rep!.occurrence);
     const dayLocked = task ? isImportedFlowTask(task) : true;
     const originDay = block ? block.day : task ? (task.do_unit === 'day' ? task.do_date : null) : rep!.day;
     const durationInfo = block
@@ -1773,7 +1774,7 @@ export function PcTimePanel({
                             startMin: item.startMin,
                             endMin: repEndMin,
                             title: item.title,
-                            baseSeq: item.occurrence?.seq ?? 0,
+                            baseSeq: seenSeq(item.occurrence),
                             partial: item.partial,
                             top: item.top,
                             colIndex,
@@ -2514,7 +2515,7 @@ export function PcTimePanel({
                     <button type="button" data-v4-block-act="unplace" disabled={store.readOnly} title="오늘 목록에는 남아요"
                       onClick={() => {
                         closeMenus();
-                        void commitRepeatDrop(rep.repeat.id, rep.day, rep.occurrence?.seq ?? 0, { kind: 'clear-time', day: rep.day });
+                        void commitRepeatDrop(rep.repeat.id, rep.day, seenSeq(rep.occurrence), { kind: 'clear-time', day: rep.day });
                       }}>시간 해제</button>
                     {repeatLineShown(rep.day) ? (
                       <button type="button" data-v4-block-act="line"

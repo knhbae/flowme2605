@@ -92,6 +92,8 @@ test('anything A really holds on 12/1 keeps A as the owner (records, versions, m
     ['a row of the old format (no recVer, seq 4)', { ...leftRow, ext: {} }],
     ['its own 이번만 memo', { ...leftRow, memo: '열쇠는 현관 서랍' }],
     ['its own 이번만 values', { ...leftRow, ext: { recVer: 0, own_values: { place: '1층' } } }],
+    // 시각 알림 r3 (Codex r2 P1-3): '이번 차례만 알리지 않기' is the round's own choice; 01 left_rows reads the same.
+    ['이번 차례만 알리지 않기', { ...leftRow, ext: { recVer: 0, notify_off: true } }],
     ['a title the split did not carry', { ...leftRow, title_snapshot: '우편함 두 번 살피기' }],
     ['a time the split did not carry', { ...leftRow, time: '18:30' }],
   ];

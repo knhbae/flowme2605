@@ -27,7 +27,7 @@ import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
-import { applyLocal,commandUndoIndex,forgetRejectedUndo,rejectedOpIds } from './undo';
+import { applyLocal,commandUndoIndex,forgetOldSettingsUndo,forgetRejectedUndo,rejectedOpIds } from './undo';
 import { localOpText,readOwnerStagedDetailOps,type LocalText } from './returned-recovery';
 
 export interface TuStoreOptions {
@@ -142,6 +142,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // keepOthers cannot take out the op that would undo what the server kept for another device. It is not undoable: it
     // leaves the history here. Commands already queued go as they are.
     s.meta.undo=s.meta.undo.filter(e=>!!e.sources);
+    forgetOldSettingsUndo(s);
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
     dayDrafts=new DayMemoDrafts(options.owner,s.meta.deviceId,storage,
       Array.from(s.rows.values()).flatMap(r=>r.kind==='dayMemo'?[r.id]:[]));
@@ -297,7 +298,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
     return droppedOwnKeys(prior,next).length>0;
   }
-  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
+  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void){
     if(!writable())throw new Error('read-only');
     if(!asked.length)throw new RangeError('command size');
     // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
@@ -337,10 +338,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(input){stopTimer(input.id);consumed.set(input.id,input.entry);}
     pending.set(token,{ops});
     show(snapshot,false,new Set(ops.map(op=>op.id)));
+    let trackedId='';
     try{
       let checkedCommand:{opId:string;ids:string[]}|null=null;
       await write('local',s=>{
-        checkedCommand=null;
+        checkedCommand=null;trackedId='';
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
         // If that first transaction aborted, restore its create as part of this structural change.
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
@@ -356,6 +358,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           const split=splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
+          else if(track){
+            // 시각 알림 r3 규칙 4: its own receipt, kept with the command (sender.ts acknowledge), never merged into another.
+            const q=enqueue(s,chunk,now(),false);
+            s.outbox.set(q.key,{...q,trackReceipt:true});trackedId=q.cmdId;
+          }
           else enqueue(s,chunk,now(),changes.length<=TU_COMMAND_OPS);
         }
       },token,()=>{if(checkedCommand)lastCheck=checkedCommand;});
@@ -364,6 +371,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(input && equal(consumed.get(input.id),input.entry))consumed.delete(input.id);
       refreshStatus();
     }
+    if(track && trackedId)track(trackedId);
     syncAfterInput();
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});
@@ -479,8 +487,21 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
-    updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
+    // r6 (Codex r5 9): the server's copy of a task under this device's change (local.server), or the row as the server sent it.
+    getConfirmedTask(id){
+      const r=snapshot.rows.get(rowKey('task',id));
+      return r?((r.local?r.local.server:r.value) as TuTask|null):null;
+    },
+    // r6 원칙 2 (Codex r5 2): the editor's own version, never the cursor at the moment it saves.
+    updateSettings:(value,base)=>commit([{...head('account'),kind:'settings.set',base,value}]),
+    settingsBase:()=>snapshot.meta.cursor,
+    async updateSettingsTracked(value,base){
+      let id='';
+      await commit([{...head('account'),kind:'settings.set',base,value}],undefined,true,undefined,cmd=>{id=cmd;});
+      if(!id)throw new Error('epoch-mismatch');
+      return id;
+    },
     putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
     getDayMemoDrafts:dayDrafts.all,
     editDayMemoDraft(id,body,base){

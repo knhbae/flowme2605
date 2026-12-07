@@ -7,6 +7,7 @@ import type { TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import type { TuTask } from '../model/types';
 import { readExtra, readOwnValues, type TuExtraValues, type TuOwnValues } from '../model/task-extra';
 import { cleanLinks, hasLinksKey, LINKS_WRITE, readLinks, sameLinks, type TuLink } from '../model/task-links';
+import { seenSeq } from '../store/memory-store';
 
 /** The task's own_values with this link list (an empty list removes the key; nothing left is null). Texts and goal are kept. */
 export function nextTaskLinks(own: unknown, links: readonly TuLink[]): TuExtraValues | null {
@@ -58,5 +59,5 @@ export function occurrenceLinksOp(repeat: Pick<TuRepeat, 'id' | 'own_values'>, d
   const own = occurrence?.ext?.own_values;
   if (links === null ? !hasLinksKey(own) : hasLinksKey(own) && sameLinks(readLinks(own), cleanLinks(links))) return null;
   // The repeat's own extras switch (REPEAT_EXTRAS_WRITE) has been on since 20261126160000; pass it so the link list is kept.
-  return buildOccurrenceEditOp(repeat, day, { own_values: nextOccurrenceLinks(own, links) }, occurrence, occurrence?.seq ?? 0, true);
+  return buildOccurrenceEditOp(repeat, day, { own_values: nextOccurrenceLinks(own, links) }, occurrence, seenSeq(occurrence), true);
 }

@@ -62,6 +62,16 @@ export function occurrenceHasRecord(row: Record<string, unknown>): boolean {
   return (row.status ?? 'open') !== 'open' || Number(row.percent ?? 0) !== 0 || row.amount != null || row.started_at != null
     || row.done_kind != null || row.done_on != null || (Array.isArray(items) && items.length > 0);
 }
+/**
+ * 시각 알림 r3 규칙 1 (Codex r2 P0-1): whether a write changed a round's record (the fields that move ext.recVer). The round's
+ * writer and time (device_id, at_ms), which the stale check reads with recVer, move only when this is true; an existing
+ * round is compared with what it held, a new one asks whether it holds a record. (SQL: 02's last piece, same fields.)
+ */
+export function occurrenceRecordChanged(old: Record<string, unknown> | undefined, row: Record<string, unknown>): boolean {
+  if (!old) return occurrenceHasRecord(row);
+  const same = (a: unknown, b: unknown) => sameValue(a ?? null, b ?? null);
+  return OCCURRENCE_RECORD_FIELDS.some((k) => !same(old[k], row[k]));
+}
 function carryRecordVersion<T extends Versioned>(fields: readonly string[], hasRecord: (row: T) => boolean, old: T | undefined, row: T): T {
   const same = (a: unknown, b: unknown) => sameValue(a ?? null, b ?? null);
   if (!old) return row;

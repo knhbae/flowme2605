@@ -6,7 +6,7 @@ import { noteKey, occurrenceKey, type NoteOp, type RecordNote } from './stage3';
 import { noteFields, isValidRecordValues, sameRecordValues } from './record-extra';
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
-import { recordVersion, rowVersion, withVersion, withoutVersion } from './version';
+import { occurrenceRecordChanged, recordVersion, rowVersion, withVersion, withoutVersion } from './version';
 import { isTimeBlockOp, timeBlockDecision, type TuTimeBlock } from './time-blocks';
 
 /**
@@ -57,13 +57,36 @@ function normOccTime(v:string|null|undefined):string|null{
   const decimal=fraction.replace(/0+$/,'');
   return h+':'+m+':'+s+(decimal?'.'+decimal:'');
 }
+/**
+ * 시각 알림 r4 원칙 1 (총괄 안 B, 12/7): a field mark this dispatcher wrote (v:2; the 02 SQL writes the same) is trusted with its
+ * writer, so a device's own earlier write is never a conflict for it. Any other mark (rows from before 02, marks made up for
+ * an older row) is "unknown": only its version counts, whoever wrote it. A field with no mark reads the round's pin {s}: the
+ * seq the round had when this dispatcher first wrote it (0 for a round it made), so later writes see the same version.
+ * Settings keys follow the same rule (settingsMarkKey).
+ */
+export const TRUSTED_MARK=2;
+type FieldMark={s:number;d?:string;v?:number};
+const asMark=(m:unknown):FieldMark|undefined=>m && typeof m==='object' && !Array.isArray(m) && typeof (m as FieldMark).s==='number'?m as FieldMark:undefined;
+function staleMark(marks:TuJsonObject,field:string,pin:string,base:number,mark:TuMark):boolean{
+  const m=asMark(marks[field])??asMark(marks[pin]);
+  return !!m && m.s>base && (m.v!==TRUSTED_MARK || m.d!==mark.d);
+}
+const newMark=(mark:TuMark)=>({s:mark.s,d:mark.d,v:TRUSTED_MARK});
 function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
   const saved=prev?.ext.textMarks;
-  if(saved && typeof saved==='object' && !Array.isArray(saved))return {...saved};
-  // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
-  const prior=prev?{s:prev.seq,d:prev.device_id}:null;
-  return prior?{title_snapshot:prior,memo:prior,time:prior,...(prev?.ext.own_values?{own_values:prior}:{})}:{};
+  const marks:TuJsonObject=saved && typeof saved==='object' && !Array.isArray(saved)?{...saved}:{};
+  if(!asMark(marks.pin))marks.pin={s:prev?prev.seq:0};
+  return marks;
 }
+/** The round's record (status, percent, number, timer, ending, checked items) is stale for this write: newer than base and,
+ * with a trusted record mark, by another device and made later (기록 종류 v3, kept); with none, newer is enough. */
+function recordStale(existing:TuOccurrence,marks:TuJsonObject,base:number,mark:TuMark):boolean{
+  if(recordVersion(existing)<=base)return false;
+  const m=asMark(marks.record);
+  return !m || m.v!==TRUSTED_MARK || existing.device_id!==mark.d && existing.at_ms>mark.t;
+}
+/** Where a settings key keeps its mark in the account settings ('~displayName', '~notifications.morning'; '~pin' the pin). */
+export const settingsMarkKey=(path:string)=>'~'+path;
 function noteDecision(op: NoteOp, mark: TuMark, stamp: string, ctx: TuDecisionContext): TuDecision {
   const key = noteKey(op.target, op.id, op.day);
   const prior = ctx.getS3?.('recordNote', key);
@@ -158,8 +181,17 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   }
   if(op.kind==='settings.set'){
     const prior=get?.('preferences','account'),old=prior?.settings??{},nested=old.notifications as TuJsonObject|undefined;
-    const settings={...old,...op.value,...(op.value.notifications?{notifications:{...nested,...op.value.notifications}}:{})};
+    const settings:TuJsonObject={...old,...op.value,...(op.value.notifications?{notifications:{...nested,...op.value.notifications}}:{})};
     if(same(old,settings))return {result:'noop'};
+    // r4 원칙 1 (Codex r3 새 위험 1): each key the command changes is judged by its own mark (trusted with its writer, or
+    // unknown: version only); one stale key keeps the whole command out (kept-other). Marks sit beside the values (02 too).
+    const changedNotes=Object.keys(op.value.notifications??{}).filter(k=>!same((nested??{})[k],(settings.notifications as TuJsonObject)[k]));
+    const paths=[...(Object.hasOwn(op.value,'displayName') && !same(old.displayName,settings.displayName)?['displayName']:[]),
+      ...changedNotes.map(k=>'notifications.'+k)];
+    const pin=settingsMarkKey('pin');
+    if(!asMark(old[pin]))settings[pin]={s:prior?.seq??0};
+    if(paths.some(p=>staleMark(settings,settingsMarkKey(p),pin,op.base,mark)))return {result:'kept-other'};
+    for(const p of paths)settings[settingsMarkKey(p)]=newMark(mark);
     write('preferences','account',{id:'account',settings,...update});return result();
   }
   if(op.kind==='memo.put'){
@@ -191,6 +223,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   if(op.kind==='occ.put'){
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
+    // r5 원칙 6: v1 has no per-round mute; occ.put carries no notify_off (wire.ts refuses it as a shape error first).
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
     const {item,own_values:occOwnValues,...patch}=op.value;
     const hasOwnValues=Object.hasOwn(op.value,'own_values');
@@ -198,25 +231,22 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
     const textMarks=occurrenceTextMarks(existing);
+    // r4 원칙 1: each changed field against its own mark (trusted, unknown or the round's pin); a stale one is refused and
+    // held (exists), so the device keeps what it typed.
+    const changing=(field:string)=>{
+      if(staleMark(textMarks,field,'pin',op.base,mark))return false;
+      textMarks[field]=newMark(mark);return true;
+    };
     const writingText=textFields.filter(k=>Object.hasOwn(patch,k));
     for(const field of writingText){
       const prior=existing?existing[field]:field==='memo'?old?.memo:field==='time'?old?.time:old?.title;
       const unchanged=field==='time'?normOccTime(prior as string|null|undefined)===normOccTime(patch.time):prior===patch[field];
-      if(unchanged)continue;
-      const saved=textMarks[field];
-      if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
-        saved.s>op.base && saved.d!==mark.d)return reject('exists');
-      textMarks[field]={s:mark.s,d:mark.d};
+      if(!unchanged && !changing(field))return reject('exists');
     }
     if(hasOwnValues){
       const priorOv=existing?.ext.own_values && typeof existing.ext.own_values==='object' && !Array.isArray(existing.ext.own_values)?existing.ext.own_values:{};
       const nextOv=occOwnValues && Object.keys(occOwnValues).length>0?occOwnValues:{};
-      if(!sameValue(priorOv,nextOv)){
-        const saved=textMarks.own_values;
-        if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
-          saved.s>op.base && saved.d!==mark.d)return reject('exists');
-        textMarks.own_values={s:mark.s,d:mark.d};
-      }
+      if(!sameValue(priorOv,nextOv) && !changing('own_values'))return reject('exists');
     }
     // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
     // start is still startedFrom. Every field of a command applies (Codex int-g r2: an add and 여기까지 both); with a newer
@@ -227,7 +257,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
     const nonRecordCount=writingText.length+Number(hasOwnValues);
-    if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
+    if(existing && !item && recordStale(existing,textMarks,op.base,mark)){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!nonRecordCount)return {result:'kept-other'};
       else if(Object.keys(patch).length>writingText.length)return reject('exists');
@@ -235,6 +265,18 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
+    // 시각 알림 r3 규칙 1 (Codex r2 P0-1, 추가 1; 02 does the same): a write that does not change a field never moves that
+    // field's stamp. Text fields (title, memo, time) and 이번만 values each have their mark above; the record's writer and
+    // time (read by the stale check with recVer) move only when a record field changes, as recVer does. So a memo never
+    // makes this device the record's writer, and a stale number cannot land after it.
+    // r4 원칙 1: a record this dispatcher writes (or a round it makes) gets the trusted record mark; until then the round's
+    // writer and time are not trusted (an older memo write may have moved them) and only the version counts.
+    const stampRecord=(r:TuOccurrence)=>{
+      if(occurrenceRecordChanged(existing,r) || !existing)textMarks.record=newMark(mark);
+      if(occurrenceRecordChanged(existing,r))return;
+      if(existing){r.at_ms=existing.at_ms;r.device_id=existing.device_id;}
+      else r.at_ms=0;
+    };
     const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
     if(hasOwnValues){
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;
@@ -272,6 +314,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(row.status==='detached' && !row.detached_task_id || row.detached_task_id && row.status!=='detached')return reject('shape');
     const task=row.detached_task_id?ctx.getTask?.(row.detached_task_id):undefined;
     if(row.detached_task_id && (!task || task.deleted_at || task.repeat_from && !same(task.repeat_from,{repeat_id:op.id,day:op.day})))return reject('missing');
+    stampRecord(row);
     write('occurrence',key,row);
     return {...result(),...(task?{row:{...task,repeat_from:{repeat_id:op.id,day:op.day},...update}}:{})};
   }

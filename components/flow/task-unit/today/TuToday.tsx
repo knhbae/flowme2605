@@ -1,6 +1,7 @@
 'use client';
 import { useMorningArrival } from '../settings/morning-arrival';
 import type { PushCall } from '../settings/push-client';
+import type { AlarmHost } from '../settings/alarm-arrival';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -165,14 +166,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(sheet!=='notifications')return [];
     const virtual=projectRepeats(repeats,occurrences,today,addDays(today,1),today).filter(item=>item.status==='open');
     return [...tasks,...virtual.map(item=>({id:item.repeat.id,title:item.title,parent_id:null,status:'open' as const,
-      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off,deleted_at:null}))];
+      // 시각 알림 r2 (Codex P2-2): a round muted on its own (ext.notify_off) is left out like a muted repeat.
+      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off||item.occurrence?.ext.notify_off===true,deleted_at:null}))];
   },[sheet,tasks,repeats,occurrences,today]);
   const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false),[land,setLand]=useState(false);
   const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);
   const [editingLongPeriod,setEditingLongPeriod]=useState(false);
   const app=useRef<HTMLElement>(null),view=useRef<HTMLDivElement>(null),initialized=useRef(false);
-  // Morning summary step 1: opened from the notification (/alpha?from=morning), due-today rows and 밀린 일 glow briefly.
-  useMorningArrival(preview,app,tasks.filter(task=>task.due_date===today && task.status==='open' && !task.deleted_at).map(task=>task.id));
+  // Morning summary step 1: opened from the notification (/alpha?from=morning), due-today rows and 밀린 일 glow briefly
+  // (r4: the address is read here; the tint runs in the lazy alarm kit below, which gets `app` and `morning`).
+  const morning=useMorningArrival(preview);
   const [anchor,setAnchor]=useState(today);
   // today-v4: the list starts at today unless the person asked for an earlier day; midnight moves it on.
   const [v4Past,setV4Past]=useState<string|null>(null);
@@ -534,6 +537,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     else {setPhoneView('list');jump(today);setPanel('other');}
     highlight(target);
   }
+  // 시각 알림 1단계 (12/7): a tapped push and 자세히's '설정 ›' are wired in v4-parts (settings/alarm-arrival.ts; the chunk
+  // the preview loads with its snackbar anyway).
+  const arrive=useRef<AlarmHost|null>(null);
+  arrive.current={store,owner,today,jump,setSheet,setSettings,openDetail:actions.openDetail,closeDetail:()=>{closeTaskDetailRef.current();setRepeatDetail(null);},area:app,morning};
+  useEffect(()=>{if(!preview)return;let stop=()=>{},live=true;void loadV4Parts().then(m=>{if(live)stop=m.alarmKit.wire(arrive);},()=>{});return ()=>{live=false;stop();};},[preview]);
   const archiveJump=useRef<string|null>(null);
   useEffect(()=>{const id=new URLSearchParams(location.search).get('folderId');if(id&&archiveJump.current!==id&&folders.some(f=>f.id===id&&!f.deleted_at)){archiveJump.current=id;openFolder(id);}},[folders,openFolder]);
   useEffect(()=>{

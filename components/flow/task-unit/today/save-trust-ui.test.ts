@@ -15,7 +15,8 @@ Object.assign(globalThis, { React });
 const { SaveBadge } = req('./SaveBadge') as typeof import('./SaveBadge');
 const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
 const { ConflictPick } = req('./ConflictPick') as typeof import('./ConflictPick');
-const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT, NOTIFY_ONLY_MORNING } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
+const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
+const { ALARM_PRIVACY, ALARM_MORNING_SUB, ALARM_QUIET_SUB } = req('../settings/AlarmSettings') as typeof import('../settings/AlarmSettings');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
 
 const here = path.dirname(__filename);
@@ -107,10 +108,33 @@ test('감사 6절 1·2·14: 알림 has one device switch (the morning push) and 
   const push = async () => ({ ok: false as const, reason: 'not-ready' });
   const v4 = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
     React.createElement(NotificationSettings, { ...props, push: push as never })));
-  assert.ok(v4.includes('이 기기에서 아침 요약 받기') && v4.includes(NOTIFY_ONLY_MORNING) && !v4.includes(NOTIFY_DEVICE_LATER), v4);
-  assert.equal(v4.split('type="checkbox"').length - 1, 1 + 4, 'the push switch and the four 준비 중 account switches');
+  assert.ok(!v4.includes(NOTIFY_DEVICE_LATER) && !v4.includes(NOTIFY_NOT_SENT) && !v4.includes('오늘 알림 계획'), v4);
+  assert.equal(v4.split('type="checkbox"').length - 1, 0, 'no 준비 중 boxes: the kinds that are sent have switches');
   const settings = src('../settings/NotificationSettings.tsx');
   assert.ok(!settings.includes('localStorage') && !settings.includes('deviceKey'));
+});
+
+test('시각 알림 1단계: 나 → 알림 in the preview (device switch, three kinds, 저녁 준비 중, test, privacy; saved at once)', () => {
+  const props = { store: fakeStore(), owner: 'o', day: '2026-12-07', rows: [], overdue: 0, close: () => {}, open: () => {},
+    push: (async () => ({ ok: false as const, reason: 'not-ready' })) as never };
+  const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true }, React.createElement(NotificationSettings, props)));
+  // Defaults (12/7 승인): 8:00 · 10분 · 밤 10시~아침 7시.
+  for (const text of ['이 기기 알림', '아침 요약 · 오전 8:00', '시각 있는 할 일 · 10분 전', '알리지 않는 시간 · 밤 10시~아침 7시', '저녁 알림 · 준비 중',
+    '바꾸기 ›', ALARM_MORNING_SUB, ALARM_QUIET_SUB, ALARM_PRIVACY, '이 기기로 시험 알림 보내기'])
+    assert.ok(html.includes(text), text);
+  assert.deepEqual([...html.matchAll(/aria-label="몇 분 전에 알릴지"[\s\S]*?<\/div>/g)][0][0].match(/>[^<]+<\/button>/g),
+    ['>5분 전</button>', '>10분 전</button>', '>30분 전</button>', '>1시간 전</button>']);
+  assert.equal(html.split('role="switch"').length - 1, 4, 'device, 아침 요약, 시각 있는 할 일, 알리지 않는 시간');
+  // Before the device answer the account rows wait (they follow this device's switch, as in the mockup).
+  assert.match(html, /<fieldset[^>]*disabled=""[^>]*data-alarm-group=""/);
+  assert.ok(!html.includes('type="submit"') && !html.includes('>저장<') && !html.includes('>닫기</button>'), 'each change is saved at once; the head has ✕');
+  // The privacy line is inside the sheet (12/7 승인 문구).
+  assert.ok(ALARM_PRIVACY.includes('Google·Apple') && ALARM_PRIVACY.includes('잠금 화면') && ALARM_PRIVACY.includes('30일') && ALARM_PRIVACY.includes('계정을 지우면'));
+  const alarm = src('../settings/AlarmSettings.tsx');
+  // r4 원칙 4 (Codex r3 P1-10): the answer to that one command; the switches read only the server's value (nothing to put back).
+  assert.ok(alarm.includes('store.updateSettingsTracked({ notifications: patch }, base).then(id => settleCommand(store, id, undefined, signal))') && !alarm.includes('setPrefs'), 'saved at once, shown once answered');
+  assert.ok(!alarm.includes('getHeld()'), 'no guessing from the held list');
+  assert.ok(!alarm.includes('localStorage'), 'the device note lives in push-client / alarm-device');
 });
 
 // Codex FIX (12/1 batch 1 review): every screen that said a change was done right after writing it on this device.

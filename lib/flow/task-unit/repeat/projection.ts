@@ -32,6 +32,10 @@ function leftBySplit(occ:TuOccurrence,member:TuRepeat|undefined,successor:TuRepe
   if(!member || successor.start_date>occ.day || occurrenceHasRecord(occ) || recordVersion(occ)!==0)return false;
   const own=occ.ext?.own_values;
   if(own && typeof own==='object' && Object.keys(own).length)return false;
+  // 시각 알림 r3 (Codex r2 P1-3): '이번 차례만 알리지 않기' is the round's own choice, like its 이번만 values: a muted row owns
+  // its day (01 tu_alarm_rounds_v1 left_rows reads the same), so the mute is never dropped without a word. r5 원칙 6: v1
+  // writes no round mute; a stored one (none expected) is still read the same way.
+  if(occ.ext?.notify_off===true)return false;
   if(roundMemos(member,occ).once!==null && roundMemos(successor,occ).once!==null)return false;
   return (occ.title_snapshot===successor.title || occ.title_snapshot===member.title) && (clock(occ.time)===clock(successor.time) || clock(occ.time)===clock(member.time));
 }

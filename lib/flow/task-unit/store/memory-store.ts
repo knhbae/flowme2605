@@ -12,6 +12,18 @@ import type { TuTimeBlock } from '../model/time-blocks';
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
 export function unmarkPreviewRepeatSplit(opId: string) { previewRepeatSplits.delete(opId); }
+/** 시각 알림 r4 원칙 4 (Codex r3 P1-2): a held (refused) command stays recoverable, but the screen shows only what the
+ * server confirmed. A held command that carries the account's notifications is left out whole. Any op counts, superseded or
+ * not: the command is undone as one. (r5 원칙 6: v1 has no per-round mute, so no round command carries an alarm field.) */
+const carriesAlarm = (op: TuOp) => op.kind === 'settings.set' && Object.hasOwn(op.value, 'notifications');
+/**
+ * r5 원칙 2 (Codex r4 P0-2, P1-4): the server version under each round copy this device shows. A round this device changed and
+ * has not heard back about shows seq 0 (its own copy); an edit made on that copy goes with the version the server last gave
+ * for the round when the copy was drawn. An editor reads it when it opens and keeps it: a later answer draws a new copy and
+ * leaves the open editor's number alone, so a change made elsewhere meanwhile is judged stale on the server, never written over.
+ */
+const seenRounds = new WeakMap<object, number>();
+export const seenSeq = (row: { seq: number } | null | undefined): number => row ? seenRounds.get(row) ?? row.seq : 0;
 
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
   return s.rows.get(rowKey(kind,id))?.value as R | undefined;
@@ -99,7 +111,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     const task = value<TuTask>(s,'task',c.entity_id);
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
-  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !q.ops.some(carriesAlarm)).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
       !op.kind.startsWith('note.') &&
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
       op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
@@ -137,6 +149,9 @@ export class MemoryRows {
   getTimeBlocks=()=>this.timeBlocks;
   private dayMemos:readonly TuDayMemo[]=[];
   private settings=preferences();
+  /** r4 원칙 4 (Codex r3 P1-10): the account settings as the server last answered them, this device's unsent change not laid over. */
+  private confirmedSettings=preferences();
+  getConfirmedSettings=()=>this.confirmedSettings;
   getRepeats=()=>this.repeats;
   getOccurrences=()=>this.occurrences;
   getDayMemos=()=>this.dayMemos;
@@ -230,8 +245,10 @@ export class MemoryRows {
         continue;
       }
       if(kind==='task' && owned?.has(id))this.waiting.delete(key);
-      if (same(old?.value,r?.value)) continue;
+      // The settings row also tells what the server holds under a change on the way (local.server).
+      if (same(old?.value,r?.value) && (kind!=='preferences' || same(old?.local,r?.local))) continue;
       if (r) this.rows.set(key,r); else this.rows.delete(key);
+      if (r?.local && kind==='occurrence') seenRounds.set(r.value,(r.local.server as TuOccurrence|null)?.seq ?? 0);
       if (kind==='task') {
         const before = old?.value as TuTask | undefined, after = r?.value as TuTask | undefined;
         if (after) this.tasks.set(id,after); else this.tasks.delete(id);
@@ -269,7 +286,11 @@ export class MemoryRows {
     if(extra.has('recordNote'))this.recordNotes=entries().flatMap(r=>r.kind==='recordNote'?[r.value as RecordNote]:[]);
     if(extra.has('timeBlock'))this.timeBlocks=entries().flatMap(r=>r.kind==='timeBlock'?[r.value as TuTimeBlock]:[]);
     if(extra.has('dayMemo'))this.dayMemos=entries().flatMap(r=>r.kind==='dayMemo'?[r.value as TuDayMemo]:[]);
-    if(extra.has('preferences'))this.settings=preferences(this.rows.get(rowKey('preferences','account'))?.value as TuPreferenceRow|undefined);
+    if(extra.has('preferences')){
+      const row=this.rows.get(rowKey('preferences','account'));
+      this.settings=preferences(row?.value as TuPreferenceRow|undefined);
+      this.confirmedSettings=preferences(((row?.local ? row.local.server : row?.value) ?? undefined) as TuPreferenceRow|undefined);
+    }
     for(const [id,listed] of this.listedBeforeEdit) {
       if(this.editing===id || this.finishing.has(id))continue;
       this.listedBeforeEdit.delete(id);

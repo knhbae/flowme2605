@@ -1,8 +1,8 @@
 'use client';
-// 줄 쓰기 v2.1 (11/24 19:5x, approved): 시간 in the 날짜 panel. Quick times 30 minutes apart and a time field; once the line
-// has a time, 알림 for it can be switched right here. The same fields 자세히 uses: the time is do_time (on a day), the
-// switch is notify_off. How long before it rings is the account's setting (설정 › 미리 알릴 시간), not the task's.
-// Preview accounts only (loaded with LineV21).
+// 줄 쓰기 v2.1 (11/24 19:5x, approved): 시간 in the 날짜 panel. Quick times 30 minutes apart and a time field; the time is
+// do_time (on a day), the same field 자세히 uses. 시각 알림 1단계 (12/7): the old '준비 중' 알림 switch left this panel — a
+// line's alarm follows the account's settings quietly and is switched only in 자세히 (no bell, banner or permission ask
+// while writing). Preview accounts only (loaded with LineV21).
 // 오늘 화면 정리 2 — D5 (TODAY2-PLAN-v3 §5 '끌기 어려운 손', mockup today2-v3 s5chip): with `free`, the sheet starts with the
 // timetable's own row '오늘 빈 시간에 놓기: 13:00 · 14:00 · 고르기' (same values as the [시간표] view: today/free-slots.ts),
 // then '시각 직접 쓰기', then '시간 빼기 · 목록에만 두기'.
@@ -25,22 +25,15 @@ function FreeRow({ free, choose }: { free: TimePanelFree; choose: (time: string)
   return <TimetablePlaceRow label={slots.label} slots={slots.slots} more={slots.more} disabled={free.store.readOnly} place={m => choose(hm(m))} />;
 }
 
-export function TimePanel({ value, onToday, nowMinutes, choose, alarmOn, setAlarm, free }: {
+export function TimePanel({ value, onToday, nowMinutes, choose, free }: {
   /** The line's time ("09:30"), or null. */
   value: string | null; onToday: boolean; nowMinutes: number;
   choose: (time: string | null) => void;
-  alarmOn?: boolean; setAlarm?: (on: boolean) => void;
   free?: TimePanelFree;
 }) {
   const current = value?.slice(0, 5) ?? null;
   const [typed, setTyped] = useState(current ?? '');
   const take = () => { if (/^\d{2}:\d{2}$/.test(typed) && typed !== current) choose(typed); };
-  const alarm = current && setAlarm && <div className={styles.row} data-line-alarm="">
-    <span>알림</span>
-    <button type="button" role="switch" aria-checked={alarmOn} className={styles.switch} onClick={() => setAlarm(!alarmOn)}>
-      {alarmOn ? '켜짐' : '꺼짐'}</button>
-    <small>할 일 시각에 맞춘 알림은 아직 준비 중이에요</small>
-  </div>;
   if (free) return <div className={styles.time} data-line-time="" data-line-time-free="">
     {free.note && <p className={styles.cap} data-line-time-note="">{free.note}</p>}
     <FreeRow free={free} choose={choose} />
@@ -50,7 +43,6 @@ export function TimePanel({ value, onToday, nowMinutes, choose, alarmOn, setAlar
       <button type="button" onClick={take} disabled={!typed || typed === current}>정하기</button>
     </div>
     {current && <div className={styles.row}><button type="button" data-line-time-clear="" onClick={() => choose(null)}>시간 빼기 · 목록에만 두기</button></div>}
-    {alarm}
   </div>;
   return <div className={styles.time} data-line-time="">
     <div className={styles.quick} role="group" aria-label="빠른 시간">
@@ -62,6 +54,5 @@ export function TimePanel({ value, onToday, nowMinutes, choose, alarmOn, setAlar
       <button type="button" onClick={take} disabled={!typed || typed === current}>정하기</button>
       {current && <button type="button" onClick={() => choose(null)}>시간 없음</button>}
     </div>
-    {alarm}
   </div>;
 }

@@ -266,6 +266,13 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
       // loaded). The server row is left: the next send to the dead endpoint answers 410 and the server removes it.
       // Nothing happens when this browser never turned it on.
       await navigator.serviceWorker?.getRegistration('/alpha/').then(r => r?.pushManager.getSubscription()).then(s => s?.unsubscribe()).catch(() => false);
+      // 시각 알림 r2 (Codex P2-1): the TU screens' note of this device (flowme:tu:notifications:<owner>:device) goes too.
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (key && /^flowme:tu:notifications:[^:]+:device$/.test(key)) localStorage.removeItem(key);
+        }
+      } catch { /* the note only shapes a hint line */ }
       if (tokenToRevoke && config) {
         // Revoke before SDK cleanup: this SDK also drops its local session on
         // a server 500, which would otherwise lose reload-safe retry credentials.

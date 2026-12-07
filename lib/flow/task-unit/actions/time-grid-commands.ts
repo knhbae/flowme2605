@@ -18,6 +18,7 @@ import { nextExtra, readExtra, readOwnValues, resolveRepeatExtras } from '../mod
 import type { TuDayRecord, TuTask } from '../model/types';
 import { buildOccurrenceCheckOp, buildOccurrenceEditOp } from '../repeat/edit-model';
 import { checkCommand, transferTasks } from './commands';
+import { seenSeq } from '../store/memory-store';
 
 type StoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'> & Partial<Pick<TuStore, 'getTimeBlocks'>>;
 
@@ -216,10 +217,10 @@ export function buildRepeatTimeGridDrop(
   if (!repeat || repeat.deleted_at || (repeat.stopped_on && day >= repeat.stopped_on)) return { ok: false, reason: 'missing' };
   if (drop.day !== day) return { ok: false, reason: 'repeat', message: REPEAT_CROSS_DAY_TIP };
   if (occurrence && occurrence.status !== 'open') return { ok: false, reason: 'done' };
-  if (baseSeq !== undefined && baseSeq !== (occurrence?.seq ?? 0)) return { ok: false, reason: 'changed', message: REPEAT_CHANGED_TIP };
+  if (baseSeq !== undefined && baseSeq !== (seenSeq(occurrence))) return { ok: false, reason: 'changed', message: REPEAT_CHANGED_TIP };
   const title = (occurrence?.title_snapshot || repeat.title).trim() || '반복';
   const curTime = normalizeHM(occurrence ? occurrence.time : repeat.time);
-  const base = baseSeq ?? occurrence?.seq ?? 0;
+  const base = baseSeq ?? seenSeq(occurrence);
   if (drop.kind === 'set-time') {
     const startMin = parseTimeMinutes(drop.time);
     if (startMin === null) return { ok: false, reason: 'midnight' };
@@ -253,7 +254,7 @@ export function buildRepeatDurationResizeOp(
 ): DurationResizeResult {
   if (!repeat || repeat.deleted_at || (repeat.stopped_on && day >= repeat.stopped_on)) return { ok: false, reason: 'missing' };
   if (occurrence && occurrence.status !== 'open') return { ok: false, reason: 'done' };
-  if (baseSeq !== undefined && baseSeq !== (occurrence?.seq ?? 0)) return { ok: false, reason: 'changed', message: REPEAT_CHANGED_TIP };
+  if (baseSeq !== undefined && baseSeq !== (seenSeq(occurrence))) return { ok: false, reason: 'changed', message: REPEAT_CHANGED_TIP };
   if (readRepeatDuration(repeat.goal, repeat.memo, repeat, occurrence).kind === 'goal') return { ok: false, reason: 'goal' };
   const mins = Math.round(minutes);
   if (!Number.isFinite(mins) || mins < MIN_DURATION_MINUTES) return { ok: false, reason: 'bounds' };
@@ -263,7 +264,7 @@ export function buildRepeatDurationResizeOp(
   if ((resolveRepeatExtras(repeat, occurrence).duration ?? null) === label) return { ok: false, reason: 'noop' };
   // The occurrence's own override keeps its other keys, 링크 included (readOwnValues).
   const own = { ...readOwnValues(occurrence?.ext?.own_values), duration: label };
-  const op = buildOccurrenceEditOp(repeat, day, { own_values: own }, occurrence, baseSeq ?? occurrence?.seq ?? 0);
+  const op = buildOccurrenceEditOp(repeat, day, { own_values: own }, occurrence, baseSeq ?? seenSeq(occurrence));
   const title = (occurrence?.title_snapshot || repeat.title).trim() || '반복';
   return { ok: true, ops: [op], label, notice: `${title} 이번 회차만 ${label}${euroRo(label)} 정했어요` };
 }

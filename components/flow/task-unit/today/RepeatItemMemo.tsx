@@ -28,6 +28,9 @@ export type RepeatItemMemoProps = {
   commitAll: (text: string, flushStore: boolean) => void;
   /** '이번만' text to save (empty removes it). */
   saveOnce: (text: string, flushStore: boolean) => void;
+  /** r6 원칙 2 (Codex r5 1): writing starts in a box that shows the saved text (no draft yet): the detail keeps the round
+   * version on screen now and saves this box with it. */
+  onceFocus?: () => void;
 };
 
 function useAutosave(save: (text: string, hide: boolean) => void): DetailAutosave<string> {
@@ -115,6 +118,7 @@ export function RepeatItemMemo(p: RepeatItemMemoProps) {
           <span className={s.itemMemoLabel}>이번만 · {p.occDay}</span>
           <textarea aria-label={name + ' 메모 (이번만)'} placeholder={p.occDay + '에만 보여요'} data-v4-item-memo-once=""
             value={onceDraft ?? p.once ?? ''} disabled={p.onceDisabled}
+            onFocus={() => { if (onceDraft === null) p.onceFocus?.(); }}
             onCompositionStart={() => onceSave.onCompositionStart()}
             onCompositionEnd={e => { const v = e.currentTarget.value; setOnceDraft(v); onceSave.onCompositionEnd(v); }}
             onChange={e => { const v = e.target.value; setOnceDraft(v); onceSave.onInput(v, composingOf(e)); }}
@@ -126,6 +130,7 @@ export function RepeatItemMemo(p: RepeatItemMemoProps) {
         <>
           <textarea autoFocus aria-label={name + ' 메모'} placeholder="메모" data-v4-item-memo-first="" value={first}
             disabled={p.allDisabled && p.onceDisabled}
+            onFocus={() => { if (onceDraft === null) p.onceFocus?.(); }}
             onCompositionStart={() => firstSave.onCompositionStart()}
             onCompositionEnd={e => { const v = e.currentTarget.value; firstRef.current = v; setFirst(v); firstSave.onCompositionEnd(v); }}
             onChange={e => { const v = e.target.value; firstRef.current = v; setFirst(v); firstSave.onInput(v, composingOf(e)); }}

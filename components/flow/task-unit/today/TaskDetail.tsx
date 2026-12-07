@@ -72,6 +72,11 @@ import {
 } from './detail-autosave';
 import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
 import { finishSub } from './sub-finish-entry';
+// 시각 알림 1단계 (12/7): the 알림 line says when this task's push rings, or why it does not.
+import { alarmKeyOf, alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
+import { notificationPreferences } from '../../../../lib/flow/task-unit/compute/notification-plan';
+import { readDeviceNote } from '../settings/alarm-device';
+import { OPEN_NOTIFY_EVENT } from '../settings/alarm-arrival';
 import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';
@@ -87,6 +92,7 @@ import { hasLinksKey, LINK_LIMITS, LINKS_WRITE, readLinks, type TuLink } from '.
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { occurrenceLinksOp, taskLinksOp } from '../../../../lib/flow/task-unit/actions/link-commands';
 import { occurrenceItemMemoOp } from '../../../../lib/flow/task-unit/actions/item-memo-commands';
+import { onceBaseBook } from '../../../../lib/flow/task-unit/repeat/once-base';
 import { LinkSection } from './links/LinkSection';
 import { AfterSection, afterShown } from './after/AfterSection';
 import { RepeatItemMemo } from './RepeatItemMemo';
@@ -111,9 +117,7 @@ type RepeatForwardSnapshot = {
 
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
-/** 12/1 감사 6절 2: a task's 알림 is kept, but timed notices are not sent yet (only the morning summary is). */
-const NOTIFY_LATER = ' · 준비 중';
-
+const openNotifySettings = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_NOTIFY_EVENT)); };
 /** 자세히 한 뼈대: a row label with its grey icon at the left. */
 function Lab({ icon, text }: { icon?: DetailIconName; text: string }) {
   return <>{icon && <DIcon name={icon} className={dd.ic} />}{text}</>;
@@ -329,6 +333,10 @@ export function TaskDetail(props: TaskDetailProps) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const recordNotes = useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const taskWaiting = useSyncExternalStore(store.subscribeStatus, () => store.sendState?.([taskId]) === 'waiting', () => false);
+  // r6 (Codex r5 9): the server's copy of this task, read again on every row change and every send answer.
+  const subscribeBoth = useCallback((fn: () => void) => { const a = store.subscribe(fn), b = store.subscribeStatus(fn); return () => { a(); b(); }; }, [store]);
+  const serverAlarmKey = useSyncExternalStore(subscribeBoth, () => alarmKeyOf(store.getConfirmedTask ? store.getConfirmedTask(taskId) : undefined), () => '?');
 
   // Re-target open repeat detail to the new series and its first occurrence after a start-date shift.
   const [activeTarget, setActiveTarget] = useState<(RepeatDetailTarget & { sourceKey: string }) | null>(null);
@@ -486,7 +494,13 @@ export function TaskDetail(props: TaskDetailProps) {
   const [firstMemo, setFirstMemo] = useState('');
   const firstMemoRef = useRef('');
   const [firstAsk, setFirstAsk] = useState(false);
+  // 시각 알림 1단계: this device as the 알림 settings last saw it (no request while 자세히 is open).
+  const [alarmDevice] = useState(() => readDeviceNote(store.owner ?? ''));
   const [occMemoDraft, setOccMemoDraft] = useState<string | null>(null);
+  // r6 원칙 2 (Codex r5 1): each '이번만' memo box (the round's and a sub-task's) keeps the round version shown when writing
+  // starts in it, and every save from it goes with that version (never re-read when it saves). Kept by box and day, so a
+  // series split elsewhere meanwhile does not make the save look the version up again (r6 확인, repeat/once-base.ts).
+  const [onceBases] = useState(onceBaseBook);
   const saveOccMemoRef = useRef<(text: string, flushStore: boolean) => void>(() => {});
   const chooseFirstMemoRef = useRef<(to: 'all' | 'once', flushStore: boolean) => void>(() => {});
   const occMemoAutosaveRef = useRef<DetailAutosave<string> | null>(null);
@@ -629,7 +643,9 @@ export function TaskDetail(props: TaskDetailProps) {
   for (let guard = 0; rootRow?.parent_id && guard < 64; guard++) rootRow = tasks.find(t => t.id === rootRow!.parent_id && !t.deleted_at);
   const subOwn = taskRow ? ownDated(taskRow) : false;
   const detailKind: DetailKind = isRepeat ? 'repeat' : isSub ? 'sub' : ongoing ? 'ongoing' : 'task';
-  const timed = taskRow ? !!taskRow.do_time && (root || subOwn) : repeatUnit(rule) === 'day' && !!time;
+  // 시각 알림 r2 (Codex P1-11): a round with its own time (the repeat has none) rings too, so its line shows.
+  const roundTime = occResolution?.occurrence && !occResolution.occurrence.deleted_at ? occResolution.occurrence.time : null;
+  const timed = taskRow ? !!taskRow.do_time && (root || subOwn) : repeatUnit(rule) === 'day' && (!!time || !!roundTime);
   const taskFolder = taskRow ? folders.find(f => f.id === taskRow.folder_id && !f.deleted_at) : null;
   const extra: TuExtraTextValues = isRepeat ? repExtras : (taskRow ? readExtraTexts(taskRow.own_values) : {});
   // 자세히 정리: 장소 joins the other extras — a row only with a value (or while typing), else a '+' chip.
@@ -739,6 +755,28 @@ export function TaskDetail(props: TaskDetailProps) {
     if (!now || store.readOnly) return;
     saveTaskOp({ kind: 'task.set', group: 'notify', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { notify_off } });
   };
+  // r4 원칙 4: what rings is the server's settings, not a change still on the way.
+  const alarmPrefs = notificationPreferences((store.getConfirmedSettings?.() ?? store.getSettings?.())?.notifications as Parameters<typeof notificationPreferences>[0]);
+  // 시각 알림 r2 (Codex P1-5, 03 tu_alarm_folder_live_v1/parents_live_v1): nothing rings for a paused Flow — the task's own
+  // folder or the folder of any task above it (a Flow's sub-task has no folder of its own), or the repeat's folder.
+  const flowPaused = (folderId: string | null | undefined) => !!folderId && !!folders.find(f => f.id === folderId)?.ext?.flow_paused_at;
+  let alarmPaused = isRepeat ? flowPaused(occOwner?.folder_id) : false;
+  for (let at = taskRow ?? undefined, guard = 0; at && !alarmPaused && guard < 64; guard++) {
+    alarmPaused = flowPaused(at.folder_id);
+    const up = at.parent_id;
+    at = up ? tasks.find(t => t.id === up && !t.deleted_at) : undefined;
+  }
+  // r5 원칙 6 (Codex r4 P1-15): a change to this task still on this device (offline, not yet answered) is not what the server
+  // rings by; the line says so (저장 대기) instead of reading as settled.
+  // r6 (Codex r5 9): '알리지 않아요' only when the server holds notify_off. While the screen's copy differs from the server's in
+  // what rings it (sending, waiting, or refused and kept here), the line also says 저장 대기.
+  const serverKnown = serverAlarmKey !== '?';
+  const taskAlarm: AlarmLine | null = !isRepeat && taskRow ? alarmLine({
+    day: taskRow.do_date ?? today, time: taskRow.do_unit === 'day' && taskRow.do_date ? taskRow.do_time : null,
+    finished: taskRow.status === 'done' ? 'done' : null, paused: alarmPaused,
+    itemOff: serverKnown ? serverAlarmKey.startsWith('off|') : taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
+    waiting: taskWaiting || (serverKnown && serverAlarmKey !== alarmKeyOf(taskRow)),
+  }) : null;
 
   const commitTaskTitle = async (raw: string, reason: DetailAutosaveFlushReason = 'blur') => {
     const now = store.getTask(taskId);
@@ -1299,6 +1337,21 @@ export function TaskDetail(props: TaskDetailProps) {
   const label = (text: string, icon: DetailIconName, key = text) => (
     <span className={v4.dl + ' ' + dd.lab} data-v4-detail-label={key}><Lab icon={icon} text={text} /></span>
   );
+  // 시각 알림 1단계 (mockup v2 3장): '13:50에 알려 줘요 (10분 전)' with its switch, or why it does not ring (· 설정 ›).
+  const alarmRow = (line: AlarmLine, key: string, name: string, disabled: boolean, flip: () => void) => (
+    <div className={v4.drow} data-v4-detail-row={key} data-v4-alarm={line.toggle}>
+      {label('알림', 'bell')}
+      <span className={v4.dval + (line.toggle === 'on' ? '' : ' ' + v4.dmute)}>
+        {line.text}
+        {line.link && <> · <button type="button" className={dd.alarmLink} data-v4-alarm-settings="" onClick={openNotifySettings}>설정 ›</button></>}
+        {line.sub && <span className={dd.alarmSub}>{line.sub}</span>}
+      </span>
+      {line.toggle !== 'none' && (
+        <button type="button" role="switch" className={v4.dtg} aria-label={name} aria-checked={line.toggle === 'on'}
+          disabled={disabled || line.toggle === 'disabled'} onClick={flip}><i /></button>
+      )}
+    </div>
+  );
   const extraRow = (key: string) => (
     <ExtraRow
       key={key}
@@ -1350,6 +1403,10 @@ export function TaskDetail(props: TaskDetailProps) {
     }
   };
 
+  // r6 원칙 2 (Codex r5 1): a box showing the server's text (no draft of its own) takes the round version on screen when writing
+  // starts in it (focus); a box with a draft keeps the version it took, even if the round has moved to another series since.
+  const seeOnce = (box: string) => onceBases.see(box, effectiveDayRef.current, occurrence);
+  const onceBase = (box: string) => onceBases.base(box, effectiveDayRef.current);
   // 반복 메모 (결정 #8): '이번만' is this occurrence's own note, saved with occ.put; '+ 메모' asks once where its first save goes.
   const saveOccMemo = (text: string, flushStore: boolean) => {
     if (!occOwner || occDisabled) return;
@@ -1362,7 +1419,7 @@ export function TaskDetail(props: TaskDetailProps) {
       return;
     }
     let op: TuOp;
-    try { op = buildOccurrenceEditOp(occOwner, day, { memo: next }, cur); }
+    try { op = buildOccurrenceEditOp(occOwner, day, { memo: next }, cur, onceBase('memo')); }
     catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
     saveTaskOp(op, flushStore, true);
   };
@@ -1439,7 +1496,7 @@ export function TaskDetail(props: TaskDetailProps) {
     const day = effectiveDayRef.current;
     const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === day);
     let op: TuOp | null;
-    try { op = occurrenceItemMemoOp(occOwner, day, cur, itemId, text); }
+    try { op = occurrenceItemMemoOp(occOwner, day, cur, itemId, text, undefined, onceBase('item:' + itemId)); }
     catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
     if (!op) { if (flushStore) flushStoreNow(store); return; }
     saveTaskOp(op, flushStore, true);
@@ -1461,7 +1518,7 @@ export function TaskDetail(props: TaskDetailProps) {
         allCompositionStart={() => repeatAutosave.onCompositionStart()}
         allCompositionEnd={text => { setItemAllMemo(item.id, text); repeatAutosave.onCompositionEnd('itemmemo:' + item.id + ':' + text); }}
         commitAll={(text, flushStore) => { setItemAllMemo(item.id, text); void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore }); }}
-        saveOnce={(text, flushStore) => saveItemOnceMemo(item.id, text, flushStore)} />
+        saveOnce={(text, flushStore) => saveItemOnceMemo(item.id, text, flushStore)} onceFocus={() => seeOnce('item:' + item.id)} />
     );
   };
 
@@ -1617,6 +1674,7 @@ export function TaskDetail(props: TaskDetailProps) {
           <div className={v4.dmemo}>
             <textarea className={s.detailMemo} aria-label="이번만 메모" placeholder={occDay + '에만 보여요'} data-v4-occ-memo=""
               value={occMemoDraft ?? occurrence?.memo ?? ''} disabled={occDisabled}
+              onFocus={() => { if (occMemoDraft === null) seeOnce('memo'); }}
               onCompositionStart={() => occMemoAutosave.onCompositionStart()}
               onCompositionEnd={e => { const val = e.currentTarget.value; setOccMemoDraft(val); occMemoAutosave.onCompositionEnd(val); }}
               onChange={e => { const val = e.target.value; setOccMemoDraft(val); occMemoAutosave.onInput(val, composingOf(e)); }}
@@ -1630,6 +1688,7 @@ export function TaskDetail(props: TaskDetailProps) {
           <div className={v4.dmemo}>
             <textarea className={s.detailMemo} aria-label="메모" placeholder="+ 메모" data-v4-memo-first="" value={firstMemo}
               disabled={repeatDisabled && occDisabled}
+              onFocus={() => { if (occMemoDraft === null) seeOnce('memo'); }}
               onCompositionStart={() => firstMemoAutosave.onCompositionStart()}
               onCompositionEnd={e => { const val = e.currentTarget.value; firstMemoRef.current = val; setFirstMemo(val); firstMemoAutosave.onCompositionEnd(val); }}
               onChange={e => { const val = e.target.value; firstMemoRef.current = val; setFirstMemo(val); firstMemoAutosave.onInput(val, composingOf(e)); }}
@@ -1854,25 +1913,17 @@ export function TaskDetail(props: TaskDetailProps) {
             </div>
           </>
         )}
-        {/* 알림 shows only for timed work (12/1 감사: kept, sent later). */}
-        {timed && (
-          <div className={v4.drow} data-v4-detail-row="notify">
-            {label('알림', 'bell')}
-            {isRepeat ? (
-              <>
-                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{(notifyOff ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
-                <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
-                  disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
-              </>
-            ) : (
-              <>
-                <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{(taskRow!.notify_off ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
-                <button type="button" role="switch" className={v4.dtg} aria-checked={!taskRow!.notify_off} aria-label="알림"
-                  disabled={store.readOnly} onClick={() => setNotify(!taskRow!.notify_off)}><i /></button>
-              </>
-            )}
-          </div>
-        )}
+        {/* 알림 shows only for timed work. 시각 알림 1단계 (12/7): it says when the push rings, or why it does not. */}
+        {timed && (isRepeat ? (
+          <>
+            <div className={v4.drow} data-v4-detail-row="notify">
+              {label('알림', 'bell')}
+              <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '알리지 않아요' : '알려 줘요'}</span>
+              <button type="button" role="switch" className={v4.dtg} aria-label="모든 차례 알림" aria-checked={!notifyOff}
+                disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
+            </div>
+          </>
+        ) : taskAlarm && alarmRow(taskAlarm, 'notify', '이 할 일 알림', store.readOnly, () => setNotify(taskAlarm.toggle === 'on')))}
         {pasteOffer && !linksReadOnly && shownLinks.length < LINK_LIMITS.count && (
           <button type="button" className={dd.addMemo} data-v4-link-from-memo="" onMouseDown={e => e.preventDefault()}
             onClick={() => { const url = pasteOffer; setPasteOffer(null); changeLinks([...shownLinks, { url }]); }}>링크 항목에 넣기</button>

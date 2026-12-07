@@ -22,6 +22,13 @@ export type MorningDay = {
   titles: string[];
   /** The task above each entry of titles (null for a top-level task), same order. */
   titleParents?: (string | null)[];
+  /**
+   * 시각 알림 1단계 (20261207120000 tu_alarm_summary_v1): 시작 전 알림 skipped in 알리지 않는 시간 and still due, counted once
+   * across devices; quietExtra are those not already in total; firstQuiet the first title. Absent from the 11/23 claim.
+   */
+  quietCount?: number;
+  quietExtra?: number;
+  firstQuiet?: string | null;
 };
 export type MorningText = { title: string; body: string };
 
@@ -40,7 +47,20 @@ const tail = (parent: string | null | undefined, max = 10) =>
  */
 export function morningText(day: MorningDay): MorningText | null {
   const total = Math.max(0, day.total | 0), due = Math.max(0, day.due | 0), overdue = Math.max(0, day.overdue | 0);
-  if (!total && !due) return null;
+  const quiet = Math.max(0, (day.quietExtra ?? 0) | 0);
+  if (!total && !due) {
+    // Only work that was due to ring in 알리지 않는 시간 is left (approved 12/7: it joins the next morning summary).
+    if (!quiet) return null;
+    const first = typeof day.firstQuiet === 'string' ? short(day.firstQuiet) || '제목 없음' : '';
+    return { title: '알리지 않는 시간에 있던 할 일 ' + quiet + '개', body: first ? first + (quiet > 1 ? ' 외 ' + (quiet - 1) + '개' : '') : '' };
+  }
+  const text = dayText(total, due, overdue, day);
+  if (!quiet) return text;
+  // Today's list and the quiet ones are counted apart: a quiet task already in total is not added again.
+  const first = text.body.split('\n')[0];
+  return { title: text.title, body: (first ? first + '\n' : '') + '알리지 않는 시간에 있던 할 일 ' + quiet + '개도 있어요' };
+}
+function dayText(total: number, due: number, overdue: number, day: MorningDay): MorningText {
   // Earlier unfinished work is mentioned without a number: the app's 밀린 일 badge also counts missed repeats, which the
   // server summary does not (Codex QA a0011803 P3), so two different numbers would show.
   const title = total <= due
@@ -74,4 +94,53 @@ export function quietHour(now: Date): boolean {
 /** The Korean calendar day of an instant, YYYY-MM-DD. */
 export function koreaDay(now: Date): string {
   return new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+}
+
+// ---- 시각 알림 1단계 (12/7): what each push says, where it opens, and the tag that keeps it apart. The app's copy of the
+// scope and the link is lib/flow/task-unit/compute/alarm-plan.ts (parity test in lib/flow/task-unit/notify/morning.test.ts).
+
+/** FNV-1a 32, 8 hex. */
+export function fnv(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, '0');
+}
+/** The account part of a push link and tag: never the account id itself. */
+export const alarmScope = (owner: string) => fnv(owner);
+export function alarmUrl(owner: string, kind: 'task' | 'repeat', id: string, day: string): string {
+  return '/alpha?' + new URLSearchParams({ from: 'timed', kind, id, day, scope: alarmScope(owner) }).toString();
+}
+const leadWords = (lead: number) => {
+  const h = Math.floor(lead / 60), m = lead % 60;
+  return [h ? h + '시간' : '', m ? m + '분' : ''].filter(Boolean).join(' ');
+};
+/** One 시작 전 알림 (tu_alarm_due_v1 content {title,time,lead}): '14:00 치과 예약' / '10분 뒤 시작해요'. */
+export function timedText(content: { title?: unknown; time?: unknown; lead?: unknown }): MorningText {
+  const time = typeof content.time === 'string' ? hhmm(content.time) : '';
+  const title = typeof content.title === 'string' ? short(content.title, 40) || '제목 없음' : '제목 없음';
+  const lead = typeof content.lead === 'number' && content.lead > 0 ? Math.floor(content.lead) : 0;
+  return { title: (time ? time + ' ' : '') + title, body: lead ? leadWords(lead) + ' 뒤 시작해요' : '지금 시작해요' };
+}
+/** exp (r4 원칙 6, Codex r3 새 위험 5): the notice's absolute end, ms since 1970 (the ledger row's expires_at: a round's
+ * start, the summary's 5 minutes). The worker drops a notice past it right before showing; TTL alone does not promise that. */
+export type PushMessage = { kind: 'timed' | 'morning' | 'test'; title: string; body: string; url: string; tag: string; eventId: string; exp?: number };
+const expOf = (at: unknown) => { const t = typeof at === 'string' ? Date.parse(at) : NaN; return Number.isFinite(t) ? { exp: t } : {}; };
+/** A prepared ledger row (flowme_tu_alarm_prepare_v1) as the message the worker shows. null: nothing to say. */
+export function ledgerMessage(row: { kind: string; item: string; day: string; startMin: number; owner: string; content: unknown; expiresAt?: string }): PushMessage | null {
+  const scope = alarmScope(row.owner), content = (row.content && typeof row.content === 'object' ? row.content : {}) as Record<string, unknown>;
+  if (row.kind === 'morning') {
+    const text = morningText(content as unknown as MorningDay);
+    return text && { kind: 'morning', ...text, url: '/alpha?from=morning', tag: 'morning:' + scope + ':' + row.day, eventId: 'm:' + scope + ':' + row.day, ...expOf(row.expiresAt) };
+  }
+  if (row.kind !== 'task' && row.kind !== 'repeat') return null;
+  const text = timedText(content), start = hhmm(typeof content.time === 'string' ? content.time : '');
+  const item = fnv(row.kind + '|' + row.item);
+  return { kind: 'timed', ...text, url: alarmUrl(row.owner, row.kind, row.item, row.day),
+    tag: 'task:' + row.kind + '-' + scope + '-' + item + ':' + row.day + 'T' + start,
+    eventId: 't:' + scope + ':' + item + ':' + row.day + ':' + row.startMin, ...expOf(row.expiresAt) };
+}
+/** The test from 알림 settings: this device only, one tag per tap so a second test pops up again. exp: the send's TTL end. */
+export function testMessage(requestId: string, exp?: number): PushMessage {
+  return { kind: 'test', title: 'FlowMe 알림이 잘 와요', body: '이 팝업이 뜨면 준비 끝이에요', url: '/alpha?from=push-test',
+    tag: 'test:' + requestId, eventId: 'x:' + requestId, ...(exp !== undefined && Number.isFinite(exp) ? { exp } : {}) };
 }

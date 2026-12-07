@@ -17,3 +17,10 @@ supabase/migrations/20261119164000_flowme_tu_account_erase_v1.sql text eol=lf
 supabase/migrations/20261119164500_flowme_tu_legacy_close_v1.sql text eol=lf
 supabase/approval/step7-close-legacy.sql text eol=lf
 supabase/rollback/20261119164500_flowme_tu_legacy_close_v1.sql text eol=lf
+# 시각 알림 1단계 (12/7): function bodies are fingerprinted (md5) by the verify and rollback files.
+supabase/migrations/20261207100000_flowme_tu_alarm_repeat_v1.sql text eol=lf
+supabase/migrations/20261207110000_flowme_tu_alarm_wire_v1.sql text eol=lf
+supabase/migrations/20261207120000_flowme_tu_alarm_dispatch_v1.sql text eol=lf
+supabase/operator/20261207100000_flowme_tu_alarm_n1n2_precheck.sql text eol=lf
+supabase/operator/20261207120000_flowme_tu_alarm_n1n2_verify.sql text eol=lf
+supabase/rollback/20261207120000_flowme_tu_alarm_n1n2.sql text eol=lf

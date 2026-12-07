@@ -41,3 +41,6 @@
 .subParentLink.subParentLink { min-height: 28px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
 .subMeta { display: block; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
 .subDone { text-decoration: line-through; color: var(--v4-ink3); }
+/* 시각 알림 1단계 (12/7, mockup v2 3장): the 알림 line's second line and its '설정 ›' link. */
+.alarmSub { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--v4-ink3); }
+.alarmLink { min-height: 0; padding: 0; background: none; color: var(--v4-acc-ink, var(--v4-acc)); font: inherit; text-decoration: underline; }

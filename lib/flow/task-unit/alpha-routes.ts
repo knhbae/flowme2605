@@ -7,6 +7,26 @@ const morningArrival = (key: string, values: string[]) => key === 'from' && valu
 /** The old screen is closed (11/23): its addresses land on /alpha?old=closed, which shows the one-line notice once. */
 export const OLD_CLOSED_SEARCH = '?old=closed';
 const oldClosedArrival = (key: string, values: string[]) => key === 'old' && values.length === 1 && values[0] === 'closed';
+/**
+ * 시각 알림 1단계 (12/7): a tapped push opens one of exactly these addresses (public/alpha/sw.js checks the same shapes):
+ * /alpha?from=morning (with the old home keys), /alpha?from=push-test, and
+ * /alpha?from=timed&kind=task|repeat&id=…&day=YYYY-MM-DD&scope=<8 hex> (compute/alarm-plan.ts alarmUrl).
+ */
+export type AlarmArrival = { from: 'morning' } | { from: 'push-test' } |
+  { from: 'timed'; kind: 'task' | 'repeat'; id: string; day: string; scope: string };
+/** r2 (Codex P2-5): any id the store accepts (model/wire.ts id: 1-160 code points, no NUL or lone surrogate, not blank). */
+export const alarmIdOk = (id: string) => !/[\0\uD800-\uDFFF]/u.test(id) && id.length <= 320 && [...id].length <= 160 && /\S/.test(id);
+export function alarmArrival(params: URLSearchParams): AlarmArrival | null {
+  const one = (k: string) => { const v = params.getAll(k); return v.length === 1 ? v[0] : null; };
+  const from = one('from'), count = [...params.keys()].length;
+  if (from === 'morning') return { from };
+  if (from === 'push-test') return count === 1 ? { from } : null;
+  if (from !== 'timed' || count !== 5) return null;
+  const kind = one('kind'), id = one('id'), day = one('day'), scope = one('scope');
+  if ((kind !== 'task' && kind !== 'repeat') || !id || !alarmIdOk(id) || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day)
+    || !scope || !/^[0-9a-f]{8}$/.test(scope)) return null;
+  return { from, kind, id, day, scope };
+}
 const archiveKeys = new Set(['view', 'doc', 'line']);
 const authResponseKeys = new Set(['code', 'sb_flow_id', 'access_token', 'refresh_token', 'token_hash',
   'provider_token', 'provider_refresh_token', 'id_token', 'error', 'error_code', 'error_description']);
@@ -36,6 +56,8 @@ export function alphaWorkspaceRoute(pathname: string, params: URLSearchParams, e
   if (pathname === '/alpha/migration') return { kind: 'rewrite', pathname: '/alpha/tu', migration: true };
   if (pathname === '/alpha/settings') return { kind: 'rewrite', pathname: '/alpha/tu' };
   if (pathname !== '/alpha') return null;
+  const pushed = alarmArrival(params)?.from;
+  if (pushed === 'timed' || pushed === 'push-test') return { kind: 'rewrite', pathname: '/alpha/tu' };
   const migration = params.get('migration') === '1';
   const legacyQuery = [...params.keys()].some(key => !tuHomeKeys.has(key) && !morningArrival(key, params.getAll(key))
     && !(closed && oldClosedArrival(key, params.getAll(key))) && !(migration && archiveKeys.has(key)));

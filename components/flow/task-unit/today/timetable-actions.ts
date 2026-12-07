@@ -27,6 +27,7 @@ import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import type { Snack } from './preview-context';
 import { subFinish } from './sub-finish-entry';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 /** What a block or a waiting row stands for; baseSeq is the version seen when the press or sheet began. */
 export type TtSubject =
@@ -46,7 +47,7 @@ const refused = (res: Extract<TimeGridDropResult, { ok: false }>): TtResult =>
 function drop(store: TuStore, s: TtSubject, day: string, target: TimeGridDropTarget, today: string): TimeGridDropResult {
   if (s.kind === 'task') return buildTimeGridDrop(store, { kind: 'task', id: s.task.id, baseSeq: s.baseSeq ?? s.task.seq, originDay: day }, target, today);
   const occ = occOf(store, s.repeat.id, s.day);
-  return buildRepeatTimeGridDrop(repeatOf(store, s.repeat.id) ?? s.repeat, s.day, occ, target, s.baseSeq ?? occ?.seq ?? 0);
+  return buildRepeatTimeGridDrop(repeatOf(store, s.repeat.id) ?? s.repeat, s.day, occ, target, s.baseSeq ?? seenSeq(occ));
 }
 
 /**
@@ -121,7 +122,7 @@ export function ttDrop(store: TuStore, dragId: string, day: string, minute: numb
     const repeat = repeatOf(store, subject.repeatId);
     if (!repeat || repeat.deleted_at) return { ok: false };
     const occ = occOf(store, repeat.id, subject.day);
-    const res = buildRepeatTimeGridDrop(repeat, subject.day, occ, { kind: 'set-time', day, time }, occ?.seq ?? 0);
+    const res = buildRepeatTimeGridDrop(repeat, subject.day, occ, { kind: 'set-time', day, time }, seenSeq(occ));
     if (!res.ok) return refused(res);
     const title = (occ?.title_snapshot ?? repeat.title).trim() || '반복';
     return { ok: true, ops: res.ops, undo: true, text: `'${title}' ${dayWord(day, today)} 회차를 ${time}에 놓았어요` };
@@ -174,7 +175,7 @@ export function ttLength(store: TuStore, s: TtSubject, minutes: number, mode: 'c
     return res.ok ? { ok: true, ops: res.ops, text: '', undo: false } : { ok: false, message: res.reason === 'midnight' ? MIDNIGHT : undefined };
   }
   const occ = occOf(store, s.repeat.id, s.day);
-  const res = buildRepeatDurationResizeOp(repeatOf(store, s.repeat.id) ?? s.repeat, s.day, occ, minutes, s.baseSeq ?? occ?.seq ?? 0);
+  const res = buildRepeatDurationResizeOp(repeatOf(store, s.repeat.id) ?? s.repeat, s.day, occ, minutes, s.baseSeq ?? seenSeq(occ));
   return res.ok ? { ok: true, ops: res.ops, text: '', undo: false } : { ok: false, message: res.message };
 }
 
@@ -245,7 +246,7 @@ export function ttUncheck(store: TuStore, s: TtSubject, day: string, today: stri
     return res.ok ? { ok: true, ops: res.ops, text: '완료를 취소했어요', undo: true } : { ok: false, message: res.message };
   }
   const occ = occOf(store, s.repeat.id, s.day);
-  const res = buildUncheckRepeatCommand(repeatOf(store, s.repeat.id), s.day, occ, today, occ?.seq);
+  const res = buildUncheckRepeatCommand(repeatOf(store, s.repeat.id), s.day, occ, today, seenSeq(occ));
   return res.ok ? { ok: true, ops: res.ops, text: '완료를 취소했어요', undo: true } : { ok: false, message: res.message };
 }
 

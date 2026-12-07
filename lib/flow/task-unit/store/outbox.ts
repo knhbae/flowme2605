@@ -291,6 +291,33 @@ const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) => !writeO
 const createdIn = (ops: readonly TuOp[]) => ops.flatMap(op => op.kind === 'task.put' ? [op.id] : []);
 const needsCreated = (ops: readonly TuOp[], created: ReadonlySet<string>) =>
   created.size > 0 && ops.some(op => created.has(op.id) || (op.kind === 'task.put' && !!op.row.parent_id && created.has(op.row.parent_id)));
+/**
+ * 시각 알림 r3 규칙 2 (Codex r2 P1-4): commands for the same repeat round or for the account settings go in the order they
+ * were made, whatever a write switch holds back; an undo goes only after the command it undoes. (r5 원칙 6: v1 sends no
+ * round mute at all.) A command's cells are its round or the settings and, for an undo, the op it undoes; a waiting command
+ * holds its cells and its own op ids.
+ */
+const orderCells = (ops: readonly TuOp[], undone: (opId: string) => readonly string[] = () => []) => ops.flatMap(op => {
+  const undoOf = (op as { undoOf?: string }).undoOf;
+  return [op.kind === 'occ.put' ? 'occ:' + op.id + ':' + op.day : op.kind === 'settings.set' && 'settings', undoOf,
+    op.kind === 'note.undo' && op.target === 'repeat' && 'occ:' + op.id + ':' + op.day, ...(undoOf ? undone(undoOf) : [])]
+    .filter(Boolean) as string[];
+});
+/**
+ * r4 원칙 3 (Codex r3 P1-4): an undo also holds the round (or the settings) of the op it undoes, so a later write to that
+ * round never passes an undo a switch holds back. note.undo names its round itself; stage3.undo's round is in this device's
+ * record of what the undone op changed (its S3 effect, kept with the undo history) or in the undone op while still queued.
+ */
+function undoneCells(s: Snapshot): (opId: string) => readonly string[] {
+  const cells = new Map<string, string[]>();
+  const effects = [...s.meta.undo, ...[...s.outbox.values()].flatMap(q => q.undoContext ? [q.undoContext] : [])];
+  for (const u of effects) for (const r of u.s3 ?? []) cells.set(r.opId, r.effect.entries.flatMap(e => {
+    const bar = e.key.lastIndexOf('|');
+    return e.kind === 'occurrence' && bar > 0 ? ['occ:' + e.key.slice(0, bar) + ':' + e.key.slice(bar + 1)] : e.kind === 'preferences' ? ['settings'] : [];
+  }));
+  for (const q of s.outbox.values()) for (const op of q.ops) if (!cells.has(op.opId)) cells.set(op.opId, orderCells([op]));
+  return opId => cells.get(opId) ?? [];
+}
 /** An incomplete server receipt may only be retried with its identical batch. */
 export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
   return batch.commands.every(({ops}) => {
@@ -383,6 +410,8 @@ export function nextBatch(
   const batchCreatedRepeats = new Set<string>();
   const waitingCreates = new Set<string>();
   let settled = false;
+  const waitingCells = new Set<string>();
+  const undone = undoneCells(s);
   for (const listed of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
     // As the queue reads now: settling an earlier command may have changed or removed this one (fix2 keepOthers).
@@ -400,10 +429,13 @@ export function nextBatch(
       holdRejected(s, q, 'legacy-note', now);
       continue;
     }
-    // Leave the whole wire command intact until notes can be sent again.
-    if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
-    if (waitsForOngoing(q.ops, writeOngoing) || needsCreated(q.ops, waitingCreates)) {
+    // Leave the whole wire command intact until notes can be sent again. A command that waits keeps behind it what must
+    // follow it (규칙 2): its round or the settings, and its undo.
+    const cells = orderCells(q.ops, undone), behind = cells.some(cell => waitingCells.has(cell));
+    if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing) ||
+        needsCreated(q.ops, waitingCreates) || behind) {
       for (const id of createdIn(q.ops)) waitingCreates.add(id);
+      for (const cell of [...q.ops.map(op => op.opId), ...cells]) waitingCells.add(cell);
       continue;
     }
     let current = q;

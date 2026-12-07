@@ -4,6 +4,12 @@
 import { clipTuText, TU_MEMO_LIMIT } from '../model/limits';
 import type { TuOccurrence, TuRepeat } from '../model/types';
 
+/**
+ * 시각 알림 r4 원칙 5 (Codex r3 P1-3): the characters a memo is trimmed of at both ends — exactly what String.prototype.trim
+ * removes (25, U+3000 included). 01 tu_alarm_rounds_v1 btrims the same set (alarm-sql-static.test.ts holds them equal), so the
+ * app and the server pick the same round after a split.
+ */
+export const MEMO_TRIM_CHARS = '\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff';
 const clean = (text: string | null | undefined): string | null => {
   const t = (text ?? '').trim();
   return t ? t : null;

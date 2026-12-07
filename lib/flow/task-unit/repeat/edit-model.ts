@@ -7,7 +7,7 @@ import type { TuOp } from '../model/ops';
 import type { OccPatch, TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import type { TuHeldCommand, TuStore } from '../model/store-port';
 import { REPEAT_EXTRAS_WRITE } from '../model/task-extra';
-import { markPreviewRepeatSplit, unmarkPreviewRepeatSplit } from '../store/memory-store';
+import { markPreviewRepeatSplit, seenSeq, unmarkPreviewRepeatSplit } from '../store/memory-store';
 import { getDraft, remainingEnd, validateRepeatDraft } from './commands';
 import { repeatUnit } from './engine';
 
@@ -185,7 +185,8 @@ export function buildOccurrenceEditOp(
     at: Date.now(),
     kind: 'occ.put',
     day,
-    base: expectedBase ?? occurrence?.seq ?? 0,
+    // r5 원칙 2: the server version this copy was drawn on (memory-store seenSeq), not the copy's own placeholder seq.
+    base: expectedBase ?? seenSeq(occurrence),
     value: gatedPatch,
   };
   checkCommand([op]);

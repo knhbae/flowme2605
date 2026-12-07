@@ -42,6 +42,7 @@ import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
 import v4css from '../today/TuTodayV4.module.css';
 import s from './RepeatEdit.module.css';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
 
@@ -139,6 +140,8 @@ export function RepeatRowV4({
   const memoRepeatBaseRef = useRef(series.seq);
   const timeBaseRef = useRef(0);
   const timeRepeatBaseRef = useRef(series.seq);
+  // r6 원칙 2 (Codex r5 1): the 진행률 sheet too keeps the round version it opened on.
+  const progressBaseRef = useRef(0);
 
   useLayoutEffect(() => {
     if (titleRef.current) return observeText(titleRef.current);
@@ -355,6 +358,7 @@ export function RepeatRowV4({
       return;
     }
     if (key === 'progress') {
+      progressBaseRef.current = seenSeq(occurrence);
       setProgressValue(String(view.percent));
       setModal('progress');
       return;
@@ -510,7 +514,7 @@ export function RepeatRowV4({
         expanded: boardPanel === 'time',
         onClick: () => {
           if (boardPanel !== 'time') {
-            timeBaseRef.current = occurrence?.seq ?? 0;
+            timeBaseRef.current = seenSeq(occurrence);
             timeRepeatBaseRef.current = series.seq;
           }
           setBoardPanel(p => (p === 'time' ? null : 'time'));
@@ -605,7 +609,7 @@ export function RepeatRowV4({
                 disabled={disabled}
                 aria-label="시간 바꾸기"
                 onClick={() => {
-                  timeBaseRef.current = occurrence?.seq ?? 0;
+                  timeBaseRef.current = seenSeq(occurrence);
                   timeRepeatBaseRef.current = series.seq;
                   titleRef.current?.focus({ preventScroll: true });
                   setEditingLine(true);
@@ -629,7 +633,7 @@ export function RepeatRowV4({
               titleEditingRef.current = true;
               titlePendingBlurRef.current = false;
               titleCancelRef.current = false;
-              titleBaseRef.current = occurrence?.seq ?? 0;
+              titleBaseRef.current = seenSeq(occurrence);
               repeatBaseRef.current = series.seq;
               setEditingLine(true);
             }}
@@ -803,7 +807,7 @@ export function RepeatRowV4({
               memoEditingRef.current = true;
               memoPendingBlurRef.current = false;
               memoCancelRef.current = false;
-              memoBaseRef.current = occurrence?.seq ?? 0;
+              memoBaseRef.current = seenSeq(occurrence);
               memoRepeatBaseRef.current = series.seq;
             }}
             onCompositionStart={() => {
@@ -973,6 +977,7 @@ export function RepeatRowV4({
                     day,
                     { percent, status: percent === 100 ? 'done' : 'open', done_on: percent === 100 ? localToday() : null },
                     occurrence,
+                    progressBaseRef.current,
                   );
                   await store.commitOps([op]);
                   setModal(null);

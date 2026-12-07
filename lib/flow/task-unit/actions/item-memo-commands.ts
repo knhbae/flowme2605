@@ -5,6 +5,7 @@ import type { TuOp } from '../model/ops';
 import type { TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import { readOwnValues, type TuOwnValues } from '../model/task-extra';
 import { cleanItemMemo, ITEM_MEMO_WRITE, readItemMemos } from '../model/item-memo';
+import { seenSeq } from '../store/memory-store';
 
 type ChecklistItem = NonNullable<TuRepeatDraft['checklist']>[number];
 
@@ -37,13 +38,14 @@ export function nextOccurrenceItemMemos(own: unknown, itemId: string, memo: stri
   return Object.keys(next).length ? next : null;
 }
 
-/** occ.put for one item's '이번만' memo on one day, or null (switch off, no such item, or nothing changes). */
+/** occ.put for one item's '이번만' memo on one day, or null (switch off, no such item, or nothing changes). r6 원칙 2: base is
+ * the round version the memo box showed when writing started in it (TaskDetail keeps it); without one, the copy's own. */
 export function occurrenceItemMemoOp(repeat: Pick<TuRepeat, 'id' | 'checklist'>, day: string, occurrence: TuOccurrence | undefined,
-  itemId: string, memo: string | null, writeMemo = ITEM_MEMO_WRITE): TuOp | null {
+  itemId: string, memo: string | null, writeMemo = ITEM_MEMO_WRITE, base?: number): TuOp | null {
   if (!writeMemo || !repeat.checklist.some(item => item.id === itemId)) return null;
   const own = occurrence?.ext?.own_values;
   const before = readItemMemos(own)[itemId];
   if ((before ?? undefined) === cleanItemMemo(memo)) return null;
   // The repeat's own extras switch (REPEAT_EXTRAS_WRITE) has been on since 20261126160000; pass it so the override is kept.
-  return buildOccurrenceEditOp(repeat, day, { own_values: nextOccurrenceItemMemos(own, itemId, memo) }, occurrence, occurrence?.seq ?? 0, true);
+  return buildOccurrenceEditOp(repeat, day, { own_values: nextOccurrenceItemMemos(own, itemId, memo) }, occurrence, base ?? seenSeq(occurrence), true);
 }

@@ -1,5 +1,5 @@
 'use client';
-import {forgetDevice,reconcileDevice,type PushCall} from './settings/push-client';
+import type {PushCall} from './settings/push-client';
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
 import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
@@ -30,6 +30,10 @@ import {OLD_SCREEN_CLOSED_GATE,closedBookmarkTarget,useOldScreenClosed} from './
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
 
+// 시각 알림 r4 (G-02): the push check and sign-out (push-client) load right after the screen is ready, not on the first
+// load. Sign-out reuses that copy, so it works offline too; a failed load is tried again next time.
+let pushClient:Promise<typeof import('./settings/push-client')>|undefined;
+const loadPushClient=()=>pushClient??=import('./settings/push-client').catch(e=>{pushClient=undefined;throw e;});
 function localStore(){try{return window.localStorage;}catch{return undefined;}}
 /** Only the browser saying it is offline counts; a failed request while online (blocked, reset, 5xx) means the old UI. */
 function deviceOffline(){
@@ -217,13 +221,13 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   },[config,owner]);
   // Morning summary (preview): when the new screen opens, a subscription on this browser that the server does not hold
   // for this account is dropped (another account's, or one removed elsewhere). Nothing runs for anyone else.
-  const readyPreview=screen.kind==='ready'&&screen.owner===owner&&!!screen.preview;
+  const ready=screen.kind==='ready'&&screen.owner===owner, readyPreview=ready&&!!screen.preview;
   useEffect(()=>{
-    if(!readyPreview)return;
+    if(!ready)return;
     const controller=new AbortController();
-    void reconcileDevice(pushRequest,controller.signal).catch(()=>undefined);
+    void loadPushClient().then(m=>readyPreview?m.reconcileDevice(pushRequest,controller.signal,owner??undefined):undefined).catch(()=>undefined);
     return ()=>controller.abort();
-  },[readyPreview,pushRequest]);
+  },[ready,readyPreview,pushRequest,owner]);
   const flowRequest=useCallback<FlowTransport>(async(body,signal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
     const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
@@ -243,7 +247,11 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} push={pushRequest} migrationEntry={config?(settings,onLink)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings} onLink={onLink}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     // Morning summary: this browser stops receiving this account's pushes (preview accounts; nothing if never turned on).
-    if(screen.preview)await forgetDevice(pushRequest).catch(()=>undefined);
+    // 시각 알림 r2 (Codex P2-1): this device's note goes whatever the preview flag says now. r3 (Codex r2 추가 4): so does
+    // its subscription — the browser endpoint is dropped even when the preview is off now, so a later preview never reaches it.
+    // r5 원칙 5 (Codex r4 P1-11): if push-client cannot load, this browser's subscription is still dropped (the server forgets
+    // it on the next push's 404/410).
+    await loadPushClient().then(m=>m.forgetDevice(pushRequest,undefined,owner),()=>navigator.serviceWorker?.getRegistration('/alpha/').then(r=>r?.pushManager.getSubscription()).then(s=>s?.unsubscribe())).catch(()=>undefined);
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the
