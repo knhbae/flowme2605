@@ -1,10 +1,20 @@
 // Browser side of the morning summary switch (step 1). Nothing here runs until the person turns the switch on:
 // no service worker is registered for anyone who never does. The switch itself (turnOn/turnOff) is in push-switch.ts,
 // which only the lazy 알림 settings load; this file keeps what the first load needs (the check and sign-out).
-import type { PushReply, PushRequest } from '../../../../lib/flow/task-unit/server/push-handler';
+import type { PushReply, PushRequest, PushSubscriptionJson } from '../../../../lib/flow/task-unit/server/push-handler';
 
 export type PushCall = (body: PushRequest, signal: AbortSignal) => Promise<PushReply>;
 export const PUSH_SCOPE = '/alpha/';
+
+const b64url = (buf: ArrayBuffer | null) => {
+  if (!buf) return '';
+  let s = ''; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+/** This browser's subscription as the server keeps it. r4 원칙 7: switching off sends it whole, so the server deletes only
+ * this copy (endpoint and keys), never the same endpoint's renewed keys. */
+export const subscriptionJson = (sub: PushSubscription): PushSubscriptionJson =>
+  ({ endpoint: sub.endpoint, p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) });
 
 /**
  * 시각 알림 1단계: this browser's note of its own state for the account ('timed': it takes 시각 알림 too, 'morning': only the
@@ -62,7 +72,7 @@ export async function forgetDevice(call: PushCall, timeoutMs = 4000, owner?: str
   const sub = await currentSubscription().catch(() => null);
   if (!sub) return;
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);
-  try { await call({ kind: 'remove', endpoint: sub.endpoint }, controller.signal); } catch { /* the endpoint dies below */ }
+  try { await call({ kind: 'remove', subscription: subscriptionJson(sub) }, controller.signal); } catch { /* the endpoint dies below */ }
   finally { clearTimeout(timer); }
   await sub.unsubscribe().catch(() => false);
 }

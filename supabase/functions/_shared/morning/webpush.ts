@@ -70,20 +70,41 @@ export type PushResult = { endpoint: string; status: number; gone: boolean; retr
  * timeoutMs aborts a push service that does not answer; the caller counts that as "unknown" (it may have been accepted).
  */
 export type SendOptions = { ttl?: number; urgency?: 'very-low' | 'low' | 'normal' | 'high'; timeoutMs?: number };
-/** Sends one message. 404/410 mean the subscription is gone and should be deleted. Unknown hosts are never contacted. */
+/**
+ * r4 원칙 2: the push service was never called. permanent: this subscription can never be sent to (an endpoint outside the
+ * known push services, broken keys); otherwise (our VAPID keys, signing) it may work on the next try.
+ */
+export class PushNotSent extends RangeError {
+  readonly permanent: boolean;
+  constructor(permanent: boolean, message: string) { super(message); this.permanent = permanent; }
+}
+/** One push request, encrypted and signed, not sent yet. */
+export type PushRequest = { endpoint: string; url: string; headers: Record<string, string>; body: Uint8Array; timeoutMs?: number };
+/** Everything before the push service is called; throws PushNotSent. Unknown hosts are never contacted. */
+export async function buildPush(sub: PushSubscriptionKeys, message: unknown, keys: VapidKeys, options: SendOptions = {}): Promise<PushRequest> {
+  if (!allowedPushEndpoint(sub.endpoint)) throw new PushNotSent(true, 'endpoint');
+  const url = new URL(sub.endpoint);
+  let body: Uint8Array, authorization: string;
+  try { body = await encryptPayload(sub, enc.encode(JSON.stringify(message))); }
+  catch { throw new PushNotSent(true, 'subscription keys'); }
+  try { authorization = await vapidAuthorization(url.href, keys); }
+  catch { throw new PushNotSent(false, 'vapid'); }
+  const ttl = Math.max(0, Math.min(4 * 3600, Math.floor(options.ttl ?? 4 * 3600)));
+  return { endpoint: sub.endpoint, url: url.href, body, timeoutMs: options.timeoutMs, headers: { Authorization: authorization,
+    'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttl), Urgency: options.urgency ?? 'normal' } };
+}
+/** The push service call itself. Anything it throws may have reached the service. */
+export async function postPush(request: PushRequest, fetcher: typeof fetch = fetch): Promise<PushResult> {
+  const response = await fetcher(request.url, { method: 'POST', redirect: 'error', headers: request.headers, body: request.body,
+    ...(request.timeoutMs ? { signal: AbortSignal.timeout(request.timeoutMs) } : {}) });
+  await response.body?.cancel();
+  return { endpoint: request.endpoint, status: response.status, gone: response.status === 404 || response.status === 410,
+    retryAfter: response.headers.get('retry-after') };
+}
+/** Sends one message. 404/410 mean the subscription is gone and should be deleted. */
 export async function sendPush(sub: PushSubscriptionKeys, message: unknown, keys: VapidKeys, fetcher: typeof fetch = fetch,
   options: SendOptions = {}): Promise<PushResult> {
-  if (!allowedPushEndpoint(sub.endpoint)) throw new RangeError('endpoint');
-  const url = new URL(sub.endpoint);
-  const body = await encryptPayload(sub, enc.encode(JSON.stringify(message)));
-  const ttl = Math.max(0, Math.min(4 * 3600, Math.floor(options.ttl ?? 4 * 3600)));
-  const response = await fetcher(url.href, { method: 'POST', redirect: 'error', headers: {
-    Authorization: await vapidAuthorization(url.href, keys), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
-    TTL: String(ttl), Urgency: options.urgency ?? 'normal' }, body,
-    ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}) });
-  await response.body?.cancel();
-  return { endpoint: sub.endpoint, status: response.status, gone: response.status === 404 || response.status === 410,
-    retryAfter: response.headers.get('retry-after') };
+  return postPush(await buildPush(sub, message, keys, options), fetcher);
 }
 
 /** Seconds a Retry-After header asks for (delta-seconds or an HTTP date); null when absent or unreadable. */
@@ -117,10 +138,14 @@ export type DispatchPort = {
   newClaim(): string;
   now(): number;
 };
+/** Results that never reached the push service (r4 원칙 2): the row went back to the queue or was not ours to send. */
+const NOT_SENT = new Set(['unsent', 'skipped', 'error']);
 /**
  * One dispatch call (r3 규칙 5): take 16 rows and send them all at once; take again while less than budgetMs has passed.
  * At 7.6 s a send that is two rounds, 32 rows in about 16 s. r3 규칙 3: a take whose reply was lost is asked again with the
- * same claim, which hands back the rows it already leased (nothing waits out a 20 s lease).
+ * same claim, which hands back the rows it already leased (nothing waits out a 20 s lease); r4 원칙 2: 03 makes the second
+ * take wait for the first (one lock per claim), so it never takes another batch beside them. A round where no row reached
+ * the push service (all went back to the queue) ends the call instead of taking the same rows again at once.
  */
 export async function dispatchLoop(port: DispatchPort, budgetMs = DISPATCH_BUDGET_MS): Promise<Record<string, number>> {
   const started = port.now(), counts: Record<string, number> = {};
@@ -130,7 +155,85 @@ export async function dispatchLoop(port: DispatchPort, budgetMs = DISPATCH_BUDGE
     if (taken === null) taken = await port.take(claim).catch(() => null);
     if (!taken || !taken.length) break;
     const results = await Promise.allSettled(taken.map(row => port.sendOne(row.token)));
-    for (const r of results) { const key = r.status === 'fulfilled' ? r.value : 'error'; counts[key] = (counts[key] ?? 0) + 1; }
+    const keys = results.map(r => r.status === 'fulfilled' ? r.value : 'error');
+    for (const key of keys) counts[key] = (counts[key] ?? 0) + 1;
+    if (keys.every(key => NOT_SENT.has(key))) break;
   }
   return counts;
+}
+
+/** A row prepare handed out (flowme_tu_alarm_prepare_v1): what to say and the one device's keys. */
+export type PreparedRow = { kind: string; item: string; day: string; startMin: number; owner: string; expiresAt: string; content: unknown;
+  sub: PushSubscriptionKeys };
+export type LedgerOutcome = PushOutcome | 'unsent';
+export type LedgerPort = {
+  /** flowme_tu_alarm_prepare_v1; null or a throw: no usable answer. */
+  prepare(token: string): Promise<PreparedRow | null>;
+  /** flowme_tu_alarm_sending_v1: true only when the row is now marked as being sent (the last step before the service). */
+  sending(token: string): Promise<boolean>;
+  finish(token: string, outcome: LedgerOutcome): Promise<unknown>;
+  /** The message the worker shows (summary.ts ledgerMessage); null: nothing to say. */
+  message(row: PreparedRow): { kind: string } | null;
+  build(sub: PushSubscriptionKeys, message: unknown, options: SendOptions): Promise<PushRequest>;
+  post(request: PushRequest): Promise<PushResult>;
+  now(): number;
+};
+/**
+ * One ledger row (r4 원칙 2: a row is sent only when the push service took it). prepare re-checks everything and hands
+ * out the keys; the request is encrypted and signed; sending marks the row; then the service is called once. Anything
+ * that fails before the mark (no answer from prepare, our keys, the mark's answer lost, the Edge stopping) leaves the
+ * row to go out again: 'unsent' puts it back at once, and a row whose Edge stopped comes back when its 20 s lease ends.
+ * Only a subscription that can never work (outside the push services, broken keys) closes as failed. After the mark
+ * nothing is sent twice; 03 records the day as sent (last_sent_on) only for 'accepted'.
+ */
+export async function ledgerSend(token: string, port: LedgerPort): Promise<string> {
+  const finish = (outcome: LedgerOutcome, shown: string = outcome) => port.finish(token, outcome).then(() => shown, () => shown === 'accepted' ? 'accepted' : 'unrecorded');
+  const prepared = await port.prepare(token).catch(() => null);
+  if (!prepared || !prepared.sub) return finish('unsent', 'skipped');
+  const message = port.message(prepared);
+  if (!message) return finish('failed');
+  const expires = Date.parse(prepared.expiresAt), left = Math.floor((expires - port.now()) / 1000);
+  if (!(left >= 1)) return finish('unsent');
+  let request: PushRequest;
+  try {
+    request = await port.build(prepared.sub, message, { ttl: left, urgency: message.kind === 'morning' ? 'normal' : 'high', timeoutMs: 8000 });
+  } catch (e) {
+    return finish(e instanceof PushNotSent && e.permanent ? 'failed' : 'unsent');
+  }
+  if (!(await port.sending(token).catch(() => false) === true)) return finish('unsent');
+  let result: PushResult;
+  try { result = await port.post(request); }
+  catch { return finish('unknown'); } // it may have reached the service: never sent again
+  return finish(pushOutcome(result.status, result.retryAfter, port.now(), expires));
+}
+
+/** The 08:00 daily call: no new round after this long (the 11/23 cron's pg_net waits 60 s; a round can take 12 s more). */
+export const DAILY_LIMIT_MS = 40_000;
+export type DailyState = { added: number; left: number; waitMs: number };
+export type DailyPort = {
+  /** flowme_tu_alarm_legacy_enqueue_v1: queue today's 08:00 devices (08:00–08:05, once), put never-tried rows back, count what is left. */
+  enqueue(): Promise<DailyState | null>;
+  dispatch(budgetMs: number): Promise<Record<string, number>>;
+  now(): number;
+  sleep(ms: number): Promise<void>;
+};
+/**
+ * r4 원칙 2 (Codex r3 P0-2): the daily call sends again while rows are left — a lost reply, a lease to wait out, a 429 —
+ * until none is left, 08:05 (cutoff) or its own limit. Rows left at the end make the answer not ok (503 with left), so a
+ * morning that did not go out is never reported as sent. A failed enqueue still sends what is already queued.
+ */
+export async function dailyLoop(port: DailyPort, cutoff: number, limitMs = DAILY_LIMIT_MS): Promise<Record<string, number | boolean>> {
+  const stop = Math.min(port.now() + limitMs, cutoff), counts: Record<string, number> = {};
+  let state = await port.enqueue().catch(() => null);
+  while (port.now() < stop && !(state && state.left === 0)) {
+    const round = await port.dispatch(Math.min(DISPATCH_BUDGET_MS, stop - port.now()));
+    for (const [key, n] of Object.entries(round)) counts[key] = (counts[key] ?? 0) + n;
+    state = await port.enqueue().catch(() => null);
+    if (state && state.left === 0) break;
+    const wait = Math.min(state ? Math.max(state.waitMs, 1_000) : 2_000, stop - port.now());
+    if (wait > 0) await port.sleep(wait);
+  }
+  // Not ok unless the last count came back and nothing is left (queued, leased or being sent without an answer).
+  const left = state ? state.left : -1;
+  return { ok: left === 0, left, ...counts };
 }

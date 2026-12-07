@@ -1,6 +1,6 @@
 // The device switch itself (turn on, turn off). Only 알림 settings (lazy) uses it, so the first load carries just
 // push-client's check and sign-out parts (시각 알림 1단계, 12/7: moved out of push-client.ts unchanged).
-import { currentSubscription, noteDevice, PUSH_SCOPE, pushSupported, type PushCall } from './push-client';
+import { currentSubscription, noteDevice, PUSH_SCOPE, pushSupported, subscriptionJson, type PushCall } from './push-client';
 
 export const PUSH_WORKER = '/alpha/sw.js';
 export const WORKER_WAIT_MS = 10_000;
@@ -9,11 +9,6 @@ export function keyBytes(base64url: string): Uint8Array {
   const s = base64url.replace(/-/g, '+').replace(/_/g, '/'), raw = atob(s + '='.repeat((4 - s.length % 4) % 4));
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
-const b64url = (buf: ArrayBuffer | null) => {
-  if (!buf) return '';
-  let s = ''; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b);
-  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-};
 
 /**
  * Waits until the registration this page made has an active worker. navigator.serviceWorker.ready cannot be used: it
@@ -54,7 +49,7 @@ export async function turnOn(call: PushCall, publicKey: string | null, signal: A
   const old = await reg.pushManager.getSubscription();
   await old?.unsubscribe().catch(() => false);
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) });
-  const reply = await call({ kind: 'set', timed: true, subscription: { endpoint: sub.endpoint, p256dh: b64url(sub.getKey('p256dh')), auth: b64url(sub.getKey('auth')) } }, signal);
+  const reply = await call({ kind: 'set', timed: true, subscription: subscriptionJson(sub) }, signal);
   if (reply.ok) {
     const timed = reply.value.timedDevice === true, live = reply.value.live === true;
     noteDevice(owner, true, timed, live);
@@ -73,7 +68,9 @@ export async function turnOff(call: PushCall, signal: AbortSignal, owner?: strin
   let sub: PushSubscription | null;
   try { sub = await currentSubscription(); } catch { return false; }
   if (sub) {
-    const reply = await call({ kind: 'remove', endpoint: sub.endpoint }, signal);
+    let subscription;
+    try { subscription = subscriptionJson(sub); } catch { return false; }
+    const reply = await call({ kind: 'remove', subscription }, signal);
     if (!reply.ok) return false;
     await sub.unsubscribe().catch(() => false);
   }

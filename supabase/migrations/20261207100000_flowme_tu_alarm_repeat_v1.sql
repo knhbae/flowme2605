@@ -7,6 +7,29 @@ begin;
 set local search_path = pg_catalog;
 set local lock_timeout = '2s';
 
+-- r4 원칙 9 (Codex r3 새 위험 4): 다시 설치. 90 2부는 아래 네 판정 함수와 두 색인을 남긴다(02의 쓰기 함수가 쓴다). 그것들이
+-- 있으면 이 파일의 본문과 같아야 하고(지문), 그때는 같은 것을 그 자리에 다시 만든다(create or replace, if not exists).
+-- 일부만 있거나 본문이 다르거나 회차 조회(90이 지운다)가 남아 있으면 멈춘다. 처음 설치에는 아무것도 없다.
+do $reinstall$
+declare present integer; same integer;
+  ix_count integer := (to_regclass('flowme_private.tu_alarm_occ_day_ix_v1') is not null)::integer
+                    + (to_regclass('flowme_private.tu_alarm_round_done_ix_v1') is not null)::integer;
+begin
+  select count(p.oid), count(*) filter (where md5(replace(p.prosrc,chr(13),''))=k.digest) into present, same
+  from (values
+      ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)','34a561015dceb8bbd6ba551288f1d08a'),
+      ('flowme_private.tu_alarm_month_day_v1(jsonb,date)','f3c633927d4c0db053dc88a168189396'),
+      ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)','77095afb906675c4901f420fbaa54476'),
+      ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)','9b48e80aa0e5c982d2fd76d45d6f1813')
+  ) k(sig,digest) left join pg_proc p on p.oid=to_regprocedure(k.sig);
+  if present=0 and ix_count=0 then return; end if;
+  if same<>4 or ix_count<>2 or to_regprocedure('flowme_private.tu_alarm_rounds_v1(uuid,date,date)') is not null then
+    raise exception 'HOLD: alarm day helpers in part or changed (reinstall expects exactly what 90 part 2 keeps)';
+  end if;
+  raise notice 'REINSTALL: the four day helpers and two indexes kept by 90 part 2 match this file; recreated in place';
+end
+$reinstall$;
+
 -- This function uses the same kor-lunar 1.7.0 calendar as repeat/lunar-loader.ts.
 -- Each year encodes the Gregorian offset from Jan 1 (bits 17+), leap-month length
 -- (bit 16), leap-month number (12..15), and the twelve ordinary month lengths (0..11).
@@ -30,7 +53,7 @@ set local lock_timeout = '2s';
 -- LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 -- OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 -- SOFTWARE.
-create function flowme_private.tu_alarm_lunar_v1(p_year integer, p_month integer, p_day integer, p_leap boolean)
+create or replace function flowme_private.tu_alarm_lunar_v1(p_year integer, p_month integer, p_day integer, p_leap boolean)
 returns date language plpgsql immutable strict security invoker set search_path = ''
 as $lunar$
 declare
@@ -85,7 +108,7 @@ $lunar$;
 
 -- One Gregorian monthly/yearly occurrence. A missing fifth weekday consumes no slot.
 -- The caller passes a first-of-month date. Interval rows use their own rolling clamp below.
-create function flowme_private.tu_alarm_month_day_v1(p_rule jsonb, p_month date)
+create or replace function flowme_private.tu_alarm_month_day_v1(p_rule jsonb, p_month date)
 returns date language plpgsql immutable strict security invoker set search_path = ''
 as $month_day$
 declare
@@ -116,7 +139,7 @@ $month_day$;
 -- p_saved permits a live, deliberately touched occurrence to remain off its new grid.
 -- It still needs a live template, a day within its bounds and an unexhausted count.
 -- p_owner is always explicit: a service worker has no user JWT. The writer passes auth.uid().
-create function flowme_private.tu_alarm_day_check_v1(p_owner uuid, p_series jsonb, p_day date, p_saved boolean)
+create or replace function flowme_private.tu_alarm_day_check_v1(p_owner uuid, p_series jsonb, p_day date, p_saved boolean)
 returns boolean language plpgsql stable strict security invoker set search_path = ''
 as $day_check$
 declare
@@ -286,7 +309,7 @@ exception when data_exception then
 end;
 $day_check$;
 
-create function flowme_private.tu_alarm_matches_v1(p_owner uuid, p_series jsonb, p_day date)
+create or replace function flowme_private.tu_alarm_matches_v1(p_owner uuid, p_series jsonb, p_day date)
 returns boolean language sql stable strict security invoker set search_path = ''
 as $matches$
   select flowme_private.tu_alarm_day_check_v1(p_owner, p_series, p_day, false)
@@ -294,9 +317,9 @@ $matches$;
 
 -- These two indexes serve the owner/day lookup and interval's last completion respectively.
 -- Candidate owners are selected by the dispatcher's indexed time and override probes before calling rounds.
-create index tu_alarm_occ_day_ix_v1 on flowme_private.tu_occurrences_v1 (owner_id, day, repeat_id)
+create index if not exists tu_alarm_occ_day_ix_v1 on flowme_private.tu_occurrences_v1 (owner_id, day, repeat_id)
   where deleted_at is null;
-create index tu_alarm_round_done_ix_v1 on flowme_private.tu_occurrences_v1 (owner_id, repeat_id, day desc)
+create index if not exists tu_alarm_round_done_ix_v1 on flowme_private.tu_occurrences_v1 (owner_id, repeat_id, day desc)
   include (done_on) where status = 'done' and deleted_at is null;
 
 -- One account, one execution day. Untouched virtual days are not written to the occurrence table.
@@ -352,11 +375,14 @@ as $rounds$
     -- not own the day; with no other row the range member's virtual round does.
     -- r3 (Codex r2 P1-3): a row without own_values reads false here, not NULL (NULL left every such row owning the day), and a
     -- muted row (ext.notify_off, '이번 차례만 알리지 않기') holds a choice of its own and keeps the day, as leftBySplit does.
+    -- r4 원칙 5 (Codex r3 P1-3): a memo is trimmed of exactly what the app's String.prototype.trim removes (repeat/memo.ts
+    -- MEMO_TRIM_CHARS, 25 characters with U+3000), so a memo of spaces alone reads empty on both sides.
     select h.repeat_id
     from split_pairs sp
     join day_hits h on h.repeat_id = sp.member_id
     join series m on m.id = sp.member_id
     join series n on n.id = sp.successor_id
+    cross join (select E'\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF'::text as chars) ws
     where n.start_date <= p_day
       and h.status = 'open' and coalesce(h.percent, 0) = 0 and h.amount is null and h.started_at is null
       and h.done_kind is null and h.done_on is null and coalesce(jsonb_array_length(h.done_item_ids), 0) = 0
@@ -364,9 +390,9 @@ as $rounds$
                    case when (h.ext#>>'{version,row}')::bigint = h.seq then (h.ext#>>'{version,s}')::bigint else h.seq end) = 0
       and not coalesce(jsonb_typeof(h.ext->'own_values') in ('object', 'array') and h.ext->'own_values' not in ('{}'::jsonb, '[]'::jsonb), false)
       and not coalesce(h.ext->'notify_off' = 'true'::jsonb, false)
-      and (nullif(btrim(h.memo, E' \t\r\n'), '') is null
-           or nullif(btrim(h.memo, E' \t\r\n'), '') = nullif(btrim(m.memo, E' \t\r\n'), '')
-           or nullif(btrim(h.memo, E' \t\r\n'), '') = nullif(btrim(n.memo, E' \t\r\n'), ''))
+      and (nullif(btrim(h.memo, ws.chars), '') is null
+           or nullif(btrim(h.memo, ws.chars), '') = nullif(btrim(m.memo, ws.chars), '')
+           or nullif(btrim(h.memo, ws.chars), '') = nullif(btrim(n.memo, ws.chars), ''))
       and (h.title_snapshot = n.title or h.title_snapshot = m.title)
       and (coalesce(to_char(h."time", 'HH24:MI'), '') = coalesce(to_char(n."time", 'HH24:MI'), '')
            or coalesce(to_char(h."time", 'HH24:MI'), '') = coalesce(to_char(m."time", 'HH24:MI'), ''))

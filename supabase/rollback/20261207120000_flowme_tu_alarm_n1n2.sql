@@ -14,7 +14,7 @@ declare m text;
 begin
   if to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)') is not null then
     select md5(replace(prosrc,chr(13),'')) into m from pg_proc where oid=to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)');
-    if m is distinct from '62f58f612c037cfd0d84cb6ed7e6ccfc' then raise exception 'HOLD: switch drift'; end if;
+    if m is distinct from '63284efdff4cd4a0071a37c72da688f3' then raise exception 'HOLD: switch drift'; end if;
     perform flowme_private.tu_alarm_switch_v1(false);
   end if;
 end
@@ -32,7 +32,7 @@ set local lock_timeout='2s';
 -- set local flowme.alarm_drop_live_state='on';
 
 do $verify_before_removal$
-declare r record; actual text; has_03 boolean := to_regclass('flowme_private.tu_alarm_control_v1') is not null;
+declare r record; actual text; has_03 boolean := to_regclass('flowme_private.tu_alarm_control_v1') is not null; push_now text[];
 begin
   -- r2·r3 (item 6, Codex r2 추가 5): item 6(20261207130000)이 있으면 — 알림 위(cc4eb79b…)든 단독(645453af…)이든 —
   -- 아무것도 지우기 전에 멈춘다. item 6을 먼저 되돌려 이 함수가 dc133fcf…(알림만) 또는 2d59b4fa…(기준)로 돌아온 뒤
@@ -50,7 +50,7 @@ begin
       ('flowme_private.tu_alarm_month_day_v1(jsonb,date)','f3c633927d4c0db053dc88a168189396'),
       ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)','77095afb906675c4901f420fbaa54476'),
       ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)','9b48e80aa0e5c982d2fd76d45d6f1813'),
-      ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)','9cc24a8bb071e0c50a313f338a91c635'),
+      ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)','dd42fc850d4ce1d20e708d4c0fc9857a'),
       ('flowme_private.tu_alarm_device_generation_v1()','6592a0ceda9a0d05d83352fa98cf764b'),
       ('flowme_private.tu_alarm_prefs_v1(jsonb)','5eaf4b7d41477645a60f1532be127d10'),
       ('flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)','36a0f25f5a590d3687937ad47c754e24'),
@@ -58,37 +58,42 @@ begin
       ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)','4207332636b0ed5441ea8a69b9fa4492'),
       ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)','24743c50322ba5f6c998302c539f5803'),
       ('flowme_private.tu_alarm_summary_v1(uuid,date)','dd58e0e53aad55cfc37f7ebf010d3b0f'),
-      ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','edb406534554fd3c7406ed917769984b'),
-      ('flowme_private.tu_alarm_device_v1(text,jsonb)','c4d835dc42d4cc9f296783a3bfc4088a'),
+      ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','149d94c8755076c1230f1587c84518d2'),
+      ('flowme_private.tu_alarm_device_v1(text,jsonb)','c9ca0aee352995c6f744760496fb6608'),
       ('public.flowme_tu_alarm_device_v1(text,jsonb)','d603ceb8e1169a3cafaa9fa601e92ea9'),
       ('flowme_private.tu_alarm_prune_v1()','da9c700e125409e116be36c31c51497b'),
       ('public.flowme_tu_alarm_prune_v1()','25e6bf7b6a41d9160a80b300d7dad53d'),
-      ('flowme_private.tu_alarm_sweep_v1()','18eb23f59a7043cc30fc44e161d9b99e'),
+      ('flowme_private.tu_alarm_sweep_v1()','ce54598630576ad628b95c67f905ca90'),
       ('flowme_private.tu_alarm_tick_v1(text)','6fd0e36462760cf0af76adc5ce0376a7'),
-      ('flowme_private.tu_alarm_take_v1(integer,uuid)','f0cfcc43c45857c07ae1f8a1b015c7cc'),
-      ('flowme_private.tu_alarm_prepare_v1(uuid)','fed1550ab73a8253568317c2582d2e76'),
-      ('flowme_private.tu_alarm_finish_v1(uuid,text)','f47890628069bdedafa5249217d1274b'),
+      ('flowme_private.tu_alarm_take_v1(integer,uuid)','5d1195dc4d4ade783da1c81797b09e13'),
+      ('flowme_private.tu_alarm_sending_v1(uuid)','76b6b684fd4bf4523edee8b8f206fef2'),
+      ('flowme_private.tu_alarm_legacy_left_v1(date,integer)','0eebe6818e2c41ce2a6bd3bdbb4c733d'),
+      ('public.flowme_tu_alarm_sending_v1(uuid)','3a7e4546545a2cb364e7b88f3d2ed434'),
+      ('flowme_private.tu_alarm_prepare_v1(uuid)','ec4634054eb7343fe15a6a5e855dfa03'),
+      ('flowme_private.tu_alarm_finish_v1(uuid,text)','7a6d7275f5e354fc0b3413fba97d41da'),
       ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','7e345370b6c9a379936670b56df93ce2'),
       ('flowme_private.tu_alarm_enabled_v1()','1874b68a3a8c7f8603357694eb6cb89b'),
-      ('flowme_private.tu_alarm_legacy_enqueue_v1(date)','25a1d299fc933dfa9761ba68ca4c3ed6'),
+      ('flowme_private.tu_alarm_legacy_enqueue_v1(date)','4b11cff1b44ec58589a86c84fa874260'),
       ('public.flowme_tu_alarm_legacy_enqueue_v1(date)','a28b2042a754caa435fa6c7b9d0d1d35'),
       ('public.flowme_tu_alarm_take_v1(integer,uuid)','3cc2331efc35c45682efae8dde803555'),
       ('public.flowme_tu_alarm_prepare_v1(uuid)','6ec827bbbe2bb69175317911c82e37dd'),
       ('public.flowme_tu_alarm_finish_v1(uuid,text)','f9011533af9ca5037ff4fe72161a6e5d'),
       ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','0270f29f3fec99feef05781e24a3569a'),
       ('public.flowme_tu_alarm_enabled_v1()','db755fddaf4f54ac638c76e1ed89505a'),
-      ('flowme_private.tu_alarm_switch_v1(boolean)','62f58f612c037cfd0d84cb6ed7e6ccfc')
+      ('flowme_private.tu_alarm_switch_v1(boolean)','63284efdff4cd4a0071a37c72da688f3')
   ) x(sig,digest) loop
     if to_regprocedure(r.sig) is not null then
       select md5(replace(prosrc,chr(13),'')) into actual from pg_proc where oid=to_regprocedure(r.sig);
       if actual is distinct from r.digest then raise exception 'HOLD: function drift %',r.sig; end if;
     end if;
   end loop;
-  -- 03이 강화한 두 함수(남는다)는 03이 있으면 강화본, 없으면 11/23 원본이어야 한다.
-  if (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=to_regprocedure('flowme_private.tu_push_remove_v1(text)'))
-       is distinct from case when has_03 then '473a36186cac836ba5666cec281963f4' else '5c92570363aab83ca44268d54c51b2ae' end
-     or (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=to_regprocedure('flowme_private.tu_push_drop_v1(jsonb)'))
-       is distinct from case when has_03 then 'af4a41bc6e443a95826654fc58f57997' else 'df9593b673c7d569e1ef97b720e8218e' end then
+  -- 03이 강화한 두 함수(남는다)는 03이 있으면 강화본이다. 없으면 11/23 원본이거나, 2부를 이미 마친 뒤의 다시 실행이면 강화본이다.
+  -- r4 원칙 9 (Codex r3 추가 3·5): IF 조건 안의 CASE … THEN은 PL/pgSQL이 IF의 THEN으로 읽어 이 블록 전체가 파싱되지 않았다.
+  -- 지문을 먼저 변수에 읽고 CASE 없이 비교한다.
+  push_now := array[(select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=to_regprocedure('flowme_private.tu_push_remove_v1(text)')),
+                    (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=to_regprocedure('flowme_private.tu_push_drop_v1(jsonb)'))];
+  if push_now is distinct from array['473a36186cac836ba5666cec281963f4','af4a41bc6e443a95826654fc58f57997']
+     and (has_03 or push_now is distinct from array['5c92570363aab83ca44268d54c51b2ae','df9593b673c7d569e1ef97b720e8218e']) then
     raise exception 'HOLD: push function drift';
   end if;
   if has_03 then
@@ -136,12 +141,13 @@ $restore_erase_guard$;
 
 -- 공개 진입부터 의존 순서로 철거한다. CASCADE를 사용하지 않아 새 의존자가 있으면 이 트랜잭션이 중단된다.
 drop function if exists public.flowme_tu_alarm_device_v1(text,jsonb), public.flowme_tu_alarm_take_v1(integer,uuid),
-  public.flowme_tu_alarm_legacy_enqueue_v1(date),
+  public.flowme_tu_alarm_legacy_enqueue_v1(date), public.flowme_tu_alarm_sending_v1(uuid),
   public.flowme_tu_alarm_prepare_v1(uuid), public.flowme_tu_alarm_finish_v1(uuid,text),
   public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz), public.flowme_tu_alarm_enabled_v1(), public.flowme_tu_alarm_prune_v1();
 drop function if exists flowme_private.tu_alarm_switch_v1(boolean), flowme_private.tu_alarm_tick_v1(text);
 drop function if exists flowme_private.tu_alarm_prepare_v1(uuid), flowme_private.tu_alarm_take_v1(integer,uuid),
-  flowme_private.tu_alarm_legacy_enqueue_v1(date), flowme_private.tu_alarm_sweep_v1(),
+  flowme_private.tu_alarm_legacy_enqueue_v1(date), flowme_private.tu_alarm_legacy_left_v1(date,integer),
+  flowme_private.tu_alarm_sending_v1(uuid), flowme_private.tu_alarm_sweep_v1(),
   flowme_private.tu_alarm_finish_v1(uuid,text), flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz),
   flowme_private.tu_alarm_device_v1(text,jsonb), flowme_private.tu_alarm_enabled_v1(), flowme_private.tu_alarm_prune_v1();
 drop function if exists flowme_private.tu_alarm_due_v1(text,timestamptz,uuid);
@@ -161,5 +167,6 @@ drop function if exists flowme_private.tu_alarm_rounds_v1(uuid,date,date);
 -- 저장한 할 일·계정 설정·구독 행·회차 ext·진행 기록은 지우지 않는다. 구버전은 알림 확장 키를 무시한다.
 notify pgrst,'reload schema';
 commit;
--- 2부 성공 후 00을 다시 읽어 이전 함수 지문, 새 객체 부재와 단일 일일 예약을 확인한다(남긴 01·02 함수는 00이 알림
--- 객체로 보고하므로 00의 new_alarm_objects는 그 수만큼 HOLD가 정상이다 — 아래 보고서의 되돌리기 절 참고).
+-- 2부 성공 후 00을 다시 읽어 확인한다. r4 원칙 9: 남긴 것(02 디스패처 6904f43b…, 강화한 push 두 함수, 01의 판정 함수 넷과
+-- 두 색인)은 00이 PASS_REINSTALL로 보고하고, 그 밖의 알림 객체가 하나라도 남으면 new_alarm_objects가 HOLD다.
+-- 다시 설치는 00 → 01(남긴 것을 지문으로 받고 그 자리에 다시 만든다) → 02(이미 적용, 그대로 끝) → 03(강화본을 받는다) → 80.

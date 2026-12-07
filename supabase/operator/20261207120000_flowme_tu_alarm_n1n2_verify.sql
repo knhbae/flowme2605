@@ -16,26 +16,28 @@ BEGIN
     ('flowme_private.tu_account_clear_v1()', 'dc133fcfb20ccf9932efb49178136188'),
     ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)', '77095afb906675c4901f420fbaa54476'),
     ('flowme_private.tu_alarm_device_generation_v1()', '6592a0ceda9a0d05d83352fa98cf764b'),
-    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'c4d835dc42d4cc9f296783a3bfc4088a'),
-    ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)', 'edb406534554fd3c7406ed917769984b'),
+    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'c9ca0aee352995c6f744760496fb6608'),
+    ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)', '149d94c8755076c1230f1587c84518d2'),
     ('flowme_private.tu_alarm_enabled_v1()', '1874b68a3a8c7f8603357694eb6cb89b'),
-    ('flowme_private.tu_alarm_finish_v1(uuid,text)', 'f47890628069bdedafa5249217d1274b'),
+    ('flowme_private.tu_alarm_finish_v1(uuid,text)', '7a6d7275f5e354fc0b3413fba97d41da'),
     ('flowme_private.tu_alarm_folder_live_v1(uuid,text)', 'a9a151baf7ec68e115c72c71b6f1fcd3'),
     ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)', '24743c50322ba5f6c998302c539f5803'),
-    ('flowme_private.tu_alarm_legacy_enqueue_v1(date)', '25a1d299fc933dfa9761ba68ca4c3ed6'),
+    ('flowme_private.tu_alarm_legacy_enqueue_v1(date)', '4b11cff1b44ec58589a86c84fa874260'),
+    ('flowme_private.tu_alarm_legacy_left_v1(date,integer)', '0eebe6818e2c41ce2a6bd3bdbb4c733d'),
     ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)', '34a561015dceb8bbd6ba551288f1d08a'),
     ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)', '9b48e80aa0e5c982d2fd76d45d6f1813'),
     ('flowme_private.tu_alarm_month_day_v1(jsonb,date)', 'f3c633927d4c0db053dc88a168189396'),
     ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)', '4207332636b0ed5441ea8a69b9fa4492'),
     ('flowme_private.tu_alarm_prefs_v1(jsonb)', '5eaf4b7d41477645a60f1532be127d10'),
-    ('flowme_private.tu_alarm_prepare_v1(uuid)', 'fed1550ab73a8253568317c2582d2e76'),
+    ('flowme_private.tu_alarm_prepare_v1(uuid)', 'ec4634054eb7343fe15a6a5e855dfa03'),
     ('flowme_private.tu_alarm_prune_v1()', 'da9c700e125409e116be36c31c51497b'),
     ('flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)', '36a0f25f5a590d3687937ad47c754e24'),
-    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', '9cc24a8bb071e0c50a313f338a91c635'),
+    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', 'dd42fc850d4ce1d20e708d4c0fc9857a'),
+    ('flowme_private.tu_alarm_sending_v1(uuid)', '76b6b684fd4bf4523edee8b8f206fef2'),
     ('flowme_private.tu_alarm_summary_v1(uuid,date)', 'dd58e0e53aad55cfc37f7ebf010d3b0f'),
-    ('flowme_private.tu_alarm_sweep_v1()', '18eb23f59a7043cc30fc44e161d9b99e'),
-    ('flowme_private.tu_alarm_switch_v1(boolean)', '62f58f612c037cfd0d84cb6ed7e6ccfc'),
-    ('flowme_private.tu_alarm_take_v1(integer,uuid)', 'f0cfcc43c45857c07ae1f8a1b015c7cc'),
+    ('flowme_private.tu_alarm_sweep_v1()', 'ce54598630576ad628b95c67f905ca90'),
+    ('flowme_private.tu_alarm_switch_v1(boolean)', '63284efdff4cd4a0071a37c72da688f3'),
+    ('flowme_private.tu_alarm_take_v1(integer,uuid)', '5d1195dc4d4ade783da1c81797b09e13'),
     ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '7e345370b6c9a379936670b56df93ce2'),
     ('flowme_private.tu_alarm_tick_v1(text)', '6fd0e36462760cf0af76adc5ce0376a7'),
     ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '6904f43bf34e4d7805321f6cddec379c'),
@@ -49,6 +51,7 @@ BEGIN
     ('public.flowme_tu_alarm_legacy_enqueue_v1(date)', 'a28b2042a754caa435fa6c7b9d0d1d35'),
     ('public.flowme_tu_alarm_prepare_v1(uuid)', '6ec827bbbe2bb69175317911c82e37dd'),
     ('public.flowme_tu_alarm_prune_v1()', '25e6bf7b6a41d9160a80b300d7dad53d'),
+    ('public.flowme_tu_alarm_sending_v1(uuid)', '3a7e4546545a2cb364e7b88f3d2ed434'),
     ('public.flowme_tu_alarm_take_v1(integer,uuid)', '3cc2331efc35c45682efae8dde803555'),
     ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '0270f29f3fec99feef05781e24a3569a')
     -- PINS_END
@@ -69,7 +72,7 @@ $pins$;
 WITH roles AS (SELECT to_regrole('anon') AS anon, to_regrole('authenticated') AS auth, to_regrole('service_role') AS svc),
  policies(suffix,auth_allowed,svc_allowed,impl_lang) AS (VALUES
   ('device_v1(text,jsonb)',true,false,'plpgsql'),('take_v1(integer,uuid)',false,true,'plpgsql'),
-  ('prepare_v1(uuid)',false,true,'plpgsql'),('finish_v1(uuid,text)',false,true,'plpgsql'),
+  ('prepare_v1(uuid)',false,true,'plpgsql'),('sending_v1(uuid)',false,true,'plpgsql'),('finish_v1(uuid,text)',false,true,'plpgsql'),
   ('test_gone_v1(uuid,uuid,timestamptz)',false,true,'sql'),('enabled_v1()',false,true,'sql'),('prune_v1()',false,true,'plpgsql'),
   ('legacy_enqueue_v1(date)',false,true,'plpgsql')),
  expected AS (SELECT r.* ,p.*,n.prefix||p.suffix AS sig,n.definer FROM roles r CROSS JOIN policies p
@@ -89,9 +92,9 @@ FROM expected e LEFT JOIN pg_proc p ON p.oid=to_regprocedure(e.sig) LEFT JOIN pg
 
 WITH expected(sig,result) AS (VALUES
  ('public.flowme_tu_alarm_device_v1(text,jsonb)','jsonb'),('public.flowme_tu_alarm_take_v1(integer,uuid)','TABLE(token uuid)'),
- ('public.flowme_tu_alarm_prepare_v1(uuid)','jsonb'),('public.flowme_tu_alarm_finish_v1(uuid,text)','boolean'),
+ ('public.flowme_tu_alarm_prepare_v1(uuid)','jsonb'),('public.flowme_tu_alarm_sending_v1(uuid)','boolean'),('public.flowme_tu_alarm_finish_v1(uuid,text)','boolean'),
  ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','void'),('public.flowme_tu_alarm_enabled_v1()','boolean'),('public.flowme_tu_alarm_prune_v1()','void'),
- ('public.flowme_tu_alarm_legacy_enqueue_v1(date)','integer'))
+ ('public.flowme_tu_alarm_legacy_enqueue_v1(date)','jsonb'))
 SELECT sig,CASE WHEN pg_get_function_result(to_regprocedure(sig))=result THEN 'PASS' ELSE 'HOLD' END AS rpc_result_shape
 FROM expected ORDER BY sig;
 
@@ -117,6 +120,7 @@ WITH api(suffix,private_sig,public_sig) AS (VALUES
  ('device_v1','flowme_private.tu_alarm_device_v1(text,jsonb)','public.flowme_tu_alarm_device_v1(text,jsonb)'),
  ('take_v1','flowme_private.tu_alarm_take_v1(integer,uuid)','public.flowme_tu_alarm_take_v1(integer,uuid)'),
  ('prepare_v1','flowme_private.tu_alarm_prepare_v1(uuid)','public.flowme_tu_alarm_prepare_v1(uuid)'),
+ ('sending_v1','flowme_private.tu_alarm_sending_v1(uuid)','public.flowme_tu_alarm_sending_v1(uuid)'),
  ('finish_v1','flowme_private.tu_alarm_finish_v1(uuid,text)','public.flowme_tu_alarm_finish_v1(uuid,text)'),
  ('test_gone_v1','flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)'),
  ('enabled_v1','flowme_private.tu_alarm_enabled_v1()','public.flowme_tu_alarm_enabled_v1()'),
@@ -144,7 +148,7 @@ FROM checked LEFT JOIN pg_class c ON c.oid=to_regclass('flowme_private.' || chec
 
 WITH expected(tab,col,typ,not_null) AS (VALUES
  ('tu_push_v1','alarm_device_id','uuid',true),('tu_push_v1','alarm_timed_enabled','boolean',true),
- ('tu_alarm_control_v1','enabled','boolean',true),
+ ('tu_alarm_control_v1','enabled','boolean',true),('tu_alarm_control_v1','enabled_at','timestamptz',false),
  ('tu_alarm_log_v1','owner_id','uuid',true),('tu_alarm_log_v1','device_id','uuid',true),
  ('tu_alarm_log_v1','kind','text',true),('tu_alarm_log_v1','item_key','text',true),
  ('tu_alarm_log_v1','round_day','date',true),('tu_alarm_log_v1','start_min','smallint',true),
@@ -248,6 +252,18 @@ WITH fixture(label,due,tick,expected) AS (VALUES
  ('prior_boundary',timestamp '2026-12-07 07:30',timestamp '2026-12-07 07:35',false),
  ('prior_kst_date',timestamp '2026-12-07 23:59',timestamp '2026-12-08 00:00',true))
 SELECT label,CASE WHEN (due>tick-interval '5 minutes' AND due<=tick)=expected THEN 'PASS' ELSE 'HOLD' END AS morning_window_arithmetic
+FROM fixture ORDER BY label;
+
+-- r4 원칙 8: 켠 날 켜기 전에 지난 시각은 켠 시각(since)으로 읽고 15분 안의 tick이 받는다(due_v1과 같은 식).
+WITH fixture(label,morning_at,since,tick,expected) AS (VALUES
+ ('saved_0430_switch_0540',timestamp '2026-12-14 04:30',timestamp '2026-12-14 05:40',timestamp '2026-12-14 05:45',true),
+ ('first_tick_late',timestamp '2026-12-14 04:30',timestamp '2026-12-14 05:40',timestamp '2026-12-14 05:55',true),
+ ('after_15_minutes',timestamp '2026-12-14 04:30',timestamp '2026-12-14 05:40',timestamp '2026-12-14 06:00',false),
+ ('later_time_normal',timestamp '2026-12-14 07:30',timestamp '2026-12-14 05:40',timestamp '2026-12-14 05:45',false),
+ ('next_day_normal',timestamp '2026-12-15 04:30',timestamp '2026-12-14 05:40',timestamp '2026-12-15 04:30',true))
+SELECT label,CASE WHEN (CASE WHEN morning_at<=since AND morning_at::date=since::date
+    THEN since>tick-interval '15 minutes' AND since<=tick
+    ELSE morning_at>tick-interval '5 minutes' AND morning_at<=tick END)=expected THEN 'PASS' ELSE 'HOLD' END AS first_day_catch_up
 FROM fixture ORDER BY label;
 
 -- 예약 전환을 하지 않는다. 활성 상태와 두 이름, 주기, 저장한 기존 명령의 해시를 같은 스냅샷에서 비교한다.

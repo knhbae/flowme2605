@@ -2,7 +2,7 @@
 import test, { afterEach, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import type { PushReply, PushRequest } from '../../../../lib/flow/task-unit/server/push-handler';
-import { deviceNoteKey, reconcileDevice } from './push-client';
+import { deviceNoteKey, forgetDevice, reconcileDevice } from './push-client';
 import { turnOff } from './push-switch';
 import { deviceState, readDeviceNote } from './alarm-device';
 
@@ -60,6 +60,17 @@ test('P1-8: a device on while the new schedule is not switched on reads 준비 �
   const old = server({ on: true, publicKey: 'k', timedDevice: true });
   await deviceState(old.call, new AbortController().signal, owner);
   assert.equal(readDeviceNote(owner), 'soon');
+});
+
+test('r4 원칙 7: switching off and signing out send this browser\'s whole subscription, encoded like set', async () => {
+  const key = (n: number) => new Uint8Array(n).fill(0xfb).buffer;
+  getRegistration = async () => ({ pushManager: { getSubscription: async () => ({ ...subscription('https://push.example/a'), getKey: (k: string) => key(k === 'auth' ? 16 : 65) }) } });
+  const s = server({ on: false, publicKey: 'k', live: true });
+  assert.equal(await turnOff(s.call, new AbortController().signal, owner), true);
+  await forgetDevice(s.call, 1000, owner);
+  const want = { endpoint: 'https://push.example/a', p256dh: Buffer.from(key(65)).toString('base64url'), auth: Buffer.from(key(16)).toString('base64url') };
+  assert.deepEqual(s.calls, [{ kind: 'remove', subscription: want }, { kind: 'remove', subscription: want }]);
+  assert.deepEqual(unsubscribed, ['https://push.example/a', 'https://push.example/a']);
 });
 
 test('P1-1/P1-9: with no subscription, state asks without an endpoint and off is a real answer', async () => {

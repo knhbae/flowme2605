@@ -5,15 +5,18 @@
 //   No scheduled send 22:00–07:00 KST.
 //   12/7 r3 (규칙 3, Codex r2 P0-2): once 20261207120000 is applied and its new schedule is off, today's 08:00 devices go
 //   into the ledger (flowme_tu_alarm_legacy_enqueue_v1: 08:00–08:05 only, once; it also prunes the 30-day ledger) and are
-//   sent by the same loop as dispatch. A device is marked done for the day only after its send was tried (finish), so a
-//   reply lost anywhere can be sent by a second daily call before 08:05. With the new schedule on, daily sends nothing.
-//   Before 20261207120000 is applied the state call answers 404 and daily works as on 11/23 (flowme_tu_morning_claim_v1),
-//   except that a 404/410 deletes nothing (r3 규칙 6: an owner+endpoint delete could remove the same endpoint's renewed keys).
+//   sent by the same loop as dispatch. With the new schedule on, daily sends nothing.
+//   r4 원칙 2 (Codex r3 P0-2, 새 위험 3): a device is marked sent for the day only when the push service took it. The call
+//   sends again while rows are left (a lost reply, a lease to wait out, a 429) until none is left, 08:05 or 40 s (the cron's
+//   pg_net waits 60 s), and answers 503 with "left" when any remain. 20261207120000 missing (the state call answers 404):
+//   nothing is sent (503 not-installed) — the 11/23 claim does not read the account's 아침 요약 settings, so this function
+//   never falls back to it; the 11/23 function stays the one deployed until 03 is applied (deploy order).
 // POST {"mode":"dispatch"} with the same cron token: called by flowme_private.tu_alarm_tick_v1 (pg_net) when ledger rows
 //   are due. r3 규칙 5: take 16 → prepare → send → finish, all 16 at once, again while under 12 s (two rounds at 7.6 s a
 //   send). prepare re-reads everything right before each send and hands out one device's keys only. 2xx accepted, 404/410
 //   gone (that device row only, same subscription version), 429 with Retry-After ≤ 30 s retry once, other refusals failed,
-//   5xx/timeout unknown (never resent). No usable answer from prepare: 'unsent' (nothing was sent; the row goes back).
+//   5xx/timeout unknown (never resent). r4 원칙 2: the row is marked as being sent (sending) right before the push service
+//   is called; anything that fails before that mark puts the row back (webpush.ts ledgerSend).
 // POST {"mode":"device-test","endpoint":…,"requestId":…} with the signed-in user's access token: the 시험 알림 button.
 //   Sends to that one device only (flowme_tu_alarm_device_v1 runs as the user, checks the preview flag and that the
 //   endpoint is theirs). Without an endpoint: 'device-required' (never every device). Allowed at any hour. r2 (Codex
@@ -24,17 +27,13 @@
 // set; otherwise the value comes from the Vault through flowme_tu_push_config_v1 (service_role only, one call per
 // request, 20261123120000). Any value missing in both: 500, without saying which. SUPABASE_URL, SUPABASE_ANON_KEY and
 // SUPABASE_SERVICE_ROLE_KEY are provided by the runtime.
-import { koreaDay, ledgerMessage, morningText, quietHour, testMessage, type MorningDay } from '../_shared/morning/summary.ts';
-import { DISPATCH_BATCH, dispatchLoop, pushOutcome, sendPush, type PushSubscriptionKeys, type VapidKeys } from '../_shared/morning/webpush.ts';
+import { koreaDay, ledgerMessage, quietHour, testMessage } from '../_shared/morning/summary.ts';
+import { buildPush, dailyLoop, DISPATCH_BATCH, dispatchLoop, ledgerSend, postPush, sendPush, type DailyState, type PreparedRow,
+  type PushSubscriptionKeys, type VapidKeys } from '../_shared/morning/webpush.ts';
 import { loadPushConfig } from '../_shared/morning/config.ts';
 
-type Row = MorningDay & { owner: string; subs: PushSubscriptionKeys[] };
-type Tally = { sent: number; failed: number; skipped: number; gone: number };
-type Prepared = { kind: string; item: string; day: string; startMin: number; owner: string; expiresAt: string; content: unknown; sub: PushSubscriptionKeys };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
 const env = (name: string) => { const v = Deno.env.get(name); if (!v) throw new Error('missing ' + name); return v; };
-/** The daily call's own budget: one call, nothing calls again on its own (pg_net still gives up at 30 s). */
-const DAILY_BUDGET_MS = 20_000;
 
 async function post(name: string, args: unknown, token: string, apikey: string): Promise<{ status: number; data: unknown }> {
   const res = await fetch(env('SUPABASE_URL') + '/rest/v1/rpc/' + name, { method: 'POST', redirect: 'error',
@@ -56,44 +55,17 @@ function equal(a: string, b: string) {
   let d = 0; for (let i = 0; i < x.length; i++) d |= x[i] ^ y[i];
   return d === 0;
 }
-/** 11/23 path only (20261207120000 not applied). A 404/410 is counted, never deleted (r3 규칙 6). */
-async function deliver(rows: Row[], keys: VapidKeys): Promise<Tally> {
-  const tally: Tally = { sent: 0, failed: 0, skipped: 0, gone: 0 };
-  for (const row of rows) {
-    const text = morningText(row);
-    if (!text) { tally.skipped++; continue; }
-    for (const sub of row.subs) {
-      try {
-        const keysOnly: PushSubscriptionKeys = { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth };
-        const result = await sendPush(keysOnly, { title: text.title, body: text.body, url: '/alpha?from=morning', tag: 'morning' }, keys);
-        if (result.gone) tally.gone++;
-        else if (result.status >= 200 && result.status < 300) tally.sent++;
-        else tally.failed++;
-      } catch { tally.failed++; /* one bad subscription does not stop the others */ }
-    }
-  }
-  return tally;
-}
-
-/** One ledger row: prepare (re-checks everything), send with the time it has left, close it. */
-async function dispatchOne(token: string, keys: VapidKeys, service: string): Promise<string> {
-  const finish = (result: string) => rpc('flowme_tu_alarm_finish_v1', { token, outcome: result }, service, service).then(() => result);
-  // r3 규칙 3: no usable answer (null, an error, a lost body) means nothing was sent. 'unsent' puts a row prepare already
-  // moved to posting back in the queue (its attempt undone); any other row is left as it is.
-  const prepared = await rpc('flowme_tu_alarm_prepare_v1', { token }, service, service).catch(() => null) as Prepared | null;
-  if (!prepared || !prepared.sub) return finish('unsent').then(() => 'skipped', () => 'skipped');
-  const message = ledgerMessage(prepared);
-  const expires = Date.parse(prepared.expiresAt), left = Math.floor((expires - Date.now()) / 1000);
-  if (!(left >= 1)) return finish('unsent');
-  if (!message) return finish('failed');
-  let result: Awaited<ReturnType<typeof sendPush>>;
-  try {
-    result = await sendPush(prepared.sub, message, keys, fetch, { ttl: left, urgency: message.kind === 'morning' ? 'normal' : 'high', timeoutMs: 8000 });
-  } catch (e) {
-    // Refused before anything was sent (an unknown host, broken keys): failed. Lost on the way: unknown, never resent.
-    return finish(e instanceof RangeError ? 'failed' : 'unknown');
-  }
-  return finish(pushOutcome(result.status, result.retryAfter, Date.now(), expires));
+/** One ledger row (r4 원칙 2, webpush.ts ledgerSend): prepare, encrypt and sign, mark as sending, send once, close it. */
+function dispatchOne(token: string, keys: VapidKeys, service: string): Promise<string> {
+  return ledgerSend(token, {
+    prepare: t => rpc('flowme_tu_alarm_prepare_v1', { token: t }, service, service) as Promise<PreparedRow | null>,
+    sending: t => rpc('flowme_tu_alarm_sending_v1', { token: t }, service, service).then(data => data === true),
+    finish: (t, outcome) => rpc('flowme_tu_alarm_finish_v1', { token: t, outcome }, service, service),
+    message: row => ledgerMessage(row),
+    build: (sub, message, options) => buildPush(sub, message, keys, options),
+    post: request => postPush(request, fetch),
+    now: () => Date.now(),
+  });
 }
 function dispatch(keys: VapidKeys, budgetMs?: number): Promise<Record<string, number>> {
   const service = env('SUPABASE_SERVICE_ROLE_KEY');
@@ -125,22 +97,20 @@ Deno.serve(async (request: Request) => {
       if (!bearer || !equal(bearer, config.cronToken)) return json({ ok: false, reason: 'unauthenticated' }, 401);
       if (quietHour(now)) return json({ ok: true, sent: 0, failed: 0, skipped: 0, gone: 0, reason: 'quiet' });
       const service = env('SUPABASE_SERVICE_ROLE_KEY');
-      // 404: 20261207120000 is not applied (11/23 behaviour). Any other failure sends nothing.
+      // r4 원칙 2 (Codex r3 새 위험 3): 404 means 20261207120000 is not applied — send nothing (no 11/23 claim fallback).
       const enabled = await post('flowme_tu_alarm_enabled_v1', {}, service, service);
-      if (enabled.status !== 200 && enabled.status !== 404) throw new Error('alarm state ' + enabled.status);
-      if (enabled.status === 200) {
-        if (enabled.data === true) return json({ ok: true, sent: 0, failed: 0, skipped: 0, gone: 0, reason: 'scheduled' });
-        // Rows already queued this morning are sent even when this enqueue fails; the failure is still reported.
-        const queued = await post('flowme_tu_alarm_legacy_enqueue_v1', { today: day }, service, service);
-        const counts = await dispatch(keys, DAILY_BUDGET_MS);
-        const ok = queued.status >= 200 && queued.status < 300;
-        return json({ ok, ...counts }, ok ? 200 : 503);
-      }
-      const rows = await rpc('flowme_tu_morning_claim_v1', { day }, service, service) as Row[];
-      const tally = await deliver(Array.isArray(rows) ? rows : [], keys);
-      // All attempts failing is not a success.
-      const failedAll = tally.failed > 0 && tally.sent === 0;
-      return json({ ok: !failedAll, ...tally }, failedAll ? 502 : 200);
+      if (enabled.status === 404) return json({ ok: false, reason: 'not-installed' }, 503);
+      if (enabled.status !== 200) throw new Error('alarm state ' + enabled.status);
+      if (enabled.data === true) return json({ ok: true, sent: 0, failed: 0, skipped: 0, gone: 0, reason: 'scheduled' });
+      // Rows already queued this morning are sent even when an enqueue fails; rows left at the end are reported (503).
+      const result = await dailyLoop({
+        enqueue: () => post('flowme_tu_alarm_legacy_enqueue_v1', { today: day }, service, service)
+          .then(res => res.status === 200 && res.data && typeof (res.data as DailyState).left === 'number' ? res.data as DailyState : null),
+        dispatch: budgetMs => dispatch(keys, budgetMs),
+        now: () => Date.now(),
+        sleep: ms => new Promise(wake => setTimeout(wake, ms)),
+      }, Date.parse(day + 'T08:05:00+09:00'));
+      return json(result, result.ok ? 200 : 503);
     }
     if (body.mode === 'device-test' || body.mode === 'test') {
       if (!bearer) return json({ ok: false, reason: 'unauthenticated' }, 401);
@@ -152,7 +122,7 @@ Deno.serve(async (request: Request) => {
       if (device.status === 401 || device.status === 403) return json({ ok: false, reason: 'unauthenticated' }, 401);
       if (device.status === 404) {
         // Before 20261207120000: the 11/23 test RPC, filtered to this one device. A 404/410 deletes nothing (r3 규칙 6).
-        const reply = await rpc('flowme_tu_push_test_v1', { day }, bearer, anon) as { ok: boolean; reason?: string; row?: Row };
+        const reply = await rpc('flowme_tu_push_test_v1', { day }, bearer, anon) as { ok: boolean; reason?: string; row?: { subs: PushSubscriptionKeys[] } };
         if (!reply?.ok || !reply.row) return json({ ok: false, reason: reply?.reason ?? 'unavailable' }, reply?.reason === 'unauthenticated' ? 401 : 400);
         const subs = reply.row.subs.filter(sub => sub.endpoint === endpoint);
         if (!subs.length) return json({ ok: false, reason: 'no-subscription' }, 400);

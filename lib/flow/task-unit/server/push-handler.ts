@@ -4,7 +4,7 @@
 // 시각 알림 1단계 (12/7): switching off and the test act on this device only. A request without this device's endpoint
 // answers 'device-required' and never reaches the account-wide RPCs (an old app that lost its subscription used to remove
 // every device of the account). set · state · remove · enable-timed go through flowme_tu_alarm_device_v1 (20261207120000),
-// falling back to the 11/23 RPCs while that function is not there yet (PostgREST 404).
+// falling back to the 11/23 RPCs while that function is not there yet (PostgREST 404) — except remove (r4: keys checked).
 import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
 import { previewFromSettings } from '../compute/today-v4';
@@ -16,8 +16,10 @@ type Env = Record<string, string | undefined>;
 export type PushSubscriptionJson = { endpoint: string; p256dh: string; auth: string };
 /** set.timed (r2, Codex P1-1): this screen's switch says yes to 시각 알림 too. An older screen's set (아침 요약 only) has no
  * timed and registers the device alone. */
+/** remove.subscription (r4 원칙 7, Codex r3 새 위험 2): switching off names the subscription itself (endpoint and keys), so a
+ * late off never deletes the same endpoint's renewed keys. An older app's remove (no subscription) is refused, not run. */
 export type PushRequest = { kind: 'state'; endpoint?: string } | { kind: 'set'; subscription: PushSubscriptionJson; timed?: true } |
-  { kind: 'remove'; endpoint?: string } | { kind: 'test'; endpoint?: string; requestId?: string } | { kind: 'enable-timed'; endpoint: string };
+  { kind: 'remove'; endpoint?: string; subscription?: PushSubscriptionJson } | { kind: 'test'; endpoint?: string; requestId?: string } | { kind: 'enable-timed'; endpoint: string };
 /** timedDevice: this device also takes 시각 있는 할 일 pushes (tu_push_v1.alarm_timed_enabled); absent before 20261207120000.
  * live (r2, Codex P1-8): the new schedule (N1 at the chosen time, N2) is switched on; absent before 20261207120000. */
 export type PushReply = { ok: true; value: { on: boolean; publicKey: string | null; sent?: number; timedDevice?: boolean; live?: boolean } } | { ok: false; reason: string };
@@ -51,7 +53,8 @@ export function validPushRequest(x: unknown): x is PushRequest {
   const r = x as Record<string, unknown>, keys = Object.keys(r).sort().join();
   const endpoint = (v: unknown) => v === undefined || (typeof v === 'string' && v.length <= 1000 && v.startsWith('https://'));
   switch (r.kind) {
-    case 'state': case 'remove': return (keys === 'kind' || keys === 'endpoint,kind') && endpoint(r.endpoint);
+    case 'state': return (keys === 'kind' || keys === 'endpoint,kind') && endpoint(r.endpoint);
+    case 'remove': return keys === 'kind,subscription' ? validSubscription(r.subscription) : (keys === 'kind' || keys === 'endpoint,kind') && endpoint(r.endpoint);
     case 'set': return (keys === 'kind,subscription' || (keys === 'kind,subscription,timed' && r.timed === true)) && validSubscription(r.subscription);
     // An old app's test has no endpoint: still a valid request, answered 'device-required'.
     case 'test': return keys === 'kind' || (keys === 'endpoint,kind,requestId' && endpoint(r.endpoint) && typeof r.requestId === 'string' && requestId.test(r.requestId));
@@ -86,10 +89,11 @@ export function memoryPushReply(owner: string, body: PushRequest, publicKey: str
     return state(body.subscription.endpoint);
   }
   if (body.kind === 'remove') {
-    if (!body.endpoint) return { ok: false, reason: 'device-required' };
-    if (mine.delete(body.endpoint)) timed.delete(body.endpoint);
+    if (!body.subscription) return { ok: false, reason: 'device-required' };
+    const { endpoint, p256dh, auth } = body.subscription, had = mine.get(endpoint);
+    if (had?.p256dh === p256dh && had.auth === auth) { mine.delete(endpoint); timed.delete(endpoint); }
     store.subs.set(owner, mine);
-    return state(body.endpoint);
+    return state(endpoint);
   }
   if (body.kind === 'enable-timed') { if (mine.has(body.endpoint)) timed.add(body.endpoint); return state(body.endpoint); }
   if (body.kind === 'test') {
@@ -123,7 +127,7 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
         const repo = local ?? (await import('./memory-backend')).localTuBackend;
         const opened = repo.handle(fixture[1], { kind: 'open' });
         const settings = opened.ok && opened.value && 'settings' in opened.value ? opened.value.settings : null;
-        if (!previewFromSettings(settings as TuJsonObject | null)) return new Response(null, { status: 404, headers });
+        if (body.kind !== 'remove' && !previewFromSettings(settings as TuJsonObject | null)) return new Response(null, { status: 404, headers });
         const out = memoryPushReply(fixture[1], body, publicKey);
         return reply(out, out.ok ? 200 : 400);
       }
@@ -136,11 +140,16 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
         return { status: res.status, data: data as { ok?: boolean; reason?: string; on?: boolean; timedDevice?: boolean; live?: boolean;
           value?: { on?: boolean; devices?: number }; sent?: number } | null };
       };
-      // Switching off and the test need this device: never the account-wide forms (old apps send them without it).
-      if ((body.kind === 'remove' || body.kind === 'test') && !body.endpoint) return fail('device-required', 400);
-      const account = await call('/rest/v1/rpc/flowme_tu_open_v1', {});
-      if (!(account.data?.ok === true && previewFromSettings((account.data.value as { settings?: TuJsonObject } | undefined)?.settings ?? null)))
-        return new Response(null, { status: 404, headers });
+      // Switching off and the test need this device: never the account-wide forms (old apps send them without it). r4 원칙 7:
+      // switching off names the subscription with its keys.
+      if (body.kind === 'remove' ? !body.subscription : body.kind === 'test' && !body.endpoint) return fail('device-required', 400);
+      // r4 원칙 7 (Codex r3 추가 4): this device's own remove is taken with the preview off too (signing out after the preview
+      // was turned off still cleans up). The database does not check the preview for it either.
+      if (body.kind !== 'remove') {
+        const account = await call('/rest/v1/rpc/flowme_tu_open_v1', {});
+        if (!(account.data?.ok === true && previewFromSettings((account.data.value as { settings?: TuJsonObject } | undefined)?.settings ?? null)))
+          return new Response(null, { status: 404, headers });
+      }
       if (body.kind === 'test') {
         if (!publicKey) return fail('not-configured', 503);
         // r2 (Codex P1-12): "device-test" is a mode the 11/23 function does not know (it answers invalid), so this route on
@@ -149,16 +158,17 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
         if (sent.data?.ok) return reply({ ok: true, value: { on: true, publicKey, sent: sent.data.sent ?? 0 } });
         return sent.data?.reason === 'invalid' ? fail('not-ready', 503) : fail(sent.data?.reason ?? 'unavailable', sent.status >= 500 ? 503 : 400);
       }
-      const endpoint = body.kind === 'set' ? body.subscription.endpoint : body.endpoint;
+      const subscription = body.kind === 'set' || body.kind === 'remove' ? body.subscription : undefined;
+      const endpoint = subscription ? subscription.endpoint : body.endpoint;
       // 20261207120000: this device's own row (and its 시각 알림 consent); before it is applied, the 11/23 RPCs. An older
       // screen's set registers the device only; this screen's set (timed) says yes to 시각 알림 too (Codex r2 P1-1).
       const action = body.kind === 'set' && body.timed ? 'set-timed' : body.kind;
       let rpc = endpoint || body.kind === 'state' ? await call('/rest/v1/rpc/flowme_tu_alarm_device_v1', { action,
-        sub: body.kind === 'set' ? body.subscription : endpoint ? { endpoint } : {} }) : null;
+        sub: subscription ?? (endpoint ? { endpoint } : {}) }) : null;
       if (!rpc || rpc.status === 404) {
-        if (body.kind === 'enable-timed') return fail('not-ready', 503);
+        // r4 원칙 7: no 11/23 remove (it cannot check the keys); 03 goes in before this app.
+        if (body.kind === 'enable-timed' || body.kind === 'remove') return fail('not-ready', 503);
         rpc = body.kind === 'set' ? await call('/rest/v1/rpc/flowme_tu_push_set_v1', { sub: body.subscription })
-          : body.kind === 'remove' ? await call('/rest/v1/rpc/flowme_tu_push_remove_v1', { target: body.endpoint })
           : await call('/rest/v1/rpc/flowme_tu_push_state_v1', { target: body.endpoint ?? null });
       }
       if (rpc.status === 404) return fail('not-ready', 503);
