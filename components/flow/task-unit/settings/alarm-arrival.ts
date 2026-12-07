@@ -10,9 +10,11 @@ import { openRepeatDetail, snack } from '../today/preview-context';
 
 /** 자세히's '기기 알림이 꺼져 있어요 · 설정 ›' (TaskDetail) asks the workspace to open 알림 settings. */
 export const OPEN_NOTIFY_EVENT = 'flowme:v4-open-notify';
-/** What TuToday hands over (its own state setters; nothing is computed on the first load). */
+/** What TuToday hands over (its own state setters; nothing is computed on the first load). area: its main element;
+ *  morning: true when the morning summary opened FlowMe (morning-arrival.ts read the address). */
 export type AlarmHost = { store: TuStore; owner: string; today: string; jump: (day: string) => void;
-  setSheet: (sheet: 'notifications' | null) => void; setSettings: (open: boolean) => void; openDetail: (id: string) => void; closeDetail: () => void };
+  setSheet: (sheet: 'notifications' | null) => void; setSettings: (open: boolean) => void; openDetail: (id: string) => void; closeDetail: () => void;
+  area: { current: HTMLElement | null }; morning: { current: boolean } };
 export type ArrivalApi = { store: TuStore; owner: string; today: () => void; settings: () => void; day: (date: string) => void; task: (id: string) => void };
 /** Said without the task's title: the link may be another account's, or the task may be gone. */
 export const ALARM_MISSING = '알림을 보낸 할 일을 찾지 못했어요. 지웠거나 반복을 바꿨을 수 있어요.';
@@ -66,6 +68,15 @@ export function arrivalApi(h: AlarmHost): ArrivalApi {
 export function wireAlarm(host: { current: AlarmHost | null }): () => void {
   const run = (href: string) => { if (host.current) takeAlarmArrival(href, arrivalApi(host.current)); };
   if (/[?&]from=(timed|push-test)(&|$)/.test(location.search)) run(location.href);
+  // The morning summary opened FlowMe (morning-arrival.ts): today's due rows and 밀린 일 glow once.
+  let glow: ReturnType<typeof setTimeout> | undefined;
+  if (host.current?.morning.current) {
+    host.current.morning.current = false;
+    glow = setTimeout(() => {
+      const h = host.current, root = h?.area.current;
+      if (h && root) morningGlow(root, h.store.getTasks().filter(t => t.due_date === h.today && t.status === 'open' && !t.deleted_at).map(t => t.id));
+    }, 350);
+  }
   const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
   const message = (e: MessageEvent) => {
     if (e.data?.type !== 'flowme-open' || typeof e.data.url !== 'string') return;
@@ -74,7 +85,24 @@ export function wireAlarm(host: { current: AlarmHost | null }): () => void {
   sw?.addEventListener('message', message); sw?.startMessages?.();
   const notify = () => { const h = host.current; if (!h) return; h.closeDetail(); arrivalApi(h).settings(); };
   window.addEventListener(OPEN_NOTIFY_EVENT, notify);
-  return () => { sw?.removeEventListener('message', message); window.removeEventListener(OPEN_NOTIFY_EVENT, notify); };
+  return () => { clearTimeout(glow); sw?.removeEventListener('message', message); window.removeEventListener(OPEN_NOTIFY_EVENT, notify); };
+}
+export const MORNING_GLOW_MS = 2800;
+export function morningTargets(root: ParentNode, dueIds: readonly string[]): HTMLElement[] {
+  const due = new Set(dueIds);
+  const rows = [...root.querySelectorAll<HTMLElement>('[data-tu-line]')].filter(el => due.has(el.dataset.tuLine ?? ''));
+  const overdue = [...root.querySelectorAll<HTMLElement>('[aria-label="밀린 일"], button')]
+    .filter(el => el.getAttribute('aria-label') === '밀린 일' || /^밀린 일(\s|$)/.test(el.textContent?.trim() ?? ''));
+  return [...new Set([...rows, ...overdue])].filter(el => el.getClientRects().length > 0);
+}
+/** The morning tint, on what is on screen under root now (r4 G-02: moved here from morning-arrival.ts). */
+export function morningGlow(root: ParentNode, dueIds: readonly string[]) {
+  for (const el of morningTargets(root, dueIds)) {
+    el.setAttribute('data-morning-glow', '');
+    const run = el.animate?.([{ backgroundColor: 'var(--v4-accbg, #e1f2ee)' }, { backgroundColor: 'var(--v4-accbg, #e1f2ee)', offset: 0.35 }, { backgroundColor: 'transparent' }],
+      { duration: MORNING_GLOW_MS, easing: 'ease-out' });
+    if (run) run.onfinish = () => el.removeAttribute('data-morning-glow'); else setTimeout(() => el.removeAttribute('data-morning-glow'), MORNING_GLOW_MS);
+  }
 }
 /** As v4-parts carries it (an object, like its other kits, so v4Part never takes it for a component). */
 export const alarmKit = { wire: wireAlarm };

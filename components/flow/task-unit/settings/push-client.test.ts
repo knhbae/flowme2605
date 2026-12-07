@@ -14,8 +14,13 @@ test('old-screen sign-out unsubscribes this browser directly, without loading ot
 test('r3 (Codex r2 추가 4): new-screen sign-out drops this browser\'s subscription whatever the preview flag says now', () => {
   const app = readFileSync(join(process.cwd(), 'components/flow/task-unit/TuApp.tsx'), 'utf8');
   const signOut = app.slice(app.indexOf('signOut={async()=>{'), app.indexOf('auth.signOut({scope:\'local\'})'));
-  assert.ok(signOut.includes('await forgetDevice(pushRequest,undefined,owner).catch(()=>undefined);'));
-  assert.ok(!/screen\.preview\)\s*await forgetDevice/.test(signOut) && !signOut.includes('noteDevice('), 'no preview branch left');
+  assert.ok(signOut.includes('await loadPushClient().then(m=>m.forgetDevice(pushRequest,undefined,owner)).catch(()=>undefined);'));
+  assert.ok(!/screen\.preview\)\s*await/.test(signOut) && !signOut.includes('noteDevice('), 'no preview branch left');
+  // r4 (G-02): push-client is off the first load; it loads once the screen is ready, for every account, so a later sign-out
+  // (offline too) has it.
+  assert.ok(app.includes("import type {PushCall} from './settings/push-client';") && !/import \{[^}]*\} from '\.\/settings\/push-client'/.test(app));
+  assert.ok(app.includes("const loadPushClient=()=>pushClient??=import('./settings/push-client').catch(e=>{pushClient=undefined;throw e;});"));
+  assert.ok(app.includes('if(!ready)return;') && app.includes('void loadPushClient().then(m=>readyPreview?m.reconcileDevice('), 'loaded when ready; the check runs for preview accounts only');
   // forgetDevice unsubscribes the endpoint even when the server's remove fails or is refused (preview off): the push
   // service then answers 410 and the server drops the row, so a later preview never reaches this browser.
   const client = readFileSync(join(process.cwd(), 'components/flow/task-unit/settings/push-client.ts'), 'utf8');
