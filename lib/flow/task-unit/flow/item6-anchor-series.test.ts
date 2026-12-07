@@ -8,7 +8,7 @@ import test from 'node:test';
 import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
 import { putV14Ops } from './put-v14';
 import { takeV14 } from './take-v14';
-import { createImport } from '../server/flow-import';
+import { createImport, editImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
@@ -297,6 +297,41 @@ test('folder trash and 이후 바꾸기: the series go and come back with the fo
       row: { ...row, title: '단어 100개 외우기', start_date: '2026-12-11', ends: { kind: 'count', count: 4 } } } as TuOp]);
     assert.ok(!liveSeries(a).some(x => x.id === s.id), 'a start moved by hand ends the link (규칙 9)');
     assert.equal(liveSeries(a).length, 1);
+  } finally { a.close(); }
+});
+
+test('가져오기 되돌리기 · 다시 살리기 take the series and the days placed from them; an old screen moving the 이정표 is refused', async () => {
+  const { db, rows, apply } = server();
+  const flow = { ...draft, flowId: 'flow-synthetic', versionId: 'fver-synthetic', number: 1, publishedAt: '2026-12-01T00:00:00Z' } as unknown as FlowPublic;
+  const plan = (): Plan => { const s = db.flowSnapshot('owner-6'); return { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null }; };
+  const p = plan();
+  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, new Date(CLOCK).toISOString(), undefined, true);
+  db.commitFlow('owner-6', p, 'req-import', '0'.repeat(64), 'import.create');
+  const a = await device(db);
+  try {
+    await a.flush();
+    assert.equal(liveSeries(a).length, 2);
+    const ms = a.getTasks().find(t => t.title === '시험 날')!.id;
+    // an old screen (no series known) moving the 이정표: refused whole (규칙 10)
+    const t = rows().tasks.find(x => x.id === ms)!;
+    const old = apply([{ kind: 'task.move', id: ms, opId: newOpId(), at: CLOCK, base: t.seq, today: TODAY, sort_key: t.sort_key,
+      to: { do_unit: 'day', do_date: '2026-12-15', do_time: null } } as TuOp]);
+    assert.equal(old[0].result, 'rejected');
+    await a.commitOps([move(a, ms, '2026-12-15')]);
+    await a.flush();
+    assert.equal(liveRepeats(a).length, 2);
+    const undo = plan(), s = db.flowSnapshot('owner-6');
+    editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, new Date(CLOCK).toISOString());
+    db.commitFlow('owner-6', undo, 'req-undo', '1'.repeat(64), 'import.undo');
+    await a.flush();
+    assert.equal(liveSeries(a).length, 0, 'the series go with the import');
+    assert.equal(liveRepeats(a).length, 0, 'and the days placed from them');
+    const back = plan(), s2 = db.flowSnapshot('owner-6');
+    editImport(s2, back, s2.imports[0], { kind: 'import.restore', importId: s2.imports[0].id } as never, new Date(CLOCK).toISOString());
+    db.commitFlow('owner-6', back, 'req-restore', '2'.repeat(64), 'import.restore');
+    await a.flush();
+    assert.equal(liveSeries(a).length, 2, '다시 살리기 brings them back');
+    assert.equal(liveRepeats(a).length, 2);
   } finally { a.close(); }
 });
 

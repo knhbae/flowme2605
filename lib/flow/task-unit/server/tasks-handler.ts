@@ -4,7 +4,7 @@ import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-or
 import { TU_REQUEST_MAX_BYTES } from '../model/limits';
 import { knownTuReply,isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
 import { signTuBatch } from './proof';
-import { readTuReadGate, tuGateRefusal, tuReadLevel } from './read-gate';
+import { readTuReadGate, seriesReadOpen, tuGateRefusal, tuReadLevel } from './read-gate';
 import { readTuRequest } from './validate-batch';
 
 type Env = Record<string, string | undefined>;
@@ -48,7 +48,8 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
     const body = await readTuRequest(request);
     if (!body) return failure('invalid',400);
     // 읽기 수준 게이트: an app below the floor, or a link / block write before its switch, waits (503 keeps the outbox).
-    const refused = tuGateRefusal(readTuReadGate(env), tuReadLevel(request.headers), body);
+    const gate = readTuReadGate(env), level = tuReadLevel(request.headers);
+    const refused = tuGateRefusal(gate, level, body);
     if (refused) return Response.json({ok:false, reason:'unavailable'}, {status:503, headers:{...headers, 'X-FlowMe-TU-Gate':refused}});
     try {
       if (memory && fixture) {
@@ -82,7 +83,9 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
           break;
         }
       }
-      const rpc = await call('/rest/v1/rpc/flowme_tu_' + body.kind + '_v1', args);
+      // 날짜 미정 일정 보관 (묶음 A): pull and apply go to the v2 functions for a level-4 app once they are installed.
+      const v2 = (body.kind === 'pull' || body.kind === 'apply') && seriesReadOpen(gate, level);
+      const rpc = await call('/rest/v1/rpc/flowme_tu_' + body.kind + (v2 ? '_v2' : '_v1'), args);
       if (!rpc.ok) return upstreamFailure(rpc.status);
       let reply: unknown = await rpc.json();
       // flowme_tu_start_v1: an account with an old-screen row keeps the move gate; to the app that is "not enabled".

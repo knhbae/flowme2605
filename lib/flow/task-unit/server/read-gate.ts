@@ -12,7 +12,7 @@ import { V14_RULE_KEYS, V14_TASK_KEYS } from '../model/task-base';
 import type { TuRequest } from '../model/wire';
 
 type Env = Record<string, string | undefined>;
-export type TuReadGate = { minRead: number; fields: boolean; timeBlocks: boolean; oldScreenClosed: boolean; dates: boolean; series?: boolean };
+export type TuReadGate = { minRead: number; fields: boolean; timeBlocks: boolean; oldScreenClosed: boolean; dates: boolean; series?: boolean; seriesRead?: boolean };
 export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off' | 'dates-off' | 'series-off';
 /**
  * The read level each switch's data needs, fixed per switch (TECH-DESIGN §3 '함정'). Comparing against the build's own
@@ -43,6 +43,7 @@ export function readTuReadGate(env: Env): TuReadGate {
     oldScreenClosed: env.FLOWME_ALPHA_TU === 'enabled' && env.FLOWME_ALPHA_OLD_SCREEN === 'closed',
     dates: env.FLOWME_TU_DATES_WRITE === 'on',
     ...(env.FLOWME_TU_SERIES_WRITE === 'on' ? { series: true } : {}),
+    ...(env.FLOWME_TU_SERIES_READ === 'on' ? { seriesRead: true } : {}),
   };
 }
 /** Whether block writes may be on: also what keeps the old screen's return closed while they are (migration-handler). */
@@ -135,7 +136,15 @@ export function datesWriteOpen(gate: TuReadGate, level: number): boolean {
  * counts from). Off: an import keeps the old dateless task (server/flow-import).
  */
 export function seriesWriteOpen(gate: TuReadGate, level: number): boolean {
-  return !!gate.series && gate.minRead >= SERIES_MIN_READ && level >= SERIES_MIN_READ && gate.oldScreenClosed;
+  return !!gate.series && seriesReadOpen(gate, level) && gate.minRead >= SERIES_MIN_READ && gate.oldScreenClosed;
+}
+/**
+ * FLOWME_TU_SERIES_READ=on (묶음 A applied: tu_anchor_series_v1 and the v2 functions, FLOW-A2-SPEC 3-1): an app at read
+ * level 4 is served by flowme_tu_pull_v2 / flowme_tu_apply_v2 / flowme_tu_backup_v2 (anchorSeries rows; an 이정표 date save
+ * must carry its series). Below 4, or with it off, the v1 functions answer exactly as before: an old app never sees a series.
+ */
+export function seriesReadOpen(gate: TuReadGate, level: number): boolean {
+  return !!gate.seriesRead && level >= SERIES_MIN_READ;
 }
 
 export function tuGateRefusal(gate: TuReadGate, level: number, body: TuRequest<unknown>): TuGateRefusal | null {

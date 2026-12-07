@@ -12,7 +12,7 @@ import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
 import {previewFromSettings} from '../compute/today-v4';
 import type {TuJsonObject} from '../model/types';
-import {datesWriteOpen,flowCarriesV14,readTuReadGate,seriesWriteOpen,tuReadLevel} from './read-gate';
+import {datesWriteOpen,flowCarriesV14,readTuReadGate,seriesReadOpen,seriesWriteOpen,tuReadLevel} from './read-gate';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -125,7 +125,8 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');
       const raw=canonicalJson({plan:p,kind:body.kind,requestId:body.requestId,hash:digest});
       const proof=createHmac('sha256',Buffer.from(key,'hex')).update(user.id+'\nflowme-tu-flow/1\n'+raw).digest('hex');
-      const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_v1',{command_text:raw,proof});
+      // 날짜 미정 일정 보관 (묶음 A): v2 also writes the import's series and takes them along on 되돌리기 · 다시 살리기.
+      const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_'+(seriesReadOpen(gate,level)?'v2':'v1'),{command_text:raw,proof});
       if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled','withdrawn','link-fixed'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
       demand(result.subject===user.id,'unavailable');
       // A racing duplicate may have committed different server-generated IDs. Read its canonical state and outcome.

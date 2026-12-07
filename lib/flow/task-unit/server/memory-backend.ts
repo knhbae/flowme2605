@@ -13,6 +13,7 @@ import type { TuServerOp } from './validate-batch';
 import { newOccurrenceRecordVersion, withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
 import { sameValue } from '../model/goal';
 import { touchesDateLink } from '../model/task-base';
+import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOngoingEffect } from '../model/ongoing-read';
 // Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
 import '../model/ongoing';
@@ -48,6 +49,48 @@ function copy(a: Account): Account {
     conflicts: new Map(a.conflicts), ops: new Map(a.ops) };
 }
 const s3Key=(kind:S3Kind,key:string)=>kind+':'+key;
+type Live={deleted_at:string|null};
+/**
+ * 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; SQL tu_apply_v2): a save that changes an 이정표's date carries every live series
+ * of it (with the seq the device read, which anchorSeriesDecision checks). A device that does not know them (an old screen,
+ * or one that has not read them yet) is refused whole, so no series keeps rounds placed from another date.
+ */
+function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
+  const carried=new Set(ops.filter(op=>op.kind.startsWith('series.')).map(op=>op.id));
+  for(const op of ops){
+    if(op.kind!=='task.move')continue;
+    const to=(op as {to:{do_unit:string;do_date?:string|null}}).to,t=a.tasks.get(op.id);
+    if(!t||t.do_unit===to.do_unit&&t.do_date===(to.do_date??null))continue;
+    for(const [k,row] of a.s3)if(k.startsWith('anchorSeries:')){
+      const s=row as TuAnchorSeries;
+      if(!s.deleted_at&&s.anchor_task_id===op.id&&!carried.has(s.id))return true;
+    }
+  }
+  return false;
+}
+/**
+ * 날짜 미정 일정 보관 (SQL tu_flow_publish_v2): 가져오기 되돌리기 takes the import's series along (origin.import_id), with each
+ * repeat placed from one that is no item of the import and holds no record; 다시 살리기 brings back what that undo took.
+ */
+function flowSeriesUndo(a:Account,importId:string,undo:boolean,seq:number,stamp:string){
+  const batch='flow-undo-'+importId,items=new Set(a.flowImports?.find(i=>i.id===importId)?.items.map(m=>m.id));
+  const held=(id:string)=>[...a.s3.entries()].some(([k,r])=>!(r as Live).deleted_at&&(k.startsWith('occurrence:')&&(r as {repeat_id:string}).repeat_id===id||
+    (k.startsWith('recordNote:')||k.startsWith('timeBlock:'))&&(r as {target_type:string}).target_type==='repeat'&&(r as {target_id:string}).target_id===id));
+  for(const [k,row] of [...a.s3]){
+    if(!k.startsWith('anchorSeries:'))continue;
+    const s=row as TuAnchorSeries;
+    if((s.origin as {import_id?:unknown}|null)?.import_id!==importId)continue;
+    const pk=s.projection_id?s3Key('repeat',s.projection_id):null,pr=pk?a.s3.get(pk) as Stage3Tables['repeat']|undefined:undefined;
+    if(undo){
+      if(s.deleted_at)continue;
+      a.s3.set(k,{...s,deleted_at:stamp,delete_batch:batch,seq,updated_at:stamp});
+      if(pk&&pr&&!pr.deleted_at&&!items.has(pr.id)&&!held(pr.id))a.s3.set(pk,{...pr,deleted_at:stamp,delete_batch:batch,seq,updated_at:stamp});
+    }else if(s.delete_batch===batch){
+      a.s3.set(k,{...s,deleted_at:null,delete_batch:null,seq,updated_at:stamp});
+      if(pk&&pr&&pr.delete_batch===batch)a.s3.set(pk,{...pr,deleted_at:null,delete_batch:null,seq,updated_at:stamp});
+    }
+  }
+}
 function purgeExpired(a:Account,now:number){
   const expiry=now-30*86400000;
   const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&Date.parse(r.deleted_at)<expiry;
@@ -239,6 +282,7 @@ export class TuMemoryBackend {
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
     for(const r of p.rows.anchorSeries??[])draft.s3.set(s3Key('anchorSeries',r.id),r);
+    if((kind==='import.undo'||kind==='import.restore')&&p.outcome.importId)flowSeriesUndo(draft,p.outcome.importId,kind==='import.undo',p.to,stamp);
     for(const r of p.rows.occurrences){const k=s3Key('occurrence',r.repeat_id+'|'+r.day);draft.s3.set(k,withOccurrenceRecordVersion(draft.s3.get(k) as never,r as never));}
     draft.seq=p.to;draft.updatedAt=stamp;
     draft.flowReceipts=new Map(a.flowReceipts).set(id,{hash,outcome:p.outcome});
@@ -357,6 +401,7 @@ export class TuMemoryBackend {
         if(compound && (answer.result==='kept-other'||answer.result==='conflict')){reason='exists';break;}
         answers.push(answer);
       }
+      if(!reason && seriesUnknown(account,cmd.ops))reason='exists';
       if (reason) {
         for (const op of cmd.ops) {
           const answer: TuOpResult = {opId: op.opId, result:'rejected', reason};
