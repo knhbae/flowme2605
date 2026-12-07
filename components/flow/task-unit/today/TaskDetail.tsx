@@ -10,8 +10,9 @@
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
 import { useFocusBack } from './focus-back';
+import { revealLine } from './reveal';
 import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
@@ -268,6 +269,9 @@ export type NormalDetailProps = {
   kind?: 'task'; store: TuStore; id: string; today: string; backLabel: string; pane?: boolean;
   /** Optional test override for PROGRESS_NOTES_WRITE (defaults to PROGRESS_NOTES_WRITE). */
   progressNotesWrite?: boolean;
+  /** 폴더 화면 행 메뉴 '하위 할 일 추가' (12/7): each new number opens 하위 할 일 with its write line focused, as the
+   *  '+ 하위 할 일' chip does (0 or none: not asked). */
+  subAsk?: number;
 };
 
 export type RepeatDetailUnifiedProps = {
@@ -283,6 +287,8 @@ export type RepeatDetailUnifiedProps = {
 };
 
 export type TaskDetailProps = NormalDetailProps | RepeatDetailUnifiedProps;
+/** The last subAsk answered (asks are unique numbers from TaskActions). */
+let subAnswered = 0;
 
 /**
  * Unified detail page (normal task & repeat task) for preview accounts.
@@ -467,7 +473,9 @@ export function TaskDetail(props: TaskDetailProps) {
   const [folderFind, setFolderFind] = useState(false);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
   // 자세히 한 뼈대 (묶음 5): '+ 하위 할 일' opens the section; a subtask's own date picker ('따로 정하기').
-  const [subOpen, setSubOpen] = useState(false);
+  // 12/7: the folder row menu's '하위 할 일 추가' asks for the same (subAsk), opened from the first render.
+  const subAsk = isRepeat ? 0 : props.subAsk ?? 0;
+  const [subOpen, setSubOpen] = useState(subAsk > 0 && subAsk !== subAnswered);
   const [subDateOpen, setSubDateOpen] = useState(false);
   const memoBoxRef = useRef<HTMLDivElement>(null);
   // Repeat memos (결정 #8): '모든 회차' = the series memo, '이번만' = this occurrence's added note. With neither, one '+ 메모'
@@ -572,6 +580,15 @@ export function TaskDetail(props: TaskDetailProps) {
   // next14d 6: ‹ 뒤로 on the phone gives focus back to what opened this screen (the line's menu button), not the page.
   const page = useRef<HTMLElement>(null);
   useFocusBack(page, !pane);
+  // 12/7: answering subAsk once — the section opens (also on a 자세히 already open) and its own write line takes the focus within
+  // the menu's tap, so a phone keyboard comes up as with the chip. A 자세히 drawn again later (달력 | 자세히) is not asked again.
+  useLayoutEffect(() => {
+    if (!subAsk || subAsk === subAnswered) return;
+    if (!subOpen) { setSubOpen(true); return; }
+    subAnswered = subAsk;
+    const blank = [...(page.current?.querySelectorAll<HTMLTextAreaElement>('[data-v4-dsec="subtasks"] textarea[data-tu-blank="true"]') ?? [])].at(-1);
+    if (blank) { blank.focus({ preventScroll: true }); revealLine(blank); }
+  });
   const cls = v4.detail + (pane ? ' ' + v4.dpane : '');
   const back = pane ? null : (
     <button type="button" className={v4.dback} disabled={isRepeat && busy}

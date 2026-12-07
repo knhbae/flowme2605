@@ -60,8 +60,8 @@ type Props = {
   pinned?: string;
   /** Repeats decide which days show only up to here; later days show for tasks only. */
   repeatEnd: string;
-  /** Set to a function that opens a block's write line (the + button uses it). */
-  control?: MutableRefObject<((key: string) => void) | null>;
+  /** Set to a function that opens a block's write line (the + button uses it); with `folder`, that folder's own line there. */
+  control?: MutableRefObject<((key: string, folder?: string) => void) | null>;
   /** Open tasks with no do-date (or another one) due this week / later this month, shown as 마감 in the folded row. */
   due?: { week: readonly TuTask[]; month: readonly TuTask[] };
   /** A day picked on the calendar (V10-11); n changes on every pick. An empty day from today on gets a write line. */
@@ -580,6 +580,8 @@ export function V4Days({
     };
     put(); requestAnimationFrame(() => { put(); requestAnimationFrame(put); });
   }
+  const writeInRef = useRef(writeIn);
+  writeInRef.current = writeIn;
   // The blocks whose bottom write line showed in the last render: a live line keeps it (a composition outlasting the
   // write), but a line written elsewhere in the day (a gap's + 새 할 일, an Enter) does not bring it up — it is any empty
   // line to useLiveBlock (int-h: two empty lines on 폴더 없이 할 일).
@@ -593,7 +595,8 @@ export function V4Days({
   }, [scroller]);
   useLayoutEffect(() => {
     if (!control) return;
-    control.current = key => writeRef.current(key, null);
+    // 12/7: + 할 일 on an open folder page writes that folder's line (writeIn, as a gap's folder chip does).
+    control.current = (key, folder) => folder ? writeInRef.current(key, folder) : writeRef.current(key, null);
     return () => { control.current = null; };
   }, [control]);
   // V10-11: a day picked on the calendar. An empty day from today on gets a temporary header and its write line in the

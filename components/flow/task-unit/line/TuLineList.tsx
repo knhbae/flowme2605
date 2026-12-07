@@ -32,6 +32,10 @@ export type TuLineListProps = {
   lineTag?: string;
   /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
   mixedItems?: readonly MixedListItem[];
+  /** 폴더 화면 '아래에 할 일 추가' (12/7): a line not saved yet (listed in `ids`) and its place, order key included. */
+  seed?: {id: string; place: TuPlace};
+  /** The same place's tasks right after this list, not shown in it: a line made by Enter keeps its order key before them. */
+  before?: readonly string[];
 };
 function rowPlace(row: TuTask): TuPlace {
   return {parent_id:row.parent_id,folder_id:row.folder_id,do_date:row.do_date,do_unit:row.do_unit,
@@ -39,10 +43,15 @@ function rowPlace(row: TuTask): TuPlace {
 }
 
 // Rendered lists that can open an unsaved line under one of their tasks ("아래에 할 일 추가" in the today-v4 menu).
-type BelowTarget = { el: () => HTMLElement | null; insert: (id: string) => boolean };
+export type BelowTarget = { el: () => HTMLElement | null; insert: (id: string) => boolean };
 const belowTargets = new Set<BelowTarget>();
 // The list whose line opened the … menu: a task shown twice (today and 이번 주 마감) gets its new line where it was acted on.
 let menuSource: BelowTarget | null = null;
+/** A screen whose rows are not write lines (the folder page, 12/7) opens its own line there; returns the undo. */
+export function addBelowTarget(target: BelowTarget): () => void {
+  belowTargets.add(target);
+  return () => { belowTargets.delete(target); if (menuSource === target) menuSource = null; };
+}
 /** Opens and focuses a new line under task `id`, in the list the menu was opened from when it still shows it. */
 export function insertLineBelow(id: string): boolean {
   const source = menuSource;
@@ -89,6 +98,7 @@ export function TuLineList(props: TuLineListProps) {
       if (row) return rowPlace(row);
       const state = current.current;
       if (state.draft?.id === id) return state.draft.place;
+      if (state.props.seed?.id === id) return state.props.seed.place;
       const group = state.props.place;
       const last = state.props.ids.at(-1);
       const before = last && store.getTask(last);
@@ -136,7 +146,7 @@ export function TuLineList(props: TuLineListProps) {
         const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
         const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
         const index = state.visible.indexOf(id);
-        const following = state.visible.slice(index + 1).map(other => store.getTask(other))
+        const following = [...state.visible.slice(index + 1), ...(state.props.before ?? [])].map(other => store.getTask(other))
           .filter((row): row is TuTask => {
             if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
             if(nextPlace.parent_id)return true;
@@ -186,13 +196,13 @@ export function TuLineList(props: TuLineListProps) {
     if (showBlank && blankNeedsNewId(tail, ids, active.current, !!store.getTask(tail))) setTail(newTaskId());
   });
   useLayoutEffect(() => {
-    const target = { el: () => container.current, insert(id: string) {
+    const target: BelowTarget = { el: () => container.current, insert(id: string) {
       const state = current.current, row = store.getTask(id);
       if (!row || row.deleted_at || store.readOnly || !state.visible.includes(id)) return false;
       const group = state.props.place;
       const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
       const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay, group.do_time);
-      const following = state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
+      const following = [...state.visible.slice(state.visible.indexOf(id) + 1), ...(state.props.before ?? [])].map(other => store.getTask(other))
         .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
           (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date));
       const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time);
@@ -202,8 +212,8 @@ export function TuLineList(props: TuLineListProps) {
       field.focus({ preventScroll: true }); field.setSelectionRange(0, 0); revealLine(field);
       return true;
     } };
-    belowTargets.add(target); belowTarget.current = target;
-    return () => { belowTargets.delete(target); if (menuSource === target) menuSource = null; };
+    belowTarget.current = target;
+    return addBelowTarget(target);
   }, [store]);
   useLayoutEffect(() => {
     if (!focusBlank) return;

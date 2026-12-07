@@ -2,7 +2,8 @@
 // v1.4 Folder Screen v2 (M1), Change Toast & Detail Sheet (M2), Section Removal Modal (e6 / adds C ⑥),
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
@@ -11,10 +12,13 @@ import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
+import type { TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { RecordNote } from '../../../../lib/flow/task-unit/model/stage3';
 import { useOptionalTaskActions } from '../actions/TaskActions';
+import { addBelowTarget, TuLineList } from '../line/TuLineList';
+import { revealLine } from '../today/reveal';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { openSaveStatus } from '../today/preview-context';
@@ -30,6 +34,7 @@ import {
   buildSectionGroups,
   classifyOverdueAndDueWaiting,
   computeGap,
+  folderBelowPlan,
   formatDependentPinNote,
   formatGapLabel,
   formatV14Day,
@@ -869,6 +874,48 @@ export function FolderV2Detail({
 
   const byId = useMemo(() => new Map(folderTasks.map(t => [t.id, t])), [folderTasks]);
 
+  // 폴더 화면 '아래에 할 일 추가' (12/7, Codex folder-add-sim ④·⑧): the rows here are buttons, not write lines, so the menu's
+  // new line opened nowhere ("이 줄 아래에 새 줄을 열지 못했습니다."). The page opens it itself: the today screen's write line
+  // (TuLineList) right under the row, its task the row's sibling (folderBelowPlan). What is written there stays in that line
+  // until the writing ends, then shows as rows in their place (the order key puts them right under the row).
+  const [below, setBelow] = useState<{ after: string; seed: { id: string; place: TuPlace }; before: string[]; seen: string[] } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const belowBox = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => addBelowTarget({
+    el: () => wrapRef.current,
+    insert(id) {
+      const row = store.getTask(id), box = wrapRef.current;
+      if (!row || row.deleted_at || row.parent_id || row.folder_id !== folder.id || store.readOnly
+        || !box?.querySelector('[data-v14-task="' + CSS.escape(id) + '"]')) return false;
+      let plan: ReturnType<typeof folderBelowPlan>;
+      try { plan = folderBelowPlan(row, store.getTasks(), store.deviceId.slice(-2)); } catch { return false; }
+      flushSync(() => setBelow({ after: id, seed: plan.seed, before: plan.before, seen: [plan.seed.id] }));
+      const field = box.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.seed.id) + '"]');
+      if (!field) { setBelow(null); return false; }
+      field.focus({ preventScroll: true }); field.setSelectionRange(0, 0); revealLine(field);
+      return true;
+    },
+  }), [store, folder.id]);
+  // A row whose task left this folder (or was deleted) takes its line along.
+  useEffect(() => { if (below && !folderTasks.some(t => t.id === below.after)) setBelow(null); }, [below, folderTasks]);
+  const belowEditing = (id: string | null) => {
+    if (id) { setBelow(b => (b && !b.seen.includes(id) ? { ...b, seen: [...b.seen, id] } : b)); return; }
+    setTimeout(() => { if (!belowBox.current?.contains(document.activeElement)) setBelow(null); }, 0);
+  };
+  function belowLine() {
+    if (!below) return null;
+    const saved = below.seen.map(id => store.getTask(id)).filter((t): t is TuTask => !!t && !t.deleted_at).sort(compareOrder).map(t => t.id);
+    const ids = saved.includes(below.seed.id) ? saved : [below.seed.id, ...saved];
+    const at = below.seed.place;
+    const group = { folder_id: at.folder_id, do_unit: at.do_unit, do_date: at.do_date, do_time: null, parent_id: null };
+    return (
+      <div ref={belowBox} data-v14-below-line={below.after}>
+        <TuLineList store={store} ids={ids} place={group} seed={below.seed} before={below.before} onEditing={belowEditing}
+          onMenu={id => taskActions?.openMenu(id, 'folder-row')} />
+      </div>
+    );
+  }
+
   function openMilestoneDatePicker(ms: V14MilestoneSummary<TuTask>) {
     if (store.readOnly) return;
     setDateInput(ms.date ?? today);
@@ -1242,12 +1289,14 @@ export function FolderV2Detail({
   }
 
   function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
+    // A task being written in the line under a row shows there, not as a row as well.
+    if (below?.seen.includes(task.id)) return null;
     const isFresh = freshMovedIds.has(task.id);
     const isDone = task.status === 'done', flag = milestoneFlag(task);
     const memoOpen = expandedPastMemos.has(task.id);
     return (
+      <Fragment key={task.id}>
       <div
-        key={task.id}
         className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '')}
         data-v14-task={task.id}
       >
@@ -1302,11 +1351,13 @@ export function FolderV2Detail({
           className={s.rowDots}
           aria-label={`${task.title} 메뉴`}
           disabled={store.readOnly}
-          onClick={() => taskActions?.openMenu(task.id)}
+          onClick={() => taskActions?.openMenu(task.id, 'folder-row')}
         >
           <V14Icon name="more" />
         </button>
       </div>
+      {below?.after === task.id && belowLine()}
+      </Fragment>
     );
   }
 
@@ -1323,7 +1374,7 @@ export function FolderV2Detail({
   const isImported = Boolean(run || (folder.source && typeof folder.source === 'object' && !Array.isArray(folder.source) && typeof folder.source.import_id === 'string'));
 
   const mainContent = (
-    <div className={s.folderWrap} data-v14-folder-detail={folder.id}>
+    <div ref={wrapRef} className={s.folderWrap} data-v14-folder-detail={folder.id}>
       {/* 폴더 머리 */}
       <header className={s.fhead}>
         <div className={s.fheadNm}>

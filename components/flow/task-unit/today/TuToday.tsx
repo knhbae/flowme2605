@@ -197,7 +197,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const ids=late.ids.filter(id=>{const row=store.getTask(id);return row && !row.deleted_at && row.do_unit==='day' && row.do_date===late.day;});
     if(ids.length)void store.commitOps(checkCommand(transferTasks(store,ids,{when:{do_unit:'day',do_date:today,do_time:null}},'move'))).catch(()=>{});
   }
-  const v4Write=useRef<((key:string)=>void)|null>(null);
+  const v4Write=useRef<((key:string,folder?:string)=>void)|null>(null);
   // Wide screens (V10-8~11): the right column's [달력 | 자세히], the month it shows, and a day picked on the calendar
   // (an empty one gets a temporary write line; once it goes away the day is no longer kept in the list).
   const [sideAsk,setSideAsk]=useState<SideView>('calendar'),[calDay,setCalDay]=useState<string|null>(null);
@@ -505,9 +505,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       const quick=app.current?.querySelector<HTMLButtonElement>('[data-journey-open] [data-journey-quick-add]');
       if(quick){quick.click();return;}
     }
+    // 12/7 (첫 사용자 "폴더에서 할 일 추가가 쉽지 않네", Codex folder-add-sim ①): the folder page (v14) has no write line of its
+    // own, so + 할 일 there writes today's line in that folder (the date stays today, as before) instead of 폴더 없음.
+    const inFolder=tab==='folders' && folderId && folders.some(f=>f.id===folderId && !f.deleted_at)?folderId:undefined;
     flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);setTopBucket(null);setPhoneView('list');
       setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
-    v4Write.current?.(blockKey('day',today));
+    v4Write.current?.(blockKey('day',today),inFolder);
   }
   const highlight=(target:DailyTarget)=>{void loadV4Parts().then(m=>m.dailyTargetKit.highlight(target),()=>{});};
   function go(target:DailyTarget){
@@ -618,6 +621,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return <button type="button" className={v4.odb} title={'밀린 일 '+overdue.total} aria-expanded={panel==='overdue'} onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}>밀린 일 <b>{overdue.total}</b></button>;
   }
   const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
+  // 12/7: a folder row's '하위 할 일 추가' opens 자세히 at its 하위 할 일 write line.
+  const subAsk=actions.subAsk && actions.subAsk.id===actions.detail?actions.subAsk.n:0;
   const fabHidden=!!activeDetail || saveOpen || actions.modal || settings || !!sheet || topMenu || !!folderMove || !!conflict || panel==='overdue';
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
   const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail);
@@ -699,7 +704,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}
-      {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]}/>}
+      {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]} subAsk={subAsk}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
@@ -794,7 +799,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
         <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'시간 칸':'달력'}</button>
         <button type="button" aria-pressed={sideNow==='detail'} disabled={!activeDetail} onClick={openSideDetail}>자세히</button></div>
-      {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
+      {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane subAsk={subAsk}/>:
         sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('calendar');}}/>:
         <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
           tasks={sideFolder?allTasks:tasks} folder={sideFolder} folderHome={sideFolder?folderHomeDay(allTasks.filter(row=>row.folder_id===sideFolder.id && !row.deleted_at && !row.parent_id),today):undefined}

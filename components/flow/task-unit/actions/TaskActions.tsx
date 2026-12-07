@@ -60,7 +60,11 @@ type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   confirm?:boolean};
 /** watch (저장 믿음 12/1, Codex FIX): the change on its way to the server; the toast says 보내는 중 until it has an answer. */
 type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null};
-type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
+/** 'folder-row': opened from a folder page row (12/7), which is not a write line: '하위 할 일 추가' goes to 자세히 there. */
+type MenuFrom='folder-row';
+type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
+  /** The 자세히 asked to start a 하위 할 일 (id, a number unique to the ask); TaskDetail's subAsk. */
+  subAsk:{id:string;n:number}|null;
   removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
   beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void;
   /** A menu, move or progress sheet is open (the today-v4 + button hides). */
@@ -119,6 +123,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
   const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const [subAsk,setSubAsk]=useState<{id:string;n:number}|null>(null),menuFrom=useRef<MenuFrom|null>(null);
+  // An ask belongs to the 자세히 it opened: another task's 자세히 (or none) drops it.
+  useEffect(()=>{setSubAsk(old=>old && old.id!==detail?null:old);},[detail]);
   const [under,setUnder]=useState<string[]|null>(null),[folderPick,setFolderPick]=useState<string|null>(null);
   // 12/4 rule A (mockup s7): the task 폴더로 만들기 asks about (the sheet comes with the preview parts).
   const [folderAsk,setFolderAsk]=useState<string|null>(null);
@@ -205,7 +212,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   function start(ids:readonly string[],mode:TransferMode='move',confirm=false){
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false,...(confirm?{confirm:true}:{})});dismiss();setError('');
   }
-  function openMenu(id:string){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;
+  function openMenu(id:string,origin?:MenuFrom){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;
+    menuFrom.current=origin??null;
     const from=[lastPress.current,document.activeElement].map(el=>el instanceof Element?el.closest<HTMLElement>('[data-tu-line]'):null)
       .find(el=>el?.dataset.tuLine===id)??null;
     setMenuAnchor(from);setMenuInPast(!!from?.closest('[data-tu-scroll="past"]'));setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
@@ -214,7 +222,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);
     if(action==='move' || action==='copy'){start([id],action);return;}
     if(action==='memo'){setMemo(id);return;}
-    if(action==='child'){setChild(id);return;}
+    if(action==='child'){if(menuFrom.current==='folder-row'){openSubWrite(id);return;}setChild(id);return;}
     if(action==='progress'){setAmount(task.percent);setProgress(id);return;}
     const h={id,at:Date.now(),opId:newOpId(),base};
     if(action==='skip'){
@@ -306,6 +314,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const id=task.id;
     flushSync(()=>setMenu(null));
     if(!insertLineBelow(id))setError('이 줄 아래에 새 줄을 열지 못했습니다.');
+  }
+  // 하위 할 일 추가 from a folder page row (12/7, Codex folder-add-sim ④): no write line is under that row, so the task's
+  // 자세히 opens with 하위 할 일 and its write line, as its '+ 하위 할 일' chip does; inside the tap (a phone keyboard comes up).
+  function openSubWrite(id:string){
+    flushSync(()=>setMenu(null));
+    flushSync(()=>{setDetail(id);setSubAsk(old=>({id,n:Math.max(Date.now(),(old?.n??0)+1)}));});
   }
   function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
   // 옮기기 v2 (PC): Ctrl (Cmd) click adds or drops a line, Shift click adds the range; never on a line being written.
@@ -415,7 +429,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // 다른 날 이어 하기 (V11-3, 정리 v1): the menu's side text; the sheet itself loads lazily from v4-parts.
   const folderNameOf=(row:{folder_id:string|null})=>row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)?.title??null:null;
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
-  return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
+  return <Context.Provider value={{openMenu,childOf,subAsk,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
     modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||flowSend),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),

@@ -11,7 +11,8 @@ import { goalKind } from '../../../lib/flow/task-unit/model/goal';
 import { newOpId } from '../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../lib/flow/task-unit/model/ops';
 import { noteAt, noteFields } from '../../../lib/flow/task-unit/model/record-extra';
-import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
+import { compareOrder } from '../../../lib/flow/task-unit/model/sort-key';
+import type { TuPlace, TuStore } from '../../../lib/flow/task-unit/model/store-port';
 import {
   applyGap as countGap, BASE_DEPTH_LIMIT, baseRefusal, isMilestone, readBase, readChecks, readDueBase, readSection,
   TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
@@ -20,6 +21,7 @@ import type { TuJson, TuJsonObject, TuOccurrence, TuRepeat, TuTask } from '../..
 import { intervalSchedule, nextOccurrence, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
 import { projectRepeats } from '../../../lib/flow/task-unit/repeat/projection';
 import { dueSoonStatus, formatV14Day, type V14DueStatus } from './due-status';
+import { belowPlan } from './line/split-merge';
 
 export { dueSoonStatus, formatV14Day, type V14DueStatus };
 const WEEKDAYS_KO = '월화수목금토일';
@@ -1136,9 +1138,10 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
 ): { pastFold: V14PastFoldSummary<T>; groups: V14FolderDateGroup<T, R>[] } {
   const live = folderTasks.filter(t => !t.deleted_at && !t.parent_id && !isTaskMilestone(t));
   const byId = new Map(folderTasks.filter(t => !t.deleted_at && !t.parent_id).map(t => [t.id, t]));
+  // 12/7 (Codex folder-add-sim ⑧): within one day the saved order key decides, so a reload (another read order) shows the same list.
   const doneTasks = live
     .filter(t => t.status === 'done')
-    .sort((a, b) => (a.done_on ?? a.do_date ?? '').localeCompare(b.done_on ?? b.do_date ?? ''));
+    .sort((a, b) => (a.done_on ?? a.do_date ?? '').localeCompare(b.done_on ?? b.do_date ?? '') || compareOrder(a, b));
   const openTasks = live.filter(t => t.status === 'open');
   const activeRepeats = folderRepeats.filter(r => !r.deleted_at && !r.stopped_on);
 
@@ -1252,14 +1255,31 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
   }
 
   const groups = [...bucketMap.values()].sort((a, b) => a.key.localeCompare(b.key));
+  // 12/7 (Codex folder-add-sim ⑧): the same date (or 날짜 없음) is ordered by the saved order key, not by the order the rows were
+  // read in (it changed on reload). Tasks still come before repeats of that date; repeats keep their order.
   for (const g of groups) {
-    g.items.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31'));
+    g.items.sort((a, b) => (a.date ?? '9999-12-31').localeCompare(b.date ?? '9999-12-31')
+      || (a.kind === 'task' ? (b.kind === 'task' ? compareOrder(a.task, b.task) : -1) : b.kind === 'task' ? 1 : 0));
   }
 
   return {
     pastFold: { count: doneTasks.length, subtitle, tasks: doneTasks },
     groups,
   };
+}
+
+/**
+ * 폴더 화면 '아래에 할 일 추가' (12/7, Codex folder-add-sim ④·⑧): the line opened under a folder row is the sibling the today
+ * screen opens there (line/split-merge belowPlan: same folder, day or period and level, no time or 마감), its order key between
+ * that row and the next task of the same place. Nothing is written for the tasks already there: when the next one shares the
+ * row's key (no room between), the new line goes after it instead of renumbering it. `before`: that place's tasks after the
+ * row, so a line made by Enter under the new one stays before them as well.
+ */
+export function folderBelowPlan(row: TuTask, tasks: readonly TuTask[], suffix: string): { seed: { id: string; place: TuPlace }; before: string[] } {
+  const peers = tasks.filter(t => !t.deleted_at && t.id !== row.id && t.parent_id === row.parent_id && t.folder_id === row.folder_id
+    && t.do_unit === row.do_unit && t.do_date === row.do_date && compareOrder(t, row) > 0).sort(compareOrder);
+  const { draft } = belowPlan(row, peers, suffix);
+  return { seed: { id: draft.id, place: draft.place }, before: peers.map(t => t.id) };
 }
 
 export type PastDoneNoteStore = Pick<TuStore, 'getRecordNotes' | 'getDayRecords'> &
