@@ -64,15 +64,43 @@ export function allowedPushEndpoint(endpoint: string): boolean {
   try { const url = new URL(endpoint); return url.protocol === 'https:' && !url.port && !url.username && !url.password && PUSH_HOSTS.test(url.hostname); }
   catch { return false; }
 }
-export type PushResult = { endpoint: string; status: number; gone: boolean };
+export type PushResult = { endpoint: string; status: number; gone: boolean; retryAfter?: string | null };
+/**
+ * 시각 알림 1단계 (RFC 8030 §5.2–5.3): TTL and Urgency per kind. Default: the 11/23 morning send (4 hours, normal).
+ * timeoutMs aborts a push service that does not answer; the caller counts that as "unknown" (it may have been accepted).
+ */
+export type SendOptions = { ttl?: number; urgency?: 'very-low' | 'low' | 'normal' | 'high'; timeoutMs?: number };
 /** Sends one message. 404/410 mean the subscription is gone and should be deleted. Unknown hosts are never contacted. */
-export async function sendPush(sub: PushSubscriptionKeys, message: unknown, keys: VapidKeys, fetcher: typeof fetch = fetch): Promise<PushResult> {
+export async function sendPush(sub: PushSubscriptionKeys, message: unknown, keys: VapidKeys, fetcher: typeof fetch = fetch,
+  options: SendOptions = {}): Promise<PushResult> {
   if (!allowedPushEndpoint(sub.endpoint)) throw new RangeError('endpoint');
   const url = new URL(sub.endpoint);
   const body = await encryptPayload(sub, enc.encode(JSON.stringify(message)));
+  const ttl = Math.max(0, Math.min(4 * 3600, Math.floor(options.ttl ?? 4 * 3600)));
   const response = await fetcher(url.href, { method: 'POST', redirect: 'error', headers: {
     Authorization: await vapidAuthorization(url.href, keys), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
-    TTL: String(4 * 3600), Urgency: 'normal' }, body });
+    TTL: String(ttl), Urgency: options.urgency ?? 'normal' }, body,
+    ...(options.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : {}) });
   await response.body?.cancel();
-  return { endpoint: sub.endpoint, status: response.status, gone: response.status === 404 || response.status === 410 };
+  return { endpoint: sub.endpoint, status: response.status, gone: response.status === 404 || response.status === 410,
+    retryAfter: response.headers.get('retry-after') };
+}
+
+/** Seconds a Retry-After header asks for (delta-seconds or an HTTP date); null when absent or unreadable. */
+export function retrySeconds(value: string | null | undefined, now = Date.now()): number | null {
+  if (!value) return null;
+  if (/^\d+$/.test(value.trim())) return Number(value.trim());
+  const at = Date.parse(value);
+  return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - now) / 1000));
+}
+export type PushOutcome = 'accepted' | 'gone' | 'retry' | 'failed' | 'unknown';
+/**
+ * How a ledger row is closed (flowme_tu_alarm_finish_v1): 2xx accepted, 404/410 gone, 429 with Retry-After ≤ 30 s while
+ * the notice is still valid: retry once, other refusals failed, 5xx unknown (it may have been taken: never sent twice).
+ */
+export function pushOutcome(status: number, retryAfter: string | null | undefined, now = Date.now(), expiresAt = Infinity): PushOutcome {
+  if (status >= 200 && status < 300) return 'accepted';
+  if (status === 404 || status === 410) return 'gone';
+  if (status === 429) { const wait = retrySeconds(retryAfter, now); return wait !== null && wait <= 30 && now + wait * 1000 < expiresAt ? 'retry' : 'failed'; }
+  return status >= 500 ? 'unknown' : 'failed';
 }

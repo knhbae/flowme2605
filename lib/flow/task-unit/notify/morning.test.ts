@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import { koreaDay, morningText, quietHour, type MorningDay } from '../../../../supabase/functions/_shared/morning/summary.ts';
 import { allowedPushEndpoint, b64url, encryptPayload, fromB64url, PUSH_HOSTS, sendPush, vapidAuthorization } from '../../../../supabase/functions/_shared/morning/webpush.ts';
 import { PUSH_HOSTS as APP_PUSH_HOSTS } from '../server/push-handler';
+// 시각 알림 1단계 (12/7): the same two Edge modules, without the extension (the lines above keep their baseline errors).
+import { alarmScope as edgeScope, alarmUrl as edgeUrl, ledgerMessage, testMessage, timedText } from '../../../../supabase/functions/_shared/morning/summary';
+import { pushOutcome, retrySeconds } from '../../../../supabase/functions/_shared/morning/webpush';
+import { alarmScope, alarmUrl } from '../compute/alarm-plan';
+import { alarmArrival } from '../alpha-routes';
 
 const day = (o: Partial<MorningDay>): MorningDay => ({ total: 0, due: 0, overdue: 0, firstDue: null, firstTimed: null, titles: [], ...o });
 
@@ -83,4 +88,87 @@ test('VAPID authorization is an ES256 JWT for the push service origin that verif
   const claims = JSON.parse(new TextDecoder().decode(fromB64url(m[2])));
   assert.deepEqual([claims.aud, claims.sub, claims.exp], ['https://fcm.googleapis.com', 'mailto:ops@example.invalid', Date.UTC(2026, 10, 23) / 1000 + 12 * 3600]);
   assert.ok(await subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pair.publicKey, fromB64url(m[3]), new TextEncoder().encode(m[1] + '.' + m[2])));
+});
+
+// ---- 시각 알림 1단계 (12/7)
+const owner = '00000000-0000-4000-8000-0000000000a1';
+test('the Edge copy of the scope and the link is the app\'s, and the app reads the link back', () => {
+  for (const o of [owner, '00000000-0000-4000-8000-0000000000a2', 'x']) assert.equal(edgeScope(o), alarmScope(o));
+  assert.match(alarmScope(owner), /^[0-9a-f]{8}$/);
+  assert.ok(!alarmScope(owner).includes(owner.slice(-8)), 'never the id itself');
+  for (const [kind, id, day] of [['task', 't-1', '2026-12-07'], ['repeat', 'r_9.x:1', '2026-12-31']] as const) {
+    const url = edgeUrl(owner, kind, id, day);
+    assert.equal(url, alarmUrl(owner, kind, id, day));
+    assert.deepEqual(alarmArrival(new URL(url, 'https://a.example').searchParams), { from: 'timed', kind, id, day, scope: alarmScope(owner) });
+  }
+});
+
+test('시작 전 알림 says the time and title, and how soon it starts', () => {
+  assert.deepEqual(timedText({ title: '치과 예약', time: '14:00:00', lead: 10 }), { title: '14:00 치과 예약', body: '10분 뒤 시작해요' });
+  assert.equal(timedText({ title: 'a', time: '09:00', lead: 60 }).body, '1시간 뒤 시작해요');
+  assert.equal(timedText({ title: 'a', time: '09:00', lead: 90 }).body, '1시간 30분 뒤 시작해요');
+  assert.equal(timedText({ title: 'a', time: '09:00', lead: 0 }).body, '지금 시작해요', 'an older 0-minute setting');
+  assert.equal(timedText({ title: '', time: '09:00', lead: 5 }).title, '09:00 제목 없음');
+  assert.ok(timedText({ title: '가'.repeat(80), time: '09:00', lead: 5 }).title.length <= 6 + 41);
+});
+
+test('each push has its own tag and event id: two 14:00 tasks stay two notices, a retried delivery is the same one', () => {
+  const row = (o: Record<string, unknown>) => ({ kind: 'task', item: 't-1', day: '2026-12-07', startMin: 840, owner, content: { title: '치과 예약', time: '14:00', lead: 10 }, ...o });
+  const a = ledgerMessage(row({}))!, b = ledgerMessage(row({ item: 't-2', content: { title: '약 먹기', time: '14:00', lead: 10 } }))!;
+  const scope = alarmScope(owner);
+  assert.equal(a.kind, 'timed');
+  assert.match(a.tag, new RegExp('^task:task-' + scope + '-[0-9a-f]{8}:2026-12-07T14:00$'));
+  assert.notEqual(a.tag, b.tag);
+  assert.equal(a.eventId, ledgerMessage(row({}))!.eventId, 'stable for the same row');
+  assert.equal(a.url, alarmUrl(owner, 'task', 't-1', '2026-12-07'));
+  // A repeat and a task with the same id are different notices; a moved start (16:00) is a new one.
+  assert.notEqual(ledgerMessage(row({ kind: 'repeat' }))!.tag, a.tag);
+  assert.notEqual(ledgerMessage(row({ startMin: 960, content: { title: '치과 예약', time: '16:00', lead: 10 } }))!.eventId, a.eventId);
+  assert.ok(!a.tag.includes('t-1') && !a.eventId.includes(owner), 'no raw id or account in the tag');
+  const morning = ledgerMessage({ kind: 'morning', item: '', day: '2026-12-07', startMin: -1, owner, content: { total: 2, due: 0, overdue: 0, firstDue: null, firstTimed: null, titles: ['a', 'b'] } })!;
+  assert.deepEqual([morning.kind, morning.tag, morning.url], ['morning', 'morning:' + scope + ':2026-12-07', '/alpha?from=morning']);
+  assert.equal(ledgerMessage({ kind: 'morning', item: '', day: '2026-12-07', startMin: -1, owner, content: { total: 0, due: 0 } }), null, 'nothing to say');
+  assert.equal(ledgerMessage(row({ kind: 'folder' })), null);
+  const t = testMessage('0f8c2a1e-5b7d-4c3e-9a10-123456789abc');
+  assert.deepEqual([t.kind, t.title, t.body, t.url, t.tag], ['test', 'FlowMe 알림이 잘 와요', '이 팝업이 뜨면 준비 끝이에요', '/alpha?from=push-test', 'test:0f8c2a1e-5b7d-4c3e-9a10-123456789abc']);
+});
+
+test('work that fell in 알리지 않는 시간 joins the next morning summary', () => {
+  assert.deepEqual(morningText(day({ quietExtra: 2, firstQuiet: '약 먹기' })), { title: '알리지 않는 시간에 있던 할 일 2개', body: '약 먹기 외 1개' });
+  assert.deepEqual(morningText(day({ quietExtra: 1, firstQuiet: '약 먹기' })), { title: '알리지 않는 시간에 있던 할 일 1개', body: '약 먹기' });
+  assert.deepEqual(morningText(day({ total: 2, titles: ['장보기', '회의'], quietExtra: 1, firstQuiet: '약 먹기' })),
+    { title: '오늘 할 일 2개', body: '오늘: 장보기, 회의\n알리지 않는 시간에 있던 할 일 1개도 있어요' });
+  // The 11/23 claim has no quiet fields: as before.
+  assert.deepEqual(morningText(day({ total: 2, titles: ['장보기', '회의'] })), { title: '오늘 할 일 2개', body: '오늘: 장보기, 회의' });
+});
+
+test('how a push service answer closes the ledger row: accepted, gone, one short retry, failed, unknown', () => {
+  const now = Date.UTC(2026, 11, 7, 5, 0, 0);
+  assert.equal(pushOutcome(201, null, now), 'accepted');
+  assert.equal(pushOutcome(404, null, now), 'gone');
+  assert.equal(pushOutcome(410, null, now), 'gone');
+  assert.equal(pushOutcome(429, '30', now, now + 120_000), 'retry');
+  assert.equal(pushOutcome(429, '31', now, now + 120_000), 'failed', 'longer than 30 s: this notice ends');
+  assert.equal(pushOutcome(429, '20', now, now + 10_000), 'failed', 'it would arrive after its deadline');
+  assert.equal(pushOutcome(429, null, now), 'failed');
+  assert.equal(pushOutcome(429, new Date(now + 10_000).toUTCString(), now, now + 120_000), 'retry');
+  assert.equal(pushOutcome(500, null, now), 'unknown', 'it may have been taken: never sent twice');
+  assert.equal(pushOutcome(503, '5', now), 'unknown');
+  assert.equal(pushOutcome(400, null, now), 'failed');
+  assert.equal(pushOutcome(413, null, now), 'failed');
+  assert.deepEqual([retrySeconds('12'), retrySeconds(null), retrySeconds('soon')], [12, null, null]);
+});
+
+test('sendPush gives the 시작 전 TTL and Urgency, and reads Retry-After', async () => {
+  const subtle = globalThis.crypto.subtle;
+  const ua = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+  const vapid = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']) as CryptoKeyPair;
+  const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', p256dh: b64url(new Uint8Array(await subtle.exportKey('raw', ua.publicKey))), auth: b64url(globalThis.crypto.getRandomValues(new Uint8Array(16))) };
+  const keys = { publicKey: b64url(new Uint8Array(await subtle.exportKey('raw', vapid.publicKey))), privateKey: (await subtle.exportKey('jwk', vapid.privateKey)).d!, subject: 'mailto:ops@example.invalid' };
+  const seen: Headers[] = [];
+  const fetcher = (async (_u: string, init: RequestInit) => { seen.push(new Headers(init.headers)); return new Response(null, { status: 429, headers: { 'retry-after': '7' } }); }) as unknown as typeof fetch;
+  const result = await sendPush(sub, { title: 'x' }, keys, fetcher, { ttl: 540.9, urgency: 'high', timeoutMs: 8000 });
+  assert.deepEqual([seen[0].get('ttl'), seen[0].get('urgency'), result.status, result.retryAfter, result.gone], ['540', 'high', 429, '7', false]);
+  await sendPush(sub, { title: 'x' }, keys, fetcher);
+  assert.deepEqual([seen[1].get('ttl'), seen[1].get('urgency')], [String(4 * 3600), 'normal'], 'the morning send as before');
 });

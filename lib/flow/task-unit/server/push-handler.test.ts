@@ -23,6 +23,29 @@ test('push requests and subscriptions are checked before anything is saved', () 
   assert.ok(!validSubscription({ ...sub, extra: 1 }));
   assert.ok(validPushRequest({ kind: 'state' }) && validPushRequest({ kind: 'remove', endpoint: sub.endpoint }) && validPushRequest({ kind: 'test' }));
   assert.ok(!validPushRequest({ kind: 'test', endpoint: sub.endpoint }) && !validPushRequest({ kind: 'set' }) && !validPushRequest({ kind: 'other' }));
+  // 시각 알림 1단계: the device test carries its request id; the consent names its device.
+  assert.ok(validPushRequest({ kind: 'test', endpoint: sub.endpoint, requestId: '0f8c2a1e-5b7d-4c3e-9a10-123456789abc' }));
+  for (const bad of ['short', 'has space here', 'x'.repeat(65), 'semi;colon1'])
+    assert.ok(!validPushRequest({ kind: 'test', endpoint: sub.endpoint, requestId: bad }), bad);
+  assert.ok(!validPushRequest({ kind: 'test', requestId: 'abcdefgh1' }));
+  assert.ok(validPushRequest({ kind: 'enable-timed', endpoint: sub.endpoint }));
+  assert.ok(!validPushRequest({ kind: 'enable-timed' }) && !validPushRequest({ kind: 'enable-timed', endpoint: 'http://x.example/1' }));
+});
+
+test('시각 알림 1단계: a device switched on takes 시각 알림 too; an older device says yes with enable-timed', async () => {
+  memoryPush().subs.clear(); memoryPush().timed?.clear();
+  const db = backend(), handle = createTuPushHandler(env, fetch, db);
+  const value = async (body: unknown) => ((await (await handle(post(preview, body))).json()) as { value: { on: boolean; timedDevice?: boolean } }).value;
+  assert.deepEqual(await value({ kind: 'set', subscription: sub }), { on: true, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: true });
+  // A device registered before 20261207120000 (morning only).
+  memoryPush().timed!.delete(sub.endpoint);
+  assert.equal((await value({ kind: 'state', endpoint: sub.endpoint })).timedDevice, false);
+  assert.equal((await value({ kind: 'enable-timed', endpoint: sub.endpoint })).timedDevice, true);
+  assert.equal((await value({ kind: 'state', endpoint: sub.endpoint })).timedDevice, true);
+  // Off: neither, and enable-timed cannot bring back a device that is not there.
+  await value({ kind: 'remove', endpoint: sub.endpoint });
+  assert.deepEqual(await value({ kind: 'enable-timed', endpoint: sub.endpoint }), { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: false });
+  assert.equal(memoryPush().timed!.has(sub.endpoint), false);
 });
 
 test('the morning switch saves and removes this browser\'s subscription (preview accounts only)', async () => {
@@ -30,10 +53,16 @@ test('the morning switch saves and removes this browser\'s subscription (preview
   const db = backend(), handle = createTuPushHandler(env, fetch, db);
   const json = async (r: Response) => ({ status: r.status, body: r.status === 404 ? null : await r.json() });
   assert.deepEqual(await json(await handle(post(preview, { kind: 'state' }))), { status: 200, body: { ok: true, value: { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY } } });
-  assert.equal((await json(await handle(post(preview, { kind: 'test' })))).body.reason, 'no-subscription');
+  const test = { kind: 'test', endpoint: sub.endpoint, requestId: 'req-0001-abcd' };
+  assert.equal((await json(await handle(post(preview, test)))).body.reason, 'no-subscription');
   assert.equal((await json(await handle(post(preview, { kind: 'set', subscription: sub })))).body.value.on, true);
   assert.equal((await json(await handle(post(preview, { kind: 'state', endpoint: sub.endpoint })))).body.value.on, true);
-  assert.equal((await json(await handle(post(preview, { kind: 'test' })))).body.value.sent, 1);
+  assert.equal((await json(await handle(post(preview, test)))).body.value.sent, 1);
+  // 시각 알림 1단계: the test and switching off need this device (an old app's account-wide forms are refused, not run).
+  assert.equal((await json(await handle(post(preview, { kind: 'test' })))).body.reason, 'device-required');
+  assert.equal((await json(await handle(post(preview, { kind: 'remove' })))).body.reason, 'device-required');
+  assert.equal(memoryPush().subs.get(preview)?.size, 1, 'the endpoint-less remove did not clear every device');
+  assert.equal(memoryPush().tests.at(-1)?.requestId, 'req-0001-abcd');
   assert.equal((await json(await handle(post(preview, { kind: 'remove', endpoint: sub.endpoint })))).body.value.on, false);
   assert.equal(memoryPush().subs.get(preview)?.size, 0);
   // Without the preview flag the endpoint does not exist for that account.
