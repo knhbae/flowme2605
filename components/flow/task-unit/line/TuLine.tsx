@@ -17,6 +17,8 @@ import { useLineKeys } from './use-line-keys';
 import { snack, usePreview, v4Part } from '../today/preview-context';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { parentDoneSnack } from '../actions/parent-done-snack';
+import { subDoneSnack } from '../today/sub-finish';
+import { smallPercent } from '../../../../lib/flow/task-unit/model/record-extra';
 import { flushSync } from 'react-dom';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
@@ -33,9 +35,10 @@ import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 // v1.4 마감 칩: the line checks the day only; the chip and its words load with the lazy parts (G-02).
 const LineDueChip = v4Part('LineDueChip');
 
-/** 기록 종류 v3: a task with a goal, or an older one with a percent (not a plain 100% done), records a number. */
+/** 기록 종류 v3: a task with a goal records a number. 다음 묶음 C (12/7): an older percent without a goal no longer does —
+ * its circle ends it, and the percent stays small on the line (smallPercent). */
 export const recordTask = (row: Pick<TuTask, 'own_values' | 'percent' | 'status'>) => row.status !== 'skipped' &&
-  (!!(row.own_values as {goal?: unknown} | null)?.goal || (row.percent > 0 && !(row.status === 'done' && row.percent === 100)));
+  !!(row.own_values as {goal?: unknown} | null)?.goal;
 /** The line whose edit ended last, and when (today-v4: a … menu opened from a line being written). */
 export const lastEditEnd = { id: '', at: 0 };
 /**
@@ -309,6 +312,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{timeText}</button> : null;
   const tagged=!!tag && !!row && !props.parent_id;
+  // 다음 묶음 C: a percent recorded without a goal (the record window, or an older task) shows small after the time ('· 40%').
+  const pctSmall=preview ? smallPercent(row) : null;
+  const pctNote=pctSmall!==null ? <span data-v4-line-pct="">{timeButton ? ' · ' : ''}{pctSmall}%</span> : null;
   const status=preview && row ? rowEndStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   // v1.4 '오늘 마감' / '곧 마감 · N일 남음' (due-status dueSoonStatus): due today or within DUE_SOON_DAYS. v14Today is set
   // only when due_date is a date.
@@ -325,10 +331,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // P2: an 이정표 shows its flag and no 끝냄 (model/task-base milestoneFlag); a done one (older data) can still be reopened.
   const mark = milestoneFlag(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
-    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday(), sub = !!row.parent_id;
-          // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead.
-          void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack(parentDoneSnack(store, id, title, done, { text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined,
-            ...(done ? { finish: sub ? { quiet: true } as const : { taskId: id, day } } : {}) })); }); }}>
+    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
+          // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead
+          // (다음 묶음 C①: a 하위 할 일 too; its last one asks to end the task above).
+          void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack(subDoneSnack(store, id, done, parentDoneSnack(store, id, title, done, { text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined,
+            ...(done ? { finish: { taskId: id, day } } : {}) }))); }); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
@@ -353,13 +360,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton || tagged ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
+    <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton || tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}
       data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
       {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
-      {preview ? <div className={v4.titleCol + (timeButton || tagged ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
-        {(timeButton || tagged) && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}{tagged && <span data-v4-folder-tag="">{timeButton ? ' · ' : ''}{tag}</span>}</div>}
+      {preview ? <div className={v4.titleCol + (timeButton || tagged || pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
+        {(timeButton || tagged || pctNote) && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}{pctNote}{tagged && <span data-v4-folder-tag="">{timeButton || pctNote ? ' · ' : ''}{tag}</span>}</div>}
         {titleField}
         {donePending && <div className={v4.donePending} data-tu-done-pending={donePending}><i className={v4.donePendingDot} aria-hidden="true" />{donePending === 'sending' ? '저장하는 중…' : '연결되면 저장돼요'}</div>}
       </div> : titleField}

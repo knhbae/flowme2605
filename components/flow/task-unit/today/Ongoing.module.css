@@ -108,3 +108,14 @@
 .pcCaret { margin-inline-start: auto; padding-inline-start: 4px; flex: none; font-size: 13px; color: var(--v4-ink3); white-space: nowrap; }
 .pcBarOpen .pcCaret { color: var(--v4-accd); font-weight: 600; }
 .pcPanel { padding: 0 4px 4px 0; border-top: 1px solid var(--v4-line); }
+/* 다음 묶음 D① · E: ⌄ (하위 펼치기) and ⋯ (메뉴) apart on the right; a row without 하위 keeps the ⌄ place empty. */
+.tail { display: flex; align-items: center; }
+.fold, .dots { display: grid; place-items: center; width: 40px; min-width: 40px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; font-size: 18px; line-height: 1; color: var(--v4-more, var(--v4-ink2)); }
+.fold:hover, .fold:focus-visible, .dots:hover, .dots:focus-visible { background: var(--v4-press); }
+.fold[aria-expanded='true'] { color: var(--v4-ink); }
+.foldGap { width: 40px; }
+/* E②: opening scrolls the list so its last 하위 clears the + button. */
+.subList { scroll-margin-bottom: 96px; }
+/* E③: one quiet grey line at the end of the open list. */
+.big { margin: 0; padding: 4px 16px 8px 44px; font-size: 13px; line-height: 20px; color: var(--v4-ink3); }
+.big button { min-height: 32px; padding: 0 2px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--v4-accd); text-decoration: underline; text-underline-offset: 3px; }

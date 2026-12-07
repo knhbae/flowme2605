@@ -45,3 +45,7 @@
 .tm[data-paused] { animation-play-state: paused; }
 @keyframes finishShrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .bar { animation: none; } .tm { animation: none; opacity: .35; } }
+/* next batch C1 / C4: a subtask's bar names the task above ("... 기록에 남아요"); its last one asks to end that task too. */
+.above { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 0.8125rem; color: var(--v4-toast-sub, #d7dce5); }
+.aboveGo { margin-left: auto; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-toast-btn-bg, #82aaff); color: var(--v4-toast-btn-ink, #0b1020);
+  font: inherit; font-size: 0.8125rem; font-weight: 700; white-space: nowrap; }

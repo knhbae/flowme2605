@@ -131,8 +131,9 @@ test('first load: TuApp\'s static path never reaches the bar or its rules (lazy 
 test('wiring: which checks carry `finish`, and the bar takes the notice\'s place in D4Snackbar', () => {
   const root = path.resolve(__dirname, '../../../..');
   const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
-  assert.match(src('components/flow/task-unit/line/TuLine.tsx'), /finish: sub \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
-  assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /finish:sub\?\{quiet:true\} as const:\{taskId:id,day\}/);
+  // 다음 묶음 C①: a 하위 할 일's check asks too (sub-finish-ui.test.ts).
+  assert.match(src('components/flow/task-unit/line/TuLine.tsx'), /finish: \{ taskId: id, day \}/);
+  assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /finish:\{taskId:id,day\}/);
   assert.match(src('components/flow/task-unit/today/PcTimePanel.tsx'), /finish: task\.parent_id \? \{ quiet: true \} as const : \{ taskId, day: today \}/);
   assert.match(src('components/flow/task-unit/today/OngoingSection.tsx'), /undo: 'last', finish: \{ taskId: t\.id, day: today \}/);
   assert.match(src('components/flow/task-unit/repeat/RepeatRowV4.tsx'), /finish: \{ quiet: true \} as const/);

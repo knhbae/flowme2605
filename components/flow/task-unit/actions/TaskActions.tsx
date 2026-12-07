@@ -35,6 +35,7 @@ import { dropTarget, listenGestures } from './gestures';
 import { deleteWithSubsText, liveSubCount, openSubIds } from '../../../../lib/flow/task-unit/actions/parent-done';
 import { deleteTaskConfirmText, followersOf } from '../../../../lib/flow/task-unit/model/task-after';
 import { parentDoneSnack, SWIPE_DONE_TEXT, swipeDoneSnack } from './parent-done-snack';
+import { subDoneSnack } from '../today/sub-finish';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { ownSubsLeft, readDragId, staysNote } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import type { MoveV2Kit } from './move-v2-drag';
@@ -76,6 +77,8 @@ type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;mem
   toFolder:(id:string,folderId:string|null)=>void;
   /** 묶음 5 (하는 중 메뉴): the menu's date chips, 폴더 바꾸기 and 다른 할 일 아래로 for a task shown outside the list. */
   moveWhen:(id:string,quick:QuickWhen)=>void;pickFolder:(id:string)=>void;
+  /** 다음 묶음 E③: the 하는 중 nudge '폴더로 옮기기' asks as the menu's 폴더로 만들기 does. */
+  folderConvert?:(id:string)=>void;
   /** 다른 할 일 아래로 from anywhere (the menu, 자세히): the 결정 #7 notice for a task with subtasks, else the pick sheet. */
   moveUnder:(id:string)=>void;
   /** F6 할 일에서 Flow 보내기: the 하위 할 일 that would become steps (0: not offered — no 하위 할 일, a 하위 할 일 itself, a
@@ -290,8 +293,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='detail'){if(task){setMenu(null);setDetail(task.id);}return;}
     if(action==='flowSend'){if(task)sendFlow(task.id);return;}
     if(action==='continue'){if(task){setMenu(null);setContinuing(task.id);}return;}
-    // 기록 바꾸기: the record sheet for a goal or 진행률 task; a check task opens 자세히, where its record kind is chosen.
-    if(action==='progress'){if(task && !store.readOnly){setMenu(null);if(recordTask(task))setRecord(task.id);else setDetail(task.id);}return;}
+    // 기록하기 (다음 묶음 C②): the record window for any task — a check task writes a percent or a line there too; a 하위 할 일
+    // opens the window of the task above with it chosen (RecordSheetFor).
+    if(action==='progress'){if(task && !store.readOnly){setMenu(null);setRecord(task.id);}return;}
     if(action==='notify' && task && !(task.do_time && !task.parent_id)){
       const id=task.id;setMenu(null);
       setHint({text:'시간을 정한 일만 알림을 받을 수 있어요',label:'시간 정하기',run:()=>{setHint(null);start([id],'move');}});return;
@@ -302,9 +306,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const title=task.title,id=task.id;
     // 기록 종류 v3: 끝냄 on a goal or 진행률 task is the ring (fills to the goal and ends; an ended one reopens with its number).
     if(preview && recordTask(task)){void import('../today/record/RecordSlots').then(m=>m.ringTask(store,id),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));return;}
-    const day=localToday(),sub=!!task.parent_id;
-    void store.setDone(task.id,done,day).then(()=>preview?snack(parentDoneSnack(store,id,title,done,{text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
-      ...(done?{finish:sub?{quiet:true} as const:{taskId:id,day}}:{})})):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.',watch:startSendWatch(store,[id])}),
+    const day=localToday();
+    // 다음 묶음 C①: a 하위 할 일 gets the 끝내기 막대 too (its last one asks to end the task above).
+    void store.setDone(task.id,done,day).then(()=>preview?snack(subDoneSnack(store,id,done,parentDoneSnack(store,id,title,done,{text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
+      ...(done?{finish:{taskId:id,day}}:{})}))):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.',watch:startSendWatch(store,[id])}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
   // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so
@@ -436,7 +441,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>{void run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
-    moveWhen,moveUnder,flowSendCount,sendFlow,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted}}>
+    moveWhen,moveUnder,flowSendCount,sendFlow,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
+    folderConvert:id=>{const t=store.getTask(id);if(!t || t.deleted_at || store.readOnly)return;setMenu(null);
+      if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,t),'폴더로 만들었습니다.');}}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
       data-tu-picking={transfer?.direct || undefined} data-tu-move-v2={preview || undefined}
       onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>

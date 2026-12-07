@@ -181,7 +181,8 @@ export function ttFinish(store: TuStore, s: TtSubject, today: string): TtResult 
     const res = taskFinishOps(task, store.getDayRecords(task.id), today);
     if (!res.ops.length) return { ok: false };
     return { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, redoDone: res.check ? task.id : undefined,
-      finish: task.parent_id ? { quiet: true } : { taskId: task.id, day: today } };
+      // 다음 묶음 C①: a 하위 할 일's block ends with the same 끝내기 막대 as any task.
+      finish: { taskId: task.id, day: today } };
   }
   const repeat = repeatOf(store, s.repeat.id);
   if (!repeat || repeat.deleted_at) return { ok: false };

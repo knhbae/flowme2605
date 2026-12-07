@@ -1,0 +1,83 @@
+// 기록 한곳 (next batch 12/8 D): the record window saves every change of one opening as separate record commands (each its
+// own undo entry, like the old sheet) and one notice undoes them all. undoGroup takes them back in one local transaction,
+// newest first, or takes back nothing when one of them can no longer be undone.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { recordNoteOp, taskPercentOps } from '../../../../components/flow/task-unit/today/record/record-model';
+import { newOpId, newTaskId } from '../model/ids';
+import type { TuOp } from '../model/ops';
+import type { TuOpenValue } from '../model/wire';
+import { TuMemoryBackend } from '../server/memory-backend';
+import { createTuStore } from './create-store';
+import { memoryDatabase } from './idb';
+
+const owner = 'synthetic-undo-group';
+const TODAY = '2026-12-08';
+const now = Date.UTC(2026, 11, 8, 3);
+const open: TuOpenValue = { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
+
+async function start() {
+  const server = new TuMemoryBackend([owner], () => now);
+  const data = new Map<string, string>();
+  const store = await createTuStore({ owner, open, database: memoryDatabase({ durable: true }), tabs: {},
+    storage: { getItem: k => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); }, removeItem: k => { data.delete(k); } },
+    transport: async req => server.handle(owner, req), autoSync: false, now: () => now, online: () => true, wait: async () => {} });
+  const id = newTaskId();
+  await store.putTask(id, { do_unit: 'day', do_date: TODAY, do_time: null, folder_id: null, parent_id: null, sort_key: 'K', title: '발표 준비' });
+  await store.flush();
+  const serverNote = () => server.inspectBackup(owner).rows.recordNotes?.find(r => r.target_id === id && r.day === TODAY && !r.deleted_at)?.fields;
+  const serverTask = () => server.inspectBackup(owner).rows.tasks.find(r => r.id === id)!;
+  return { store, id, serverNote, serverTask };
+}
+type Started = Awaited<ReturnType<typeof start>>;
+
+/** 60% and a one-line note, saved as two record commands (the record window's 완료). */
+async function saveWindow({ store, id }: Started) {
+  const task = store.getTask(id)!;
+  const view = { mode: 'pct' as const, goal: null, amount: 0, period: 'task' as const, done: false };
+  const value = taskPercentOps(task, view, { amount: 60, done: false }, TODAY);
+  const note = recordNoteOp('task', id, TODAY, store.getSavedNote('task', id, TODAY).expected, { note: '목차까지' })!;
+  await store.commitRecordCommands([value, [note]]);
+  return [{ firstOpId: value[0].opId }, { firstOpId: note.opId }];
+}
+
+test('undoGroup takes back every change of one record window opening, here and on the server', async () => {
+  const w = await start();
+  try {
+    const targets = await saveWindow(w);
+    await w.store.flush();
+    assert.equal(w.store.getTask(w.id)!.percent, 60);
+    assert.deepEqual(w.serverNote(), { note: '목차까지' });
+    assert.ok(targets.every(t => w.store.canUndoCommand(t)));
+    await w.store.undoGroup!(targets);
+    assert.equal(w.store.getTask(w.id)!.percent, 0, 'the percent goes back at once');
+    await w.store.flush(); await w.store.flush();
+    // A line's undo is decided by the server (note.undo); this device reads it back with the reply.
+    assert.equal(w.store.getSavedNote('task', w.id, TODAY).text, '');
+    assert.equal(w.serverTask().percent, 0);
+    assert.equal(w.serverNote(), undefined);
+    assert.ok(targets.every(t => !w.store.canUndoCommand(t)), 'both entries left the undo history');
+  } finally { w.store.close(); }
+});
+
+test('undoGroup takes back nothing when one change was overwritten since (a later record on the same task)', async () => {
+  const w = await start();
+  try {
+    const targets = await saveWindow(w);
+    await w.store.flush();
+    const later: TuOp = { id: w.id, opId: newOpId(), at: now, kind: 'record.put', base: w.store.getTask(w.id)!.seq, day: TODAY, percent: 80 } as TuOp;
+    await w.store.commitOps([later]);
+    await assert.rejects(() => w.store.undoGroup!(targets));
+    assert.equal(w.store.getTask(w.id)!.percent, 80, 'the later record stays');
+    assert.equal(w.store.getSavedNote('task', w.id, TODAY).text, '목차까지', 'the line is not taken back alone');
+    assert.ok(w.store.canUndoCommand(targets[1]), 'its undo entry is still there');
+  } finally { w.store.close(); }
+});
+
+test('undoGroup with no targets changes nothing', async () => {
+  const w = await start();
+  try {
+    await w.store.undoGroup!([]);
+    assert.equal(w.store.getTask(w.id)!.percent, 0);
+  } finally { w.store.close(); }
+});

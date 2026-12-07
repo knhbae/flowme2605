@@ -30,6 +30,8 @@ export type Snack = {
   /** What 되돌리기 undoes: one command, or the last change (store.undo() with no target). None: no 되돌리기. */
   undo?: { firstOpId: string } | 'last';
   record?: { undo: boolean; parts: RecordSubmission[] };
+  /** 기록 한곳 (12/8): 되돌리기 takes back all these commands together (store.undoGroup), or none. Give `track`. */
+  undoGroup?: readonly { firstOpId: string }[];
   /** After 되돌리기 of a done tick: "되돌렸어요 · 다시 끝내기" ticks this task again. */
   redoDone?: string;
   /** 끝낼 때 한 줄 v2: this notice follows one check made on this device. A top-level task may get the 미니바 in its place

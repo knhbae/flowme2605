@@ -710,6 +710,27 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(target && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');
       if(auto)sender?.schedule();
     },
+    // 기록 한곳 (12/8 D): one notice takes back every command of a record window opening, newest first, in one local
+    // transaction; when one of them can no longer be undone the write throws and nothing changes.
+    async undoGroup(targets){
+      if(!writable())throw new Error('읽기 전용입니다.');
+      if(!targets.length)return;
+      if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
+      await write('local',s=>{
+        const order=[...targets].sort((a,b)=>s.meta.undo.findLastIndex(e=>e.firstOpId===b.firstOpId)-s.meta.undo.findLastIndex(e=>e.firstOpId===a.firstOpId));
+        for(const target of order){
+          const index=commandUndoIndex(s,target),back=s.meta.undo[index];
+          if(index<0 || !back)throw new Error('이 작업은 되돌릴 수 없습니다.');
+          if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))throw new Error('이 작업은 되돌릴 수 없습니다.');
+          const ops=freshOps(back.ops,now());
+          applyLocal(s,ops,now(),false);
+          const q=enqueue(s,ops,now(),false);
+          if(back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
+          s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
+        }
+      });
+      if(auto)sender?.schedule();
+    },
     beginEdit(id){lastActivity=now();if(activeEdit===id)return;if(activeEdit)endEdit(activeEdit);
       activeEdit=id;editSession=newCmdId();memory.begin(id.startsWith('memo:')?id.slice(5):id);},
     noteInput(id,entry,ime=false){

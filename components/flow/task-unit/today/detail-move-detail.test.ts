@@ -126,7 +126,7 @@ test('one skeleton: the section order per kind (ordinary · 하는 중 · repeat
     ['task', detail(store, parent.id), ['title', 'when', 'subtasks', 'where', 'notes', 'extra']],
     ['ongoing', detail(store, og.id), ['title', 'record', 'when', 'where', 'notes', 'extra']],
     ['repeat', repHtml, ['title', 'when', 'subtasks', 'where', 'notes', 'extra']],
-    ['sub', detail(store, kid.id), ['title', 'when', 'notes', 'extra']],
+    ['sub', detail(store, kid.id), ['title', 'when', 'record', 'notes', 'extra']],
   ];
   for (const [kind, html, expected] of cases) {
     assert.deepEqual(sections(html), expected, kind);

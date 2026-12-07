@@ -112,8 +112,8 @@ test('every sheet component uses the shell: the head (or ✕), the swipe, the ma
     ['MobileTimetable.tsx', /aria-label="닫기" data-v4-sheet-x="" onClick=\{dismiss\}>✕/],
   ];
   for (const [file, head] of sheets) {
-    // The record sheet draws the head; its panel (RecordSlots) holds the swipe.
-    const text = file === 'record/RecordParts.tsx' ? src(file) + src('record/RecordSlots.tsx') : src(file);
+    // The record sheet draws the head; its panel (RecordShell's Overlay, 다음 묶음 C) holds the swipe.
+    const text = file === 'record/RecordParts.tsx' ? src(file) + src('record/RecordShell.tsx') : src(file);
     assert.match(text, head, file + ': the shared head / ✕');
     assert.match(text, /useSheetClose\(|<SheetSection /, file + ': swipe down (and Esc where no parent has it)');
     assert.match(text, /data-v4-sheet(-panel)?=/, file + ': the sheet marker');

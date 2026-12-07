@@ -3,12 +3,9 @@
 // the goal suggestion under a line just written, the ⋯ menu's 여기까지 row, the goal editor in 자세히 and a repeat
 // occurrence's number. They read the store and write through 개발-A's commands (record.put amount · add · started · end,
 // occ.put, task.set extra); 진행률 keeps its percent and done commands (V11-1).
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
-import { isOpenOngoing } from '../../../../../lib/flow/task-unit/model/ongoing-read';
-import { amountText, canEndHere, endedPart, ringResult, setAmount, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { amountText, canEndHere, endedPart, ringResult, setAmount, type Goal, type RecordMode, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
-import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
 import { suggestGoal } from '../../../../../lib/flow/task-unit/authoring/goal-suggest';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import {
@@ -18,32 +15,19 @@ import {
 import type { TuOccurrence, TuRepeat } from '../../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
 import { resolveRepeatOccurrence } from '../../../../../lib/flow/task-unit/repeat/projection';
-import { clearStagedDetailOp, releaseInFlightDetailOp, stageDetailOp } from '../detail-autosave';
 import { takePress } from './press-wait';
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { snack } from '../preview-context';
-import { useSheetClose } from '../SheetShell';
-import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip, type RecordSheetSaveMeta } from './RecordParts';
+import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip } from './RecordParts';
+import { clearSheetNotes, commitHiddenNote, Overlay, stageSheetNote, useSheetJournal, useStoreTick } from './RecordShell';
+import { RecordSheetFor } from './RecordWindow';
 import {
   checkOps, recordNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
-  planTaskRecordSheetCommands, projected, recordHistory, runningTimer, taskGoalOp,
-  taskPercentOps, taskRecordOp, taskView, sheetTaskView, type RecordChange,
+  projected, taskGoalOp, taskPercentOps, taskRecordOp, taskView, sheetTaskView, type RecordChange,
 } from './record-model';
 import s from './record.module.css';
-import v4 from '../TuTodayV4.module.css';
 
-/** Re-reads on any store change (a day record can change without the task row changing). */
-function useStoreTick(store: TuStore) {
-  const [, tick] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => store.subscribe(tick), [store]);
-}
 const viewOf = (store: TuStore, task: TuTask) => sheetTaskView(task, store.getDayRecords(task.id), localToday());
-
-
-function flushStoreNow(store: TuStore) {
-  const active = store as TuStore & { flush?: () => Promise<void> };
-  if (typeof active.flush === 'function') void active.flush().catch(() => {});
-}
 
 function openedNote(store: TuStore, target: 'task' | 'repeat', id: string, day: string, legacyExt: unknown) {
   const row = noteAt(store.getRecordNotes(), target, id, day);
@@ -54,41 +38,6 @@ function recValuesChange(opened: TuRecordValues, text: string | undefined, write
   if (!writeNotes || text === undefined) return undefined;
   const next = nextRecordValues(opened, 'note', text);
   return sameRecordValues(opened, next) ? undefined : next;
-}
-
-// A failed save belongs to the open sheet until a retry commits or the sheet closes.
-function useSheetJournal(store: TuStore, open = true) {
-  const ids = useRef(new Set<string>()).current;
-  useEffect(() => () => {
-    for (const id of ids) releaseInFlightDetailOp(store, id);
-    ids.clear();
-  }, [store, open, ids]);
-  return ids;
-}
-
-function stageSheetNote(store: TuStore, op: TuOp, journal: Set<string>) {
-  stageDetailOp(store, op);
-  journal.add(op.opId);
-  return [...journal];
-}
-
-function clearSheetNotes(store: TuStore, journal: Set<string>, committed: readonly string[]) {
-  for (const id of committed) {
-    clearStagedDetailOp(store, id);
-    journal.delete(id);
-  }
-}
-
-function commitHiddenNote(store: TuStore, op: TuOp, journal: Set<string>) {
-  if (store.readOnly) return;
-  const staged = stageSheetNote(store, op, journal);
-  if (store.durable === false) return;
-  const pending = store.commitOps([op]);
-  flushStoreNow(store);
-  void pending.then(() => {
-    clearSheetNotes(store, journal, staged);
-    flushStoreNow(store);
-  }, () => {});
 }
 
 async function commitRecordCommands(store: TuStore, commands: readonly TuOp[][], journal: Set<string>, close: () => void, notice?: string) {
@@ -156,105 +105,8 @@ const plusNotice = (view: RecordView) => {
   return after.notice ?? '+1' + (view.goal?.unit ?? '') + ' · ' + amountText({ ...view, amount: after.amount });
 };
 
-/**
- * The sheet over the screen (bottom sheet on a phone, centered on wide screens). It is placed in <body> inside the
- * today-v4 root class, so it takes the screen's colours and dark mode (Codex int-g P2: it was white in dark mode).
- */
-function Overlay({ close, children }: { close: () => void; children: ReactNode }) {
-  const composingRef = useRef(false);
-  const panelRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (isImeComposing(e, composingRef.current)) return;
-      e.preventDefault();
-      close();
-    };
-    window.addEventListener('keydown', key);
-    return () => window.removeEventListener('keydown', key);
-  }, [close]);
-  // Parts rules v1.3 (2-1): swipe down on the head closes it too (Esc is handled above, with the IME guard). The shell also
-  // holds the sheet (부품 규칙 시트, sheet-focus): keyboard audit P2 (11/27) focus as it opens (a phone the panel, not the
-  // number field, so no keyboard covers − + and 저장 until the field is pressed; a PC the field), Tab stays inside, closing
-  // gives focus back to what opened it (the 기록 바꾸기 button, the ring, the line), and it sits on the keyboard.
-  useSheetClose(close, panelRef, { escape: false });
-  if (typeof document === 'undefined') return null;
-  return createPortal(<div className={v4.root}><div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel} ref={panelRef} tabIndex={-1} data-v4-sheet-panel=""
-      onCompositionStart={() => { composingRef.current = true; }}
-      onCompositionEnd={() => { composingRef.current = false; }}
-      onClick={e => e.stopPropagation()}>{children}</div></div></div>, document.body);
-}
-
-/** 기록 창 for a task: number, − +, quick values, timer, one-line note, earlier days, 여기까지 / 저장. */
-export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
-  store: TuStore; id: string; close: () => void;
-  /** Optional test override for PROGRESS_NOTES_WRITE (defaults to PROGRESS_NOTES_WRITE). */
-  progressNotesWrite?: boolean;
-}) {
-  useStoreTick(store);
-  const journal = useSheetJournal(store);
-  // What the sheet opened with: its save sends only the change over it (another device's +1 meanwhile is kept).
-  const [opened] = useState(() => {
-    const t = store.getTask(id);
-    const today = localToday();
-    const todayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === today);
-    return { ...openedNote(store, 'task', id, today, todayRec?.ext), day: today, amount: t ? viewOf(store, t).amount : 0, base: Math.max(t?.seq ?? 0, todayRec?.seq ?? 0) };
-  });
-  const task = store.getTask(id);
-  if (!task) return null;
-  const today = opened.day;
-  const dayRecords = store.getDayRecords(id);
-  const todayRec = dayRecords.find(r => !r.deleted_at && r.day === today);
-  const view = viewOf(store, task), unit = view.goal?.unit ?? '%';
-  const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
-  const initialNote = opened.fields.note ?? '';
-  const save = (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => {
-    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
-    const noteOnly = Boolean(meta?.noteOnly);
-    const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
-    const notice = numChanged
-      ? (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))
-      : recValues !== undefined
-        ? (recValues === null ? '한 줄을 지웠어요' : '한 줄을 기록했어요')
-        : undefined;
-    const recordBase = Math.max(task.seq, todayRec?.seq ?? 0);
-    const commands = planTaskRecordSheetCommands({
-      task,
-      view,
-      day: today,
-      recordBase,
-      opened,
-      result,
-      noteOnly,
-      recValues,
-      writeNotes,
-    });
-    return commitRecordCommands(store, commands, journal, close, notice);
-  };
-  const flushHide = (noteText: string) => {
-    if (!writeNotes || store.readOnly) return;
-    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
-    if (recValues === undefined) return;
-    const noteOp = recordNoteOp('task', task.id, today, opened.noteVersion, recValues, writeNotes);
-    if (noteOp) commitHiddenNote(store, noteOp, journal);
-  };
-  const timer = () => {
-    close();
-    const at = new Date().toISOString();
-    // The stop carries the start exactly as saved, on the day it started (the store adds only when they match).
-    const running = runningTimer(dayRecords, today);
-    if (running) writeTask(store, id, { kind: 'timer-stop', from: running.startedAt, at }, '타이머를 멈추고 기록했어요', running.day);
-    else writeTask(store, id, { kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요', today);
-  };
-  // 진행률 changed on another device while the sheet was open: the sheet asks before writing over it (Codex int-g r2 P2).
-  const stale = view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null;
-  // 하는 중: 여기까지 closes the day only; 끝내기 (the 하는 중 sheet) finishes it.
-  return <Overlay close={close}><RecordSheet view={view} title={task.title} onSave={save} onTimer={timer} onClose={close} stale={stale}
-    partLabel={isOpenOngoing(task) ? '오늘은 여기까지' : undefined}
-    initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
-    history={recordHistory(dayRecords, today, unit)} /></Overlay>;
-}
+// 다음 묶음 C · D · F: the record window for a task (a 하위 할 일 opens the window of the task above with it chosen).
+export { RecordSheetFor };
 
 type LineSlot = { part: 'ring' | 'chip' | 'suggest'; store: TuStore; id: string; disabled?: boolean;
   /** The ring ends the line's edit first (as the plain circle does); the suggestion hides itself through onDone. */

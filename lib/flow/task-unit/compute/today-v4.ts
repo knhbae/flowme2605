@@ -498,22 +498,26 @@ export function periodFold(week: number, month: number) {
 }
 
 // ---------- past days ----------
-type PastRow = Pick<TuTask, 'id' | 'title' | 'status' | 'parent_id' | 'deleted_at' | 'do_unit' | 'do_date' | 'sort_key'>;
+type PastRow = Pick<TuTask, 'id' | 'title' | 'status' | 'parent_id' | 'deleted_at' | 'do_unit' | 'do_date' | 'sort_key'> & Partial<Pick<TuTask, 'done_on'>>;
 export type PastDay<T extends PastRow> = { date: string; tasks: T[]; done: number };
 /** Days shown per page of the past view. */
 export const PAST_PAGE_DAYS = 7;
-/** Tasks on a day before today: top-level day tasks plus live non-skipped own-dated subtasks (Rule A, 12/4). */
-function pastTask<T extends PastRow>(row: T, today: string, byId: ReadonlyMap<string, T>) {
-  if (row.deleted_at || row.do_unit !== 'day' || !row.do_date || row.do_date >= today) return false;
-  if (!row.parent_id) return true;
-  if (row.status === 'skipped' || !ownDated(row)) return false;
-  return !!liveParentAndRoot(byId, row);
+/**
+ * The day before today a task is on in 지난 날, or null: top-level day tasks plus live non-skipped own-dated subtasks (Rule A,
+ * 12/4). 다음 묶음 F①: a task finished on an earlier day is on that day, a 하위 할 일 of a live task too (own date or not).
+ */
+function pastDay<T extends PastRow>(row: T, today: string, byId: ReadonlyMap<string, T>): string | null {
+  if (row.deleted_at) return null;
+  if (row.parent_id && (row.status === 'skipped' || !liveParentAndRoot(byId, row))) return null;
+  if (row.status === 'done' && row.done_on && isTuDate(row.done_on) && row.done_on < today) return row.done_on;
+  if (row.do_unit !== 'day' || !row.do_date || row.do_date >= today) return null;
+  return !row.parent_id || ownDated(row) ? row.do_date : null;
 }
-/** Done tasks on days before today (top-level + live own-dated subtasks). */
+/** Done tasks on days before today (the same tasks the past days show). */
 export function pastDoneCount(rows: readonly PastRow[], today: string) {
   const byId = new Map(rows.map(r => [r.id, r]));
   let n = 0;
-  for (const row of rows) if (pastTask(row, today, byId) && row.status === 'done') n++;
+  for (const row of rows) if (pastDay(row, today, byId) && row.status === 'done') n++;
   return n;
 }
 /**
@@ -526,9 +530,11 @@ export function pastPage<T extends PastRow>(rows: readonly T[], today: string, p
   reach?: string) {
   const byId = new Map(rows.map(r => [r.id, r]));
   const byDay = new Map<string, T[]>();
-  for (const row of rows) if (pastTask(row, today, byId)) {
-    const list = byDay.get(row.do_date!);
-    if (list) list.push(row); else byDay.set(row.do_date!, [row]);
+  for (const row of rows) {
+    const day = pastDay(row, today, byId);
+    if (!day) continue;
+    const list = byDay.get(day);
+    if (list) list.push(row); else byDay.set(day, [row]);
   }
   for (const day of extraDays) if (isTuDate(day) && day < today && !byDay.has(day)) byDay.set(day, []);
   const dates = [...byDay.keys()].sort((a, b) => b.localeCompare(a));

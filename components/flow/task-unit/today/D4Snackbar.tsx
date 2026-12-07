@@ -383,6 +383,13 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
       })();
       return;
     }
+    if (s.undoGroup) {
+      const group = s.undoGroup;
+      void (store.undoGroup ? store.undoGroup(group) : Promise.reject(new Error('no-group-undo'))).then(
+        () => present({ text: '되돌렸어요', pending: '되돌리는 중이에요', ...(s.watch ? { track: s.watch.ids } : {}) }),
+        () => present({ text: '되돌리지 못했어요' }));
+      return;
+    }
     void store.undo(target).then(async () => {
       if (s.undoAlso) { try { await store.undo(s.undoAlso); } catch { /* the move was taken back elsewhere already */ } }
       const redo = s.redoDone;
@@ -392,7 +399,9 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   };
   // A change the server turned down or that waits keeps no other action; 저장 상태 shows what is kept and lets it go again.
   const action = trouble ? { label: SAVE_STATUS_LABEL, run: openSaveStatus } : s.action;
-  const canUndo = s.record ? !s.record.undo && !pending && results.includes('applied') : !!s.undo && phase !== 'failed';
+  const canUndo = s.record ? !s.record.undo && !pending && results.includes('applied')
+    // 다음 묶음 D④: the record window's notice undoes its whole session as one group.
+    : !s.undo && s.undoGroup?.length ? !!store.undoGroup && phase !== 'failed' : !!s.undo && phase !== 'failed';
   const text = s.record ? recordReceiptText(s.record.parts, results, s.record.undo) : sendNoticeText(phase, s.text, s.pending);
   // 끝냈어요 · + 다음 할 일 (the plain done notice, when the bar did not take its place).
   const nextFrom = !trouble && s.redoDone && store.getTask(s.redoDone)?.status === 'done' && nextTaskOffered(store, s.redoDone) ? s.redoDone : null;

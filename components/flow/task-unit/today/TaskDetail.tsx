@@ -28,7 +28,7 @@ import {
   amountText, endedPart, ringResult, type Goal, type RecordMode, type RecordPeriod, type RecordView,
 } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { buildUncheckTaskOp, lateSubNote, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
-import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { doneText, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { parentDoneSnack } from '../actions/parent-done-snack';
 import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
@@ -75,6 +75,7 @@ import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';
 import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/RecordSlots';
+import { gatherRecords, windowTarget } from './record/record-window';
 import v4 from './TuTodayV4.module.css';
 import dd from './TaskDetail.module.css';
 import { DIcon, EXTRA_ICON, type DetailIconName } from './detail-icons';
@@ -1465,11 +1466,28 @@ export function TaskDetail(props: TaskDetailProps) {
       <span className={dd.badge} data-v4-ongoing-since="">{ongoingSinceText(ongoing.started_on, today, daysBetween)}</span></>
       : isSub ? <span className={dd.badge} data-v4-sub-badge="">하위</span> : null;
 
-  const recordSection = (showRecordRow || kindBoxOpen || timeline.length > 0) && (
+  const kindToggle = (
+    <button type="button" className={v4.dkind} data-v4-kind-toggle="" aria-expanded={kindBoxOpen}
+      disabled={kindDisabled} onClick={() => {
+        if (kindBoxOpen) { setKindOpen(false); setTaskGoalDraftMode(null); } else setKindOpen(true);
+      }}>종류 {kindBoxOpen ? '▴' : '▾'}</button>
+  );
+  // 다음 묶음 C⑤: a 하위 할 일 has no record window; its latest line shows here and 기록하기 opens the task above's window.
+  const subLine = isSub && !isRepeat ? gatherRecords(store, windowTarget(store, taskId)?.rootId ?? taskId, today).find(l => l.id === taskId) : undefined;
+  const recordSection = (isSub || showRecordRow || kindBoxOpen || timeline.length > 0) && (
     <>
-      {head('기록', 'record')}
+      {head(isSub ? '이 단계 기록' : '기록', 'record')}
       <div className={v4.dsec} data-v4-dsec="record">
-        {showRecordRow && (
+        {isSub && (
+          <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="record" data-v4-sub-record="">
+            <span className={v4.dval + (subLine ? '' : ' ' + v4.dmute)} data-record-today="">
+              {subLine ? slashDay(subLine.day) + ' · ' + subLine.text : '아직 기록이 없어요'}</span>
+            <button type="button" className={v4.duncheckBtn} data-record-open="" disabled={store.readOnly}
+              onClick={() => setRecordSheetOpen(true)}>기록하기 ›</button>
+            {showRecordRow && kindToggle}
+          </div>
+        )}
+        {!isSub && showRecordRow && (
           <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="record">
             {label('오늘 기록', 'rec')}
             <span className={v4.dval} data-record-today="">
@@ -1485,10 +1503,7 @@ export function TaskDetail(props: TaskDetailProps) {
                   setRecordSheetOpen(true);
                 }}>{ongoing ? '기록하기' : '기록 바꾸기'}</button>
             )}
-            <button type="button" className={v4.dkind} data-v4-kind-toggle="" aria-expanded={kindBoxOpen}
-              disabled={kindDisabled} onClick={() => {
-                if (kindBoxOpen) { setKindOpen(false); setTaskGoalDraftMode(null); } else setKindOpen(true);
-              }}>종류 {kindBoxOpen ? '▴' : '▾'}</button>
+            {kindToggle}
           </div>
         )}
         {!showRecordRow && kindBoxOpen && (
@@ -1514,7 +1529,7 @@ export function TaskDetail(props: TaskDetailProps) {
           </div>
         )}
 
-        {timeline.length > 0 && (
+        {!isSub && timeline.length > 0 && (
           <div className={v4.ptlWrap} data-v4-progress-timeline="">
             <div className={v4.ptlHead}>
               <span>진행 기록</span>
@@ -1658,8 +1673,8 @@ export function TaskDetail(props: TaskDetailProps) {
         {badges && <div className={dd.badges} data-v4-detail-badges="">{badges}</div>}
       </div>
 
-      {/* 2. 기록 (하는 중: 기록 카드가 맨 위) */}
-      {recordSection}
+      {/* 2. 기록 (하는 중: 기록 카드가 맨 위; 하위 할 일은 '이 단계 기록'을 언제 아래에) */}
+      {!isSub && recordSection}
 
       {/* 3. 언제: 날짜·시간 (반복: 반복 규칙과 끝), 마감, 걸리는 시간 */}
       {head('언제', 'when')}
@@ -1743,6 +1758,7 @@ export function TaskDetail(props: TaskDetailProps) {
         )}
         {!(isRepeat && !repeatExtrasWrite) && extraRow('duration')}
       </div>
+      {isSub && recordSection}
 
       {/* 4. 하위 할 일 (있을 때; 없으면 '+ 하위 할 일' 칩) */}
       {subtasksShown && (

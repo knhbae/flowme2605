@@ -34,6 +34,8 @@ import { TuLineList } from '../line/TuLineList';
 import { RepeatOccurrenceRow } from '../repeat/RepeatList';
 import { D4Sheet } from './D4Parts';
 import { openRepeatDetail, snack } from './preview-context';
+import { appendedOn, appendedText } from './record/record-window';
+import { RecordSheetFor } from './record/RecordSlots';
 import d4 from './TodayD4.module.css';
 import v4 from './TuTodayV4.module.css';
 
@@ -77,6 +79,8 @@ export function PastDays({
   const [reopenBusy, setReopenBusy] = useState(false);
   const [reopenError, setReopenError] = useState(false);
   const [openPauses, setOpenPauses] = useState<ReadonlySet<string>>(() => new Set());
+  // 다음 묶음 F②: a done task's line opens its record window ('끝낸 날 한 줄'); a 하위 opens the task above's window.
+  const [retro, setRetro] = useState<string | null>(null);
 
   const actions = useOptionalTaskActions();
   const workspaceTasks = useWorkspaceTasks(store);
@@ -275,14 +279,18 @@ export function PastDays({
               renderAfter={id => {
                 const t = store.getTask(id);
                 const doneNote = t?.status === 'done' ? resolvedDoneNoteLine(store, 'task', id, t.done_on) : null;
+                // F③: a line written on a later day stays on the done day, marked 'M/D에 덧붙임'.
+                const added = doneNote && t ? appendedText(appendedOn(store, id, t.done_on)) : null;
                 const p = t?.parent_id ? store.getTask(t.parent_id) : undefined;
                 const liveParent = p && !p.deleted_at ? p : null;
                 if (!doneNote && !liveParent) return null;
                 return <>
-                  {doneNote && <div className={v4.pastDoneMeta} data-v4-done-note={id}>{doneNote}</div>}
-                  {liveParent && (
-                    <div className={v4.pastDoneMeta} data-v4-past-sub-parent={liveParent.id}>
-                      {actions?.openDetail ? (
+                  {doneNote && <div className={v4.pastDoneMeta}><button type="button" style={{ all: 'unset', cursor: 'pointer' }} data-v4-done-note={id} onClick={() => setRetro(id)}>{doneNote}</button></div>}
+                  {(added || liveParent) && (
+                    <div className={v4.pastDoneMeta} data-v4-past-sub-parent={liveParent?.id}>
+                      {added && <span data-v4-done-added="">{added}</span>}
+                      {added && liveParent ? ' · ' : null}
+                      {!liveParent ? null : actions?.openDetail ? (
                         <button type="button" style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }} onClick={() => actions.openDetail(liveParent.id)}>
                           {subtaskTail(liveParent.title)} ›
                         </button>
@@ -361,11 +369,14 @@ export function PastDays({
               const occ = isRepeat ? occurrences.find(o => o.repeat_id === item.target.id && o.day === item.target.day && !o.deleted_at) : undefined;
               const doneNote = resolvedDoneNoteLine(store, isRepeat ? 'repeat' : 'task', item.target.id, isRepeat ? item.target.day : item.doneDay, occ?.ext);
               const noteKey = isRepeat ? 'rep|' + item.target.id + '|' + (item.target.day ?? '') : item.target.id;
+              const added = doneNote && !isRepeat ? appendedText(appendedOn(store, item.target.id, item.doneDay)) : null;
               return <div key={id} className={v4.pastDoneRow} data-v4-past-done-row={id}>
                 <span className={v4.pastDoneMark} aria-hidden="true"><span>✓</span></span>
-                <button type="button" className={v4.pastDoneBody} onClick={() => openDoneDetail(item)}>
+                {/* F②: a task row opens its record window; a repeat keeps its 자세히. */}
+                <button type="button" className={v4.pastDoneBody} onClick={() => item.target.kind === 'task' ? setRetro(item.target.id) : openDoneDetail(item)}>
                   <span className={v4.pastDoneTitle}>{item.title}</span>
                   {doneNote && <span className={v4.pastDoneMeta} data-v4-done-note={noteKey}>{doneNote}</span>}
+                  {added && <span className={v4.pastDoneMeta} data-v4-done-added="">{added}</span>}
                   {(folderTitle || isRepeat) && (
                     <span className={v4.pastDoneMeta}>
                       {folderTitle}
@@ -444,5 +455,6 @@ export function PastDays({
         {reopenError && <p role="alert" className={d4.error}>끝낸 표시를 바꾸지 못했어요.</p>}
       </D4Sheet>
     )}
+    {retro && <RecordSheetFor store={store} id={retro} close={() => setRetro(null)} />}
   </div>;
 }
