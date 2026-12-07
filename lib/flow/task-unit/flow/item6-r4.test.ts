@@ -174,14 +174,14 @@ test('P0-04 (rule 3): the store never brings a series back into a deleted folder
   } finally { a.close(); }
 });
 
-test('P0-05 (rule 4): a repeat with any record stops from today (tomorrow when today holds one); with none it is deleted', () => {
+test('P0-05 (rule 4; r5d: today even when today holds one): a repeat with any record stops from today; with none it is deleted', () => {
   const r = { id: 'repeat-1', start_date: '2026-12-01' };
   const occ = (day: string) => ({ repeat_id: 'repeat-1', day, deleted_at: null });
   const note = (day: string) => ({ target_type: 'repeat', target_id: 'repeat-1', day, deleted_at: null });
   assert.equal(repeatStopDay(r, [], [], TODAY), null, 'no record: deleted');
   assert.equal(repeatStopDay(r, [occ('2026-12-01')], [note('2026-12-02')], TODAY), TODAY, 'Monday done, a note alone on Tuesday: stopped');
   assert.equal(repeatStopDay(r, [], [note('2026-12-02')], TODAY), TODAY, 'a note alone is a record');
-  assert.equal(repeatStopDay(r, [occ(TODAY)], [], TODAY), '2026-12-07', "today's record stays on it");
+  assert.equal(repeatStopDay(r, [occ(TODAY)], [], TODAY), TODAY, "today's record stays on it; today has no round to do (r5d)");
   assert.equal(repeatStopDay({ ...r, start_date: '2026-12-10' }, [occ('2026-12-12')], [], TODAY), '2026-12-10', 'not started: from its start');
   assert.equal(repeatStopDay(r, [{ ...occ('2026-12-01'), deleted_at: STAMP }], [], TODAY), null);
 });

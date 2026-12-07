@@ -116,7 +116,7 @@ export function historyDays(line: readonly TuRepeat[], occurrences: readonly TuO
   if (!line.length || !isTuDate(from) || !isTuDate(to) || from > to) return out;
   const ids = new Set(line.map(r => r.id));
   const own = occurrences.filter(o => ids.has(o.repeat_id));
-  for (const row of projectRepeats(line, own, from, to, today)) {
+  for (const row of projectRepeats(line, own, from, to, today, true)) {
     const goal = row.repeat.goal ?? null;
     const mark = markOf(goal, row.occurrence, row.unit, row.day, today);
     const prev = out.get(row.day);

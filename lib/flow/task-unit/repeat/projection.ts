@@ -147,9 +147,22 @@ export function resolveRepeatOccurrence(repeats:readonly TuRepeat[],occurrences:
   return repeatHistory(live?repeats:[...repeats,repeat],occurrences,today,day,day).owner(live??repeat,day);
 }
 
-export function projectRepeats(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],from:string,to:string,today=localToday()){
+/**
+ * r5d (Codex r5c, 폴더 지우기·묶음 빼기 stop today): a day of today or later on or after the day a repeat was stopped. A split
+ * (repeat.split ends the earlier repeat the day before its stop day; a later repeat names it as prev_repeat_id) is not a stop
+ * here: its earlier repeat keeps the rows it holds on the split day (split-day-owner).
+ */
+const stoppedHere=(repeat:TuRepeat,day:string,today:string,continued:ReadonlySet<string|null>)=>!!repeat.stopped_on && day>=repeat.stopped_on &&
+  day>=today && !(repeat.ends.kind==='until' && repeat.ends.date<repeat.stopped_on) && !continued.has(repeat.id);
+/**
+ * The rounds of `repeats` from `from` to `to`. From its stop day a stopped repeat has no round to do, so a row of today on or
+ * after it holding no finished record (a memo alone) is not listed (r5d, stoppedHere); `keep` (the record history) still reads
+ * it, and past rows show as before.
+ */
+export function projectRepeats(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],from:string,to:string,today=localToday(),keep=false){
   const history=repeatHistory(repeats,occurrences,today,from,to);
   const result:ReturnType<typeof describeOccurrence>[]=[];
+  const continued=new Set(repeats.map(r=>r.prev_repeat_id));
   for(const repeat of repeats){
     const touched=history.byRule.get(repeat.id);
     const schedule=history.schedule(repeat);
@@ -162,6 +175,7 @@ export function projectRepeats(repeats:readonly TuRepeat[],occurrences:readonly 
     for(const day of dates){
       const row=history.owner(repeat,day);
       if(row.repeat.id!==repeat.id || row.occurrence?.status==='detached')continue;
+      if(!keep && stoppedHere(repeat,day,today,continued) && (row.occurrence?.status??'open')==='open')continue;
       result.push({...describeOccurrence(schedule,day,row.occurrence,today,latest),repeat});
     }
   }

@@ -12,8 +12,12 @@ import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from '../..
 import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuRows } from '../../../../lib/flow/task-unit/model/types';
-import { buildOccurrenceCheckOp } from '../../../../lib/flow/task-unit/repeat/edit-model';
+import { historyDays } from '../../../../lib/flow/task-unit/compute/repeat-history';
+import { buildOccurrenceCheckOp, buildOccurrenceEditOp } from '../../../../lib/flow/task-unit/repeat/edit-model';
+import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { repeatStopDay } from '../../../../lib/flow/task-unit/repeat/stop-day';
+import type { TuTransport } from '../../../../lib/flow/task-unit/store/sender';
+import { sheetSearch } from '../daily/memo-search';
 import { createImport } from '../../../../lib/flow/task-unit/server/flow-import';
 import { blankRows, type Plan } from '../../../../lib/flow/task-unit/server/flow-state';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
@@ -50,13 +54,13 @@ function server() {
   const plan = (): Plan => { const s = db.flowSnapshot('owner-6'); return { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null }; };
   return { db, rows, plan };
 }
-async function device(db: TuMemoryBackend) {
+async function device(db: TuMemoryBackend, transport: TuTransport = async r => db.handle('owner-6', r)) {
   const storage = new Map<string, string>();
   return createTuStore({
     owner: 'owner-6', database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
     storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
-    transport: async r => db.handle('owner-6', r), wait: async () => {},
+    transport, wait: async () => {},
   });
 }
 type Store = Awaited<ReturnType<typeof device>>;
@@ -195,4 +199,69 @@ test('r5c 4 (P2): while a sheet or confirm (role=dialog aria-modal) is open, the
   assert.match(css, /:global\(body:has\(\[role='dialog'\]\[aria-modal='true'\]\)\) \.toast2 \{ visibility: hidden; \}/);
   const toast = css.match(/\.toast2 \{[^}]*\}/)![0];
   assert.match(toast, /z-index: 28/, 'it sat over the sheets (TuToday overlay 15): hiding is what keeps their buttons reachable');
+});
+
+// ───────── r5d (Codex r5c browser re-check: the OPEN one and the new P1 of 500 repeats) ─────────
+const drain = async (a: Store) => { for (let i = 0; i < 6; i++) await a.flush(); };
+
+test('r5d 1 (r5c OPEN): a repeat taken away with its folder stops today even when today holds a memo; today lists no round of it; its records stay in 기록 보기 and 찾기', async () => {
+  const { db, rows } = server();
+  const a = await device(db);
+  try {
+    const folder = newFolderId(), words = newRepeatId();
+    await a.commitOps([{ ...head(folder), kind: 'folder.put', row: { title: '영어', sort_key: 'a' } } as TuOp]);
+    await a.commitOps([{ ...head(words), kind: 'repeat.put', row: { title: '단어 외우기', folder_id: folder, rule: { freq: 'daily' }, start_date: '2026-12-01', ends: { kind: 'none' } } } as TuOp]);
+    await a.commitOps([buildOccurrenceEditOp({ id: words }, '2026-12-04', { status: 'done', percent: 100, done_on: '2026-12-04', memo: '발목 조심' })]);
+    await a.commitOps([buildOccurrenceEditOp({ id: words }, TODAY, { memo: '오늘은 쉬어 감' })]);
+    await drain(a);
+    const today = () => projectRepeats(a.getRepeats(), a.getOccurrences(), TODAY, TODAY, TODAY).filter(r => r.repeat.id === words);
+    assert.deepEqual(today().map(r => r.status), ['open'], 'before: today\'s round, a memo alone, is a to-do');
+    assert.equal(repeatStopDay(a.getRepeats().find(r => r.id === words)!, a.getOccurrences(), [], TODAY), TODAY, 'stops today, not tomorrow (묶음 빼기 too)');
+
+    await a.deleteFolder(folder, true);
+    await drain(a);
+    const r = rows().repeats!.find(x => x.id === words)!;
+    assert.deepEqual([r.deleted_at, r.stopped_on], [null, TODAY]);
+    assert.deepEqual(today(), [], 'today lists no round of it (no 폴더 없음 to-do)');
+    assert.equal(rows().occurrences!.filter(o => o.repeat_id === words && !o.deleted_at).length, 2, 'both rows stay on it');
+    // 기록 보기: the past record and today's memo are read as before
+    const line = a.getRepeats().filter(x => x.id === words);
+    const days = historyDays(line, a.getOccurrences(), '2026-12-01', TODAY, TODAY);
+    assert.equal(days.get('2026-12-04')?.mark, 'full');
+    assert.equal(days.get(TODAY)?.occurrence?.memo, '오늘은 쉬어 감');
+    // 찾기: both memos found on their days
+    const data = { tasks: a.getTasks(), folders: a.getFolders(), repeats: a.getRepeats(), occurrences: a.getOccurrences(), dayMemos: [], notes: [], today: TODAY };
+    assert.deepEqual(sheetSearch('발목', data).map(h => [h.kind, h.target.id, h.target.day]), [['occ-memo', words, '2026-12-04']]);
+    assert.deepEqual(sheetSearch('쉬어', data).map(h => [h.kind, h.target.day]), [['occ-memo', TODAY]]);
+  } finally { a.close(); }
+});
+
+test('r5d 2 (r5c new P1): 되돌리기 of a folder delete brings every repeat back however many commands it took (499 · 500 · 1,001), the stopped one running again', async () => {
+  for (const n of [499, 500, 1001]) {
+    const { db, rows } = server();
+    const sent: string[][] = [];
+    const a = await device(db, async req => { if (req.kind === 'apply') sent.push(...req.batch.commands.map(c => c.ops.map(op => op.kind))); return db.handle('owner-6', req); });
+    try {
+      const folder = newFolderId(), ids = Array.from({ length: n }, () => newRepeatId());
+      await a.commitOps([{ ...head(folder), kind: 'folder.put', row: { title: '반복 ' + n, sort_key: 'a' } } as TuOp]);
+      await a.commitOps(ids.map((id, i) => ({ ...head(id), kind: 'repeat.put',
+        row: { title: '반복 ' + i, folder_id: folder, rule: { freq: 'daily' }, start_date: '2026-12-01', ends: { kind: 'none' } } }) as TuOp));
+      await a.commitOps([buildOccurrenceCheckOp({ id: ids[0] }, '2026-12-04', true, TODAY)]);
+      await drain(a);
+      sent.length = 0;
+      await a.deleteFolder(folder, true);
+      await drain(a);
+      const batch = rows().folders.find(f => f.id === folder)!.delete_batch!;
+      const repeats = () => rows().repeats!.filter(r => r.folder_id === folder);
+      assert.equal(repeats().filter(r => r.deleted_at && r.delete_batch === batch).length, n - 1, n + ': trashed with the folder');
+      assert.equal(repeats().find(r => r.id === ids[0])!.stopped_on, TODAY, n + ': the one with a record stopped');
+      assert.equal(sent.length, Math.ceil((n + 1) / 500), n + ': commands the delete took');
+      await a.undo({ folderId: folder, deleteBatch: batch });
+      await drain(a);
+      assert.ok(!rows().folders.find(f => f.id === folder)!.deleted_at, n + ': the folder is back');
+      assert.equal(repeats().filter(r => !r.deleted_at && !r.stopped_on).length, n, n + ': every repeat runs again in its folder');
+      assert.equal(a.getHeld().length, 0, n + ': nothing held');
+      assert.equal(a.getRepeats().filter(r => r.folder_id === folder && !r.deleted_at && !r.stopped_on).length, n, n + ': this device shows the same');
+    } finally { a.close(); }
+  }
 });

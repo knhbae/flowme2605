@@ -360,12 +360,16 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
           !ops.some(op=>op.id===journalCreate.id && op.kind==='task.put');
         const changes=needsCreate?[journalCreate,...ops]:ops;
+        const group=changes.length>TU_COMMAND_OPS?newCmdId():undefined;
         for(let i=0;i<changes.length;i+=TU_COMMAND_OPS){
           const chunk=changes.slice(i,i+TU_COMMAND_OPS);
           checkNoteCapacity(s,chunk);
+          const top=s.meta.undo.at(-1);
           const tracked=logUndo
             ? applyTrackedCheck(s,chunk,()=>applyLocal(s,chunk,now(),logUndo,edit))
             : (applyLocal(s,chunk,now(),logUndo,edit),null);
+          const entry=s.meta.undo.at(-1);
+          if(group && entry && entry!==top)entry.group=group;
           if(tracked)checkedCommand=tracked;
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           // A command holding a series op is never split (r4 rule 2, Codex r3 P0-03): it goes, is held or is dropped whole.
@@ -731,14 +735,30 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
             entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
         }
         const back=s.meta.undo[index];if(!back)return;
-        if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))return;
-        const ops=freshOps(back.ops,now());
-        applyLocal(s,ops,now(),false);
-        const q=enqueue(s,ops,now(),false);
-        if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)
-          s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]},...(onQueued?{trackReceipt:true}:{})});
-        if(!onQueued)s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
-        queuedId=q.cmdId;
+        // r5d (Codex r5c P1, 반복 500개): a folder delete split into TU_COMMAND_OPS pieces goes back whole, every piece (one
+        // group), the folder's piece first (it holds folder.restore, so the repeats come back into a live folder).
+        const folderTarget=!!target && !('firstOpId' in target);
+        const entries=folderTarget && back.group?s.meta.undo.filter(e=>e.group===back.group).reverse():[back];
+        if(entries.some(e=>e.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===e.firstOpId)))return;
+        for(const entry of entries){
+          const ops=freshOps(entry.ops,now());
+          applyLocal(s,ops,now(),false);
+          const q=enqueue(s,ops,now(),false);
+          if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
+            s.outbox.set(q.key,{...q,undoContext:{...entry,ops:[]},...(onQueued?{trackReceipt:true}:{})});
+          queuedId??=q.cmdId;
+        }
+        // And as 휴지통 복구 does (restoreFolder): a repeat still in the trash in this folder's batch (a piece's entry gone) comes back.
+        if(folderTarget){
+          const {folderId,deleteBatch}=target as {folderId:string;deleteBatch:string};
+          const left=memory.getRepeats().filter(r=>r.folder_id===folderId).map(r=>value<TuRepeat>(s,'repeat',r.id))
+            .filter((r):r is TuRepeat=>!!r?.deleted_at && r.delete_batch===deleteBatch);
+          for(let i=0;i<left.length;i+=TU_COMMAND_OPS){
+            const ops=left.slice(i,i+TU_COMMAND_OPS).map(r=>({...head(r.id),kind:'repeat.restore'}) as TuOp);
+            applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
+          }
+        }
+        if(!onQueued)s.meta.undo=s.meta.undo.filter(e=>!entries.includes(e));
       });
       if(queuedId)onQueued?.(queuedId);
       if(target && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');

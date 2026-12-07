@@ -28,7 +28,9 @@ export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; 
   progress?:{opId:string;id:string;device:string;effect:ProgressEffect}[];
   resolutions?:{opId:string;effect:ResolutionEffect}[];
   /** '하는 중' 1단계: this device's task.ongoing effects (its undo reads them before the server answers). */
-  ongoing?:{opId:string;id:string;effect:import('../model/ongoing-read').TuOngoingEffect}[]};
+  ongoing?:{opId:string;id:string;effect:import('../model/ongoing-read').TuOngoingEffect}[];
+  /** r5d: one change split into TU_COMMAND_OPS pieces: every piece's entry has the same group (a folder delete's 되돌리기 takes all). */
+  group?:string};
 export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
