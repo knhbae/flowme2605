@@ -89,7 +89,9 @@ test('P2 묶음: 묶음별 보기 목록도 날짜·순서 키 순이고, 묶음
   assert.equal(readTaskSection(op.kind === 'task.set' && op.group === 'extra' ? op.value.own_values : null), 'pack');
   const folderSrc = src('./FolderV2Detail.tsx');
   assert.match(folderSrc, /section: readTaskSection\(row\.own_values\)/);
-  assert.match(folderSrc, /folderSectionOps\(/);
+  // 12/8 (r2 P2-1·P2-2): the change goes through the 묶음 queue (section-queue.test.ts).
+  assert.match(folderSrc, /wantSection\(store, \[id\], below\.section\)/);
+  assert.match(src('./section-queue.ts'), /folderSectionOps\(/);
 });
 
 test('P2 PC 달력 칸: 이미 본 할 일에 하위 할 일 추가를 다시 물어도 오른쪽 칸이 자세히로 바뀐다', () => {

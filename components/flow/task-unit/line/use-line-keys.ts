@@ -2,8 +2,31 @@ import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEv
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { clipTuText, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
+import { pasteList, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-lines';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { fitText } from './auto-height';
 import { cleanInput } from './split-merge';
+
+/**
+ * 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): a line that takes list pastes (LineV21, preview accounts) gets the lines filtered
+ * (pasteList) and says how they go in through `put`: now (10 or fewer) or after it asked. `put` writes them where the paste
+ * was, unless the line changed meanwhile (false then); `done` gets the ops the split committed and the line's text before the
+ * paste (its notice and 되돌리기). False from the taker: the paste goes as before (a memo line).
+ */
+export type ListPaste = (list: PasteList, put: (text: string, done?: (ops: readonly TuOp[], before: string) => void) => boolean) => boolean;
+const listPastes = new Map<string, ListPaste>();
+export function onListPaste(id: string, take: ListPaste): () => void {
+  listPastes.set(id, take);
+  return () => { if (listPastes.get(id) === take) listPastes.delete(id); };
+}
+/** The paste going in now; TuLineList's split takes its notice as it commits that line's split. */
+let pasting: { id: string; done: (ops: readonly TuOp[]) => void } | null = null;
+export function takePaste(id: string): ((ops: readonly TuOp[]) => void) | null {
+  const now = pasting;
+  if (!now || now.id !== id) return null;
+  pasting = null;
+  return now.done;
+}
 
 type Options = {
   id: string; store: TuStore; field: RefObject<HTMLTextAreaElement | null>;
@@ -203,6 +226,20 @@ export function createLineInput(options: () => Options) {
       pendingBreak = false;
       const el = event.currentTarget;
       const raw = event.clipboardData.getData('text/plain');
+      const take = listPastes.get(id), list = take ? pasteList(raw) : null;
+      if (take && list) {
+        const at = { value: el.value, start: el.selectionStart, end: el.selectionEnd };
+        const put = (text: string, done?: (ops: readonly TuOp[], before: string) => void) => {
+          if (store.readOnly || composing || el.isConnected === false || el.value !== at.value) return false;
+          pasting = done ? { id, done: ops => done(ops, at.value) } : null;
+          try {
+            el.setRangeText(text, at.start, at.end, 'end');
+            input(el, false, 'insertFromPaste');
+          } finally { pasting = null; }
+          return true;
+        };
+        if (take(list, put)) { event.preventDefault(); return; }
+      }
       const clean = cleanInput(raw);
       if (!clean.includes('\n') && raw === clean && el.value.length - (el.selectionEnd - el.selectionStart) + raw.length <= TU_TITLE_LIMIT)
         return;

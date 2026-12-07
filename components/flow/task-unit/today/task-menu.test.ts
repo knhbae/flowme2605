@@ -60,10 +60,13 @@ test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 
   for (const w of ['끝내기', '기록하기', '안 하기', '메모']) assert.ok(group(html, 'tiles').includes('>' + w + '<'), w);
   const date = group(html, 'date');
   assert.ok(date.includes('>옮기기<') && ['오늘', '내일', '다음 주', '날짜 고르기'].every(w => date.includes('>' + w + '<')));
+  // 다음 묶음 A① (12/8) changed this on purpose: '하위 할 일 추가' moved to the row under the tiles (lead), '아래에 할 일 추가'
+  // below 하는 중으로, the notes are the short ones (menu-ag-1208.test.ts).
+  assert.deepEqual(keys(group(html, 'lead'), 'data-v4-menu-row'), ['child']);
   assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'),
-    ['folder-pick', 'under', 'ongoing', 'continue', 'below', 'child', 'notify', 'copy', 'folder']);
+    ['folder-pick', 'ongoing', 'below', 'under', 'continue', 'notify', 'copy', 'folder']);
   assert.match(group(html, 'change'), /폴더 바꾸기<em[^>]*>이사 준비<\/em>/);
-  assert.ok(group(html, 'change').includes('다른 할 일 아래로') && group(html, 'change').includes('하위 할 일이 돼요. 바뀌는 것을 먼저 보여 드려요'));
+  assert.ok(group(html, 'change').includes('다른 할 일 아래로') && group(html, 'change').includes('다른 할 일 안으로 옮겨요'));
   assert.ok(group(html, 'change').includes('하는 중으로 바꾸기'));
   assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
   assert.ok(group(html, 'danger').includes('>지우기<'));

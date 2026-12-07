@@ -29,8 +29,10 @@ export function keysKeeping(count: number, before: string | null, following: rea
   }
 }
 
-export function insertionKeys(count: number, before: string | null, following: readonly TuTask[], suffix: string, keep = false) {
-  if (keep) return {keys: keysKeeping(count, before, following, suffix).keys, reorder: [] as TuOp[]};
+/** `passed` (keep only, 12/8 QA r2 P2-3): how many of `following` the keys went past, so a screen can show the rows there. */
+export function insertionKeys(count: number, before: string | null, following: readonly TuTask[], suffix: string, keep = false):
+  {keys: string[]; reorder: TuOp[]; passed: number} {
+  if (keep) { const kept = keysKeeping(count, before, following, suffix); return {keys: kept.keys, reorder: [], passed: kept.passed}; }
   // Equal keys can be produced concurrently. Move only as many following neighbors as necessary.
   let displaced = 0;
   for (;;) {
@@ -40,7 +42,7 @@ export function insertionKeys(count: number, before: string | null, following: r
         kind: 'task.set', group: 'order', id: row.id, base: row.seq, at: Date.now(), opId: newOpId(),
         value: {sort_key: keys[count + i]},
       }));
-      return {keys: keys.slice(0, count), reorder};
+      return {keys: keys.slice(0, count), reorder, passed: 0};
     }
     if (displaced === following.length) throw new RangeError('이 자리에 줄을 더 넣을 수 없습니다.');
     displaced++;

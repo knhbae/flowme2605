@@ -499,6 +499,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     if(preview && aim && tab==='today'){showDay(aim);v4Write.current?.(blockKey('day',aim));return;}
     if(tab==='folders' && folderId){
+      const top=app.current?.querySelector<HTMLTextAreaElement>('[data-v14-folder-write] textarea[data-tu-title]');
+      if(top){top.focus({preventScroll:true});revealLine(top);return;}
       const all=app.current?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
       const field=all?.[all.length-1];
       if(field){field.focus({preventScroll:true});revealLine(field);return;}
@@ -825,6 +827,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {/* today v5 (phone): + is one round button at the bottom right (on a day's screen it writes on that day). */}
     {preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
       aria-label={dayScreen?shortDayWithWeekday(dayScreen)+'에 할 일 쓰기':'할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>}
+    {/* 폴더에서 할 일 추가 G① (12/8): on a folder's page the same + opens that folder's top write line. */}
+    {preview && !wide && tab==='folders' && !!folderId && !noDate && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
+      aria-label={(folders.find(f=>f.id===folderId)?.title??'폴더')+'에 할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>}
     {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} pc={desktop} titleOf={undoTitle}
       rows={tab==='today'?[

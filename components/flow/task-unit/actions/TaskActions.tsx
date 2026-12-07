@@ -457,7 +457,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continueNote={noteOf(task.id)} folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
           store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}
-          ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null} flowSend={flowSendCount(task.id)||null}
+          ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null} flowSend={flowSendCount(task.id)||null} inFolder={menuFrom.current==='folder-row'}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}

@@ -1,0 +1,4 @@
+/* G (다음 묶음 ①, 12/8): the folder page's top write line and an empty folder's paste hint (mockup next-batch-v2 G①·G③). */
+.write { padding: 2px 0 6px; border-bottom: 1px solid var(--v4-line); }
+.write > div { padding-inline: 4px 2px; }
+.hint { margin: 2px 16px 4px 48px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); }

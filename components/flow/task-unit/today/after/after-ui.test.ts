@@ -253,15 +253,16 @@ test('꼬리 (시안 ①⑥): under a list row through DayBlock, and a timetable
   assert.equal(block(pick, 45, 'mark', false), '<span class="gridMark" data-v4-after-mark="" aria-hidden="true">←</span>', 'no room for a second line: the mark');
 });
 
-test('줄 ⋯ 메뉴 (시안 ②): "→ 다음 할 일 넣기" right under 자세히, for an open top-level task only', () => {
+// 다음 묶음 A① (12/8) changed this on purpose: the row is '끝난 뒤 할 일 잇기' in the last group '잇기' (above 지우기), not under 자세히.
+test('줄 ⋯ 메뉴 (시안 ②, 다음 묶음 A①): "끝난 뒤 할 일 잇기" in the last 잇기 group, for an open top-level task only', () => {
   const { LineMenuV4 } = req('../LineMenu') as typeof import('../LineMenu');
   const noop = () => {};
   const menu = (t: TuTask, store = makeStore([t])) => renderToStaticMarkup(React.createElement(LineMenuV4, {
     task: t, store, choose: noop, when: noop, close: noop, today: DAY, nextWeek: '2026-12-07', dayLabel: '오늘' }));
   const html = menu(task('o', { title: '데려다주기' }));
-  const meta = html.indexOf('data-v4-menu-meta'), next = html.indexOf('data-v4-menu-group="next"'), tiles = html.indexOf('data-v4-menu-group="tiles"');
-  assert.ok(meta >= 0 && next > meta && tiles > next, '자세히 → 다음 할 일 넣기 → the rest');
-  assert.match(html, /data-v4-menu-row="next-task" data-v4-menu-next=""><span[^>]*><span aria-hidden="true">→<\/span><\/span><span[^>]*><span[^>]*>다음 할 일 넣기</);
+  const tiles = html.indexOf('data-v4-menu-group="tiles"'), link = html.indexOf('data-v4-menu-group="link"'), danger = html.indexOf('data-v4-menu-group="danger"');
+  assert.ok(tiles >= 0 && link > tiles && danger > link, 'the rest → 잇기 → 지우기');
+  assert.match(html, /data-v4-menu-row="next-task" data-v4-menu-next=""><span[^>]*><span aria-hidden="true">→<\/span><\/span><span[^>]*><span[^>]*>끝난 뒤 할 일 잇기</);
   assert.doesNotMatch(menu(task('d', { status: 'done' })), /data-v4-menu-next/, 'a done task: the finish bar, 자세히 and the done fold offer it');
   assert.doesNotMatch(menu(task('s', { parent_id: 'o' })), /data-v4-menu-next/, '하위 할 일: no');
   assert.doesNotMatch(menu(task('r'), makeStore([task('r')], { readOnly: true })), /data-v4-menu-next/);

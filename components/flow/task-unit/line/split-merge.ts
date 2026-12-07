@@ -46,7 +46,7 @@ export function splitPlan(id: string, row: TuTask | undefined, parts: string[], 
   const tail = parts.slice(1);
   const lastBlank = tail.at(-1) === '';
   const titles = tail.filter(Boolean);
-  const {keys, reorder} = insertionKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix, keep);
+  const {keys, reorder, passed} = insertionKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix, keep);
   const ops: TuOp[] = [...reorder];
   if (edited) ops.push(edited);
   let after = id;
@@ -56,7 +56,8 @@ export function splitPlan(id: string, row: TuTask | undefined, parts: string[], 
     after = next;
   }
   const blank = lastBlank ? {id: newTaskId(), after, place: {...nextPlace, sort_key: keys.at(-1)!}} : null;
-  return {ops, focusId: blank?.id ?? after, blank};
+  // `passed` (keep, 12/8 QA r2 P2-3): the rows of `following` the new lines went past (TuLineList shows them there).
+  return {ops, focusId: blank?.id ?? after, blank, passed};
 }
 
 /**

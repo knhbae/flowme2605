@@ -10,6 +10,7 @@ import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, markPastWriteLine, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
+import { takePaste } from './use-line-keys';
 import { revealLine } from '../today/reveal';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
@@ -36,6 +37,19 @@ export type TuLineListProps = {
   seed?: {id: string; place: TuPlace};
   /** The same place's tasks right after this list, not shown in it: a line made by Enter keeps its order key before them. */
   before?: readonly string[];
+  /** 폴더 화면 (12/8, QA r2 P2-1): the tasks an Enter or a paste made here besides the line itself (they join the row's 묶음). */
+  onCreated?: (ids: readonly string[]) => void;
+  /**
+   * 폴더 화면 (12/8, QA r2 P2-3): an Enter whose new line found no room before a row of `before` passed it and is saved after it
+   * (`after`). The parent shows this list there from now on — the lines made (`ids`), the unsaved one (`seed`), the rows still
+   * after it (`before`) — so the place shown while writing is the place saved. Without it the line stays where it was.
+   */
+  onPassed?: (moved: { after: string; ids: string[]; seed: { id: string; place: TuPlace } | null; before: string[] }) => void;
+  /**
+   * G (12/8, the folder page's top line): one line at a time. After an Enter (or a paste) what was written leaves this list for
+   * its group and the parent gives the list a fresh line (`made`: the tasks written); the parent focuses it.
+   */
+  restart?: (made: readonly string[]) => void;
 };
 function rowPlace(row: TuTask): TuPlace {
   return {parent_id:row.parent_id,folder_id:row.folder_id,do_date:row.do_date,do_unit:row.do_unit,
@@ -163,9 +177,19 @@ export function TuLineList(props: TuLineListProps) {
           }), ...liveRows(store, fixed)];
         const row = store.getTask(id);
         const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
+        const made = createdTaskIds(result.ops).filter(other => other !== id), restart = state.props.restart;
+        // QA r2 P2-3: the rows of `before` the new keys passed (no room before them); the list moves after the last one.
+        const fixedRows = fixed ? liveRows(store, fixed) : [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
+        const passed = !restart && over > 0 && state.props.onPassed ? fixedRows[over - 1] : null;
         el.value = parts[0]; fitText(el);
         flushSync(() => {
           commit(result.ops, id, entry);
+          if (restart) { restart([...(row || result.ops.some(op => op.kind === 'task.put' && op.id === id) ? [id] : []), ...made]); return; }
+          if (passed) {
+            state.props.onPassed!({ after: passed.id, ids: [...made, ...(result.blank ? [result.blank.id] : [])],
+              seed: result.blank ? { id: result.blank.id, place: result.blank.place } : null, before: fixedRows.slice(over).map(other => other.id) });
+            return;
+          }
           if (result.blank) {
             if (!following.length && state.props.showBlank) setTail(result.blank.id);
             setDraft(nextKind ? {...result.blank, kind: nextKind} : result.blank);
@@ -175,6 +199,10 @@ export function TuLineList(props: TuLineListProps) {
             setDraft({id:result.focusId, after:id, place:nextPlace});
           }
         });
+        if (made.length) state.props.onCreated?.(made);
+        // 붙여 넣기 규칙 (12/8): a paste's notice (… N개를 넣었어요 · 되돌리기) gets what this split committed.
+        takePaste(id)?.(result.ops);
+        if (restart) return;
         focus(result.focusId, caret);
       },
       back(id, el, entry) {
