@@ -1,0 +1,139 @@
+-- FlowMe 시각 알림 1단계 (N1 아침 시각 + N2 시작 전, 12/7 승인). 02: occ.put value.notify_off (이번 차례만 알리지 않기). 01 뒤.
+-- 출처: Codex 설계 초안 sql-drafts/alarm-n1n2 (설계 codex-alarm-n1n2-design-20261207-0046). 적용·예약 전환은 운영자(총괄)가 한다.
+-- 설계 초안. 운영 적용 전 00의 원본 지문을 확인하고 01의 회차 날짜 함수를 먼저 설치한다.
+-- occ.put.value.notify_off: true는 이번 차례만 끈다. false와 null은 반복 설정을 다시 따른다.
+-- 키를 생략한 구버전 요청은 기존 경로를 사용한다. DB에는 끈 경우만 ext.notify_off=true로 남긴다.
+-- API의 계정 확인, 서명, epoch, 재시도 영수증, 권한, 회차 키(repeat_id, day)는 기존 코드를 사용한다.
+-- 설치 대상은 비공개 TU 쓰기 함수 하나다.
+
+begin;
+
+do $alarm_wire$
+declare
+  dispatcher regprocedure := pg_catalog.to_regprocedure('flowme_private.tu_dispatch_stage3(jsonb,jsonb)');
+  matcher regprocedure := pg_catalog.to_regprocedure('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)');
+  base_md5 constant text := '25dd38209b311797ba0020bc5760665c';
+  next_md5 constant text := '673a26785ab99e545f79ae6e8064478a';
+  begin_mark constant text := E'/* FLOWME-ALARM-02-BEGIN */\n';
+  end_mark constant text := E'/* FLOWME-ALARM-02-END */\n';
+  original_body text;
+  next_body text;
+  original_ddl text;
+  current_hash text;
+  anchor_pos integer;
+  piece record;
+begin
+  if dispatcher is null or matcher is null or not exists (
+    select 1 from pg_catalog.pg_proc p
+    where p.oid = matcher and p.prorettype = 'boolean'::regtype
+  ) then
+    raise exception '02 requires the existing TU dispatcher and the 01 recurrence matcher';
+  end if;
+
+  select pg_catalog.replace(p.prosrc, E'\r', ''),
+         pg_catalog.replace(pg_catalog.pg_get_functiondef(p.oid), E'\r', '')
+    into strict original_body, original_ddl
+    from pg_catalog.pg_proc p where p.oid = dispatcher and not p.prosecdef;
+  if pg_catalog.has_function_privilege('anon', dispatcher, 'EXECUTE')
+     or pg_catalog.has_function_privilege('authenticated', dispatcher, 'EXECUTE')
+     or pg_catalog.has_function_privilege('service_role', dispatcher, 'EXECUTE') then
+    raise exception '02 expected the private TU dispatcher with its existing restricted grants';
+  end if;
+  current_hash := pg_catalog.md5(original_body);
+  if current_hash = next_md5 then return; end if;
+  if current_hash <> base_md5 then
+    raise exception '02 dispatcher base differs. Expected %, found %', base_md5, current_hash;
+  end if;
+
+  next_body := original_body;
+  -- 기존 본문에서 아래 여섯 위치에만 코드를 더한다. 표식 사이의 줄을 제거하면 원문 지문이 복구된다.
+  for piece in
+    select * from (values
+      ($anchor$  entries jsonb:='[]';$anchor$,
+       $add$  alarm_has boolean := false;
+  alarm_only boolean := false;
+  alarm_muted boolean;
+$add$),
+      ($anchor$        if (old is null or old->>'deleted_at' is not null) and flowme_private.tu_matches_stage3(template,target) is not true$anchor$,
+       $add$        alarm_has := patch ? 'notify_off';
+        if alarm_has then
+          if jsonb_typeof(patch->'notify_off') not in ('boolean','null') then
+            raise exception using errcode='TU001',message='shape';
+          end if;
+          if template is null or template->>'deleted_at' is not null then
+            raise exception using errcode='TU001',message='missing';
+          end if;
+          if (old is null or old->>'deleted_at' is not null)
+             and flowme_private.tu_alarm_matches_v1(actor,template,target) is not true then
+            raise exception using errcode='TU001',message='date';
+          end if;
+          alarm_muted := patch->'notify_off' = 'true'::jsonb;
+          patch := patch - 'notify_off';
+          alarm_only := patch = '{}'::jsonb and not (op ? 'add');
+          if alarm_only then
+            if old->>'deleted_at' is null and old->>'status' in ('done','skipped','detached') then
+              return '{"result":"kept-other"}'::jsonb;
+            end if;
+            -- 같은 값이거나 가상 회차가 이미 반복 설정을 따르면 행을 만들지 않는다.
+            if alarm_muted = coalesce(old->>'deleted_at' is null and old#>'{ext,notify_off}' = 'true'::jsonb, false) then
+              return '{"result":"noop"}'::jsonb;
+            end if;
+          end if;
+        else
+$add$),
+      ($anchor$        if not flowme_private.tu_keys_internal_v1(patch,'{}',array['status','percent','memo','time','title_snapshot'$anchor$,
+       $add$        end if;
+$add$),
+      ($anchor$        foreach text_field in array array['title_snapshot','memo'] loop$anchor$,
+       $add$        if alarm_has then
+          incoming_fields := incoming_fields + 1;
+          if alarm_muted is distinct from coalesce(fresh#>'{ext,notify_off}' = 'true'::jsonb, false) then
+            prior_mark := text_marks->'notify_off';
+            if prior_mark is null and fresh#>'{ext,notify_off}' = 'true'::jsonb then
+              prior_mark := jsonb_build_object('s',old->'seq','d',old->'device_id');
+            end if;
+            if (prior_mark->>'s')::bigint > (op->>'base')::bigint and prior_mark->>'d' <> device then
+              raise exception using errcode='TU001',message='exists';
+            end if;
+            text_marks := jsonb_set(text_marks,'{notify_off}',jsonb_build_object('s',mark->'s','d',device));
+            if alarm_muted then
+              fresh := jsonb_set(fresh,'{ext,notify_off}','true'::jsonb);
+            else
+              fresh := fresh #- '{ext,notify_off}';
+            end if;
+          end if;
+        end if;
+$add$),
+      ($anchor$        -- 20261124140000: an add lands on what the occurrence holds now;$anchor$,
+       $add$        -- 알림만 바꿨을 때에는 기존 시각, 진행률, 완료 상태, 분리한 할 일을 다시 쓰지 않는다.
+        if not alarm_only then
+$add$),
+      ($anchor$    end case;
+    if fresh ? 'groups' then$anchor$,
+       $add$        end if;
+$add$)
+    ) as changes(anchor, addition)
+  loop
+    anchor_pos := pg_catalog.strpos(next_body, piece.anchor);
+    if anchor_pos = 0 or pg_catalog.strpos(pg_catalog.substr(next_body, anchor_pos + 1), piece.anchor) > 0 then
+      raise exception '02 dispatcher anchor is missing or repeated: %', piece.anchor;
+    end if;
+    next_body := pg_catalog.replace(next_body, piece.anchor, begin_mark || piece.addition || end_mark || piece.anchor);
+  end loop;
+  if pg_catalog.md5(next_body) <> next_md5 then
+    raise exception '02 dispatcher target differs. Computed %', pg_catalog.md5(next_body);
+  end if;
+
+  -- 서버에 있는 함수 정의에서 본문만 바꾼다. OID, 소유자, 실행 권한, search_path를 보존한다.
+  anchor_pos := pg_catalog.strpos(original_ddl, original_body);
+  if anchor_pos = 0 or pg_catalog.strpos(pg_catalog.substr(original_ddl, anchor_pos + 1), original_body) > 0 then
+    raise exception '02 could not uniquely locate the dispatcher body in its current DDL';
+  end if;
+  execute pg_catalog.replace(original_ddl, original_body, next_body);
+  select pg_catalog.md5(pg_catalog.replace(p.prosrc, E'\r', '')) into strict current_hash
+    from pg_catalog.pg_proc p where p.oid = dispatcher and not p.prosecdef;
+  if current_hash <> next_md5 then raise exception '02 dispatcher verification failed: %', current_hash; end if;
+end;
+$alarm_wire$;
+
+commit;

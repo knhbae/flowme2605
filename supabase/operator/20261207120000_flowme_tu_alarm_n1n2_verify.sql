@@ -1,0 +1,262 @@
+-- FlowMe 시각 알림 1단계 (N1 아침 시각 + N2 시작 전, 12/7 승인). 읽기 전용 verify (01·02·03 뒤, 전환 전·후).
+-- 출처: Codex 설계 초안 sql-drafts/alarm-n1n2 (설계 codex-alarm-n1n2-design-20261207-0046). 적용·예약 전환은 운영자(총괄)가 한다.
+-- 01→02→03 적용 뒤, 예약 전환 전과 후에 각각 읽는다. 한 세션에서 처음부터 ROLLBACK까지 실행한다.
+-- PASS는 이름·권한·본문 또는 아래 고정 입력에 대한 결과다. 구독 원문, 개인 행, Vault 값, 예약 명령 본문은 출력하지 않는다.
+-- N1/N2 발송이나 수신을 시험하는 파일이 아니다. 호출하면 상태를 바꾸는 RPC와 예약 전환 함수는 이름과 권한만 본다.
+BEGIN READ ONLY;
+SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
+SET LOCAL search_path = pg_catalog;
+
+-- 본문 바뀜 또는 함수 누락에서 아래 예시 실행을 중지한다. CR을 제외한 달러 인용문 본문 전체가 해시 입력이다.
+DO $pins$
+DECLARE s record; actual text;
+BEGIN
+  FOR s IN SELECT * FROM (VALUES
+    -- PINS_BEGIN
+    ('flowme_private.tu_account_clear_v1()', 'dc133fcfb20ccf9932efb49178136188'),
+    ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)', '77095afb906675c4901f420fbaa54476'),
+    ('flowme_private.tu_alarm_device_generation_v1()', '6592a0ceda9a0d05d83352fa98cf764b'),
+    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'f9a6b9d555bb59a9e8c99d2ec3e0d741'),
+    ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)', 'edb406534554fd3c7406ed917769984b'),
+    ('flowme_private.tu_alarm_enabled_v1()', '1874b68a3a8c7f8603357694eb6cb89b'),
+    ('flowme_private.tu_alarm_finish_v1(uuid,text)', '23fbbf83616cbaae899e2191649daa65'),
+    ('flowme_private.tu_alarm_folder_live_v1(uuid,text)', 'a9a151baf7ec68e115c72c71b6f1fcd3'),
+    ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)', '24743c50322ba5f6c998302c539f5803'),
+    ('flowme_private.tu_alarm_legacy_morning_v1(uuid,text)', 'b436c77c06aa40253a15c5b375f19a06'),
+    ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)', '34a561015dceb8bbd6ba551288f1d08a'),
+    ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)', '9b48e80aa0e5c982d2fd76d45d6f1813'),
+    ('flowme_private.tu_alarm_month_day_v1(jsonb,date)', 'f3c633927d4c0db053dc88a168189396'),
+    ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)', 'e51867a5ac7715500f17764e68a4b182'),
+    ('flowme_private.tu_alarm_prefs_v1(jsonb)', '5eaf4b7d41477645a60f1532be127d10'),
+    ('flowme_private.tu_alarm_prepare_v1(uuid)', '28aa76f8fe3ba49b570ea266ac7a5d57'),
+    ('flowme_private.tu_alarm_prune_v1()', 'ff0d37292cf56833b4bfd6322282e8fe'),
+    ('flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)', '36a0f25f5a590d3687937ad47c754e24'),
+    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', '1e7b623253dc27c58cf05cf81f831724'),
+    ('flowme_private.tu_alarm_summary_v1(uuid,date)', 'dd58e0e53aad55cfc37f7ebf010d3b0f'),
+    ('flowme_private.tu_alarm_switch_v1(boolean)', '7fc7d10d07f546a22bd74588d2dbfce6'),
+    ('flowme_private.tu_alarm_take_v1(integer)', 'ed36b1c1afe8ee8dd404e69c3a521520'),
+    ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '7e345370b6c9a379936670b56df93ce2'),
+    ('flowme_private.tu_alarm_tick_v1(text)', 'cbc7244e31ff196a50e7d677886b29e8'),
+    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '673a26785ab99e545f79ae6e8064478a'),
+    ('flowme_private.tu_morning_rows_internal_v1(uuid,date)', '48e3db00a94964f570523d5678f063cc'),
+    ('flowme_private.tu_occ_record_version_v1()', 'c1f5aaa923bdcd8e57fb0a66174c08b2'),
+    ('public.flowme_tu_alarm_device_v1(text,jsonb)', 'd603ceb8e1169a3cafaa9fa601e92ea9'),
+    ('public.flowme_tu_alarm_enabled_v1()', 'db755fddaf4f54ac638c76e1ed89505a'),
+    ('public.flowme_tu_alarm_finish_v1(uuid,text)', 'f9011533af9ca5037ff4fe72161a6e5d'),
+    ('public.flowme_tu_alarm_legacy_morning_v1(uuid,text)', '6bb238469121d10c46a98640eb6571c0'),
+    ('public.flowme_tu_alarm_prepare_v1(uuid)', '6ec827bbbe2bb69175317911c82e37dd'),
+    ('public.flowme_tu_alarm_prune_v1()', '25e6bf7b6a41d9160a80b300d7dad53d'),
+    ('public.flowme_tu_alarm_take_v1(integer)', 'e1e0562db9b800fc9a3ead5280e8f254'),
+    ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '0270f29f3fec99feef05781e24a3569a')
+    -- PINS_END
+  ) v(signature,expected) LOOP
+    SELECT md5(replace(p.prosrc,E'\r','')) INTO actual FROM pg_proc p WHERE p.oid=to_regprocedure(s.signature);
+    IF actual IS DISTINCT FROM s.expected THEN
+      RAISE EXCEPTION 'HOLD: % md5 expected % observed %', s.signature,s.expected,coalesce(actual,'MISSING');
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'PASS: pinned function bodies';
+END
+$pins$;
+
+-- 공개 래퍼는 SECURITY INVOKER, 내부 구현은 private 소유자 권한으로 실행한다.
+WITH roles AS (SELECT to_regrole('anon') AS anon, to_regrole('authenticated') AS auth, to_regrole('service_role') AS svc),
+ policies(suffix,auth_allowed,svc_allowed,impl_lang) AS (VALUES
+  ('device_v1(text,jsonb)',true,false,'plpgsql'),('take_v1(integer)',false,true,'sql'),
+  ('prepare_v1(uuid)',false,true,'plpgsql'),('finish_v1(uuid,text)',false,true,'plpgsql'),
+  ('test_gone_v1(uuid,uuid,timestamptz)',false,true,'sql'),('enabled_v1()',false,true,'sql'),('prune_v1()',false,true,'plpgsql'),
+  ('legacy_morning_v1(uuid,text)',false,true,'sql')),
+ expected AS (SELECT r.* ,p.*,n.prefix||p.suffix AS sig,n.definer FROM roles r CROSS JOIN policies p
+   CROSS JOIN (VALUES ('public.flowme_tu_alarm_',false),('flowme_private.tu_alarm_',true)) n(prefix,definer))
+SELECT e.sig,
+  CASE WHEN p.prosecdef=e.definer AND l.lanname=CASE WHEN e.definer THEN e.impl_lang ELSE 'sql' END
+     AND has_function_privilege(e.auth,p.oid,'EXECUTE')=e.auth_allowed AND has_function_privilege(e.svc,p.oid,'EXECUTE')=e.svc_allowed
+     AND NOT has_function_privilege(e.anon,p.oid,'EXECUTE')
+     AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+       WHERE a.privilege_type='EXECUTE' AND a.grantee<>p.proowner
+         AND a.grantee<>CASE WHEN e.auth_allowed THEN e.auth::oid ELSE e.svc::oid END)
+     AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+       WHERE a.privilege_type='EXECUTE' AND a.grantee<>p.proowner AND a.is_grantable)
+     AND ('search_path=""'=ANY(p.proconfig) OR 'search_path='=ANY(p.proconfig))
+     THEN 'PASS' ELSE 'HOLD' END AS wrapper_and_acl
+FROM expected e LEFT JOIN pg_proc p ON p.oid=to_regprocedure(e.sig) LEFT JOIN pg_language l ON l.oid=p.prolang ORDER BY e.sig;
+
+WITH expected(sig,result) AS (VALUES
+ ('public.flowme_tu_alarm_device_v1(text,jsonb)','jsonb'),('public.flowme_tu_alarm_take_v1(integer)','TABLE(token uuid)'),
+ ('public.flowme_tu_alarm_prepare_v1(uuid)','jsonb'),('public.flowme_tu_alarm_finish_v1(uuid,text)','boolean'),
+ ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','void'),('public.flowme_tu_alarm_enabled_v1()','boolean'),('public.flowme_tu_alarm_prune_v1()','void'),
+ ('public.flowme_tu_alarm_legacy_morning_v1(uuid,text)','jsonb'))
+SELECT sig,CASE WHEN pg_get_function_result(to_regprocedure(sig))=result THEN 'PASS' ELSE 'HOLD' END AS rpc_result_shape
+FROM expected ORDER BY sig;
+
+WITH expected(sig,definer) AS (VALUES ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)',false),
+  ('flowme_private.tu_account_clear_v1()',false),('flowme_private.tu_morning_rows_internal_v1(uuid,date)',true),('flowme_private.tu_occ_record_version_v1()',false)),
+roles AS (SELECT oid FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role'))
+SELECT s.sig,CASE WHEN p.prosecdef=s.definer AND NOT EXISTS (SELECT 1 FROM roles r WHERE has_function_privilege(r.oid,p.oid,'EXECUTE'))
+  AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')
+  THEN 'PASS' ELSE 'HOLD' END AS original_private_acl FROM expected s LEFT JOIN pg_proc p ON p.oid=to_regprocedure(s.sig) ORDER BY s.sig;
+
+-- 내부 함수와 운영자 전환은 세 클라이언트 역할/PUBLIC에서 열리지 않아야 한다. 공개 오버로드도 막는다.
+WITH api(suffix,private_sig,public_sig) AS (VALUES
+ ('device_v1','flowme_private.tu_alarm_device_v1(text,jsonb)','public.flowme_tu_alarm_device_v1(text,jsonb)'),
+ ('take_v1','flowme_private.tu_alarm_take_v1(integer)','public.flowme_tu_alarm_take_v1(integer)'),
+ ('prepare_v1','flowme_private.tu_alarm_prepare_v1(uuid)','public.flowme_tu_alarm_prepare_v1(uuid)'),
+ ('finish_v1','flowme_private.tu_alarm_finish_v1(uuid,text)','public.flowme_tu_alarm_finish_v1(uuid,text)'),
+ ('test_gone_v1','flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)'),
+ ('enabled_v1','flowme_private.tu_alarm_enabled_v1()','public.flowme_tu_alarm_enabled_v1()'),
+ ('prune_v1','flowme_private.tu_alarm_prune_v1()','public.flowme_tu_alarm_prune_v1()'),
+ ('legacy_morning_v1','flowme_private.tu_alarm_legacy_morning_v1(uuid,text)','public.flowme_tu_alarm_legacy_morning_v1(uuid,text)')),
+roles AS (SELECT oid FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')),
+checked AS (SELECT p.*, n.nspname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+  WHERE (n.nspname='public' AND p.proname::text ~ '^flowme_tu_alarm_') OR (n.nspname='flowme_private' AND p.proname::text ~ '^tu_alarm_'))
+SELECT CASE WHEN EXISTS (SELECT 1 FROM checked p WHERE p.nspname='public'
+                 AND NOT EXISTS (SELECT 1 FROM api WHERE to_regprocedure(public_sig)=p.oid))
+              OR EXISTS (SELECT 1 FROM checked p WHERE p.nspname='flowme_private'
+                 AND NOT EXISTS (SELECT 1 FROM api WHERE to_regprocedure(private_sig)=p.oid)
+                 AND (EXISTS (SELECT 1 FROM roles r WHERE has_function_privilege(r.oid,p.oid,'EXECUTE'))
+                   OR EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+                              WHERE a.grantee=0 AND a.privilege_type='EXECUTE')))
+            THEN 'HOLD' ELSE 'PASS' END AS internal_function_access;
+
+WITH checked(name) AS (VALUES ('tu_alarm_log_v1'),('tu_alarm_control_v1'),('tu_push_v1')),
+roles AS (SELECT oid FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role'))
+SELECT checked.name,
+  CASE WHEN relkind='r' AND relrowsecurity AND relforcerowsecurity AND NOT EXISTS (SELECT 1 FROM pg_policy WHERE polrelid=c.oid)
+     AND NOT EXISTS (SELECT 1 FROM roles r WHERE has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+         OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES')) THEN 'PASS' ELSE 'HOLD' END AS rls_and_roles
+FROM checked LEFT JOIN pg_class c ON c.oid=to_regclass('flowme_private.' || checked.name) ORDER BY checked.name;
+
+WITH expected(tab,col,typ,not_null) AS (VALUES
+ ('tu_push_v1','alarm_device_id','uuid',true),('tu_push_v1','alarm_timed_enabled','boolean',true),
+ ('tu_alarm_control_v1','enabled','boolean',true),
+ ('tu_alarm_log_v1','owner_id','uuid',true),('tu_alarm_log_v1','device_id','uuid',true),
+ ('tu_alarm_log_v1','kind','text',true),('tu_alarm_log_v1','item_key','text',true),
+ ('tu_alarm_log_v1','round_day','date',true),('tu_alarm_log_v1','start_min','smallint',true),
+ ('tu_alarm_log_v1','fire_at','timestamptz',true),('tu_alarm_log_v1','expires_at','timestamptz',true),
+ ('tu_alarm_log_v1','created_at','timestamptz',true),('tu_alarm_log_v1','state','text',true),('tu_alarm_log_v1','lease_token','uuid',false))
+SELECT e.tab,e.col, CASE WHEN a.atttypid=to_regtype(e.typ) AND a.attnotnull=e.not_null THEN 'PASS' ELSE 'HOLD' END AS schema_contract
+FROM expected e LEFT JOIN pg_attribute a ON a.attrelid=to_regclass('flowme_private.'||e.tab) AND a.attname=e.col
+   AND a.attnum>0 AND NOT a.attisdropped ORDER BY e.tab,e.col;
+
+WITH expected(col,expr) AS (VALUES ('alarm_timed_enabled','false'),('alarm_device_id','gen_random_uuid()'))
+SELECT e.col,CASE WHEN pg_get_expr(d.adbin,d.adrelid)=e.expr THEN 'PASS' ELSE 'HOLD' END AS subscription_default
+FROM expected e LEFT JOIN pg_attribute a ON a.attrelid=to_regclass('flowme_private.tu_push_v1') AND a.attname=e.col AND NOT a.attisdropped
+LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum ORDER BY e.col;
+
+SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass('flowme_private.tu_alarm_log_v1')
+  AND a.attnum>0 AND NOT a.attisdropped AND a.attname IN ('endpoint','p256dh','auth','title','body','content','payload','subscription'))
+  THEN 'PASS' ELSE 'HOLD' END AS no_push_content_columns_in_log;
+
+WITH keys AS (SELECT k.conrelid,k.contype,k.confrelid,k.confdeltype,k.convalidated,
+   ARRAY(SELECT a.attname::text FROM unnest(k.conkey) WITH ORDINALITY x(n,pos)
+     JOIN pg_attribute a ON a.attrelid=k.conrelid AND a.attnum=x.n ORDER BY x.pos) AS src_cols,
+   ARRAY(SELECT a.attname::text FROM unnest(k.confkey) WITH ORDINALITY x(n,pos)
+     JOIN pg_attribute a ON a.attrelid=k.confrelid AND a.attnum=x.n ORDER BY x.pos) AS dst_cols
+   FROM pg_constraint k WHERE k.conrelid IN (to_regclass('flowme_private.tu_alarm_log_v1'),to_regclass('flowme_private.tu_push_v1')))
+SELECT CASE WHEN EXISTS (SELECT 1 FROM keys WHERE conrelid=to_regclass('flowme_private.tu_alarm_log_v1') AND convalidated AND contype='p'
+   AND src_cols=ARRAY['owner_id','device_id','kind','item_key','round_day','start_min']) THEN 'PASS' ELSE 'HOLD' END AS per_device_event_key,
+ CASE WHEN EXISTS (SELECT 1 FROM keys WHERE conrelid=to_regclass('flowme_private.tu_alarm_log_v1') AND convalidated AND contype='f'
+   AND src_cols=ARRAY['owner_id'] AND confrelid=to_regclass('flowme_private.tu_accounts_v1') AND dst_cols=ARRAY['owner_id'] AND confdeltype='c')
+   THEN 'PASS' ELSE 'HOLD' END AS erase_account_cascade,
+ CASE WHEN EXISTS (SELECT 1 FROM keys WHERE conrelid=to_regclass('flowme_private.tu_push_v1') AND convalidated AND contype='u'
+   AND src_cols=ARRAY['alarm_device_id']) THEN 'PASS' ELSE 'HOLD' END AS unique_device,
+ CASE WHEN EXISTS (SELECT 1 FROM keys WHERE conrelid=to_regclass('flowme_private.tu_alarm_log_v1') AND convalidated AND contype='u'
+   AND src_cols=ARRAY['lease_token']) THEN 'PASS' ELSE 'HOLD' END AS unique_lease;
+
+WITH ins(name,tab) AS (VALUES ('tu_alarm_occ_day_ix_v1','tu_occurrences_v1'),('tu_alarm_round_done_ix_v1','tu_occurrences_v1'),
+ ('tu_alarm_pending_ix_v1','tu_alarm_log_v1'),('tu_alarm_expiry_ix_v1','tu_alarm_log_v1'),('tu_alarm_carry_ix_v1','tu_alarm_log_v1'),
+ ('tu_alarm_retention_ix_v1','tu_alarm_log_v1'),('tu_alarm_task_clock_ix_v1','tu_tasks_v1'),
+ ('tu_alarm_template_clock_ix_v1','tu_repeats_v1'),('tu_alarm_override_clock_ix_v1','tu_occurrences_v1'))
+SELECT ins.name,CASE WHEN i.indisvalid AND i.indisready AND i.indislive AND i.indrelid=to_regclass('flowme_private.'||ins.tab)
+  THEN 'PASS' ELSE 'HOLD' END AS index_status FROM ins LEFT JOIN pg_index i ON i.indexrelid=to_regclass('flowme_private.'||ins.name) ORDER BY ins.name;
+
+WITH checks(name,tab,proc) AS (VALUES
+ ('tu_alarm_device_generation_v1','tu_push_v1','tu_alarm_device_generation_v1()'),
+ ('tu_occ_record_version_v1','tu_occurrences_v1','tu_occ_record_version_v1()'))
+SELECT c.name,CASE WHEN t.tgenabled IN ('O','A') AND NOT t.tgisinternal AND t.tgfoid=to_regprocedure('flowme_private.'||c.proc)
+         THEN 'PASS' ELSE 'HOLD' END AS enabled_trigger
+FROM checks c LEFT JOIN pg_trigger t ON t.tgrelid=to_regclass('flowme_private.'||c.tab) AND t.tgname=c.name ORDER BY c.name;
+
+-- 입력은 알림 설정 JSON 자체다. 기존 사용자 정의 시각과 분 값도 고른다.
+WITH fixture(label,j,m,mt,t,lead,q,qf,qt) AS (VALUES
+ ('missing',NULL::jsonb,true,time '08:00',true,10,true,time '22:00',time '07:00'),
+ ('invalid',jsonb '{"morning":"false","morningTime":"25:00","leadMinutes":2.5,"quietTo":"24:60"}',true,time '08:00',true,10,true,time '22:00',time '07:00'),
+ ('existing',jsonb '{"morning":false,"morningTime":"07:32","timed":false,"leadMinutes":0,"quiet":false,"quietFrom":"15:15","quietTo":"16:45"}',false,time '07:32',false,0,false,time '15:15',time '16:45'),
+ ('prior_day',jsonb '{"leadMinutes":1440}',true,time '08:00',true,1440,true,time '22:00',time '07:00'))
+SELECT f.label,CASE WHEN (p.morning,p.morning_time,p.timed,p.lead_min,p.quiet,p.quiet_from,p.quiet_to)
+  IS NOT DISTINCT FROM (f.m,f.mt,f.t,f.lead,f.q,f.qf,f.qt) THEN 'PASS' ELSE 'HOLD' END AS preferences
+FROM fixture f LEFT JOIN LATERAL flowme_private.tu_alarm_prefs_v1(f.j) p ON true ORDER BY f.label;
+
+WITH fixture(label,at_time,enabled,qfrom,qto,expected) AS (VALUES
+ ('late_start',time '22:00',true,time '22:00',time '07:00',true), ('early_inside',time '06:59',true,time '22:00',time '07:00',true),
+ ('early_end',time '07:00',true,time '22:00',time '07:00',false), ('late_before',time '21:59',true,time '22:00',time '07:00',false),
+ ('daytime_inside',time '12:12',true,time '12:00',time '12:15',true), ('daytime_end',time '12:15',true,time '12:00',time '12:15',false),
+ ('all_day',time '14:42',true,time '09:00',time '09:00',true),('off',time '03:00',false,time '22:00',time '07:00',false))
+SELECT label,CASE WHEN flowme_private.tu_alarm_quiet_v1(at_time,enabled,qfrom,qto) IS NOT DISTINCT FROM expected THEN 'PASS' ELSE 'HOLD' END AS quiet
+FROM fixture ORDER BY label;
+
+-- 사용자 레코드에 의존하지 않는 반복 달력 예시. 완료 후 간격 규칙은 아래 별도 합성 계정 시험에 둔다.
+WITH fixture(label,rule,start_day,ends,probe,expected) AS (VALUES
+ ('monthly_clamp',jsonb '{"freq":"monthly","month_day":31}',date '2026-01-31',jsonb '{"kind":"count","count":2}',date '2026-02-28',true),
+ ('monthly_count_stop',jsonb '{"freq":"monthly","month_day":31}',date '2026-01-31',jsonb '{"kind":"count","count":2}',date '2026-03-31',false),
+ ('weekly_mon',jsonb '{"freq":"weekly","weekdays":[1,3]}',date '2026-12-01',jsonb '{"kind":"none"}',date '2026-12-07',true),
+ ('weekly_tue',jsonb '{"freq":"weekly","weekdays":[1,3]}',date '2026-12-01',jsonb '{"kind":"none"}',date '2026-12-08',false),
+ ('fifth_weekday',jsonb '{"freq":"monthly","nth":{"week":5,"weekday":1}}',date '2026-03-01',jsonb '{"kind":"none"}',date '2026-03-30',true),
+ ('no_fifth_weekday',jsonb '{"freq":"monthly","nth":{"week":5,"weekday":1}}',date '2026-03-01',jsonb '{"kind":"none"}',date '2026-04-27',false),
+ ('daily_from_plan',jsonb '{"freq":"daily","interval":3,"from":"plan"}',date '2026-12-01',jsonb '{"kind":"none"}',date '2026-12-07',true),
+ ('until_inclusive',jsonb '{"freq":"daily"}',date '2026-12-01',jsonb '{"kind":"until","date":"2026-12-06"}',date '2026-12-06',true),
+ ('after_until',jsonb '{"freq":"daily"}',date '2026-12-01',jsonb '{"kind":"until","date":"2026-12-06"}',date '2026-12-07',false),
+ ('year_multi',jsonb '{"freq":"yearly","months":[3,6,9,12],"month_day":1}',date '2026-01-01',jsonb '{"kind":"none"}',date '2026-06-01',true),
+ ('before_start',jsonb '{"freq":"daily"}',date '2026-12-09',jsonb '{"kind":"none"}',date '2026-12-08',false))
+SELECT label,CASE WHEN flowme_private.tu_alarm_matches_v1('00000000-0000-0000-0000-000000000000'::uuid,
+       jsonb_build_object('id','fixed-example','start_date',start_day,'rule',rule,'ends',ends),probe)
+       IS NOT DISTINCT FROM expected THEN 'PASS' ELSE 'HOLD' END AS recurrence FROM fixture ORDER BY label;
+
+SELECT CASE WHEN flowme_private.tu_alarm_lunar_v1(2025,6,1,true)=date '2025-07-25'
+    AND flowme_private.tu_alarm_lunar_v1(2050,11,18,false)=date '2050-12-31'
+    AND flowme_private.tu_alarm_lunar_v1(2050,11,19,false) IS NULL THEN 'PASS' ELSE 'HOLD' END AS lunar_boundaries;
+
+-- KST 고정 시계 계산. 앱이 닫힌 상태의 운영 시각과 실제 전달은 별도 검증한다.
+WITH fixture(label,start_at,lead,expected) AS (VALUES
+  ('same_day',timestamp '2026-12-07 14:00',10,timestamptz '2026-12-07 04:50:00+00'),
+  ('prior_kst_day',timestamp '2026-12-08 00:05',10,timestamptz '2026-12-07 14:55:00+00'))
+SELECT label,CASE WHEN (start_at AT TIME ZONE 'Asia/Seoul')-make_interval(mins=>lead)=expected THEN 'PASS' ELSE 'HOLD' END AS kst_clock
+FROM fixture ORDER BY label;
+
+-- 5분 작업은 직전 경계 제외·현재 시각 포함이다. 한 분도 앞서 보내지 않고 자정 양쪽을 다룬다.
+WITH fixture(label,due,tick,expected) AS (VALUES
+ ('too_early',timestamp '2026-12-07 07:32',timestamp '2026-12-07 07:30',false),
+ ('first_eligible',timestamp '2026-12-07 07:32',timestamp '2026-12-07 07:35',true),
+ ('on_tick',timestamp '2026-12-07 07:35',timestamp '2026-12-07 07:35',true),
+ ('prior_boundary',timestamp '2026-12-07 07:30',timestamp '2026-12-07 07:35',false),
+ ('prior_kst_date',timestamp '2026-12-07 23:59',timestamp '2026-12-08 00:00',true))
+SELECT label,CASE WHEN (due>tick-interval '5 minutes' AND due<=tick)=expected THEN 'PASS' ELSE 'HOLD' END AS morning_window_arithmetic
+FROM fixture ORDER BY label;
+
+-- 예약 전환을 하지 않는다. 활성 상태와 두 이름, 주기, 저장한 기존 명령의 해시를 같은 스냅샷에서 비교한다.
+WITH jobs AS (SELECT jobid,jobname,username,database,schedule,active,md5(replace(command,E'\r','')) AS digest,
+    lower(command) ~ '(morning[-_]push|morning_claim_v1|tu_alarm_(tick|switch|take)_v1)' AS mentions_sender FROM cron.job),
+state AS (SELECT enabled,old_job_id,md5(replace(old_command,E'\r','')) AS old_digest FROM flowme_private.tu_alarm_control_v1 WHERE singleton),
+numbers AS (SELECT count(*) FILTER (WHERE jobname='flowme-morning-push') AS morning_count,
+  count(*) FILTER (WHERE jobname='flowme-timed-push') AS timed_count,
+  count(*) FILTER (WHERE active AND jobname IS DISTINCT FROM 'flowme-morning-push' AND jobname IS DISTINCT FROM 'flowme-timed-push' AND mentions_sender) AS suspected_extra FROM jobs)
+SELECT CASE WHEN row_security_active('cron.job'::regclass) OR (SELECT count(*) FROM state)<>1 OR n.suspected_extra<>0 OR n.morning_count<>1
+    OR coalesce(current_setting('cron.timezone',true),'GMT') NOT IN ('UTC','GMT','Etc/UTC') THEN 'HOLD'
+   WHEN NOT s.enabled AND n.timed_count=0 AND EXISTS (SELECT 1 FROM jobs m WHERE m.jobname='flowme-morning-push' AND m.active
+     AND m.database=current_database() AND m.username=current_user AND m.schedule='0 23 * * *' AND m.digest='1f43cd1459ef24d0cb5765a04ebd6ecc') THEN 'PASS_LEGACY_SCHEDULE'
+   WHEN s.enabled AND n.timed_count=1 AND s.old_digest='1f43cd1459ef24d0cb5765a04ebd6ecc'
+     AND EXISTS (SELECT 1 FROM jobs m WHERE m.jobname='flowme-morning-push' AND m.jobid=s.old_job_id AND m.active
+       AND m.database=current_database() AND m.username=current_user AND m.schedule='*/5 * * * *' AND m.digest=md5('select flowme_private.tu_alarm_tick_v1(''morning'');'))
+     AND EXISTS (SELECT 1 FROM jobs t WHERE t.jobname='flowme-timed-push' AND t.active AND t.database=current_database() AND t.username=current_user
+       AND t.schedule='* * * * *' AND t.digest=md5('select flowme_private.tu_alarm_tick_v1(''timed'');')) THEN 'PASS_N1_N2_SCHEDULE'
+   ELSE 'HOLD' END AS schedule_stage FROM numbers n LEFT JOIN state s ON true;
+
+-- 별도 승인된 합성 DB/계정에서만 시험할 상태 변경 항목. 이 파일은 실행하지 않는다.
+-- · 끝냄·삭제·시각 이동/제거·되돌리기 직후, claim 직후 편집, 이전 알림 0건과 새 시각 1건 확인.
+-- · 반복 규칙 전부, 완료일 기준 간격, 이번만 시간 없음/시각 변경 및 알림 true·false·null·생략, 원본 유지와 적용/취소 순서.
+-- · 구버전 occ.put, 현 recVer, 같은 그룹 동시 편집 충돌, 새 버전 undo와 구버전 undo 거절/호환 정책.
+-- · 가입 기기 2대/꺼진 기기 1대, 계정 전환, 조회 실패 끄기, 최신 구독과 예전 410 경쟁, 대상 기기에서만 시험.
+-- · 두 기기 중 하나를 끄면 그 기기의 on/timedDevice만 false다. 구 08시 cron 복귀 뒤 N2만 켠 기기·다른 아침 시각·조용한 시간은 발송 0건이다.
+-- · 07:32 요약, 13:50 N2, 중복 틱/리스 만료/외부 수락 불명, 429 이후 재시도, 30일 삭제와 계정 탈퇴.
+-- · 하루 종일 조용함, 야간 누락분의 다음 아침 요약, 중복 합산 방지, 요약 하루 한 번·N2 여러 건.
+ROLLBACK;
