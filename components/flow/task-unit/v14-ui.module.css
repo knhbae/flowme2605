@@ -602,6 +602,9 @@
   overflow: hidden;
 }
 @media (min-width: 700px) { .toast2 { bottom: max(16px, env(safe-area-inset-bottom)); } }
+/* r5c (Codex r5b browser P2 4): while any sheet or confirm is open (a [role=dialog][aria-modal=true], the test SheetShell and
+   back-guard use), the notice steps aside and comes back when it closes, so it never covers a sheet's buttons. */
+:global(body:has([role='dialog'][aria-modal='true'])) .toast2 { visibility: hidden; }
 .toastTx b { display: block; font-size: 16px; line-height: 24px; font-weight: 600; }
 .toastTx span { display: block; font-size: 13px; line-height: 20px; color: var(--v4-on-toast); opacity: 0.78; }
 .toastBt { display: flex; justify-content: flex-end; gap: 4px; padding: 0 0 4px; }

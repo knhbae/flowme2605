@@ -36,6 +36,7 @@ import {
   formatV14Day,
   formatV14ShortDay,
   hasBaseCycle,
+  importedRepeatSections,
   linksTo,
   planMilestoneDelete,
   planMilestoneMove,
@@ -45,7 +46,9 @@ import {
   repeatStopDay,
   resolveLinkedDate,
   resolvePastTaskDoneNote,
+  seriesMovedRepeats,
   summarizeMilestones,
+  withMovedRepeats,
   type V14BundleRemovePlan,
   type V14MilestoneMovePlan,
   type V14MilestoneSummary,
@@ -200,6 +203,7 @@ export function SectionRemoveSheet({
   folderTitle,
   sectionLabel,
   plan,
+  stopping = 0,
   readOnly,
   onConfirm,
   close,
@@ -207,12 +211,14 @@ export function SectionRemoveSheet({
   folderTitle: string;
   sectionLabel: string;
   plan: V14BundleRemovePlan<TuTask, TuRepeat>;
+  /** r5c: how many of plan.openFlowRepeats hold a record and stop instead of going to the trash (repeatStopDay). */
+  stopping?: number;
   readOnly: boolean;
   onConfirm: (userChoice: 'remove' | 'keep') => void;
   close: () => void;
 }) {
   const [userChoice, setUserChoice] = useState<'remove' | 'keep'>('remove');
-  const openCount = plan.openFlowTasks.length + plan.openFlowRepeats.length;
+  const openCount = plan.openFlowTasks.length + plan.openFlowRepeats.length - stopping;
   const doneCount = plan.doneTasks.length + plan.doneRepeatCount;
   const userTasks = plan.userAddedOpenTasks;
   const userPreview =
@@ -242,6 +248,15 @@ export function SectionRemoveSheet({
               <span className={s.cflTx}>
                 안 끝낸 Flow 일 {openCount}개는 휴지통으로 가요
                 <small>휴지통에서 다시 살릴 수 있어요</small>
+              </span>
+            </div>
+          )}
+          {stopping > 0 && (
+            <div className={s.cfl} data-v14-section-stop={stopping}>
+              <V14Icon name="archive" />
+              <span className={s.cflTx}>
+                기록이 있는 반복 {stopping}개는 멈추기만 해요
+                <small>한 기록은 지우지 않아요</small>
               </span>
             </div>
           )}
@@ -532,8 +547,21 @@ export function ChangeViewSheet({
         <SheetHead title={title} close={close} />
         <div className={s.sbody}>
           {plan.toast.unlinkedNote && <p className={s.note}>{plan.toast.unlinkedNote}</p>}
-          <div className={s.lab}>같이 움직인 일 {plan.movedTasks.length}</div>
+          <div className={s.lab}>같이 움직인 일 {plan.movedTasks.length + plan.movedRepeats.length}</div>
           <div className={s.lns}>
+            {plan.movedRepeats.map(m => {
+              // the first day when it moved, else the end (a round counted to the day before keeps its first day)
+              const end = m.oldDate === m.newDate, day = (d: string | null) => (d ? formatV14ShortDay(d) : end ? '없음' : '기다림');
+              return (
+                <div key={m.repeat.id} className={s.ln} data-v14-moved-repeat={m.repeat.id}>
+                  <span className={s.lnName}>{m.repeat.title} · 반복</span>
+                  <span className={s.lnDate}>
+                    {end && '끝 '}<span className={s.lnOld}>{day(end ? m.oldEnd : m.oldDate)}</span> →{' '}
+                    <b>{day(end ? m.newEnd : m.newDate)}</b>
+                  </span>
+                </div>
+              );
+            })}
             {plan.movedTasks.map(m => (
               <div key={m.task.id} className={s.ln}>
                 <span className={s.lnName}>{m.task.title}</span>
@@ -793,14 +821,17 @@ export function FolderV2Detail({
     return { bound, waiting };
   }, [folderSeries]);
   const sectionLabels = useMemo(() => new Map(sectionDefs.map(d => [d.key, d.label])), [sectionDefs]);
+  // r5c (Codex r5b browser P1 2): an imported ordinary repeat sits in its 묶음 (a series' repeat in none).
+  const repeatSections = useMemo(() => importedRepeatSections(run, folderTasks, folderRepeats,
+    new Set(allSeries.filter(x => !x.deleted_at).map(x => x.projection_id))), [run, folderTasks, folderRepeats, allSeries]);
 
   const milestones = useMemo(
     () => summarizeMilestones(folderTasks, folderRepeats, today),
     [folderTasks, folderRepeats, today],
   );
   const { bundles, unbundledOpen, unbundledRepeats } = useMemo(
-    () => buildSectionGroups(folderTasks, folderRepeats, occurrences, today, sectionDefs),
-    [folderTasks, folderRepeats, occurrences, today, sectionDefs],
+    () => buildSectionGroups(folderTasks, folderRepeats, occurrences, today, sectionDefs, repeatSections),
+    [folderTasks, folderRepeats, occurrences, today, sectionDefs, repeatSections],
   );
   const hasBundles = bundles.length > 0;
   const effectiveMode: FolderV14ViewMode = hasBundles ? viewMode : 'date';
@@ -813,8 +844,8 @@ export function FolderV2Detail({
   }, [milestones, effectiveMode]);
 
   const { pastFold, groups: dateGroups } = useMemo(
-    () => buildFolderDateGroups(folderTasks, folderRepeats, occurrences, today, sectionLabels),
-    [folderTasks, folderRepeats, occurrences, today, sectionLabels],
+    () => buildFolderDateGroups(folderTasks, folderRepeats, occurrences, today, sectionLabels, repeatSections),
+    [folderTasks, folderRepeats, occurrences, today, sectionLabels, repeatSections],
   );
 
   const lateCount = useMemo(
@@ -946,6 +977,9 @@ export function FolderV2Detail({
         for (const x of data.series) if (!x.deleted_at && x.anchor_task_id === milestoneId) missed += rule.seriesPlacementNow(x, nextDate, data, today).missed;
       } catch { missed = 0; }
     }
+    // r5c (Codex r5b browser P2 3): each date rule's repeat before the save, to count the ones it moved with the moved work.
+    const seriesBefore = new Map(folderSeries.map(x => [x.id, x.projection_id] as const));
+    const repeatsBefore = new Map(repeats.map(r => [r.id, r]));
     try {
       await store.commitOps(checkCommand(ops));
     } catch (e) {
@@ -961,7 +995,9 @@ export function FolderV2Detail({
     setLinkedInSheet(new Map());
     const firstOpId = ops[0].opId;
     const watch = startSendWatch(store, store.commandIds?.({ firstOpId }) ?? [ms.id, ...plan.movedTasks.map(m => m.task.id)], firstOpId);
-    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId, plan, watch, missed });
+    const shown = seriesBefore.size ? withMovedRepeats(plan, seriesMovedRepeats(seriesBefore, getSeries(), repeatsBefore,
+      new Map(store.getRepeats().map(r => [r.id, r])))) : plan;
+    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId, plan: shown, watch, missed });
     setToastOpen(true);
     setFreshChangedMsId(milestoneId);
     setFreshMovedIds(new Set(plan.movedTasks.map(m => m.task.id)));
@@ -1086,7 +1122,7 @@ export function FolderV2Detail({
 
   async function executeSectionRemove(sectionKey: string, userChoice: 'remove' | 'keep') {
     if (store.readOnly) return;
-    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds);
+    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds, repeatSections);
     const at = Date.now();
     const deleteBatch = newBatchId();
     const ops: TuOp[] = [];
@@ -1361,8 +1397,10 @@ export function FolderV2Detail({
   const activeMenuMs = msMenuId ? milestones.find(m => m.milestone.id === msMenuId) ?? null : null;
   const activeDeletePlan = msDeleteId ? planMilestoneDelete(folderTasks, msDeleteId) : null;
   const activeRemovePlan = removingSectionKey
-    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds)
+    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds, repeatSections)
     : null;
+  // r5c: the 묶음's repeats holding a record stop (repeatStopDay), so the sheet counts them apart from what goes to the trash.
+  const removeStops = activeRemovePlan?.openFlowRepeats.filter(r => repeatStopDay(r, occurrences, recordNotes, today)).length ?? 0;
   const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
 
   const folderTint = folderColors[folder.color ?? 'indigo']?.[1] ?? folderColors.indigo[1];
@@ -2074,6 +2112,7 @@ export function FolderV2Detail({
           folderTitle={folder.title}
           sectionLabel={activeRemoveLabel}
           plan={activeRemovePlan}
+          stopping={removeStops}
           readOnly={store.readOnly}
           onConfirm={choice => void executeSectionRemove(removingSectionKey, choice)}
           close={() => setRemovingSectionKey(null)}

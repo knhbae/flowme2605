@@ -21,7 +21,8 @@
 // - 묶음: own_values.section = the 묶음's name, made unique ('짐', '짐 2'); a 묶음 the choice leaves out puts no section.
 //   Neither writer writes the folder's 묶음 list (folder.ext.sections: folder.put cannot write ext), and the folder screen
 //   shows a section key with no list entry under its own name (v14-view buildSectionGroups), so the name is the key.
-//   Repeats carry no 묶음: the database refuses the v1.4 keys on a repeat (tu_own_values_valid_v1 without allow_goal).
+//   Repeats carry no 묶음: the database refuses the v1.4 keys on a repeat (tu_own_values_valid_v1 without allow_goal). The
+//   folder screen reads an imported repeat's 묶음 from its import instead (v14-view importedRepeatSections, r5c).
 // Every own_values is checked by model/task-extra isValidOwnValues (the app mirror of tu_own_values_valid_v1).
 import { isTuDate, startOfWeek } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
@@ -35,6 +36,7 @@ import { movedSeries } from './moved-series';
 import { canPickPast, draftAnchorKeys, draftMilestoneDates, earlyDraft, placeDraftV14 } from './place-v14';
 import { stepDuration } from './plan-ops';
 import { datelessMemo, flowTaskUnit, offsetDate, stepStart, weekSpan } from './projection';
+import { sectionNames } from './section-names';
 import type { FlowDraftV14, FlowOffset, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
 
 /** A link to another row of the take, by its ref (a writer turns refs into row ids). */
@@ -108,18 +110,6 @@ function gapOfDue(s: FlowStepV14): TuGap | null {
   return d.first ? null : { months: d.months, days: d.days };
 }
 
-/** The 묶음 names as keys, each made unique ('짐', '짐 2'), by the draft's 묶음 key. */
-function sectionNames(draft: FlowDraftV14): Map<string, string> {
-  const out = new Map<string, string>(), used = new Set<string>();
-  for (const sec of draft.sections ?? []) {
-    const base = sec.label.trim().slice(0, 100) || '묶음';
-    let name = base;
-    for (let n = 2; used.has(name); n++) name = `${base.slice(0, 95)} ${n}`;
-    used.add(name);
-    out.set(sec.key, name);
-  }
-  return out;
-}
 
 export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: string, opts: { series?: boolean } = {}): TakeV14 {
   if (!isTuDate(today) || choice.anchor !== null && !isTuDate(choice.anchor)) fail('invalid');

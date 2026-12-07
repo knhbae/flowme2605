@@ -19,9 +19,12 @@ import {
 import type { TuJson, TuJsonObject, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { intervalSchedule, nextOccurrence, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
 import { projectRepeats } from '../../../lib/flow/task-unit/repeat/projection';
+import { repeatStopDay } from '../../../lib/flow/task-unit/repeat/stop-day';
+import { sectionNames } from '../../../lib/flow/task-unit/flow/section-names';
+import type { FlowSectionDef } from '../../../lib/flow/task-unit/flow/types';
 import { dueSoonStatus, formatV14Day, type V14DueStatus } from './due-status';
 
-export { dueSoonStatus, formatV14Day, type V14DueStatus };
+export { dueSoonStatus, formatV14Day, repeatStopDay, type V14DueStatus };
 const WEEKDAYS_KO = '월화수목금토일';
 const MAX_BASE_DEPTH = BASE_DEPTH_LIMIT;
 
@@ -82,6 +85,28 @@ export function isTaskMilestone(row: Pick<V14TaskLike, 'own_values' | 'parent_id
 export function readTaskSection(own: unknown): string | null {
   return readSection(own);
 }
+
+/**
+ * r5c (Codex r5b browser P1 2): the 묶음 of each repeat a v1.4 Flow import made. A repeat row cannot hold own_values.section
+ * (the database and the apps' read check refuse the v1.4 keys on a repeat), so the folder reads it from the import: the
+ * step it came from (origin.step_id), that step's 묶음 in the Flow and the name the 묶음 took here (flow/section-names, as
+ * take-v14 names it). A 묶음 none of whose tasks holds that name (left out at import, or emptied) has none, and so has a
+ * repeat a live date rule shows (`skip`: a series is in no 묶음, r4 rule 9).
+ */
+export function importedRepeatSections(run: { id: string; flow: unknown } | undefined, tasks: readonly Pick<V14TaskLike, 'own_values'>[],
+  repeats: readonly Pick<V14RepeatLike, 'id' | 'origin'>[], skip?: ReadonlySet<string | null>): Map<string, string> {
+  const out = new Map<string, string>(), flow = run?.flow as { steps?: { id: string; sectionKey?: string }[]; sections?: FlowSectionDef[] } | undefined;
+  if (!flow?.sections?.length || !Array.isArray(flow.steps)) return out;
+  const names = sectionNames(flow), held = new Set(tasks.map(t => readTaskSection(t.own_values)));
+  for (const r of repeats) {
+    const o = r.origin as { import_id?: unknown; step_id?: unknown } | null, key = o?.import_id === run!.id ? flow.steps.find(s => s.id === o.step_id)?.sectionKey : undefined;
+    const name = key ? names.get(key) : undefined;
+    if (name && held.has(name) && !skip?.has(r.id)) out.set(r.id, name);
+  }
+  return out;
+}
+/** A repeat's 묶음: its own (none is written today) or the one its import gives it (importedRepeatSections). */
+const repeatSection = (r: Pick<V14RepeatLike, 'id' | 'own_values'>, map?: ReadonlyMap<string, string>) => readTaskSection(r.own_values) ?? map?.get(r.id) ?? null;
 
 /** model/task-base readChecks. */
 export function readTaskChecks(own: unknown): V14CheckKind[] {
@@ -616,6 +641,13 @@ export type V14MovedEntry<T extends V14TaskLike = V14TaskLike> = {
   becamePast: boolean;
 };
 
+/**
+ * A repeat a date rule moved: its first day before and after (null: none, the rule waits for a date) and its end day (an
+ * 'until' end; null: none). `was`: the row before.
+ */
+export type V14MovedRepeat<R extends V14RepeatLike = V14RepeatLike> = { repeat: R; was: string | null; oldDate: string | null; newDate: string | null;
+  oldEnd: string | null; newEnd: string | null };
+
 export type V14MilestoneMoveToast = {
   line1: string;
   line2: string;
@@ -628,6 +660,8 @@ export type V14MilestoneMovePlan<T extends V14TaskLike = V14TaskLike, R extends 
   newDate: string | null;
   unlinkedParentTitle: string | null;
   movedTasks: V14MovedEntry<T>[];
+  /** r5c (Codex r5b browser P2 3): the repeats a date rule placed again with this move (withMovedRepeats, after the save). */
+  movedRepeats: V14MovedRepeat<R>[];
   movedChainedMilestones: V14MovedEntry<T>[];
   stayedDone: T[];
   stayedPinned: T[];
@@ -809,6 +843,7 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
     newDate,
     unlinkedParentTitle,
     movedTasks,
+    movedRepeats: [],
     movedChainedMilestones,
     stayedDone,
     stayedPinned,
@@ -816,6 +851,37 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
     becamePastCount,
     toast,
   };
+}
+
+/**
+ * r5c (Codex r5b browser P2 3): the repeats the date rules (compute/anchor-series-rule) placed again with an 이정표's move:
+ * each series' repeat before (`before`: series id → projection id) and after the save, kept when its first or its last day
+ * changed (a 매주 round counted to the day before keeps its first day and moves its end).
+ */
+export function seriesMovedRepeats<R extends V14RepeatLike>(before: ReadonlyMap<string, string | null>,
+  after: readonly { id: string; projection_id: string | null; deleted_at: string | null }[], repeats: ReadonlyMap<string, R>,
+  now: ReadonlyMap<string, R>): V14MovedRepeat<R>[] {
+  const out: V14MovedRepeat<R>[] = [], endDay = (r?: R) => (r?.ends.kind === 'until' ? r.ends.date : null);
+  for (const [id, was] of before) {
+    const x = after.find(s => s.id === id), old = was ? repeats.get(was) : undefined;
+    const row = x && !x.deleted_at && x.projection_id ? now.get(x.projection_id) : undefined, next = row && !row.deleted_at ? row : undefined;
+    const oldDate = old?.start_date ?? null, newDate = next?.start_date ?? null, oldEnd = endDay(old), newEnd = endDay(next);
+    if ((oldDate !== newDate || oldEnd !== newEnd) && (next ?? old)) out.push({ repeat: (next ?? old)!, was: was ?? null, oldDate, newDate, oldEnd, newEnd });
+  }
+  return out;
+}
+
+/** The move plan with the repeats that moved counted with the moved work (toast and 보기), not with what stayed. */
+export function withMovedRepeats<T extends V14TaskLike, R extends V14RepeatLike>(plan: V14MilestoneMovePlan<T, R>,
+  moved: V14MovedRepeat<R>[]): V14MilestoneMovePlan<T, R> {
+  if (!moved.length) return plan;
+  const gone = new Set(moved.flatMap(m => [m.was, m.repeat.id]));
+  const stayedRepeats = plan.stayedRepeats.filter(r => !gone.has(r.repeat.id));
+  return { ...plan, movedRepeats: moved, stayedRepeats, toast: formatMilestoneMoveToast({
+    milestoneTitle: plan.milestone.title, oldDate: plan.oldDate, newDate: plan.newDate, movedCount: plan.movedTasks.length + moved.length,
+    doneCount: plan.stayedDone.length, becamePastCount: plan.becamePastCount, repeatCount: stayedRepeats.length,
+    singleRepeatUntil: stayedRepeats.length === 1 ? stayedRepeats[0].untilDate : null, unlinkedParentTitle: plan.unlinkedParentTitle,
+  }) };
 }
 
 export type V14MilestoneDeletePlan<T extends V14TaskLike = V14TaskLike> = {
@@ -926,6 +992,7 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
   occurrences: readonly V14OccurrenceLike[],
   today: string,
   sectionDefs?: readonly V14SectionDef[],
+  repeatSections?: ReadonlyMap<string, string>,
 ): { bundles: V14BundleGroup<T, R>[]; unbundledOpen: T[]; unbundledRepeats: R[] } {
   const live = folderTasks.filter(t => !t.deleted_at && !t.parent_id);
   const liveRepeats = folderRepeats.filter(r => !r.deleted_at && !r.stopped_on);
@@ -953,7 +1020,7 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
     }
   }
   for (const r of liveRepeats) {
-    const sec = readTaskSection(r.own_values);
+    const sec = repeatSection(r, repeatSections);
     if (sec && !known.has(sec)) {
       known.add(sec);
       order.push({ key: sec, label: sec });
@@ -968,7 +1035,7 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
     const openTasks = secTasks.filter(t => t.status === 'open');
     const doneTasks = secTasks.filter(t => t.status === 'done');
     const secRepeats = liveRepeats
-      .filter(r => readTaskSection(r.own_values) === def.key)
+      .filter(r => repeatSection(r, repeatSections) === def.key)
       .map(r => ({
         repeat: r,
         ruleText: ruleLabel(r.rule),
@@ -1005,7 +1072,7 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
   const unbundledOpen = live.filter(
     t => !isTaskMilestone(t) && t.status === 'open' && !readTaskSection(t.own_values),
   );
-  const unbundledRepeats = liveRepeats.filter(r => !readTaskSection(r.own_values));
+  const unbundledRepeats = liveRepeats.filter(r => !repeatSection(r, repeatSections));
   return { bundles, unbundledOpen, unbundledRepeats };
 }
 
@@ -1036,6 +1103,7 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
   occurrences: readonly V14OccurrenceLike[],
   sectionKey: string,
   flowItemIds?: ReadonlySet<string>,
+  repeatSections?: ReadonlyMap<string, string>,
 ): V14BundleRemovePlan<T, R> {
   const live = folderTasks.filter(t => !t.deleted_at && !t.parent_id);
   const liveRepeats = folderRepeats.filter(r => !r.deleted_at);
@@ -1055,7 +1123,8 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
     : [];
 
   // r4 rule 9 (Codex r3 P1-15): a series is in no 묶음 in the first release; 묶음 빼기 leaves it (and the repeat it shows).
-  const repeatInSection = (r: R) => readTaskSection(r.own_values) === sectionKey;
+  // r5c (Codex r5b browser P1 2): an ordinary repeat of the 묶음 is found by the 묶음 its import gives it.
+  const repeatInSection = (r: R) => repeatSection(r, repeatSections) === sectionKey;
   const openFlowRepeats = liveRepeats.filter(r => !r.stopped_on && repeatInSection(r));
   const secRepeatIds = new Set(liveRepeats.filter(repeatInSection).map(r => r.id));
   const doneRepeatCount = occurrences.filter(o => !o.deleted_at && o.status === 'done' && secRepeatIds.has(o.repeat_id)).length;
@@ -1133,6 +1202,7 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
   occurrences: readonly V14OccurrenceLike[],
   today: string,
   sectionLabels?: ReadonlyMap<string, string>,
+  repeatSections?: ReadonlyMap<string, string>,
 ): { pastFold: V14PastFoldSummary<T>; groups: V14FolderDateGroup<T, R>[] } {
   const live = folderTasks.filter(t => !t.deleted_at && !t.parent_id && !isTaskMilestone(t));
   const byId = new Map(folderTasks.filter(t => !t.deleted_at && !t.parent_id).map(t => [t.id, t]));
@@ -1236,7 +1306,7 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
   for (const r of activeRepeats) {
     const schedule = intervalSchedule(r as unknown as TuRepeat, doneOccsByRepeat.get(r.id) ?? []);
     const nextDay = nextOccurrence(schedule, today);
-    const sec = readTaskSection(r.own_values);
+    const sec = repeatSection(r, repeatSections);
     const sectionLabel = sec ? sectionLabels?.get(sec) ?? sec : null;
     const bucket = bucketForDate(nextDay, false, false);
     pushRow(bucket.key, bucket.label, {
@@ -1288,18 +1358,6 @@ export function resolvePastTaskDoneNote(
   return trimmed || null;
 }
 
-/**
- * r4 rule 4 (Codex r3 P0-05): the day a repeat holding a record (a live round row or record note, any day) stops on instead
- * of being deleted: today, or tomorrow when today holds one, and never before its start. Null: it holds none.
- */
-export function repeatStopDay(r: Pick<V14RepeatLike, 'id' | 'start_date'>, occurrences: readonly Pick<V14OccurrenceLike, 'repeat_id' | 'day' | 'deleted_at'>[],
-  notes: readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[], today: string): string | null {
-  const days = [...occurrences.filter(o => o.repeat_id === r.id && !o.deleted_at).map(o => o.day),
-    ...notes.filter(n => n.target_type === 'repeat' && n.target_id === r.id && !n.deleted_at).map(n => n.day)];
-  if (!days.length) return null;
-  const day = days.includes(today) ? addDays(today, 1) : today;
-  return day > r.start_date ? day : r.start_date;
-}
 
 /** r4 rule 9 (Codex r3 P1-14): the links of a follower that point at the deleted 이정표 (a link to another one stays). */
 export function linksTo(own: TuJson, milestoneId: string): { base?: null; due_base?: null } {

@@ -2,6 +2,7 @@ import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
 import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
+import { folderRepeatOps } from '../repeat/stop-day';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
@@ -661,10 +662,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     updateFolder:(id,patch)=>commit([{...head(id),kind:'folder.set',base:snapshot.meta.cursor,value:patch}]),
     async deleteFolder(id,withTasks,deleteBatch){
       if(deleteBatch && !database.durable)throw new Error('폴더 삭제를 이 기기에 저장할 수 없습니다.');
-      try{await commit([{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:deleteBatch??newCmdId()}]);}
+      const batch=deleteBatch??newCmdId();
+      // r5c (Codex r5b browser P1 1): 할 일도 같이 지우기 takes the folder's repeats in the same command and batch (one stopped
+      // when it holds a record, else trashed with the folder: repeat/stop-day). The folder op goes last, so its undo comes first.
+      const repeats=withTasks?folderRepeatOps(memory.getRepeats(),memory.getOccurrences(),memory.getRecordNotes(),id,batch,localToday(new Date(now())),head):[];
+      try{await commit([...repeats,{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:batch}]);}
       catch(e){show(snapshot,false);throw e;}
     },
-    restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
+    // A repeat trashed with its folder (same batch) comes back with it, after it (a repeat restored into a deleted folder loses it).
+    restoreFolder:id=>{const batch=value<TuFolder>(snapshot,'folder',id)?.delete_batch;
+      return commit([{...head(id),kind:'folder.restore'},...memory.getRepeats().filter(r=>batch && r.folder_id===id && r.deleted_at && r.delete_batch===batch)
+        .map(r=>({...head(r.id),kind:'repeat.restore'}) as TuOp)]);},
     resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
       ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
     async keepLegacyNote(op){
@@ -719,7 +727,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const folder=value<TuFolder>(s,'folder',folderId);
           if(!folder?.deleted_at || folder.delete_batch!==deleteBatch)return;
           if([...s.held.values()].some(c=>activeHeldOps(c).some(op=>op.kind==='folder.delete' && op.deleteBatch===deleteBatch)))return;
-          index=s.meta.undo.findLastIndex(entry=>entry.ops.length===1 && entry.ops[0].kind==='folder.restore' &&
+          index=s.meta.undo.findLastIndex(entry=>entry.ops[0]?.kind==='folder.restore' &&
             entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
         }
         const back=s.meta.undo[index];if(!back)return;
