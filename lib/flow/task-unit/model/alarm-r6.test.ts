@@ -5,13 +5,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
-import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from './ids';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from './ids';
 import type { TuOp } from './ops';
 import { isTuApplyResult } from './wire';
 import { occurrenceItemMemoOp } from '../actions/item-memo-commands';
 import { ALARM_WAITING, alarmKeyOf, alarmLine } from '../compute/alarm-plan';
 import { notificationPreferences } from '../compute/notification-plan';
-import { createFromLine, draftFromLine, occurrenceOf, setOccurrence } from '../repeat/commands';
+import { createFromLine, draftFromLine, getDraft, occurrenceOf, setOccurrence, splitSeries } from '../repeat/commands';
+import { buildOccurrenceEditOp } from '../repeat/edit-model';
+import { activeSeriesFor } from '../repeat/engine';
+import { onceBaseBook } from '../repeat/once-base';
+import { resolveRepeatOccurrence } from '../repeat/projection';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase, type TuDatabase } from '../store/idb';
@@ -70,6 +74,49 @@ test('r6 원칙 2 (Codex r5 1): the legacy round editor saves on the version it 
     const server = backend.inspectBackup(OWNER).rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
     assert.equal(server.time?.slice(0, 5), '16:00', "B's time is not overwritten");
   } finally { store.close(); }
+});
+
+test('r6 확인 (Codex r6 1, two devices): B splits the series and writes the new round\'s memo while A\'s \'이번만 메모\' is open; B\'s memo stays', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const a = await open(backend), b = await open(backend);
+  const DAY = '2026-12-08', id = newRepeatId();
+  try {
+    await a.commitOps([{ kind: 'repeat.put', id, opId: newOpId(), at: CLOCK,
+      row: { title: 'series', memo: 'all days', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' } } } as unknown as TuOp]);
+    await a.flush();
+    await b.flush();
+    const round = (store: typeof a) => {
+      const rs = store.getRepeats(), os = store.getOccurrences();
+      return resolveRepeatOccurrence(rs, os, activeSeriesFor(rs.find(r => r.id === id)!, rs, os, DAY), DAY, DAY);
+    };
+    // A starts writing in the box: the book keeps the version on screen (no row yet: 0).
+    const book = onceBaseBook(), before = round(a);
+    book.see('memo', DAY, before.occurrence);
+    // B splits from that day and writes the new series' round memo; A pulls it while its draft is still open.
+    const rb = round(b).repeat;
+    await splitSeries(b, rb, DAY, { ...getDraft(rb), start_date: DAY, title: 'new series' });
+    await b.flush();
+    const moved = round(b);
+    assert.notEqual(moved.repeat.id, id, 'the round now belongs to the new series');
+    await b.commitOps([buildOccurrenceEditOp(moved.repeat, DAY, { memo: 'B-new' }, moved.occurrence)]);
+    await b.flush();
+    await a.flush();
+    const later = round(a);
+    assert.deepEqual([later.repeat.id, later.occurrence?.memo], [moved.repeat.id, 'B-new']);
+    // A saves its draft (TaskDetail saveOccMemo): the new owner, the version kept at the start — not B's.
+    const base = book.base('memo', DAY);
+    assert.equal(base, seenSeq(before.occurrence), 'the version seen when writing started, found after the split');
+    assert.ok(later.occurrence!.seq > base!, "B's version is later");
+    await a.commitOps([buildOccurrenceEditOp(later.repeat, DAY, { memo: 'A-old-draft' }, later.occurrence, base)]);
+    await a.flush();
+    const server = backend.inspectBackup(OWNER).rows.occurrences!.find(o => o.repeat_id === moved.repeat.id && o.day === DAY)!;
+    assert.equal(server.memo, 'B-new', "B's memo is not written over");
+    assert.equal(a.getHeld().length, 1, "A's draft is kept on A (held), not lost");
+  } finally { a.close(); b.close(); }
+  const detail = src('components/flow/task-unit/today/TaskDetail.tsx');
+  assert.ok(detail.includes('const [onceBases] = useState(onceBaseBook);'));
+  assert.ok(detail.includes('const seeOnce = (box: string) => onceBases.see(box, effectiveDayRef.current, occurrence);'));
+  assert.ok(detail.includes('const onceBase = (box: string) => onceBases.base(box, effectiveDayRef.current);'), 'kept by box and day, not by series');
 });
 
 test('r6 원칙 2 (Codex r5 1): every round editor keeps the base from when it opened', () => {

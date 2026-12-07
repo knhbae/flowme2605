@@ -89,7 +89,7 @@ import { hasLinksKey, LINK_LIMITS, LINKS_WRITE, readLinks, type TuLink } from '.
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { occurrenceLinksOp, taskLinksOp } from '../../../../lib/flow/task-unit/actions/link-commands';
 import { occurrenceItemMemoOp } from '../../../../lib/flow/task-unit/actions/item-memo-commands';
-import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
+import { onceBaseBook } from '../../../../lib/flow/task-unit/repeat/once-base';
 import { LinkSection } from './links/LinkSection';
 import { AfterSection, afterShown } from './after/AfterSection';
 import { RepeatItemMemo } from './RepeatItemMemo';
@@ -488,8 +488,9 @@ export function TaskDetail(props: TaskDetailProps) {
   const [alarmDevice] = useState(() => readDeviceNote(store.owner ?? ''));
   const [occMemoDraft, setOccMemoDraft] = useState<string | null>(null);
   // r6 원칙 2 (Codex r5 1): each '이번만' memo box (the round's and a sub-task's) keeps the round version shown when writing
-  // starts in it, and every save from it goes with that version (never re-read when it saves).
-  const onceBases = useRef(new Map<string, number>());
+  // starts in it, and every save from it goes with that version (never re-read when it saves). Kept by box and day, so a
+  // series split elsewhere meanwhile does not make the save look the version up again (r6 확인, repeat/once-base.ts).
+  const [onceBases] = useState(onceBaseBook);
   const saveOccMemoRef = useRef<(text: string, flushStore: boolean) => void>(() => {});
   const chooseFirstMemoRef = useRef<(to: 'all' | 'once', flushStore: boolean) => void>(() => {});
   const occMemoAutosaveRef = useRef<DetailAutosave<string> | null>(null);
@@ -1377,11 +1378,10 @@ export function TaskDetail(props: TaskDetailProps) {
     }
   };
 
-  // r6 원칙 2 (Codex r5 1): a box is keyed with the round it writes to. A box showing the server's text (no draft of its own)
-  // takes the round version on screen when writing starts in it (focus); a box with a draft keeps the version it took.
-  const onceKey = (box: string) => box + '|' + (occOwner?.id ?? '') + '|' + effectiveDayRef.current;
-  const seeOnce = (box: string) => { onceBases.current.set(onceKey(box), seenSeq(occurrence)); };
-  const onceBase = (box: string) => onceBases.current.get(onceKey(box));
+  // r6 원칙 2 (Codex r5 1): a box showing the server's text (no draft of its own) takes the round version on screen when writing
+  // starts in it (focus); a box with a draft keeps the version it took, even if the round has moved to another series since.
+  const seeOnce = (box: string) => onceBases.see(box, effectiveDayRef.current, occurrence);
+  const onceBase = (box: string) => onceBases.base(box, effectiveDayRef.current);
   // 반복 메모 (결정 #8): '이번만' is this occurrence's own note, saved with occ.put; '+ 메모' asks once where its first save goes.
   const saveOccMemo = (text: string, flushStore: boolean) => {
     if (!occOwner || occDisabled) return;

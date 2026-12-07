@@ -13,12 +13,17 @@
 -- 03 전이나 03이 실패한 뒤(스위치 함수 없음)에는 남아 있는 11/23 아침 cron을 같은 확인(주기·명령 지문·DB·작업자) 뒤 지운다.
 -- 그 작업이 원본과 다르면 아무것도 바꾸지 않고 HOLD로 멈춘다. 스위치가 있으면 switch(false)가 tick을 지우고 발송 기록을 모두
 -- 지운다(꺼진 동안 30일을 넘는 기록이 남지 않는다). 끝에 PASS_OFF_NOTHING_SENT 한 줄이 나와야 성공이다.
+-- r6 확인 (Codex r5 11): 실행자에게 cron.job이 전부 보이지 않으면(행 보안으로 다른 소유자의 작업이 숨겨짐) '없음'으로 보지
+-- 않고 아무것도 바꾸기 전에 HOLD로 멈춘다. 00·80의 catalog_visibility와 같은 검사다.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
 do $stop$
 declare m text; job cron.job%rowtype; had_03 boolean := to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)') is not null;
 begin
+  if row_security_active('cron.job'::regclass) then
+    raise exception 'HOLD: cron.job is not fully visible to this role (row security); nothing was turned off';
+  end if;
   select * into job from cron.job where jobname='flowme-morning-push';
   if found then
     if job.schedule<>'0 23 * * *' or md5(replace(job.command,chr(13),''))<>'1f43cd1459ef24d0cb5765a04ebd6ecc'

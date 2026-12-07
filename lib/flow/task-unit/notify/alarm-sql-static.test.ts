@@ -360,6 +360,13 @@ test('r6 (Codex r5 11, 12): 90 part 1 ends with no alarm job at any stage; reins
   const hold = stop.indexOf("if exists(select from cron.job where jobname in ('flowme-alarm-tick','flowme-morning-push')) then");
   const pass = stop.indexOf("raise notice 'PASS_OFF_NOTHING_SENT:");
   assert.ok(legacy > 0 && legacy < sw && sw < hold && hold < pass, '11/23 job first (before 03 or after a failed 03), then the switch, then a check, then PASS');
+  // r6 확인 (Codex r6 11): a role that sees only its own cron rows would find nothing and pass; it stops before anything instead,
+  // with the same check 00 and 80 make.
+  const visible = stop.indexOf("if row_security_active('cron.job'::regclass) then");
+  assert.ok(visible > 0 && visible < legacy, 'visibility first');
+  assert.ok(stop.includes("raise exception 'HOLD: cron.job is not fully visible to this role (row security); nothing was turned off';"));
+  assert.ok(P00.includes("CASE WHEN NOT row_security_active('cron.job'::regclass) THEN 'PASS' ELSE 'HOLD' END AS catalog_visibility"));
+  assert.ok(V80.includes("SELECT CASE WHEN row_security_active('cron.job'::regclass) OR"));
   // The 11/23 job is removed only when it is the original (same checks as 03).
   const guard = M03.slice(M03.indexOf('do $legacy_cron$'), M03.indexOf('$legacy_cron$;', M03.indexOf('do $legacy_cron$') + 20));
   for (const check of ["job.schedule<>'0 23 * * *'", "md5(replace(job.command,chr(13),''))<>'1f43cd1459ef24d0cb5765a04ebd6ecc'", 'job.database<>current_database()', 'job.username<>current_user'])
