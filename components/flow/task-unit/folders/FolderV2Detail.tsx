@@ -2115,6 +2115,7 @@ export function FolderV2Detail({
             repeats={repeats}
             imports={flows?.imports}
             sections={sectionDefs}
+            series={folderSeries}
             onLegacyExport={onLegacyExportFlow}
             close={() => setSendFlowOpen(false)}
             store={store}

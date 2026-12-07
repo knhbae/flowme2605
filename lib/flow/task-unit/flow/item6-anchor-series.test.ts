@@ -8,6 +8,7 @@ import test from 'node:test';
 import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
 import { putV14Ops } from './put-v14';
 import { takeV14 } from './take-v14';
+import { folderToFlowV14 } from './folder-to-flow';
 import { createImport, editImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
@@ -347,5 +348,37 @@ test('switch off: a series command is refused and an 이정표 move goes on as b
     const ms = a.getTasks().find(t => t.title === '시험 날')!.id;
     await a.commitOps([move(a, ms, '2026-12-15')]);
     assert.equal(liveRepeats(a).length, 0, 'the old dateless tasks stay tasks');
+  } finally { a.close(); }
+});
+
+test('다시 보내기: the series go as their rule (gap, count, end), waiting or placed; no day of mine is in the link; taken again they are the same rule', async () => {
+  const { db } = server();
+  const a = await device(db);
+  try {
+    const ms = await saved(a);
+    const folder = a.getFolders().find(f => f.title === '시험')!;
+    const send = () => folderToFlowV14({ folder, tasks: a.getTasks(), repeats: a.getRepeats(), series: a.getAnchorSeries?.() ?? [] });
+    const shape = (steps: readonly FlowStepV14[]) => steps.map(s => [s.title, s.when, s.anchorKey ?? null, s.repeat, s.time])
+      .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+    const want = shape(draft.steps);
+    const waitingSend = send();
+    assert.equal(waitingSend.shape, 'milestones');
+    assert.deepEqual(shape(waitingSend.draft.steps), want, 'undecided: the rule goes as it was taken');
+    assert.deepEqual(waitingSend.rows.filter(r => r.repeat).map(r => r.kind), ['linked', 'linked']);
+    await a.commitOps([move(a, ms, '2026-12-15')]);
+    assert.equal(liveRepeats(a).length, 2, 'placed: 12/8 ×7 and 매주 토');
+    const placedSend = send();
+    assert.deepEqual(shape(placedSend.draft.steps), want, 'placed: still the rule, not the days placed');
+    const text = JSON.stringify(placedSend.draft) + placedSend.planText;
+    for (const day of ['2026-12-15', '12-15', '12/15', '2026-12-08', '12/8', '2026-12-12']) assert.ok(!text.includes(day), 'no day of mine: ' + day);
+    // 2-1 확인 4: another account takes it with 1/20: 단어 외우기 1/13 ×7 (−7), 모의고사 매주 토 from 1/6 (−14; rounds 1/9, 1/16) to 1/19
+    const all = (d: FlowDraftV14): TakeChoiceV14 => ({ anchor: null, anchors: { m1: '2027-01-20' }, selected: d.steps.map(s => s.id), past: {} });
+    const other = takeV14(placedSend.draft, all(placedSend.draft), TODAY, { series: true });
+    assert.deepEqual(other.rows.flatMap(r => r.kind === 'repeat' ? [[r.title, r.start_date, r.ends]] : []).sort((x, y) => String(x[0]).localeCompare(String(y[0]))),
+      [['단어 외우기', '2027-01-13', { kind: 'count', count: 7 }], ['모의고사', '2027-01-06', { kind: 'until', date: '2027-01-19' }]]);
+    // and undecided: the same series rows as the first take
+    const series = (d: FlowDraftV14) => takeV14(d, { ...waiting, selected: d.steps.map(s => s.id) }, TODAY, { series: true }).rows
+      .flatMap(r => r.kind === 'series' ? [[r.title, r.start_unit, r.start_offset, r.end_count, r.until_offset, r.rule, r.time]] : []).sort();
+    assert.deepEqual(series(placedSend.draft), series(draft));
   } finally { a.close(); }
 });

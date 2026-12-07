@@ -51,6 +51,8 @@ export type FlowSendSheetProps = {
   imports?: FolderToFlowInput['imports'];
   sections?: FolderToFlowInput['sections'];
   origin?: FolderToFlowInput['origin'];
+  /** 날짜 미정 일정 보관: the repeats counted from an 이정표 go as their rule (without it, the store's are read). */
+  series?: FolderToFlowInput['series'];
   /** 예전 길(onExportFlow → FlowManager author-start). F3 전까지 [다른 방법] 맨 아래 작은 글씨로 유지. */
   onLegacyExport?: () => void;
   close: () => void;
@@ -695,6 +697,7 @@ function FolderSendSheet({
   imports,
   sections,
   origin,
+  series,
   onLegacyExport,
   close,
   copyText = defaultCopyText,
@@ -721,8 +724,8 @@ function FolderSendSheet({
   }, [origin, store?.deviceId, folder.id]);
 
   const input = useMemo<FolderToFlowInput>(
-    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin }),
-    [folder, tasks, repeats, imports, sections, resolvedOrigin],
+    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin, series: series ?? store?.getAnchorSeries?.() }),
+    [folder, tasks, repeats, imports, sections, resolvedOrigin, series, store],
   );
 
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.

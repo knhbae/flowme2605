@@ -18,7 +18,7 @@ import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 
-export type NewFolderStore = Pick<TuStore, 'readOnly' | 'getFolders' | 'getTasks' | 'getRepeats' | 'commitOps'> & { deviceId?: string };
+export type NewFolderStore = Pick<TuStore, 'readOnly' | 'getFolders' | 'getTasks' | 'getRepeats' | 'commitOps'> & Partial<Pick<TuStore, 'getAnchorSeries'>> & { deviceId?: string };
 
 export const PUT_ERROR_TEXT: Record<string, string> = {
   'folder-name': '같은 이름의 폴더가 이미 있어요. 폴더 이름을 바꿔 주세요.',
