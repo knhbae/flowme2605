@@ -12,6 +12,14 @@ import type { TuTimeBlock } from '../model/time-blocks';
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
 export function unmarkPreviewRepeatSplit(opId: string) { previewRepeatSplits.delete(opId); }
+/** 시각 알림 r2 (Codex P1-2): a held (refused) command stays recoverable, but whether a round rings is the server's
+ * value on screen too: its notify_off is not laid over the row; an op that only carried it adds nothing. */
+const serverAlarm = (op: TuOp): TuOp[] => {
+  if (op.kind !== 'occ.put' || !Object.hasOwn(op.value, 'notify_off')) return [op];
+  const value = { ...op.value };
+  delete value.notify_off;
+  return Object.keys(value).length ? [{ ...op, value }] : [];
+};
 
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
   return s.rows.get(rowKey(kind,id))?.value as R | undefined;
@@ -101,7 +109,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
       !op.kind.startsWith('note.') &&
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
-      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
+      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value)))).flatMap(serverAlarm)}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }

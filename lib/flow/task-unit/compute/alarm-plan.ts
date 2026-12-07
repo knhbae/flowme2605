@@ -6,11 +6,8 @@ import { alarmScope } from './alarm-scope';
 import { addDays } from './dates';
 import { inQuietHours, type NotificationPreferences } from './notification-plan';
 
-/**
- * '이번 차례만 알리지 않기' (occ.put value.notify_off, 20261207110000). A build deployed before 02 is applied turns this
- * off: until then the database refuses that one command (TU001 shape) and the switch would only bounce back.
- */
-export const ALARM_ONCE_WRITE = true;
+/** '이번 차례만 알리지 않기' write switch (model/alarm-write.ts: off before 02 is applied; queued mutes then wait unsent). */
+export { ALARM_ONCE_WRITE } from '../model/alarm-write';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (minutes: number) => { const m = ((minutes % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };

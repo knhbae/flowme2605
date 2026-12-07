@@ -9,6 +9,7 @@ import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import { gateOngoingOpForSend } from '../model/ongoing-wire';
+import { ALARM_ONCE_WRITE, waitsForAlarm } from '../model/alarm-write';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
 import { forgetRejectedUndo } from './undo';
@@ -238,6 +239,7 @@ export function nextBatch(
   writeExtras = REPEAT_EXTRAS_WRITE,
   writeNotes = PROGRESS_NOTES_WRITE,
   writeOngoing = ONGOING_WRITE,
+  writeAlarm = ALARM_ONCE_WRITE,
 ): TuBatch | null {
   if (s.meta.batch?.commands.some(c => c.ops.some(op => legacyRecordNote(op) !== undefined))) {
     for (const [key, q] of s.outbox) if (q.batchId === s.meta.batch.batchId)
@@ -310,7 +312,8 @@ export function nextBatch(
     }
     // Leave the whole wire command intact until notes can be sent again.
     if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
-    if (waitsForOngoing(q.ops, writeOngoing) || needsCreated(q.ops, waitingCreates)) {
+    // 시각 알림 r2 (Codex P1-4): a queued mute waits the same way while its switch is off (02 not applied or rolled back).
+    if (waitsForOngoing(q.ops, writeOngoing) || waitsForAlarm(q.ops, writeAlarm) || needsCreated(q.ops, waitingCreates)) {
       for (const id of createdIn(q.ops)) waitingCreates.add(id);
       continue;
     }

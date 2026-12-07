@@ -126,3 +126,94 @@ test('an older app writing the round (check, memo) keeps the new key; a stale mu
     assert.equal(peer([occ('rep_missing_0000000000', TODAY, { notify_off: true })]), 'rejected');
   });
 });
+
+test('r2 P0-1: a mute keeps the round record\'s writer — B saves 50, A\'s held mute then A\'s stale 5: the 5 is kept-other', async () => {
+  await withFixture(async ({ store, backend }) => {
+    const rep = await daily(store);
+    const A = newDeviceId(), B = newDeviceId(), early = CLOCK - 60_000;
+    const send = (device: string, at: number, base: number, value: Record<string, unknown>) => {
+      const r = backend.handle(OWNER, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: device,
+        commands: [{ cmdId: newCmdId(), ops: [{ ...occ(rep.id, TODAY, value, base), at } as TuOp] }] } });
+      assert.ok(isTuApplyResult(r) && r.ok);
+      return r.value.results[0].result;
+    };
+    const serverRow = () => {
+      const pull = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 });
+      assert.ok(isTuPullResult(pull) && pull.ok);
+      return pull.value.rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+    };
+    assert.equal(send(A, early, 0, { memo: '식후' }), 'applied');
+    const base = serverRow().seq;
+    assert.equal(send(B, CLOCK, base, { percent: 50 }), 'applied');
+    // A comes back online with two held commands from before it saw B's 50.
+    assert.equal(send(A, early, base, { notify_off: true }), 'applied', 'the mute itself lands');
+    let row = serverRow();
+    assert.equal(row.device_id, B, 'the record keeps its writer');
+    assert.equal(row.at_ms, CLOCK);
+    assert.deepEqual((row.ext.textMarks as Record<string, { d: string }>).notify_off.d, A, 'the mute keeps its own writer');
+    assert.equal(send(A, early, base, { percent: 5 }), 'kept-other');
+    row = serverRow();
+    assert.deepEqual([row.percent, row.ext.notify_off], [50, true]);
+  });
+});
+
+test('r2 P1-2: a mute the server refused stays recoverable but the screen shows the server value (the round still rings)', async () => {
+  await withFixture(async ({ store, peer, backend }) => {
+    const rep = await daily(store);
+    // Another device mutes the round, writes a memo and turns it back on; this device, not yet caught up, mutes it from base 0.
+    assert.equal(peer([occ(rep.id, TODAY, { notify_off: true })]), 'applied');
+    const seen = () => {
+      const p = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 });
+      assert.ok(isTuPullResult(p) && p.ok);
+      return p.value.rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!.seq;
+    };
+    assert.equal(peer([occ(rep.id, TODAY, { memo: '식후' }, seen())]), 'applied');
+    assert.equal(peer([occ(rep.id, TODAY, { notify_off: false }, seen())]), 'applied');
+    await store.commitOps([buildOccurrenceEditOp(rep, TODAY, { notify_off: true })]);
+    assert.equal(occurrenceOf(store, rep.id, TODAY)?.ext.notify_off, true, 'optimistic copy while it is unsent');
+    await store.flush();
+    const held = store.getHeld();
+    assert.equal(held.length, 1, 'kept for recovery');
+    assert.equal(held[0].reason, 'exists');
+    const row = occurrenceOf(store, rep.id, TODAY)!;
+    assert.equal(row.memo, '식후');
+    assert.notEqual(row.ext.notify_off, true, 'the screen follows the server: not muted');
+    const pull = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 });
+    assert.ok(isTuPullResult(pull) && pull.ok);
+    assert.notEqual(pull.value.rows.occurrences?.[0]?.ext.notify_off, true);
+  });
+});
+
+test('r2 P1-4: with ALARM_ONCE_WRITE off a queued mute waits unsent (later writes still go); on again it lands', async () => {
+  const database = memoryDatabase({ durable: true });
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const storage = new Map<string, string>();
+  const requests: string[] = [];
+  const open = (alarmOnceWrite: boolean) => createTuStore({ owner: OWNER, database, autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 }, alarmOnceWrite,
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => { requests.push(JSON.stringify(req)); return backend.handle(OWNER, req); }, wait: async () => {} });
+  const serverOcc = (id: string) => backend.inspectBackup(OWNER).rows.occurrences?.find(o => o.repeat_id === id && o.day === TODAY);
+  let store = await open(true);
+  try {
+    const rep = await daily(store);
+    store.close();
+    // A queue made by an ON build (offline), opened by an OFF build (02 rolled back): the mute stays in the outbox.
+    store = await open(false);
+    requests.length = 0;
+    await store.commitOps([buildOccurrenceEditOp(rep, TODAY, { notify_off: true })]);
+    const other = newTaskId();
+    await store.commitOps([{ kind: 'task.put', id: other, opId: newOpId(), at: CLOCK, row: { title: '장보기', do_unit: 'day', do_date: TODAY, sort_key: 'K' } }]);
+    await store.flush();
+    assert.equal(serverOcc(rep.id), undefined, 'the mute was not sent');
+    assert.ok(!requests.some(r => r.includes('"occ.put"')), 'no request carried it');
+    assert.ok(backend.inspectBackup(OWNER).rows.tasks.some(t => t.id === other), 'a later write is not blocked');
+    assert.equal(store.getHasUnsent(), true);
+    assert.equal(store.getHeld().length, 0, 'waiting, not held or dropped');
+    store.close();
+    store = await open(true);
+    await store.flush();
+    assert.equal(serverOcc(rep.id)?.ext.notify_off, true);
+    assert.equal(store.getHasUnsent(), false);
+  } finally { store.close(); }
+});

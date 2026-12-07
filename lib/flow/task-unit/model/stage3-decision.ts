@@ -253,6 +253,10 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
+    // 시각 알림 r2 (Codex P0-1, 02 does the same): an alarm-only change keeps the record's writer and time, which the stale
+    // check above reads; its own writer is textMarks.notify_off. Otherwise a held mute would let the same device's stale
+    // number land over another device's newer one.
+    if(alarmOnly && existing){row.at_ms=existing.at_ms;row.device_id=existing.device_id;}
     const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
     if(hasOwnValues){
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;

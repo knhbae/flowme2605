@@ -41,6 +41,8 @@ export interface TuStoreOptions {
   progressNotesWrite?:boolean;
   /** Optional test override for ONGOING_WRITE at send time (defaults to ONGOING_WRITE). */
   ongoingWrite?:boolean;
+  /** Optional test override for ALARM_ONCE_WRITE at send time (defaults to ALARM_ONCE_WRITE). */
+  alarmOnceWrite?:boolean;
   /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
   timeBlocksWrite?:boolean;
   /** Says a refusal the store makes on its own to the person (the app's snackbar), e.g. LINK_RULE_RETRY_TEXT. */
@@ -434,7 +436,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
-      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
+      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite,writeAlarm:options.alarmOnceWrite});
   // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
   // one waits in the outbox.
   if(options.ongoingWrite??ONGOING_WRITE)void import('../model/ongoing').catch(()=>{});
