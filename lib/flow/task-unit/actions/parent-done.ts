@@ -51,9 +51,24 @@ export function chosenDoneText(titles: readonly string[], open: number): string 
   if (titles.length === 1) return parentDoneText(titles[0], open);
   return '할 일 ' + titles.length + '개를 끝냈어요 · 안 끝낸 하위 ' + open + '개가 남았어요';
 }
-/** "이사 준비와 하위 3개를 지웠어요"; null when the task has no 하위 할 일 (the plain notice stays). */
+/**
+ * 다음 묶음 C④: the task above `subId` when `subId` is done and was the last open 하위 할 일 of a task still open — the bar
+ * (or the notice) then offers to end that task too. It never ends by itself (rule A). Null otherwise.
+ */
+export function lastSubParent(tasks: readonly TuTask[], subId: string): TuTask | null {
+  const sub = tasks.find(t => t.id === subId);
+  const parent = sub?.parent_id ? tasks.find(t => t.id === sub.parent_id && !t.deleted_at) : undefined;
+  if (!sub || sub.deleted_at || sub.status !== 'done' || !parent || parent.status !== 'open') return null;
+  return openSubIds(tasks, parent.id).length ? null : parent;
+}
+/** "하위를 모두 끝냈어요. 발표 자료 만들기도 끝낼까요?" */
+export function allSubsDoneText(title: string): string {
+  return '하위를 모두 끝냈어요. ' + (title.trim() || '위 할 일') + '도 끝낼까요?';
+}
+export const PARENT_FINISH_LABEL = '끝내기';
+/** "이사 준비와 하위 3개를 휴지통으로 옮겼어요" (next-batch E⑤); null when the task has no 하위 할 일 (the plain notice stays). */
 export function deleteWithSubsText(title: string, subs: number): string | null {
   if (subs <= 0) return null;
   const t = title.trim() || '제목 없음';
-  return t + gwaWa(t) + ' 하위 ' + subs + '개를 지웠어요';
+  return t + gwaWa(t) + ' 하위 ' + subs + '개를 휴지통으로 옮겼어요';
 }

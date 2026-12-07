@@ -80,7 +80,8 @@ test('the notices: moved, ended with open 하위, 같이 끝내기, deleted with
   assert.deepEqual(subsDoneOps(data(all), ['done'], DAY), []);
   assert.equal(liveSubCount(all, 'p'), 4, '끝낸 일 and 안 하기 too; not a deleted one');
   assert.equal(liveSubCount(all, 'other'), 0);
-  assert.equal(deleteWithSubsText('이사 준비', 3), '이사 준비와 하위 3개를 지웠어요');
-  assert.equal(deleteWithSubsText('집 계약', 1), '집 계약과 하위 1개를 지웠어요');
+  // next-batch E⑤: the task, its 하위 and their records go to the trash as one batch (one 되돌리기 brings them all back).
+  assert.equal(deleteWithSubsText('이사 준비', 3), '이사 준비와 하위 3개를 휴지통으로 옮겼어요');
+  assert.equal(deleteWithSubsText('집 계약', 1), '집 계약과 하위 1개를 휴지통으로 옮겼어요');
   assert.equal(deleteWithSubsText('장보기', 0), null, 'no 하위: the plain notice stays');
 });

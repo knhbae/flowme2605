@@ -154,7 +154,7 @@ test('shouldSubmitSubtaskKey: 한글 조합(IME) 중 Enter는 저장하지 않�
   assert.equal(shouldSubmitSubtaskKey({ key: 'Enter' }, false), true);
 });
 
-test('오늘 하는 중 칸(OngoingSection): 하위 3개까지 체크 줄 표시, 4개부터 n개 더, 따로 정한 시각 표시, 메타에서 하위 x/y 제거', () => {
+test('오늘 하는 중 칸(OngoingSection, 다음 묶음 E②): 하위는 접혀 있고 아래 줄에 하위 x/y · 다음, ⌄로 펼치면 5개까지 체크 줄과 따로 정한 시각', () => {
   const parent = mkTask('p1', '분기 보고서', { folder_id: 'f1', do_unit: 'day', do_date: TODAY, do_time: '10:00:00', ext: ogExt() });
   const subs = [
     mkTask('c1', '자료 모으기', { parent_id: 'p1', sort_key: 'a', status: 'done' }),
@@ -165,37 +165,35 @@ test('오늘 하는 중 칸(OngoingSection): 하위 3개까지 체크 줄 표시
   ];
   const s = mkStore([parent, ...subs]);
 
-  // 기본(접힘): 3개 + '2개 더'
+  // 기본(접힘): 하위 줄 없이 ⌄, 아래 줄에 '하위 1/5 · 다음: 초안 쓰기'
   const collapsed = renderToStaticMarkup(React.createElement(OngoingSection, {
     store: s, tasks: [parent], folders, today: TODAY, writable: true, limit: 3,
   }));
   assert.equal((collapsed.match(/data-v4-ongoing="/g) ?? []).length, 1, '부모 하는 중 줄 1개');
-  assert.equal((collapsed.match(/data-v4-ongoing-sub="/g) ?? []).length, 3, '하위는 3개까지 표시');
-  assert.match(collapsed, /data-v4-ongoing-sub="c1" data-v4-done=""/);
-  assert.match(collapsed, /aria-pressed="true" aria-label="끝내기 취소 · 자료 모으기"/);
-  assert.match(collapsed, /aria-pressed="false" aria-label="끝내기 · 초안 쓰기"/);
-  assert.match(collapsed, /data-v4-ongoing-sub-when="">오늘 14:00</);
-  assert.doesNotMatch(collapsed, /도표 다듬기/);
-  assert.match(collapsed, /data-v4-ongoing-sub-more="p1" aria-expanded="false">2개 더</);
-  // 메타 줄에 '하위 1/5' 글자 없음
-  const metaMatch = collapsed.match(/data-v4-ongoing-meta="">([^]*?)<\/span>/);
-  assert.ok(metaMatch && !metaMatch[1].includes('하위 1/5'), '줄이 보이므로 메타에서 하위 x/y 제거');
+  assert.equal((collapsed.match(/data-v4-ongoing-sub="/g) ?? []).length, 0, '하위는 접혀 있음');
+  assert.match(collapsed, /data-v4-ongoing-fold="p1"/);
+  const metaMatch = collapsed.match(/data-v4-ongoing-meta="">([^]*?)<\/span><\/button>/);
+  assert.ok(metaMatch && metaMatch[1].includes('하위 1/5 · 다음: 초안 쓰기'), '접힌 줄은 하위 x/y와 다음 하위를 말함');
 
-  // 펼침: 5개 모두 + '접기 ▴'
+  // 펼침(⌄): 5개까지 모두, 따로 정한 시각
   const expanded = renderToStaticMarkup(React.createElement(OngoingSection, {
     store: s, tasks: [parent], folders, today: TODAY, writable: true, limit: 3, initialExpandedSubs: ['p1'],
   }));
   assert.equal((expanded.match(/data-v4-ongoing-sub="/g) ?? []).length, 5, '펼치면 5개 모두 표시');
+  assert.match(expanded, /data-v4-ongoing-sub="c1" data-v4-done=""/);
+  assert.match(expanded, /aria-pressed="true" aria-label="끝내기 취소 · 자료 모으기"/);
+  assert.match(expanded, /aria-pressed="false" aria-label="끝내기 · 초안 쓰기"/);
+  assert.match(expanded, /data-v4-ongoing-sub-when="">오늘 14:00</);
   assert.match(expanded, /도표 다듬기/);
   assert.match(expanded, /최종 제출/);
-  assert.match(expanded, /data-v4-ongoing-sub-more="p1" aria-expanded="true">접기 ▴</);
+  assert.doesNotMatch(expanded, /data-v4-ongoing-sub-more=/, '5개까지는 더 보기 없음');
 
-  // PC 펼침 패널에서도 하위 체크 줄 표시
+  // PC 펼침 패널도 같은 줄(접힘)
   const pcOpen = renderToStaticMarkup(React.createElement(PcOngoingSection, {
     store: s, tasks: [parent], folders, today: TODAY, initialOpen: true, initialWidth: 540,
   }));
-  assert.equal((pcOpen.match(/data-v4-ongoing-sub="/g) ?? []).length, 3, 'PC 하는 중 패널에도 하위 3개 표시');
-  assert.match(pcOpen, /data-v4-ongoing-sub-more="p1" aria-expanded="false">2개 더</);
+  assert.equal((pcOpen.match(/data-v4-ongoing-sub="/g) ?? []).length, 0, 'PC 하는 중 패널도 하위는 접힘');
+  assert.match(pcOpen, /data-v4-ongoing-fold="p1"/);
 });
 
 test('하는 중 시트(OngoingSheet): 맨 위 전체 하위 목록 + n/m + + 하위 할 일 쓰기 줄, 타일 아래 큰 자세히 보기 줄, readOnly 보호', () => {

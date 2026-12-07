@@ -187,7 +187,8 @@ export function ttFinish(store: TuStore, s: TtSubject, today: string, nowMs = Da
     if (!res.ops.length) return { ok: false };
     const freed = res.check ? finishFreedText(task.id, store.getTimeBlocks?.() ?? [], nowMs) : null;
     return { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, redoDone: res.check ? task.id : undefined,
-      ...(freed ? { sub: freed } : {}), finish: task.parent_id || freed ? { quiet: true } : { taskId: task.id, day: today } };
+      // 다음 묶음 C①: a 하위 할 일's block ends with the same 끝내기 막대 as any task (quiet only when time ahead was freed).
+      ...(freed ? { sub: freed } : {}), finish: freed ? { quiet: true } : { taskId: task.id, day: today } };
   }
   const repeat = repeatOf(store, s.repeat.id);
   if (!repeat || repeat.deleted_at) return { ok: false };

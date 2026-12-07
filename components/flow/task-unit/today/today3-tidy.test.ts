@@ -117,7 +117,8 @@ test('⑤ 하위는 한 화면에 한 번: a subtask with its own later day leav
   assert.equal(ongoingLaterSummary([a, b], [b]), '하위 1/2 · 다음 12/7 책 B');
   assert.equal(ongoingLaterSummary([a, { ...b, status: 'done' }], [{ ...b, status: 'done' }]), '하위 2/2', 'no open later one: no 다음');
   const tasks = [parent, a, b];
-  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: store(tasks), tasks: [parent], folders: [], today: TODAY, limit: 3 }));
+  // 다음 묶음 E②: 하위 open under ⌄ (one task at a time).
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: store(tasks), tasks: [parent], folders: [], today: TODAY, limit: 3, initialExpandedSubs: ['p'] }));
   assert.ok(html.includes('data-v4-ongoing-sub="s1"'));
   assert.ok(!html.includes('data-v4-ongoing-sub="s2"'), '책 B shows on 7일 (월) only');
   assert.match(html, /data-v4-ongoing-sub-later="p"[^>]*>하위 1\/2 · 다음 12\/7 책 B</);

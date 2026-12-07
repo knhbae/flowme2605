@@ -79,7 +79,7 @@ test('하는 중 alone: its section shows and the period box is one quiet line; 
   assert.doesNotMatch(before, /하는 중/);
 });
 
-test('하는 중 list: half circle, start · last record · progress · deadline, 오늘 기록함; paused ones fold under 잠시 멈춘 일', () => {
+test('하는 중 list (다음 묶음 D①): half circle, the lower line 오늘 45% · 마감, a long one its start; paused ones fold under 잠시 멈춘 일', () => {
   const a = task('a', '도시 산책 에세이 읽기', { do_unit: 'none', do_date: null, folder_id: 'f-read', due_date: '2026-12-05', percent: 45, ext: ongoing('active') });
   const b = task('b', '컴퓨터활용능력 1급 강의', { do_unit: 'none', do_date: null, ext: ongoing('active', '2026-11-01') });
   const c = task('c', '내년 인력 계획안', { do_unit: 'none', do_date: null, ext: ongoing('paused', '2026-11-10') });
@@ -87,10 +87,10 @@ test('하는 중 list: half circle, start · last record · progress · deadline
   const folders = [{ id: 'f-read', title: '독서', deleted_at: null } as TuFolder];
   const html = renderToStaticMarkup(React.createElement(OngoingSection, { store, tasks: [a, b, c], folders, today: TODAY, writable: true }));
   assert.match(html, /aria-label="기록 남기기 · 도시 산책 에세이 읽기"/);
-  assert.match(html, /시작 11\/2 · 마지막 기록 오늘 · 45% · 마감 12\/5/);
-  assert.match(html, /시작 11\/1 · 마지막 기록 3일 전/);
+  assert.match(html, /data-v4-ongoing-meta="">11\/2 시작 · 오늘 45% · 마감 12\/5</);
+  assert.match(html, /data-v4-ongoing-meta="">11\/1 시작 · 오늘 기록 없음</);
   assert.match(html, /독서/);
-  assert.equal((html.match(/data-v4-ongoing-logged=""/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /data-v4-ongoing-logged=/, "'오늘 기록함' moved into the lower line");
   assert.match(html, /잠시 멈춘 일 1 ▾/);
   assert.doesNotMatch(html, /내년 인력 계획안/);
   assert.equal(lastRecordText(null, TODAY), '기록 없음');
@@ -128,11 +128,11 @@ test('record sheet: a 하는 중 still on 체크 saves a typed number (진행률
   assert.match(renderToStaticMarkup(React.createElement(RecordSheet, props)), /data-record-part="">여기까지 끝내기</);
 });
 
-test('하는 중 list: no record yet reads 기록 없음 once', () => {
+test('하는 중 list: no record today reads 오늘 기록 없음 once', () => {
   const a = task('a', '새 책', { do_unit: 'none', do_date: null, ext: ongoing('active') });
   const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY }));
-  assert.match(html, /시작 11\/2 · 기록 없음</);
-  assert.doesNotMatch(html, /마지막 기록 기록 없음/);
+  assert.match(html, /11\/2 시작 · 오늘 기록 없음</);
+  assert.equal((html.match(/기록 없음/g) ?? []).length, 1);
 });
 
 test('save status: only 하는 중 changes waiting reads 하는 중 변경 N건 대기', () => {
@@ -162,7 +162,7 @@ test('하는 중 row (모델 v2): its date first — 오늘 20:00, a past one gr
   const b = task('b', '이사 짐 싸기', { do_date: '2026-12-01', ext: ongoing('active') });
   const c = task('c', '블로그 연재', { do_unit: 'none', do_date: null, ext: ongoing('active') });
   const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, b, c]), tasks: [a, b, c], folders: [], today: TODAY }));
-  assert.ok(html.includes('data-v4-ongoing-when="">오늘 20:00</span> · 시작 11/2'));
+  assert.ok(html.includes('data-v4-ongoing-when="">오늘 20:00</span> · 11/2 시작 · 오늘 기록 없음'));
   assert.ok(html.includes('data-v4-ongoing-when="past">지난 계획 12/1</span>'));
   assert.doesNotMatch(html, /밀림/);
   assert.equal((html.match(/data-v4-ongoing-when=/g) ?? []).length, 2);
@@ -170,8 +170,9 @@ test('하는 중 row (모델 v2): its date first — 오늘 20:00, a past one gr
 test('하는 중 row: a start in the future (an older row) reads today', () => {
   const a = task('a', '자동차 보험 등록', { do_unit: 'none', do_date: null, ext: { ongoing: { mode: 'active', started_on: '2026-12-03', active_since: TODAY } } });
   const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY }));
-  assert.match(html, /시작 12\/2 ·/);
-  assert.doesNotMatch(html, /시작 12\/3/);
+  // 다음 묶음 D①: a start shows only after two weeks; a future one counts from today, so none here.
+  assert.match(html, /data-v4-ongoing-meta="">오늘 기록 없음</);
+  assert.doesNotMatch(html, /12\/3/);
 });
 
 // Like DayBlock's v4 head: one button carrying the keyboard stop, its write target and the head click.
@@ -234,14 +235,15 @@ test('하는 중 sheet: 자세히 sits at the top (option) and beside the title 
   assert.ok(src.includes('actions.openDetail(open.task.id)'));
 });
 
-test('하는 중 row: subtasks (not on today\'s list) show as check rows below (today2 D1), not as 하위 done/all in the meta; none without subtasks', () => {
+test('하는 중 row (다음 묶음 E②): subtasks fold under ⌄ with 하위 done/all · 다음 in the lower line; open, they are check rows; none without subtasks', () => {
   const a = task('a', '블로그 연재', { do_unit: 'none', do_date: null, ext: ongoing('active') });
   const kids = [task('k1', '자료 찾기', { parent_id: 'a', do_unit: 'none', do_date: null, status: 'done' }),
     task('k2', '초안', { parent_id: 'a', do_unit: 'none', do_date: null }), task('k3', '지운 것', { parent_id: 'a', deleted_at: '2026-11-30T00:00:00Z' })];
   assert.equal(subtaskText([a, ...kids], 'a'), '하위 1/2');
   assert.equal(subtaskText([a], 'a'), '');
-  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, ...kids]), tasks: [a], folders: [], today: TODAY }));
-  assert.ok(!html.includes('하위 1/2'));
+  const folded = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, ...kids]), tasks: [a], folders: [], today: TODAY }));
+  assert.ok(folded.includes('하위 1/2 · 다음: 초안') && !folded.includes('data-v4-ongoing-sub='));
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, ...kids]), tasks: [a], folders: [], today: TODAY, initialExpandedSubs: ['a'] }));
   assert.ok(html.includes('data-v4-ongoing-sub="k1"') && html.includes('data-v4-ongoing-sub="k2"') && !html.includes('data-v4-ongoing-sub="k3"'));
   assert.ok(!renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY })).includes('data-v4-ongoing-sub'));
   // 12/4 live feedback: an open subtask drags onto the timetable (data-tu-drag + ⋮⋮); a done one does not.

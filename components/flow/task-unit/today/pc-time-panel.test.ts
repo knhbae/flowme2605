@@ -820,7 +820,7 @@ test('keyboard audit P2: time grid — Enter on an all-day chip goes to its line
   assert.ok(src.includes("document.activeElement.closest<HTMLElement>('[data-v4-duration-pop], [data-v4-repeat-pop], [data-v4-done-pop]')"), 'Esc gives focus back to the block');
   assert.ok((src.match(/else blockArrow\(e\);/g) ?? []).length === 2, '↑↓ move between task and repeat blocks');
 
-  const recSrc = fs.readFileSync(path.join(__dirname, 'record', 'RecordSlots.tsx'), 'utf8');
+  const recSrc = fs.readFileSync(path.join(__dirname, 'record', 'RecordShell.tsx'), 'utf8'); // 다음 묶음 C: the Overlay moved here
   // 부품 규칙 시트 (12/3): the shell's bundle (sheet-focus holdSheet, tested there) wraps Tab and gives focus back.
   assert.ok(recSrc.includes('useSheetClose(close, panelRef, { escape: false });'), 'the record sheet is held by the shell bundle');
   const { focusablesIn } = req('./sheet-focus') as typeof import('./sheet-focus');

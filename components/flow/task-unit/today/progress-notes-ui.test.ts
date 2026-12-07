@@ -305,7 +305,8 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
   assert.match(partsSrc, /keyCode === 229/);
   assert.match(partsSrc, /subscribePageHideFlush/);
 
-  const slotsSrc = fs.readFileSync(path.resolve(__dirname, './record/RecordSlots.tsx'), 'utf8');
+  // 다음 묶음 C: the sheet's note staging lives in RecordShell.tsx (shared by RecordSlots and the record window).
+  const slotsSrc = ['RecordSlots.tsx', 'RecordShell.tsx'].map(f => fs.readFileSync(path.resolve(__dirname, './record', f), 'utf8')).join('\n');
   assert.match(slotsSrc, /stageDetailOp/);
   assert.match(slotsSrc, /clearStagedDetailOp/);
   assert.equal(typeof subscribePageHideFlush, 'function');

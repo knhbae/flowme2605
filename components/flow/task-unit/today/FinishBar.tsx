@@ -26,11 +26,15 @@ import { keyboardInset } from './reveal';
 import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { openNextTask } from './after/next-task-event';
+import { allSubsDoneText, lastSubParent, PARENT_FINISH_LABEL } from '../../../../lib/flow/task-unit/actions/parent-done';
+import { finishParent } from './sub-finish';
 import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/reward';
 import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 
-export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast };
+export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast;
+  /** 다음 묶음 C① · C④: a 하위 할 일's bar names the task above (its record keeps this); `last` asks to end that task too. */
+  parent?: { id: string; title: string; last: boolean } };
 /** How the bar went: 'ignored' counts toward the day's 3 (4 s, × or Esc with nothing chosen); the others do not. */
 export type FinishBarEnd = 'ignored' | 'closed' | 'undone';
 
@@ -44,7 +48,8 @@ export function finishUndoTarget(store: Pick<TuStore, 'peekUndo'>, taskId: strin
 
 /**
  * What one notice with `finish` does (D4Snackbar): the bar's target when it shows, and the next burst clock. It shows only
- * for a live, done, top-level task on a writable store that keeps notes on this device, with the check's own undo target.
+ * for a live, done task on a writable store that keeps notes on this device, with the check's own undo target. 다음 묶음
+ * C①: a 하위 할 일 under a live task gets it too, naming that task.
  */
 export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, options: {
   now?: number; storage?: FinishStorage | null; fallback?: FinishMemory | null; writeNotes?: boolean;
@@ -54,12 +59,15 @@ export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, 
   const task = !f || 'quiet' in f ? undefined : store.getTask(f.taskId);
   const day = f && !('quiet' in f) ? f.day : localToday(new Date(now));
   const undo = task ? finishUndoTarget(store, task.id, snack.undo) : null;
-  const canSave = !!task && !task.deleted_at && task.parent_id === null && task.status === 'done' && !store.readOnly &&
+  const above = task?.parent_id ? store.getTask(task.parent_id) : undefined;
+  const canSave = !!task && !task.deleted_at && (task.parent_id === null || (!!above && !above.deleted_at)) && task.status === 'done' && !store.readOnly &&
     store.durable !== false && (options.writeNotes ?? PROGRESS_NOTES_WRITE) && !!undo;
   const d = decideFinishPrompt(readFinishMemory(storage, store.owner) ?? options.fallback ?? null, clock,
     { now, day, quiet, ask: readFinishAsk(storage, store.owner), canSave });
+  const parent = above ? { id: above.id, title: above.title.trim() || '위 할 일', last: lastSubParent(store.getTasks(), task!.id)?.id === above.id } : null;
   return { clock: d.clock, burst: d.burst, memory: d.memory,
-    target: d.show && task && undo ? { taskId: task.id, day, title: task.title.trim() || '할 일', undo, ...(snack.redoDone ? { redoDone: snack.redoDone } : {}) } : null };
+    target: d.show && task && undo ? { taskId: task.id, day, title: task.title.trim() || '할 일', undo, ...(snack.redoDone ? { redoDone: snack.redoDone } : {}),
+      ...(parent ? { parent } : {}) } : null };
 }
 
 type Mode = 'chips' | 'write';
@@ -376,6 +384,16 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     finish('closed');
     openNextTask(taskId);
   }
+  /** C④ [끝내기]: a line being written is kept first, then the task above ends and its own bar takes this one's place. */
+  function endAbove() {
+    const above = target.parent;
+    if (ended.current || busy.current || !above) return;
+    touch();
+    const typed = live.current.mode === 'write' ? input.current?.value ?? draft.current : null;
+    void commit(finishTypedNoteOp(store.getRecordNotes(), taskId, day, typed ?? null, { feelWrite, legacyExt: legacyExt() }));
+    finish('closed');
+    void finishParent(store, above.id, localToday());
+  }
   function removeChosenFeel() {
     void commit(finishUndoNoteOp(store.getRecordNotes(), taskId, day, live.current.chosen, { legacyExt: legacyExt() }));
   }
@@ -556,6 +574,10 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
             <button type="button" className={s.next} aria-haspopup="dialog" data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>
           )}
         </div>}
+    {target.parent && !isErrorState && (target.parent.last
+      ? <p className={s.above} data-v4-finish-above="last">{allSubsDoneText(target.parent.title)}
+        <button type="button" className={s.aboveGo} data-v4-finish-parent="" disabled={store.readOnly} onClick={endAbove}>{PARENT_FINISH_LABEL}</button></p>
+      : <p className={s.above} data-v4-finish-above="">{target.parent.title} 기록에 남아요</p>)}
     {!error && trouble && <p className={s.error} role="status" data-v4-finish-send={phase}>{trouble}
       <button type="button" className={s.status} onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button></p>}
     {mode === 'chips' && phase !== 'failed' && !isErrorState && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}

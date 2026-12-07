@@ -127,6 +127,9 @@ export interface TuStore {
    * Never updated by undo, remote sync, move, delete, restore, or uncheck. Read only. */
   peekLocalCheck?():{opId:string;ids:string[]}|null;
   undo(target?:TuFolderUndoTarget|TuCommandUndoTarget, onQueued?:(cmdId:string)=>void): Promise<void>;
+  /** 기록 한곳 (12/8): undoes these commands together, newest first, in one local transaction; throws and changes nothing
+   * when one of them can no longer be undone. Optional: test doubles may lack it. */
+  undoGroup?(targets: readonly TuCommandUndoTarget[]): Promise<void>;
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */
   noteInput(id: string, entry: TuJournalEntry, composing?: boolean): void;

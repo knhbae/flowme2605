@@ -272,7 +272,8 @@ const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 /** Dialogs that are not sheets of their own, with why. */
 const NOT_SHEETS: Record<string, string> = {
   'today/PcTimePanel.tsx': "the PC time panel's block menus: small popovers beside a block, no scrim, not modal (Esc and a click outside close them)",
-  'today/record/RecordParts.tsx': "the record sheet's body, drawn inside RecordSlots' Overlay, which the shell holds",
+  'today/record/RecordParts.tsx': "the record sheet's body, drawn inside RecordShell's Overlay, which the shell holds",
+  'today/record/RecordWindow.tsx': "the record window's body (다음 묶음 C), drawn inside RecordShell's Overlay, which the shell holds",
 };
 
 test('every dialog in task-unit goes through the bundle: the shell (useSheetClose, SheetSection) or useSheet / holdSheet', () => {
@@ -312,7 +313,7 @@ test('every dialog in task-unit goes through the bundle: the shell (useSheetClos
   assert.match(shell, /if \(release\) release\(\);/);
   const bundle = src('today/sheet-focus.ts');
   assert.match(bundle, /const opener = useOpener\(box\);\s+useEffect\(\(\) => \(\(when === undefined \|\| when\) && box\.current \? holdSheet\(box\.current, opener\.current, still\)/);
-  assert.match(src('today/record/RecordSlots.tsx'), /useSheetClose\(close, panelRef, \{ escape: false \}\)/, 'the record Overlay (RecordParts) is held');
+  assert.match(src('today/record/RecordShell.tsx'), /useSheetClose\(close, panelRef, \{ escape: false \}\)/, 'the record Overlay (RecordParts, RecordWindow) is held');
 });
 
 test('the three sheets Codex r3 named, and no trap or field focus of their own left in the sheets that had one', () => {
@@ -324,7 +325,8 @@ test('the three sheets Codex r3 named, and no trap or field focus of their own l
   assert.ok(!/autoFocus|focusOnOpen|useKeyboardLift/.test(folder), '폴더 이름 is not focused by itself');
   assert.match(src('authoring/Sheets.tsx'), /useSheet\(ref\);/, 'Flow 할 일·단계 고치기 (FIX 2)');
 
-  const record = src('today/record/RecordSlots.tsx');
+  // 다음 묶음 C: the Overlay moved to RecordShell.tsx; the record window is drawn inside it.
+  const record = ['RecordSlots.tsx', 'RecordShell.tsx', 'RecordWindow.tsx'].map(f => src('today/record/' + f)).join('\n');
   assert.ok(!/'Tab'|focusablesIn|useKeyboardLift/.test(record), 'the record sheet has no trap or lift of its own');
   assert.match(record, /ref=\{panelRef\} tabIndex=\{-1\}/);
   assert.match(src('today/record/record.module.css'), /\.panel \.sheet > footer \{ position: sticky; bottom: 0;/, "저장 stays at the sheet's bottom");

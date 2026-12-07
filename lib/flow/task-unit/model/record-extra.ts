@@ -26,6 +26,14 @@ export const RECORD_KEYS: Record<'note', RecordTextSpec> & Record<string, Record
 
 // Enable after the independent note migration is installed.
 export const PROGRESS_NOTES_WRITE: boolean = true;
+/**
+ * 다음 묶음 C (coordinator 12/7: 174 tasks have a percent and no goal, 21 still open): the circle always ends a task without a
+ * goal, and the percent it already has stays visible small at the end of its line ('· 40%'). Null when there is none to show.
+ */
+export function smallPercent(row: { status: string; percent: number; own_values?: unknown } | null | undefined): number | null {
+  if (!row || row.status !== 'open' || !(row.percent > 0)) return null;
+  return (row.own_values as { goal?: unknown } | null | undefined)?.goal ? null : Math.min(100, Math.round(row.percent));
+}
 
 export type TuRecordValues = Record<string, string>;
 

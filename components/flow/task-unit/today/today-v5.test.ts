@@ -94,16 +94,15 @@ test('⋯ (phone 오늘): 되돌리기 first, then 고르기 · 지난 날 보�
   void closed; void picked;
 });
 
-test('하는 중 under today: three rows, then 하는 중 N개 더 ›; rows say + 기록', () => {
+test('하는 중 under today: three rows, then 2개 더 · 하는 중 d 외 1 (다음 묶음 E①); rows say 오늘 기록 없음 below', () => {
   const ongoing = (id: string) => task(id, '하는 중 ' + id, { do_unit: 'none', do_date: null, ext: { ongoing: { mode: 'active', started_on: '2026-11-20', active_since: '2026-11-20' } } as TuTask['ext'] });
   const rows = ['a', 'b', 'c', 'd', 'e'].map(ongoing);
   const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: store(rows), tasks: rows, folders: [], today: TODAY, writable: true, limit: 3 }));
   assert.equal((html.match(/data-v4-ongoing="/g) ?? []).length, 3);
-  assert.match(html, /data-v4-ongoing-more="" aria-expanded="false">하는 중 2개 더 ›</);
-  assert.match(html, />\+ 기록</);
+  assert.match(html, /data-v4-ongoing-more="" aria-expanded="false">2개 더 · 하는 중 d 외 1</);
+  assert.match(html, /오늘 기록 없음</);
   const all = renderToStaticMarkup(React.createElement(OngoingSection, { store: store(rows), tasks: rows, folders: [], today: TODAY, writable: true }));
   assert.equal((all.match(/data-v4-ongoing="/g) ?? []).length, 5, 'without a limit (other places) every row shows');
-  assert.match(all, />오늘 기록</);
 });
 
 // V4Days with a render that keeps each block's head click, as TuToday's DayBlock does.
