@@ -1,26 +1,32 @@
 -- Rollback of 20261207130000_flowme_tu_anchor_series_v1, only for an install that never wrote a series (FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만
--- 걷어낸다. 쓴 뒤에는 닫기만 한다'). First set FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back
--- to 3 and redeploy, so no app calls a v2 RPC.
--- Codex r1 FIX 8: the row check runs first. With a row it stops (HOLD) before anything changes: then do not roll back;
--- close FLOWME_TU_SERIES_WRITE only and keep READ, MIN_READ=4 and every v2 function (an app reading v1 meanwhile would move
--- its cursor past the series rows and miss them until a full read).
+-- 걷어낸다'). Order (Codex r2 #4, #8):
+--   1. Read the series count (the _verify file's last line). Any row, deleted ones included: stop, do not roll back. Keep
+--      FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ, FLOWME_TU_MIN_READ=4 and every v2 function, and stop new series with an
+--      app built with ANCHOR_SERIES_WRITE=false (r3 rule 3: closing the write switch would hold every save queued behind a
+--      series op; an app reading v1 would move its cursor past the series rows).
+--   2. No row: set FLOWME_TU_SERIES_WRITE off, read the count again, then FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ
+--      back to 3 and redeploy, so no app calls a v2 RPC.
+--   3. Run this file. It stops (HOLD) with nothing changed if a row came in meanwhile.
 -- Empty: drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
 -- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, dc133fcfb20ccf9932efb49178136188; the base body
 -- otherwise, 2d59b4fad4cf3330c85e4b3e1646c485).
--- Alarm re-review r2 P0-2: the table is locked (ACCESS EXCLUSIVE, held to commit) before its rows are counted, so a first
--- series row that was being written cannot commit between the check and the drop; the drop checks again under that lock.
+-- r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is pinned at BEGIN (under REPEATABLE READ the count could miss a first
+-- row committed while the lock was awaited). The table is locked (ACCESS EXCLUSIVE, held to commit) before anything reads
+-- it, its existence included; its rows are counted only under that lock, and counted again before the drop.
 -- A writer that holds the table longer than lock_timeout makes this stop with nothing changed: run it again.
-begin;
+begin isolation level read committed;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
 do $hold$
 declare n bigint;
 begin
-  if to_regclass('flowme_private.tu_anchor_series_v1') is null then return; end if;
-  lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;
+  begin
+    lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;
+  exception when undefined_table then return;
+  end;
   select count(*) into n from flowme_private.tu_anchor_series_v1;
   if n>0 then
-    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Close FLOWME_TU_SERIES_WRITE only (keep READ, MIN_READ=4 and the v2 functions)',n;
+    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Do not roll back: keep every series switch, MIN_READ=4 and the v2 functions; stop new series with an app built with ANCHOR_SERIES_WRITE=false',n;
   end if;
 end;
 $hold$;

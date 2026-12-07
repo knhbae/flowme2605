@@ -14,12 +14,11 @@ import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { seriesRecords } from '../store/series-rule';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuRows } from '../model/types';
-import { anchorPickOps, seriesPlacement, type SeriesRuleData } from '../compute/anchor-series-rule';
+import { anchorPickOps, seriesPlacement, seriesRecords, type SeriesRuleData } from '../compute/anchor-series-rule';
 import { showDeletedRepeat } from '../compute/trash';
 
 const TODAY = '2026-12-06', CLOCK = Date.parse('2026-12-06T01:00:00Z');
@@ -219,7 +218,8 @@ test('규칙 6·10: done rounds stay and count; a stale device is refused whole;
     // B, which sees the record, moves the date: the touched repeat stops after its record, the rest (7 − 1 done) is placed
     await b.commitOps([move(b, ms, '2026-12-20')]);
     const stopped = b.getRepeats().find(r => r.id === words.id)!;
-    assert.equal(stopped.stopped_on, '2026-12-08', 'the done round (12/7) stays where it was');
+    // r3 rule 6 (Codex r2 #7): stopped from today, so no open round is left; the round done ahead (12/7) keeps its row
+    assert.equal(stopped.stopped_on, '2026-12-06', 'no open round left from today');
     assert.ok(!stopped.deleted_at);
     assert.deepEqual(days(b).find(d => d[0] === '단어 외우기'), ['단어 외우기', '2026-12-13', { kind: 'count', count: 6 }]);
     assert.ok(liveSeries(b).find(s => s.definition.title === '단어 외우기')!.ext.past, 'the done round counts on later moves');
@@ -360,18 +360,23 @@ test('가져오기 되돌리기 · 다시 살리기 take the series and the days
   } finally { b.close(); }
 });
 
-test('switch off: a series command is refused and an 이정표 move goes on as before', async () => {
+test('switch off: a series command is refused; a take that would wait is refused (r3 rule 5), a dated one goes in as plain repeats', async () => {
   const { db } = server();
   const a = await device(db, { anchorSeriesWrite: false });
   try {
     const put = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY },
       CLOCK, undefined, { series: true });
     await assert.rejects(a.commitOps(put.ops), /series-off/);
-    const old = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK);
+    assert.throws(() => putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK),
+      (e: unknown) => (e as { reason?: string }).reason === 'series-off', 'never a dateless task in its place');
+    const old = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() },
+      { draft, choice: { ...waiting, anchors: { m1: '2026-12-15' } }, folderName: '시험', today: TODAY }, CLOCK);
     await a.commitOps(old.ops);
+    assert.equal(liveRepeats(a).length, 2, 'placed as ordinary repeats');
+    assert.equal(liveSeries(a).length, 0);
     const ms = a.getTasks().find(t => t.title === '시험 날')!.id;
-    await a.commitOps([move(a, ms, '2026-12-15')]);
-    assert.equal(liveRepeats(a).length, 0, 'the old dateless tasks stay tasks');
+    await a.commitOps([move(a, ms, '2026-12-20')]);
+    assert.equal(a.getTask(ms)!.do_date, '2026-12-20', 'an 이정표 move goes on as before');
   } finally { a.close(); }
 });
 

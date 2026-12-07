@@ -17,6 +17,8 @@ import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOngoingEffect } from '../model/ongoing-read';
 // Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
 import '../model/ongoing';
+// Registers the series decision (SQL: tu_anchor_series_op_v1); one active-rule count with the imports (r3 rule 7).
+import { activeRuleCount } from '../model/anchor-series-ops';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -59,6 +61,9 @@ type Live={deleted_at:string|null};
 function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
   const carried=new Set(ops.filter(op=>op.kind.startsWith('series.')).map(op=>op.id));
   for(const op of ops){
+    // r3 rule 2 (Codex r2 #3): a folder delete takes or detaches every live series in it in the same command, or none.
+    if(op.kind==='folder.delete'&&!a.ops.has(op.opId))for(const [k,row] of a.s3)
+      if(k.startsWith('anchorSeries:')&&!(row as TuAnchorSeries).deleted_at&&(row as TuAnchorSeries).folder_id===op.id&&!carried.has((row as TuAnchorSeries).id))return true;
     if(op.kind!=='task.move'||a.ops.has(op.opId))continue;
     const to=(op as {to:{do_unit:string;do_date?:string|null}}).to,t=a.tasks.get(op.id);
     if(!t||t.do_unit===to.do_unit&&t.do_date===(to.do_date??null))continue;
@@ -117,7 +122,9 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getTimeBlocks:function*(id){for(const [k,row] of a.s3)if(k.startsWith('timeBlock:') && 'start_min' in row && row.target_id===id)yield row;},
       hasRepeatRecords:id=>[...a.s3.values()].some(r=>'deleted_at' in r && !r.deleted_at &&
         ('repeat_id' in r ? r.repeat_id===id : 'target_type' in r && r.target_type==='repeat' && r.target_id===id)),
-      liveSeriesCount:()=>[...a.s3].filter(([k,r])=>k.startsWith('anchorSeries:')&&!(r as Live).deleted_at).length,
+      activeRuleCount:()=>{const rows=(kind:string)=>[...a.s3].flatMap(([k,r])=>k.startsWith(kind+':')?[r as Live&{id:string;projection_id:string|null}]:[]);
+        return activeRuleCount(rows('repeat'),rows('anchorSeries'));},
+      getTaskNotes:function*(id){for(const [k,row] of a.s3)if(k.startsWith('recordNote:')&&'target_type' in row&&row.target_type==='task'&&row.target_id===id)yield row as import('../model/stage3').RecordNote;},
       seriesDone:ids=>[...a.s3.values()].filter(r=>'repeat_id' in r&&!r.deleted_at&&ids.includes(r.repeat_id)&&(r.status==='done'||r.status==='skipped')).length,
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),

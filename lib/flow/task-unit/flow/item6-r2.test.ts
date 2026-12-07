@@ -10,16 +10,15 @@ import { createImport, editImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
-import { emptySnapshot, memoryDatabase, rowKey, type Snapshot } from '../store/idb';
-import { seriesRecords } from '../store/series-rule';
-import { seriesSplit } from '../store/series-refusal';
+import { memoryDatabase } from '../store/idb';
+import { seriesCommand, seriesRefusal } from '../store/series-rule';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from '../model/ids';
-import type { TuOp, TuOpResult } from '../model/ops';
+import type { TuOp } from '../model/ops';
 import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOccurrence } from '../model/stage3';
-import type { TuRows, TuTask } from '../model/types';
+import type { TuRows } from '../model/types';
 import { readBase } from '../model/task-base';
-import { anchorPickOps, seriesDone, type SeriesRuleData } from '../compute/anchor-series-rule';
+import { anchorPickOps, seriesDone, seriesRecords, type SeriesRuleData } from '../compute/anchor-series-rule';
 
 const TODAY = '2026-12-06', CLOCK = Date.parse('2026-12-06T01:00:00Z'), STAMP = new Date(CLOCK).toISOString();
 const step = (id: string, title: string, extra: Partial<FlowStepV14> = {}): FlowStepV14 => ({ id, title, description: '', completion: '', sourceUrl: '', caution: '',
@@ -120,7 +119,7 @@ test('FIX 1 (flow publish): 가져오기 되돌리기 keeps a placed repeat with
   assert.ok(undo.rows.tasks.some(t => t.title === '수험표 챙기기' && t.deleted_at), 'the untouched step still goes');
 });
 
-test('FIX 2: a refused series save sends the rest of its command again, with its undo; only an exists refusal splits', async () => {
+test('FIX 2 (r3 rule 2): a refused series save is held whole with its own op ids; nothing of it lands or shows here', async () => {
   const { db, rows } = server();
   const a = await device(db), b = await device(db);
   try {
@@ -131,50 +130,42 @@ test('FIX 2: a refused series save sends the rest of its command again, with its
     await b.commitOps([move(b, ms, '2026-12-15')]);
     await b.flush();
     // A, with its old view, moves the 이정표 and 장보기 in one command
-    await a.commitOps([move(a, ms, '2026-12-20'), move(a, other, '2026-12-09')]);
+    const asked = [move(a, ms, '2026-12-20'), move(a, other, '2026-12-09')];
+    await a.commitOps(asked);
     await a.flush(); await a.flush();
     const r = rows();
     assert.equal(r.tasks.find(t => t.id === ms)!.do_date, '2026-12-15', "B's date stays");
-    assert.equal(r.tasks.find(t => t.id === other)!.do_date, '2026-12-09', 'the unrelated move landed');
+    assert.equal(r.tasks.find(t => t.id === other)!.do_date, '2026-12-08', 'never split: the unrelated move waits with it');
     assert.equal(a.getSyncNotice()?.kind, 'series-refused');
-    assert.equal(a.getHasUnsent(), false, 'nothing waits');
-    await a.undo();
-    await a.flush();
-    assert.equal(rows().tasks.find(t => t.id === other)!.do_date, '2026-12-08', 'its undo was kept');
-    assert.equal(rows().tasks.find(t => t.id === ms)!.do_date, '2026-12-15');
+    const held = a.getHeld();
+    assert.equal(held.length, 1, 'one command waits in 저장 못 한 변경');
+    const ids = new Set(held[0].ops.map(op => op.opId));
+    assert.ok(asked.every(op => ids.has(op.opId)), 'with the op ids it was made with');
+    assert.equal(a.getTask(ms)!.do_date, '2026-12-15', 'the held draft is not shown over the saved date');
+    assert.equal(a.getTask(other)!.do_date, '2026-12-08');
+    assert.equal(liveRepeats(a).filter(x => x.title === '단어 외우기').length, 1, "only the server's rounds show");
+    assert.ok(!(a.commandIds?.('last') ?? []).includes(ms), 'its undo was forgotten with it (the last undo is 장보기)');
+    await a.discardHeld(held[0].cmdId);
+    assert.equal(a.getHeld().length, 0);
   } finally { a.close(); b.close(); }
 });
 
-/** A local snapshot holding one series on task-a (and task-c counting from task-a, task-b unrelated). */
-function snapshotWithSeries(): Snapshot {
-  const s = emptySnapshot();
-  const task = (id: string, own: unknown = null) => ({ id, seq: 1, do_unit: 'day', do_date: '2026-12-10', own_values: own, deleted_at: null } as unknown as TuTask);
-  s.rows.set(rowKey('task', 'task-a'), { kind: 'task', id: 'task-a', local: false, value: task('task-a') } as never);
-  s.rows.set(rowKey('task', 'task-b'), { kind: 'task', id: 'task-b', local: false, value: task('task-b') } as never);
-  s.rows.set(rowKey('task', 'task-c'), { kind: 'task', id: 'task-c', local: false, value: task('task-c', { base: { id: 'task-a', gap: { months: 0, days: -1 } } }) } as never);
-  const series = { id: 'series-1', anchor_task_id: 'task-a', projection_id: null, deleted_at: null, ext: {} } as unknown as TuAnchorSeries;
-  s.rows.set(rowKey('anchorSeries' as never, 'series-1'), { kind: 'anchorSeries', id: 'series-1', local: false, value: series } as never);
-  return s;
-}
+/** One series on task-a (task-b unrelated). */
+const oneSeries = [{ id: 'series-1', anchor_task_id: 'task-a', projection_id: null, deleted_at: null, ext: {} } as unknown as TuAnchorSeries];
 const mv = (id: string): TuOp => ({ kind: 'task.move', id, opId: 'op-' + id, at: CLOCK, base: 1, today: TODAY, sort_key: 'a', to: { do_unit: 'day', do_date: '2026-12-20', do_time: null } } as TuOp);
-const refused = (reason: string): TuOpResult => ({ opId: 'op-task-a', result: 'rejected', reason } as TuOpResult);
 
-test('FIX 2: seriesSplit reads the reason; anything but exists (a limit, a bad op) is not a series refusal', () => {
-  const s = snapshotWithSeries();
-  assert.equal(seriesSplit(s, { ops: [mv('task-a'), mv('task-b')] }, refused('limit')), null);
-  assert.equal(seriesSplit(s, { ops: [mv('task-a'), mv('task-b')] }, { opId: 'op-task-a', result: 'applied' } as TuOpResult), null);
-  assert.equal(seriesSplit(emptySnapshot(), { ops: [mv('task-a')] }, refused('exists')), null, 'an account with no series');
+test('FIX 2 (r3 rule 2): a series command is one with a series op or an 이정표 move; any other command is not one', () => {
+  assert.equal(seriesCommand([mv('task-b')], oneSeries), false);
+  assert.equal(seriesCommand([mv('task-a'), mv('task-b')], oneSeries), true);
+  assert.equal(seriesCommand([mv('task-a')], []), false, 'an account with no series');
+  assert.equal(seriesRefusal([mv('task-b')], oneSeries), null);
 });
 
-test('FIX 19: an older build moving an 이정표 (no series op) is refused stale; its other moves go again', () => {
-  const split = seriesSplit(snapshotWithSeries(), { ops: [mv('task-a'), mv('task-c'), mv('task-b')] }, refused('exists'))!;
-  assert.equal(split.stale, true);
-  assert.equal(split.undo, false);
-  assert.deepEqual(split.gone.map(op => op.id), ['task-a', 'task-c'], 'the 이정표 and the task counting from it');
-  assert.deepEqual(split.rest.map(op => op.id), ['task-b']);
-  const undo = seriesSplit(snapshotWithSeries(), { ops: [mv('task-a'), { ...mv('task-b'), undoOf: 'op-x' } as TuOp] }, refused('exists'))!;
-  assert.equal(undo.undo, true);
-  assert.equal(undo.rest.length, 0, 'part of an undo is no undo: it goes whole');
+test('FIX 19 (r3 rule 2): an older build moving an 이정표 (no series op) is refused stale, whole; an undo refused so kept another change', () => {
+  assert.deepEqual(seriesRefusal([mv('task-a'), mv('task-b')], oneSeries), { kind: 'series-refused', taskId: 'task-a', stale: true });
+  const put = { kind: 'series.put', id: 'series-1', opId: 'op-s', at: CLOCK, base: 1, row: {} } as unknown as TuOp;
+  assert.deepEqual(seriesRefusal([mv('task-a'), put], oneSeries), { kind: 'series-refused', taskId: 'task-a' });
+  assert.deepEqual(seriesRefusal([mv('task-a'), { ...mv('task-b'), undoOf: 'op-x' } as TuOp], oneSeries), { kind: 'kept-other', taskId: 'task-a' });
 });
 
 test('FIX 3: 할 일은 폴더 없이 남기기 takes the series out of the folder with its tasks; a date then places them; restore puts them back', async () => {
@@ -225,8 +216,9 @@ test('FIX 6: a date whose every round is past changes no rule row, and its undo 
 test('FIX 7: a memo or time block alone keeps its record but not its rounds; a round taken out as a task is not done', () => {
   const occ = (day: string, status: TuOccurrence['status']) => ({ repeat_id: 'r1', day, status, deleted_at: null } as TuOccurrence);
   const notes = [{ target_type: 'repeat', target_id: 'r1', day: '2026-12-12', deleted_at: null }];
-  assert.deepEqual(seriesRecords('r1', [occ('2026-12-07', 'done'), occ('2026-12-08', 'detached')], notes), { last: '2026-12-12', bound: '2026-12-08', done: 1 });
-  assert.deepEqual(seriesRecords('r1', [], notes), { last: '2026-12-12', bound: null, done: 0 });
+  assert.deepEqual(seriesRecords('r1', [occ('2026-12-07', 'done'), occ('2026-12-08', 'detached')], notes),
+    { last: '2026-12-12', bound: '2026-12-08', done: 1, days: ['2026-12-07', '2026-12-08', '2026-12-12'] });
+  assert.deepEqual(seriesRecords('r1', [], notes), { last: '2026-12-12', bound: null, done: 0, days: ['2026-12-12'] });
   const records = (id: string) => seriesRecords(id, [occ('2026-12-07', 'done'), occ('2026-12-08', 'detached'), { ...occ('2026-12-01', 'skipped'), repeat_id: 'r0' }], []);
   assert.equal(seriesDone({ projection_id: 'r1', ext: { past: ['r0'] } }, { records }), 2, 'done + skipped, not the one taken out');
 });
@@ -284,7 +276,7 @@ test('FIX 15: a task counting from a waiting 이정표 keeps its link; 날짜 �
     assert.equal(readBase(ticket().own_values)?.id, ms, 'linked while it waits');
     await a.commitOps([del(a, ms)]);
     assert.equal(readBase(ticket().own_values)?.id, ms, 'the link stays while the 이정표 is in the trash');
-    assert.ok(sendOf(a).issues.some(i => i.why === 'series-left'), "'기준 날이 지워졌거나 …' on 보내기");
+    assert.ok(sendOf(a).issues.some(i => i.why === 'series-left'), "'날짜 기준이 지워진 반복은 …' on 보내기");
     await a.commitOps(anchorPickOps(ms, '2026-12-24', dataOf(a), TODAY, CLOCK));
     assert.equal(ticket().do_date, '2026-12-23', '날짜 정하기 dates it (−1)');
     await a.undo();

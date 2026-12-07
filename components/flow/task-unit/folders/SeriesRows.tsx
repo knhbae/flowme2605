@@ -3,14 +3,13 @@
 // Loaded only for a folder holding such a repeat (FolderV2Detail), so other folders never load the series rule.
 import { useMemo, useState } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { anchorPickOps } from '../../../../lib/flow/task-unit/compute/anchor-series-rule';
+import { anchorPickOps, seriesRuleData } from '../../../../lib/flow/task-unit/compute/anchor-series-rule';
 import { seriesFolderRows, type SeriesFolderRow } from '../../../../lib/flow/task-unit/compute/anchor-series-view';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuAnchorSeries } from '../../../../lib/flow/task-unit/model/anchor-series';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
-import { seriesRuleData } from '../../../../lib/flow/task-unit/store/series-rule';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import s from '../v14-ui.module.css';
 

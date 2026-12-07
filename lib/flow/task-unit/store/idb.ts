@@ -35,8 +35,6 @@ export type Meta = {
   unconfirmedBatches?: TuBatch[];
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
-  /** 날짜 미정 일정 보관: opIds of command parts dropped as refused by another device's series change (store/series-refusal). */
-  refused?:string[];
   recordReceipts?:Record<string,CommandReceipt>;
   folderRedirects?:Record<string,string|null>;
 };

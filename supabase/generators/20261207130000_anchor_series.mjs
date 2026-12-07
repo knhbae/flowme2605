@@ -76,7 +76,14 @@ const RULE10_BEFORE = `      -- 20261207130000 (날짜 미정 일정 보관, FLO
         where q->>'kind'='task.move'
           and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
           and (t.do_unit is distinct from q#>>'{to,do_unit}' or pg_catalog.to_char(t.do_date,'YYYY-MM-DD') is distinct from q#>>'{to,do_date}')
-          and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
+          and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id))
+        -- r3 rule 2 (Codex r2 #3): a folder delete takes or detaches every live series in that folder in the same command
+        -- (series.delete, or series.put out of it), or the command is refused whole.
+        or exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') q
+          join flowme_private.tu_anchor_series_v1 s on s.owner_id=actor and s.folder_id=q->>'id' and s.deleted_at is null
+          where q->>'kind'='folder.delete'
+            and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
+            and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
 `;
 const applyV2 = copy('tu_apply_v1', 'tu_apply_v2', body => {
   let b = replaceOnce(body, '  phase3_compound boolean;\n', '  phase3_compound boolean;\n  series_unknown boolean;\n', 'apply declare');
@@ -129,6 +136,9 @@ const readV2 = copy('tu_flow_read_v1', 'tu_flow_read_v2', body => replaceOnce(bo
 // ---- New: the series op and the operation dispatcher in front of tu_operation_internal_v1.
 const intCheck = (x, lo, hi) => `(case when jsonb_typeof(${x})='number' and (${x})::text ~ '^-?[0-9]{1,7}$' then ((${x})::text)::integer between ${lo} and ${hi} else false end)`;
 const idCheck = x => `(${x}='null'::jsonb or flowme_private.tu_text_internal_v1(${x},1,160) and (${x})#>>'{}' ~ '[^[:space:]]')`;
+const ACTIVE_RULES = `((select pg_catalog.count(*) from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.deleted_at is null)
+       + (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null
+          and not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=s.projection_id and p.deleted_at is null)))`;
 const OP_BODY = `
 declare
   actor uuid:=auth.uid(); kind text:=op->>'kind'; sid text:=op->>'id'; r jsonb:=op->'row'; base_seq bigint;
@@ -178,6 +188,11 @@ begin
   if kind='series.restore' then
     if not had_prior then raise exception using errcode='TU001',message='missing'; end if;
     if prior.deleted_at is null or prior.delete_batch is distinct from op->>'deleteBatch' then return '{"result":"noop"}'::jsonb; end if;
+    -- r3 rule 7: a rule brought back that no live repeat shows counts against the limit (as a new one, below).
+    if not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=prior.projection_id and p.deleted_at is null)
+       and ${ACTIVE_RULES}>=5000 then
+      raise exception using errcode='TU001',message='limit';
+    end if;
     update flowme_private.tu_anchor_series_v1 s set deleted_at=null,delete_batch=null,seq=(mark->>'s')::bigint,at_ms=(mark->>'t')::bigint,
       device_id=mark->>'d',updated_at=now() where s.owner_id=actor and s.id=sid;
     return '{"result":"applied"}'::jsonb;
@@ -227,8 +242,11 @@ begin
          and (o.repeat_id=prior.projection_id or o.repeat_id in (select pg_catalog.jsonb_array_elements_text(case when pg_catalog.jsonb_typeof(r#>'{ext,past}')='array' then r#>'{ext,past}' else '[]'::jsonb end)))) then
     raise exception using errcode='TU001',message='exists';
   end if;
-  -- Codex r1 FIX 17 (FLOW-A2-SPEC 2-1 규칙 12): at most 5,000 live series rows an account.
-  if not had_prior and (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null)>=5000 then
+  -- FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): one count of active rules everywhere (series op, Flow import,
+  -- restore; anchorSeriesDecision and activeRuleCount in model/anchor-series-ops.ts): live repeats, and live series no live
+  -- repeat shows. A new series whose projection is not a live repeat adds one; past 5,000 it is refused.
+  if not had_prior and (n_projection is null or not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=n_projection and p.deleted_at is null))
+     and ${ACTIVE_RULES}>=5000 then
     raise exception using errcode='TU001',message='limit';
   end if;
   if had_prior and prior.folder_id is not distinct from n_folder and prior.anchor_task_id is not distinct from n_anchor
@@ -252,7 +270,7 @@ const OP_SQL = `create or replace function flowme_private.tu_anchor_series_op_v1
 returns jsonb language plpgsql volatile security invoker set search_path=''
 as $series$${OP_BODY}$series$;`;
 const DISPATCH_BODY = `
-declare actor uuid:=auth.uid(); outcome jsonb;
+declare actor uuid:=auth.uid(); outcome jsonb; read_seq bigint;
 begin
   -- 20261207130000: series.* go to tu_anchor_series_op_v1; every other op to tu_operation_internal_v1 as before.
   if op->>'kind' in ('series.put','series.delete','series.restore') then
@@ -268,6 +286,23 @@ begin
           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=e.entry->>'key' and n.deleted_at is null)
           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=e.entry->>'key' and k.deleted_at is null))) then
     return '{"result":"kept-other"}'::jsonb;
+  end if;
+  -- r3 rule 1 (Codex r2 #1): a task delete keeps a live task (and the tasks under it) when another device put a time block or
+  -- record note on one of them after the seq the deleting device read (an undo of a create reads 0): kept-other, nothing
+  -- changes. Mirrors decide (task.delete) in lib/flow/task-unit/model/conflict.ts.
+  if op->>'kind'='task.delete' and flowme_private.tu_uint_internal_v1(op->'base') then
+    read_seq:=(op->>'base')::bigint;
+    if exists(
+        with recursive family(id) as (
+          select t.id from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=op->>'id' and t.deleted_at is null
+          union select c.id from flowme_private.tu_tasks_v1 c join family f on c.parent_id=f.id where c.owner_id=actor and c.deleted_at is null)
+        select 1 from family f
+        where exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id
+                       and k.deleted_at is null and k.device_id<>mark->>'d' and k.seq>read_seq)
+           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id
+                       and n.deleted_at is null and n.device_id<>mark->>'d' and n.seq>read_seq)) then
+      return '{"result":"kept-other"}'::jsonb;
+    end if;
   end if;
   outcome:=flowme_private.tu_operation_internal_v1(op,mark);
   -- Codex r1 FIX 18: 휴지통 비우기 takes the series deleted 30 days ago too (as the folders, tasks and repeats beside them),
@@ -440,8 +475,10 @@ ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}ne
 --     anchorSeries rows (only once an account has one) · backup: tu_anchor_series_v1 when non-empty · flow publish: the
 --     plan's series rows (an import's, and the ones 가져오기 되돌리기 / 다시 살리기 take along) · flow read: the series rows
 --     and the ids holding a record note or time block (가져오기 되돌리기 keeps those)
---   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), and
---     휴지통 비우기 takes the series deleted 30 days ago
+--   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), a task
+--     delete keeps a task another device put a time block or record note on since it was read (kept-other), and
+--     휴지통 비우기 takes the series deleted 30 days ago · apply also refuses a folder delete that leaves a live series of
+--     that folder out of its command
 --   public.flowme_tu_{pull,apply,backup,flow_publish,flow_read}_v2   new RPCs for apps at read level 4 (read-gate seriesReadOpen)
 --   tu_account_clear_v1()                   replaced in place: tu_anchor_series_v1 in both allowlists (owner tables, FK children).
 --     Works on the base body (${clearBase}) and on the alarm bundle's (${clearAlarm}).
@@ -450,7 +487,9 @@ ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}ne
 -- FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (an app built with ANCHOR_SERIES_WRITE=true
 -- before the write switch waits with 503 series-off and resends the same batch once it opens).
 -- Rollback: supabase/rollback/${NAME}.sql, only while tu_anchor_series_v1 is empty (it stops with HOLD and changes nothing
--- otherwise). Once a series is written, a production rollback closes FLOWME_TU_SERIES_WRITE only (FLOW-A2-SPEC 3-4).
+-- otherwise). Once FLOWME_TU_SERIES_WRITE is on in production it stays on (r3 rule 3, Codex r2 #4: closed, it refuses
+-- every batch holding a series op, and the saves and reads queued behind that batch wait with it). To stop new series,
+-- ship an app built with ANCHOR_SERIES_WRITE=false and keep every switch, MIN_READ=4 and the v2 functions (FLOW-A2-SPEC 3-4).
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
@@ -475,28 +514,34 @@ commit;
 `;
 
 const down = `-- Rollback of ${NAME}, only for an install that never wrote a series (FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만
--- 걷어낸다. 쓴 뒤에는 닫기만 한다'). First set FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back
--- to 3 and redeploy, so no app calls a v2 RPC.
--- Codex r1 FIX 8: the row check runs first. With a row it stops (HOLD) before anything changes: then do not roll back;
--- close FLOWME_TU_SERIES_WRITE only and keep READ, MIN_READ=4 and every v2 function (an app reading v1 meanwhile would move
--- its cursor past the series rows and miss them until a full read).
+-- 걷어낸다'). Order (Codex r2 #4, #8):
+--   1. Read the series count (the _verify file's last line). Any row, deleted ones included: stop, do not roll back. Keep
+--      FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ, FLOWME_TU_MIN_READ=4 and every v2 function, and stop new series with an
+--      app built with ANCHOR_SERIES_WRITE=false (r3 rule 3: closing the write switch would hold every save queued behind a
+--      series op; an app reading v1 would move its cursor past the series rows).
+--   2. No row: set FLOWME_TU_SERIES_WRITE off, read the count again, then FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ
+--      back to 3 and redeploy, so no app calls a v2 RPC.
+--   3. Run this file. It stops (HOLD) with nothing changed if a row came in meanwhile.
 -- Empty: drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
 -- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, ${clearAlarm}; the base body
 -- otherwise, ${clearBase}).
--- Alarm re-review r2 P0-2: the table is locked (ACCESS EXCLUSIVE, held to commit) before its rows are counted, so a first
--- series row that was being written cannot commit between the check and the drop; the drop checks again under that lock.
+-- r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is pinned at BEGIN (under REPEATABLE READ the count could miss a first
+-- row committed while the lock was awaited). The table is locked (ACCESS EXCLUSIVE, held to commit) before anything reads
+-- it, its existence included; its rows are counted only under that lock, and counted again before the drop.
 -- A writer that holds the table longer than lock_timeout makes this stop with nothing changed: run it again.
-begin;
+begin isolation level read committed;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
 do $hold$
 declare n bigint;
 begin
-  if to_regclass('flowme_private.tu_anchor_series_v1') is null then return; end if;
-  lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;
+  begin
+    lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;
+  exception when undefined_table then return;
+  end;
   select count(*) into n from flowme_private.tu_anchor_series_v1;
   if n>0 then
-    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Close FLOWME_TU_SERIES_WRITE only (keep READ, MIN_READ=4 and the v2 functions)',n;
+    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Do not roll back: keep every series switch, MIN_READ=4 and the v2 functions; stop new series with an app built with ANCHOR_SERIES_WRITE=false',n;
   end if;
 end;
 $hold$;
@@ -550,11 +595,15 @@ select v.signature,
        case when got is null and v.base_md5='' then 'ABSENT' when got=v.base_md5 then 'BASE' when got=v.applied_md5 then 'APPLIED' else 'CHANGED' end
          || '|' || coalesce(got,'-') as state
   from (values
-${allRows.map(([sig, a, b]) => `    ('${sig}','${a}','${b}')`).join(',\n')},
-    ('tu_account_clear_v1()','${clearBase}','${clearMine}'),
-    ('tu_account_clear_v1() [alarm 03 first]','${clearAlarm}','${clearBoth}')
+${allRows.map(([sig, a, b]) => `    ('${sig}','${a}','${b}')`).join(',\n')}
   ) v(signature,base_md5,applied_md5)
-  left join lateral (select ${md5q} as got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||split_part(v.signature,' ',1))) g on true
+  left join lateral (select ${md5q} as got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||v.signature)) g on true
+union all
+-- Codex r2: one line for tu_account_clear_v1, the state its body matches (with or without the alarm bundle's 03 first).
+select 'tu_account_clear_v1()',
+       case got when '${clearBase}' then 'BASE' when '${clearAlarm}' then 'BASE (alarm 03 first)'
+         when '${clearMine}' then 'APPLIED' when '${clearBoth}' then 'APPLIED (alarm 03 first)' else 'CHANGED' end || '|' || coalesce(got,'-')
+  from (select (select ${md5q} from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_account_clear_v1()')) as got) g
  order by 1;
 select to_regclass('flowme_private.tu_anchor_series_v1') is not null as table_exists;
 rollback;

@@ -9,6 +9,7 @@ import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model
 import { rowKey, type Inverse, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
 import type { TuTimeBlock } from '../model/time-blocks';
 import type { TuAnchorSeries } from '../model/anchor-series';
+import { seriesCommand } from './series-rule';
 
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
@@ -102,7 +103,10 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     const task = value<TuTask>(s,'task',c.entity_id);
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
-  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+  // r3 rule 2 (Codex r2 #2, new P1): a held command on a series is not shown here (its rounds would show next to the ones
+  // the server kept); it waits in 저장 못 한 변경, whole.
+  const series = [...s.rows.values()].flatMap(r=>r.kind==='anchorSeries'?[r.value as TuAnchorSeries]:[]);
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !seriesCommand(q.ops,series)).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
       !op.kind.startsWith('note.') &&
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
       op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));

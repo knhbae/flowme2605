@@ -91,8 +91,46 @@ test('묶음 A: apply refuses an 이정표 date save without its series (규칙 
   assert.match(rollback, /set local lock_timeout='2s';/);
   assert.match(rollback, /if n>0 then raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed',n; end if;\n\s+drop table flowme_private\.tu_anchor_series_v1;/);
   assert.doesNotMatch(rollback, /drop table if exists/);
-  assert.match(rollback, /^begin;$/m);
+  assert.match(rollback, /^begin isolation level read committed;$/m);
   assert.match(rollback, /^commit;$/m);
   // No v1 function is redefined; tu_account_clear_v1 changes only by its allowlist text (pg_get_functiondef, checked md5).
   assert.doesNotMatch(rollback, /create (or replace )?function|tu_(apply|pull|page_internal|backup|backup_document|flow_publish)_v1\(/);
+});
+
+test('r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is the first statement; nothing reads the table before its lock', () => {
+  const statements = rollback.split('\n').filter(l => l.trim() && !l.startsWith('--'));
+  assert.equal(statements[0], 'begin isolation level read committed;');
+  const lock = rollback.indexOf('lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;');
+  const before = rollback.slice(0, lock);
+  assert.doesNotMatch(before, /to_regclass|count\(\*\)|from flowme_private\.tu_anchor_series_v1/, 'no existence check or count before the lock');
+  assert.match(rollback, /lock table flowme_private\.tu_anchor_series_v1 in access exclusive mode;\n\s+exception when undefined_table then return;/);
+  // Every count of the table comes after the lock, in this one transaction (no commit between).
+  for (const m of rollback.matchAll(/select count\(\*\) into n from flowme_private\.tu_anchor_series_v1;/g)) assert.ok(m.index! > lock);
+  assert.equal(rollback.match(/^commit;$/gm)?.length, 1);
+  // r3 rule 3 (Codex r2 #4): the write switch is never closed in production; the app stops new series.
+  assert.match(rollback, /stop new series with an app built with ANCHOR_SERIES_WRITE=false/);
+  assert.doesNotMatch(rollback, /Close FLOWME_TU_SERIES_WRITE only/);
+  assert.match(migration, /Once FLOWME_TU_SERIES_WRITE is on in production it stays on/);
+});
+
+test('r3 (Codex r2 precheck): tu_account_clear_v1 is one line, the state its body matches', () => {
+  const precheck = read(`supabase/operator/${NAME}_precheck.sql`);
+  assert.equal(precheck.match(/'tu_account_clear_v1\(\)'/g)?.length, 1, 'one line');
+  assert.equal(precheck.match(/to_regprocedure\('flowme_private\.tu_account_clear_v1\(\)'\)/g)?.length, 1, 'one lookup');
+  assert.doesNotMatch(precheck, /alarm 03 first\]/);
+  assert.match(precheck, /case got when '2d59b4fad4cf3330c85e4b3e1646c485' then 'BASE' when 'dc133fcfb20ccf9932efb49178136188' then 'BASE \(alarm 03 first\)'\n\s+when '645453af51ad52c144485fba3aa76e07' then 'APPLIED' when 'cc4eb79b093e8570ee0561474e17771d' then 'APPLIED \(alarm 03 first\)' else 'CHANGED' end/);
+});
+
+test('r3 rules 1, 2, 7 in SQL: task delete keeps another device\'s block/note, folder delete carries its series, one active-rule count', () => {
+  const dispatch = made.get('flowme_private.tu_operation_internal_v2')!;
+  assert.match(dispatch, /if op->>'kind'='task\.delete' and flowme_private\.tu_uint_internal_v1\(op->'base'\) then\n\s+read_seq:=\(op->>'base'\)::bigint;/);
+  assert.match(dispatch, /tu_time_blocks_v1 k where k\.owner_id=actor and k\.target_type='task' and k\.target_id=f\.id\n\s+and k\.deleted_at is null and k\.device_id<>mark->>'d' and k\.seq>read_seq/);
+  assert.match(dispatch, /tu_record_notes_v1 n where n\.owner_id=actor and n\.target_type='task' and n\.target_id=f\.id\n\s+and n\.deleted_at is null and n\.device_id<>mark->>'d' and n\.seq>read_seq/);
+  assert.ok(dispatch.indexOf("op->>'kind'='task.delete'") < dispatch.indexOf('tu_operation_internal_v1(op,mark)'), 'checked before v1 deletes');
+  const apply = made.get('flowme_private.tu_apply_v2')!;
+  assert.match(apply, /where q->>'kind'='folder\.delete'\n\s+and not exists\(select 1 from flowme_private\.tu_ops_v1 o where o\.owner_id=actor and o\.op_id=q->>'opId'\)\n\s+and not exists\(select 1 from pg_catalog\.jsonb_array_elements\(command->'ops'\) x where x->>'kind' like 'series\.%' and x->>'id'=s\.id\)\);/);
+  const op = made.get('flowme_private.tu_anchor_series_op_v1')!;
+  const active = /\(select pg_catalog\.count\(\*\) from flowme_private\.tu_repeats_v1 p where p\.owner_id=actor and p\.deleted_at is null\)\n\s+\+ \(select pg_catalog\.count\(\*\) from flowme_private\.tu_anchor_series_v1 s where s\.owner_id=actor and s\.deleted_at is null\n\s+and not exists\(select 1 from flowme_private\.tu_repeats_v1 p where p\.owner_id=actor and p\.id=s\.projection_id and p\.deleted_at is null\)\)\)>=5000/g;
+  assert.equal(op.match(active)?.length, 2, 'series.put (new) and series.restore');
+  assert.ok(op.indexOf('>=5000') < op.indexOf('update flowme_private.tu_anchor_series_v1 s set deleted_at=null'), 'restore checks the limit before it applies');
 });

@@ -203,6 +203,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     if (Object.values(row.groups).some(g => changedByOther(g, op.base, deviceId))) return {result: 'kept-other'};
     const members=descendants(row.id,ctx).filter(r=>!r.deleted_at);
     if(members.some(r=>Object.values(r.groups).some(g=>changedByOther(g,op.base,deviceId))))return {result:'kept-other'};
+    // r3 rule 1 (Codex r2 #1): a time block or record note another device put on it (or under it) since this device read it
+    // keeps it too: an undo of a create reads 0. SQL: tu_operation_internal_v2 (20261207130000).
+    const touched=(id:string)=>[...ctx.getTimeBlocks?.(id)??[],...ctx.getTaskNotes?.(id)??[]].some(x=>!x.deleted_at&&x.device_id!==deviceId&&x.seq>op.base);
+    if(touched(row.id)||members.some(r=>touched(r.id)))return {result:'kept-other'};
     const remove=(r:TuTask)=>({...r,deleted_at:stamp,delete_batch:op.deleteBatch,...update});
     return {result:'applied',row:remove(row),ancestors:members.map(remove)};
   }

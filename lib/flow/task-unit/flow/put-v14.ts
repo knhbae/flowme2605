@@ -13,6 +13,7 @@ import { normalizedFolderTitle } from '../model/folders';
 import { newFolderId, newOpId, newRepeatId, newSeriesId, newTaskId } from '../model/ids';
 import { nextOccurrence } from '../repeat/engine';
 import { SERIES_LIMIT, type TuAnchorSeries } from '../model/anchor-series';
+import { activeRuleCount } from '../model/anchor-series-ops';
 import { validDraftV14 } from '../server/flow-wire';
 import { checkCommand } from '../actions/commands';
 import { PlanPutError, type PlanPutResult } from './plan-ops';
@@ -25,6 +26,7 @@ export type PutV14Result = PlanPutResult & { milestones: number };
 type Current = { folders: readonly TuFolder[]; tasks: readonly TuTask[]; repeats: readonly TuRepeat[];
   /** 날짜 미정 일정 보관: a series counts once with its repeat (규칙 12, Codex r1 FIX 17); one waiting counts alone. */
   series?: readonly Pick<TuAnchorSeries, 'deleted_at' | 'projection_id'>[] };
+// The take's rows (repeats, series) are new: none is a live repeat yet, so a waiting series adds one rule (counted below).
 type Ids = { folder: () => string; task: () => string; repeat: () => string; op: () => string; series?: () => string };
 const defaultIds: Ids = { folder: newFolderId, task: newTaskId, repeat: newRepeatId, op: newOpId, series: newSeriesId };
 // Same keys as createImport and plan-ops: folders after the existing ones, rows in take order.
@@ -41,7 +43,14 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
   if (current.folders.some(f => !f.deleted_at && !f.parent_id && normalizedFolderTitle(f.title) === normalizedFolderTitle(name))) throw new PlanPutError('folder-name');
   if (current.folders.length >= 1000) throw new PlanPutError('limit');
   let take: TakeV14;
-  try { take = takeV14(r.draft, r.choice, r.today, { series: !!opts.series }); }
+  try {
+    take = takeV14(r.draft, r.choice, r.today, { series: true });
+    // r3 rule 5 (Codex r2 #11): with series writes off, a repeat its rule cannot place now is refused, not made a dateless task.
+    if (!opts.series) {
+      if (take.rows.some(row => row.kind === 'series' && !row.projectionRef)) throw new PlanPutError('series-off');
+      take = takeV14(r.draft, r.choice, r.today, { series: false });
+    }
+  }
   catch (e) { if (e instanceof TakeV14Error) throw new PlanPutError(e.reason); throw e; }
   const head = (id: string) => ({ id, opId: ids.op(), at });
   const folderId = ids.folder();
@@ -76,8 +85,8 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
     if (own) ops.push({ ...head(id), kind: 'task.set', group: 'extra', base: 0, value: { own_values: own as TuTask['own_values'] } } as TuOp);
     if (row.done) ops.push({ ...head(id), kind: 'task.set', group: 'done', base: 0, value: { status: 'done', percent: 100, done_on: row.done_on ?? r.today } });
   }
-  const ruleRows = current.repeats.length + (current.series ?? []).filter(s => !s.deleted_at && !s.projection_id).length;
-  if (current.tasks.length + tasks > 50000 || ruleRows + repeats + waiting > SERIES_LIMIT) throw new PlanPutError('limit');
+  // 규칙 12 (r3 rule 7, Codex r2 #17): the same active-rule count as the series op, the import and the SQL.
+  if (current.tasks.length + tasks > 50000 || activeRuleCount(current.repeats, current.series ?? []) + repeats + waiting > SERIES_LIMIT) throw new PlanPutError('limit');
   // One command or none (Codex next1 r1 FIX 1): past TU_COMMAND_OPS operations or the batch size, the store would split the
   // command and its one 되돌리기 would take back only a part. Refused before anything is written; never split.
   try { checkCommand(ops); } catch { throw new PlanPutError('too-big'); }

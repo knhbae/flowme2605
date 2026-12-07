@@ -735,7 +735,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     // whatever start the receiver picked then: their day never reaches the next person.
     if (!r && out.dueOffset !== null && gapDays(out.dueOffset) > 0) {
       const f = row.from;
-      if (f && !f.repeat && f.when?.unit === 'none' && f.dueOffset != null && gapDays(f.dueOffset) > 0) {
+      // r3 rule 5 (Codex r2 #14): so does a calendar start of a row with no Flow step behind it (a copy into my own folder
+      // keeps no early_ok, a row made by hand looks the same): my start day never reaches the next person; they pick theirs.
+      if (f && !f.repeat && f.when?.unit === 'none' && f.dueOffset != null && gapDays(f.dueOffset) > 0 || !f && fixedStart) {
         out.when = { unit: 'none', offset: 0 };
         fixedStart = null;
       } else if (out.when.unit === 'none') out.when = { unit: 'day', offset: 0 };

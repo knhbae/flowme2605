@@ -187,11 +187,11 @@ function extraOp(row: LinkRow, own: TuExtraValues | null, at: number): TuSetOp {
 /**
  * §12 one rule for a base that goes away (folder delete of a milestone, 묶음 빼기, a deleted task): each task counting from
  * it directly is fixed at its counted date (its own followers keep counting from it). A base without a date leaves the
- * follower with no date and a '확인' no-base. `gone` are the ids leaving together (their followers among them are skipped).
- * waiting: 이정표 a 날짜 미정 series waits on (FLOW-A2-SPEC 규칙 8, Codex r1 FIX 15): deleted with no date, its followers keep
- * their links, so 날짜 정하기 (it comes back from the trash on a day) dates them again.
+ * follower with no date and a '확인' no-base, and keeps its link to it (FLOW-A2-SPEC 규칙 8; r3 rule 8, Codex r2 #15:
+ * '기준 날이 지워졌어요' in the '확인' place), so the 이정표 back from the trash on a day (or 날짜 정하기) dates it again.
+ * `gone` are the ids leaving together (their followers among them are skipped).
  */
-export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now(), waiting: ReadonlySet<string> = new Set()): TuOp[] {
+export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now()): TuOp[] {
   const ops: TuOp[] = [];
   for (const row of rows.values()) {
     if (!live(row) || gone.has(row.id)) continue;
@@ -201,16 +201,16 @@ export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: stri
       const link = linkOf(row, field);
       if (!link || !gone.has(link.id)) continue;
       const base = rows.get(link.id);
-      if (waiting.has(link.id) && live(base) && !base.do_date) continue;
-      drop.push(field);
+      const kept = live(base) && !base.do_date && sameFolder(row, base) && row.status === 'open';
+      if (!kept) drop.push(field);
       // Already broken (another folder) or a done task: the link goes, the stored dates stay.
       if (!live(base) || !sameFolder(row, base) || row.status !== 'open') continue;
       const counted = base.do_date ? applyGap(base.do_date, link.gap) : null;
       if (!base.do_date) noBase = true;
       if (field === 'base') date = counted; else due = counted;
     }
-    if (!drop.length) continue;
-    ops.push(extraOp(row, ownWithout(row.own_values, drop, noBase ? ['no-base'] : []), at));
+    if (drop.length || noBase && !readChecks(row.own_values).includes('no-base'))
+      ops.push(extraOp(row, ownWithout(row.own_values, drop, noBase ? ['no-base'] : []), at));
     if (date !== undefined) ops.push(...linkedChangeOps(rows, [{ id: row.id, field: 'do', date }], today, at));
     if (due !== undefined && due !== row.due_date) ops.push(...linkedChangeOps(rows, [{ id: row.id, field: 'due', date: due }], today, at));
   }
@@ -226,8 +226,7 @@ export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: stri
  * - a task whose date changed (by hand or by rule) moves its followers (linkedDateChanges), unless the command moves them too.
  * Returns [] when no row in the account holds a link (the common case: one scan, no ops).
  */
-export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at = Date.now(),
-  waiting: ReadonlySet<string> = new Set()): TuOp[] {
+export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at = Date.now()): TuOp[] {
   if (!rows.some(r => !r.deleted_at && hasDateLink(r.own_values))) return [];
   const byId = rowsById(rows), getTask = (id: string) => byId.get(id);
   const ownSet = new Set<string>(), commandMoves = new Set<string>(), commandDue = new Set<string>();
@@ -285,7 +284,7 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
     out.push(extraOp(row, ownWithout(row.own_values, [...fields]), at));
   }
   if (gone.size) {
-    const detached = detachFromOps(byId, gone, today, at, waiting).filter(op => !ownSet.has(op.id) && !drops.has(op.id));
+    const detached = detachFromOps(byId, gone, today, at).filter(op => !ownSet.has(op.id) && !drops.has(op.id));
     out.push(...detached.filter(op => !(op.kind === 'task.move' && commandMoves.has(op.id)) && !(op.kind === 'task.set' && op.group === 'due' && commandDue.has(op.id))));
   }
   if (moved.size) {

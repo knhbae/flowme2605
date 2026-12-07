@@ -1,17 +1,14 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
 import { recoverFolderCommands } from './folder-recovery';
-import type { TuFolder,TuRows } from '../model/types';
+import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, freshOps, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
-// 날짜 미정 일정 보관 (Codex r1 FIX 2, 19; G-02): read only when an answer holds an 'exists' refusal, apart from the first load.
-type SeriesRefusal = typeof import('./series-refusal');
-let refusalLoading: Promise<SeriesRefusal> | null = null;
-const loadSeriesRefusal = () => refusalLoading ??= import('./series-refusal').catch(e => { refusalLoading = null; throw e; });
-import { forgetRejectedUndo } from './undo';
+import { seriesRefusal } from './series-rule';
+import type { TuAnchorSeries } from '../model/anchor-series';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -24,7 +21,15 @@ type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Sna
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
-function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,folders?:readonly TuFolder[],refusal:SeriesRefusal|null=null) {
+/** The account's series as the answer leaves them: its rows over this device's (r3 rule 2, Codex r2 #19). */
+function seriesAfter(s:Snapshot,rows?:TuRows):TuAnchorSeries[] {
+  const by=new Map<string,TuAnchorSeries>();
+  for(const r of s.rows.values())if(r.kind==='anchorSeries')by.set(r.id,r.value as TuAnchorSeries);
+  for(const r of rows?.anchorSeries??[])by.set(r.id,r);
+  return [...by.values()];
+}
+function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows) {
+  const folders=rows?.folders;
   let index=0;
   const commandResults=new Map(batch.commands.map(cmd=>{
     const answers=results.slice(index,index+cmd.ops.length);index+=cmd.ops.length;return [cmd.cmdId,answers];
@@ -34,13 +39,9 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
     const answers=commandResults.get(q.cmdId)??[];
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
     const failed=answers.find(r=>r.result==='rejected' || preserve && (r.result==='kept-other'||r.result==='conflict'));
-    // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; Codex r1 FIX 2, 19): an 'exists' refusal of a save on an 이정표's series.
-    const split=q.originalRetry||!refusal?null:refusal.seriesSplit(s,q,failed);
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
-    // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again. A command
-    // whose other part is sent again keeps its block side, after that part.
-    const again=split?.rest.length?newCmdId():null;
-    if(taskSideFailed(answers))for(const [key,side] of s.outbox)if(side.after===q.cmdId && !side.batchId){if(again)s.outbox.set(key,{...side,after:again});else s.outbox.delete(key);}
+    // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
+    if(taskSideFailed(answers))for(const [key,side] of s.outbox)if(side.after===q.cmdId && !side.batchId)s.outbox.delete(key);
     // 다시 시도's originals were rejected, so they were never applied: now the fresh retry goes (held-retry.ts).
     // It keeps its place in the queue (same key): what was queued after it still goes after it (Codex 11/30 r2).
     if(q.originalRetry && failed?.result==='rejected'){
@@ -58,25 +59,15 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
       if(result==='applied' && q.undoContext?.firstOpId)
         s.meta.undo=s.meta.undo.filter(entry=>entry.firstOpId!==q.undoContext!.firstOpId);
     }
-    // The series part (its series, 이정표, repeats and the tasks counting from them) is dropped, not held: held, its rounds
-    // would show next to the saved ones. The next read shows the saved date and the notice names it ("다른 기기에서
-    // '시험 날'을 12/15로 정했어요."). Every other op of the command goes again in its place, with its undo.
-    if(split){
-      refusal!.rememberRefused(s,split.gone);
-      s.meta.syncNotice=split.undo?{id:failed!.opId,kind:'kept-other',taskId:split.anchorId}:
-        {id:failed!.opId,kind:'series-refused',taskId:split.anchorId,...(split.stale?{stale:true as const}:{})};
-      if(again){
-        const fresh=freshOps(split.rest,now),renamed=new Map(split.rest.map((op,i)=>[op.opId,fresh[i].opId]));
-        refusal!.keepUndoPart(s,q.ops[0]?.opId,split.related,renamed);
-        const {batchId:_batch,absorbed:_absorbed,...rest}=q;
-        s.outbox.set(q.key,{...rest,cmdId:again,ops:fresh});
-      }else{forgetRejectedUndo(s,q);s.outbox.delete(q.key);}
-      continue;
-    }
     if(failed){
       // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.
       const draft=heldDraft(q,failed.reason??failed.result,now);
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
+      // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; r3 rule 2): another device changed that 이정표's series first. The
+      // command is held whole, as any refusal; the notice names the 이정표 from the answer's rows ("다른 기기에서 '시험 날'을
+      // 12/15로 정했어요.").
+      const notice=failed.result==='rejected'&&failed.reason==='exists'?seriesRefusal(q.ops,seriesAfter(s,rows)):null;
+      if(notice)s.meta.syncNotice={id:failed.opId,...notice};
     }
     else {
       if(q.resolvesHeld)s.held.delete(q.resolvesHeld);
@@ -206,8 +197,6 @@ export class Sender {
         recordNotes:pages.flatMap(p=>p.recordNotes??[]),timeBlocks:pages.flatMap(p=>p.timeBlocks??[]),anchorSeries:pages.flatMap(p=>p.anchorSeries??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
       }:v.rows;
       let retry=false;
-      // A chunk that cannot load leaves the refusal to the general path below (held, sent again by hand).
-      const refusal=ack?.results.some(r=>r.result==='rejected'&&r.reason==='exists')?await loadSeriesRefusal().catch(()=>null):null;
       await this.p.write(ack?'ack':'pull',s=>{
         if(s.meta.state==='returned')return;
         if(s.meta.epoch!==epoch || s.meta.cursor!==cursor || (s.meta.purgeFloor??0)>v.purgeFloor){retry=true;return;}
@@ -215,7 +204,7 @@ export class Sender {
         if(v.done){
           const ackId=ack?.batch.batchId;
           if(ack && (s.meta.batch?.batchId===ackId || s.meta.unconfirmedBatches?.some(b=>b.batchId===ackId)))
-            acknowledge(s,ack.batch,ack.results,this.p.now(),rows.folders,refusal);
+            acknowledge(s,ack.batch,ack.results,this.p.now(),rows);
           else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
         rebuild(s,rows,v.conflicts,this.p.now());
@@ -324,16 +313,13 @@ export class Sender {
         if(!completeReceipt(batch,v.results,true))throw new Error('incomplete apply');
         if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
         if(v.changed===null){await this.pull({batch,results:v.results});}
-        else{
-          const refusal=v.results.some(r=>r.result==='rejected'&&r.reason==='exists')?await loadSeriesRefusal().catch(()=>null):null;
-          await this.p.write('ack',s=>{
+        else await this.p.write('ack',s=>{
           if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
-          acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders,refusal);
+          acknowledge(s,batch,v.results,this.p.now(),v.changed ?? undefined);
           rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
           resolveQueuedRepeatBases(s,this.p.now());
           s.meta.cursor=Math.max(s.meta.cursor,v.seq);
-          });
-        }
+        });
       }
       needPull=false;
       this.p.network('ready');

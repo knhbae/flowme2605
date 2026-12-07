@@ -21,8 +21,10 @@
 --     anchorSeries rows (only once an account has one) · backup: tu_anchor_series_v1 when non-empty · flow publish: the
 --     plan's series rows (an import's, and the ones 가져오기 되돌리기 / 다시 살리기 take along) · flow read: the series rows
 --     and the ids holding a record note or time block (가져오기 되돌리기 keeps those)
---   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), and
---     휴지통 비우기 takes the series deleted 30 days ago
+--   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), a task
+--     delete keeps a task another device put a time block or record note on since it was read (kept-other), and
+--     휴지통 비우기 takes the series deleted 30 days ago · apply also refuses a folder delete that leaves a live series of
+--     that folder out of its command
 --   public.flowme_tu_{pull,apply,backup,flow_publish,flow_read}_v2   new RPCs for apps at read level 4 (read-gate seriesReadOpen)
 --   tu_account_clear_v1()                   replaced in place: tu_anchor_series_v1 in both allowlists (owner tables, FK children).
 --     Works on the base body (2d59b4fad4cf3330c85e4b3e1646c485) and on the alarm bundle's (dc133fcfb20ccf9932efb49178136188).
@@ -31,7 +33,9 @@
 -- FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (an app built with ANCHOR_SERIES_WRITE=true
 -- before the write switch waits with 503 series-off and resends the same batch once it opens).
 -- Rollback: supabase/rollback/20261207130000_flowme_tu_anchor_series_v1.sql, only while tu_anchor_series_v1 is empty (it stops with HOLD and changes nothing
--- otherwise). Once a series is written, a production rollback closes FLOWME_TU_SERIES_WRITE only (FLOW-A2-SPEC 3-4).
+-- otherwise). Once FLOWME_TU_SERIES_WRITE is on in production it stays on (r3 rule 3, Codex r2 #4: closed, it refuses
+-- every batch holding a series op, and the saves and reads queued behind that batch wait with it). To stop new series,
+-- ship an app built with ANCHOR_SERIES_WRITE=false and keep every switch, MIN_READ=4 and the v2 functions (FLOW-A2-SPEC 3-4).
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
@@ -47,11 +51,11 @@ begin
       ('tu_backup_v1()','a4d3d84c0734084b7fa613c372de6253',null::text),
       ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6',null::text),
       ('tu_flow_read_v1(text,text,text)','fa9c54001ed84d601da0a6d818568b5e',null::text),
-      ('tu_anchor_series_op_v1(jsonb,jsonb)',null::text,'12d2586a597a73ab9f76882accfc1462'),
-      ('tu_operation_internal_v2(jsonb,jsonb)',null::text,'e68e00f96216ae023ede1a41fca468d0'),
+      ('tu_anchor_series_op_v1(jsonb,jsonb)',null::text,'ed51b25a44a19f3203b4ab86668212b8'),
+      ('tu_operation_internal_v2(jsonb,jsonb)',null::text,'b4a3b6efce159b007ae2c66178e773f4'),
       ('tu_page_internal_v2(bigint,bigint,integer,boolean)',null::text,'cb64ad2763a201d3b2f8ba7824e54f60'),
       ('tu_pull_v2(bigint,integer)',null::text,'e2a802e19aee451b12a6b5f703aa8e11'),
-      ('tu_apply_v2(text,text)',null::text,'b798c3baf087775102f69d4ed8f6854b'),
+      ('tu_apply_v2(text,text)',null::text,'a4fcc44c52c7c87903f983174bed1e18'),
       ('tu_backup_document_v2()',null::text,'a6f5302911f1dbdfbd33b648da08ed01'),
       ('tu_backup_v2()',null::text,'986a2808cd9124228b91f440e0673b3a'),
       ('tu_flow_publish_v2(text,text)',null::text,'0b8732d60220da4d560e29013c425b5b'),
@@ -157,6 +161,13 @@ begin
   if kind='series.restore' then
     if not had_prior then raise exception using errcode='TU001',message='missing'; end if;
     if prior.deleted_at is null or prior.delete_batch is distinct from op->>'deleteBatch' then return '{"result":"noop"}'::jsonb; end if;
+    -- r3 rule 7: a rule brought back that no live repeat shows counts against the limit (as a new one, below).
+    if not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=prior.projection_id and p.deleted_at is null)
+       and ((select pg_catalog.count(*) from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.deleted_at is null)
+       + (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null
+          and not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=s.projection_id and p.deleted_at is null)))>=5000 then
+      raise exception using errcode='TU001',message='limit';
+    end if;
     update flowme_private.tu_anchor_series_v1 s set deleted_at=null,delete_batch=null,seq=(mark->>'s')::bigint,at_ms=(mark->>'t')::bigint,
       device_id=mark->>'d',updated_at=now() where s.owner_id=actor and s.id=sid;
     return '{"result":"applied"}'::jsonb;
@@ -206,8 +217,13 @@ begin
          and (o.repeat_id=prior.projection_id or o.repeat_id in (select pg_catalog.jsonb_array_elements_text(case when pg_catalog.jsonb_typeof(r#>'{ext,past}')='array' then r#>'{ext,past}' else '[]'::jsonb end)))) then
     raise exception using errcode='TU001',message='exists';
   end if;
-  -- Codex r1 FIX 17 (FLOW-A2-SPEC 2-1 규칙 12): at most 5,000 live series rows an account.
-  if not had_prior and (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null)>=5000 then
+  -- FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): one count of active rules everywhere (series op, Flow import,
+  -- restore; anchorSeriesDecision and activeRuleCount in model/anchor-series-ops.ts): live repeats, and live series no live
+  -- repeat shows. A new series whose projection is not a live repeat adds one; past 5,000 it is refused.
+  if not had_prior and (n_projection is null or not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=n_projection and p.deleted_at is null))
+     and ((select pg_catalog.count(*) from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.deleted_at is null)
+       + (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null
+          and not exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=s.projection_id and p.deleted_at is null)))>=5000 then
     raise exception using errcode='TU001',message='limit';
   end if;
   if had_prior and prior.folder_id is not distinct from n_folder and prior.anchor_task_id is not distinct from n_anchor
@@ -231,7 +247,7 @@ $series$;
 create or replace function flowme_private.tu_operation_internal_v2(op jsonb, mark jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path=''
 as $dispatch$
-declare actor uuid:=auth.uid(); outcome jsonb;
+declare actor uuid:=auth.uid(); outcome jsonb; read_seq bigint;
 begin
   -- 20261207130000: series.* go to tu_anchor_series_op_v1; every other op to tu_operation_internal_v1 as before.
   if op->>'kind' in ('series.put','series.delete','series.restore') then
@@ -247,6 +263,23 @@ begin
           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=e.entry->>'key' and n.deleted_at is null)
           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=e.entry->>'key' and k.deleted_at is null))) then
     return '{"result":"kept-other"}'::jsonb;
+  end if;
+  -- r3 rule 1 (Codex r2 #1): a task delete keeps a live task (and the tasks under it) when another device put a time block or
+  -- record note on one of them after the seq the deleting device read (an undo of a create reads 0): kept-other, nothing
+  -- changes. Mirrors decide (task.delete) in lib/flow/task-unit/model/conflict.ts.
+  if op->>'kind'='task.delete' and flowme_private.tu_uint_internal_v1(op->'base') then
+    read_seq:=(op->>'base')::bigint;
+    if exists(
+        with recursive family(id) as (
+          select t.id from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=op->>'id' and t.deleted_at is null
+          union select c.id from flowme_private.tu_tasks_v1 c join family f on c.parent_id=f.id where c.owner_id=actor and c.deleted_at is null)
+        select 1 from family f
+        where exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id
+                       and k.deleted_at is null and k.device_id<>mark->>'d' and k.seq>read_seq)
+           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id
+                       and n.deleted_at is null and n.device_id<>mark->>'d' and n.seq>read_seq)) then
+      return '{"result":"kept-other"}'::jsonb;
+    end if;
   end if;
   outcome:=flowme_private.tu_operation_internal_v1(op,mark);
   -- Codex r1 FIX 18: 휴지통 비우기 takes the series deleted 30 days ago too (as the folders, tasks and repeats beside them),
@@ -454,7 +487,14 @@ begin
         where q->>'kind'='task.move'
           and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
           and (t.do_unit is distinct from q#>>'{to,do_unit}' or pg_catalog.to_char(t.do_date,'YYYY-MM-DD') is distinct from q#>>'{to,do_date}')
-          and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
+          and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id))
+        -- r3 rule 2 (Codex r2 #3): a folder delete takes or detaches every live series in that folder in the same command
+        -- (series.delete, or series.put out of it), or the command is refused whole.
+        or exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') q
+          join flowme_private.tu_anchor_series_v1 s on s.owner_id=actor and s.folder_id=q->>'id' and s.deleted_at is null
+          where q->>'kind'='folder.delete'
+            and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
+            and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
       for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
         select o.* into stored from flowme_private.tu_ops_v1 o where o.owner_id = actor and o.op_id = op->>'opId';
         if found then

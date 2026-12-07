@@ -6,7 +6,7 @@ import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-ba
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ANCHOR_SERIES_WRITE, isSeriesOp } from '../model/anchor-series';
-import { loadSeriesRule, seriesRuleData, seriesRuleNow, touchesSeries } from './series-rule';
+import { loadSeriesRule, seriesFirst, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -160,6 +160,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   memory.replace(snapshot,false);
   preloadLinkRule(memory.getTasks());
+  // 날짜 미정 일정 보관 (G-02): an account with a series, or a series op waiting to go, gets its rule and decision ahead.
+  const seriesQueued=(s:Snapshot)=>[...s.outbox.values(),...s.held.values()].some(q=>q.ops.some(isSeriesOp));
+  void seriesFirst(memory.getAnchorSeries().length>0 || seriesQueued(snapshot));
   // 음력 반복 (S3a, G-02): the lunar table loads only for an account with a live lunar repeat; once in, the repeats are
   // published again so each lunar series shows its days.
   const offLunar=onLunarLoaded(()=>memory.republishRepeats());
@@ -236,6 +239,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       memory.replace(projection,remote,owned);
     } else memory.replace(s,remote,owned);
     if(remote && !linkRuleNow())preloadLinkRule(memory.getTasks());
+    if(remote)void seriesFirst(memory.getAnchorSeries().length>0);
     preloadLunar(memory.getRepeats());
     refreshStatus(stateChanged);
   };
@@ -312,23 +316,22 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
       if(!writable())throw new Error('read-only');
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
-    // 이정표 a 날짜 미정 series waits on keep their followers' links while deleted with no date (규칙 8, Codex r1 FIX 15).
-    const waiting=new Set(memory.getAnchorSeries().flatMap(s=>!s.deleted_at && s.anchor_task_id?[s.anchor_task_id]:[]));
-    const linked=rule ? rule(asked,memory.getTasks(),today,now(),waiting) : [];
+    const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
     let planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
-    // 날짜 미정 일정 보관 (store/series-rule): a moved or deleted 이정표 takes its series' repeats along, in this command.
-    const seriesOn=options.anchorSeriesWrite??ANCHOR_SERIES_WRITE, series=memory.getAnchorSeries();
-    if(!seriesOn && planned.some(isSeriesOp))throw new RangeError('series-off');
-    if(seriesOn && series.length){
+    // 날짜 미정 일정 보관 (store/series-rule): a moved or deleted 이정표 takes its series' repeats along, in this command; a
+    // command holding a series op waits for the rule too (it brings the series decision and undo, G-02).
+    const seriesOn=options.anchorSeriesWrite??ANCHOR_SERIES_WRITE, series=memory.getAnchorSeries(), seriesOps=planned.some(isSeriesOp);
+    if(!seriesOn && seriesOps)throw new RangeError('series-off');
+    if(seriesOn && (series.length || seriesOps)){
       let seriesRule=seriesRuleNow();
-      if(!seriesRule && touchesSeries(planned,series)){
+      if(!seriesRule && (seriesOps || touchesSeries(planned,series))){
         try{seriesRule=await loadSeriesRule();}
         catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
         if(!writable())throw new Error('read-only');
       }
-      const more=seriesRule?seriesRule(planned,seriesRuleData(memory),today,now()):[];
+      const more=seriesRule&&series.length?seriesRule(planned,memory,today,now()):[];
       if(more.length)planned=[...planned,...more];
     }
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
@@ -338,8 +341,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // Split/merge may have been planned against our newly typed row while its first write was still in flight.
     const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
     // 이어진 날짜 are all or nothing on the server (model/task-base touchesDateLink): such a command is never split into
-    // TU_COMMAND_OPS pieces, it is refused before anything changes.
-    if(planned.length+(journalCreate?1:0)>TU_COMMAND_OPS && touchesDateLink(planned,id=>memory.getTask(id)?.own_values))
+    // TU_COMMAND_OPS pieces, it is refused before anything changes. So is one holding a series op (r3 rule 2, Codex r2 #3:
+    // a folder delete and its series detach go together or not at all).
+    if(planned.length+(journalCreate?1:0)>TU_COMMAND_OPS && (planned.some(isSeriesOp) || touchesDateLink(planned,id=>memory.getTask(id)?.own_values)))
       throw new RangeError('linked-too-many');
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
@@ -451,7 +455,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
-    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
+    // 날짜 미정 일정 보관 (G-02): a queued series op waits for its decision before the answer is read back over it.
+    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(async()=>{await seriesFirst(seriesQueued(snapshot));await work();}),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
   // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
@@ -573,6 +578,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     },
     async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
+      await seriesFirst(!!snapshot.held.get(cmdId)?.ops.some(isSeriesOp));
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
@@ -702,6 +708,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     async undo(target,onQueued){
       if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
+      // A series op goes back on this device once its decision is in (G-02); without it the server's answer shows it.
+      await seriesFirst(snapshot.meta.undo.some(e=>e.ops.some(isSeriesOp)));
       let queuedId:string|undefined;
       await write('local',s=>{
         let index=s.meta.undo.length-1;

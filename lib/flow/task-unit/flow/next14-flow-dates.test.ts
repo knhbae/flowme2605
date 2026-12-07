@@ -363,11 +363,11 @@ test('next14 r2: #6 removed — F8 matches production next14a (no startFromAncho
   // 3. F8 import with 이삿날=12/24, 여행일=12/11, 시험일=null matches 7d3559a7 exactly
   const { db, apply } = makeBackend();
   const putModel = newFolderModel(draft, [], TODAY);
-  const put = putV14Ops(
-    { folders: [], tasks: [], repeats: [] },
-    { draft, choice: buildTakeChoiceV14(putModel), folderName: draft.title, today: TODAY },
-    STAMP,
-  );
+  const putReq = { draft, choice: buildTakeChoiceV14(putModel), folderName: draft.title, today: TODAY };
+  // r3 rule 5 (Codex r2 #11): series writes closed, a new folder whose repeats would wait for 시험일 is refused as the
+  // import is (never dateless tasks); open, they wait as series.
+  assert.throws(() => putV14Ops({ folders: [], tasks: [], repeats: [] }, putReq, STAMP), (e: unknown) => (e as { reason?: string }).reason === 'series-off');
+  const put = putV14Ops({ folders: [], tasks: [], repeats: [] }, putReq, STAMP, undefined, { series: true });
   assert.equal('waitingRepeats' in put, false);
   apply(put.ops);
 

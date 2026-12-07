@@ -15,7 +15,6 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { RecordNote } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuAnchorSeries } from '../../../../lib/flow/task-unit/model/anchor-series';
-import { seriesRuleData } from '../../../../lib/flow/task-unit/store/series-rule';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
@@ -941,7 +940,7 @@ export function FolderV2Detail({
     let missed = 0;
     if (nextDate && folderSeries.some(x => x.anchor_task_id === milestoneId)) {
       try {
-        const rule = await import('../../../../lib/flow/task-unit/compute/anchor-series-rule'), data = seriesRuleData(store);
+        const rule = await import('../../../../lib/flow/task-unit/compute/anchor-series-rule'), data = rule.seriesRuleData(store);
         for (const x of data.series) if (!x.deleted_at && x.anchor_task_id === milestoneId) missed += rule.seriesPlacementNow(x, nextDate, data, today).missed;
       } catch { missed = 0; }
     }
@@ -1034,11 +1033,12 @@ export function FolderV2Detail({
     const at = Date.now();
     const deleteBatch = newBatchId();
     const ops: TuOp[] = [];
-    // 규칙 8 (Codex r1 FIX 15): an 이정표 a 날짜 미정 series waits on, deleted with no date, keeps its followers' links, so
-    // 날짜 정하기 dates them again with it.
-    const waits = !delPlan.milestone.do_date && getSeries().some(sr => !sr.deleted_at && sr.anchor_task_id === milestoneId);
-    // §12: detach direct followers — pin their current date (or undated + 'no-base' check if milestone had no date).
-    for (const dep of waits ? [] : delPlan.directDependents) {
+    // 규칙 8 (r3 rule 8, Codex r2 #15): an 이정표 deleted with no date keeps its followers' links, with or without a series
+    // waiting on it; the store's link rule marks them '기준 날이 지워졌어요' (no-base), and the 이정표 back from the trash
+    // on a day dates them again.
+    const keepLinks = !delPlan.milestone.do_date;
+    // §12: detach direct followers of a dated 이정표 — pin their current date.
+    for (const dep of keepLinks ? [] : delPlan.directDependents) {
       const existingChecks = readTaskChecks(dep.task.own_values);
       const nextChecks = dep.addNoBaseCheck
         ? ([...new Set([...existingChecks, 'no-base'])] as typeof existingChecks)
@@ -1085,7 +1085,7 @@ export function FolderV2Detail({
 
   async function executeSectionRemove(sectionKey: string, userChoice: 'remove' | 'keep') {
     if (store.readOnly) return;
-    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds);
+    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds, folderSeries);
     const at = Date.now();
     const deleteBatch = newBatchId();
     const ops: TuOp[] = [];
@@ -1147,9 +1147,9 @@ export function FolderV2Detail({
     for (const r of plan.openFlowRepeats) {
       ops.push({ kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
     }
-    // 날짜를 기다리는 반복 of this section go with its Flow repeats (Codex r1 FIX 16).
-    for (const sr of getSeries()) {
-      if (sr.deleted_at || sr.projection_id || sr.folder_id !== folder.id || sr.ext.section !== sectionKey) continue;
+    // The section's series go with its Flow repeats, waiting or placed; the repeat a series shows is among those
+    // (planSectionRemove; r3 rule 8, Codex r1 FIX 16, r2 #16).
+    for (const sr of plan.sectionSeries) {
       ops.push({ kind: 'series.delete', id: sr.id, opId: newOpId(), at, base: sr.seq, deleteBatch });
     }
 
@@ -1363,7 +1363,7 @@ export function FolderV2Detail({
   const activeMenuMs = msMenuId ? milestones.find(m => m.milestone.id === msMenuId) ?? null : null;
   const activeDeletePlan = msDeleteId ? planMilestoneDelete(folderTasks, msDeleteId) : null;
   const activeRemovePlan = removingSectionKey
-    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds)
+    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds, folderSeries)
     : null;
   const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
 

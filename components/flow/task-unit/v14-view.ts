@@ -12,6 +12,7 @@ import { newOpId } from '../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../lib/flow/task-unit/model/ops';
 import { noteAt, noteFields } from '../../../lib/flow/task-unit/model/record-extra';
 import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
+import type { TuAnchorSeries } from '../../../lib/flow/task-unit/model/anchor-series';
 import {
   applyGap as countGap, BASE_DEPTH_LIMIT, baseRefusal, isMilestone, readBase, readChecks, readDueBase, readSection,
   TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
@@ -1020,7 +1021,11 @@ export type V14BundleRemovePlan<T extends V14TaskLike = V14TaskLike, R extends V
   bundleMilestoneDate: string | null;
   /** Tasks outside this bundle (or user-added tasks if kept) that depend on this bundle's milestone and will be pinned (§12). */
   outsideDependents: { task: T; pinnedDate: string | null; addNoBaseCheck: boolean }[];
+  /** 날짜 미정 일정 보관: the bundle's series, waiting or placed; they go with it (r3 rule 8, Codex r2 #16). */
+  sectionSeries: V14SeriesLike[];
 };
+/** A series as the bundle plan reads it: its 묶음 is kept on the series (ext.section), not on the repeat it shows. */
+export type V14SeriesLike = Pick<TuAnchorSeries, 'id' | 'seq' | 'deleted_at' | 'projection_id' | 'ext'>;
 
 function isFlowOriginated(row: { id: string; origin: TuJson }, flowItemIds?: ReadonlySet<string>): boolean {
   if (flowItemIds?.has(row.id)) return true;
@@ -1036,6 +1041,7 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
   occurrences: readonly V14OccurrenceLike[],
   sectionKey: string,
   flowItemIds?: ReadonlySet<string>,
+  folderSeries: readonly V14SeriesLike[] = [],
 ): V14BundleRemovePlan<T, R> {
   const live = folderTasks.filter(t => !t.deleted_at && !t.parent_id);
   const liveRepeats = folderRepeats.filter(r => !r.deleted_at);
@@ -1054,10 +1060,12 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
     ? openInSection.filter(t => !isFlowOriginated(t, flowItemIds))
     : [];
 
-  const openFlowRepeats = liveRepeats.filter(
-    r => !r.stopped_on && readTaskSection(r.own_values) === sectionKey,
-  );
-  const secRepeatIds = new Set(liveRepeats.filter(r => readTaskSection(r.own_values) === sectionKey).map(r => r.id));
+  // A series keeps its 묶음, the repeat it shows does not: that repeat is in the 묶음 too (r3 rule 8, Codex r2 #16).
+  const sectionSeries = folderSeries.filter(x => !x.deleted_at && x.ext.section === sectionKey);
+  const shown = new Set(sectionSeries.flatMap(x => (x.projection_id ? [x.projection_id] : [])));
+  const repeatInSection = (r: R) => readTaskSection(r.own_values) === sectionKey || shown.has(r.id);
+  const openFlowRepeats = liveRepeats.filter(r => !r.stopped_on && repeatInSection(r));
+  const secRepeatIds = new Set(liveRepeats.filter(repeatInSection).map(r => r.id));
   const doneRepeatCount = occurrences.filter(o => !o.deleted_at && o.status === 'done' && secRepeatIds.has(o.repeat_id)).length;
 
   const outsideDependents: V14BundleRemovePlan<T, R>['outsideDependents'] = [];
@@ -1089,6 +1097,7 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
     bundleMilestone,
     bundleMilestoneDate,
     outsideDependents,
+    sectionSeries,
   };
 }
 

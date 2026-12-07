@@ -11,7 +11,7 @@ import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 import { localToday } from '../compute/dates';
 import { ongoingUndoOp } from '../model/ongoing-wire';
 import { isTimeBlockOp, timeBlockInverse, type TuTimeBlock } from '../model/time-blocks';
-import { anchorSeriesInverse, isSeriesOp, type TuAnchorSeries } from '../model/anchor-series';
+import { isSeriesOp, seriesOps, type TuAnchorSeries } from '../model/anchor-series';
 
 /** Task set groups that do not touch record state (ext.recVer) or day records. */
 const RECORD_SAFE_SET_GROUPS = new Set<TuSetGroup>(['title', 'memo', 'due', 'order', 'notify']);
@@ -38,6 +38,8 @@ function opsConflict(s: Snapshot, targetOp: TuOp, laterOp: TuOp): boolean {
   }
   if (laterOp.id !== targetOp.id) {
     if ((laterOp.kind === 'task.restore' || laterOp.kind === 'task.delete') && hasAncestor(s, targetOp.id, laterOp.id)) return true;
+    // r3 rule 1: a time block put on a task later keeps that task from an older undo that deletes it.
+    if (targetOp.kind === 'task.delete' && laterOp.kind.startsWith('block.') && value<TuTimeBlock>(s, 'timeBlock', laterOp.id)?.target_id === targetOp.id) return true;
     if (isFieldOnlyTaskOp(targetOp)) return false;
     return (value<TuTask>(s, 'task', laterOp.id)?.parent_id ?? '') === targetOp.id;
   }
@@ -108,7 +110,6 @@ export function forgetRejectedUndo(s:Snapshot,cmd:{ops:readonly {opId:string}[];
 export function rejectedOpIds(s:Snapshot):Set<string> {
   const ids=new Set<string>();
   for(const h of s.held.values())if(!h.previousEpoch){for(const op of h.ops)ids.add(op.opId);for(const id of h.absorbed ?? [])ids.add(id);}
-  for(const id of s.meta.refused ?? [])ids.add(id);
   return ids;
 }
 export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boolean,edit?:string) {
@@ -127,7 +128,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     if(op.kind==='task.put' && !row)created.add(op.id);
     // 시간 조각: undone by the opposite put/delete (the server keeps no block undo).
     const back = madeHere ? undefined : isTimeBlockOp(op) ? timeBlockInverse(op,value<TuTimeBlock>(s,'timeBlock',op.id),now)
-      : isSeriesOp(op) ? anchorSeriesInverse(op,value<TuAnchorSeries>(s,'anchorSeries',op.id),now)
+      : isSeriesOp(op) ? seriesOps()?.inverse(op,value<TuAnchorSeries>(s,'anchorSeries',op.id),now)
       : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
     if(op.kind==='task.put'&&back?.kind==='task.delete'){
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);

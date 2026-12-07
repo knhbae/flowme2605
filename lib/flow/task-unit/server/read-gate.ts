@@ -133,7 +133,9 @@ export function datesWriteOpen(gate: TuReadGate, level: number): boolean {
 /**
  * FLOWME_TU_SERIES_WRITE=on: series writes (series.* ops, a Flow import that keeps a series) accepted, and only with
  * FLOWME_TU_MIN_READ ≥ 4 (SERIES_MIN_READ) and the old screen closed (its return would hard-delete the 이정표 a series
- * counts from). Off: an import keeps the old dateless task (server/flow-import).
+ * counts from). Off: an import with a repeat that would wait for its 이정표 is refused, 'series-off' (server/flow-import;
+ * r3 rule 5, Codex r2 #11); one its rule places now goes in as an ordinary repeat. r3 rule 3 (Codex r2 #4): once opened in
+ * production it stays open (model/anchor-series ANCHOR_SERIES_WRITE says how new series are stopped instead).
  */
 export function seriesWriteOpen(gate: TuReadGate, level: number): boolean {
   return !!gate.series && seriesReadOpen(gate, level) && gate.minRead >= SERIES_MIN_READ && gate.oldScreenClosed;

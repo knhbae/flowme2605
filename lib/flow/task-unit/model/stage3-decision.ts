@@ -8,7 +8,7 @@ import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 import { recordVersion, rowVersion, withVersion, withoutVersion } from './version';
 import { isTimeBlockOp, timeBlockDecision, type TuTimeBlock } from './time-blocks';
-import { anchorSeriesDecision, isSeriesOp } from './anchor-series';
+import { isSeriesOp, seriesOps } from './anchor-series';
 
 /**
  * A receipt entry (기록 종류 v3, Neon review of 17819716 P2-2): a round keeps only the before values of the fields its command
@@ -31,10 +31,12 @@ export type Stage3Context={
   getTimeBlocks?:(targetId:string)=>Iterable<TuTimeBlock>;
   /** 날짜 미정 일정 보관: a repeat holds a live round row, record note or time block (model/anchor-series). */
   hasRepeatRecords?:(repeatId:string)=>boolean;
-  /** 날짜 미정 일정 보관 규칙 12: the account's live series rows (5,000 at most); the server only. */
-  liveSeriesCount?:()=>number;
+  /** 날짜 미정 일정 보관 규칙 12: the account's active rules (model/anchor-series-ops activeRuleCount); the server only. */
+  activeRuleCount?:()=>number;
   /** 날짜 미정 일정 보관 (Codex r1 FIX 7): rounds done or skipped on these repeats; the server only. */
   seriesDone?:(repeatIds:readonly string[])=>number;
+  /** r3 rule 1 (Codex r2 #1): every record note (live or deleted) on one task; the server only (a task delete reads it). */
+  getTaskNotes?:(taskId:string)=>Iterable<RecordNote>;
 };
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
@@ -112,7 +114,7 @@ function noteDecision(op: NoteOp, mark: TuMark, stamp: string, ctx: TuDecisionCo
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   if (op.kind==='note.put' || op.kind==='note.delete' || op.kind==='note.undo') return noteDecision(op,mark,stamp,ctx);
   if (isTimeBlockOp(op)) return timeBlockDecision(op,mark,stamp,ctx);
-  if (isSeriesOp(op)) return anchorSeriesDecision(op,mark,stamp,ctx);
+  if (isSeriesOp(op)) return seriesOps()?.decide(op,mark,stamp,ctx) ?? {result:'noop'};
   const get=ctx.getS3,changes:S3Change[]=[];
   const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
   const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>

@@ -15,12 +15,15 @@
 import { addDays, daysBetween, periodEnd } from './dates';
 import { countedWhen } from './linked-dates';
 import { newCmdId, newOpId, newRepeatId, newTaskId } from '../model/ids';
-import { SERIES_BATCH_PREFIX, isSeriesOp, seriesDraftOf, seriesPast, type TuAnchorSeries, type TuAnchorSeriesDraft } from '../model/anchor-series';
+import { SERIES_BATCH_PREFIX, isSeriesOp, type TuAnchorSeries, type TuAnchorSeriesDraft } from '../model/anchor-series';
+// The series decision and undo come in with this chunk (G-02): importing them registers them (model/anchor-series seriesOps).
+import { seriesDraftOf, seriesPast } from '../model/anchor-series-ops';
 import type { TuOp } from '../model/ops';
-import type { TuRepeat, TuRepeatDraft, TuRepeatEnd } from '../model/stage3';
+import type { RecordNote, TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd } from '../model/stage3';
+import type { TuTimeBlock } from '../model/time-blocks';
 import { applyGap, readBase, readDueBase } from '../model/task-base';
 import { readExtra } from '../model/task-extra';
-import type { TuTask } from '../model/types';
+import type { TuFolder, TuTask } from '../model/types';
 import { countEndLastDay, nextOccurrence, occurrenceCountThrough, occurrencesBetween, periodOnlyStart, repeatUnit } from '../repeat/engine';
 import { offsetDate, stepStart, weekSpan } from '../flow/projection';
 import type { FlowStep } from '../flow/types';
@@ -103,7 +106,35 @@ export type SeriesRecords = {
   bound?: string | null;
   /** Its rounds done or skipped (규칙 2: 이미 끝냈거나 건너뛴 횟수); a round taken out as a task is not done. */
   done: number;
+  /** Every day it holds a live round row, record note or time block on (r3 rule 6: a stop keeps the one today). */
+  days?: readonly string[];
 };
+/** What a repeat holds (SeriesRecords), read from its round rows and the record notes and time blocks on it. */
+export function seriesRecords(repeatId: string, occurrences: readonly TuOccurrence[],
+  notes: readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[]): Required<SeriesRecords> {
+  let last: string | null = null, bound: string | null = null, done = 0;
+  const days = new Set<string>();
+  for (const o of occurrences) if (o.repeat_id === repeatId && !o.deleted_at) {
+    days.add(o.day);
+    if (o.status !== 'open' && (!bound || o.day > bound)) bound = o.day;
+    if (o.status === 'done' || o.status === 'skipped') done++;
+  }
+  for (const r of notes) if (r.target_type === 'repeat' && r.target_id === repeatId && !r.deleted_at) days.add(r.day);
+  for (const d of days) if (!last || d > last) last = d;
+  return { last, bound, done, days: [...days].sort() };
+}
+/** What the rule reads, from the store (or its memory rows): the same reads for a commit and for the folder screen. */
+export type SeriesSource = {
+  getTask(id: string): TuTask | undefined; getRepeats(): readonly TuRepeat[]; getOccurrences(): readonly TuOccurrence[];
+  getRecordNotes(): readonly RecordNote[]; getTimeBlocks?(): readonly TuTimeBlock[]; getAnchorSeries?(): readonly TuAnchorSeries[];
+  getFolders(): readonly TuFolder[]; getTasks?(): readonly TuTask[];
+};
+export const seriesRuleData = (src: SeriesSource): SeriesRuleData => ({
+  series: src.getAnchorSeries?.() ?? [], getTask: id => src.getTask(id), getRepeat: id => src.getRepeats().find(r => r.id === id),
+  records: id => seriesRecords(id, src.getOccurrences(), [...src.getRecordNotes(), ...(src.getTimeBlocks?.() ?? [])]),
+  folderBatch: id => src.getFolders().find(f => f.id === id)?.delete_batch ?? null,
+  ...(src.getTasks ? { tasks: src.getTasks } : {}),
+});
 export type SeriesRuleData = {
   getTask(id: string): TuTask | undefined;
   series: readonly TuAnchorSeries[];
@@ -120,11 +151,17 @@ const liveProjection = (s: TuAnchorSeries, data: SeriesRuleData) => {
   const p = s.projection_id ? data.getRepeat(s.projection_id) : undefined;
   return p && !p.deleted_at ? p : undefined;
 };
-/** Where the series' rounds may start again: today, or the day after its last round done, skipped or taken out (규칙 6). */
-const boundaryOf = (p: TuRepeat | undefined, data: SeriesRuleData, today: string): string => {
-  const rec = p ? data.records(p.id) : undefined;
-  const last = rec ? rec.bound === undefined ? rec.last : rec.bound : null;
-  return last && addDays(last, 1) > today ? addDays(last, 1) : today;
+/**
+ * Where the series' rounds may start again: today, or the day after its last round done, skipped or taken out (규칙 6), on
+ * the repeat showing it now or one that showed it before (a round done ahead on a stopped one keeps its day, r3 rule 6).
+ */
+const boundaryOf = (s: Pick<TuAnchorSeries, 'ext'>, p: TuRepeat | undefined, data: SeriesRuleData, today: string): string => {
+  let from = today;
+  for (const id of new Set([...seriesPast(s), ...(p ? [p.id] : [])])) {
+    const rec = data.records(id), last = rec.bound === undefined ? rec.last : rec.bound;
+    if (last && addDays(last, 1) > from) from = addDays(last, 1);
+  }
+  return from;
 };
 /** ext without the done count an earlier placement read (only the placement that writes it carries one). */
 const noDone = (ext: TuAnchorSeriesDraft['ext']): TuAnchorSeriesDraft['ext'] => {
@@ -145,18 +182,21 @@ export function seriesDone(s: Pick<TuAnchorSeries, 'projection_id' | 'ext'>, dat
 }
 /** The series' placement for this date, as the rule would place it now (the notice and the folder row use it). */
 export function seriesPlacementNow(s: TuAnchorSeries, anchorDate: string | null, data: SeriesRuleData, today: string): SeriesPlacement {
-  return seriesPlacement(s, anchorDate, boundaryOf(liveProjection(s, data), data, today), seriesDone(s, data));
+  return seriesPlacement(s, anchorDate, boundaryOf(s, liveProjection(s, data), data, today), seriesDone(s, data));
 }
 
 /**
- * The ops that take a projection away: deleted when it holds no record, else stopped at boundaryOf (its start at the
- * earliest: no round is left open, 규칙 7), so its records stay on the rows they were written on.
+ * The ops that take a projection away (a date cleared or changed, 규칙 6·7; r3 rule 6, Codex r2 #7): deleted when it holds
+ * no record; else stopped so that no round it has not done is left from today on (from its start at the earliest, and after
+ * today when today holds a record). Every record stays on the row it was written on: the ones before today still show, a
+ * round done ahead keeps its row and its count (seriesDone), and the next placement starts after it (boundaryOf).
  */
 function dropOps(p: TuRepeat | undefined, data: SeriesRuleData, today: string, at: number): TuOp[] {
   if (!p) return [];
   const head = { id: p.id, at, opId: newOpId() };
-  if (data.records(p.id).last === null) return [{ ...head, kind: 'repeat.delete', base: p.seq, deleteBatch: SERIES_BATCH_PREFIX + newCmdId() }];
-  const day = later(boundaryOf(p, data, today), p.start_date);
+  const rec = data.records(p.id);
+  if (rec.last === null) return [{ ...head, kind: 'repeat.delete', base: p.seq, deleteBatch: SERIES_BATCH_PREFIX + newCmdId() }];
+  const day = later(rec.days?.includes(today) ? addDays(today, 1) : today, p.start_date);
   if (p.stopped_on && p.stopped_on <= day || p.ends.kind === 'until' && p.ends.date < day) return [];
   return [{ ...head, kind: 'repeat.stop', base: p.seq, day }];
 }
@@ -290,7 +330,7 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
       out.push(putOp(s, change, now));
       continue;
     }
-    const { at } = seriesPlacement(s, moves.get(a) ?? null, boundaryOf(live, data, today), seriesDone(s, data));
+    const { at } = seriesPlacement(s, moves.get(a) ?? null, boundaryOf(s, live, data, today), seriesDone(s, data));
     if (live && at && live.start_date === at.start_date && same(live.ends, at.ends) || !live && !at) {
       out.push(putOp(s, change, now));
       continue;
@@ -322,7 +362,7 @@ export function anchorPickOps(anchorId: string, day: string, data: SeriesRuleDat
   ];
   for (const s of bound) {
     const live = liveProjection(s, data);
-    const { at } = seriesPlacement(s, day, boundaryOf(live, data, today), seriesDone(s, data));
+    const { at } = seriesPlacement(s, day, boundaryOf(s, live, data, today), seriesDone(s, data));
     ops.push(...reproject(s, live, at, { anchor_task_id: id }, data, today, now));
   }
   // The tasks that counted from the 이정표 (their links kept while it waited, compute/linked-dates detachFromOps) count from
@@ -347,3 +387,7 @@ export function anchorPickOps(anchorId: string, day: string, data: SeriesRuleDat
   }
   return ops;
 }
+
+/** The store's entry (store/series-rule loadSeriesRule): the rule read from the store's rows. */
+export const seriesRuleFrom = (planned: readonly TuOp[], src: SeriesSource, today: string, at?: number): TuOp[] =>
+  seriesRuleOps(planned, seriesRuleData(src), today, at);

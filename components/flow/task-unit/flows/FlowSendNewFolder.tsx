@@ -28,6 +28,8 @@ export const PUT_ERROR_TEXT: Record<string, string> = {
   'too-big': '할 일이 너무 많아 한 번에 만들 수 없어요. 줄을 덜고 다시 넣어 주세요.',
   invalid: '날짜와 할 일을 확인한 뒤 다시 해 주세요.',
   'read-only': '이 탭에서는 읽을 수만 있어 새 폴더를 만들지 못했어요.',
+  // r3 rule 5: a repeat waiting for its 이정표's date cannot be kept as a rule right now; nothing was written.
+  'series-off': '지금은 날짜를 정하고 넣어 주세요.',
 };
 
 /** The draft as the preview reads a Flow. It has no Flow id: it never leaves this device. */

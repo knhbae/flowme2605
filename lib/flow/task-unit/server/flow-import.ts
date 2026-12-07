@@ -11,7 +11,15 @@ import type {TuRepeatRule} from '../model/stage3';
 import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
 import {SERIES_LIMIT,type TuAnchorSeries} from '../model/anchor-series';
+import {activeRuleCount} from '../model/anchor-series-ops';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
+
+/** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
+ *  series op and the SQL count them (deleted rows left out); past SERIES_LIMIT the import or restore is refused. */
+function overLimit(s:Snapshot,p:Plan){
+  const after=<T extends {id:string}>(a:readonly T[],b:readonly T[]|undefined)=>[...new Map([...a,...(b??[])].map(x=>[x.id,x])).values()];
+  return activeRuleCount(after(s.repeats,p.rows.repeats),after(s.anchorSeries??[],p.rows.anchorSeries))>SERIES_LIMIT;
+}
 
 type Take={choice:TakeChoice;folderName:string;today:string};
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
@@ -79,7 +87,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
       p.rows.tasks.push(row);items.push({id:row.id,kind:'task',stepId:step.id,createdSeq:row.seq,parentId:root.id});
     }
   }
-  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&!overLimit(s,p),'limit');
   p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
     seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:selected.steps.length};
@@ -96,12 +104,11 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
   let take:TakeV14;
   try{
     take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true});
-    // Series writes closed (FLOW-A2-SPEC 3-3, Codex r1 FIX 5): a repeat that waits for an 이정표 with no date would lose its
-    // rule as a task with no date, so the import is refused ('지금은 날짜를 정하고 받아 주세요'); with every 이정표 dated
-    // it goes in as before (placed repeats, no rule rows).
+    // Series writes closed (FLOW-A2-SPEC 3-3; r3 rule 5, Codex r2 #11): a repeat its rule cannot place now (its 이정표 has no
+    // date, or no round of it falls in its span) would go in as a task with no date and lose its rule, so the import is
+    // refused ('지금은 날짜를 정하고 받아 주세요'); with every such repeat placed it goes in as before (no rule rows).
     if(!series){
-      const undated=new Set(take.rows.flatMap(row=>row.kind==='task'&&row.milestone&&!row.do_date?[row.ref]:[]));
-      demand(!take.rows.some(row=>row.kind==='series'&&!row.projectionRef&&undated.has(row.anchorRef)),'series-off');
+      demand(!take.rows.some(row=>row.kind==='series'&&!row.projectionRef),'series-off');
       take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:false});
     }
   }
@@ -141,9 +148,7 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
     items.push({id:rowId,kind:'task',stepId,createdSeq:seq,...(parent?{parentId:parent}:{})});
   }
-  // 규칙 12 (Codex r1 FIX 17): 5,000 rule rows, a series counted once with its repeat and once alone while it waits.
-  const waiting=(rows:readonly {deleted_at:string|null;projection_id:string|null}[]|undefined)=>(rows??[]).filter(x=>!x.deleted_at&&!x.projection_id).length;
-  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+waiting(s.anchorSeries)+p.rows.repeats.length+waiting(p.rows.anchorSeries)<=SERIES_LIMIT,'limit');
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&!overLimit(s,p),'limit');
   p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow as unknown as FlowPublic),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,
     paused_at:null,push_choice:null,seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:take.steps};
@@ -205,18 +210,17 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       }
     }
     // A series goes with its 이정표 (one of this import's tasks that goes now, or one already gone); a series whose 이정표 stays
-    // keeps its repeat. A repeat it placed later (no item) goes too when it holds no round, record note or time block.
+    // keeps its repeat. r3 rule 1 (Codex r2 #1): a series written since the import (a date set, 이후 바꾸기, on any device)
+    // stays with its 이정표 and repeat: the undo takes only what the import made and nobody touched since, and never a
+    // repeat that is not one of its items.
+    for(const x of importSeries)if(!x.deleted_at&&x.device_id!=='flow'&&x.anchor_task_id)protect.add(x.anchor_task_id);
     const anchorStays=(id:string|null)=>{const t=id?tasks.get(id):undefined;return !!t&&!t.deleted_at&&(!members.has(t.id)||protect.has(t.id));};
-    const seriesGone=new Set<string>(),repeatsGone=new Set<string>(),keepRepeat=new Set<string>();
+    const seriesGone=new Set<string>(),keepRepeat=new Set<string>();
     const holds=(id:string)=>holders.has(id)||s.occurrences.some(o=>o.repeat_id===id&&!o.deleted_at);
     for(const x of importSeries){
       if(x.deleted_at)continue;
       if(anchorStays(x.anchor_task_id)){if(x.projection_id)keepRepeat.add(x.projection_id);continue;}
       seriesGone.add(x.id);writeSeries(x,{deleted_at:stamp,delete_batch:batch});
-      const pr=x.projection_id?repeats.get(x.projection_id):undefined;
-      if(!pr||pr.deleted_at||members.has(pr.id))continue;
-      if(holds(pr.id)){kept++;continue;}
-      repeatsGone.add(pr.id);writeRepeat(pr,{deleted_at:stamp,delete_batch:batch});
     }
     for(const m of i.items){
       if(m.kind==='repeat'){
@@ -230,7 +234,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       }
       affected++;
     }
-    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id)&&!repeatsGone.has(t.id))
+    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))
       ||(s.anchorSeries??[]).some(x=>x.folder_id===f.id&&!x.deleted_at&&!seriesGone.has(x.id));
     if(!kept&&!other&&f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
     else folder({ext:{...f.ext,flow_paused_at:null}});
@@ -251,16 +255,16 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       }else{const t=repeats.get(m.id);if(!t||t.delete_batch!==batch)continue;writeRepeat(t,patch);m.createdSeq=p.to;}
       affected++;
     }
-    // The series that undo took come back only with their 이정표 (Codex r1 FIX 18: once the trash took it, the rule stays down),
-    // with the repeat that undo took along.
+    // The series that undo took come back only with their 이정표 (r3 rule 1, Codex r1 FIX 18, r2 #18): one live now or
+    // brought back by this restore. One deleted apart (its own batch) or taken by the trash keeps its rule down.
     for(const x of importSeries){
       if(!x.deleted_at||x.delete_batch!==batch)continue;
       const a=x.anchor_task_id?tasks.get(x.anchor_task_id):undefined;
-      if(!a||a.deleted_at&&a.delete_batch===batch&&!restored.has(a.id))continue;
+      if(!a||a.deleted_at&&!restored.has(a.id))continue;
       writeSeries(x,{deleted_at:null,delete_batch:null});
-      const pr=x.projection_id?repeats.get(x.projection_id):undefined;
-      if(pr&&pr.delete_batch===batch&&!members.has(pr.id))writeRepeat(pr,{deleted_at:null,delete_batch:null});
     }
+    // r3 rule 7 (Codex r2 #17): a restore counts against the active-rule limit too.
+    demand(!overLimit(s,p),'limit');
     i.flow_ref.undone=false;
   }else if(r.kind==='import.pause'){
     demand(!i.paused_at,'state');i.paused_at=stamp;folder({ext:{...f.ext,flow_paused_at:stamp}});

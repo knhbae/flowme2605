@@ -1,14 +1,12 @@
-// 날짜 미정 일정 보관: the series rule (compute/anchor-series-rule.ts), loaded apart from the first load as store/link-rule.
-// Only an account with a series loads it; before it has loaded, only a command on a series' 이정표 or repeat waits for it,
-// and if it cannot be loaded that command alone is refused with nothing changed (LINK_RULE_RETRY_TEXT).
-import type { TuAnchorSeries } from '../model/anchor-series';
+// 날짜 미정 일정 보관: the series rule (compute/anchor-series-rule.ts) with the series decision and undo
+// (model/anchor-series-ops.ts), loaded apart from the first load as store/link-rule (G-02). An account with a series, or a
+// queued series op, loads it ahead; a command on a series' 이정표 or repeat, or holding a series op, waits for it, and if it
+// cannot be loaded that command alone is refused with nothing changed (LINK_RULE_RETRY_TEXT).
+import { isSeriesOp, type TuAnchorSeries } from '../model/anchor-series';
 import type { TuOp } from '../model/ops';
-import type { RecordNote, TuOccurrence } from '../model/stage3';
-import type { TuTimeBlock } from '../model/time-blocks';
-import type { TuFolder, TuRepeat, TuTask } from '../model/types';
-import type { SeriesRuleData } from '../compute/anchor-series-rule';
+import type { TuSyncNotice } from '../model/store-port';
 
-type SeriesRule = (planned: readonly TuOp[], data: SeriesRuleData, today: string, at?: number) => TuOp[];
+type SeriesRule = typeof import('../compute/anchor-series-rule').seriesRuleFrom;
 let rule: SeriesRule | null = null;
 let loading: Promise<SeriesRule> | null = null;
 
@@ -23,34 +21,30 @@ export const touchesSeries = (ops: readonly TuOp[], series: readonly TuAnchorSer
   return ops.some(op => ids.has(op.id));
 };
 /**
- * What a repeat holds (compute/anchor-series-rule SeriesRecords): its last record's day (a round row, record note or time
- * block), the last day a round was done, skipped or taken out as its own task (where its rounds may start again), and its
- * rounds done or skipped (Codex r1 FIX 7: a round taken out as a task is not done).
+ * r3 rule 2 (Codex r2 #2, #19, r2 new P1): a command on a series (a series op, or an older build's 이정표 move that named
+ * none, 규칙 10) the server refused is held whole with its own opIds, never split: its rounds are not shown on this device
+ * (memory-store rebuild), the server's are, and it waits in 저장 못 한 변경 for 다시 시도 or 버리기.
  */
-export function seriesRecords(repeatId: string, occurrences: readonly TuOccurrence[],
-  notes: readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[]): { last: string | null; bound: string | null; done: number } {
-  let last: string | null = null, bound: string | null = null, done = 0;
-  for (const o of occurrences) if (o.repeat_id === repeatId && !o.deleted_at) {
-    if (!last || o.day > last) last = o.day;
-    if (o.status !== 'open' && (!bound || o.day > bound)) bound = o.day;
-    if (o.status === 'done' || o.status === 'skipped') done++;
-  }
-  for (const r of notes) if (r.target_type === 'repeat' && r.target_id === repeatId && !r.deleted_at && (!last || r.day > last)) last = r.day;
-  return { last, bound, done };
+const anchorMove = (ops: readonly TuOp[], series: readonly TuAnchorSeries[]) =>
+  ops.find(op => op.kind === 'task.move' && series.some(x => !x.deleted_at && x.anchor_task_id === op.id))?.id;
+export const seriesCommand = (ops: readonly TuOp[], series: readonly TuAnchorSeries[]): boolean =>
+  ops.some(isSeriesOp) || !!anchorMove(ops, series);
+/** The notice of an 'exists' refusal of such a command, read from the rows the answer brought (they hold the other device's
+ * series) over this device's. An undo refused that way kept another device's later change. */
+export function seriesRefusal(ops: readonly TuOp[], series: readonly TuAnchorSeries[]): Omit<TuSyncNotice, 'id'> | null {
+  const own = ops.filter(isSeriesOp);
+  const taskId = own.map(op => series.find(x => x.id === op.id)?.anchor_task_id ?? (op.kind === 'series.put' ? op.row.anchor_task_id : null))
+    .find(Boolean) ?? anchorMove(ops, series);
+  if (!taskId) return null;
+  if (ops.some(op => op.kind === 'stage3.undo' || typeof (op as { undoOf?: unknown }).undoOf === 'string')) return { kind: 'kept-other', taskId };
+  return { kind: 'series-refused', taskId, ...(own.length ? {} : { stale: true as const }) };
 }
-/** What the rule reads, from the store (or its memory rows): the same reads for a commit and for the folder screen. */
-export type SeriesSource = {
-  getTask(id: string): TuTask | undefined; getRepeats(): readonly TuRepeat[]; getOccurrences(): readonly TuOccurrence[];
-  getRecordNotes(): readonly RecordNote[]; getTimeBlocks?(): readonly TuTimeBlock[]; getAnchorSeries?(): readonly TuAnchorSeries[];
-  getFolders(): readonly TuFolder[]; getTasks?(): readonly TuTask[];
-};
-export const seriesRuleData = (src: SeriesSource): SeriesRuleData => ({
-  series: src.getAnchorSeries?.() ?? [], getTask: id => src.getTask(id), getRepeat: id => src.getRepeats().find(r => r.id === id),
-  records: id => seriesRecords(id, src.getOccurrences(), [...src.getRecordNotes(), ...(src.getTimeBlocks?.() ?? [])]),
-  folderBatch: id => src.getFolders().find(f => f.id === id)?.delete_batch ?? null,
-  ...(src.getTasks ? { tasks: src.getTasks } : {}),
-});
 export const seriesRuleNow = (): SeriesRule | null => rule;
 export function loadSeriesRule(): Promise<SeriesRule> {
-  return loading ??= import('../compute/anchor-series-rule').then(m => (rule = m.seriesRuleOps), e => { loading = null; throw e; });
+  return loading ??= import('../compute/anchor-series-rule').then(m => (rule = m.seriesRuleFrom), e => { loading = null; throw e; });
 }
+/**
+ * Loads it when `need` holds and it is not in: ahead (an account with a series, a queued series op) and before work that
+ * reads it (sending, 다시 시도 and 되돌리기 of a series op). A failure leaves the server's answer to show the series.
+ */
+export const seriesFirst = (need: boolean): Promise<void> | undefined => (need && !rule ? loadSeriesRule().then(() => {}, () => {}) : undefined);
