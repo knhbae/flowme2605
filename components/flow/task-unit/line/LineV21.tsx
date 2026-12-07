@@ -3,7 +3,7 @@
 // follow when the line is left. TuLine loads this lazily, so other accounts do not download it (first load as before).
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -123,8 +123,6 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   const taskActions = useTaskActions();
   // A physical keyboard: the board is one row under the line with its keys shown (not pinned over the list).
   const physical = usePhysicalKeyboard(ctx.board);
-  /** 알림 chosen on a line not saved yet: applied once its task exists (when the edit ends). */
-  const notifyOff = useRef<boolean | null>(null), [, redraw] = useReducer((n: number) => n + 1, 0);
   // 원하는 줄에 쓰기 [새 폴더] (11/24): the no-folder line opened for a new folder writes into it; the folder made for it
   // goes again when this line ends with nothing written (the orchestrator's choice on Gemini's 21:2x check).
   const madeFolder = useRef<{ id: string; opId: string } | null>(null);
@@ -242,12 +240,6 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (store.getTask(id)) { reopen.id = id; reopen.panel = 'time'; reopen.at = Date.now(); }
     ctx.changePlace({ ...at, do_unit: 'day', do_date: day, do_time: time });
   }
-  /** 알림 for the line's time: notify_off as 자세히 sets it; on a line not saved yet it waits for the task. */
-  function setAlarm(on: boolean) {
-    const saved = store.getTask(id);
-    if (!saved || saved.deleted_at) { notifyOff.current = !on; redraw(); return; }
-    void store.commitOps([{ kind: 'task.set', group: 'notify', id, opId: newOpId(), at: Date.now(), base: saved.seq, value: { notify_off: !on } }]).catch(() => {});
-  }
   useEffect(() => {
     if (sweptStores.has(store)) return;
     sweptStores.add(store);
@@ -356,7 +348,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       return true;
     },
     afterEnd() {
-      const kind = pendingKind(), off = notifyOff.current, made = madeFolder.current;
+      const kind = pendingKind(), made = madeFolder.current;
       madeFolder.current = null;
       // The folder made for this line goes again when no task is in it as the line ends (even when the line left it and
       // something was written outside): taken back by its own undo when it can be (Gemini review P2-7).
@@ -366,12 +358,6 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         void (made.opId && store.canUndoCommand(target) ? store.undo(target) : store.deleteFolder(made.id, false)).catch(() => {});
       }
       reset(); noteMemoLine(id, null);
-      notifyOff.current = null;
-      if (off !== null) {
-        const saved = store.getTask(id);
-        if (saved && !saved.deleted_at && saved.notify_off !== off)
-          void store.commitOps([{ kind: 'task.set', group: 'notify', id, opId: newOpId(), at: Date.now(), base: saved.seq, value: { notify_off: off } }]).catch(() => {});
-      }
       if (!kind || kind.k === 'memo') return;
       const saved = store.getTask(id);
       try {
@@ -508,8 +494,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       const freeDay = p.do_unit === 'day' && p.do_date ? p.do_date : today;
       sheet = <TimePanel value={p.do_unit === 'day' ? p.do_time ?? null : null} onToday={(p.do_unit === 'day' ? p.do_date : today) === today}
         nowMinutes={now.getHours() * 60 + now.getMinutes()} choose={pickTime}
-        free={{ store, day: freeDay, today, minutes: blockDurationMinutes(readTaskDuration(saved?.own_values ?? null)), selfKey: saved ? id : null }}
-        alarmOn={!(saved ? saved.notify_off : notifyOff.current ?? false)} setAlarm={setAlarm} />;
+        free={{ store, day: freeDay, today, minutes: blockDurationMinutes(readTaskDuration(saved?.own_values ?? null)), selfKey: saved ? id : null }} />;
     }
     label = '날짜 고르기';
     if (panel === 'date-sheet') sheet = <>

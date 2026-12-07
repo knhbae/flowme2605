@@ -69,7 +69,11 @@ import {
   clearStagedDetailOp, createDetailAutosave, DETAIL_AUTOSAVE_MS, releaseInFlightDetailOp,
   stageDetailOp, subscribePageHideFlush, type DetailAutosave, type DetailAutosaveFlushReason,
 } from './detail-autosave';
-import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
+import { OPEN_NOTIFY_EVENT, openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
+// 시각 알림 1단계 (12/7): the 알림 line says when this task's push rings, or why it does not.
+import { ALARM_ONCE_WRITE, alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
+import { notificationPreferences } from '../../../../lib/flow/task-unit/compute/notification-plan';
+import { readDeviceNote } from '../settings/alarm-device';
 import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';
@@ -108,8 +112,7 @@ type RepeatForwardSnapshot = {
 
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
-/** 12/1 감사 6절 2: a task's 알림 is kept, but timed notices are not sent yet (only the morning summary is). */
-const NOTIFY_LATER = ' · 준비 중';
+const openNotifySettings = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_NOTIFY_EVENT)); };
 
 /** 자세히 한 뼈대: a row label with its grey icon at the left. */
 function Lab({ icon, text }: { icon?: DetailIconName; text: string }) {
@@ -476,6 +479,8 @@ export function TaskDetail(props: TaskDetailProps) {
   const [firstMemo, setFirstMemo] = useState('');
   const firstMemoRef = useRef('');
   const [firstAsk, setFirstAsk] = useState(false);
+  // 시각 알림 1단계: this device as the 알림 settings last saw it (no request while 자세히 is open).
+  const [alarmDevice] = useState(() => readDeviceNote(store.owner ?? ''));
   const [occMemoDraft, setOccMemoDraft] = useState<string | null>(null);
   const saveOccMemoRef = useRef<(text: string, flushStore: boolean) => void>(() => {});
   const chooseFirstMemoRef = useRef<(to: 'all' | 'once', flushStore: boolean) => void>(() => {});
@@ -720,6 +725,27 @@ export function TaskDetail(props: TaskDetailProps) {
     if (!now || store.readOnly) return;
     saveTaskOp({ kind: 'task.set', group: 'notify', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { notify_off } });
   };
+  // 시각 알림 1단계 (12/7): '이번 차례만 알리지 않기' is the round's own value (occ.put value.notify_off); the time and
+  // everything else of the round stay as they are. The series' switch below is the repeat's own, saved with the repeat.
+  const setOnceNotify = (off: boolean) => {
+    if (!occOwner || occDisabled || !ALARM_ONCE_WRITE) return;
+    const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === effectiveDay);
+    let op: TuOp;
+    try { op = buildOccurrenceEditOp(occOwner, effectiveDay, { notify_off: off }, cur); }
+    catch { setError('저장하지 못했습니다. 다시 시도해 주세요.'); return; }
+    saveTaskOp(op, false, true);
+  };
+  const alarmPrefs = notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
+  const liveOcc = occurrence && !occurrence.deleted_at ? occurrence : undefined;
+  const taskAlarm: AlarmLine | null = !isRepeat && taskRow ? alarmLine({
+    day: taskRow.do_date ?? today, time: taskRow.do_unit === 'day' && taskRow.do_date ? taskRow.do_time : null,
+    finished: taskRow.status === 'done' ? 'done' : null, itemOff: taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
+  }) : null;
+  const roundAlarm: AlarmLine | null = isRepeat && occOwner && ALARM_ONCE_WRITE && occUnit === 'day' ? alarmLine({
+    day: effectiveDay, time: liveOcc ? liveOcc.time : occOwner.time, round: true, seriesOff: occOwner.notify_off,
+    finished: liveOcc?.status === 'done' ? 'done' : liveOcc?.status === 'skipped' ? 'skipped' : null,
+    itemOff: liveOcc?.ext.notify_off === true, prefs: alarmPrefs, device: alarmDevice,
+  }) : null;
 
   const commitTaskTitle = async (raw: string, reason: DetailAutosaveFlushReason = 'blur') => {
     const now = store.getTask(taskId);
@@ -1274,6 +1300,21 @@ export function TaskDetail(props: TaskDetailProps) {
   const label = (text: string, icon: DetailIconName, key = text) => (
     <span className={v4.dl + ' ' + dd.lab} data-v4-detail-label={key}><Lab icon={icon} text={text} /></span>
   );
+  // 시각 알림 1단계 (mockup v2 3장): '13:50에 알려 줘요 (10분 전)' with its switch, or why it does not ring (· 설정 ›).
+  const alarmRow = (line: AlarmLine, key: string, name: string, disabled: boolean, flip: () => void) => (
+    <div className={v4.drow} data-v4-detail-row={key} data-v4-alarm={line.toggle}>
+      {label('알림', 'bell')}
+      <span className={v4.dval + (line.toggle === 'on' ? '' : ' ' + v4.dmute)}>
+        {line.text}
+        {line.link && <> · <button type="button" className={dd.alarmLink} data-v4-alarm-settings="" onClick={openNotifySettings}>설정 ›</button></>}
+        {line.sub && <span className={dd.alarmSub}>{line.sub}</span>}
+      </span>
+      {line.toggle !== 'none' && (
+        <button type="button" role="switch" className={v4.dtg} aria-label={name} aria-checked={line.toggle === 'on'}
+          disabled={disabled || line.toggle === 'disabled'} onClick={flip}><i /></button>
+      )}
+    </div>
+  );
   const extraRow = (key: string) => (
     <ExtraRow
       key={key}
@@ -1814,25 +1855,18 @@ export function TaskDetail(props: TaskDetailProps) {
             </div>
           </>
         )}
-        {/* 알림 shows only for timed work (12/1 감사: kept, sent later). */}
-        {timed && (
-          <div className={v4.drow} data-v4-detail-row="notify">
-            {label('알림', 'bell')}
-            {isRepeat ? (
-              <>
-                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{(notifyOff ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
-                <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
-                  disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
-              </>
-            ) : (
-              <>
-                <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{(taskRow!.notify_off ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
-                <button type="button" role="switch" className={v4.dtg} aria-checked={!taskRow!.notify_off} aria-label="알림"
-                  disabled={store.readOnly} onClick={() => setNotify(!taskRow!.notify_off)}><i /></button>
-              </>
-            )}
-          </div>
-        )}
+        {/* 알림 shows only for timed work. 시각 알림 1단계 (12/7): it says when the push rings, or why it does not. */}
+        {timed && (isRepeat ? (
+          <>
+            {roundAlarm && alarmRow(roundAlarm, 'notify', '이번 차례 알림', occDisabled, () => setOnceNotify(roundAlarm.toggle === 'on'))}
+            <div className={v4.drow} data-v4-detail-row={roundAlarm ? 'notify-all' : 'notify'}>
+              {label(roundAlarm ? '모든 차례' : '알림', 'bell', roundAlarm ? '모든 차례 알림' : '알림')}
+              <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '알리지 않아요' : '알려 줘요'}</span>
+              <button type="button" role="switch" className={v4.dtg} aria-label="모든 차례 알림" aria-checked={!notifyOff}
+                disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
+            </div>
+          </>
+        ) : taskAlarm && alarmRow(taskAlarm, 'notify', '이 할 일 알림', store.readOnly, () => setNotify(taskAlarm.toggle === 'on')))}
         {pasteOffer && !linksReadOnly && shownLinks.length < LINK_LIMITS.count && (
           <button type="button" className={dd.addMemo} data-v4-link-from-memo="" onMouseDown={e => e.preventDefault()}
             onClick={() => { const url = pasteOffer; setPasteOffer(null); changeLinks([...shownLinks, { url }]); }}>링크 항목에 넣기</button>

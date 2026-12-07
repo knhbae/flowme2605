@@ -221,9 +221,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   useEffect(()=>{
     if(!readyPreview)return;
     const controller=new AbortController();
-    void reconcileDevice(pushRequest,controller.signal).catch(()=>undefined);
+    void reconcileDevice(pushRequest,controller.signal,owner??undefined).catch(()=>undefined);
     return ()=>controller.abort();
-  },[readyPreview,pushRequest]);
+  },[readyPreview,pushRequest,owner]);
   const flowRequest=useCallback<FlowTransport>(async(body,signal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
     const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);

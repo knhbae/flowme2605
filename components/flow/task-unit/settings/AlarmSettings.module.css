@@ -1,0 +1,25 @@
+/* 시각 알림 1단계 (12/7, 시안 alarm-mockup-v2 1·2·5장): 나 → 알림 for preview accounts. Lazy with NotificationSettings. */
+.box { display: grid; gap: 4px; }
+.row { display: flex; align-items: center; gap: 8px; min-height: 46px; }
+.name { flex: 1; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+.change { min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--v4-ink2, inherit); font: inherit; }
+.sub, .cap { margin: 0; font-size: 13px; line-height: 18px; color: var(--v4-ink3, inherit); }
+.sub { margin-top: -6px; padding-bottom: 6px; }
+.group { display: grid; gap: 4px; min-width: 0; }
+.group:disabled { opacity: .55; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 8px; }
+.chips > button { min-height: 44px; padding: 0 14px; border: 1px solid var(--v4-line, #c8c8cc); border-radius: 22px; background: var(--v4-pill, transparent); color: var(--v4-ink, inherit); font: inherit; }
+.chips > button[aria-pressed="true"] { border-color: var(--v4-sel-line, currentColor); background: var(--v4-accbg, transparent); font-weight: 600; }
+.chips > button:disabled { color: var(--v4-ink-off, GrayText); }
+.pick { display: grid; gap: 6px; padding: 8px 0; border-top: 1px solid var(--v4-line, #c8c8cc); }
+.apply, .test, .consent > button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--v4-acc, ButtonFace); color: var(--v4-onacc, ButtonText); font: inherit; font-weight: 600; }
+.apply { justify-self: end; }
+.apply:disabled, .test:disabled { opacity: .45; }
+.later .name { color: var(--v4-ink3, GrayText); }
+.consent { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v4-tint, transparent); }
+.consent > p { margin: 0; font-size: 14px; line-height: 20px; }
+.consent > button { justify-self: start; }
+.test { margin-top: 8px; }
+.note { margin: 0; font-size: 14px; line-height: 20px; }
+.privacy { margin: 4px 0 0; font-size: 12px; line-height: 17px; color: var(--v4-ink3, inherit); }

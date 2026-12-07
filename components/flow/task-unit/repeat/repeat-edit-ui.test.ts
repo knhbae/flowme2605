@@ -271,7 +271,8 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '회차마다 보여요',
     '비 오면 실내 자전거.',
     '>알림<',
-    '켜짐',
+    // 시각 알림 1단계: this round's line, then the series' own switch (모든 차례 · 알려 줘요).
+    '알려 줘요',
     '+ 목표 / 기록 종류',
     '+ 장소',
     '+ 비용',
@@ -314,7 +315,7 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '회차마다 보여요',
     '비 오면 실내 자전거.',
     '>알림<',
-    '켜짐',
+    '알려 줘요',
     'data-v4-unsupported="place"',
     '>장소<',
     'data-v4-unsupported="cost"',

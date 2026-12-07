@@ -301,6 +301,8 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '모든 회차',
     '이번만',
     '알림',
+    // 시각 알림 1단계: the round's 알림 line, then the series' own switch.
+    '모든 차례 알림',
     '지우기',
   ]);
   assert.ok(!repeatHtml.includes('아직 지원하지 않아요'), 'default Step B removes unsupported note');
@@ -326,6 +328,7 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '모든 회차',
     '이번만',
     '알림',
+    '모든 차례 알림',
     '장소',
     '비용',
     '준비물',
