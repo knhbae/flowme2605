@@ -7,10 +7,12 @@
 //   change refuses the whole save, so no round is made twice.
 // - 이정표 deleted (규칙 8): with no date its series stay ('기준 날이 지워졌어요 · 날짜 정하기 ›', anchorPickOps brings it back);
 //   with a date the placed repeats stay as ordinary repeats and the series go to the trash in the 이정표's delete batch, so
-//   되돌리기 or the trash bring them back bound. Renamed → the name copy follows (4-2).
-// - folder deleted with its tasks or restored → its series go and come back in that batch (3-4).
-// - a projection the user deletes or restores takes its series along; '이후 바꾸기' keeps the series on the new repeat with its
-//   content (4-2), unless it moves the start or the folder: then the series goes and an ordinary repeat stays (규칙 9).
+//   되돌리기 or the trash bring them back bound (only into a live folder, r4 rule 3). Renamed → the name copy follows (4-2).
+// - r4 rule 3 (Codex r3 P0-04, P1-10): a folder holding a live series is not deleted until its series are turned off
+//   ('series-folder'; the server refuses it too), so a folder delete and its undo never carry a series op.
+// - a projection the user deletes or restores takes its series along (back only while its folder and 이정표 are live);
+//   '이후 바꾸기' keeps the series on the new repeat with its content (4-2), unless it moves the start or the folder: then the
+//   series goes and an ordinary repeat stays (규칙 9).
 // A series whose projection the user stopped (그만하기) is over: the rule leaves it.
 import { addDays, daysBetween, periodEnd } from './dates';
 import { countedWhen } from './linked-dates';
@@ -49,7 +51,7 @@ const later = (a: string, b: string) => (a > b ? a : b);
  * runs its weeks) that fall on `from` or after, from the front, at most (end_count − done). An end counted from the date
  * places every round from `from` to that end. The stored rule is never shortened: a later date brings every round back.
  * 규칙 5: a rule counted from the day a round was finished has no missed rounds: a past start begins on `from`.
- * from: today, or the day after the last record of the repeat being replaced when that is later (규칙 6).
+ * from: the cut (cutDay, r4 rule 8): today, or tomorrow when today holds a record on the series' repeats.
  * done: rounds already done or skipped on this series' repeats.
  */
 export function seriesPlacement(s: Def, anchorDate: string | null, from: string, done = 0): SeriesPlacement {
@@ -99,29 +101,23 @@ export function seriesRepeatDraft(s: Pick<TuAnchorSeriesDraft, 'definition' | 'f
 export type SeriesRecords = {
   /** The last day this repeat holds a live round row, record note or time block on; null when none. */
   last: string | null;
-  /**
-   * The last day a round was done, skipped or taken out as its own task; null when none. Rounds start again after it (규칙 6);
-   * a memo or a time block alone keeps its record but not its open rounds (Codex r1 FIX 7).
-   */
-  bound?: string | null;
   /** Its rounds done or skipped (규칙 2: 이미 끝냈거나 건너뛴 횟수); a round taken out as a task is not done. */
   done: number;
-  /** Every day it holds a live round row, record note or time block on (r3 rule 6: a stop keeps the one today). */
+  /** Every day it holds a live round row, record note or time block on (r4 rule 8: a record today keeps today, cutDay). */
   days?: readonly string[];
 };
 /** What a repeat holds (SeriesRecords), read from its round rows and the record notes and time blocks on it. */
 export function seriesRecords(repeatId: string, occurrences: readonly TuOccurrence[],
   notes: readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[]): Required<SeriesRecords> {
-  let last: string | null = null, bound: string | null = null, done = 0;
+  let last: string | null = null, done = 0;
   const days = new Set<string>();
   for (const o of occurrences) if (o.repeat_id === repeatId && !o.deleted_at) {
     days.add(o.day);
-    if (o.status !== 'open' && (!bound || o.day > bound)) bound = o.day;
     if (o.status === 'done' || o.status === 'skipped') done++;
   }
   for (const r of notes) if (r.target_type === 'repeat' && r.target_id === repeatId && !r.deleted_at) days.add(r.day);
   for (const d of days) if (!last || d > last) last = d;
-  return { last, bound, done, days: [...days].sort() };
+  return { last, done, days: [...days].sort() };
 }
 /** What the rule reads, from the store (or its memory rows): the same reads for a commit and for the folder screen. */
 export type SeriesSource = {
@@ -132,7 +128,7 @@ export type SeriesSource = {
 export const seriesRuleData = (src: SeriesSource): SeriesRuleData => ({
   series: src.getAnchorSeries?.() ?? [], getTask: id => src.getTask(id), getRepeat: id => src.getRepeats().find(r => r.id === id),
   records: id => seriesRecords(id, src.getOccurrences(), [...src.getRecordNotes(), ...(src.getTimeBlocks?.() ?? [])]),
-  folderBatch: id => src.getFolders().find(f => f.id === id)?.delete_batch ?? null,
+  folderLive: id => src.getFolders().some(f => f.id === id && !f.deleted_at),
   ...(src.getTasks ? { tasks: src.getTasks } : {}),
 });
 export type SeriesRuleData = {
@@ -140,8 +136,8 @@ export type SeriesRuleData = {
   series: readonly TuAnchorSeries[];
   getRepeat(id: string): TuRepeat | undefined;
   records(repeatId: string): SeriesRecords;
-  /** A deleted folder's batch (folder.restore without one). */
-  folderBatch?(id: string): string | null;
+  /** The folder is there and not in the trash (r4 rule 3: a series comes back only into a live folder). Default: live. */
+  folderLive?(id: string): boolean;
   /** Every task (날짜 정하기 points the tasks counting from a remade 이정표 at it). */
   tasks?(): readonly TuTask[];
 };
@@ -152,26 +148,16 @@ const liveProjection = (s: TuAnchorSeries, data: SeriesRuleData) => {
   return p && !p.deleted_at ? p : undefined;
 };
 /**
- * Where the series' rounds may start again: today, or the day after its last round done, skipped or taken out (규칙 6), on
- * the repeat showing it now or one that showed it before (a round done ahead on a stopped one keeps its day, r3 rule 6).
+ * r4 rule 8 (Codex r3 P1-12): the one day a series' repeat stops on and its next placement starts on. Today, or tomorrow when
+ * today holds a record on any of its repeats (today stays on the old one). Every open round from it on goes to the new
+ * placement: a round done ahead never takes the open ones before it away (it counts in seriesDone).
  */
-const boundaryOf = (s: Pick<TuAnchorSeries, 'ext'>, p: TuRepeat | undefined, data: SeriesRuleData, today: string): string => {
-  let from = today;
-  for (const id of new Set([...seriesPast(s), ...(p ? [p.id] : [])])) {
-    const rec = data.records(id), last = rec.bound === undefined ? rec.last : rec.bound;
-    if (last && addDays(last, 1) > from) from = addDays(last, 1);
-  }
-  return from;
-};
+const cutDay = (s: Pick<TuAnchorSeries, 'ext'>, p: TuRepeat | undefined, data: SeriesRuleData, today: string): string =>
+  [...seriesPast(s), ...(p ? [p.id] : [])].some(id => data.records(id).days?.includes(today)) ? addDays(today, 1) : today;
 /** ext without the done count an earlier placement read (only the placement that writes it carries one). */
 const noDone = (ext: TuAnchorSeriesDraft['ext']): TuAnchorSeriesDraft['ext'] => {
   const { done: _done, ...rest } = ext;
   return rest;
-};
-type Detached = { id: string; batch: string };
-const detachedOf = (s: TuAnchorSeries): Detached | null => {
-  const d = s.ext.detachedFolder;
-  return d && typeof d === 'object' && !Array.isArray(d) && typeof d.id === 'string' && typeof d.batch === 'string' ? { id: d.id, batch: d.batch } : null;
 };
 /** Rounds done or skipped on the series' repeats, the one showing now and the ones before. */
 export function seriesDone(s: Pick<TuAnchorSeries, 'projection_id' | 'ext'>, data: Pick<SeriesRuleData, 'records'>): number {
@@ -182,21 +168,19 @@ export function seriesDone(s: Pick<TuAnchorSeries, 'projection_id' | 'ext'>, dat
 }
 /** The series' placement for this date, as the rule would place it now (the notice and the folder row use it). */
 export function seriesPlacementNow(s: TuAnchorSeries, anchorDate: string | null, data: SeriesRuleData, today: string): SeriesPlacement {
-  return seriesPlacement(s, anchorDate, boundaryOf(s, liveProjection(s, data), data, today), seriesDone(s, data));
+  return seriesPlacement(s, anchorDate, cutDay(s, liveProjection(s, data), data, today), seriesDone(s, data));
 }
 
 /**
- * The ops that take a projection away (a date cleared or changed, 규칙 6·7; r3 rule 6, Codex r2 #7): deleted when it holds
- * no record; else stopped so that no round it has not done is left from today on (from its start at the earliest, and after
- * today when today holds a record). Every record stays on the row it was written on: the ones before today still show, a
- * round done ahead keeps its row and its count (seriesDone), and the next placement starts after it (boundaryOf).
+ * The ops that take a projection away (a date cleared or changed, 규칙 6·7): deleted when it holds no record; else stopped on
+ * the cut (cutDay, r4 rule 8; from its start at the earliest). Every record stays on the row it was written on: the ones
+ * before the cut still show, and a round done ahead keeps its row and its count (seriesDone).
  */
-function dropOps(p: TuRepeat | undefined, data: SeriesRuleData, today: string, at: number): TuOp[] {
+function dropOps(p: TuRepeat | undefined, cut: string, data: SeriesRuleData, at: number): TuOp[] {
   if (!p) return [];
   const head = { id: p.id, at, opId: newOpId() };
-  const rec = data.records(p.id);
-  if (rec.last === null) return [{ ...head, kind: 'repeat.delete', base: p.seq, deleteBatch: SERIES_BATCH_PREFIX + newCmdId() }];
-  const day = later(rec.days?.includes(today) ? addDays(today, 1) : today, p.start_date);
+  if (data.records(p.id).last === null) return [{ ...head, kind: 'repeat.delete', base: p.seq, deleteBatch: SERIES_BATCH_PREFIX + newCmdId() }];
+  const day = later(cut, p.start_date);
   if (p.stopped_on && p.stopped_on <= day || p.ends.kind === 'until' && p.ends.date < day) return [];
   return [{ ...head, kind: 'repeat.stop', base: p.seq, day }];
 }
@@ -205,10 +189,13 @@ const putOp = (s: TuAnchorSeries, change: Partial<TuAnchorSeriesDraft>, at: numb
 const withPast = (s: TuAnchorSeries, ext: TuAnchorSeriesDraft['ext'], add: string) =>
   ({ ...ext, past: [...seriesPast(s).filter(id => id !== add), add] });
 
-/** The projection placed again for these days (or taken away with none), and the series pointing at it. */
-function reproject(s: TuAnchorSeries, live: TuRepeat | undefined, at: SeriesSchedule | null, change: Partial<TuAnchorSeriesDraft>,
+/** The projection placed again for these days (or taken away with none) from the cut, and the series pointing at it. */
+function reproject(s: TuAnchorSeries, live: TuRepeat | undefined, anchorDate: string | null, change: Partial<TuAnchorSeriesDraft>,
   data: SeriesRuleData, today: string, now: number): TuOp[] {
-  const ops = dropOps(live, data, today, now);
+  const cut = cutDay(s, live, data, today);
+  const { at } = seriesPlacement(s, anchorDate, cut, seriesDone(s, data));
+  if (live && at && live.start_date === at.start_date && same(live.ends, at.ends) || !live && !at) return [putOp(s, change, now)];
+  const ops = dropOps(live, cut, data, now);
   let projection: string | null = null;
   if (at) {
     projection = newRepeatId();
@@ -248,17 +235,23 @@ const dateOf = (t: Pick<TuTask, 'do_unit' | 'do_date'> | undefined) => (t && t.d
 export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, today: string, now = Date.now()): TuOp[] {
   if (!data.series.length) return [];
   const moves = new Map<string, string | null>(), deletes = new Map<string, string>(), restores = new Set<string>();
-  const titles = new Map<string, string>(), folderDeletes = new Map<string, string>(), folderRestores = new Map<string, string>();
-  const folderDetaches = new Map<string, string>();
+  const titles = new Map<string, string>();
   const mentioned = new Set(planned.filter(isSeriesOp).map(op => op.id));
+  const off = new Set(planned.flatMap(op => (op.kind === 'series.delete' ? [op.id] : [])));
   for (const op of planned) {
     if (op.kind === 'task.move') moves.set(op.id, op.to.do_unit === 'none' ? null : op.to.do_date ?? null);
     else if (op.kind === 'task.delete') deletes.set(op.id, op.deleteBatch);
     else if (op.kind === 'task.restore') restores.add(op.id);
     else if (op.kind === 'task.set' && op.group === 'title') titles.set(op.id, op.value.title);
-    else if (op.kind === 'folder.delete') (op.withTasks ? folderDeletes : folderDetaches).set(op.id, op.deleteBatch);
-    else if (op.kind === 'folder.restore') { const b = op.deleteBatch ?? data.folderBatch?.(op.id); if (b) folderRestores.set(op.id, b); }
+    // r4 rule 3: '이 폴더에 날짜 규칙 N개가 있어요 · 규칙 먼저 끄기' (no series leaves a folder on its own).
+    else if (op.kind === 'folder.delete' && data.series.some(s => !s.deleted_at && s.folder_id === op.id && !off.has(s.id)))
+      throw new RangeError('series-folder');
   }
+  // r4 rule 3: a series comes back only into a live folder, counting from a live 이정표 (or one this command brings back).
+  const into = (s: TuAnchorSeries) => {
+    const a = s.anchor_task_id ? data.getTask(s.anchor_task_id) : undefined;
+    return (!s.folder_id || data.folderLive?.(s.folder_id) !== false) && (!s.anchor_task_id || !!a && (!a.deleted_at || restores.has(a.id)));
+  };
   const out: TuOp[] = [];
   const done = new Set<string>();
   const head = (s: TuAnchorSeries) => ({ id: s.id, at: now, opId: newOpId() });
@@ -269,7 +262,7 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
       if (s) { done.add(s.id); out.push({ ...head(s), kind: 'series.delete', base: s.seq, deleteBatch: op.deleteBatch }); }
     } else if (op.kind === 'repeat.restore') {
       const s = byProjection(op.id, true);
-      if (s?.delete_batch) { done.add(s.id); out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch }); }
+      if (s?.delete_batch && into(s)) { done.add(s.id); out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch }); }
     } else if (op.kind === 'repeat.split') {
       const s = byProjection(op.id, false);
       if (!s) continue;
@@ -289,36 +282,18 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
     const a = s.anchor_task_id;
     if (s.deleted_at) {
       const anchor = a ? data.getTask(a) : undefined;
-      const back = a && restores.has(a) && anchor?.deleted_at && anchor.delete_batch === s.delete_batch ||
-        s.folder_id && folderRestores.get(s.folder_id) === s.delete_batch;
-      if (back && s.delete_batch) out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch });
+      if (a && s.delete_batch && restores.has(a) && anchor?.deleted_at && anchor.delete_batch === s.delete_batch && into(s))
+        out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch });
       continue;
     }
-    if (s.folder_id && folderDeletes.has(s.folder_id)) {
-      out.push({ ...head(s), kind: 'series.delete', base: s.seq, deleteBatch: folderDeletes.get(s.folder_id)! });
-      continue;
-    }
-    // '할 일은 폴더 없이 남기기' (Codex r1 FIX 3): the series leaves the folder with its tasks (the trash emptied later must not
-    // take it along) and goes back with them when that folder is restored in the same batch (model/folders detachedFolder).
-    const change: Partial<TuAnchorSeriesDraft> = {};
-    const detached = detachedOf(s);
-    if (s.folder_id && folderDetaches.has(s.folder_id)) {
-      change.folder_id = null;
-      change.ext = { ...s.ext, detachedFolder: { id: s.folder_id, batch: folderDetaches.get(s.folder_id)! } };
-    } else if (!s.folder_id && detached && folderRestores.get(detached.id) === detached.batch) {
-      const { detachedFolder: _d, ...ext } = s.ext;
-      change.folder_id = detached.id;
-      change.ext = ext;
-    }
-    const putChange = () => { if (Object.keys(change).length) out.push(putOp(s, change, now)); };
-    if (!a) { putChange(); continue; }
+    if (!a) continue;
     const anchor = data.getTask(a);
     if (deletes.has(a)) {
       // 규칙 8: with a date the placed repeats stay and the series goes with the 이정표; with none it stays and waits.
       if (dateOf(anchor)) out.push({ ...head(s), kind: 'series.delete', base: s.seq, deleteBatch: deletes.get(a)! });
-      else putChange();
       continue;
     }
+    const change: Partial<TuAnchorSeriesDraft> = {};
     if (titles.has(a) && titles.get(a) !== s.anchor_title) change.anchor_title = titles.get(a)!;
     if (!moves.has(a) || moves.get(a) === dateOf(anchor) && !anchor?.deleted_at) {
       if (Object.keys(change).length) out.push(putOp(s, change, now));
@@ -330,12 +305,7 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
       out.push(putOp(s, change, now));
       continue;
     }
-    const { at } = seriesPlacement(s, moves.get(a) ?? null, boundaryOf(s, live, data, today), seriesDone(s, data));
-    if (live && at && live.start_date === at.start_date && same(live.ends, at.ends) || !live && !at) {
-      out.push(putOp(s, change, now));
-      continue;
-    }
-    out.push(...reproject(s, live, at, change, data, today, now));
+    out.push(...reproject(s, live, moves.get(a) ?? null, change, data, today, now));
   }
   return out;
 }
@@ -360,11 +330,7 @@ export function anchorPickOps(anchorId: string, day: string, data: SeriesRuleDat
     { ...head(id), kind: 'task.put', row: { title: bound[0].anchor_title, folder_id: bound[0].folder_id, do_unit: 'day', do_date: day, do_time: null, sort_key: 'a0' } },
     { ...head(id), kind: 'task.set', group: 'extra', base: 0, value: { own_values: { milestone: true } } } as TuOp,
   ];
-  for (const s of bound) {
-    const live = liveProjection(s, data);
-    const { at } = seriesPlacement(s, day, boundaryOf(s, live, data, today), seriesDone(s, data));
-    ops.push(...reproject(s, live, at, { anchor_task_id: id }, data, today, now));
-  }
+  for (const s of bound) ops.push(...reproject(s, liveProjection(s, data), day, { anchor_task_id: id }, data, today, now));
   // The tasks that counted from the 이정표 (their links kept while it waited, compute/linked-dates detachFromOps) count from
   // the new one and get their dates from it (Codex r1 FIX 15); the link rule moves the tasks under them.
   const folder = bound[0].folder_id ?? null;

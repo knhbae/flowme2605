@@ -161,8 +161,8 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
       {preview.shifted.filter(l=>l.clamped).map(l=><p key={l.id}>‘{l.title}’은 기준일({dayLabel(item.anchor)})에서 멈춥니다.</p>)}</>}
       <p>이 폴더에서는 다음에도 같은 방법으로 옮깁니다.</p><button disabled={busy} onClick={()=>move('one')}>이 일만 옮기기</button><button disabled={busy} onClick={()=>move('all')}>같이 밀기</button></>;
   }
-  if(screen.kind==='undo')return <><h2>가져오기를 되돌릴까요?</h2><p>그대로 둔 할 일은 휴지통으로 보냅니다. 고쳤거나 끝낸 일과 직접 추가한 일은 남습니다.</p>
-    <button disabled={busy} onClick={()=>void send({kind:'import.undo',...ref}).then(r=>{if(r){say('가져오기를 되돌렸습니다. '+(r.kept??0)+'개를 남겼습니다.');close();}})}>가져오기 되돌리기</button><button onClick={run}>취소</button></>;
+  if(screen.kind==='undo')return <><h2>가져오기를 되돌릴까요?</h2><p>가져온 일을 모두 휴지통으로 보냅니다. 가져온 뒤 바뀐 게 있으면 되돌릴 수 없어요.</p>
+    <button disabled={busy} onClick={()=>void send({kind:'import.undo',...ref}).then(r=>{if(r){say('가져오기를 되돌렸습니다.');close();}})}>가져오기 되돌리기</button><button onClick={run}>취소</button></>;
   return <><h2>가져온 Flow</h2><p>{item.flow.title} · {item.flow.number}판</p><button onClick={()=>show({kind:'copy',folderId:item.folderId})}>가져온 판 보기</button>
     {item.pausedAt?<button onClick={()=>show({kind:'resume',folderId:item.folderId})}>다시 시작하기</button>:<>
       <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>{v4?(readAnchorName(globalThis.localStorage,item.id)??suggestedAnchorName(item.flow))+' 바꾸기':'기준일 바꾸기'}</button>

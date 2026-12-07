@@ -612,7 +612,6 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
         bundleMilestone: null,
         bundleMilestoneDate: null,
         outsideDependents: [],
-        sectionSeries: [],
       },
       readOnly: false,
       onConfirm: () => {},

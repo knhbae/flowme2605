@@ -14,9 +14,10 @@ import { freshOps } from './outbox';
 /** The fresh retry: new opIds, bases and values as the device holds them now (the earlier 다시 시도 rule). */
 export function freshRetryOps(s: Snapshot, ops: readonly TuOp[], now: number): TuOp[] {
   return freshOps(ops, now).map(op => {
-    // A series op keeps the seq it read (규칙 10): a retry never writes over another device's newer series.
-    if (op.kind.startsWith('series.')) return op;
-    if (op.kind === 'task.delete' || op.kind === 'folder.set' || op.kind === 'folder.delete' || isStage3(op) && 'base' in op) return { ...op, base: s.meta.cursor };
+    // r4 rule 2 (Codex r3 P0-01): a delete and a series op go again with the base they were made with (an undo's delete keeps
+    // base 0), so a retry never wins over another device's later change (a block, a newer series) that refused it first.
+    if (op.kind.startsWith('series.') || op.kind === 'task.delete' || op.kind === 'folder.delete') return op;
+    if (op.kind === 'folder.set' || isStage3(op) && 'base' in op) return { ...op, base: s.meta.cursor };
     const row = value<TuTask>(s, 'task', op.id);
     if (op.kind === 'task.set' && row) return { ...op, base: row.seq, value: groupValue(row, op.group) } as TuOp;
     if (op.kind === 'record.put') { const rec = value<TuDayRecord>(s, 'record', op.id + '|' + op.day); return { ...op, base: Math.max(row?.seq ?? 0, rec?.seq ?? 0) }; }

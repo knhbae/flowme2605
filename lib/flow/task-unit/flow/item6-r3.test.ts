@@ -1,6 +1,6 @@
 // 날짜 미정 일정 보관 r3 (Codex item6 r2 FIX, 12/7): one check per finding an r3 rule closed. The SQL ones are in
-// server/anchor-series-sql.test.ts ('r3 rule 4', 'r3 (Codex r2 precheck)', 'r3 rules 1, 2, 7 in SQL'); #2 whole-held and
-// #19 stale are also in item6-r2.test.ts (FIX 2, FIX 19). Synthetic rows only (no real account, no operations DB).
+// server/anchor-series-sql.test.ts; #2 whole-held is also in item6-r2.test.ts (FIX 2). r4 changed #1 ②, #3, #16 and #18 and
+// dropped #14 (P1-13 cut, ITEM6-REPORT r4). Synthetic rows only (no real account, no operations DB).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
@@ -18,7 +18,7 @@ import type { TuRows } from '../model/types';
 import { readBase, readChecks } from '../model/task-base';
 import { anchorPickOps, seriesRecords, type SeriesRuleData } from '../compute/anchor-series-rule';
 import { occurrencesBetween } from '../repeat/engine';
-import { planSectionRemove } from '../../../../components/flow/task-unit/v14-view';
+import { planSectionRemove, repeatStopDay } from '../../../../components/flow/task-unit/v14-view';
 
 const TODAY = '2026-12-06', CLOCK = Date.parse('2026-12-06T01:00:00Z'), STAMP = new Date(CLOCK).toISOString();
 const step = (id: string, title: string, extra: Partial<FlowStepV14> = {}): FlowStepV14 => ({ id, title, description: '', completion: '', sourceUrl: '', caution: '',
@@ -99,7 +99,7 @@ test('#1 ① (rule 1): undoing a task made here keeps it when another device put
   } finally { a.close(); }
 });
 
-test('#1 ② (rule 1): 가져오기 되돌리기 never takes a repeat another device made with 이후 바꾸기, nor its 이정표', async () => {
+test('#1 ② (r4 rule 1): 가져오기 되돌리기 after another device made a repeat with 이후 바꾸기 is refused whole', async () => {
   const { db, plan, commit } = server();
   const p = plan();
   createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated('2026-12-15'), folderName: '시험', today: TODAY }, STAMP, undefined, true);
@@ -116,11 +116,8 @@ test('#1 ② (rule 1): 가져오기 되돌리기 never takes a repeat another de
     const s = db.flowSnapshot('owner-6');
     assert.ok(s.repeats.some(r => r.id === newId && !r.deleted_at), "B's new repeat");
     const undo = plan();
-    editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, STAMP, undefined, true);
-    assert.ok(!undo.rows.repeats.some(r => r.id === newId && r.deleted_at), "B's repeat stays");
-    assert.ok(!undo.rows.tasks.some(t => t.title === '시험 날' && t.deleted_at), 'its 이정표 stays');
-    assert.ok(!(undo.rows.anchorSeries ?? []).some(x => x.projection_id === newId && x.deleted_at), 'its rule stays');
-    assert.ok(undo.rows.tasks.some(t => t.title === '수험표 챙기기' && t.deleted_at), 'what nobody touched still goes');
+    assert.throws(() => editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, STAMP, undefined, true), /changed/);
+    assert.equal(undo.rows.repeats.length + undo.rows.tasks.length + (undo.rows.anchorSeries ?? []).length, 0, 'nothing of it planned');
   } finally { b.close(); }
 });
 
@@ -151,7 +148,7 @@ test('#2, #19, r2 new P1 (rule 2): a new build with no series read yet classifie
   } finally { a.close(); }
 });
 
-test('#3 (rule 2): the server refuses a folder delete that does not carry its series; the store sends them together', async () => {
+test('#3 (r4 rule 3): the server refuses a folder delete while its rules are on; the store refuses it before sending', async () => {
   const { db, rows, apply } = server();
   const a = await device(db);
   try {
@@ -161,10 +158,11 @@ test('#3 (rule 2): the server refuses a folder delete that does not carry its se
     const bare = apply([{ kind: 'folder.delete', id: folder.id, opId: newOpId(), at: CLOCK, base: 1000, withTasks: false, deleteBatch: newCmdId() } as TuOp]);
     assert.deepEqual([bare[0].result, (bare[0] as { reason?: string }).reason], ['rejected', 'exists']);
     assert.ok(!rows().folders.find(f => f.id === folder.id)!.deleted_at);
-    await a.deleteFolder(folder.id, false);
+    await assert.rejects(a.deleteFolder(folder.id, false), /series-folder/);
+    assert.equal(a.getHeld().length, 0);
+    assert.ok(a.getFolders().some(f => f.id === folder.id && !f.deleted_at), 'nothing changed here');
     await a.flush();
-    assert.ok(rows().folders.find(f => f.id === folder.id)!.deleted_at, 'with its series it goes');
-    assert.ok(rows().anchorSeries!.every(x => !x.deleted_at && x.folder_id === null), 'the series left the folder first');
+    assert.ok(!rows().folders.find(f => f.id === folder.id)!.deleted_at, 'nothing was sent');
   } finally { a.close(); }
 });
 
@@ -200,21 +198,6 @@ test('#11 (rule 5): with series writes closed, a repeat its rule cannot place on
   assert.ok(!open.rows.tasks.some(t => t.title === '토요일 모의고사'), 'never a dateless task');
 });
 
-test('#14 (rule 5): a step whose start was left open, copied to my folder with 오늘, goes out with its start open again', async () => {
-  const d: FlowDraftV14 = { ...draft, steps: [step('s-open', '짐 정리', { when: { unit: 'none', offset: 0 }, dueOffset: 14, anchorKey: 'm1' })] };
-  const { db } = server();
-  const a = await device(db);
-  try {
-    await put(a, d, { ...dated('2026-12-10'), selected: ['s-open'], early: 'today' });
-    const t = a.getTasks().find(x => x.title === '짐 정리')!;
-    assert.ok(t.do_date, 'my copy starts on a day of mine');
-    const sent = sendOf(a).draft.steps.find(s => s.title === '짐 정리')!;
-    assert.equal(sent.when.unit, 'none', 'the next person picks their start');
-    assert.ok(!JSON.stringify(sent).includes(t.do_date!.slice(5)), 'my day is not in the link');
-    assert.equal(sent.dueOffset, 14);
-  } finally { a.close(); }
-});
-
 test('#15 (rule 8): in a folder of one-offs, an 이정표 deleted with no date keeps its followers linked; back on a day, it dates them', async () => {
   const d: FlowDraftV14 = { ...draft, steps: [draft.steps[2]] };
   const { db } = server();
@@ -231,7 +214,7 @@ test('#15 (rule 8): in a folder of one-offs, an 이정표 deleted with no date k
   } finally { a.close(); }
 });
 
-test('#16 (rule 8): 묶음 빼기 takes the 묶음\'s series and the repeat a placed one shows', async () => {
+test('#16 (r4 rule 9, P1-15 cut): a repeat placed from a rule is in no 묶음, so 묶음 빼기 leaves it and its rule; deleting it takes the rule', async () => {
   const d: FlowDraftV14 = { ...draft, sections: [{ key: 'sec-1', label: '아침', anchorKey: null }],
     steps: draft.steps.map(s => (s.id === 'step-1' ? { ...s, sectionKey: 'sec-1' } : s)) };
   const { db } = server();
@@ -241,18 +224,12 @@ test('#16 (rule 8): 묶음 빼기 takes the 묶음\'s series and the repeat a pl
     await a.commitOps([move(a, ms, '2026-12-15')]);
     const folder = a.getFolders().find(f => f.title === '시험')!;
     const words = liveRepeats(a).find(r => r.title === '단어 외우기')!;
-    const series = liveSeries(a).filter(x => x.folder_id === folder.id);
     const plan = planSectionRemove(a.getTasks().filter(t => t.folder_id === folder.id), a.getRepeats().filter(r => r.folder_id === folder.id),
-      a.getOccurrences(), '아침', undefined, series);
-    assert.deepEqual(plan.openFlowRepeats.map(r => r.id), [words.id], 'the repeat it shows is in the 묶음');
-    assert.deepEqual(plan.sectionSeries.map(x => x.id), series.filter(x => x.projection_id === words.id).map(x => x.id), 'its series');
-    // what FolderV2Detail executeSectionRemove writes for them
-    const batch = newCmdId();
-    await a.commitOps([
-      ...plan.openFlowRepeats.map(r => ({ kind: 'repeat.delete', id: r.id, opId: newOpId(), at: CLOCK, base: r.seq, deleteBatch: batch }) as TuOp),
-      ...plan.sectionSeries.map(x => ({ kind: 'series.delete', id: x.id, opId: newOpId(), at: CLOCK, base: x.seq, deleteBatch: batch }) as TuOp),
-    ]);
-    assert.ok(!liveRepeats(a).some(r => r.title === '단어 외우기'));
+      a.getOccurrences(), '아침');
+    assert.deepEqual(plan.openFlowRepeats, [], 'not in the 묶음');
+    assert.equal(repeatStopDay(words, a.getOccurrences(), [], TODAY), null, 'no record: a delete');
+    await a.commitOps([{ kind: 'repeat.delete', id: words.id, opId: newOpId(), at: CLOCK, base: words.seq, deleteBatch: newCmdId() } as TuOp]);
+    assert.ok(!liveSeries(a).some(x => x.definition.title === '단어 외우기'), 'the rule went in the same command');
     assert.ok(!sendOf(a).draft.steps.some(s => s.title === '단어 외우기'), '다시 보내기 does not bring it back');
     assert.ok(sendOf(a).draft.steps.some(s => s.title === '모의고사'), 'the rest stays');
   } finally { a.close(); }
@@ -280,7 +257,7 @@ test('#17 (rule 7): one active-rule count: deleted repeats do not count, a resto
   putV14Ops({ folders: [], tasks: [], repeats: filler(5000, true) }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true });
 });
 
-test('#18 (rule 1): a series comes back only with its 이정표: one deleted apart stays down after the import is undone and restored', async () => {
+test('#18 (r4 rule 1): an 이정표 deleted apart is a change: 가져오기 되돌리기 is refused whole', async () => {
   const { db, plan, commit } = server();
   const p = plan();
   createImport(db.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
@@ -292,12 +269,7 @@ test('#18 (rule 1): a series comes back only with its 이정표: one deleted apa
     await a.commitOps([del(a, ms)]);
     await a.flush();
     const s1 = db.flowSnapshot('owner-6'), u = plan();
-    editImport(s1, u, s1.imports[0], { kind: 'import.undo', importId: s1.imports[0].id } as never, STAMP, undefined, true);
-    commit(u, 'import.undo');
-    const s2 = db.flowSnapshot('owner-6'), back = plan();
-    editImport(s2, back, s2.imports[0], { kind: 'import.restore', importId: s2.imports[0].id } as never, STAMP, undefined, true);
-    assert.ok(!back.rows.tasks.some(t => t.id === ms && !t.deleted_at), 'the 이정표 deleted apart stays in the trash');
-    assert.equal((back.rows.anchorSeries ?? []).filter(x => !x.deleted_at).length, 0, 'so its rules stay down');
-    assert.ok(s2.tasks.some(t => t.title === '수험표 챙기기' && !t.deleted_at), 'a step changed since (its no-base mark) was kept by the undo');
+    assert.throws(() => editImport(s1, u, s1.imports[0], { kind: 'import.undo', importId: s1.imports[0].id } as never, STAMP, undefined, true), /changed/);
+    assert.equal(u.rows.tasks.length + (u.rows.anchorSeries ?? []).length, 0);
   } finally { a.close(); }
 });

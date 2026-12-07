@@ -76,17 +76,28 @@ const RULE10_BEFORE = `      -- 20261207130000 (날짜 미정 일정 보관, FLO
         where q->>'kind'='task.move'
           and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
           and (t.do_unit is distinct from q#>>'{to,do_unit}' or pg_catalog.to_char(t.do_date,'YYYY-MM-DD') is distinct from q#>>'{to,do_date}')
-          and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id))
-        -- r3 rule 2 (Codex r2 #3): a folder delete takes or detaches every live series in that folder in the same command
-        -- (series.delete, or series.put out of it), or the command is refused whole.
-        or exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') q
-          join flowme_private.tu_anchor_series_v1 s on s.owner_id=actor and s.folder_id=q->>'id' and s.deleted_at is null
-          where q->>'kind'='folder.delete'
-            and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
-            and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
+          and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
+      -- r4 rule 3: the folder deletes and series restores of this command not stored before, checked after its ops.
+      series_fresh:=coalesce((select pg_catalog.jsonb_agg(q) from pg_catalog.jsonb_array_elements(command->'ops') q
+        where q->>'kind' in ('folder.delete','series.restore')
+          and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')),'[]'::jsonb);
+`;
+// r4 rule 3 (Codex r3 P0-04, P1-10): read after the command's ops, so a series op in it counts. A folder a new folder.delete
+// took still holds a live series (the app turns its rules off first: '이 폴더에 날짜 규칙 N개가 있어요 · 규칙 먼저 끄기'), or
+// a series a new series.restore brought back counts from a folder or 이정표 that is deleted or gone: the command is refused
+// whole. Mirrors seriesStranded in lib/flow/task-unit/server/memory-backend.ts.
+const STRANDED_AFTER = `      if exists(select 1 from pg_catalog.jsonb_array_elements(series_fresh) q
+          join flowme_private.tu_anchor_series_v1 s on s.owner_id=actor and s.deleted_at is null
+          where q->>'kind'='folder.delete' and s.folder_id=q->>'id'
+              and not exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=s.folder_id and f.deleted_at is null)
+            or q->>'kind'='series.restore' and s.id=q->>'id'
+              and (s.folder_id is not null and not exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=s.folder_id and f.deleted_at is null)
+                or s.anchor_task_id is not null and not exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=s.anchor_task_id and t.deleted_at is null))) then
+        raise exception using errcode='TU001',message='exists';
+      end if;
 `;
 const applyV2 = copy('tu_apply_v1', 'tu_apply_v2', body => {
-  let b = replaceOnce(body, '  phase3_compound boolean;\n', '  phase3_compound boolean;\n  series_unknown boolean;\n', 'apply declare');
+  let b = replaceOnce(body, '  phase3_compound boolean;\n', '  phase3_compound boolean;\n  series_unknown boolean;\n  series_fresh jsonb;\n', 'apply declare');
   b = replaceOnce(b, `q->>'kind' ~ '^(repeat|occ|memo|settings|stage3|trash)${B}.'`, `q->>'kind' ~ '^(repeat|occ|memo|settings|stage3|trash|series)${B}.'`, 'apply compound');
   b = replaceOnce(b, `    begin
       for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
@@ -96,7 +107,7 @@ ${RULE10_BEFORE}      for op in select item from pg_catalog.jsonb_array_elements
   b = replaceOnce(b, `      end loop;
     exception when others then`, `      end loop;
       if series_unknown then raise exception using errcode='TU001',message='exists'; end if;
-    exception when others then`, 'apply rule 10 refuse');
+${STRANDED_AFTER}    exception when others then`, 'apply rule 10 refuse');
   b = replaceOnce(b, 'outcome := flowme_private.tu_operation_internal_v1(op,', 'outcome := flowme_private.tu_operation_internal_v2(op,', 'apply operation');
   b = replaceOnce(b, 'page := flowme_private.tu_page_internal_v1(', 'page := flowme_private.tu_page_internal_v2(', 'apply page');
   return b;
@@ -462,7 +473,7 @@ const up = `-- 날짜 미정 일정 보관 (FLOW-A2-SPEC 3-1 묶음 A; 총괄 12
 -- One row = one repeat counted from an 이정표 (기준 날), kept while the 이정표 has no date and after; the repeat the screens
 -- show is an ordinary tu_repeats_v1 row (its projection) the app makes from it. Mirrors lib/flow/task-unit/model/anchor-series.ts
 -- (anchorSeriesDecision), model/wire.ts (series.put / series.delete / series.restore, anchorSeries rows) and
--- server/memory-backend.ts (seriesUnknown, flowSeriesUndo).
+-- server/memory-backend.ts (seriesUnknown, seriesStranded, flowSeriesUndo).
 -- Generated by supabase/generators/20261207130000_anchor_series.mjs from the bodies below (rerun it to rebase).
 -- Not applied by this change: the operator backs up, runs the _precheck file, applies, then runs the _verify file.
 --   tu_anchor_series_v1                     new table: RLS on, no grants (only the RPC functions reach it); a folder's hard
@@ -477,19 +488,21 @@ ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}ne
 --     and the ids holding a record note or time block (가져오기 되돌리기 keeps those)
 --   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), a task
 --     delete keeps a task another device put a time block or record note on since it was read (kept-other), and
---     휴지통 비우기 takes the series deleted 30 days ago · apply also refuses a folder delete that leaves a live series of
---     that folder out of its command
+--     휴지통 비우기 takes the series deleted 30 days ago · apply also refuses (r4 rule 3), read after the command's ops, a
+--     folder delete that leaves a live series in the deleted folder and a series restore that points at a deleted or gone
+--     folder or 이정표
 --   public.flowme_tu_{pull,apply,backup,flow_publish,flow_read}_v2   new RPCs for apps at read level 4 (read-gate seriesReadOpen)
 --   tu_account_clear_v1()                   replaced in place: tu_anchor_series_v1 in both allowlists (owner tables, FK children).
 --     Works on the base body (${clearBase}) and on the alarm bundle's (${clearAlarm}).
 -- Every v1 function stays as it is: an app below read level 4, or with FLOWME_TU_SERIES_READ off, never sees a series.
--- Order (총괄 12/7): alarm 01 → 02 → 03 → alarm verify → this → this _verify; then, in the same deploy as the app,
--- FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (an app built with ANCHOR_SERIES_WRITE=true
--- before the write switch waits with 503 series-off and resends the same batch once it opens).
--- Rollback: supabase/rollback/${NAME}.sql, only while tu_anchor_series_v1 is empty (it stops with HOLD and changes nothing
--- otherwise). Once FLOWME_TU_SERIES_WRITE is on in production it stays on (r3 rule 3, Codex r2 #4: closed, it refuses
--- every batch holding a series op, and the saves and reads queued behind that batch wait with it). To stop new series,
--- ship an app built with ANCHOR_SERIES_WRITE=false and keep every switch, MIN_READ=4 and the v2 functions (FLOW-A2-SPEC 3-4).
+-- Order (r4 rule 6, Codex r3 P0-07): this → this _verify, before or after the alarm bundle's SQL (tu_account_clear_v1 is
+-- matched on either body). Item 6 deploys no Edge function: the 8 o'clock Edge function stays as it is. Then, in the same
+-- deploy as the app: FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (a series command sent
+-- before the write switch opens waits with 503 series-off and goes again once it opens).
+-- Rollback (r4 rule 5, Codex r3 P0-06): the app rollback only (the previous build and FLOWME_TU_MIN_READ back to 3). Every
+-- series switch and the v2 functions stay; the series stay as they are (an app below read level 4 never sees them). The
+-- write switch is never closed. supabase/rollback/${NAME}.sql tears the install down only where FLOWME_TU_SERIES_WRITE was
+-- never turned on; if that is not known, it is never run.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
@@ -513,16 +526,13 @@ notify pgrst, 'reload schema';
 commit;
 `;
 
-const down = `-- Rollback of ${NAME}, only for an install that never wrote a series (FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만
--- 걷어낸다'). Order (Codex r2 #4, #8):
---   1. Read the series count (the _verify file's last line). Any row, deleted ones included: stop, do not roll back. Keep
---      FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ, FLOWME_TU_MIN_READ=4 and every v2 function, and stop new series with an
---      app built with ANCHOR_SERIES_WRITE=false (r3 rule 3: closing the write switch would hold every save queued behind a
---      series op; an app reading v1 would move its cursor past the series rows).
---   2. No row: set FLOWME_TU_SERIES_WRITE off, read the count again, then FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ
---      back to 3 and redeploy, so no app calls a v2 RPC.
---   3. Run this file. It stops (HOLD) with nothing changed if a row came in meanwhile.
--- Empty: drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
+const down = `-- Teardown of ${NAME}, only for an install where FLOWME_TU_SERIES_WRITE was never turned on (r4 rule 5, Codex r3
+-- P0-06; FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만 걷어낸다'). If it was ever on, or nobody knows, do not run this file.
+-- It is not the operational rollback: that is the app rollback alone (the previous build and FLOWME_TU_MIN_READ back to 3),
+-- with every series switch, the v2 functions and the series left as they are. The write switch is never closed.
+-- For a never-opened install: FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back to 3, redeploy so no app calls a v2
+-- RPC, then run this file. It stops (HOLD) with nothing changed if the table holds any row.
+-- It drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
 -- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, ${clearAlarm}; the base body
 -- otherwise, ${clearBase}).
 -- r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is pinned at BEGIN (under REPEATABLE READ the count could miss a first
@@ -541,7 +551,7 @@ begin
   end;
   select count(*) into n from flowme_private.tu_anchor_series_v1;
   if n>0 then
-    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Do not roll back: keep every series switch, MIN_READ=4 and the v2 functions; stop new series with an app built with ANCHOR_SERIES_WRITE=false',n;
+    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Do not tear down: roll back the app only and keep every series switch and the v2 functions',n;
   end if;
 end;
 $hold$;

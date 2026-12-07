@@ -355,8 +355,6 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   const shownRepeats = new Set(repeats.map(r => r.id));
   // A repeat stopped with 그만하기 is over, its series too (Codex r1 FIX 12): neither goes out again.
   const stoppedRepeats = new Set((input.repeats ?? []).filter(r => r && r.folder_id === folderId && !r.deleted_at && r.stopped_on).map(r => r.id));
-  /** The 묶음 a series keeps (take-v14 ext.section). */
-  const seriesSection = (x: FlowSendSeries | null) => (x && typeof x.ext?.section === 'string' && x.ext.section ? x.ext.section : null);
 
   // The Flow this folder was taken from: which rows are its steps as they were (기획 §2-1 ③, §3-2 1).
   const run = (input.imports ?? []).find(i => i && i.folderId === folderId && !i.undone) ?? null;
@@ -477,7 +475,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const o = mineOf(r.id, title, checks, seriesStep(x));
     rows.push({
       key: r.id, task: null, repeat: r, series: bound, title, sortKey: '', date: isTuDate(r.start_date) ? r.start_date : null, due: null,
-      time: clockOf(r.time), period: false, folderSection: readSection(r.own_values) ?? seriesSection(x), checks, goal: goalOf(r.goal),
+      time: clockOf(r.time), period: false, folderSection: readSection(r.own_values), checks, goal: goalOf(r.goal),
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(r.memo, r.own_values, o.from),
     });
   }
@@ -493,7 +491,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const o = mineOf(x.id, title, checks, seriesStep(x));
     rows.push({
       key: x.id, task: null, repeat: null, series: x, title, sortKey: '', date: null, due: null,
-      time: clockOf(d.time), period: false, folderSection: readSection(d.own_values) ?? seriesSection(x), checks, goal: goalOf(d.goal),
+      time: clockOf(d.time), period: false, folderSection: readSection(d.own_values), checks, goal: goalOf(d.goal),
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(d.memo, d.own_values, o.from),
     });
   }
@@ -735,9 +733,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     // whatever start the receiver picked then: their day never reaches the next person.
     if (!r && out.dueOffset !== null && gapDays(out.dueOffset) > 0) {
       const f = row.from;
-      // r3 rule 5 (Codex r2 #14): so does a calendar start of a row with no Flow step behind it (a copy into my own folder
-      // keeps no early_ok, a row made by hand looks the same): my start day never reaches the next person; they pick theirs.
-      if (f && !f.repeat && f.when?.unit === 'none' && f.dueOffset != null && gapDays(f.dueOffset) > 0 || !f && fixedStart) {
+      // r4 rule 9 (Codex r3 P1-13): a row with no Flow step behind it keeps its start day; a copy into my own folder cannot
+      // be told from a row made by hand, so its open start is not kept (ITEM6-REPORT, 뺀 범위).
+      if (f && !f.repeat && f.when?.unit === 'none' && f.dueOffset != null && gapDays(f.dueOffset) > 0) {
         out.when = { unit: 'none', offset: 0 };
         fixedStart = null;
       } else if (out.when.unit === 'none') out.when = { unit: 'day', offset: 0 };

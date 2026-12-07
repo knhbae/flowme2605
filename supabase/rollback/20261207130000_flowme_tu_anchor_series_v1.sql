@@ -1,13 +1,10 @@
--- Rollback of 20261207130000_flowme_tu_anchor_series_v1, only for an install that never wrote a series (FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만
--- 걷어낸다'). Order (Codex r2 #4, #8):
---   1. Read the series count (the _verify file's last line). Any row, deleted ones included: stop, do not roll back. Keep
---      FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ, FLOWME_TU_MIN_READ=4 and every v2 function, and stop new series with an
---      app built with ANCHOR_SERIES_WRITE=false (r3 rule 3: closing the write switch would hold every save queued behind a
---      series op; an app reading v1 would move its cursor past the series rows).
---   2. No row: set FLOWME_TU_SERIES_WRITE off, read the count again, then FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ
---      back to 3 and redeploy, so no app calls a v2 RPC.
---   3. Run this file. It stops (HOLD) with nothing changed if a row came in meanwhile.
--- Empty: drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
+-- Teardown of 20261207130000_flowme_tu_anchor_series_v1, only for an install where FLOWME_TU_SERIES_WRITE was never turned on (r4 rule 5, Codex r3
+-- P0-06; FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만 걷어낸다'). If it was ever on, or nobody knows, do not run this file.
+-- It is not the operational rollback: that is the app rollback alone (the previous build and FLOWME_TU_MIN_READ back to 3),
+-- with every series switch, the v2 functions and the series left as they are. The write switch is never closed.
+-- For a never-opened install: FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back to 3, redeploy so no app calls a v2
+-- RPC, then run this file. It stops (HOLD) with nothing changed if the table holds any row.
+-- It drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
 -- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, dc133fcfb20ccf9932efb49178136188; the base body
 -- otherwise, 2d59b4fad4cf3330c85e4b3e1646c485).
 -- r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is pinned at BEGIN (under REPEATABLE READ the count could miss a first
@@ -26,7 +23,7 @@ begin
   end;
   select count(*) into n from flowme_private.tu_anchor_series_v1;
   if n>0 then
-    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Do not roll back: keep every series switch, MIN_READ=4 and the v2 functions; stop new series with an app built with ANCHOR_SERIES_WRITE=false',n;
+    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Do not tear down: roll back the app only and keep every series switch and the v2 functions',n;
   end if;
 end;
 $hold$;

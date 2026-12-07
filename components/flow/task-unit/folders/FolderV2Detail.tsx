@@ -36,11 +36,13 @@ import {
   formatV14Day,
   formatV14ShortDay,
   hasBaseCycle,
+  linksTo,
   planMilestoneDelete,
   planMilestoneMove,
   planSectionRemove,
   readTaskChecks,
   readTaskSection,
+  repeatStopDay,
   resolveLinkedDate,
   resolvePastTaskDoneNote,
   summarizeMilestones,
@@ -1044,8 +1046,7 @@ export function FolderV2Detail({
         ? ([...new Set([...existingChecks, 'no-base'])] as typeof existingChecks)
         : existingChecks;
       const nextOwn = buildOwnValuesPatch(dep.task.own_values, {
-        base: null,
-        due_base: null,
+        ...linksTo(dep.task.own_values, milestoneId),
         checks: nextChecks.length ? nextChecks : null,
       });
       ops.push({
@@ -1085,7 +1086,7 @@ export function FolderV2Detail({
 
   async function executeSectionRemove(sectionKey: string, userChoice: 'remove' | 'keep') {
     if (store.readOnly) return;
-    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds, folderSeries);
+    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds);
     const at = Date.now();
     const deleteBatch = newBatchId();
     const ops: TuOp[] = [];
@@ -1100,8 +1101,7 @@ export function FolderV2Detail({
         ? ([...new Set([...existingChecks, 'no-base'])] as typeof existingChecks)
         : existingChecks;
       const nextOwn = buildOwnValuesPatch(dep.task.own_values, {
-        base: null,
-        due_base: null,
+        ...(plan.bundleMilestone ? linksTo(dep.task.own_values, plan.bundleMilestone.id) : {}),
         ...(keepUserIds.has(dep.task.id) ? { section: null } : {}),
         checks: nextChecks.length ? nextChecks : null,
       });
@@ -1144,13 +1144,11 @@ export function FolderV2Detail({
     for (const t of plan.openFlowTasks) {
       ops.push({ kind: 'task.delete', id: t.id, opId: newOpId(), at, base: t.seq, deleteBatch });
     }
+    // r4 rule 4 (Codex r3 P0-05): a repeat holding a record on any day (a round row or a note) is stopped, never deleted.
     for (const r of plan.openFlowRepeats) {
-      ops.push({ kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
-    }
-    // The section's series go with its Flow repeats, waiting or placed; the repeat a series shows is among those
-    // (planSectionRemove; r3 rule 8, Codex r1 FIX 16, r2 #16).
-    for (const sr of plan.sectionSeries) {
-      ops.push({ kind: 'series.delete', id: sr.id, opId: newOpId(), at, base: sr.seq, deleteBatch });
+      const stop = repeatStopDay(r, occurrences, recordNotes, today);
+      ops.push(stop ? { kind: 'repeat.stop', id: r.id, opId: newOpId(), at, base: r.seq, day: stop }
+        : { kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
     }
 
     // 4. Handle user-added open tasks
@@ -1363,7 +1361,7 @@ export function FolderV2Detail({
   const activeMenuMs = msMenuId ? milestones.find(m => m.milestone.id === msMenuId) ?? null : null;
   const activeDeletePlan = msDeleteId ? planMilestoneDelete(folderTasks, msDeleteId) : null;
   const activeRemovePlan = removingSectionKey
-    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds, folderSeries)
+    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds)
     : null;
   const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
 

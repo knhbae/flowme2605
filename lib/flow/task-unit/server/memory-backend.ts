@@ -61,9 +61,6 @@ type Live={deleted_at:string|null};
 function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
   const carried=new Set(ops.filter(op=>op.kind.startsWith('series.')).map(op=>op.id));
   for(const op of ops){
-    // r3 rule 2 (Codex r2 #3): a folder delete takes or detaches every live series in it in the same command, or none.
-    if(op.kind==='folder.delete'&&!a.ops.has(op.opId))for(const [k,row] of a.s3)
-      if(k.startsWith('anchorSeries:')&&!(row as TuAnchorSeries).deleted_at&&(row as TuAnchorSeries).folder_id===op.id&&!carried.has((row as TuAnchorSeries).id))return true;
     if(op.kind!=='task.move'||a.ops.has(op.opId))continue;
     const to=(op as {to:{do_unit:string;do_date?:string|null}}).to,t=a.tasks.get(op.id);
     if(!t||t.do_unit===to.do_unit&&t.do_date===(to.do_date??null))continue;
@@ -73,6 +70,17 @@ function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
     }
   }
   return false;
+}
+/**
+ * r4 rule 3 (Codex r3 P0-04, P1-10; SQL tu_apply_v2 after its ops): read after the command applied, so a series op in it
+ * counts. A folder a new folder.delete took still holds a live series (its rules are turned off first), or a series a new
+ * series.restore brought back counts from a folder or 이정표 that is deleted or gone: the command is refused whole.
+ */
+function seriesStranded(before:Account,after:Account,ops:readonly TuServerOp[]):boolean{
+  const series=[...after.s3].flatMap(([k,r])=>k.startsWith('anchorSeries:')&&!(r as Live).deleted_at?[r as TuAnchorSeries]:[]);
+  const live=(row:Live|undefined)=>!!row&&!row.deleted_at;
+  return ops.some(op=>!before.ops.has(op.opId)&&(op.kind==='folder.delete'?!live(after.folders.get(op.id))&&series.some(x=>x.folder_id===op.id):
+    op.kind==='series.restore'&&series.some(x=>x.id===op.id&&(!!x.folder_id&&!live(after.folders.get(x.folder_id))||!!x.anchor_task_id&&!live(after.tasks.get(x.anchor_task_id))))));
 }
 function purgeExpired(a:Account,now:number){
   const expiry=now-30*86400000;
@@ -390,7 +398,7 @@ export class TuMemoryBackend {
         if(compound && (answer.result==='kept-other'||answer.result==='conflict')){reason='exists';break;}
         answers.push(answer);
       }
-      if(!reason && seriesUnknown(account,cmd.ops))reason='exists';
+      if(!reason && (seriesUnknown(account,cmd.ops) || seriesStranded(account,draft,cmd.ops)))reason='exists';
       if (reason) {
         for (const op of cmd.ops) {
           const answer: TuOpResult = {opId: op.opId, result:'rejected', reason};

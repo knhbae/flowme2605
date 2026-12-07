@@ -11,7 +11,7 @@ import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { seriesCommand, seriesRefusal } from '../store/series-rule';
+import { seriesHold } from '../store/series-rule';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuAnchorSeries } from '../model/anchor-series';
@@ -100,23 +100,21 @@ test('FIX 1 (apply): undoing a date placed here never takes a repeat another dev
   } finally { a.close(); b.close(); }
 });
 
-test('FIX 1 (flow publish): 가져오기 되돌리기 keeps a placed repeat with a round, record note or time block on it', () => {
+test('FIX 1 (flow publish, r4 rule 1): 가져오기 되돌리기 after a round, record note or time block on a placed repeat is refused whole', () => {
   const { db, apply, plan, commit } = server();
   const p = plan();
   createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated('2026-12-15'), folderName: '시험', today: TODAY }, STAMP, undefined, true);
   commit(p, 'import.create');
   const s0 = db.flowSnapshot('owner-6');
   const words = s0.repeats.find(r => r.title === '단어 외우기')!, mock = s0.repeats.find(r => r.title === '모의고사')!;
+  // a record note or time block (another device's too) reaches the plan as recordHolders (tu_flow_read_v2)
+  const noted = { ...s0, recordHolders: [...(s0.recordHolders ?? []), mock.id] };
+  assert.throws(() => editImport(noted, plan(), noted.imports[0], { kind: 'import.undo', importId: noted.imports[0].id } as never, STAMP, undefined, true), /changed/);
   assert.equal(apply([occDone(words.id, '2026-12-08')])[0].result, 'applied');
   const s = db.flowSnapshot('owner-6');
-  // a record note or time block (another device's too) reaches the plan as recordHolders (tu_flow_read_v2)
-  const held = { ...s, recordHolders: [...(s.recordHolders ?? []), mock.id] };
   const undo = plan();
-  editImport(held, undo, held.imports[0], { kind: 'import.undo', importId: held.imports[0].id } as never, STAMP, undefined, true);
-  const gone = new Set(undo.rows.repeats.filter(r => r.deleted_at).map(r => r.id));
-  assert.ok(!gone.has(words.id), 'a round done on it');
-  assert.ok(!gone.has(mock.id), 'a record note or time block on it');
-  assert.ok(undo.rows.tasks.some(t => t.title === '수험표 챙기기' && t.deleted_at), 'the untouched step still goes');
+  assert.throws(() => editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, STAMP, undefined, true), /changed/);
+  assert.equal(undo.rows.repeats.length + undo.rows.tasks.length, 0, 'nothing of it planned');
 });
 
 test('FIX 2 (r3 rule 2): a refused series save is held whole with its own op ids; nothing of it lands or shows here', async () => {
@@ -154,37 +152,28 @@ test('FIX 2 (r3 rule 2): a refused series save is held whole with its own op ids
 const oneSeries = [{ id: 'series-1', anchor_task_id: 'task-a', projection_id: null, deleted_at: null, ext: {} } as unknown as TuAnchorSeries];
 const mv = (id: string): TuOp => ({ kind: 'task.move', id, opId: 'op-' + id, at: CLOCK, base: 1, today: TODAY, sort_key: 'a', to: { do_unit: 'day', do_date: '2026-12-20', do_time: null } } as TuOp);
 
-test('FIX 2 (r3 rule 2): a series command is one with a series op or an 이정표 move; any other command is not one', () => {
-  assert.equal(seriesCommand([mv('task-b')], oneSeries), false);
-  assert.equal(seriesCommand([mv('task-a'), mv('task-b')], oneSeries), true);
-  assert.equal(seriesCommand([mv('task-a')], []), false, 'an account with no series');
-  assert.equal(seriesRefusal([mv('task-b')], oneSeries), null);
-});
-
-test('FIX 19 (r3 rule 2): an older build moving an 이정표 (no series op) is refused stale, whole; an undo refused so kept another change', () => {
-  assert.deepEqual(seriesRefusal([mv('task-a'), mv('task-b')], oneSeries), { kind: 'series-refused', taskId: 'task-a', stale: true });
+test('FIX 2 (r4 rule 2): a series hold is a refused command with a series op or an 이정표 move; any other command is not one', () => {
+  assert.equal(seriesHold([mv('task-b')], oneSeries), null);
+  assert.deepEqual(seriesHold([mv('task-a'), mv('task-b')], oneSeries), { taskId: 'task-a', own: false });
+  assert.equal(seriesHold([mv('task-a')], []), null, 'an account with no series');
   const put = { kind: 'series.put', id: 'series-1', opId: 'op-s', at: CLOCK, base: 1, row: {} } as unknown as TuOp;
-  assert.deepEqual(seriesRefusal([mv('task-a'), put], oneSeries), { kind: 'series-refused', taskId: 'task-a' });
-  assert.deepEqual(seriesRefusal([mv('task-a'), { ...mv('task-b'), undoOf: 'op-x' } as TuOp], oneSeries), { kind: 'kept-other', taskId: 'task-a' });
+  assert.deepEqual(seriesHold([mv('task-a'), put], oneSeries), { taskId: 'task-a', own: true });
 });
 
-test('FIX 3: 할 일은 폴더 없이 남기기 takes the series out of the folder with its tasks; a date then places them; restore puts them back', async () => {
+test('FIX 3 (r4 rule 3): a folder with live rules is not deleted until its rules are off; then it goes like any folder', async () => {
   const { db, rows } = server();
   const a = await device(db);
   try {
     const ms = await saved(a);
     const folder = a.getTask(ms)!.folder_id!;
+    await assert.rejects(a.deleteFolder(folder, false), (e: unknown) => e instanceof RangeError && e.message === 'series-folder');
+    assert.ok(a.getFolders().some(f => f.id === folder && !f.deleted_at), 'nothing changed');
+    const deleteBatch = newCmdId();
+    await a.commitOps(liveSeries(a).map(x => ({ kind: 'series.delete', id: x.id, opId: newOpId(), at: CLOCK, base: x.seq, deleteBatch }) as TuOp));
     await a.deleteFolder(folder, false);
-    assert.equal(liveSeries(a).length, 2, 'the series stay');
-    assert.ok(liveSeries(a).every(s => s.folder_id === null && (s.ext.detachedFolder as { id?: string })?.id === folder));
     await a.flush();
-    assert.ok(rows().anchorSeries!.every(s => s.folder_id === null), 'the trash emptied later cannot take them');
-    await a.commitOps([move(a, ms, '2026-12-15')]);
-    await a.flush();
-    assert.equal(liveRepeats(a).length, 2);
-    assert.equal(a.getSyncNotice()?.kind === 'series-refused', false);
-    await a.restoreFolder(folder);
-    assert.ok(liveSeries(a).every(s => s.folder_id === folder && !s.ext.detachedFolder), 'back with the folder');
+    assert.ok(rows().folders.some(f => f.id === folder && f.deleted_at));
+    assert.equal((rows().anchorSeries ?? []).filter(x => !x.deleted_at).length, 0);
   } finally { a.close(); }
 });
 
@@ -217,8 +206,8 @@ test('FIX 7: a memo or time block alone keeps its record but not its rounds; a r
   const occ = (day: string, status: TuOccurrence['status']) => ({ repeat_id: 'r1', day, status, deleted_at: null } as TuOccurrence);
   const notes = [{ target_type: 'repeat', target_id: 'r1', day: '2026-12-12', deleted_at: null }];
   assert.deepEqual(seriesRecords('r1', [occ('2026-12-07', 'done'), occ('2026-12-08', 'detached')], notes),
-    { last: '2026-12-12', bound: '2026-12-08', done: 1, days: ['2026-12-07', '2026-12-08', '2026-12-12'] });
-  assert.deepEqual(seriesRecords('r1', [], notes), { last: '2026-12-12', bound: null, done: 0, days: ['2026-12-12'] });
+    { last: '2026-12-12', done: 1, days: ['2026-12-07', '2026-12-08', '2026-12-12'] });
+  assert.deepEqual(seriesRecords('r1', [], notes), { last: '2026-12-12', done: 0, days: ['2026-12-12'] });
   const records = (id: string) => seriesRecords(id, [occ('2026-12-07', 'done'), occ('2026-12-08', 'detached'), { ...occ('2026-12-01', 'skipped'), repeat_id: 'r0' }], []);
   assert.equal(seriesDone({ projection_id: 'r1', ext: { past: ['r0'] } }, { records }), 2, 'done + skipped, not the one taken out');
 });
@@ -289,22 +278,12 @@ test('FIX 15: a task counting from a waiting 이정표 keeps its link; 날짜 �
   } finally { a.close(); }
 });
 
-test('FIX 16: a 묶음 stays with a repeat that waits (take, 다시 보내기)', async () => {
+test('FIX 16 cut (r4 rule 9, Codex r3 P1-15): a rule kept while its 이정표 waits carries no 묶음', () => {
   const d: FlowDraftV14 = { ...draft, sections: [{ key: 'sec-1', label: '아침', anchorKey: null }],
     steps: draft.steps.map(s => (s.id === 'step-1' ? { ...s, sectionKey: 'sec-1' } : s)) };
   const take = takeV14(d, waiting, TODAY, { series: true });
   const words = take.rows.find(r => r.kind === 'series' && r.title === '단어 외우기');
-  assert.equal(words?.kind === 'series' && words.section, '아침');
-  const { db } = server();
-  const a = await device(db);
-  try {
-    const put = putV14Ops({ folders: [], tasks: [], repeats: [] }, { draft: d, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true });
-    await a.commitOps(put.ops);
-    assert.equal(liveSeries(a).find(x => x.definition.title === '단어 외우기')!.ext.section, '아침');
-    const sent = sendOf(a).draft;
-    const key = sent.steps.find(s => s.title === '단어 외우기')!.sectionKey;
-    assert.equal(sent.sections?.find(sec => sec.key === key)?.label, '아침', '다시 보내기 keeps its 묶음');
-  } finally { a.close(); }
+  assert.ok(words && !('section' in words));
 });
 
 test('FIX 17: 5,000 rule rows — an import that would pass them is refused', () => {

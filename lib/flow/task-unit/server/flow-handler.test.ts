@@ -188,7 +188,7 @@ test('flow-import-v1 (Codex QA 3489f442): the first date after an undated import
   assert.ok(s2.tasks.filter(t=>t.title===draft.steps[0].title||t.title==='준비물').every(t=>t.deleted_at));
   assert.ok(!s2.imports[0].items.some(m=>m.stepId==='step-m8'));
 });
-test('stage6 undated repeat keeps the rule, promotes on anchor and late undo protects a new child, day history and folder notes',()=>{
+test('stage6 undated repeat keeps the rule, promotes on anchor and a late undo after a new child, day history or folder note is refused whole (r4 rule 1)',()=>{
   const {db,op,run,publish,take}=fixture();publish();
   const res=run(b,take(null)),i=res.imports[0];let rows=db.flowSnapshot(b);
   assert.equal(rows.repeats.length,0);assert.equal(rows.tasks.filter(t=>t.do_date).length,0);
@@ -198,10 +198,9 @@ test('stage6 undated repeat keeps the rule, promotes on anchor and late undo pro
   assert.equal(op(b,{kind:'task.put',id:newTaskId(),at:stamp,opId:newOpId(),row:{title:'내 새 하위',parent_id:root.id,do_unit:'none',sort_key:'X'}}).result,'applied');
   assert.equal(op(b,{kind:'record.put',id:other.id,base:other.seq,at:stamp,opId:newOpId(),day:today,percent:20}).result,'applied');
   assert.equal(op(b,{kind:'memo.put',id:newMemoId(),opId:newOpId(),at:stamp,row:{day:null,folder_id:i.folderId,body:'내 메모'}}).result,'applied');
-  const undone=run(b,{kind:'import.undo',importId:i.id,base:anchored.imports[0].seq});rows=db.flowSnapshot(b);
-  assert.ok(undone.kept!>=2);assert.equal(rows.tasks.find(t=>t.id===root.id)?.deleted_at,null);assert.equal(rows.tasks.find(t=>t.id===other.id)?.deleted_at,null);
-  assert.equal(rows.folders[0].deleted_at,null);assert.ok(rows.repeats[0].deleted_at);
-  run(b,{kind:'import.restore',importId:i.id,base:undone.imports[0].seq});assert.equal(db.flowSnapshot(b).repeats[0].deleted_at,null);
+  assert.throws(()=>run(b,{kind:'import.undo',importId:i.id,base:anchored.imports[0].seq}),/changed/);rows=db.flowSnapshot(b);
+  assert.equal(rows.tasks.find(t=>t.id===root.id)?.deleted_at,null);assert.equal(rows.tasks.find(t=>t.id===other.id)?.deleted_at,null);
+  assert.equal(rows.folders[0].deleted_at,null);assert.equal(rows.repeats[0].deleted_at,null,'nothing of it changed');
 });
 test('stage6 separately approved anonymous reader sends only two keys and rejects unexpected publish data',async()=>{
   const {db,flowId,versionId,publish}=fixture();publish();const value=db.publishedFlow(flowId)!;

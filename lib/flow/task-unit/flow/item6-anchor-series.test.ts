@@ -102,10 +102,10 @@ function server() {
   };
   return { db, rows, apply };
 }
-async function device(db: TuMemoryBackend, options: { anchorSeriesWrite?: boolean } = {}) {
+async function device(db: TuMemoryBackend) {
   const storage = new Map<string, string>();
   return createTuStore({
-    owner: 'owner-6', database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK, ...options,
+    owner: 'owner-6', database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
     storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
     transport: async req => db.handle('owner-6', req), wait: async () => {},
@@ -275,16 +275,14 @@ test('기준 날이 지워졌어요 → 날짜 정하기: the 이정표 comes ba
   } finally { a.close(); }
 });
 
-test('folder trash and 이후 바꾸기: the series go and come back with the folder; a content edit keeps it, a moved start ends it', async () => {
+test('folder trash and 이후 바꾸기: a folder with rules waits for 규칙 먼저 끄기 (r4 rule 3); a content edit keeps it, a moved start ends it', async () => {
   const { db } = server();
   const a = await device(db);
   try {
     const ms = await saved(a);
     const folder = a.getTask(ms)!.folder_id!;
-    await a.deleteFolder(folder, true);
-    assert.equal(liveSeries(a).length, 0, 'the waiting series go with the folder');
-    await a.restoreFolder(folder);
-    assert.equal(liveSeries(a).length, 2, 'and come back with it');
+    await assert.rejects(a.deleteFolder(folder, true), /series-folder/);
+    assert.equal(liveSeries(a).length, 2, 'nothing changed');
     await a.commitOps([move(a, ms, '2026-12-15')]);
     const p = liveRepeats(a).find(r => r.title === '단어 외우기')!;
     const { id: _i, seq: _q, created_at: _c, updated_at: _u, deleted_at: _d, ext: _x, delete_batch: _b, origin: _o, groups: _g, stopped_on: _s, prev_repeat_id: _p, ...row } = p;
@@ -334,8 +332,8 @@ test('가져오기 되돌리기 · 다시 살리기 take the series and the days
     // Series writes closed (Codex r1 FIX 5): 되돌리기 is refused and nothing of it changes.
     const shut = plan(), s0 = db.flowSnapshot('owner-6');
     assert.throws(() => editImport(s0, shut, s0.imports[0], { kind: 'import.undo', importId: s0.imports[0].id } as never, new Date(CLOCK).toISOString()), /series-off/);
-    // The 이정표 was dated after the import (Codex r1 FIX 1): it stays, with its series and the days placed from them.
-    edit(db, 'import.undo', 'req-undo');
+    // The 이정표 was dated after the import (r4 rule 1): 되돌리기 is refused whole, '이미 바뀐 게 있어서 …'.
+    assert.throws(() => edit(db, 'import.undo', 'req-undo'), /changed/);
     await a.flush();
     assert.equal(a.getTask(ms)!.deleted_at, null, 'the 이정표 I dated stays');
     assert.equal(liveSeries(a).length, 2, 'its series stay');
@@ -360,13 +358,10 @@ test('가져오기 되돌리기 · 다시 살리기 take the series and the days
   } finally { b.close(); }
 });
 
-test('switch off: a series command is refused; a take that would wait is refused (r3 rule 5), a dated one goes in as plain repeats', async () => {
+test('switch off: a take that would wait is refused (r3 rule 5), a dated one goes in as plain repeats', async () => {
   const { db } = server();
-  const a = await device(db, { anchorSeriesWrite: false });
+  const a = await device(db);
   try {
-    const put = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY },
-      CLOCK, undefined, { series: true });
-    await assert.rejects(a.commitOps(put.ops), /series-off/);
     assert.throws(() => putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK),
       (e: unknown) => (e as { reason?: string }).reason === 'series-off', 'never a dateless task in its place');
     const old = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() },

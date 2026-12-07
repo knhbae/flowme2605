@@ -5,7 +5,7 @@ import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
-import { ANCHOR_SERIES_WRITE, isSeriesOp } from '../model/anchor-series';
+import { isSeriesOp } from '../model/anchor-series';
 import { loadSeriesRule, seriesFirst, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
@@ -45,8 +45,6 @@ export interface TuStoreOptions {
   ongoingWrite?:boolean;
   /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
   timeBlocksWrite?:boolean;
-  /** Optional test override for ANCHOR_SERIES_WRITE: off, a series command is refused and the series rule does not run. */
-  anchorSeriesWrite?:boolean;
   /** Says a refusal the store makes on its own to the person (the app's snackbar), e.g. LINK_RULE_RETRY_TEXT. */
   notify?:(say:{text:string})=>void;
 }
@@ -321,10 +319,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
     // 날짜 미정 일정 보관 (store/series-rule): a moved or deleted 이정표 takes its series' repeats along, in this command; a
-    // command holding a series op waits for the rule too (it brings the series decision and undo, G-02).
-    const seriesOn=options.anchorSeriesWrite??ANCHOR_SERIES_WRITE, series=memory.getAnchorSeries(), seriesOps=planned.some(isSeriesOp);
-    if(!seriesOn && seriesOps)throw new RangeError('series-off');
-    if(seriesOn && (series.length || seriesOps)){
+    // command holding a series op waits for the rule too (it brings the series decision and undo, G-02). Whether a series may
+    // be written is the server's switch alone (r4 rule 7): a refused command waits in 저장 못 한 변경.
+    const series=memory.getAnchorSeries(), seriesOps=planned.some(isSeriesOp);
+    if(series.length || seriesOps){
       let seriesRule=seriesRuleNow();
       if(!seriesRule && (seriesOps || touchesSeries(planned,series))){
         try{seriesRule=await loadSeriesRule();}
@@ -369,7 +367,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
             : (applyLocal(s,chunk,now(),logUndo,edit),null);
           if(tracked)checkedCommand=tracked;
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
-          const split=splitBlockSide(chunk);
+          // A command holding a series op is never split (r4 rule 2, Codex r3 P0-03): it goes, is held or is dropped whole.
+          const split=chunk.some(isSeriesOp)?null:splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
           else enqueue(s,chunk,now(),changes.length<=TU_COMMAND_OPS);
         }

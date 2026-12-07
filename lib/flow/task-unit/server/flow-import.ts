@@ -164,7 +164,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
   const flow=i.flow_ref.flow,batch='flow-undo-'+i.id;
   const tasks=new Map(s.tasks.map(t=>[t.id,t])),repeats=new Map(s.repeats.map(t=>[t.id,t]));
   const members=new Map(i.items.map(m=>[m.id,m])),steps=new Map(flow.steps.map(s=>[s.id,s]));
-  let affected=0,kept=0,clamped=0;
+  // kept: always 0 since r4 rule 1 (no partial undo); the outcome keeps the field for the apps that read it.
+  let affected=0,clamped=0;const kept=0;
   const folder=(patch:Partial<TuFolder>)=>p.rows.folders.push({...f,...patch,seq:++p.to,updated_at:stamp});
   const writeTask=(t:TuTask,patch:Partial<TuTask>,auto=false)=>{
     const seq=++p.to,m=members.get(t.id);
@@ -200,43 +201,29 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
   if(r.kind==='import.anchor'||r.kind==='import.resume'||r.kind==='import.move')demand(!importPlacedV14(flow),'state');
   if(r.kind!=='import.restore')demand(!f.deleted_at,'folder-missing');
   if(r.kind==='import.undo'){
-    const protect=new Set<string>();
-    // A changed child needs its parent. Imported tasks with unrelated new children also keep their parent.
-    for(const t of s.tasks){
-      const m=members.get(t.id);
-      // Codex r1 FIX 1: a record note or time block (another device's too) keeps its task.
-      if(!t.deleted_at&&(!m||m.createdSeq!==t.seq||t.status!=='open'||t.percent>0||holders.has(t.id)||s.dayRecords.some(dr=>dr.task_id===t.id&&!dr.deleted_at))){
-        protect.add(t.id);if(t.parent_id)protect.add(t.parent_id);
-      }
-    }
-    // A series goes with its 이정표 (one of this import's tasks that goes now, or one already gone); a series whose 이정표 stays
-    // keeps its repeat. r3 rule 1 (Codex r2 #1): a series written since the import (a date set, 이후 바꾸기, on any device)
-    // stays with its 이정표 and repeat: the undo takes only what the import made and nobody touched since, and never a
-    // repeat that is not one of its items.
-    for(const x of importSeries)if(!x.deleted_at&&x.device_id!=='flow'&&x.anchor_task_id)protect.add(x.anchor_task_id);
-    const anchorStays=(id:string|null)=>{const t=id?tasks.get(id):undefined;return !!t&&!t.deleted_at&&(!members.has(t.id)||protect.has(t.id));};
-    const seriesGone=new Set<string>(),keepRepeat=new Set<string>();
-    const holds=(id:string)=>holders.has(id)||s.occurrences.some(o=>o.repeat_id===id&&!o.deleted_at);
-    for(const x of importSeries){
-      if(x.deleted_at)continue;
-      if(anchorStays(x.anchor_task_id)){if(x.projection_id)keepRepeat.add(x.projection_id);continue;}
-      seriesGone.add(x.id);writeSeries(x,{deleted_at:stamp,delete_batch:batch});
-    }
+    // r4 rule 1 (Codex r3 P0-02): the undo takes the whole import back, or nothing. Any touch since refuses it ('changed':
+    // '이미 바뀐 게 있어서 한 번에 되돌릴 수 없어요 · 폴더를 휴지통으로'): an item written or deleted apart, a record, note or
+    // time block on one, a round done, a new row under an item (at any depth) or in its folder, a rule written since.
+    const own=(t:{id:string;seq:number;deleted_at:string|null;delete_batch:string|null})=>
+      t.deleted_at?t.delete_batch!==batch:members.get(t.id)!.createdSeq!==t.seq||holders.has(t.id);
+    const under=(id:string|null)=>{for(let n=0;id&&n<1000;n++){if(members.has(id))return true;id=tasks.get(id)?.parent_id??null;}return false;};
+    const touched=i.items.some(m=>!(m.kind==='repeat'?repeats:tasks).has(m.id))||s.tasks.some(t=>members.has(t.id)?own(t)||s.dayRecords.some(d=>d.task_id===t.id&&!d.deleted_at):!t.deleted_at&&(t.folder_id===f.id||under(t.parent_id)))
+      ||s.repeats.some(t=>members.has(t.id)?own(t)||s.occurrences.some(o=>o.repeat_id===t.id&&!o.deleted_at&&o.device_id!=='flow'):!t.deleted_at&&t.folder_id===f.id)
+      ||s.folders.some(c=>c.parent_id===f.id&&!c.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)
+      ||(s.anchorSeries??[]).some(x=>importSeries.includes(x)?x.deleted_at?x.delete_batch!==batch:x.device_id!=='flow':!x.deleted_at&&x.folder_id===f.id);
+    demand(!touched,'changed');
+    for(const x of importSeries)if(!x.deleted_at)writeSeries(x,{deleted_at:stamp,delete_batch:batch});
     for(const m of i.items){
       if(m.kind==='repeat'){
         const t=repeats.get(m.id);if(!t||t.deleted_at)continue;
-        if(keepRepeat.has(t.id)||t.seq!==m.createdSeq||holds(t.id)){kept++;continue;}
         writeRepeat(t,{deleted_at:stamp,delete_batch:batch});
       }else{
         const t=tasks.get(m.id);if(!t||t.deleted_at)continue;
-        if(protect.has(t.id)){kept++;continue;}
         writeTask(t,{deleted_at:stamp,delete_batch:batch});
       }
       affected++;
     }
-    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))
-      ||(s.anchorSeries??[]).some(x=>x.folder_id===f.id&&!x.deleted_at&&!seriesGone.has(x.id));
-    if(!kept&&!other&&f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
+    if(f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
     else folder({ext:{...f.ext,flow_paused_at:null}});
     i.paused_at=null;i.flow_ref.undone=true;
   }else if(r.kind==='import.restore'){

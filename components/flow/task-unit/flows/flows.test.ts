@@ -92,7 +92,7 @@ test('folder publication and second edition take the public allowlist; private m
   item.canRepeat=false;
   assert(!html({kind:'run',folderId}).includes('한 번 더 하기'));
   const copy=html({kind:'copy',folderId});assert(copy.includes(item.flow.steps[0].title));assert(!copy.includes('?version='));
-  assert.match(html({kind:'undo',folderId}),/고쳤거나 끝낸 일/);
+  assert.match(html({kind:'undo',folderId}),/가져온 뒤 바뀐 게 있으면 되돌릴 수 없어요/);
 });
 test('the publish confirm shows every field that goes public, the source as published (Codex P2-2)',()=>{
   const {cleanSource}=req('../../../../lib/flow/task-unit/flow/source') as typeof import('../../../../lib/flow/task-unit/flow/source');

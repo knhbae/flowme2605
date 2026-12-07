@@ -9,14 +9,10 @@ import type { TuRepeatDraft } from './stage3';
 import type { TuJson, TuJsonObject, TuMark } from './types';
 
 /**
- * Deploy gate (T0 DB → T1 read → T3 write), as 시간 조각:
- * - false: read-only (createTuStore refuses series commands; Flow put and import refuse a repeat that would wait for its
- *   이정표, 'series-off', instead of making it a dateless task: r3 rule 5, Codex r2 #11).
- * - true: an 이정표 with no date keeps its repeats as series; dates project them.
- * Turning it off (an app build) stops new series; stored rows stay readable. The table is never dropped.
- * r3 rule 3 (Codex r2 #4): the server's write switch (FLOWME_TU_SERIES_WRITE, read-gate) is opened once every server reads
- * the family and is never closed in production: closed, a refused series batch holds every later save of that device
- * behind it. Stopping new series in an emergency is this constant set to false in an app build.
+ * What the screens offer (r4 rule 7, Codex r3 P1-11): true, '새 폴더로 넣기' keeps a repeat counted from an 이정표 as a
+ * series (flows/FlowSendNewFolder). It is not a switch: whether a series may be written is the server's alone
+ * (FLOWME_TU_SERIES_WRITE, server/read-gate seriesWriteOpen), for the store and for Flow imports alike, and it is never
+ * closed by a rollback (r4 rule 5). The table is never dropped once written.
  */
 export const ANCHOR_SERIES_WRITE: boolean = true;
 

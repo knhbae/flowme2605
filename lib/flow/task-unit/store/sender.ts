@@ -7,7 +7,7 @@ import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
-import { seriesRefusal } from './series-rule';
+import { seriesHold } from './series-rule';
 import type { TuAnchorSeries } from '../model/anchor-series';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -35,6 +35,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     const answers=results.slice(index,index+cmd.ops.length);index+=cmd.ops.length;return [cmd.cmdId,answers];
   }));
   const rejected:{q:Queued;draft:Held}[]=[];
+  const series=seriesAfter(s,rows);
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
@@ -61,13 +62,16 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     }
     if(failed){
       // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.
-      const draft=heldDraft(q,failed.reason??failed.result,now);
+      // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; r4 rule 2): a refused series command is classified now and keeps it
+      // (Held.series, store/series-rule seriesHold). On 'exists' another device changed that 이정표's series first: the notice
+      // names the 이정표 from the answer's rows ("다른 기기에서 '시험 날'을 12/15로 정했어요."); an undo refused that way
+      // kept another device's later change.
+      const hold=failed.result==='rejected'?seriesHold(q.ops,series):null;
+      const draft:Held={...heldDraft(q,failed.reason??failed.result,now),...(hold?{series:true as const}:{})};
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
-      // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; r3 rule 2): another device changed that 이정표's series first. The
-      // command is held whole, as any refusal; the notice names the 이정표 from the answer's rows ("다른 기기에서 '시험 날'을
-      // 12/15로 정했어요.").
-      const notice=failed.result==='rejected'&&failed.reason==='exists'?seriesRefusal(q.ops,seriesAfter(s,rows)):null;
-      if(notice)s.meta.syncNotice={id:failed.opId,...notice};
+      if(hold?.taskId && failed.reason==='exists')s.meta.syncNotice={id:failed.opId,taskId:hold.taskId,
+        ...(q.ops.some(op=>op.kind==='stage3.undo' || typeof (op as {undoOf?:unknown}).undoOf==='string')?{kind:'kept-other' as const}:
+          {kind:'series-refused' as const,...(hold.own?{}:{stale:true as const})})};
     }
     else {
       if(q.resolvesHeld)s.held.delete(q.resolvesHeld);
@@ -88,6 +92,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
   // Coalescing a title before repairing its task's placement could move its create past another queued edit.
   for(const {q,draft} of rejected)if(s.held.get(q.cmdId)===draft){
     s.held.delete(q.cmdId);holdRejected(s,q,draft.reason,now,false);
+    const h=s.held.get(q.cmdId);
+    if(draft.series && h)s.held.set(q.cmdId,{...h,series:true});
   }
   if(s.held.size && (rejected.some(({draft})=>noteDraft(draft)) || batch.commands.some(c=>c.ops.some(op=>op.kind.startsWith('note.')))))organizeHeldNotes(s);
 }

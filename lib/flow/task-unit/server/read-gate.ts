@@ -131,14 +131,16 @@ export function datesWriteOpen(gate: TuReadGate, level: number): boolean {
 }
 
 /**
- * FLOWME_TU_SERIES_WRITE=on: series writes (series.* ops, a Flow import that keeps a series) accepted, and only with
- * FLOWME_TU_MIN_READ ≥ 4 (SERIES_MIN_READ) and the old screen closed (its return would hard-delete the 이정표 a series
- * counts from). Off: an import with a repeat that would wait for its 이정표 is refused, 'series-off' (server/flow-import;
- * r3 rule 5, Codex r2 #11); one its rule places now goes in as an ordinary repeat. r3 rule 3 (Codex r2 #4): once opened in
- * production it stays open (model/anchor-series ANCHOR_SERIES_WRITE says how new series are stopped instead).
+ * FLOWME_TU_SERIES_WRITE=on: series writes (series.* ops, a Flow import that keeps a series) accepted from an app at read
+ * level 4 with the series read open, and only with the old screen closed (its return would hard-delete the 이정표 a series
+ * counts from). The one switch for new series (r4 rule 7, Codex r3 P1-11): the app's ANCHOR_SERIES_WRITE only picks what
+ * its screens offer. Off: an import with a repeat that would wait for its 이정표 is refused, 'series-off'
+ * (server/flow-import); one its rule places now goes in as an ordinary repeat; a series command waits (503) and goes again.
+ * r4 rule 5 (Codex r3 P0-06): it does not follow FLOWME_TU_MIN_READ, so an app rollback (MIN_READ back to 3) leaves it open,
+ * and no rollback closes it: the series stay, an older app never sees them.
  */
 export function seriesWriteOpen(gate: TuReadGate, level: number): boolean {
-  return !!gate.series && seriesReadOpen(gate, level) && gate.minRead >= SERIES_MIN_READ && gate.oldScreenClosed;
+  return !!gate.series && seriesReadOpen(gate, level) && gate.oldScreenClosed;
 }
 /**
  * FLOWME_TU_SERIES_READ=on (묶음 A applied: tu_anchor_series_v1 and the v2 functions, FLOW-A2-SPEC 3-1): an app at read

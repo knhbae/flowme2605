@@ -74,7 +74,7 @@ test('묶음 A: apply refuses an 이정표 date save without its series (규칙 
   const apply = made.get('flowme_private.tu_apply_v2')!;
   assert.match(apply, /\^\(repeat\|occ\|memo\|settings\|stage3\|trash\|series\)\\\./);
   assert.match(apply, /series_unknown:=exists\(/);
-  assert.match(apply, /if series_unknown then raise exception using errcode='TU001',message='exists'; end if;\n    exception when others then/);
+  assert.match(apply, /if series_unknown then raise exception using errcode='TU001',message='exists'; end if;\n\s+if exists\(select 1 from pg_catalog\.jsonb_array_elements\(series_fresh\) q/);
   assert.match(apply, /tu_operation_internal_v2\(op,/);
   assert.match(apply, /tu_page_internal_v2\(/);
   // Codex r1 FIX 1: the series plan of an import undo is made by the app (flow-import editImport, which reads recordHolders
@@ -107,10 +107,17 @@ test('r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is the first statement; 
   // Every count of the table comes after the lock, in this one transaction (no commit between).
   for (const m of rollback.matchAll(/select count\(\*\) into n from flowme_private\.tu_anchor_series_v1;/g)) assert.ok(m.index! > lock);
   assert.equal(rollback.match(/^commit;$/gm)?.length, 1);
-  // r3 rule 3 (Codex r2 #4): the write switch is never closed in production; the app stops new series.
-  assert.match(rollback, /stop new series with an app built with ANCHOR_SERIES_WRITE=false/);
-  assert.doesNotMatch(rollback, /Close FLOWME_TU_SERIES_WRITE only/);
-  assert.match(migration, /Once FLOWME_TU_SERIES_WRITE is on in production it stays on/);
+});
+
+test('r4 rules 5, 6 (Codex r3 P0-06, P0-07): rollback is the app alone with every switch on; teardown only where writes never opened; no Edge step', () => {
+  const head = (sql: string) => sql.slice(0, sql.search(/^begin/m));
+  assert.match(head(migration), /Rollback \(r4 rule 5, Codex r3 P0-06\): the app rollback only/);
+  assert.match(head(migration), /The\s+(?:--\s+)?write switch is never closed\./);
+  assert.match(head(migration), /Item 6 deploys no Edge function/);
+  assert.doesNotMatch(head(migration), /supabase functions deploy|ANCHOR_SERIES_WRITE=false|Close FLOWME_TU_SERIES_WRITE/);
+  assert.match(head(rollback), /only for an install where FLOWME_TU_SERIES_WRITE was never turned on/);
+  assert.doesNotMatch(head(rollback), /ANCHOR_SERIES_WRITE=false|close FLOWME_TU_SERIES_WRITE|0 rows/i);
+  assert.match(rollback, /HOLD: tu_anchor_series_v1 holds % rows; nothing changed\. Do not tear down: roll back the app only/);
 });
 
 test('r3 (Codex r2 precheck): tu_account_clear_v1 is one line, the state its body matches', () => {
@@ -121,14 +128,21 @@ test('r3 (Codex r2 precheck): tu_account_clear_v1 is one line, the state its bod
   assert.match(precheck, /case got when '2d59b4fad4cf3330c85e4b3e1646c485' then 'BASE' when 'dc133fcfb20ccf9932efb49178136188' then 'BASE \(alarm 03 first\)'\n\s+when '645453af51ad52c144485fba3aa76e07' then 'APPLIED' when 'cc4eb79b093e8570ee0561474e17771d' then 'APPLIED \(alarm 03 first\)' else 'CHANGED' end/);
 });
 
-test('r3 rules 1, 2, 7 in SQL: task delete keeps another device\'s block/note, folder delete carries its series, one active-rule count', () => {
+test('r3 rules 1, 7 and r4 rule 3 in SQL: task delete keeps another device\'s block/note, no rule left in a deleted folder, one active-rule count', () => {
   const dispatch = made.get('flowme_private.tu_operation_internal_v2')!;
   assert.match(dispatch, /if op->>'kind'='task\.delete' and flowme_private\.tu_uint_internal_v1\(op->'base'\) then\n\s+read_seq:=\(op->>'base'\)::bigint;/);
   assert.match(dispatch, /tu_time_blocks_v1 k where k\.owner_id=actor and k\.target_type='task' and k\.target_id=f\.id\n\s+and k\.deleted_at is null and k\.device_id<>mark->>'d' and k\.seq>read_seq/);
   assert.match(dispatch, /tu_record_notes_v1 n where n\.owner_id=actor and n\.target_type='task' and n\.target_id=f\.id\n\s+and n\.deleted_at is null and n\.device_id<>mark->>'d' and n\.seq>read_seq/);
   assert.ok(dispatch.indexOf("op->>'kind'='task.delete'") < dispatch.indexOf('tu_operation_internal_v1(op,mark)'), 'checked before v1 deletes');
   const apply = made.get('flowme_private.tu_apply_v2')!;
-  assert.match(apply, /where q->>'kind'='folder\.delete'\n\s+and not exists\(select 1 from flowme_private\.tu_ops_v1 o where o\.owner_id=actor and o\.op_id=q->>'opId'\)\n\s+and not exists\(select 1 from pg_catalog\.jsonb_array_elements\(command->'ops'\) x where x->>'kind' like 'series\.%' and x->>'id'=s\.id\)\);/);
+  // r4 rule 3 (Codex r3 P0-04): read after the command's ops, only for ops not stored before (a resend answers as stored).
+  assert.match(apply, /series_fresh:=coalesce\(\(select pg_catalog\.jsonb_agg\(q\) from pg_catalog\.jsonb_array_elements\(command->'ops'\) q\n\s+where q->>'kind' in \('folder\.delete','series\.restore'\)\n\s+and not exists\(select 1 from flowme_private\.tu_ops_v1 o where o\.owner_id=actor and o\.op_id=q->>'opId'\)\),'\[\]'::jsonb\);/);
+  assert.ok(apply.indexOf('series_fresh:=') < apply.indexOf("select o.* into stored"), 'which ops are fresh is read before any applies');
+  assert.match(apply, /where q->>'kind'='folder\.delete' and s\.folder_id=q->>'id'\n\s+and not exists\(select 1 from flowme_private\.tu_folders_v1 f where f\.owner_id=actor and f\.id=s\.folder_id and f\.deleted_at is null\)/);
+  assert.match(apply, /or q->>'kind'='series\.restore' and s\.id=q->>'id'/);
+  assert.match(apply, /s\.anchor_task_id is not null and not exists\(select 1 from flowme_private\.tu_tasks_v1 t where t\.owner_id=actor and t\.id=s\.anchor_task_id and t\.deleted_at is null\)/);
+  const unknown = apply.slice(apply.indexOf('series_unknown:='), apply.indexOf('series_fresh:='));
+  assert.doesNotMatch(unknown, /folder\.delete/, 'a folder delete no longer carries a series detach');
   const op = made.get('flowme_private.tu_anchor_series_op_v1')!;
   const active = /\(select pg_catalog\.count\(\*\) from flowme_private\.tu_repeats_v1 p where p\.owner_id=actor and p\.deleted_at is null\)\n\s+\+ \(select pg_catalog\.count\(\*\) from flowme_private\.tu_anchor_series_v1 s where s\.owner_id=actor and s\.deleted_at is null\n\s+and not exists\(select 1 from flowme_private\.tu_repeats_v1 p where p\.owner_id=actor and p\.id=s\.projection_id and p\.deleted_at is null\)\)\)>=5000/g;
   assert.equal(op.match(active)?.length, 2, 'series.put (new) and series.restore');

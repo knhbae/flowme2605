@@ -76,9 +76,8 @@ export type TakeV14Series = {
   kind: 'series'; ref: string; stepId: string; anchorRef: string; anchorTitle: string; projectionRef: string | null;
   title: string; memo: string | null; time: string | null; checklist: { id: string; title: string }[]; rule: TuRepeatRule; goal: TuGoal | null;
   start_unit: 'day' | 'week' | 'month' | 'monthday'; start_offset: number; end_count: number | null; until_offset: FlowOffset | null;
+  /** r4 rule 9 (Codex r3 P1-15): a series keeps no 묶음 in the first release (ITEM6-REPORT, 뺀 범위). */
   offset: number;
-  /** The 묶음 it sits in (its name, as a task's own_values.section), kept in the rule's ext.section (Codex r1 FIX 16). */
-  section: string | null;
 };
 export type TakeV14Row = TakeV14Task | TakeV14Repeat | TakeV14Series;
 export type TakeV14 = {
@@ -180,7 +179,6 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
       checklist: step.subchecks.map(c => ({ id: c.id, title: c.title })), rule: step.repeat!.rule, goal,
       start_unit: step.when.unit as TakeV14Series['start_unit'], start_offset: step.when.offset,
       end_count: step.repeat!.untilOffset === null ? step.repeat!.count : null, until_offset: step.repeat!.untilOffset, offset,
-      section: sectionOf(step.sectionKey),
     });
 
     if (step.repeat && date) {
@@ -263,7 +261,7 @@ export function takeSeriesDraft(row: TakeV14Series, folderId: string, idOf: (ref
     end_count: row.end_count, until_offset: row.until_offset,
     definition: { title: row.title, memo: row.memo, time: row.time, checklist: row.checklist, rule: row.rule,
       ...(row.goal ? { goal: { target: row.goal.target, unit: row.goal.unit } } : {}) },
-    projection_id: row.projectionRef ? idOf(row.projectionRef) : null, origin, ext: row.section ? { section: row.section } : {},
+    projection_id: row.projectionRef ? idOf(row.projectionRef) : null, origin, ext: {},
   };
 }
 

@@ -1,5 +1,6 @@
 import { folderField,normalizedFolderTitle } from '../model/folders';
 import { newCmdId,newOpId } from '../model/ids';
+import { isSeriesOp } from '../model/anchor-series';
 import type { TuFolderPatch,TuFolderPutOp,TuOp } from '../model/ops';
 import type { TuFolder } from '../model/types';
 import type { Held,Inverse,Queued,Snapshot } from './idb';
@@ -45,7 +46,8 @@ function redoRef(op:TuOp,ids:ReadonlyMap<string,string>):TuOp{
 /** The rejected command cannot have committed. Reuse its entity IDs and original edit times,
  * replace just its receipt IDs, and preserve its place before later edits in the outbox. */
 export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],now:number){
-  const eligible=[...s.held.values()].filter(h=>!h.previousEpoch && !h.source && !h.superseded?.length && !h.supersededFields)
+  // r4 rule 2 (Codex r3 P1-08): a command on a series is never rewritten here (no split, no new opIds); it stays whole.
+  const eligible=[...s.held.values()].filter(h=>!h.previousEpoch && !h.source && !h.superseded?.length && !h.supersededFields && !h.series && !h.ops.some(isSeriesOp))
     .sort((a,b)=>a.key-b.key);
   if(!eligible.some(h=>h.reason==='folder-name'||h.reason==='folder-missing'))return;
   const folders=confirmedFolders(s,incoming);
@@ -111,8 +113,8 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
     ...(entry.s3?{s3:entry.s3.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
     ...(entry.ongoing?{ongoing:entry.ongoing.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{})});
   if(removedFolders.size || ids.size){
-    s.meta.undo=s.meta.undo.map(correctInverse).filter(e=>e.ops.length);
-    for(const [k,q] of s.outbox)if(!q.batchId){
+    s.meta.undo=s.meta.undo.map(e=>e.ops.some(isSeriesOp)?e:correctInverse(e)).filter(e=>e.ops.length);
+    for(const [k,q] of s.outbox)if(!q.batchId && !q.ops.some(isSeriesOp)){
       const placed=redirectedOps(q.ops.filter(o=>!(o.kind==='folder.delete' && removedFolders.has(o.id))),redirects);
       const ops=placed.ops.map(o=>redoRef(o,ids));
       if(!ops.length)s.outbox.delete(k);

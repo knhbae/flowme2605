@@ -12,7 +12,6 @@ import { newOpId } from '../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../lib/flow/task-unit/model/ops';
 import { noteAt, noteFields } from '../../../lib/flow/task-unit/model/record-extra';
 import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
-import type { TuAnchorSeries } from '../../../lib/flow/task-unit/model/anchor-series';
 import {
   applyGap as countGap, BASE_DEPTH_LIMIT, baseRefusal, isMilestone, readBase, readChecks, readDueBase, readSection,
   TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
@@ -1021,11 +1020,7 @@ export type V14BundleRemovePlan<T extends V14TaskLike = V14TaskLike, R extends V
   bundleMilestoneDate: string | null;
   /** Tasks outside this bundle (or user-added tasks if kept) that depend on this bundle's milestone and will be pinned (§12). */
   outsideDependents: { task: T; pinnedDate: string | null; addNoBaseCheck: boolean }[];
-  /** 날짜 미정 일정 보관: the bundle's series, waiting or placed; they go with it (r3 rule 8, Codex r2 #16). */
-  sectionSeries: V14SeriesLike[];
 };
-/** A series as the bundle plan reads it: its 묶음 is kept on the series (ext.section), not on the repeat it shows. */
-export type V14SeriesLike = Pick<TuAnchorSeries, 'id' | 'seq' | 'deleted_at' | 'projection_id' | 'ext'>;
 
 function isFlowOriginated(row: { id: string; origin: TuJson }, flowItemIds?: ReadonlySet<string>): boolean {
   if (flowItemIds?.has(row.id)) return true;
@@ -1041,7 +1036,6 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
   occurrences: readonly V14OccurrenceLike[],
   sectionKey: string,
   flowItemIds?: ReadonlySet<string>,
-  folderSeries: readonly V14SeriesLike[] = [],
 ): V14BundleRemovePlan<T, R> {
   const live = folderTasks.filter(t => !t.deleted_at && !t.parent_id);
   const liveRepeats = folderRepeats.filter(r => !r.deleted_at);
@@ -1060,10 +1054,8 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
     ? openInSection.filter(t => !isFlowOriginated(t, flowItemIds))
     : [];
 
-  // A series keeps its 묶음, the repeat it shows does not: that repeat is in the 묶음 too (r3 rule 8, Codex r2 #16).
-  const sectionSeries = folderSeries.filter(x => !x.deleted_at && x.ext.section === sectionKey);
-  const shown = new Set(sectionSeries.flatMap(x => (x.projection_id ? [x.projection_id] : [])));
-  const repeatInSection = (r: R) => readTaskSection(r.own_values) === sectionKey || shown.has(r.id);
+  // r4 rule 9 (Codex r3 P1-15): a series is in no 묶음 in the first release; 묶음 빼기 leaves it (and the repeat it shows).
+  const repeatInSection = (r: R) => readTaskSection(r.own_values) === sectionKey;
   const openFlowRepeats = liveRepeats.filter(r => !r.stopped_on && repeatInSection(r));
   const secRepeatIds = new Set(liveRepeats.filter(repeatInSection).map(r => r.id));
   const doneRepeatCount = occurrences.filter(o => !o.deleted_at && o.status === 'done' && secRepeatIds.has(o.repeat_id)).length;
@@ -1097,7 +1089,6 @@ export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike
     bundleMilestone,
     bundleMilestoneDate,
     outsideDependents,
-    sectionSeries,
   };
 }
 
@@ -1295,6 +1286,24 @@ export function resolvePastTaskDoneNote(
   }
   const trimmed = text.trim();
   return trimmed || null;
+}
+
+/**
+ * r4 rule 4 (Codex r3 P0-05): the day a repeat holding a record (a live round row or record note, any day) stops on instead
+ * of being deleted: today, or tomorrow when today holds one, and never before its start. Null: it holds none.
+ */
+export function repeatStopDay(r: Pick<V14RepeatLike, 'id' | 'start_date'>, occurrences: readonly Pick<V14OccurrenceLike, 'repeat_id' | 'day' | 'deleted_at'>[],
+  notes: readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[], today: string): string | null {
+  const days = [...occurrences.filter(o => o.repeat_id === r.id && !o.deleted_at).map(o => o.day),
+    ...notes.filter(n => n.target_type === 'repeat' && n.target_id === r.id && !n.deleted_at).map(n => n.day)];
+  if (!days.length) return null;
+  const day = days.includes(today) ? addDays(today, 1) : today;
+  return day > r.start_date ? day : r.start_date;
+}
+
+/** r4 rule 9 (Codex r3 P1-14): the links of a follower that point at the deleted 이정표 (a link to another one stays). */
+export function linksTo(own: TuJson, milestoneId: string): { base?: null; due_base?: null } {
+  return { ...(readTaskBase(own)?.id === milestoneId ? { base: null } : {}), ...(readTaskDueBase(own)?.id === milestoneId ? { due_base: null } : {}) };
 }
 
 export function buildOwnValuesPatch(
