@@ -191,13 +191,31 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   if(op.kind==='occ.put'){
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
+    // 시각 알림 1단계 (20261207110000, mirrors the 02 dispatcher): notify_off needs a live repeat; an alarm-only change never
+    // rewrites a finished round (kept-other) and never makes a row when the round already follows that value (noop).
+    const alarmHas=Object.hasOwn(op.value,'notify_off');
+    if(alarmHas && (!old || old.deleted_at))return reject('missing');
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
-    const {item,own_values:occOwnValues,...patch}=op.value;
+    const {item,own_values:occOwnValues,notify_off:notifyOff,...patch}=op.value;
     const hasOwnValues=Object.hasOwn(op.value,'own_values');
+    const alarmMuted=notifyOff===true;
+    const alarmOnly=alarmHas && !item && !hasOwnValues && op.add===undefined && Object.keys(patch).length===0;
+    const live=prev?.deleted_at?undefined:prev,mutedNow=live?.ext.notify_off===true;
+    if(alarmOnly){
+      if(live && (live.status==='done'||live.status==='skipped'||live.status==='detached'))return {result:'kept-other'};
+      if(alarmMuted===mutedNow)return {result:'noop'};
+    }
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
     const textMarks=occurrenceTextMarks(existing);
+    const alarmChanges=alarmHas && alarmMuted!==mutedNow;
+    if(alarmChanges){
+      const saved=textMarks.notify_off ?? (mutedNow && existing?{s:existing.seq,d:existing.device_id}:undefined);
+      if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
+        saved.s>op.base && saved.d!==mark.d)return reject('exists');
+      textMarks.notify_off={s:mark.s,d:mark.d};
+    }
     const writingText=textFields.filter(k=>Object.hasOwn(patch,k));
     for(const field of writingText){
       const prior=existing?existing[field]:field==='memo'?old?.memo:field==='time'?old?.time:old?.title;
@@ -226,7 +244,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
-    const nonRecordCount=writingText.length+Number(hasOwnValues);
+    const nonRecordCount=writingText.length+Number(hasOwnValues)+Number(alarmHas);
     if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!nonRecordCount)return {result:'kept-other'};
@@ -240,7 +258,13 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;
       else delete nextExt.own_values;
     }
+    if(alarmChanges){
+      if(alarmMuted)nextExt.notify_off=true;
+      else delete nextExt.notify_off;
+    }
     row.ext=nextExt;
+    // An alarm-only change keeps the round's time, progress, ending and split task as they are (02 skips that part too).
+    if(alarmOnly){write('occurrence',key,row);return result();}
     // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;
