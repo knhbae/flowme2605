@@ -9,10 +9,8 @@ import { euroRo, monthDay } from '../compute/today-d4';
 import { newOpId, newTimeBlockId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuStore } from '../model/store-port';
-import {
-  changeBlockOps, placeBlockOps, promoteBlockOps, removeBlockOps, taskSlots,
-  TIME_BLOCK_LIMITS, validBlockSpan, type TuTimeBlock,
-} from '../model/time-blocks';
+import { taskSlots, TIME_BLOCK_LIMITS, validBlockSpan, type TuTimeBlock } from '../model/time-blocks';
+import { changeBlockOps, placeBlockOps, promoteBlockOps, removeBlockOps } from '../model/time-block-ops';
 import type { TuTask } from '../model/types';
 import { checkCommand } from './commands';
 

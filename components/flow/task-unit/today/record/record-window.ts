@@ -146,15 +146,23 @@ export function openStep(data: WindowData, id: string, today: string): StepOpene
   return { amount: view.amount, base, recordBase: base, noteVersion: note?.version ?? null, fields: noteFields(note, todayRec?.ext), view };
 }
 
+/** What one line's row held when its editing started (fix1 P0-1): closing compares with it and sends it as the version. */
+export type LineOpened = { id: string; day: string; fields: TuRecordValues; version: string | null };
 export type WindowEdit = {
   /** The steps the person touched: the number and the line typed for today. */
   steps: Record<string, { amount: number; note: string }>;
-  memo?: { opened: string; text: string };
-  /** Earlier lines changed in place (D④): the line's text, or removed. Key: WindowLine.key. */
-  past?: Record<string, { note: string; remove?: boolean }>;
-  /** F②: the done day's line of a finished task (feel and text). */
-  retro?: { id: string; day: string; feel: string | null; note: string };
+  /** base: the task's seq when the memo was shown (another device's memo since then is a conflict, never overwritten). */
+  memo?: { opened: string; text: string; base?: number };
+  /** Earlier lines changed in place (D④): the line's text, or removed, over the row as it was when editing started. */
+  past?: Record<string, { note: string; remove?: boolean; opened?: LineOpened }>;
+  /** F②: the done day's line of a finished task (feel and text), over the row as it was when the window opened. */
+  retro?: { id: string; day: string; feel: string | null; note: string; opened?: LineOpened };
 };
+/** The row of a task's line on `day` as it is now: what editing starts from (fix1 P0-1). */
+export function lineOpened(data: Pick<WindowData, 'getRecordNotes' | 'getDayRecords'>, id: string, day: string): LineOpened {
+  const row = noteAt(data.getRecordNotes(), 'task', id, day);
+  return { id, day, fields: noteFields(row, data.getDayRecords(id).find(r => !r.deleted_at && r.day === day)?.ext), version: row?.version ?? null };
+}
 export type WindowSaveKind = 'root-value' | 'step-value' | 'retro' | 'line' | 'line-removed' | 'past' | 'past-removed' | 'memo';
 export type WindowPlan = { commands: TuOp[][]; kinds: { kind: WindowSaveKind; id: string; day?: string; amount?: string }[] };
 const head = (id: string) => ({ id, opId: newOpId(), at: Date.now() });
@@ -163,6 +171,9 @@ const head = (id: string) => ({ id, opId: newOpId(), at: Date.now() });
  * D③: the commands for what changed since the window opened, one command per change (each its own undo entry); nothing for
  * what is unchanged. A number goes on today only (a past day's number is read only: record.put sets the task's own percent
  * from any day). Each line carries the fields its row keeps (feel with note, note.put replaces the whole row).
+ * fix1 P0-1: every part (the number, a line, the done day's line, an earlier line, the memo) is compared with what it held
+ * when its editing started and goes with that version as its base; a part left alone is never sent, so another device's
+ * change since then is never written over (the server keeps theirs: the usual conflict notice).
  */
 export function planWindow(data: WindowData, input: { rootId: string; today: string; opened: Record<string, StepOpened>; lines: readonly WindowLine[]; edit: WindowEdit }): WindowPlan {
   const { rootId, today, opened, lines, edit } = input;
@@ -188,27 +199,27 @@ export function planWindow(data: WindowData, input: { rootId: string; today: str
   }
   if (edit.retro) {
     const { id, day, feel, note } = edit.retro;
-    const row = noteAt(data.getRecordNotes(), 'task', id, day);
-    const current = noteFields(row, data.getDayRecords(id).find(r => !r.deleted_at && r.day === day)?.ext);
-    let next = nextRecordValues(current, 'note', note);
+    const was = edit.retro.opened ?? lineOpened(data, id, day);
+    let next = nextRecordValues(was.fields, 'note', note);
     next = nextRecordValues(next ?? {}, 'feel', feel ?? '');
-    if (!sameRecordValues(current, next)) {
-      const op = recordNoteOp('task', id, day, row?.version ?? null, next ?? null, true);
+    if (!sameRecordValues(was.fields, next)) {
+      const op = recordNoteOp('task', id, day, was.version, next ?? null, true);
       if (op) { commands.push([op]); kinds.push({ kind: 'retro', id, day }); }
     }
   }
   for (const [key, change] of Object.entries(edit.past ?? {})) {
     const line = lines.find(l => l.key === key);
-    if (!line) continue;
-    const next = change.remove ? null : nextRecordValues(line.fields, 'note', change.note);
-    if (sameRecordValues(line.fields, next)) continue;
-    const op = recordNoteOp('task', line.id, line.day, line.version, next, true);
-    if (op) { commands.push([op]); kinds.push({ kind: next ? 'past' : 'past-removed', id: line.id, day: line.day }); }
+    const was = change.opened ?? (line ? { id: line.id, day: line.day, fields: line.fields, version: line.version } : null);
+    if (!was) continue;
+    const next = change.remove ? null : nextRecordValues(was.fields, 'note', change.note);
+    if (sameRecordValues(was.fields, next)) continue;
+    const op = recordNoteOp('task', was.id, was.day, was.version, next, true);
+    if (op) { commands.push([op]); kinds.push({ kind: next ? 'past' : 'past-removed', id: was.id, day: was.day }); }
   }
   if (edit.memo && edit.memo.text.trim() !== edit.memo.opened.trim()) {
     const task = data.getTask(rootId);
     if (live(task)) {
-      commands.push([{ ...head(rootId), kind: 'task.set', group: 'memo', base: task.seq, value: { memo: edit.memo.text.trim() ? edit.memo.text : null } } as TuOp]);
+      commands.push([{ ...head(rootId), kind: 'task.set', group: 'memo', base: edit.memo.base ?? task.seq, value: { memo: edit.memo.text.trim() ? edit.memo.text : null } } as TuOp]);
       kinds.push({ kind: 'memo', id: rootId });
     }
   }

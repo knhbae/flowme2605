@@ -31,6 +31,16 @@ export function focusFirstLineOnOpen(win: Media | undefined = typeof window === 
   try { return !win.matchMedia(PHONE_QUERY).matches && !win.matchMedia('(pointer: coarse)').matches; } catch { return false; }
 }
 
+/**
+ * 12/8 Codex QA P2-2: where the focus may leave for the empty folder's first line — nothing focused (the page), or the button
+ * or link that opened the folder (the left list on a PC), but never a field being written or anything in a sheet.
+ */
+export function takesOpenFocus(active: Element | null, body: Element | null): boolean {
+  if (!active || active === body || active.tagName === 'HTML') return true;
+  if (active.closest('[role="dialog"], [data-v4-scrim]')) return false;
+  return active.matches('button, a[href], [role="button"], [role="link"], [role="tab"], [role="treeitem"], [role="option"]');
+}
+
 export function FolderWriteLine({ store, folder, rows, empty, write, setWrite, onMenu }: {
   store: TuStore; folder: TuFolder;
   /** The folder's live top-level tasks. */
@@ -91,14 +101,14 @@ export function FolderWriteLine({ store, folder, rows, empty, write, setWrite, o
     const field = box.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(write.id) + '"]');
     if (field) { field.focus({ preventScroll: true }); revealLine(field); }
   }, [write.id]);
-  // G③ an empty folder opens with its first line ready (unless something else has focus) — on a PC only.
+  // G③ an empty folder opens with its first line ready — on a PC only, each time a folder opens here, when the focus is on
+  // the page or on the button that opened it (12/8 QA P2-2: the left list's button kept it, so the first keys went nowhere).
   useLayoutEffect(() => {
     if (!empty || store.readOnly || !focusFirstLineOnOpen()) return;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
+    if (!takesOpenFocus(document.activeElement, document.body)) return;
     box.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]')?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [folder.id]);
 
   const words = folder.title + (empty ? '에 첫 할 일을 써 보세요' : '에 할 일 쓰기');
   return (

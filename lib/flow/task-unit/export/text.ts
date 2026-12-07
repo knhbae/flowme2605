@@ -10,7 +10,8 @@ import type { TuExportSource } from './types';
 import { progressNoteLine, progressNotesForText } from './progress-notes';
 import { hasLinksKey, linkExportLine, readLinks } from '../model/task-links';
 import { isItemMemo, readItemMemos } from '../model/item-memo';
-import { blockExportLine, type TuTimeBlock } from '../model/time-blocks';
+import { type TuTimeBlock } from '../model/time-blocks';
+import { blockExportLine } from '../model/time-block-ops';
 
 function writeMemo(lines:string[], prefix:string, value:string|null) {
   if (value !== null && value !== '') for (const part of value.split(/\r\n|\r|\n/)) lines.push(prefix+'- 메모: '+part);

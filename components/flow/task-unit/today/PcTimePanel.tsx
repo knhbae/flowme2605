@@ -31,11 +31,14 @@ import { doneText, repeatOnDList } from '../../../../lib/flow/task-unit/compute/
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
-import { allTaskSlots, finishFreedText, liveTimeBlocks, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { allTaskSlots, finishFreedText, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { liveTimeBlocks } from '../../../../lib/flow/task-unit/model/time-block-ops';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { recordsInOngoing } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
+import { subFinish } from './sub-finish-entry';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import { openRepeatDetail, snack } from './preview-context';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
@@ -762,8 +765,15 @@ export function PcTimePanel({
     if (!task || task.deleted_at || task.status === 'done') return;
     const res = taskFinishOps(task, store.getDayRecords(taskId), today);
     if (!res.ops.length) return;
+    // fix1 P1-6: a 하위 할 일 ends through the one 하위 끝내기 (its 끝내기 막대 and the question about the task above).
+    const sub = task.parent_id ? subFinish(store, taskId, res, today) : null;
+    if (sub) {
+      try { await store.commitOps(sub.ops); snack(sub.snack()); }
+      catch { snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }); }
+      return;
+    }
     // B 1단계: finishing frees the task's later blocks (create-store); the notice says which ('남은 시간 1칸(12/9 수 19:00)은 비웠어요').
-    const freed = finishFreedText(taskId, store.getTimeBlocks?.() ?? [], Date.now());
+    const freed = finishFreedText(res.ops, store, Date.now());
     try {
       await store.commitOps(res.ops);
       const done = store.getTask(taskId)?.status === 'done';
@@ -773,7 +783,7 @@ export function PcTimePanel({
         undo: { firstOpId: res.ops[0].opId },
         redoDone: res.check ? taskId : undefined,
         // 끝낼 때 한 줄 v2: one block's circle is one check (FINISH-NOTE-v2 §3), so it may get the 미니바.
-        ...(done ? { finish: task.parent_id || freed ? { quiet: true } as const : { taskId, day: today } } : {}),
+        ...(done ? { finish: freed ? { quiet: true } as const : { taskId, day: today } } : {}),
       });
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
@@ -2193,11 +2203,13 @@ export function PcTimePanel({
                 )}
                 {/* 블록 동작 (11/30 + T3): 끝냄(기록하기) · 시간 해제(이 칸 시간 빼기) · 원래 줄로 가기 (+ 한 칸 더 놓기). */}
                 <div className={s.blockActs} role="group" aria-label="블록 동작" data-v4-block-acts="">
-                  {isOpenOngoing(popTask) ? (
-                    // v5 r2: a 하는 중 task does not end from the grid; its first action records today.
+                  {/* v5 r2: a 하는 중 task does not end from the grid; its first action records today. fix1 P1-5: a 하위 할 일 of a
+                      하는 중 records too (the window above, with it chosen) and still ends here. */}
+                  {recordsInOngoing(popTask, id => store.getTask(id)) && (
                     <button type="button" data-v4-block-act="record" disabled={store.readOnly}
                       onClick={() => { closeMenus(); setRecordId(popTask.id); }}>기록하기</button>
-                  ) : (
+                  )}
+                  {!isOpenOngoing(popTask) && (
                     <button type="button" data-v4-block-act="done" disabled={store.readOnly || milestoneFlag(popTask)}
                       title={popover.slotTotal > 1 ? '할 일 하나라서 다른 칸도 함께 끝나요' : undefined}
                       onClick={() => void finishTaskBlock(popTask.id)}>끝냄</button>

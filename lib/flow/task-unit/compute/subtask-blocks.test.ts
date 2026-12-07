@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newTimeBlockId } from '../model/ids';
-import { blockRowDays, blockRowsOn, type TuTimeBlock } from '../model/time-blocks';
+import { blockRowDays, type TuTimeBlock } from '../model/time-blocks';
+import { blockRowsOn } from '../model/time-block-ops';
 import { notificationDefaults, notificationPlan } from './notification-plan';
 import { overdueList } from './overdue';
 import type { TuTask } from '../model/types';

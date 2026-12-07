@@ -11,7 +11,7 @@ import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-ti
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   buildOngoingSubtaskCreateOps, cleanSubtaskDraft, ONGOING_DETAIL_SUB, ongoingLaterSummary,
-  ongoingSubtaskProgress, ongoingSubtasks, shouldSubmitSubtaskKey, splitOngoingSubtasks, subtaskOwnWhenLabel,
+  ongoingSubtaskProgress, ongoingSubtasks, shouldSubmitSubtaskKey, splitOngoingSubtasks, subtaskWhenLabel,
 } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
 import {
   formatPcOngoingSummary, isPcOngoingNarrow, PC_ONGOING_EXPANDED_LIMIT, pcOngoingMoreLabel,
@@ -37,6 +37,7 @@ import { recordTask } from '../line/TuLine';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { snack } from './preview-context';
 import { subDoneSnack } from './sub-finish';
+import { finishSub } from './sub-finish-entry';
 import { RecordSheetFor, ringTask } from './record/RecordSlots';
 import { taskView } from './record/record-model';
 import { menuIcons, menuList, quickChips, TaskMenuSheet, type MenuRowSpec, type MenuTileSpec, type QuickWhen } from './LineMenu';
@@ -44,6 +45,7 @@ import v4 from './TuTodayV4.module.css';
 import og from './Ongoing.module.css';
 
 const WEEKDAY = '월화수목금토일';
+const NO_BLOCKS: readonly TuTimeBlock[] = [];
 const ring = <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path className={v4.half} d="M12 3a9 9 0 0 1 0 18z" /></svg>;
 /** "오늘", "어제", "3일 전"; null when nothing was recorded. */
 export function lastRecordText(day: string | null, today: string): string {
@@ -105,10 +107,11 @@ async function send(store: TuStore, op: Parameters<typeof checkCommand>[0][numbe
   snack({ text, sub, undo: { firstOpId: ops[0].opId } });
 }
 
-/** Toggles a subtask through the same store path as an ordinary subtask (TuLine / TaskActions). */
+/** Toggles a subtask: 끝내기 is the one 하위 끝내기 (sub-finish finishSub, fix1 P1-6); 끝내기 취소 as an ordinary subtask. */
 async function toggleSubtask(store: TuStore, sub: TuTask, today: string) {
   if (store.readOnly || milestoneFlag(sub)) return;
   const now = store.getTask(sub.id) ?? sub;
+  if (now.status === 'open') { await finishSub(store, now.id, today); return; }
   if (recordTask(now)) {
     await ringTask(store, now.id);
     return;
@@ -134,7 +137,8 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
   const title = sub.title.trim() || '제목 없음';
   const done = sub.status === 'done';
   const milestone = milestoneFlag(sub);
-  const when = subtaskOwnWhenLabel(sub, today);
+  // fix1 P1-4: its when reads all its slots (own day and time blocks) as a task's: today's slot first ('오늘 19:00').
+  const when = subtaskWhenLabel(sub, store.getTimeBlocks?.() ?? NO_BLOCKS, today);
   // 다음 묶음 C: a % recorded on a 하위 (in the window above) shows small at the end of its line.
   const pct = done ? null : smallPercent(sub);
   const meta = (when || pct !== null) && <span className={og.subMeta} {...(when ? { 'data-v4-ongoing-sub-when': '' } : {})}>
@@ -239,9 +243,9 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   const item = (r: Row) => {
     const id = r.task.id, expanded = openSubs === id && r.subtasks.length > 0;
     // 오늘 화면 정리 3 (12/5): a subtask with its own later day is on that day's list; here one line sums them up.
-    const { here, later } = splitOngoingSubtasks(r.subtasks, today);
+    const { here, later } = splitOngoingSubtasks(r.subtasks, today, timeBlocks);
     const { shown, more, canFold } = shownSubs(here, allSubs);
-    const laterText = later.length ? ongoingLaterSummary(r.subtasks, later) : null;
+    const laterText = later.length ? ongoingLaterSummary(r.subtasks, later, timeBlocks) : null;
     // E③: once, quietly, in the open list only; '폴더로 옮기기' asks as the menu's 폴더로 만들기 does.
     const big = expanded && !!toFolder && !store.readOnly && !r.task.origin && isBigOngoing(r.subtasks.length, r.state.started_on, today)
       && !kept.has(id) && !bigKept(prefs, id);

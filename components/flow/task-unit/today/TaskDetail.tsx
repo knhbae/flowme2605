@@ -71,6 +71,7 @@ import {
   stageDetailOp, subscribePageHideFlush, type DetailAutosave, type DetailAutosaveFlushReason,
 } from './detail-autosave';
 import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
+import { finishSub } from './sub-finish-entry';
 import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';
@@ -799,6 +800,12 @@ export function TaskDetail(props: TaskDetailProps) {
     const now = store.getTask(taskId);
     if (!now || store.readOnly) return;
     setError('');
+    // fix1 P1-6: a 하위 할 일 ends through the one 하위 끝내기 (its 끝내기 막대 and the question about the task above).
+    if (now.parent_id && now.status === 'open') {
+      try { await finishSub(store, taskId, today); }
+      catch { setError('저장하지 못했습니다. 다시 시도해 주세요.'); }
+      return;
+    }
     if (recordTask(now)) {
       try { await ringTask(store, taskId); }
       catch { setError('저장하지 못했습니다. 다시 시도해 주세요.'); }

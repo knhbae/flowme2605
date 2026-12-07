@@ -8,7 +8,7 @@ import type {FlowImport} from '../../../../lib/flow/task-unit/flow/api';
 import {cleanSource} from '../../../../lib/flow/task-unit/flow/source';
 import {validPage} from '../../../../lib/flow/task-unit/server/flow-wire';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
-import type {FlowCommand,SendCommand} from './FlowContext';
+import type {SendCommand} from './FlowContext';
 import {originalWhen} from './run-model';
 import {usePreview} from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
@@ -71,10 +71,8 @@ export function StepRepeatSelect({step,editStep}:{step:FlowStep;editStep:(id:str
     <option value="monthly">매달</option><option value="yearly">매년</option>
   </select></label>{rule&&!rule.interval&&<small>{ruleLabel(rule)}</small>}</>;
 }
-export function authorCommand(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>):FlowCommand{
-  if(owned?.draft)return {kind:'draft.save',flowId:owned.id,base:owned.seq,draft};
-  return {kind:'draft.create',folderId,draft,...(owned?{flowId:owned.id,base:owned.seq}:{})};
-}
+import {authorCommand} from './author-command';
+export {authorCommand};
 function newStep():FlowStep{
   return {id:'step-'+crypto.randomUUID(),title:'',description:'',completion:'',sourceUrl:'',caution:'',when:{unit:'none',offset:0},time:null,dueOffset:null,subchecks:[],repeat:null};
 }

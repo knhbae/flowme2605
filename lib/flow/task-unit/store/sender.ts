@@ -5,7 +5,7 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -30,6 +30,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
     if(taskSideFailed(answers))for(const [key,side] of s.outbox)if(side.after===q.cmdId && !side.batchId)s.outbox.delete(key);
+    // fix1 P0-2: a server that cannot read the block's base refused it unchanged; it is settled quietly there (no hold).
+    if(settleBlockAnswer(s,q,answers,now))continue;
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
     const failed=answers.find(r=>r.result==='rejected' || preserve && (r.result==='kept-other'||r.result==='conflict'));
     // 다시 시도's originals were rejected, so they were never applied: now the fresh retry goes (held-retry.ts).
@@ -56,7 +58,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
     }
     else {
       if(q.resolvesHeld)s.held.delete(q.resolvesHeld);
-      for(const [i,answer] of answers.entries())if(answer.result==='kept-other'||answer.result==='revived'){
+      // A block another device moved stays where it is, quietly (fix1 P0-2): no notice for an emptying that did not happen.
+      for(const [i,answer] of answers.entries())if((answer.result==='kept-other'&&q.ops[i]?.kind!=='block.delete')||answer.result==='revived'){
         s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
       }
       if(q.unfiled){

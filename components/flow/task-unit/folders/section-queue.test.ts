@@ -2,6 +2,7 @@
 // 둘째·셋째 줄까지 그 묶음에 들고, 묶음 정보의 로컬 쓰기가 실패하면 넘기지 않고 다시 시도한다 (세 번 실패하면 '다시 시도').
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -120,6 +121,51 @@ test('P2-2 새로고침 뒤에도: 넣을 묶음은 기기에 남아 다음에 �
   await settleSections(s.store);
   assert.equal(readTaskSection(s.store.getTask('later')!.own_values), 'pack');
   assert.ok(![...data.values()].some(v => v.includes('later')), '넣은 뒤에는 지운다');
+});
+
+test('P1-2 두 탭: 다른 탭의 대기열을 지우지 않고(읽기·합치기·쓰기), 새로고침 뒤 둘 다 넣으며, storage 이벤트로 다른 탭 것도 받는다', async t => {
+  const { data } = withWindow(t);
+  resetSectionQueue();
+  // Each tab is its own copy of the module (its own wishes) over the one localStorage, with its own 'storage' listener.
+  const heard: { tab: string; fn: (e: { key: string | null }) => void }[] = [];
+  let opening = '';
+  Object.assign(globalThis.window, {
+    addEventListener: (type: string, fn: (e: { key: string | null }) => void) => { if (type === 'storage') heard.push({ tab: opening, fn }); },
+    removeEventListener: (type: string, fn: unknown) => { const i = heard.findIndex(h => h.fn === fn); if (i >= 0) heard.splice(i, 1); },
+  });
+  const req = createRequire(__filename), file = req.resolve('./section-queue');
+  const tab = async (name: string, store: TuStore) => {
+    delete req.cache[file];
+    const queue = req('./section-queue') as typeof import('./section-queue');
+    opening = name;
+    await queue.settleSections(store); // the folder page opens: the tab reads the list once
+    t.after(() => queue.resetSectionQueue({ keepSaved: true }));
+    return queue;
+  };
+  const saved = () => Object.keys(JSON.parse(data.get('flowme.tu.folder-section.v1') ?? '{}')).sort();
+  // Tab A's line is saved but its 묶음 write keeps failing; tab B (opened before) writes a line under the same 묶음.
+  const a = fakeStore([task('a1')], 99), b = fakeStore([task('b1')], 99);
+  const tabA = await tab('A', a.store), tabB = await tab('B', b.store);
+  tabA.wantSection(a.store, ['a1'], 'pack');
+  await tick();
+  assert.deepEqual(saved(), ['a1']);
+  tabB.wantSection(b.store, ['b1'], 'pack');
+  await tick();
+  assert.deepEqual(saved(), ['a1', 'b1'], "B keeps A's wish (it used to replace the list with its own)");
+  // A is closed and B reloaded: the new B writes both 묶음.
+  const reloaded = fakeStore([task('a1'), task('b1')]);
+  const tabC = await tab('C', reloaded.store);
+  await tick();
+  for (const id of ['a1', 'b1']) assert.equal(readTaskSection(reloaded.store.getTask(id)!.own_values), 'pack', id);
+  assert.deepEqual(saved(), [], 'written: gone from the list');
+  // A tab that is open takes in another tab's new wish from the storage event and writes it there.
+  tabA.wantSection(a.store, ['a2'], 'pack');
+  reloaded.add(task('a2'));
+  await tick();
+  for (const h of heard.filter(h => h.tab === 'C')) h.fn({ key: 'flowme.tu.folder-section.v1' });
+  await tick();
+  assert.equal(readTaskSection(reloaded.store.getTask('a2')!.own_values), 'pack');
+  void tabC;
 });
 
 test('FolderV2Detail: 행 아래 줄이 만든 할 일(Enter·붙여 넣기)과 쓴 줄을 묶음 대기열에 넣는다', () => {

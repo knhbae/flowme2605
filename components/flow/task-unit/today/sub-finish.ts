@@ -1,7 +1,8 @@
 // 다음 묶음 C① · C④ (next-batch-v2.1): a 하위 할 일 ends with the same 끝내기 막대 as any task (its feel and line are kept under
 // its own id and gathered in the record window of the task above). When it was the last open one, the bar — or, with the bar
 // off, the notice — asks "하위를 모두 끝냈어요. X도 끝낼까요? [끝내기]"; the task above never ends by itself (rule A).
-// Small and free of the record chunk: the line (TuLine, first load) uses it.
+// Small and free of the record chunk: the line (TuLine, first load) uses it. The 끝내기 of the later screens (subFinish,
+// finishSub, fix1 P1-6) is in sub-finish-entry.ts.
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { allSubsDoneText, lastSubParent, PARENT_FINISH_LABEL } from '../../../../lib/flow/task-unit/actions/parent-done';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';

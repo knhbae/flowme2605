@@ -212,7 +212,8 @@ export function isTuOp(x: unknown): x is TuOp {
     // 시간 조각 (20261202110000): start is minutes after midnight, the span fits the day; the id is checked by the decision.
     case 'block.put':return fields(x,{...opHead,target:oneOf('task'),targetId:id,day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) &&
       validBlockSpan(x.start,x.minutes);
-    case 'block.delete':return fields(x,opHead);
+    // fix1 P0-2 (20261208120000): base, the slot as the device saw it (끝내기's emptying).
+    case 'block.delete':return fields(x,opHead,{base:v=>fields(v,{day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) && validBlockSpan(v.start,v.minutes)});
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
     default: return false;

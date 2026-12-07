@@ -13,7 +13,7 @@ import { checkCommand } from '../../../../../lib/flow/task-unit/actions/commands
 import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
 import { ONGOING_WRITE, ongoingOf, pauseOngoingOp } from '../../../../../lib/flow/task-unit/model/ongoing';
 import {
-  noteAt, noteFields, PROGRESS_NOTES_WRITE, RECORD_KEYS, recordLabel, recordLimit,
+  PROGRESS_NOTES_WRITE, RECORD_KEYS, recordLabel, recordLimit,
 } from '../../../../../lib/flow/task-unit/model/record-extra';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
 import { readGoal } from '../../../../../lib/flow/task-unit/model/task-extra';
@@ -24,15 +24,15 @@ import { finishParent } from '../sub-finish';
 import { clearSheetNotes, Overlay, stageSheetNote, useSheetJournal, useStoreTick } from './RecordShell';
 import { runningTimer, sheetTaskView, taskRecordOp } from './record-model';
 import {
-  appendedText, composeLine, dayWithWeekday, gatherRecords, kidLine, openStep, planWindow, windowNotice, windowStatus, windowSteps,
-  windowTarget, windowTrack, type StepOpened, type WindowEdit, type WindowLine, type WindowPlan,
+  appendedText, composeLine, dayWithWeekday, gatherRecords, kidLine, lineOpened, openStep, planWindow, windowNotice, windowStatus, windowSteps,
+  windowTarget, windowTrack, type LineOpened, type StepOpened, type WindowEdit, type WindowLine, type WindowPlan,
 } from './record-window';
 import s from './record.module.css';
 import w from './RecordWindow.module.css';
 
 type Target = NonNullable<ReturnType<typeof windowTarget>>;
 type Draft = { amount: number; note: string };
-type Retro = NonNullable<WindowEdit['retro']>;
+type Retro = Omit<NonNullable<WindowEdit['retro']>, 'opened'>;
 const SAVE_FAILED = '저장하지 못했어요. 다시 해 주세요.';
 const NOTE_LIMIT_TEXT = '저장 상태에서 가장 오래된 메모를 복사하고 정리해 주세요. 입력한 글은 여기에 있어요.';
 const feelSpec = RECORD_KEYS.feel;
@@ -78,14 +78,18 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
     return o ? { [step]: { amount: o.amount, note: o.fields.note ?? '' } } : {};
   });
   const [memo, setMemo] = useState(() => store.getTask(rootId)?.memo ?? '');
-  const memoOpened = useRef(memo);
+  // fix1 P0-1: each part keeps what it held when its editing started (value and version); closing sends only a part that
+  // differs from that, with that version as its base.
+  const memoOpened = useRef({ text: memo, base: store.getTask(rootId)?.seq ?? 0 });
   const [past, setPast] = useState<Record<string, { note: string; remove?: boolean }>>({});
+  const pastOpened = useRef<Record<string, LineOpened>>({});
   const [editing, setEditing] = useState<string | null>(null);
+  const retroOpened = useRef<LineOpened | null | undefined>(undefined);
   const [retro, setRetro] = useState<Retro | null>(() => {
     const t = target.retro ? store.getTask(target.retro) : undefined;
     if (!t?.done_on) return null;
-    const f = noteFields(noteAt(store.getRecordNotes(), 'task', t.id, t.done_on), store.getDayRecords(t.id).find(r => !r.deleted_at && r.day === t.done_on)?.ext);
-    return { id: t.id, day: t.done_on, feel: f.feel ?? null, note: f.note ?? '' };
+    const opened = retroOpened.current = lineOpened(store, t.id, t.done_on);
+    return { id: t.id, day: t.done_on, feel: opened.fields.feel ?? null, note: opened.fields.note ?? '' };
   });
   const [error, setError] = useState('');
   const composing = useRef(false);
@@ -93,7 +97,9 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
   const saving = useRef<Promise<void> | null>(null);
   const session = useRef<{ targets: { firstOpId: string }[]; kinds: WindowPlan['kinds'] }>({ targets: [], kinds: [] });
   const chips = useRef<HTMLDivElement>(null);
-  const edit = (): WindowEdit => ({ steps: drafts, memo: { opened: memoOpened.current, text: memo }, past, ...(retro ? { retro } : {}) });
+  const edit = (): WindowEdit => ({ steps: drafts, memo: { opened: memoOpened.current.text, text: memo, base: memoOpened.current.base },
+    past: Object.fromEntries(Object.entries(past).map(([key, change]) => [key, { ...change, opened: pastOpened.current[key] }])),
+    ...(retro ? { retro: { ...retro, opened: retroOpened.current ?? undefined } } : {}) });
   const latest = useRef(edit);
   latest.current = edit;
 
@@ -106,9 +112,19 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
     clearSheetNotes(store, journal, [...journal]);
     session.current.targets.push(...p.commands.map(ops => ({ firstOpId: ops[0].opId })));
     session.current.kinds.push(...p.kinds);
-    // What is now stored is the new starting point (a later save sends only what changes after this one).
+    // What was just sent is the new starting point (a later save sends only what changes after this one). Each line is
+    // what this window sent with its own version (fix1 P0-1: not whatever the store shows now, another device's included).
     for (const id of Object.keys(opened.current)) { const o = openStep(store, id, today); if (o) opened.current[id] = o; }
-    memoOpened.current = latest.current().memo?.text ?? memoOpened.current;
+    for (const op of p.commands.flat()) {
+      if (op.kind !== 'note.put' && op.kind !== 'note.delete') continue;
+      const sent = { id: op.id, day: op.day, fields: op.kind === 'note.put' ? op.values : {}, version: op.opId };
+      if (op.day === today && opened.current[op.id]) opened.current[op.id] = { ...opened.current[op.id], fields: sent.fields, noteVersion: sent.version };
+      if (retroOpened.current && retroOpened.current.id === op.id && retroOpened.current.day === op.day) retroOpened.current = sent;
+      const key = op.id + ':' + op.day;
+      if (pastOpened.current[key]) pastOpened.current[key] = sent;
+    }
+    const memoSent = latest.current().memo?.text;
+    if (memoSent !== undefined) memoOpened.current = { ...memoOpened.current, text: memoSent };
   };
   const notifySaved = () => {
     const { targets, kinds } = session.current;
@@ -176,6 +192,11 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
   };
   const ime = { onCompositionStart: () => { composing.current = true; }, onCompositionEnd: () => { composing.current = false; } };
   const detail = (id: string) => actions ? () => finish(() => actions.openDetail(id)) : undefined;
+  /** An earlier line opens for fixing: what its row holds now is what the fix goes over (fix1 P0-1). */
+  const startEdit = (l: WindowLine) => {
+    if (!pastOpened.current[l.key]) pastOpened.current[l.key] = { id: l.id, day: l.day, fields: l.fields, version: l.version };
+    setEditing(l.key);
+  };
   const lineText = (l: WindowLine) => {
     const change = past[l.key];
     if (!change) return l.text;
@@ -268,7 +289,7 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
         ? <div key={l.key} className={w.edit} data-record-line-edit={l.key}>
           <p className={w.editHead}>{dayWithWeekday(l.day) + ' · ' + l.tag + ' 기록 고치기'}</p>
           {l.value && <p className={w.small}>{l.value} · 그날 숫자는 그대로예요</p>}
-          {writeNotes && <input type="text" className={w.input} value={past[l.key]?.remove ? '' : past[l.key]?.note ?? l.fields.note ?? ''} maxLength={noteMax}
+          {writeNotes && <input type="text" className={w.input} value={past[l.key]?.remove ? '' : past[l.key]?.note ?? (pastOpened.current[l.key]?.fields ?? l.fields).note ?? ''} maxLength={noteMax}
             enterKeyHint="done" disabled={ro} aria-label={l.tag + ' ' + slashDay(l.day) + ' 한 줄'} data-record-line-note="" {...ime}
             onChange={e => { const note = e.target.value; setPast(p => ({ ...p, [l.key]: { note } })); }}
             onKeyDown={e => guard(e, () => setEditing(null))} />}
@@ -279,7 +300,7 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
           </div>
         </div>
         : <button type="button" key={l.key} className={w.line} data-record-line={l.key} disabled={ro}
-          onClick={() => !retro && l.day === today && chipIds.has(l.id) ? choose(l.id) : setEditing(l.key)}>
+          onClick={() => !retro && l.day === today && chipIds.has(l.id) ? choose(l.id) : startEdit(l)}>
           <span className={w.lineDay}>{slashDay(l.day)}</span>
           <span className={w.lineTag}>{l.tag}</span>
           <span className={w.lineText}>{lineText(l)}{l.appended && <small className={w.small}>{' · ' + appendedText(l.appended)}</small>}</span>

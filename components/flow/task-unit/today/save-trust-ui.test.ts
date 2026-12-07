@@ -129,7 +129,7 @@ test('Codex FIX: 정리 모드 and the other direct notices wait for the server 
   const overdue = src('../daily/OverduePanel.tsx');
   assert.ok(overdue.includes('setNotice(message);setUndo(target);setNoticeWatch(watch);') && overdue.includes('{noticeText}'));
   const daily = src('../daily/DailyScreens.tsx');
-  assert.ok(daily.includes("setNotice('되살렸습니다.');setWatch(next);") && daily.includes("const next=saveName?null:startSendWatch(store,['account']);"));
+  assert.ok(daily.includes(":'되살렸습니다.');setWatch(next);") && daily.includes("const next=saveName?null:startSendWatch(store,['account']);"));
   assert.ok(src('../line/LineV21.tsx').includes("const track = store.commandIds?.('last');"));
   assert.ok(!src('TuToday.tsx').includes('어제 날짜로 저장했어요'));
 });

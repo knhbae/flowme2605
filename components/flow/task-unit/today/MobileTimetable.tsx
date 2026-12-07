@@ -24,6 +24,7 @@ import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../.
 import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { recordsInOngoing } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -223,7 +224,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     try {
       await store.commitOps(res.ops);
       const sub = 'sub' in res && res.sub ? { sub: res.sub } : {};
-      if (res.text) snack({ text: res.text, ...sub, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
+      if ('snack' in res && res.snack) snack(res.snack());
+      else if (res.text) snack({ text: res.text, ...sub, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
       return true;
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
@@ -492,6 +494,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       : ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const);
     const lineShown = item.kind === 'task' || day < today || repeatOnDList(day, today, 'day');
     const ongoing = isOngoing(item);
+    const records = item.kind === 'task' && !item.done && recordsInOngoing(item.task, id => store.getTask(id));
     const fLabels = folderLabels(item.folderId);
     const slotTotal = item.kind === 'task' ? (item.slotTotal ?? 1) : 1;
     const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, slotTotal) : null;
@@ -522,10 +525,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       {faint && <p className={s.faintNote} data-v4-tt-faint-note="">다른 날에 남아 있는 시간 조각이에요. 필요 없으면 아래에서 뺄 수 있어요.</p>}
       {/* v5 r2: the first row finishes (끝내기), records a 하는 중 task (기록하기, it does not end), or reopens a done one. */}
       <div className={s.acts}>
-        {ongoing && item.kind === 'task'
-          ? <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="record" disabled={ro}
-              onClick={() => { close(); setRecord(item.task.id); }}>기록하기<small>오늘 한 만큼과 한 줄을 남겨요</small></button>
-          : <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="done" disabled={ro || (item.kind === 'task' && milestoneFlag(item.task))}
+        {/* fix1 P1-5: a 하위 할 일 of a 하는 중 records too (the window above opens with it chosen); it still ends here. */}
+        {records && item.kind === 'task' && <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="record" disabled={ro}
+              onClick={() => { close(); setRecord(item.task.id); }}>기록하기<small>오늘 한 만큼과 한 줄을 남겨요</small></button>}
+        {!(ongoing && item.kind === 'task') &&
+          <button type="button" className={s.act + (records ? '' : ' ' + s.actFirst)} data-v4-tt-act="done" disabled={ro || (item.kind === 'task' && milestoneFlag(item.task))}
               onClick={() => { close(); toggleDone(item); }}>
               {item.done ? '끝냄 취소' : '끝내기'}
               {!item.done && slotTotal > 1 && <small>할 일 하나라서 다른 칸도 함께 끝나요</small>}

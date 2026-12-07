@@ -76,7 +76,8 @@ const justWritten = { id: '', at: 0 };
 export type LineActions = {
   place(id: string): TuPlace;
   editing(id: string, active: boolean): void;
-  split(id: string, field: HTMLTextAreaElement, parts: string[], caret: number, place: TuPlace, entry?: TuJournalEntry, nextKind?: StartKind): void;
+  /** `lines`: lines typed or pasted at once (saved before the line moves on, 12/8 QA P0-3); otherwise an Enter. */
+  split(id: string, field: HTMLTextAreaElement, parts: string[], caret: number, place: TuPlace, entry?: TuJournalEntry, nextKind?: StartKind, lines?: boolean): void;
   back(id: string, field: HTMLTextAreaElement, entry?: TuJournalEntry): void;
   finish(id: string, field: HTMLTextAreaElement, entry?: TuJournalEntry): void;
   menu(id: string): void;
@@ -148,9 +149,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     void store.putFolder(op.id, op.row.title, op.row.sort_key);
   }
   const keys = useLineKeys({id, store, field, place,
-    split: (parts, caret, entry) => {
+    split: (parts, caret, entry, lines) => {
       if (!field.current || (preview && v21.current?.memoSplit(parts))) return;
-      actions.split(id, field.current, parts, caret, place(), entry, preview ? v21.current?.nextKind() : undefined);
+      actions.split(id, field.current, parts, caret, place(), entry, preview ? v21.current?.nextKind() : undefined, lines);
     },
     back: entry => { if (field.current) { v21.current?.off(); actions.back(id, field.current, entry); } },
     finish: entry => { if (field.current) actions.finish(id, field.current, entry); },
@@ -336,11 +337,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
           // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).
-          const freed = done && preview ? finishFreedText(id, store.getTimeBlocks?.() ?? []) : null;
+          const freed = done && preview ? finishFreedText(id, store) : null;
+          // fix1 P1-6: a 하위 할 일 always gets its 끝내기 막대 (sub-finish-entry subFinish's rule), freed time or not.
+          const quiet = !!freed && !props.parent_id;
           // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead
           // (다음 묶음 C①: a 하위 할 일 too; its last one asks to end the task above — in the notice when the freed time keeps it quiet).
           void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack(subDoneSnack(store, id, done, parentDoneSnack(store, id, title, done, { text: doneText(title, done), ...(freed ? { sub: freed } : {}), undo: 'last', redoDone: done ? id : undefined,
-            ...(done ? { finish: freed ? { quiet: true } as const : { taskId: id, day } } : {}) }))); }); }}>
+            ...(done ? { finish: quiet ? { quiet: true } as const : { taskId: id, day } } : {}) }))); }); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,

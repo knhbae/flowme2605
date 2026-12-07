@@ -7,7 +7,8 @@ import { useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
-import { blockRowsOn, finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { blockRowsOn } from '../../../../lib/flow/task-unit/model/time-block-ops';
 import { buildUncheckTaskOp } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -16,6 +17,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { snack, usePreview } from './preview-context';
+import { finishSub } from './sub-finish-entry';
 import dd from './TaskDetail.module.css';
 import line from '../line/TuLine.module.css';
 
@@ -46,11 +48,16 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
     const now = store.getTask(task.id);
     if (!now || store.readOnly) return;
     const done = now.status === 'done';
+    // fix1 P1-6: a 하위 할 일 ends through the one 하위 끝내기 (its 끝내기 막대 and the question about the task above).
+    if (!done && now.parent_id) {
+      try { await finishSub(store, now.id, today); } catch { snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }); }
+      return;
+    }
     const op: TuOp = done ? buildUncheckTaskOp(now)
       : { kind: 'task.set', group: 'done', id: now.id, opId: newOpId(), at: Date.now(), base: now.seq, value: { status: 'done', percent: 100, done_on: today } };
     try {
       const ops = checkCommand([op]);
-      const freed = done ? null : finishFreedText(now.id, store.getTimeBlocks?.() ?? NO_BLOCKS);
+      const freed = done ? null : finishFreedText(ops, store);
       await store.commitOps(ops);
       snack({ text: doneText(name(now.title), !done), ...(freed ? { sub: freed } : {}), undo: { firstOpId: ops[0].opId } });
     } catch {

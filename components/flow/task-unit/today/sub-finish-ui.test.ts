@@ -100,7 +100,9 @@ test('wiring: every 하위 check sends finish with its id (the bar), with the la
   // 다음 묶음 통합 (12/8): the one quiet left is ③ B 1단계's freed time (the notice keeps '남은 시간 …은 비웠어요'), for any
   // task; a 하위 check as such is never quiet.
   assert.equal(line.match(/quiet: true/g)?.length, 1);
-  assert.match(line, /finish: freed \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
+  // fix1 P1-6: the freed time keeps only a task's own check quiet; a 하위 할 일 always gets the bar.
+  assert.match(line, /const quiet = !!freed && !props\.parent_id;/);
+  assert.match(line, /finish: quiet \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
   assert.doesNotMatch(line, /parent_id[^;\n]*\{ quiet: true \}/, 'no quiet 하위 check on the line');
   assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /subDoneSnack\(store,id,done,/);
   assert.match(src('components/flow/task-unit/today/OngoingSection.tsx'), /subDoneSnack\(store, now\.id, nextDone,/);

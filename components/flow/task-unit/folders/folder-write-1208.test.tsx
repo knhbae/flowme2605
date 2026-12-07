@@ -107,6 +107,24 @@ test('G③ 빈 폴더 첫 줄 자동 포커스는 PC만: 폰·터치 화면에�
   assert.match(src('./FolderWriteLine.tsx'), /if \(!empty \|\| store\.readOnly \|\| !focusFirstLineOnOpen\(\)\) return;/);
 });
 
+test('P2-2 PC 빈 폴더: 포커스가 왼쪽 목록 버튼(폴더를 연 것)이나 페이지에 있으면 첫 줄로 옮기고, 폴더를 바꿀 때마다 다시 본다', () => {
+  const { takesOpenFocus } = req('./FolderWriteLine') as typeof import('./FolderWriteLine');
+  const body = { tagName: 'BODY' } as unknown as Element;
+  const el = (tagName: string, match: boolean, sheet = false) => ({ tagName,
+    matches: () => match, closest: () => (sheet ? {} : null) }) as unknown as Element;
+  assert.equal(takesOpenFocus(null, body), true, '아무것도 포커스 없음');
+  assert.equal(takesOpenFocus(body, body), true, '페이지(폴더 카드로 연 경우)');
+  assert.equal(takesOpenFocus(el('BUTTON', true), body), true, '왼쪽 목록의 탐색 버튼 (QA reply72)');
+  assert.equal(takesOpenFocus(el('A', true), body), true);
+  assert.equal(takesOpenFocus(el('TEXTAREA', false), body), false, '다른 줄을 쓰는 중이면 그대로');
+  assert.equal(takesOpenFocus(el('INPUT', false), body), false, '찾기 칸 등');
+  assert.equal(takesOpenFocus(el('BUTTON', true, true), body), false, '시트 안(붙여 넣기 질문, ⋯ 메뉴)의 버튼은 빼앗지 않는다');
+  const line = src('./FolderWriteLine.tsx');
+  const effect = line.slice(line.indexOf('// G③ an empty folder opens'), line.indexOf("const words = folder.title"));
+  assert.match(effect, /if \(!takesOpenFocus\(document\.activeElement, document\.body\)\) return;/);
+  assert.match(effect, /\}, \[folder\.id\]\);/, '폴더가 바뀔 때마다');
+});
+
 test('G① 폰 오른쪽 아래 +와 PC + 할 일: 폴더 상세에서는 그 폴더의 맨 위 입력줄을 연다', () => {
   const today = src('../today/TuToday.tsx');
   const writeNew = today.slice(today.indexOf('function writeNew('), today.indexOf('const highlight='));

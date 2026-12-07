@@ -17,7 +17,7 @@ import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
 import { activeHeldOps, type TuHeldNoteState, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
-import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
+import { memoryDatabase, openTuDb, rowKey, type Inverse, type Snapshot, type TuDatabase, type WriteKind } from './idb';
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
@@ -310,7 +310,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
     // B 1단계: 끝내기 from any screen empties that task's time still ahead, in the same command (one undo brings it back).
-    const freed=(options.timeBlocksWrite??TIME_BLOCKS_WRITE)?finishFreedOps(asked,memory.getTimeBlocks?.() ?? [],now()):[];
+    // fix1 P1-3: 끝내기 is endsTask's one rule (끝냄, or a record that ends it: the circle, a goal reached, 여기까지).
+    const freed=(options.timeBlocksWrite??TIME_BLOCKS_WRITE)?finishFreedOps(asked,memory.getTimeBlocks?.() ?? [],now(),
+      {getTask:id=>memory.getTask(id),getDayRecords:id=>memory.getDayRecords(id)}):[];
     const planned=linked.length||freed.length?[...asked,...linked,...freed]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
@@ -713,23 +715,36 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(auto)sender?.schedule();
     },
     // 기록 한곳 (12/8 D): one notice takes back every command of a record window opening, newest first, in one local
-    // transaction; when one of them can no longer be undone the write throws and nothing changes.
+    // transaction; when one of them can no longer be undone the write throws and nothing changes. fix1 P1-1: on the wire
+    // the inverses are one command (one queue item), and a command of two or more ops holding an undo is all or nothing on
+    // the server (memory-backend, SQL tu_apply_v1 in 20261208120000): one that lost to another device's change refuses the
+    // whole command, which is then held whole. A 날짜 되돌리기 (task.move) alone keeps its rule: a lost one is a conflict card.
     async undoGroup(targets){
       if(!writable())throw new Error('읽기 전용입니다.');
       if(!targets.length)return;
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
       await write('local',s=>{
         const order=[...targets].sort((a,b)=>s.meta.undo.findLastIndex(e=>e.firstOpId===b.firstOpId)-s.meta.undo.findLastIndex(e=>e.firstOpId===a.firstOpId));
+        const all:TuOp[]=[],taken=new Set<Inverse>();
+        const context:Inverse={ops:[]};
         for(const target of order){
           const index=commandUndoIndex(s,target),back=s.meta.undo[index];
-          if(index<0 || !back)throw new Error('이 작업은 되돌릴 수 없습니다.');
+          if(index<0 || !back || taken.has(back))throw new Error('이 작업은 되돌릴 수 없습니다.');
           if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))throw new Error('이 작업은 되돌릴 수 없습니다.');
           const ops=freshOps(back.ops,now());
           applyLocal(s,ops,now(),false);
-          const q=enqueue(s,ops,now(),false);
-          if(back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
-          s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
+          all.push(...ops);taken.add(back);
+          // What each undo reads before the server answers (its effects), gathered for the one command.
+          if(back.move||back.moves)(context.moves??=[]).push(...(back.moves??[back.move!]));
+          if(back.progress)context.progress=[...(context.progress??[]),...back.progress];
+          if(back.resolutions)context.resolutions=[...(context.resolutions??[]),...back.resolutions];
+          if(back.s3)context.s3=[...(context.s3??[]),...back.s3];
+          if(back.ongoing)context.ongoing=[...(context.ongoing??[]),...back.ongoing];
         }
+        if(!all.length)return;
+        const q=enqueue(s,all,now(),false);
+        if(context.moves||context.progress||context.resolutions||context.s3||context.ongoing)s.outbox.set(q.key,{...q,undoContext:context});
+        s.meta.undo=s.meta.undo.filter(entry=>!taken.has(entry));
       });
       if(auto)sender?.schedule();
     },

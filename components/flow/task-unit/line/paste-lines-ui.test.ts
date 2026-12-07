@@ -101,8 +101,15 @@ test('wiring: LineV21 takes list pastes and asks over 10; TuLineList hands its s
   assert.match(v21, /onListPaste\(id, /);
   assert.match(v21, /pasteAsks\(list\)/);
   assert.match(v21, /<PasteAsk /);
+  // G-02 (12/8 fix 1): the question loads on its first use; the notice comes with the line.
+  assert.match(v21, /const PasteAsk = lazy\(\(\) => import\('\.\/PasteAsk'\)/);
+  assert.doesNotMatch(v21, /import \{[^}]*PasteAsk[^}]*\} from '\.\/PasteAsk'/);
+  assert.match(v21, /import \{ pasteNotice, pasteWords \} from '\.\/paste-notice';/);
   const list = read('TuLineList.tsx');
-  assert.match(list, /takePaste\(id\)\?\.\(result\.ops\)/);
-  const ask = read('PasteAsk.tsx');
-  for (const words of ['개를 넣을까요?', '빈 줄 ', '개는 뺐어요', '한 줄로 넣기', '개 넣기', '개 더', '되돌리기', '개를 넣었어요']) assert.ok(ask.includes(words), words);
+  // 12/8 QA P0-3: the notice gets the ops once they are saved (an Enter's split: right after its commit, as before).
+  assert.match(list, /splitLine\(id, el, parts, caret, where, entry, nextKind, !!lines, takePaste\(id\)\)/);
+  assert.match(list, /commit\(result\.ops, id, entry\)!\.then\(\(\) => \{\s*saving\.delete\(id\);\s*if \(made\.length\) state\.props\.onCreated\?\.\(made\);\s*notice\?\.\(result\.ops\);/);
+  const ask = read('PasteAsk.tsx'), notice = read('paste-notice.ts');
+  for (const words of ['개를 넣을까요?', '빈 줄 ', '개는 뺐어요', '한 줄로 넣기', '개 넣기', '개 더']) assert.ok(ask.includes(words), words);
+  for (const words of ['되돌리기', '개를 넣었어요', '개는 그사이 바뀌어서 남겼어요']) assert.ok(notice.includes(words), words);
 });

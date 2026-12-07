@@ -10,8 +10,9 @@ import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, markPastWriteLine, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
-import { takePaste } from './use-line-keys';
+import { holdLines, takePaste } from './use-line-keys';
 import { revealLine } from '../today/reveal';
+import { snack } from '../today/preview-context';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 /** 줄 쓰기 v2.1: `kind` — the line after a memo line starts as a memo line too. */
@@ -124,18 +125,27 @@ export function TuLineList(props: TuLineListProps) {
       return newTaskPlace({...group, do_unit: group.do_unit??(group.do_date?'day':'none'),
         sort_key: insertionKeys(1, before ? before.sort_key : null, [], suffix).keys[0]});
     }
-    function commit(ops: readonly TuOp[], id: string, entry?: TuJournalEntry) {
+    /** The local save of `ops` (none when there were no ops). */
+    function commit(ops: readonly TuOp[], id: string, entry?: TuJournalEntry): Promise<void> | undefined {
       if (ops.length) {
         // The store packs up to 500 operations per command inside a single local transaction.
         const doneOn = current.current.props.createDone, made = doneOn ? createdTaskIds(ops) : [];
         const done = store.commitOps(ops, entry ? {id, entry} : undefined);
         if (doneOn && made.length) void done.then(() => markCreatedDone(store, made, doneOn), () => {});
-        else void done;
+        return done;
       } else if (entry) {
         const text = store.getTask(id)?.title ?? '';
         if (entry.text !== text) store.noteInput(id, {...entry, text, caret: Math.min(text.length, entry.caret)});
       }
+      return undefined;
     }
+    /** Saves what the input journal holds now (the text of a line whose save failed). */
+    function saveHeld() {
+      const flush = (store as Partial<{ flush(): Promise<void> }>).flush;
+      void flush?.call(store).catch(() => { snack({ text: '저장하지 못했어요', action: { label: '다시', run: saveHeld } }); });
+    }
+    // 12/8 Codex QA P0-3: lines typed or pasted at once whose save is on its way (no other split of that line meanwhile).
+    const saving = new Set<string>();
     function discard(id: string) {
       setDraft(value => value?.id === id ? null : value);
       if (id === current.current.tail) setTail(newTaskId());
@@ -150,6 +160,94 @@ export function TuLineList(props: TuLineListProps) {
       el.blur();
       discard(id);
     }
+    /**
+     * 12/8 Codex QA P0-3. An Enter moves on at once: the next keys go to the next line. Lines typed or pasted at once
+     * (`lines`) leave the line, and the paste's notice says they went in, only once they are saved; until then the line keeps
+     * its first line and the focus. A failed save says '저장하지 못했어요 · 다시' and keeps what was written: lines are back in
+     * their line while it is written (held: leaving it saves each as a task) and in the input journal either way; an Enter's
+     * text stays in the input journal ([다시] saves it).
+     */
+    function splitLine(id: string, el: HTMLTextAreaElement, parts: string[], caret: number, where: TuPlace, entry: TuJournalEntry | undefined,
+      nextKind: StartKind | undefined, lines: boolean, notice: ((ops: readonly TuOp[]) => void) | null) {
+      // More lines while the line's last ones are being saved stay in it as lines (saved when it is left); an Enter in that
+      // moment is not taken (nothing written is lost: the field keeps it).
+      if (saving.has(id)) { if (lines) holdLines(id); return; }
+      const state = current.current;
+      const group=state.props.place;
+      const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
+      const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
+      const index = state.visible.indexOf(id);
+      // The folder page's line (`before`, 12/7 Codex QA P1·③): the rows shown after it bound the keys as shown (a 주 task
+      // among 일 ones too), and no row's key is rewritten (keep).
+      const fixed = state.props.before;
+      const following = [...state.visible.slice(index + 1).map(other => store.getTask(other))
+        .filter((row): row is TuTask => {
+          if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
+          if(nextPlace.parent_id)return true;
+          const neighbor=splitSiblingPlace(rowPlace(row),visibleDay);
+          return neighbor.folder_id===nextPlace.folder_id && neighbor.do_unit===nextPlace.do_unit && neighbor.do_date===nextPlace.do_date;
+        }), ...liveRows(store, fixed)];
+      const row = store.getTask(id);
+      const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
+      const made = createdTaskIds(result.ops).filter(other => other !== id), restart = state.props.restart;
+      // QA r2 P2-3: the rows of `before` the new keys passed (no room before them); the list moves after the last one.
+      const fixedRows = fixed ? liveRows(store, fixed) : [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
+      const passed = !restart && over > 0 && state.props.onPassed ? fixedRows[over - 1] : null;
+      // The lines after the first go on (restart, the folder page's line passed, the next line or the day's draft).
+      const goOn = () => {
+        if (restart) { restart([...(row || result.ops.some(op => op.kind === 'task.put' && op.id === id) ? [id] : []), ...made]); return; }
+        if (passed) {
+          state.props.onPassed!({ after: passed.id, ids: [...made, ...(result.blank ? [result.blank.id] : [])],
+            seed: result.blank ? { id: result.blank.id, place: result.blank.place } : null, before: fixedRows.slice(over).map(other => other.id) });
+          return;
+        }
+        if (result.blank) {
+          if (!following.length && state.props.showBlank) setTail(result.blank.id);
+          setDraft(nextKind ? {...result.blank, kind: nextKind} : result.blank);
+        } else if (result.focusId !== id && !nextPlace.parent_id && (nextPlace.do_date !== group.do_date ||
+          nextPlace.folder_id !== group.folder_id)) {
+          // A split can finish while the destination day is outside the rendered date window.
+          setDraft({id:result.focusId, after:id, place:nextPlace});
+        }
+      };
+      el.value = parts[0]; fitText(el);
+      if (!lines || !result.ops.length) {
+        const saved = flushSync(() => { const local = commit(result.ops, id, entry); goOn(); return local; });
+        saved?.catch(() => snack({ text: '저장하지 못했어요', action: { label: '다시', run: saveHeld } }));
+        if (made.length) state.props.onCreated?.(made);
+        notice?.(result.ops);
+        if (restart) return;
+        focus(result.focusId, caret);
+        return;
+      }
+      saving.add(id);
+      commit(result.ops, id, entry)!.then(() => {
+        saving.delete(id);
+        if (made.length) state.props.onCreated?.(made);
+        notice?.(result.ops);
+        // Moved on meanwhile (another line, the list gone): the lines are in; the focus stays where it is now.
+        if (!el.isConnected || document.activeElement !== el) return;
+        flushSync(goOn);
+        if (!restart) focus(result.focusId, caret);
+      }, () => {
+        saving.delete(id);
+        const here = el.isConnected && document.activeElement === el;
+        // What the first line holds now (typed on while it was saving) and the lines after it.
+        const text = [here ? el.value : parts[0], ...parts.slice(1)].join('\n');
+        const kept: TuJournalEntry = { text, caret: text.length, base: entry?.base ?? row?.seq ?? 0, at: Date.now(), place: entry?.place ?? where };
+        // Written now: held in the line, saved when it is left (endEdit). Left already: saved from the input journal soon.
+        store.noteInput(id, kept, here);
+        if (here) { el.value = text; fitText(el); el.setSelectionRange(text.length, text.length); holdLines(id); }
+        snack({ text: '저장하지 못했어요', action: { label: '다시', run: () => {
+          // The line still written with these lines: they go in again as they were (its notice too). Otherwise the input
+          // journal saves them (the line was left: its edit's end already began that save).
+          if (!el.isConnected || document.activeElement !== el || !el.value.includes('\n')) { saveHeld(); return; }
+          const again: TuJournalEntry = { ...kept, text: el.value, caret: el.value.length, at: Date.now() };
+          store.noteInput(id, again, true);
+          splitLine(id, el, el.value.split('\n'), el.value.length - el.value.lastIndexOf('\n') - 1, where, again, nextKind, true, notice);
+        } } });
+      });
+    }
     return {
       place, finish,
       editing(id, editing) {
@@ -159,51 +257,9 @@ export function TuLineList(props: TuLineListProps) {
           setDraft(previous => previous?.id === id ? null : previous);
         }
       },
-      split(id, el, parts, caret, where, entry, nextKind) {
-        const state = current.current;
-        const group=state.props.place;
-        const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
-        const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
-        const index = state.visible.indexOf(id);
-        // The folder page's line (`before`, 12/7 Codex QA P1·③): the rows shown after it bound the keys as shown (a 주 task
-        // among 일 ones too), and no row's key is rewritten (keep).
-        const fixed = state.props.before;
-        const following = [...state.visible.slice(index + 1).map(other => store.getTask(other))
-          .filter((row): row is TuTask => {
-            if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
-            if(nextPlace.parent_id)return true;
-            const neighbor=splitSiblingPlace(rowPlace(row),visibleDay);
-            return neighbor.folder_id===nextPlace.folder_id && neighbor.do_unit===nextPlace.do_unit && neighbor.do_date===nextPlace.do_date;
-          }), ...liveRows(store, fixed)];
-        const row = store.getTask(id);
-        const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
-        const made = createdTaskIds(result.ops).filter(other => other !== id), restart = state.props.restart;
-        // QA r2 P2-3: the rows of `before` the new keys passed (no room before them); the list moves after the last one.
-        const fixedRows = fixed ? liveRows(store, fixed) : [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
-        const passed = !restart && over > 0 && state.props.onPassed ? fixedRows[over - 1] : null;
-        el.value = parts[0]; fitText(el);
-        flushSync(() => {
-          commit(result.ops, id, entry);
-          if (restart) { restart([...(row || result.ops.some(op => op.kind === 'task.put' && op.id === id) ? [id] : []), ...made]); return; }
-          if (passed) {
-            state.props.onPassed!({ after: passed.id, ids: [...made, ...(result.blank ? [result.blank.id] : [])],
-              seed: result.blank ? { id: result.blank.id, place: result.blank.place } : null, before: fixedRows.slice(over).map(other => other.id) });
-            return;
-          }
-          if (result.blank) {
-            if (!following.length && state.props.showBlank) setTail(result.blank.id);
-            setDraft(nextKind ? {...result.blank, kind: nextKind} : result.blank);
-          } else if (result.focusId !== id && !nextPlace.parent_id && (nextPlace.do_date !== group.do_date ||
-            nextPlace.folder_id !== group.folder_id)) {
-            // A split can finish while the destination day is outside the rendered date window.
-            setDraft({id:result.focusId, after:id, place:nextPlace});
-          }
-        });
-        if (made.length) state.props.onCreated?.(made);
-        // 붙여 넣기 규칙 (12/8): a paste's notice (… N개를 넣었어요 · 되돌리기) gets what this split committed.
-        takePaste(id)?.(result.ops);
-        if (restart) return;
-        focus(result.focusId, caret);
+      split(id, el, parts, caret, where, entry, nextKind, lines) {
+        // 붙여 넣기 규칙 (12/8): a paste's notice (… N개를 넣었어요 · 되돌리기) gets what this split saved.
+        splitLine(id, el, parts, caret, where, entry, nextKind, !!lines, takePaste(id));
       },
       back(id, el, entry) {
         const state = current.current;

@@ -6,10 +6,12 @@ import test from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId, newTimeBlockId } from './ids';
 import type { TuOp } from './ops';
 import {
-  allTaskSlots, blockDayAllowed, blockExportLine, blocksAhead, blocksLeftByMove, changeBlockOps, clockMinutes, finishBlockOps, freedBlocksText,
-  liveTimeBlocks, localDayMinutes, minutesClock, placeBlockOps, promoteBlockOps, removeBlockOps, slotDayText, slotPiecesText, taskSlots,
+  allTaskSlots, blocksAhead, blocksLeftByMove, clockMinutes, freedBlocksText, localDayMinutes, minutesClock, slotDayText, slotPiecesText, taskSlots,
   TIME_BLOCKS_WRITE, timeBlockDecision, timeBlockInverse, type TuTimeBlock, type TuTimeBlockOp,
 } from './time-blocks';
+import {
+  blockDayAllowed, blockExportLine, changeBlockOps, finishBlockOps, liveTimeBlocks, placeBlockOps, promoteBlockOps, removeBlockOps,
+} from './time-block-ops';
 import { readOngoing } from './ongoing-read';
 import type { TuTask } from './types';
 import { isTuOp, isTuRows, knownTuReply, type TuRequest } from './wire';

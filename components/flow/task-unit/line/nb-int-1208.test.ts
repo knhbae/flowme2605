@@ -59,16 +59,23 @@ test('하위 줄: ③ 시간 조각 + ② 작은 % 한 줄 (화 19:00 · 수 19:
   assert.ok(ringed.includes('data-v4-sub-slots') && !ringed.includes('data-v4-line-pct'), ringed);
 });
 
-test('시간표 끝내기 (ttFinish): 하위도 끝내기 막대, 남은 칸을 비우면 그 문구와 함께 조용히', () => {
+test('시간표 끝내기 (ttFinish): 하위도 끝내기 막대 — fix1 P1-6: 남은 칸을 비워도 막대 (그 문구는 알림에 남김)', () => {
   const today = localToday(), tomorrow = addDays(today, 1);
   const parent = mkTask('task-parent');
   const sub = mkTask('task-sub', { parent_id: parent.id, title: '자료 모으기' });
-  const plain = ttFinish(storeOf([parent, sub], []), { kind: 'task', task: sub }, today);
-  assert.ok(plain.ok);
-  assert.deepEqual(plain.ok && plain.finish, { taskId: sub.id, day: today }, '하위 할 일도 끝내기 막대 (②)');
-  assert.equal(plain.ok && plain.sub, undefined);
-  const freed = ttFinish(storeOf([parent, sub], [mkBlock(sub.id, tomorrow, 19 * 60)]), { kind: 'task', task: sub }, today);
-  assert.ok(freed.ok);
-  assert.deepEqual(freed.ok && freed.finish, { quiet: true }, '남은 칸을 비운 끝내기는 알림을 남김 (③)');
-  assert.match(String(freed.ok && freed.sub), /^남은 시간 1칸\(.+\)은 비웠어요$/);
+  const sibling = mkTask('task-sib', { parent_id: parent.id, title: '검토' });
+  // The sheet commits, then reads the notice (snack()) from the rows after the commit.
+  const finishOn = (blocks: TuTimeBlock[]) => {
+    const tasks = [parent, sub, sibling];
+    const res = ttFinish(storeOf(tasks, blocks), { kind: 'task', task: sub }, today);
+    assert.ok(res.ok && res.snack);
+    tasks[1] = { ...sub, status: 'done', done_on: today };
+    return res.snack!();
+  };
+  const plain = finishOn([]);
+  assert.deepEqual(plain.finish, { taskId: sub.id, day: today }, '하위 할 일도 끝내기 막대 (②)');
+  assert.equal(plain.sub, undefined);
+  const freed = finishOn([mkBlock(sub.id, tomorrow, 19 * 60)]);
+  assert.deepEqual(freed.finish, { taskId: sub.id, day: today }, 'fix1 P1-6: 하위는 칸을 비워도 막대 (조용히 아님)');
+  assert.match(String(freed.sub), /^남은 시간 1칸\(.+\)은 비웠어요$/, '남은 칸 문구는 알림에 남김 (③)');
 });

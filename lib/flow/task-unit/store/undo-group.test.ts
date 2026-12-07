@@ -74,6 +74,42 @@ test('undoGroup takes back nothing when one change was overwritten since (a late
   } finally { w.store.close(); }
 });
 
+test('fix1 P1-1 (reply56): an offline 되돌리기 is one command; a line another device changed meanwhile keeps the 60% too, held whole', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  let online = true;
+  const mk = async (offlineable: boolean) => {
+    const data = new Map<string, string>();
+    return createTuStore({ owner, open, database: memoryDatabase({ durable: true }), tabs: {},
+      storage: { getItem: k => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); }, removeItem: k => { data.delete(k); } },
+      transport: async req => { if (offlineable && !online) throw new Error('offline'); return server.handle(owner, req); },
+      autoSync: false, now: () => now, online: () => true, wait: async () => {} });
+  };
+  const pc = await mk(true), other = await mk(false);
+  try {
+    const id = newTaskId();
+    await pc.putTask(id, { do_unit: 'day', do_date: TODAY, do_time: null, folder_id: null, parent_id: null, sort_key: 'K', title: '발표 준비' });
+    await pc.flush();
+    const targets = await saveWindow({ store: pc, id } as Started);
+    await pc.flush(); await other.flush(); await other.flush();
+    // The PC goes offline; the other device rewrites the line; the PC takes the window back (one notice).
+    online = false;
+    const v = other.getSavedNote('task', id, TODAY);
+    await other.commitRecordCommands([[recordNoteOp('task', id, TODAY, v.expected, { note: '다른 기기가 고친 줄' })!]]);
+    await other.flush();
+    await pc.undoGroup!(targets);
+    await pc.flush().catch(() => {});
+    // Back online: the one command reaches the server and lands whole or not at all.
+    online = true;
+    await pc.flush(); await pc.flush();
+    const backup = server.inspectBackup(owner).rows;
+    assert.equal(backup.tasks.find(r => r.id === id)!.percent, 60, 'the 60% stays: the undo did not land in part');
+    assert.deepEqual(backup.recordNotes?.find(r => r.target_id === id && r.day === TODAY && !r.deleted_at)?.fields, { note: '다른 기기가 고친 줄' });
+    const held = pc.getHeld();
+    assert.equal(held.length, 1, 'one held item for the whole 되돌리기');
+    assert.deepEqual(new Set(held[0].ops.map(op => op.kind)), new Set(['record.put', 'note.undo']), 'both inverses in one command');
+  } finally { pc.close(); other.close(); }
+});
+
 test('undoGroup with no targets changes nothing', async () => {
   const w = await start();
   try {

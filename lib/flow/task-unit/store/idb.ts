@@ -33,6 +33,8 @@ export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
   unconfirmedBatches?: TuBatch[];
+  /** fix1 P0-2: whether the server reads block.delete base (false: one before 20261208120000 refused it as 'shape'). */
+  blockBase?: { ok: boolean; at: number };
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
   recordReceipts?:Record<string,CommandReceipt>;

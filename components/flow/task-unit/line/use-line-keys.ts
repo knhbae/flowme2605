@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEv
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { clipTuText, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
-import { pasteList, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-lines';
+import { pasteList, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-list';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { fitText } from './auto-height';
 import { cleanInput } from './split-merge';
@@ -27,11 +27,19 @@ export function takePaste(id: string): ((ops: readonly TuOp[]) => void) | null {
   pasting = null;
   return now.done;
 }
+/**
+ * 12/8 Codex QA P0-3: lines whose save failed are back in their line (TuLineList). Until they go in again they stay lines:
+ * leaving the line saves each as a task (the input journal, endEdit), and Enter or more typing puts them in again, instead
+ * of the newlines being taken out as for a single line.
+ */
+const held = new Set<string>();
+export function holdLines(id: string): void { held.add(id); }
 
 type Options = {
   id: string; store: TuStore; field: RefObject<HTMLTextAreaElement | null>;
   place: () => TuPlace;
-  split: (parts: string[], caret: number, entry: TuJournalEntry | undefined) => void;
+  /** `lines`: the parts are lines typed or pasted at once (TuLineList saves them before the line moves on). */
+  split: (parts: string[], caret: number, entry: TuJournalEntry | undefined, lines?: boolean) => void;
   back: (entry: TuJournalEntry | undefined) => void;
   finish: (entry: TuJournalEntry | undefined) => void;
   limit: () => void;
@@ -115,12 +123,20 @@ export function createLineInput(options: () => Options) {
     if (forceNote || entry !== undefined || el.value !== prevSettled) note(el, false);
   }
 
+  /** Held lines (P0-3) are recorded as they are: the journal's save puts each in as a task. */
+  function keepHeld(el: HTMLTextAreaElement): boolean {
+    if (store.readOnly || !held.has(id) || !el.value.includes('\n')) return false;
+    note(el, true);
+    return true;
+  }
+
   function prepareEnd(target?: HTMLTextAreaElement | null) {
     const el = target ?? field.current;
     const wasComposing = composing;
     composing = false;
     pendingBreak = false;
     afterComposition = undefined;
+    if (el && !wasComposing && keepHeld(el)) return;
     if (el && (wasComposing || /[\r\n]/.test(el.value) || (entry !== undefined && /[\r\n]/.test(entry.text)))) {
       finalizeSingleLine(el, false);
       return;
@@ -133,12 +149,18 @@ export function createLineInput(options: () => Options) {
     }
   }
 
-  function divide(parts: string[], caret: number) {
+  function divide(parts: string[], caret: number, lines = false) {
     if (store.readOnly) return;
     pendingBreak = false;
-    options().split(parts, caret, entry);
+    held.delete(id);
+    options().split(parts, caret, entry, lines);
     entry = undefined;
     settled = field.current?.value ?? '';
+  }
+  /** Lines typed or pasted at once, the caret in the last one. */
+  function divideLines(el: HTMLTextAreaElement) {
+    const last = el.value.lastIndexOf('\n', Math.max(0, el.selectionStart - 1));
+    divide(el.value.split('\n'), el.selectionStart - last - 1, true);
   }
 
   function enter(target?: HTMLTextAreaElement | null) {
@@ -146,6 +168,8 @@ export function createLineInput(options: () => Options) {
     if (!el || store.readOnly) return;
     if (!el.value) { if (options().outward?.()) return; options().finish(entry); return; }
     options().check?.(el.value);
+    // P0-3: Enter on held lines puts them in again, each a task (the line's text is recorded first, so the save takes it).
+    if (keepHeld(el)) { divideLines(el); return; }
     divide([el.value.slice(0, el.selectionStart), el.value.slice(el.selectionEnd)], 0);
   }
 
@@ -168,8 +192,7 @@ export function createLineInput(options: () => Options) {
     if (!inComposition) applyCleanAndLimit(el);
     note(el, inComposition || el.value.includes('\n'), inComposition);
     if (inComposition || !el.value.includes('\n')) return;
-    const last = el.value.lastIndexOf('\n', Math.max(0, el.selectionStart - 1));
-    divide(el.value.split('\n'), el.selectionStart - last - 1);
+    divideLines(el);
   }
 
   return {
@@ -202,7 +225,8 @@ export function createLineInput(options: () => Options) {
     },
     compositionEnd(el: HTMLTextAreaElement) {
       composing = false;
-      const shouldBreak = pendingBreak || /[\r\n]/.test(el.value);
+      // Held lines (P0-3) are lines, not a break typed in the composition: the input below puts them in again.
+      const shouldBreak = !held.has(id) && (pendingBreak || /[\r\n]/.test(el.value));
       pendingBreak = false;
       if (!store.readOnly && shouldBreak) stripNewlines(el);
       input(el, false);

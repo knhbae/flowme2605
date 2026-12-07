@@ -5,6 +5,9 @@ import { insertionKeys } from '../actions/insertion';
 import { newTaskPlace } from '../actions/placement';
 import { addDays, isTuDate, startOfWeek } from './dates';
 import { isImeComposing, type ImeEventLike } from './line-input';
+import { formatSlotStarts } from './line-time';
+import { isOpenOngoing } from '../model/ongoing-read';
+import { clockMinutes, type TuTimeBlock } from '../model/time-blocks';
 import { ownDated } from './subtask-own';
 import { slashDay } from './today-d4';
 import { newOpId, newTaskId } from '../model/ids';
@@ -51,21 +54,59 @@ export function visibleOngoingSubtasks<T>(
  * 오늘 화면 정리 3 (12/5, 하위는 한 화면에 한 번): a subtask with its own later day ('따로 정하기', after today) is listed on
  * that day's list (SubDayRows), so the 하는 중 row keeps only the others (no own date, today, earlier) and sums the rest up.
  */
-export function splitOngoingSubtasks<T extends Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date'>>(subtasks: readonly T[], today: string): { here: T[]; later: T[] } {
+export function splitOngoingSubtasks<T extends SlotSub>(subtasks: readonly T[], today: string, blocks: readonly TuTimeBlock[] = []): { here: T[]; later: T[] } {
   const here: T[] = [], later: T[] = [];
-  for (const s of subtasks) (ownDated(s) && s.do_unit === 'day' && isTuDate(s.do_date ?? '') && s.do_date! > today ? later : here).push(s);
+  // fix1 P1-4: by all its slot days (own day and time blocks), as a task: later only when every one is after today.
+  for (const s of subtasks) { const first = subtaskSlots(s, blocks)[0]; (first && first.day > today ? later : here).push(s); }
   return { here, later };
 }
 
 /** The one line in their place: '하위 1/2 · 다음 12/7 책 B' (all subtasks counted; the next open later one by day and time). */
 export function ongoingLaterSummary(
   all: readonly Pick<TuTask, 'status'>[],
-  later: readonly Pick<TuTask, 'status' | 'do_date' | 'do_time' | 'title' | 'sort_key' | 'id'>[],
+  later: readonly (SlotSub & Pick<TuTask, 'status' | 'title' | 'sort_key'>)[],
+  blocks: readonly TuTimeBlock[] = [],
 ): string {
   const progress = ongoingSubtaskProgress(all);
-  const next = later.filter(t => t.status !== 'done' && t.do_date)
-    .sort((a, b) => a.do_date!.localeCompare(b.do_date!) || (a.do_time ?? '99').localeCompare(b.do_time ?? '99') || compareOrder(a, b))[0];
-  return '하위 ' + progress.label + (next ? ' · 다음 ' + slashDay(next.do_date!) + ' ' + (next.title.trim() || '제목 없음') : '');
+  const next = later.flatMap(t => { const s = t.status !== 'done' ? subtaskSlots(t, blocks)[0] : undefined; return s ? [{ t, s }] : []; })
+    .sort((a, b) => a.s.day.localeCompare(b.s.day) || (a.s.start ?? 9999) - (b.s.start ?? 9999) || compareOrder(a.t, b.t))[0];
+  return '하위 ' + progress.label + (next ? ' · 다음 ' + slashDay(next.s.day) + ' ' + (next.t.title.trim() || '제목 없음') : '');
+}
+
+type SlotSub = Pick<TuTask, 'id' | 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>;
+/**
+ * fix1 P1-4: the days a 하위 할 일 is planned on — its own day ('따로 정하기', with its time) and its live time blocks — read
+ * the way a task's are (blockRowsOn, plannedAheadIds), not its representative date alone. Earliest first.
+ */
+export function subtaskSlots(sub: SlotSub, blocks: readonly TuTimeBlock[]): { day: string; start: number | null }[] {
+  const out: { day: string; start: number | null }[] = [];
+  if (ownDated(sub) && sub.do_unit === 'day' && isTuDate(sub.do_date ?? '')) out.push({ day: sub.do_date!, start: clockMinutes(sub.do_time) });
+  for (const b of blocks) if (!b.deleted_at && b.target_type === 'task' && b.target_id === sub.id) out.push({ day: b.day, start: b.start_min });
+  return out.sort((a, b) => a.day.localeCompare(b.day) || (a.start ?? -1) - (b.start ?? -1));
+}
+/**
+ * fix1 P1-4: the small when of a 하위 row under a 하는 중 — its slots today first ('오늘 19:00', '오늘 09:00 · 19:00'), else
+ * its next day ahead ('내일 19:00', '12/12 19:00'), else its own date as before (subtaskOwnWhenLabel: '12/8 09:00', '이번 주').
+ */
+export function subtaskWhenLabel(sub: SlotSub, blocks: readonly TuTimeBlock[], today: string): string | null {
+  const slots = subtaskSlots(sub, blocks);
+  const on = slots.filter(s => s.day === today);
+  const ahead = on.length ? on : slots.filter(s => s.day > today).filter((s, _i, all) => s.day === all[0].day);
+  if (!ahead.length) return subtaskOwnWhenLabel(sub, today);
+  const day = ahead[0].day, starts = ahead.flatMap(s => s.start === null ? [] : [s.start]);
+  const word = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : slashDay(day);
+  return starts.length ? word + ' ' + formatSlotStarts(starts) : word;
+}
+/**
+ * fix1 P1-5: whether 기록하기 on this task's timetable block opens a 하는 중's record window — a 하는 중 itself, or a 하위 할 일
+ * whose task above is one (the window above opens with it chosen, as the 하위 menu's 기록하기 does). Phone sheet and PC menu.
+ */
+type OngoingPart = Pick<TuTask, 'parent_id' | 'status' | 'deleted_at' | 'ext'>;
+export function recordsInOngoing(task: OngoingPart, getTask: (id: string) => OngoingPart | undefined): boolean {
+  if (task.deleted_at || task.status !== 'open') return false;
+  if (isOpenOngoing(task)) return true;
+  const above = task.parent_id ? getTask(task.parent_id) : undefined;
+  return !!above && isOpenOngoing(above);
 }
 
 /** Label for collapsed subtasks under an ongoing row: '2개 더', or null when none are hidden. */

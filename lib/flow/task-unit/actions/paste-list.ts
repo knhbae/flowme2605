@@ -1,0 +1,34 @@
+// 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): the lines of a paste, read as it happens (the line's input, first screen). What the
+// paste then does — asking, its notice, 되돌리기 — is in paste-lines.ts, which loads with the line that takes it (fix1 G-02).
+
+/** One paste makes this many tasks at most. */
+export const PASTE_MAX = 50;
+export type PasteList = {
+  /** One title per line, PASTE_MAX at most. */
+  items: string[];
+  /** Blank lines left out (a last line break is not one). */
+  blank: number;
+  /** Lines past PASTE_MAX, left out. */
+  cut: number;
+  /** '한 줄로 넣기': every line, joined by a space. */
+  line: string;
+};
+
+// A list mark at the start of a line: '-', '*', '•' (with a checkbox after it or not), '1.' · '12)', or a checkbox alone.
+const MARK = /^(?:[-*•]\s*(?:\[[ xX]?\]\s*)?|\d{1,2}[.)]\s+|\[[ xX]?\]\s*)/;
+// The control characters a title never keeps (cleanInput's set, tab included).
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
+
+/** The lines of a paste; null when it is one line (it is pasted as it was). */
+export function pasteList(raw: string): PasteList | null {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  if (lines.length < 2) return null;
+  if (lines.at(-1)!.trim() === '') lines.pop();
+  let blank = 0;
+  const all: string[] = [];
+  for (const line of lines) {
+    const text = line.replace(CONTROL, ' ').trim().replace(MARK, '').trim();
+    if (text) all.push(text); else blank++;
+  }
+  return { items: all.slice(0, PASTE_MAX), blank, cut: Math.max(0, all.length - PASTE_MAX), line: all.join(' ') };
+}

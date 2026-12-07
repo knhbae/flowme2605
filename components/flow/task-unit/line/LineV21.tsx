@@ -3,7 +3,7 @@
 // follow when the line is left. TuLine loads this lazily, so other accounts do not download it (first load as before).
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
-import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -34,8 +34,10 @@ import './line-arrows';
 // 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): list pastes on preview lines.
 import { pasteAsks, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-lines';
 import { onListPaste, type ListPaste } from './use-line-keys';
-import { PasteAsk, pasteNotice, pasteWords } from './PasteAsk';
+import { pasteNotice, pasteWords } from './paste-notice';
 import { listWords, nestedSubEnds } from './write-rules';
+// G-02 (12/8 fix 1): the question for more than 10 lines loads when it is first asked.
+const PasteAsk = lazy(() => import('./PasteAsk').then(m => ({ default: m.PasteAsk })));
 import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
@@ -290,8 +292,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     el.focus({ preventScroll: true });
     if (!now.put(text, notice ? now.done : undefined)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
   }
-  const asking = ask ? <PasteAsk list={ask.list} close={() => setAsk(null)} many={() => answer(ask.list.items.join('\n'), true)}
-    one={() => answer(ask.list.line, false)} /> : null;
+  const asking = ask ? <Suspense fallback={null}><PasteAsk list={ask.list} close={() => setAsk(null)} many={() => answer(ask.list.items.join('\n'), true)}
+    one={() => answer(ask.list.line, false)} /></Suspense> : null;
 
   handle.current = {
     nextKind() { const k = currentKind(); return k.k === 'memo' ? { k: 'memo', parent: k.parent } : undefined; },

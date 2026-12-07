@@ -14,6 +14,8 @@ import { freshOps } from './outbox';
 /** The fresh retry: new opIds, bases and values as the device holds them now (the earlier 다시 시도 rule). */
 export function freshRetryOps(s: Snapshot, ops: readonly TuOp[], now: number): TuOp[] {
   return freshOps(ops, now).map(op => {
+    // A block.delete keeps the slot it saw (fix1 P0-2): a fresh retry never deletes a block someone moved since.
+    if (op.kind === 'block.delete') return op;
     if (op.kind === 'task.delete' || op.kind === 'folder.set' || op.kind === 'folder.delete' || isStage3(op) && 'base' in op) return { ...op, base: s.meta.cursor };
     const row = value<TuTask>(s, 'task', op.id);
     if (op.kind === 'task.set' && row) return { ...op, base: row.seq, value: groupValue(row, op.group) } as TuOp;

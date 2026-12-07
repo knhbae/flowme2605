@@ -26,6 +26,7 @@ import { finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-uni
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import type { Snack } from './preview-context';
+import { subFinish } from './sub-finish-entry';
 
 /** What a block or a waiting row stands for; baseSeq is the version seen when the press or sheet began. */
 export type TtSubject =
@@ -91,7 +92,9 @@ export function ttSetTime(
 }
 
 /** A drop's notice may carry a second line (sub) and the day to open (view), as the PC grid's drop does. */
-export type TtDropResult = (Extract<TtResult, { ok: true }> & { sub?: string; view?: string }) | Extract<TtResult, { ok: false }>;
+export type TtDropResult = (Extract<TtResult, { ok: true }> & { sub?: string; view?: string;
+  /** fix1 P1-6: the notice built after the commit, in place of text/sub/finish (a 하위 할 일's 끝내기, sub-finish subFinish). */
+  snack?: () => Snack }) | Extract<TtResult, { ok: false }>;
 const dayWord = (day: string, today: string) => day === today ? '오늘' : day === addDays(today, 1) ? '내일' : monthDay(day);
 
 /**
@@ -185,9 +188,13 @@ export function ttFinish(store: TuStore, s: TtSubject, today: string, nowMs = Da
     if (!task || task.deleted_at || task.status === 'done') return { ok: false };
     const res = taskFinishOps(task, store.getDayRecords(task.id), today);
     if (!res.ops.length) return { ok: false };
-    const freed = res.check ? finishFreedText(task.id, store.getTimeBlocks?.() ?? [], nowMs) : null;
+    // fix1 P1-6: a 하위 할 일 ends through the one 하위 끝내기 (its 끝내기 막대, and the question about the task above).
+    const sub = task.parent_id ? subFinish(store, task.id, res, today, nowMs) : null;
+    if (sub) return { ok: true, ops: [...sub.ops], text: res.notice ?? '끝냈어요', undo: true, snack: sub.snack };
+    // fix1 P1-3: the store's one 끝남 rule (endsTask) on this very command — a goal reached by the ring empties too.
+    const freed = finishFreedText(res.ops, store, nowMs);
     return { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, redoDone: res.check ? task.id : undefined,
-      // 다음 묶음 C①: a 하위 할 일's block ends with the same 끝내기 막대 as any task (quiet only when time ahead was freed).
+      // 다음 묶음 C①: quiet only when time ahead was freed (the notice keeps that line).
       ...(freed ? { sub: freed } : {}), finish: freed ? { quiet: true } : { taskId: task.id, day: today } };
   }
   const repeat = repeatOf(store, s.repeat.id);

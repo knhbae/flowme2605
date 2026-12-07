@@ -341,9 +341,12 @@ export class TuMemoryBackend {
       const answers: TuOpResult[] = [];
       let reason: TuRejectReason | undefined;
       // SQL: phase3_compound matches ^(repeat|occ|memo|settings|stage3|trash)\. — notes and 시간 조각 are not in it — or
-      // (20261204100000) a task op on a row holding base, due_base or milestone: 이어진 날짜 land whole or not at all.
+      // (20261204100000) a task op on a row holding base, due_base or milestone: 이어진 날짜 land whole or not at all — or
+      // (20261208120000, fix1 P1-1) an op carrying undoOf: one 되돌리기 of several changes (store undoGroup) lands whole. A
+      // 날짜 되돌리기 (task.move undoOf) keeps its own rule: a lost one is a 'when' conflict card beside the rest (organize.test).
       const compound=cmd.ops.length>1 && (cmd.ops.some(op=>isStage3(op) && !op.kind.startsWith('note.') && !op.kind.startsWith('block.'))
-        || touchesDateLink(cmd.ops,id=>account!.tasks.get(id)?.own_values));
+        || touchesDateLink(cmd.ops,id=>account!.tasks.get(id)?.own_values)
+        || cmd.ops.some(op=>op.kind!=='task.move' && 'undoOf' in op && op.undoOf!==undefined));
       for (const op of cmd.ops) {
         const answer = operation(draft, op, batch, now,cmd.cmdId);
         if (answer.result === 'rejected') {

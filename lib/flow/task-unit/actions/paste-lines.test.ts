@@ -49,17 +49,33 @@ test('pasteMade: 붙여 넣기가 만든 할 일과 바꾼 제목', () => {
   assert.deepEqual(pasteMade([set, put('b', 'yc')], 'a', 'abc'), { made: ['b'], titled: { id: 'a', before: 'abc', after: 'abx' } });
 });
 
-test('pasteUndoOps: 만든 할 일을 한 deleteBatch로 지우고, 바꾼 제목은 그대로일 때만 되돌린다', () => {
+test('pasteUndoOps: 만든 할 일을 한 deleteBatch로, 만들 때의 seq를 base로 지우고, 바꾼 제목은 그대로일 때만 되돌린다', () => {
   const rows = new Map([['a', row('a', 'abx', 4)], ['b', row('b', 'yc', 1)], ['c', row('c', 'z', 1)], ['gone', { ...row('gone', 'g'), deleted_at: 'x' }]]);
-  const ops = pasteUndoOps(id => rows.get(id), ['b', 'c', 'gone', 'missing'], { id: 'a', before: 'abc', after: 'abx' });
+  const view = { row: (id: string) => rows.get(id), tasks: () => rows.values(), device: 'dev-pc' };
+  const done = { made: ['b', 'c', 'gone', 'missing'].map(id => ({ id, seq: 0 })), titled: { id: 'a', before: 'abc', after: 'abx', seq: 3 } };
+  const { ops, kept } = pasteUndoOps(view, done);
+  assert.equal(kept, 0);
   assert.deepEqual(ops.map(op => op.kind + ':' + op.id), ['task.set:a', 'task.delete:b', 'task.delete:c']);
   const deletes = ops.filter((op): op is Extract<TuOp, { kind: 'task.delete' }> => op.kind === 'task.delete');
   assert.equal(new Set(deletes.map(op => op.deleteBatch)).size, 1, 'one batch: 휴지통 brings them back together');
-  assert.deepEqual(deletes.map(op => op.base), [1, 1]);
+  assert.deepEqual(deletes.map(op => op.base), [0, 0], 'the seq they went in with, not the one read now');
   const title = ops[0];
-  assert.ok(title.kind === 'task.set' && title.group === 'title' && title.value.title === 'abc' && title.base === 4);
+  assert.ok(title.kind === 'task.set' && title.group === 'title' && title.value.title === 'abc' && title.base === 3);
   // Edited since: its title stays (nothing typed after the paste is lost).
   rows.set('a', row('a', 'abx 더 씀', 5));
-  assert.deepEqual(pasteUndoOps(id => rows.get(id), ['b'], { id: 'a', before: 'abc', after: 'abx' }).map(op => op.kind), ['task.delete']);
-  assert.deepEqual(pasteUndoOps(() => undefined, ['b'], null), []);
+  assert.deepEqual(pasteUndoOps(view, { ...done, made: [{ id: 'b', seq: 0 }] }).ops.map(op => op.kind), ['task.delete']);
+  assert.deepEqual(pasteUndoOps({ ...view, row: () => undefined }, { made: [{ id: 'b', seq: 0 }], titled: null }), { ops: [], kept: 0 });
+});
+
+test('pasteUndoOps (P1-7): 그 뒤 다른 기기가 바꾼 줄은(그 아래 하위 포함) 남기고 센다; 이 기기가 바꾼 것은 지운다', () => {
+  const mark = (s: number, d: string) => ({ s, t: 1, d });
+  const rows = new Map([
+    ['blue', { ...row('blue', '파랑', 7), groups: { title: mark(2, 'dev-pc'), memo: mark(7, 'dev-phone') } }],
+    ['red', { ...row('red', '빨강', 5), groups: { title: mark(5, 'dev-pc') } }],
+    ['green', row('green', '초록', 2)], ['kid', { ...row('kid', '하위', 9), parent_id: 'green', groups: { title: mark(9, 'dev-phone') } }],
+  ]);
+  const view = { row: (id: string) => rows.get(id), tasks: () => rows.values(), device: 'dev-pc' };
+  const { ops, kept } = pasteUndoOps(view, { made: ['blue', 'red', 'green'].map(id => ({ id, seq: 2 })), titled: null });
+  assert.deepEqual(ops.map(op => op.id), ['red'], '파랑(다른 기기 메모)과 초록(다른 기기 하위)은 남는다');
+  assert.equal(kept, 2);
 });

@@ -133,10 +133,14 @@ test('wiring: which checks carry `finish`, and the bar takes the notice\'s place
   const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
   // 다음 묶음 C①: a 하위 할 일's check asks too (sub-finish-ui.test.ts). B 1단계: a finish that emptied later time blocks
   // keeps its notice ('남은 시간 …은 비웠어요'), so it is quiet.
-  assert.match(src('components/flow/task-unit/line/TuLine.tsx'), /finish: freed \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
+  const line = src('components/flow/task-unit/line/TuLine.tsx');
+  assert.match(line, /const quiet = !!freed && !props\.parent_id;/);
+  assert.match(line, /finish: quiet \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
   assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /finish:\{taskId:id,day\}/);
   assert.match(src('components/flow/task-unit/today/timetable-actions.ts'), /finish: freed \? \{ quiet: true \} : \{ taskId: task\.id, day: today \}/);
-  assert.match(src('components/flow/task-unit/today/PcTimePanel.tsx'), /finish: task\.parent_id \|\| freed \? \{ quiet: true \} as const : \{ taskId, day: today \}/);
+  // fix1 P1-6: a 하위 할 일's block goes through the one 하위 끝내기 (sub-finish subFinish: the bar, even with time freed).
+  assert.match(src('components/flow/task-unit/today/PcTimePanel.tsx'), /finish: freed \? \{ quiet: true \} as const : \{ taskId, day: today \}/);
+  assert.match(src('components/flow/task-unit/today/sub-finish-entry.ts'), /\.\.\.\(done \? \{ finish: \{ taskId: id, day: today \} \} : \{\}\)/);
   assert.match(src('components/flow/task-unit/today/OngoingSection.tsx'), /undo: 'last', finish: \{ taskId: t\.id, day: today \}/);
   assert.match(src('components/flow/task-unit/repeat/RepeatRowV4.tsx'), /finish: \{ quiet: true \} as const/);
   // Bulk finishes (고르기 막대), the record sheet's 100% and 자세히 never ask.

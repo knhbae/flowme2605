@@ -6,9 +6,8 @@ import { amountText, type RecordView } from './record-kind';
 import { DAY_MINUTES } from './line-time';
 import { readGoal } from '../model/task-extra';
 import { readOngoing } from '../model/ongoing-read';
-import {
-  blockDayAllowed, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock,
-} from '../model/time-blocks';
+import { taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../model/time-blocks';
+import { blockDayAllowed } from '../model/time-block-ops';
 import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
 
 /** Drag / resize step granularity for time blocks (5 minutes, per spec & TIME_BLOCK_LIMITS.minMinutes). */

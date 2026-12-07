@@ -57,7 +57,8 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuD
     },
   };
   // Pending changes are overlaid on the most recent server values; stale base checks run on the server.
-  const local = 'base' in op ? {...op,base:Number.MAX_SAFE_INTEGER} : op;
+  // A block.delete's base is the slot it saw (fix1 P0-2), checked here too: a block another device moved stays in view.
+  const local = 'base' in op && typeof op.base==='number' ? {...op,base:Number.MAX_SAFE_INTEGER} as TuOp : op;
   const result = decide(row,local,s.meta.deviceId,now,conflict,ctx);
   // A rejected command is still the user's local draft, including text over a server limit.
   if(result.result==='rejected' && op.kind==='task.set' && row)putValue(s,'task',row.id,{...row,...op.value},true);

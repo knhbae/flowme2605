@@ -12,6 +12,7 @@ import { DailyDialog } from './DailyDialog';
 import { useSendPhase } from '../today/use-send-phase';
 import { sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { highlightDailyTarget, type DailyTarget } from './daily-target';
+import { restoreTogether } from './trash-batch';
 import { buildMemoIndex, sheetSearch, MEMO_KIND_LABEL, type LabeledHit, type MemoIndex } from './memo-search';
 import { openSaveStatus, usePreview } from '../today/preview-context';
 import { useFlows } from '../flows/FlowContext';
@@ -142,13 +143,15 @@ function TrashList({store,today,preview}:{store:TuStore;today:string;preview:boo
   async function restore(item:typeof items[number]){
     if(busy || store.readOnly)return;
     setBusy(item.id);setNotice('');setWatch(null);
-    const next=startSendWatch(store,[item.id]);
+    // 12/8 Codex QA P2-1: a task comes back with the others deleted with it (its deleteBatch), e.g. one paste's 되돌리기.
+    const ids=item.kind==='task'?restoreTogether(items,id=>store.getTask(id),item.id):[item.id];
+    const next=startSendWatch(store,ids);
     try{
-      if(item.kind==='task')await store.restoreTasks([item.id]);
+      if(item.kind==='task')await store.restoreTasks(ids);
       if(item.kind==='folder')await store.restoreFolder(item.id);
       if(item.kind==='memo')await store.restoreDayMemo(item.id);
       if(item.kind==='repeat')await store.commitOps([{kind:'repeat.restore',id:item.id,at:Date.now(),opId:newOpId()}]);
-      setNotice('되살렸습니다.');setWatch(next);
+      setNotice(ids.length>1?(preview?ids.length+'개 함께 복구했어요.':ids.length+'개를 함께 되살렸습니다.'):'되살렸습니다.');setWatch(next);
     }catch{setNotice('되살리지 못했습니다.');}finally{setBusy(null);}
   }
   return <>{!items.length && <p>{preview?'휴지통이 비어 있어요.':'되살릴 항목이 없습니다.'}</p>}
