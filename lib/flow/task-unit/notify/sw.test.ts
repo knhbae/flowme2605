@@ -89,6 +89,45 @@ test('only the allowed addresses are opened: timed with its five keys, push-test
     assert.equal(await open(bad), '/alpha?from=morning', bad);
 });
 
+test('r4 원칙 6 (Codex r3 새 위험 5): a notice past its absolute end (exp) is dropped right before it would show', async () => {
+  let now = Date.parse('2026-12-14T04:59:58Z');
+  const w = worker({ Date: { now: () => now } });
+  const exp = Date.parse('2026-12-14T05:00:00Z'); // 14:00 KST: the round starts
+  const payload = (eventId: string) => ({ kind: 'timed', title: '14:00 치과 예약', body: '지금 시작해요', url: timedUrl, tag: 'task:x:' + eventId, eventId, exp });
+  await w.fire('push', { data: { json: () => payload('t:1') } });
+  assert.equal(w.shown.length, 1, 'before its end: shown');
+  now = exp + 2000; // delivered 4 s late
+  await w.fire('push', { data: { json: () => payload('t:2') } });
+  assert.equal(w.shown.length, 1, 'after its end: dropped');
+  // Checked again after looking for the same delivery (the last step before showing).
+  assert.equal(readFileSync(join(process.cwd(), 'public/alpha/sw.js'), 'utf8').split('if (over()) return;').length - 1, 2);
+  // An older payload (no exp) shows as before.
+  await w.fire('push', { data: { json: () => ({ ...payload('t:4'), exp: undefined }) } });
+  assert.equal(w.shown.length, 2);
+  // The Edge's messages carry the ledger row's end.
+  const { ledgerMessage, testMessage } = await import('../../../../supabase/functions/_shared/morning/summary');
+  const row = { kind: 'task', item: 't-1', day: '2026-12-14', startMin: 840, owner: '00000000-0000-4000-8000-0000000000a1', content: { title: '치과', time: '14:00:00', lead: 0 }, expiresAt: '2026-12-14T05:00:00+00:00' };
+  assert.equal(ledgerMessage(row)!.exp, exp);
+  assert.equal(ledgerMessage({ ...row, expiresAt: undefined })!.exp, undefined);
+  assert.equal(testMessage('req-1', exp).exp, exp);
+});
+
+test('r4 원칙 10 (Codex r3 P2-7): the windows are asked first; then one window action — focus the one that answered, or open one', async () => {
+  const actions: string[] = [];
+  const tab = (name: string, answers: boolean): Client => ({ url: 'https://alpha.example/alpha', navigate: async () => { actions.push('navigate:' + name); },
+    focus: async () => { actions.push('focus:' + name); }, postMessage: (_m, ports) => { actions.push('ask:' + name); if (answers) ports[0].postMessage(true); } });
+  const w = worker({ MessageChannel, setTimeout: (fn: () => void) => setTimeout(fn, 5), clearTimeout });
+  w.clients.list.push(tab('old', false), tab('new', true), tab('third', true));
+  await w.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
+  assert.deepEqual([actions, w.opened], [['ask:old', 'ask:new', 'focus:new'], []], 'no focus before an answer, one focus after');
+  actions.length = 0; w.clients.list.length = 0;
+  w.clients.list.push(tab('a', false), tab('b', false));
+  await w.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
+  assert.deepEqual([actions, w.opened], [['ask:a', 'ask:b'], ['https://alpha.example' + timedUrl]], 'nobody answered: one new window, nothing focused');
+  const src = readFileSync(join(process.cwd(), 'public/alpha/sw.js'), 'utf8');
+  assert.ok(src.includes('const ASK_MS = 1500, ASK_ALL_MS = 3000;') && src.includes('Math.min(ASK_MS, end - Date.now())'), 'asking stops after 3 s in all');
+});
+
 test('tapping with FlowMe open: the window is asked to go there itself (its answer keeps what is being written)', async () => {
   const w = worker({ MessageChannel, setTimeout, clearTimeout });
   const posted: unknown[] = [];

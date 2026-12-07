@@ -39,13 +39,19 @@ self.addEventListener('push', event => {
   const tag = typeof data.tag === 'string' && data.tag ? data.tag.slice(0, 120) : 'morning';
   const eventId = typeof data.eventId === 'string' ? data.eventId.slice(0, 120) : '';
   const loud = kind === 'timed' || kind === 'test';
+  // r4 원칙 6 (Codex r3 새 위험 5): exp is the notice's absolute end (ms since 1970: a round's start, the summary's 5 minutes).
+  // The push service may hand it over late whatever the TTL said, so a notice past it is dropped right before it would show.
+  const exp = typeof data.exp === 'number' && Number.isFinite(data.exp) ? data.exp : null;
+  const over = () => exp !== null && Date.now() >= exp;
   event.waitUntil((async () => {
+    if (over()) return;
     // The same delivery again (a push service retry): replace it silently instead of ringing twice.
     let again = false;
     if (eventId && self.registration.getNotifications) {
       const shown = await self.registration.getNotifications({ tag }).catch(() => []);
       again = shown.some(n => n.data && n.data.eventId === eventId);
     }
+    if (over()) return;
     return self.registration.showNotification(title, {
       body, tag, renotify: loud && !again, silent: again || undefined,
       icon: '/alpha/icon-192.png', badge: '/alpha/icon-192.png', data: eventId ? { url, eventId } : { url },
@@ -53,15 +59,19 @@ self.addEventListener('push', event => {
   })());
 });
 
-// An open FlowMe window is focused and asked to go there itself (what is being written stays); it answers within 1.5 s.
+// An open FlowMe window is asked to go there itself (what is being written stays); it answers within 1.5 s.
 // r3 (Codex r2 P2-7): a window that does not answer (the old screen, a tab without the listener) is never moved — it may
 // hold unsaved typing — and a new window opens instead. At most 3 windows are asked.
-function ask(client, url) {
-  if (typeof MessageChannel !== 'function') return Promise.resolve(false);
+// r4 원칙 10 (Codex r3 P2-7): the tap allows one window action, and the first focus() uses it up (Chromium), so the windows
+// are asked first, without focusing; then the one that answered is focused, or else one new window opens. Asking stops after
+// 3 s in all, well inside the few seconds the tap's allowance lasts.
+const ASK_MS = 1500, ASK_ALL_MS = 3000;
+function ask(client, url, waitMs) {
+  if (typeof MessageChannel !== 'function' || !(waitMs > 0)) return Promise.resolve(false);
   return new Promise(resolve => {
     const channel = new MessageChannel();
     const done = answered => { clearTimeout(timer); try { channel.port1.close(); } catch { /* closed */ } resolve(answered); };
-    const timer = setTimeout(() => done(false), 1500);
+    const timer = setTimeout(() => done(false), waitMs);
     channel.port1.onmessage = () => done(true);
     try { client.postMessage({ type: 'flowme-open', url }, [channel.port2]); } catch { done(false); }
   });
@@ -73,9 +83,9 @@ self.addEventListener('notificationclick', event => {
   event.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const ours = open.filter(client => new URL(client.url).pathname.startsWith('/alpha')).slice(0, 3);
+    const end = Date.now() + ASK_ALL_MS;
     for (const client of ours) {
-      await client.focus().catch(() => undefined);
-      if (await ask(client, path)) return;
+      if (await ask(client, path, Math.min(ASK_MS, end - Date.now()))) return client.focus().catch(() => undefined);
     }
     return self.clients.openWindow(url);
   })());

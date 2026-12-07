@@ -121,23 +121,26 @@ export function timedText(content: { title?: unknown; time?: unknown; lead?: unk
   const lead = typeof content.lead === 'number' && content.lead > 0 ? Math.floor(content.lead) : 0;
   return { title: (time ? time + ' ' : '') + title, body: lead ? leadWords(lead) + ' 뒤 시작해요' : '지금 시작해요' };
 }
-export type PushMessage = { kind: 'timed' | 'morning' | 'test'; title: string; body: string; url: string; tag: string; eventId: string };
+/** exp (r4 원칙 6, Codex r3 새 위험 5): the notice's absolute end, ms since 1970 (the ledger row's expires_at: a round's
+ * start, the summary's 5 minutes). The worker drops a notice past it right before showing; TTL alone does not promise that. */
+export type PushMessage = { kind: 'timed' | 'morning' | 'test'; title: string; body: string; url: string; tag: string; eventId: string; exp?: number };
+const expOf = (at: unknown) => { const t = typeof at === 'string' ? Date.parse(at) : NaN; return Number.isFinite(t) ? { exp: t } : {}; };
 /** A prepared ledger row (flowme_tu_alarm_prepare_v1) as the message the worker shows. null: nothing to say. */
-export function ledgerMessage(row: { kind: string; item: string; day: string; startMin: number; owner: string; content: unknown }): PushMessage | null {
+export function ledgerMessage(row: { kind: string; item: string; day: string; startMin: number; owner: string; content: unknown; expiresAt?: string }): PushMessage | null {
   const scope = alarmScope(row.owner), content = (row.content && typeof row.content === 'object' ? row.content : {}) as Record<string, unknown>;
   if (row.kind === 'morning') {
     const text = morningText(content as unknown as MorningDay);
-    return text && { kind: 'morning', ...text, url: '/alpha?from=morning', tag: 'morning:' + scope + ':' + row.day, eventId: 'm:' + scope + ':' + row.day };
+    return text && { kind: 'morning', ...text, url: '/alpha?from=morning', tag: 'morning:' + scope + ':' + row.day, eventId: 'm:' + scope + ':' + row.day, ...expOf(row.expiresAt) };
   }
   if (row.kind !== 'task' && row.kind !== 'repeat') return null;
   const text = timedText(content), start = hhmm(typeof content.time === 'string' ? content.time : '');
   const item = fnv(row.kind + '|' + row.item);
   return { kind: 'timed', ...text, url: alarmUrl(row.owner, row.kind, row.item, row.day),
     tag: 'task:' + row.kind + '-' + scope + '-' + item + ':' + row.day + 'T' + start,
-    eventId: 't:' + scope + ':' + item + ':' + row.day + ':' + row.startMin };
+    eventId: 't:' + scope + ':' + item + ':' + row.day + ':' + row.startMin, ...expOf(row.expiresAt) };
 }
-/** The test from 알림 settings: this device only, one tag per tap so a second test pops up again. */
-export function testMessage(requestId: string): PushMessage {
+/** The test from 알림 settings: this device only, one tag per tap so a second test pops up again. exp: the send's TTL end. */
+export function testMessage(requestId: string, exp?: number): PushMessage {
   return { kind: 'test', title: 'FlowMe 알림이 잘 와요', body: '이 팝업이 뜨면 준비 끝이에요', url: '/alpha?from=push-test',
-    tag: 'test:' + requestId, eventId: 'x:' + requestId };
+    tag: 'test:' + requestId, eventId: 'x:' + requestId, ...(exp !== undefined && Number.isFinite(exp) ? { exp } : {}) };
 }

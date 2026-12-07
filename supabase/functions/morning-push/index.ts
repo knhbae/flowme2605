@@ -126,13 +126,13 @@ Deno.serve(async (request: Request) => {
         if (!reply?.ok || !reply.row) return json({ ok: false, reason: reply?.reason ?? 'unavailable' }, reply?.reason === 'unauthenticated' ? 401 : 400);
         const subs = reply.row.subs.filter(sub => sub.endpoint === endpoint);
         if (!subs.length) return json({ ok: false, reason: 'no-subscription' }, 400);
-        const result = await sendPush(subs[0], testMessage(requestId), keys, fetch, { ttl: 60, urgency: 'high', timeoutMs: 8000 });
+        const result = await sendPush(subs[0], testMessage(requestId, Date.now() + 60_000), keys, fetch, { ttl: 60, urgency: 'high', timeoutMs: 8000 });
         const sent = result.status >= 200 && result.status < 300 ? 1 : 0;
         return json({ ok: sent > 0, sent, failed: 1 - sent, skipped: 0, gone: result.gone ? 1 : 0, reason: sent ? undefined : 'not-delivered' });
       }
       const reply = device.data as { ok?: boolean; reason?: string; owner?: string; device?: string; version?: string; sub?: PushSubscriptionKeys } | null;
       if (device.status !== 200 || !reply?.ok || !reply.sub) return json({ ok: false, reason: reply?.reason ?? 'unavailable' }, reply?.reason === 'unauthenticated' ? 401 : 400);
-      const result = await sendPush(reply.sub, testMessage(requestId), keys, fetch, { ttl: 60, urgency: 'high', timeoutMs: 8000 });
+      const result = await sendPush(reply.sub, testMessage(requestId, Date.now() + 60_000), keys, fetch, { ttl: 60, urgency: 'high', timeoutMs: 8000 });
       // That device row at that subscription version only (a renewed subscription stays).
       if (result.gone) await rpc('flowme_tu_alarm_test_gone_v1', { actor: reply.owner, device: reply.device, version: reply.version }, service, service);
       const sent = result.status >= 200 && result.status < 300 ? 1 : 0;
