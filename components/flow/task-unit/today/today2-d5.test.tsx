@@ -103,7 +103,7 @@ test('완료 기준 2: a one-off task gets its time (task.move); a week task get
   } finally { s.close(); }
 });
 
-test('완료 기준 2 · 4: a subtask dropped (or picked) at 14:00 gets its own day and time through 따로 정하기, never a block; 되돌리기 → follows again', async () => {
+test('완료 기준 2 · 4 → B 1단계: a subtask dropped at 14:00 gets a time block like any task (it still follows its task); 되돌리기 → no block', async () => {
   const s = await realStore();
   try {
     const parent = newTaskId(), sub = newTaskId();
@@ -112,20 +112,30 @@ test('완료 기준 2 · 4: a subtask dropped (or picked) at 14:00 gets its own 
     await s.flush();
     assert.equal(s.getTask(sub)!.do_unit, 'none', 'a new subtask follows its task');
     const res = await apply(s, actions.ttDrop(s, sub, DAY, 14 * 60, DAY));
-    assert.deepEqual(res.ops.map(o => o.kind), ['task.move']);
+    assert.deepEqual(res.ops.map(o => o.kind), ['block.put'], 'NOTES B② 끌기: the same as a task without a date');
     assert.equal(res.text, "'관리실에 전화하기' 오늘 14:00에 놓았어요");
-    assert.equal(res.sub, OWN_TIME_SUB);
-    assert.deepEqual([s.getTask(sub)!.do_unit, s.getTask(sub)!.do_date, clock(s.getTask(sub)!.do_time)], ['day', DAY, '14:00']);
+    assert.deepEqual([s.getTask(sub)!.do_unit, s.getTask(sub)!.do_date, s.getTask(sub)!.do_time], ['none', null, null], 'it still follows its task');
     assert.equal(s.getTask(sub)!.parent_id, parent, 'still under its task');
     assert.deepEqual([s.getTask(parent)!.do_date, s.getTask(parent)!.do_time], [DAY, null], 'the task above stays');
-    assert.equal((s.getTimeBlocks?.() ?? []).filter(b => !b.deleted_at).length, 0, 'no time block');
-    assert.ok(dayOf(s, DAY).timed.some(t => t.key === sub && t.startMin === 14 * 60), 'its own block on the timetable');
-    // The timetable sheet's ±30 on that block (ttSetTime) goes the same way.
-    const shift = await apply(s, actions.ttSetTime(s, { kind: 'task', task: s.getTask(sub)! }, DAY, 14 * 60 + 30, DAY, 'shift'));
+    const block = (s.getTimeBlocks?.() ?? []).find(b => b.target_id === sub && !b.deleted_at)!;
+    assert.deepEqual([block.day, block.start_min], [DAY, 14 * 60]);
+    const item = dayOf(s, DAY).timed.find(t => t.key === 'blk|' + block.id);
+    assert.ok(item && item.kind === 'task' && item.subLabel === '↳ 이사 준비', 'its block on the timetable, ↳ the task above');
+    // The timetable sheet's ±30 on that block (ttSetTime) moves the block.
+    const shift = await apply(s, actions.ttSetTime(s, { kind: 'task', task: s.getTask(sub)!, block }, DAY, 14 * 60 + 30, DAY, 'shift'));
     assert.equal(shift.text, '');
-    assert.equal(clock(s.getTask(sub)!.do_time), '14:30');
+    assert.equal((s.getTimeBlocks?.() ?? []).find(b => b.id === block.id)!.start_min, 14 * 60 + 30);
     await undo(s, shift.ops);
     await undo(s, res.ops);
+    assert.equal((s.getTimeBlocks?.() ?? []).filter(b => b.target_id === sub && !b.deleted_at).length, 0, '되돌리기: no block');
+    // An own-dated subtask's own time still moves through 따로 정하기 (task.move), as a one-off task's does.
+    const own = await apply(s, actions.ttOwnTime(s, s.getTask(sub)!, DAY, '14:00', DAY));
+    assert.equal(own.sub, OWN_TIME_SUB);
+    const moved = await apply(s, actions.ttDrop(s, sub, DAY, 15 * 60, DAY));
+    assert.deepEqual(moved.ops.map(o => o.kind), ['task.move']);
+    assert.equal(clock(s.getTask(sub)!.do_time), '15:00');
+    await undo(s, moved.ops);
+    await undo(s, own.ops);
     assert.deepEqual([s.getTask(sub)!.do_unit, s.getTask(sub)!.do_date, s.getTask(sub)!.do_time], ['none', null, null], '되돌리기: follows again');
     // 내일 (the ⋯ chip): that day, no time.
     const tomorrow = await apply(s, actions.ttOwnTime(s, s.getTask(sub)!, NEXT, null, DAY));
@@ -281,7 +291,9 @@ test('완료 기준 4 · 5: menus commit a subtask’s own time with 되돌리�
   assert.ok(ta.includes('openRepeatDetail('), 'a held-still repeat opens its detail');
   const pc = read('./PcTimePanel.tsx');
   assert.ok(pc.includes('const commitOwnTime = useCallback(') && pc.includes('ttOwnTime(store, row, day, time, today)'));
-  assert.ok(pc.includes("if (subject.task.parent_id && !block) return commitOwnTime("), 'a subtask on the grid: its own time');
+  // B 1단계 (끌기 일반과 같게): a subtask with its own day takes its own time; one that follows its task gets a time block.
+  assert.ok(pc.includes("if (subject.task.parent_id && !block && (drop.kind === 'clear-time' || subject.task.do_unit === 'day')) {")
+    && pc.includes('return commitOwnTime(subject.task.id, drop.day'), 'a subtask with its own day on the grid: its own time');
   assert.ok(!pc.includes("task.deleted_at || task.parent_id || task.status === 'done' || isImportedFlowTask(task)"), 'list drag takes subtasks');
   assert.ok(pc.includes('staysNote(timedSubsLeft(store.getTasks(), [taskId]'));
   const rr = read('../repeat/RepeatRowV4.tsx');

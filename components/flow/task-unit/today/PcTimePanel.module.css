@@ -406,6 +406,11 @@
     border-inline-start: 3px solid var(--fc, var(--tg-blkb));
   }
 }
+/* B 1단계 (mockup B ⑥): a subtask's block — the folder line, then a 4px band in the colour of the task above. */
+.blockBand {
+  background-image: linear-gradient(90deg, var(--band) 0 4px, transparent 4px);
+  padding-inline-start: 10px;
+}
 /* next14c B: split part number (1/2) ranks above time and is never dropped by narrow @container rules. */
 .blockPart {
   flex: none;

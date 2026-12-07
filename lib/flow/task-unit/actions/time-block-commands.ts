@@ -49,7 +49,6 @@ export function buildPlaceTaskSlot(
 ): TimeBlockCmdResult {
   const task = data.getTask(taskId);
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
-  if (task.parent_id) return { ok: false, reason: 'subtask' };
   const blocks = data.getTimeBlocks?.() ?? [];
   const check = canPlaceBlockOnDay(task, blocks, day);
   if (!check.ok) return { ok: false, reason: check.reason, message: check.message };
@@ -187,7 +186,6 @@ export function buildRemoveTaskSlot(
 ): TimeBlockCmdResult {
   const task = data.getTask(taskId);
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
-  if (task.parent_id) return { ok: false, reason: 'subtask' };
   const blocks = data.getTimeBlocks?.() ?? [];
 
   if (slot.kind === 'block') {

@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { blockRowsOn, finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { buildUncheckTaskOp } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -19,6 +20,7 @@ import dd from './TaskDetail.module.css';
 import line from '../line/TuLine.module.css';
 
 const name = (t: string) => t.trim() || '제목 없음';
+const NO_BLOCKS: readonly TuTimeBlock[] = [];
 
 export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
@@ -30,8 +32,13 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const actions = useOptionalTaskActions();
   const preview = usePreview();
+  const readBlocks = () => store.getTimeBlocks?.() ?? NO_BLOCKS;
+  const blocks = useSyncExternalStore(store.subscribe, readBlocks, readBlocks);
+  // B 1단계 (mockup B ③): a task placed on this day by a time block shows here too, '19:00–20:00 · 2/2' (blockRowsOn).
+  const rows: { task: TuTask; parent: TuTask | null; root: TuTask; slotText?: string }[] = [...ownDatedOn(tasks, unit, date, shownParents),
+    ...(preview && unit === 'day' && date ? blockRowsOn(tasks, blocks, date, shownParents) : [])];
   // A 하는 중 under today lists its subtasks itself (D1, preview only), so not again here.
-  const subs = ownDatedOn(tasks, unit, date, shownParents).filter(s =>
+  const subs = rows.filter(s =>
     !(preview && unit === 'day' && date === today && isOpenOngoing(s.root)) &&
     (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId));
   if (!subs.length) return null;
@@ -43,8 +50,9 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
       : { kind: 'task.set', group: 'done', id: now.id, opId: newOpId(), at: Date.now(), base: now.seq, value: { status: 'done', percent: 100, done_on: today } };
     try {
       const ops = checkCommand([op]);
+      const freed = done ? null : finishFreedText(now.id, store.getTimeBlocks?.() ?? NO_BLOCKS);
       await store.commitOps(ops);
-      snack({ text: doneText(name(now.title), !done), undo: { firstOpId: ops[0].opId } });
+      snack({ text: doneText(name(now.title), !done), ...(freed ? { sub: freed } : {}), undo: { firstOpId: ops[0].opId } });
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     }
@@ -52,12 +60,12 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
   const open = preview ? (openDetail ?? actions?.openDetail) : openDetail;
   return (
     <div className={dd.subDay} data-v4-subday="">
-      {subs.map(({ task, parent }) => {
+      {subs.map(({ task, parent, slotText }) => {
         const done = task.status === 'done';
         // D3 (mockup today2-v3 s3move): its own name, then '14:00 · 하위 · 이사 준비' (was '위 › 하위' with the folder).
         // 12/4 live feedback: the '하위 · 이사 준비 ›' part opens the task above (its 자세히 lists all its subtasks);
         // the name opens this one. Two taps in one row, 28px each (row ≥ 56px).
-        const time = task.do_time ? task.do_time.slice(0, 5) : '';
+        const time = slotText ?? (task.do_time ? task.do_time.slice(0, 5) : '');
         // Codex next6 r1 FIX 6/7 (12/4): the row is a line to TaskActions — data-tu-line makes it one of the chosen lines
         // (Ctrl/Shift click, [고르기] tap, data-tu-select-line), data-tu-drag lets a phone long press lift it over its buttons
         // (as a 하는 중 row) and the ⋮⋮ grip drags it on PC. A drop goes through the same deliver → transferTasks own-day
@@ -73,9 +81,9 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
                 <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
               </button>
               <small className={dd.subMeta}>
-                {time ? time + ' · ' : ''}
-                <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
-                  aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>
+                {time ? time + (parent ? ' · ' : '') : ''}
+                {parent && <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
+                  aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>}
               </small>
             </div>
             <button type="button" className={line.selectLine} data-tu-select-line="" aria-label={name(task.title) + ' 선택'} aria-pressed="false">✓</button>

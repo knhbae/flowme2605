@@ -71,6 +71,9 @@
 }
 /* Plan §4: orphan time block left on another day after returning 하는 중 to an ordinary task. */
 .faint { opacity: .55; border: 1px dashed var(--v4-line); }
+/* B 1단계 (mockup B ①): a subtask's block — the folder line, then a 4px band in the colour of the task above. */
+.band { box-shadow: inset 3px 0 0 var(--fc), inset 7px 0 0 var(--band); padding-left: 14px; }
+.done.band { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--fc, var(--v4-line)) 45%, transparent), inset 7px 0 0 color-mix(in srgb, var(--band) 45%, transparent); }
 /* Bottom edge drag-resize handle (5-minute granularity). */
 .resizeHandle { position: absolute; left: 0; right: 0; bottom: 0; height: 10px; touch-action: none; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 2px; }
 .resizeHandle::after { content: ""; width: 22px; height: 2px; border-radius: 2px; background: var(--fc); opacity: .45; }
@@ -142,3 +145,5 @@
 .win { flex: 1; min-width: 0; padding: 8px 0; border: 0; border-bottom: 2px solid var(--v4-acc); border-radius: 0; background: none; outline: none;
   font: inherit; font-size: 16px; color: var(--v4-ink); }
 .wgo { flex: none; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit; font-weight: 700; }
+/* B 1단계 '이 할 일의 다른 시간' (mockup B ①). */
+.othersLab { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--v4-ink3); }

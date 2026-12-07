@@ -1,0 +1,13 @@
+/* B 1단계 '시간 더 잡기' (mockup next-batch-v2 B ②): one form for the phone block sheet and the PC popover. */
+.form { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.head { margin: 0; font-size: 17px; line-height: 24px; font-weight: 700; overflow-wrap: anywhere; }
+.head small { display: block; margin-top: 2px; font-size: 12px; line-height: 17px; font-weight: 400; color: var(--v4-ink2, #5b5c66); font-variant-numeric: tabular-nums; }
+.label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--v4-ink2, #5b5c66); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { min-height: 44px; padding: 0 12px; border: 1px solid var(--v4-line, #d9dbe1); border-radius: 999px; background: none; font: inherit; font-size: 14px; color: var(--v4-ink, #131716); }
+.chip[aria-pressed="true"] { border-color: var(--v4-acc, #2f55d4); background: var(--v4-accbg, #e8eefc); color: var(--v4-acc, #2f55d4); font-weight: 700; }
+.calendar { margin-top: 2px; }
+.input { min-height: 44px; padding: 0 10px; border: 1px solid var(--v4-line, #d9dbe1); border-radius: 8px; background: var(--v4-field, transparent); font: inherit; font-size: 16px; color: var(--v4-ink, #131716); font-variant-numeric: tabular-nums; }
+.note { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--v4-field, #f3f4f6); font-size: 13px; color: var(--v4-ink2, #5b5c66); }
+.go { min-height: 48px; margin-top: 4px; border: 0; border-radius: 10px; background: var(--v4-acc, #2f55d4); color: #fff; font: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.go:disabled { opacity: .45; }

@@ -4,7 +4,7 @@ import type { TuFolder, TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
 import { newOpId } from '../model/ids';
 import { isOpenOngoing } from '../model/ongoing-read';
-import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
+import { blocksLeftByMove, plannedAheadIds, type TuTimeBlock } from '../model/time-blocks';
 import { isMilestone } from '../model/task-base';
 import { followParentOp, liveParentAndRoot, ownDated, ownDateOp } from './subtask-own';
 
@@ -81,9 +81,12 @@ export function orderOverdueWithSubtasks(list:readonly OverdueItem[]):OverdueIte
   }
   return out;
 }
-export function overdueList(rows:readonly TuTask[],today:string,missed:readonly OverdueItem[]=[],split=OVERDUE_DUE_SPLIT) {
+export function overdueList(rows:readonly TuTask[],today:string,missed:readonly OverdueItem[]=[],split=OVERDUE_DUE_SPLIT,blocks:readonly TuTimeBlock[]=[]) {
   const all:OverdueItem[]=[...missed],duePending:OverdueItem[]=[],dueSoon:OverdueItem[]=[];
   const byId=new Map(rows.map(r=>[r.id,r]));
+  // B 1단계 (mockup B ③): a task with a block still ahead (today or later) is planned, not late, unless its due date passed.
+  // App only: the morning summary SQL (tu_morning_rows_internal_v1) still counts it (2단계).
+  const planned=blocks.length?plannedAheadIds(blocks,today):null;
   // '하는 중' 1단계: an open 하는 중 has no date to be late on and its deadline is shown on its own row, not here.
   // 묶음 v1.4 P2: an 이정표 has no check and is never late.
   // Rule A (12/4): own-dated subtasks (and subtasks with a due date) whose parent/root are alive join overdue like top-level tasks.
@@ -99,6 +102,7 @@ export function overdueList(rows:readonly TuTask[],today:string,missed:readonly 
     }
     const state=overdueState(row,today);
     if(!state)continue;
+    if(planned?.has(row.id) && !(row.due_date && row.due_date<today))continue;
     const base=lateItem(row,today,'task');
     const item:OverdueItem=parentId?{...base,parentId,parentTitle:parentTitle??''}:base;
     if(state==='due-pending')duePending.push(item);else if(state==='due-soon')dueSoon.push(item);

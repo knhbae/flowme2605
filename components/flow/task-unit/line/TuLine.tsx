@@ -28,6 +28,7 @@ import { revealLine } from '../today/reveal';
 import { rowEndStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
+import { finishFreedText, hasBlockAhead, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { V14_UI } from '../v14-flag';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 // v1.4 마감 칩: the line checks the day only; the chip and its words load with the lazy parts (G-02).
@@ -306,8 +307,10 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       localToday(),
     )
     : (props.do_time ? props.do_time.slice(0, 5) : null);
+  // B 1단계 (mockup B ⑥ '초안 화 19:00 · 수 19:00'): a subtask's time pieces from today on (slotPiecesText).
+  const subSlots=preview && props.parent_id ? slotPiecesText({id,do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null},store.getTimeBlocks?.()??[],localToday()) : null;
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
-    onClick={()=>openProperty('day')}>{timeText}</button> : null;
+    onClick={()=>openProperty('day')}>{timeText}</button> : subSlots ? <span data-v4-sub-slots="">{subSlots}</span> : null;
   const tagged=!!tag && !!row && !props.parent_id;
   const status=preview && row ? rowEndStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   // v1.4 '오늘 마감' / '곧 마감 · N일 남음' (due-status dueSoonStatus): due today or within DUE_SOON_DAYS. v14Today is set
@@ -325,9 +328,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // P2: an 이정표 shows its flag and no 끝냄 (model/task-base milestoneFlag); a done one (older data) can still be reopened.
   const mark = milestoneFlag(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
-    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday(), sub = !!row.parent_id;
+    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
+          // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).
+          const freed = done && preview ? finishFreedText(id, store.getTimeBlocks?.() ?? []) : null, sub = !!row.parent_id || !!freed;
           // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead.
-          void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack(parentDoneSnack(store, id, title, done, { text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined,
+          void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack(parentDoneSnack(store, id, title, done, { text: doneText(title, done), ...(freed ? { sub: freed } : {}), undo: 'last', redoDone: done ? id : undefined,
             ...(done ? { finish: sub ? { quiet: true } as const : { taskId: id, day } } : {}) })); }); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>;
@@ -371,7 +376,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           {/* Preview (11/26): no right-side %/record badge; progress/record entry lives on the left ring and meta line. */}
           {/* 하는 중 모델 v2 (12/1): a 하는 중 on a past day is never 밀림; it reads 지난 계획 in grey. */}
           {pastLine && row?.status==='open' ? (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
-              : v14Due ?? <span className={v4.late} data-v4-late="">밀림</span>)
+              : v14Due ?? (hasBlockAhead(id, store.getTimeBlocks?.() ?? [], localToday()) ? null : <span className={v4.late} data-v4-late="">밀림</span>))
             : v14Due ?? v14Late ?? (status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>)}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>

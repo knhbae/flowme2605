@@ -37,11 +37,13 @@ function serverRepeat(s: Snapshot, id: string): TuRepeat | undefined {
  * and the length a promotion copies from a block, task.set 'extra') goes as two commands: the task side first, then the
  * block side once the task side is answered. The server applies a block op whatever happened to the move in the same
  * command (only repeat / occ / memo / settings / stage3 / trash commands are all-or-nothing), so a move that lost to
- * another device's change would still delete the block. Null: nothing to split.
+ * another device's change would still delete the block. 끝내기 (task.set 'done') leads the same way (B 1단계: the time it
+ * empties goes only once the finish applied). Null: nothing to split.
  */
 export function splitBlockSide(ops: readonly TuOp[]): [lead: TuOp[], blockSide: TuOp[]] | null {
   const moved = new Set(ops.flatMap(op => op.kind === 'task.move' ? [op.id] : []));
-  if (!moved.size || !ops.some(op => op.kind === 'block.put' || op.kind === 'block.delete')) return null;
+  const finished = ops.some(op => op.kind === 'task.set' && op.group === 'done');
+  if ((!moved.size && !finished) || !ops.some(op => op.kind === 'block.put' || op.kind === 'block.delete')) return null;
   const follows = (op: TuOp) => op.kind === 'block.put' || op.kind === 'block.delete' ||
     op.kind === 'task.set' && op.group === 'extra' && moved.has(op.id);
   const lead = ops.filter(op => !follows(op)), side = ops.filter(follows);

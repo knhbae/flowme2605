@@ -5,7 +5,7 @@ import test from 'node:test';
 import type { TuTask } from '../model/types';
 import { edgeScrollStep, TT_EDGE_PX, TT_EDGE_STEP_PX, TT_SLOT_PX } from '../compute/mobile-timetable';
 import {
-  canLiftRepeat, cellMinute, DWELL_MS, dwellStep, gridDropKind, gridDropLabel, readDragId, repeatDragId, staysNote, timedSubsLeft,
+  altDropAddsBlock, canLiftRepeat, cellMinute, DWELL_MS, dwellStep, gridDropKind, gridDropLabel, readDragId, repeatDragId, staysNote, timedSubsLeft,
   type Dwell,
 } from './drag-timetable';
 
@@ -68,15 +68,15 @@ test('drag ids: a repeat row is this occurrence; a task line keeps its id', () =
 
 test('drop on a cell: repeat → this occurrence, subtask → its own time, week/month/year/undated/하는 중 → a block, one-off → its time', () => {
   assert.equal(gridDropKind({ repeat: true }), 'occurrence');
-  assert.equal(gridDropKind({ parent: true, unit: 'none' }), 'own-time');
-  assert.equal(gridDropKind({ parent: true, unit: 'day' }), 'own-time', 'an own-dated subtask too');
+  // B 1단계 (NOTES B② 끌기): a subtask drops like any task — one that follows its task gets a time block, an own-dated one its time.
+  assert.equal(gridDropKind({ parent: true, unit: 'none' }), 'block');
+  assert.equal(gridDropKind({ parent: true, unit: 'day' }), 'time', 'an own-dated subtask moves its own time');
   for (const unit of ['week', 'month', 'year', 'none'] as const) assert.equal(gridDropKind({ unit }), 'block', unit);
   assert.equal(gridDropKind({ unit: 'day', ongoing: true }), 'block');
   assert.equal(gridDropKind({ unit: 'day' }), 'time');
   assert.equal(gridDropKind({ unit: 'day', done: true }), 'refuse');
   assert.equal(gridDropKind({ parent: true, unit: 'none', deleted: true }), 'refuse');
   assert.equal(gridDropLabel('13:00', 'occurrence'), '13:00에 놓기 · 이번 회차만');
-  assert.equal(gridDropLabel('14:00', 'own-time'), '14:00에 놓기 · 이 하위만');
   assert.equal(gridDropLabel('15:30', 'block'), '15:30에 놓기');
 });
 
@@ -96,4 +96,14 @@ test('parent moved to another day: the own-dated subtasks that stay are counted 
   assert.equal(timedSubsLeft(all, ['p', 's1'], { do_unit: 'day', do_date: '2026-12-08' }), 2, 'a moved subtask is not left');
   assert.equal(staysNote(2), '날짜를 따로 정한 하위 2개는 그대로예요');
   assert.equal(staysNote(0), null);
+});
+
+test('B 1단계 PC Alt+끌기 (mockup B ⑥): an open task block dropped on another time cell with Alt adds one more block there', () => {
+  const base = { origin: 'block' as const, subject: 'task' as const, altKey: true, hover: 'grid' as const, done: false };
+  assert.equal(altDropAddsBlock(base), true);
+  assert.equal(altDropAddsBlock({ ...base, altKey: false }), false, 'a plain drag moves that block, as now');
+  assert.equal(altDropAddsBlock({ ...base, origin: 'list' }), false, 'from the list: the usual drop');
+  assert.equal(altDropAddsBlock({ ...base, subject: 'repeat' }), false, 'a repeat occurrence is not copied');
+  assert.equal(altDropAddsBlock({ ...base, hover: 'allday' }), false, 'on the all-day row or a day head: as now');
+  assert.equal(altDropAddsBlock({ ...base, done: true }), false);
 });

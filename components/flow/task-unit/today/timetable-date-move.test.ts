@@ -78,13 +78,13 @@ function sheet(tasks: TuTask[], repeats: TuRepeat[], key: string, provider = tru
     provider ? React.createElement(TaskActionsProvider, { store, children: tt }) : tt)).replace(/<!-- -->/g, '');
 }
 
-test('블록 시트: 다른 날로 옮기기 · 시각은 그대로, above 한 칸 더 놓기; a repeat block reads 이번만 다른 날로', () => {
+test('블록 시트: 다른 날로 옮기기 · 시각은 그대로, below 시간 더 잡기 (B 1단계 순서); a repeat block reads 이번만 다른 날로', () => {
   const t = mkTask('t', '세탁기 돌리기', { do_time: '10:00:00', folder_id: 'f-work' });
   const html = sheet([t], [], 't');
   assert.match(html, /data-v4-tt-act="date"[^>]*>다른 날로 옮기기<small>시각은 그대로<\/small><\/button>/);
   const at = html.indexOf('data-v4-tt-act="date"'), extra = html.indexOf('data-v4-tt-act="extra"');
-  assert.ok(at > 0 && extra > at, '한 칸 더 놓기 is below it');
-  assert.ok(html.indexOf('data-v4-tt-act="done"') < at, '끝내기 stays first');
+  assert.ok(at > 0 && extra > 0 && extra < at, 'B 1단계 (mockup B ①): 시간 더 잡기 comes first');
+  assert.ok(html.indexOf('data-v4-tt-act="done"') < extra, '끝내기 stays first');
   assert.doesNotMatch(sheet([{ ...t, status: 'done', done_on: DAY }], [], 't'), /data-v4-tt-act="date/, 'a done block: no move');
   assert.doesNotMatch(sheet([t], [], 't', false), /data-v4-tt-act="date"/, 'no task actions (no list sheet to open): not offered');
   const r = mkRepeat('r', '영양제 먹기', '07:00');

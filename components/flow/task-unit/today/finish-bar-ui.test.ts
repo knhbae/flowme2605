@@ -133,7 +133,8 @@ test('wiring: which checks carry `finish`, and the bar takes the notice\'s place
   const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8');
   assert.match(src('components/flow/task-unit/line/TuLine.tsx'), /finish: sub \? \{ quiet: true \} as const : \{ taskId: id, day \}/);
   assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /finish:sub\?\{quiet:true\} as const:\{taskId:id,day\}/);
-  assert.match(src('components/flow/task-unit/today/PcTimePanel.tsx'), /finish: task\.parent_id \? \{ quiet: true \} as const : \{ taskId, day: today \}/);
+  // B 1단계: a finish that emptied later time blocks keeps its notice ('남은 시간 …은 비웠어요'), so it is quiet too.
+  assert.match(src('components/flow/task-unit/today/PcTimePanel.tsx'), /finish: task\.parent_id \|\| freed \? \{ quiet: true \} as const : \{ taskId, day: today \}/);
   assert.match(src('components/flow/task-unit/today/OngoingSection.tsx'), /undo: 'last', finish: \{ taskId: t\.id, day: today \}/);
   assert.match(src('components/flow/task-unit/repeat/RepeatRowV4.tsx'), /finish: \{ quiet: true \} as const/);
   // Bulk finishes (고르기 막대), the record sheet's 100% and 자세히 never ask.

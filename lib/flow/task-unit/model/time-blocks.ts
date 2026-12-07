@@ -4,6 +4,7 @@
 // flowme_private.tu_time_block_op_v1 in supabase/migrations/20261202110000_flowme_tu_time_blocks_v1.sql.
 // Data layer only: no screen places blocks yet (UI after the user sees the mockup).
 import { isTuDate, periodEnd } from '../compute/dates';
+import { liveParentAndRoot } from '../compute/subtask-own';
 import { readTaskDuration } from '../compute/line-time';
 import type { TuDecision, TuDecisionContext } from './conflict';
 import { goalKind } from './goal';
@@ -126,19 +127,27 @@ export function taskSlots(task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_
 
 type BlockTask = Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null; parent_id?: string | null };
 /**
- * Whether a block may sit on this day (2절 '놓을 수 있는 날'): a one-day task only on its day; 이번 주·이번 달·올해 안에 only
- * inside that period; an undated task on any day. Subtasks (parent_id) take no blocks. 하는 중 (ext.ongoing; 모델 v2 안 B,
- * TIME-BLOCKS-PLAN 2절): any day whatever its date says (a day, a time, a week, a past 지난 계획): its first slot is that
- * date and time, other days are blocks. A paused 하는 중 takes no new block (다시 시작부터); the blocks it already has stay.
+ * Whether a block may sit on this day (2절 '놓을 수 있는 날'): 이번 주·이번 달·올해 안에 only inside that period; a one-day
+ * task and an undated task on any day (B 1단계, 정할 것 1 가안 12/8: '시간 더 잡기' puts a one-day task's time on another
+ * day too; its 하는 날 stays the first day). Subtasks take blocks like any task (B 1단계; they were refused before).
+ * 하는 중 (ext.ongoing; 모델 v2 안 B, TIME-BLOCKS-PLAN 2절): any day whatever its date says. A paused 하는 중 takes no new
+ * block (다시 시작부터); the blocks it already has stay.
  */
 export function blockDayAllowed(task: BlockTask, day: string): boolean {
-  if (!isTuDate(day) || task.deleted_at || task.status !== 'open' || task.parent_id) return false;
+  if (!isTuDate(day) || task.deleted_at || task.status !== 'open') return false;
   const ongoing = readOngoing(task.ext);
   if (ongoing) return ongoing.mode === 'active';
-  if (task.do_unit === 'none' || !task.do_date) return true;
-  if (task.do_unit === 'day') return day === task.do_date;
-  const end = periodEnd(task.do_unit, task.do_date);
-  return day >= task.do_date && !!end && day <= end;
+  if (task.do_unit === 'none' || task.do_unit === 'day' || !task.do_date) return true;
+  return inPeriod(task.do_unit, task.do_date, day);
+}
+function inPeriod(unit: TuWhen['do_unit'], date: string, day: string): boolean {
+  const end = periodEnd(unit, date);
+  return day >= date && !!end && day <= end;
+}
+/** The days a 하는 날 plans (a one-day task its day, a period its days); an undated task plans none. */
+function plannedOn(when: { do_unit?: TuWhen['do_unit']; do_date?: string | null }, day: string): boolean {
+  if (!when.do_unit || when.do_unit === 'none' || !when.do_date) return false;
+  return when.do_unit === 'day' ? day === when.do_date : inPeriod(when.do_unit, when.do_date, day);
 }
 
 type Builder = { writeBlocks?: boolean; now?: number };
@@ -219,26 +228,163 @@ export function promoteBlockOps(
 }
 
 /**
- * Blocks a change of 하는 날 leaves on days the task may no longer use (a one-day task moved to another day keeps only its
- * representative time; 4절 '나눠 둔 시간 1개는 뺐어요'). Add these ops to the move's command so one undo brings all back.
- * A 하는 중 (active or paused) keeps every block: its blocks may sit on any day, and a v2 move keeps the marker. 일반 할 일로
- * keeps them too (TIME-BLOCKS-PLAN 4절: left on other days, shown faint, removable from the block sheet).
+ * Blocks a change of 하는 날 leaves behind: only those on the days the task leaves (a one-day task moved to another day
+ * keeps only its representative time there; 4절 '나눠 둔 시간 1개는 뺐어요'). A block on a day the old 하는 날 did not plan
+ * (B 1단계 '시간 더 잡기' on another day, or any block of an undated task) is never deleted by a move (NOTES B③ data loss:
+ * TIME-BLOCKS-PLAN 108행 applies to that day's blocks only); one now outside a period shows faint. Moving to 날짜 없음
+ * (and becoming a subtask that follows its task) keeps every block. Add these ops to the move's command so one undo brings
+ * all back. A 하는 중 (active or paused) keeps every block; 일반 할 일로 keeps them too (TIME-BLOCKS-PLAN 4절).
+ * `task` carries its 하는 날 before the move; without it nothing is dropped.
  */
 export function blocksLeftByMove(
-  task: Pick<TuTask, 'id' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null; parent_id?: string | null },
+  task: Pick<TuTask, 'id' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null; parent_id?: string | null } &
+    { do_unit?: TuWhen['do_unit']; do_date?: string | null },
   blocks: readonly TuTimeBlock[],
   to: TuWhen,
   o: Builder = {},
 ): TuTimeBlockOp[] {
-  if (!allowed(o) || (!task.parent_id && readOngoing(task.ext))) return [];
-  const moved = { ...task, do_unit: to.do_unit, do_date: to.do_date };
+  if (!allowed(o) || (!task.parent_id && readOngoing(task.ext)) || to.do_unit === 'none' || !to.do_date) return [];
   const at = o.now ?? Date.now();
-  return blocks.filter(b => !b.deleted_at && b.target_type === 'task' && b.target_id === task.id && !blockDayAllowed(moved, b.day))
+  return blocks.filter(b => !b.deleted_at && b.target_type === 'task' && b.target_id === task.id && plannedOn(task, b.day) && !plannedOn(to, b.day))
     .map(b => ({ kind: 'block.delete' as const, id: b.id, opId: newOpId(), at }));
+}
+
+/**
+ * B 1단계: every slot of a task across its days, earliest first — the timetable's whole-task number ('초안 1/2', '초안 2/2')
+ * when one task's time is split over several days. Representative time first on its day, then the live blocks.
+ */
+export function allTaskSlots(task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_time'>, blocks: readonly TuTimeBlock[],
+  mainMinutes: number | null = null): TuTimeSlot[] {
+  const out: Omit<TuTimeSlot, 'index' | 'total'>[] = [];
+  const main = task.do_unit === 'day' && task.do_date ? clockMinutes(task.do_time) : null;
+  if (main !== null && task.do_date) out.push({ kind: 'main', taskId: task.id, day: task.do_date, start: main, minutes: mainMinutes });
+  for (const b of blocks) if (!b.deleted_at && b.target_type === 'task' && b.target_id === task.id)
+    out.push({ kind: 'block', taskId: task.id, day: b.day, start: b.start_min, minutes: b.minutes, blockId: b.id });
+  out.sort((a, b) => a.day.localeCompare(b.day) || a.start - b.start ||
+    (a.kind === 'main' ? -1 : b.kind === 'main' ? 1 : String(a.blockId).localeCompare(String(b.blockId))));
+  return out.map((s, i) => ({ ...s, index: i + 1, total: out.length }));
+}
+
+/** A task's live blocks still ahead of now (a later day, or later today): what 끝내기 clears (B 1단계, NOTES B③ '지금 이후'만). */
+export function blocksAhead(taskId: string, blocks: readonly TuTimeBlock[], today: string, nowMin: number): TuTimeBlock[] {
+  return blocks.filter(b => !b.deleted_at && b.target_type === 'task' && b.target_id === taskId && (b.day > today || (b.day === today && b.start_min > nowMin)))
+    .sort((a, b) => a.day.localeCompare(b.day) || a.start_min - b.start_min);
+}
+/** 끝내기 empties the time still ahead (one command with the finish, so 되돌리기 brings it back). [] while the switch is off. */
+export function finishBlockOps(taskId: string, blocks: readonly TuTimeBlock[], today: string, nowMin: number, o: Builder = {}): TuTimeBlockOp[] {
+  if (!allowed(o)) return [];
+  const at = o.now ?? Date.now();
+  return blocksAhead(taskId, blocks, today, nowMin).map(b => ({ kind: 'block.delete' as const, id: b.id, opId: newOpId(), at }));
+}
+/**
+ * The store's part of 끝내기 (create-store commit): for every task a command finishes (task.set 'done' to done), the deletes
+ * of its time still ahead of now, unless the command already touches that block. On the wire they follow the finish
+ * (outbox splitBlockSide), so a finish that lost to another device deletes nothing.
+ */
+export function finishFreedOps(ops: readonly import('./ops').TuOp[], blocks: readonly TuTimeBlock[], nowMs: number): TuTimeBlockOp[] {
+  const done = new Set(ops.flatMap(op => op.kind === 'task.set' && op.group === 'done' && op.value.status === 'done' ? [op.id] : []));
+  if (!done.size || !blocks.length) return [];
+  const touched = new Set(ops.flatMap(op => isTimeBlockOp(op) ? [op.id] : []));
+  const { day, min } = localDayMinutes(nowMs);
+  return [...done].flatMap(id => blocksAhead(id, blocks, day, min).filter(b => !touched.has(b.id))
+    .map(b => ({ kind: 'block.delete' as const, id: b.id, opId: newOpId(), at: nowMs })));
+}
+const KO_DAYS = '월화수목금토일';
+const koDay = (day: string) => KO_DAYS[(new Date(day + 'T00:00:00Z').getUTCDay() + 6) % 7];
+/** '12/9 수 19:00'. */
+export function slotDayText(day: string, start: number): string {
+  return `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} ${koDay(day)} ${minutesClock(start)}`;
+}
+/** The finish snack's second part (mockup B): '남은 시간 1칸(12/9 수 19:00)은 비웠어요'; null when nothing was ahead. */
+export function freedBlocksText(freed: readonly Pick<TuTimeBlock, 'day' | 'start_min'>[]): string | null {
+  if (!freed.length) return null;
+  const first = slotDayText(freed[0].day, freed[0].start_min);
+  return `남은 시간 ${freed.length}칸(${freed.length > 1 ? first + ' 외 ' + (freed.length - 1) : first})은 비웠어요`;
+}
+/** What 끝내기 empties if it goes now (read before the finish commits): the snack's '남은 시간 …은 비웠어요', or null. */
+export function finishFreedText(taskId: string, blocks: readonly TuTimeBlock[], nowMs = Date.now(), o: Builder = {}): string | null {
+  if (!allowed(o)) return null;
+  const { day, min } = localDayMinutes(nowMs);
+  return freedBlocksText(blocksAhead(taskId, blocks, day, min));
+}
+/** Local day and minutes of a clock (the store's now(), Date.now()). */
+export function localDayMinutes(ms: number): { day: string; min: number } {
+  const d = new Date(ms);
+  const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  return { day, min: d.getHours() * 60 + d.getMinutes() };
+}
+/**
+ * A subtask row's time pieces (B 1단계, mockup '초안 화 19:00 · 수 19:00'): its slots from today on, by weekday within
+ * the next 7 days and by date after; '화 19:00 외 2' past two. Null when it has no block (its own date shows as before).
+ */
+export function slotPiecesText(task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_time'>, blocks: readonly TuTimeBlock[], today: string): string | null {
+  if (!blocks.some(b => !b.deleted_at && b.target_type === 'task' && b.target_id === task.id)) return null;
+  const ahead = allTaskSlots(task, blocks).filter(s => s.day >= today);
+  if (!ahead.length) return null;
+  const week = new Date(Date.parse(today + 'T00:00:00Z') + 6 * 86_400_000).toISOString().slice(0, 10);
+  const word = (s: TuTimeSlot) => (s.day <= week ? koDay(s.day) : `${Number(s.day.slice(5, 7))}/${Number(s.day.slice(8, 10))}`) + ' ' + minutesClock(s.start);
+  return ahead.length <= 2 ? ahead.map(word).join(' · ') : `${word(ahead[0])} 외 ${ahead.length - 1}`;
 }
 
 /** TXT export line for a task's blocks: "시간 조각: 2026-12-03 15:00 60분, 2026-12-04 20:00 30분". */
 export function blockExportLine(blocks: readonly TuTimeBlock[]): string | null {
   const live = blocks.filter(b => !b.deleted_at).sort((a, b) => a.day.localeCompare(b.day) || a.start_min - b.start_min);
   return live.length ? '시간 조각: ' + live.map(b => `${b.day} ${minutesClock(b.start_min)} ${b.minutes}분`).join(', ') : null;
+}
+
+/**
+ * B 1단계 (mockup B ③ '수요일 목록', 정할 것 1 가): the tasks a day's list shows because of a time block on that day — a
+ * subtask (one that follows its task, or own-dated on another day) or a one-day / undated task whose own day is not this
+ * one — as rows '19:00–20:00 · 2/2' (the whole task's number). Not when the list already holds it (`shown`: the lines of
+ * that day, with a task above that is there); not a period task (its period row, today's placed row), a 하는 중 (its own
+ * section), one finished on another day, or one whose task above is gone.
+ */
+export type BlockRow = { task: TuTask; parent: TuTask | null; root: TuTask; slotText: string };
+export function blockRowsOn(tasks: readonly TuTask[], blocks: readonly TuTimeBlock[], day: string, shown?: ReadonlySet<string>): BlockRow[] {
+  const first = new Map<string, TuTimeBlock>();
+  for (const b of blocks) {
+    if (b.deleted_at || b.target_type !== 'task' || b.day !== day) continue;
+    const was = first.get(b.target_id);
+    if (!was || b.start_min < was.start_min) first.set(b.target_id, b);
+  }
+  if (!first.size) return [];
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  const out: (BlockRow & { start: number })[] = [];
+  for (const [id, b] of first) {
+    const task = byId.get(id), at = task && blockRowPlace(byId, task, day);
+    if (!task || !at || shown?.has(task.id) || (at.parent && shown?.has(at.parent.id))) continue;
+    const slot = allTaskSlots(task, blocks).find(s => s.blockId === b.id);
+    const end = b.start_min + b.minutes, range = minutesClock(b.start_min) + (end <= TIME_BLOCK_LIMITS.dayMinutes ? '–' + minutesClock(end) : '');
+    out.push({ task, ...at, slotText: slot && slot.total > 1 ? `${range} · ${slot.index}/${slot.total}` : range, start: b.start_min });
+  }
+  return out.sort((a, b) => a.start - b.start || a.task.id.localeCompare(b.task.id)).map(({ start: _start, ...row }) => row);
+}
+function blockRowPlace(byId: ReadonlyMap<string, TuTask>, t: TuTask, day: string): { parent: TuTask | null; root: TuTask } | null {
+  if (t.deleted_at || (t.status !== 'open' && !(t.status === 'done' && t.done_on === day))) return null;
+  if (t.do_unit === 'day' && t.do_date === day) return null;
+  if (!t.parent_id) return readOngoing(t.ext) || (t.do_unit !== 'day' && t.do_unit !== 'none') ? null : { parent: null, root: t };
+  const anc = liveParentAndRoot(byId, t);
+  return anc ? { parent: anc.parent, root: anc.root } : null;
+}
+/** The days a blockRowsOn row keeps from looking empty (V4Days subDays). */
+export function blockRowDays(tasks: readonly TuTask[], blocks: readonly TuTimeBlock[]): Set<string> {
+  const days = new Set<string>();
+  if (!blocks.length) return days;
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  for (const b of blocks) {
+    if (b.deleted_at || b.target_type !== 'task' || days.has(b.day)) continue;
+    const t = byId.get(b.target_id);
+    if (t && blockRowPlace(byId, t, b.day)) days.add(b.day);
+  }
+  return days;
+}
+/** One task's part of plannedAheadIds: a live block today or later (its past line does not read 밀림 then). */
+export function hasBlockAhead(taskId: string, blocks: readonly TuTimeBlock[], today: string): boolean {
+  return blocks.some(b => !b.deleted_at && b.target_type === 'task' && b.target_id === taskId && b.day >= today);
+}
+/** 밀린 일 (mockup B ③): the tasks with a live block today or later — still planned, so not late while it lasts. */
+export function plannedAheadIds(blocks: readonly TuTimeBlock[], today: string): Set<string> {
+  const ids = new Set<string>();
+  for (const b of blocks) if (!b.deleted_at && b.target_type === 'task' && b.day >= today) ids.add(b.target_id);
+  return ids;
 }

@@ -158,7 +158,7 @@ test('T3 pure compute: day eligibility rules, 4/day limit, orphan detection, >=4
 
   // Day eligibility
   assert.equal(canPlaceBlockOnDay(dayTask, [], TODAY).ok, true);
-  assert.equal(canPlaceBlockOnDay(dayTask, [], TOMORROW).ok, false);
+  assert.equal(canPlaceBlockOnDay(dayTask, [], TOMORROW).ok, true, 'B 1단계 정할 것 1 가안: a one-day task takes time on another day');
   assert.equal(canPlaceBlockOnDay(weekTask, [], TODAY).ok, true);
   assert.equal(canPlaceBlockOnDay(weekTask, [], TOMORROW).ok, true);
   const badWeek = canPlaceBlockOnDay(weekTask, [], NEXT_WEEK);
@@ -188,11 +188,16 @@ test('T3 pure compute: day eligibility rules, 4/day limit, orphan detection, >=4
   // Moving an existing block within a full day is allowed via ignoreBlockId
   assert.equal(canPlaceBlockOnDay(dayTask, [b1, b2, b3], TODAY, { ignoreBlockId: b2.id }).ok, true);
 
-  // Orphan block (when 하는 중 returns to ordinary day task, block on another day becomes faint)
-  const orphanBlk = mkBlock(dayTask.id, TOMORROW, 600, 60);
-  assert.equal(isOrphanBlock(dayTask, orphanBlk), true);
+  // Orphan block (a 하는 중 back to an ordinary 이번 주 task leaves a block outside its week: faint)
+  const orphanBlk = mkBlock(weekTask.id, NEXT_WEEK, 600, 60);
+  assert.equal(isOrphanBlock(weekTask, orphanBlk), true);
+  assert.equal(isOrphanBlock(dayTask, mkBlock(dayTask.id, TOMORROW, 600, 60)), false, 'B 1단계: time of a one-day task on another day is not faint');
   assert.equal(isOrphanBlock(dayTask, b1), false);
   assert.equal(isOrphanBlock(ogActive, orphanBlk), false);
+  // B 1단계 (NOTES B③): finished on one device, time added on another: a block after the finish day is faint.
+  const finished = mkTask('t-fin', '끝낸 초안', { status: 'done', done_on: TODAY });
+  assert.equal(isOrphanBlock(finished, mkBlock(finished.id, TOMORROW, 600)), true);
+  assert.equal(isOrphanBlock(finished, mkBlock(finished.id, TODAY, 600)), false, 'time on the finish day is what was done');
 
   // Item #5 folder visibility threshold: >= 45 minutes
   assert.equal(blockShowsFolderName(5, '벤처 투자'), false);
@@ -366,7 +371,7 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   const tWeek = mkTask('t-week', '블로그 초안', { do_unit: 'week', do_date: '2026-11-30', folder_id: 'f-work' });
   const tMonth = mkTask('t-month', '세금 정리', { do_unit: 'month', do_date: '2026-12-01' });
   const tOg = mkTask('t-og', '온라인 강의', { do_unit: 'none', do_date: null, folder_id: 'f-work', ext: ACTIVE_OG } as Partial<TuTask>);
-  const tOrphan = mkTask('t-orph', '일반으로 돌린 일', { do_unit: 'day', do_date: TODAY, folder_id: 'f-fit' });
+  const tOrphan = mkTask('t-orph', '일반으로 돌린 일', { do_unit: 'week', do_date: '2026-11-23', folder_id: 'f-fit' });
 
   const b45Second = mkBlock('t-45', TODAY, 15 * 60, 60); // 2nd slot for t-45 (60m >= 45m -> folder shown, 1/2 & 2/2)
   const bOgToday = mkBlock('t-og', TODAY, 20 * 60, 45); // 하는 중 block today (45m >= 45m -> folder shown)
@@ -402,7 +407,7 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   assert.ok(phoneBlock('blk|' + bOgToday.id).includes('data-v4-block-task="t-og"'), 'phone time block names its task');
   assert.ok(phoneBlock('t-45').includes('data-v4-block-task="t-45"'), 'phone own-time block names its task too');
 
-  // Phone block sheet for block: '○○ 폴더 열기 ›' at top + 한 칸 더 놓기 + 이 칸 시간 빼기 + 끝내기 multi-slot note
+  // Phone block sheet for block: '○○ 폴더 열기 ›' at top + 시간 더 잡기 + 이 칸 시간 해제 + 끝내기 multi-slot note (B 1단계)
   const sheetHtml = renderToStaticMarkup(React.createElement(MobileTimetable, {
     store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, openFolder: () => {}, nowMinutes: 12 * 60,
@@ -410,8 +415,8 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   })).replace(/<!-- -->/g, '');
   assert.ok(sheetHtml.includes('data-v4-tt-sheet-folder="f-work"') && sheetHtml.includes('벤처 투자 폴더 열기'), 'block sheet top has 폴더 열기 button');
   assert.ok(sheetHtml.includes('할 일 하나라서 다른 칸도 함께 끝나요'), 'multi-slot finish warning');
-  assert.ok(sheetHtml.includes('data-v4-tt-act="extra"') && sheetHtml.includes('한 칸 더 놓기'));
-  assert.ok(sheetHtml.includes('이 칸 시간 빼기'), 'multi-slot unplace says 이 칸 시간 빼기');
+  assert.ok(sheetHtml.includes('data-v4-tt-act="extra"') && sheetHtml.includes('시간 더 잡기'));
+  assert.ok(sheetHtml.includes('이 칸 시간 해제'), 'multi-slot unplace says 이 칸 시간 해제');
 
   // Phone empty-slot picker (at = 16:00): Item #6 — includes deadline-today 50%, 하는 중, 이번 주 안에, 12월 안에, AND 이미 놓인 일!
   const pickHtml = renderToStaticMarkup(React.createElement(MobileTimetable, {
@@ -465,14 +470,14 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   assert.ok(pcHtml.includes('data-v4-allday-chip="t-due"'), 'Item #6: deadline-today 50% task shows in PC today all-day');
   assert.ok(!pcHtml.includes('data-v4-allday-chip="t-og"'), '하는 중 already placed via block today is not duplicated in all-day');
 
-  // PC popover for block: '○○ 폴더 열기 ›' at top, 이 칸 시간 빼기, + 한 칸 더 놓기
+  // PC popover for block: '○○ 폴더 열기 ›' at top, 이 칸 시간 해제, ＋ 시간 더 잡기 (B 1단계)
   const pcPop = renderToStaticMarkup(React.createElement(PcTimePanel, {
     store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
     monthCalendar: React.createElement('div', null), nowMinutes: 12 * 60,
     initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 'blk|' + b45Second.id, onOpenFolder: () => {},
   })).replace(/<!-- -->/g, '');
   assert.ok(pcPop.includes('data-v4-pop-folder="f-work"') && pcPop.includes('벤처 투자 폴더 열기'));
-  assert.ok(pcPop.includes('이 칸 시간 빼기') && pcPop.includes('data-v4-block-extra=""'));
+  assert.ok(pcPop.includes('이 칸 시간 해제') && pcPop.includes('data-v4-block-extra=""') && pcPop.includes('＋ 시간 더 잡기'));
 
   // OngoingSection shows 오늘 20:00 when 하는 중 has a block today
   const ogHtml = renderToStaticMarkup(React.createElement(OngoingSection, {
@@ -781,7 +786,7 @@ test('Round 3 FIX 1: 5-min snap, resize handle, and ±5m chips apply ONLY to tim
   assert.ok(pcSrc.includes('blockedBandStartMinutes(activeDragDur, drag?.isBlock ? BLOCK_SNAP_MINUTES : STEP_MINUTES)'));
 });
 
-test('Round 3 P3(a,c,d,e): subtask clear blocked, 5-min default rounding, paused ongoing move/delete allowed, promotion carries over duration + undo', async () => {
+test('Round 3 P3(a,c,d,e): subtask clear and place like any task (B 1단계), 5-min default rounding, paused ongoing move/delete allowed, promotion carries over duration + undo', async () => {
   await withRealStore(async store => {
     const parentId = newTaskId();
     const subId = newTaskId();
@@ -795,10 +800,14 @@ test('Round 3 P3(a,c,d,e): subtask clear blocked, 5-min default rounding, paused
     }]);
     await store.flush();
 
-    // P3(a): subtask clear-time and place-slot are refused with reason 'subtask' (same as buildTimeGridDrop)
-    assert.deepEqual(buildRemoveTaskSlot(store, subId, { kind: 'main', day: TODAY }, TODAY), { ok: false, reason: 'subtask' });
-    assert.deepEqual(buildPlaceTaskSlot(store, subId, TODAY, 12 * 60, TODAY), { ok: false, reason: 'subtask' });
-    assert.equal(actions.ttClearTime(store, { kind: 'task', task: store.getTask(subId)! }, TODAY, TODAY).ok, false);
+    // P3(a) → B 1단계: a subtask clears its time and takes time blocks like any task (built here, not committed)
+    const subClear = buildRemoveTaskSlot(store, subId, { kind: 'main', day: TODAY }, TODAY);
+    assert.ok(subClear.ok && subClear.ops.length === 1 && subClear.ops[0].kind === 'task.move' && subClear.ops[0].to.do_time === null, 'clears its own time, keeps its day');
+    const subPlace = buildPlaceTaskSlot(store, subId, TODAY, 12 * 60, TODAY);
+    assert.ok(subPlace.ok && subPlace.slotKind === 'block', 'one more slot is a time block');
+    const subOther = buildPlaceTaskSlot(store, subId, TOMORROW, 19 * 60, TODAY, { minutes: 60 });
+    assert.ok(subOther.ok && subOther.ops[0].kind === 'block.put' && subOther.ops[0].day === TOMORROW, 'on another day too');
+    assert.equal(actions.ttClearTime(store, { kind: 'task', task: store.getTask(subId)! }, TODAY, TODAY).ok, true);
     assert.equal(store.getTask(subId)!.do_time, '11:00:00', 'subtask time unchanged');
 
     // P3(c): default block minutes rounded to 5-min increments (17분 -> 15분, 18분 -> 20분, 2분 -> 5분)
@@ -944,7 +953,7 @@ test('Round 3 P3(a,c,d,e): subtask clear blocked, 5-min default rounding, paused
   });
 });
 
-test('Round 3 P3(b): overdue, continue-day, line-kind, and organize moves drop stale time blocks in the same command (+ undo)', async () => {
+test('Round 3 P3(b): overdue, continue-day and detach moves drop the time blocks of the day they leave in the same command (+ undo); nesting keeps them (B 1단계)', async () => {
   await withRealStore(async store => {
     const yesterday = '2026-12-01';
 
@@ -985,7 +994,7 @@ test('Round 3 P3(b): overdue, continue-day, line-kind, and organize moves drop s
     assert.equal(store.getTask(contId)!.do_date, TODAY);
     assert.equal(store.getTimeBlocks!().find(b => b.id === contBlkId)!.deleted_at, null, 'continue undo restores block');
 
-    // 3. line-kind.ts nestTask & detachTo: nesting drops time blocks (+ undo restores them)
+    // 3. line-kind.ts nestTask & detachTo: B 1단계 — a subtask keeps its time blocks, so nesting keeps them; detaching to another day drops that day's
     const pId = newTaskId(), childCandidate = newTaskId(), nestBlkId = newTimeBlockId();
     await store.putTask(pId, { title: '위 할 일', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'B1', folder_id: null, parent_id: null });
     await store.putTask(childCandidate, { title: '아래로 갈 일', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'B2', folder_id: null, parent_id: null });
@@ -993,20 +1002,20 @@ test('Round 3 P3(b): overdue, continue-day, line-kind, and organize moves drop s
     await store.commitOps([{ kind: 'block.put', id: nestBlkId, opId: newOpId(), at: CLOCK, target: 'task', targetId: childCandidate, day: TODAY, start: 16 * 60, minutes: 30 }]);
     await store.flush();
     const nestOps = nestTask(store, store.getTask(childCandidate)!, pId, TODAY);
-    assert.ok(nestOps.some(o => o.kind === 'block.delete' && o.id === nestBlkId), 'nestTask drops blocks when becoming subtask');
+    assert.ok(!nestOps.some(o => o.kind === 'block.delete'), 'nestTask keeps blocks when becoming a subtask (B 1단계)');
     await store.commitOps(nestOps);
     await store.flush();
     assert.equal(store.getTask(childCandidate)!.parent_id, pId);
-    assert.ok(store.getTimeBlocks!().find(b => b.id === nestBlkId)!.deleted_at);
+    assert.equal(store.getTimeBlocks!().find(b => b.id === nestBlkId)!.deleted_at, null);
     await store.undo({ firstOpId: nestOps[0].opId });
     await store.flush();
     assert.equal(store.getTask(childCandidate)!.parent_id, null);
-    assert.equal(store.getTimeBlocks!().find(b => b.id === nestBlkId)!.deleted_at, null, 'nestTask undo restores block');
+    assert.equal(store.getTimeBlocks!().find(b => b.id === nestBlkId)!.deleted_at, null, 'the block is still there after undo');
     // detachTo also drops blocks not allowed on destination day
     const detachOps = detachTo(store, store.getTask(childCandidate)!, { do_unit: 'day', do_date: TOMORROW, do_time: null }, TODAY);
     assert.ok(detachOps.some(o => o.kind === 'block.delete' && o.id === nestBlkId), 'detachTo drops stale day block');
 
-    // 4. organize.ts nestUnderOps + organizeStep + organizeUndoPlan: drops time blocks & organize undo restores them
+    // 4. organize.ts nestUnderOps + organizeStep + organizeUndoPlan: B 1단계 — nesting keeps the time blocks; organize undo leaves them
     const orgTarget = newTaskId(), orgItem = newTaskId(), orgBlkId = newTimeBlockId();
     await store.putTask(orgTarget, { title: '정리 부모', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'C1', folder_id: null, parent_id: null });
     await store.putTask(orgItem, { title: '정리 하위 후보', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'C2', folder_id: null, parent_id: null });
@@ -1014,18 +1023,18 @@ test('Round 3 P3(b): overdue, continue-day, line-kind, and organize moves drop s
     await store.commitOps([{ kind: 'block.put', id: orgBlkId, opId: newOpId(), at: CLOCK, target: 'task', targetId: orgItem, day: TODAY, start: 17 * 60, minutes: 45 }]);
     await store.flush();
     const orgOps = nestUnderOps(store, [orgItem], orgTarget, TODAY);
-    assert.ok(orgOps.some(o => o.kind === 'block.delete' && o.id === orgBlkId), 'nestUnderOps drops blocks when nesting');
+    assert.ok(!orgOps.some(o => o.kind === 'block.delete'), 'nestUnderOps keeps blocks when nesting (B 1단계)');
     const step = organizeStep(store, orgOps, '정리 부모 아래에 넣었어요');
     await store.commitOps(orgOps);
     await store.flush();
     assert.equal(store.getTask(orgItem)!.parent_id, orgTarget);
-    assert.ok(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.deleted_at);
+    assert.equal(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.deleted_at, null);
     const undoPlan = organizeUndoPlan(store, step, store.deviceId, TODAY);
-    assert.ok(undoPlan.ops.some(o => o.kind === 'block.put' && o.id === orgBlkId), 'organizeUndoPlan restores deleted block');
+    assert.ok(!undoPlan.ops.some(o => o.kind === 'block.put' || o.kind === 'block.delete'), 'nothing to put back on the block side');
     await store.commitOps(undoPlan.ops);
     await store.flush();
     assert.equal(store.getTask(orgItem)!.parent_id, null);
-    assert.equal(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.deleted_at, null, 'organize undo brings block back');
+    assert.equal(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.deleted_at, null, 'the block stays through organize and its undo');
     assert.equal(store.getTimeBlocks!().find(b => b.id === orgBlkId)!.minutes, 45);
   });
 });
