@@ -251,7 +251,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     catch{snack({text:'옮기지 못했어요'});}
   }
   // 자세히 chosen: on a wide screen the right column turns to it, and its row is marked in the list.
-  useEffect(()=>{if(actions.detail){repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('detail');}},[actions.detail]);
+  // 12/7 (Codex QA ②): the folder row's '하위 할 일 추가' asks again for a 자세히 already chosen (달력 shown): it turns to it too.
+  useEffect(()=>{if(actions.detail){repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('detail');}},[actions.detail,actions.subAsk]);
   const closeTaskDetailRef=useRef(actions.closeDetail);
   closeTaskDetailRef.current=actions.closeDetail;
   useEffect(()=>{

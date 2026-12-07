@@ -967,7 +967,9 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
 
   const bundles: V14BundleGroup<T, R>[] = order.map(def => {
     const secTasks = live.filter(t => !isTaskMilestone(t) && readTaskSection(t.own_values) === def.key);
-    const openTasks = secTasks.filter(t => t.status === 'open');
+    // 12/7 (Codex QA ④): shown by date, then saved order key, as 날짜별 보기 is (the order read changed on reload, and a line
+    // written under a row is kept right under it by that key).
+    const openTasks = byShownOrder(live, secTasks.filter(t => t.status === 'open'));
     const doneTasks = secTasks.filter(t => t.status === 'done');
     const secRepeats = liveRepeats
       .filter(r => readTaskSection(r.own_values) === def.key)
@@ -1004,9 +1006,9 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
     };
   });
 
-  const unbundledOpen = live.filter(
+  const unbundledOpen = byShownOrder(live, live.filter(
     t => !isTaskMilestone(t) && t.status === 'open' && !readTaskSection(t.own_values),
-  );
+  ));
   const unbundledRepeats = liveRepeats.filter(r => !readTaskSection(r.own_values));
   return { bundles, unbundledOpen, unbundledRepeats };
 }
@@ -1268,18 +1270,64 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
   };
 }
 
-/**
- * 폴더 화면 '아래에 할 일 추가' (12/7, Codex folder-add-sim ④·⑧): the line opened under a folder row is the sibling the today
- * screen opens there (line/split-merge belowPlan: same folder, day or period and level, no time or 마감), its order key between
- * that row and the next task of the same place. Nothing is written for the tasks already there: when the next one shares the
- * row's key (no room between), the new line goes after it instead of renumbering it. `before`: that place's tasks after the
- * row, so a line made by Enter under the new one stays before them as well.
- */
-export function folderBelowPlan(row: TuTask, tasks: readonly TuTask[], suffix: string): { seed: { id: string; place: TuPlace }; before: string[] } {
-  const peers = tasks.filter(t => !t.deleted_at && t.id !== row.id && t.parent_id === row.parent_id && t.folder_id === row.folder_id
+/** A folder list's row as shown: its task and the date it is shown under (its link's date when it follows one). */
+export type FolderShownRow = { task: TuTask; date: string | null };
+export function folderShownRows(live: readonly TuTask[], rows: readonly TuTask[]): FolderShownRow[] {
+  return rows.map(task => ({ task, date: shownDate(live, task) }));
+}
+function shownDate(live: readonly V14TaskLike[], t: V14TaskLike): string | null {
+  const res = resolveLinkedDate(live, t.id);
+  return res.linked ? res.date : t.do_date;
+}
+/** 날짜별 보기 within a date, 묶음별 보기 throughout (12/7): the shown date, then the saved order key (not the order read). */
+function byShownOrder<T extends V14TaskLike>(live: readonly T[], rows: T[]): T[] {
+  const date = new Map(rows.map(t => [t.id, shownDate(live, t) ?? '9999-12-31']));
+  return rows.sort((a, b) => date.get(a.id)!.localeCompare(date.get(b.id)!) || compareOrder(a, b));
+}
+
+/** The rows shown right after `id` in its list under the same date, in shown order; null when no list shows it. */
+export function folderShownAfter(lists: readonly (readonly FolderShownRow[])[], id: string): TuTask[] | null {
+  for (const list of lists) {
+    const at = list.findIndex(r => r.task.id === id);
+    if (at < 0) continue;
+    const out: TuTask[] = [];
+    for (const r of list.slice(at + 1)) {
+      if (r.date !== list[at].date) break;
+      out.push(r.task);
+    }
+    return out;
+  }
+  return null;
+}
+/** A row no list shows as a row to write under (지난 일): the tasks of its own place after it, by order key. */
+export function folderPeersAfter(row: TuTask, tasks: readonly TuTask[]): TuTask[] {
+  return tasks.filter(t => !t.deleted_at && t.id !== row.id && t.parent_id === row.parent_id && t.folder_id === row.folder_id
     && t.do_unit === row.do_unit && t.do_date === row.do_date && compareOrder(t, row) > 0).sort(compareOrder);
-  const { draft } = belowPlan(row, peers, suffix);
-  return { seed: { id: draft.id, place: draft.place }, before: peers.map(t => t.id) };
+}
+
+/**
+ * 폴더 화면 '아래에 할 일 추가' (12/7, Codex folder-add-sim ④·⑧, QA P1·③): the line opened under a folder row is the sibling
+ * the today screen opens there (line/split-merge belowPlan: same folder, day or period and level, no time or 마감). Its order
+ * key sits between the row and the rows shown right after it (`shownAfter`: same list and date, in shown order, a 주 task
+ * among 일 ones too). No row's key is rewritten (keep): a row with the row's own key, or one leaving no room, is passed, and
+ * the line opens after the last one passed (`after`), where it will be shown once saved. `before`: the rows still after it,
+ * so a line made by Enter there keeps its key before them as well.
+ */
+export function folderBelowPlan(row: TuTask, shownAfter: readonly TuTask[], suffix: string):
+  { after: string; seed: { id: string; place: TuPlace }; before: string[] } {
+  const rest = shownAfter.filter(t => t.id !== row.id);
+  const { draft } = belowPlan(row, rest, suffix, undefined, false, undefined, true);
+  const cut = rest.findIndex(t => t.sort_key > draft.place.sort_key);
+  const passed = cut < 0 ? rest.length : cut;
+  return { after: passed ? rest[passed - 1].id : row.id, seed: { id: draft.id, place: draft.place }, before: rest.slice(passed).map(t => t.id) };
+}
+
+/** 묶음 안 행 아래에서 쓴 줄 (12/7, Codex QA ④): a new row carries no own_values, so its 묶음 follows as its own 'extra' change. */
+export function folderSectionOps(rows: readonly TuTask[], section: string): TuOp[] {
+  return rows.filter(t => !t.deleted_at && readSection(t.own_values) !== section).map(t => ({
+    kind: 'task.set', group: 'extra', id: t.id, base: t.seq, at: Date.now(), opId: newOpId(),
+    value: { own_values: buildOwnValuesPatch(t.own_values, { section }) },
+  }));
 }
 
 export type PastDoneNoteStore = Pick<TuStore, 'getRecordNotes' | 'getDayRecords'> &

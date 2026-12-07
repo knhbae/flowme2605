@@ -14,7 +14,23 @@ function keysInside(count: number, before: string | null, after: string | null, 
   return left && right ? [...left, middle, ...right] : null;
 }
 
-export function insertionKeys(count: number, before: string | null, following: readonly TuTask[], suffix: string) {
+/**
+ * `keep` (the folder page's lines, 12/7 Codex QA P1): no neighbor's key is rewritten. A neighbor leaving no room before it
+ * (the same key, or none in between) is passed instead, so the new rows land right after it; `passed` counts those.
+ */
+export function keysKeeping(count: number, before: string | null, following: readonly TuTask[], suffix: string) {
+  let low = before;
+  for (let passed = 0; ; passed++) {
+    const next = following[passed]?.sort_key ?? null;
+    const keys = keysInside(count, low, next, suffix);
+    if (keys) return {keys, passed};
+    if (next === null) throw new RangeError('이 자리에 줄을 더 넣을 수 없습니다.');
+    if (low === null || next > low) low = next;
+  }
+}
+
+export function insertionKeys(count: number, before: string | null, following: readonly TuTask[], suffix: string, keep = false) {
+  if (keep) return {keys: keysKeeping(count, before, following, suffix).keys, reorder: [] as TuOp[]};
   // Equal keys can be produced concurrently. Move only as many following neighbors as necessary.
   let displaced = 0;
   for (;;) {

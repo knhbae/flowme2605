@@ -41,12 +41,12 @@ export function splitSiblingPlace(source:TuPlace,visibleDay?:string|null,default
 }
 
 export function splitPlan(id: string, row: TuTask | undefined, parts: string[], place: TuPlace,
-  following: readonly TuTask[], suffix: string, base: number, nextPlace=splitSiblingPlace(place)) {
+  following: readonly TuTask[], suffix: string, base: number, nextPlace=splitSiblingPlace(place), keep = false) {
   const edited = titleOp(id, row, parts[0], place, base);
   const tail = parts.slice(1);
   const lastBlank = tail.at(-1) === '';
   const titles = tail.filter(Boolean);
-  const {keys, reorder} = insertionKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix);
+  const {keys, reorder} = insertionKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix, keep);
   const ops: TuOp[] = [...reorder];
   if (edited) ops.push(edited);
   let after = id;
@@ -64,13 +64,14 @@ export function splitPlan(id: string, row: TuTask | undefined, parts: string[], 
  * (same day, folder and parent). Nothing is written for the task itself (title, deleted state); only neighbours
  * may be renumbered when there is no room in the order. The line is saved once something is typed into it.
  */
-export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: string, visibleDay?: string | null, keepDue = false, defaultTime?: string | null) {
+export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: string, visibleDay?: string | null, keepDue = false,
+  defaultTime?: string | null, keep = false) {
   const place: TuPlace = {parent_id: row.parent_id, folder_id: row.folder_id, do_date: row.do_date, do_unit: row.do_unit,
     do_time: row.do_time, due_date: row.due_date, sort_key: row.sort_key};
   const next = splitSiblingPlace(place, visibleDay, defaultTime);
   // Under a row of a due list (이번 주 마감), the new line shares its due date so it stays in that list.
   if (keepDue && row.due_date) next.due_date = row.due_date;
-  const {keys, reorder} = insertionKeys(1, row.sort_key, following.filter(other => other.id !== row.id), suffix);
+  const {keys, reorder} = insertionKeys(1, row.sort_key, following.filter(other => other.id !== row.id), suffix, keep);
   return {ops: reorder, draft: {id: newTaskId(), after: row.id, place: {...next, sort_key: keys[0]}}};
 }
 

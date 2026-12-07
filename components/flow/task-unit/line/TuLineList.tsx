@@ -42,6 +42,11 @@ function rowPlace(row: TuTask): TuPlace {
     do_time:row.do_time,due_date:row.due_date,sort_key:row.sort_key};
 }
 
+/** The live tasks of `ids`, in order (the folder page's rows after its line). */
+function liveRows(store: TuStore, ids: readonly string[] | undefined): TuTask[] {
+  return (ids ?? []).map(id => store.getTask(id)).filter((row): row is TuTask => !!row && !row.deleted_at);
+}
+
 // Rendered lists that can open an unsaved line under one of their tasks ("아래에 할 일 추가" in the today-v4 menu).
 export type BelowTarget = { el: () => HTMLElement | null; insert: (id: string) => boolean };
 const belowTargets = new Set<BelowTarget>();
@@ -146,15 +151,18 @@ export function TuLineList(props: TuLineListProps) {
         const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
         const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
         const index = state.visible.indexOf(id);
-        const following = [...state.visible.slice(index + 1), ...(state.props.before ?? [])].map(other => store.getTask(other))
+        // The folder page's line (`before`, 12/7 Codex QA P1·③): the rows shown after it bound the keys as shown (a 주 task
+        // among 일 ones too), and no row's key is rewritten (keep).
+        const fixed = state.props.before;
+        const following = [...state.visible.slice(index + 1).map(other => store.getTask(other))
           .filter((row): row is TuTask => {
             if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
             if(nextPlace.parent_id)return true;
             const neighbor=splitSiblingPlace(rowPlace(row),visibleDay);
             return neighbor.folder_id===nextPlace.folder_id && neighbor.do_unit===nextPlace.do_unit && neighbor.do_date===nextPlace.do_date;
-          });
+          }), ...liveRows(store, fixed)];
         const row = store.getTask(id);
-        const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace);
+        const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
         el.value = parts[0]; fitText(el);
         flushSync(() => {
           commit(result.ops, id, entry);
@@ -202,10 +210,12 @@ export function TuLineList(props: TuLineListProps) {
       const group = state.props.place;
       const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
       const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay, group.do_time);
-      const following = [...state.visible.slice(state.visible.indexOf(id) + 1), ...(state.props.before ?? [])].map(other => store.getTask(other))
+      const fixed = state.props.before;
+      const following = [...state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
         .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
-          (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date));
-      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time);
+          (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date)),
+        ...liveRows(store, fixed)];
+      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed);
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;

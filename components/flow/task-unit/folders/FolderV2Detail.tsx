@@ -35,6 +35,10 @@ import {
   classifyOverdueAndDueWaiting,
   computeGap,
   folderBelowPlan,
+  folderPeersAfter,
+  folderSectionOps,
+  folderShownAfter,
+  folderShownRows,
   formatDependentPinNote,
   formatGapLabel,
   formatV14Day,
@@ -48,6 +52,7 @@ import {
   resolveLinkedDate,
   resolvePastTaskDoneNote,
   summarizeMilestones,
+  type FolderShownRow,
   type V14BundleRemovePlan,
   type V14MilestoneMovePlan,
   type V14MilestoneSummary,
@@ -878,9 +883,19 @@ export function FolderV2Detail({
   // new line opened nowhere ("이 줄 아래에 새 줄을 열지 못했습니다."). The page opens it itself: the today screen's write line
   // (TuLineList) right under the row, its task the row's sibling (folderBelowPlan). What is written there stays in that line
   // until the writing ends, then shows as rows in their place (the order key puts them right under the row).
-  const [below, setBelow] = useState<{ after: string; seed: { id: string; place: TuPlace }; before: string[]; seen: string[] } | null>(null);
+  // QA r1 (12/7): the key follows the rows as shown (P1 the same key, ③ a 주 task among 일 ones), and a 묶음's row keeps its
+  // line in that 묶음 (④). `after` is the row the line opens under: past rows sharing the row's key, where it is shown once saved.
+  const [below, setBelow] = useState<{
+    after: string; seed: { id: string; place: TuPlace }; before: string[]; seen: string[]; section: string | null;
+  } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const belowBox = useRef<HTMLDivElement>(null);
+  const shownLists = useMemo((): FolderShownRow[][] => effectiveMode === 'date'
+    ? dateGroups.map(g => g.items.flatMap(i => (i.kind === 'task' ? [{ task: i.task, date: i.date }] : [])))
+    : [...bundles.map(b => b.openTasks), unbundledOpen].map(list => folderShownRows(folderTasks, list)),
+  [effectiveMode, dateGroups, bundles, unbundledOpen, folderTasks]);
+  const shownRef = useRef(shownLists);
+  shownRef.current = shownLists;
   useLayoutEffect(() => addBelowTarget({
     el: () => wrapRef.current,
     insert(id) {
@@ -888,8 +903,11 @@ export function FolderV2Detail({
       if (!row || row.deleted_at || row.parent_id || row.folder_id !== folder.id || store.readOnly
         || !box?.querySelector('[data-v14-task="' + CSS.escape(id) + '"]')) return false;
       let plan: ReturnType<typeof folderBelowPlan>;
-      try { plan = folderBelowPlan(row, store.getTasks(), store.deviceId.slice(-2)); } catch { return false; }
-      flushSync(() => setBelow({ after: id, seed: plan.seed, before: plan.before, seen: [plan.seed.id] }));
+      try {
+        plan = folderBelowPlan(row, folderShownAfter(shownRef.current, id) ?? folderPeersAfter(row, store.getTasks()), store.deviceId.slice(-2));
+      } catch { return false; }
+      flushSync(() => setBelow({ after: plan.after, seed: plan.seed, before: plan.before, seen: [plan.seed.id],
+        section: readTaskSection(row.own_values) }));
       const field = box.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.seed.id) + '"]');
       if (!field) { setBelow(null); return false; }
       field.focus({ preventScroll: true }); field.setSelectionRange(0, 0); revealLine(field);
@@ -898,6 +916,15 @@ export function FolderV2Detail({
   }), [store, folder.id]);
   // A row whose task left this folder (or was deleted) takes its line along.
   useEffect(() => { if (below && !folderTasks.some(t => t.id === below.after)) setBelow(null); }, [below, folderTasks]);
+  // Each line written under a 묶음's row joins it once saved (asked once per line: a refused change is not repeated).
+  const sectioned = useRef(new Set<string>());
+  useEffect(() => {
+    if (!below?.section || store.readOnly) return;
+    const made = below.seen.map(id => store.getTask(id)).filter((t): t is TuTask => !!t && !sectioned.current.has(t.id));
+    const ops = folderSectionOps(made, below.section);
+    for (const op of ops) sectioned.current.add(op.id);
+    if (ops.length) void store.commitOps(ops).catch(() => {});
+  }, [below, tasks, store]);
   const belowEditing = (id: string | null) => {
     if (id) { setBelow(b => (b && !b.seen.includes(id) ? { ...b, seen: [...b.seen, id] } : b)); return; }
     setTimeout(() => { if (!belowBox.current?.contains(document.activeElement)) setBelow(null); }, 0);

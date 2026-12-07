@@ -10,7 +10,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
-import { buildFolderDateGroups, folderBelowPlan } from '../v14-view';
+import { buildFolderDateGroups, folderBelowPlan, folderPeersAfter } from '../v14-view';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
@@ -60,8 +60,9 @@ test('② 아래에 할 일 추가 (폴더 화면): 같은 폴더·날짜의 형
   const t09 = undated('t-09', 'M'), t10 = undated('t-10', 'N'), t11 = undated('t-11', 'P');
   const all = [t11, undated('t-sub', 'Mz', { parent_id: 't-09' }), task('t-dated', 'd', { sort_key: 'Mz' }), t10,
     undated('t-other', 'Mz', { folder_id: 'folder-other' }), undated('t-gone', 'Mz', { deleted_at: '2026-12-02T00:00:00Z' }), t09];
-  const plan = folderBelowPlan(t09, all, 'ab');
-  assert.deepEqual(Object.keys(plan).sort(), ['before', 'seed'], '쓸 연산이 없다 (기존 할 일의 폴더·날짜·순서 키 그대로)');
+  const plan = folderBelowPlan(t09, folderPeersAfter(t09, all), 'ab');
+  assert.deepEqual(Object.keys(plan).sort(), ['after', 'before', 'seed'], '쓸 연산이 없다 (기존 할 일의 폴더·날짜·순서 키 그대로)');
+  assert.equal(plan.after, 't-09');
   const p = plan.seed.place;
   assert.equal(p.folder_id, F); assert.equal(p.parent_id, null); assert.equal(p.do_unit, 'none'); assert.equal(p.do_date, null);
   assert.ok(!p.do_time && !p.due_date);
@@ -70,12 +71,13 @@ test('② 아래에 할 일 추가 (폴더 화면): 같은 폴더·날짜의 형
   assert.deepEqual(plan.before, ['t-10', 't-11']);
   // 시간·마감이 있는 날짜 있는 줄: 같은 날 형제 줄 (시간·마감은 따라오지 않음, 오늘 화면 '아래에 할 일 추가'와 같은 규칙).
   const timed = task('t-timed', 't', { do_date: '2026-12-09', do_time: '19:00', due_date: '2026-12-10', sort_key: 'C' });
-  const q = folderBelowPlan(timed, [timed], 'ab').seed.place;
+  const q = folderBelowPlan(timed, [], 'ab').seed.place;
   assert.equal(q.do_unit, 'day'); assert.equal(q.do_date, '2026-12-09'); assert.ok(!q.do_time && !q.due_date);
-  // 같은 순서 키가 겹친 이웃이 있어도 이웃의 키는 바꾸지 않는다.
+  // 같은 순서 키가 겹친 이웃이 있어도 이웃의 키는 바꾸지 않는다: 그 이웃 바로 뒤에 열리고, Enter 경계에도 남지 않는다.
   const twin = undated('t-twin', 'M');
-  const r = folderBelowPlan(t09, [t09, twin, t10], 'ab');
-  assert.deepEqual(r.before, ['t-twin', 't-10']);
+  const r = folderBelowPlan(t09, [twin, t10], 'ab');
+  assert.equal(r.after, 't-twin');
+  assert.deepEqual(r.before, ['t-10']);
   assert.ok('M' < r.seed.place.sort_key && r.seed.place.sort_key < 'N');
 });
 
