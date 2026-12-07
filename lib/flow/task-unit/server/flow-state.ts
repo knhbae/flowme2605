@@ -68,7 +68,9 @@ export type ImportRow={id:string;folder_id:string;flow_ref:{flow:FlowPublic;undo
   paused_at:string|null;push_choice:'one'|'all'|null;seq:number;created_at:string;updated_at:string};
 export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];versions:Version[];imports:ImportRow[];repeatableFlows:string[];
   dayMemos:TuDayMemo[];dayRecords:TuDayRecord[];tasks:TuTask[];folders:TuFolder[];repeats:TuRepeat[];occurrences:TuOccurrence[]};
-export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>;
+export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>&{
+  /** 날짜 미정 일정 보관: series an import keeps (tu_flow_publish_v1 data_rows.anchorSeries, 20261207120000). */
+  anchorSeries?:import('../model/anchor-series').TuAnchorSeries[]};
 export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null};
 export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]};}
 /** A version as a draft: plain, or with the v1.4 keys when its steps or ext hold them (FlowDraftV14). Typed as the plain
@@ -99,7 +101,7 @@ export class FlowError extends Error{}
 export function demand(v:unknown,reason:string):asserts v{if(!v)throw new FlowError(reason);}
 export function nextRows(s:Snapshot,p:Plan):Snapshot{
   const rows=blankRows();
-  for(const k of Object.keys(rows) as (keyof Rows)[]){
+  for(const k of Object.keys(rows) as Exclude<keyof Rows,'anchorSeries'>[]){
     const key=(r:{id?:string;repeat_id?:string;task_id?:string;day?:string})=>r.id??(r.repeat_id??r.task_id)+'|'+r.day;
     const changed=new Set(p.rows[k].map(key));
     Object.assign(rows,{[k]:[...s[k].filter(r=>!changed.has(key(r))&&(k!=='versions'||!p.removedDrafts.includes(key(r)))),...p.rows[k]]});

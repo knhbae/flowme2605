@@ -8,6 +8,7 @@ import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
 import { rowKey, type Inverse, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
 import type { TuTimeBlock } from '../model/time-blocks';
+import type { TuAnchorSeries } from '../model/anchor-series';
 
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
@@ -38,6 +39,8 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuD
     getTimeBlocks:function*(id){for(const r of s.rows.values())if(r.kind==='timeBlock'){
       const block=r.value as TuTimeBlock;if(block.target_id===id)yield block;
     }},
+    hasRepeatRecords:id=>Array.from(s.rows.values()).some(r=>{const v=r.value as {deleted_at?:string|null;repeat_id?:string;target_type?:string;target_id?:string};
+      return !v.deleted_at && (r.kind==='occurrence'?v.repeat_id===id:(r.kind==='recordNote'||r.kind==='timeBlock')&&v.target_type==='repeat'&&v.target_id===id);}),
     getS3Effect:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.s3??[]).findLast(r=>r.opId===id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
     getLastRecord:(id,day)=>{let best;for(const r of Array.from(s.rows.values()).flatMap(r=>r.kind==='record'?[r.value as TuDayRecord]:[]))if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
@@ -87,6 +90,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   for(const r of rows.occurrences??[])putValue(s,'occurrence',occurrenceKey(r.repeat_id,r.day),r,false);
   for(const r of rows.recordNotes??[])putValue(s,'recordNote',noteKey(r.target_type,r.target_id,r.day),r,false);
   for(const r of rows.timeBlocks??[])putValue(s,'timeBlock',r.id,r,false);
+  for(const r of rows.anchorSeries??[])putValue(s,'anchorSeries',r.id,r,false);
   for(const r of rows.dayMemos??[])putValue(s,'dayMemo',r.id,r,false);
   for(const r of rows.preferences??[])putValue(s,'preferences',r.id,r,false);
   for (const task of rows.tasks) putValue(s,'task',task.id,task,false);
@@ -134,6 +138,9 @@ export class MemoryRows {
   private timeBlocks:readonly TuTimeBlock[]=[];
   /** 시간 조각 rows as stored (deleted ones included); readers use liveTimeBlocks (model/time-blocks.ts). */
   getTimeBlocks=()=>this.timeBlocks;
+  private anchorSeries:readonly TuAnchorSeries[]=[];
+  /** 날짜 미정 일정 보관 rows as stored (deleted ones included; model/anchor-series.ts). */
+  getAnchorSeries=()=>this.anchorSeries;
   private dayMemos:readonly TuDayMemo[]=[];
   private settings=preferences();
   getRepeats=()=>this.repeats;
@@ -267,6 +274,7 @@ export class MemoryRows {
     if(extra.has('occurrence'))this.occurrences=entries().flatMap(r=>r.kind==='occurrence'?[r.value as TuOccurrence]:[]);
     if(extra.has('recordNote'))this.recordNotes=entries().flatMap(r=>r.kind==='recordNote'?[r.value as RecordNote]:[]);
     if(extra.has('timeBlock'))this.timeBlocks=entries().flatMap(r=>r.kind==='timeBlock'?[r.value as TuTimeBlock]:[]);
+    if(extra.has('anchorSeries'))this.anchorSeries=entries().flatMap(r=>r.kind==='anchorSeries'?[r.value as TuAnchorSeries]:[]);
     if(extra.has('dayMemo'))this.dayMemos=entries().flatMap(r=>r.kind==='dayMemo'?[r.value as TuDayMemo]:[]);
     if(extra.has('preferences'))this.settings=preferences(this.rows.get(rowKey('preferences','account'))?.value as TuPreferenceRow|undefined);
     for(const [id,listed] of this.listedBeforeEdit) {

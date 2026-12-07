@@ -73,7 +73,7 @@ function changes(a: Account, cursor: number): TuRows {
   const included = (row: {seq: number}) => row.seq > cursor && row.seq <= a.seq;
   const ordered = (x: TuTask | TuFolder, y: TuTask | TuFolder) => x.seq - y.seq || textOrder(x.id,y.id);
   const extras:Partial<TuRows>={};
-  for(const [kind,name] of [['repeat','repeats'],['occurrence','occurrences'],['dayMemo','dayMemos'],['recordNote','recordNotes'],['timeBlock','timeBlocks'],['preferences','preferences']] as const){
+  for(const [kind,name] of [['repeat','repeats'],['occurrence','occurrences'],['dayMemo','dayMemos'],['recordNote','recordNotes'],['timeBlock','timeBlocks'],['anchorSeries','anchorSeries'],['preferences','preferences']] as const){
     const list=[...a.s3].filter(([k,r])=>k.startsWith(kind+':')&&included(r)).sort((x,y)=>x[1].seq-y[1].seq||textOrder(x[0],y[0])).map(([,r])=>r);
     if(list.length)Object.assign(extras,{[name]:list});
   }
@@ -94,6 +94,8 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getS3:<K extends S3Kind>(kind:K,key:string)=>a.s3.get(s3Key(kind,key)) as Stage3Tables[K]|undefined,
       getOccurrences:function*(id){for(const row of a.s3.values())if('repeat_id' in row && row.repeat_id===id)yield row;},
       getTimeBlocks:function*(id){for(const [k,row] of a.s3)if(k.startsWith('timeBlock:') && 'start_min' in row && row.target_id===id)yield row;},
+      hasRepeatRecords:id=>[...a.s3.values()].some(r=>'deleted_at' in r && !r.deleted_at &&
+        ('repeat_id' in r ? r.repeat_id===id : 'target_type' in r && r.target_type==='repeat' && r.target_id===id)),
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
       getLastRecord:(id,day)=>{let best;for(const r of a.records.values())if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
@@ -236,6 +238,7 @@ export class TuMemoryBackend {
     for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
+    for(const r of p.rows.anchorSeries??[])draft.s3.set(s3Key('anchorSeries',r.id),r);
     for(const r of p.rows.occurrences){const k=s3Key('occurrence',r.repeat_id+'|'+r.day);draft.s3.set(k,withOccurrenceRecordVersion(draft.s3.get(k) as never,r as never));}
     draft.seq=p.to;draft.updatedAt=stamp;
     draft.flowReceipts=new Map(a.flowReceipts).set(id,{hash,outcome:p.outcome});
@@ -283,6 +286,7 @@ export class TuMemoryBackend {
     for(const r of rows.occurrences??[])s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
     for(const r of rows.recordNotes??[])s3.set(s3Key('recordNote',noteKey(r.target_type,r.target_id,r.day)),r);
     for(const r of rows.timeBlocks??[])s3.set(s3Key('timeBlock',r.id),r);
+    for(const r of rows.anchorSeries??[])s3.set(s3Key('anchorSeries',r.id),r);
     for(const r of rows.dayMemos??[])s3.set(s3Key('dayMemo',r.id),r);
     for(const r of rows.preferences??[])s3.set(s3Key('preferences',r.id),r);
     const stamp=new Date(this.now()).toISOString();

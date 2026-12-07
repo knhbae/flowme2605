@@ -11,6 +11,7 @@ import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 import { localToday } from '../compute/dates';
 import { ongoingUndoOp } from '../model/ongoing-wire';
 import { isTimeBlockOp, timeBlockInverse, type TuTimeBlock } from '../model/time-blocks';
+import { anchorSeriesInverse, isSeriesOp, type TuAnchorSeries } from '../model/anchor-series';
 
 /** Task set groups that do not touch record state (ext.recVer) or day records. */
 const RECORD_SAFE_SET_GROUPS = new Set<TuSetGroup>(['title', 'memo', 'due', 'order', 'notify']);
@@ -117,24 +118,28 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
   // 기록 종류 v3 r7 (Neon audit P1-6): a task this command makes goes back by its delete alone. Undoing what the same command
   // then wrote on it (a record, a check) is not needed, and the server would count those writes as later changes.
   const created=new Set<string>();
+  // 날짜 미정 일정 보관: series ops go back after the command's other ops have gone back (a put checks the projection then).
+  const last:TuOp[]=[];
   for (const op of ops) {
     const row = value<TuTask>(s,'task',op.id);
     const madeHere=op.kind!=='task.put' && created.has(op.id);
     if(op.kind==='task.put' && !row)created.add(op.id);
     // 시간 조각: undone by the opposite put/delete (the server keeps no block undo).
     const back = madeHere ? undefined : isTimeBlockOp(op) ? timeBlockInverse(op,value<TuTimeBlock>(s,'timeBlock',op.id),now)
+      : isSeriesOp(op) ? anchorSeriesInverse(op,value<TuAnchorSeries>(s,'anchorSeries',op.id),now)
       : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
     if(op.kind==='task.put'&&back?.kind==='task.delete'){
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);
       if(batch)back.deleteBatch=batch;
     }
     const result=localOp(s,op,now);
-    if (back && result.result!=='noop' && result.result!=='rejected') inverse.ops.unshift(back);
+    if (back && result.result!=='noop' && result.result!=='rejected'){if(isSeriesOp(back))last.unshift(back);else inverse.ops.unshift(back);}
     if(result.s3Effect)(inverse.s3??=[]).push({opId:op.opId,effect:result.s3Effect});
     if(op.kind==='task.move' && result.effect)(inverse.moves??=[]).push({id:op.opId,effect:result.effect});
     if(op.kind==='record.put' && result.progressEffect)(inverse.progress??=[]).push({opId:op.opId,id:op.id,device:s.meta.deviceId,effect:result.progressEffect});
     if(op.kind==='conflict.resolve' && result.resolutionEffect)(inverse.resolutions??=[]).push({opId:op.opId,effect:result.resolutionEffect});
     if(op.kind==='task.ongoing' && result.ongoingEffect)(inverse.ongoing??=[]).push({opId:op.opId,id:op.id,effect:result.ongoingEffect});
   }
+  inverse.ops.push(...last);
   if (logUndo && inverse.ops.length && (!edit || s.meta.undo.at(-1)?.edit!==edit)) s.meta.undo=[...s.meta.undo,inverse].slice(-100);
 }

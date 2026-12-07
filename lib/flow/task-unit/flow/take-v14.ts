@@ -26,6 +26,7 @@
 import { isTuDate, startOfWeek } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
 import type { TuRepeatEnd, TuRepeatRule } from '../model/stage3';
+import type { TuAnchorSeriesDraft } from '../model/anchor-series';
 import type { TuGap } from '../model/task-base';
 import { isValidOwnValues, nextExtra, nextGoal } from '../model/task-extra';
 import { nextOccurrence, occurrencesBetween } from '../repeat/engine';
@@ -34,7 +35,7 @@ import { movedSeries } from './moved-series';
 import { canPickPast, draftAnchorKeys, draftMilestoneDates, placeDraftV14 } from './place-v14';
 import { stepDuration } from './plan-ops';
 import { datelessMemo, flowTaskUnit, offsetDate, stepStart, weekSpan } from './projection';
-import type { FlowDraftV14, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
+import type { FlowDraftV14, FlowOffset, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
 
 /** A link to another row of the take, by its ref (a writer turns refs into row ids). */
 export type TakeV14Link = { ref: string; gap: TuGap };
@@ -66,7 +67,18 @@ export type TakeV14Repeat = {
   doneFirst: boolean;
   offset: number;
 };
-export type TakeV14Row = TakeV14Task | TakeV14Repeat;
+/**
+ * 날짜 미정 일정 보관 (6번, model/anchor-series): a repeat step counted from a named 이정표 keeps its rule as a series, both
+ * while the 이정표 has no date (no repeat yet: projectionRef null) and once it has one (projectionRef: the repeat made now),
+ * so a date set or changed later places it again. Made only with takeV14's { series: true } (the series switch open).
+ */
+export type TakeV14Series = {
+  kind: 'series'; ref: string; stepId: string; anchorRef: string; projectionRef: string | null;
+  title: string; memo: string | null; time: string | null; checklist: { id: string; title: string }[]; rule: TuRepeatRule; goal: TuGoal | null;
+  start_unit: 'day' | 'week' | 'month' | 'monthday'; start_offset: number; end_count: number | null; until_offset: FlowOffset | null;
+  offset: number;
+};
+export type TakeV14Row = TakeV14Task | TakeV14Repeat | TakeV14Series;
 export type TakeV14 = {
   /** In order: the 이정표, then each step (a task followed by its 하위 할 일, or a repeat). */
   rows: TakeV14Row[];
@@ -108,7 +120,7 @@ function sectionNames(draft: FlowDraftV14): Map<string, string> {
   return out;
 }
 
-export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: string): TakeV14 {
+export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: string, opts: { series?: boolean } = {}): TakeV14 {
   if (!isTuDate(today) || choice.anchor !== null && !isTuDate(choice.anchor)) fail('invalid');
   const selected = new Set(choice.selected);
   if (!choice.selected.length || selected.size !== choice.selected.length || !choice.selected.every(id => draft.steps.some(s => s.id === id))) fail('invalid');
@@ -156,6 +168,15 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
     const sort = anchors.length + index;
     const offset = isFixed(step) ? 0 : step.when.offset;
     const goal = step.goal && isGoal(step.goal) ? { target: step.goal.target, unit: step.goal.unit } : null;
+    // 날짜 미정 일정 보관: a repeat counted from a named 이정표, placed as the rule places it (not moved by a past pick).
+    const keep = opts.series && step.repeat && link && p.kind === 'linked' && !moved && !done && step.when.unit !== 'none' && step.when.unit !== 'fixed';
+    const seriesRow = (projectionRef: string | null): TakeV14Series => ({
+      kind: 'series', ref: 'r:' + step.id, stepId: step.id, anchorRef: link!, projectionRef, title: step.title, memo: step.description || null, time: step.time,
+      checklist: step.subchecks.map(c => ({ id: c.id, title: c.title })), rule: step.repeat!.rule, goal,
+      start_unit: step.when.unit as TakeV14Series['start_unit'], start_offset: step.when.offset,
+      end_count: step.repeat!.untilOffset === null ? step.repeat!.count : null, until_offset: step.repeat!.untilOffset, offset,
+    });
+    if (keep && !date && anchorDate === null) { rows.push(seriesRow(null)); return; }
 
     if (step.repeat && date) {
       const series = seriesOf(draft, step, p.kind, anchorKey === first, anchorDate, p.date, date, moved);
@@ -167,6 +188,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
           checklist: step.subchecks.map(c => ({ id: c.id, title: c.title })), rule: step.repeat.rule, start_date: series.start, ends: series.ends,
           goal, doneFirst, offset,
         });
+        if (keep) rows.push(seriesRow('s:' + step.id));
         return;
       }
     }
@@ -224,6 +246,17 @@ function seriesOf(draft: FlowDraftV14, step: FlowStepV14, kind: 'linked' | 'fixe
   const schedule = { rule: r.rule, start_date: start, ends: ends(end), stopped_on: null, deleted_at: null };
   if (end !== null && nextOccurrence(schedule, start) === null) return null;
   return { start, ends: ends(end) };
+}
+
+/** A take's series row as stored by both writers (flow/put-v14 series.put, server/flow-import data_rows.anchorSeries). */
+export function takeSeriesDraft(row: TakeV14Series, folderId: string, idOf: (ref: string) => string, origin: TuAnchorSeriesDraft['origin']): TuAnchorSeriesDraft {
+  return {
+    folder_id: folderId, anchor_task_id: idOf(row.anchorRef), start_unit: row.start_unit, start_offset: row.start_offset,
+    end_count: row.end_count, until_offset: row.until_offset, fixed_until: null, fixed_start: null,
+    definition: { title: row.title, memo: row.memo, time: row.time, checklist: row.checklist, rule: row.rule,
+      ...(row.goal ? { goal: { target: row.goal.target, unit: row.goal.unit } } : {}) },
+    projection_id: row.projectionRef ? idOf(row.projectionRef) : null, origin, ext: {},
+  };
 }
 
 /** A task row's own_values with the refs turned into row ids, checked as the database checks it; null when it has none. */

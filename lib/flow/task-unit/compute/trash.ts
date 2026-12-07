@@ -5,7 +5,8 @@ export const TRASH_DAYS=30;
 const detachedUndoPrefix='undo-detach:';
 export const detachedUndoBatch=(opId:string)=>detachedUndoPrefix+opId;
 // Explicit repeat.delete always supplies a batch. Undo of repeat.put/split tombstones the new row without one.
-export const showDeletedRepeat=(row:{deleted_at:string|null;delete_batch:string|null})=>!!(row.deleted_at&&row.delete_batch);
+// 날짜 미정 일정 보관: a projection the rule took away (model/anchor-series SERIES_BATCH_PREFIX) is not the user's delete.
+export const showDeletedRepeat=(row:{deleted_at:string|null;delete_batch:string|null})=>!!(row.deleted_at&&row.delete_batch&&!row.delete_batch.startsWith('series-redo:'));
 export type TrashItem={id:string;kind:'folder'|'task'|'repeat';title:string;deleted:string;remaining:number;family:string[]};
 export function retentionDays(deleted:string,today:string) {
   const instant=new Date(deleted);

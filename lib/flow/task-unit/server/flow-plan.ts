@@ -63,7 +63,8 @@ function planLink(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.create'}>,st
   return p;
 }
 
-export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
+/** series: the series gate is open for this request (read-gate seriesWriteOpen); a v1.4 import then keeps series. */
+export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now(),series=false):Plan{
   demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
   const stamp=new Date(now).toISOString();
   if('today' in r)demand(r.today<=addDays(stamp.slice(0,10),1),'invalid');
@@ -72,7 +73,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     demand(published&&published.flowId===r.flowId&&published.versionId===r.versionId,'not-found');
     demand(fits(r.choice,published),'invalid');
     p.publication={id:r.flowId,version:r.versionId};
-    createImport(s,p,published,r,stamp);return p;
+    createImport(s,p,published,r,stamp,undefined,series);return p;
   }
   if('importId' in r){
     const i=s.imports.find(i=>i.id===r.importId);
@@ -82,7 +83,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
       demand(s.repeatableFlows.includes(flow.flowId),'not-found');
       demand(fits(r.choice,flow),'invalid');
       p.publication={id:flow.flowId,version:null};
-      createImport(s,p,flow,r,stamp);
+      createImport(s,p,flow,r,stamp,undefined,series);
     }
     else editImport(s,p,i,r,stamp);
     return p;

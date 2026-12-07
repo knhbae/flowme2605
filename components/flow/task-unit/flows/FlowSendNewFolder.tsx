@@ -13,6 +13,7 @@ import { FlowImportSheet } from '../import/FlowImportSheet';
 import { fromFlowPublic, rereadFlowPreview, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
+import { ANCHOR_SERIES_WRITE } from '../../../../lib/flow/task-unit/model/anchor-series';
 import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
@@ -47,7 +48,7 @@ export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof u
 export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
   const read = rereadFlowPreview(previewFlowOf(draft), model, today);
   return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats() },
-    { draft, choice: read.choice, folderName: read.model.folder.name, today });
+    { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
 export function FlowSendNewFolder({ draft, store, today, close, onCreated, say = text => snack({ text }) }: {

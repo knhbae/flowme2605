@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowPublicV14,FlowStep,TakeChoice,TakeChoiceV14} from '../flow/types';
-import {takeOwnValues,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
+import {takeOwnValues,takeSeriesDraft as seriesDraftOf,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
 import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
@@ -41,12 +41,14 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
 // 지난 일로 접어 둬요 (Codex int-v14 r2 FIX 2), one rule for every past step taken as done (import.create, import.anchor, a
 // task or a repeat's round): it is done on its own day, so done_on is the date it is stored on (do_date; a week or month
 // step's stored date), not the day of the import.
-export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
+/** series: the series gate is open (server/read-gate seriesWriteOpen): a v1.4 repeat counted from a named 이정표 is kept as a
+ *  series (take-v14 TakeV14Series), as flow/put-v14 does. */
+export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE,series=false){
   const name=r.folderName.trim();
   demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
   demand(s.folders.length<1000,'limit');
   // Flow 보내기 F3: a Flow with 이정표, 묶음, calendar days or a repeat with no day is placed by the v1.4 rules.
-  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras);return;}
+  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras,series);return;}
   const selected=resolveFlowSelection(flow,r.choice,r.today);
   demand(selected.steps.length,'empty');
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
@@ -89,20 +91,26 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
  * ones a legacy import writes (an import row with its items, the folder's source, origin on each task and repeat), so
  * 가져오기 되돌리기 / 다시 살리기 / 멈춤 work as they do; the anchor moves with the 이정표 task, not through the import.
  */
-function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean){
+function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false){
   let take:TakeV14;
-  try{take=takeV14(flow,r.choice as TakeChoiceV14,r.today);}
+  try{take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series});}
   catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
   const folder:TuFolder={id:folderId,title:r.folderName.trim(),sort_key:rank(s.folders.length),parent_id:null,color:null,icon:null,end_date:null,pinned:false,closed_on:null,
     source:{import_id:id,flow_id:flow.flowId,version_id:flow.versionId},ext:{},groups:{},seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
   p.rows.folders.push(folder);
-  const ids=new Map(take.rows.map(row=>[row.ref,(row.kind==='repeat'?'repeat-':'task-')+randomUUID()]));
+  const ids=new Map(take.rows.map(row=>[row.ref,(row.kind==='repeat'?'repeat-':row.kind==='series'?'series-':'task-')+randomUUID()]));
   const idOf=(ref:string)=>{const v=ids.get(ref);demand(v,'invalid');return v;};
   const items:FlowItem[]=[];
   for(const row of take.rows){
     const rowId=idOf(row.ref),stepId=row.kind==='task'&&row.stepId===null?'#'+row.anchorKey:row.stepId!;
     const origin={import_id:id,step_id:stepId,offset:row.offset};
+    // 날짜 미정 일정 보관: the series row (not an item: 가져오기 되돌리기 takes its 이정표 and repeat; the series then shows nowhere).
+    if(row.kind==='series'){
+      (p.rows.anchorSeries??=[]).push({...seriesDraftOf(row,folderId,idOf,origin),id:rowId,seq:++p.to,at_ms:Date.parse(stamp),device_id:'flow',
+        created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
+      continue;
+    }
     if(row.kind==='repeat'){
       const seq=++p.to;
       p.rows.repeats.push({id:rowId,folder_id:folderId,title:row.title,memo:row.memo,time:row.time,checklist:row.checklist,rule:row.rule,start_date:row.start_date,

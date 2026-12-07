@@ -1,0 +1,118 @@
+// 날짜 미정 일정 보관 (6번, 12/7; Codex 설계 inbox/codex-item6-design-20261206-2140.md, 시안 next14d v6 A).
+// A repeat that counts from an 이정표 (기준 날) keeps its rule here, on the server, while the 이정표 has no date, and keeps it
+// after: one row per series in tu_anchor_series_v1 (SQL flowme_private.tu_anchor_series_op_v1,
+// supabase/migrations/20261207120000_flowme_tu_anchor_series_v1.sql). The repeat the screens show (its projection, an ordinary
+// tu_repeats_v1 row) is made from it when the 이정표 gets a date and made again when the date changes
+// (compute/anchor-series-rule.ts). Old apps never see this family (wire knownRows) and read the projection as any repeat.
+import type { TuDecision, TuDecisionContext } from './conflict';
+import { newOpId } from './ids';
+import type { TuRepeatDraft } from './stage3';
+import type { TuJson, TuJsonObject, TuMark } from './types';
+
+/**
+ * Deploy gate (T0 DB → T1 read → T3 write), as 시간 조각:
+ * - false: read-only (createTuStore refuses series commands; Flow put and the rule fall back to the old dateless task).
+ * - true: an 이정표 with no date keeps its repeats as series; dates project them.
+ * Turning it off stops new series; stored rows stay readable. The table is never dropped.
+ */
+export const ANCHOR_SERIES_WRITE: boolean = true;
+
+export type TuSeriesUnit = 'day' | 'week' | 'month' | 'monthday';
+/** A span end counted from the 이정표: days, or months then days (flow/types FlowOffset). */
+export type TuSeriesOffset = number | { months: number; days: number; first?: true };
+/** What the projection repeats: a repeat draft without its days (start_date, ends) and folder. */
+export type TuSeriesDefinition = Omit<TuRepeatDraft, 'start_date' | 'ends' | 'folder_id'>;
+export type TuAnchorSeriesDraft = {
+  folder_id: string | null;
+  /** The 이정표 it counts from; null once that 이정표 was deleted (기준 날이 지워졌어요) or for a start picked by hand. */
+  anchor_task_id: string | null;
+  start_unit: TuSeriesUnit; start_offset: number;
+  /** At most one end: a count, an end counted from the 이정표, or a day (after 시작 날 고르기). None: no end. */
+  end_count: number | null; until_offset: TuSeriesOffset | null; fixed_until: string | null;
+  /** 시작 날 고르기 on a series without an 이정표: the day it starts. Never with anchor_task_id. */
+  fixed_start: string | null;
+  definition: TuSeriesDefinition;
+  /** The repeat showing it now; null while it waits. */
+  projection_id: string | null;
+  /** {import_id} for a Flow import (its undo takes the series too); null otherwise. */
+  origin: TuJson;
+  /** lost_anchor: the 이정표's title when it was deleted (the notice names it). */
+  ext: TuJsonObject;
+};
+export type TuAnchorSeries = TuAnchorSeriesDraft & {
+  id: string; seq: number; at_ms: number; device_id: string;
+  created_at: string; updated_at: string; deleted_at: string | null; delete_batch: string | null;
+};
+type Head = { opId: string; id: string; at: number };
+export type TuSeriesPut = Head & { kind: 'series.put'; base: number; row: TuAnchorSeriesDraft };
+export type TuSeriesDelete = Head & { kind: 'series.delete'; base: number; deleteBatch: string };
+export type TuSeriesRestore = Head & { kind: 'series.restore'; deleteBatch: string };
+export type TuSeriesOp = TuSeriesPut | TuSeriesDelete | TuSeriesRestore;
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+export const SERIES_ID = new RegExp('^series-' + UUID + '$');
+export const isSeriesOp = (op: { kind: string }): op is TuSeriesOp => op.kind.startsWith('series.');
+/** The repeat.delete batch of a projection the rule takes away: never listed in the trash (compute/trash showDeletedRepeat). */
+export const SERIES_BATCH_PREFIX = 'series-redo:';
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+export const seriesDraftOf = (r: TuAnchorSeries): TuAnchorSeriesDraft => ({
+  folder_id: r.folder_id, anchor_task_id: r.anchor_task_id, start_unit: r.start_unit, start_offset: r.start_offset,
+  end_count: r.end_count, until_offset: r.until_offset, fixed_until: r.fixed_until, fixed_start: r.fixed_start,
+  definition: r.definition, projection_id: r.projection_id, origin: r.origin, ext: r.ext,
+});
+
+/**
+ * The optimistic (and memory-server) decision; the same answers as tu_anchor_series_op_v1:
+ * put → base 0 makes the row (an id in use, even deleted, is 'exists'); otherwise base is the seq the writer read, and a
+ *   newer change from another device is 'exists' (the command fails whole, nothing changes). The 이정표 and the projection
+ *   must be live rows. A projection the put lets go of must not be a deleted repeat that holds a record (a round's done,
+ *   skip, memo, record note or time block): 'exists', so neither a date change nor an undo ever hides another device's
+ *   records; such a projection is stopped instead (compute/anchor-series-rule).
+ * delete → a tombstone with its batch (a deleted projection's batch, so the trash brings both back); restore → back.
+ */
+export function anchorSeriesDecision(op: TuSeriesOp, mark: TuMark, stamp: string, ctx: TuDecisionContext): TuDecision {
+  if (!SERIES_ID.test(op.id)) return { result: 'rejected', reason: 'id' };
+  const prior = ctx.getS3?.('anchorSeries', op.id);
+  const stale = (base: number) => !!prior && prior.seq > base && prior.device_id !== mark.d;
+  const write = (row: TuAnchorSeries): TuDecision => ({ result: 'applied', s3: [{ kind: 'anchorSeries', key: op.id, row }] });
+  const touch = { seq: mark.s, at_ms: mark.t, device_id: mark.d, updated_at: stamp };
+  if (op.kind === 'series.restore') {
+    if (!prior) return { result: 'rejected', reason: 'missing' };
+    if (!prior.deleted_at || prior.delete_batch !== op.deleteBatch) return { result: 'noop' };
+    return write({ ...prior, ...touch, deleted_at: null, delete_batch: null });
+  }
+  if (op.kind === 'series.delete') {
+    if (!prior) return { result: 'rejected', reason: 'missing' };
+    if (prior.deleted_at) return { result: 'noop' };
+    if (stale(op.base)) return { result: 'rejected', reason: 'exists' };
+    return write({ ...prior, ...touch, deleted_at: stamp, delete_batch: op.deleteBatch });
+  }
+  const r = op.row;
+  if (prior ? prior.deleted_at || stale(op.base) : op.base !== 0 && !ctx.optimistic) return { result: 'rejected', reason: 'exists' };
+  if (r.folder_id && ctx.getFolder?.(r.folder_id)?.deleted_at !== null) return { result: 'rejected', reason: 'folder-missing' };
+  if (r.anchor_task_id && r.fixed_start !== null) return { result: 'rejected', reason: 'shape' };
+  if ([r.end_count, r.until_offset, r.fixed_until].filter(v => v !== null).length > 1) return { result: 'rejected', reason: 'shape' };
+  if (r.anchor_task_id) { const t = ctx.getTask?.(r.anchor_task_id); if (!t || t.deleted_at) return { result: 'rejected', reason: 'missing' }; }
+  if (r.projection_id) { const p = ctx.getS3?.('repeat', r.projection_id); if (!p || p.deleted_at) return { result: 'rejected', reason: 'missing' }; }
+  const dropped = prior?.projection_id && prior.projection_id !== r.projection_id ? ctx.getS3?.('repeat', prior.projection_id) : undefined;
+  if (dropped?.deleted_at && ctx.hasRepeatRecords?.(dropped.id)) return { result: 'rejected', reason: 'exists' };
+  if (prior && same(seriesDraftOf(prior), r)) return { result: 'noop' };
+  return write({ ...r, id: op.id, ...touch, created_at: prior?.created_at ?? stamp, deleted_at: null, delete_batch: null });
+}
+
+/**
+ * The op that takes one series op back (undo.ts): a put goes back to the earlier row, or deletes the row it made; a delete
+ * restores; a restore deletes again. The store sends these after the command's other undo ops (undo.ts), so the
+ * projection change is already back when the put checks it.
+ */
+export function anchorSeriesInverse(op: TuSeriesOp, prior: TuAnchorSeries | undefined, now: number): TuSeriesOp | undefined {
+  const head = { id: op.id, at: now, opId: newOpId() };
+  if (op.kind === 'series.put') {
+    if (!prior || prior.deleted_at) return { ...head, kind: 'series.delete', base: 0, deleteBatch: 'undo:' + op.opId };
+    return { ...head, kind: 'series.put', base: prior.seq, row: seriesDraftOf(prior) };
+  }
+  if (!prior) return undefined;
+  if (op.kind === 'series.delete') return prior.deleted_at ? undefined : { ...head, kind: 'series.restore', deleteBatch: op.deleteBatch };
+  return prior.deleted_at ? { ...head, kind: 'series.delete', base: prior.seq, deleteBatch: prior.delete_batch ?? 'undo:' + op.opId } : undefined;
+}

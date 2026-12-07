@@ -12,7 +12,7 @@ import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
 import {previewFromSettings} from '../compute/today-v4';
 import type {TuJsonObject} from '../model/types';
-import {datesWriteOpen,flowCarriesV14,readTuReadGate,tuReadLevel} from './read-gate';
+import {datesWriteOpen,flowCarriesV14,readTuReadGate,seriesWriteOpen,tuReadLevel} from './read-gate';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -56,7 +56,7 @@ function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
   const reply=repo.handle(owner,{kind:'open'});
   return reply.ok&&reply.value&&'settings' in reply.value?reply.value.settings:null;
 }
-export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now(),datesOpen=true){
+export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now(),datesOpen=true,seriesOpen=false){
   demand(!repo.accountErased(owner),'unauthenticated');
   demand(validFlowRequest(request,datesOpen),'invalid');
   const s=repo.flowSnapshot(owner);demand(s.state==='moved','not-enabled');
@@ -65,7 +65,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
   const digest=hash(request),prior=repo.flowReceipt(owner,request.requestId);
   if(prior){demand(prior.hash===digest,'idempotency-conflict');return exportState(s,prior.outcome);}
   const published=request.kind==='import.create'?repo.publishedFlow(request.flowId,request.versionId):null;
-  const p=planFlow(s,request,published,now);
+  const p=planFlow(s,request,published,now,seriesOpen);
   demandDatesOpen(request,p,datesOpen);
   repo.commitFlow(owner,p,request.requestId,digest,request.kind);
   return exportState(nextRows(s,p),p.outcome);
@@ -87,7 +87,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       // (no read floor; a request is checked as then, the D4' keys and the v1.4 repeat rule keys refused as unknown).
       // With it on, Flow drafts and imports carry the same rows as task writes, so the tasks route's floor applies too, and
       // the request may carry the v1.4 keys only with the dates gate open (read level 3).
-      const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level);
+      const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level),seriesOpen=datesOpen&&seriesWriteOpen(gate,level);
       if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body,datesOpen),'invalid');
       if(body.kind==='link.create'&&!linksOpen(env)||body.kind==='flow.publish'&&!listingOpen(env))return notFound();
@@ -95,7 +95,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
         if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();
-        return Response.json({ok:true,value:memoryFlow(repo,fixture[1],body,Date.now(),datesOpen)},{headers});
+        return Response.json({ok:true,value:memoryFlow(repo,fixture[1],body,Date.now(),datesOpen,seriesOpen)},{headers});
       }
       if(!config)return failure('unavailable',503);
       const call=async(path:string,data?:object)=>{
@@ -119,7 +119,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const digest=hash(body);
       if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}
       // F3: the source version reads as on the memory path (flow-state publicVersion): with its 이정표 and 묶음.
-      const p=planFlow(s,body,lenientPublicV14(data.published) as FlowPublic|null);
+      const p=planFlow(s,body,lenientPublicV14(data.published) as FlowPublic|null,Date.now(),seriesOpen);
       demandDatesOpen(body,p,datesOpen);
       const key=env.FLOWME_ALPHA_M3_SIGNING_KEY;
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');

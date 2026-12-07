@@ -5,6 +5,8 @@ import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
+import { ANCHOR_SERIES_WRITE, isSeriesOp } from '../model/anchor-series';
+import { loadSeriesRule, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -43,6 +45,8 @@ export interface TuStoreOptions {
   ongoingWrite?:boolean;
   /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
   timeBlocksWrite?:boolean;
+  /** Optional test override for ANCHOR_SERIES_WRITE: off, a series command is refused and the series rule does not run. */
+  anchorSeriesWrite?:boolean;
   /** Says a refusal the store makes on its own to the person (the app's snackbar), e.g. LINK_RULE_RETRY_TEXT. */
   notify?:(say:{text:string})=>void;
 }
@@ -309,9 +313,24 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!writable())throw new Error('read-only');
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
-    const planned=linked.length?[...asked,...linked]:asked;
+    let planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
+    // 날짜 미정 일정 보관 (store/series-rule): a moved or deleted 이정표 takes its series' repeats along, in this command.
+    const seriesOn=options.anchorSeriesWrite??ANCHOR_SERIES_WRITE, series=memory.getAnchorSeries();
+    if(!seriesOn && planned.some(isSeriesOp))throw new RangeError('series-off');
+    if(seriesOn && series.length){
+      let seriesRule=seriesRuleNow();
+      if(!seriesRule && touchesSeries(planned,series)){
+        try{seriesRule=await loadSeriesRule();}
+        catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
+        if(!writable())throw new Error('read-only');
+      }
+      const more=seriesRule?seriesRule(planned,{series:memory.getAnchorSeries(),getTask:memory.getTask,
+        getRepeat:id=>memory.getRepeats().find(r=>r.id===id),hasRecords:id=>memory.getOccurrences().some(o=>o.repeat_id===id&&!o.deleted_at)||
+          [...memory.getRecordNotes(),...memory.getTimeBlocks()].some(r=>r.target_type==='repeat'&&r.target_id===id&&!r.deleted_at)},today,now()):[];
+      if(more.length)planned=[...planned,...more];
+    }
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
     if(planned.some(losesUnknownOwnValues))throw new RangeError('unknown-fields');
     // P2: an 이정표 is never finished, from any screen, batch or record (model/task-base endsMilestone).
@@ -471,7 +490,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getAnchorSeries:memory.getAnchorSeries,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
     updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
     putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
     getDayMemoDrafts:dayDrafts.all,

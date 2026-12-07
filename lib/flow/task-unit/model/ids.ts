@@ -18,3 +18,5 @@ export const newRepeatId = () => 'repeat-' + uuid();
 /** 시간 조각 (model/time-blocks.ts): the id names the block, so a move or resize keeps it. */
 export const newTimeBlockId = () => 'block-' + uuid();
 export const newMemoId = () => 'memo-' + uuid();
+/** 날짜 미정 일정 보관 (model/anchor-series.ts). */
+export const newSeriesId = () => 'series-' + uuid();
