@@ -284,6 +284,8 @@ export function ruleWords(rule: TuRepeatRule, goal: TuGoal | null | undefined): 
 }
 
 // ───────── the folder → its rows ─────────
+/** About how many days an offset reaches past its 이정표 (its sign is what is read). */
+const gapDays = (o: FlowOffset) => (typeof o === 'number' ? o : o.months * 30 + o.days);
 type AnchorInfo = { key: string; rowId: string; label: string; date: string | null; base?: { key: string; months: number; days: number } };
 type Row = {
   key: string; task: FlowSendTask | null; repeat: FlowSendRepeat | null;
@@ -720,6 +722,16 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       else issue('two-anchors', row.key);
     }
     if (out.dueOffset === null && row.due) { fixedDue = row.due; out.dueDate = md(row.due); }
+    // FLOW-A2-SPEC 2-2 (새로 보내는 링크): a one-off with only a 마감 after its 이정표 starts on that 이정표 (day 0), so the
+    // receiver is not asked. One taken from a step that left its start open (an old link, or one sent so) goes open again,
+    // whatever start the receiver picked then: their day never reaches the next person.
+    if (!r && out.dueOffset !== null && gapDays(out.dueOffset) > 0) {
+      const f = row.from;
+      if (f && !f.repeat && f.when?.unit === 'none' && f.dueOffset != null && gapDays(f.dueOffset) > 0) {
+        out.when = { unit: 'none', offset: 0 };
+        fixedStart = null;
+      } else if (out.when.unit === 'none') out.when = { unit: 'day', offset: 0 };
+    }
     if (r) out.count = countOf(r);
     // ±30 days: a calendar day this close to an 이정표 date shows when it was; '이정표에 잇기' sends it as D-N instead.
     const fixedDays = [fixedStart, fixedDue].filter((d): d is string => !!d);

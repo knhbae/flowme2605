@@ -8,6 +8,7 @@
  * - 아래에 붙은 '할 일 N개 · 새 폴더 X에' + 주 버튼 'N개 넣기'
  */
 import { useState } from 'react';
+import { eunNeun } from '../../../../lib/flow/task-unit/compute/today-d4';
 import {
   activeLinesOf,
   applyDropMilestone,
@@ -67,6 +68,13 @@ export function FlowImportSheet({
   const activeMemo = model.memoLines.filter((m) => !m.promoted);
   const hasExtra = checkedCount > 0 || activeSkipped.length > 0 || activeMemo.length > 0;
   const hasAnyFarYear = model.fixedDates.some((fd) => !!fd.yearFarReason);
+  // FLOW-A2-SPEC 2-2 시작 날 묻기: one question for the lines with only a 마감 after their 기준 날; '오늘' stays picked until changed.
+  const unclear = new Set(model.startUnclear ?? []);
+  const askLines = model.mode === 'flow' ? unremovedLinesOf(model).filter((l) => unclear.has(l.id)) : [];
+  const askKeys = [...new Set(askLines.map((l) => l.anchorKey))];
+  const askMs = askKeys.length === 1 ? model.milestones.find((m) => m.key === askKeys[0]) : undefined;
+  const slashDay = (d: string) => `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))}`;
+  const askAnchor = model.early === 'anchor';
 
   if (subSheet === 'drop-milestone') {
     return (
@@ -283,6 +291,24 @@ export function FlowImportSheet({
             })}
           </div>
         </>
+      )}
+
+      {askLines.length > 0 && (
+        <div className="tuImp14-ask" data-imp14-start-ask={askLines.length}>
+          <p className="tuImp14-askQ">
+            {`'${askLines[0].title}'${askLines.length > 1 ? ` 외 ${askLines.length - 1}개는` : eunNeun(askLines[0].title)} 언제부터 시작할까요?`}
+          </p>
+          <div className="tuImp14-askC">
+            <button type="button" className={'tuImp14-chip' + (askAnchor ? ' tuImp14-chip-on' : '')} aria-pressed={askAnchor}
+              data-imp14-start="anchor" onClick={() => onChange({ ...model, early: 'anchor' })}>
+              {askMs ? `${askMs.label} (${askMs.date ? slashDay(askMs.date) : '미정'})` : '기준 날'}
+            </button>
+            <button type="button" className={'tuImp14-chip' + (askAnchor ? '' : ' tuImp14-chip-on')} aria-pressed={!askAnchor}
+              data-imp14-start="today" onClick={() => onChange({ ...model, early: 'today' })}>
+              {`오늘 (${slashDay(model.today)})`}
+            </button>
+          </div>
+        </div>
       )}
 
       {pastLines.map(line => {

@@ -183,8 +183,9 @@ export function lenientPublicV14(x:unknown):FlowPublicV14|null{
 /** A v1.4 take choice on its own: up to 3 milestone dates (null = 나중에 정하기) and the 묶음 left out. */
 export function validTakeChoiceV14(x:unknown):x is TakeChoiceV14{
   if(!obj(x))return false;
-  const {anchors,sections,years,...rest}=x;
+  const {anchors,sections,years,early,...rest}=x;
   return choice(rest)
+    &&(early===undefined||early==='anchor'||early==='today')
     &&(anchors===undefined||obj(anchors)&&Object.keys(anchors).length>=1&&Object.keys(anchors).length<=FLOW_V14_LIMITS.anchors
       &&Object.entries(anchors).every(([k,v])=>id(k)&&(v===null||isTuDate(v))))
     &&(sections===undefined||Array.isArray(sections)&&sections.length<=FLOW_V14_LIMITS.sections&&sections.every(id)&&unique(sections))

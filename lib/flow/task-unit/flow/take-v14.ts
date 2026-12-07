@@ -32,7 +32,7 @@ import { isValidOwnValues, nextExtra, nextGoal } from '../model/task-extra';
 import { nextOccurrence, occurrencesBetween } from '../repeat/engine';
 import { choiceFitsDraft } from '../server/flow-wire';
 import { movedSeries } from './moved-series';
-import { canPickPast, draftAnchorKeys, draftMilestoneDates, placeDraftV14 } from './place-v14';
+import { canPickPast, draftAnchorKeys, draftMilestoneDates, earlyDraft, placeDraftV14 } from './place-v14';
 import { stepDuration } from './plan-ops';
 import { datelessMemo, flowTaskUnit, offsetDate, stepStart, weekSpan } from './projection';
 import type { FlowDraftV14, FlowOffset, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
@@ -122,6 +122,9 @@ function sectionNames(draft: FlowDraftV14): Map<string, string> {
 
 export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: string, opts: { series?: boolean } = {}): TakeV14 {
   if (!isTuDate(today) || choice.anchor !== null && !isTuDate(choice.anchor)) fail('invalid');
+  if (choice.early !== undefined && choice.early !== 'anchor' && choice.early !== 'today') fail('invalid');
+  // 2-2: the steps the receiver started on their 기준 날 are taken as `day 0` (a start that follows it).
+  draft = earlyDraft(draft, choice.early);
   const selected = new Set(choice.selected);
   if (!choice.selected.length || selected.size !== choice.selected.length || !choice.selected.every(id => draft.steps.some(s => s.id === id))) fail('invalid');
   if (('anchors' in choice || 'sections' in choice || 'years' in choice) && !choiceFitsDraft(choice, draft)) fail('invalid');

@@ -5,7 +5,7 @@
  */
 import { addDays, daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { TASK_CHECK_WORDS, type TaskCheck } from '../../../../lib/flow/task-unit/model/task-base';
-import { canPickPast, draftMilestoneDates, fixedDay, FLOW_FIRST_ANCHOR, placeDraftV14 } from '../../../../lib/flow/task-unit/flow/place-v14';
+import { canPickPast, draftMilestoneDates, earlyDraft, fixedDay, FLOW_FIRST_ANCHOR, placeDraftV14, startUnclearSteps } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { buildPreview } from '../../../../lib/flow/task-unit/flow/read/preview';
 import { readPlanText } from '../../../../lib/flow/task-unit/flow/read/plan';
 import type { ReadDropWhy } from '../../../../lib/flow/task-unit/flow/read/types';
@@ -222,6 +222,10 @@ export type ImportPreviewModel = {
   /** ✔ 줄 '끝낸 걸로 넣기 ☐' (기본 false). */
   importCheckedAsDone: boolean;
   limit: LimitState;
+  /** FLOW-A2-SPEC 2-2 시작 날 묻기: the lines with only a 마감 after their 기준 날 (start unclear); none: nothing is asked. */
+  startUnclear?: string[];
+  /** Where those lines start: 'anchor' on their 기준 날; 'today' (or none) from the day taken, as before a2. */
+  early?: 'anchor' | 'today';
 };
 
 /** TECH-DESIGN.md §1 D4': 확장된 TakeChoice (lib/flow/task-unit/flow/types.ts). */
@@ -818,6 +822,8 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
     ...(named ? { anchors } : {}),
     ...(droppedSections.length ? { sections: droppedSections } : {}),
     ...(Object.keys(years).length ? { years } : {}),
+    // 2-2: only the receiver's pick of the 기준 날 goes; 'today' is what a choice without it means (old apps send none).
+    ...(model.early === 'anchor' && (model.startUnclear ?? []).some((id) => taken.has(id)) ? { early: 'anchor' as const } : {}),
   };
 }
 
@@ -924,6 +930,8 @@ export function fromFlowPublic(
   const labelOf = (key: string | null) => anchorDefs.find((a) => a.key === key)?.label ?? fallbackAnchorName;
   const dates = draftMilestoneDates(draft, choice);
   const placed = placeDraftV14(draft, choice, today);
+  const unclear = startUnclearSteps(draft).map((s) => s.id);
+  const started = earlyDraft(draft, choice.early);
 
   const milestones: PreviewMilestone[] = anchorDefs.map((a) => ({
     key: a.key,
@@ -956,7 +964,7 @@ export function fromFlowPublic(
       });
     }
     const stepAnchorKey = step.anchorKey ?? anchorDefs[0].key;
-    const eligible = canPickPast(step, p, dates[stepAnchorKey] ?? null, today);
+    const eligible = canPickPast(started.steps[i], p, dates[stepAnchorKey] ?? null, today);
     const origDate = p.movedFrom ?? p.date;
     const pick = eligible ? choice.past[step.id] : undefined;
     const displayDate = p.past || pick
@@ -1019,6 +1027,7 @@ export function fromFlowPublic(
       sections,
       lines,
     }),
+    ...(unclear.length ? { startUnclear: unclear, early: choice.early === 'anchor' ? 'anchor' as const : 'today' as const } : {}),
   };
 
   return refreshPreviewModel(baseModel);
