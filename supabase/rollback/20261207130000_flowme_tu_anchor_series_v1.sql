@@ -12,9 +12,19 @@
 -- row committed while the lock was awaited). The table is locked (ACCESS EXCLUSIVE, held to commit) before anything reads
 -- it, its existence included; its rows are counted only under that lock, and counted again before the drop.
 -- A writer that holds the table longer than lock_timeout makes this stop with nothing changed: run it again.
+-- One SQL line (alarm 00→01→02 → this → fix 20261208120000_flowme_tu_fix1_v1): roll back in reverse. While the fix is
+-- applied (its shared body tu_apply_internal_v1(text,text,boolean) calls this migration's v2 functions), this
+-- stops first with nothing changed.
 begin isolation level read committed;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
+do $stage$
+begin
+  if to_regprocedure('flowme_private.tu_apply_internal_v1(text,text,boolean)') is not null then
+    raise exception 'HOLD: 20261208120000_flowme_tu_fix1_v1 is applied; run supabase/rollback/20261208120000_flowme_tu_fix1_v1.sql first. Nothing changed';
+  end if;
+end;
+$stage$;
 do $hold$
 declare n bigint;
 begin

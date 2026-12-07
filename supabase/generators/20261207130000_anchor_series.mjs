@@ -3,9 +3,16 @@
 //   node supabase/generators/20261207130000_anchor_series.mjs
 // The v1 functions stay as they are (old apps keep calling them); the v2 copies are their bodies plus the series parts, and
 // every md5 below follows the bodies. Nothing is applied.
+// One SQL line (12/8 next15): alarm 00→01→02 → this → 20261208120000 (fix). The fix generator imports this file for its lists
+// and md5s (it writes nothing when imported); its _verify checks this migration's final state after the fix.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+// The next migration on the line: it makes tu_apply_v1 and tu_apply_v2 one shared body, tu_apply_internal_v1.
+const FIX_NAME = '20261208120000_flowme_tu_fix1_v1';
+const FIX_SHARED = 'tu_apply_internal_v1(text,text,boolean)';
 
 const NAME = '20261207130000_flowme_tu_anchor_series_v1';
 const root = process.cwd();
@@ -573,9 +580,19 @@ const down = `-- Teardown of ${NAME}, only for an install where FLOWME_TU_SERIES
 -- row committed while the lock was awaited). The table is locked (ACCESS EXCLUSIVE, held to commit) before anything reads
 -- it, its existence included; its rows are counted only under that lock, and counted again before the drop.
 -- A writer that holds the table longer than lock_timeout makes this stop with nothing changed: run it again.
+-- One SQL line (alarm 00→01→02 → this → fix ${FIX_NAME}): roll back in reverse. While the fix is
+-- applied (its shared body ${FIX_SHARED} calls this migration's v2 functions), this
+-- stops first with nothing changed.
 begin isolation level read committed;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
+do $stage$
+begin
+  if to_regprocedure('flowme_private.${FIX_SHARED}') is not null then
+    raise exception 'HOLD: ${FIX_NAME} is applied; run supabase/rollback/${FIX_NAME}.sql first. Nothing changed';
+  end if;
+end;
+$stage$;
 do $hold$
 declare n bigint;
 begin
@@ -661,35 +678,8 @@ select to_regclass('flowme_private.tu_anchor_series_v1') is not null as table_ex
 rollback;
 `;
 
-const verify = `-- Read-only post-apply verification of ${NAME}. Changes nothing.
-begin read only;
-set local search_path=pg_catalog;
-do $guard$
-declare r record; got text;
-begin
-  for r in select * from (values
-${[...bases.map(b => [b.signature, b.md5]), ...created.map(c => [c.signature, c.md5])].map(([sig, h]) => `      ('${sig}','${h}')`).join(',\n')}
-    ) v(signature,want) loop
-    select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
-    if got is distinct from r.want then
-      raise exception 'BASE_CHANGED % expected % got %',r.signature,r.want,got;
-    end if;
-  end loop;
-  for r in select * from (values
-${Object.entries(publicMd5).map(([sig, h]) => `      ('${sig}','${h}')`).join(',\n')}
-    ) v(signature,want) loop
-    select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('public.'||r.signature);
-    if got is distinct from r.want then
-      raise exception 'BASE_CHANGED public.% expected % got %',r.signature,r.want,got;
-    end if;
-  end loop;
-  select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_account_clear_v1()');
-  if got is null or got not in ('${clearMine}','${clearBoth}') then
-    raise exception 'BASE_CHANGED tu_account_clear_v1() expected ${clearMine} or ${clearBoth} got %',got;
-  end if;
-end;
-$guard$;
-do $acl$
+// The ACL, RLS and guard-trigger check, here and (the same text) in the fix's final-state _verify.
+const SERIES_ACL_SQL = `do $acl$
 begin
   if exists(select from (values ('anon'),('authenticated'),('service_role')) actor(role_name)
        where ${INTERNAL.map(s => `has_function_privilege(actor.role_name,'flowme_private.${s}','execute')`).join('\n          or ')}
@@ -717,20 +707,71 @@ begin
     raise exception 'ANCHOR_SERIES_GUARD_MISSING';
   end if;
 end;
-$acl$;
+$acl$;`;
+
+const verify = `-- 고침 전 단계 검사 (stage check before ${FIX_NAME}).
+-- Read-only post-apply verification of ${NAME}. Changes nothing. Run it right after this migration
+-- and before the fix, the next step of the one SQL line (alarm 00→01→02 → this → fix). The fix makes tu_apply_v1 and
+-- tu_apply_v2 one shared body, so the two md5s pinned here for them stop holding once it is applied: this file then stops
+-- with STAGE_PASSED, and the final state (this migration's functions, md5s, ACL, RLS and its ${GUARD_TRIGGERS.length} guard triggers
+-- included) is checked by supabase/operator/${FIX_NAME}_verify.sql.
+begin read only;
+set local search_path=pg_catalog;
+do $stage$
+begin
+  if to_regprocedure('flowme_private.${FIX_SHARED}') is not null then
+    raise exception 'STAGE_PASSED: ${FIX_NAME} is applied; this stage check no longer applies. Run supabase/operator/${FIX_NAME}_verify.sql (final state)';
+  end if;
+end;
+$stage$;
+do $guard$
+declare r record; got text;
+begin
+  for r in select * from (values
+${[...bases.map(b => [b.signature, b.md5]), ...created.map(c => [c.signature, c.md5])].map(([sig, h]) => `      ('${sig}','${h}')`).join(',\n')}
+    ) v(signature,want) loop
+    select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
+    if got is distinct from r.want then
+      raise exception 'BASE_CHANGED % expected % got %',r.signature,r.want,got;
+    end if;
+  end loop;
+  for r in select * from (values
+${Object.entries(publicMd5).map(([sig, h]) => `      ('${sig}','${h}')`).join(',\n')}
+    ) v(signature,want) loop
+    select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('public.'||r.signature);
+    if got is distinct from r.want then
+      raise exception 'BASE_CHANGED public.% expected % got %',r.signature,r.want,got;
+    end if;
+  end loop;
+  select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_account_clear_v1()');
+  if got is null or got not in ('${clearMine}','${clearBoth}') then
+    raise exception 'BASE_CHANGED tu_account_clear_v1() expected ${clearMine} or ${clearBoth} got %',got;
+  end if;
+end;
+$guard$;
+${SERIES_ACL_SQL}
 -- How many series exist (0 until FLOWME_TU_SERIES_WRITE is turned on).
 select count(*) as series, count(*) filter (where deleted_at is null) as live_series,
   count(*) filter (where deleted_at is null and projection_id is null) as waiting from flowme_private.tu_anchor_series_v1;
 rollback;
 `;
 
-fs.writeFileSync(path.join(root, 'supabase/migrations', NAME + '.sql'), up);
-fs.writeFileSync(path.join(root, 'supabase/rollback', NAME + '.sql'), down);
-fs.writeFileSync(path.join(root, 'supabase/operator', NAME + '_precheck.sql'), precheck);
-fs.writeFileSync(path.join(root, 'supabase/operator', NAME + '_verify.sql'), verify);
-console.log(JSON.stringify({
-  bases: bases.map(b => ({ fn: b.signature, from: b.file, md5: b.md5 })),
-  created: created.map(c => ({ fn: c.signature, md5: c.md5 })),
-  public: publicMd5,
-  accountClear: { base: clearBase, alarm03: clearAlarm, thisOnBase: clearMine, thisOnAlarm: clearBoth },
-}, null, 1));
+// For the fix generator (20261208120000_fix1.mjs): what this migration leaves, to pin before the fix and check after it.
+export const anchorSeries = {
+  NAME, bases, created, publicMd5, INTERNAL, ENTRY, PUBLIC, GUARD_TRIGGERS, RULE10_BEFORE, SERIES_ACL_SQL,
+  clear: { base: clearBase, alarm: clearAlarm, mine: clearMine, both: clearBoth },
+};
+
+const isMain = !!process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url;
+if (isMain) {
+  fs.writeFileSync(path.join(root, 'supabase/migrations', NAME + '.sql'), up);
+  fs.writeFileSync(path.join(root, 'supabase/rollback', NAME + '.sql'), down);
+  fs.writeFileSync(path.join(root, 'supabase/operator', NAME + '_precheck.sql'), precheck);
+  fs.writeFileSync(path.join(root, 'supabase/operator', NAME + '_verify.sql'), verify);
+  console.log(JSON.stringify({
+    bases: bases.map(b => ({ fn: b.signature, from: b.file, md5: b.md5 })),
+    created: created.map(c => ({ fn: c.signature, md5: c.md5 })),
+    public: publicMd5,
+    accountClear: { base: clearBase, alarm03: clearAlarm, thisOnBase: clearMine, thisOnAlarm: clearBoth },
+  }, null, 1));
+}

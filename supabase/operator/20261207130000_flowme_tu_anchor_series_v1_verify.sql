@@ -1,6 +1,18 @@
--- Read-only post-apply verification of 20261207130000_flowme_tu_anchor_series_v1. Changes nothing.
+-- 고침 전 단계 검사 (stage check before 20261208120000_flowme_tu_fix1_v1).
+-- Read-only post-apply verification of 20261207130000_flowme_tu_anchor_series_v1. Changes nothing. Run it right after this migration
+-- and before the fix, the next step of the one SQL line (alarm 00→01→02 → this → fix). The fix makes tu_apply_v1 and
+-- tu_apply_v2 one shared body, so the two md5s pinned here for them stop holding once it is applied: this file then stops
+-- with STAGE_PASSED, and the final state (this migration's functions, md5s, ACL, RLS and its 5 guard triggers
+-- included) is checked by supabase/operator/20261208120000_flowme_tu_fix1_v1_verify.sql.
 begin read only;
 set local search_path=pg_catalog;
+do $stage$
+begin
+  if to_regprocedure('flowme_private.tu_apply_internal_v1(text,text,boolean)') is not null then
+    raise exception 'STAGE_PASSED: 20261208120000_flowme_tu_fix1_v1 is applied; this stage check no longer applies. Run supabase/operator/20261208120000_flowme_tu_fix1_v1_verify.sql (final state)';
+  end if;
+end;
+$stage$;
 do $guard$
 declare r record; got text;
 begin
