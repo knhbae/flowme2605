@@ -14,6 +14,8 @@ import { ImportV12 } from './ImportV12';
 import { V14_UI } from '../v14-flag';
 import { FlowImportSheet } from '../import/FlowImportSheet';
 import { fromFlowPublic, rereadFlowPreview, type ImportPreviewModel } from '../import/preview-model';
+import { startUnclearSteps } from '../../../../lib/flow/task-unit/flow/place-v14';
+import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 
 function stateOf(reply:unknown):FlowState {
   const result=reply as FlowReply|undefined;
@@ -142,7 +144,10 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     {message&&<p role="alert">{message}</p>}</section>;
   if(undone)return <section><h2>가져오기를 되돌렸습니다</h2><p>휴지통으로 {undone.affected}개{undone.kept?' · 고친 일 '+undone.kept+'개 남김':''}</p>
     <a href="/alpha">내 공간으로</a></section>;
+  // FLOW-A2-SPEC 2-2: the steps asked about and left on 오늘 are named once ("'버릴 짐 정리'를 오늘부터 시작하도록 가져왔어요.").
+  const today2=receipt&&v14&&(choice as TakeChoiceV14).early!=='anchor'?startUnclearSteps(flow as FlowPublicV14).filter(s=>choice.selected.includes(s.id)):[];
   if(receipt)return <section><h2>내 폴더에 가져왔습니다</h2><p>{name} · {receipt.affected}개</p>
+    {today2.length>0&&<p data-import-started-today={today2.length}>{today2.length>1?`'${today2[0].title}' 외 ${today2.length-1}개를`:`'${today2[0].title}'${eulReul(today2[0].title)}`} 오늘부터 시작하도록 가져왔어요.</p>}
     <a href={'/alpha?'+new URLSearchParams({folderId:receipt.folderId})}>가져온 폴더 열기</a>
     <button type="button" disabled={busy} onClick={()=>void write()}>↶ 가져오기 되돌리기</button>
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>최신 내용 확인</button></p>}</section>;
