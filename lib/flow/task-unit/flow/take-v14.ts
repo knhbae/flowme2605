@@ -77,6 +77,8 @@ export type TakeV14Series = {
   title: string; memo: string | null; time: string | null; checklist: { id: string; title: string }[]; rule: TuRepeatRule; goal: TuGoal | null;
   start_unit: 'day' | 'week' | 'month' | 'monthday'; start_offset: number; end_count: number | null; until_offset: FlowOffset | null;
   offset: number;
+  /** The 묶음 it sits in (its name, as a task's own_values.section), kept in the rule's ext.section (Codex r1 FIX 16). */
+  section: string | null;
 };
 export type TakeV14Row = TakeV14Task | TakeV14Repeat | TakeV14Series;
 export type TakeV14 = {
@@ -178,8 +180,8 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
       checklist: step.subchecks.map(c => ({ id: c.id, title: c.title })), rule: step.repeat!.rule, goal,
       start_unit: step.when.unit as TakeV14Series['start_unit'], start_offset: step.when.offset,
       end_count: step.repeat!.untilOffset === null ? step.repeat!.count : null, until_offset: step.repeat!.untilOffset, offset,
+      section: sectionOf(step.sectionKey),
     });
-    if (keep && !date && anchorDate === null) { rows.push(seriesRow(null)); return; }
 
     if (step.repeat && date) {
       const series = seriesOf(draft, step, p.kind, anchorKey === first, anchorDate, p.date, date, moved);
@@ -195,6 +197,9 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
         return;
       }
     }
+    // Waiting for its 이정표's date, or no round of its rule on these days (Codex r1 FIX 11): the rule alone is kept, so a
+    // later date places it.
+    if (keep) { rows.push(seriesRow(null)); return; }
     // A repeat with no day (waiting, or none in its span) is one task with no date, its time in the note.
     const dateless = !!step.repeat;
     const at = dateless ? null : date;
@@ -258,7 +263,7 @@ export function takeSeriesDraft(row: TakeV14Series, folderId: string, idOf: (ref
     end_count: row.end_count, until_offset: row.until_offset,
     definition: { title: row.title, memo: row.memo, time: row.time, checklist: row.checklist, rule: row.rule,
       ...(row.goal ? { goal: { target: row.goal.target, unit: row.goal.unit } } : {}) },
-    projection_id: row.projectionRef ? idOf(row.projectionRef) : null, origin, ext: {},
+    projection_id: row.projectionRef ? idOf(row.projectionRef) : null, origin, ext: row.section ? { section: row.section } : {},
   };
 }
 

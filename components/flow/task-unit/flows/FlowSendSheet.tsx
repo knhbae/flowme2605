@@ -93,6 +93,7 @@ const ISSUE_NOTICE: Partial<Record<FlowSendIssueWhy, string>> = {
   'step-limit': '할 일과 하위 할 일이 500개를 넘어 줄을 꺼야 보낼 수 있어요.',
   'text-too-long': '계획 글이 20,000자를 넘어 일부 줄이나 메모를 꺼야 보낼 수 있어요.',
   'period-as-day': '주·달 단위 할 일은 첫날 기준으로 나가요.',
+  'series-left': '기준 날이 지워졌거나 4번째 이정표부터 묶인 반복은 함께 보내지 않아요.',
 };
 
 const LINK_COMING_SOON_LINE = '링크 보내기는 곧 열려요 · 지금은 계획 글 복사로 보낼 수 있어요';

@@ -41,7 +41,9 @@ export function seriesFolderRows(series: readonly TuAnchorSeries[], folderId: st
     const date = dayOf(anchor);
     if (!date) { rows.push({ ...base, state: 'waiting', meta: `${anchorTitle}${eulReul(anchorTitle)} 정하면 시작해요 · ${seriesRuleWords(s)}` }); continue; }
     const counted = seriesPlacement(s, date, today).counted;
-    const span = counted ? slashDay(counted.first) + (counted.last && counted.last !== counted.first ? '~' + slashDay(counted.last) : '') + ' · ' : '';
+    // No round of its rule falls in the span counted from this date (Codex r1 FIX 11): the rule waits for another date.
+    if (!counted) { rows.push({ ...base, state: 'past', meta: '이 날짜로는 넣을 날이 없어요' }); continue; }
+    const span = slashDay(counted.first) + (counted.last && counted.last !== counted.first ? '~' + slashDay(counted.last) : '') + ' · ';
     rows.push({ ...base, state: 'past', meta: span + '날짜가 모두 지났어요' });
   }
   return rows;

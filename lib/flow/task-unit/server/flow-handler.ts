@@ -67,6 +67,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
   const published=request.kind==='import.create'?repo.publishedFlow(request.flowId,request.versionId):null;
   const p=planFlow(s,request,published,now,seriesOpen);
   demandDatesOpen(request,p,datesOpen);
+  demand(seriesOpen||!p.rows.anchorSeries?.length,'series-off');
   repo.commitFlow(owner,p,request.requestId,digest,request.kind);
   return exportState(nextRows(s,p),p.outcome);
 }
@@ -110,7 +111,10 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
         const account=await call('/rest/v1/rpc/flowme_tu_open_v1',{});
         if(!(account?.ok===true&&draftOnlyAllowed(body.kind,account.value?.settings)))return notFound();
       }
-      const data=await call('/rest/v1/rpc/flowme_tu_flow_read_v1',{request_key:body.kind==='list'?null:body.requestId,
+      // 날짜 미정 일정 보관: with the series read open the snapshot carries the account's series and the rows a record is on
+      // (flowme_tu_flow_read_v2), so 되돌리기 decides with them (Codex r1 FIX 1, 5).
+      const read='/rest/v1/rpc/flowme_tu_flow_read_'+(seriesReadOpen(gate,level)?'v2':'v1');
+      const data=await call(read,{request_key:body.kind==='list'?null:body.requestId,
         source_flow:body.kind==='import.create'?body.flowId:null,source_version:body.kind==='import.create'?body.versionId:null});
       demand(data?.ok===true&&data.subject===user.id,data?.reason==='unauthenticated'?'unauthenticated':'unavailable');
       const s:Snapshot=data.snapshot;demand(s.state==='moved','not-enabled');
@@ -125,13 +129,14 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');
       const raw=canonicalJson({plan:p,kind:body.kind,requestId:body.requestId,hash:digest});
       const proof=createHmac('sha256',Buffer.from(key,'hex')).update(user.id+'\nflowme-tu-flow/1\n'+raw).digest('hex');
-      // 날짜 미정 일정 보관 (묶음 A): v2 also writes the import's series and takes them along on 되돌리기 · 다시 살리기.
-      const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_'+(seriesReadOpen(gate,level)?'v2':'v1'),{command_text:raw,proof});
-      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled','withdrawn','link-fixed'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
+      // 날짜 미정 일정 보관 (묶음 A): v2 also writes the plan's series rows; only with the series writes open (Codex r1 FIX 5).
+      demand(seriesOpen||!p.rows.anchorSeries?.length,'series-off');
+      const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_'+(seriesOpen?'v2':'v1'),{command_text:raw,proof});
+      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled','withdrawn','link-fixed','series-off'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
       demand(result.subject===user.id,'unavailable');
       // A racing duplicate may have committed different server-generated IDs. Read its canonical state and outcome.
       if(result.replay){
-        const after=await call('/rest/v1/rpc/flowme_tu_flow_read_v1',{request_key:body.requestId,source_flow:null,source_version:null});
+        const after=await call(read,{request_key:body.requestId,source_flow:null,source_version:null});
         demand(after.ok&&after.subject===user.id&&after.receipt?.hash===digest,'unavailable');
         return Response.json({ok:true,value:exportState(after.snapshot,after.receipt.outcome)},{headers});
       }

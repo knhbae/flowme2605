@@ -316,8 +316,8 @@ test('next14 #1: F4 open period (11/27~12/28 on 12/01) imports open with origina
   };
 
   const { backend, flowId, versionId } = published(f4Draft);
-  const runAt = (today: string, request: Record<string, unknown>) =>
-    memoryFlow(backend, owner, { requestId: crypto.randomUUID(), epoch: 1, ...request }, Date.parse(today + 'T01:00:00Z'), true) as FlowState;
+  const runAt = (today: string, request: Record<string, unknown>, seriesOpen = false) =>
+    memoryFlow(backend, owner, { requestId: crypto.randomUUID(), epoch: 1, ...request }, Date.parse(today + 'T01:00:00Z'), true, seriesOpen) as FlowState;
   const pubFlow: FlowPublicV14 = { ...f4Draft, flowId, versionId, number: 1, publishedAt: '2026-12-01T00:00:00Z' };
   const baseChoice: TakeChoiceV14 = { anchor: '2026-11-27', anchors: { m1: '2026-11-27' }, selected: f4Draft.steps.map(s => s.id), past: {} };
 
@@ -405,7 +405,10 @@ test('next14 #1: F4 open period (11/27~12/28 on 12/01) imports open with origina
   const laterChoice: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: f4Draft.steps.map(s => s.id), past: {} };
   const previewLater = fromFlowPublic(pubFlow, laterChoice, '2026-12-01');
   assert.equal(previewLater.milestones[0].pastCount, 0);
-  const tookLater = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: '아기 맞이 미정', today: '2026-12-01' });
+  // 날짜 미정 일정 보관 (Codex item6 r1 FIX 5): series writes closed, the repeat counted from the unset 이정표 is refused, not
+  // stored as a dateless one-off task; open, it waits as a series.
+  assert.throws(() => runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: 'series-off', today: '2026-12-01' }), /series-off/);
+  const tookLater = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: '아기 맞이 미정', today: '2026-12-01' }, true);
   const laterTasks = backend.flowSnapshot(owner).tasks.filter(t => t.folder_id === tookLater.folderId);
   const shotLater = laterTasks.find(t => t.title === '1차 접종 2가지')!;
   assert.deepEqual([shotLater.status, shotLater.percent, shotLater.done_on, shotLater.do_date, shotLater.due_date], ['open', 0, null, null, null]);

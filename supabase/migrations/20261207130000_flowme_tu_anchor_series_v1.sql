@@ -15,16 +15,23 @@
 --   tu_backup_document_v2()                 new: copy of tu_backup_document_v1 (body of 20261202110000) plus series
 --   tu_backup_v2()                          new: copy of tu_backup_v1 (body of 20261118152537) plus series
 --   tu_flow_publish_v2(text,text)           new: copy of tu_flow_publish_v1 (body of 20261205120000) plus series
+--   tu_flow_read_v2(text,text,text)         new: copy of tu_flow_read_v1 (body of 20261126160000) plus series
 --     apply: series ops are all-or-nothing with the rest of their command (phase3_compound), and a command that changes an
 --     이정표's date without a series op for each of its live series is refused whole ('exists', 규칙 10) · page/pull:
 --     anchorSeries rows (only once an account has one) · backup: tu_anchor_series_v1 when non-empty · flow publish: the
---     import's series, and 가져오기 되돌리기 / 다시 살리기 take them along
---   public.flowme_tu_{pull,apply,backup,flow_publish}_v2   new RPCs for apps at read level 4 (server/read-gate seriesReadOpen)
+--     plan's series rows (an import's, and the ones 가져오기 되돌리기 / 다시 살리기 take along) · flow read: the series rows
+--     and the ids holding a record note or time block (가져오기 되돌리기 keeps those)
+--   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), and
+--     휴지통 비우기 takes the series deleted 30 days ago
+--   public.flowme_tu_{pull,apply,backup,flow_publish,flow_read}_v2   new RPCs for apps at read level 4 (read-gate seriesReadOpen)
 --   tu_account_clear_v1()                   replaced in place: tu_anchor_series_v1 in both allowlists (owner tables, FK children).
 --     Works on the base body (2d59b4fad4cf3330c85e4b3e1646c485) and on the alarm bundle's (dc133fcfb20ccf9932efb49178136188).
 -- Every v1 function stays as it is: an app below read level 4, or with FLOWME_TU_SERIES_READ off, never sees a series.
--- Rollout: T0 this → T1 FLOWME_TU_SERIES_READ=on (level-4 apps use the v2 RPCs) → T2 FLOWME_TU_SERIES_WRITE=on.
--- Rollback: supabase/rollback/20261207130000_flowme_tu_anchor_series_v1.sql (close both switches first).
+-- Order (총괄 12/7): alarm 01 → 02 → 03 → alarm verify → this → this _verify; then, in the same deploy as the app,
+-- FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (an app built with ANCHOR_SERIES_WRITE=true
+-- before the write switch waits with 503 series-off and resends the same batch once it opens).
+-- Rollback: supabase/rollback/20261207130000_flowme_tu_anchor_series_v1.sql, only while tu_anchor_series_v1 is empty (it stops with HOLD and changes nothing
+-- otherwise). Once a series is written, a production rollback closes FLOWME_TU_SERIES_WRITE only (FLOW-A2-SPEC 3-4).
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
@@ -39,17 +46,22 @@ begin
       ('tu_backup_document_v1()','9c9a0dd1fae9db38acb3f063e2a695dc',null::text),
       ('tu_backup_v1()','a4d3d84c0734084b7fa613c372de6253',null::text),
       ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6',null::text),
-      ('tu_anchor_series_op_v1(jsonb,jsonb)',null::text,'8b413380a487a085740a1a2eac9d7aea'),
-      ('tu_operation_internal_v2(jsonb,jsonb)',null::text,'cd4b6fba8925a55a032cf78c0538e0f6'),
+      ('tu_flow_read_v1(text,text,text)','fa9c54001ed84d601da0a6d818568b5e',null::text),
+      ('tu_anchor_series_op_v1(jsonb,jsonb)',null::text,'12d2586a597a73ab9f76882accfc1462'),
+      ('tu_operation_internal_v2(jsonb,jsonb)',null::text,'e68e00f96216ae023ede1a41fca468d0'),
       ('tu_page_internal_v2(bigint,bigint,integer,boolean)',null::text,'cb64ad2763a201d3b2f8ba7824e54f60'),
       ('tu_pull_v2(bigint,integer)',null::text,'e2a802e19aee451b12a6b5f703aa8e11'),
       ('tu_apply_v2(text,text)',null::text,'b798c3baf087775102f69d4ed8f6854b'),
       ('tu_backup_document_v2()',null::text,'a6f5302911f1dbdfbd33b648da08ed01'),
       ('tu_backup_v2()',null::text,'986a2808cd9124228b91f440e0673b3a'),
-      ('tu_flow_publish_v2(text,text)',null::text,'2a7657418087b6a9f202efedacdf4dca')
+      ('tu_flow_publish_v2(text,text)',null::text,'0b8732d60220da4d560e29013c425b5b'),
+      ('tu_flow_read_v2(text,text,text)',null::text,'31633932820d8286d55fa4e1dd5b0689')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
-    if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
+    -- Codex r1 FIX 10: a v1 body must be there with its base md5 (a missing one reads NULL and fails here); a function this
+    -- migration makes may be missing (first apply) or already the applied body (a rerun).
+    if r.base_md5 is not null and got is distinct from r.base_md5
+       or r.base_md5 is null and got is not null and got is distinct from r.applied_md5 then
       raise exception 'BASE_CHANGED % expected % or % got %',r.signature,r.base_md5,r.applied_md5,got;
     end if;
   end loop;
@@ -185,6 +197,19 @@ begin
        or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=prior.projection_id and k.deleted_at is null)) then
     raise exception using errcode='TU001',message='exists';
   end if;
+  -- Codex r1 FIX 7: a put that places the series again carries ext.done, the rounds done or skipped on its repeats as the
+  -- writer counted them (its count left is end_count minus those). Another device's done or skip since: the command fails
+  -- whole, as for a newer series row (규칙 10).
+  if had_prior and prior.projection_id is distinct from n_projection and (r->'ext') ? 'done'
+     and (r#>>'{ext,done}') is distinct from (select pg_catalog.count(*)::text from flowme_private.tu_occurrences_v1 o
+       where o.owner_id=actor and o.deleted_at is null and o.status in ('done','skipped')
+         and (o.repeat_id=prior.projection_id or o.repeat_id in (select pg_catalog.jsonb_array_elements_text(case when pg_catalog.jsonb_typeof(r#>'{ext,past}')='array' then r#>'{ext,past}' else '[]'::jsonb end)))) then
+    raise exception using errcode='TU001',message='exists';
+  end if;
+  -- Codex r1 FIX 17 (FLOW-A2-SPEC 2-1 규칙 12): at most 5,000 live series rows an account.
+  if not had_prior and (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null)>=5000 then
+    raise exception using errcode='TU001',message='limit';
+  end if;
   if had_prior and prior.folder_id is not distinct from n_folder and prior.anchor_task_id is not distinct from n_anchor
      and prior.anchor_title=r->>'anchor_title' and prior.start_unit=r->>'start_unit' and prior.start_offset=(r->>'start_offset')::integer
      and prior.end_count is not distinct from n_count and prior.until_offset is not distinct from n_until and prior.definition=r->'definition'
@@ -206,12 +231,34 @@ $series$;
 create or replace function flowme_private.tu_operation_internal_v2(op jsonb, mark jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path=''
 as $dispatch$
+declare actor uuid:=auth.uid(); outcome jsonb;
 begin
   -- 20261207130000: series.* go to tu_anchor_series_op_v1; every other op to tu_operation_internal_v1 as before.
   if op->>'kind' in ('series.put','series.delete','series.restore') then
     return flowme_private.tu_anchor_series_op_v1(op,mark);
   end if;
-  return flowme_private.tu_operation_internal_v1(op,mark);
+  -- Codex r1 FIX 1: an undo never takes away a repeat its command made while that repeat holds a record (a round row, a
+  -- record note or a time block, from any device): nothing changes (kept-other; in a command with other ops the whole
+  -- command is refused). Mirrors stage3Decision in lib/flow/task-unit/model/stage3-decision.ts.
+  if op->>'kind'='stage3.undo' and exists(select 1 from flowme_private.tu_ops_v1 p
+      cross join lateral pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(p.effect->'stage3')='array' then p.effect->'stage3' else '[]'::jsonb end) e(entry)
+      where p.owner_id=actor and p.op_id=op->>'undoOf' and e.entry->>'kind'='repeat' and e.entry->'before'='null'::jsonb
+        and (exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=e.entry->>'key' and o.deleted_at is null)
+          or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=e.entry->>'key' and n.deleted_at is null)
+          or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=e.entry->>'key' and k.deleted_at is null))) then
+    return '{"result":"kept-other"}'::jsonb;
+  end if;
+  outcome:=flowme_private.tu_operation_internal_v1(op,mark);
+  -- Codex r1 FIX 18: 휴지통 비우기 takes the series deleted 30 days ago too (as the folders, tasks and repeats beside them),
+  -- so a kept tombstone never comes back through 다시 살리기. Mirrors purgeExpired in server/memory-backend.ts.
+  if op->>'kind'='trash.purge' and op->>'id'='account' then
+    delete from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at<now()-interval '30 days';
+    if found then
+      update flowme_private.tu_accounts_v1 a set purge_floor=greatest(a.purge_floor,(mark->>'s')::bigint) where a.owner_id=actor;
+      if outcome->>'result'='noop' then outcome:='{"result":"applied"}'::jsonb; end if;
+    end if;
+  end if;
+  return outcome;
 end;
 $dispatch$;
 
@@ -582,7 +629,7 @@ returns jsonb language plpgsql volatile security definer set search_path='' set 
 as $write$
 declare
  actor uuid:=auth.uid(); secret_bytes bytea; c jsonb; p jsonb; data_rows jsonb; request_hash text; receipt_key text;
- account_row flowme_private.tu_accounts_v1%rowtype; prior flowme_private.tu_ops_v1%rowtype; key_flow text; key_ver text; next_seq bigint; undo_batch text; import_key text;
+ account_row flowme_private.tu_accounts_v1%rowtype; prior flowme_private.tu_ops_v1%rowtype; key_flow text; key_ver text; next_seq bigint;
 begin
  if actor is null or flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}';end if;
  if command_text is null or octet_length(command_text)>16000000 or proof is null or proof !~ '^[0-9a-f]{64}$' then return '{"ok":false,"reason":"invalid"}';end if;
@@ -661,38 +708,13 @@ begin
   from jsonb_populate_recordset(null::flowme_private.tu_occurrences_v1,data_rows->'occurrences') r
   on conflict(owner_id,repeat_id,day) do update set status=excluded.status,percent=excluded.percent,"time"=excluded."time",title_snapshot=excluded.title_snapshot,done_on=excluded.done_on,done_item_ids=excluded.done_item_ids,detached_task_id=excluded.detached_task_id,memo=excluded.memo,ext=excluded.ext,at_ms=excluded.at_ms,device_id=excluded.device_id,seq=excluded.seq,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at;
 
- -- 20261207130000 (날짜 미정 일정 보관): the series an import keeps (a v1.4 repeat counted from an 이정표, server/flow-import.ts).
+ -- 20261207130000 (날짜 미정 일정 보관): the series rows of the plan, as its other rows: an import's new series, and the ones
+ -- 가져오기 되돌리기 / 다시 살리기 take along (server/flow-import.ts editImport plans them from tu_flow_read_v2's rows; the
+ -- account seq check above refuses a plan read before another write, so no record written since is missed).
  insert into flowme_private.tu_anchor_series_v1(owner_id,id,folder_id,anchor_task_id,anchor_title,start_unit,start_offset,end_count,until_offset,definition,projection_id,origin,ext,seq,at_ms,device_id,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.folder_id,r.anchor_task_id,r.anchor_title,r.start_unit,r.start_offset,r.end_count,r.until_offset,r.definition,r.projection_id,r.origin,r.ext,r.seq,r.at_ms,r.device_id,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
   from jsonb_populate_recordset(null::flowme_private.tu_anchor_series_v1,coalesce(data_rows->'anchorSeries','[]'::jsonb)) r
   on conflict(owner_id,id) do update set folder_id=excluded.folder_id,anchor_task_id=excluded.anchor_task_id,anchor_title=excluded.anchor_title,start_unit=excluded.start_unit,start_offset=excluded.start_offset,end_count=excluded.end_count,until_offset=excluded.until_offset,definition=excluded.definition,projection_id=excluded.projection_id,origin=excluded.origin,ext=excluded.ext,seq=excluded.seq,at_ms=excluded.at_ms,device_id=excluded.device_id,updated_at=excluded.updated_at,deleted_at=excluded.deleted_at,delete_batch=excluded.delete_batch;
- -- 가져오기 되돌리기 takes the import's series along (origin.import_id), with the repeat each one shows when that repeat is
- -- no item of the import (the plan above deletes those) and holds no record (a round's done, skip, memo, record note or
- -- time block); 다시 살리기 brings back what that undo took. Mirrors flowSeriesUndo in server/memory-backend.ts.
- import_key:=p#>>'{outcome,importId}';
- if c->>'kind' in ('import.undo','import.restore') and import_key is not null then
-  undo_batch:='flow-undo-'||import_key;
-  if c->>'kind'='import.undo' then
-   update flowme_private.tu_repeats_v1 r set deleted_at=statement_timestamp(),delete_batch=undo_batch,seq=next_seq,updated_at=statement_timestamp()
-    from flowme_private.tu_anchor_series_v1 s
-    where s.owner_id=actor and s.deleted_at is null and s.origin->>'import_id'=import_key
-      and r.owner_id=actor and r.id=s.projection_id and r.deleted_at is null
-      and not exists(select 1 from flowme_private.tu_flow_imports_v1 i cross join lateral jsonb_array_elements(case when jsonb_typeof(i.items)='array' then i.items else '[]'::jsonb end) m(item)
-        where i.owner_id=actor and i.id=import_key and m.item->>'id'=r.id)
-      and not exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=r.id and o.deleted_at is null)
-      and not exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=r.id and n.deleted_at is null)
-      and not exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=r.id and k.deleted_at is null);
-   update flowme_private.tu_anchor_series_v1 s set deleted_at=statement_timestamp(),delete_batch=undo_batch,seq=next_seq,updated_at=statement_timestamp()
-    where s.owner_id=actor and s.deleted_at is null and s.origin->>'import_id'=import_key;
-  else
-   update flowme_private.tu_repeats_v1 r set deleted_at=null,delete_batch=null,seq=next_seq,updated_at=statement_timestamp()
-    from flowme_private.tu_anchor_series_v1 s
-    where s.owner_id=actor and s.delete_batch=undo_batch and s.origin->>'import_id'=import_key
-      and r.owner_id=actor and r.id=s.projection_id and r.delete_batch=undo_batch;
-   update flowme_private.tu_anchor_series_v1 s set deleted_at=null,delete_batch=null,seq=next_seq,updated_at=statement_timestamp()
-    where s.owner_id=actor and s.delete_batch=undo_batch and s.origin->>'import_id'=import_key;
-  end if;
- end if;
  update flowme_private.tu_accounts_v1 a set seq=next_seq,updated_at=statement_timestamp() where a.owner_id=actor;
  insert into flowme_private.tu_ops_v1(owner_id,op_id,cmd_id,batch_id,epoch,seq,device_id,kind,entity_id,payload,result,effect,client_at)
  values(actor,receipt_key,receipt_key,receipt_key,account_row.epoch,next_seq,'flow',c->>'kind',coalesce(p#>>'{outcome,flowId}',p#>>'{outcome,importId}'),
@@ -701,6 +723,35 @@ begin
  return jsonb_build_object('ok',true,'subject',actor,'replay',false);
 exception when insufficient_privilege then return '{"ok":false,"reason":"unauthenticated"}';
 end;$write$;
+
+create or replace function flowme_private.tu_flow_read_v2(request_key text,source_flow text,source_version text)
+returns jsonb language plpgsql stable security definer set search_path='' set row_security=off
+as $read$
+declare actor uuid:=auth.uid(); account_row flowme_private.tu_accounts_v1%rowtype; snapshot jsonb;receipt jsonb;
+begin
+ if actor is null or flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}';end if;
+ select a.* into account_row from flowme_private.tu_accounts_v1 a where a.owner_id=actor;
+ select jsonb_build_object('state',coalesce(account_row.state,'legacy'),'epoch',coalesce(account_row.epoch,0),'cursor',coalesce(account_row.seq,0),
+  'heads',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_flows_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'versions',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_flow_versions_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'imports',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_flow_imports_v1 r where r.owner_id=actor and jsonb_typeof(r.flow_ref->'flow')='object'),'[]'::jsonb),
+  'repeatableFlows',coalesce((select jsonb_agg(h.id) from flowme_private.tu_flows_v1 h where not h.archived and h.current_version_id is not null
+    and exists(select 1 from flowme_private.tu_flow_imports_v1 r where r.owner_id=actor and r.flow_ref#>>'{flow,flowId}'=h.id)),'[]'::jsonb),
+  'folders',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_folders_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'tasks',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_tasks_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'repeats',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_goal_v1(r.goal)-flowme_private.tu_quiet_repeat_extras_v1(r.own_values) order by r.seq) from flowme_private.tu_repeats_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'occurrences',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq) from flowme_private.tu_occurrences_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'dayMemos',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_day_memos_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'dayRecords',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq) from flowme_private.tu_day_records_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'anchorSeries',coalesce((select jsonb_agg(to_jsonb(x)-'owner_id' order by x.seq,x.id collate pg_catalog."C") from flowme_private.tu_anchor_series_v1 x where x.owner_id=actor),'[]'::jsonb),
+  'recordHolders',coalesce((select jsonb_agg(h.id order by h.id collate pg_catalog."C") from (select n.target_id as id from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.deleted_at is null
+    union select k.target_id from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.deleted_at is null) h),'[]'::jsonb)) into snapshot;
+ select jsonb_build_object('hash',o.payload->>'hash','outcome',o.effect) into receipt from flowme_private.tu_ops_v1 o
+  where o.owner_id=actor and o.epoch=account_row.epoch and o.op_id='flow-action-'||request_key and o.device_id='flow';
+ if flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}';end if;
+ return jsonb_build_object('ok',true,'subject',actor,'snapshot',snapshot,'receipt',receipt,
+  'published',case when account_row.state='moved' then flowme_private.tu_flow_project_v1(source_flow,source_version) end);
+end;$read$;
 
 create or replace function public.flowme_tu_pull_v2(cursor_seq bigint, max_rows int)
 returns jsonb language sql volatile security invoker set search_path = ''
@@ -713,24 +764,28 @@ returns jsonb language sql stable security invoker set search_path=''
 as $rpc$ select flowme_private.tu_backup_v2(); $rpc$;
 create or replace function public.flowme_tu_flow_publish_v2(command_text text,proof text) returns jsonb language sql volatile security invoker set search_path=''
 as $sql$select flowme_private.tu_flow_publish_v2(command_text,proof);$sql$;
+create or replace function public.flowme_tu_flow_read_v2(request_key text,source_flow text,source_version text) returns jsonb
+ language sql stable security invoker set search_path='' as $sql$select flowme_private.tu_flow_read_v2(request_key,source_flow,source_version);$sql$;
 
 revoke all on function flowme_private.tu_anchor_series_op_v1(jsonb,jsonb), flowme_private.tu_operation_internal_v2(jsonb,jsonb), flowme_private.tu_page_internal_v2(bigint,bigint,integer,boolean), flowme_private.tu_backup_document_v2() from public,anon,authenticated,service_role;
-revoke all on function flowme_private.tu_pull_v2(bigint,integer), flowme_private.tu_apply_v2(text,text), flowme_private.tu_backup_v2(), flowme_private.tu_flow_publish_v2(text,text) from public,anon,authenticated,service_role;
-grant execute on function flowme_private.tu_pull_v2(bigint,integer), flowme_private.tu_apply_v2(text,text), flowme_private.tu_backup_v2(), flowme_private.tu_flow_publish_v2(text,text) to authenticated;
-revoke all on function public.flowme_tu_pull_v2(bigint,integer), public.flowme_tu_apply_v2(text,text), public.flowme_tu_backup_v2(), public.flowme_tu_flow_publish_v2(text,text) from public,anon,authenticated,service_role;
-grant execute on function public.flowme_tu_pull_v2(bigint,integer), public.flowme_tu_apply_v2(text,text), public.flowme_tu_backup_v2(), public.flowme_tu_flow_publish_v2(text,text) to authenticated;
+revoke all on function flowme_private.tu_pull_v2(bigint,integer), flowme_private.tu_apply_v2(text,text), flowme_private.tu_backup_v2(), flowme_private.tu_flow_publish_v2(text,text), flowme_private.tu_flow_read_v2(text,text,text) from public,anon,authenticated,service_role;
+grant execute on function flowme_private.tu_pull_v2(bigint,integer), flowme_private.tu_apply_v2(text,text), flowme_private.tu_backup_v2(), flowme_private.tu_flow_publish_v2(text,text), flowme_private.tu_flow_read_v2(text,text,text) to authenticated;
+revoke all on function public.flowme_tu_pull_v2(bigint,integer), public.flowme_tu_apply_v2(text,text), public.flowme_tu_backup_v2(), public.flowme_tu_flow_publish_v2(text,text), public.flowme_tu_flow_read_v2(text,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.flowme_tu_pull_v2(bigint,integer), public.flowme_tu_apply_v2(text,text), public.flowme_tu_backup_v2(), public.flowme_tu_flow_publish_v2(text,text), public.flowme_tu_flow_read_v2(text,text,text) to authenticated;
 
 do $clear_lists$
 declare
   object_id oid:=to_regprocedure('flowme_private.tu_account_clear_v1()');
-  def text; got text;
+  def text; got text; want text;
   old_text constant text:=$q$'tu_time_blocks_v1'$q$;
   new_text constant text:=$q$'tu_time_blocks_v1','tu_anchor_series_v1'$q$;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=object_id;
   -- Already applied (on the base body, or on the alarm bundle's): nothing to do.
   if got in ('645453af51ad52c144485fba3aa76e07','cc4eb79b093e8570ee0561474e17771d') then return; end if;
-  if got is null or got not in ('2d59b4fad4cf3330c85e4b3e1646c485','dc133fcfb20ccf9932efb49178136188') then
+  -- base 2d59b4fad4cf3330c85e4b3e1646c485 -> 645453af51ad52c144485fba3aa76e07, alarm 03 dc133fcfb20ccf9932efb49178136188 -> cc4eb79b093e8570ee0561474e17771d.
+  want:=case got when '2d59b4fad4cf3330c85e4b3e1646c485' then '645453af51ad52c144485fba3aa76e07' when 'dc133fcfb20ccf9932efb49178136188' then 'cc4eb79b093e8570ee0561474e17771d' end;
+  if want is null then
     raise exception 'BASE_CHANGED tu_account_clear_v1() expected 2d59b4fad4cf3330c85e4b3e1646c485 or dc133fcfb20ccf9932efb49178136188 got %',got;
   end if;
   def:=pg_get_functiondef(object_id);
@@ -739,8 +794,8 @@ begin
   end if;
   execute replace(def,old_text,new_text);
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=object_id;
-  if got not in ('645453af51ad52c144485fba3aa76e07','cc4eb79b093e8570ee0561474e17771d') then
-    raise exception 'AFTER_MISMATCH tu_account_clear_v1() got %',got;
+  if got is distinct from want then
+    raise exception 'AFTER_MISMATCH tu_account_clear_v1() expected % got %',want,got;
   end if;
 end;
 $clear_lists$;

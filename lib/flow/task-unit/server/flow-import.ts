@@ -10,6 +10,7 @@ import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
 import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
+import {SERIES_LIMIT,type TuAnchorSeries} from '../model/anchor-series';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 type Take={choice:TakeChoice;folderName:string;today:string};
@@ -93,7 +94,17 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
  */
 function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false){
   let take:TakeV14;
-  try{take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series});}
+  try{
+    take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true});
+    // Series writes closed (FLOW-A2-SPEC 3-3, Codex r1 FIX 5): a repeat that waits for an 이정표 with no date would lose its
+    // rule as a task with no date, so the import is refused ('지금은 날짜를 정하고 받아 주세요'); with every 이정표 dated
+    // it goes in as before (placed repeats, no rule rows).
+    if(!series){
+      const undated=new Set(take.rows.flatMap(row=>row.kind==='task'&&row.milestone&&!row.do_date?[row.ref]:[]));
+      demand(!take.rows.some(row=>row.kind==='series'&&!row.projectionRef&&undated.has(row.anchorRef)),'series-off');
+      take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:false});
+    }
+  }
   catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
   const folder:TuFolder={id:folderId,title:r.folderName.trim(),sort_key:rank(s.folders.length),parent_id:null,color:null,icon:null,end_date:null,pinned:false,closed_on:null,
@@ -130,14 +141,18 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
     items.push({id:rowId,kind:'task',stepId,createdSeq:seq,...(parent?{parentId:parent}:{})});
   }
-  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
+  // 규칙 12 (Codex r1 FIX 17): 5,000 rule rows, a series counted once with its repeat and once alone while it waits.
+  const waiting=(rows:readonly {deleted_at:string|null;projection_id:string|null}[]|undefined)=>(rows??[]).filter(x=>!x.deleted_at&&!x.projection_id).length;
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+waiting(s.anchorSeries)+p.rows.repeats.length+waiting(p.rows.anchorSeries)<=SERIES_LIMIT,'limit');
   p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow as unknown as FlowPublic),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,
     paused_at:null,push_choice:null,seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:take.steps};
 }
 
 type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'}>:never;
-export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
+/** series: the series gate is open (server/read-gate seriesWriteOpen); closed, an undo or restore of an import that keeps series
+ *  is refused ('series-off'): nothing of it changes while the rules cannot be written. */
+export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE,seriesOpen=false){
   const i:ImportRow={...old,items:old.items.map(m=>({...m})),flow_ref:{...old.flow_ref}};
   const f=s.folders.find(f=>f.id===i.folder_id);
   demand(f,'folder-missing');
@@ -170,6 +185,11 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
   };
   demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');
+  // 날짜 미정 일정 보관: the series this import keeps (origin.import_id), and the rows a live record note or time block is on.
+  const importSeries=(s.anchorSeries??[]).filter(x=>(x.origin as {import_id?:unknown}|null)?.import_id===i.id);
+  if(r.kind==='import.undo'||r.kind==='import.restore')demand(seriesOpen||!importSeries.length,'series-off');
+  const holders=new Set(s.recordHolders??[]);
+  const writeSeries=(x:TuAnchorSeries,patch:Partial<TuAnchorSeries>)=>(p.rows.anchorSeries??=[]).push({...x,...patch,seq:++p.to,updated_at:stamp});
   // F3: a v1.4 import's dates follow its 이정표 tasks (compute/linked-dates); the projection's anchor change, resume and
   // push would place them the old way, so they are refused ('state'). 되돌리기 · 다시 살리기 · 멈춤 work on its items.
   if(r.kind==='import.anchor'||r.kind==='import.resume'||r.kind==='import.move')demand(!importPlacedV14(flow),'state');
@@ -179,14 +199,29 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     // A changed child needs its parent. Imported tasks with unrelated new children also keep their parent.
     for(const t of s.tasks){
       const m=members.get(t.id);
-      if(!t.deleted_at&&(!m||m.createdSeq!==t.seq||t.status!=='open'||t.percent>0||s.dayRecords.some(dr=>dr.task_id===t.id&&!dr.deleted_at))){
+      // Codex r1 FIX 1: a record note or time block (another device's too) keeps its task.
+      if(!t.deleted_at&&(!m||m.createdSeq!==t.seq||t.status!=='open'||t.percent>0||holders.has(t.id)||s.dayRecords.some(dr=>dr.task_id===t.id&&!dr.deleted_at))){
         protect.add(t.id);if(t.parent_id)protect.add(t.parent_id);
       }
+    }
+    // A series goes with its 이정표 (one of this import's tasks that goes now, or one already gone); a series whose 이정표 stays
+    // keeps its repeat. A repeat it placed later (no item) goes too when it holds no round, record note or time block.
+    const anchorStays=(id:string|null)=>{const t=id?tasks.get(id):undefined;return !!t&&!t.deleted_at&&(!members.has(t.id)||protect.has(t.id));};
+    const seriesGone=new Set<string>(),repeatsGone=new Set<string>(),keepRepeat=new Set<string>();
+    const holds=(id:string)=>holders.has(id)||s.occurrences.some(o=>o.repeat_id===id&&!o.deleted_at);
+    for(const x of importSeries){
+      if(x.deleted_at)continue;
+      if(anchorStays(x.anchor_task_id)){if(x.projection_id)keepRepeat.add(x.projection_id);continue;}
+      seriesGone.add(x.id);writeSeries(x,{deleted_at:stamp,delete_batch:batch});
+      const pr=x.projection_id?repeats.get(x.projection_id):undefined;
+      if(!pr||pr.deleted_at||members.has(pr.id))continue;
+      if(holds(pr.id)){kept++;continue;}
+      repeatsGone.add(pr.id);writeRepeat(pr,{deleted_at:stamp,delete_batch:batch});
     }
     for(const m of i.items){
       if(m.kind==='repeat'){
         const t=repeats.get(m.id);if(!t||t.deleted_at)continue;
-        if(t.seq!==m.createdSeq||s.occurrences.some(o=>o.repeat_id===t.id&&!o.deleted_at)){kept++;continue;}
+        if(keepRepeat.has(t.id)||t.seq!==m.createdSeq||holds(t.id)){kept++;continue;}
         writeRepeat(t,{deleted_at:stamp,delete_batch:batch});
       }else{
         const t=tasks.get(m.id);if(!t||t.deleted_at)continue;
@@ -195,7 +230,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       }
       affected++;
     }
-    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id));
+    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id)&&!repeatsGone.has(t.id))
+      ||(s.anchorSeries??[]).some(x=>x.folder_id===f.id&&!x.deleted_at&&!seriesGone.has(x.id));
     if(!kept&&!other&&f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
     else folder({ext:{...f.ext,flow_paused_at:null}});
     i.paused_at=null;i.flow_ref.undone=true;
@@ -205,14 +241,25 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       demand(!s.folders.some(o=>o.id!==f.id&&!o.deleted_at&&normalizedFolderTitle(o.title)===normalizedFolderTitle(f.title)),'folder-name');
       folder({deleted_at:null,delete_batch:null});
     }
+    const restored=new Set<string>();
     for(const m of i.items){
       const patch={deleted_at:null,delete_batch:null};
       if(m.kind==='task'){
         const t=tasks.get(m.id);if(!t||t.delete_batch!==batch)continue;
         if(t.parent_id&&(!tasks.has(t.parent_id)||tasks.get(t.parent_id)!.deleted_at&&tasks.get(t.parent_id)!.delete_batch!==batch))continue;
-        writeTask(t,patch);m.createdSeq=p.to;
+        writeTask(t,patch);m.createdSeq=p.to;restored.add(t.id);
       }else{const t=repeats.get(m.id);if(!t||t.delete_batch!==batch)continue;writeRepeat(t,patch);m.createdSeq=p.to;}
       affected++;
+    }
+    // The series that undo took come back only with their 이정표 (Codex r1 FIX 18: once the trash took it, the rule stays down),
+    // with the repeat that undo took along.
+    for(const x of importSeries){
+      if(!x.deleted_at||x.delete_batch!==batch)continue;
+      const a=x.anchor_task_id?tasks.get(x.anchor_task_id):undefined;
+      if(!a||a.deleted_at&&a.delete_batch===batch&&!restored.has(a.id))continue;
+      writeSeries(x,{deleted_at:null,delete_batch:null});
+      const pr=x.projection_id?repeats.get(x.projection_id):undefined;
+      if(pr&&pr.delete_batch===batch&&!members.has(pr.id))writeRepeat(pr,{deleted_at:null,delete_batch:null});
     }
     i.flow_ref.undone=false;
   }else if(r.kind==='import.pause'){

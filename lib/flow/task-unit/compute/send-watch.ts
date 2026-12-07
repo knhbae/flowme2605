@@ -22,7 +22,7 @@ export const SEND_UNKNOWN_TEXT = '보냈지만 저장 결과를 확인하지 못
 export const SEND_FAILED_TEXT = '저장하지 못했어요';
 export const SAVE_STATUS_LABEL = '저장 상태';
 
-type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'>;
+type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'> & Partial<Pick<TuStore, 'isRejected'>>;
 
 export function startSendWatch(store: WatchStore, ids: readonly string[] | null | undefined, firstOpId?: string): SendWatch | null {
   if (!ids?.length || !store.sendState) return null;
@@ -32,7 +32,8 @@ export function startSendWatch(store: WatchStore, ids: readonly string[] | null 
 export function sendPhase(store: WatchStore, watch: SendWatch | null): SendPhase {
   if (!watch || !store.sendState) return 'sent';
   const ids = new Set(watch.ids);
-  const failed = store.getHeld().some(h => !h.previousEpoch && h.ops.some(op =>
+  // A part dropped as refused (another device changed that 이정표's series first, store/series-refusal) failed too.
+  const failed = watch.firstOpId !== undefined && !!store.isRejected?.([watch.firstOpId]) || store.getHeld().some(h => !h.previousEpoch && h.ops.some(op =>
     (watch.firstOpId !== undefined && op.opId === watch.firstOpId) || (!watch.heldBefore.has(h.cmdId) && ids.has(op.id))));
   return failed ? 'failed' : store.sendState(watch.ids);
 }

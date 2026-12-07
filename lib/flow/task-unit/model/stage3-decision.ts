@@ -31,6 +31,10 @@ export type Stage3Context={
   getTimeBlocks?:(targetId:string)=>Iterable<TuTimeBlock>;
   /** 날짜 미정 일정 보관: a repeat holds a live round row, record note or time block (model/anchor-series). */
   hasRepeatRecords?:(repeatId:string)=>boolean;
+  /** 날짜 미정 일정 보관 규칙 12: the account's live series rows (5,000 at most); the server only. */
+  liveSeriesCount?:()=>number;
+  /** 날짜 미정 일정 보관 (Codex r1 FIX 7): rounds done or skipped on these repeats; the server only. */
+  seriesDone?:(repeatIds:readonly string[])=>number;
 };
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
@@ -126,6 +130,9 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(!saved||saved.undone||saved.effect.device!==mark.d||saved.effect.id!==op.id)return reject('undo-missing');
     for(const e of saved.effect.entries){
       if(e.kind==='recordNote')return reject('undo-missing');
+      // 날짜 미정 일정 보관 (Codex r1 FIX 1; SQL tu_operation_internal_v2): a repeat the command made stays while it holds a
+      // record from any device (a round row, a record note or a time block): undoing it would hide those, then purge them.
+      if(e.kind==='repeat' && !e.before && ctx.hasRepeatRecords?.(e.key))return {result:'kept-other'};
       const current=get?.(e.kind,e.key);
       if(!current)return reject('undo-missing');
       if(e.kind==='preferences'){

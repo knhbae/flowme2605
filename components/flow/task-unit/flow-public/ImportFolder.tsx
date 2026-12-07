@@ -33,6 +33,8 @@ export function importErrorText(error:unknown){
   if(reason==='stale'||reason==='epoch-mismatch')return '다른 기기에서 상태가 바뀌었습니다. 최신 내용을 확인한 뒤 다시 선택해 주세요.';
   if(reason==='not-found')return '이 판을 가져올 수 없습니다. 공개 링크를 다시 열어 최신 판을 확인해 주세요.';
   if(reason==='limit')return '가져올 수 있는 항목 수를 넘었습니다. 범위를 줄여 주세요.';
+  // 날짜 미정 반복을 아직 저장할 수 없을 때 (FLOW-A2-SPEC 3-3).
+  if(reason==='series-off')return '지금은 날짜를 정하고 받아 주세요.';
   if(reason==='invalid')return '가져오지 못했어요. 선택을 확인한 뒤 다시 해 주세요.';
   return '요청 결과를 확인하지 못했습니다. 다시 확인해 주세요.';
 }

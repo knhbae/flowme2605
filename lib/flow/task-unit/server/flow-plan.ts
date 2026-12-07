@@ -85,7 +85,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
       p.publication={id:flow.flowId,version:null};
       createImport(s,p,flow,r,stamp,undefined,series);
     }
-    else editImport(s,p,i,r,stamp);
+    else editImport(s,p,i,r,stamp,undefined,series);
     return p;
   }
   if(r.kind==='link.create')return planLink(s,p,r,stamp);

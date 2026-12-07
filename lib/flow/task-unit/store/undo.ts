@@ -108,6 +108,7 @@ export function forgetRejectedUndo(s:Snapshot,cmd:{ops:readonly {opId:string}[];
 export function rejectedOpIds(s:Snapshot):Set<string> {
   const ids=new Set<string>();
   for(const h of s.held.values())if(!h.previousEpoch){for(const op of h.ops)ids.add(op.opId);for(const id of h.absorbed ?? [])ids.add(id);}
+  for(const id of s.meta.refused ?? [])ids.add(id);
   return ids;
 }
 export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boolean,edit?:string) {
@@ -133,7 +134,10 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
       if(batch)back.deleteBatch=batch;
     }
     const result=localOp(s,op,now);
-    if (back && result.result!=='noop' && result.result!=='rejected'){if(isSeriesOp(back))last.unshift(back);else inverse.ops.unshift(back);}
+    // A series put the save carried unchanged (its seq stands for the read, 규칙 10) goes back as the same row too: the undo of
+    // that 이정표's date must name the series again, or the server refuses it whole (Codex r1 FIX 6).
+    const keep=result.result!=='noop' || op.kind==='series.put' && back?.kind==='series.put';
+    if (back && keep && result.result!=='rejected'){if(isSeriesOp(back))last.unshift(back);else inverse.ops.unshift(back);}
     if(result.s3Effect)(inverse.s3??=[]).push({opId:op.opId,effect:result.s3Effect});
     if(op.kind==='task.move' && result.effect)(inverse.moves??=[]).push({id:op.opId,effect:result.effect});
     if(op.kind==='record.put' && result.progressEffect)(inverse.progress??=[]).push({opId:op.opId,id:op.id,device:s.meta.deviceId,effect:result.progressEffect});

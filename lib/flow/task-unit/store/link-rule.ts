@@ -8,7 +8,7 @@ import type { LinkRow } from '../compute/linked-dates';
 import type { TuOp } from '../model/ops';
 import { hasDateLink, readBase, readDueBase } from '../model/task-base';
 
-type LinkRule = (planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at?: number) => TuOp[];
+type LinkRule = (planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at?: number, waiting?: ReadonlySet<string>) => TuOp[];
 type Row = Pick<LinkRow, 'id' | 'deleted_at' | 'own_values'>;
 let rule: LinkRule | null = null;
 let loading: Promise<LinkRule> | null = null;

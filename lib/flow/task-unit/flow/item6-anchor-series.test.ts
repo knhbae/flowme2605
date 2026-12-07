@@ -304,10 +304,20 @@ test('folder trash and 이후 바꾸기: the series go and come back with the fo
 test('가져오기 되돌리기 · 다시 살리기 take the series and the days placed from them; an old screen moving the 이정표 is refused', async () => {
   const { db, rows, apply } = server();
   const flow = { ...draft, flowId: 'flow-synthetic', versionId: 'fver-synthetic', number: 1, publishedAt: '2026-12-01T00:00:00Z' } as unknown as FlowPublic;
-  const plan = (): Plan => { const s = db.flowSnapshot('owner-6'); return { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null }; };
-  const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, new Date(CLOCK).toISOString(), undefined, true);
-  db.commitFlow('owner-6', p, 'req-import', '0'.repeat(64), 'import.create');
+  const planOf = (d: TuMemoryBackend): Plan => { const s = d.flowSnapshot('owner-6'); return { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null }; };
+  const plan = () => planOf(db);
+  const take = (d: TuMemoryBackend) => {
+    const p = planOf(d);
+    createImport(d.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, new Date(CLOCK).toISOString(), undefined, true);
+    d.commitFlow('owner-6', p, 'req-import', '0'.repeat(64), 'import.create');
+  };
+  /** 되돌리기 or 다시 살리기 of the only import, series writes open. */
+  const edit = (d: TuMemoryBackend, kind: 'import.undo' | 'import.restore', req: string) => {
+    const p = planOf(d), s = d.flowSnapshot('owner-6');
+    editImport(s, p, s.imports[0], { kind, importId: s.imports[0].id } as never, new Date(CLOCK).toISOString(), undefined, true);
+    d.commitFlow('owner-6', p, req, req.length.toString(16).padStart(64, '0'), kind);
+  };
+  take(db);
   const a = await device(db);
   try {
     await a.flush();
@@ -321,19 +331,33 @@ test('가져오기 되돌리기 · 다시 살리기 take the series and the days
     await a.commitOps([move(a, ms, '2026-12-15')]);
     await a.flush();
     assert.equal(liveRepeats(a).length, 2);
-    const undo = plan(), s = db.flowSnapshot('owner-6');
-    editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, new Date(CLOCK).toISOString());
-    db.commitFlow('owner-6', undo, 'req-undo', '1'.repeat(64), 'import.undo');
+    // Series writes closed (Codex r1 FIX 5): 되돌리기 is refused and nothing of it changes.
+    const shut = plan(), s0 = db.flowSnapshot('owner-6');
+    assert.throws(() => editImport(s0, shut, s0.imports[0], { kind: 'import.undo', importId: s0.imports[0].id } as never, new Date(CLOCK).toISOString()), /series-off/);
+    // The 이정표 was dated after the import (Codex r1 FIX 1): it stays, with its series and the days placed from them.
+    edit(db, 'import.undo', 'req-undo');
     await a.flush();
-    assert.equal(liveSeries(a).length, 0, 'the series go with the import');
-    assert.equal(liveRepeats(a).length, 0, 'and the days placed from them');
-    const back = plan(), s2 = db.flowSnapshot('owner-6');
-    editImport(s2, back, s2.imports[0], { kind: 'import.restore', importId: s2.imports[0].id } as never, new Date(CLOCK).toISOString());
-    db.commitFlow('owner-6', back, 'req-restore', '2'.repeat(64), 'import.restore');
-    await a.flush();
-    assert.equal(liveSeries(a).length, 2, '다시 살리기 brings them back');
-    assert.equal(liveRepeats(a).length, 2);
+    assert.equal(a.getTask(ms)!.deleted_at, null, 'the 이정표 I dated stays');
+    assert.equal(liveSeries(a).length, 2, 'its series stay');
+    assert.equal(liveRepeats(a).length, 2, 'and the days placed from them');
   } finally { a.close(); }
+  // An import nobody touched: 되돌리기 takes the series with the 이정표, 다시 살리기 brings them back, a date then places them.
+  const two = server();
+  take(two.db);
+  const b = await device(two.db);
+  try {
+    await b.flush();
+    const ms = b.getTasks().find(t => t.title === '시험 날')!.id;
+    edit(two.db, 'import.undo', 'req-undo-2');
+    await b.flush();
+    assert.equal(liveSeries(b).length, 0, 'the series go with the import');
+    assert.ok(b.getTask(ms)?.deleted_at ?? true, 'and the 이정표');
+    edit(two.db, 'import.restore', 'req-restore-2');
+    await b.flush();
+    assert.equal(liveSeries(b).length, 2, '다시 살리기 brings them back');
+    await b.commitOps([move(b, ms, '2026-12-15')]);
+    assert.equal(liveRepeats(b).length, 2, 'and a date places them');
+  } finally { b.close(); }
 });
 
 test('switch off: a series command is refused and an 이정표 move goes on as before', async () => {

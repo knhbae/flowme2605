@@ -312,7 +312,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
       if(!writable())throw new Error('read-only');
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
-    const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
+    // 이정표 a 날짜 미정 series waits on keep their followers' links while deleted with no date (규칙 8, Codex r1 FIX 15).
+    const waiting=new Set(memory.getAnchorSeries().flatMap(s=>!s.deleted_at && s.anchor_task_id?[s.anchor_task_id]:[]));
+    const linked=rule ? rule(asked,memory.getTasks(),today,now(),waiting) : [];
     let planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');

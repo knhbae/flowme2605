@@ -109,7 +109,7 @@ export type FolderToFlowInput = {
   series?: readonly FlowSendSeries[];
 };
 export type FlowSendSeries = Pick<TuAnchorSeries, 'id' | 'folder_id' | 'anchor_task_id' | 'start_unit' | 'start_offset' | 'end_count'
-  | 'until_offset' | 'definition' | 'projection_id' | 'origin' | 'deleted_at' | 'created_at'>;
+  | 'until_offset' | 'definition' | 'projection_id' | 'origin' | 'deleted_at' | 'created_at'> & { ext?: TuAnchorSeries['ext'] };
 export type FlowSendBasis = 'first' | 'last' | 'none';
 export type FolderToFlowOptions = {
   basis?: FlowSendBasis; basisLabel?: string;
@@ -165,7 +165,9 @@ export type FlowSendIssueWhy =
   /** A week or month task ('이번 주 안에'): it goes on its first day. */
   | 'period-as-day'
   /** The plan text is longer than 20,000 characters (the stored plan-text limit). */
-  | 'text-too-long';
+  | 'text-too-long'
+  /** A 날짜 미정 repeat whose 이정표 was deleted or is not sent (the 4th on): it stays home (Codex r1 FIX 15). */
+  | 'series-left';
 export type FlowSendIssue = { why: FlowSendIssueWhy; key?: string };
 export type FlowSendResult = {
   shape: FlowSendShape;
@@ -351,6 +353,10 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1));
   const seriesOfRepeat = new Map(series.flatMap(x => (x.projection_id ? [[x.projection_id, x] as const] : [])));
   const shownRepeats = new Set(repeats.map(r => r.id));
+  // A repeat stopped with 그만하기 is over, its series too (Codex r1 FIX 12): neither goes out again.
+  const stoppedRepeats = new Set((input.repeats ?? []).filter(r => r && r.folder_id === folderId && !r.deleted_at && r.stopped_on).map(r => r.id));
+  /** The 묶음 a series keeps (take-v14 ext.section). */
+  const seriesSection = (x: FlowSendSeries | null) => (x && typeof x.ext?.section === 'string' && x.ext.section ? x.ext.section : null);
 
   // The Flow this folder was taken from: which rows are its steps as they were (기획 §2-1 ③, §3-2 1).
   const run = (input.imports ?? []).find(i => i && i.folderId === folderId && !i.undone) ?? null;
@@ -471,25 +477,27 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const o = mineOf(r.id, title, checks, seriesStep(x));
     rows.push({
       key: r.id, task: null, repeat: r, series: bound, title, sortKey: '', date: isTuDate(r.start_date) ? r.start_date : null, due: null,
-      time: clockOf(r.time), period: false, folderSection: readSection(r.own_values), checks, goal: goalOf(r.goal),
+      time: clockOf(r.time), period: false, folderSection: readSection(r.own_values) ?? seriesSection(x), checks, goal: goalOf(r.goal),
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(r.memo, r.own_values, o.from),
     });
   }
   // A series with no repeat on the days (waiting for its 이정표's date, or every counted day past): its rule alone, as its row.
   // One whose 이정표 is gone ('기준 날이 지워졌어요') or not sent (a 4th 이정표) has nothing to count from: it stays home.
+  let left = 0;
   for (const x of series) {
-    if (x.projection_id && shownRepeats.has(x.projection_id)) continue;
-    if (!x.anchor_task_id || !anchorByRow.has(x.anchor_task_id)) continue;
+    if (x.projection_id && (shownRepeats.has(x.projection_id) || stoppedRepeats.has(x.projection_id))) continue;
+    if (!x.anchor_task_id || !anchorByRow.has(x.anchor_task_id)) { left++; continue; }
     const d = x.definition;
     const title = oneLine(d.title, 2000) || '반복';
     const checks = (d.checklist ?? []).map(c => oneLine(c?.title, 2000)).filter(Boolean);
     const o = mineOf(x.id, title, checks, seriesStep(x));
     rows.push({
       key: x.id, task: null, repeat: null, series: x, title, sortKey: '', date: null, due: null,
-      time: clockOf(d.time), period: false, folderSection: readSection(d.own_values), checks, goal: goalOf(d.goal),
+      time: clockOf(d.time), period: false, folderSection: readSection(d.own_values) ?? seriesSection(x), checks, goal: goalOf(d.goal),
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(d.memo, d.own_values, o.from),
     });
   }
+  if (left) issue('series-left');
 
   // Plan / import origin (next14 #2, #4, #5): keeps the plan's own anchor date, anchor name, week spans, and month spans.
   const runOrigin: FolderOrigin | null = !input.origin && run && isTuDate(run.anchor)

@@ -66,6 +66,8 @@ const MobileTimetable = v4Part('MobileTimetable');
 /** 날짜 미정 일정 보관 규칙 10: "다른 기기에서 '시험 날'을 12/15로 정했어요." (that save was refused whole). */
 const seriesRefusedText = (t: { title: string; do_unit: string; do_date: string | null } | undefined) => !t ? '다른 기기에서 먼저 바꾼 날짜를 남겼어요.' :
   t.do_unit !== 'none' && t.do_date ? `다른 기기에서 '${t.title}'${eulReul(t.title)} ${slashDay(t.do_date)}${euroRo(t.do_date)} 정했어요.` : `다른 기기에서 '${t.title}'의 날짜를 먼저 바꿨어요.`;
+/** An older build's 이정표 date save named no series and was refused (Codex r1 FIX 19): set it again by hand. */
+const seriesStaleText = (t: { title: string } | undefined) => t ? `'${t.title}' 날짜를 저장하지 못했어요. 다시 정해 주세요.` : '날짜를 저장하지 못했어요. 다시 정해 주세요.';
 // v1.4 Today parts (M5 + e5 + adds B, gated behind V14_UI).
 const MissedRepeatsBanner = v4Part('MissedRepeatsBanner');
 const DueSoonPastRows = v4Part('DueSoonPastRows');
@@ -705,7 +707,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
-      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='series-refused'?seriesRefusedText(store.getTask(syncNotice.taskId)):syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
+      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='series-refused'?(syncNotice.stale?seriesStaleText(store.getTask(syncNotice.taskId)):seriesRefusedText(store.getTask(syncNotice.taskId))):syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
       {tab==='today' && preview && past && <PastDays store={store} repeatDays={pastRepeats?.days} tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}

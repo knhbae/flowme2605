@@ -69,29 +69,6 @@ function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
   }
   return false;
 }
-/**
- * 날짜 미정 일정 보관 (SQL tu_flow_publish_v2): 가져오기 되돌리기 takes the import's series along (origin.import_id), with each
- * repeat placed from one that is no item of the import and holds no record; 다시 살리기 brings back what that undo took.
- */
-function flowSeriesUndo(a:Account,importId:string,undo:boolean,seq:number,stamp:string){
-  const batch='flow-undo-'+importId,items=new Set(a.flowImports?.find(i=>i.id===importId)?.items.map(m=>m.id));
-  const held=(id:string)=>[...a.s3.entries()].some(([k,r])=>!(r as Live).deleted_at&&(k.startsWith('occurrence:')&&(r as {repeat_id:string}).repeat_id===id||
-    (k.startsWith('recordNote:')||k.startsWith('timeBlock:'))&&(r as {target_type:string}).target_type==='repeat'&&(r as {target_id:string}).target_id===id));
-  for(const [k,row] of [...a.s3]){
-    if(!k.startsWith('anchorSeries:'))continue;
-    const s=row as TuAnchorSeries;
-    if((s.origin as {import_id?:unknown}|null)?.import_id!==importId)continue;
-    const pk=s.projection_id?s3Key('repeat',s.projection_id):null,pr=pk?a.s3.get(pk) as Stage3Tables['repeat']|undefined:undefined;
-    if(undo){
-      if(s.deleted_at)continue;
-      a.s3.set(k,{...s,deleted_at:stamp,delete_batch:batch,seq,updated_at:stamp});
-      if(pk&&pr&&!pr.deleted_at&&!items.has(pr.id)&&!held(pr.id))a.s3.set(pk,{...pr,deleted_at:stamp,delete_batch:batch,seq,updated_at:stamp});
-    }else if(s.delete_batch===batch){
-      a.s3.set(k,{...s,deleted_at:null,delete_batch:null,seq,updated_at:stamp});
-      if(pk&&pr&&pr.delete_batch===batch)a.s3.set(pk,{...pr,deleted_at:null,delete_batch:null,seq,updated_at:stamp});
-    }
-  }
-}
 function purgeExpired(a:Account,now:number){
   const expiry=now-30*86400000;
   const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&Date.parse(r.deleted_at)<expiry;
@@ -140,6 +117,8 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getTimeBlocks:function*(id){for(const [k,row] of a.s3)if(k.startsWith('timeBlock:') && 'start_min' in row && row.target_id===id)yield row;},
       hasRepeatRecords:id=>[...a.s3.values()].some(r=>'deleted_at' in r && !r.deleted_at &&
         ('repeat_id' in r ? r.repeat_id===id : 'target_type' in r && r.target_type==='repeat' && r.target_id===id)),
+      liveSeriesCount:()=>[...a.s3].filter(([k,r])=>k.startsWith('anchorSeries:')&&!(r as Live).deleted_at).length,
+      seriesDone:ids=>[...a.s3.values()].filter(r=>'repeat_id' in r&&!r.deleted_at&&ids.includes(r.repeat_id)&&(r.status==='done'||r.status==='skipped')).length,
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
       getLastRecord:(id,day)=>{let best;for(const r of a.records.values())if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
@@ -247,8 +226,11 @@ export class TuMemoryBackend {
     const a=this.accounts.get(owner),head=this.migrationHead(owner),r=a?changes(a,-1):null;
     const imported=new Set(a?.flowImports?.map(i=>i.flow_ref.flow?.flowId).filter(Boolean));
     const repeatableFlows=[...imported].filter(id=>this.publishedFlow(id));
+    // As flowme_tu_flow_read_v2 (20261207130000): the account's series, and the tasks and repeats a live record note or time
+    // block is written on (가져오기 되돌리기 keeps them, Codex r1 FIX 1).
+    const holders=[...new Set([...(r?.recordNotes??[]),...(r?.timeBlocks??[])].filter(x=>!x.deleted_at).map(x=>x.target_id))].sort();
     return {...blankRows(),state:head.state,epoch:head.epoch,cursor:head.seq,repeatableFlows,dayMemos:r?.dayMemos??[],dayRecords:r?.dayRecords??[],tasks:r?.tasks??[],folders:r?.folders??[],repeats:r?.repeats??[],
-      occurrences:r?.occurrences??[],heads:a?.flowHeads??[],versions:a?.flowVersions??[],imports:a?.flowImports??[]};
+      occurrences:r?.occurrences??[],heads:a?.flowHeads??[],versions:a?.flowVersions??[],imports:a?.flowImports??[],anchorSeries:r?.anchorSeries??[],recordHolders:holders};
   }
   publishedFlow(id:string,version?:string|null){
     for(const a of this.accounts.values()){
@@ -283,7 +265,6 @@ export class TuMemoryBackend {
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
     for(const r of p.rows.anchorSeries??[])draft.s3.set(s3Key('anchorSeries',r.id),r);
-    if((kind==='import.undo'||kind==='import.restore')&&p.outcome.importId)flowSeriesUndo(draft,p.outcome.importId,kind==='import.undo',p.to,stamp);
     for(const r of p.rows.occurrences){const k=s3Key('occurrence',r.repeat_id+'|'+r.day);draft.s3.set(k,withOccurrenceRecordVersion(draft.s3.get(k) as never,r as never));}
     draft.seq=p.to;draft.updatedAt=stamp;
     draft.flowReceipts=new Map(a.flowReceipts).set(id,{hash,outcome:p.outcome});

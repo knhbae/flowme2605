@@ -32,15 +32,31 @@ test('묶음 A: every v1 function stays as it is; the v2 copies match the v1 bod
   assert.ok(!made.has('flowme_private.tu_account_clear_v1'));
   assert.match(migration, /old_text constant text:=\$q\$'tu_time_blocks_v1'\$q\$;/);
   assert.match(migration, /new_text constant text:=\$q\$'tu_time_blocks_v1','tu_anchor_series_v1'\$q\$;/);
-  assert.match(migration, /2d59b4fad4cf3330c85e4b3e1646c485','dc133fcfb20ccf9932efb49178136188'/);
+  assert.match(migration, /expected 2d59b4fad4cf3330c85e4b3e1646c485 or dc133fcfb20ccf9932efb49178136188 got %/);
   // Each new function's md5 in the verify file follows its body.
   for (const [name, body] of made) {
     if (name.startsWith('public.')) continue;
     assert.ok(verify.includes(`'${md5(body)}')`), name + ' md5 in verify');
   }
   assert.deepEqual([...made.keys()].sort(), ['flowme_private.tu_anchor_series_op_v1', 'flowme_private.tu_apply_v2', 'flowme_private.tu_backup_document_v2',
-    'flowme_private.tu_backup_v2', 'flowme_private.tu_flow_publish_v2', 'flowme_private.tu_operation_internal_v2', 'flowme_private.tu_page_internal_v2',
-    'flowme_private.tu_pull_v2', 'public.flowme_tu_apply_v2', 'public.flowme_tu_backup_v2', 'public.flowme_tu_flow_publish_v2', 'public.flowme_tu_pull_v2']);
+    'flowme_private.tu_backup_v2', 'flowme_private.tu_flow_publish_v2', 'flowme_private.tu_flow_read_v2', 'flowme_private.tu_operation_internal_v2',
+    'flowme_private.tu_page_internal_v2', 'flowme_private.tu_pull_v2', 'public.flowme_tu_apply_v2', 'public.flowme_tu_backup_v2',
+    'public.flowme_tu_flow_publish_v2', 'public.flowme_tu_flow_read_v2', 'public.flowme_tu_pull_v2']);
+});
+
+test('Codex r1 FIX 10: the guard stops when a v1 function it pins is missing (no silent pass on a null md5)', () => {
+  const guard = migration.slice(0, migration.indexOf('create table if not exists flowme_private.tu_anchor_series_v1'));
+  assert.match(guard, /if r\.base_md5 is not null and got is distinct from r\.base_md5/);
+  assert.doesNotMatch(guard, /got is null then continue/);
+  // A pinned base with no function: got is null, distinct from the pinned md5, so BASE_CHANGED.
+  for (const name of ['tu_apply_v1', 'tu_pull_v1', 'tu_page_internal_v1', 'tu_backup_document_v1', 'tu_backup_v1', 'tu_flow_publish_v1', 'tu_flow_read_v1'])
+    assert.match(guard, new RegExp(`\\('${name}\\([a-z,]*\\)','[0-9a-f]{32}',null::text\\)`), name + ' is pinned in the guard');
+});
+
+test('Codex r1 FIX 9 + alarm re-review: tu_account_clear_v1 goes base 2d59b4fa -> 645453af, alarm dc133fcf -> cc4eb79b, and back the same way', () => {
+  assert.match(migration, /want:=case got when '2d59b4fad4cf3330c85e4b3e1646c485' then '645453af51ad52c144485fba3aa76e07' when 'dc133fcfb20ccf9932efb49178136188' then 'cc4eb79b093e8570ee0561474e17771d' end;/);
+  assert.match(rollback, /want:=case got when '645453af51ad52c144485fba3aa76e07' then '2d59b4fad4cf3330c85e4b3e1646c485' when 'cc4eb79b093e8570ee0561474e17771d' then 'dc133fcfb20ccf9932efb49178136188' end;/);
+  for (const sql of [migration, rollback]) assert.match(sql, /if got is distinct from want then\n\s+raise exception 'AFTER_MISMATCH tu_account_clear_v1\(\) expected % got %',want,got;/);
 });
 
 test('묶음 A: the table, the wire row and the backup columns are one shape', () => {
@@ -61,7 +77,22 @@ test('묶음 A: apply refuses an 이정표 date save without its series (규칙 
   assert.match(apply, /if series_unknown then raise exception using errcode='TU001',message='exists'; end if;\n    exception when others then/);
   assert.match(apply, /tu_operation_internal_v2\(op,/);
   assert.match(apply, /tu_page_internal_v2\(/);
-  assert.match(made.get('flowme_private.tu_flow_publish_v2')!, /undo_batch:='flow-undo-'\|\|import_key;/);
-  assert.match(rollback, /if exists\(select 1 from flowme_private\.tu_anchor_series_v1\) then/);
-  assert.doesNotMatch(rollback, /create (or replace )?function|tu_(apply|pull|page_internal|backup|backup_document|flow_publish|account_clear)_v1\(/);
+  // Codex r1 FIX 1: the series plan of an import undo is made by the app (flow-import editImport, which reads recordHolders
+  // and occurrences through tu_flow_read_v2); publish v2 only writes the rows it is given.
+  const publish = made.get('flowme_private.tu_flow_publish_v2')!;
+  assert.match(publish, /jsonb_populate_recordset\(null::flowme_private\.tu_anchor_series_v1,coalesce\(data_rows->'anchorSeries','\[\]'::jsonb\)\)/);
+  assert.doesNotMatch(publish, /undo_batch:=/);
+  assert.match(made.get('flowme_private.tu_flow_read_v2')!, /'recordHolders',/);
+  // Codex r1 FIX 8 + alarm re-review r2 item 6: the row check runs before anything changes, under an ACCESS EXCLUSIVE lock
+  // held to commit, and the drop counts again and refuses with any row.
+  const hold = rollback.indexOf('lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;');
+  assert.ok(hold > 0 && hold < rollback.indexOf('$clear_back$') && hold < rollback.indexOf('drop function'), 'lock and count first');
+  assert.ok(rollback.indexOf('select count(*) into n from flowme_private.tu_anchor_series_v1;') > hold);
+  assert.match(rollback, /set local lock_timeout='2s';/);
+  assert.match(rollback, /if n>0 then raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed',n; end if;\n\s+drop table flowme_private\.tu_anchor_series_v1;/);
+  assert.doesNotMatch(rollback, /drop table if exists/);
+  assert.match(rollback, /^begin;$/m);
+  assert.match(rollback, /^commit;$/m);
+  // No v1 function is redefined; tu_account_clear_v1 changes only by its allowlist text (pg_get_functiondef, checked md5).
+  assert.doesNotMatch(rollback, /create (or replace )?function|tu_(apply|pull|page_internal|backup|backup_document|flow_publish)_v1\(/);
 });

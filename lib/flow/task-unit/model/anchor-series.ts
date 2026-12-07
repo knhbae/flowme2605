@@ -57,6 +57,8 @@ export const SERIES_ID = new RegExp('^series-' + UUID + '$');
 export const isSeriesOp = (op: { kind: string }): op is TuSeriesOp => op.kind.startsWith('series.');
 /** The repeat.delete batch of a projection the rule takes away: never listed in the trash (compute/trash showDeletedRepeat). */
 export const SERIES_BATCH_PREFIX = 'series-redo:';
+/** FLOW-A2-SPEC 2-1 규칙 12: the 5,000 repeats an account may hold are counted by rule rows (a series and its repeat once). */
+export const SERIES_LIMIT = 5000;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export const seriesDraftOf = (r: TuAnchorSeries): TuAnchorSeriesDraft => ({
@@ -105,6 +107,11 @@ export function anchorSeriesDecision(op: TuSeriesOp, mark: TuMark, stamp: string
   if (r.projection_id) { const p = ctx.getS3?.('repeat', r.projection_id); if (!p || p.deleted_at) return { result: 'rejected', reason: 'missing' }; }
   const dropped = prior?.projection_id && prior.projection_id !== r.projection_id ? ctx.getS3?.('repeat', prior.projection_id) : undefined;
   if (dropped?.deleted_at && ctx.hasRepeatRecords?.(dropped.id)) return { result: 'rejected', reason: 'exists' };
+  // Codex r1 FIX 7: placed again with the rounds done or skipped the writer counted (ext.done); another device's since → 'exists'.
+  if (prior && prior.projection_id !== r.projection_id && typeof r.ext.done === 'number' && ctx.seriesDone &&
+    ctx.seriesDone([...new Set([...seriesPast(r), ...(prior.projection_id ? [prior.projection_id] : [])])]) !== r.ext.done) return { result: 'rejected', reason: 'exists' };
+  // 규칙 12 (Codex r1 FIX 17): 5,000 live series rows an account.
+  if (!prior && (ctx.liveSeriesCount?.() ?? 0) >= SERIES_LIMIT) return { result: 'rejected', reason: 'limit' };
   if (prior && same(seriesDraftOf(prior), r)) return { result: 'noop' };
   return write({ ...r, id: op.id, ...touch, created_at: prior?.created_at ?? stamp, deleted_at: null, delete_batch: null });
 }
@@ -118,7 +125,9 @@ export function anchorSeriesInverse(op: TuSeriesOp, prior: TuAnchorSeries | unde
   const head = { id: op.id, at: now, opId: newOpId() };
   if (op.kind === 'series.put') {
     if (!prior || prior.deleted_at) return { ...head, kind: 'series.delete', base: 0, deleteBatch: 'undo:' + op.opId };
-    return { ...head, kind: 'series.put', base: prior.seq, row: seriesDraftOf(prior) };
+    // The count an earlier placement read (ext.done) is no claim about the rounds now: the undo goes without it.
+    const { done: _done, ...ext } = prior.ext;
+    return { ...head, kind: 'series.put', base: prior.seq, row: { ...seriesDraftOf(prior), ext } };
   }
   if (!prior) return undefined;
   if (op.kind === 'series.delete') return prior.deleted_at ? undefined : { ...head, kind: 'series.restore', deleteBatch: op.deleteBatch };

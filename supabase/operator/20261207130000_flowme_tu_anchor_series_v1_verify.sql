@@ -11,14 +11,16 @@ begin
       ('tu_backup_document_v1()','9c9a0dd1fae9db38acb3f063e2a695dc'),
       ('tu_backup_v1()','a4d3d84c0734084b7fa613c372de6253'),
       ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6'),
-      ('tu_anchor_series_op_v1(jsonb,jsonb)','8b413380a487a085740a1a2eac9d7aea'),
-      ('tu_operation_internal_v2(jsonb,jsonb)','cd4b6fba8925a55a032cf78c0538e0f6'),
+      ('tu_flow_read_v1(text,text,text)','fa9c54001ed84d601da0a6d818568b5e'),
+      ('tu_anchor_series_op_v1(jsonb,jsonb)','12d2586a597a73ab9f76882accfc1462'),
+      ('tu_operation_internal_v2(jsonb,jsonb)','e68e00f96216ae023ede1a41fca468d0'),
       ('tu_page_internal_v2(bigint,bigint,integer,boolean)','cb64ad2763a201d3b2f8ba7824e54f60'),
       ('tu_pull_v2(bigint,integer)','e2a802e19aee451b12a6b5f703aa8e11'),
       ('tu_apply_v2(text,text)','b798c3baf087775102f69d4ed8f6854b'),
       ('tu_backup_document_v2()','a6f5302911f1dbdfbd33b648da08ed01'),
       ('tu_backup_v2()','986a2808cd9124228b91f440e0673b3a'),
-      ('tu_flow_publish_v2(text,text)','2a7657418087b6a9f202efedacdf4dca')
+      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b'),
+      ('tu_flow_read_v2(text,text,text)','31633932820d8286d55fa4e1dd5b0689')
     ) v(signature,want) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
     if got is distinct from r.want then
@@ -29,7 +31,8 @@ begin
       ('flowme_tu_pull_v2(bigint,integer)','cad44c80a82fb0bb3776c520de635e87'),
       ('flowme_tu_apply_v2(text,text)','43ae2e14b28cdb07d3391675a6130d8f'),
       ('flowme_tu_backup_v2()','24ac286936a8a729e434f19a22add456'),
-      ('flowme_tu_flow_publish_v2(text,text)','686b2225eb84315c972e5e859b834df4')
+      ('flowme_tu_flow_publish_v2(text,text)','686b2225eb84315c972e5e859b834df4'),
+      ('flowme_tu_flow_read_v2(text,text,text)','c904f9f0f602ef5f7ac2365bd871ffe9')
     ) v(signature,want) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('public.'||r.signature);
     if got is distinct from r.want then
@@ -59,20 +62,24 @@ begin
           or has_function_privilege(actor.role_name,'flowme_private.tu_apply_v2(text,text)','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_backup_v2()','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_flow_publish_v2(text,text)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_flow_read_v2(text,text,text)','execute')
           or has_function_privilege(actor.role_name,'public.flowme_tu_pull_v2(bigint,integer)','execute')
           or has_function_privilege(actor.role_name,'public.flowme_tu_apply_v2(text,text)','execute')
           or has_function_privilege(actor.role_name,'public.flowme_tu_backup_v2()','execute')
-          or has_function_privilege(actor.role_name,'public.flowme_tu_flow_publish_v2(text,text)','execute')) then
+          or has_function_privilege(actor.role_name,'public.flowme_tu_flow_publish_v2(text,text)','execute')
+          or has_function_privilege(actor.role_name,'public.flowme_tu_flow_read_v2(text,text,text)','execute')) then
     raise exception 'ANCHOR_SERIES_ACL_CHANGED entry';
   end if;
   if not (has_function_privilege('authenticated','flowme_private.tu_pull_v2(bigint,integer)','execute')
       and has_function_privilege('authenticated','flowme_private.tu_apply_v2(text,text)','execute')
       and has_function_privilege('authenticated','flowme_private.tu_backup_v2()','execute')
       and has_function_privilege('authenticated','flowme_private.tu_flow_publish_v2(text,text)','execute')
+      and has_function_privilege('authenticated','flowme_private.tu_flow_read_v2(text,text,text)','execute')
       and has_function_privilege('authenticated','public.flowme_tu_pull_v2(bigint,integer)','execute')
       and has_function_privilege('authenticated','public.flowme_tu_apply_v2(text,text)','execute')
       and has_function_privilege('authenticated','public.flowme_tu_backup_v2()','execute')
-      and has_function_privilege('authenticated','public.flowme_tu_flow_publish_v2(text,text)','execute')) then
+      and has_function_privilege('authenticated','public.flowme_tu_flow_publish_v2(text,text)','execute')
+      and has_function_privilege('authenticated','public.flowme_tu_flow_read_v2(text,text,text)','execute')) then
     raise exception 'ANCHOR_SERIES_ACL_MISSING authenticated';
   end if;
   if not (select c.relrowsecurity from pg_class c where c.oid='flowme_private.tu_anchor_series_v1'::regclass) then

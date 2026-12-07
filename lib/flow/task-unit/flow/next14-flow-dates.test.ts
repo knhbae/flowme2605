@@ -73,7 +73,7 @@ function makeBackend() {
   return { db, apply };
 }
 
-function importV14(db: TuMemoryBackend, draft: FlowDraftV14, choice: TakeChoiceV14, folderName: string, today = TODAY) {
+function importV14(db: TuMemoryBackend, draft: FlowDraftV14, choice: TakeChoiceV14, folderName: string, today = TODAY, series = false) {
   const pub: FlowPublicV14 = {
     ...draft,
     flowId: 'flow-00000000-0000-4000-8000-00000000014b',
@@ -83,7 +83,7 @@ function importV14(db: TuMemoryBackend, draft: FlowDraftV14, choice: TakeChoiceV
   };
   const s = db.flowSnapshot(OWNER);
   const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
-  createImport(s, p, pub as unknown as FlowPublic, { choice, folderName, today }, new Date(STAMP).toISOString());
+  createImport(s, p, pub as unknown as FlowPublic, { choice, folderName, today }, new Date(STAMP).toISOString(), undefined, series);
   return p;
 }
 
@@ -371,20 +371,24 @@ test('next14 r2: #6 removed — F8 matches production next14a (no startFromAncho
   assert.equal('waitingRepeats' in put, false);
   apply(put.ops);
 
-  const impUnsetExam = importV14(db, draft, v14Choice, 'F8 시험미정', TODAY);
+  // 날짜 미정 일정 보관 (Codex item6 r1 FIX 5): series writes closed, the repeats counted from the unset 시험일 are refused,
+  // not stored as dateless one-off tasks as 7d3559a7 did; open, they wait as series and every other step lands as before.
+  assert.throws(() => importV14(db, draft, v14Choice, 'F8 시험미정', TODAY), /series-off/);
+  const impUnsetExam = importV14(db, draft, v14Choice, 'F8 시험미정', TODAY, true);
   const regTask = impUnsetExam.rows.tasks.find(t => t.title === '전입신고')!;
   const moveMs = impUnsetExam.rows.tasks.find(t => t.title === '이삿날')!;
   const tripTask = impUnsetExam.rows.tasks.find(t => t.title === '환전하기')!;
-  const theoryTask = impUnsetExam.rows.tasks.find(t => t.title === '이론 정리')!;
-  const examTask = impUnsetExam.rows.tasks.find(t => t.title === '기출 풀이')!;
   assert.deepEqual([regTask.do_unit, regTask.do_date, regTask.due_date], ['day', TODAY, '2027-01-07']);
   assert.equal(savedValues(regTask).base ?? null, null);
   assert.deepEqual(savedValues(regTask).due_base, { id: moveMs.id, gap: { months: 0, days: 14 } });
   assert.equal(tripTask.do_date, '2026-12-04');
-  // Unset exam milestone -> repeats land as dateless tasks with no base link, 0 repeats (7d3559a7)
+  // Unset exam milestone -> no repeat yet; 이론 정리 and 기출 풀이 wait as series on the dateless 시험일 (not as tasks).
   assert.equal(impUnsetExam.rows.repeats.length, 0);
-  assert.deepEqual([theoryTask.do_unit, theoryTask.do_date, savedValues(theoryTask).base ?? null], ['none', null, null]);
-  assert.deepEqual([examTask.do_unit, examTask.do_date, savedValues(examTask).base ?? null], ['none', null, null]);
+  assert.deepEqual(impUnsetExam.rows.tasks.filter(t => t.title === '이론 정리' || t.title === '기출 풀이'), []);
+  const examMs = impUnsetExam.rows.tasks.find(t => t.title === '시험일')!;
+  assert.deepEqual([examMs.do_unit, examMs.do_date], ['none', null]);
+  assert.deepEqual((impUnsetExam.rows.anchorSeries ?? []).map(x => [x.definition.title, x.anchor_task_id, x.projection_id]).sort(),
+    [['기출 풀이', examMs.id, null], ['이론 정리', examMs.id, null]]);
 
   // Moving 이삿날 shifts 전입신고's due_date only (do_date stays on import day)
   const changes = linkedDateChanges(rowsById(impUnsetExam.rows.tasks), new Map([[moveMs.id, '2026-12-31']]));

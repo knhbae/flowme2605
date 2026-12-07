@@ -12,6 +12,7 @@ import { isTuDate } from '../compute/dates';
 import { normalizedFolderTitle } from '../model/folders';
 import { newFolderId, newOpId, newRepeatId, newSeriesId, newTaskId } from '../model/ids';
 import { nextOccurrence } from '../repeat/engine';
+import { SERIES_LIMIT, type TuAnchorSeries } from '../model/anchor-series';
 import { validDraftV14 } from '../server/flow-wire';
 import { checkCommand } from '../actions/commands';
 import { PlanPutError, type PlanPutResult } from './plan-ops';
@@ -21,7 +22,9 @@ import type { FlowDraftV14, TakeChoiceV14 } from './types';
 export type PutV14 = { draft: FlowDraftV14; choice: TakeChoiceV14; folderName: string; today: string };
 /** affected: the steps taken; milestones: the 이정표 tasks made; placed: the steps that show up (a task, or a repeat with a day). */
 export type PutV14Result = PlanPutResult & { milestones: number };
-type Current = { folders: readonly TuFolder[]; tasks: readonly TuTask[]; repeats: readonly TuRepeat[] };
+type Current = { folders: readonly TuFolder[]; tasks: readonly TuTask[]; repeats: readonly TuRepeat[];
+  /** 날짜 미정 일정 보관: a series counts once with its repeat (규칙 12, Codex r1 FIX 17); one waiting counts alone. */
+  series?: readonly Pick<TuAnchorSeries, 'deleted_at' | 'projection_id'>[] };
 type Ids = { folder: () => string; task: () => string; repeat: () => string; op: () => string; series?: () => string };
 const defaultIds: Ids = { folder: newFolderId, task: newTaskId, repeat: newRepeatId, op: newOpId, series: newSeriesId };
 // Same keys as createImport and plan-ops: folders after the existing ones, rows in take order.
@@ -45,12 +48,12 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
   const ops: TuOp[] = [{ ...head(folderId), kind: 'folder.put', row: { title: name, sort_key: rank(current.folders.length) } }];
   const rowIds = new Map(take.rows.map(row => [row.ref, row.kind === 'repeat' ? ids.repeat() : row.kind === 'series' ? (ids.series ?? newSeriesId)() : ids.task()]));
   const idOf = (ref: string) => { const id = rowIds.get(ref); if (!id) throw new PlanPutError('invalid'); return id; };
-  let tasks = 0, repeats = 0, placed = 0;
+  let tasks = 0, repeats = 0, placed = 0, waiting = 0;
   for (const row of take.rows) {
     const id = idOf(row.ref);
     if (row.kind === 'series') {
       ops.push({ ...head(id), kind: 'series.put', base: 0, row: seriesDraftOf(row, folderId, idOf, null) });
-      if (!row.projectionRef) placed++;
+      if (!row.projectionRef) { placed++; waiting++; }
       continue;
     }
     if (row.kind === 'repeat') {
@@ -73,7 +76,8 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
     if (own) ops.push({ ...head(id), kind: 'task.set', group: 'extra', base: 0, value: { own_values: own as TuTask['own_values'] } } as TuOp);
     if (row.done) ops.push({ ...head(id), kind: 'task.set', group: 'done', base: 0, value: { status: 'done', percent: 100, done_on: row.done_on ?? r.today } });
   }
-  if (current.tasks.length + tasks > 50000 || current.repeats.length + repeats > 5000) throw new PlanPutError('limit');
+  const ruleRows = current.repeats.length + (current.series ?? []).filter(s => !s.deleted_at && !s.projection_id).length;
+  if (current.tasks.length + tasks > 50000 || ruleRows + repeats + waiting > SERIES_LIMIT) throw new PlanPutError('limit');
   // One command or none (Codex next1 r1 FIX 1): past TU_COMMAND_OPS operations or the batch size, the store would split the
   // command and its one 되돌리기 would take back only a part. Refused before anything is written; never split.
   try { checkCommand(ops); } catch { throw new PlanPutError('too-big'); }

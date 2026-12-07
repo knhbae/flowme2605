@@ -1034,8 +1034,11 @@ export function FolderV2Detail({
     const at = Date.now();
     const deleteBatch = newBatchId();
     const ops: TuOp[] = [];
+    // 규칙 8 (Codex r1 FIX 15): an 이정표 a 날짜 미정 series waits on, deleted with no date, keeps its followers' links, so
+    // 날짜 정하기 dates them again with it.
+    const waits = !delPlan.milestone.do_date && getSeries().some(sr => !sr.deleted_at && sr.anchor_task_id === milestoneId);
     // §12: detach direct followers — pin their current date (or undated + 'no-base' check if milestone had no date).
-    for (const dep of delPlan.directDependents) {
+    for (const dep of waits ? [] : delPlan.directDependents) {
       const existingChecks = readTaskChecks(dep.task.own_values);
       const nextChecks = dep.addNoBaseCheck
         ? ([...new Set([...existingChecks, 'no-base'])] as typeof existingChecks)
@@ -1143,6 +1146,11 @@ export function FolderV2Detail({
     }
     for (const r of plan.openFlowRepeats) {
       ops.push({ kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
+    }
+    // 날짜를 기다리는 반복 of this section go with its Flow repeats (Codex r1 FIX 16).
+    for (const sr of getSeries()) {
+      if (sr.deleted_at || sr.projection_id || sr.folder_id !== folder.id || sr.ext.section !== sectionKey) continue;
+      ops.push({ kind: 'series.delete', id: sr.id, opId: newOpId(), at, base: sr.seq, deleteBatch });
     }
 
     // 4. Handle user-added open tasks

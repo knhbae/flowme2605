@@ -36,6 +36,7 @@ const copied = {
   tu_backup_document_v1: 'tu_backup_document_v1()',
   tu_backup_v1: 'tu_backup_v1()',
   tu_flow_publish_v1: 'tu_flow_publish_v1(text,text)',
+  tu_flow_read_v1: 'tu_flow_read_v1(text,text,text)',
 };
 const bases = Object.entries(copied).map(([name, signature]) => ({ name, signature, file: def('flowme_private.' + name).file, md5: md5(def('flowme_private.' + name).body) }));
 
@@ -104,45 +105,26 @@ const backupV2 = copy('tu_backup_v1', 'tu_backup_v2', body => replaceOnce(body,
 
 const SERIES_COLS = 'id,folder_id,anchor_task_id,anchor_title,start_unit,start_offset,end_count,until_offset,definition,projection_id,origin,ext,seq,at_ms,device_id,created_at,updated_at,deleted_at,delete_batch';
 const SERIES_SET = SERIES_COLS.split(',').filter(c => c !== 'id' && c !== 'created_at').map(c => `${c}=excluded.${c}`).join(',');
-const publishV2 = copy('tu_flow_publish_v1', 'tu_flow_publish_v2', body => {
-  let b = replaceOnce(body, ' key_flow text; key_ver text; next_seq bigint;\n', ' key_flow text; key_ver text; next_seq bigint; undo_batch text; import_key text;\n', 'publish declare');
-  b = replaceOnce(b, ` update flowme_private.tu_accounts_v1 a set seq=next_seq,updated_at=statement_timestamp() where a.owner_id=actor;
-`, ` -- 20261207130000 (날짜 미정 일정 보관): the series an import keeps (a v1.4 repeat counted from an 이정표, server/flow-import.ts).
+const publishV2 = copy('tu_flow_publish_v1', 'tu_flow_publish_v2', body => replaceOnce(body,
+  ` update flowme_private.tu_accounts_v1 a set seq=next_seq,updated_at=statement_timestamp() where a.owner_id=actor;
+`, ` -- 20261207130000 (날짜 미정 일정 보관): the series rows of the plan, as its other rows: an import's new series, and the ones
+ -- 가져오기 되돌리기 / 다시 살리기 take along (server/flow-import.ts editImport plans them from tu_flow_read_v2's rows; the
+ -- account seq check above refuses a plan read before another write, so no record written since is missed).
  insert into flowme_private.tu_anchor_series_v1(owner_id,${SERIES_COLS})
   select actor,${SERIES_COLS.split(',').map(c => 'r.' + c).join(',')}
   from jsonb_populate_recordset(null::flowme_private.tu_anchor_series_v1,coalesce(data_rows->'anchorSeries','[]'::jsonb)) r
   on conflict(owner_id,id) do update set ${SERIES_SET};
- -- 가져오기 되돌리기 takes the import's series along (origin.import_id), with the repeat each one shows when that repeat is
- -- no item of the import (the plan above deletes those) and holds no record (a round's done, skip, memo, record note or
- -- time block); 다시 살리기 brings back what that undo took. Mirrors flowSeriesUndo in server/memory-backend.ts.
- import_key:=p#>>'{outcome,importId}';
- if c->>'kind' in ('import.undo','import.restore') and import_key is not null then
-  undo_batch:='flow-undo-'||import_key;
-  if c->>'kind'='import.undo' then
-   update flowme_private.tu_repeats_v1 r set deleted_at=statement_timestamp(),delete_batch=undo_batch,seq=next_seq,updated_at=statement_timestamp()
-    from flowme_private.tu_anchor_series_v1 s
-    where s.owner_id=actor and s.deleted_at is null and s.origin->>'import_id'=import_key
-      and r.owner_id=actor and r.id=s.projection_id and r.deleted_at is null
-      and not exists(select 1 from flowme_private.tu_flow_imports_v1 i cross join lateral jsonb_array_elements(case when jsonb_typeof(i.items)='array' then i.items else '[]'::jsonb end) m(item)
-        where i.owner_id=actor and i.id=import_key and m.item->>'id'=r.id)
-      and not exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=r.id and o.deleted_at is null)
-      and not exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=r.id and n.deleted_at is null)
-      and not exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=r.id and k.deleted_at is null);
-   update flowme_private.tu_anchor_series_v1 s set deleted_at=statement_timestamp(),delete_batch=undo_batch,seq=next_seq,updated_at=statement_timestamp()
-    where s.owner_id=actor and s.deleted_at is null and s.origin->>'import_id'=import_key;
-  else
-   update flowme_private.tu_repeats_v1 r set deleted_at=null,delete_batch=null,seq=next_seq,updated_at=statement_timestamp()
-    from flowme_private.tu_anchor_series_v1 s
-    where s.owner_id=actor and s.delete_batch=undo_batch and s.origin->>'import_id'=import_key
-      and r.owner_id=actor and r.id=s.projection_id and r.delete_batch=undo_batch;
-   update flowme_private.tu_anchor_series_v1 s set deleted_at=null,delete_batch=null,seq=next_seq,updated_at=statement_timestamp()
-    where s.owner_id=actor and s.delete_batch=undo_batch and s.origin->>'import_id'=import_key;
-  end if;
- end if;
  update flowme_private.tu_accounts_v1 a set seq=next_seq,updated_at=statement_timestamp() where a.owner_id=actor;
-`, 'publish series');
-  return b;
-});
+`, 'publish series'));
+
+// Codex r1 FIX 1 · 5 · 17 · 18: the Flow read the plan is made from carries the account's series rows and the ids of the
+// tasks and repeats that hold a live record note or time block, so 가져오기 되돌리기 keeps those (server/flow-import.ts).
+const readV2 = copy('tu_flow_read_v1', 'tu_flow_read_v2', body => replaceOnce(body,
+  `from flowme_private.tu_day_records_v1 r where r.owner_id=actor),'[]'::jsonb)) into snapshot;`,
+  `from flowme_private.tu_day_records_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'anchorSeries',coalesce((select jsonb_agg(${SERIES_SQL_ROW} order by x.seq,x.id collate pg_catalog."C") from flowme_private.tu_anchor_series_v1 x where x.owner_id=actor),'[]'::jsonb),
+  'recordHolders',coalesce((select jsonb_agg(h.id order by h.id collate pg_catalog."C") from (select n.target_id as id from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.deleted_at is null
+    union select k.target_id from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.deleted_at is null) h),'[]'::jsonb)) into snapshot;`, 'read rows'));
 
 // ---- New: the series op and the operation dispatcher in front of tu_operation_internal_v1.
 const intCheck = (x, lo, hi) => `(case when jsonb_typeof(${x})='number' and (${x})::text ~ '^-?[0-9]{1,7}$' then ((${x})::text)::integer between ${lo} and ${hi} else false end)`;
@@ -236,6 +218,19 @@ begin
        or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=prior.projection_id and k.deleted_at is null)) then
     raise exception using errcode='TU001',message='exists';
   end if;
+  -- Codex r1 FIX 7: a put that places the series again carries ext.done, the rounds done or skipped on its repeats as the
+  -- writer counted them (its count left is end_count minus those). Another device's done or skip since: the command fails
+  -- whole, as for a newer series row (규칙 10).
+  if had_prior and prior.projection_id is distinct from n_projection and (r->'ext') ? 'done'
+     and (r#>>'{ext,done}') is distinct from (select pg_catalog.count(*)::text from flowme_private.tu_occurrences_v1 o
+       where o.owner_id=actor and o.deleted_at is null and o.status in ('done','skipped')
+         and (o.repeat_id=prior.projection_id or o.repeat_id in (select pg_catalog.jsonb_array_elements_text(case when pg_catalog.jsonb_typeof(r#>'{ext,past}')='array' then r#>'{ext,past}' else '[]'::jsonb end)))) then
+    raise exception using errcode='TU001',message='exists';
+  end if;
+  -- Codex r1 FIX 17 (FLOW-A2-SPEC 2-1 규칙 12): at most 5,000 live series rows an account.
+  if not had_prior and (select pg_catalog.count(*) from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at is null)>=5000 then
+    raise exception using errcode='TU001',message='limit';
+  end if;
   if had_prior and prior.folder_id is not distinct from n_folder and prior.anchor_task_id is not distinct from n_anchor
      and prior.anchor_title=r->>'anchor_title' and prior.start_unit=r->>'start_unit' and prior.start_offset=(r->>'start_offset')::integer
      and prior.end_count is not distinct from n_count and prior.until_offset is not distinct from n_until and prior.definition=r->'definition'
@@ -257,12 +252,34 @@ const OP_SQL = `create or replace function flowme_private.tu_anchor_series_op_v1
 returns jsonb language plpgsql volatile security invoker set search_path=''
 as $series$${OP_BODY}$series$;`;
 const DISPATCH_BODY = `
+declare actor uuid:=auth.uid(); outcome jsonb;
 begin
   -- 20261207130000: series.* go to tu_anchor_series_op_v1; every other op to tu_operation_internal_v1 as before.
   if op->>'kind' in ('series.put','series.delete','series.restore') then
     return flowme_private.tu_anchor_series_op_v1(op,mark);
   end if;
-  return flowme_private.tu_operation_internal_v1(op,mark);
+  -- Codex r1 FIX 1: an undo never takes away a repeat its command made while that repeat holds a record (a round row, a
+  -- record note or a time block, from any device): nothing changes (kept-other; in a command with other ops the whole
+  -- command is refused). Mirrors stage3Decision in lib/flow/task-unit/model/stage3-decision.ts.
+  if op->>'kind'='stage3.undo' and exists(select 1 from flowme_private.tu_ops_v1 p
+      cross join lateral pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(p.effect->'stage3')='array' then p.effect->'stage3' else '[]'::jsonb end) e(entry)
+      where p.owner_id=actor and p.op_id=op->>'undoOf' and e.entry->>'kind'='repeat' and e.entry->'before'='null'::jsonb
+        and (exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=e.entry->>'key' and o.deleted_at is null)
+          or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=e.entry->>'key' and n.deleted_at is null)
+          or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=e.entry->>'key' and k.deleted_at is null))) then
+    return '{"result":"kept-other"}'::jsonb;
+  end if;
+  outcome:=flowme_private.tu_operation_internal_v1(op,mark);
+  -- Codex r1 FIX 18: 휴지통 비우기 takes the series deleted 30 days ago too (as the folders, tasks and repeats beside them),
+  -- so a kept tombstone never comes back through 다시 살리기. Mirrors purgeExpired in server/memory-backend.ts.
+  if op->>'kind'='trash.purge' and op->>'id'='account' then
+    delete from flowme_private.tu_anchor_series_v1 s where s.owner_id=actor and s.deleted_at<now()-interval '30 days';
+    if found then
+      update flowme_private.tu_accounts_v1 a set purge_floor=greatest(a.purge_floor,(mark->>'s')::bigint) where a.owner_id=actor;
+      if outcome->>'result'='noop' then outcome:='{"result":"applied"}'::jsonb; end if;
+    end if;
+  end if;
+  return outcome;
 end;
 `;
 const DISPATCH_SQL = `create or replace function flowme_private.tu_operation_internal_v2(op jsonb, mark jsonb)
@@ -316,14 +333,16 @@ if (clearAlarm !== ALARM_APPLIED_EXPECTED) throw Error('alarm 03 applied md5 dif
 const CLEAR_SQL = `do $clear_lists$
 declare
   object_id oid:=to_regprocedure('flowme_private.tu_account_clear_v1()');
-  def text; got text;
+  def text; got text; want text;
   old_text constant text:=$q$${CLEAR_OLD}$q$;
   new_text constant text:=$q$${CLEAR_NEW}$q$;
 begin
   select md5(replace(p.prosrc,E'${B}r','')) into got from pg_proc p where p.oid=object_id;
   -- Already applied (on the base body, or on the alarm bundle's): nothing to do.
   if got in ('${clearMine}','${clearBoth}') then return; end if;
-  if got is null or got not in ('${clearBase}','${clearAlarm}') then
+  -- base ${clearBase} -> ${clearMine}, alarm 03 ${clearAlarm} -> ${clearBoth}.
+  want:=case got when '${clearBase}' then '${clearMine}' when '${clearAlarm}' then '${clearBoth}' end;
+  if want is null then
     raise exception 'BASE_CHANGED tu_account_clear_v1() expected ${clearBase} or ${clearAlarm} got %',got;
   end if;
   def:=pg_get_functiondef(object_id);
@@ -332,8 +351,8 @@ begin
   end if;
   execute replace(def,old_text,new_text);
   select md5(replace(p.prosrc,E'${B}r','')) into got from pg_proc p where p.oid=object_id;
-  if got not in ('${clearMine}','${clearBoth}') then
-    raise exception 'AFTER_MISMATCH tu_account_clear_v1() got %',got;
+  if got is distinct from want then
+    raise exception 'AFTER_MISMATCH tu_account_clear_v1() expected % got %',want,got;
   end if;
 end;
 $clear_lists$;`;
@@ -349,10 +368,12 @@ create or replace function public.flowme_tu_backup_v2()
 returns jsonb language sql stable security invoker set search_path=''
 as $rpc$ select flowme_private.tu_backup_v2(); $rpc$;
 create or replace function public.flowme_tu_flow_publish_v2(command_text text,proof text) returns jsonb language sql volatile security invoker set search_path=''
-as $sql$select flowme_private.tu_flow_publish_v2(command_text,proof);$sql$;`;
+as $sql$select flowme_private.tu_flow_publish_v2(command_text,proof);$sql$;
+create or replace function public.flowme_tu_flow_read_v2(request_key text,source_flow text,source_version text) returns jsonb
+ language sql stable security invoker set search_path='' as $sql$select flowme_private.tu_flow_read_v2(request_key,source_flow,source_version);$sql$;`;
 const INTERNAL = ['tu_anchor_series_op_v1(jsonb,jsonb)', 'tu_operation_internal_v2(jsonb,jsonb)', 'tu_page_internal_v2(bigint,bigint,integer,boolean)', 'tu_backup_document_v2()'];
-const ENTRY = ['tu_pull_v2(bigint,integer)', 'tu_apply_v2(text,text)', 'tu_backup_v2()', 'tu_flow_publish_v2(text,text)'];
-const PUBLIC = ['flowme_tu_pull_v2(bigint,integer)', 'flowme_tu_apply_v2(text,text)', 'flowme_tu_backup_v2()', 'flowme_tu_flow_publish_v2(text,text)'];
+const ENTRY = ['tu_pull_v2(bigint,integer)', 'tu_apply_v2(text,text)', 'tu_backup_v2()', 'tu_flow_publish_v2(text,text)', 'tu_flow_read_v2(text,text,text)'];
+const PUBLIC = ['flowme_tu_pull_v2(bigint,integer)', 'flowme_tu_apply_v2(text,text)', 'flowme_tu_backup_v2()', 'flowme_tu_flow_publish_v2(text,text)', 'flowme_tu_flow_read_v2(text,text,text)'];
 const GRANTS_SQL = `revoke all on function ${INTERNAL.map(s => 'flowme_private.' + s).join(', ')} from public,anon,authenticated,service_role;
 revoke all on function ${ENTRY.map(s => 'flowme_private.' + s).join(', ')} from public,anon,authenticated,service_role;
 grant execute on function ${ENTRY.map(s => 'flowme_private.' + s).join(', ')} to authenticated;
@@ -362,7 +383,7 @@ grant execute on function ${PUBLIC.map(s => 'public.' + s).join(', ')} to authen
 const created = [
   { signature: 'tu_anchor_series_op_v1(jsonb,jsonb)', md5: md5(OP_BODY), sql: OP_SQL },
   { signature: 'tu_operation_internal_v2(jsonb,jsonb)', md5: md5(DISPATCH_BODY), sql: DISPATCH_SQL },
-  ...[pageV2, pullV2, applyV2, documentV2, backupV2, publishV2].map(c => ({
+  ...[pageV2, pullV2, applyV2, documentV2, backupV2, publishV2, readV2].map(c => ({
     signature: copied[c.from].replace(c.from, c.name), md5: md5(c.body), sql: c.sql, from: c.from })),
 ];
 const publicMd5 = {
@@ -370,6 +391,7 @@ const publicMd5 = {
   'flowme_tu_apply_v2(text,text)': md5(' select flowme_private.tu_apply_v2(batch_text, proof); '),
   'flowme_tu_backup_v2()': md5(' select flowme_private.tu_backup_v2(); '),
   'flowme_tu_flow_publish_v2(text,text)': md5('select flowme_private.tu_flow_publish_v2(command_text,proof);'),
+  'flowme_tu_flow_read_v2(text,text,text)': md5('select flowme_private.tu_flow_read_v2(request_key,source_flow,source_version);'),
 };
 
 const CR = "E'" + B + "r'";
@@ -383,7 +405,10 @@ ${bases.map(b => `      ('${b.signature}','${b.md5}',null::text)`).join(',\n')},
 ${created.map(c => `      ('${c.signature}',null::text,'${c.md5}')`).join(',\n')}
     ) v(signature,base_md5,applied_md5) loop
     select ${md5q} into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
-    if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
+    -- Codex r1 FIX 10: a v1 body must be there with its base md5 (a missing one reads NULL and fails here); a function this
+    -- migration makes may be missing (first apply) or already the applied body (a rerun).
+    if r.base_md5 is not null and got is distinct from r.base_md5
+       or r.base_md5 is null and got is not null and got is distinct from r.applied_md5 then
       raise exception 'BASE_CHANGED % expected % or % got %',r.signature,r.base_md5,r.applied_md5,got;
     end if;
   end loop;
@@ -413,13 +438,19 @@ ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}ne
 --     apply: series ops are all-or-nothing with the rest of their command (phase3_compound), and a command that changes an
 --     이정표's date without a series op for each of its live series is refused whole ('exists', 규칙 10) · page/pull:
 --     anchorSeries rows (only once an account has one) · backup: tu_anchor_series_v1 when non-empty · flow publish: the
---     import's series, and 가져오기 되돌리기 / 다시 살리기 take them along
---   public.flowme_tu_{pull,apply,backup,flow_publish}_v2   new RPCs for apps at read level 4 (server/read-gate seriesReadOpen)
+--     plan's series rows (an import's, and the ones 가져오기 되돌리기 / 다시 살리기 take along) · flow read: the series rows
+--     and the ids holding a record note or time block (가져오기 되돌리기 keeps those)
+--   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), and
+--     휴지통 비우기 takes the series deleted 30 days ago
+--   public.flowme_tu_{pull,apply,backup,flow_publish,flow_read}_v2   new RPCs for apps at read level 4 (read-gate seriesReadOpen)
 --   tu_account_clear_v1()                   replaced in place: tu_anchor_series_v1 in both allowlists (owner tables, FK children).
 --     Works on the base body (${clearBase}) and on the alarm bundle's (${clearAlarm}).
 -- Every v1 function stays as it is: an app below read level 4, or with FLOWME_TU_SERIES_READ off, never sees a series.
--- Rollout: T0 this → T1 FLOWME_TU_SERIES_READ=on (level-4 apps use the v2 RPCs) → T2 FLOWME_TU_SERIES_WRITE=on.
--- Rollback: supabase/rollback/${NAME}.sql (close both switches first).
+-- Order (총괄 12/7): alarm 01 → 02 → 03 → alarm verify → this → this _verify; then, in the same deploy as the app,
+-- FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (an app built with ANCHOR_SERIES_WRITE=true
+-- before the write switch waits with 503 series-off and resends the same batch once it opens).
+-- Rollback: supabase/rollback/${NAME}.sql, only while tu_anchor_series_v1 is empty (it stops with HOLD and changes nothing
+-- otherwise). Once a series is written, a production rollback closes FLOWME_TU_SERIES_WRITE only (FLOW-A2-SPEC 3-4).
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
@@ -443,26 +474,69 @@ notify pgrst, 'reload schema';
 commit;
 `;
 
-const down = `-- Rollback of ${NAME}. First set FLOWME_TU_SERIES_WRITE and FLOWME_TU_SERIES_READ off and redeploy, so no app calls a v2
--- RPC: every app then reads and writes through the v1 functions, which this migration never changed.
--- Drops the v2 functions, the public v2 RPCs and the series op. The table goes only while it holds no row; with rows it stays,
--- unread, with its rows (HOLD: reapply this migration to read them again; no row changes here). tu_account_clear_v1 keeps
--- the table's name in its two allowlists: a listed table that does not exist changes nothing.
+const down = `-- Rollback of ${NAME}, only for an install that never wrote a series (FLOW-A2-SPEC 3-4 '쓰기를 열기 전 빈 표일 때만
+-- 걷어낸다. 쓴 뒤에는 닫기만 한다'). First set FLOWME_TU_SERIES_WRITE, FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back
+-- to 3 and redeploy, so no app calls a v2 RPC.
+-- Codex r1 FIX 8: the row check runs first. With a row it stops (HOLD) before anything changes: then do not roll back;
+-- close FLOWME_TU_SERIES_WRITE only and keep READ, MIN_READ=4 and every v2 function (an app reading v1 meanwhile would move
+-- its cursor past the series rows and miss them until a full read).
+-- Empty: drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
+-- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, ${clearAlarm}; the base body
+-- otherwise, ${clearBase}).
+-- Alarm re-review r2 P0-2: the table is locked (ACCESS EXCLUSIVE, held to commit) before its rows are counted, so a first
+-- series row that was being written cannot commit between the check and the drop; the drop checks again under that lock.
+-- A writer that holds the table longer than lock_timeout makes this stop with nothing changed: run it again.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
-drop function if exists ${PUBLIC.map(s => 'public.' + s).join(', ')};
-drop function if exists ${[...ENTRY, ...INTERNAL].map(s => 'flowme_private.' + s).join(', ')};
-do $table$
+do $hold$
+declare n bigint;
 begin
   if to_regclass('flowme_private.tu_anchor_series_v1') is null then return; end if;
-  if exists(select 1 from flowme_private.tu_anchor_series_v1) then
-    raise notice 'HOLD: tu_anchor_series_v1 holds rows; kept with its rows (FLOWME_TU_SERIES_WRITE must stay off)';
-    return;
+  lock table flowme_private.tu_anchor_series_v1 in access exclusive mode;
+  select count(*) into n from flowme_private.tu_anchor_series_v1;
+  if n>0 then
+    raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed. Close FLOWME_TU_SERIES_WRITE only (keep READ, MIN_READ=4 and the v2 functions)',n;
   end if;
+end;
+$hold$;
+do $clear_back$
+declare
+  object_id oid:=to_regprocedure('flowme_private.tu_account_clear_v1()');
+  def text; got text; want text;
+  old_text constant text:=$q$${CLEAR_NEW}$q$;
+  new_text constant text:=$q$${CLEAR_OLD}$q$;
+begin
+  select md5(replace(p.prosrc,E'${B}r','')) into got from pg_proc p where p.oid=object_id;
+  -- Already back (base, or the alarm bundle's): nothing to do.
+  if got in ('${clearBase}','${clearAlarm}') then return; end if;
+  -- Each body goes back to the one it was made from: base ${clearMine} -> ${clearBase}, alarm ${clearBoth} -> ${clearAlarm}.
+  want:=case got when '${clearMine}' then '${clearBase}' when '${clearBoth}' then '${clearAlarm}' end;
+  if want is null then
+    raise exception 'BASE_CHANGED tu_account_clear_v1() expected ${clearMine} or ${clearBoth} got %',got;
+  end if;
+  def:=pg_get_functiondef(object_id);
+  if (length(def)-length(replace(def,old_text,'')))/length(old_text)<>2 then
+    raise exception 'BASE_CHANGED tu_account_clear_v1(): two series allowlist entries expected';
+  end if;
+  execute replace(def,old_text,new_text);
+  select md5(replace(p.prosrc,E'${B}r','')) into got from pg_proc p where p.oid=object_id;
+  if got is distinct from want then
+    raise exception 'AFTER_MISMATCH tu_account_clear_v1() expected % got %',want,got;
+  end if;
+end;
+$clear_back$;
+drop function if exists ${PUBLIC.map(s => 'public.' + s).join(', ')};
+drop function if exists ${[...ENTRY, ...INTERNAL].map(s => 'flowme_private.' + s).join(', ')};
+do $drop$
+declare n bigint;
+begin
+  if to_regclass('flowme_private.tu_anchor_series_v1') is null then return; end if;
+  select count(*) into n from flowme_private.tu_anchor_series_v1;
+  if n>0 then raise exception 'HOLD: tu_anchor_series_v1 holds % rows; nothing changed',n; end if;
   drop table flowme_private.tu_anchor_series_v1;
 end;
-$table$;
+$drop$;
 notify pgrst, 'reload schema';
 commit;
 `;

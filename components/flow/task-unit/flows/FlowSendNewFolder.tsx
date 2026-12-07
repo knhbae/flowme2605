@@ -45,9 +45,9 @@ export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof u
   return rereadFlowPreview(flow, opened, today).model;
 }
 /** What the sheet's [N개 넣기] saves: the operations for the model as shown (its choice is read again from the Flow). */
-export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
+export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
   const read = rereadFlowPreview(previewFlowOf(draft), model, today);
-  return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats() },
+  return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats(), series: store.getAnchorSeries?.() ?? [] },
     { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
