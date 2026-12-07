@@ -4,7 +4,7 @@ import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touch
 import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
-import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
+import { finishFreedOps, isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -309,7 +309,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!writable())throw new Error('read-only');
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
-    const planned=linked.length?[...asked,...linked]:asked;
+    // B 1단계: 끝내기 from any screen empties that task's time still ahead, in the same command (one undo brings it back).
+    const freed=(options.timeBlocksWrite??TIME_BLOCKS_WRITE)?finishFreedOps(asked,memory.getTimeBlocks?.() ?? [],now()):[];
+    const planned=linked.length||freed.length?[...asked,...linked,...freed]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).

@@ -3,17 +3,19 @@
 // numbers, the 30-minute snapping of a long-press drag and of the sheet's ±30 chips, and the write sheet's folder default.
 // Layout and duration reuse the PC time grid (time-grid.ts); the press rule is 옮기기 v2's (move-v2.ts). Lazy (preview parts).
 import { pressOutcome } from '../actions/move-v2';
-import { isOpenOngoing } from '../model/ongoing-read';
+import { isOpenOngoing, readOngoing } from '../model/ongoing-read';
 import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import { compareOrder } from '../model/sort-key';
-import { liveTimeBlocks, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../model/time-blocks';
+import { allTaskSlots, liveTimeBlocks, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock, type TuTimeSlot } from '../model/time-blocks';
+import { liveParentAndRoot, subtaskTail } from './subtask-own';
 import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
 import { projectRepeats } from '../repeat/projection';
 import { taskDoneSummary } from './record-kind';
 import { ownDatedTimedOn } from './subtask-date';
 import { blockPeriodTail } from './today-window';
 import { quickTimes } from './line-input';
-import { isOrphanBlock, openTaskProgressLabel } from './time-block-ui';
+import { canPlaceBlockOnDay, isOrphanBlock, openTaskProgressLabel } from './time-block-ui';
+import { addDays, weekday } from './dates';
 import {
   blockDurationMinutes, blockedBandStartMinutes, DAY_MINUTES, formatDurationMinutes, formatTimeMinutes, layoutDayBlocks, parseTimeMinutes,
   readRepeatDuration, readTaskDuration, STEP_MINUTES, type DurationInfo,
@@ -43,6 +45,8 @@ export type TtTimed = Base & { startMin: number; durationInfo: DurationInfo; don
   | { kind: 'task'; task: TuTask; slotKind?: 'main' | 'block'; block?: TuTimeBlock; slotIndex?: number; slotTotal?: number; faint?: boolean; progressLabel?: string | null;
     /** 오늘 화면 정리 2 — D3: an own-dated subtask's small second line, '하위 · 위 할 일'. */
     subLabel?: string;
+    /** B 1단계: a subtask's slot carries the id of the task above; its blocks share that task's band colour. */
+    band?: string;
     /** D3: a 이번 주 · 이번 달 · 올해 안에 task's block in its current period ends its time line with '이번 주 안에'. */
     periodLabel?: string | null }
   | { kind: 'repeat'; repeat: TuRepeat; occurrence?: TuOccurrence; day: string });
@@ -96,28 +100,21 @@ export function timetableDay(input: {
       slotKind: 'main', progressLabel: progressOf(task),
     });
   }
-  // Time blocks (tu_time_blocks_v1) placed on this day.
+  // Time blocks (tu_time_blocks_v1) placed on this day. B 1단계: a subtask's blocks too, as its own-dated time is drawn.
   for (const b of liveBlocks) {
     const task = byId.get(b.target_id);
-    if (!task || task.parent_id || task.status === 'skipped') continue;
-    if (task.status === 'open' && task.folder_id && paused.has(task.folder_id)) continue;
+    if (!task || task.status === 'skipped') continue;
+    const sub = task.parent_id ? subtaskLook(byId, task) : null;
+    if (task.parent_id && !sub) continue;
+    const folderId = sub ? sub.folderId : task.folder_id;
+    if (task.status === 'open' && folderId && paused.has(folderId)) continue;
     timed.push({
-      kind: 'task', key: 'blk|' + b.id, task, title: titleOf(task.title), folderId: task.folder_id, startMin: b.start_min,
+      kind: 'task', key: 'blk|' + b.id, task, title: titleOf(task.title), folderId, startMin: b.start_min,
       durationInfo: { kind: 'duration', minutes: b.minutes, raw: formatDurationMinutes(b.minutes) },
       done: task.status === 'done', slotKind: 'block', block: b, faint: isOrphanBlock(task, b),
-      progressLabel: progressOf(task), periodLabel: blockPeriodTail(task, day, today),
+      progressLabel: progressOf(task), periodLabel: sub ? null : blockPeriodTail(task, day, today),
+      ...(sub ? { subLabel: sub.subLabel, band: sub.band } : {}),
     });
-  }
-  // Assign 1/N .. N/N slot indices for tasks that have multiple slots on this day.
-  const slotCache = new Map<string, ReturnType<typeof taskSlots>>();
-  for (const item of timed) {
-    if (item.kind !== 'task' || item.task.parent_id) continue;
-    let slots = slotCache.get(item.task.id);
-    if (!slots) { slots = taskSlots(item.task, blocks, day); slotCache.set(item.task.id, slots); }
-    const hit = item.slotKind === 'block' && item.block
-      ? slots.find(s => s.kind === 'block' && s.blockId === item.block!.id)
-      : slots.find(s => s.kind === 'main');
-    if (hit) { item.slotIndex = hit.index; item.slotTotal = hit.total; }
   }
   // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, in its root's folder: its own name with
   // a small '하위 · 위 할 일' (D3, was '위 › 하위').
@@ -125,8 +122,11 @@ export function timetableDay(input: {
     const startMin = parseTimeMinutes(s.task.do_time);
     if (startMin === null) continue;
     timed.push({ kind: 'task', key: s.task.id, task: s.task, title: s.title, subLabel: s.subLabel, folderId: s.folderId, startMin,
-      durationInfo: readTaskDuration(s.task.own_values), done: s.task.status === 'done', slotKind: 'main', progressLabel: progressOf(s.task) });
+      durationInfo: readTaskDuration(s.task.own_values), done: s.task.status === 'done', slotKind: 'main', progressLabel: progressOf(s.task),
+      band: s.task.parent_id ?? undefined });
   }
+  // Slot numbers ('1/2', '2/2'): B 1단계 the whole task's across its days; a 하는 중 keeps the day's own number.
+  numberSlots(timed, blocks, day);
   for (const occ of projectRepeats(input.repeats, input.occurrences, day, day, today)) {
     if (occ.unit !== 'day' || occ.day !== day || occ.status === 'skipped') continue;
     if (occ.status === 'open' && occ.repeat.folder_id && paused.has(occ.repeat.folder_id)) continue;
@@ -142,6 +142,78 @@ export function timetableDay(input: {
     kind: 'task' as const, key: task.id, task, title: titleOf(task.title), folderId: task.folder_id, progressLabel: progressOf(task),
   })), ...unplacedRepeats];
   return { timed, unplaced };
+}
+
+/** B 1단계: how a subtask's block reads — '↳ 위 이름', the root's folder, the band of the task above. Null: an ancestor is gone. */
+export function subtaskLook(byId: ReadonlyMap<string, TuTask>, task: TuTask): { subLabel: string; folderId: string | null; band: string } | null {
+  const anc = liveParentAndRoot(byId, task);
+  return anc ? { subLabel: subtaskTail(anc.parent.title), folderId: anc.root.folder_id, band: anc.parent.id } : null;
+}
+const BANDS = ['#8a5cd6', '#d0679d', '#2f9e8f', '#c98a1b', '#4f7fd8', '#7a8f2b'];
+/**
+ * B 1단계 (mockup B ①·⑥ '같은 위 할 일의 칸은 같은 색 띠'): the inner band colour of a subtask's block, one per task above
+ * (the left line stays the folder colour). The same on every device.
+ */
+export function bandColor(parentId: string): string {
+  let h = 0;
+  for (let i = 0; i < parentId.length; i++) h = (h * 31 + parentId.charCodeAt(i)) >>> 0;
+  return BANDS[h % BANDS.length];
+}
+type Numbered = { kind: 'task'; task: TuTask; slotKind?: 'main' | 'block'; block?: TuTimeBlock; slotIndex?: number; slotTotal?: number };
+const numbered = (i: { kind: string }): i is Numbered => i.kind === 'task' && 'task' in i;
+/**
+ * B 1단계 (NOTES B① '초안 1/2 · 초안 2/2'): each task slot's number among all the task's slots across its days (its
+ * representative time and live blocks, earliest first). A 하는 중 keeps the day's own number (its blocks run on for weeks).
+ * Shared by the phone timetable and the PC time grid.
+ */
+export function numberSlots(items: readonly { kind: string }[], blocks: readonly TuTimeBlock[], day: string): void {
+  const cache = new Map<string, TuTimeSlot[]>();
+  for (const item of items) {
+    if (!numbered(item)) continue;
+    const t = item.task;
+    let slots = cache.get(t.id);
+    if (!slots) { slots = !t.parent_id && readOngoing(t.ext) ? taskSlots(t, blocks, day) : allTaskSlots(t, blocks); cache.set(t.id, slots); }
+    const hit = item.slotKind === 'block' && item.block
+      ? slots.find(s => s.kind === 'block' && s.blockId === item.block!.id)
+      : slots.find(s => s.kind === 'main' && s.day === day);
+    if (hit) { item.slotIndex = hit.index; item.slotTotal = hit.total; }
+  }
+}
+
+// ---- B 1단계 '시간 더 잡기' (mockup B ②, phone sheet and PC popover alike) ----
+const KO_DAY = '월화수목금토일';
+const koDay = (d: string) => KO_DAY[(weekday(d) + 6) % 7];
+/** '12/9 (수) 19:00–20:00' (a slot's place; the end only when it has a length). */
+export function slotRangeText(d: string, start: number, minutes: number | null): string {
+  const head = `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))} (${koDay(d)}) ${formatTimeMinutes(start)}`;
+  return minutes && start + minutes <= DAY_MINUTES ? `${head}–${formatTimeMinutes(start + minutes)}` : head;
+}
+/** A day chip: '수 9'. */
+export function dayChipLabel(d: string): string { return `${koDay(d)} ${Number(d.slice(8, 10))}`; }
+/** The length chips (30분 · 1시간 · 2시간, then 직접). */
+export const MORE_LENGTHS = [30, 60, 120] as const;
+/** The form's start: the slot's day and the next two as chips, the next day picked, the same start and the same length. */
+export function moreTimeStart(slot: { day: string; startMin: number; minutes: number | null }): { days: string[]; day: string; start: number; minutes: number } {
+  const minutes = slot.minutes && slot.minutes >= TIME_BLOCK_LIMITS.minMinutes ? slot.minutes : 60;
+  return { days: [slot.day, addDays(slot.day, 1), addDays(slot.day, 2)], day: addDays(slot.day, 1), start: slot.startMin, minutes };
+}
+/** Whether that day and span can take one more block of the task: 4 a day ('이 날은 4칸이 다 찼어요'), 24:00, the period. */
+export function moreTimeCheck(task: TuTask, blocks: readonly TuTimeBlock[], d: string, start: number, minutes: number): { ok: true } | { ok: false; message: string } {
+  const elig = canPlaceBlockOnDay(task, blocks, d);
+  if (!elig.ok) return { ok: false, message: elig.reason === 'limit' ? `이 날은 ${TIME_BLOCK_LIMITS.perDay}칸이 다 찼어요` : elig.message };
+  if (!Number.isInteger(start) || !Number.isInteger(minutes) || minutes < TIME_BLOCK_LIMITS.minMinutes || start < 0 || start + minutes > DAY_MINUTES)
+    return { ok: false, message: '24:00을 넘을 수 없어요' };
+  return { ok: true };
+}
+/**
+ * '이 할 일의 다른 시간' (mockup B ② block sheet): the task's other slots, numbered over the whole task — '2 · 12/9 (수)
+ * 19:00–20:00 ›' — each opening that day's block.
+ */
+export function otherSlots(task: TuTask, blocks: readonly TuTimeBlock[], here: { day: string; blockId?: string }): { index: number; day: string; key: string; text: string }[] {
+  const mainMinutes = (() => { const d = readTaskDuration(task.own_values); return d.kind === 'unknown' ? null : blockDurationMinutes(d); })();
+  return allTaskSlots(task, blocks, mainMinutes)
+    .filter(s => !(s.day === here.day && (here.blockId ? s.blockId === here.blockId : s.kind === 'main')))
+    .map(s => ({ index: s.index, day: s.day, key: s.kind === 'block' ? 'blk|' + s.blockId : task.id, text: `${s.index} · ${slotRangeText(s.day, s.start, s.minutes)}` }));
 }
 
 /** The first hour drawn: 06, or an earlier block's hour. */

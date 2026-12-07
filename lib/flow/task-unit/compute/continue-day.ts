@@ -58,7 +58,7 @@ export function continueOps(
   if (!numberGoal(row) && recordedOnDay !== row.percent) ops.push({ kind: 'record.put', id: row.id, base: row.seq, opId: newOpId(), at, day, percent: row.percent });
   ops.push({ kind: 'task.move', id: row.id, base: row.seq, opId: newOpId(), at, today, to, sort_key: row.sort_key });
   if (blocks?.length) {
-    ops.push(...blocksLeftByMove({ id: row.id, status: row.status, deleted_at: row.deleted_at ?? null, ext: row.ext }, blocks, to, { now: at }));
+    ops.push(...blocksLeftByMove({ id: row.id, status: row.status, deleted_at: row.deleted_at ?? null, ext: row.ext, do_unit: row.do_unit, do_date: row.do_date }, blocks, to, { now: at }));
   }
   return ops;
 }

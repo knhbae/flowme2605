@@ -6,11 +6,14 @@ import { useFlows } from '../flows/FlowContext';
 import { groupTitle, shortDay } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
+import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { V14_UI } from '../v14-flag';
 import styles from './Daily.module.css';
+
+const NO_BLOCKS: readonly TuTimeBlock[] = [];
 
 /**
  * 밀린 일. `split` (오늘 화면 정리 2 — D4, V14_UI preview): a task whose due date passed ('due', on today's list with
@@ -23,6 +26,9 @@ export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<s
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  // B 1단계: a task with a block still ahead is not late (overdueList).
+  const readBlocks = () => store.getTimeBlocks?.() ?? NO_BLOCKS;
+  const blocks = useSyncExternalStore(store.subscribe, readBlocks, readBlocks);
   const flows = useFlows();
   const imports = flows?.imports;
   return useMemo(() => {
@@ -50,11 +56,11 @@ export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<s
       : tasks;
     // v1.4 §12 + Rule A (12/4): pass candidateTasks intact (keep non-overdue parents so own-dated subtasks resolve live
     // ancestors); overdueList already drops milestones and splits future-due tasks out when split is true.
-    const list = overdueList(candidateTasks, today, missed, V14_UI ? true : OVERDUE_DUE_SPLIT);
+    const list = overdueList(candidateTasks, today, missed, V14_UI ? true : OVERDUE_DUE_SPLIT, blocks);
     if (!split) return { ...list, split: false, ask: [] as OverdueItem[], due: [] as OverdueItem[] };
     const flowFolders = flowFolderIds(folders, (imports ?? []).filter(i => !i.undone).map(i => i.folderId));
     return { ...splitOverdue(list, id => { const t = byId.get(id); return t ? folderOfTask(t) : null; }, flowFolders), split: true };
-  }, [tasks, repeats, occurrences, today, paused, split, folders, imports]);
+  }, [tasks, repeats, occurrences, today, paused, split, folders, imports, blocks]);
 }
 
 export function DayHistory({ entries, today, day }: { entries: readonly { title: string; record: TuDayRecord }[]; today: string; day: string }) {

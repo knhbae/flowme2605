@@ -406,10 +406,13 @@ export function canPlaceBlockOnDay(
  * its `하는 날` stay visible as faint blocks so the user can remove them from the block sheet.
  */
 export function isOrphanBlock(
-  task: Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status' | 'ext'>,
+  task: Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status' | 'ext'> & Partial<Pick<TuTask, 'done_on'>>,
   block: Pick<TuTimeBlock, 'day' | 'deleted_at'>,
 ): boolean {
-  if (block.deleted_at || task.deleted_at || task.status !== 'open') return false;
+  if (block.deleted_at || task.deleted_at) return false;
+  // B 1단계 (NOTES B③): a block after the day a task was finished (one device finished, another added time) shows faint.
+  if (task.status === 'done') return !!task.done_on && block.day > task.done_on;
+  if (task.status !== 'open') return false;
   if (readOngoing(task.ext)) return false;
   return !blockDayAllowed(task, block.day);
 }

@@ -38,20 +38,29 @@ export function cellMinute(y: number, gridTop: number, startHour: number, slotPx
 /**
  * What a drop on a timetable cell commits (규칙 가: the place decides; the row's own deadline stays):
  * - 'occurrence': a repeat — this occurrence only (occ.put).
- * - 'own-time': a subtask — its own day and time through '따로 정하기' (ownDateOp), never a time block.
- * - 'block': a week / month / year task, one without a date, or a 하는 중 task — a time block on that day (block.put).
- * - 'time': a one-off day task — its own day and time (task.move).
+ * - 'block': a week / month / year task, one without a date (a subtask that follows its task too), or a 하는 중 task — a
+ *   time block on that day (block.put).
+ * - 'time': a one-off day task — its own day and time (task.move; an own-dated subtask through '따로 정하기', ownDateOp).
+ * B 1단계 (NOTES B② 끌기): a subtask drops like any task (it was always its own time, 'own-time').
  * - 'refuse': a done or deleted row.
  */
-export type GridDrop = 'occurrence' | 'own-time' | 'block' | 'time' | 'refuse';
+export type GridDrop = 'occurrence' | 'block' | 'time' | 'refuse';
 export function gridDropKind(row: { repeat?: boolean; parent?: boolean; unit?: TuUnit; ongoing?: boolean; done?: boolean; deleted?: boolean }): GridDrop {
   if (row.repeat) return 'occurrence';
   if (row.done || row.deleted) return 'refuse';
-  if (row.parent) return 'own-time';
   if (row.unit !== 'day' || row.ongoing) return 'block';
   return 'time';
 }
 /** The words on the cell under the finger: '13:00에 놓기 · 이번 회차만' (mockup s5c). */
 export function gridDropLabel(time: string, kind: GridDrop): string {
-  return time + '에 놓기' + (kind === 'occurrence' ? ' · 이번 회차만' : kind === 'own-time' ? ' · 이 하위만' : '');
+  return time + '에 놓기' + (kind === 'occurrence' ? ' · 이번 회차만' : '');
+}
+
+/**
+ * B 1단계 (mockup B ⑥ 'PC에서는 블록을 Alt(맥은 Option)를 누른 채 다른 날로 끌면 그 자리에 한 칸이 더 생깁니다'): a task's
+ * block on the PC grid dropped on a time cell with Alt held adds one more block of the same length there (block.put); the
+ * block it came from stays. Without Alt, or from the list, the all-day row or a day head, the drop is as before.
+ */
+export function altDropAddsBlock(d: { origin: 'block' | 'allday' | 'list'; subject: 'task' | 'repeat'; altKey: boolean; hover: 'grid' | 'allday' | 'list-head' | null; done?: boolean }): boolean {
+  return d.altKey && d.origin === 'block' && d.subject === 'task' && d.hover === 'grid' && !d.done;
 }

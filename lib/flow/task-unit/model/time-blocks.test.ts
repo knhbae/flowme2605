@@ -6,8 +6,9 @@ import test from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId, newTimeBlockId } from './ids';
 import type { TuOp } from './ops';
 import {
-  blockDayAllowed, blockExportLine, blocksLeftByMove, changeBlockOps, clockMinutes, liveTimeBlocks, minutesClock, placeBlockOps,
-  promoteBlockOps, removeBlockOps, taskSlots, TIME_BLOCKS_WRITE, timeBlockDecision, timeBlockInverse, type TuTimeBlock, type TuTimeBlockOp,
+  allTaskSlots, blockDayAllowed, blockExportLine, blocksAhead, blocksLeftByMove, changeBlockOps, clockMinutes, finishBlockOps, freedBlocksText,
+  liveTimeBlocks, localDayMinutes, minutesClock, placeBlockOps, promoteBlockOps, removeBlockOps, slotDayText, slotPiecesText, taskSlots,
+  TIME_BLOCKS_WRITE, timeBlockDecision, timeBlockInverse, type TuTimeBlock, type TuTimeBlockOp,
 } from './time-blocks';
 import { readOngoing } from './ongoing-read';
 import type { TuTask } from './types';
@@ -176,12 +177,14 @@ test('시간 조각 × 하는 중 v2: a dated 하는 중 takes blocks on any day
   assert.ok(blockDayAllowed(weekDated, '2026-12-09'), 'a 이번 주 안에 하는 중 is not held to its week');
   assert.ok(!blockDayAllowed({ ...dated, ext: { ongoing: PAUSED } }, TODAY), 'paused, dated or not: no new block');
   assert.ok(!blockDayAllowed({ ...dated, status: 'done' }, TODAY), 'a finished 하는 중 takes none');
-  assert.ok(!blockDayAllowed({ ...dated, ext: { ongoing: { mode: 'odd' } } }, '2026-12-05'), 'a malformed marker reads as an ordinary one-day task');
+  assert.ok(!blockDayAllowed({ ...weekDated, ext: { ongoing: { mode: 'odd' } } }, '2026-12-09'), 'a malformed marker reads as an ordinary task (a week stays in its week)');
   const other = block({ target_id: dated.id, day: '2026-12-05' });
   const to = { do_unit: 'day' as const, do_date: '2026-12-03', do_time: '20:00' };
   assert.deepEqual(blocksLeftByMove(dated, [other], to, { writeBlocks: true }), [], 'moving a dated 하는 중 drops no block');
   assert.deepEqual(blocksLeftByMove({ ...dated, ext: { ongoing: PAUSED } }, [other], to, { writeBlocks: true }), [], 'nor a paused one');
-  assert.equal(blocksLeftByMove({ ...dated, ext: {} }, [other], to, { writeBlocks: true }).length, 1, 'an ordinary one-day task does');
+  assert.equal(blocksLeftByMove({ ...dated, ext: {} }, [other], to, { writeBlocks: true }).length, 0,
+    'B 1단계: an ordinary one-day task keeps a block on a day it did not plan (only the day it leaves loses its blocks)');
+  assert.equal(blocksLeftByMove({ ...dated, ext: {} }, [block({ target_id: dated.id })], to, { writeBlocks: true }).length, 1, 'its own day does');
   const slots = taskSlots(dated, [block({ target_id: dated.id, start_min: 540 }), other], TODAY);
   assert.deepEqual(slots.map(s => [s.kind, s.start, s.index, s.total]), [['block', 540, 1, 2], ['main', 1200, 2, 2]]);
   assert.deepEqual(taskSlots(dated, [other], '2026-12-05').map(s => s.kind), ['block'], 'another day shows only its block');
@@ -296,7 +299,7 @@ test('시간 조각 decision answers (the same cases the local PG run checks aga
 
 test('시간 조각 helpers: days a block may use, representative time promotion, inverse ops, export line', () => {
   const day = task({ do_unit: 'day', do_date: TODAY });
-  assert.ok(blockDayAllowed(day, TODAY) && !blockDayAllowed(day, '2026-12-03'));
+  assert.ok(blockDayAllowed(day, TODAY) && blockDayAllowed(day, '2026-12-03'), 'B 1단계 정할 것 1 가안: a one-day task takes time on other days too');
   const week = task({ do_unit: 'week', do_date: '2026-11-30', do_time: null });
   assert.ok(blockDayAllowed(week, '2026-12-06') && !blockDayAllowed(week, '2026-12-07') && !blockDayAllowed(week, '2026-11-29'));
   const month = task({ do_unit: 'month', do_date: '2026-12-01', do_time: null });
@@ -429,4 +432,113 @@ test('SQL 20261202110000: generated from the applied bodies; one dispatch line; 
   // The generator reproduces the committed files byte for byte (CR ignored).
   const gen = fs.readFileSync(path.join(root, 'generators', '20261202110000_time_blocks.mjs'), 'utf8');
   assert.match(gen, /const NAME = '20261202110000_flowme_tu_time_blocks_v1';/);
+});
+
+test('B 1단계 하위 하나를 여러 날에: subtasks take blocks, other days are allowed, a move keeps other-day blocks', () => {
+  const sub = task({ parent_id: 'task-parent', do_unit: 'none', do_date: null, do_time: null });
+  assert.ok(blockDayAllowed(sub, TODAY) && blockDayAllowed(sub, '2026-12-09'), 'a subtask that follows its task takes blocks on any day');
+  const ownSub = task({ parent_id: 'task-parent', do_unit: 'day', do_date: TODAY, do_time: '19:00:00' });
+  assert.ok(blockDayAllowed(ownSub, '2026-12-03'), 'an own-dated subtask too');
+  assert.ok(!blockDayAllowed({ ...ownSub, status: 'done' }, '2026-12-03'), 'not once finished');
+  const week = task({ do_unit: 'week', do_date: '2026-11-30', do_time: null });
+  assert.ok(!blockDayAllowed(week, '2026-12-07'), 'a period stays inside its period');
+
+  const day = task({ do_unit: 'day', do_date: TODAY, do_time: '19:00:00' });
+  const own = block({ target_id: day.id, day: TODAY, start_min: 1260 });
+  const other = block({ target_id: day.id, day: '2026-12-03', start_min: 1140 });
+  const ids = (ops: TuTimeBlockOp[]) => ops.map(o => o.id);
+  const on = { writeBlocks: true };
+  assert.deepEqual(ids(blocksLeftByMove(day, [own, other], { do_unit: 'day', do_date: '2026-12-04', do_time: null }, on)), [own.id],
+    'moving the day drops only the blocks of the day it leaves');
+  assert.deepEqual(ids(blocksLeftByMove(day, [own, other], { do_unit: 'day', do_date: TODAY, do_time: '20:00' }, on)), [], 'a time change on the same day drops none');
+  assert.deepEqual(ids(blocksLeftByMove(day, [own, other], { do_unit: 'week', do_date: '2026-11-30', do_time: null }, on)), [], 'a week that holds the day keeps it');
+  assert.deepEqual(ids(blocksLeftByMove(day, [own, other], { do_unit: 'none', do_date: null, do_time: null }, on)), [], '날짜 없음 keeps every block');
+  assert.deepEqual(ids(blocksLeftByMove({ ...day, parent_id: 'task-parent' }, [own, other], { do_unit: 'none', do_date: null, do_time: null }, on)), [],
+    'becoming a subtask that follows its task keeps them');
+  assert.deepEqual(ids(blocksLeftByMove({ id: day.id, status: 'open', deleted_at: null }, [own, other], { do_unit: 'day', do_date: '2026-12-04', do_time: null }, on)), [],
+    'without the old 하는 날 nothing is dropped');
+  const undated = task({ do_unit: 'none', do_date: null, do_time: null });
+  assert.deepEqual(blocksLeftByMove(undated, [block({ target_id: undated.id, day: '2026-12-05' })], { do_unit: 'day', do_date: TODAY, do_time: null }, on), [],
+    'an undated task that gets a day keeps its blocks');
+  const wk = block({ target_id: week.id, day: '2026-12-01' });
+  assert.deepEqual(ids(blocksLeftByMove(week, [wk], { do_unit: 'week', do_date: '2026-12-07', do_time: null }, on)), [wk.id], 'a week moved to the next drops its week');
+
+  // Whole-task numbering across days (초안 1/2 · 2/2).
+  const slots = allTaskSlots(day, [other, own]);
+  assert.deepEqual(slots.map(s => [s.kind, s.day, minutesClock(s.start), `${s.index}/${s.total}`]),
+    [['main', TODAY, '19:00', '1/3'], ['block', TODAY, '21:00', '2/3'], ['block', '2026-12-03', '19:00', '3/3']]);
+  assert.deepEqual(allTaskSlots(sub, [block({ target_id: sub.id, day: '2026-12-09', start_min: 1140 }), block({ target_id: sub.id, day: '2026-12-08', start_min: 1140 })])
+    .map(s => [s.day, s.index, s.total]), [['2026-12-08', 1, 2], ['2026-12-09', 2, 2]]);
+
+  // 끝내기 clears only the time ahead of now.
+  const past = block({ target_id: day.id, day: '2026-12-01', start_min: 600 });
+  const earlier = block({ target_id: day.id, day: TODAY, start_min: 480 });
+  const all = [past, earlier, own, other];
+  assert.deepEqual(blocksAhead(day.id, all, TODAY, 600).map(b => b.id), [own.id, other.id], 'later today and later days, earliest first');
+  assert.deepEqual(finishBlockOps(day.id, all, TODAY, 600, { writeBlocks: false }), [], 'switch off: nothing');
+  assert.deepEqual(finishBlockOps(day.id, all, TODAY, 600, on).map(o => [o.kind, o.id]), [['block.delete', own.id], ['block.delete', other.id]]);
+  assert.equal(freedBlocksText([other]), '남은 시간 1칸(12/3 목 19:00)은 비웠어요');
+  assert.equal(freedBlocksText([own, other]), '남은 시간 2칸(12/2 수 21:00 외 1)은 비웠어요');
+  assert.equal(freedBlocksText([]), null);
+  assert.equal(slotDayText('2026-12-09', 1140), '12/9 수 19:00');
+
+  // The subtask row's time pieces ('화 19:00 · 수 19:00').
+  const tue = '2026-12-08', wed = '2026-12-09';
+  const s1 = block({ target_id: sub.id, day: tue, start_min: 1140 }), s2 = block({ target_id: sub.id, day: wed, start_min: 1140 });
+  assert.equal(slotPiecesText(sub, [s1, s2], tue), '화 19:00 · 수 19:00');
+  assert.equal(slotPiecesText(sub, [s1, s2], wed), '수 19:00', 'from today on');
+  assert.equal(slotPiecesText(sub, [s1, s2, block({ target_id: sub.id, day: '2026-12-20', start_min: 600 })], tue), '화 19:00 외 2');
+  assert.equal(slotPiecesText(sub, [block({ target_id: sub.id, day: '2026-12-20', start_min: 600 })], tue), '12/20 10:00', 'a week away reads its date');
+  assert.equal(slotPiecesText(sub, [], tue), null, 'no block: nothing');
+  assert.equal(slotPiecesText(sub, [s1], wed), null, 'only past pieces: nothing');
+  const local = localDayMinutes(new Date(2026, 11, 8, 19, 5).getTime());
+  assert.deepEqual(local, { day: tue, min: 19 * 60 + 5 });
+});
+
+test('B 1단계 끝내기: the time still ahead goes with the finish (task side first), one undo brings it back; a lost finish deletes nothing', async () => {
+  const { addDays } = await import('../compute/dates');
+  const { day: L } = localDayMinutes(CLOCK);
+  await withStore(async ({ store, backend, requests, peer }) => {
+    const id = newTaskId();
+    await putTask(store, id, { do_date: L, do_time: null });
+    const past = newTimeBlockId(), next = newTimeBlockId(), later = newTimeBlockId();
+    await store.commitOps([
+      ...placeBlockOps({ id }, past, addDays(L, -1), 1140, 60, { writeBlocks: true, now: CLOCK }),
+      ...placeBlockOps({ id }, next, addDays(L, 1), 1140, 60, { writeBlocks: true, now: CLOCK }),
+      ...placeBlockOps({ id }, later, addDays(L, 3), 600, 30, { writeBlocks: true, now: CLOCK }),
+    ]);
+    await store.flush();
+    const sent = requests.length;
+    await store.setDone(id, true, L);
+    await store.flush(); await store.flush();
+    const live = () => liveTimeBlocks(store.getTimeBlocks!(), x => store.getTask(x)).map(b => b.id).sort();
+    assert.equal(store.getTask(id)!.status, 'done');
+    assert.deepEqual(live(), [past], 'only the time that already passed stays');
+    const commands = requests.slice(sent).flatMap(r => r.kind === 'apply' ? r.batch.commands.map(c => c.ops.map(op => op.kind)) : []);
+    assert.deepEqual(commands, [['task.set'], ['block.delete', 'block.delete']], 'the finish first, its emptied time after');
+    const server = () => (backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 }) as { ok: true; value: { rows: { timeBlocks?: TuTimeBlock[] } } })
+      .value.rows.timeBlocks?.filter(b => !b.deleted_at).map(b => b.id).sort();
+    assert.deepEqual(server(), [past]);
+    const serverStatus = () => (backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 }) as { ok: true; value: { rows: { tasks: TuTask[] } } })
+      .value.rows.tasks.find(t => t.id === id)!.status;
+    await store.undo();
+    await store.flush(); await store.flush();
+    assert.equal(store.getTask(id)!.status, 'open');
+    assert.deepEqual(live(), [past, next, later].sort(), '되돌리기 brings the time back');
+    assert.deepEqual(server(), [past, next, later].sort());
+
+    // Another device changed the progress later in time and reached the server first: this device's finish is kept-other,
+    // and no block is deleted anywhere.
+    const row = store.getTask(id)!;
+    const r = peer([{ kind: 'task.set', group: 'done', id, opId: newOpId(), at: CLOCK + 60_000, base: row.seq,
+      value: { status: 'open', percent: 50, done_on: null } } as TuOp]);
+    assert.deepEqual(results(r).map(x => x.result), ['applied']);
+    const before = requests.length;
+    await store.setDone(id, true, L);
+    await store.flush(); await store.flush();
+    const mine = requests.slice(before).flatMap(q => q.kind === 'apply' ? q.batch.commands.map(c => c.ops.map(op => op.kind)) : []);
+    assert.ok(!mine.some(c => c.includes('block.delete')), 'the emptied time never left the device');
+    assert.deepEqual(server(), [past, next, later].sort(), 'the server keeps every block');
+    assert.equal(serverStatus(), 'open');
+  }, { timeBlocksWrite: true, backend: new TuMemoryBackend([OWNER], () => CLOCK + 120_000) });
 });

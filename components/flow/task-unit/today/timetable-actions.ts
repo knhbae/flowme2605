@@ -22,7 +22,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
-import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import type { Snack } from './preview-context';
@@ -68,8 +68,9 @@ export function ttSetTime(
     const res = buildMoveTimeBlock(store, s.block, day, minute, mode === 'shift' ? 'shift' : 'move');
     return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: res.undo } : { ok: false, message: res.message };
   }
-  // 오늘 화면 정리 2 — D5 (규칙 3): a subtask's own block moves by its own day and time ('따로 정하기'), never a time block.
-  if (s.kind === 'task' && s.task.parent_id) {
+  // 오늘 화면 정리 2 — D5 (규칙 3): a subtask's own time moves by its own day and time ('따로 정하기'). B 1단계: placing a
+  // subtask (an empty cell's candidate, 시간 더 잡기) is a time block like any task's (below).
+  if (s.kind === 'task' && s.task.parent_id && mode !== 'place' && !opts.forceBlock) {
     const res = ttOwnTime(store, s.task, day, hm(minute), today);
     return res.ok && mode === 'shift' ? { ...res, text: '' } : res;
   }
@@ -126,7 +127,8 @@ export function ttDrop(store: TuStore, dragId: string, day: string, minute: numb
   if (!task) return { ok: false };
   const kind = gridDropKind({ parent: !!task.parent_id, unit: task.do_unit, ongoing: isOpenOngoing(task), done: task.status === 'done', deleted: !!task.deleted_at });
   if (kind === 'refuse') return { ok: false };
-  if (kind === 'own-time') return ttOwnTime(store, task, day, time, today);
+  // B 1단계: a subtask drops like any task; an own-dated one moves its own time through '따로 정하기'.
+  if (kind === 'time' && task.parent_id) return ttOwnTime(store, task, day, time, today);
   const title = task.title.trim() || '제목 없음';
   if (kind === 'block') {
     const res = buildPlaceTaskSlot(store, task.id, day, minute, today);
@@ -173,15 +175,19 @@ export function ttLength(store: TuStore, s: TtSubject, minutes: number, mode: 'c
   return res.ok ? { ok: true, ops: res.ops, text: '', undo: false } : { ok: false, message: res.message };
 }
 
-/** 끝내기 (the block sheet's first row): one tap on the list line's check, as the PC block menu's 끝냄. */
-export function ttFinish(store: TuStore, s: TtSubject, today: string): TtResult {
+/**
+ * 끝내기 (the block sheet's first row): one tap on the list line's check, as the PC block menu's 끝냄. B 1단계: the store
+ * empties the time still ahead with the finish; the notice says so ('남은 시간 1칸(12/9 수 19:00)은 비웠어요', 되돌리기).
+ */
+export function ttFinish(store: TuStore, s: TtSubject, today: string, nowMs = Date.now()): TtDropResult {
   if (s.kind === 'task') {
     const task = store.getTask(s.task.id);
     if (!task || task.deleted_at || task.status === 'done') return { ok: false };
     const res = taskFinishOps(task, store.getDayRecords(task.id), today);
     if (!res.ops.length) return { ok: false };
+    const freed = res.check ? finishFreedText(task.id, store.getTimeBlocks?.() ?? [], nowMs) : null;
     return { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, redoDone: res.check ? task.id : undefined,
-      finish: task.parent_id ? { quiet: true } : { taskId: task.id, day: today } };
+      ...(freed ? { sub: freed } : {}), finish: task.parent_id || freed ? { quiet: true } : { taskId: task.id, day: today } };
   }
   const repeat = repeatOf(store, s.repeat.id);
   if (!repeat || repeat.deleted_at) return { ok: false };

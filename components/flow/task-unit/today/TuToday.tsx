@@ -7,7 +7,7 @@ import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
 import { ownDated, ownDatedSubtasks } from '../../../../lib/flow/task-unit/compute/subtask-own';
-import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { blockRowDays, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated-root';
 import { pastDoneCount, todayFolderMoves, todayTopLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -149,11 +149,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return blocks;
   },[allRepeats,flowRuns,occurrences,range.from,range.to,tab,today,paused]);
   // next4 r1 FIX (12/4) + Rule A: a day holding only a live own-dated 하위 할 일 is not an empty day; SubDayRows shows it.
+  // B 1단계: so is a day holding only a task placed there by a time block (SubDayRows, blockRowsOn).
   const subDays=useMemo(()=>{
     const keys=new Set<string>();
     for(const s of ownDatedSubtasks(tasks))keys.add(blockKey(s.task.do_unit,s.task.do_date!));
+    if(preview)for(const d of blockRowDays(tasks,timeBlocks))keys.add(blockKey('day',d));
     return keys;
-  },[tasks]);
+  },[tasks,preview,timeBlocks]);
   const memosByDay=useMemo(()=>{
     const groups=new Map<string|null,(typeof dayMemos)[number][]>();
     for(const memo of dayMemos)if(!memo.deleted_at){const list=groups.get(memo.day)??[];list.push(memo);groups.set(memo.day,list);}

@@ -89,6 +89,8 @@ test('split: a task move with its block side goes as task side, then block side;
   assert.equal(splitBlockSide([del]), null, 'a block change alone');
   assert.equal(splitBlockSide([move]), null, 'a move alone');
   assert.equal(splitBlockSide([length, del]), null, 'no move: nothing to wait for');
+  const finish = { kind: 'task.set', id: 't1', opId: 'o5', at: 1, base: 1, group: 'done', value: { status: 'done', percent: 100, done_on: day } } as unknown as TuOp;
+  assert.deepEqual(splitBlockSide([finish, del])?.map(part => part.map(op => op.opId)), [['o5'], ['o3']], 'B 1단계: a finish leads the time it empties');
 });
 
 test('no other change first: the promotion still applies (task side, then block side), and one undo puts both back', async () => {

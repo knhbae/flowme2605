@@ -26,7 +26,8 @@ export function NotificationSettings({store,day,rows,overdue,close,open,push}:Pr
   const [prefs,setPrefs]=useState(opened);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const pushHere=!!(v4&&push);
-  const preview=notificationPlan(day,rows,overdue,prefs);
+  // B 1단계: time blocks today get their timed notices in the plan too (app plan only).
+  const preview=notificationPlan(day,rows,overdue,prefs,store.getTimeBlocks?.()??[]);
   function change<K extends keyof NotificationPreferences>(key:K,value:NotificationPreferences[K]){setPrefs(old=>({...old,[key]:value}));}
   async function save(event:React.FormEvent){
     event.preventDefault();if(busy||store.readOnly)return;setBusy(true);setError('');
