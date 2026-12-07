@@ -73,7 +73,7 @@ export type TakeV14Repeat = {
  * so a date set or changed later places it again. Made only with takeV14's { series: true } (the series switch open).
  */
 export type TakeV14Series = {
-  kind: 'series'; ref: string; stepId: string; anchorRef: string; projectionRef: string | null;
+  kind: 'series'; ref: string; stepId: string; anchorRef: string; anchorTitle: string; projectionRef: string | null;
   title: string; memo: string | null; time: string | null; checklist: { id: string; title: string }[]; rule: TuRepeatRule; goal: TuGoal | null;
   start_unit: 'day' | 'week' | 'month' | 'monthday'; start_offset: number; end_count: number | null; until_offset: FlowOffset | null;
   offset: number;
@@ -171,7 +171,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
     // 날짜 미정 일정 보관: a repeat counted from a named 이정표, placed as the rule places it (not moved by a past pick).
     const keep = opts.series && step.repeat && link && p.kind === 'linked' && !moved && !done && step.when.unit !== 'none' && step.when.unit !== 'fixed';
     const seriesRow = (projectionRef: string | null): TakeV14Series => ({
-      kind: 'series', ref: 'r:' + step.id, stepId: step.id, anchorRef: link!, projectionRef, title: step.title, memo: step.description || null, time: step.time,
+      kind: 'series', ref: 'r:' + step.id, stepId: step.id, anchorRef: link!, anchorTitle: anchors.find(a => a.key === anchorKey)!.label, projectionRef, title: step.title, memo: step.description || null, time: step.time,
       checklist: step.subchecks.map(c => ({ id: c.id, title: c.title })), rule: step.repeat!.rule, goal,
       start_unit: step.when.unit as TakeV14Series['start_unit'], start_offset: step.when.offset,
       end_count: step.repeat!.untilOffset === null ? step.repeat!.count : null, until_offset: step.repeat!.untilOffset, offset,
@@ -251,8 +251,8 @@ function seriesOf(draft: FlowDraftV14, step: FlowStepV14, kind: 'linked' | 'fixe
 /** A take's series row as stored by both writers (flow/put-v14 series.put, server/flow-import data_rows.anchorSeries). */
 export function takeSeriesDraft(row: TakeV14Series, folderId: string, idOf: (ref: string) => string, origin: TuAnchorSeriesDraft['origin']): TuAnchorSeriesDraft {
   return {
-    folder_id: folderId, anchor_task_id: idOf(row.anchorRef), start_unit: row.start_unit, start_offset: row.start_offset,
-    end_count: row.end_count, until_offset: row.until_offset, fixed_until: null, fixed_start: null,
+    folder_id: folderId, anchor_task_id: idOf(row.anchorRef), anchor_title: row.anchorTitle, start_unit: row.start_unit, start_offset: row.start_offset,
+    end_count: row.end_count, until_offset: row.until_offset,
     definition: { title: row.title, memo: row.memo, time: row.time, checklist: row.checklist, rule: row.rule,
       ...(row.goal ? { goal: { target: row.goal.target, unit: row.goal.unit } } : {}) },
     projection_id: row.projectionRef ? idOf(row.projectionRef) : null, origin, ext: {},

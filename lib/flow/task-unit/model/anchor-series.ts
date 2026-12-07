@@ -24,19 +24,22 @@ export type TuSeriesOffset = number | { months: number; days: number; first?: tr
 export type TuSeriesDefinition = Omit<TuRepeatDraft, 'start_date' | 'ends' | 'folder_id'>;
 export type TuAnchorSeriesDraft = {
   folder_id: string | null;
-  /** The 이정표 it counts from; null once that 이정표 was deleted (기준 날이 지워졌어요) or for a start picked by hand. */
+  /**
+   * The 이정표 it counts from (FLOW-A2-SPEC 2-1). It stays while that 이정표 is deleted with no date ('기준 날이 지워졌어요 ·
+   * 날짜 정하기 ›': 날짜 정하기 brings that 이정표 back, or makes it again from anchor_title once the trash was emptied).
+   */
   anchor_task_id: string | null;
+  /** The 이정표's name, kept so 날짜 정하기 can make it again under the same name after the trash was emptied. */
+  anchor_title: string;
   start_unit: TuSeriesUnit; start_offset: number;
-  /** At most one end: a count, an end counted from the 이정표, or a day (after 시작 날 고르기). None: no end. */
-  end_count: number | null; until_offset: TuSeriesOffset | null; fixed_until: string | null;
-  /** 시작 날 고르기 on a series without an 이정표: the day it starts. Never with anchor_task_id. */
-  fixed_start: string | null;
+  /** At most one end: a count, or an end counted from the 이정표. None: no end. The stored rule is never shortened. */
+  end_count: number | null; until_offset: TuSeriesOffset | null;
   definition: TuSeriesDefinition;
-  /** The repeat showing it now; null while it waits. */
+  /** The repeat showing it now; null while it waits (or when every round counted from the date is past). */
   projection_id: string | null;
   /** {import_id} for a Flow import (its undo takes the series too); null otherwise. */
   origin: TuJson;
-  /** lost_anchor: the 이정표's title when it was deleted (the notice names it). */
+  /** past: the repeats that showed it before (their done and skipped rounds count against end_count). */
   ext: TuJsonObject;
 };
 export type TuAnchorSeries = TuAnchorSeriesDraft & {
@@ -57,10 +60,13 @@ export const SERIES_BATCH_PREFIX = 'series-redo:';
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 export const seriesDraftOf = (r: TuAnchorSeries): TuAnchorSeriesDraft => ({
-  folder_id: r.folder_id, anchor_task_id: r.anchor_task_id, start_unit: r.start_unit, start_offset: r.start_offset,
-  end_count: r.end_count, until_offset: r.until_offset, fixed_until: r.fixed_until, fixed_start: r.fixed_start,
+  folder_id: r.folder_id, anchor_task_id: r.anchor_task_id, anchor_title: r.anchor_title, start_unit: r.start_unit,
+  start_offset: r.start_offset, end_count: r.end_count, until_offset: r.until_offset,
   definition: r.definition, projection_id: r.projection_id, origin: r.origin, ext: r.ext,
 });
+/** The earlier projections a series keeps in ext.past (their records count against its rounds). */
+export const seriesPast = (r: Pick<TuAnchorSeriesDraft, 'ext'>): string[] =>
+  Array.isArray(r.ext.past) ? r.ext.past.filter((x): x is string => typeof x === 'string') : [];
 
 /**
  * The optimistic (and memory-server) decision; the same answers as tu_anchor_series_op_v1:
@@ -91,9 +97,11 @@ export function anchorSeriesDecision(op: TuSeriesOp, mark: TuMark, stamp: string
   const r = op.row;
   if (prior ? prior.deleted_at || stale(op.base) : op.base !== 0 && !ctx.optimistic) return { result: 'rejected', reason: 'exists' };
   if (r.folder_id && ctx.getFolder?.(r.folder_id)?.deleted_at !== null) return { result: 'rejected', reason: 'folder-missing' };
-  if (r.anchor_task_id && r.fixed_start !== null) return { result: 'rejected', reason: 'shape' };
-  if ([r.end_count, r.until_offset, r.fixed_until].filter(v => v !== null).length > 1) return { result: 'rejected', reason: 'shape' };
-  if (r.anchor_task_id) { const t = ctx.getTask?.(r.anchor_task_id); if (!t || t.deleted_at) return { result: 'rejected', reason: 'missing' }; }
+  if (r.end_count !== null && r.until_offset !== null) return { result: 'rejected', reason: 'shape' };
+  // A new or changed 이정표 must be a live task; an unchanged one may be deleted (기준 날이 지워졌어요) or gone from the trash.
+  if (r.anchor_task_id && r.anchor_task_id !== prior?.anchor_task_id) {
+    const t = ctx.getTask?.(r.anchor_task_id); if (!t || t.deleted_at) return { result: 'rejected', reason: 'missing' };
+  }
   if (r.projection_id) { const p = ctx.getS3?.('repeat', r.projection_id); if (!p || p.deleted_at) return { result: 'rejected', reason: 'missing' }; }
   const dropped = prior?.projection_id && prior.projection_id !== r.projection_id ? ctx.getS3?.('repeat', prior.projection_id) : undefined;
   if (dropped?.deleted_at && ctx.hasRepeatRecords?.(dropped.id)) return { result: 'rejected', reason: 'exists' };

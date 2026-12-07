@@ -7,6 +7,8 @@ import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
+import { isSeriesOp } from '../model/anchor-series';
+import { forgetRejectedUndo } from './undo';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -48,6 +50,15 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
       s.meta.recordReceipts=receipts;
       if(result==='applied' && q.undoContext?.firstOpId)
         s.meta.undo=s.meta.undo.filter(entry=>entry.firstOpId!==q.undoContext!.firstOpId);
+    }
+    // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10): an 이정표 date save refused whole (another device set that date or its
+    // series first) is dropped, not held: held, its rounds would show next to the saved ones. The next read shows the saved
+    // date and the notice names it ("다른 기기에서 '시험 날'을 12/15로 정했어요.").
+    const moved=failed?.result==='rejected' && q.ops.some(isSeriesOp) ? q.ops.find(op=>op.kind==='task.move') : undefined;
+    if(moved){
+      forgetRejectedUndo(s,q);s.outbox.delete(q.key);
+      s.meta.syncNotice={id:failed!.opId,kind:'series-refused',taskId:moved.id};
+      continue;
     }
     if(failed){
       // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.

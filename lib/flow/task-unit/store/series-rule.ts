@@ -3,18 +3,30 @@
 // and if it cannot be loaded that command alone is refused with nothing changed (LINK_RULE_RETRY_TEXT).
 import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOp } from '../model/ops';
+import type { TuOccurrence } from '../model/stage3';
 import type { SeriesRuleData } from '../compute/anchor-series-rule';
 
 type SeriesRule = (planned: readonly TuOp[], data: SeriesRuleData, today: string, at?: number) => TuOp[];
 let rule: SeriesRule | null = null;
 let loading: Promise<SeriesRule> | null = null;
 
-/** An op of the command is on an 이정표 a series counts from, or on a series' projection. */
+/** An op of the command is on an 이정표 a series counts from, a series' projection or a folder holding a series. */
 export const touchesSeries = (ops: readonly TuOp[], series: readonly TuAnchorSeries[]): boolean => {
   const ids = new Set<string>();
-  for (const s of series) { if (s.anchor_task_id) ids.add(s.anchor_task_id); if (s.projection_id) ids.add(s.projection_id); }
+  for (const s of series) for (const id of [s.anchor_task_id, s.projection_id, s.folder_id]) if (id) ids.add(id);
   return ops.some(op => ids.has(op.id));
 };
+/** What a repeat holds (compute/anchor-series-rule SeriesRecords): its last record's day and its rounds done or skipped. */
+export function seriesRecords(repeatId: string, occurrences: readonly TuOccurrence[],
+  notes: readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[]): { last: string | null; done: number } {
+  let last: string | null = null, done = 0;
+  for (const o of occurrences) if (o.repeat_id === repeatId && !o.deleted_at) {
+    if (!last || o.day > last) last = o.day;
+    if (o.status !== 'open') done++;
+  }
+  for (const r of notes) if (r.target_type === 'repeat' && r.target_id === repeatId && !r.deleted_at && (!last || r.day > last)) last = r.day;
+  return { last, done };
+}
 export const seriesRuleNow = (): SeriesRule | null => rule;
 export function loadSeriesRule(): Promise<SeriesRule> {
   return loading ??= import('../compute/anchor-series-rule').then(m => (rule = m.seriesRuleOps), e => { loading = null; throw e; });

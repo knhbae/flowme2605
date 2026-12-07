@@ -3,7 +3,8 @@ import type { TuFolderPatch, TuOp, TuPutRow } from './ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuTask, TuUnit, TuWhen } from './types';
 
 export type TuPlace = { do_unit: TuUnit; do_date: string | null; do_time?:string|null; due_date?:string|null; folder_id: string | null; parent_id: string | null; sort_key: string };
-export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed';taskId:string};
+/** series-refused (날짜 미정 일정 보관 규칙 10): another device set the 이정표's date first; taskId is that 이정표. */
+export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed'|'series-refused';taskId:string};
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};

@@ -6,7 +6,7 @@ import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-ba
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ANCHOR_SERIES_WRITE, isSeriesOp } from '../model/anchor-series';
-import { loadSeriesRule, seriesRuleNow, touchesSeries } from './series-rule';
+import { loadSeriesRule, seriesRecords, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -327,9 +327,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(!writable())throw new Error('read-only');
       }
       const more=seriesRule?seriesRule(planned,{series:memory.getAnchorSeries(),getTask:memory.getTask,
-        getRepeat:id=>memory.getRepeats().find(r=>r.id===id),lastRecord:id=>[...memory.getOccurrences().filter(o=>o.repeat_id===id),
-          ...[...memory.getRecordNotes(),...memory.getTimeBlocks()].filter(r=>r.target_type==='repeat'&&r.target_id===id)]
-          .reduce<string|null>((m,r)=>!r.deleted_at&&(!m||r.day>m)?r.day:m,null)},today,now()):[];
+        getRepeat:id=>memory.getRepeats().find(r=>r.id===id),records:id=>seriesRecords(id,memory.getOccurrences(),[...memory.getRecordNotes(),...memory.getTimeBlocks()]),
+        folderBatch:id=>memory.getFolders().find(f=>f.id===id)?.delete_batch??null},today,now()):[];
       if(more.length)planned=[...planned,...more];
     }
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).

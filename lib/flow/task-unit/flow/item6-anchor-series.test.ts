@@ -1,7 +1,8 @@
-// 날짜 미정 일정 보관 (6번, 12/7): a repeat counted from an 이정표 with no date keeps its rule on the server (tu_anchor_series_v1)
-// and is placed when the date is set, placed again when it changes, waits again when it is cleared, and stays with
-// '기준 날이 지워졌어요' when the 이정표 is deleted; undo brings every step back and never hides another device's record.
-// Synthetic rows only (no real account, no operations DB).
+// 날짜 미정 일정 보관 (6번, 12/7; FLOW-A2-SPEC 2-1): a repeat counted from an 이정표 with no date keeps its rule on the server
+// (tu_anchor_series_v1) and is placed when the date is set, placed again when it changes, waits again when it is cleared;
+// deleting the 이정표 keeps the placed repeats (series to the trash) or, with no date, leaves '기준 날이 지워졌어요 · 날짜
+// 정하기 ›'. Undo brings every step back and never hides another device's record. Synthetic rows only (no real account,
+// no operations DB).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
@@ -12,11 +13,12 @@ import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { newBatchId, newCmdId, newDeviceId, newOpId } from '../model/ids';
+import { seriesRecords } from '../store/series-rule';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuRows } from '../model/types';
-import { seriesPickOps, seriesSchedule } from '../compute/anchor-series-rule';
+import { anchorPickOps, seriesPlacement, type SeriesRuleData } from '../compute/anchor-series-rule';
 import { showDeletedRepeat } from '../compute/trash';
 
 const TODAY = '2026-12-06', CLOCK = Date.parse('2026-12-06T01:00:00Z');
@@ -33,21 +35,33 @@ const draft: FlowDraftV14 = {
   ],
 };
 const waiting: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: draft.steps.map(s => s.id), past: {} };
-const def = (extra: Partial<TuAnchorSeries> = {}) => ({ start_unit: 'day' as const, start_offset: -7, end_count: 7, until_offset: null, fixed_start: null, fixed_until: null,
+/** 명세 2-1 3번의 규칙: '시험 날 14일 전부터 매일 7회'. */
+const def = (extra: Partial<TuAnchorSeries> = {}) => ({ start_unit: 'day' as const, start_offset: -14, end_count: 7, until_offset: null,
   definition: { title: '단어 외우기', rule: { freq: 'daily' as const } }, ...extra });
 
-test('seriesSchedule: counted from the date, month ends kept, a past start keeps only the rounds left', () => {
-  assert.deepEqual(seriesSchedule(def(), '2026-12-24', TODAY), { start_date: '2026-12-17', ends: { kind: 'count', count: 7 } });
-  // 한 달 뒤 같은 날: 1/31 + 1달 → 2/28; end one month after the date (3/31 → its own day)
-  assert.deepEqual(seriesSchedule(def({ start_unit: 'monthday', start_offset: 1, end_count: null, until_offset: { months: 2, days: 0 } }), '2027-01-31', TODAY),
+test('seriesPlacement: the spec table (2-1 3번), month ends, an end counted from the date, a rule counted from the done day', () => {
+  const at = (s: ReturnType<typeof def>, date: string | null, from: string, done = 0) => seriesPlacement(s, date, from, done);
+  assert.deepEqual(at(def(), '2026-12-15', '2026-12-01'), { at: { start_date: '2026-12-01', ends: { kind: 'count', count: 7 } },
+    counted: { first: '2026-12-01', last: '2026-12-07' }, missed: 0 }, '12/1에 12/15로: 12/1~12/7, 7회');
+  const late = at(def(), '2026-12-15', '2026-12-06');
+  assert.deepEqual(late.at, { start_date: '2026-12-06', ends: { kind: 'count', count: 2 } }, '12/6에 12/15로: 12/6, 12/7 두 번');
+  assert.equal(late.missed, 5, '"지난 5회는 넣지 않았어요"');
+  assert.deepEqual(at(def(), '2026-12-29', '2026-12-04', 3).at, { start_date: '2026-12-15', ends: { kind: 'count', count: 4 } },
+    '3회 끝낸 뒤 12/4에 12/29로: 12/15~12/18, 4회');
+  const over = at(def(), '2026-12-15', '2026-12-10');
+  assert.equal(over.at, null, '12/10에 12/15로: 없음');
+  assert.deepEqual(over.counted, { first: '2026-12-01', last: '2026-12-07' }, "'12/1~12/7 · 날짜가 모두 지났어요'");
+  assert.equal(at(def(), null, TODAY).at, null, 'no date: it waits');
+  // 한 달 뒤 같은 날: 1/31 + 1달 → 2/28; end two months after the date
+  assert.deepEqual(at(def({ start_unit: 'monthday', start_offset: 1, end_count: null, until_offset: { months: 2, days: 0 } }), '2027-01-31', TODAY).at,
     { start_date: '2027-02-28', ends: { kind: 'until', date: '2027-03-31' } });
-  assert.deepEqual(seriesSchedule(def({ until_offset: -1, end_count: null }), '2027-02-28', TODAY).ends, { kind: 'until', date: '2027-02-27' });
-  // 12/12 - 14 = 11/28; 14 rounds to 12/11; 8 are before 12/6: 6 left from today, none piled up as 밀린 일
-  assert.deepEqual(seriesSchedule(def({ start_offset: -14, end_count: 14 }), '2026-12-12', TODAY), { start_date: '2026-12-06', ends: { kind: 'count', count: 6 } });
-  assert.equal(seriesSchedule(def({ start_offset: -14, end_count: 3 }), '2026-12-12', TODAY), null, 'every round over: nothing placed');
-  assert.deepEqual(seriesSchedule(def({ end_count: null, until_offset: 0 }), '2026-12-08', TODAY), { start_date: '2026-12-06', ends: { kind: 'until', date: '2026-12-08' } });
-  assert.equal(seriesSchedule(def(), null, TODAY), null, 'no date: it waits');
-  assert.deepEqual(seriesSchedule(def({ fixed_start: '2027-01-04', start_offset: 0 }), null, TODAY), { start_date: '2027-01-04', ends: { kind: 'count', count: 7 } });
+  // '시험 전날까지': every round from today to that day
+  const until = at(def({ start_offset: -7, end_count: null, until_offset: 0 }), '2026-12-08', TODAY);
+  assert.deepEqual(until.at, { start_date: '2026-12-06', ends: { kind: 'until', date: '2026-12-08' } });
+  assert.equal(until.missed, 5);
+  // 규칙 5: counted from the day a round was finished, a past start begins today with its count kept
+  assert.deepEqual(at(def({ definition: { title: '물 주기', rule: { freq: 'daily', interval: 3 } as never }, end_count: 5 }), '2026-12-15', TODAY).at,
+    { start_date: TODAY, ends: { kind: 'count', count: 5 } });
 });
 
 test('take: with the series switch a waiting repeat is a series (not a dateless task); without it nothing changes', () => {
@@ -56,8 +70,8 @@ test('take: with the series switch a waiting repeat is a series (not a dateless 
   assert.equal(old.rows.filter(r => r.kind === 'task' && r.do_unit === 'none' && !r.milestone).length, 3, 'old: two dateless repeat tasks + the waiting task');
   const now = takeV14(draft, waiting, TODAY, { series: true });
   const series = now.rows.filter(r => r.kind === 'series');
-  assert.deepEqual(series.map(r => r.kind === 'series' && [r.title, r.start_offset, r.end_count, r.until_offset, r.projectionRef]),
-    [['단어 외우기', -7, 7, null, null], ['모의고사', -14, null, -1, null]]);
+  assert.deepEqual(series.map(r => r.kind === 'series' && [r.title, r.anchorTitle, r.start_offset, r.end_count, r.until_offset, r.projectionRef]),
+    [['단어 외우기', '시험 날', -7, 7, null, null], ['모의고사', '시험 날', -14, null, -1, null]]);
   assert.equal(now.rows.filter(r => r.kind === 'task' && !r.milestone).length, 1, 'only the plain step is a task');
   const dated = takeV14(draft, { ...waiting, anchors: { m1: '2026-12-24' } }, TODAY, { series: true });
   assert.deepEqual(dated.rows.filter(r => r.kind === 'series').map(r => r.kind === 'series' && r.projectionRef), ['s:step-1', 's:step-2'],
@@ -71,7 +85,7 @@ test('two save paths: an import (data_rows) and 이 Flow로 새 폴더 만들기
   createImport(s, p, flow, { choice: waiting, folderName: '시험', today: TODAY }, new Date(CLOCK).toISOString(), undefined, true);
   const put = putV14Ops({ folders: [], tasks: [], repeats: [] }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true });
   const shape = (r: Omit<TuAnchorSeries, 'id'> | TuAnchorSeries) => ({ unit: r.start_unit, offset: r.start_offset, count: r.end_count, until: r.until_offset,
-    definition: r.definition, projection: r.projection_id, fixed: r.fixed_start });
+    definition: r.definition, projection: r.projection_id, name: r.anchor_title });
   const viaPut = put.ops.flatMap(op => op.kind === 'series.put' ? [shape(op.row as TuAnchorSeries)] : []);
   assert.equal(viaPut.length, 2);
   assert.deepEqual((p.rows.anchorSeries ?? []).map(shape), viaPut);
@@ -103,19 +117,26 @@ const move = (store: Store, id: string, date: string | null): TuOp => {
   return { kind: 'task.move', id, opId: newOpId(), at: CLOCK, base: t.seq, today: TODAY, sort_key: t.sort_key,
     to: date ? { do_unit: 'day', do_date: date, do_time: null } : { do_unit: 'none', do_date: null, do_time: null } } as TuOp;
 };
+const del = (store: Store, id: string, batch = newCmdId()): TuOp => ({ kind: 'task.delete', id, opId: newOpId(), at: CLOCK, base: store.getTask(id)!.seq, deleteBatch: batch } as TuOp);
 const liveSeries = (store: Store) => (store.getAnchorSeries?.() ?? []).filter(s => !s.deleted_at);
 const liveRepeats = (store: Store) => store.getRepeats().filter(r => !r.deleted_at && !r.stopped_on);
 const days = (store: Store) => liveRepeats(store).map(r => [r.title, r.start_date, r.ends]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+const dataOf = (store: Store): SeriesRuleData => ({ series: store.getAnchorSeries?.() ?? [], getTask: store.getTask,
+  getRepeat: id => store.getRepeats().find(r => r.id === id), records: id => seriesRecords(id, store.getOccurrences(), []) });
+async function saved(a: Store) {
+  const put = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY },
+    CLOCK, undefined, { series: true });
+  await a.commitOps(put.ops);
+  return a.getTasks().find(t => t.title === '시험 날')!.id;
+}
 
-test('store round trip: save undecided → set → change → undo → delete (notice) → undo → clear; another device reads it', async () => {
+test('store round trip: save undecided → set → change → undo → delete with a date (repeats stay) → undo, trash → clear; another device', async () => {
   const { db, rows } = server();
   const a = await device(db);
   try {
-    const put = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY },
-      CLOCK, undefined, { series: true });
-    await a.commitOps(put.ops);
-    const ms = a.getTasks().find(t => t.title === '시험 날')!.id;
+    const ms = await saved(a);
     assert.equal(liveSeries(a).length, 2);
+    assert.ok(liveSeries(a).every(s => s.anchor_title === '시험 날'), 'the name copy is kept');
     assert.equal(liveRepeats(a).length, 0, 'waiting: nothing on 오늘 or 밀린 일');
     await a.flush();
     assert.equal(rows().anchorSeries?.length, 2, 'kept on the server');
@@ -126,7 +147,7 @@ test('store round trip: save undecided → set → change → undo → delete (n
     assert.ok(liveSeries(a).every(s => s.projection_id && liveRepeats(a).some(r => r.id === s.projection_id)));
     const first = liveRepeats(a).find(r => r.title === '단어 외우기')!;
     assert.equal(first.time, '07:30');
-    // 바꾸기: 12/20 → made again from the rule; the untouched one goes (not to the trash)
+    // 바꾸기: 12/20 → placed again from the rule; the untouched one goes (not to the trash)
     await a.commitOps([move(a, ms, '2026-12-20')]);
     assert.deepEqual(days(a)[0], ['단어 외우기', '2026-12-13', { kind: 'count', count: 7 }]);
     const gone = a.getRepeats().find(r => r.id === first.id)!;
@@ -135,20 +156,28 @@ test('store round trip: save undecided → set → change → undo → delete (n
     assert.deepEqual(days(a)[0], ['단어 외우기', '2026-12-08', { kind: 'count', count: 7 }], 'undo puts the 12/15 days back');
     assert.equal(a.getTask(ms)!.do_date, '2026-12-15');
     await a.flush();
-    const server1 = rows();
-    assert.deepEqual(server1.repeats!.filter(r => !r.deleted_at).map(r => r.start_date).sort(), ['2026-12-08', '2026-12-12'], 'the server holds what the device shows');
+    assert.deepEqual(rows().repeats!.filter(r => !r.deleted_at).map(r => r.start_date).sort(), ['2026-12-08', '2026-12-12'], 'the server holds what the device shows');
 
-    // 지우기: the series stay with no 이정표 ('기준 날이 지워졌어요'), on no list; undo brings the link back
-    const t = a.getTask(ms)!;
-    await a.commitOps([{ kind: 'task.delete', id: ms, opId: newOpId(), at: CLOCK, base: t.seq, deleteBatch: newCmdId() } as TuOp]);
-    assert.ok(liveSeries(a).every(s => s.anchor_task_id === null && s.ext.lost_anchor === '시험 날' && s.projection_id === null));
-    assert.equal(liveRepeats(a).length, 0);
+    // 이름 바꾸기: the copy follows
+    await a.commitOps([{ kind: 'task.set', id: ms, opId: newOpId(), at: CLOCK, base: a.getTask(ms)!.seq, group: 'title', value: { title: '기말 시험' } } as TuOp]);
+    assert.ok(liveSeries(a).every(s => s.anchor_title === '기말 시험'));
+
+    // 날짜 있는 기준 날 지우기 (규칙 8): the placed repeats stay as ordinary repeats; the series go with it; undo binds them again
+    const batch = newCmdId();
+    await a.commitOps([del(a, ms, batch)]);
+    assert.equal(liveRepeats(a).length, 2, 'the placed days stay');
+    assert.equal(liveSeries(a).length, 0);
+    assert.ok((a.getAnchorSeries?.() ?? []).every(s => s.delete_batch === batch), 'in the 이정표 delete batch');
     await a.undo();
-    assert.ok(liveSeries(a).every(s => s.anchor_task_id === ms && s.projection_id));
-    assert.equal(liveRepeats(a).length, 2);
+    assert.ok(liveSeries(a).every(s => s.anchor_task_id === ms && liveRepeats(a).some(r => r.id === s.projection_id)));
+    // the trash (task.restore) brings them back too
+    await a.commitOps([del(a, ms)]);
+    await a.commitOps([{ kind: 'task.restore', id: ms, opId: newOpId(), at: CLOCK } as TuOp]);
+    assert.equal(liveSeries(a).length, 2);
     await a.flush();
+    assert.equal(rows().anchorSeries!.filter(s => !s.deleted_at).length, 2);
 
-    // 날짜 지우기: back to waiting
+    // 날짜 지우기 (규칙 7): back to waiting
     await a.commitOps([move(a, ms, null)]);
     assert.equal(liveRepeats(a).length, 0);
     assert.ok(liveSeries(a).every(s => s.projection_id === null && s.anchor_task_id === ms));
@@ -166,15 +195,12 @@ test('store round trip: save undecided → set → change → undo → delete (n
   } finally { a.close(); }
 });
 
-test('no record is hidden: a projection with a round done is stopped, never deleted; a stale device or undo is refused whole', async () => {
+test('규칙 6·10: done rounds stay and count; a stale device is refused whole; two devices setting a date make one set of rounds', async () => {
   const { db, rows } = server();
   const a = await device(db), b = await device(db);
   try {
-    const put = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY },
-      CLOCK, undefined, { series: true });
-    await a.commitOps(put.ops);
-    const ms = a.getTasks().find(t => t.title === '시험 날')!.id;
-    // 정하기 12/10: 단어 starts 12/3, already past: from today with the 4 rounds left (none piled up as 밀린 일)
+    const ms = await saved(a);
+    // 정하기 12/10: 단어 counted 12/3~12/9; from today 12/6: 4 rounds (none piled up as 밀린 일)
     await a.commitOps([move(a, ms, '2026-12-10')]);
     await a.flush(); await b.flush();
     const words = liveRepeats(a).find(r => r.title === '단어 외우기')!;
@@ -183,45 +209,94 @@ test('no record is hidden: a projection with a round done is stopped, never dele
     // device B finishes tomorrow's round and sends it; device A has not read it yet
     await b.commitOps([{ kind: 'occ.put', id: words.id, opId: newOpId(), at: CLOCK, base: 0, day: '2026-12-07', value: { status: 'done', percent: 100, done_on: TODAY } } as TuOp]);
     await b.flush();
-    // A moves the date with its old view (the projection looks untouched to it): the server refuses the whole command
+    // A moves the date with its old view: the server refuses the whole command
     await a.commitOps([move(a, ms, '2026-12-20')]);
     await a.flush();
     const r1 = rows();
     assert.ok(r1.repeats!.some(r => r.id === words.id && !r.deleted_at), 'the round B finished keeps its repeat');
     assert.equal(r1.tasks.find(t => t.id === ms)!.do_date, '2026-12-10', 'nothing of the refused command landed');
-    // B, which sees the record, moves the date: the touched projection stops after its record, a new one runs from the rule
+    // B, which sees the record, moves the date: the touched repeat stops after its record, the rest (7 − 1 done) is placed
     await b.commitOps([move(b, ms, '2026-12-20')]);
     const stopped = b.getRepeats().find(r => r.id === words.id)!;
-    assert.equal(stopped.stopped_on, '2026-12-08', 'its rounds up to the record (12/6, 12/7 done) stay where they were');
+    assert.equal(stopped.stopped_on, '2026-12-08', 'the done round (12/7) stays where it was');
     assert.ok(!stopped.deleted_at);
-    assert.deepEqual(days(b).find(d => d[0] === '단어 외우기'), ['단어 외우기', '2026-12-13', { kind: 'count', count: 7 }]);
+    assert.deepEqual(days(b).find(d => d[0] === '단어 외우기'), ['단어 외우기', '2026-12-13', { kind: 'count', count: 6 }]);
+    assert.ok(liveSeries(b).find(s => s.definition.title === '단어 외우기')!.ext.past, 'the done round counts on later moves');
     await b.flush();
     assert.ok(rows().occurrences!.some(o => o.repeat_id === words.id && o.day === '2026-12-07' && o.status === 'done'));
-    // undo of B's move takes back the new projection; the record stays
+    // undo of B's move takes back the new repeat; the record stays
     await b.undo();
     await b.flush();
     assert.ok(rows().repeats!.some(r => r.id === words.id && !r.deleted_at && !r.stopped_on));
     assert.ok(rows().occurrences!.some(o => o.repeat_id === words.id && o.day === '2026-12-07' && o.status === 'done'));
   } finally { a.close(); b.close(); }
+  // 규칙 10: both devices set the waiting date; the later save is refused whole, so the rounds exist once
+  const two = server();
+  const c = await device(two.db), d = await device(two.db);
+  try {
+    const ms = await saved(c);
+    await c.flush(); await d.flush();
+    await c.commitOps([move(c, ms, '2026-12-15')]);
+    await d.commitOps([move(d, ms, '2026-12-20')]);
+    await c.flush(); await d.flush(); await c.flush();
+    const r = two.rows();
+    assert.equal(r.tasks.find(t => t.id === ms)!.do_date, '2026-12-15');
+    assert.equal(r.repeats!.filter(x => !x.deleted_at).length, 2, 'one repeat per series');
+    assert.deepEqual(days(d), days(c), 'the refused device reads the saved days');
+    assert.equal(d.getSyncNotice()?.kind, 'series-refused', "\"다른 기기에서 '시험 날'을 12/15로 정했어요.\"");
+    assert.equal(d.getTask(ms)!.do_date, '2026-12-15');
+  } finally { c.close(); d.close(); }
 });
 
-test('기준 날이 지워졌어요 → 날짜 정하기: a start picked by hand keeps the length and shows from that day', async () => {
+test('기준 날이 지워졌어요 → 날짜 정하기: the 이정표 comes back on that day (trash or made again) and every series is placed', async () => {
   const { db } = server();
   const a = await device(db);
   try {
-    const put = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft, choice: waiting, folderName: '시험', today: TODAY },
-      CLOCK, undefined, { series: true });
-    await a.commitOps(put.ops);
-    const ms = a.getTasks().find(t => t.title === '시험 날')!;
-    await a.commitOps([{ kind: 'task.delete', id: ms.id, opId: newOpId(), at: CLOCK, base: ms.seq, deleteBatch: newCmdId() } as TuOp]);
-    const mock = liveSeries(a).find(s => s.definition.title === '모의고사')!;
-    const data = { series: liveSeries(a), getTask: a.getTask, getRepeat: (id: string) => a.getRepeats().find(r => r.id === id), lastRecord: () => null };
-    await a.commitOps(seriesPickOps(mock, '2027-01-02', data, TODAY, CLOCK));
-    const picked = liveRepeats(a).find(r => r.title === '모의고사')!;
-    assert.equal(picked.start_date, '2027-01-02');
-    assert.deepEqual(picked.ends, { kind: 'until', date: '2027-01-15' }, '14일 전 ~ 전날: the same 13 days from the day picked');
+    const ms = await saved(a);
+    await a.commitOps([del(a, ms)]);
+    assert.equal(liveSeries(a).length, 2, 'with no date the series stay');
+    assert.ok(liveSeries(a).every(s => s.anchor_task_id === ms) && a.getTask(ms)!.deleted_at);
+    assert.equal(liveRepeats(a).length, 0, 'on no list');
+    await a.commitOps(anchorPickOps(ms, '2026-12-24', dataOf(a), TODAY, CLOCK));
+    assert.equal(a.getTask(ms)!.deleted_at, null);
+    assert.equal(a.getTask(ms)!.do_date, '2026-12-24');
+    assert.deepEqual(days(a), [['단어 외우기', '2026-12-17', { kind: 'count', count: 7 }], ['모의고사', '2026-12-12', { kind: 'until', date: '2026-12-23' }]]);
     await a.undo();
+    assert.ok(a.getTask(ms)!.deleted_at);
     assert.equal(liveRepeats(a).length, 0);
+    // gone from the trash: made again under the kept name, every series bound to it
+    const gone = { ...dataOf(a), getTask: () => undefined };
+    await a.commitOps(anchorPickOps(ms, '2026-12-24', gone, TODAY, CLOCK));
+    const made = a.getTasks().find(t => !t.deleted_at && t.title === '시험 날')!;
+    assert.ok(made && made.id !== ms && made.do_date === '2026-12-24');
+    assert.ok(liveSeries(a).every(s => s.anchor_task_id === made.id && s.projection_id));
+    assert.equal(liveRepeats(a).length, 2);
+  } finally { a.close(); }
+});
+
+test('folder trash and 이후 바꾸기: the series go and come back with the folder; a content edit keeps it, a moved start ends it', async () => {
+  const { db } = server();
+  const a = await device(db);
+  try {
+    const ms = await saved(a);
+    const folder = a.getTask(ms)!.folder_id!;
+    await a.deleteFolder(folder, true);
+    assert.equal(liveSeries(a).length, 0, 'the waiting series go with the folder');
+    await a.restoreFolder(folder);
+    assert.equal(liveSeries(a).length, 2, 'and come back with it');
+    await a.commitOps([move(a, ms, '2026-12-15')]);
+    const p = liveRepeats(a).find(r => r.title === '단어 외우기')!;
+    const { id: _i, seq: _q, created_at: _c, updated_at: _u, deleted_at: _d, ext: _x, delete_batch: _b, origin: _o, groups: _g, stopped_on: _s, prev_repeat_id: _p, ...row } = p;
+    const newId = newRepeatId();
+    await a.commitOps([{ kind: 'repeat.split', id: p.id, opId: newOpId(), at: CLOCK, base: p.seq, day: '2026-12-09', newId,
+      row: { ...row, title: '단어 100개 외우기', start_date: '2026-12-09', ends: { kind: 'count', count: 6 } } } as TuOp]);
+    const s = liveSeries(a).find(x => x.definition.title === '단어 100개 외우기')!;
+    assert.equal(s.projection_id, newId, '이후 바꾸기 keeps the series on the new repeat with its content');
+    const q = a.getRepeats().find(r => r.id === newId)!;
+    await a.commitOps([{ kind: 'repeat.split', id: q.id, opId: newOpId(), at: CLOCK, base: q.seq, day: '2026-12-10', newId: newRepeatId(),
+      row: { ...row, title: '단어 100개 외우기', start_date: '2026-12-11', ends: { kind: 'count', count: 4 } } } as TuOp]);
+    assert.ok(!liveSeries(a).some(x => x.id === s.id), 'a start moved by hand ends the link (규칙 9)');
+    assert.equal(liveSeries(a).length, 1);
   } finally { a.close(); }
 });
 

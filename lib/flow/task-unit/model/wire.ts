@@ -147,10 +147,10 @@ const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),t
 const repeatGoal={goal:nullable(isGoal),own_values:isRepeatOwnValues};
 // 날짜 미정 일정 보관 (20261207120000): a series keeps a repeat draft without its days, and when it starts and ends.
 const seriesOffset:Check=v=>int(-36500,36500)(v)||fields(v,{months:int(-1200,1200),days:int(-36500,36500)},{first:x=>x===true});
-const seriesFields={folder_id:nullable(id),anchor_task_id:nullable(id),start_unit:oneOf('day','week','month','monthday'),start_offset:int(-36500,36500),
-  end_count:nullable(int(1,1000000)),until_offset:nullable(seriesOffset),fixed_until:date,fixed_start:date,projection_id:nullable(id),origin:json,ext:jsonObject,
+const seriesFields={folder_id:nullable(id),anchor_task_id:nullable(id),anchor_title:title(TU_TITLE_LIMIT,1),start_unit:oneOf('day','week','month','monthday'),
+  start_offset:int(-36500,36500),end_count:nullable(int(1,1000000)),until_offset:nullable(seriesOffset),projection_id:nullable(id),origin:json,ext:jsonObject,
   definition:(v:unknown)=>fields(v,{title:title(TU_TITLE_LIMIT,1),rule},{memo:nullable(str(TU_MEMO_LIMIT)),time:nullable(time),checklist,notify_off:bool,...repeatGoal})};
-const seriesShape=(v:Dict)=>[v.end_count,v.until_offset,v.fixed_until].filter(x=>x!==null).length<=1 && (v.anchor_task_id===null||v.fixed_start===null);
+const seriesShape=(v:Dict)=>v.end_count===null||v.until_offset===null;
 const repeatDraft:Check=v=>fields(v,repeatRequired,{...repeatOptional,...repeatGoal}) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
 const occurrenceFields={status:oneOf('open','done','skipped','detached'),percent,time:nullable(time),title_snapshot:title(TU_TITLE_LIMIT,1),
   done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT))};
