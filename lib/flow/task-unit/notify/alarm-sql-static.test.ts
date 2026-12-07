@@ -42,13 +42,24 @@ test('r3 규칙 1 (추가 1): 02 patches the 11/26 writer into exactly the pinne
     assert.equal(next.split(m[1]).length, 2, 'each anchor once');
     next = next.split(m[1]).join('/* FLOWME-ALARM-02-BEGIN */\n' + m[2] + '/* FLOWME-ALARM-02-END */\n' + m[1]);
   }
-  assert.equal(pieces, 8);
-  assert.equal(md5(next), '87be80730511cc26e6ac7148423ea2d7');
-  assert.ok(M02.includes("'87be80730511cc26e6ac7148423ea2d7'"), '02 checks its own result');
+  assert.equal(pieces, 9);
+  assert.equal(md5(next), '6904f43bf34e4d7805321f6cddec379c');
+  assert.ok(M02.includes("'6904f43bf34e4d7805321f6cddec379c'"), '02 checks its own result');
   assert.ok(next.includes("patch ? 'time'") && next.includes("(fresh->>'time')::time is distinct from (patch->>'time')::time"));
   // The stamp rule: an unchanged typed record tuple keeps the old author/time (규칙 1).
   assert.ok(next.includes('done_item_ids'));
-  assert.equal(V80.includes("('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '87be80730511cc26e6ac7148423ea2d7')"), true);
+  // r4 원칙 1 (안 B): a writer is trusted only on a v:2 mark; any other mark, or the round's pin, is judged by version alone.
+  const trust = "(prior_mark->>'s')::numeric > (op->>'base')::numeric\n               and (prior_mark->'v' is distinct from '2'::jsonb or prior_mark->'d' is distinct from to_jsonb(device))";
+  assert.ok(next.includes(trust), 'occ.put field rule');
+  assert.ok(next.includes(trust.replace('\n               ', '\n             ')), 'settings.set key rule');
+  assert.ok(next.includes("foreach text_field in array array['notify_off','title_snapshot','memo','time','own_values'] loop"));
+  assert.ok(next.includes("then text_marks->text_field else text_marks->'pin' end;") && next.includes("then saved->('~' || field) else saved->'~pin' end;"));
+  assert.ok(!next.includes("jsonb_build_object('time', jsonb_build_object('s', old->'seq', 'd', old->'device_id'))"), 'no mark is made up from the row writer');
+  assert.ok(next.includes("text_marks#>'{record,v}' is distinct from '2'::jsonb"), 'an unmarked record is judged by version');
+  assert.equal(next.split("jsonb_set(fresh, '{ext,textMarks,record}', jsonb_build_object('s', mark->'s', 'd', device, 'v', 2), true)").length, 3);
+  // A PL/pgSQL IF ends its condition at the first THEN outside parentheses: a CASE in a condition sits in parentheses.
+  for (const line of next.split('\n')) if (/^\s*(if|elsif)\s+case\b/i.test(line)) assert.fail('IF … CASE without parentheses: ' + line.trim());
+  assert.equal(V80.includes("('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '6904f43bf34e4d7805321f6cddec379c')"), true);
 });
 
 test('r3 (P1-3): 01 keeps a split day\'s muted leftover round like the app (own_values null-safe, notify_off)', () => {

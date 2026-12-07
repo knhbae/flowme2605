@@ -293,6 +293,18 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
     return droppedOwnKeys(prior,next).length>0;
   }
+  /**
+   * 시각 알림 r4 원칙 1 (총괄 안 B): a round edit built on this device's screen copy of a round it has just written carries that
+   * copy's seq (0 while the write is unanswered). It goes with the seq the device last saw from the server for the round
+   * instead, so the server judges it against what the device saw; its own earlier write is told apart by the trusted mark.
+   */
+  function seenBase(s:Snapshot,op:TuOp):TuOp{
+    if(op.kind!=='occ.put')return op;
+    const stored=s.rows.get(rowKey('occurrence',occurrenceKey(op.id,op.day)));
+    if(!stored?.local || op.base!==(stored.value as TuOccurrence).seq)return op;
+    const server=stored.local.server as TuOccurrence|null;
+    return {...op,base:server?.seq??0};
+  }
   async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void){
     if(!writable())throw new Error('read-only');
     if(!asked.length)throw new RangeError('command size');
@@ -338,7 +350,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         // If that first transaction aborted, restore its create as part of this structural change.
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
           !ops.some(op=>op.id===journalCreate.id && op.kind==='task.put');
-        const changes=needsCreate?[journalCreate,...ops]:ops;
+        const changes=(needsCreate?[journalCreate,...ops]:ops).map(op=>seenBase(s,op));
         for(let i=0;i<changes.length;i+=TU_COMMAND_OPS){
           const chunk=changes.slice(i,i+TU_COMMAND_OPS);
           checkNoteCapacity(s,chunk);

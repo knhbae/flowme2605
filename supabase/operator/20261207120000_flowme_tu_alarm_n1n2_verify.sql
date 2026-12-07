@@ -38,7 +38,7 @@ BEGIN
     ('flowme_private.tu_alarm_take_v1(integer,uuid)', 'f0cfcc43c45857c07ae1f8a1b015c7cc'),
     ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '7e345370b6c9a379936670b56df93ce2'),
     ('flowme_private.tu_alarm_tick_v1(text)', '6fd0e36462760cf0af76adc5ce0376a7'),
-    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '87be80730511cc26e6ac7148423ea2d7'),
+    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '6904f43bf34e4d7805321f6cddec379c'),
     ('flowme_private.tu_morning_rows_internal_v1(uuid,date)', '48e3db00a94964f570523d5678f063cc'),
     ('flowme_private.tu_occ_record_version_v1()', 'c1f5aaa923bdcd8e57fb0a66174c08b2'),
     ('flowme_private.tu_push_drop_v1(jsonb)', 'af4a41bc6e443a95826654fc58f57997'),
