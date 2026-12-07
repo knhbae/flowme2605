@@ -21,7 +21,7 @@ import { memoryDatabase, openTuDb, rowKey, type Inverse, type Snapshot, type TuD
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
-import { enqueue, freshOps, holdRejected, splitBlockSide } from './outbox';
+import { enqueue, freshOps, holdRejected, splitBlockSide, takesBackOf } from './outbox';
 import { freshRetryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
@@ -704,8 +704,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))return;
         const ops=freshOps(back.ops,now());
         applyLocal(s,ops,now(),false);
-        // fix2: marked as a 되돌리기 (outbox keepOthers takes out an op that would undo what the server kept for another device).
-        const q={...enqueue(s,ops,now(),false),undo:true as const};s.outbox.set(q.key,q);
+        // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
+        // undo what the server kept for another device).
+        const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(back,ops)};s.outbox.set(q.key,q);
         if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)
           s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]},...(onQueued?{trackReceipt:true}:{})});
         if(!onQueued)s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
@@ -726,7 +727,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
       await write('local',s=>{
         const order=[...targets].sort((a,b)=>s.meta.undo.findLastIndex(e=>e.firstOpId===b.firstOpId)-s.meta.undo.findLastIndex(e=>e.firstOpId===a.firstOpId));
-        const all:TuOp[]=[],taken=new Set<Inverse>();
+        const all:TuOp[]=[],taken=new Set<Inverse>(),takesBack:Record<string,string>={};
         const context:Inverse={ops:[]};
         for(const target of order){
           const index=commandUndoIndex(s,target,taken),back=s.meta.undo[index];
@@ -734,7 +735,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))throw new Error('이 작업은 되돌릴 수 없습니다.');
           const ops=freshOps(back.ops,now());
           applyLocal(s,ops,now(),false);
-          all.push(...ops);taken.add(back);
+          all.push(...ops);taken.add(back);Object.assign(takesBack,takesBackOf(back,ops));
           // What each undo reads before the server answers (its effects), gathered for the one command.
           if(back.move||back.moves)(context.moves??=[]).push(...(back.moves??[back.move!]));
           if(back.progress)context.progress=[...(context.progress??[]),...back.progress];
@@ -749,7 +750,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const slot=(op:TuOp)=>'undoOf' in op && op.undoOf ? null : op.kind==='task.set' ? `task:${op.id}:${op.group}`
           : op.kind==='block.put'||op.kind==='block.delete' ? `block:${op.id}` : op.kind==='folder.set' ? `folder:${op.id}` : null;
         const firstValue=all.filter((op,i)=>{const k=slot(op);return !k || !all.slice(i+1).some(o=>slot(o)===k);});
-        const q={...enqueue(s,firstValue,now(),false),undo:true as const};
+        const q={...enqueue(s,firstValue,now(),false),takesBack};
         s.outbox.set(q.key,context.moves||context.progress||context.resolutions||context.s3||context.ongoing?{...q,undoContext:context}:q);
         s.meta.undo=s.meta.undo.filter(entry=>!taken.has(entry));
       });

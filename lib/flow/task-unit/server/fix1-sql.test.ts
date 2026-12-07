@@ -13,7 +13,7 @@ const read = (p: string) => readFileSync(path.join(root, 'supabase', p), 'utf8')
 const md5 = (s: string) => createHash('md5').update(s).digest('hex');
 const NAME = '20261208120000_flowme_tu_fix1_v1';
 const PIN = {
-  tu_time_block_op_v1: { base: '187d1769e40eb8b2d82b1b60342dbe05', after: '785466aabb1437ee855bed52d959c3a2', from: 'migrations/20261202110000_flowme_tu_time_blocks_v1.sql' },
+  tu_time_block_op_v1: { base: '187d1769e40eb8b2d82b1b60342dbe05', after: '0b63df1f43d6e8e0f8fbc67cdd440fda', from: 'migrations/20261202110000_flowme_tu_time_blocks_v1.sql' },
   tu_apply_v1: { base: 'cb2fe1b028064d343dfa982f2040fd77', after: 'b830aa78e07e2c5a61c247324192c5bf', from: 'migrations/20261204100000_flowme_tu_batch_v14.sql' },
 } as const;
 const fns = (sql: string) => new Map([...sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*returns[\s\S]*?\bas\s+(\$[a-z_]*\$)([\s\S]*?)\2\s*;/gi)]
@@ -41,8 +41,13 @@ test('20261208120000: only the intended lines change; guard, after-check, exact 
     .replace(/    -- 20261208120000 \(fix1 P0-2\)[^\n]*\n/, '')
     .replace(/,array\['base'\]\) or not flowme_private\.tu_text_internal_v1\(op->'id',1,160\)\n[\s\S]*?\(op->'base'->>'start'\)::numeric\+\(op->'base'->>'minutes'\)::numeric>1440\)\) then\n/,
       ") or not flowme_private.tu_text_internal_v1(op->'id',1,160) then\n")
-    .replace(/    -- A block another device moved[^\n]*\n    if op \? 'base'[\s\S]*?return '\{"result":"kept-other"\}'::jsonb;\n    end if;\n/, '');
-  assert.equal(removed, blockPrior, 'block function: base shape and the kept-other branch are the only changes');
+    .replace(/    -- A block another device moved[^\n]*\n    if op \? 'base'[\s\S]*?return '\{"result":"kept-other"\}'::jsonb;\n    end if;\n/, '')
+    // fix3: the put's optional base (a restore) and its kept-other branch.
+    .replace(/    -- 20261208120000 \(fix3\): an optional base[^\n]*\n/, '')
+    .replace(/,array\['base'\]\)\n       or \(op \? 'base'[\s\S]*?::numeric>1440\)\)\n       or op->>'target'/, ")\n       or op->>'target'")
+    .replace(/  -- 20261208120000 \(fix3\): a restore[^\n]*\n  --[^\n]*\n  if op \? 'base' and not \(had_prior and prior\.deleted_at is not null[\s\S]*?return '\{"result":"kept-other"\}'::jsonb;\n  end if;\n/, '');
+  assert.equal(removed, blockPrior, 'block function: base shape and the kept-other branches are the only changes');
+  assert.match(block, /if op \? 'base' and not \(had_prior and prior\.deleted_at is not null and prior\.day=\(op->'base'->>'day'\)::date/, 'a restore needs the deleted block in its slot');
   assert.match(block, /tu_keys_internal_v1\(op->'base',array\['day','start','minutes'\]\)/);
   assert.doesNotMatch(block, /"reason"/, 'kept-other carries no reason (wire: a reason only with rejected)');
   // tu_apply_v1: one more term in phase3_compound.

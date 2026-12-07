@@ -3,17 +3,20 @@
 --   tu_time_block_op_v1  P0-2: block.delete may carry base {day,start,minutes}, the slot the device saw when 끝내기 emptied
 --       the time ahead. A block moved, resized or put on another day since stays: kept-other (no reason, no held notice; the
 --       app keeps it quietly). Without base, as before. Mirrors model/time-blocks.ts timeBlockDecision and wire.ts.
---   tu_apply_v1          P1-1: a command of two or more ops where one holds undoOf (one 되돌리기 of several changes, store
+--       fix3: block.put may carry the same base, which makes it a restore (the undo of a delete, '내가 지운 칸 되살리기'):
+--       it brings the block back only while it is deleted and still in that slot; moved, or never emptied (a delete the
+--       server kept), it stays: kept-other. Same answer whether the delete went in the same batch or an earlier one.
+--   tu_apply_v1         P1-1: a command of two or more ops where one holds undoOf (one 되돌리기 of several changes, store
 --       undoGroup) is all or nothing, like a phase-3 command: one kept-other or conflict rejects the whole command ('exists').
 --       A 날짜 되돌리기 (task.move with undoOf) keeps its rule: a lost one is a 'when' conflict card beside the rest.
 --       The only change is the phase3_compound expression. Mirrors server/memory-backend.ts.
 -- Order: this goes out before the app that sends base (an app from before this sends none). An app with base that still
--- meets a server without this gets 'shape' for the whole command (nothing changes) and sends nothing again: the block stays
--- (fix2, store/outbox.ts settleBlockAnswer; no emptying is ever sent without base).
+-- meets a server without this gets 'shape' for the whole command (nothing changes) and sends no block op again: the block
+-- stays (fix2/fix3, store/outbox.ts settleBlockAnswer; no emptying or restore is ever sent without base).
 -- item 6 (20261207130000, tu_apply_v2) pins tu_apply_v1's base md5 and copies its old body: item 6과 같이 갈 때는 합칠 때
 -- 다시 생성 (run this generator again on the combined migrations; the md5s below then change).
 -- md5 of prosrc (\r removed): base → after
---   tu_time_block_op_v1(jsonb,jsonb)   base 187d1769e40eb8b2d82b1b60342dbe05 (20261202110000_flowme_tu_time_blocks_v1.sql)  →  785466aabb1437ee855bed52d959c3a2
+--   tu_time_block_op_v1(jsonb,jsonb)   base 187d1769e40eb8b2d82b1b60342dbe05 (20261202110000_flowme_tu_time_blocks_v1.sql)  →  0b63df1f43d6e8e0f8fbc67cdd440fda
 --   tu_apply_v1(text,text)             base cb2fe1b028064d343dfa982f2040fd77 (20261204100000_flowme_tu_batch_v14.sql)  →  b830aa78e07e2c5a61c247324192c5bf
 -- Rollback: supabase/rollback/20261208120000_flowme_tu_fix1_v1.sql (both base bodies; no row depends on either).
 begin;
@@ -23,7 +26,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_time_block_op_v1(jsonb,jsonb)','187d1769e40eb8b2d82b1b60342dbe05','785466aabb1437ee855bed52d959c3a2'),
+      ('tu_time_block_op_v1(jsonb,jsonb)','187d1769e40eb8b2d82b1b60342dbe05','0b63df1f43d6e8e0f8fbc67cdd440fda'),
       ('tu_apply_v1(text,text)','cb2fe1b028064d343dfa982f2040fd77','b830aa78e07e2c5a61c247324192c5bf')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
@@ -44,7 +47,13 @@ begin
   -- Shape first (the same checks as isTuOp in lib/flow/task-unit/model/wire.ts), then the decision of
   -- timeBlockDecision in model/time-blocks.ts: id, missing, shape (another task), noop, limit (4 a day), write.
   if kind='block.put' then
-    if not flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','target','targetId','day','start','minutes'])
+    -- 20261208120000 (fix3): an optional base makes the put a restore (the undo of a delete): the slot this device emptied.
+    if not flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','target','targetId','day','start','minutes'],array['base'])
+       or (op ? 'base' and (not flowme_private.tu_keys_internal_v1(op->'base',array['day','start','minutes'])
+         or not flowme_private.tu_date_internal_v1(op->'base'->'day')
+         or not flowme_private.tu_uint_internal_v1(op->'base'->'start') or not flowme_private.tu_uint_internal_v1(op->'base'->'minutes')
+         or (op->'base'->>'start')::numeric>1439 or (op->'base'->>'minutes')::numeric<5 or (op->'base'->>'minutes')::numeric>1440
+         or (op->'base'->>'start')::numeric+(op->'base'->>'minutes')::numeric>1440))
        or op->>'target' is distinct from 'task'
        or not flowme_private.tu_text_internal_v1(op->'id',1,160)
        or not flowme_private.tu_text_internal_v1(op->'targetId',1,160) or target !~ '[^[:space:]]'
@@ -87,6 +96,12 @@ begin
   day_key:=(op->>'day')::date; start_at:=(op->>'start')::integer; span:=(op->>'minutes')::integer;
   if had_prior and (prior.target_type<>'task' or prior.target_id<>target) then
     raise exception using errcode='TU001',message='shape';
+  end if;
+  -- 20261208120000 (fix3): a restore brings back only the block this device emptied (deleted, still in the slot it saw);
+  -- moved, or never emptied (the server kept it for another device), it stays: kept-other, no reason, the app says nothing.
+  if op ? 'base' and not (had_prior and prior.deleted_at is not null and prior.day=(op->'base'->>'day')::date
+      and prior.start_min=(op->'base'->>'start')::integer and prior.minutes=(op->'base'->>'minutes')::integer) then
+    return '{"result":"kept-other"}'::jsonb;
   end if;
   if not exists(select from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target and t.deleted_at is null) then
     raise exception using errcode='TU001',message='missing';
@@ -276,7 +291,7 @@ do $after$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_time_block_op_v1(jsonb,jsonb)');
-  if got is distinct from '785466aabb1437ee855bed52d959c3a2' then raise exception 'BODY_DRIFT tu_time_block_op_v1 got %',got; end if;
+  if got is distinct from '0b63df1f43d6e8e0f8fbc67cdd440fda' then raise exception 'BODY_DRIFT tu_time_block_op_v1 got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
   if got is distinct from 'b830aa78e07e2c5a61c247324192c5bf' then raise exception 'BODY_DRIFT tu_apply_v1 got %',got; end if;
 end;

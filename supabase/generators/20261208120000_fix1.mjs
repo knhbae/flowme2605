@@ -28,8 +28,36 @@ const replaceOnce = (s, a, b, label) => {
 // fix1 P1-1: a command of two or more ops holding an undo (undoOf) is all or nothing, like a phase-3 command. A 날짜
 // 되돌리기 (task.move with undoOf) keeps its own rule: one that lost becomes a 'when' conflict card beside the rest
 // (Codex int-i r2 P1-2, actions/organize.test.ts).
+// fix3: block.put may carry base too, which makes it a restore (the undo of a delete): it brings back only a block that is
+// deleted and still in that slot; otherwise kept-other. Mirrors model/time-blocks.ts timeBlockDecision.
+const SEEN = `(op ? 'base' and (not flowme_private.tu_keys_internal_v1(op->'base',array['day','start','minutes'])
+         or not flowme_private.tu_date_internal_v1(op->'base'->'day')
+         or not flowme_private.tu_uint_internal_v1(op->'base'->'start') or not flowme_private.tu_uint_internal_v1(op->'base'->'minutes')
+         or (op->'base'->>'start')::numeric>1439 or (op->'base'->>'minutes')::numeric<5 or (op->'base'->>'minutes')::numeric>1440
+         or (op->'base'->>'start')::numeric+(op->'base'->>'minutes')::numeric>1440))`;
+const restore = body => replaceOnce(replaceOnce(body,
+  `    if not flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','target','targetId','day','start','minutes'])
+       or op->>'target' is distinct from 'task'
+`, `    -- 20261208120000 (fix3): an optional base makes the put a restore (the undo of a delete): the slot this device emptied.
+    if not flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','target','targetId','day','start','minutes'],array['base'])
+       or ${SEEN}
+       or op->>'target' is distinct from 'task'
+`, 'put shape'),
+  `  if had_prior and (prior.target_type<>'task' or prior.target_id<>target) then
+    raise exception using errcode='TU001',message='shape';
+  end if;
+`, `  if had_prior and (prior.target_type<>'task' or prior.target_id<>target) then
+    raise exception using errcode='TU001',message='shape';
+  end if;
+  -- 20261208120000 (fix3): a restore brings back only the block this device emptied (deleted, still in the slot it saw);
+  -- moved, or never emptied (the server kept it for another device), it stays: kept-other, no reason, the app says nothing.
+  if op ? 'base' and not (had_prior and prior.deleted_at is not null and prior.day=(op->'base'->>'day')::date
+      and prior.start_min=(op->'base'->>'start')::integer and prior.minutes=(op->'base'->>'minutes')::integer) then
+    return '{"result":"kept-other"}'::jsonb;
+  end if;
+`, 'put restore');
 const edits = {
-  tu_time_block_op_v1: body => replaceOnce(replaceOnce(body,
+  tu_time_block_op_v1: body => restore(replaceOnce(replaceOnce(body,
     `  elsif kind='block.delete' then
     if not flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at']) or not flowme_private.tu_text_internal_v1(op->'id',1,160) then
       raise exception using errcode='TU001',message='shape';
@@ -52,7 +80,7 @@ const edits = {
         or prior.minutes<>(op->'base'->>'minutes')::integer) then
       return '{"result":"kept-other"}'::jsonb;
     end if;
-`, 'delete base'),
+`, 'delete base')),
   tu_apply_v1: body => replaceOnce(body,
     `        where q->>'kind' like 'task.%' and t.own_values ?| array['base','due_base','milestone']));
 `, `        where q->>'kind' like 'task.%' and t.own_values ?| array['base','due_base','milestone'])
@@ -91,13 +119,16 @@ const migration = `-- fix1 (12/8 Codex QA of next-batch int): two server rules. 
 --   tu_time_block_op_v1  P0-2: block.delete may carry base {day,start,minutes}, the slot the device saw when 끝내기 emptied
 --       the time ahead. A block moved, resized or put on another day since stays: kept-other (no reason, no held notice; the
 --       app keeps it quietly). Without base, as before. Mirrors model/time-blocks.ts timeBlockDecision and wire.ts.
---   tu_apply_v1          P1-1: a command of two or more ops where one holds undoOf (one 되돌리기 of several changes, store
+--       fix3: block.put may carry the same base, which makes it a restore (the undo of a delete, '내가 지운 칸 되살리기'):
+--       it brings the block back only while it is deleted and still in that slot; moved, or never emptied (a delete the
+--       server kept), it stays: kept-other. Same answer whether the delete went in the same batch or an earlier one.
+--   tu_apply_v1         P1-1: a command of two or more ops where one holds undoOf (one 되돌리기 of several changes, store
 --       undoGroup) is all or nothing, like a phase-3 command: one kept-other or conflict rejects the whole command ('exists').
 --       A 날짜 되돌리기 (task.move with undoOf) keeps its rule: a lost one is a 'when' conflict card beside the rest.
 --       The only change is the phase3_compound expression. Mirrors server/memory-backend.ts.
 -- Order: this goes out before the app that sends base (an app from before this sends none). An app with base that still
--- meets a server without this gets 'shape' for the whole command (nothing changes) and sends nothing again: the block stays
--- (fix2, store/outbox.ts settleBlockAnswer; no emptying is ever sent without base).
+-- meets a server without this gets 'shape' for the whole command (nothing changes) and sends no block op again: the block
+-- stays (fix2/fix3, store/outbox.ts settleBlockAnswer; no emptying or restore is ever sent without base).
 -- item 6 (20261207130000, tu_apply_v2) pins tu_apply_v1's base md5 and copies its old body: item 6과 같이 갈 때는 합칠 때
 -- 다시 생성 (run this generator again on the combined migrations; the md5s below then change).
 -- md5 of prosrc (\\r removed): base → after
@@ -179,6 +210,7 @@ end;
 $acl$;
 -- Emptyings kept since (the answer to a block.delete whose block had moved), and undo commands refused whole.
 select count(*) filter (where kind='block.delete' and result='kept-other') as kept_blocks,
+       count(*) filter (where kind='block.put' and payload ? 'base' and result='kept-other') as kept_restores,
        count(*) filter (where payload ? 'undoOf' and result='rejected' and effect->>'reason'='exists') as undo_refused
   from flowme_private.tu_ops_v1 where server_at > now() - interval '7 days';
 rollback;

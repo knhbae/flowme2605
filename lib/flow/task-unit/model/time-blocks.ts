@@ -31,7 +31,8 @@ export type TuTimeBlock = {
   at_ms: number; device_id: string; seq: number; created_at: string; updated_at: string; deleted_at: string | null;
 };
 type Head = { opId: string; id: string; at: number };
-export type TuTimeBlockPut = Head & { kind: 'block.put'; target: TuTimeBlockTarget; targetId: string; day: string; start: number; minutes: number };
+/** fix3: base on a put makes it a restore — '내가 지운 칸 되살리기' (the undo of a delete), see timeBlockDecision. */
+export type TuTimeBlockPut = Head & { kind: 'block.put'; target: TuTimeBlockTarget; targetId: string; day: string; start: number; minutes: number; base?: TuBlockSeen };
 /** fix1 P0-2: the slot as this device saw it (끝내기's emptying); a block moved or resized since then is left alone. */
 export type TuBlockSeen = { day: string; start: number; minutes: number };
 export type TuTimeBlockDelete = Head & { kind: 'block.delete'; base?: TuBlockSeen };
@@ -79,6 +80,9 @@ export function timeBlockDecision(op: TuTimeBlockOp, mark: TuMark, stamp: string
   }
   if (op.target !== 'task' || !isTuDate(op.day) || !validBlockSpan(op.start, op.minutes)) return { result: 'rejected', reason: 'shape' };
   if (prior && (prior.target_type !== op.target || prior.target_id !== op.targetId)) return { result: 'rejected', reason: 'shape' };
+  // fix3 (Codex fix2 closure reply30/31): a restore brings back only the block this device emptied — deleted, and still in
+  // the slot it saw. Moved, or never emptied (another device's block the server kept): it stays as it is, quietly.
+  if (op.base && !(prior && prior.deleted_at && sameSlot(prior, op.base))) return { result: 'kept-other' };
   const task = ctx.getTask?.(op.targetId);
   if (!task || task.deleted_at) return { result: 'rejected', reason: 'missing' };
   if (prior && !prior.deleted_at && prior.day === op.day && prior.start_min === op.start && prior.minutes === op.minutes) return { result: 'noop' };
@@ -101,7 +105,9 @@ export function timeBlockInverse(op: TuTimeBlockOp, prior: TuTimeBlock | undefin
   const head = { id: op.id, at: now, opId: newOpId() };
   if (op.kind === 'block.put' && (!prior || prior.deleted_at)) return { ...head, kind: 'block.delete' };
   if (!prior || prior.deleted_at || prior.target_type !== 'task') return undefined;
-  return { ...head, kind: 'block.put', target: 'task', targetId: prior.target_id, day: prior.day, start: prior.start_min, minutes: prior.minutes };
+  const back = { ...head, kind: 'block.put' as const, target: 'task' as const, targetId: prior.target_id, day: prior.day, start: prior.start_min, minutes: prior.minutes };
+  // fix3: the undo of a delete is a restore with the slot this device emptied (base).
+  return op.kind === 'block.delete' ? { ...back, base: { day: prior.day, start: prior.start_min, minutes: prior.minutes } } : back;
 }
 
 // liveTimeBlocks, blockDayAllowed, the block builders, blockExportLine and blockRowsOn: model/time-block-ops.ts (fix1 G-02).

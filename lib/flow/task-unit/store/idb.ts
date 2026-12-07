@@ -19,14 +19,16 @@ export type Queued = TuCommand & {key: number; createdAt: number; batchId?: stri
   /** 저장 믿음 (12/1): ops of earlier queued edits this command took the place of (enqueue merges a task.set). A rejection
    * of this command is theirs too, so their undo entries go with it (undo.ts forgetRejectedUndo). */
   absorbed?:string[];
-  /** fix2: a 되돌리기 (store undo / undoGroup). Until it is sent it loses an op that takes back what the server kept for
-   * another device (outbox.ts keepOthers). */
-  undo?:true};
+  /** A 되돌리기 (store undo / undoGroup): the op it takes back → its op here (fix3: by op id). Until it is sent it loses the
+   * op that would take back what the server kept for another device (outbox.ts keepOthers). */
+  takesBack?:Record<string,string>};
 export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean; absorbed?:string[];
   /** Held again after 다시 시도 sent its originals: the next 다시 시도 goes fresh (held-retry.ts). */
   originalTried?:boolean};
 type MoveEntry={id:string;effect:TuMoveEffect};
 export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
+  /** fix3: each op of the command → the op here that takes it back (keepOthers removes by op id). */
+  sources?:Record<string,string>;
   s3?:{opId:string;effect:S3Effect}[];
   progress?:{opId:string;id:string;device:string;effect:ProgressEffect}[];
   resolutions?:{opId:string;effect:ResolutionEffect}[];

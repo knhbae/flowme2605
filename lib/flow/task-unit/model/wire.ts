@@ -101,6 +101,8 @@ function validGroup(group: unknown, value: unknown): boolean {
   return group !== 'done' || value.status !== 'done' || value.percent === 100;
 }
 const opHead = { opId: token, kind: str(24), id, at: millis };
+/** A block's slot as a device saw it (block.delete's and a restoring block.put's base). */
+const blockSeen:Check=v=>fields(v,{day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) && validBlockSpan(v.start,v.minutes);
 const noteHead={...opHead,target:oneOf('task','repeat'),day:isTuDate};
 const noteValues:Check=v=>object(v) && Object.keys(v).length>0 && isRecordValues(v);
 export const TU_FOLDER_COLORS = ['indigo','teal','green','amber','orange','pink','purple','slate'] as const;
@@ -210,10 +212,11 @@ export function isTuOp(x: unknown): x is TuOp {
         !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end'].some(k=>Object.hasOwn(x,k)));
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
     // 시간 조각 (20261202110000): start is minutes after midnight, the span fits the day; the id is checked by the decision.
-    case 'block.put':return fields(x,{...opHead,target:oneOf('task'),targetId:id,day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) &&
+    // fix3 (20261208120000): base on a put makes it a restore (the undo of a delete), the slot this device emptied.
+    case 'block.put':return fields(x,{...opHead,target:oneOf('task'),targetId:id,day:isTuDate,start:int(0,1439),minutes:int(5,1440)},{base:blockSeen}) &&
       validBlockSpan(x.start,x.minutes);
     // fix1 P0-2 (20261208120000): base, the slot as the device saw it (끝내기's emptying).
-    case 'block.delete':return fields(x,opHead,{base:v=>fields(v,{day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) && validBlockSpan(v.start,v.minutes)});
+    case 'block.delete':return fields(x,opHead,{base:blockSeen});
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
     default: return false;

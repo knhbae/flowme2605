@@ -24,11 +24,12 @@ const TOMORROW = addDays(L, 1);
 
 type Ctx = { store: TuActiveStore; backend: TuMemoryBackend; requests: TuRequest[]; peer: (ops: TuOp[]) => unknown;
   net: (on: boolean) => void; tick: (ms: number) => void };
-/** The SQL before 20261208120000: tu_keys_internal_v1 refuses block.delete's extra key, so the whole command is 'shape'. */
+/** The SQL before 20261208120000: tu_keys_internal_v1 refuses a block op's extra key (base), so the whole command is 'shape'. */
+const based = (op: TuOp) => (op.kind === 'block.delete' || op.kind === 'block.put') && !!op.base;
 function beforeFix1(req: TuRequest): TuRequest<TuServerOp> {
   if (req.kind !== 'apply') return req;
   return { ...req, batch: { ...req.batch, commands: req.batch.commands.map(c => ({ ...c, ops: c.ops.map((op): TuServerOp =>
-    op.kind === 'block.delete' && op.base ? { opId: op.opId, id: 'invalid', kind: 'invalid', digest: 'base' } : op) })) } };
+    based(op) ? { opId: op.opId, id: 'invalid', kind: 'invalid', digest: 'base' } : op) })) } };
 }
 async function withStore(work: (c: Ctx) => Promise<void>, o: { oldServer?: boolean; after?: (req: TuRequest) => void } = {}) {
   let clock = START, online = true;
@@ -56,8 +57,12 @@ async function withStore(work: (c: Ctx) => Promise<void>, o: { oldServer?: boole
 const serverBlocks = (backend: TuMemoryBackend) =>
   (backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 }) as { value: { rows: { timeBlocks?: TuTimeBlock[] } } }).value.rows.timeBlocks ?? [];
 const live = (backend: TuMemoryBackend) => serverBlocks(backend).filter(b => !b.deleted_at).map(b => [b.id, b.day, b.start_min]);
+const kinds = (c: { ops: readonly TuOp[] }) => c.ops.map(op => op.kind + (based(op) ? '+base' : ''));
 const sentKinds = (requests: TuRequest[], from: number) =>
-  requests.slice(from).flatMap(r => r.kind === 'apply' ? r.batch.commands.map(c => c.ops.map(op => op.kind + (op.kind === 'block.delete' && op.base ? '+base' : ''))) : []);
+  requests.slice(from).flatMap(r => r.kind === 'apply' ? r.batch.commands.map(kinds) : []);
+/** The same, batch by batch (which commands went together). */
+const sentBatches = (requests: TuRequest[], from: number) =>
+  requests.slice(from).flatMap(r => r.kind === 'apply' ? [r.batch.commands.map(kinds)] : []);
 async function taskWithBlock(store: TuActiveStore, start = 1140) {
   const id = newTaskId(), block = newTimeBlockId();
   await store.putTask(id, { title: '초안', do_unit: 'day', do_date: L, do_time: null, sort_key: 'J', folder_id: null, parent_id: null } as never);
@@ -194,6 +199,76 @@ test('fix2 (reply59): a paste-undo task.delete the server kept (kept-other) leav
     await settle(store);
     assert.equal(store.getTask(id)?.deleted_at ?? null, null, 'the server kept the line another device changed');
     assert.equal(store.canUndoCommand({ firstOpId: del.opId }), false, 'its undo (task.restore) left the history');
+  });
+});
+
+// fix3 (Codex fix2 closure reply30/31): 끝내기 then 되돌리기 offline; right after the finish's answer another device moves the
+// block, so the emptying and the restore go in the same batch. The restore brings back only the block this device emptied.
+for (const oldServer of [false, true]) test(`fix3 (${oldServer ? 'reply31, old server' : 'reply30'}): emptying and restore in one batch — the moved block stays`, async () => {
+  let move: (() => void) | null = null;
+  await withStore(async ({ store, backend, requests, peer, net, tick }) => {
+    const { id, block } = await taskWithBlock(store);
+    move = () => { move = null; peer([{ kind: 'block.put', id: block, opId: newOpId(), at: START + 30_000, target: 'task', targetId: id, day: L, start: 900, minutes: 75 } as TuOp]); };
+    net(false);
+    await store.setDone(id, true, L);
+    await store.undo();
+    await store.flush().catch(() => {});
+    tick(30_000);
+    net(true);
+    const from = requests.length;
+    await settle(store);
+    const sent = sentBatches(requests, from);
+    assert.deepEqual(sent.slice(0, 2), [[['task.set']], [['block.delete+base'], ['block.put+base', 'task.set']]], 'the emptying and the restore went together');
+    if (oldServer) assert.deepEqual(sent.slice(2), [[['task.set']]], 'refused as shape: only 끝냄 취소 goes again, never the block');
+    else assert.equal(sent.length, 2);
+    assert.deepEqual(serverBlocks(backend).filter(b => !b.deleted_at).map(b => [b.day, b.start_min, b.minutes]), [[L, 900, 75]], 'the other device\'s block stays');
+    assert.equal(store.getTask(id)!.status, 'open', 'the finish is taken back');
+    assert.deepEqual(store.getTimeBlocks!().filter(b => !b.deleted_at).map(b => [b.day, b.start_min]), [[L, 900]], 'and here');
+    assert.deepEqual(store.getHeld(), []);
+    assert.equal(store.getSyncNotice(), null);
+  }, { oldServer, after: req => { if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(op => op.kind === 'task.set' && op.group === 'done' && op.value.status === 'done'))) move?.(); } });
+});
+
+test('fix3: the restore brings back a block this device emptied, in its slot (deleted, unmoved), in the same batch or later', async () => {
+  await withStore(async ({ store, backend }) => {
+    const { id, block } = await taskWithBlock(store);
+    await store.setDone(id, true, L);
+    await settle(store);
+    assert.deepEqual(live(backend), [], 'emptied');
+    await store.undo();
+    await settle(store);
+    assert.deepEqual(live(backend), [[block, TOMORROW, 1140]], 'restored');
+    assert.equal(store.getTask(id)!.status, 'open');
+  });
+});
+
+// fix3 (Codex fix2 closure P1, store-comparison.json): the undo history loses the op the server kept for another device by its
+// op id, never a later change of the same task and field.
+test('fix3: due 12/9 lost to another device (kept-other), then 12/10 saved — 되돌리기 takes back 12/10', async () => {
+  await withStore(async ({ store, backend, peer, net, tick }) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '보고', do_unit: 'day', do_date: L, do_time: null, sort_key: 'J', folder_id: null, parent_id: null } as never);
+    await store.flush();
+    const due = (day: string, at: number): TuOp => ({ kind: 'task.set', group: 'due', id, opId: newOpId(), at, base: store.getTask(id)!.seq, value: { due_date: day } } as TuOp);
+    net(false);
+    const first = due('2026-12-09', START);
+    await store.commitOps([first]);
+    await store.flush().catch(() => {});
+    tick(2000);
+    const second = due('2026-12-10', START + 2000);
+    await store.commitOps([second]);
+    // Another device sets 12/11 between the two (later than the first, earlier than the second).
+    peer([{ kind: 'task.set', group: 'due', id, opId: newOpId(), at: START + 1000, base: 1, value: { due_date: '2026-12-11' } } as TuOp]);
+    net(true);
+    await settle(store);
+    const server = () => (backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 }) as { value: { rows: { tasks: { id: string; due_date: string | null }[] } } }).value.rows.tasks.find(t => t.id === id)!.due_date;
+    assert.equal(server(), '2026-12-10');
+    assert.equal(store.canUndoCommand({ firstOpId: first.opId }), false, 'the lost change left the history');
+    assert.equal(store.canUndoCommand({ firstOpId: second.opId }), true, 'the saved one is still there');
+    await store.undo();
+    await settle(store);
+    assert.notEqual(server(), '2026-12-10', '12/10 is taken back');
+    assert.equal(server(), '2026-12-09', 'to the value before it, as this device had it (fix1 did the same)');
   });
 });
 

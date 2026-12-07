@@ -2,7 +2,7 @@
 -- run at any time. After it, a block.delete with base is refused as 'shape' (the app then sends nothing again: the block
 -- stays), and an undo of several changes may land in part again. Same signatures, attributes and ACL.
 -- md5 of prosrc (\r removed): after → base
---   tu_time_block_op_v1(jsonb,jsonb)   785466aabb1437ee855bed52d959c3a2 → 187d1769e40eb8b2d82b1b60342dbe05
+--   tu_time_block_op_v1(jsonb,jsonb)   0b63df1f43d6e8e0f8fbc67cdd440fda → 187d1769e40eb8b2d82b1b60342dbe05
 --   tu_apply_v1(text,text)             b830aa78e07e2c5a61c247324192c5bf → cb2fe1b028064d343dfa982f2040fd77
 begin;
 set local search_path=pg_catalog;
@@ -11,7 +11,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_time_block_op_v1(jsonb,jsonb)','785466aabb1437ee855bed52d959c3a2','187d1769e40eb8b2d82b1b60342dbe05'),
+      ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','187d1769e40eb8b2d82b1b60342dbe05'),
       ('tu_apply_v1(text,text)','b830aa78e07e2c5a61c247324192c5bf','cb2fe1b028064d343dfa982f2040fd77')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);

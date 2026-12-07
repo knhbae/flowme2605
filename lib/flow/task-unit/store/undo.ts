@@ -133,7 +133,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
       if(batch)back.deleteBatch=batch;
     }
     const result=localOp(s,op,now);
-    if (back && result.result!=='noop' && result.result!=='rejected') inverse.ops.unshift(back);
+    if (back && result.result!=='noop' && result.result!=='rejected') { inverse.ops.unshift(back); (inverse.sources??={})[op.opId]=back.opId; }
     if(result.s3Effect)(inverse.s3??=[]).push({opId:op.opId,effect:result.s3Effect});
     if(op.kind==='task.move' && result.effect)(inverse.moves??=[]).push({id:op.opId,effect:result.effect});
     if(op.kind==='record.put' && result.progressEffect)(inverse.progress??=[]).push({opId:op.opId,id:op.id,device:s.meta.deviceId,effect:result.progressEffect});

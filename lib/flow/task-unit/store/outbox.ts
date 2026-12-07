@@ -12,7 +12,7 @@ import { gateOngoingOpForSend } from '../model/ongoing-wire';
 import { isTuOp } from '../model/wire';
 import { sameSlot, type TuBlockSeen, type TuTimeBlock } from '../model/time-blocks';
 import { reapplyPending } from './memory-store';
-import { rowKey, type Held, type Queued, type Snapshot } from './idb';
+import { rowKey, type Held, type Inverse, type Queued, type Snapshot } from './idb';
 import { forgetRejectedUndo } from './undo';
 
 const encoder = new TextEncoder();
@@ -83,54 +83,52 @@ export function settleBlockSide(s: Snapshot, q: Queued): Queued | null {
   return next;
 }
 /**
- * fix2 (Codex closure reply65): an emptying the server cannot read (a server before 20261208120000 refuses base as 'shape',
- * the whole command, nothing changed) is not sent again in any form: the block stays, nothing is held and nothing is said.
- * (The SQL goes out before the app; an older server only has to delete nothing.) True when the answer was settled here.
+ * fix2/fix3 (Codex closure reply65, reply31): a block op with base (an emptying, or a restore — the undo of one) that the
+ * server cannot read (one before 20261208120000 refuses base as 'shape', the whole command, nothing changed) is not sent
+ * again in any form: the block stays as the server has it, nothing is held and nothing is said. The rest of that command
+ * (a restore's 끝냄 취소, say) goes again on its own, fresh. (The SQL goes out before the app; an older server only has to
+ * change no block.) True when the answer was settled here.
  */
-export function settleBlockAnswer(s: Snapshot, q: Queued, answers: readonly TuOpResult[]): boolean {
-  if (!q.ops.some(basedDelete)) return false;
-  const refused = q.ops.every(op => op.kind === 'block.delete') && answers.length > 0 && answers.every(r => r.result === 'rejected' && r.reason === 'shape');
-  if (!refused) return false;
-  s.outbox.delete(q.key);
-  keepOthers(s, q.ops);
+const basedBlock = (op: TuOp) => (op.kind === 'block.delete' || op.kind === 'block.put') && !!op.base;
+export function settleBlockAnswer(s: Snapshot, q: Queued, answers: readonly TuOpResult[], now: number): boolean {
+  if (!q.ops.some(basedBlock)) return false;
+  if (!answers.length || !answers.every(r => r.result === 'rejected' && r.reason === 'shape')) return false;
+  keepOthers(s, q.ops.filter(basedBlock));
+  const rest = q.ops.filter(op => !basedBlock(op));
+  if (!rest.length) { s.outbox.delete(q.key); return true; }
+  const fresh = freshOps(rest, now), ids = new Map(rest.map((op, i) => [op.opId, fresh[i].opId]));
+  const { batchId: _batch, takesBack, ...left } = q;
+  const back = takesBack && Object.fromEntries(Object.entries(takesBack).flatMap(([o, b]) => ids.has(b) ? [[o, ids.get(b)!]] : []));
+  s.outbox.set(q.key, { ...left, cmdId: newCmdId(), ops: fresh, ...(back ? { takesBack: back } : {}) });
   return true;
 }
 
-/** Whether `back` (an undo's op) takes back `op`: its undoOf, or the opposite op on the same row and group. */
-function undoes(back: TuOp, op: TuOp): boolean {
-  if ('undoOf' in back && back.undoOf) return back.undoOf === op.opId;
-  if (back.id !== op.id) return false;
-  switch (op.kind) {
-    case 'block.put': case 'block.delete': return back.kind === 'block.put' || back.kind === 'block.delete';
-    case 'task.set': return back.kind === 'task.set' && back.group === op.group;
-    case 'task.put': case 'task.restore': return back.kind === 'task.delete';
-    case 'task.delete': return back.kind === 'task.restore';
-    case 'folder.set': return back.kind === 'folder.set';
-    case 'folder.put': case 'folder.restore': return back.kind === 'folder.delete';
-    case 'folder.delete': return back.kind === 'folder.restore';
-    default: return false;
-  }
-}
 /**
- * fix2 (Codex closure reply59): 되돌리기 never touches what the server kept for another device. For each op the server
- * answered kept-other (or that will not go because the row moved on), its undo leaves the history (the latest entry holding
- * it; an entry left empty goes), and a 되돌리기 already queued behind it and not yet sent loses that op too (a command left
- * empty goes). The next rebuild shows the server's row.
+ * fix2/fix3 (Codex closure reply59, fix2 closure P1): 되돌리기 never touches what the server kept for another device. Each op
+ * the server answered kept-other (or that will not go because the row moved on) is found by its op id: the op that takes it
+ * back leaves the history (an entry left empty goes), and a 되돌리기 already queued and not yet sent loses it too (a command
+ * left empty goes). Never another change's undo on the same row and field. The next rebuild shows the server's row.
  */
+/** A 되돌리기's takesBack: the ops its history entry takes back (sources) → the fresh ops it sends for them. */
+export function takesBackOf(back: Inverse, fresh: readonly TuOp[]): Record<string, string> {
+  const ids = new Map(back.ops.map((op, i) => [op.opId, fresh[i]?.opId]));
+  return Object.fromEntries(Object.entries(back.sources ?? {}).flatMap(([o, b]) => ids.get(b) ? [[o, ids.get(b)!]] : []));
+}
 export function keepOthers(s: Snapshot, ops: readonly TuOp[]) {
   if (!ops.length) return;
-  let undo = s.meta.undo;
-  for (const op of ops) {
-    const i = undo.findLastIndex(e => e.ops.some(back => undoes(back, op)));
-    if (i < 0) continue;
-    const left = undo[i].ops.filter(back => !undoes(back, op));
-    undo = left.length ? undo.map((e, j) => j === i ? { ...e, ops: left } : e) : undo.filter((_, j) => j !== i);
-  }
-  s.meta.undo = undo;
+  const ids = new Set(ops.map(op => op.opId));
+  const backs = (map: Record<string, string> | undefined) => new Set(Object.entries(map ?? {}).flatMap(([o, b]) => ids.has(o) ? [b] : []));
+  s.meta.undo = s.meta.undo.flatMap(e => {
+    const gone = backs(e.sources);
+    if (!gone.size) return [e];
+    const left = e.ops.filter(back => !gone.has(back.opId));
+    return left.length ? [{ ...e, ops: left }] : [];
+  });
   for (const [key, q] of s.outbox) {
-    if (!q.undo || q.batchId) continue;
-    const left = q.ops.filter(back => !ops.some(op => undoes(back, op)));
-    if (left.length === q.ops.length) continue;
+    if (q.batchId) continue;
+    const gone = backs(q.takesBack);
+    if (!gone.size) continue;
+    const left = q.ops.filter(back => !gone.has(back.opId));
     if (left.length) s.outbox.set(key, { ...q, ops: left }); else s.outbox.delete(key);
   }
 }
@@ -143,8 +141,8 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
     const previous = [...s.outbox.values()].reverse().find(cmd=>cmd.ops.some(o=>o.id===op.id));
     const old = previous?.ops[0];
     if (previous && !previous.batchId && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
-      // An edit taking an undo's place is the person's own: no longer a 되돌리기 (fix2 keepOthers leaves it alone).
-      const { undo: _undo, ...kept } = previous;
+      // An edit taking an undo's place is the person's own: no longer a 되돌리기 (keepOthers leaves it alone).
+      const { takesBack: _back, ...kept } = previous;
       const combined = {...kept,unfiled,ops:[{...op,base:old.base}],absorbed:[...(previous.absorbed ?? []),...previous.ops.map(o=>o.opId)]};
       s.outbox.set(previous.key,combined);
       return combined;
