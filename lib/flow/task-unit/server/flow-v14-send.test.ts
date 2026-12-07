@@ -197,7 +197,7 @@ test('F3 import: 이정표, base, due_base, 묶음, 박힌 날짜, repeat and co
   assert.throws(() => flow({ kind: 'import.anchor', importId: imp.id, base: imp.seq, anchor: '2027-04-01', today: TODAY }), refused('state'));
 });
 
-test('F3 import: 되돌리기 takes the whole folder back; with the dates gate closed a v1.4 Flow is not taken (dates-off)', () => {
+test('F3 import: no 되돌리기 (r5 rule 4, gone); with the dates gate closed a v1.4 Flow is not taken (dates-off)', () => {
   const draft = sendDraft();
   const { backend, flow, flowId, versionId } = published(draft);
   const plain = { anchor: '2027-03-10', selected: draft.steps.map(s => s.id), past: {} };
@@ -206,12 +206,10 @@ test('F3 import: 되돌리기 takes the whole folder back; with the dates gate c
 
   const took = flow({ kind: 'import.create', flowId, versionId, choice: { ...plain, anchors: { m1: '2027-03-10' } }, folderName: '이사 한번 더', today: TODAY });
   const imp = took.imports.find(i => i.id === took.importId)!;
-  const undone = flow({ kind: 'import.undo', importId: imp.id, base: imp.seq });
-  assert.equal(undone.affected, imp.items.length);
+  assert.throws(() => flow({ kind: 'import.undo', importId: imp.id, base: imp.seq }), refused('gone'));
   const snap = backend.flowSnapshot(owner);
-  assert.ok(snap.folders.find(f => f.id === took.folderId)!.deleted_at, 'the folder goes too');
-  assert.ok(snap.tasks.filter(t => imp.items.some(m => m.id === t.id)).every(t => t.deleted_at));
-  assert.ok(snap.repeats.filter(r => imp.items.some(m => m.id === r.id)).every(r => r.deleted_at));
+  assert.equal(snap.folders.find(f => f.id === took.folderId)!.deleted_at, null, 'the folder stays');
+  assert.ok(snap.tasks.filter(t => imp.items.some(m => m.id === t.id)).every(t => !t.deleted_at));
 });
 
 test('FIX 3 (Codex next1 r1): the import saves a 박힌 날짜 on the year picked in the preview (choice.years); only for a step with one', () => {

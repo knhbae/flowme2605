@@ -10,7 +10,7 @@ import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
 import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
-import {SERIES_LIMIT,type TuAnchorSeries} from '../model/anchor-series';
+import {SERIES_LIMIT} from '../model/anchor-series';
 import {activeRuleCount} from '../model/anchor-series-ops';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
@@ -98,19 +98,15 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
  * tasks (own_values.milestone), linked steps with own_values.base / due_base to them, 박힌 날짜 on their day, 묶음 as
  * own_values.section, repeats as series. Every own_values goes through isValidOwnValues (takeOwnValues). The rows are the
  * ones a legacy import writes (an import row with its items, the folder's source, origin on each task and repeat), so
- * 가져오기 되돌리기 / 다시 살리기 / 멈춤 work as they do; the anchor moves with the 이정표 task, not through the import.
+ * 다시 살리기 / 멈춤 work as they do (no 가져오기 되돌리기 since r5 rule 4); the anchor moves with the 이정표 task, not through the import.
  */
 function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false){
   let take:TakeV14;
   try{
     take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true});
-    // Series writes closed (FLOW-A2-SPEC 3-3; r3 rule 5, Codex r2 #11): a repeat its rule cannot place now (its 이정표 has no
-    // date, or no round of it falls in its span) would go in as a task with no date and lose its rule, so the import is
-    // refused ('지금은 날짜를 정하고 받아 주세요'); with every such repeat placed it goes in as before (no rule rows).
-    if(!series){
-      demand(!take.rows.some(row=>row.kind==='series'&&!row.projectionRef),'series-off');
-      take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:false});
-    }
+    // r5 rule 7 (Codex r4 P1-11): series writes closed, a Flow with date rules is refused whole, dated or not ('지금은 날짜
+    // 규칙이 있는 Flow를 받을 수 없어요 · 잠시 뒤 다시'); it never goes in with its rules dropped.
+    if(!series)demand(!take.rows.some(row=>row.kind==='series'),'series-off');
   }
   catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
@@ -123,7 +119,7 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
   for(const row of take.rows){
     const rowId=idOf(row.ref),stepId=row.kind==='task'&&row.stepId===null?'#'+row.anchorKey:row.stepId!;
     const origin={import_id:id,step_id:stepId,offset:row.offset};
-    // 날짜 미정 일정 보관: the series row (not an item: 가져오기 되돌리기 takes its 이정표 and repeat; the series then shows nowhere).
+    // 날짜 미정 일정 보관: the series row (not an item).
     if(row.kind==='series'){
       (p.rows.anchorSeries??=[]).push({...seriesDraftOf(row,folderId,idOf,origin),id:rowId,seq:++p.to,at_ms:Date.parse(stamp),device_id:'flow',
         created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
@@ -154,17 +150,16 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
   p.outcome={importId:id,folderId,affected:take.steps};
 }
 
-type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'}>:never;
-/** series: the series gate is open (server/read-gate seriesWriteOpen); closed, an undo or restore of an import that keeps series
- *  is refused ('series-off'): nothing of it changes while the rules cannot be written. */
-export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE,seriesOpen=false){
+/** r5 rule 4 (Codex r4 P0-02): 가져오기 되돌리기 is gone; an older screen's import.undo is refused 'gone' (flow-plan). */
+type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'|'import.undo'}>:never;
+export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
   const i:ImportRow={...old,items:old.items.map(m=>({...m})),flow_ref:{...old.flow_ref}};
   const f=s.folders.find(f=>f.id===i.folder_id);
   demand(f,'folder-missing');
   const flow=i.flow_ref.flow,batch='flow-undo-'+i.id;
   const tasks=new Map(s.tasks.map(t=>[t.id,t])),repeats=new Map(s.repeats.map(t=>[t.id,t]));
   const members=new Map(i.items.map(m=>[m.id,m])),steps=new Map(flow.steps.map(s=>[s.id,s]));
-  // kept: always 0 since r4 rule 1 (no partial undo); the outcome keeps the field for the apps that read it.
+  // kept: always 0 (no import undo since r5 rule 4); the outcome keeps the field for the apps that read it.
   let affected=0,clamped=0;const kept=0;
   const folder=(patch:Partial<TuFolder>)=>p.rows.folders.push({...f,...patch,seq:++p.to,updated_at:stamp});
   const writeTask=(t:TuTask,patch:Partial<TuTask>,auto=false)=>{
@@ -191,64 +186,24 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
   };
   demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');
-  // 날짜 미정 일정 보관: the series this import keeps (origin.import_id), and the rows a live record note or time block is on.
-  const importSeries=(s.anchorSeries??[]).filter(x=>(x.origin as {import_id?:unknown}|null)?.import_id===i.id);
-  if(r.kind==='import.undo'||r.kind==='import.restore')demand(seriesOpen||!importSeries.length,'series-off');
-  const holders=new Set(s.recordHolders??[]);
-  const writeSeries=(x:TuAnchorSeries,patch:Partial<TuAnchorSeries>)=>(p.rows.anchorSeries??=[]).push({...x,...patch,seq:++p.to,updated_at:stamp});
   // F3: a v1.4 import's dates follow its 이정표 tasks (compute/linked-dates); the projection's anchor change, resume and
-  // push would place them the old way, so they are refused ('state'). 되돌리기 · 다시 살리기 · 멈춤 work on its items.
+  // push would place them the old way, so they are refused ('state'). 다시 살리기 (an import undone before r5) · 멈춤 work on its items.
   if(r.kind==='import.anchor'||r.kind==='import.resume'||r.kind==='import.move')demand(!importPlacedV14(flow),'state');
   if(r.kind!=='import.restore')demand(!f.deleted_at,'folder-missing');
-  if(r.kind==='import.undo'){
-    // r4 rule 1 (Codex r3 P0-02): the undo takes the whole import back, or nothing. Any touch since refuses it ('changed':
-    // '이미 바뀐 게 있어서 한 번에 되돌릴 수 없어요 · 폴더를 휴지통으로'): an item written or deleted apart, a record, note or
-    // time block on one, a round done, a new row under an item (at any depth) or in its folder, a rule written since.
-    const own=(t:{id:string;seq:number;deleted_at:string|null;delete_batch:string|null})=>
-      t.deleted_at?t.delete_batch!==batch:members.get(t.id)!.createdSeq!==t.seq||holders.has(t.id);
-    const under=(id:string|null)=>{for(let n=0;id&&n<1000;n++){if(members.has(id))return true;id=tasks.get(id)?.parent_id??null;}return false;};
-    const touched=i.items.some(m=>!(m.kind==='repeat'?repeats:tasks).has(m.id))||s.tasks.some(t=>members.has(t.id)?own(t)||s.dayRecords.some(d=>d.task_id===t.id&&!d.deleted_at):!t.deleted_at&&(t.folder_id===f.id||under(t.parent_id)))
-      ||s.repeats.some(t=>members.has(t.id)?own(t)||s.occurrences.some(o=>o.repeat_id===t.id&&!o.deleted_at&&o.device_id!=='flow'):!t.deleted_at&&t.folder_id===f.id)
-      ||s.folders.some(c=>c.parent_id===f.id&&!c.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)
-      ||(s.anchorSeries??[]).some(x=>importSeries.includes(x)?x.deleted_at?x.delete_batch!==batch:x.device_id!=='flow':!x.deleted_at&&x.folder_id===f.id);
-    demand(!touched,'changed');
-    for(const x of importSeries)if(!x.deleted_at)writeSeries(x,{deleted_at:stamp,delete_batch:batch});
-    for(const m of i.items){
-      if(m.kind==='repeat'){
-        const t=repeats.get(m.id);if(!t||t.deleted_at)continue;
-        writeRepeat(t,{deleted_at:stamp,delete_batch:batch});
-      }else{
-        const t=tasks.get(m.id);if(!t||t.deleted_at)continue;
-        writeTask(t,{deleted_at:stamp,delete_batch:batch});
-      }
-      affected++;
-    }
-    if(f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
-    else folder({ext:{...f.ext,flow_paused_at:null}});
-    i.paused_at=null;i.flow_ref.undone=true;
-  }else if(r.kind==='import.restore'){
+  if(r.kind==='import.restore'){
     demand(!f.deleted_at||f.delete_batch===batch,'folder-missing');
     if(f.deleted_at){
       demand(!s.folders.some(o=>o.id!==f.id&&!o.deleted_at&&normalizedFolderTitle(o.title)===normalizedFolderTitle(f.title)),'folder-name');
       folder({deleted_at:null,delete_batch:null});
     }
-    const restored=new Set<string>();
     for(const m of i.items){
       const patch={deleted_at:null,delete_batch:null};
       if(m.kind==='task'){
         const t=tasks.get(m.id);if(!t||t.delete_batch!==batch)continue;
         if(t.parent_id&&(!tasks.has(t.parent_id)||tasks.get(t.parent_id)!.deleted_at&&tasks.get(t.parent_id)!.delete_batch!==batch))continue;
-        writeTask(t,patch);m.createdSeq=p.to;restored.add(t.id);
+        writeTask(t,patch);m.createdSeq=p.to;
       }else{const t=repeats.get(m.id);if(!t||t.delete_batch!==batch)continue;writeRepeat(t,patch);m.createdSeq=p.to;}
       affected++;
-    }
-    // The series that undo took come back only with their 이정표 (r3 rule 1, Codex r1 FIX 18, r2 #18): one live now or
-    // brought back by this restore. One deleted apart (its own batch) or taken by the trash keeps its rule down.
-    for(const x of importSeries){
-      if(!x.deleted_at||x.delete_batch!==batch)continue;
-      const a=x.anchor_task_id?tasks.get(x.anchor_task_id):undefined;
-      if(!a||a.deleted_at&&!restored.has(a.id))continue;
-      writeSeries(x,{deleted_at:null,delete_batch:null});
     }
     // r3 rule 7 (Codex r2 #17): a restore counts against the active-rule limit too.
     demand(!overLimit(s,p),'limit');

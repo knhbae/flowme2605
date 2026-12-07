@@ -120,7 +120,8 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
   // 기록 종류 v3 r7 (Neon audit P1-6): a task this command makes goes back by its delete alone. Undoing what the same command
   // then wrote on it (a record, a check) is not needed, and the server would count those writes as later changes.
   const created=new Set<string>();
-  // 날짜 미정 일정 보관: series ops go back after the command's other ops have gone back (a put checks the projection then).
+  // 날짜 미정 일정 보관: series ops go back after the command's other ops have gone back (a put checks the projection then;
+  // a series.delete still goes first on the wire, outbox enqueue).
   const last:TuOp[]=[];
   for (const op of ops) {
     const row = value<TuTask>(s,'task',op.id);

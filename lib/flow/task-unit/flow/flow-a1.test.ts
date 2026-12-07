@@ -75,7 +75,8 @@ function receive(draft: FlowDraftV14, anchor: string | null, today = TODAY, past
   const choice = { anchor, ...(keys.length ? { anchors: Object.fromEntries(keys.map((k) => [k, anchor])) } : {}), selected: draft.steps.map((s) => s.id), past };
   const s = db.flowSnapshot(READER);
   const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
-  createImport(s, p, pub as unknown as FlowPublic, { choice, folderName: '받은 Flow', today } as Parameters<typeof createImport>[3], new Date(STAMP).toISOString());
+  // r5 rule 7: a Flow whose repeats count from an 이정표 is taken only with series writes open (the state after the deploy).
+  createImport(s, p, pub as unknown as FlowPublic, { choice, folderName: '받은 Flow', today } as Parameters<typeof createImport>[3], new Date(STAMP).toISOString(), undefined, true);
   return p.rows;
 }
 

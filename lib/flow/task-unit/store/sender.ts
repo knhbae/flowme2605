@@ -7,8 +7,7 @@ import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
-import { seriesHold } from './series-rule';
-import type { TuAnchorSeries } from '../model/anchor-series';
+import { seriesFirst, seriesRefusalNow } from './series-rule';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -21,13 +20,6 @@ type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Sna
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
-/** The account's series as the answer leaves them: its rows over this device's (r3 rule 2, Codex r2 #19). */
-function seriesAfter(s:Snapshot,rows?:TuRows):TuAnchorSeries[] {
-  const by=new Map<string,TuAnchorSeries>();
-  for(const r of s.rows.values())if(r.kind==='anchorSeries')by.set(r.id,r.value as TuAnchorSeries);
-  for(const r of rows?.anchorSeries??[])by.set(r.id,r);
-  return [...by.values()];
-}
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows) {
   const folders=rows?.folders;
   let index=0;
@@ -35,7 +27,6 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     const answers=results.slice(index,index+cmd.ops.length);index+=cmd.ops.length;return [cmd.cmdId,answers];
   }));
   const rejected:{q:Queued;draft:Held}[]=[];
-  const series=seriesAfter(s,rows);
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
@@ -62,16 +53,12 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     }
     if(failed){
       // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.
-      // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; r4 rule 2): a refused series command is classified now and keeps it
-      // (Held.series, store/series-rule seriesHold). On 'exists' another device changed that 이정표's series first: the notice
-      // names the 이정표 from the answer's rows ("다른 기기에서 '시험 날'을 12/15로 정했어요."); an undo refused that way
-      // kept another device's later change.
-      const hold=failed.result==='rejected'?seriesHold(q.ops,series):null;
+      // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; r4 rule 2): a refused series command is read now from the answer's rows
+      // and kept so (Held.series, its notice; compute/anchor-series-rule seriesRefusal, loaded before this write).
+      const hold=failed.result==='rejected'?seriesRefusalNow(q.ops,s.rows.values(),rows,failed):null;
       const draft:Held={...heldDraft(q,failed.reason??failed.result,now),...(hold?{series:true as const}:{})};
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
-      if(hold?.taskId && failed.reason==='exists')s.meta.syncNotice={id:failed.opId,taskId:hold.taskId,
-        ...(q.ops.some(op=>op.kind==='stage3.undo' || typeof (op as {undoOf?:unknown}).undoOf==='string')?{kind:'kept-other' as const}:
-          {kind:'series-refused' as const,...(hold.own?{}:{stale:true as const})})};
+      if(hold?.notice)s.meta.syncNotice=hold.notice;
     }
     else {
       if(q.resolvesHeld)s.held.delete(q.resolvesHeld);
@@ -163,6 +150,7 @@ export class Sender {
     });
   }
   private async pull(ack?:{batch:TuBatch;results:TuOpResult[]}):Promise<void> {
+    if(ack?.results.some(r=>r.result==='rejected'))await seriesFirst(true);
     let full:{epoch:number;from:number;floor:number;next:number;pages:TuRows[]}|undefined;
     while(!this.closed) {
       const current=await this.p.read();
@@ -317,6 +305,7 @@ export class Sender {
         }
         const v=raw.value;
         if(!completeReceipt(batch,v.results,true))throw new Error('incomplete apply');
+        if(v.results.some(r=>r.result==='rejected'))await seriesFirst(true);
         if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
         if(v.changed===null){await this.pull({batch,results:v.results});}
         else await this.p.write('ack',s=>{

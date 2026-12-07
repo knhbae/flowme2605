@@ -77,27 +77,11 @@ const RULE10_BEFORE = `      -- 20261207130000 (날짜 미정 일정 보관, FLO
           and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
           and (t.do_unit is distinct from q#>>'{to,do_unit}' or pg_catalog.to_char(t.do_date,'YYYY-MM-DD') is distinct from q#>>'{to,do_date}')
           and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
-      -- r4 rule 3: the folder deletes and series restores of this command not stored before, checked after its ops.
-      series_fresh:=coalesce((select pg_catalog.jsonb_agg(q) from pg_catalog.jsonb_array_elements(command->'ops') q
-        where q->>'kind' in ('folder.delete','series.restore')
-          and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')),'[]'::jsonb);
 `;
-// r4 rule 3 (Codex r3 P0-04, P1-10): read after the command's ops, so a series op in it counts. A folder a new folder.delete
-// took still holds a live series (the app turns its rules off first: '이 폴더에 날짜 규칙 N개가 있어요 · 규칙 먼저 끄기'), or
-// a series a new series.restore brought back counts from a folder or 이정표 that is deleted or gone: the command is refused
-// whole. Mirrors seriesStranded in lib/flow/task-unit/server/memory-backend.ts.
-const STRANDED_AFTER = `      if exists(select 1 from pg_catalog.jsonb_array_elements(series_fresh) q
-          join flowme_private.tu_anchor_series_v1 s on s.owner_id=actor and s.deleted_at is null
-          where q->>'kind'='folder.delete' and s.folder_id=q->>'id'
-              and not exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=s.folder_id and f.deleted_at is null)
-            or q->>'kind'='series.restore' and s.id=q->>'id'
-              and (s.folder_id is not null and not exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=s.folder_id and f.deleted_at is null)
-                or s.anchor_task_id is not null and not exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=s.anchor_task_id and t.deleted_at is null))) then
-        raise exception using errcode='TU001',message='exists';
-      end if;
-`;
+// r5 rule 1: a folder or 이정표 a live series points at is kept by the tables themselves (tu_anchor_series_guard_v1 below),
+// op by op, on every path (v1, v2, 휴지통 비우기): apply v2 no longer checks anything after a command's ops.
 const applyV2 = copy('tu_apply_v1', 'tu_apply_v2', body => {
-  let b = replaceOnce(body, '  phase3_compound boolean;\n', '  phase3_compound boolean;\n  series_unknown boolean;\n  series_fresh jsonb;\n', 'apply declare');
+  let b = replaceOnce(body, '  phase3_compound boolean;\n', '  phase3_compound boolean;\n  series_unknown boolean;\n', 'apply declare');
   b = replaceOnce(b, `q->>'kind' ~ '^(repeat|occ|memo|settings|stage3|trash)${B}.'`, `q->>'kind' ~ '^(repeat|occ|memo|settings|stage3|trash|series)${B}.'`, 'apply compound');
   b = replaceOnce(b, `    begin
       for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
@@ -107,7 +91,7 @@ ${RULE10_BEFORE}      for op in select item from pg_catalog.jsonb_array_elements
   b = replaceOnce(b, `      end loop;
     exception when others then`, `      end loop;
       if series_unknown then raise exception using errcode='TU001',message='exists'; end if;
-${STRANDED_AFTER}    exception when others then`, 'apply rule 10 refuse');
+    exception when others then`, 'apply rule 10 refuse');
   b = replaceOnce(b, 'outcome := flowme_private.tu_operation_internal_v1(op,', 'outcome := flowme_private.tu_operation_internal_v2(op,', 'apply operation');
   b = replaceOnce(b, 'page := flowme_private.tu_page_internal_v1(', 'page := flowme_private.tu_page_internal_v2(', 'apply page');
   return b;
@@ -224,11 +208,15 @@ begin
   end if;
   n_folder:=r->>'folder_id'; n_anchor:=r->>'anchor_task_id'; n_projection:=r->>'projection_id';
   n_count:=(r->>'end_count')::integer; n_until:=nullif(r->'until_offset','null'::jsonb); n_origin:=nullif(r->'origin','null'::jsonb);
+  -- r5 rule 2 (Codex r4 P0-04): a series keeps the folder and the 이정표 it was made with; a put that changes either is refused.
+  if had_prior and (prior.folder_id is distinct from n_folder or prior.anchor_task_id is distinct from n_anchor) then
+    raise exception using errcode='TU001',message='shape';
+  end if;
   if n_folder is not null and not exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=n_folder and f.deleted_at is null) then
     raise exception using errcode='TU001',message='folder-missing';
   end if;
-  -- A new or changed 이정표 is a live task; an unchanged one may be deleted (기준 날이 지워졌어요) or gone from the trash.
-  if n_anchor is not null and n_anchor is distinct from (case when had_prior then prior.anchor_task_id end)
+  -- A new series counts from a live task (r5 rule 1: the guard trigger keeps it live while the series is).
+  if not had_prior and n_anchor is not null
      and not exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=n_anchor and t.deleted_at is null) then
     raise exception using errcode='TU001',message='missing';
   end if;
@@ -362,6 +350,40 @@ create index if not exists tu_anchor_series_folder_v1 on flowme_private.tu_ancho
 alter table flowme_private.tu_anchor_series_v1 enable row level security;
 revoke all on flowme_private.tu_anchor_series_v1 from public,anon,authenticated,service_role;`;
 
+// r5 rule 1 (Codex r4 P0 롤백, r3 P0-06, P0-04): one rule the tables keep, whatever writes them (tu_apply_v1 from an older app
+// after an app rollback, tu_apply_v2, 휴지통 비우기, a restore): a live series (not turned off) points only at a live folder
+// and a live 이정표. A folder or task a live series points at is not deleted, to the trash or for good, and no series is
+// written live onto a deleted or gone folder or 이정표. TU001 'exists': inside tu_apply_v1 / v2 that command alone is refused
+// (an older app holds it in 저장 못 한 변경). An erased account (its tu_accounts_v1 row gone, the cascade under way) and a
+// returned one (state 'returned': 다시 옮기기 clears every row first) take everything. Op by op, as the ops run. Mirrors
+// seriesGuard in lib/flow/task-unit/server/memory-backend.ts.
+const GUARD_BODY = `
+begin
+  if tg_table_name='tu_anchor_series_v1' then
+    if new.folder_id is not null and not exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=new.owner_id and f.id=new.folder_id and f.deleted_at is null)
+       or new.anchor_task_id is not null and not exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=new.owner_id and t.id=new.anchor_task_id and t.deleted_at is null) then
+      raise exception using errcode='TU001',message='exists';
+    end if;
+    return new;
+  end if;
+  if exists(select 1 from flowme_private.tu_anchor_series_v1 s where s.owner_id=old.owner_id and s.deleted_at is null
+       and (case when tg_table_name='tu_folders_v1' then s.folder_id else s.anchor_task_id end)=old.id)
+     and exists(select 1 from flowme_private.tu_accounts_v1 a where a.owner_id=old.owner_id and a.state='moved') then
+    raise exception using errcode='TU001',message='exists';
+  end if;
+  if tg_op='DELETE' then return old; end if;
+  return new;
+end;
+`;
+const GUARD_TRIGGERS = [['tu_anchor_series_v1', 'tu_anchor_series_guard_v1', 'before insert or update', 'when (new.deleted_at is null) '],
+  ...['tu_folders_v1', 'tu_tasks_v1'].flatMap(t => [[t, 'tu_anchor_series_guard_trash_v1', 'before update', 'when (old.deleted_at is null and new.deleted_at is not null) '],
+    [t, 'tu_anchor_series_guard_purge_v1', 'before delete', '']])];
+const GUARD_SQL = `create or replace function flowme_private.tu_anchor_series_guard_v1()
+returns trigger language plpgsql volatile security definer set search_path=''
+as $series_guard$${GUARD_BODY}$series_guard$;
+${GUARD_TRIGGERS.map(([table, name, when, cond]) => `drop trigger if exists ${name} on flowme_private.${table};
+create trigger ${name} ${when} on flowme_private.${table} for each row ${cond}execute function flowme_private.tu_anchor_series_guard_v1();`).join('\n')}`;
+
 // ---- tu_account_clear_v1: the new table in both allowlists (owner tables, FK children). The only existing function this
 // migration changes (FLOW-A2-SPEC 3-1). The alarm bundle (20261207120000, sql-drafts/alarm-n1n2/03) appends
 // 'tu_alarm_log_v1' to the same two lists; this edit works on either body.
@@ -417,7 +439,8 @@ create or replace function public.flowme_tu_flow_publish_v2(command_text text,pr
 as $sql$select flowme_private.tu_flow_publish_v2(command_text,proof);$sql$;
 create or replace function public.flowme_tu_flow_read_v2(request_key text,source_flow text,source_version text) returns jsonb
  language sql stable security invoker set search_path='' as $sql$select flowme_private.tu_flow_read_v2(request_key,source_flow,source_version);$sql$;`;
-const INTERNAL = ['tu_anchor_series_op_v1(jsonb,jsonb)', 'tu_operation_internal_v2(jsonb,jsonb)', 'tu_page_internal_v2(bigint,bigint,integer,boolean)', 'tu_backup_document_v2()'];
+const INTERNAL = ['tu_anchor_series_op_v1(jsonb,jsonb)', 'tu_operation_internal_v2(jsonb,jsonb)', 'tu_page_internal_v2(bigint,bigint,integer,boolean)', 'tu_backup_document_v2()',
+  'tu_anchor_series_guard_v1()'];
 const ENTRY = ['tu_pull_v2(bigint,integer)', 'tu_apply_v2(text,text)', 'tu_backup_v2()', 'tu_flow_publish_v2(text,text)', 'tu_flow_read_v2(text,text,text)'];
 const PUBLIC = ['flowme_tu_pull_v2(bigint,integer)', 'flowme_tu_apply_v2(text,text)', 'flowme_tu_backup_v2()', 'flowme_tu_flow_publish_v2(text,text)', 'flowme_tu_flow_read_v2(text,text,text)'];
 const GRANTS_SQL = `revoke all on function ${INTERNAL.map(s => 'flowme_private.' + s).join(', ')} from public,anon,authenticated,service_role;
@@ -427,6 +450,7 @@ revoke all on function ${PUBLIC.map(s => 'public.' + s).join(', ')} from public,
 grant execute on function ${PUBLIC.map(s => 'public.' + s).join(', ')} to authenticated;`;
 
 const created = [
+  { signature: 'tu_anchor_series_guard_v1()', md5: md5(GUARD_BODY), sql: GUARD_SQL },
   { signature: 'tu_anchor_series_op_v1(jsonb,jsonb)', md5: md5(OP_BODY), sql: OP_SQL },
   { signature: 'tu_operation_internal_v2(jsonb,jsonb)', md5: md5(DISPATCH_BODY), sql: DISPATCH_SQL },
   ...[pageV2, pullV2, applyV2, documentV2, backupV2, publishV2, readV2].map(c => ({
@@ -473,12 +497,19 @@ const up = `-- 날짜 미정 일정 보관 (FLOW-A2-SPEC 3-1 묶음 A; 총괄 12
 -- One row = one repeat counted from an 이정표 (기준 날), kept while the 이정표 has no date and after; the repeat the screens
 -- show is an ordinary tu_repeats_v1 row (its projection) the app makes from it. Mirrors lib/flow/task-unit/model/anchor-series.ts
 -- (anchorSeriesDecision), model/wire.ts (series.put / series.delete / series.restore, anchorSeries rows) and
--- server/memory-backend.ts (seriesUnknown, seriesStranded, flowSeriesUndo).
+-- server/memory-backend.ts (seriesUnknown, seriesGuard).
 -- Generated by supabase/generators/20261207130000_anchor_series.mjs from the bodies below (rerun it to rebase).
 -- Not applied by this change: the operator backs up, runs the _precheck file, applies, then runs the _verify file.
 --   tu_anchor_series_v1                     new table: RLS on, no grants (only the RPC functions reach it); a folder's hard
---                                            delete cascades; the 이정표 and the projection carry no key (see the table)
---   tu_anchor_series_op_v1(jsonb,jsonb)     new: series.put / series.delete / series.restore
+--                                            delete cascades (only rules already off reach it); the 이정표 and the projection
+--                                            carry no key (see the table)
+--   tu_anchor_series_guard_v1()             new trigger function, r5 rule 1: on tu_anchor_series_v1 (insert, update) and on
+--                                            the existing tu_folders_v1 and tu_tasks_v1 (to the trash, delete): a folder or
+--                                            이정표 a live series points at is never deleted, by any path (v1 included), and
+--                                            no series is written live onto a deleted one ('exists'). The only change to
+--                                            existing tables: two triggers each (FLOW-A2-SPEC 3-1 exception, brief r5 rule 1)
+--   tu_anchor_series_op_v1(jsonb,jsonb)     new: series.put / series.delete / series.restore (a put never changes the
+--                                            folder or 이정표 of a series, r5 rule 2)
 --   tu_operation_internal_v2(jsonb,jsonb)   new: series.* to the op above, everything else to tu_operation_internal_v1
 ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}new: copy of ${c.from} (body of ${bases.find(b => b.name === c.from).file.slice(0, 14)}) plus series`).join('\n')}
 --     apply: series ops are all-or-nothing with the rest of their command (phase3_compound), and a command that changes an
@@ -488,9 +519,7 @@ ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}ne
 --     and the ids holding a record note or time block (가져오기 되돌리기 keeps those)
 --   operation v2 also: an undo keeps a repeat its command made while that repeat holds a record (kept-other), a task
 --     delete keeps a task another device put a time block or record note on since it was read (kept-other), and
---     휴지통 비우기 takes the series deleted 30 days ago · apply also refuses (r4 rule 3), read after the command's ops, a
---     folder delete that leaves a live series in the deleted folder and a series restore that points at a deleted or gone
---     folder or 이정표
+--     휴지통 비우기 takes the series deleted 30 days ago
 --   public.flowme_tu_{pull,apply,backup,flow_publish,flow_read}_v2   new RPCs for apps at read level 4 (read-gate seriesReadOpen)
 --   tu_account_clear_v1()                   replaced in place: tu_anchor_series_v1 in both allowlists (owner tables, FK children).
 --     Works on the base body (${clearBase}) and on the alarm bundle's (${clearAlarm}).
@@ -500,7 +529,9 @@ ${created.filter(c => c.from).map(c => `--   ${(c.signature + ' ').padEnd(40)}ne
 -- deploy as the app: FLOWME_TU_SERIES_READ=on → FLOWME_TU_MIN_READ=4 → FLOWME_TU_SERIES_WRITE=on (a series command sent
 -- before the write switch opens waits with 503 series-off and goes again once it opens).
 -- Rollback (r4 rule 5, Codex r3 P0-06): the app rollback only (the previous build and FLOWME_TU_MIN_READ back to 3). Every
--- series switch and the v2 functions stay; the series stay as they are (an app below read level 4 never sees them). The
+-- series switch, the v2 functions and the guard triggers stay; the series stay as they are (an app below read level 4 never
+-- sees them). An older app that deletes a folder or 이정표 a live series points at goes through tu_apply_v1 and the guard
+-- refuses that command ('exists'): it waits in that app's 저장 못 한 변경 (r5 rule 1, Codex r4 P0). The
 -- write switch is never closed. supabase/rollback/${NAME}.sql tears the install down only where FLOWME_TU_SERIES_WRITE was
 -- never turned on; if that is not known, it is never run.
 begin;
@@ -509,6 +540,8 @@ set local lock_timeout='2s';
 ${guard}
 
 ${TABLE_SQL}
+
+${GUARD_SQL}
 
 ${OP_SQL}
 
@@ -532,7 +565,8 @@ const down = `-- Teardown of ${NAME}, only for an install where FLOWME_TU_SERIES
 -- with every series switch, the v2 functions and the series left as they are. The write switch is never closed.
 -- For a never-opened install: FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back to 3, redeploy so no app calls a v2
 -- RPC, then run this file. It stops (HOLD) with nothing changed if the table holds any row.
--- It drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
+-- It drops the v2 functions, the public v2 RPCs, the series op, the guard triggers on tu_folders_v1 / tu_tasks_v1 with
+-- their function, and the table, and puts tu_account_clear_v1 back as it
 -- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, ${clearAlarm}; the base body
 -- otherwise, ${clearBase}).
 -- r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is pinned at BEGIN (under REPEATABLE READ the count could miss a first
@@ -582,6 +616,14 @@ begin
 end;
 $clear_back$;
 drop function if exists ${PUBLIC.map(s => 'public.' + s).join(', ')};
+-- r5 rule 1: the guard triggers go before their function (the one on the series table only if the table is there).
+do $guard_off$
+begin
+${GUARD_TRIGGERS.map(([table, name]) => table === 'tu_anchor_series_v1'
+  ? `  if to_regclass('flowme_private.${table}') is not null then\n    drop trigger if exists ${name} on flowme_private.${table};\n  end if;`
+  : `  drop trigger if exists ${name} on flowme_private.${table};`).join('\n')}
+end;
+$guard_off$;
 drop function if exists ${[...ENTRY, ...INTERNAL].map(s => 'flowme_private.' + s).join(', ')};
 do $drop$
 declare n bigint;
@@ -665,6 +707,13 @@ begin
   end if;
   if not (select c.relrowsecurity from pg_class c where c.oid='flowme_private.tu_anchor_series_v1'::regclass) then
     raise exception 'ANCHOR_SERIES_RLS_OFF';
+  end if;
+  -- r5 rule 1: the ${GUARD_TRIGGERS.length} guard triggers are there and on.
+  if (select count(*) from pg_trigger g join pg_class c on c.oid=g.tgrelid join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='flowme_private' and not g.tgisinternal and g.tgenabled<>'D'
+        and g.tgfoid=to_regprocedure('flowme_private.tu_anchor_series_guard_v1()')
+        and (c.relname,g.tgname) in (${GUARD_TRIGGERS.map(([table, name]) => `('${table}','${name}')`).join(',')}))<>${GUARD_TRIGGERS.length} then
+    raise exception 'ANCHOR_SERIES_GUARD_MISSING';
   end if;
 end;
 $acl$;

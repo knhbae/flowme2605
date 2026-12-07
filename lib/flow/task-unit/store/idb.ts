@@ -21,9 +21,7 @@ export type Queued = TuCommand & {key: number; createdAt: number; batchId?: stri
   absorbed?:string[]};
 export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean; absorbed?:string[];
   /** Held again after 다시 시도 sent its originals: the next 다시 시도 goes fresh (held-retry.ts). */
-  originalTried?:boolean;
-  /** r4 rule 2 (Codex r3 P1-09): refused as a series command (store/series-rule seriesHold), read when it was refused. */
-  series?:true};
+  originalTried?:boolean};
 type MoveEntry={id:string;effect:TuMoveEffect};
 export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
   s3?:{opId:string;effect:S3Effect}[];

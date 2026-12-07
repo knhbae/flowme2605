@@ -3,7 +3,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useR
 import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
@@ -165,11 +165,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       setMessage({text:'폴더를 지웠습니다.',folderDelete,watch});
       return true;
     }catch(e){
-      // r4 rule 3 (날짜 미정 일정 보관): a folder holding date rules is not deleted until they are turned off; this offers it.
-      const rules=e instanceof RangeError && e.message==='series-folder' ? (store.getAnchorSeries?.()??[]).filter(x=>!x.deleted_at && x.folder_id===folderId) : [];
-      if(rules.length){const deleteBatch=newBatchId(),at=Date.now();
-        setHint({text:`이 폴더에 날짜 규칙 ${rules.length}개가 있어요`,label:'규칙 먼저 끄기',dismiss:()=>{},
-          run:()=>{setHint(null);void store.commitOps(rules.map(x=>({kind:'series.delete',id:x.id,opId:newOpId(),at,base:x.seq,deleteBatch}))).catch(()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));}});}
+      // r4 rule 3 (날짜 미정 일정 보관): a folder holding date rules is not deleted until they are turned off ('규칙 먼저 끄기',
+      // series-folder-hint, loaded only then for G-02).
+      if(e instanceof RangeError && e.message==='series-folder')void import('./series-folder-hint').then(m=>m.seriesFolderHint(store,(e as RangeError&{series?:string[]}).series??[],setHint,setError),()=>setError('폴더를 지우지 못했습니다.'));
       else setError('폴더를 지우지 못했습니다.');
       return false;
     }

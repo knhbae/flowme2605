@@ -1,7 +1,7 @@
 // 날짜 미정 일정 보관 (6번, 12/7; FLOW-A2-SPEC 2-1): a repeat counted from an 이정표 with no date keeps its rule on the server
 // (tu_anchor_series_v1) and is placed when the date is set, placed again when it changes, waits again when it is cleared;
-// deleting the 이정표 keeps the placed repeats (series to the trash) or, with no date, leaves '기준 날이 지워졌어요 · 날짜
-// 정하기 ›'. Undo brings every step back and never hides another device's record. Synthetic rows only (no real account,
+// deleting the 이정표 keeps the placed repeats and takes its series to the trash (r5 rule 1, with or without a date).
+// Undo brings every step back and never hides another device's record. Synthetic rows only (no real account,
 // no operations DB).
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -9,7 +9,7 @@ import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './typ
 import { putV14Ops } from './put-v14';
 import { takeV14 } from './take-v14';
 import { folderToFlowV14 } from './folder-to-flow';
-import { createImport, editImport } from '../server/flow-import';
+import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
@@ -249,29 +249,25 @@ test('규칙 6·10: done rounds stay and count; a stale device is refused whole;
   } finally { c.close(); d.close(); }
 });
 
-test('기준 날이 지워졌어요 → 날짜 정하기: the 이정표 comes back on that day (trash or made again) and every series is placed', async () => {
-  const { db } = server();
+test('r5 rule 1: a dateless 이정표 deleted takes its series to the trash in its batch; back from the trash, 날짜 정하기 places them', async () => {
+  const { db, rows } = server();
   const a = await device(db);
   try {
     const ms = await saved(a);
     await a.commitOps([del(a, ms)]);
-    assert.equal(liveSeries(a).length, 2, 'with no date the series stay');
-    assert.ok(liveSeries(a).every(s => s.anchor_task_id === ms) && a.getTask(ms)!.deleted_at);
-    assert.equal(liveRepeats(a).length, 0, 'on no list');
+    await a.flush();
+    assert.equal(liveSeries(a).length, 0, 'no live series on a deleted 이정표');
+    assert.ok(rows().tasks.find(t => t.id === ms)!.deleted_at && rows().anchorSeries!.every(s => s.deleted_at), 'the server took both');
+    assert.equal(a.getHeld().length, 0);
     await a.commitOps(anchorPickOps(ms, '2026-12-24', dataOf(a), TODAY, CLOCK));
+    await a.flush();
     assert.equal(a.getTask(ms)!.deleted_at, null);
     assert.equal(a.getTask(ms)!.do_date, '2026-12-24');
+    assert.equal(liveSeries(a).length, 2, 'they came back with it');
     assert.deepEqual(days(a), [['단어 외우기', '2026-12-17', { kind: 'count', count: 7 }], ['모의고사', '2026-12-12', { kind: 'until', date: '2026-12-23' }]]);
-    await a.undo();
-    assert.ok(a.getTask(ms)!.deleted_at);
-    assert.equal(liveRepeats(a).length, 0);
-    // gone from the trash: made again under the kept name, every series bound to it
-    const gone = { ...dataOf(a), getTask: () => undefined };
-    await a.commitOps(anchorPickOps(ms, '2026-12-24', gone, TODAY, CLOCK));
-    const made = a.getTasks().find(t => !t.deleted_at && t.title === '시험 날')!;
-    assert.ok(made && made.id !== ms && made.do_date === '2026-12-24');
-    assert.ok(liveSeries(a).every(s => s.anchor_task_id === made.id && s.projection_id));
-    assert.equal(liveRepeats(a).length, 2);
+    assert.equal(a.getHeld().length, 0);
+    // gone from the trash for good: nothing is made again (r5 rules 1·2)
+    assert.deepEqual(anchorPickOps(ms, '2026-12-24', { ...dataOf(a), getTask: () => undefined }, TODAY, CLOCK), []);
   } finally { a.close(); }
 });
 
@@ -299,21 +295,14 @@ test('folder trash and 이후 바꾸기: a folder with rules waits for 규칙 �
   } finally { a.close(); }
 });
 
-test('가져오기 되돌리기 · 다시 살리기 take the series and the days placed from them; an old screen moving the 이정표 is refused', async () => {
+test('an imported Flow keeps its series; an old screen moving the 이정표 is refused (가져오기 되돌리기: gone since r5 rule 4)', async () => {
   const { db, rows, apply } = server();
   const flow = { ...draft, flowId: 'flow-synthetic', versionId: 'fver-synthetic', number: 1, publishedAt: '2026-12-01T00:00:00Z' } as unknown as FlowPublic;
   const planOf = (d: TuMemoryBackend): Plan => { const s = d.flowSnapshot('owner-6'); return { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null }; };
-  const plan = () => planOf(db);
   const take = (d: TuMemoryBackend) => {
     const p = planOf(d);
     createImport(d.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, new Date(CLOCK).toISOString(), undefined, true);
     d.commitFlow('owner-6', p, 'req-import', '0'.repeat(64), 'import.create');
-  };
-  /** 되돌리기 or 다시 살리기 of the only import, series writes open. */
-  const edit = (d: TuMemoryBackend, kind: 'import.undo' | 'import.restore', req: string) => {
-    const p = planOf(d), s = d.flowSnapshot('owner-6');
-    editImport(s, p, s.imports[0], { kind, importId: s.imports[0].id } as never, new Date(CLOCK).toISOString(), undefined, true);
-    d.commitFlow('owner-6', p, req, req.length.toString(16).padStart(64, '0'), kind);
   };
   take(db);
   const a = await device(db);
@@ -329,33 +318,8 @@ test('가져오기 되돌리기 · 다시 살리기 take the series and the days
     await a.commitOps([move(a, ms, '2026-12-15')]);
     await a.flush();
     assert.equal(liveRepeats(a).length, 2);
-    // Series writes closed (Codex r1 FIX 5): 되돌리기 is refused and nothing of it changes.
-    const shut = plan(), s0 = db.flowSnapshot('owner-6');
-    assert.throws(() => editImport(s0, shut, s0.imports[0], { kind: 'import.undo', importId: s0.imports[0].id } as never, new Date(CLOCK).toISOString()), /series-off/);
-    // The 이정표 was dated after the import (r4 rule 1): 되돌리기 is refused whole, '이미 바뀐 게 있어서 …'.
-    assert.throws(() => edit(db, 'import.undo', 'req-undo'), /changed/);
-    await a.flush();
-    assert.equal(a.getTask(ms)!.deleted_at, null, 'the 이정표 I dated stays');
-    assert.equal(liveSeries(a).length, 2, 'its series stay');
-    assert.equal(liveRepeats(a).length, 2, 'and the days placed from them');
+    assert.equal(liveSeries(a).length, 2);
   } finally { a.close(); }
-  // An import nobody touched: 되돌리기 takes the series with the 이정표, 다시 살리기 brings them back, a date then places them.
-  const two = server();
-  take(two.db);
-  const b = await device(two.db);
-  try {
-    await b.flush();
-    const ms = b.getTasks().find(t => t.title === '시험 날')!.id;
-    edit(two.db, 'import.undo', 'req-undo-2');
-    await b.flush();
-    assert.equal(liveSeries(b).length, 0, 'the series go with the import');
-    assert.ok(b.getTask(ms)?.deleted_at ?? true, 'and the 이정표');
-    edit(two.db, 'import.restore', 'req-restore-2');
-    await b.flush();
-    assert.equal(liveSeries(b).length, 2, '다시 살리기 brings them back');
-    await b.commitOps([move(b, ms, '2026-12-15')]);
-    assert.equal(liveRepeats(b).length, 2, 'and a date places them');
-  } finally { b.close(); }
 });
 
 test('switch off: a take that would wait is refused (r3 rule 5), a dated one goes in as plain repeats', async () => {

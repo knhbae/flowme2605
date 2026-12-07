@@ -16,7 +16,7 @@ import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
-import { activeHeldOps, type TuHeldNoteState, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
+import { activeHeldOps, heldRetryable, type TuHeldNoteState, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
@@ -577,9 +577,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     },
     async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
-      await seriesFirst(!!snapshot.held.get(cmdId)?.ops.some(isSeriesOp));
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
+        if(!heldRetryable(old))throw new Error('series-held');
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length || old.reason==='legacy-note')throw new Error('superseded');
         if(old.copyBeforeDiscard || old.ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'))throw Error('review-note');

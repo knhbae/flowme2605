@@ -36,8 +36,9 @@ export function activeRuleCount(repeats: Iterable<{ id: string; deleted_at: stri
 /**
  * The optimistic (and memory-server) decision; the same answers as tu_anchor_series_op_v1:
  * put → base 0 makes the row (an id in use, even deleted, is 'exists'); otherwise base is the seq the writer read, and a
- *   newer change from another device is 'exists' (the command fails whole, nothing changes). The 이정표 and the projection
- *   must be live rows. A projection the put lets go of must not be a deleted repeat that holds a record (a round's done,
+ *   newer change from another device is 'exists' (the command fails whole, nothing changes). r5 rule 2 (Codex r4 P0-04): a
+ *   put keeps the folder and the 이정표 the series was made with ('shape' otherwise). The 이정표 of a new series and the
+ *   projection must be live rows. A projection the put lets go of must not be a deleted repeat that holds a record (a round's done,
  *   skip, memo, record note or time block): 'exists', so neither a date change nor an undo ever hides another device's
  *   records; such a projection is stopped instead (compute/anchor-series-rule).
  * delete → a tombstone with its batch (a deleted projection's batch, so the trash brings both back); restore → back.
@@ -67,10 +68,11 @@ export function anchorSeriesDecision(op: TuSeriesOp, mark: TuMark, stamp: string
   }
   const r = op.row;
   if (prior ? prior.deleted_at || stale(op.base) : op.base !== 0 && !ctx.optimistic) return { result: 'rejected', reason: 'exists' };
+  if (prior && (prior.folder_id !== r.folder_id || prior.anchor_task_id !== r.anchor_task_id)) return { result: 'rejected', reason: 'shape' };
   if (r.folder_id && ctx.getFolder?.(r.folder_id)?.deleted_at !== null) return { result: 'rejected', reason: 'folder-missing' };
   if (r.end_count !== null && r.until_offset !== null) return { result: 'rejected', reason: 'shape' };
-  // A new or changed 이정표 must be a live task; an unchanged one may be deleted (기준 날이 지워졌어요) or gone from the trash.
-  if (r.anchor_task_id && r.anchor_task_id !== prior?.anchor_task_id) {
+  // A new series counts from a live task (r5 rule 1: the server keeps it live while the series is, server/memory-backend seriesGuard).
+  if (r.anchor_task_id && !prior) {
     const t = ctx.getTask?.(r.anchor_task_id); if (!t || t.deleted_at) return { result: 'rejected', reason: 'missing' };
   }
   if (r.projection_id) { const p = ctx.getS3?.('repeat', r.projection_id); if (!p || p.deleted_at) return { result: 'rejected', reason: 'missing' }; }

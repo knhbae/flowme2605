@@ -29,14 +29,12 @@ export type Stage3Context={
   getS3Effect?:(op:string)=>{effect:S3Effect;undone?:boolean}|undefined;
   /** 시간 조각: every block (live or deleted) of one task, for the 4-a-day limit. */
   getTimeBlocks?:(targetId:string)=>Iterable<TuTimeBlock>;
-  /** 날짜 미정 일정 보관: a repeat holds a live round row, record note or time block (model/anchor-series). */
+  /** 날짜 미정 일정 보관: a repeat holds a live round row, record note or time block (model/anchor-series-ops). */
   hasRepeatRecords?:(repeatId:string)=>boolean;
   /** 날짜 미정 일정 보관 규칙 12: the account's active rules (model/anchor-series-ops activeRuleCount); the server only. */
   activeRuleCount?:()=>number;
   /** 날짜 미정 일정 보관 (Codex r1 FIX 7): rounds done or skipped on these repeats; the server only. */
   seriesDone?:(repeatIds:readonly string[])=>number;
-  /** r3 rule 1 (Codex r2 #1): every record note (live or deleted) on one task; the server only (a task delete reads it). */
-  getTaskNotes?:(taskId:string)=>Iterable<RecordNote>;
 };
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
@@ -132,9 +130,6 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(!saved||saved.undone||saved.effect.device!==mark.d||saved.effect.id!==op.id)return reject('undo-missing');
     for(const e of saved.effect.entries){
       if(e.kind==='recordNote')return reject('undo-missing');
-      // 날짜 미정 일정 보관 (Codex r1 FIX 1; SQL tu_operation_internal_v2): a repeat the command made stays while it holds a
-      // record from any device (a round row, a record note or a time block): undoing it would hide those, then purge them.
-      if(e.kind==='repeat' && !e.before && ctx.hasRepeatRecords?.(e.key))return {result:'kept-other'};
       const current=get?.(e.kind,e.key);
       if(!current)return reject('undo-missing');
       if(e.kind==='preferences'){

@@ -24,11 +24,11 @@ export type TuSeriesDefinition = Omit<TuRepeatDraft, 'start_date' | 'ends' | 'fo
 export type TuAnchorSeriesDraft = {
   folder_id: string | null;
   /**
-   * The 이정표 it counts from (FLOW-A2-SPEC 2-1). It stays while that 이정표 is deleted with no date ('기준 날이 지워졌어요 ·
-   * 날짜 정하기 ›': 날짜 정하기 brings that 이정표 back, or makes it again from anchor_title once the trash was emptied).
+   * The 이정표 it counts from (FLOW-A2-SPEC 2-1). r5 rules 1·2: never changed, and never deleted while this series is live (the
+   * DB triggers tu_anchor_series_guard_v1 refuse it); deleting the 이정표 turns the series off in the same batch.
    */
   anchor_task_id: string | null;
-  /** The 이정표's name, kept so 날짜 정하기 can make it again under the same name after the trash was emptied. */
+  /** The 이정표's name (its title follows a rename). */
   anchor_title: string;
   start_unit: TuSeriesUnit; start_offset: number;
   /** At most one end: a count, or an end counted from the 이정표. None: no end. The stored rule is never shortened. */
@@ -36,7 +36,7 @@ export type TuAnchorSeriesDraft = {
   definition: TuSeriesDefinition;
   /** The repeat showing it now; null while it waits (or when every round counted from the date is past). */
   projection_id: string | null;
-  /** {import_id} for a Flow import (its undo takes the series too); null otherwise. */
+  /** {import_id} for a Flow import; null otherwise (r5 rule 4: an import has no undo). */
   origin: TuJson;
   /** past: the repeats that showed it before (their done and skipped rounds count against end_count). */
   ext: TuJsonObject;

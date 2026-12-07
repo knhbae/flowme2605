@@ -92,7 +92,8 @@ test('folder publication and second edition take the public allowlist; private m
   item.canRepeat=false;
   assert(!html({kind:'run',folderId}).includes('한 번 더 하기'));
   const copy=html({kind:'copy',folderId});assert(copy.includes(item.flow.steps[0].title));assert(!copy.includes('?version='));
-  assert.match(html({kind:'undo',folderId}),/가져온 뒤 바뀐 게 있으면 되돌릴 수 없어요/);
+  // r5 rule 4: no 가져오기 되돌리기 entry on the run screen.
+  assert(!html({kind:'run',folderId}).includes('가져오기 되돌리기'));
 });
 test('the publish confirm shows every field that goes public, the source as published (Codex P2-2)',()=>{
   const {cleanSource}=req('../../../../lib/flow/task-unit/flow/source') as typeof import('../../../../lib/flow/task-unit/flow/source');

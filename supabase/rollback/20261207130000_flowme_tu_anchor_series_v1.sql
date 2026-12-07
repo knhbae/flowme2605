@@ -4,7 +4,8 @@
 -- with every series switch, the v2 functions and the series left as they are. The write switch is never closed.
 -- For a never-opened install: FLOWME_TU_SERIES_READ off and FLOWME_TU_MIN_READ back to 3, redeploy so no app calls a v2
 -- RPC, then run this file. It stops (HOLD) with nothing changed if the table holds any row.
--- It drops the v2 functions, the public v2 RPCs, the series op and the table, and puts tu_account_clear_v1 back as it
+-- It drops the v2 functions, the public v2 RPCs, the series op, the guard triggers on tu_folders_v1 / tu_tasks_v1 with
+-- their function, and the table, and puts tu_account_clear_v1 back as it
 -- was before this migration (Codex r1 FIX 9: the alarm bundle's body when alarm 03 is applied, dc133fcfb20ccf9932efb49178136188; the base body
 -- otherwise, 2d59b4fad4cf3330c85e4b3e1646c485).
 -- r3 rule 4 (Codex r2 #8, alarm r3): READ COMMITTED is pinned at BEGIN (under REPEATABLE READ the count could miss a first
@@ -54,7 +55,19 @@ begin
 end;
 $clear_back$;
 drop function if exists public.flowme_tu_pull_v2(bigint,integer), public.flowme_tu_apply_v2(text,text), public.flowme_tu_backup_v2(), public.flowme_tu_flow_publish_v2(text,text), public.flowme_tu_flow_read_v2(text,text,text);
-drop function if exists flowme_private.tu_pull_v2(bigint,integer), flowme_private.tu_apply_v2(text,text), flowme_private.tu_backup_v2(), flowme_private.tu_flow_publish_v2(text,text), flowme_private.tu_flow_read_v2(text,text,text), flowme_private.tu_anchor_series_op_v1(jsonb,jsonb), flowme_private.tu_operation_internal_v2(jsonb,jsonb), flowme_private.tu_page_internal_v2(bigint,bigint,integer,boolean), flowme_private.tu_backup_document_v2();
+-- r5 rule 1: the guard triggers go before their function (the one on the series table only if the table is there).
+do $guard_off$
+begin
+  if to_regclass('flowme_private.tu_anchor_series_v1') is not null then
+    drop trigger if exists tu_anchor_series_guard_v1 on flowme_private.tu_anchor_series_v1;
+  end if;
+  drop trigger if exists tu_anchor_series_guard_trash_v1 on flowme_private.tu_folders_v1;
+  drop trigger if exists tu_anchor_series_guard_purge_v1 on flowme_private.tu_folders_v1;
+  drop trigger if exists tu_anchor_series_guard_trash_v1 on flowme_private.tu_tasks_v1;
+  drop trigger if exists tu_anchor_series_guard_purge_v1 on flowme_private.tu_tasks_v1;
+end;
+$guard_off$;
+drop function if exists flowme_private.tu_pull_v2(bigint,integer), flowme_private.tu_apply_v2(text,text), flowme_private.tu_backup_v2(), flowme_private.tu_flow_publish_v2(text,text), flowme_private.tu_flow_read_v2(text,text,text), flowme_private.tu_anchor_series_op_v1(jsonb,jsonb), flowme_private.tu_operation_internal_v2(jsonb,jsonb), flowme_private.tu_page_internal_v2(bigint,bigint,integer,boolean), flowme_private.tu_backup_document_v2(), flowme_private.tu_anchor_series_guard_v1();
 do $drop$
 declare n bigint;
 begin

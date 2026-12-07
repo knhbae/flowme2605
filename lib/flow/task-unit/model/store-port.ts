@@ -24,7 +24,13 @@ export type TuHeldCommand = {
   supersededFields?:Record<string,string[]>;
   /** Original input that exceeded the title limit. Kept locally for copying, with no operation to replay. */
   source?: {journalId:string; text:string};
+  /** r4 rule 2 (Codex r3 P1-09): refused as a series command (compute/anchor-series-rule seriesRefusal), read when it was refused.
+   * r5 rule 3: such a command, or one holding a series op, has no 다시 시도 (heldRetryable), only 버리기. */
+  series?: true;
 };
+/** r5 rule 3 (Codex r4 P0-01, P0-03): a command the server refused for a series (a conflict or the rule) is not sent
+ * again; a transient failure never holds a command (the outbox sends the same bytes again, store/sender). */
+export const heldRetryable = (command: TuHeldCommand): boolean => !command.series && !command.ops.some(op => op.kind.startsWith('series.'));
 export function activeHeldOps(command: TuHeldCommand): TuOp[] {
   const superseded = command.superseded;
   const ops=superseded ? command.ops.filter(op => !superseded.includes(op.opId)) : command.ops;

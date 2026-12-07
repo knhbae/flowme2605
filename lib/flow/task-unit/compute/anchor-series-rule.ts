@@ -5,27 +5,27 @@
 // - 이정표 gets a date, a new date, or none (규칙 1·2·6·7) → the projection is placed again by seriesPlacement; records stay.
 //   Every series of that 이정표 is written in that save with the seq this device read (규칙 10): another device's newer
 //   change refuses the whole save, so no round is made twice.
-// - 이정표 deleted (규칙 8): with no date its series stay ('기준 날이 지워졌어요 · 날짜 정하기 ›', anchorPickOps brings it back);
-//   with a date the placed repeats stay as ordinary repeats and the series go to the trash in the 이정표's delete batch, so
-//   되돌리기 or the trash bring them back bound (only into a live folder, r4 rule 3). Renamed → the name copy follows (4-2).
-// - r4 rule 3 (Codex r3 P0-04, P1-10): a folder holding a live series is not deleted until its series are turned off
-//   ('series-folder'; the server refuses it too), so a folder delete and its undo never carry a series op.
+// - 이정표 deleted (규칙 8, r5 rule 1), on its own or under a deleted task: the placed repeats stay as ordinary repeats and
+//   the series go to the trash in the 이정표's delete batch, so 되돌리기 or the trash bring them back bound (only into a live
+//   folder, r4 rule 3). The server refuses a live series left on a deleted 이정표. Renamed → the name copy follows (4-2).
+// - r4 rule 3 (Codex r3 P0-04, P1-10) + r5 rule 1: a folder holding a live series, or taking the 이정표 of one to the trash,
+//   is not deleted until those series are turned off ('series-folder'; the server refuses it too), so a folder delete and
+//   its undo never carry a series op.
 // - a projection the user deletes or restores takes its series along (back only while its folder and 이정표 are live);
 //   '이후 바꾸기' keeps the series on the new repeat with its content (4-2), unless it moves the start or the folder: then the
 //   series goes and an ordinary repeat stays (규칙 9).
 // A series whose projection the user stopped (그만하기) is over: the rule leaves it.
 import { addDays, daysBetween, periodEnd } from './dates';
-import { countedWhen } from './linked-dates';
-import { newCmdId, newOpId, newRepeatId, newTaskId } from '../model/ids';
+import { newCmdId, newOpId, newRepeatId } from '../model/ids';
 import { SERIES_BATCH_PREFIX, isSeriesOp, type TuAnchorSeries, type TuAnchorSeriesDraft } from '../model/anchor-series';
 // The series decision and undo come in with this chunk (G-02): importing them registers them (model/anchor-series seriesOps).
 import { seriesDraftOf, seriesPast } from '../model/anchor-series-ops';
-import type { TuOp } from '../model/ops';
+import type { TuOp, TuOpResult } from '../model/ops';
 import type { RecordNote, TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd } from '../model/stage3';
+import type { TuSyncNotice } from '../model/store-port';
 import type { TuTimeBlock } from '../model/time-blocks';
-import { applyGap, readBase, readDueBase } from '../model/task-base';
-import { readExtra } from '../model/task-extra';
-import type { TuFolder, TuTask } from '../model/types';
+import type { TuFolder, TuRows, TuTask } from '../model/types';
+import type { StoredRow } from '../store/idb';
 import { countEndLastDay, nextOccurrence, occurrenceCountThrough, occurrencesBetween, periodOnlyStart, repeatUnit } from '../repeat/engine';
 import { offsetDate, stepStart, weekSpan } from '../flow/projection';
 import type { FlowStep } from '../flow/types';
@@ -238,19 +238,29 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
   const titles = new Map<string, string>();
   const mentioned = new Set(planned.filter(isSeriesOp).map(op => op.id));
   const off = new Set(planned.flatMap(op => (op.kind === 'series.delete' ? [op.id] : [])));
+  // r5 rule 1: a task delete or restore takes the tasks under it (model/conflict), so an 이정표 goes with its parent.
+  const up = (t: TuTask | undefined, hit: (id: string) => boolean) => {
+    for (let n = 0; t && n < 64; n++, t = t.parent_id ? data.getTask(t.parent_id) : undefined) if (hit(t.id)) return t.id;
+    return undefined;
+  };
+  const folderOf = (t: TuTask | undefined) => { for (let n = 0; t && n < 64; n++, t = t.parent_id ? data.getTask(t.parent_id) : undefined) if (t.folder_id) return t.folder_id; return null; };
   for (const op of planned) {
     if (op.kind === 'task.move') moves.set(op.id, op.to.do_unit === 'none' ? null : op.to.do_date ?? null);
     else if (op.kind === 'task.delete') deletes.set(op.id, op.deleteBatch);
     else if (op.kind === 'task.restore') restores.add(op.id);
     else if (op.kind === 'task.set' && op.group === 'title') titles.set(op.id, op.value.title);
-    // r4 rule 3: '이 폴더에 날짜 규칙 N개가 있어요 · 규칙 먼저 끄기' (no series leaves a folder on its own).
-    else if (op.kind === 'folder.delete' && data.series.some(s => !s.deleted_at && s.folder_id === op.id && !off.has(s.id)))
-      throw new RangeError('series-folder');
+    // r4 rule 3 + r5 rule 1: '이 폴더에 날짜 규칙 N개가 있어요 · 규칙 먼저 끄기' (no series leaves a folder on its own, and
+    // no 이정표 a live series counts from goes to the trash with a folder).
+    else if (op.kind === 'folder.delete') {
+      const ids = data.series.filter(s => !s.deleted_at && !off.has(s.id) && (s.folder_id === op.id
+        || op.withTasks && !!s.anchor_task_id && folderOf(data.getTask(s.anchor_task_id)) === op.id)).map(s => s.id);
+      if (ids.length) throw Object.assign(new RangeError('series-folder'), { series: ids });
+    }
   }
   // r4 rule 3: a series comes back only into a live folder, counting from a live 이정표 (or one this command brings back).
   const into = (s: TuAnchorSeries) => {
     const a = s.anchor_task_id ? data.getTask(s.anchor_task_id) : undefined;
-    return (!s.folder_id || data.folderLive?.(s.folder_id) !== false) && (!s.anchor_task_id || !!a && (!a.deleted_at || restores.has(a.id)));
+    return (!s.folder_id || data.folderLive?.(s.folder_id) !== false) && (!s.anchor_task_id || !!a && (!a.deleted_at || !!up(a, id => restores.has(id))));
   };
   const out: TuOp[] = [];
   const done = new Set<string>();
@@ -261,8 +271,12 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
       const s = byProjection(op.id, false);
       if (s) { done.add(s.id); out.push({ ...head(s), kind: 'series.delete', base: s.seq, deleteBatch: op.deleteBatch }); }
     } else if (op.kind === 'repeat.restore') {
+      // r5 rule 5 (Codex r4 P1 꺼 둔 규칙): only a series deleted with the repeat (one batch) comes back with it; a rule turned
+      // off on its own stays off.
       const s = byProjection(op.id, true);
-      if (s?.delete_batch && into(s)) { done.add(s.id); out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch }); }
+      if (s?.delete_batch && s.delete_batch === data.getRepeat(op.id)?.delete_batch && into(s)) {
+        done.add(s.id); out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch });
+      }
     } else if (op.kind === 'repeat.split') {
       const s = byProjection(op.id, false);
       if (!s) continue;
@@ -277,20 +291,24 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
         ext: withPast(s, noDone(s.ext), op.id) }, now));
     }
   }
-  for (const s of data.series) {
-    if (done.has(s.id) || mentioned.has(s.id)) continue;
-    const a = s.anchor_task_id;
-    if (s.deleted_at) {
+  for (const row of data.series) {
+    if (done.has(row.id) || mentioned.has(row.id)) continue;
+    const a = row.anchor_task_id;
+    let s = row;
+    if (row.deleted_at) {
+      // Back with its 이정표 (one batch); placed again when that command also dates it (날짜 정하기 from the trash).
       const anchor = a ? data.getTask(a) : undefined;
-      if (a && s.delete_batch && restores.has(a) && anchor?.deleted_at && anchor.delete_batch === s.delete_batch && into(s))
-        out.push({ ...head(s), kind: 'series.restore', deleteBatch: s.delete_batch });
-      continue;
+      if (!a || !row.delete_batch || !up(anchor, id => restores.has(id)) || !anchor?.deleted_at || anchor.delete_batch !== row.delete_batch || !into(row)) continue;
+      out.push({ ...head(row), kind: 'series.restore', deleteBatch: row.delete_batch });
+      if (!moves.has(a)) continue;
+      s = { ...row, deleted_at: null, delete_batch: null };
     }
     if (!a) continue;
     const anchor = data.getTask(a);
-    if (deletes.has(a)) {
-      // 규칙 8: with a date the placed repeats stay and the series goes with the 이정표; with none it stays and waits.
-      if (dateOf(anchor)) out.push({ ...head(s), kind: 'series.delete', base: s.seq, deleteBatch: deletes.get(a)! });
+    const gone = up(anchor, id => deletes.has(id));
+    if (gone) {
+      // 규칙 8 + r5 rule 1: the series goes with its 이정표, in its batch (the trash brings both back); the placed repeats stay.
+      out.push({ ...head(s), kind: 'series.delete', base: s.seq, deleteBatch: deletes.get(gone)! });
       continue;
     }
     const change: Partial<TuAnchorSeriesDraft> = {};
@@ -311,49 +329,48 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
 }
 
 /**
- * 날짜 정하기 on '기준 날이 지워졌어요' (규칙 8): the deleted 이정표 comes back on `day` and every series of it is placed again.
- * In the trash → it is restored and moved (the rule places its series in that command; the link rule dates the tasks that
- * count from it, compute/linked-dates revived). Gone from the trash → it is made again under the kept name and every series
- * of it is bound to the new one and placed.
+ * 날짜 정하기 (규칙 8): the 이정표 gets day (back from the trash first if it is there); the rule places its series in that
+ * command and the link rule dates the tasks that count from it (compute/linked-dates revived). r5 rules 1·2: a live series'
+ * 이정표 is never gone and never another task, so nothing is made again.
  */
 export function anchorPickOps(anchorId: string, day: string, data: SeriesRuleData, today: string, now = Date.now()): TuOp[] {
   const t = data.getTask(anchorId);
-  const head = (id: string) => ({ id, at: now, opId: newOpId() });
-  if (t) {
-    const move: TuOp = { ...head(t.id), kind: 'task.move', base: t.seq, today, to: { do_unit: 'day', do_date: day, do_time: null }, sort_key: t.sort_key };
-    return t.deleted_at ? [{ ...head(t.id), kind: 'task.restore' }, move] : [move];
-  }
-  const bound = data.series.filter(s => !s.deleted_at && s.anchor_task_id === anchorId);
-  if (!bound.length) return [];
-  const id = newTaskId();
-  const ops: TuOp[] = [
-    { ...head(id), kind: 'task.put', row: { title: bound[0].anchor_title, folder_id: bound[0].folder_id, do_unit: 'day', do_date: day, do_time: null, sort_key: 'a0' } },
-    { ...head(id), kind: 'task.set', group: 'extra', base: 0, value: { own_values: { milestone: true } } } as TuOp,
-  ];
-  for (const s of bound) ops.push(...reproject(s, liveProjection(s, data), day, { anchor_task_id: id }, data, today, now));
-  // The tasks that counted from the 이정표 (their links kept while it waited, compute/linked-dates detachFromOps) count from
-  // the new one and get their dates from it (Codex r1 FIX 15); the link rule moves the tasks under them.
-  const folder = bound[0].folder_id ?? null;
-  for (const f of data.tasks?.() ?? []) {
-    if (f.deleted_at || f.status !== 'open' || (f.folder_id ?? null) !== folder) continue;
-    const base = readBase(f.own_values), due = readDueBase(f.own_values);
-    const onBase = base?.id === anchorId ? base : null, onDue = due?.id === anchorId ? due : null;
-    if (!onBase && !onDue) continue;
-    const own = { ...readExtra(f.own_values), ...(onBase ? { base: { ...onBase, id } } : {}), ...(onDue ? { due_base: { ...onDue, id } } : {}) };
-    ops.push({ ...head(f.id), kind: 'task.set', group: 'extra', base: f.seq, value: { own_values: own } } as TuOp);
-    const date = onBase ? applyGap(day, onBase.gap) : undefined;
-    if (date !== undefined) {
-      const to = countedWhen(f, date);
-      if (to.do_unit !== f.do_unit || to.do_date !== f.do_date || to.do_time !== f.do_time)
-        ops.push({ ...head(f.id), kind: 'task.move', base: f.seq, today, to, sort_key: f.sort_key });
-    }
-    const dueDate = onDue ? applyGap(day, onDue.gap) : undefined;
-    if (dueDate !== undefined && dueDate !== f.due_date)
-      ops.push({ ...head(f.id), kind: 'task.set', group: 'due', base: f.seq, value: { due_date: dueDate } });
-  }
-  return ops;
+  if (!t) return [];
+  const head = { id: t.id, at: now, opId: newOpId() };
+  const move: TuOp = { ...head, kind: 'task.move', base: t.seq, today, to: { do_unit: 'day', do_date: day, do_time: null }, sort_key: t.sort_key };
+  return t.deleted_at ? [{ ...head, opId: newOpId(), kind: 'task.restore' }, move] : [move];
 }
-
 /** The store's entry (store/series-rule loadSeriesRule): the rule read from the store's rows. */
 export const seriesRuleFrom = (planned: readonly TuOp[], src: SeriesSource, today: string, at?: number): TuOp[] =>
   seriesRuleOps(planned, seriesRuleData(src), today, at);
+
+/**
+ * r4 rule 2 (Codex r3 P1-09): a refused command is a series command when it holds a series op, moves an 이정표 a live series
+ * counts from (an older build's, 규칙 10) or deletes a folder holding a live series (r4 rule 3). taskId: the 이정표 the notice
+ * names; own: the command holds a series op.
+ */
+export function seriesHold(ops: readonly TuOp[], series: readonly TuAnchorSeries[]): { taskId: string | null; own: boolean } | null {
+  const own = ops.filter(isSeriesOp);
+  const hit = series.find(x => !x.deleted_at && ops.some(op =>
+    op.kind === 'task.move' && op.id === x.anchor_task_id || op.kind === 'folder.delete' && op.id === x.folder_id));
+  if (!own.length && !hit) return null;
+  const taskId = own.map(op => series.find(x => x.id === op.id)?.anchor_task_id ?? (op.kind === 'series.put' ? op.row.anchor_task_id : null))
+    .find(Boolean) ?? hit?.anchor_task_id ?? null;
+  return { taskId, own: own.length > 0 };
+}
+/**
+ * The refusal of one command (store/sender, through store/series-rule seriesRefusalNow; in this chunk for G-02), read once
+ * from the rows the answer brought over this device's and kept on the held command (Held.series): such a command is not shown
+ * on this device (memory-store rebuild) and waits whole in 저장 못 한 변경 with 버리기 only (r5 rule 3). On 'exists' another
+ * device changed that 이정표's series first: the notice names the 이정표 ("다른 기기에서 '시험 날'을 12/15로 정했어요."); an
+ * undo refused that way kept another device's later change.
+ */
+export function seriesRefusal(ops: readonly TuOp[], local: Iterable<StoredRow>, rows: TuRows | undefined, failed: TuOpResult): { notice?: TuSyncNotice } | null {
+  const by = new Map<string, TuAnchorSeries>();
+  for (const r of local) if (r.kind === 'anchorSeries') by.set(r.id, r.value as TuAnchorSeries);
+  for (const r of rows?.anchorSeries ?? []) by.set(r.id, r);
+  const hold = seriesHold(ops, [...by.values()]);
+  if (!hold?.taskId || failed.reason !== 'exists') return hold && {};
+  const undo = ops.some(op => op.kind === 'stage3.undo' || typeof (op as { undoOf?: unknown }).undoOf === 'string');
+  return { notice: { id: failed.opId, taskId: hold.taskId, ...(undo ? { kind: 'kept-other' } : { kind: 'series-refused', ...(hold.own ? {} : { stale: true }) }) } };
+}

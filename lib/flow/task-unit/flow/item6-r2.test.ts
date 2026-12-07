@@ -6,12 +6,12 @@ import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './typ
 import { putV14Ops } from './put-v14';
 import { takeV14 } from './take-v14';
 import { folderToFlowV14 } from './folder-to-flow';
-import { createImport, editImport } from '../server/flow-import';
+import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { seriesHold } from '../store/series-rule';
+import { seriesHold } from '../compute/anchor-series-rule';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuAnchorSeries } from '../model/anchor-series';
@@ -100,22 +100,6 @@ test('FIX 1 (apply): undoing a date placed here never takes a repeat another dev
   } finally { a.close(); b.close(); }
 });
 
-test('FIX 1 (flow publish, r4 rule 1): 가져오기 되돌리기 after a round, record note or time block on a placed repeat is refused whole', () => {
-  const { db, apply, plan, commit } = server();
-  const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated('2026-12-15'), folderName: '시험', today: TODAY }, STAMP, undefined, true);
-  commit(p, 'import.create');
-  const s0 = db.flowSnapshot('owner-6');
-  const words = s0.repeats.find(r => r.title === '단어 외우기')!, mock = s0.repeats.find(r => r.title === '모의고사')!;
-  // a record note or time block (another device's too) reaches the plan as recordHolders (tu_flow_read_v2)
-  const noted = { ...s0, recordHolders: [...(s0.recordHolders ?? []), mock.id] };
-  assert.throws(() => editImport(noted, plan(), noted.imports[0], { kind: 'import.undo', importId: noted.imports[0].id } as never, STAMP, undefined, true), /changed/);
-  assert.equal(apply([occDone(words.id, '2026-12-08')])[0].result, 'applied');
-  const s = db.flowSnapshot('owner-6');
-  const undo = plan();
-  assert.throws(() => editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, STAMP, undefined, true), /changed/);
-  assert.equal(undo.rows.repeats.length + undo.rows.tasks.length, 0, 'nothing of it planned');
-});
 
 test('FIX 2 (r3 rule 2): a refused series save is held whole with its own op ids; nothing of it lands or shows here', async () => {
   const { db, rows } = server();
@@ -177,13 +161,13 @@ test('FIX 3 (r4 rule 3): a folder with live rules is not deleted until its rules
   } finally { a.close(); }
 });
 
-test('FIX 5: series writes closed, a 날짜 없이 take with repeats is refused; a dated take goes in as before', () => {
+test('FIX 5 + r5 rule 7 (Codex r4 P1-11): series writes closed, a take with date rules is refused, dated or not; nothing goes in', () => {
   const { db, plan } = server();
   assert.throws(() => createImport(db.flowSnapshot('owner-6'), plan(), flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP), /series-off/);
   const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated('2026-12-15'), folderName: '시험', today: TODAY }, STAMP);
-  assert.equal(p.rows.anchorSeries?.length ?? 0, 0, 'no rule rows while closed');
-  assert.deepEqual(p.rows.repeats.map(r => r.title).sort(), ['단어 외우기', '모의고사']);
+  assert.throws(() => createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated('2026-12-15'), folderName: '시험', today: TODAY }, STAMP), /series-off/,
+    'no silent take as plain repeats');
+  assert.equal(p.rows.repeats.length + p.rows.tasks.length + (p.rows.anchorSeries?.length ?? 0), 0);
 });
 
 test('FIX 6: a date whose every round is past changes no rule row, and its undo is still accepted', async () => {
@@ -256,7 +240,7 @@ test('FIX 13: 이후 바꾸기 with a new count writes that end into the rule, s
   } finally { a.close(); }
 });
 
-test('FIX 15: a task counting from a waiting 이정표 keeps its link; 날짜 정하기 dates it, also when the 이정표 is made again', async () => {
+test('FIX 15: a task counting from a waiting 이정표 keeps its link while it is in the trash; 날짜 정하기 dates it', async () => {
   const { db } = server();
   const a = await device(db);
   try {
@@ -265,16 +249,10 @@ test('FIX 15: a task counting from a waiting 이정표 keeps its link; 날짜 �
     assert.equal(readBase(ticket().own_values)?.id, ms, 'linked while it waits');
     await a.commitOps([del(a, ms)]);
     assert.equal(readBase(ticket().own_values)?.id, ms, 'the link stays while the 이정표 is in the trash');
-    assert.ok(sendOf(a).issues.some(i => i.why === 'series-left'), "'날짜 기준이 지워진 반복은 …' on 보내기");
+    assert.equal(liveSeries(a).length, 0, 'r5 rule 1: its series went to the trash with it');
     await a.commitOps(anchorPickOps(ms, '2026-12-24', dataOf(a), TODAY, CLOCK));
     assert.equal(ticket().do_date, '2026-12-23', '날짜 정하기 dates it (−1)');
-    await a.undo();
-    // gone from the trash: made again, the task now counts from the new one
-    const gone = { ...dataOf(a), getTask: (id: string) => (id === ms ? undefined : a.getTask(id)) };
-    await a.commitOps(anchorPickOps(ms, '2026-12-24', gone, TODAY, CLOCK));
-    const made = a.getTasks().find(t => !t.deleted_at && t.title === '시험 날' && t.id !== ms)!;
-    assert.equal(readBase(ticket().own_values)?.id, made.id);
-    assert.equal(ticket().do_date, '2026-12-23');
+    assert.equal(liveSeries(a).length, 2, 'and its series came back');
   } finally { a.close(); }
 });
 
@@ -294,21 +272,3 @@ test('FIX 17: 5,000 rule rows — an import that would pass them is refused', ()
   createImport(s, plan(), flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
 });
 
-test('FIX 18: 다시 살리기 does not bring back a series whose 이정표 the trash already emptied', () => {
-  const { db, plan, commit } = server();
-  const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
-  commit(p, 'import.create');
-  const u = plan(), s = db.flowSnapshot('owner-6');
-  editImport(s, u, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, STAMP, undefined, true);
-  commit(u, 'import.undo');
-  const s2 = db.flowSnapshot('owner-6');
-  const ms = s2.tasks.find(t => t.title === '시험 날')!.id;
-  const purged = { ...s2, tasks: s2.tasks.filter(t => t.id !== ms) };
-  const back = plan();
-  editImport(purged, back, purged.imports[0], { kind: 'import.restore', importId: purged.imports[0].id } as never, STAMP, undefined, true);
-  assert.equal((back.rows.anchorSeries ?? []).filter(x => !x.deleted_at).length, 0, 'the rule stays down');
-  const kept = plan();
-  editImport(s2, kept, s2.imports[0], { kind: 'import.restore', importId: s2.imports[0].id } as never, STAMP, undefined, true);
-  assert.equal((kept.rows.anchorSeries ?? []).filter(x => !x.deleted_at).length, 2, 'with its 이정표 it comes back');
-});

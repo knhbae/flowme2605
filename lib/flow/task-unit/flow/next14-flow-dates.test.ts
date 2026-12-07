@@ -73,6 +73,7 @@ function makeBackend() {
   return { db, apply };
 }
 
+/** series: series writes open. r5 rule 7: closed, a Flow whose repeats count from an 이정표 is refused, dated or not. */
 function importV14(db: TuMemoryBackend, draft: FlowDraftV14, choice: TakeChoiceV14, folderName: string, today = TODAY, series = false) {
   const pub: FlowPublicV14 = {
     ...draft,
@@ -195,7 +196,7 @@ test('next14 #2: F1 keeps 대회 날 (0일) from PlanSource; receiver on 1/24 ge
   assert.equal(viewDate('기록 남기기'), '2027-01-25');
 
   const recvChoice: TakeChoiceV14 = { anchor: '2027-01-24', anchors: { m1: '2027-01-24' }, selected: sent.draft.steps.map(s => s.id), past: {} };
-  const imported = importV14(db, sent.draft, recvChoice, '수신 F1', '2026-11-20');
+  const imported = importV14(db, sent.draft, recvChoice, '수신 F1', '2026-11-20', true);
   const savedDate = (t: string) => imported.rows.tasks.find(x => x.title === t)!.do_date;
   assert.equal(savedDate('러닝화 점검'), '2026-11-29');
   assert.equal(savedDate('짐 싸기'), '2027-01-23');
@@ -261,7 +262,7 @@ test('next14 #4: F2 all-repeat folder keeps 4 staggered start weeks (12/7, 12/21
 
     // Receiver takes on Monday 2026-12-07
     const monChoice: TakeChoiceV14 = { anchor: '2026-12-07', anchors: { m1: '2026-12-07' }, selected: sent.draft.steps.map(s => s.id), past: {} };
-    const monImp = importV14(db, sent.draft, monChoice, 'F2 월요일 ' + authorAnchor, TODAY);
+    const monImp = importV14(db, sent.draft, monChoice, 'F2 월요일 ' + authorAnchor, TODAY, true);
     assert.deepEqual(
       monImp.rows.repeats.map(r => [r.start_date, r.ends, r.goal]),
       [
@@ -285,7 +286,7 @@ test('next14 #4: F2 all-repeat folder keeps 4 staggered start weeks (12/7, 12/21
     ]);
     const tuePlaced = placeDraftV14(sent.draft, tueChoice, TODAY);
     assert.ok(tuePlaced.every(p => !p.past), 'first week already started on 11/30 is not past on 12/01');
-    const tueImp = importV14(db, sent.draft, tueChoice, 'F2 화요일 ' + authorAnchor, TODAY);
+    const tueImp = importV14(db, sent.draft, tueChoice, 'F2 화요일 ' + authorAnchor, TODAY, true);
     assert.deepEqual(
       tueImp.rows.repeats.map(r => [r.start_date, r.ends]),
       [
@@ -436,7 +437,7 @@ test('next14 r2: legacy F1, F2, F4, F8 published links match next14a(7d3559a7) r
     assert.equal('startFromAnchor' in reread.choice, false, `${folderName}: no startFromAnchor key`);
     const s = db.flowSnapshot(OWNER);
     const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
-    createImport(s, p, flow as FlowPublic, { choice: reread.choice, folderName, today }, new Date(STAMP).toISOString());
+    createImport(s, p, flow as FlowPublic, { choice: reread.choice, folderName, today }, new Date(STAMP).toISOString(), undefined, true);
     return { choice: reread.choice, plan: p };
   };
 

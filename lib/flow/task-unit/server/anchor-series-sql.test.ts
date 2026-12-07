@@ -38,7 +38,7 @@ test('묶음 A: every v1 function stays as it is; the v2 copies match the v1 bod
     if (name.startsWith('public.')) continue;
     assert.ok(verify.includes(`'${md5(body)}')`), name + ' md5 in verify');
   }
-  assert.deepEqual([...made.keys()].sort(), ['flowme_private.tu_anchor_series_op_v1', 'flowme_private.tu_apply_v2', 'flowme_private.tu_backup_document_v2',
+  assert.deepEqual([...made.keys()].sort(), ['flowme_private.tu_anchor_series_guard_v1', 'flowme_private.tu_anchor_series_op_v1', 'flowme_private.tu_apply_v2', 'flowme_private.tu_backup_document_v2',
     'flowme_private.tu_backup_v2', 'flowme_private.tu_flow_publish_v2', 'flowme_private.tu_flow_read_v2', 'flowme_private.tu_operation_internal_v2',
     'flowme_private.tu_page_internal_v2', 'flowme_private.tu_pull_v2', 'public.flowme_tu_apply_v2', 'public.flowme_tu_backup_v2',
     'public.flowme_tu_flow_publish_v2', 'public.flowme_tu_flow_read_v2', 'public.flowme_tu_pull_v2']);
@@ -74,7 +74,7 @@ test('묶음 A: apply refuses an 이정표 date save without its series (규칙 
   const apply = made.get('flowme_private.tu_apply_v2')!;
   assert.match(apply, /\^\(repeat\|occ\|memo\|settings\|stage3\|trash\|series\)\\\./);
   assert.match(apply, /series_unknown:=exists\(/);
-  assert.match(apply, /if series_unknown then raise exception using errcode='TU001',message='exists'; end if;\n\s+if exists\(select 1 from pg_catalog\.jsonb_array_elements\(series_fresh\) q/);
+  assert.match(apply, /if series_unknown then raise exception using errcode='TU001',message='exists'; end if;\n\s+exception when others then/);
   assert.match(apply, /tu_operation_internal_v2\(op,/);
   assert.match(apply, /tu_page_internal_v2\(/);
   // Codex r1 FIX 1: the series plan of an import undo is made by the app (flow-import editImport, which reads recordHolders
@@ -135,16 +135,38 @@ test('r3 rules 1, 7 and r4 rule 3 in SQL: task delete keeps another device\'s bl
   assert.match(dispatch, /tu_record_notes_v1 n where n\.owner_id=actor and n\.target_type='task' and n\.target_id=f\.id\n\s+and n\.deleted_at is null and n\.device_id<>mark->>'d' and n\.seq>read_seq/);
   assert.ok(dispatch.indexOf("op->>'kind'='task.delete'") < dispatch.indexOf('tu_operation_internal_v1(op,mark)'), 'checked before v1 deletes');
   const apply = made.get('flowme_private.tu_apply_v2')!;
-  // r4 rule 3 (Codex r3 P0-04): read after the command's ops, only for ops not stored before (a resend answers as stored).
-  assert.match(apply, /series_fresh:=coalesce\(\(select pg_catalog\.jsonb_agg\(q\) from pg_catalog\.jsonb_array_elements\(command->'ops'\) q\n\s+where q->>'kind' in \('folder\.delete','series\.restore'\)\n\s+and not exists\(select 1 from flowme_private\.tu_ops_v1 o where o\.owner_id=actor and o\.op_id=q->>'opId'\)\),'\[\]'::jsonb\);/);
-  assert.ok(apply.indexOf('series_fresh:=') < apply.indexOf("select o.* into stored"), 'which ops are fresh is read before any applies');
-  assert.match(apply, /where q->>'kind'='folder\.delete' and s\.folder_id=q->>'id'\n\s+and not exists\(select 1 from flowme_private\.tu_folders_v1 f where f\.owner_id=actor and f\.id=s\.folder_id and f\.deleted_at is null\)/);
-  assert.match(apply, /or q->>'kind'='series\.restore' and s\.id=q->>'id'/);
-  assert.match(apply, /s\.anchor_task_id is not null and not exists\(select 1 from flowme_private\.tu_tasks_v1 t where t\.owner_id=actor and t\.id=s\.anchor_task_id and t\.deleted_at is null\)/);
-  const unknown = apply.slice(apply.indexOf('series_unknown:='), apply.indexOf('series_fresh:='));
+  // r5 rule 1 replaces r4 rule 3's after-ops check (series_fresh): the guard triggers hold it for every writer.
+  assert.doesNotMatch(apply, /series_fresh/);
+  const unknown = apply.slice(apply.indexOf('series_unknown:='), apply.indexOf('select o.* into stored'));
   assert.doesNotMatch(unknown, /folder\.delete/, 'a folder delete no longer carries a series detach');
   const op = made.get('flowme_private.tu_anchor_series_op_v1')!;
   const active = /\(select pg_catalog\.count\(\*\) from flowme_private\.tu_repeats_v1 p where p\.owner_id=actor and p\.deleted_at is null\)\n\s+\+ \(select pg_catalog\.count\(\*\) from flowme_private\.tu_anchor_series_v1 s where s\.owner_id=actor and s\.deleted_at is null\n\s+and not exists\(select 1 from flowme_private\.tu_repeats_v1 p where p\.owner_id=actor and p\.id=s\.projection_id and p\.deleted_at is null\)\)\)>=5000/g;
   assert.equal(op.match(active)?.length, 2, 'series.put (new) and series.restore');
   assert.ok(op.indexOf('>=5000') < op.indexOf('update flowme_private.tu_anchor_series_v1 s set deleted_at=null'), 'restore checks the limit before it applies');
+});
+
+test('r5 rule 1 (Codex r4 P0 롤백, P0-06): the tables keep the rule — triggers on folders, tasks and the series, every writer', () => {
+  const guard = made.get('flowme_private.tu_anchor_series_guard_v1')!;
+  // A live series written onto a folder or 이정표 that is not live is refused.
+  assert.match(guard, /if tg_table_name='tu_anchor_series_v1' then\n\s+if new\.folder_id is not null and not exists\(select 1 from flowme_private\.tu_folders_v1 f where f\.owner_id=new\.owner_id and f\.id=new\.folder_id and f\.deleted_at is null\)\n\s+or new\.anchor_task_id is not null and not exists\(select 1 from flowme_private\.tu_tasks_v1 t where t\.owner_id=new\.owner_id and t\.id=new\.anchor_task_id and t\.deleted_at is null\) then\n\s+raise exception using errcode='TU001',message='exists';/);
+  // A folder or task a live series points at is not trashed or deleted while the account is moved (erase and 다시 옮기기 pass).
+  assert.match(guard, /s\.deleted_at is null\n\s+and \(case when tg_table_name='tu_folders_v1' then s\.folder_id else s\.anchor_task_id end\)=old\.id\)\n\s+and exists\(select 1 from flowme_private\.tu_accounts_v1 a where a\.owner_id=old\.owner_id and a\.state='moved'\) then\n\s+raise exception using errcode='TU001',message='exists';/);
+  const at = (s: string) => { const i = migration.indexOf(s); assert.ok(i > 0, s); return i; };
+  for (const [table, name, when, cond] of [['tu_anchor_series_v1', 'tu_anchor_series_guard_v1', 'before insert or update', 'when (new.deleted_at is null) '],
+    ['tu_folders_v1', 'tu_anchor_series_guard_trash_v1', 'before update', 'when (old.deleted_at is null and new.deleted_at is not null) '],
+    ['tu_folders_v1', 'tu_anchor_series_guard_purge_v1', 'before delete', ''],
+    ['tu_tasks_v1', 'tu_anchor_series_guard_trash_v1', 'before update', 'when (old.deleted_at is null and new.deleted_at is not null) '],
+    ['tu_tasks_v1', 'tu_anchor_series_guard_purge_v1', 'before delete', '']]) {
+    // Immediate (not deferred): tu_apply_v1 refuses the one command, as its ops run.
+    const i = at(`create trigger ${name} ${when} on flowme_private.${table} for each row ${cond}execute function flowme_private.tu_anchor_series_guard_v1();`);
+    assert.ok(i > at('create table if not exists flowme_private.tu_anchor_series_v1'), 'after the table');
+    assert.match(rollback, new RegExp(`drop trigger if exists ${name} on flowme_private\\.${table};`));
+  }
+  assert.doesNotMatch(migration, /constraint trigger|deferrable/i);
+  assert.match(rollback, /flowme_private\.tu_anchor_series_guard_v1\(\);\ndo \$drop\$/);
+  assert.ok(rollback.indexOf('$guard_off$') < rollback.indexOf('flowme_private.tu_anchor_series_guard_v1();\ndo $drop$'), 'triggers before their function');
+  assert.match(verify, /raise exception 'ANCHOR_SERIES_GUARD_MISSING'/);
+  // r5 rule 2 (Codex r4 P0-04): a put keeps the series' folder and 이정표.
+  const op = made.get('flowme_private.tu_anchor_series_op_v1')!;
+  assert.match(op, /if had_prior and \(prior\.folder_id is distinct from n_folder or prior\.anchor_task_id is distinct from n_anchor\) then\n\s+raise exception using errcode='TU001',message='shape';/);
 });

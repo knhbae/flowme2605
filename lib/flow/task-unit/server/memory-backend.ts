@@ -3,7 +3,7 @@ import {FlowError,blankRows,fixedHeadRefusal,publicVersion,type FlowHead,type Im
 import type {FlowOutcome} from '../flow/api';
 import { noteKey, occurrenceKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
-import { decide, type TuMoveEffect } from '../model/conflict';
+import { decide, type TuDecision, type TuMoveEffect } from '../model/conflict';
 import type { ProgressEffect } from '../model/progress';
 import type { ResolutionEffect } from '../model/resolution';
 import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
@@ -72,15 +72,17 @@ function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
   return false;
 }
 /**
- * r4 rule 3 (Codex r3 P0-04, P1-10; SQL tu_apply_v2 after its ops): read after the command applied, so a series op in it
- * counts. A folder a new folder.delete took still holds a live series (its rules are turned off first), or a series a new
- * series.restore brought back counts from a folder or 이정표 that is deleted or gone: the command is refused whole.
+ * r5 rule 1 (SQL: the tu_anchor_series_guard_v1 triggers, op by op on every path): a live series points only at a live
+ * folder and a live 이정표. The live series that do not, in this account: an op that adds one (a folder or task deleted under
+ * a live series, a series written live onto a deleted or gone one) refuses its command whole ('exists').
  */
-function seriesStranded(before:Account,after:Account,ops:readonly TuServerOp[]):boolean{
-  const series=[...after.s3].flatMap(([k,r])=>k.startsWith('anchorSeries:')&&!(r as Live).deleted_at?[r as TuAnchorSeries]:[]);
-  const live=(row:Live|undefined)=>!!row&&!row.deleted_at;
-  return ops.some(op=>!before.ops.has(op.opId)&&(op.kind==='folder.delete'?!live(after.folders.get(op.id))&&series.some(x=>x.folder_id===op.id):
-    op.kind==='series.restore'&&series.some(x=>x.id===op.id&&(!!x.folder_id&&!live(after.folders.get(x.folder_id))||!!x.anchor_task_id&&!live(after.tasks.get(x.anchor_task_id))))));
+function seriesGuard(a:Account):Set<string>{
+  const out=new Set<string>(),live=(row:Live|undefined)=>!!row&&!row.deleted_at;
+  for(const [k,r] of a.s3)if(k.startsWith('anchorSeries:')){
+    const s=r as TuAnchorSeries;
+    if(!s.deleted_at&&(!!s.folder_id&&!live(a.folders.get(s.folder_id))||!!s.anchor_task_id&&!live(a.tasks.get(s.anchor_task_id))))out.add(s.id);
+  }
+  return out;
 }
 function purgeExpired(a:Account,now:number){
   const expiry=now-30*86400000;
@@ -114,6 +116,27 @@ function changes(a: Account, cursor: number): TuRows {
   return { ...extras,tasks: [...a.tasks.values()].filter(included).sort(ordered), folders: [...a.folders.values()].filter(included).sort(ordered),
     dayRecords: [...a.records.values()].filter(included).sort((x,y) => x.seq - y.seq || textOrder(x.task_id,y.task_id) || textOrder(x.day,y.day)) };
 }
+const repeatHasRecords=(a:Account,id:string)=>[...a.s3.values()].some(r=>'deleted_at' in r && !r.deleted_at &&
+  ('repeat_id' in r ? r.repeat_id===id : 'target_type' in r && r.target_type==='repeat' && r.target_id===id));
+/**
+ * Two record guards on the server only (G-02: not in the app's model/conflict and model/stage3-decision; SQL
+ * tu_operation_internal_v2, 20261207130000). r3 rule 1 (Codex r2 #1): a time block or record note another device put on a
+ * task (or under it) since this device read it keeps the task from a delete (an undo of a create reads 0). Codex r1 FIX 1
+ * (날짜 미정 일정 보관): a repeat a command made stays while it holds a record from any device (a round row, a record note or
+ * a time block); undoing that command would hide those, then purge them.
+ */
+function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:string):boolean{
+  if(op.kind==='task.delete'){
+    const ids=new Set([op.id,...(decided.ancestors??[]).map(r=>r.id)]);
+    for(const [k,r] of a.s3)if(k.startsWith('timeBlock:')||k.startsWith('recordNote:')){
+      const x=r as {target_id:string;deleted_at:string|null;device_id:string;seq:number};
+      if(ids.has(x.target_id)&&!x.deleted_at&&x.device_id!==deviceId&&x.seq>op.base)return true;
+    }
+    return false;
+  }
+  if(op.kind!=='stage3.undo')return false;
+  return !!a.ops.get(op.undoOf)?.s3Effect?.entries.some(e=>e.kind==='repeat'&&!e.before&&repeatHasRecords(a,e.key));
+}
 function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: number,cmdId:string): TuOpResult {
   const payload = canonicalJson(op);
   const prior = a.ops.get(op.opId);
@@ -122,17 +145,15 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   const group = op.kind === 'task.move' ? 'when' : op.kind === 'task.set' ? op.group : undefined;
   const conflict = op.kind === 'conflict.resolve' ? a.conflicts.get(op.id) : group ?
     [...a.conflicts.values()].find(c => c.entity_id === op.id && c.grp === group && c.resolved_at === null) : undefined;
-  const decision = decide(a.tasks.get(op.kind === 'conflict.resolve' && conflict ? conflict.entity_id : op.id),
+  const decided = decide(a.tasks.get(op.kind === 'conflict.resolve' && conflict ? conflict.entity_id : op.id),
     op, batch.deviceId, now, conflict, {
       seq: ++a.seq, taskCount: a.tasks.size, folderCount: a.folders.size,
       getS3:<K extends S3Kind>(kind:K,key:string)=>a.s3.get(s3Key(kind,key)) as Stage3Tables[K]|undefined,
       getOccurrences:function*(id){for(const row of a.s3.values())if('repeat_id' in row && row.repeat_id===id)yield row;},
       getTimeBlocks:function*(id){for(const [k,row] of a.s3)if(k.startsWith('timeBlock:') && 'start_min' in row && row.target_id===id)yield row;},
-      hasRepeatRecords:id=>[...a.s3.values()].some(r=>'deleted_at' in r && !r.deleted_at &&
-        ('repeat_id' in r ? r.repeat_id===id : 'target_type' in r && r.target_type==='repeat' && r.target_id===id)),
+      hasRepeatRecords:id=>repeatHasRecords(a,id),
       activeRuleCount:()=>{const rows=(kind:string)=>[...a.s3].flatMap(([k,r])=>k.startsWith(kind+':')?[r as Live&{id:string;projection_id:string|null}]:[]);
         return activeRuleCount(rows('repeat'),rows('anchorSeries'));},
-      getTaskNotes:function*(id){for(const [k,row] of a.s3)if(k.startsWith('recordNote:')&&'target_type' in row&&row.target_type==='task'&&row.target_id===id)yield row as import('../model/stage3').RecordNote;},
       seriesDone:ids=>[...a.s3.values()].filter(r=>'repeat_id' in r&&!r.deleted_at&&ids.includes(r.repeat_id)&&(r.status==='done'||r.status==='skipped')).length,
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
@@ -153,6 +174,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
         return r?.effect ? { id: r.entity, result: r.answer.result, effect: r.effect,device:r.device } : undefined;
       },
     });
+  const decision:typeof decided=decided.result==='applied' && keptByRecords(a,op,decided,batch.deviceId)?{result:'kept-other'}:decided;
   let manualBefore:boolean|undefined;
   if((op.kind==='task.move'||op.kind==='conflict.resolve'&&conflict?.grp==='when')&&decision.row){
     const row=decision.row,old=a.tasks.get(row.id),imported=a.flowImports?.find(i=>!i.flow_ref.undone&&i.items.some(m=>m.id===row.id));
@@ -390,15 +412,17 @@ export class TuMemoryBackend {
       const compound=cmd.ops.length>1 && (cmd.ops.some(op=>isStage3(op) && !op.kind.startsWith('note.') && !op.kind.startsWith('block.'))
         || touchesDateLink(cmd.ops,id=>account!.tasks.get(id)?.own_values));
       for (const op of cmd.ops) {
+        const stranded=seriesGuard(draft);
         const answer = operation(draft, op, batch, now,cmd.cmdId);
         if (answer.result === 'rejected') {
           reason = answer.reason ?? 'internal';
           break;
         }
         if(compound && (answer.result==='kept-other'||answer.result==='conflict')){reason='exists';break;}
+        if([...seriesGuard(draft)].some(id=>!stranded.has(id)||op.kind.startsWith('series.')&&op.id===id)){reason='exists';break;}
         answers.push(answer);
       }
-      if(!reason && (seriesUnknown(account,cmd.ops) || seriesStranded(account,draft,cmd.ops)))reason='exists';
+      if(!reason && seriesUnknown(account,cmd.ops))reason='exists';
       if (reason) {
         for (const op of cmd.ops) {
           const answer: TuOpResult = {opId: op.opId, result:'rejected', reason};

@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { conflictHeading, openConflictItems } from '../../../../lib/flow/task-unit/compute/conflict-list';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
-import { activeHeldOps, type TuSaveState, type TuStore, type TuWaitingNote } from '../../../../lib/flow/task-unit/model/store-port';
+import { activeHeldOps, heldRetryable, type TuSaveState, type TuStore, type TuWaitingNote } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict } from '../../../../lib/flow/task-unit/model/types';
 import { noteDraft } from '../../../../lib/flow/task-unit/store/held-notes';
 import { usePreview } from './preview-context';
@@ -151,7 +151,7 @@ export function SaveSheet({ store, open, setOpen, choose }: {
           {savedVersions.length > 0 && <strong>이 기기에서 고친 내용</strong>}
           <p className={command.source ? heldStyles.heldSource : undefined}>{text || (savedVersions.length ? '비어 있음' : '글자 없이 바꾼 내용입니다.')}</p>
           {!command.source && !activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}
-          {!command.source && command.reason !== 'legacy-note' && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
+          {!command.source && command.reason !== 'legacy-note' && !command.previousEpoch && !command.superseded?.length && heldRetryable(command) && <button type="button" disabled={store.readOnly}
             onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>{savedVersions.length ? '이 기기 내용으로 저장' : '다시 시도'}</button>}
           <button type="button" onClick={() => void copy(text)}>글로 복사</button>
           <div className={heldStyles.heldDiscard}>

@@ -5,14 +5,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
 import { putV14Ops } from './put-v14';
-import { createImport, editImport } from '../server/flow-import';
+import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { seriesWriteOpen, tuGateRefusal, type TuReadGate } from '../server/read-gate';
 import { createTuStore } from '../store/create-store';
 import { emptySnapshot, memoryDatabase } from '../store/idb';
 import { freshRetryOps } from '../store/held-retry';
-import { seriesHold } from '../store/series-rule';
+import { heldRetryable } from '../model/store-port';
+import { seriesHold } from '../compute/anchor-series-rule';
 import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newSeriesId, newTaskId, newTimeBlockId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuAnchorSeries, TuAnchorSeriesDraft } from '../model/anchor-series';
@@ -33,7 +34,6 @@ const draft: FlowDraftV14 = {
   ],
 };
 const waiting: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: draft.steps.map(s => s.id), past: {} };
-const dated: TakeChoiceV14 = { ...waiting, anchors: { m1: '2026-12-15' } };
 const flow = { ...draft, flowId: 'flow-synthetic', versionId: 'fver-synthetic', number: 1, publishedAt: '2026-12-01T00:00:00Z' } as unknown as FlowPublic;
 
 function server() {
@@ -85,12 +85,14 @@ test('P0-01 (rule 2): 다시 시도 sends a delete with the base it was made wit
   const del = { kind: 'task.delete', id: 'task-1', opId: 'op-1', at: CLOCK, base: 0, deleteBatch: 'cmd-1' } as TuOp;
   const fdel = { kind: 'folder.delete', id: 'folder-1', opId: 'op-2', at: CLOCK, base: 3, withTasks: false, deleteBatch: 'cmd-2' } as TuOp;
   const sput = { kind: 'series.put', id: 'series-1', opId: 'op-3', at: CLOCK, base: 4, row: seriesRow(null, null) } as TuOp;
-  const fresh = freshRetryOps(s, [del, fdel, sput], CLOCK + 1);
-  assert.deepEqual(fresh.map(op => (op as { base?: number }).base), [0, 3, 4], 'never the current cursor');
-  assert.ok(fresh.every((op, i) => op.opId !== [del, fdel, sput][i].opId), 'new op ids (the server keeps a refused op id)');
+  const fresh = freshRetryOps(s, [del, fdel], CLOCK + 1);
+  assert.deepEqual(fresh.map(op => (op as { base?: number }).base), [0, 3], 'never the current cursor');
+  assert.ok(fresh.every((op, i) => op.opId !== [del, fdel][i].opId), 'new op ids (the server keeps a refused op id)');
+  // r5 rule 3: a command with a series op never goes this way (no 다시 시도).
+  assert.equal(heldRetryable({ cmdId: 'c', ops: [del, sput], reason: 'exists', heldAt: CLOCK }), false);
 });
 
-test('P0-01 (rule 2): an undo held for another device\'s block stays refused after 다시 시도; the block and the task stay', async () => {
+test('P0-01 (rule 2; r5 rule 3): an undo held for another device\'s block has no 다시 시도; the block and the task stay', async () => {
   const { db, rows, apply } = server();
   const a = await device(db);
   try {
@@ -100,38 +102,12 @@ test('P0-01 (rule 2): an undo held for another device\'s block stays refused aft
     assert.equal(apply([block(ticket.id)])[0].result, 'applied', "B's block");
     await a.undo();
     await a.flush(); await a.flush();
-    for (let i = 0; i < 2 && a.getHeld().length; i++) { await a.retryHeld(a.getHeld()[0].cmdId); await a.flush(); await a.flush(); }
+    assert.equal(a.getHeld().length, 1);
+    await assert.rejects(a.retryHeld(a.getHeld()[0].cmdId), /series-held/);
+    await a.flush();
     assert.ok(rows().tasks.some(t => t.id === ticket.id && !t.deleted_at), 'the task stays');
     assert.ok((rows().timeBlocks ?? []).some(b => b.target_id === ticket.id && !b.deleted_at), "B's block stays");
   } finally { a.close(); }
-});
-
-test('P0-02 (rule 1): a task added under an imported task, any depth, makes 가져오기 되돌리기 refuse whole', () => {
-  const { db, apply, plan } = server();
-  const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated, folderName: '시험', today: TODAY }, STAMP, undefined, true);
-  db.commitFlow('owner-6', p, 'req-1', '1'.padStart(64, '0'), 'import.create');
-  const s0 = db.flowSnapshot('owner-6');
-  const child = s0.tasks.find(t => t.title === '사진')!;
-  assert.ok(child?.parent_id, 'an imported sub-task');
-  const undo = { kind: 'import.undo', importId: s0.imports[0].id } as never;
-  // B's task two levels under 수험표 챙기기 (its parent is not imported, its grandparent is)
-  const x = newTaskId(), y = newTaskId();
-  const deep = { ...s0, tasks: [...s0.tasks, { ...child, id: x, parent_id: child.id, folder_id: null, seq: 999 }, { ...child, id: y, parent_id: x, folder_id: null, seq: 1000 }] };
-  assert.throws(() => editImport(deep, plan(), deep.imports[0], undo, STAMP, undefined, true), /changed/);
-  const onlyDeep = { ...s0, tasks: [...s0.tasks, { ...child, id: x, parent_id: child.id, folder_id: null, seq: 999, deleted_at: STAMP, delete_batch: 'other' },
-    { ...child, id: y, parent_id: x, folder_id: null, seq: 1000 }] };
-  assert.throws(() => editImport(onlyDeep, plan(), onlyDeep.imports[0], undo, STAMP, undefined, true), /changed/, 'the grandchild alone (its parent in the trash)');
-  assert.equal(apply([{ kind: 'task.put', id: newTaskId(), opId: newOpId(), at: CLOCK, row: { title: '내 하위', parent_id: child.id, do_unit: 'none', sort_key: 'X' } } as TuOp])[0].result, 'applied');
-  const s1 = db.flowSnapshot('owner-6');
-  assert.throws(() => editImport(s1, plan(), s1.imports[0], undo, STAMP, undefined, true), /changed/);
-  const clean = server();
-  const q = clean.plan();
-  createImport(clean.db.flowSnapshot('owner-6'), q, flow, { choice: dated, folderName: '시험', today: TODAY }, STAMP, undefined, true);
-  clean.db.commitFlow('owner-6', q, 'req-2', '2'.padStart(64, '0'), 'import.create');
-  const c0 = clean.db.flowSnapshot('owner-6'), u = clean.plan();
-  editImport(c0, u, c0.imports[0], { kind: 'import.undo', importId: c0.imports[0].id } as never, STAMP, undefined, true);
-  assert.ok(u.rows.tasks.length > 0 && u.rows.tasks.every(t => t.deleted_at), 'nobody touched it: all of it goes');
 });
 
 test('P0-03 (rule 2): a refused command with a series op is held whole; its block side is never sent apart', async () => {

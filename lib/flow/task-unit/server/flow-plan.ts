@@ -76,6 +76,8 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     createImport(s,p,published,r,stamp,undefined,series);return p;
   }
   if('importId' in r){
+    // r5 rule 4 (Codex r4 P0-02): 가져오기 되돌리기 is gone; an older screen's undo is refused before anything is read.
+    demand(r.kind!=='import.undo','gone');
     const i=s.imports.find(i=>i.id===r.importId);
     demand(i,'not-found');demand(i.seq===r.base,'stale');
     if(r.kind==='import.again'){
@@ -85,7 +87,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
       p.publication={id:flow.flowId,version:null};
       createImport(s,p,flow,r,stamp,undefined,series);
     }
-    else editImport(s,p,i,r,stamp,undefined,series);
+    else editImport(s,p,i,r,stamp);
     return p;
   }
   if(r.kind==='link.create')return planLink(s,p,r,stamp);

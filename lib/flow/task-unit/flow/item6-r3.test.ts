@@ -6,12 +6,12 @@ import test from 'node:test';
 import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
 import { putV14Ops } from './put-v14';
 import { folderToFlowV14 } from './folder-to-flow';
-import { createImport, editImport } from '../server/flow-import';
+import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newSeriesId, newTaskId, newTimeBlockId } from '../model/ids';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newSeriesId, newTaskId, newTimeBlockId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuAnchorSeriesDraft } from '../model/anchor-series';
 import type { TuRows } from '../model/types';
@@ -34,7 +34,6 @@ const draft: FlowDraftV14 = {
   ],
 };
 const waiting: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: draft.steps.map(s => s.id), past: {} };
-const dated = (day: string): TakeChoiceV14 => ({ ...waiting, anchors: { m1: day } });
 const publicOf = (d: FlowDraftV14) => ({ ...d, flowId: 'flow-synthetic', versionId: 'fver-synthetic', number: 1, publishedAt: '2026-12-01T00:00:00Z' }) as unknown as FlowPublic;
 const flow = publicOf(draft);
 
@@ -97,28 +96,6 @@ test('#1 ① (rule 1): undoing a task made here keeps it when another device put
     assert.ok((rows().timeBlocks ?? []).some(b => b.target_id === id && !b.deleted_at), "B's block stays");
     assert.equal(a.getSyncNotice()?.kind, 'kept-other');
   } finally { a.close(); }
-});
-
-test('#1 ② (r4 rule 1): 가져오기 되돌리기 after another device made a repeat with 이후 바꾸기 is refused whole', async () => {
-  const { db, plan, commit } = server();
-  const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: dated('2026-12-15'), folderName: '시험', today: TODAY }, STAMP, undefined, true);
-  commit(p, 'import.create');
-  const b = await device(db);
-  try {
-    await b.flush();
-    const words = liveRepeats(b).find(r => r.title === '단어 외우기')!;
-    const { id: _i, seq: _q, created_at: _c, updated_at: _u, deleted_at: _d, ext: _x, delete_batch: _b, origin: _o, groups: _g, stopped_on: _s, prev_repeat_id: _p, ...row } = words;
-    const newId = newRepeatId();
-    await b.commitOps([{ kind: 'repeat.split', id: words.id, opId: newOpId(), at: CLOCK, base: words.seq, day: '2026-12-10', newId,
-      row: { ...row, title: '영어 단어 외우기', start_date: '2026-12-10' } } as TuOp]);
-    await b.flush();
-    const s = db.flowSnapshot('owner-6');
-    assert.ok(s.repeats.some(r => r.id === newId && !r.deleted_at), "B's new repeat");
-    const undo = plan();
-    assert.throws(() => editImport(s, undo, s.imports[0], { kind: 'import.undo', importId: s.imports[0].id } as never, STAMP, undefined, true), /changed/);
-    assert.equal(undo.rows.repeats.length + undo.rows.tasks.length + (undo.rows.anchorSeries ?? []).length, 0, 'nothing of it planned');
-  } finally { b.close(); }
 });
 
 test('#2, #19, r2 new P1 (rule 2): a new build with no series read yet classifies the refusal from the answer, holds it whole, shows none of it', async () => {
@@ -244,32 +221,7 @@ test('#17 (rule 7): one active-rule count: deleted repeats do not count, a resto
   const p = plan();
   createImport(s, p, flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
   commit(p, 'import.create');
-  const s1 = db.flowSnapshot('owner-6'), u = plan();
-  editImport(s1, u, s1.imports[0], { kind: 'import.undo', importId: s1.imports[0].id } as never, STAMP, undefined, true);
-  commit(u, 'import.undo');
-  const s2 = db.flowSnapshot('owner-6');
-  const restore = { kind: 'import.restore', importId: s2.imports[0].id } as never;
-  assert.throws(() => editImport({ ...s2, repeats: [...s2.repeats, ...filler(4999, false)] }, plan(), s2.imports[0], restore, STAMP, undefined, true), /limit/,
-    '4,999 + its 2 waiting rules');
-  editImport(s2, plan(), s2.imports[0], restore, STAMP, undefined, true);
   assert.throws(() => putV14Ops({ folders: [], tasks: [], repeats: filler(4999, false) }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true }),
     (e: unknown) => (e as { reason?: string }).reason === 'limit');
   putV14Ops({ folders: [], tasks: [], repeats: filler(5000, true) }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true });
-});
-
-test('#18 (r4 rule 1): an 이정표 deleted apart is a change: 가져오기 되돌리기 is refused whole', async () => {
-  const { db, plan, commit } = server();
-  const p = plan();
-  createImport(db.flowSnapshot('owner-6'), p, flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
-  commit(p, 'import.create');
-  const a = await device(db);
-  try {
-    await a.flush();
-    const ms = a.getTasks().find(t => t.title === '시험 날')!.id;
-    await a.commitOps([del(a, ms)]);
-    await a.flush();
-    const s1 = db.flowSnapshot('owner-6'), u = plan();
-    assert.throws(() => editImport(s1, u, s1.imports[0], { kind: 'import.undo', importId: s1.imports[0].id } as never, STAMP, undefined, true), /changed/);
-    assert.equal(u.rows.tasks.length + (u.rows.anchorSeries ?? []).length, 0);
-  } finally { a.close(); }
 });

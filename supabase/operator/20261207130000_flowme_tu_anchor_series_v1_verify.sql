@@ -12,11 +12,12 @@ begin
       ('tu_backup_v1()','a4d3d84c0734084b7fa613c372de6253'),
       ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6'),
       ('tu_flow_read_v1(text,text,text)','fa9c54001ed84d601da0a6d818568b5e'),
-      ('tu_anchor_series_op_v1(jsonb,jsonb)','ed51b25a44a19f3203b4ab86668212b8'),
+      ('tu_anchor_series_guard_v1()','17d640bbc46c5e1f4a8823c1bcb69e8a'),
+      ('tu_anchor_series_op_v1(jsonb,jsonb)','86a0d5956d8beb0a868250c433cd27d9'),
       ('tu_operation_internal_v2(jsonb,jsonb)','b4a3b6efce159b007ae2c66178e773f4'),
       ('tu_page_internal_v2(bigint,bigint,integer,boolean)','cb64ad2763a201d3b2f8ba7824e54f60'),
       ('tu_pull_v2(bigint,integer)','e2a802e19aee451b12a6b5f703aa8e11'),
-      ('tu_apply_v2(text,text)','ee7bf2ceee2312463e87416547047b01'),
+      ('tu_apply_v2(text,text)','b798c3baf087775102f69d4ed8f6854b'),
       ('tu_backup_document_v2()','a6f5302911f1dbdfbd33b648da08ed01'),
       ('tu_backup_v2()','986a2808cd9124228b91f440e0673b3a'),
       ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b'),
@@ -52,6 +53,7 @@ begin
           or has_function_privilege(actor.role_name,'flowme_private.tu_operation_internal_v2(jsonb,jsonb)','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_page_internal_v2(bigint,bigint,integer,boolean)','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_backup_document_v2()','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_anchor_series_guard_v1()','execute')
           or has_table_privilege(actor.role_name,'flowme_private.tu_anchor_series_v1','select')
           or has_table_privilege(actor.role_name,'flowme_private.tu_anchor_series_v1','insert')
           or has_table_privilege(actor.role_name,'flowme_private.tu_anchor_series_v1','update')) then
@@ -84,6 +86,13 @@ begin
   end if;
   if not (select c.relrowsecurity from pg_class c where c.oid='flowme_private.tu_anchor_series_v1'::regclass) then
     raise exception 'ANCHOR_SERIES_RLS_OFF';
+  end if;
+  -- r5 rule 1: the 5 guard triggers are there and on.
+  if (select count(*) from pg_trigger g join pg_class c on c.oid=g.tgrelid join pg_namespace n on n.oid=c.relnamespace
+      where n.nspname='flowme_private' and not g.tgisinternal and g.tgenabled<>'D'
+        and g.tgfoid=to_regprocedure('flowme_private.tu_anchor_series_guard_v1()')
+        and (c.relname,g.tgname) in (('tu_anchor_series_v1','tu_anchor_series_guard_v1'),('tu_folders_v1','tu_anchor_series_guard_trash_v1'),('tu_folders_v1','tu_anchor_series_guard_purge_v1'),('tu_tasks_v1','tu_anchor_series_guard_trash_v1'),('tu_tasks_v1','tu_anchor_series_guard_purge_v1')))<>5 then
+    raise exception 'ANCHOR_SERIES_GUARD_MISSING';
   end if;
 end;
 $acl$;

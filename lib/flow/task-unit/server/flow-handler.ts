@@ -111,8 +111,8 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
         const account=await call('/rest/v1/rpc/flowme_tu_open_v1',{});
         if(!(account?.ok===true&&draftOnlyAllowed(body.kind,account.value?.settings)))return notFound();
       }
-      // 날짜 미정 일정 보관: with the series read open the snapshot carries the account's series and the rows a record is on
-      // (flowme_tu_flow_read_v2), so 되돌리기 decides with them (Codex r1 FIX 1, 5).
+      // 날짜 미정 일정 보관: with the series read open the snapshot carries the account's series (flowme_tu_flow_read_v2; its
+      // recordHolders served the import undo, gone since r5 rule 4).
       const read='/rest/v1/rpc/flowme_tu_flow_read_'+(seriesReadOpen(gate,level)?'v2':'v1');
       const data=await call(read,{request_key:body.kind==='list'?null:body.requestId,
         source_flow:body.kind==='import.create'?body.flowId:null,source_version:body.kind==='import.create'?body.versionId:null});
