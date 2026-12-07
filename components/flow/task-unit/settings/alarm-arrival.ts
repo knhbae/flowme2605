@@ -80,6 +80,8 @@ export function wireAlarm(host: { current: AlarmHost | null }): () => void {
   const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
   const message = (e: MessageEvent) => {
     if (e.data?.type !== 'flowme-open' || typeof e.data.url !== 'string') return;
+    // r5 (Codex r4 P2-19): woke after the worker stopped waiting — the tap already opened another window.
+    if (typeof e.data.until === 'number' && Date.now() > e.data.until) return;
     e.ports[0]?.postMessage(true); run(e.data.url);
   };
   sw?.addEventListener('message', message); sw?.startMessages?.();

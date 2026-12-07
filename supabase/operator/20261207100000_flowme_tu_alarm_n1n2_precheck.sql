@@ -81,8 +81,7 @@ $item6_notice$;
 
 WITH required(signature) AS (VALUES
   ('auth.uid()'),('flowme_private.live_session_v1()'),('flowme_private.tu_push_preview_internal_v1(uuid)'),
-  ('net.http_post(text,jsonb,jsonb,jsonb,integer)'),('cron.schedule(text,text,text)'),('cron.unschedule(bigint)'),
-  ('cron.alter_job(bigint,text,text,text,text,boolean)')
+  ('net.http_post(text,jsonb,jsonb,jsonb,integer)'),('cron.schedule(text,text,text)'),('cron.unschedule(bigint)')
 )
 SELECT signature, CASE WHEN to_regprocedure(signature) IS NOT NULL THEN 'PASS' ELSE 'HOLD' END AS status
 FROM required ORDER BY signature;
@@ -124,17 +123,22 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid=c.sub AN
 -- 신규 객체가 일부라도 있으면 최초 적용 절차를 멈추고 80으로 상태를 확인한다. 이름이 같은 오버로드도 충돌로 본다.
 -- r4 원칙 9: 90 2부가 남기는 01의 판정 함수 넷과 두 색인은 따로 본다. 정확히 그 지문으로 모두 있으면 PASS_REINSTALL,
 -- 하나도 없으면 PASS(처음 설치), 일부만 있거나 지문이 다르면 HOLD.
+-- r5 P2-18 (Codex r4): 남은 색인은 이름이 아니라 정의 전체(pg_get_indexdef: 테이블·열 순서·정렬·INCLUDE·WHERE)가 같아야 한다.
 WITH kept(sig,digest) AS (VALUES
   ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)','34a561015dceb8bbd6ba551288f1d08a'),
   ('flowme_private.tu_alarm_month_day_v1(jsonb,date)','f3c633927d4c0db053dc88a168189396'),
   ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)','77095afb906675c4901f420fbaa54476'),
   ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)','9b48e80aa0e5c982d2fd76d45d6f1813')),
-kept_ix(name) AS (VALUES ('tu_alarm_occ_day_ix_v1'),('tu_alarm_round_done_ix_v1')),
+kept_ix(name,def) AS (VALUES
+  ('tu_alarm_occ_day_ix_v1','CREATE INDEX tu_alarm_occ_day_ix_v1 ON flowme_private.tu_occurrences_v1 USING btree (owner_id, day, repeat_id) WHERE (deleted_at IS NULL)'),
+  ('tu_alarm_round_done_ix_v1','CREATE INDEX tu_alarm_round_done_ix_v1 ON flowme_private.tu_occurrences_v1 USING btree (owner_id, repeat_id, day DESC) INCLUDE (done_on) WHERE ((status = ''done''::text) AND (deleted_at IS NULL))')),
 seen AS (SELECT count(p.oid) AS present, count(*) FILTER (WHERE md5(replace(p.prosrc,E'\r',''))=k.digest) AS same,
-   (SELECT count(*) FROM kept_ix i WHERE to_regclass('flowme_private.'||i.name) IS NOT NULL) AS ix
+   (SELECT count(*) FROM kept_ix i WHERE to_regclass('flowme_private.'||i.name) IS NOT NULL) AS ix,
+   (SELECT count(*) FROM kept_ix i JOIN pg_index x ON x.indexrelid=to_regclass('flowme_private.'||i.name)
+     WHERE x.indisvalid AND x.indisready AND x.indislive AND pg_get_indexdef(x.indexrelid)=i.def) AS ix_same
   FROM kept k LEFT JOIN pg_proc p ON p.oid=to_regprocedure(k.sig))
 SELECT 'kept_by_90_part2' AS check_kind, present+ix AS objects,
-  CASE WHEN present=0 AND ix=0 THEN 'PASS' WHEN same=4 AND ix=2 THEN 'PASS_REINSTALL' ELSE 'HOLD' END AS status FROM seen;
+  CASE WHEN present=0 AND ix=0 THEN 'PASS' WHEN same=4 AND ix=2 AND ix_same=2 THEN 'PASS_REINSTALL' ELSE 'HOLD' END AS status FROM seen;
 
 WITH reserved(schema_name,name_pattern) AS (VALUES ('flowme_private','^tu_alarm_'),('public','^flowme_tu_alarm_')),
 kept(ns,name) AS (VALUES ('flowme_private','tu_alarm_lunar_v1'),('flowme_private','tu_alarm_month_day_v1'),
@@ -159,6 +163,8 @@ SELECT 'new_alarm_objects' AS check_kind, count(*) AS collisions, CASE WHEN coun
 
 -- cron.job는 환경에 따라 소유자 행만 보인다. 다른 작업이 숨겨질 경우 '없음'으로 판정하지 않는다.
 -- 기존 command의 CR만 제거한 md5를 내부에서 비교한다. SELECT 결과에 command 또는 cron.job 원행을 넣지 않는다.
+-- r5 원칙 1: 03이 11/23 작업을 지운다(되돌리기는 다시 만들지 않는다). 원본 그대로면 PASS, 이미 없으면(90 2부 뒤 다시 설치)
+-- PASS_ABSENT, 이름은 같은데 주기·명령·작업자·DB가 다르면 HOLD. 새 tick 이름(flowme-alarm-tick)은 비어 있어야 한다.
 WITH jobs AS (SELECT jobname,active,schedule,username,database,
     md5(replace(command,E'\r','')) AS digest,
     lower(command) ~ '(morning[-_]push|morning_claim_v1|tu_alarm_(tick|switch|take)_v1)' AS mentions_sender
@@ -167,8 +173,8 @@ SELECT CASE WHEN NOT row_security_active('cron.job'::regclass) THEN 'PASS' ELSE 
   CASE WHEN count(*) FILTER (WHERE jobname='flowme-morning-push')=1 AND
      count(*) FILTER (WHERE jobname='flowme-morning-push' AND active AND schedule='0 23 * * *'
           AND database=current_database() AND username=current_user AND digest='1f43cd1459ef24d0cb5765a04ebd6ecc')=1
-     THEN 'PASS' ELSE 'HOLD' END AS original_job,
-  CASE WHEN count(*) FILTER (WHERE jobname='flowme-timed-push' OR (jobname IS DISTINCT FROM 'flowme-morning-push' AND active AND mentions_sender))=0
+     THEN 'PASS' WHEN count(*) FILTER (WHERE jobname='flowme-morning-push')=0 THEN 'PASS_ABSENT' ELSE 'HOLD' END AS original_job,
+  CASE WHEN count(*) FILTER (WHERE jobname='flowme-alarm-tick' OR (jobname IS DISTINCT FROM 'flowme-morning-push' AND active AND mentions_sender))=0
      THEN 'PASS' ELSE 'HOLD' END AS new_name_and_other_senders,
   count(*) FILTER (WHERE active AND jobname IS DISTINCT FROM 'flowme-morning-push') AS other_active_jobs
 FROM jobs;

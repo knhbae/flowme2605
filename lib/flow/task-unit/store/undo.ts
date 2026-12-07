@@ -1,4 +1,4 @@
-import { isStage3 } from '../model/stage3';
+import { isStage3, preferences, type TuPreferenceRow, type TuSettingsPatch } from '../model/stage3';
 import { detachedUndoBatch } from '../compute/trash';
 import { groupValue } from '../model/groups';
 import { folderField } from '../model/folders';
@@ -69,9 +69,22 @@ export function commandUndoIndex(s:Snapshot,target:TuCommandUndoTarget){
   return index;
 }
 
-function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, now:number): TuOp | undefined {
+/**
+ * r5 원칙 2 (Codex r4 P1-5): undoing an account settings change is a new change of its own — the values the screen showed
+ * before it, with the base the change itself was made on. It never puts back an older mark, so a change another device made
+ * since (a newer mark) keeps the undo out (kept-other) instead of letting a stale write through afterwards.
+ */
+function settingsInverse(op:Extract<TuOp,{kind:'settings.set'}>, row:TuPreferenceRow|undefined, h:{id:string;at:number;opId:string}):TuOp{
+  const shown=preferences(row),value:TuSettingsPatch={};
+  if(Object.hasOwn(op.value,'displayName'))value.displayName=shown.displayName;
+  if(op.value.notifications)value.notifications=Object.fromEntries(Object.keys(op.value.notifications).map(k=>
+    [k,shown.notifications[k as keyof typeof shown.notifications]])) as TuSettingsPatch['notifications'];
+  return {...h,kind:'settings.set',base:op.base,value};
+}
+function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, now:number, s?:Snapshot): TuOp | undefined {
   const h = {id:op.id,at:now,opId:newOpId()};
   if(op.kind==='note.undo')return;
+  if(op.kind==='settings.set')return settingsInverse(op,s && value<TuPreferenceRow>(s,'preferences','account'),h);
   if(op.kind==='note.put'||op.kind==='note.delete')return {...h,kind:'note.undo',target:op.target,day:op.day,undoOf:op.opId};
   if(isStage3(op) && op.kind!=='trash.purge' && op.kind!=='stage3.undo')return {...h,kind:'stage3.undo',undoOf:op.opId};
   if (op.kind==='task.put') return {...h,kind:'task.delete',deleteBatch:newCmdId(),base:0};
@@ -123,7 +136,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     if(op.kind==='task.put' && !row)created.add(op.id);
     // 시간 조각: undone by the opposite put/delete (the server keeps no block undo).
     const back = madeHere ? undefined : isTimeBlockOp(op) ? timeBlockInverse(op,value<TuTimeBlock>(s,'timeBlock',op.id),now)
-      : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
+      : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now,s);
     if(op.kind==='task.put'&&back?.kind==='task.delete'){
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);
       if(batch)back.deleteBatch=batch;

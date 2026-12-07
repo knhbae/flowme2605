@@ -153,7 +153,8 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
       if (body.kind === 'test') {
         if (!publicKey) return fail('not-configured', 503);
         // r2 (Codex P1-12): "device-test" is a mode the 11/23 function does not know (it answers invalid), so this route on
-        // an old function never reaches its account-wide test. Deploy the function before the app.
+        // an old function never reaches its account-wide test. r5 원칙 7: the app goes in before the new function now; until
+        // then the test answers not-ready and nothing is sent.
         const sent = await call('/functions/v1/morning-push', { mode: 'device-test', endpoint: body.endpoint, requestId: body.requestId });
         if (sent.data?.ok) return reply({ ok: true, value: { on: true, publicKey, sent: sent.data.sent ?? 0 } });
         return sent.data?.reason === 'invalid' ? fail('not-ready', 503) : fail(sent.data?.reason ?? 'unavailable', sent.status >= 500 ? 503 : 400);
@@ -166,7 +167,8 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
       let rpc = endpoint || body.kind === 'state' ? await call('/rest/v1/rpc/flowme_tu_alarm_device_v1', { action,
         sub: subscription ?? (endpoint ? { endpoint } : {}) }) : null;
       if (!rpc || rpc.status === 404) {
-        // r4 원칙 7: no 11/23 remove (it cannot check the keys); 03 goes in before this app.
+        // r4 원칙 7: no 11/23 remove (it cannot check the keys). r5 원칙 7: the app goes in before 03 (app → every device
+        // opens it once → 03, Edge, switch); until 03 switching off and 시각 알림 consent answer not-ready (끄지 못했어요).
         if (body.kind === 'enable-timed' || body.kind === 'remove') return fail('not-ready', 503);
         rpc = body.kind === 'set' ? await call('/rest/v1/rpc/flowme_tu_push_set_v1', { sub: body.subscription })
           : await call('/rest/v1/rpc/flowme_tu_push_state_v1', { target: body.endpoint ?? null });

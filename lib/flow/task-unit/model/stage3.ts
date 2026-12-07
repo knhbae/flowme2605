@@ -47,9 +47,7 @@ export function preferences(view?:TuPreferenceRow):TuPreferences{
     notifications:notificationPreferences(data?.notifications)};
 }
 export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_on'|'title_snapshot'|'done_item_ids'|'detached_task_id'|'memo'|'amount'|'started_at'|'done_kind'>> &
-  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuOwnValues|null;
-    /** 시각 알림 1단계 (20261207110000): true mutes only this round (stored as ext.notify_off=true); false/null removes it. */
-    notify_off?:boolean|null};
+  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuOwnValues|null};
 /**
  * occ.put, 기록 종류 v3 (20261124140000). value.amount sets the number (kept against base like the other fields);
  * add (+1, +10분, a stopped timer) is added to whatever the occurrence holds when it lands, so two devices both count and a

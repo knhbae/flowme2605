@@ -83,40 +83,60 @@ test('r4 원칙 5 (P1-3): a round is read on its own start day, and memos are tr
   assert.ok(!M03.includes('d.start_local::date,local_slot::date'));
 });
 
-test('r4 원칙 2: a device is marked sent for the day only when the push service took it; sending is marked right before', () => {
+test('r5 원칙 1·3 (Codex r4 P0-1, P1-6, P1-7, P1-9): one tick, a ledger keyed by account + endpoint, sending re-checks before the mark', () => {
   const b = bodies(M03);
   const prepare = b.get('flowme_private.tu_alarm_prepare_v1(uuid)')!, finish = b.get('flowme_private.tu_alarm_finish_v1(uuid,text)')!;
-  const sending = b.get('flowme_private.tu_alarm_sending_v1(uuid)')!;
-  assert.ok(!/last_sent_on\s*=/.test(prepare), 'prepare never marks the day');
+  const sending = b.get('flowme_private.tu_alarm_sending_v1(uuid)')!, ready = b.get('flowme_private.tu_alarm_ready_v1(flowme_private.tu_alarm_log_v1,timestamptz)')!;
+  assert.ok(!/last_sent_on|\blegacy\b|enabled_at|old_job_id|old_command/.test(M03.replace(/--[^\n]*/g, '').replace(/\$legacy_cron\$/g, '')),
+    'no 08:00 compat path, no day mark, no first-day catch-up, no kept 11/23 job');
   assert.ok(!prepare.includes("state='posting'") && !prepare.includes('attempts=attempts+1'), 'prepare leaves the row leased (an Edge that stops gets it back)');
-  assert.ok(sending.includes("set state='posting',attempts=attempts+1") && sending.includes("state='leased' and lease_until>clock_timestamp()"));
-  assert.ok(prepare.includes("coalesce(p.last_sent_on,'-infinity'::date)>=l.round_day"));
-  assert.ok(prepare.includes('if l.legacy = live then'), 'a row goes out only on the path that queued it');
+  // prepare and sending run the same check now; sending also compares the subscription version prepare handed out.
+  assert.ok(prepare.includes('select * into r from flowme_private.tu_alarm_ready_v1(l,clock_timestamp());'));
+  assert.ok(sending.includes('select * into r from flowme_private.tu_alarm_ready_v1(l,clock_timestamp());'));
+  assert.ok(sending.includes("if r.verdict<>'ok' or r.sub_version is distinct from l.subscription_version then"));
+  assert.ok(sending.indexOf('tu_alarm_ready_v1') < sending.indexOf("set state='posting',attempts=attempts+1"), 'checked before the mark');
+  assert.ok(sending.includes("state='leased' for update") && sending.includes('l.lease_until<=clock_timestamp() or l.expires_at<=clock_timestamp()'));
+  assert.ok(ready.includes('md5(p.endpoint)::uuid<>l.endpoint_key') && ready.includes('x.fire_at=l.fire_at'), 'same browser, same task at the same time (done, deleted or muted: gone)');
+  assert.ok(ready.includes('flowme_private.tu_alarm_quiet_v1((now_at at time zone') , 'the quiet hours as set now');
   assert.ok(finish.includes("'unsent'") && finish.includes("attempts=case when l.state='leased' then attempts else greatest(attempts-1,0) end"));
   assert.ok(finish.includes("if l.state='leased' and outcome<>'failed' then return false; end if;"));
-  assert.ok(/if l\.kind='morning' and next_state='accepted' then\s+update flowme_private\.tu_push_v1 set last_sent_on=l\.round_day/.test(finish));
-  assert.equal(M03.match(/set last_sent_on\s*=/g)?.length, 1, 'only finish(accepted) writes the day');
+  // The ledger key: account + endpoint, so switching the same browser off and on (a new device UUID) is the same row.
+  assert.ok(M03.includes('endpoint_key uuid not null') && M03.includes('primary key (owner_id,endpoint_key,kind,item_key,round_day,start_min)'));
+  const tick = b.get('flowme_private.tu_alarm_tick_v1()')!;
+  assert.ok(tick.includes("from (select * from flowme_private.tu_alarm_due_v1('morning',tick,null)\n          union all select * from flowme_private.tu_alarm_due_v1('timed',tick,null)) d"), 'the morning summary and the timed alarm, one tick');
+  assert.ok(tick.includes('on conflict(owner_id,endpoint_key,kind,item_key,round_day,start_min) do update') && tick.includes("and old.state in ('queued','leased','quiet','stale') and old.attempts=0;"),
+    'a row that reached the push service is never queued again');
   const take = b.get('flowme_private.tu_alarm_take_v1(integer,uuid)')!;
   const lock = take.indexOf("pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('flowme-alarm-take:'||claim::text,0));");
   assert.ok(lock > 0 && lock < take.indexOf('where l.lease_claim=claim'), 'a second take of a claim waits for the first, then sees its rows');
   assert.ok(take.includes('where l.lease_claim=claim and l.state=\'leased\' and l.lease_until>statement_timestamp()'), 'same claim, same rows');
-  assert.ok(take.includes('l.legacy = not live'));
-  const enqueue = b.get('flowme_private.tu_alarm_legacy_enqueue_v1(date)')!;
-  assert.ok(enqueue.includes("here::time<time '08:00' or here::time>=time '08:05'") && enqueue.includes("f.morning_time=time '08:00'"));
-  assert.ok(enqueue.includes("where old.state='stale' and old.attempts=0"), 'a row never sent can be queued again');
-  assert.ok(enqueue.includes('return flowme_private.tu_alarm_legacy_left_v1(today,added);'), 'each call says how many are left');
-  assert.ok(b.get('flowme_private.tu_alarm_legacy_left_v1(date,integer)')!.includes("l.state in ('queued','leased','posting')"));
-  assert.ok(!/legacy_claim/.test(M03 + V80 + R90), 'the claim-first function is gone everywhere');
-  assert.ok(!b.get('flowme_private.tu_alarm_sweep_v1()')!.includes('last_sent_on'), 'an expired row is never marked sent');
+  assert.ok(take.includes('if claim is null or not flowme_private.tu_alarm_enabled_v1() then return; end if;'), 'switch off: nothing taken');
+  assert.ok(!/legacy_claim|legacy_enqueue|legacy_left/.test(M03 + V80 + R90), 'the compat functions are gone everywhere');
 });
 
 test('r3 규칙 5: 32 rows per call (16 at once, two rounds), at most 8 calls; prune keeps 30 days at most (P2-3)', () => {
   const b = bodies(M03);
-  assert.ok(b.get('flowme_private.tu_alarm_tick_v1(text)')!.includes('calls:=least(8,(ready+31)/32);'));
-  assert.ok(b.get('flowme_private.tu_alarm_tick_v1(text)')!.includes('and not legacy'));
+  assert.ok(b.get('flowme_private.tu_alarm_tick_v1()')!.includes('calls:=least(8,(ready+31)/32);'));
   assert.ok(b.get('flowme_private.tu_alarm_prune_v1()')!.includes("interval '29 days'"));
 });
 
+test('r5 원칙 1 (Codex r4 P0-1, P1-13): 03 removes the 11/23 cron; the switch makes or drops the one tick; 90 never brings 11/23 back', () => {
+  const guard = M03.slice(M03.indexOf('do $legacy_cron$'), M03.indexOf('$legacy_cron$;', M03.indexOf('do $legacy_cron$') + 20));
+  assert.ok(guard.includes("select * into job from cron.job where jobname='flowme-morning-push';"));
+  assert.ok(guard.includes("md5(replace(job.command,chr(13),''))<>'1f43cd1459ef24d0cb5765a04ebd6ecc'") && guard.includes('perform cron.unschedule(job.jobid);'));
+  assert.ok(M03.indexOf('do $legacy_cron$') < M03.indexOf('commit;'), 'in the same transaction as the rest of 03');
+  const sw = bodies(M03).get('flowme_private.tu_alarm_switch_v1(boolean)')!;
+  assert.ok(sw.includes("cmd constant text := 'select flowme_private.tu_alarm_tick_v1();';"));
+  assert.ok(sw.includes("if exists(select from cron.job where jobname='flowme-morning-push') then"), 'the 11/23 job back: HOLD');
+  assert.ok(sw.includes("perform cron.schedule('flowme-alarm-tick','* * * * *',cmd);") && sw.includes('perform cron.unschedule(job.jobid);'));
+  assert.ok(!sw.includes('alter_job') && !M03.includes('cron.alter_job'), 'no 11/23 job is kept to switch back to');
+  assert.ok(!/cron\.schedule\('flowme-morning-push'|alter_job/.test(R90.replace(/--[^\n]*/g, '')), '90 schedules nothing');
+  assert.ok(R90.includes("exists(select from cron.job where jobname in ('flowme-alarm-tick','flowme-morning-push'))"), 'part 2: no alarm job at all');
+  assert.ok(!/ALARM_ONCE_WRITE|구 Edge|11\/23 판으로 되돌린다/.test(R90), 'no app or Edge return to 11/23 in the procedure');
+  // 80: off = nothing sent, on = one tick; the 11/23 job or any other sender: HOLD.
+  assert.ok(V80.includes("'PASS_OFF_NOTHING_SENT'") && V80.includes("'PASS_ON_ONE_TICK'"));
+  assert.ok(!V80.includes('PASS_LEGACY_SCHEDULE') && !V80.includes('first_day_catch_up'));
+});
 test('r3 규칙 6: no path deletes an account\'s every subscription or a renewed one', () => {
   const b = bodies(M03), old = bodies(read('supabase/migrations/20261123090000_flowme_tu_morning_push_v1.sql'));
   // 03 replaces exactly the 11/23 bodies it pins.
@@ -166,32 +186,11 @@ test('r4 원칙 7 (새 위험 2, 추가 4): off deletes only that subscription (
   assert.ok(!device.replace(/--[^\n]*/g, '').includes('tu_push_remove_v1'), 'the endpoint-only 11/23 remove is not used by the new route');
 });
 
-test('r4 원칙 8 (추가 6): on the day the switch goes on, a morning time already past is sent once at switch-on', () => {
+test('r5 원칙 4 (Codex r4 P1-3, P1-8): no first-day catch-up — a time already past on the day the switch goes on is not sent', () => {
   const due = bodies(M03).get('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)')!;
-  assert.ok(due.includes('since timestamptz := (select c.enabled_at from flowme_private.tu_alarm_control_v1 c where c.singleton and c.enabled);'));
-  assert.ok(due.includes('cross join lateral (select t.at_time<=since and d.day=since_day as late) k'));
-  assert.ok(due.includes("and n.due_at>slot-case when k.late then interval '15 minutes' else interval '5 minutes' end and n.due_at<=slot"));
-  assert.ok(M03.includes('enabled_at timestamptz\n);') && bodies(M03).get('flowme_private.tu_alarm_switch_v1(boolean)')!.includes('enabled_at=statement_timestamp() where singleton;'));
-  assert.ok(V80.includes("('tu_alarm_control_v1','enabled_at','timestamptz',false)") && V80.includes('AS first_day_catch_up'));
-  // The same rule as a table (minutes of the KST day; ticks every 5 minutes; a device takes one summary a day).
-  const at = (hm: string) => +hm.slice(0, 2) * 60 + +hm.slice(3);
-  const sentAt = (saved: string, since: string | null) => {
-    const s = since === null ? null : at(since), m = at(saved);
-    for (let tick = 0; tick < 24 * 60; tick += 5) {
-      if (s !== null && tick < s) continue; // the new schedule runs from the switch on
-      const late = s !== null && m <= s;
-      if (late ? s! > tick - 15 && s! <= tick : m > tick - 5 && m <= tick) return tick;
-    }
-    return null;
-  };
-  const hm = (t: number | null) => t === null ? null : String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(t % 60).padStart(2, '0');
-  const table: [string, string | null, string | null][] = [
-    ['04:30', '05:40', '05:40'], // saved before 06:00 on an old screen, switched on at 05:40: sent at once (first tick 05:40)
-    ['04:30', '05:41', '05:45'], ['05:42', '05:41', '05:45'], // passed before switch-on, or between it and the first tick
-    ['06:00', '05:41', '06:00'], ['07:32', '05:41', '07:35'], ['08:00', '05:41', '08:00'], // later times: their own tick
-    ['04:30', null, '04:30'], // a later day (or switched on another day): the normal window
-  ];
-  for (const [saved, since, want] of table) assert.equal(hm(sentAt(saved, since)), want, saved + ' / ' + since);
+  assert.ok(!/since|late\b|interval '15 minutes'/.test(due), 'one window for every day');
+  assert.ok(due.includes("and t.at_time>slot-interval '5 minutes' and t.at_time<=slot"), 'the morning summary: from its time, for 5 minutes');
+  assert.ok(!V80.includes('first_tick_late'), '80 has no first-day check left');
 });
 
 /** A small PL/pgSQL condition scanner: an IF/ELSIF condition ends at the first THEN outside parentheses, so a CASE there
@@ -267,4 +266,25 @@ test('r3: every 80/90 pin is the body in 01/03 (and the switch pin in 90 part 1)
   for (const sig of all.keys()) assert.ok(V80.includes("'" + sig + "'"), '80 pins ' + sig);
   const sw = md5(all.get('flowme_private.tu_alarm_switch_v1(boolean)')!);
   assert.ok(R90.includes("if m is distinct from '" + sw + "' then raise exception 'HOLD: switch drift'"));
+});
+
+test('r5 P2-18 (Codex r4): 00 and 80 compare whole index definitions, and they say what 01/03 create', () => {
+  const norm = (s: string) => s.toLowerCase().replace(/::text/g, '').replace(/"/g, '').replace(/[\s()]/g, '').replace(/=anyarray\[([^\]]*)\]/g, 'in$1');
+  const made = new Map<string, string>();
+  for (const m of (M01 + M03).matchAll(/create index (?:if not exists )?([a-z0-9_]+) on (flowme_private\.[a-z0-9_]+)\s*\(([^;]*);/g))
+    made.set(m[1], norm(m[2] + '(' + m[3]));
+  const defs = [...V80.matchAll(/\('([a-z0-9_]+)','[a-z0-9_]+','(CREATE INDEX [^\n]*?)'\)[,)]/g)].map(m => [m[1], m[2].replace(/''/g, "'")] as const);
+  assert.equal(defs.length, 10);
+  assert.deepEqual(defs.map(d => d[0]).sort(), [...made.keys()].sort(), 'every index 01/03 make');
+  for (const [name, def] of defs) {
+    assert.ok(def.startsWith('CREATE INDEX ' + name + ' ON flowme_private.') && def.includes(' USING btree ('), name);
+    assert.equal(norm(def.replace('CREATE INDEX ' + name + ' ON ', '').replace(' USING btree ', '')), made.get(name), name);
+  }
+  assert.ok(V80.includes('AND pg_get_indexdef(i.indexrelid)=ins.def'));
+  // 00: the two indexes 90 keeps, the same text.
+  for (const name of ['tu_alarm_occ_day_ix_v1', 'tu_alarm_round_done_ix_v1']) {
+    const def = defs.find(d => d[0] === name)![1].replace(/'/g, "''");
+    assert.ok(P00.includes("('" + name + "','" + def + "')"), '00 ' + name);
+  }
+  assert.ok(P00.includes('pg_get_indexdef(x.indexrelid)=i.def) AS ix_same') && P00.includes('same=4 AND ix=2 AND ix_same=2'));
 });

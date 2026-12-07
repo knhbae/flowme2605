@@ -67,3 +67,27 @@ test('opened from the morning summary: true once, and "from" leaves the address'
   assert.equal(takeMorningArrival({ href: 'https://alpha.example/alpha?from=other' }, hist), false);
   assert.equal(calls.length, 1);
 });
+
+test('r5 (Codex r4 P2-19): a window that wakes after the worker stopped waiting ignores the tap', () => {
+  const g = globalThis as Record<string, unknown>;
+  const saved = { location: g.location, window: g.window, nav: Object.getOwnPropertyDescriptor(globalThis, 'navigator') };
+  let listener: ((e: MessageEvent) => void) | undefined;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { serviceWorker: {
+    addEventListener: (_t: string, fn: (e: MessageEvent) => void) => { listener = fn; }, removeEventListener: () => {} } } });
+  g.location = { search: '', href: 'https://alpha.example/alpha', origin: 'https://alpha.example', pathname: '/alpha' };
+  g.window = { addEventListener: () => {}, removeEventListener: () => {} };
+  try {
+    const stop = wireAlarm({ current: { store: { getTasks: () => [] }, morning: { current: false } } as unknown as AlarmHost });
+    const answers: unknown[] = [];
+    const send = (until?: number) => listener!({ data: { type: 'flowme-open', url: '/alpha', ...(until === undefined ? {} : { until }) },
+      ports: [{ postMessage: (v: unknown) => answers.push(v) }] } as unknown as MessageEvent);
+    send(Date.now() - 1);
+    assert.deepEqual(answers, [], 'late: no answer, no move');
+    send(Date.now() + 1500); send();
+    assert.deepEqual(answers, [true, true], 'in time, or an older worker without until: taken');
+    stop();
+  } finally {
+    g.location = saved.location; g.window = saved.window;
+    if (saved.nav) Object.defineProperty(globalThis, 'navigator', saved.nav); else delete g.navigator;
+  }
+});

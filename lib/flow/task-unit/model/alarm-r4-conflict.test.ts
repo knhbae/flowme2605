@@ -12,6 +12,7 @@ import { buildOccurrenceEditOp } from '../repeat/edit-model';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
+import { seenSeq } from '../store/memory-store';
 
 const TODAY = '2026-12-07';
 const CLOCK = Date.parse(TODAY + 'T01:00:00Z');
@@ -70,11 +71,12 @@ const table: Row[] = [
     check: f => assert.equal(f.occ().percent, 50),
   },
   {
-    name: '추가 1: before 02, B saved 16:00 with textMarks {}; A\'s stale mute + 14:00 arrives',
+    // r5 원칙 6: the round mute is out of v1, so this row carries the time alone.
+    name: '추가 1: before 02, B saved 16:00 with textMarks {}; A\'s stale 14:00 arrives',
     seed: { occ: { time: '16:00:00', device_id: B, ext: { recVer: 0, textMarks: {} } } },
     before: 'applied', now: 'rejected:exists',
-    run: f => f.send(A, late, put(f.repeatId, 4, { notify_off: true, time: '14:00' })),
-    check: f => assert.deepEqual([f.occ().time?.slice(0, 5), f.occ().ext.notify_off], ['16:00', undefined]),
+    run: f => f.send(A, late, put(f.repeatId, 4, { time: '14:00' })),
+    check: f => assert.equal(f.occ().time?.slice(0, 5), '16:00'),
   },
   {
     name: '새 위험 1: B turned the morning summary off (settings seq 6); A\'s stale morning:true arrives from cursor 4',
@@ -112,12 +114,11 @@ const table: Row[] = [
     check: f => assert.equal(f.occ().percent, 50),
   },
   {
-    name: 'control: after 02, a device\'s own queued edits from base 0 (memo twice, 30 then 40, mute) land',
+    name: 'control: after 02, a device\'s own queued edits from base 0 (memo twice, 30 then 40) land',
     before: 'applied', now: 'applied',
     run: f => [f.send(A, late, put(f.repeatId, 0, { memo: 'a' })), f.send(A, late, put(f.repeatId, 0, { memo: 'b' })),
-      f.send(A, late, put(f.repeatId, 0, { percent: 30 })), f.send(A, late, put(f.repeatId, 0, { percent: 40 })),
-      f.send(A, late, put(f.repeatId, 0, { notify_off: true }))].join(),
-    check: f => assert.deepEqual([f.occ().memo, f.occ().percent, f.occ().ext.notify_off], ['b', 40, true]),
+      f.send(A, late, put(f.repeatId, 0, { percent: 30 })), f.send(A, late, put(f.repeatId, 0, { percent: 40 }))].join(),
+    check: f => assert.deepEqual([f.occ().memo, f.occ().percent], ['b', 40]),
   },
   {
     name: 'control: after 02, B\'s memo then A\'s stale memo from base 0: refused and held',
@@ -148,7 +149,7 @@ for (const row of table) {
   });
 }
 
-test('r4 원칙 1: a round edit queued behind this device\'s unanswered one goes with the seq it last saw from the server, not 0', async () => {
+test('r5 원칙 2: a round edit queued behind this device\'s unanswered one goes with the seq it last saw from the server, not 0', async () => {
   const backend = new TuMemoryBackend([OWNER], () => CLOCK);
   const storage = new Map<string, string>();
   const sent: { batch: { commands: { ops: { base: number }[] }[] } }[] = [];
@@ -174,4 +175,94 @@ test('r4 원칙 1: a round edit queued behind this device\'s unanswered one goes
     assert.equal(occurrenceOf(store, rep.id, TODAY)!.percent, 40);
     assert.equal(store.getHeld().length, 0);
   } finally { store.close(); }
+});
+
+test('r5 원칙 2 (Codex r4 P0-2): an editor opened over this device\'s unsent memo keeps the server version it saw; B\'s later time stays', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const storage = new Map<string, string>();
+  const sent: { batch: { commands: { ops: { base: number }[] }[] } }[] = [];
+  let beforeApply: (() => void) | undefined;
+  const store = await createTuStore({
+    owner: OWNER, database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => {
+      if (req.kind === 'apply') { sent.push(req as never); const hook = beforeApply; beforeApply = undefined; hook?.(); }
+      return backend.handle(OWNER, req);
+    }, wait: async () => {},
+  });
+  try {
+    const id = newTaskId();
+    await createFromLine(store, id, { ...draftFromLine(store, id, '약 먹기', PLACE, TODAY, true) }, undefined, true);
+    await store.flush();
+    const rep = store.getRepeats()[0];
+    await store.commitOps([buildOccurrenceEditOp(rep, TODAY, { memo: 'a' })]);
+    await store.flush();
+    const seen = occurrenceOf(store, rep.id, TODAY)!.seq;
+    await store.commitOps([buildOccurrenceEditOp(rep, TODAY, { memo: 'b' }, occurrenceOf(store, rep.id, TODAY))]);
+    // The time editor opens over the unsent memo: the row on screen is this device's copy (seq 0); its base is the server's.
+    const open = occurrenceOf(store, rep.id, TODAY)!;
+    assert.deepEqual([open.seq, seenSeq(open)], [0, seen]);
+    const base = seenSeq(open);
+    // B saves 16:00 just before A's memo reaches the server; A then pulls B's version and its own.
+    beforeApply = () => {
+      const r = backend.handle(OWNER, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: B,
+        commands: [{ cmdId: newCmdId(), ops: [{ opId: newOpId(), at: CLOCK - 1_000, ...put(rep.id, seen, { time: '16:00' }) } as TuOp] }] } });
+      assert.ok(isTuApplyResult(r) && r.ok && r.value.results[0].result === 'applied');
+    };
+    await store.flush();
+    assert.ok(occurrenceOf(store, rep.id, TODAY)!.seq > seen, 'A now holds a later version');
+    sent.length = 0;
+    await store.commitOps([buildOccurrenceEditOp(rep, TODAY, { time: '14:30' }, occurrenceOf(store, rep.id, TODAY), base)]);
+    await store.flush();
+    assert.deepEqual(sent.flatMap(r => r.batch.commands.flatMap(c => c.ops.map(o => o.base))), [seen], 'sent with the base seen at open');
+    const server = backend.inspectBackup(OWNER).rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+    assert.deepEqual([server.time?.slice(0, 5), server.memo], ['16:00', 'b'], "B's time is not overwritten");
+  } finally { store.close(); }
+});
+test('r5 원칙 2 (Codex r4 P1-5): undoing a settings change is a new write; A\'s change queued on the undone version stays out', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const storage = new Map<string, string>();
+  const sent: { batch: { commands: { ops: TuOp[] }[] } }[] = [];
+  const store = await createTuStore({
+    owner: OWNER, database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => { if (req.kind === 'apply') sent.push(req as never); return backend.handle(OWNER, req); }, wait: async () => {},
+  });
+  const send = (device: string, at: number, op: Record<string, unknown>) => {
+    const r = backend.handle(OWNER, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: device,
+      commands: [{ cmdId: newCmdId(), ops: [{ opId: newOpId(), at, ...op } as TuOp] }] } });
+    assert.ok(isTuApplyResult(r) && r.ok, JSON.stringify(r));
+    return r.value.results[0].result;
+  };
+  const morning = () => (backend.inspectBackup(OWNER).rows.preferences?.[0]?.settings.notifications as Record<string, unknown> | undefined)?.morningTime;
+  try {
+    await store.updateSettingsTracked!({ notifications: { morningTime: '07:30' } });
+    await store.flush();
+    await store.updateSettingsTracked!({ notifications: { morningTime: '09:00' } });
+    await store.flush();
+    const seen = store.settingsBase!();
+    sent.length = 0;
+    await store.undo();
+    await store.flush();
+    const undo = sent.flatMap(r => r.batch.commands.flatMap(c => c.ops))[0] as Extract<TuOp, { kind: 'settings.set' }>;
+    assert.equal(undo.kind, 'settings.set', 'a settings write, not stage3.undo');
+    assert.deepEqual(undo.value, { notifications: { morningTime: '07:30' } });
+    assert.equal(morning(), '07:30');
+    // Another device queued 07:00 on the version it saw before the undo: it does not land over the undo.
+    assert.equal(send(A, late, settings(seen, { morningTime: '07:00' })), 'kept-other');
+    assert.equal(morning(), '07:30');
+  } finally { store.close(); }
+});
+test('r5 원칙 2 (Codex r4 P1-4): the quiet-hours editor sends only the end it changed, on the version seen when it opened', async () => {
+  const f = await fixture({ settings: { notifications: { quiet: true, quietFrom: '22:00', quietTo: '07:00' } } });
+  // B moves the end to 09:00 after A opened the editor on version 6; A changes only the start.
+  assert.equal(f.send(B, mid, settings(6, { quietTo: '09:00' })), 'applied');
+  assert.equal(f.send(A, late, settings(6, { quietFrom: '23:00' })), 'applied');
+  const n = f.prefs()!.settings.notifications as Record<string, unknown>;
+  assert.deepEqual([n.quietFrom, n.quietTo], ['23:00', '09:00'], "B's end stays");
+  // Had A sent the end it did not touch, the server would keep B's (stale on that end), never 07:00.
+  assert.notEqual(f.send(A, late, settings(6, { quietTo: '07:00' })), 'applied');
+  assert.equal((f.prefs()!.settings.notifications as Record<string, unknown>).quietTo, '09:00');
 });

@@ -6,9 +6,6 @@ import { alarmScope } from './alarm-scope';
 import { addDays } from './dates';
 import { inQuietHours, type NotificationPreferences } from './notification-plan';
 
-/** '이번 차례만 알리지 않기' switch (model/alarm-write.ts: off before 02 is applied hides it; nothing queued waits on it). */
-export { ALARM_ONCE_WRITE } from '../model/alarm-write';
-
 const pad = (n: number) => String(n).padStart(2, '0');
 const clock = (minutes: number) => { const m = ((minutes % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };
 const minutesOf = (time: string) => { const [h, m] = time.slice(0, 5).split(':').map(Number); return h * 60 + m; };
@@ -57,27 +54,30 @@ export type AlarmLineInput = {
   /** HH:mm[:ss]; null: no time, so there is no alarm line. */
   time: string | null;
   finished?: 'done' | 'skipped' | null;
-  /** A repeat's round: its switch is '이번 차례만'. */
-  round?: boolean;
-  /** The repeat itself is off (반복의 모든 차례). */
-  seriesOff?: boolean;
   /** Its Flow is paused (쉬는 중): the server sends nothing for it (r2, Codex P1-5). */
   paused?: boolean;
-  /** task.notify_off, or the round's ext.notify_off. */
+  /** task.notify_off. r5 원칙 6: v1 has no per-round mute (removed with its switch). */
   itemOff: boolean;
   prefs: NotificationPreferences;
   device: AlarmDevice;
+  /** r5 (Codex r4 P1-15): a change to it is still on this device; the server rings by what it holds until it lands. */
+  waiting?: boolean;
 };
+/** The 저장 대기 line under 알림 while a change waits on this device. */
+export const ALARM_WAITING = '저장 대기 중이에요. 연결되면 바꾼 대로 알려요.';
 /** toggle: 'on'/'off' a working switch, 'disabled' a switch that cannot change, 'none' no switch (a 설정 › link instead). */
 export type AlarmLine = { text: string; sub?: string; toggle: 'on' | 'off' | 'disabled' | 'none'; link?: 'settings' };
 
 /** The 자세히 알림 line (Gemini 화면 설계 ②, mockup v2 3장). null: no time, the row is hidden. */
 export function alarmLine(x: AlarmLineInput): AlarmLine | null {
+  const line = settledLine(x);
+  return line && x.waiting ? { ...line, sub: ALARM_WAITING } : line;
+}
+function settledLine(x: AlarmLineInput): AlarmLine | null {
   if (!x.time) return null;
   if (x.finished) return { text: x.finished === 'skipped' ? '건너뛴 차례라 알리지 않아요' : '끝낸 일이라 알리지 않아요', toggle: 'disabled' };
-  if (x.seriesOff) return { text: '이 반복은 알리지 않아요', toggle: 'disabled' };
   if (x.paused) return { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' };
-  if (x.itemOff) return { text: x.round ? '이번 차례만 알리지 않아요' : '이 할 일은 알리지 않아요', toggle: 'off' };
+  if (x.itemOff) return { text: '이 할 일은 알리지 않아요', toggle: 'off' };
   if (!x.prefs.timed) return { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
   if (x.device === 'off') return { text: '기기 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
   // r3 (Codex r2 P1-8): before the switch the item's own switch still works (mute, unmute, mute again in place); only the
@@ -90,7 +90,7 @@ export function alarmLine(x: AlarmLineInput): AlarmLine | null {
   return { text: (fire.day === x.day ? '' : '전날 ') + fire.time + '에 알려 줘요 (' + leadLabel(x.prefs.leadMinutes) + ')', toggle: 'on' };
 }
 
-/** tu_alarm_log_v1's key past (owner, device): kind, item, round day, start minute. The morning summary: '' and -1. */
+/** tu_alarm_log_v1's key past (owner, endpoint): kind, item, round day, start minute. The morning summary: '' and -1. */
 export function alarmLedgerKey(kind: 'task' | 'repeat' | 'morning', item: string, day: string, start: string | null): string {
   return [kind, kind === 'morning' ? '' : item, day, kind === 'morning' || !start ? -1 : minutesOf(start)].join('|');
 }

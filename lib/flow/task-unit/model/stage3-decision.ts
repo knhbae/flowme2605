@@ -223,32 +223,20 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   if(op.kind==='occ.put'){
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
-    // 시각 알림 1단계 (20261207110000, mirrors the 02 dispatcher): notify_off needs a live repeat; an alarm-only change never
-    // rewrites a finished round (kept-other) and never makes a row when the round already follows that value (noop).
-    const alarmHas=Object.hasOwn(op.value,'notify_off');
-    if(alarmHas && (!old || old.deleted_at))return reject('missing');
+    // r5 원칙 6: v1 has no per-round mute; occ.put carries no notify_off (wire.ts refuses it as a shape error first).
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
-    const {item,own_values:occOwnValues,notify_off:notifyOff,...patch}=op.value;
+    const {item,own_values:occOwnValues,...patch}=op.value;
     const hasOwnValues=Object.hasOwn(op.value,'own_values');
-    const alarmMuted=notifyOff===true;
-    const alarmOnly=alarmHas && !item && !hasOwnValues && op.add===undefined && Object.keys(patch).length===0;
-    const live=prev?.deleted_at?undefined:prev,mutedNow=live?.ext.notify_off===true;
-    if(alarmOnly){
-      if(live && (live.status==='done'||live.status==='skipped'||live.status==='detached'))return {result:'kept-other'};
-      if(alarmMuted===mutedNow)return {result:'noop'};
-    }
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
     const textMarks=occurrenceTextMarks(existing);
-    const alarmChanges=alarmHas && alarmMuted!==mutedNow;
     // r4 원칙 1: each changed field against its own mark (trusted, unknown or the round's pin); a stale one is refused and
     // held (exists), so the device keeps what it typed.
     const changing=(field:string)=>{
       if(staleMark(textMarks,field,'pin',op.base,mark))return false;
       textMarks[field]=newMark(mark);return true;
     };
-    if(alarmChanges && !changing('notify_off'))return reject('exists');
     const writingText=textFields.filter(k=>Object.hasOwn(patch,k));
     for(const field of writingText){
       const prior=existing?existing[field]:field==='memo'?old?.memo:field==='time'?old?.time:old?.title;
@@ -268,7 +256,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
-    const nonRecordCount=writingText.length+Number(hasOwnValues)+Number(alarmHas);
+    const nonRecordCount=writingText.length+Number(hasOwnValues);
     if(existing && !item && recordStale(existing,textMarks,op.base,mark)){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!nonRecordCount)return {result:'kept-other'};
@@ -278,9 +266,9 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     // 시각 알림 r3 규칙 1 (Codex r2 P0-1, 추가 1; 02 does the same): a write that does not change a field never moves that
-    // field's stamp. Text fields (title, memo, time), 이번만 values and the alarm each have their mark above; the record's
-    // writer and time (read by the stale check with recVer) move only when a record field changes, as recVer does. So a
-    // memo or a mute sent with it never makes this device the record's writer, and a stale number cannot land after it.
+    // field's stamp. Text fields (title, memo, time) and 이번만 values each have their mark above; the record's writer and
+    // time (read by the stale check with recVer) move only when a record field changes, as recVer does. So a memo never
+    // makes this device the record's writer, and a stale number cannot land after it.
     // r4 원칙 1: a record this dispatcher writes (or a round it makes) gets the trusted record mark; until then the round's
     // writer and time are not trusted (an older memo write may have moved them) and only the version counts.
     const stampRecord=(r:TuOccurrence)=>{
@@ -294,13 +282,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;
       else delete nextExt.own_values;
     }
-    if(alarmChanges){
-      if(alarmMuted)nextExt.notify_off=true;
-      else delete nextExt.notify_off;
-    }
     row.ext=nextExt;
-    // An alarm-only change keeps the round's time, progress, ending and split task as they are (02 skips that part too).
-    if(alarmOnly){stampRecord(row);write('occurrence',key,row);return result();}
     // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;

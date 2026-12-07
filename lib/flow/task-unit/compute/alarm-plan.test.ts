@@ -2,7 +2,7 @@
 // the push link the app reads back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { alarmFire, alarmLedgerKey, alarmLine, alarmUrl, clockLabel, hourLabel, LEAD_CHOICES, leadLabel, MORNING_CHOICES, QUIET_FROM_CHOICES,
+import { ALARM_WAITING, alarmFire, alarmLedgerKey, alarmLine, alarmUrl, clockLabel, hourLabel, LEAD_CHOICES, leadLabel, MORNING_CHOICES, QUIET_FROM_CHOICES,
   QUIET_TO_CHOICES, type AlarmLineInput } from './alarm-plan';
 import { alarmScope } from './alarm-scope';
 import { notificationDefaults, notificationPreferences } from './notification-plan';
@@ -64,11 +64,8 @@ test('moving 14:00 to 16:00 moves the ring from 13:50 to 15:50 (and its ledger k
 test('자세히 알림 line: each state in the order the design table gives', () => {
   assert.equal(line({ time: null }), null, 'no time: no line');
   assert.deepEqual(line({ finished: 'done' }), { text: '끝낸 일이라 알리지 않아요', toggle: 'disabled' });
-  assert.deepEqual(line({ finished: 'skipped', round: true }), { text: '건너뛴 차례라 알리지 않아요', toggle: 'disabled' });
-  assert.deepEqual(line({ round: true, seriesOff: true, itemOff: true }), { text: '이 반복은 알리지 않아요', toggle: 'disabled' });
-  // 이번만 끔 and back.
-  assert.deepEqual(line({ round: true, itemOff: true }), { text: '이번 차례만 알리지 않아요', toggle: 'off' });
-  assert.deepEqual(line({ round: true, itemOff: false }), { text: '13:50에 알려 줘요 (10분 전)', toggle: 'on' });
+  // r5 원칙 6: the line is a task's; a repeat's 자세히 has only its series switch (no per-round line).
+  assert.deepEqual(line({}), { text: '13:50에 알려 줘요 (10분 전)', toggle: 'on' });
   assert.deepEqual(line({ itemOff: true }), { text: '이 할 일은 알리지 않아요', toggle: 'off' });
   assert.deepEqual(line({ prefs: { ...prefs, timed: false } }), { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'none', link: 'settings' });
   assert.deepEqual(line({ device: 'off' }), { text: '기기 알림이 꺼져 있어요', toggle: 'none', link: 'settings' });
@@ -81,13 +78,12 @@ test('자세히 알림 line: each state in the order the design table gives', ()
 test('r2: a paused Flow says it will not ring (P1-5); a server not switched on yet says 준비 중, not a time (P1-8)', () => {
   assert.deepEqual(line({ paused: true }), { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' });
   assert.deepEqual(line({ paused: true, itemOff: true }), { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' });
-  assert.equal(line({ paused: true, seriesOff: true })!.text, '이 반복은 알리지 않아요');
   assert.deepEqual(line({ device: 'soon' }), { text: '시작 전 알림은 준비 중이에요', toggle: 'on' });
   assert.equal(line({ device: 'soon', itemOff: true })!.toggle, 'off', 'the item switch still works while it is 준비 중');
 });
 
-test('r3 (Codex r2 P1-8): 준비 중, a round muted then turned back on keeps its switch, so it can be muted again in place', () => {
-  const muted = line({ device: 'soon', itemOff: true, round: true })!, back = line({ device: 'soon', itemOff: false, round: true })!;
+test('r3 (Codex r2 P1-8): 준비 중, a task turned off then back on keeps its switch, so it can be turned off again in place', () => {
+  const muted = line({ device: 'soon', itemOff: true })!, back = line({ device: 'soon', itemOff: false })!;
   assert.deepEqual([muted.toggle, back.toggle], ['off', 'on']);
   assert.equal(back.text, '시작 전 알림은 준비 중이에요', 'no time is promised before the switch');
   assert.ok(!/에 알려 줘요/.test(back.text));
@@ -123,4 +119,11 @@ test('the push link: exactly the allowed shapes open the new screen; the scope i
   assert.deepEqual(alphaWorkspaceRoute('/alpha', params('from=push-test&id=1'), true), { kind: 'redirect', pathname: '/alpha/old', status: 307 });
   assert.deepEqual(alphaWorkspaceRoute('/alpha', params('from=push-test&id=1'), true, true), { kind: 'redirect', pathname: '/alpha', status: 307, search: '?old=closed' });
   assert.equal(alphaWorkspaceRoute('/alpha', params('from=push-test'), false), null, 'without the new screen nothing changes');
+});
+
+test('r5 (Codex r4 P1-15): a change to the task\'s alarm still on this device says 저장 대기 under the line', () => {
+  assert.deepEqual(line({ itemOff: true, waiting: true }), { text: '이 할 일은 알리지 않아요', toggle: 'off', sub: ALARM_WAITING });
+  assert.equal(line({ waiting: false })!.sub, undefined);
+  assert.equal(line({ time: null, waiting: true }), null);
+  assert.equal(ALARM_WAITING, '저장 대기 중이에요. 연결되면 바꾼 대로 알려요.');
 });

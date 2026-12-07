@@ -5,6 +5,7 @@ import type { TuOp } from '../model/ops';
 import type { TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import { readOwnValues, type TuOwnValues } from '../model/task-extra';
 import { cleanItemMemo, ITEM_MEMO_WRITE, readItemMemos } from '../model/item-memo';
+import { seenSeq } from '../store/memory-store';
 
 type ChecklistItem = NonNullable<TuRepeatDraft['checklist']>[number];
 
@@ -45,5 +46,5 @@ export function occurrenceItemMemoOp(repeat: Pick<TuRepeat, 'id' | 'checklist'>,
   const before = readItemMemos(own)[itemId];
   if ((before ?? undefined) === cleanItemMemo(memo)) return null;
   // The repeat's own extras switch (REPEAT_EXTRAS_WRITE) has been on since 20261126160000; pass it so the override is kept.
-  return buildOccurrenceEditOp(repeat, day, { own_values: nextOccurrenceItemMemos(own, itemId, memo) }, occurrence, occurrence?.seq ?? 0, true);
+  return buildOccurrenceEditOp(repeat, day, { own_values: nextOccurrenceItemMemos(own, itemId, memo) }, occurrence, seenSeq(occurrence), true);
 }

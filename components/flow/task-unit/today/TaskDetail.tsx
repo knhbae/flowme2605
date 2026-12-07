@@ -71,7 +71,7 @@ import {
 } from './detail-autosave';
 import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
 // 시각 알림 1단계 (12/7): the 알림 line says when this task's push rings, or why it does not.
-import { ALARM_ONCE_WRITE, alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
+import { alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
 import { notificationPreferences } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { readDeviceNote } from '../settings/alarm-device';
 import { OPEN_NOTIFY_EVENT } from '../settings/alarm-arrival';
@@ -325,6 +325,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const recordNotes = useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const taskWaiting = useSyncExternalStore(store.subscribeStatus, () => store.sendState?.([taskId]) === 'waiting', () => false);
 
   // Re-target open repeat detail to the new series and its first occurrence after a start-date shift.
   const [activeTarget, setActiveTarget] = useState<(RepeatDetailTarget & { sourceKey: string }) | null>(null);
@@ -728,19 +729,8 @@ export function TaskDetail(props: TaskDetailProps) {
     if (!now || store.readOnly) return;
     saveTaskOp({ kind: 'task.set', group: 'notify', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { notify_off } });
   };
-  // 시각 알림 1단계 (12/7): '이번 차례만 알리지 않기' is the round's own value (occ.put value.notify_off); the time and
-  // everything else of the round stay as they are. The series' switch below is the repeat's own, saved with the repeat.
-  const setOnceNotify = (off: boolean) => {
-    if (!occOwner || occDisabled || !ALARM_ONCE_WRITE) return;
-    const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === effectiveDay);
-    let op: TuOp;
-    try { op = buildOccurrenceEditOp(occOwner, effectiveDay, { notify_off: off }, cur); }
-    catch { setError('저장하지 못했습니다. 다시 시도해 주세요.'); return; }
-    saveTaskOp(op, false, true);
-  };
   // r4 원칙 4: what rings is the server's settings, not a change still on the way.
   const alarmPrefs = notificationPreferences((store.getConfirmedSettings?.() ?? store.getSettings?.())?.notifications as Parameters<typeof notificationPreferences>[0]);
-  const liveOcc = occurrence && !occurrence.deleted_at ? occurrence : undefined;
   // 시각 알림 r2 (Codex P1-5, 03 tu_alarm_folder_live_v1/parents_live_v1): nothing rings for a paused Flow — the task's own
   // folder or the folder of any task above it (a Flow's sub-task has no folder of its own), or the repeat's folder.
   const flowPaused = (folderId: string | null | undefined) => !!folderId && !!folders.find(f => f.id === folderId)?.ext?.flow_paused_at;
@@ -750,14 +740,12 @@ export function TaskDetail(props: TaskDetailProps) {
     const up = at.parent_id;
     at = up ? tasks.find(t => t.id === up && !t.deleted_at) : undefined;
   }
+  // r5 원칙 6 (Codex r4 P1-15): a change to this task still on this device (offline, not yet answered) is not what the server
+  // rings by; the line says so (저장 대기) instead of reading as settled.
   const taskAlarm: AlarmLine | null = !isRepeat && taskRow ? alarmLine({
     day: taskRow.do_date ?? today, time: taskRow.do_unit === 'day' && taskRow.do_date ? taskRow.do_time : null,
     finished: taskRow.status === 'done' ? 'done' : null, paused: alarmPaused, itemOff: taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
-  }) : null;
-  const roundAlarm: AlarmLine | null = isRepeat && occOwner && ALARM_ONCE_WRITE && occUnit === 'day' ? alarmLine({
-    day: effectiveDay, time: liveOcc ? liveOcc.time : occOwner.time, round: true, seriesOff: occOwner.notify_off, paused: alarmPaused,
-    finished: liveOcc?.status === 'done' ? 'done' : liveOcc?.status === 'skipped' ? 'skipped' : null,
-    itemOff: liveOcc?.ext.notify_off === true, prefs: alarmPrefs, device: alarmDevice,
+    waiting: taskWaiting,
   }) : null;
 
   const commitTaskTitle = async (raw: string, reason: DetailAutosaveFlushReason = 'blur') => {
@@ -1871,9 +1859,8 @@ export function TaskDetail(props: TaskDetailProps) {
         {/* 알림 shows only for timed work. 시각 알림 1단계 (12/7): it says when the push rings, or why it does not. */}
         {timed && (isRepeat ? (
           <>
-            {roundAlarm && alarmRow(roundAlarm, 'notify', '이번 차례 알림', occDisabled, () => setOnceNotify(roundAlarm.toggle === 'on'))}
-            <div className={v4.drow} data-v4-detail-row={roundAlarm ? 'notify-all' : 'notify'}>
-              {label(roundAlarm ? '모든 차례' : '알림', 'bell', roundAlarm ? '모든 차례 알림' : '알림')}
+            <div className={v4.drow} data-v4-detail-row="notify">
+              {label('알림', 'bell')}
               <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '알리지 않아요' : '알려 줘요'}</span>
               <button type="button" role="switch" className={v4.dtg} aria-label="모든 차례 알림" aria-checked={!notifyOff}
                 disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>

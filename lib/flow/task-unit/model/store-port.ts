@@ -67,7 +67,10 @@ export interface TuStore {
   updateSettings(value:TuSettingsPatch):Promise<void>;
   /** 시각 알림 r3 규칙 4 (Codex r2 P1-10): the same change, answered per command: resolves with its command id once it is on
    * this device; getCommandReceipt(id) then says what the server did with that command (a refused one is never overlaid). */
-  updateSettingsTracked?(value:TuSettingsPatch):Promise<string>;
+  updateSettingsTracked?(value:TuSettingsPatch,base?:number):Promise<string>;
+  /** r5 원칙 2 (Codex r4 P1-4): the account version this device holds now. An editor that stays open reads it when it opens
+   * and sends it with what it changed (updateSettingsTracked), so a change made elsewhere meanwhile is not written over. */
+  settingsBase?():number;
   putDayMemo(id:string,row:TuDayMemoDraft):Promise<void>;
   updateDayMemo(id:string,body:string,expectedBase?:number):Promise<void>;
   deleteDayMemo(id:string):Promise<void>;

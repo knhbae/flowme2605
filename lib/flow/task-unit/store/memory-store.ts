@@ -13,11 +13,17 @@ const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
 export function unmarkPreviewRepeatSplit(opId: string) { previewRepeatSplits.delete(opId); }
 /** 시각 알림 r4 원칙 4 (Codex r3 P1-2): a held (refused) command stays recoverable, but the screen shows only what the
- * server confirmed. A held command that carries an alarm field (a round's notify_off, the account's notifications) is left
- * out whole — a +3, a memo or anything else sent with it included — so the same refusal reads the same with or without a
- * memo mixed in. Any op counts, superseded or not: the command is undone as one. */
-const carriesAlarm = (op: TuOp) =>
-  (op.kind === 'occ.put' && Object.hasOwn(op.value, 'notify_off')) || (op.kind === 'settings.set' && Object.hasOwn(op.value, 'notifications'));
+ * server confirmed. A held command that carries the account's notifications is left out whole. Any op counts, superseded or
+ * not: the command is undone as one. (r5 원칙 6: v1 has no per-round mute, so no round command carries an alarm field.) */
+const carriesAlarm = (op: TuOp) => op.kind === 'settings.set' && Object.hasOwn(op.value, 'notifications');
+/**
+ * r5 원칙 2 (Codex r4 P0-2, P1-4): the server version under each round copy this device shows. A round this device changed and
+ * has not heard back about shows seq 0 (its own copy); an edit made on that copy goes with the version the server last gave
+ * for the round when the copy was drawn. An editor reads it when it opens and keeps it: a later answer draws a new copy and
+ * leaves the open editor's number alone, so a change made elsewhere meanwhile is judged stale on the server, never written over.
+ */
+const seenRounds = new WeakMap<object, number>();
+export const seenSeq = (row: { seq: number } | null | undefined): number => row ? seenRounds.get(row) ?? row.seq : 0;
 
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
   return s.rows.get(rowKey(kind,id))?.value as R | undefined;
@@ -241,6 +247,7 @@ export class MemoryRows {
       // The settings row also tells what the server holds under a change on the way (local.server).
       if (same(old?.value,r?.value) && (kind!=='preferences' || same(old?.local,r?.local))) continue;
       if (r) this.rows.set(key,r); else this.rows.delete(key);
+      if (r?.local && kind==='occurrence') seenRounds.set(r.value,(r.local.server as TuOccurrence|null)?.seq ?? 0);
       if (kind==='task') {
         const before = old?.value as TuTask | undefined, after = r?.value as TuTask | undefined;
         if (after) this.tasks.set(id,after); else this.tasks.delete(id);

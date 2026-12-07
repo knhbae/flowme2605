@@ -14,7 +14,8 @@ test('old-screen sign-out unsubscribes this browser directly, without loading ot
 test('r3 (Codex r2 추가 4): new-screen sign-out drops this browser\'s subscription whatever the preview flag says now', () => {
   const app = readFileSync(join(process.cwd(), 'components/flow/task-unit/TuApp.tsx'), 'utf8');
   const signOut = app.slice(app.indexOf('signOut={async()=>{'), app.indexOf('auth.signOut({scope:\'local\'})'));
-  assert.ok(signOut.includes('await loadPushClient().then(m=>m.forgetDevice(pushRequest,undefined,owner)).catch(()=>undefined);'));
+  // r5 원칙 5 (Codex r4 P1-11): when push-client cannot load, the browser subscription is still dropped.
+  assert.ok(signOut.includes("await loadPushClient().then(m=>m.forgetDevice(pushRequest,undefined,owner),()=>navigator.serviceWorker?.getRegistration('/alpha/').then(r=>r?.pushManager.getSubscription()).then(s=>s?.unsubscribe())).catch(()=>undefined);"));
   assert.ok(!/screen\.preview\)\s*await/.test(signOut) && !signOut.includes('noteDevice('), 'no preview branch left');
   // r4 (G-02): push-client is off the first load; it loads once the screen is ready, for every account, so a later sign-out
   // (offline too) has it.

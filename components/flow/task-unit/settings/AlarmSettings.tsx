@@ -37,16 +37,14 @@ const SAVE_FAILED = '알림 설정을 저장하지 못했어요. 다시 시도�
 export const SAVE_WAITING = '저장 대기 중이에요. 연결되면 저장하고, 그 전까지는 이전 설정으로 알려요.';
 const SAVE_SENDING = '저장하는 중이에요.';
 const SAVE_UNKNOWN = '저장됐는지 확인하지 못했어요. 잠시 뒤 이 화면을 다시 열어 확인해 주세요.';
-/** r2 (Codex P1-8): before the new schedule is switched on, only the 08:00 summary goes out and nothing rings before a start. */
-const MORNING_SOON = '지금은 오전 8:00에만 보내요. 다른 시각은 준비 중이에요.';
-const MORNING_SOON_OTHER = '고른 시각은 준비가 끝나면 적용돼요. 그 전에는 아침 요약이 오지 않아요.';
-const TIMED_SOON = '시작 전 알림은 준비 중이에요. 준비가 끝나면 이 설정대로 알려 드려요.';
-const LEGACY_MORNING = '08:00';
+/** r5 원칙 1 (Codex r4 P0-1): one send path. Before the switch is on nothing is sent from here (no 08:00-only mode); every
+ * choice is kept and used once it is on. */
+export const ALARM_SOON = '알림 보내기를 준비하고 있어요. 준비가 끝나면 이 설정대로 알려 드려요.';
 
 /** r3 (Codex r2 P1-9): the device lookup failed — its own state, never shown as "off" (the server may still send here). */
 export const DEVICE_UNKNOWN = '이 기기 알림 상태를 확인하지 못했어요. 다시 확인해 주세요.';
-/** r3 (Codex r2 P1-8): before the new schedule is on, a timed change is kept but nothing rings before a start yet. */
-const soonNote = (text: string) => text + ' ' + TIMED_SOON;
+/** r3 (Codex r2 P1-8): before the new schedule is on, a change is kept but nothing is sent yet. */
+const soonNote = (text: string) => text + ' ' + ALARM_SOON;
 
 type Device = { on: boolean; timed: boolean; publicKey: string | null; live: boolean };
 const withCurrent = <T,>(choices: readonly T[], current: T, order: (x: T, y: T) => number) =>
@@ -70,7 +68,12 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const [lookupFailed, setLookupFailed] = useState(false);
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const [picker, setPicker] = useState<'morning' | 'quiet' | null>(null);
-  const [draft, setDraft] = useState({ from: prefs.quietFrom, to: prefs.quietTo });
+  // r5 원칙 2 (Codex r4 P1-4): the quiet-hours editor keeps what it showed when it opened and the settings version then.
+  const [draft, setDraft] = useState<{ from: string; to: string; seen: { from: string; to: string; base?: number } }>(() =>
+    ({ from: prefs.quietFrom, to: prefs.quietTo, seen: { from: prefs.quietFrom, to: prefs.quietTo } }));
+  /** r5 (Codex r4 P2-17): the latest choice on this device, a change on its way included, so tapping back to the server's
+   * value while the first tap waits is still sent (the switches and chips show the server's value). */
+  const latest = () => notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
   const [kind] = useState(deviceKind);
   const job = useRef<AbortController | null>(null);
   const lookup = (signal: AbortSignal) => deviceState(call, signal, owner).then(d => {
@@ -116,12 +119,12 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   /** Sent at once; the switches change only when the server took this very command (r4 원칙 4: its own receipt, read through
    * the confirmed settings). Until then the note says it is on the way; offline it says 저장 대기 and keeps listening, so a
    * refusal that comes later still shows (the switches simply stay on the server's value). */
-  function save(patch: Partial<NotificationPreferences>, said: string) {
+  function save(patch: Partial<NotificationPreferences>, said: string, base?: number) {
     const signal = life.current?.signal;
     if (store.readOnly || !signal) return;
     setNote(SAVE_SENDING);
     const answered = store.updateSettingsTracked
-      ? store.updateSettingsTracked({ notifications: patch }).then(id => settleCommand(store, id, undefined, signal))
+      ? store.updateSettingsTracked({ notifications: patch }, base).then(id => settleCommand(store, id, undefined, signal))
       : store.updateSettings({ notifications: patch }).then(() => 'unknown' as const);
     answered.then(out => { if (!signal.aborted) setNote(out === 'sent' ? said : out === 'refused' ? SAVE_FAILED : SAVE_UNKNOWN); },
       () => { if (!signal.aborted) setNote(SAVE_FAILED); });
@@ -139,16 +142,24 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const sw = (checked: boolean, label: string, flip: () => void, disabled = false) =>
     <button type="button" role="switch" className={v4.dtg} aria-checked={checked} aria-label={label} disabled={disabled} onClick={flip}><i /></button>;
   const quietText = prefs.quietFrom === prefs.quietTo ? '하루 종일' : hourLabel(prefs.quietFrom) + '~' + hourLabel(prefs.quietTo);
-  // The new schedule is not switched on yet (r2, Codex P1-8): the 08:00 summary is all that goes out.
+  // The switch is not on yet (r5 원칙 1): nothing is sent; the choices are kept.
   const soon = device !== null && !device.live;
-  const mornings = withCurrent(soon ? [LEGACY_MORNING] : MORNING_CHOICES, prefs.morningTime, byText);
+  const mornings = withCurrent(MORNING_CHOICES, prefs.morningTime, byText);
   const leads = withCurrent(LEAD_CHOICES, prefs.leadMinutes, byNumber);
   const froms = withCurrent(QUIET_FROM_CHOICES, draft.from, byEvening), tos = withCurrent(QUIET_TO_CHOICES, draft.to, byText);
-  const openQuiet = () => { setDraft({ from: prefs.quietFrom, to: prefs.quietTo }); setPicker(p => p === 'quiet' ? null : 'quiet'); };
+  const openQuiet = () => {
+    const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: store.settingsBase?.() };
+    setDraft({ from: seen.from, to: seen.to, seen }); setPicker(p => p === 'quiet' ? null : 'quiet');
+  };
+  const quietUnchanged = draft.from === draft.seen.from && draft.to === draft.seen.to;
+  /** r5 원칙 2 (Codex r4 P1-4): only the ends changed here, on the version seen at open; an end changed elsewhere meanwhile
+   * stays (the server marks a clash on the same end instead of overwriting it). */
   const applyQuiet = () => {
     setPicker(null);
-    if (draft.from === draft.to) return;
-    save({ quietFrom: draft.from, quietTo: draft.to }, '알리지 않는 시간을 바꿨어요 · ' + hourLabel(draft.from) + '~' + hourLabel(draft.to));
+    const { from, to, seen } = draft;
+    if (from === to || quietUnchanged) return;
+    save({ ...(from !== seen.from ? { quietFrom: from } : {}), ...(to !== seen.to ? { quietTo: to } : {}) },
+      '알리지 않는 시간을 바꿨어요 · ' + hourLabel(from) + '~' + hourLabel(to), seen.base);
   };
 
   return <div className={a.box} data-alarm-settings="">
@@ -159,6 +170,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
         : sw(on, '이 기기 알림', () => void toggleDevice(), busy || device === null || store.readOnly || (!supported && !on))}
     </div>
     {help && <p className={a.sub} data-alarm-device-help="">{help}</p>}
+    {soon && <p className={a.sub} data-alarm-soon="">{ALARM_SOON}</p>}
     {on && device && !device.timed && <div className={a.consent} data-alarm-consent="">
       <p>이 기기는 지금 아침 요약만 받아요. 시각 있는 할 일 알림도 이 기기에서 받을까요?</p>
       <button type="button" disabled={busy} onClick={() => void consent()}>이 기기에서 받기</button>
@@ -172,12 +184,11 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
         {sw(prefs.morning, '아침 요약', () => save({ morning: !prefs.morning }, prefs.morning ? '아침 요약을 껐어요.' : '아침 요약을 켰어요 · ' + clockLabel(prefs.morningTime)))}
       </div>
       <p className={a.sub}>{ALARM_MORNING_SUB}</p>
-      {soon && prefs.morning && <p className={a.sub} data-alarm-soon="morning">{prefs.morningTime === LEGACY_MORNING ? MORNING_SOON : MORNING_SOON_OTHER}</p>}
       {picker === 'morning' && prefs.morning && <div className={a.pick} role="group" aria-label="아침 요약 시각 고르기" data-alarm-pick="morning">
-        <p className={a.cap}>{soon ? '지금은 오전 8:00만 고를 수 있어요' : '오전 6:00~11:00 · 30분 단위'}</p>
+        <p className={a.cap}>오전 6:00~11:00 · 30분 단위</p>
         <div className={a.chips}>{mornings.map(t => <button type="button" key={t} aria-pressed={prefs.morningTime === t} onClick={() => {
           setPicker(null);
-          if (t !== prefs.morningTime) save({ morningTime: t }, '아침 요약 시각을 바꿨어요 · ' + clockLabel(t));
+          if (t !== latest().morningTime) save({ morningTime: t }, '아침 요약 시각을 바꿨어요 · ' + clockLabel(t));
         }}>{clockLabel(t)}{t === notificationDefaults.morningTime ? ' · 기본' : ''}</button>)}</div>
       </div>}
       <div className={a.row} data-alarm-row="timed">
@@ -187,9 +198,8 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
       </div>
       <div className={a.chips} role="group" aria-label="몇 분 전에 알릴지" data-alarm-pick="lead">
         {leads.map(m => <button type="button" key={m} aria-pressed={prefs.leadMinutes === m} disabled={!prefs.timed}
-          onClick={() => { if (m !== prefs.leadMinutes) save({ leadMinutes: m }, soon ? soonNote('시각 있는 할 일 알림을 ' + leadLabel(m) + '으로 바꿨어요.') : '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.'); }}>{leadLabel(m)}</button>)}
+          onClick={() => { if (m !== latest().leadMinutes) save({ leadMinutes: m }, soon ? soonNote('시각 있는 할 일 알림을 ' + leadLabel(m) + '으로 바꿨어요.') : '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.'); }}>{leadLabel(m)}</button>)}
       </div>
-      {soon && prefs.timed && <p className={a.sub} data-alarm-soon="timed">{TIMED_SOON}</p>}
       <div className={a.row} data-alarm-row="quiet">
         <span className={a.name}>알리지 않는 시간 · {prefs.quiet ? quietText : '꺼짐'}</span>
         <button type="button" className={a.change} disabled={!prefs.quiet} aria-expanded={picker === 'quiet'} onClick={openQuiet}>바꾸기 ›</button>
@@ -202,7 +212,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
         <p className={a.cap}>끝 시각</p>
         <div className={a.chips}>{tos.map(t => <button type="button" key={t} aria-pressed={draft.to === t} onClick={() => setDraft(d => ({ ...d, to: t }))}>{hourLabel(t)}</button>)}</div>
         <p className={a.cap}>선택한 시간 · {hourLabel(draft.from)}~{hourLabel(draft.to)}</p>
-        <button type="button" className={a.apply} disabled={draft.from === draft.to || (draft.from === prefs.quietFrom && draft.to === prefs.quietTo)} onClick={applyQuiet}>적용</button>
+        <button type="button" className={a.apply} disabled={draft.from === draft.to || quietUnchanged} onClick={applyQuiet}>적용</button>
       </div>}
       <div className={a.row + ' ' + a.later} data-alarm-row="evening"><span className={a.name}>저녁 알림 · 준비 중</span></div>
     </fieldset>

@@ -49,6 +49,7 @@ import { D4Sheet, QuickDayList } from './D4Parts';
 import { cancelDoneReveal, revealDoneRow } from './done-reveal';
 import { SheetSection } from './SheetShell';
 import s from './MobileTimetable.module.css';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 export type TtSheet = { kind: 'pick'; at: number | null } | { kind: 'write'; at: number; back: boolean } | { kind: 'block'; key: string };
 export type MobileTimetableProps = {
@@ -81,7 +82,7 @@ const NO_FOLDER_COLOR = 'var(--fc-slate, #5f6470)';
 const nowMinutesOf = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
   ? { kind: 'task', task: e.task, baseSeq: e.task.seq, block: 'block' in e ? e.block : undefined }
-  : { kind: 'repeat', repeat: e.repeat, day: e.day, occurrence: e.occurrence, baseSeq: e.occurrence?.seq ?? 0 };
+  : { kind: 'repeat', repeat: e.repeat, day: e.day, occurrence: e.occurrence, baseSeq: seenSeq(e.occurrence) };
 
 type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number; at: number; x: number; y: number; lastY: number; grab: number; lifted: boolean; timer: ReturnType<typeof setTimeout> };
 type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number; moved: boolean };

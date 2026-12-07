@@ -1,18 +1,14 @@
 -- FlowMe 시각 알림 1단계 (N1 아침 시각 + N2 시작 전, 12/7 승인). 되돌리기: 1부 운영 복귀(데이터 보존), 2부 선택적 철거.
 -- 출처: Codex 설계 초안 sql-drafts/alarm-n1n2 (설계 codex-alarm-n1n2-design-20261207-0046). 적용·예약 전환은 운영자(총괄)가 한다.
 -- 설계 초안. DB 실행 NOT_RUN. 1부는 서비스 복귀, 2부는 승인된 물리 철거다.
--- r3 규칙 2 (Codex r2 P1-4): 되돌리기는 "한동안 기다리기"에 기대지 않는다. 02(쓰기 함수의 '이번 차례만 알리지 않기')는
--- 철거하지 않고 남긴다. 기기에 남은 명령이 언제 도착해도 같은 규칙으로 처리되고, 옛 앱은 이 값을 보내지 않는다. 앱의
--- 되돌리기는 ALARM_ONCE_WRITE=false 빌드(화면에서 스위치만 숨김)다. 02가 쓰는 01의 판정 함수(matches·day_check·
--- month_day·lunar)와 두 색인도 남긴다. 2부는 03 전체와 01의 tu_alarm_rounds_v1만 지운다.
+-- r3 규칙 2 (Codex r2 P1-4): 되돌리기는 "한동안 기다리기"에 기대지 않는다. 02(쓰기 함수)는 철거하지 않고 남긴다.
+-- 02가 쓰는 01의 판정 함수(matches·day_check·month_day·lunar)와 두 색인도 남긴다. 2부는 03 전체와 01의 tu_alarm_rounds_v1만 지운다.
 -- r3 규칙 6: 03이 강화한 11/23 tu_push_remove_v1·tu_push_drop_v1은 되돌리지 않는다(03의 열을 쓰지 않는다).
--- r4 원칙 3 (Codex r3 P1-4): 앱 되돌리기 순서는 "스위치 OFF(이 파일 1부) → 기기 outbox 비움 확인 → 앱 되돌리기"다.
--- 알림 앱(notify_off를 보내는 빌드) 뒤로 옛 앱(336a1276 등)으로 바로 되돌리는 것은 지원하지 않는다. 옛 앱은 기기에 남은
--- notify_off 명령을 모양 오류로 보류하고, 옛 라우트는 이미 보낸 묶음을 invalid로 바꾼다. 되돌릴 앱은 ALARM_ONCE_WRITE=false
--- 빌드(같은 wire를 읽고 보낼 수 있고, 화면에서 스위치만 숨김)이고, 옛 앱은 outbox가 빈 것을 확인한 뒤에만 배포한다.
+-- r5 원칙 1 (Codex r4 P0-1, P1-13): 보내는 길은 하나다. 1부(스위치 OFF)는 tick을 지우고 아무것도 보내지 않는다(아침 요약도
+-- 멈춘다). 11/23 아침 cron은 03이 지웠고 이 파일은 다시 만들지 않는다. Edge도 11/23 판으로 되돌리지 않는다(새 Edge는 03이
+-- 없으면 503 not-installed로 아무것도 보내지 않는다).
+-- r5 원칙 6: v1 앱은 회차 알림 끄기(notify_off)를 만들지 않는다. 그래서 앱을 되돌릴 때 기다릴 회차 알림 명령이 없다.
 -- 다시 설치는 아래 2부 끝의 순서를 따른다(r4 원칙 9).
--- r4 원칙 2: 새 Edge(morning-push)는 03이 없으면(상태 RPC 404) 아무것도 보내지 않는다(503 not-installed, 11/23 claim으로
--- 돌아가지 않는다). 2부(물리 철거)를 하려면 그 전에 Edge를 11/23 판으로 되돌린다. 1부만 할 때는 새 Edge를 둔다.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
@@ -21,15 +17,14 @@ declare m text;
 begin
   if to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)') is not null then
     select md5(replace(prosrc,chr(13),'')) into m from pg_proc where oid=to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)');
-    if m is distinct from '63284efdff4cd4a0071a37c72da688f3' then raise exception 'HOLD: switch drift'; end if;
+    if m is distinct from '6c92e4081522c8be95a9d942918b0bc3' then raise exception 'HOLD: switch drift'; end if;
     perform flowme_private.tu_alarm_switch_v1(false);
   end if;
 end
 $stop$;
 commit;
--- 여기까지면 기존 UTC 23시 한 작업으로 돌아간다. 이미 푸시 서비스에 넘어간 요청은 취소할 수 없다.
--- 원장을 유지하는 동안 08:00 호환 경로(Edge daily → tu_alarm_legacy_enqueue_v1)가 원장으로 보내고 하루 한 번 정리한다.
--- 80의 PASS_LEGACY_SCHEDULE로 대조.
+-- r5 원칙 1: 여기까지면 tick이 없어지고 아무것도 보내지 않는다(아침 요약 포함). 11/23 cron을 다시 켜지 않는다.
+-- 이미 푸시 서비스에 넘어간 요청은 취소할 수 없다. 80의 PASS_OFF_NOTHING_SENT로 대조.
 
 begin;
 set local search_path=pg_catalog;
@@ -65,29 +60,27 @@ begin
       ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)','4207332636b0ed5441ea8a69b9fa4492'),
       ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)','24743c50322ba5f6c998302c539f5803'),
       ('flowme_private.tu_alarm_summary_v1(uuid,date)','dd58e0e53aad55cfc37f7ebf010d3b0f'),
-      ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','149d94c8755076c1230f1587c84518d2'),
+      ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','7935d08f4d3419d5c4a06cf4b7028778'),
       ('flowme_private.tu_alarm_device_v1(text,jsonb)','c9ca0aee352995c6f744760496fb6608'),
       ('public.flowme_tu_alarm_device_v1(text,jsonb)','d603ceb8e1169a3cafaa9fa601e92ea9'),
       ('flowme_private.tu_alarm_prune_v1()','da9c700e125409e116be36c31c51497b'),
-      ('public.flowme_tu_alarm_prune_v1()','25e6bf7b6a41d9160a80b300d7dad53d'),
       ('flowme_private.tu_alarm_sweep_v1()','ce54598630576ad628b95c67f905ca90'),
-      ('flowme_private.tu_alarm_tick_v1(text)','6fd0e36462760cf0af76adc5ce0376a7'),
-      ('flowme_private.tu_alarm_take_v1(integer,uuid)','5d1195dc4d4ade783da1c81797b09e13'),
-      ('flowme_private.tu_alarm_sending_v1(uuid)','76b6b684fd4bf4523edee8b8f206fef2'),
-      ('flowme_private.tu_alarm_legacy_left_v1(date,integer)','0eebe6818e2c41ce2a6bd3bdbb4c733d'),
-      ('public.flowme_tu_alarm_sending_v1(uuid)','3a7e4546545a2cb364e7b88f3d2ed434'),
-      ('flowme_private.tu_alarm_prepare_v1(uuid)','ec4634054eb7343fe15a6a5e855dfa03'),
-      ('flowme_private.tu_alarm_finish_v1(uuid,text)','7a6d7275f5e354fc0b3413fba97d41da'),
+      ('public.flowme_tu_alarm_prune_v1()','25e6bf7b6a41d9160a80b300d7dad53d'),
+      ('flowme_private.tu_alarm_tick_v1()','58866144b412fd9240b408ca33b17ff7'),
+      ('flowme_private.tu_alarm_take_v1(integer,uuid)','ea1532710d74b12961d91774c6f7b50f'),
+      ('flowme_private.tu_alarm_ready_v1(flowme_private.tu_alarm_log_v1,timestamptz)','cd63551e8948b823f8bca64b9187d330'),
+      ('flowme_private.tu_alarm_prepare_v1(uuid)','cc81674f48c606da51d7cb7333404151'),
+      ('flowme_private.tu_alarm_sending_v1(uuid)','c7fbad9ec3557e21a65fd0116dc8463f'),
+      ('flowme_private.tu_alarm_finish_v1(uuid,text)','ac629b5f3eb6487f223854e92166ccf4'),
       ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','7e345370b6c9a379936670b56df93ce2'),
       ('flowme_private.tu_alarm_enabled_v1()','1874b68a3a8c7f8603357694eb6cb89b'),
-      ('flowme_private.tu_alarm_legacy_enqueue_v1(date)','4b11cff1b44ec58589a86c84fa874260'),
-      ('public.flowme_tu_alarm_legacy_enqueue_v1(date)','a28b2042a754caa435fa6c7b9d0d1d35'),
+      ('public.flowme_tu_alarm_sending_v1(uuid)','3a7e4546545a2cb364e7b88f3d2ed434'),
       ('public.flowme_tu_alarm_take_v1(integer,uuid)','3cc2331efc35c45682efae8dde803555'),
       ('public.flowme_tu_alarm_prepare_v1(uuid)','6ec827bbbe2bb69175317911c82e37dd'),
       ('public.flowme_tu_alarm_finish_v1(uuid,text)','f9011533af9ca5037ff4fe72161a6e5d'),
       ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','0270f29f3fec99feef05781e24a3569a'),
       ('public.flowme_tu_alarm_enabled_v1()','db755fddaf4f54ac638c76e1ed89505a'),
-      ('flowme_private.tu_alarm_switch_v1(boolean)','63284efdff4cd4a0071a37c72da688f3')
+      ('flowme_private.tu_alarm_switch_v1(boolean)','6c92e4081522c8be95a9d942918b0bc3')
   ) x(sig,digest) loop
     if to_regprocedure(r.sig) is not null then
       select md5(replace(prosrc,chr(13),'')) into actual from pg_proc where oid=to_regprocedure(r.sig);
@@ -105,10 +98,8 @@ begin
   end if;
   if has_03 then
     perform 1 from flowme_private.tu_alarm_control_v1 where singleton and not enabled for update;
-    if not found or exists(select from cron.job where jobname='flowme-timed-push')
-       or (select count(*) from cron.job where jobname='flowme-morning-push' and active
-           and database=current_database() and username=current_user and schedule='0 23 * * *'
-           and md5(replace(command,chr(13),''))='1f43cd1459ef24d0cb5765a04ebd6ecc')<>1 then
+    -- r5 원칙 1: 1부를 마치면 알림 작업이 하나도 없다(tick도, 11/23 cron도).
+    if not found or exists(select from cron.job where jobname in ('flowme-alarm-tick','flowme-morning-push')) then
       raise exception 'HOLD: finish schedule rollback first';
     end if;
     -- 진행 중인 실제 HTTP 응답을 받을 시간을 준 뒤에만 DB 흔적을 없앤다.
@@ -148,15 +139,16 @@ $restore_erase_guard$;
 
 -- 공개 진입부터 의존 순서로 철거한다. CASCADE를 사용하지 않아 새 의존자가 있으면 이 트랜잭션이 중단된다.
 drop function if exists public.flowme_tu_alarm_device_v1(text,jsonb), public.flowme_tu_alarm_take_v1(integer,uuid),
-  public.flowme_tu_alarm_legacy_enqueue_v1(date), public.flowme_tu_alarm_sending_v1(uuid),
+  public.flowme_tu_alarm_sending_v1(uuid),
   public.flowme_tu_alarm_prepare_v1(uuid), public.flowme_tu_alarm_finish_v1(uuid,text),
   public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz), public.flowme_tu_alarm_enabled_v1(), public.flowme_tu_alarm_prune_v1();
-drop function if exists flowme_private.tu_alarm_switch_v1(boolean), flowme_private.tu_alarm_tick_v1(text);
+drop function if exists flowme_private.tu_alarm_switch_v1(boolean), flowme_private.tu_alarm_tick_v1();
 drop function if exists flowme_private.tu_alarm_prepare_v1(uuid), flowme_private.tu_alarm_take_v1(integer,uuid),
-  flowme_private.tu_alarm_legacy_enqueue_v1(date), flowme_private.tu_alarm_legacy_left_v1(date,integer),
   flowme_private.tu_alarm_sending_v1(uuid), flowme_private.tu_alarm_sweep_v1(),
   flowme_private.tu_alarm_finish_v1(uuid,text), flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz),
   flowme_private.tu_alarm_device_v1(text,jsonb), flowme_private.tu_alarm_enabled_v1(), flowme_private.tu_alarm_prune_v1();
+-- r5: prepare·sending이 쓰는 확인 함수. 원장 테이블의 행 형식을 인자로 받으므로 테이블보다 먼저 지운다.
+drop function if exists flowme_private.tu_alarm_ready_v1(flowme_private.tu_alarm_log_v1,timestamptz);
 drop function if exists flowme_private.tu_alarm_due_v1(text,timestamptz,uuid);
 drop function if exists flowme_private.tu_alarm_summary_v1(uuid,date);
 drop function if exists flowme_private.tu_alarm_items_v1(uuid,date,date,time);

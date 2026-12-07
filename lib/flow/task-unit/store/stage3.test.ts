@@ -141,7 +141,10 @@ test('undo settings preserves independent remote preferences and refuses to over
     await s.flush();await s.undo();await s.flush();
     // r4 원칙 1: '~' keys are the writer marks beside the values; the values are what the test is about.
     const values=(o:Record<string,unknown>)=>Object.fromEntries(Object.entries(o).filter(([k])=>!k.startsWith('~')));
-    assert.deepEqual(values(f.page().rows.preferences![0].settings),{notifications:{quiet:false}});
+    // r5 원칙 2 (Codex r4 P1-5): the undo is a new settings write of the values shown before (the defaults here), not a
+    // restore of the old row and its marks; the other device's quiet:false stays.
+    assert.deepEqual(values(f.page().rows.preferences![0].settings),{notifications:{quiet:false,morningTime:'08:00'},displayName:''});
+    assert.deepEqual([s.getSettings().displayName,s.getSettings().notifications.morningTime,s.getSettings().notifications.quiet],['','08:00',false]);
     await s.updateSettings({notifications:{leadMinutes:45}});await s.flush();
     // r4 원칙 1 (새 위험 1): the other device's later edit has seen this one (from base 0 it would be stale and kept out).
     f.send([{...h('account'),kind:'settings.set',base:f.page().rows.preferences![0].seq,value:{notifications:{leadMinutes:12}}}]);

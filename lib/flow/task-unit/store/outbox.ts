@@ -209,9 +209,9 @@ const needsCreated = (ops: readonly TuOp[], created: ReadonlySet<string>) =>
   created.size > 0 && ops.some(op => created.has(op.id) || (op.kind === 'task.put' && !!op.row.parent_id && created.has(op.row.parent_id)));
 /**
  * 시각 알림 r3 규칙 2 (Codex r2 P1-4): commands for the same repeat round or for the account settings go in the order they
- * were made, whatever a write switch holds back; an undo goes only after the command it undoes. (The mute itself never
- * waits any more: 02 stays on the server once applied, so every build sends it as it is.) A command's cells are its round
- * or the settings and, for an undo, the op it undoes; a waiting command holds its cells and its own op ids.
+ * were made, whatever a write switch holds back; an undo goes only after the command it undoes. (r5 원칙 6: v1 sends no
+ * round mute at all.) A command's cells are its round or the settings and, for an undo, the op it undoes; a waiting command
+ * holds its cells and its own op ids.
  */
 const orderCells = (ops: readonly TuOp[], undone: (opId: string) => readonly string[] = () => []) => ops.flatMap(op => {
   const undoOf = (op as { undoOf?: string }).undoOf;

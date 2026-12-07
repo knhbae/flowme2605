@@ -169,9 +169,7 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'occ.put':{
       // 기록 종류 v3: add (+1, a stopped timer) may come with an empty value; amount (set) and add (+) never together.
       // Repeat extras (20261126): optional own_values override stored in occurrence.ext.own_values, same EXTRA_KEYS registry.
-      // 시각 알림 1단계 (20261207110000): notify_off true mutes only this round; false/null follows the repeat again.
-      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues,
-        notify_off:nullable(bool)};
+      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues};
       return fields(x,{...opHead,base:nat,day:isTuDate,value:v=>fields(v,{},valueShape)},{add:isAmountDelta,startedFrom:nullable(stamp)}) &&
         (Object.keys(x.value as object).length>0||Object.hasOwn(x,'add')) && !(Object.hasOwn(x.value as object,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'startedFrom')&&!Object.hasOwn(x.value as object,'started_at')) &&

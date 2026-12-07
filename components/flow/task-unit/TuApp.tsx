@@ -249,7 +249,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     // Morning summary: this browser stops receiving this account's pushes (preview accounts; nothing if never turned on).
     // 시각 알림 r2 (Codex P2-1): this device's note goes whatever the preview flag says now. r3 (Codex r2 추가 4): so does
     // its subscription — the browser endpoint is dropped even when the preview is off now, so a later preview never reaches it.
-    await loadPushClient().then(m=>m.forgetDevice(pushRequest,undefined,owner)).catch(()=>undefined);
+    // r5 원칙 5 (Codex r4 P1-11): if push-client cannot load, this browser's subscription is still dropped (the server forgets
+    // it on the next push's 404/410).
+    await loadPushClient().then(m=>m.forgetDevice(pushRequest,undefined,owner),()=>navigator.serviceWorker?.getRegistration('/alpha/').then(r=>r?.pushManager.getSubscription()).then(s=>s?.unsubscribe())).catch(()=>undefined);
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the

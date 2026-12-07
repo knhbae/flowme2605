@@ -62,7 +62,9 @@ export async function turnOn(call: PushCall, publicKey: string | null, signal: A
  * Switch off: remove the server copy first, then unsubscribe this browser. The worker stays (it only shows pushes).
  * 시각 알림 1단계: with no subscription on this browser, this device is already off; nothing is asked of the server (the
  * old endpoint-less remove deleted every device of the account). r2 (Codex P1-9): a browser that cannot say whether it has
- * a subscription has not been switched off; false, and this device's note stays.
+ * a subscription has not been switched off; false, and this device's note stays. r5 원칙 5 (Codex r4 P1-11): off only when
+ * the server answers on:false for this subscription and the browser's unsubscribe() succeeds; anything else is false
+ * (끄지 못했어요, 다시 시도), and the note stays.
  */
 export async function turnOff(call: PushCall, signal: AbortSignal, owner?: string): Promise<boolean> {
   let sub: PushSubscription | null;
@@ -71,8 +73,8 @@ export async function turnOff(call: PushCall, signal: AbortSignal, owner?: strin
     let subscription;
     try { subscription = subscriptionJson(sub); } catch { return false; }
     const reply = await call({ kind: 'remove', subscription }, signal);
-    if (!reply.ok) return false;
-    await sub.unsubscribe().catch(() => false);
+    if (!reply.ok || reply.value.on !== false) return false;
+    if (await sub.unsubscribe().catch(() => false) !== true) return false;
   }
   noteDevice(owner, false);
   return true;

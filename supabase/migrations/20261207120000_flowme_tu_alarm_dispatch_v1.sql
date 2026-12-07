@@ -1,11 +1,15 @@
--- FlowMe 시각 알림 1단계 (N1 아침 시각 + N2 시작 전, 12/7 승인). 03: 기기 동의·원장·발송 함수. 적용만으로 예약은 바뀌지 않음. 01 뒤.
+-- FlowMe 시각 알림 1단계 (N1 아침 시각 + N2 시작 전, 12/7 승인). 03: 기기 동의·원장·발송 함수. 적용하면 11/23 아침 cron이 꺼진다. 01 뒤.
 -- 출처: Codex 설계 초안 sql-drafts/alarm-n1n2 (설계 codex-alarm-n1n2-design-20261207-0046). 적용·예약 전환은 운영자(총괄)가 한다.
 -- 설계 초안 · DB 실행 NOT_RUN. 00, 01, 02를 대조한 뒤 승인된 DB에서만 검토한다.
--- 이 파일을 적용해도 예약은 바뀌지 않는다. 마지막의 운영자 전환은 별도 승인 대상이다.
--- r3 (Codex r2 재검토, 원칙별 수정): 규칙 3 아침 요약은 발송을 시도한 뒤에만 그날 처리(last_sent_on)한다 — 08:00 호환
--- 경로도 원장(legacy 행)으로 보내고, 잃은 응답은 08:05 전에 다시 이어 보낸다. 규칙 5 호출당 16건 동시·12초, tick
--- 32건마다 호출 하나(최대 8). 규칙 6 어느 경로도 계정의 구독 전체나 갱신된 구독을 지우지 못한다(11/23 remove·drop 강화).
+-- 이 파일은 11/23 아침 cron을 지우고 새 tick은 만들지 않는다(스위치를 켜기 전까지 아무것도 보내지 않음). 마지막의 운영자 전환은 별도 승인 대상이다.
+-- r3 (Codex r2 재검토, 원칙별 수정): 규칙 5 호출당 16건 동시·12초, tick 32건마다 호출 하나(최대 8). 규칙 6 어느 경로도 계정의 구독 전체나 갱신된 구독을 지우지 못한다(11/23 remove·drop 강화).
 -- 추가 6 switch(true)는 KST 00:00~05:50에만. P2-3 보관은 29일 기준으로 지워 30일을 넘기지 않는다.
+-- r5 (Codex r4, 범위를 좁혀 닫기): 원칙 1 보내는 길은 하나다. 이 파일을 적용하는 트랜잭션에서 11/23 아침 cron
+-- (flowme-morning-push)을 지우고, 아침 요약도 시작 전 알림과 같은 분 단위 tick(flowme-alarm-tick) 하나로만 보낸다.
+-- 08:00 호환 경로는 없앴다. 스위치 OFF는 아무것도 보내지 않는다(되돌리는 동안 아침 요약도
+-- 멈춘다). 원칙 3 sending이 보내기 직전에 대상·설정·구독 버전을 다시 보고, 결과를 모르는 POST는 다시 보내지 않는다.
+-- 원장의 같은 날 중복 방지 키는 기기 UUID가 아니라 계정+endpoint(endpoint_key)다. 원칙 4 켠 날 이미 지난 시각을
+-- 보충해 보내지 않는다.
 begin;
 set local search_path = pg_catalog;
 set local lock_timeout = '2s';
@@ -33,6 +37,25 @@ begin
 end
 $guard$;
 
+-- r5 원칙 1 (Codex r4 P0-1, P1-13): 11/23 아침 cron을 이 트랜잭션에서 지운다. 되돌리기(90)는 다시 만들지 않는다. 90 2부 뒤
+-- 다시 설치할 때는 이미 없다. 같은 이름의 다른 작업이나 tick 이름이 이미 쓰이고 있으면 멈춘다.
+do $legacy_cron$
+declare job cron.job%rowtype;
+begin
+  select * into job from cron.job where jobname='flowme-morning-push';
+  if found then
+    if job.schedule<>'0 23 * * *' or md5(replace(job.command,chr(13),''))<>'1f43cd1459ef24d0cb5765a04ebd6ecc'
+       or job.database<>current_database() or job.username<>current_user then
+      raise exception 'HOLD: 11/23 morning job differs';
+    end if;
+    perform cron.unschedule(job.jobid);
+  end if;
+  if exists(select from cron.job where jobname='flowme-alarm-tick') then
+    raise exception 'HOLD: alarm tick name already in use';
+  end if;
+end
+$legacy_cron$;
+
 -- 이전 아침 전용 구독은 그대로 읽는다. 새 버전에서 기기를 켜거나 시각 알림에 동의할 때만 N2 허용.
 alter table flowme_private.tu_push_v1
   add column alarm_device_id uuid not null default gen_random_uuid(),
@@ -58,14 +81,15 @@ for each row execute function flowme_private.tu_alarm_device_generation_v1();
 create table flowme_private.tu_alarm_control_v1 (
   singleton boolean primary key default true check (singleton),
   enabled boolean not null default false,
-  old_job_id bigint, old_command text, pruned_on date,
-  -- r4 원칙 8: 마지막으로 켠 시각. 그날 켜기 전에 이미 지난 아침 시각은 이 시각에 한 번 보낸다.
-  enabled_at timestamptz
+  pruned_on date
 );
 insert into flowme_private.tu_alarm_control_v1(singleton) values (true);
 create table flowme_private.tu_alarm_log_v1 (
   owner_id uuid not null references flowme_private.tu_accounts_v1(owner_id) on delete cascade,
   device_id uuid not null, -- 구독 삭제 뒤에도 30일간 결과를 보관. endpoint·키·제목은 복사하지 않는다.
+  -- r5 원칙 3 (Codex r4 P1-9): 같은 날 같은 알림의 중복 방지 키. endpoint의 md5(주소 자체는 두지 않는다). 기기를 껐다 켜
+  -- 새 기기 UUID가 생겨도 같은 브라우저(같은 endpoint)는 같은 키라 그날 두 번 받지 않는다.
+  endpoint_key uuid not null,
   kind text not null check (kind in ('morning','task','repeat')),
   item_key text not null,
   round_day date not null, start_min smallint not null,
@@ -74,11 +98,10 @@ create table flowme_private.tu_alarm_log_v1 (
   state text not null check (state in ('queued','leased','posting','accepted','quiet','gone','stale','failed','unknown')),
   attempts smallint not null default 0, next_try timestamptz not null default now(),
   lease_token uuid unique, lease_until timestamptz, subscription_version timestamptz,
-  -- r3 규칙 3: legacy = 새 예약이 꺼져 있을 때 08:00 호환 경로가 넣은 행(그 경로만 보낸다). lease_claim = 그 행을
-  -- 차지한 take 호출(응답을 잃으면 같은 claim으로 다시 받아 간다).
-  legacy boolean not null default false, lease_claim uuid,
+  -- r3 규칙 3: lease_claim = 그 행을 차지한 take 호출(응답을 잃으면 같은 claim으로 다시 받아 간다).
+  lease_claim uuid,
   created_at timestamptz not null default now(),
-  primary key (owner_id,device_id,kind,item_key,round_day,start_min),
+  primary key (owner_id,endpoint_key,kind,item_key,round_day,start_min),
   check ((kind = 'morning' and item_key = '' and start_min = -1)
       or (kind <> 'morning' and item_key <> '' and start_min between 0 and 1439)),
   check (expires_at > fire_at)
@@ -287,8 +310,6 @@ returns table (owner_id uuid,kind text,item_key text,round_day date,start_min sm
 language plpgsql stable security invoker set search_path = '' as $body$
 declare
   local_slot timestamp := date_trunc('minute',slot at time zone 'Asia/Seoul');
-  since timestamptz := (select c.enabled_at from flowme_private.tu_alarm_control_v1 c where c.singleton and c.enabled);
-  since_day date := (since at time zone 'Asia/Seoul')::date;
 begin
   if mode='timed' then
     return query
@@ -312,23 +333,19 @@ begin
   elsif mode='morning' then
     return query
       with at_morning as materialized (
-        select a.owner_id,d.day,n.due_at,n.until from flowme_private.tu_accounts_v1 a
+        select a.owner_id,d.day,t.at_time from flowme_private.tu_accounts_v1 a
         cross join lateral flowme_private.tu_alarm_prefs_v1(a.settings->'notifications') prefs
-        cross join lateral (select local_slot::date as day union select (local_slot-interval '15 minutes')::date) d
+        cross join lateral (select local_slot::date as day union select (local_slot-interval '5 minutes')::date) d
         cross join lateral (select (d.day+prefs.morning_time) at time zone 'Asia/Seoul' as at_time) t
-        -- r4 원칙 8 (Codex r3 추가 6): 켠 날(KST) 켜기 전에 이미 지난 아침 시각(06:00 전에 저장한 04:30 등)은 켠 시각에 한 번
-        -- 보낸다. 그 뒤 15분 안의 tick이 받고(첫 tick이 늦어도), 그날 이미 받은 기기는 tick의 last_sent_on 조건이 거른다.
-        cross join lateral (select t.at_time<=since and d.day=since_day as late) k
-        cross join lateral (select case when k.late then since else t.at_time end as due_at,
-                                   case when k.late then slot else t.at_time end+interval '5 minutes' as until) n
+        -- r5 원칙 4 (Codex r4 P1-3, P1-8): 정한 시각부터 5분 동안만 보낸다. 켠 날 이미 지난 시각을 나중에 보충하지 않는다.
         where a.state='moved' and a.settings->>'ui_preview'='today-v4' and prefs.morning
           and (only_owner is null or a.owner_id=only_owner)
           and exists(select from flowme_private.tu_push_v1 p where p.owner_id=a.owner_id and p.morning)
-          and n.due_at>slot-case when k.late then interval '15 minutes' else interval '5 minutes' end and n.due_at<=slot
+          and t.at_time>slot-interval '5 minutes' and t.at_time<=slot
           and not flowme_private.tu_alarm_quiet_v1(prefs.morning_time,prefs.quiet,prefs.quiet_from,prefs.quiet_to)
       )
       select a.owner_id,'morning'::text,''::text,a.day,-1::smallint,
-        a.due_at,a.until,false,null::date,m.val
+        a.at_time,a.at_time+interval '5 minutes',false,null::date,m.val
       from at_morning a cross join lateral (select flowme_private.tu_alarm_summary_v1(a.owner_id,a.day) as val offset 0) m
       where (m.val->>'total')::integer>0 or (m.val->>'due')::integer>0 or (m.val->>'quietCount')::integer>0;
   else
@@ -391,9 +408,8 @@ returns jsonb language sql volatile security invoker set search_path = '' as $bo
   select flowme_private.tu_alarm_device_v1(action,sub)
 $body$;
 
--- 활성 중에는 새 아침 cron, 운영 복귀 후에는 08:00 호환 경로(tu_alarm_legacy_enqueue_v1)가 하루 한 번 정리한다.
+-- 켜져 있는 동안 tick이 하루 한 번(KST 03:00 뒤 첫 tick) 정리한다. 꺼져 있는 동안은 기록이 늘지 않는다.
 -- r3 (Codex r2 P2-3): 하루 한 번 29일 넘은 기록을 지워, 다음 정리 직전에도 30일("보낸 기록은 30일 동안")을 넘지 않는다.
--- 08:00 호환 경로에서는 같은 트랜잭션이라 정리가 실패하면 그날 넣기도 실패한다(조용히 건너뛰지 않는다).
 create function flowme_private.tu_alarm_prune_v1()
 returns void language plpgsql volatile security definer set search_path = '' as $body$
 declare here timestamp := statement_timestamp() at time zone 'Asia/Seoul';
@@ -406,8 +422,8 @@ begin
 end
 $body$;
 -- r3 규칙 3: 유효시간이 지난 행을 닫는다. 늦게 온 finish가 실제 결과를 적을 수 있게 lease_token은 남긴다.
--- r4 원칙 2 (Codex r3 08시 미발송): 그날 보냄(last_sent_on)은 사업자가 받았을 때(finish 'accepted')만 적는다. 보내는 중
--- (posting, 사업자 호출 직전 표시 뒤)에 끝난 행은 결과를 모르므로 unknown으로 닫고 다시 보내지 않되, 보냄으로 적지 않는다.
+-- r5 원칙 3: 보내는 중(posting, 사업자 호출 직전 표시 뒤)에 유효시간이 끝난 행은 결과를 모르므로 unknown으로 닫고 다시
+-- 보내지 않는다(중복보다 빠짐).
 create function flowme_private.tu_alarm_sweep_v1()
 returns void language sql volatile security invoker set search_path = '' as $body$
   update flowme_private.tu_alarm_log_v1 set state=case when state='posting' then 'unknown' else 'stale' end
@@ -421,7 +437,9 @@ $body$;
 -- r3 규칙 5 (Codex r2 P1-6): 보낼 차례인 행 32개마다 발송 호출 하나(최대 8개)를 건다. 호출 하나는 16건을 한꺼번에 보내고
 -- 12초가 지나기 전이면 다음 16건을 받는다. 전송당 7.6초여도 호출 하나가 약 16초에 32건을 끝내므로 tick 한 번(1분)에
 -- 256건, 동시에 도래한 120건은 호출 4개가 약 16초에 모두 보낸다(유효시간 최소 1분). 남은 행은 다음 분 tick이 다시 부른다.
-create function flowme_private.tu_alarm_tick_v1(mode text)
+-- r5 원칙 1: 아침 요약과 시작 전 알림을 같은 분 단위 tick 하나가 넣는다. 원장의 키는 계정+endpoint라, 같은 브라우저가
+-- 기기를 다시 켜도(새 기기 UUID) 그날 같은 알림을 한 번만 넣는다. 아직 한 번도 보내지 않은 행만 새 기기·새 시각으로 바꾼다.
+create function flowme_private.tu_alarm_tick_v1()
 returns void language plpgsql volatile security invoker set search_path = '' as $body$
 declare
   tick timestamptz := date_trunc('minute',statement_timestamp());
@@ -430,27 +448,26 @@ declare
   ready integer;
   calls integer;
 begin
-  if mode not in ('morning','timed') or mode is null then raise exception 'unknown alarm mode'; end if;
   perform 1 from flowme_private.tu_alarm_control_v1 where singleton and enabled for share;
   if not found then return; end if;
-  if mode='morning' then perform flowme_private.tu_alarm_prune_v1(); end if;
+  perform flowme_private.tu_alarm_prune_v1();
   perform flowme_private.tu_alarm_sweep_v1();
   insert into flowme_private.tu_alarm_log_v1 as old
-    (owner_id,device_id,kind,item_key,round_day,start_min,slot_at,fire_at,expires_at,carry_day,state,next_try)
-    select d.owner_id,p.alarm_device_id,d.kind,d.item_key,d.round_day,d.start_min,tick,d.fire_at,d.expires_at,
+    (owner_id,device_id,endpoint_key,kind,item_key,round_day,start_min,slot_at,fire_at,expires_at,carry_day,state,next_try)
+    select d.owner_id,p.alarm_device_id,md5(p.endpoint)::uuid,d.kind,d.item_key,d.round_day,d.start_min,tick,d.fire_at,d.expires_at,
       case when d.is_quiet then d.carry_day end,case when d.is_quiet then 'quiet' else 'queued' end,d.fire_at
-    from flowme_private.tu_alarm_due_v1(mode,tick,null) d
+    from (select * from flowme_private.tu_alarm_due_v1('morning',tick,null)
+          union all select * from flowme_private.tu_alarm_due_v1('timed',tick,null)) d
     join flowme_private.tu_push_v1 p on p.owner_id=d.owner_id and p.morning
-    where (d.kind='morning' or p.alarm_timed_enabled)
-      and (d.kind<>'morning' or coalesce(p.last_sent_on,'-infinity'::date)<d.round_day)
-      and d.expires_at>statement_timestamp()
-    on conflict(owner_id,device_id,kind,item_key,round_day,start_min) do update
-    set slot_at=excluded.slot_at,fire_at=excluded.fire_at,expires_at=excluded.expires_at,carry_day=excluded.carry_day,
-        state=excluded.state,next_try=excluded.next_try,lease_token=null,lease_until=null,lease_claim=null,legacy=false
-    where old.fire_at<>excluded.fire_at and old.state in ('queued','leased','quiet','stale') and old.attempts=0;
+    where (d.kind='morning' or p.alarm_timed_enabled) and d.expires_at>statement_timestamp()
+    on conflict(owner_id,endpoint_key,kind,item_key,round_day,start_min) do update
+    set device_id=excluded.device_id,slot_at=excluded.slot_at,fire_at=excluded.fire_at,expires_at=excluded.expires_at,
+        carry_day=excluded.carry_day,state=excluded.state,next_try=excluded.next_try,lease_token=null,lease_until=null,lease_claim=null
+    where (old.fire_at<>excluded.fire_at or old.device_id<>excluded.device_id)
+      and old.state in ('queued','leased','quiet','stale') and old.attempts=0;
   -- 기존 상태가 quiet인 같은 시각은 개인 푸시로 뒤늦게 보내지 않는다.
   select count(*) into ready from (select from flowme_private.tu_alarm_log_v1
-            where fire_at<=statement_timestamp() and expires_at>statement_timestamp() and not legacy
+            where fire_at<=statement_timestamp() and expires_at>statement_timestamp()
               and ((state='queued' and next_try<=statement_timestamp()) or (state='leased' and lease_until<=statement_timestamp()))
             limit 320) due;
   if ready>0 then
@@ -468,17 +485,14 @@ $body$;
 
 -- 예약 시간에 들어온 일만 차지한다. take는 주소와 본문을 반환하지 않는다.
 -- r3 규칙 3: claim은 take 호출 하나의 표시다. 그 응답을 잃은 Edge가 같은 claim으로 다시 부르면, 그 claim이 차지해 아직
--- 아무도 보내지 않은 행을 그대로 돌려준다(20초 동안 묶여 있지 않는다). 새 예약이 켜져 있으면 새 행만, 꺼져 있으면
--- 08:00 호환 행(legacy)만 차지한다.
+-- 아무도 보내지 않은 행을 그대로 돌려준다(20초 동안 묶여 있지 않는다). r5 원칙 1: 예약이 꺼져 있으면 아무것도 차지하지 않는다.
 -- r4 원칙 2 (Codex r3): 같은 claim의 take는 claim마다 하나의 잠금을 기다린다. 앞 take가 아직 커밋 전이면 끝날 때까지
 -- 기다렸다가 그 행을 돌려주므로, 다시 묻는 take가 SKIP LOCKED로 다른 묶음을 차지하지 않는다.
 create function flowme_private.tu_alarm_take_v1(batch_size integer, claim uuid)
 returns table (token uuid) language plpgsql volatile security definer set search_path = '' as $body$
-declare live boolean;
 begin
-  if claim is null then return; end if;
+  if claim is null or not flowme_private.tu_alarm_enabled_v1() then return; end if;
   perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('flowme-alarm-take:'||claim::text,0));
-  live := flowme_private.tu_alarm_enabled_v1();
   return query select l.lease_token from flowme_private.tu_alarm_log_v1 l
     where l.lease_claim=claim and l.state='leased' and l.lease_until>statement_timestamp();
   if found then return; end if;
@@ -486,10 +500,9 @@ begin
   with take as (
     select l.ctid as tid
     from flowme_private.tu_alarm_log_v1 l
-    where l.legacy = not live
-      and l.fire_at<=statement_timestamp() and l.expires_at>statement_timestamp()
+    where l.fire_at<=statement_timestamp() and l.expires_at>statement_timestamp()
       and ((l.state='queued' and l.next_try<=statement_timestamp()) or (l.state='leased' and l.lease_until<=statement_timestamp()))
-    order by l.expires_at,l.fire_at,l.owner_id,l.device_id,l.kind,l.item_key
+    order by l.expires_at,l.fire_at,l.owner_id,l.endpoint_key,l.kind,l.item_key
     limit least(greatest(coalesce(batch_size,1),1),50) for update of l skip locked
   )
   update flowme_private.tu_alarm_log_v1 l set state='leased',lease_token=gen_random_uuid(),lease_claim=claim,
@@ -498,74 +511,102 @@ begin
 end
 $body$;
 
+-- r5 원칙 3 (Codex r4 P1-7): prepare와 sending이 같은 확인을 한다. 같은 기기 행·같은 endpoint인지, 시작 전 알림이면 그
+-- 기기가 동의했는지, 지금 다시 계산해도 같은 시각(fire_at)에 같은 일로 나오는지(완료·삭제·알림 끄기·쉬는 Flow·계정
+-- 설정), 유효시간 안인지, 알리지 않는 시간이 아닌지. verdict: ok, quiet(시작 전 알림은 다음 아침 요약으로), stale.
+create function flowme_private.tu_alarm_ready_v1(l flowme_private.tu_alarm_log_v1, now_at timestamptz)
+returns table (verdict text, carry date, body jsonb, sub_version timestamptz, sub_endpoint text, sub_p256dh text, sub_auth text)
+language plpgsql volatile security invoker set search_path = '' as $body$
+declare
+  p flowme_private.tu_push_v1%rowtype;
+  d record;
+  pr record;
+begin
+  select b.* into p from flowme_private.tu_push_v1 b
+  where b.owner_id=l.owner_id and b.alarm_device_id=l.device_id and b.morning for share;
+  if not found or md5(p.endpoint)::uuid<>l.endpoint_key or (l.kind<>'morning' and not p.alarm_timed_enabled) then
+    return query select 'stale'::text,null::date,null::jsonb,null::timestamptz,null::text,null::text,null::text;
+    return;
+  end if;
+  select x.* into d from flowme_private.tu_alarm_due_v1(case when l.kind='morning' then 'morning' else 'timed' end,l.slot_at,l.owner_id) x
+  where x.kind=l.kind and x.round_day=l.round_day and x.item_key=l.item_key and x.start_min=l.start_min and x.fire_at=l.fire_at;
+  if not found or now_at<l.fire_at or now_at>=l.expires_at then
+    return query select 'stale'::text,null::date,null::jsonb,null::timestamptz,null::text,null::text,null::text;
+    return;
+  end if;
+  select f.* into pr from flowme_private.tu_accounts_v1 a
+    cross join lateral flowme_private.tu_alarm_prefs_v1(a.settings->'notifications') f where a.owner_id=l.owner_id;
+  if d.is_quiet or flowme_private.tu_alarm_quiet_v1((now_at at time zone 'Asia/Seoul')::time,pr.quiet,pr.quiet_from,pr.quiet_to) then
+    return query select 'quiet'::text,d.carry_day,null::jsonb,null::timestamptz,null::text,null::text,null::text;
+    return;
+  end if;
+  return query select 'ok'::text,d.carry_day,d.content,p.updated_at,p.endpoint,p.p256dh,p.auth;
+end
+$body$;
+
 create function flowme_private.tu_alarm_prepare_v1(token uuid)
 returns jsonb language plpgsql volatile security definer set search_path = '' as $body$
 declare
   id uuid;
   l flowme_private.tu_alarm_log_v1%rowtype;
-  p flowme_private.tu_push_v1%rowtype;
-  pr record;
-  d record;
-  send_time timestamptz;
-  live boolean;
+  r record;
 begin
-  select c.enabled into live from flowme_private.tu_alarm_control_v1 c where c.singleton for share;
-  if live is null then return null; end if;
+  perform 1 from flowme_private.tu_alarm_control_v1 c where c.singleton and c.enabled for share;
+  if not found then return null; end if;
   select b.owner_id into id from flowme_private.tu_alarm_log_v1 b where b.lease_token=token;
   if id is null then return null; end if;
   perform 1 from flowme_private.tu_accounts_v1 a where a.owner_id=id for share;
   select b.* into l from flowme_private.tu_alarm_log_v1 b where b.lease_token=token and b.state='leased' for update;
   if not found or l.lease_until<=clock_timestamp() then return null; end if;
-  -- r3 규칙 3: 행을 넣은 경로가 지금 켜진 경로여야 한다(새 예약 ↔ 08:00 호환). 아니면 보내지 않는다.
-  if l.legacy = live then
-    update flowme_private.tu_alarm_log_v1 set state='stale' where lease_token=token;
-    return null;
-  end if;
-  -- 그날 처리(last_sent_on)는 finish가 발송을 시도한 뒤에만 적는다. 적혀 있으면 이미 시도한 기기다.
-  select b.* into p from flowme_private.tu_push_v1 b where b.owner_id=l.owner_id and b.alarm_device_id=l.device_id and b.morning for update;
-  if not found or (l.kind<>'morning' and not p.alarm_timed_enabled)
-    or (l.kind='morning' and coalesce(p.last_sent_on,'-infinity'::date)>=l.round_day) then
-    update flowme_private.tu_alarm_log_v1 set state='stale' where lease_token=token;
-    return null;
-  end if;
-  select x.* into d from flowme_private.tu_alarm_due_v1(case when l.kind='morning' then 'morning' else 'timed' end,l.slot_at,l.owner_id) x
-  where x.kind=l.kind and x.round_day=l.round_day and x.item_key=l.item_key and x.start_min=l.start_min and x.fire_at=l.fire_at;
-  send_time:=clock_timestamp();
-  if not found or send_time<l.fire_at or send_time>=l.expires_at or send_time>=l.lease_until then
-    update flowme_private.tu_alarm_log_v1 set state='stale' where lease_token=token;
-    return null;
-  end if;
-  select f.* into pr from flowme_private.tu_accounts_v1 a
-    cross join lateral flowme_private.tu_alarm_prefs_v1(a.settings->'notifications') f where a.owner_id=l.owner_id;
-  if d.is_quiet or flowme_private.tu_alarm_quiet_v1((send_time at time zone 'Asia/Seoul')::time,pr.quiet,pr.quiet_from,pr.quiet_to) then
-    update flowme_private.tu_alarm_log_v1 set state=case when l.kind='morning' then 'stale' else 'quiet' end,
-      carry_day=case when l.kind<>'morning' then d.carry_day end where lease_token=token;
+  select * into r from flowme_private.tu_alarm_ready_v1(l,clock_timestamp());
+  if r.verdict<>'ok' then
+    update flowme_private.tu_alarm_log_v1 set state=case when r.verdict='quiet' and l.kind<>'morning' then 'quiet' else 'stale' end,
+      carry_day=case when r.verdict='quiet' and l.kind<>'morning' then r.carry end where lease_token=token;
     return null;
   end if;
   -- r4 원칙 2: prepare는 행을 차지한 채(leased) 그 기기의 키만 건넨다. 보내는 중 표시와 시도 횟수는 사업자 호출 바로 전의
   -- sending이 적는다. 그 사이 Edge가 멈추면 20초 차지가 끝나 다시 보낸다(아무것도 보내지 않았다).
-  update flowme_private.tu_alarm_log_v1 set subscription_version=p.updated_at where lease_token=token;
+  update flowme_private.tu_alarm_log_v1 set subscription_version=r.sub_version where lease_token=token;
   return jsonb_build_object('kind',l.kind,'item',l.item_key,'day',l.round_day,'startMin',l.start_min,
-    'owner',l.owner_id,'fireAt',l.fire_at,'expiresAt',l.expires_at,'content',d.content,
-    'sub',jsonb_build_object('endpoint',p.endpoint,'p256dh',p.p256dh,'auth',p.auth));
+    'owner',l.owner_id,'fireAt',l.fire_at,'expiresAt',l.expires_at,'content',r.body,
+    'sub',jsonb_build_object('endpoint',r.sub_endpoint,'p256dh',r.sub_p256dh,'auth',r.sub_auth));
 end
 $body$;
 
 -- r4 원칙 2: 사업자 호출 직전 표시. 이 차지가 아직 유효할 때만 보내는 중(posting)으로 바꾸고 시도 횟수를 센다. 이 답을 못
 -- 받은 Edge는 보내지 않고 'unsent'로 되돌린다.
+-- r5 원칙 3 (Codex r4 P1-7): 표시하기 전에 prepare와 같은 확인을 지금 값으로 다시 한다. prepare 뒤에 할 일을 끝내거나
+-- 지우거나 알림을 끄거나, 계정 설정·알리지 않는 시간이 바뀌거나, 구독 키가 바뀌었으면(버전이 다름) 보내지 않고 닫는다.
+-- false를 받은 Edge는 보내지 않는다. 이 표시 뒤에 결과를 모르게 된 POST는 다시 보내지 않는다(중복보다 빠짐).
 create function flowme_private.tu_alarm_sending_v1(token uuid)
 returns boolean language plpgsql volatile security definer set search_path = '' as $body$
+declare
+  id uuid;
+  l flowme_private.tu_alarm_log_v1%rowtype;
+  r record;
 begin
-  update flowme_private.tu_alarm_log_v1 set state='posting',attempts=attempts+1
-  where lease_token=token and state='leased' and lease_until>clock_timestamp() and expires_at>clock_timestamp();
-  return found;
+  perform 1 from flowme_private.tu_alarm_control_v1 c where c.singleton and c.enabled for share;
+  if not found then return false; end if;
+  select b.owner_id into id from flowme_private.tu_alarm_log_v1 b where b.lease_token=token;
+  if id is null then return false; end if;
+  perform 1 from flowme_private.tu_accounts_v1 a where a.owner_id=id for share;
+  select b.* into l from flowme_private.tu_alarm_log_v1 b where b.lease_token=token and b.state='leased' for update;
+  if not found or l.lease_until<=clock_timestamp() or l.expires_at<=clock_timestamp() then return false; end if;
+  select * into r from flowme_private.tu_alarm_ready_v1(l,clock_timestamp());
+  if r.verdict<>'ok' or r.sub_version is distinct from l.subscription_version then
+    update flowme_private.tu_alarm_log_v1 set state=case when r.verdict='quiet' and l.kind<>'morning' then 'quiet' else 'stale' end,
+      carry_day=case when r.verdict='quiet' and l.kind<>'morning' then r.carry end where lease_token=token;
+    return false;
+  end if;
+  update flowme_private.tu_alarm_log_v1 set state='posting',attempts=attempts+1 where lease_token=token;
+  return true;
 end
 $body$;
 
 -- r3 규칙 3: 'unsent'는 사업자를 부르지 않은 행이다(Edge가 보내기 전에만 부른다). 유효시간 안이면 바로 다시 줄에 세우고,
 -- 보내는 중 표시까지 갔던 행은 시도 횟수를 되돌린다.
--- r4 원칙 2: 아침 요약의 그날 보냄(last_sent_on)은 사업자가 받았을 때('accepted')만 적는다. failed·unsent·unknown은 적지
--- 않는다(원장 행이 같은 날 다시 보내는 것을 막는다).
+-- r5 원칙 1·3: 같은 날 다시 보내지 않는 것은 원장 행(계정+endpoint 키) 자체다. 사업자 호출까지 간 행(attempts>0)은 어떤
+-- 결과로 닫혀도 tick이 다시 줄에 세우지 않는다.
 create function flowme_private.tu_alarm_finish_v1(token uuid, outcome text)
 returns boolean language plpgsql volatile security definer set search_path = '' as $body$
 declare
@@ -593,10 +634,6 @@ begin
                    then 'queued' when outcome='retry' then 'failed' else outcome end;
   update flowme_private.tu_alarm_log_v1 set state=next_state,
     next_try=clock_timestamp()+interval '30 seconds',lease_token=null,lease_until=null,lease_claim=null where lease_token=token;
-  if l.kind='morning' and next_state='accepted' then
-    update flowme_private.tu_push_v1 set last_sent_on=l.round_day
-    where owner_id=l.owner_id and alarm_device_id=l.device_id and coalesce(last_sent_on,'-infinity'::date)<l.round_day;
-  end if;
   return true;
 end
 $body$;
@@ -607,61 +644,6 @@ $body$;
 create function flowme_private.tu_alarm_enabled_v1()
 returns boolean language sql stable security definer set search_path = '' as $body$
   select coalesce((select enabled from flowme_private.tu_alarm_control_v1 where singleton),false)
-$body$;
--- 구 예약(08:00 daily)으로 운영할 때(전환 전, 90 1부 뒤)의 아침 요약. N2만 켠 기기나 다른 아침 시각을 고른 사용자를
--- 08시에 깨우지 않는다(08:00을 고른 계정만).
--- r3 규칙 3 (Codex r2 P0-2): 그날 처리를 먼저 적던 claim 대신, 대상 기기를 원장에 legacy 행으로 넣고 새 예약과 같은
--- take → prepare → 발송 → finish로 보낸다. 기기의 그날 처리(last_sent_on)는 finish가 발송을 시도한 뒤에만 적는다.
--- 08:00~08:05에만 넣고, 같은 아침의 두 번째 호출은 새로 넣지 않고(충돌 무시) 아직 보내지 않은 행을 이어서 보낸다.
--- 아직 한 번도 보내지 않고 닫힌(stale) 행은 다시 줄에 세운다. 요약 집계는 새 예약과 같은 tu_alarm_summary_v1이라
--- 쉬는 Flow의 하위 할 일을 세지 않는다(r2 P1-5). 11/23 함수(tu_morning_claim_v1)는 바꾸지 않는다.
--- r4 원칙 2 (Codex r3 P0-2): 부를 때마다 오늘 아직 끝나지 않은 08:00 행(줄에 섰거나, 차지됐거나, 보내는 중)의 수(left)와
--- 다음 차례까지 남은 시간(waitMs)을 돌려준다. daily는 이것이 0이 될 때까지(08:05, 호출 한도 안에서) 다시 보내고, 남으면
--- 200이 아닌 답으로 드러낸다. 새 예약이 켜져 있으면 넣지도 세지도 않는다.
-create function flowme_private.tu_alarm_legacy_enqueue_v1(today date)
-returns jsonb language plpgsql volatile security definer set search_path = '' as $body$
-declare
-  here timestamp := statement_timestamp() at time zone 'Asia/Seoul';
-  slot timestamptz := (today+time '08:00') at time zone 'Asia/Seoul';
-  added integer := 0;
-begin
-  perform 1 from flowme_private.tu_alarm_control_v1 where singleton and not enabled for share;
-  if not found then return '{"added":0,"left":0,"waitMs":0}'::jsonb; end if;
-  if today is distinct from here::date or here::time<time '08:00' or here::time>=time '08:05' then
-    return flowme_private.tu_alarm_legacy_left_v1(today,0);
-  end if;
-  perform flowme_private.tu_alarm_prune_v1();
-  perform flowme_private.tu_alarm_sweep_v1();
-  insert into flowme_private.tu_alarm_log_v1 as old
-    (owner_id,device_id,kind,item_key,round_day,start_min,slot_at,fire_at,expires_at,carry_day,state,next_try,legacy)
-    select d.owner_id,p.alarm_device_id,d.kind,d.item_key,d.round_day,d.start_min,slot,d.fire_at,d.expires_at,null,'queued',
-      d.fire_at,true
-    from flowme_private.tu_alarm_due_v1('morning',slot,null) d
-    join flowme_private.tu_accounts_v1 a on a.owner_id=d.owner_id
-    cross join lateral flowme_private.tu_alarm_prefs_v1(a.settings->'notifications') f
-    join flowme_private.tu_push_v1 p on p.owner_id=d.owner_id and p.morning
-    where f.morning_time=time '08:00' and d.round_day=today and d.expires_at>statement_timestamp()
-      and coalesce(p.last_sent_on,'-infinity'::date)<today
-    on conflict(owner_id,device_id,kind,item_key,round_day,start_min) do update
-    set slot_at=excluded.slot_at,fire_at=excluded.fire_at,expires_at=excluded.expires_at,state='queued',
-        next_try=excluded.next_try,legacy=true,lease_token=null,lease_until=null,lease_claim=null
-    where old.state='stale' and old.attempts=0;
-  get diagnostics added = row_count;
-  return flowme_private.tu_alarm_legacy_left_v1(today,added);
-end
-$body$;
--- r4 원칙 2: 오늘 08:00 호환 행 중 아직 끝나지 않은 수와 다음 차례(줄은 next_try, 차지는 lease_until, 보내는 중은 유효시간 끝)까지의 시간.
-create function flowme_private.tu_alarm_legacy_left_v1(today date, added integer)
-returns jsonb language sql stable security invoker set search_path = '' as $body$
-  select jsonb_build_object('added',added,'left',count(*),'waitMs',coalesce(greatest(0,ceil(extract(epoch from
-      min(case l.state when 'queued' then l.next_try when 'leased' then l.lease_until else l.expires_at end)-statement_timestamp())*1000)),0)::bigint)
-  from flowme_private.tu_alarm_log_v1 l
-  where l.legacy and l.kind='morning' and l.round_day=today and l.state in ('queued','leased','posting')
-    and l.expires_at>statement_timestamp()
-$body$;
-create function public.flowme_tu_alarm_legacy_enqueue_v1(today date)
-returns jsonb language sql volatile security invoker set search_path = '' as $body$
-  select flowme_private.tu_alarm_legacy_enqueue_v1(today)
 $body$;
 create function public.flowme_tu_alarm_sending_v1(token uuid)
 returns boolean language sql volatile security invoker set search_path = '' as $body$
@@ -689,52 +671,43 @@ returns boolean language sql stable security invoker set search_path = '' as $bo
 $body$;
 
 -- 운영자만 호출하는 전환. 이름이 같은 타 작업을 덮어쓰지 않도록 명령·작업자·DB·주기를 확인.
--- r3 (Codex r2 추가 6): 켜기는 KST 00:00~05:50에만. 고를 수 있는 가장 이른 아침 요약(06:00)보다 먼저 켜야, 새 예약이
--- 직전 5분만 보는 첫날에도 그날 요약을 놓치지 않는다. 전환 전에는 시작 전 알림(N2)을 약속하지 않으므로 N2는 잃는 것이 없다.
--- r4 원칙 8 (Codex r3 추가 6): 예전 화면이 저장한 06:00 전 시각(04:30 등)은 켠 시각(enabled_at)에 그날 한 번 보낸다
--- (tu_alarm_due_v1). 이미 켜져 있을 때의 다시 부르기는 아무것도 바꾸지 않는다 — 처음 켠 시각이 그날의 따라잡기를 정했다.
--- 끈 뒤 다시 켜면 새 시각부터 같은 규칙이다(그날 이미 받은 기기는 받지 않는다).
+-- r3 (Codex r2 추가 6): 켜기는 KST 00:00~05:50에만. 고를 수 있는 가장 이른 아침 요약(06:00)보다 먼저 켠다.
+-- r5 원칙 1·4 (Codex r4 P0-1, P1-3, P1-8, P1-13): 작업은 분 단위 tick(flowme-alarm-tick) 하나다. 켜면 tick을 만들고
+-- 끄면 지운다. 끈 동안은 아무것도 보내지 않는다(아침 요약 포함). 11/23 아침 cron은 03이 지웠고 다시 만들지 않는다.
+-- 켠 날 이미 지난 시각을 보충하지 않는다. 이미 켜져 있을 때의 다시 부르기는 아무것도 바꾸지 않는다.
 create function flowme_private.tu_alarm_switch_v1(turn_on boolean)
 returns void language plpgsql volatile security invoker set search_path = '' as $body$
 declare
   cfg flowme_private.tu_alarm_control_v1%rowtype;
-  morning_job cron.job%rowtype;
-  timed_job cron.job%rowtype;
-  morning_cmd constant text := 'select flowme_private.tu_alarm_tick_v1(''morning'');';
-  timed_cmd constant text := 'select flowme_private.tu_alarm_tick_v1(''timed'');';
-  base_hash constant text := '1f43cd1459ef24d0cb5765a04ebd6ecc';
+  job cron.job%rowtype;
+  cmd constant text := 'select flowme_private.tu_alarm_tick_v1();';
   here time := (statement_timestamp() at time zone 'Asia/Seoul')::time;
 begin
   if turn_on is null then raise exception 'specify on or off'; end if;
   select * into strict cfg from flowme_private.tu_alarm_control_v1 where singleton for update;
-  select * into strict morning_job from cron.job where jobname='flowme-morning-push';
-  select * into timed_job from cron.job where jobname='flowme-timed-push';
-  if morning_job.database<>current_database() or morning_job.username<>current_user or not morning_job.active
-     or coalesce(current_setting('cron.timezone',true),'GMT') not in ('GMT','UTC','Etc/UTC') then
-    raise exception 'HOLD: verify original job, timezone and operator';
+  if exists(select from cron.job where jobname='flowme-morning-push') then
+    raise exception 'HOLD: 11/23 morning job is back';
   end if;
+  if coalesce(current_setting('cron.timezone',true),'GMT') not in ('GMT','UTC','Etc/UTC') then
+    raise exception 'HOLD: verify cron timezone';
+  end if;
+  select * into job from cron.job where jobname='flowme-alarm-tick';
   if cfg.enabled then
-    if morning_job.jobid is distinct from cfg.old_job_id or morning_job.schedule<>'*/5 * * * *'
-       or morning_job.command<>morning_cmd or timed_job.jobid is null or timed_job.command<>timed_cmd
-       or timed_job.schedule<>'* * * * *' or not timed_job.active or timed_job.database<>current_database()
-       or timed_job.username<>current_user or md5(replace(cfg.old_command,chr(13),'')) is distinct from base_hash then
+    if job.jobid is null or job.command<>cmd or job.schedule<>'* * * * *' or not job.active
+       or job.database<>current_database() or job.username<>current_user then
       raise exception 'HOLD: managed job drift';
     end if;
     if turn_on then return; end if;
-    perform cron.unschedule(timed_job.jobid);
-    perform cron.alter_job(morning_job.jobid,schedule:='0 23 * * *',command:=cfg.old_command);
+    perform cron.unschedule(job.jobid);
     update flowme_private.tu_alarm_control_v1 set enabled=false where singleton;
     update flowme_private.tu_alarm_log_v1 set state='stale',lease_token=null,lease_until=null,lease_claim=null
     where state in ('queued','leased');
   else
-    if morning_job.schedule<>'0 23 * * *' or md5(replace(morning_job.command,chr(13),''))<>base_hash
-       or timed_job.jobid is not null then raise exception 'HOLD: original job drift or timed name already in use'; end if;
+    if job.jobid is not null then raise exception 'HOLD: alarm tick name already in use'; end if;
     if not turn_on then return; end if;
     if here>=time '05:50' then raise exception 'HOLD: turn on between 00:00 and 05:50 KST'; end if;
-    update flowme_private.tu_alarm_control_v1 set old_job_id=morning_job.jobid,old_command=morning_job.command,enabled=true,
-      enabled_at=statement_timestamp() where singleton;
-    perform cron.alter_job(morning_job.jobid,schedule:='*/5 * * * *',command:=morning_cmd);
-    perform cron.schedule('flowme-timed-push','* * * * *',timed_cmd);
+    update flowme_private.tu_alarm_control_v1 set enabled=true where singleton;
+    perform cron.schedule('flowme-alarm-tick','* * * * *',cmd);
   end if;
 end
 $body$;
@@ -748,7 +721,7 @@ begin
     'flowme_private.tu_alarm_prefs_v1(jsonb)','flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)',
     'flowme_private.tu_alarm_folder_live_v1(uuid,text)','flowme_private.tu_alarm_parents_live_v1(uuid,text,text)',
     'flowme_private.tu_alarm_items_v1(uuid,date,date,time)','flowme_private.tu_alarm_summary_v1(uuid,date)',
-    'flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','flowme_private.tu_alarm_tick_v1(text)',
+    'flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','flowme_private.tu_alarm_tick_v1()',
     'flowme_private.tu_alarm_prune_v1()','public.flowme_tu_alarm_prune_v1()','flowme_private.tu_alarm_sweep_v1()',
     'flowme_private.tu_alarm_switch_v1(boolean)','flowme_private.tu_alarm_device_v1(text,jsonb)',
     'flowme_private.tu_alarm_take_v1(integer,uuid)','flowme_private.tu_alarm_prepare_v1(uuid)',
@@ -756,8 +729,8 @@ begin
     'flowme_private.tu_alarm_enabled_v1()','public.flowme_tu_alarm_device_v1(text,jsonb)',
     'public.flowme_tu_alarm_take_v1(integer,uuid)','public.flowme_tu_alarm_prepare_v1(uuid)',
     'public.flowme_tu_alarm_finish_v1(uuid,text)','public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)',
-    'public.flowme_tu_alarm_enabled_v1()','flowme_private.tu_alarm_legacy_enqueue_v1(date)',
-    'public.flowme_tu_alarm_legacy_enqueue_v1(date)','flowme_private.tu_alarm_legacy_left_v1(date,integer)',
+    'public.flowme_tu_alarm_enabled_v1()',
+    'flowme_private.tu_alarm_ready_v1(flowme_private.tu_alarm_log_v1,timestamptz)',
     'flowme_private.tu_alarm_sending_v1(uuid)','public.flowme_tu_alarm_sending_v1(uuid)'] loop
     execute format('revoke all on function %s from public, anon, authenticated, service_role',fn);
   end loop;
@@ -770,8 +743,7 @@ grant execute on function flowme_private.tu_alarm_take_v1(integer,uuid),public.f
   flowme_private.tu_alarm_finish_v1(uuid,text),public.flowme_tu_alarm_finish_v1(uuid,text),
   flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz),public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz),
   flowme_private.tu_alarm_enabled_v1(),public.flowme_tu_alarm_enabled_v1(),
-  flowme_private.tu_alarm_prune_v1(),public.flowme_tu_alarm_prune_v1(),
-  flowme_private.tu_alarm_legacy_enqueue_v1(date),public.flowme_tu_alarm_legacy_enqueue_v1(date) to service_role;
+  flowme_private.tu_alarm_prune_v1(),public.flowme_tu_alarm_prune_v1() to service_role;
 
 -- r3 규칙 6: 바꾼 11/23 두 함수의 본문 지문(권한은 create or replace가 유지한다).
 do $push_check$
@@ -787,9 +759,10 @@ $push_check$;
 
 notify pgrst,'reload schema';
 commit;
--- 배포·승인·기존 daily 요청 배출·80 검증 뒤, 위와 다른 트랜잭션에서 운영자가 선택한다.
--- 활성화 (r3: KST 00:00~05:50에만): select flowme_private.tu_alarm_switch_v1(true);
--- 운영 복귀(데이터 보존): select flowme_private.tu_alarm_switch_v1(false);
+-- r5 원칙 1·7: 이 파일을 적용하면 11/23 아침 cron이 없어져 스위치를 켤 때까지 아무것도 보내지 않는다. 앱 배포 뒤 기기마다
+-- 새 워커를 확인하고, 이 파일과 Edge를 올린 다음 같은 KST 00:00~05:50 안에 위와 다른 트랜잭션에서 운영자가 켠다.
+-- 켜기: select flowme_private.tu_alarm_switch_v1(true);
+-- 끄기(데이터 보존, 아무것도 보내지 않음): select flowme_private.tu_alarm_switch_v1(false);
 
 
 

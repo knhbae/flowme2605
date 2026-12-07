@@ -64,7 +64,8 @@ self.addEventListener('push', event => {
 // hold unsaved typing — and a new window opens instead. At most 3 windows are asked.
 // r4 원칙 10 (Codex r3 P2-7): the tap allows one window action, and the first focus() uses it up (Chromium), so the windows
 // are asked first, without focusing; then the one that answered is focused, or else one new window opens. Asking stops after
-// 3 s in all, well inside the few seconds the tap's allowance lasts.
+// 3 s in all, well inside the few seconds the tap's allowance lasts. r5 (Codex r4 P2-19): the message says until when it may
+// be taken; a window that wakes later ignores it (the tap already went elsewhere).
 const ASK_MS = 1500, ASK_ALL_MS = 3000;
 function ask(client, url, waitMs) {
   if (typeof MessageChannel !== 'function' || !(waitMs > 0)) return Promise.resolve(false);
@@ -73,7 +74,7 @@ function ask(client, url, waitMs) {
     const done = answered => { clearTimeout(timer); try { channel.port1.close(); } catch { /* closed */ } resolve(answered); };
     const timer = setTimeout(() => done(false), waitMs);
     channel.port1.onmessage = () => done(true);
-    try { client.postMessage({ type: 'flowme-open', url }, [channel.port2]); } catch { done(false); }
+    try { client.postMessage({ type: 'flowme-open', url, until: Date.now() + waitMs }, [channel.port2]); } catch { done(false); }
   });
 }
 self.addEventListener('notificationclick', event => {

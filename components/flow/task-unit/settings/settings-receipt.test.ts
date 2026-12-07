@@ -168,3 +168,15 @@ test('r4 원칙 4 (P1-10, P1-9): the settings screen reads the confirmed value o
   assert.ok(src.includes('() => { if (!signal.aborted) { setDevice(null); setLookupFailed(true); } }'), 'a failed lookup is not { on: false }');
   assert.ok(!/catch\s*\(\)\s*=>\s*\(?\{\s*on:\s*false/.test(src));
 });
+
+test('r5 원칙 2, P2-17, 원칙 1 (Codex r4 P1-4, P2-17, P0-1): the quiet editor keeps what it opened on; chips compare with the latest choice; no 08:00-only mode', () => {
+  const src = readFileSync(new URL('./AlarmSettings.tsx', import.meta.url), 'utf8');
+  assert.ok(src.includes('const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: store.settingsBase?.() };'), 'the version seen at open');
+  assert.ok(src.includes("save({ ...(from !== seen.from ? { quietFrom: from } : {}), ...(to !== seen.to ? { quietTo: to } : {}) },") && src.includes('seen.base);'),
+    'only the ends changed here, on that version');
+  assert.ok(src.includes('store.updateSettingsTracked({ notifications: patch }, base)'));
+  assert.ok(src.includes('if (t !== latest().morningTime) save(') && src.includes('if (m !== latest().leadMinutes) save('), 'a tap back to the server value while the first waits is sent');
+  assert.ok(src.includes('const latest = () => notificationPreferences(store.getSettings?.()?.notifications'));
+  assert.ok(!/LEGACY_MORNING|MORNING_SOON|오전 8:00만|오전 8:00에만/.test(src), 'every morning time can be picked; nothing promises an 08:00-only send');
+  assert.ok(src.includes('const mornings = withCurrent(MORNING_CHOICES, prefs.morningTime, byText);'));
+});

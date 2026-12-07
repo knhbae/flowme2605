@@ -1,34 +1,29 @@
 // FlowMe morning summary push (step 1, approved 11/23) and 시각 알림 1단계 (12/7). Deno, Supabase Edge runtime. Written, not deployed.
-// Deploy with --no-verify-jwt: the daily call carries its own bearer token, and the test call is checked by the RPC.
+// Deploy with --no-verify-jwt: the dispatch call carries its own bearer token, and the test call is checked by the RPC.
 //
-// POST {"mode":"daily"} with "Authorization: Bearer <MORNING_PUSH_CRON_TOKEN>": called by pg_cron at 23:00 UTC (08:00 KST).
-//   No scheduled send 22:00–07:00 KST.
-//   12/7 r3 (규칙 3, Codex r2 P0-2): once 20261207120000 is applied and its new schedule is off, today's 08:00 devices go
-//   into the ledger (flowme_tu_alarm_legacy_enqueue_v1: 08:00–08:05 only, once; it also prunes the 30-day ledger) and are
-//   sent by the same loop as dispatch. With the new schedule on, daily sends nothing.
-//   r4 원칙 2 (Codex r3 P0-2, 새 위험 3): a device is marked sent for the day only when the push service took it. The call
-//   sends again while rows are left (a lost reply, a lease to wait out, a 429) until none is left, 08:05 or 40 s (the cron's
-//   pg_net waits 60 s), and answers 503 with "left" when any remain. 20261207120000 missing (the state call answers 404):
-//   nothing is sent (503 not-installed) — the 11/23 claim does not read the account's 아침 요약 settings, so this function
-//   never falls back to it; the 11/23 function stays the one deployed until 03 is applied (deploy order).
-// POST {"mode":"dispatch"} with the same cron token: called by flowme_private.tu_alarm_tick_v1 (pg_net) when ledger rows
+// 12/7 r5 원칙 1 (Codex r4 P0-1, P1-13): one send path. 20261207120000 removes the 11/23 cron (flowme-morning-push); the
+//   morning summary and the 시작 전 알림 both go out through the minute tick (flowme-alarm-tick → dispatch below). The 08:00
+//   "daily" mode and its ledger catch-up are gone ({"mode":"daily"} is now 400 invalid). Switch off: nothing is sent.
+// POST {"mode":"dispatch"} with "Authorization: Bearer <MORNING_PUSH_CRON_TOKEN>": called by flowme_private.tu_alarm_tick_v1 (pg_net) when ledger rows
 //   are due. r3 규칙 5: take 16 → prepare → send → finish, all 16 at once, again while under 12 s (two rounds at 7.6 s a
 //   send). prepare re-reads everything right before each send and hands out one device's keys only. 2xx accepted, 404/410
 //   gone (that device row only, same subscription version), 429 with Retry-After ≤ 30 s retry once, other refusals failed,
 //   5xx/timeout unknown (never resent). r4 원칙 2: the row is marked as being sent (sending) right before the push service
-//   is called; anything that fails before that mark puts the row back (webpush.ts ledgerSend).
+//   is called; anything that fails before that mark puts the row back (webpush.ts ledgerSend). r5 원칙 3: sending checks the
+//   task, its notify_off, the account settings and the subscription version once more; any change: not sent.
 // POST {"mode":"device-test","endpoint":…,"requestId":…} with the signed-in user's access token: the 시험 알림 button.
 //   Sends to that one device only (flowme_tu_alarm_device_v1 runs as the user, checks the preview flag and that the
 //   endpoint is theirs). Without an endpoint: 'device-required' (never every device). Allowed at any hour. r2 (Codex
 //   P1-12): the route asks for "device-test", a mode the 11/23 function does not know (400 invalid), so a new route on an
-//   old function never sends to every device; deploy this function before the app. "test" with an endpoint is the same.
+//   old function never sends to every device. "test" with an endpoint is the same. r5 원칙 1: before 20261207120000 the
+//   device RPC answers 404 and nothing is sent (503 not-installed; no 11/23 fallback).
 //
 // Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, MORNING_PUSH_CRON_TOKEN. An Edge Function secret wins when
 // set; otherwise the value comes from the Vault through flowme_tu_push_config_v1 (service_role only, one call per
 // request, 20261123120000). Any value missing in both: 500, without saying which. SUPABASE_URL, SUPABASE_ANON_KEY and
 // SUPABASE_SERVICE_ROLE_KEY are provided by the runtime.
-import { koreaDay, ledgerMessage, quietHour, testMessage } from '../_shared/morning/summary.ts';
-import { buildPush, dailyLoop, DISPATCH_BATCH, dispatchLoop, ledgerSend, postPush, sendPush, type DailyState, type PreparedRow,
+import { ledgerMessage, testMessage } from '../_shared/morning/summary.ts';
+import { buildPush, DISPATCH_BATCH, dispatchLoop, ledgerSend, postPush, sendPush, type PreparedRow,
   type PushSubscriptionKeys, type VapidKeys } from '../_shared/morning/webpush.ts';
 import { loadPushConfig } from '../_shared/morning/config.ts';
 
@@ -60,14 +55,14 @@ function dispatchOne(token: string, keys: VapidKeys, service: string): Promise<s
   return ledgerSend(token, {
     prepare: t => rpc('flowme_tu_alarm_prepare_v1', { token: t }, service, service) as Promise<PreparedRow | null>,
     sending: t => rpc('flowme_tu_alarm_sending_v1', { token: t }, service, service).then(data => data === true),
-    finish: (t, outcome) => rpc('flowme_tu_alarm_finish_v1', { token: t, outcome }, service, service),
+    finish: (t, outcome) => rpc('flowme_tu_alarm_finish_v1', { token: t, outcome }, service, service).then(data => data === true),
     message: row => ledgerMessage(row),
     build: (sub, message, options) => buildPush(sub, message, keys, options),
     post: request => postPush(request, fetch),
     now: () => Date.now(),
   });
 }
-function dispatch(keys: VapidKeys, budgetMs?: number): Promise<Record<string, number>> {
+function dispatch(keys: VapidKeys): Promise<Record<string, number>> {
   const service = env('SUPABASE_SERVICE_ROLE_KEY');
   return dispatchLoop({
     take: claim => rpc('flowme_tu_alarm_take_v1', { batch_size: DISPATCH_BATCH, claim }, service, service)
@@ -75,7 +70,7 @@ function dispatch(keys: VapidKeys, budgetMs?: number): Promise<Record<string, nu
     sendOne: token => dispatchOne(token, keys, service),
     newClaim: () => crypto.randomUUID(),
     now: () => Date.now(),
-  }, budgetMs);
+  });
 }
 
 Deno.serve(async (request: Request) => {
@@ -87,30 +82,10 @@ Deno.serve(async (request: Request) => {
   if (!config) return json({ ok: false, reason: 'unavailable' }, 500);
   const keys: VapidKeys = config.keys;
   const bearer = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
-  const now = new Date(), day = koreaDay(now);
   try {
     if (body.mode === 'dispatch') {
       if (!bearer || !equal(bearer, config.cronToken)) return json({ ok: false, reason: 'unauthenticated' }, 401);
       return json({ ok: true, ...(await dispatch(keys)) });
-    }
-    if (body.mode === 'daily') {
-      if (!bearer || !equal(bearer, config.cronToken)) return json({ ok: false, reason: 'unauthenticated' }, 401);
-      if (quietHour(now)) return json({ ok: true, sent: 0, failed: 0, skipped: 0, gone: 0, reason: 'quiet' });
-      const service = env('SUPABASE_SERVICE_ROLE_KEY');
-      // r4 원칙 2 (Codex r3 새 위험 3): 404 means 20261207120000 is not applied — send nothing (no 11/23 claim fallback).
-      const enabled = await post('flowme_tu_alarm_enabled_v1', {}, service, service);
-      if (enabled.status === 404) return json({ ok: false, reason: 'not-installed' }, 503);
-      if (enabled.status !== 200) throw new Error('alarm state ' + enabled.status);
-      if (enabled.data === true) return json({ ok: true, sent: 0, failed: 0, skipped: 0, gone: 0, reason: 'scheduled' });
-      // Rows already queued this morning are sent even when an enqueue fails; rows left at the end are reported (503).
-      const result = await dailyLoop({
-        enqueue: () => post('flowme_tu_alarm_legacy_enqueue_v1', { today: day }, service, service)
-          .then(res => res.status === 200 && res.data && typeof (res.data as DailyState).left === 'number' ? res.data as DailyState : null),
-        dispatch: budgetMs => dispatch(keys, budgetMs),
-        now: () => Date.now(),
-        sleep: ms => new Promise(wake => setTimeout(wake, ms)),
-      }, Date.parse(day + 'T08:05:00+09:00'));
-      return json(result, result.ok ? 200 : 503);
     }
     if (body.mode === 'device-test' || body.mode === 'test') {
       if (!bearer) return json({ ok: false, reason: 'unauthenticated' }, 401);
@@ -120,16 +95,8 @@ Deno.serve(async (request: Request) => {
       const anon = env('SUPABASE_ANON_KEY'), service = env('SUPABASE_SERVICE_ROLE_KEY');
       const device = await post('flowme_tu_alarm_device_v1', { action: 'test', sub: { endpoint } }, bearer, anon);
       if (device.status === 401 || device.status === 403) return json({ ok: false, reason: 'unauthenticated' }, 401);
-      if (device.status === 404) {
-        // Before 20261207120000: the 11/23 test RPC, filtered to this one device. A 404/410 deletes nothing (r3 규칙 6).
-        const reply = await rpc('flowme_tu_push_test_v1', { day }, bearer, anon) as { ok: boolean; reason?: string; row?: { subs: PushSubscriptionKeys[] } };
-        if (!reply?.ok || !reply.row) return json({ ok: false, reason: reply?.reason ?? 'unavailable' }, reply?.reason === 'unauthenticated' ? 401 : 400);
-        const subs = reply.row.subs.filter(sub => sub.endpoint === endpoint);
-        if (!subs.length) return json({ ok: false, reason: 'no-subscription' }, 400);
-        const result = await sendPush(subs[0], testMessage(requestId, Date.now() + 60_000), keys, fetch, { ttl: 60, urgency: 'high', timeoutMs: 8000 });
-        const sent = result.status >= 200 && result.status < 300 ? 1 : 0;
-        return json({ ok: sent > 0, sent, failed: 1 - sent, skipped: 0, gone: result.gone ? 1 : 0, reason: sent ? undefined : 'not-delivered' });
-      }
+      // r5 원칙 1: 20261207120000 not applied — send nothing (no 11/23 test fallback).
+      if (device.status === 404) return json({ ok: false, reason: 'not-installed' }, 503);
       const reply = device.data as { ok?: boolean; reason?: string; owner?: string; device?: string; version?: string; sub?: PushSubscriptionKeys } | null;
       if (device.status !== 200 || !reply?.ok || !reply.sub) return json({ ok: false, reason: reply?.reason ?? 'unavailable' }, reply?.reason === 'unauthenticated' ? 401 : 400);
       const result = await sendPush(reply.sub, testMessage(requestId, Date.now() + 60_000), keys, fetch, { ttl: 60, urgency: 'high', timeoutMs: 8000 });

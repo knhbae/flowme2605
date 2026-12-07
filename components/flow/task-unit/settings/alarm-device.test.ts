@@ -83,3 +83,24 @@ test('P1-1/P1-9: with no subscription, state asks without an endpoint and off is
   assert.equal(s.calls.length, 1, 'no endpoint-less remove');
   assert.deepEqual(unsubscribed, []);
 });
+
+test('r5 원칙 5 (Codex r4 P1-11): 껐어요 only when the server says off and the browser unsubscribed', async () => {
+  const key = (n: number) => new Uint8Array(n).fill(0xfb).buffer;
+  let drops = true;
+  getRegistration = async () => ({ pushManager: { getSubscription: async () => ({ endpoint: 'https://push.example/a', getKey: (k: string) => key(k === 'auth' ? 16 : 65),
+    unsubscribe: async () => { unsubscribed.push('https://push.example/a'); if (!drops) throw new Error('fail'); return true; } }) } });
+  const signal = new AbortController().signal;
+  store.set(deviceNoteKey(owner), 'timed');
+  // The server kept the row (other keys on the same endpoint): on:true is not off.
+  assert.equal(await turnOff(server({ on: true, publicKey: 'k', live: true }).call, signal, owner), false);
+  assert.deepEqual(unsubscribed, [], 'nothing dropped while the server still sends here');
+  // A refusal is not off either.
+  assert.equal(await turnOff(async () => ({ ok: false, reason: 'not-ready' }), signal, owner), false);
+  // The server said off but the browser could not unsubscribe.
+  drops = false;
+  assert.equal(await turnOff(server({ on: false, publicKey: 'k', live: true }).call, signal, owner), false);
+  assert.equal(store.get(deviceNoteKey(owner)), 'timed', "this device's note stays until it is really off");
+  drops = true;
+  assert.equal(await turnOff(server({ on: false, publicKey: 'k', live: true }).call, signal, owner), true);
+  assert.equal(store.has(deviceNoteKey(owner)), false);
+});

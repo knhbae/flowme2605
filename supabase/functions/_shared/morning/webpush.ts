@@ -139,7 +139,7 @@ export type DispatchPort = {
   now(): number;
 };
 /** Results that never reached the push service (r4 원칙 2): the row went back to the queue or was not ours to send. */
-const NOT_SENT = new Set(['unsent', 'skipped', 'error']);
+const NOT_SENT = new Set(['unsent', 'skipped', 'error', 'unsent-unrecorded', 'skipped-unrecorded']);
 /**
  * One dispatch call (r3 규칙 5): take 16 rows and send them all at once; take again while less than budgetMs has passed.
  * At 7.6 s a send that is two rounds, 32 rows in about 16 s. r3 규칙 3: a take whose reply was lost is asked again with the
@@ -171,7 +171,8 @@ export type LedgerPort = {
   prepare(token: string): Promise<PreparedRow | null>;
   /** flowme_tu_alarm_sending_v1: true only when the row is now marked as being sent (the last step before the service). */
   sending(token: string): Promise<boolean>;
-  finish(token: string, outcome: LedgerOutcome): Promise<unknown>;
+  /** flowme_tu_alarm_finish_v1: true only when the ledger recorded the outcome. */
+  finish(token: string, outcome: LedgerOutcome): Promise<boolean>;
   /** The message the worker shows (summary.ts ledgerMessage); null: nothing to say. */
   message(row: PreparedRow): { kind: string } | null;
   build(sub: PushSubscriptionKeys, message: unknown, options: SendOptions): Promise<PushRequest>;
@@ -180,14 +181,18 @@ export type LedgerPort = {
 };
 /**
  * One ledger row (r4 원칙 2: a row is sent only when the push service took it). prepare re-checks everything and hands
- * out the keys; the request is encrypted and signed; sending marks the row; then the service is called once. Anything
- * that fails before the mark (no answer from prepare, our keys, the mark's answer lost, the Edge stopping) leaves the
- * row to go out again: 'unsent' puts it back at once, and a row whose Edge stopped comes back when its 20 s lease ends.
- * Only a subscription that can never work (outside the push services, broken keys) closes as failed. After the mark
- * nothing is sent twice; 03 records the day as sent (last_sent_on) only for 'accepted'.
+ * out the keys; the request is encrypted and signed; sending checks once more and marks the row; then the service is
+ * called once. Anything that fails before the mark (no answer from prepare, our keys, the mark's answer lost, the Edge
+ * stopping) leaves the row to go out again: 'unsent' puts it back at once, and a row whose Edge stopped comes back when
+ * its 20 s lease ends. Only a subscription that can never work (outside the push services, broken keys) closes as failed.
+ * r5 원칙 3 (Codex r4 P1-6, P1-7): sending answers false when the task, its notify_off, the account settings or the
+ * subscription changed since prepare; 03 has already closed that row, so nothing is sent and nothing is finished
+ * ('skipped'). A POST whose result is unknown is never sent again. What the push service did and whether the ledger
+ * recorded it are counted apart: an outcome the ledger did not take is reported as '<outcome>-unrecorded'.
  */
 export async function ledgerSend(token: string, port: LedgerPort): Promise<string> {
-  const finish = (outcome: LedgerOutcome, shown: string = outcome) => port.finish(token, outcome).then(() => shown, () => shown === 'accepted' ? 'accepted' : 'unrecorded');
+  const finish = (outcome: LedgerOutcome, shown: string = outcome) =>
+    port.finish(token, outcome).then(ok => ok === true ? shown : shown + '-unrecorded', () => shown + '-unrecorded');
   const prepared = await port.prepare(token).catch(() => null);
   if (!prepared || !prepared.sub) return finish('unsent', 'skipped');
   const message = port.message(prepared);
@@ -200,40 +205,12 @@ export async function ledgerSend(token: string, port: LedgerPort): Promise<strin
   } catch (e) {
     return finish(e instanceof PushNotSent && e.permanent ? 'failed' : 'unsent');
   }
-  if (!(await port.sending(token).catch(() => false) === true)) return finish('unsent');
+  let marked: boolean;
+  try { marked = await port.sending(token) === true; }
+  catch { return finish('unsent'); } // the mark's answer was lost: nothing was sent, put it back
+  if (!marked) return 'skipped';
   let result: PushResult;
   try { result = await port.post(request); }
   catch { return finish('unknown'); } // it may have reached the service: never sent again
   return finish(pushOutcome(result.status, result.retryAfter, port.now(), expires));
-}
-
-/** The 08:00 daily call: no new round after this long (the 11/23 cron's pg_net waits 60 s; a round can take 12 s more). */
-export const DAILY_LIMIT_MS = 40_000;
-export type DailyState = { added: number; left: number; waitMs: number };
-export type DailyPort = {
-  /** flowme_tu_alarm_legacy_enqueue_v1: queue today's 08:00 devices (08:00–08:05, once), put never-tried rows back, count what is left. */
-  enqueue(): Promise<DailyState | null>;
-  dispatch(budgetMs: number): Promise<Record<string, number>>;
-  now(): number;
-  sleep(ms: number): Promise<void>;
-};
-/**
- * r4 원칙 2 (Codex r3 P0-2): the daily call sends again while rows are left — a lost reply, a lease to wait out, a 429 —
- * until none is left, 08:05 (cutoff) or its own limit. Rows left at the end make the answer not ok (503 with left), so a
- * morning that did not go out is never reported as sent. A failed enqueue still sends what is already queued.
- */
-export async function dailyLoop(port: DailyPort, cutoff: number, limitMs = DAILY_LIMIT_MS): Promise<Record<string, number | boolean>> {
-  const stop = Math.min(port.now() + limitMs, cutoff), counts: Record<string, number> = {};
-  let state = await port.enqueue().catch(() => null);
-  while (port.now() < stop && !(state && state.left === 0)) {
-    const round = await port.dispatch(Math.min(DISPATCH_BUDGET_MS, stop - port.now()));
-    for (const [key, n] of Object.entries(round)) counts[key] = (counts[key] ?? 0) + n;
-    state = await port.enqueue().catch(() => null);
-    if (state && state.left === 0) break;
-    const wait = Math.min(state ? Math.max(state.waitMs, 1_000) : 2_000, stop - port.now());
-    if (wait > 0) await port.sleep(wait);
-  }
-  // Not ok unless the last count came back and nothing is left (queued, leased or being sent without an answer).
-  const left = state ? state.left : -1;
-  return { ok: left === 0, left, ...counts };
 }

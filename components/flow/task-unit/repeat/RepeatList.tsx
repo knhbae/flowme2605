@@ -15,6 +15,7 @@ import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
 import { openOverdue, openRepeatDetail, usePreview, v4Part } from '../today/preview-context';
 import { folderRepeatUsable } from '../../../../lib/flow/task-unit/compute/repeat-v12';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 // repeat-edit v1.1 (preview accounts only): loaded lazily from the shared v4-parts chunk.
 const RepeatRowV4 = v4Part('RepeatRowV4');
@@ -51,7 +52,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
   }
   function open(kind:Edit){
     setEdit(kind);setError('');setScope(null);
-    if(kind==='title'){titleBase.current=occurrence?.seq??0;setValue(view.title);}
+    if(kind==='title'){titleBase.current=seenSeq(occurrence);setValue(view.title);}
     if(kind==='time')setValue(view.time?.slice(0,5)??'');
     if(kind==='date')setValue(day);
     if(kind==='progress')setValue(String(view.percent));

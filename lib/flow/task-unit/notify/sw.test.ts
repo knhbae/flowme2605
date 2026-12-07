@@ -134,7 +134,9 @@ test('tapping with FlowMe open: the window is asked to go there itself (its answ
   w.clients.list.push({ url: 'https://alpha.example/alpha', focus: async () => undefined, navigate: async (u: string) => { w.navigated.push(u); },
     postMessage: (m, ports) => { posted.push(m); ports[0].postMessage(true); } });
   await w.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
-  assert.equal(JSON.stringify(posted), JSON.stringify([{ type: 'flowme-open', url: timedUrl }]));
+  const [sent] = posted as { type: string; url: string; until: number }[];
+  assert.deepEqual([posted.length, sent.type, sent.url, typeof sent.until], [1, 'flowme-open', timedUrl, 'number']);
+  assert.ok(sent.until > Date.now() && sent.until <= Date.now() + 1500, 'r5 (Codex r4 P2-19): until = when the worker stops waiting for this window');
   assert.deepEqual([w.navigated, w.opened], [[], []]);
   // r3 (Codex r2 P2-7): a window that does not answer (/alpha/old, a tab without the listener) is never moved, even when it
   // could be; a new window opens. The next window that answers is used.
