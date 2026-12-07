@@ -272,6 +272,112 @@ test('fix3: due 12/9 lost to another device (kept-other), then 12/10 saved — �
   });
 });
 
+// fix4 (Codex fix3 closure P0, upgrade.json): an update opens history a build before fix3 kept. next14d (live, 8a5e4432) and
+// fix2 store an entry as {ops, firstOpId, edit?, move?, moves?, s3?, progress?, resolutions?, ongoing?}: no sources, and a
+// block.put without base; a queued command has no takesBack. Such an entry is not undoable; what was queued goes as it was.
+const NEXT14D_INVERSE = new Set(['ops', 'firstOpId', 'edit', 'move', 'moves', 's3', 'progress', 'resolutions', 'ongoing']);
+for (const scenario of ['block', 'due'] as const) test(`fix4 (upgrade.json, ${scenario}): history from before fix3 is not undone over another device's change`, async () => {
+  let clock = START, online = true, afterDone = false;
+  const backend = new TuMemoryBackend([OWNER], () => clock), database = memoryDatabase({ durable: true }), storage = new Map<string, string>();
+  const device = newDeviceId();
+  const peer = (ops: TuOp[]) => backend.handle(OWNER, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0,
+    batchId: newBatchId(), deviceId: device, commands: [{ cmdId: newCmdId(), ops }] } });
+  let block = '';
+  const open = () => createTuStore({
+    owner: OWNER, database, autoSync: false, tabs: {}, now: () => clock, timeBlocksWrite: true, wait: async () => {},
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => {
+      if (!online) throw new TypeError('offline');
+      const reply = backend.handle(OWNER, req);
+      // Right after the finish lands, the other device moves the block (upgrade.cjs).
+      if (afterDone && req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(op => op.kind === 'task.set' && op.group === 'done'))) {
+        afterDone = false; clock += 1000;
+        peer([{ kind: 'block.put', id: block, opId: newOpId(), at: clock, target: 'task', targetId: id, day: L, start: 900, minutes: 75 } as TuOp]);
+      }
+      return reply;
+    },
+  });
+  const id = newTaskId();
+  let store = await open();
+  let target: { firstOpId: string };
+  try {
+    await store.putTask(id, { title: '보고', do_unit: 'day', do_date: L, do_time: null, sort_key: 'J', folder_id: null, parent_id: null } as never);
+    await store.flush();
+    online = false;
+    if (scenario === 'block') {
+      block = newTimeBlockId();
+      online = true;
+      await store.commitOps(placeBlockOps({ id }, block, TOMORROW, 1140, 45, { writeBlocks: true, now: START }));
+      await store.flush();
+      online = false;
+      await store.setDone(id, true, L);
+      afterDone = true;
+    } else {
+      await store.commitOps([{ kind: 'task.set', group: 'due', id, opId: newOpId(), at: clock, base: store.getTask(id)!.seq, value: { due_date: '2026-12-09' } } as TuOp]);
+      clock += 5000;
+      peer([{ kind: 'task.set', group: 'due', id, opId: newOpId(), at: clock, base: 1, value: { due_date: '2026-12-11' } } as TuOp]);
+    }
+    target = { firstOpId: store.peekUndo!()!.firstOpId! };
+  } finally { store.close(); }
+  // As the old build left it on disk.
+  await database.change('meta', s => {
+    s.meta.undo = s.meta.undo.map(({ sources: _sources, ...e }) => ({ ...e,
+      ops: e.ops.map(op => op.kind === 'block.put' ? (({ base: _base, ...rest }) => rest)(op) as TuOp : op) }));
+    for (const [key, q] of s.outbox) { const { takesBack: _back, ...rest } = q; s.outbox.set(key, rest); }
+  });
+  const disk = await database.read();
+  assert.ok(disk.meta.undo.length && disk.meta.undo.every(e => Object.keys(e).every(k => NEXT14D_INVERSE.has(k))), 'the next14d shape');
+  clock += 60_000;
+  online = true;
+  store = await open();
+  try {
+    assert.equal(store.canUndoCommand(target), false, 'not undoable after the update');
+    assert.equal(store.peekUndo!(), null);
+    await settle(store);
+    await store.undo();
+    await settle(store);
+    const task = backend.inspectBackup(OWNER).rows.tasks.find(t => t.id === id)!;
+    if (scenario === 'block') {
+      assert.equal(task.status, 'done', 'the queued finish went as it was');
+      assert.deepEqual(serverBlocks(backend).filter(b => !b.deleted_at).map(b => [b.day, b.start_min, b.minutes]), [[L, 900, 75]], 'the moved block stays');
+    } else assert.equal(task.due_date, '2026-12-11', 'the other device\'s due stays');
+    assert.deepEqual(store.getHeld(), []);
+  } finally { store.close(); }
+});
+
+// fix4 (Codex fix3 closure P1, reply17): a goal reached offline and taken back at once. The other device moves the block, so
+// the restore is kept-other; in the same command the 끝냄 취소 (record.put undoOf) still lands: a block op's kept-other is no
+// failure. Another kept-other or a conflict still refuses the whole command (undo-group.test fix1 P1-1).
+test('fix4 (reply17): a goal reached offline and taken back — 끝냄 취소 lands beside a restore the server kept', async () => {
+  let move: (() => void) | null = null;
+  await withStore(async ({ store, backend, requests, peer, net, tick }) => {
+    const { id, block } = await taskWithBlock(store);
+    await store.commitOps([{ kind: 'task.set', group: 'extra', id, opId: newOpId(), at: START, base: store.getTask(id)!.seq,
+      value: { own_values: { goal: { target: 3, unit: '쪽' } } } } as TuOp]);
+    await store.flush();
+    move = () => { move = null; peer([{ kind: 'block.put', id: block, opId: newOpId(), at: START + 30_000, target: 'task', targetId: id, day: L, start: 900, minutes: 75 } as TuOp]); };
+    net(false);
+    const res = taskFinishOps(store.getTask(id)!, store.getDayRecords(id), L);
+    assert.ok(res.ops.some(op => op.kind === 'record.put'), 'the ring (the commit adds the emptying)');
+    await store.commitOps(res.ops);
+    await store.undo();
+    await store.flush().catch(() => {});
+    tick(30_000);
+    net(true);
+    const from = requests.length;
+    await settle(store);
+    assert.deepEqual(sentBatches(requests, from).slice(1, 2), [[['block.delete+base'], ['block.put+base', 'record.put']]], 'the restore and the 끝냄 취소 went as one command');
+    const task = backend.inspectBackup(OWNER).rows.tasks.find(t => t.id === id)!;
+    assert.equal(task.status, 'open', 'the finish is taken back on the server');
+    assert.notEqual(task.percent, 100);
+    assert.deepEqual(serverBlocks(backend).filter(b => !b.deleted_at).map(b => [b.day, b.start_min, b.minutes]), [[L, 900, 75]], 'the other device\'s block stays');
+    assert.deepEqual(store.getHeld(), [], 'nothing held (no 저장 못 함)');
+    assert.equal(store.getSyncNotice(), null);
+    assert.equal(store.getTask(id)!.status, 'open');
+  }, { after: req => { if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(op => op.kind === 'record.put' && !op.undoOf))) move?.(); } });
+});
+
 test('fix1 P1-3 (reply61): a goal reached through the ring (record.put end=full) empties the time ahead, as the notice says', async () => {
   await withStore(async ({ store, backend }) => {
     const { id, block } = await taskWithBlock(store);

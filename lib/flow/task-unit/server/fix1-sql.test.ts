@@ -14,7 +14,7 @@ const md5 = (s: string) => createHash('md5').update(s).digest('hex');
 const NAME = '20261208120000_flowme_tu_fix1_v1';
 const PIN = {
   tu_time_block_op_v1: { base: '187d1769e40eb8b2d82b1b60342dbe05', after: '0b63df1f43d6e8e0f8fbc67cdd440fda', from: 'migrations/20261202110000_flowme_tu_time_blocks_v1.sql' },
-  tu_apply_v1: { base: 'cb2fe1b028064d343dfa982f2040fd77', after: 'b830aa78e07e2c5a61c247324192c5bf', from: 'migrations/20261204100000_flowme_tu_batch_v14.sql' },
+  tu_apply_v1: { base: 'cb2fe1b028064d343dfa982f2040fd77', after: '0c4c509d832a90e1a5d1a45e20d64fbf', from: 'migrations/20261204100000_flowme_tu_batch_v14.sql' },
 } as const;
 const fns = (sql: string) => new Map([...sql.matchAll(/create\s+(?:or\s+replace\s+)?function\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*returns[\s\S]*?\bas\s+(\$[a-z_]*\$)([\s\S]*?)\2\s*;/gi)]
   .map(m => [m[1], { stmt: m[0], body: m[3] }] as const));
@@ -50,13 +50,20 @@ test('20261208120000: only the intended lines change; guard, after-check, exact 
   assert.match(block, /if op \? 'base' and not \(had_prior and prior\.deleted_at is not null and prior\.day=\(op->'base'->>'day'\)::date/, 'a restore needs the deleted block in its slot');
   assert.match(block, /tu_keys_internal_v1\(op->'base',array\['day','start','minutes'\]\)/);
   assert.doesNotMatch(block, /"reason"/, 'kept-other carries no reason (wire: a reason only with rejected)');
-  // tu_apply_v1: one more term in phase3_compound.
+  // tu_apply_v1: one more term in phase3_compound; fix4: a block op's kept-other does not refuse the command.
   const apply = mine.get('tu_apply_v1')!.body, applyPrior = fns(read(PIN.tu_apply_v1.from)).get('tu_apply_v1')!.body;
+  const blockKept = `        -- 20261208120000 (fix4): a block op's kept-other is no failure (the block stays, quietly), so it never refuses the rest.
+        if phase3_compound and (result_name='conflict' or result_name='kept-other' and op->>'kind' not like 'block.%') then
+          raise exception using errcode='TU001',message='exists';
+        end if;
+`;
+  assert.ok(apply.includes(blockKept), 'apply: kept-other of a block op passes');
   assert.equal(apply.replace(`)
       -- 20261208120000 (fix1 P1-1): one 되돌리기 of several changes (store undoGroup) lands whole or not at all.
       or exists(select 1 from jsonb_array_elements(command->'ops') q where q ? 'undoOf' and q->>'kind'<>'task.move'));
 `, `));
-`), applyPrior, 'apply: the undoOf term is the only change');
+`).replace(blockKept, `        if phase3_compound and result_name in ('kept-other','conflict') then raise exception using errcode='TU001',message='exists'; end if;
+`), applyPrior, 'apply: the undoOf term and the block kept-other check are the only changes');
   for (const sql of [up, down]) {
     assert.match(sql, /revoke all on function flowme_private\.tu_time_block_op_v1\(jsonb,jsonb\) from public,anon,authenticated,service_role;/);
     const outside = sql.replace(/\$(\w*)\$[\s\S]*?\$\1\$/g, '').replace(/--[^\n]*/g, '');

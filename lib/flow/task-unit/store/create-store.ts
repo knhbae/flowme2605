@@ -138,6 +138,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     organizeHeldNotes(s);
     // 저장 믿음 (12/1, Codex r2): a refusal held before this rule leaves the undo history too.
     for(const h of s.held.values())if(!h.previousEpoch)forgetRejectedUndo(s,h);
+    // fix4 (Codex fix3 closure P0, upgrade.json): history kept by a build before fix3 (next14d, fix2) has no sources, so
+    // keepOthers cannot take out the op that would undo what the server kept for another device. It is not undoable: it
+    // leaves the history here. Commands already queued go as they are.
+    s.meta.undo=s.meta.undo.filter(e=>!!e.sources);
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
     dayDrafts=new DayMemoDrafts(options.owner,s.meta.deviceId,storage,
       Array.from(s.rows.values()).flatMap(r=>r.kind==='dayMemo'?[r.id]:[]));

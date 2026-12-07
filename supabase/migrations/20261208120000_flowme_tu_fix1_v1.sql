@@ -9,7 +9,10 @@
 --   tu_apply_v1         P1-1: a command of two or more ops where one holds undoOf (one 되돌리기 of several changes, store
 --       undoGroup) is all or nothing, like a phase-3 command: one kept-other or conflict rejects the whole command ('exists').
 --       A 날짜 되돌리기 (task.move with undoOf) keeps its rule: a lost one is a 'when' conflict card beside the rest.
---       The only change is the phase3_compound expression. Mirrors server/memory-backend.ts.
+--       fix4: a block op's kept-other is no failure in such a command (the block stays, quietly); the rest applies. So a
+--       goal's 끝냄 취소 lands beside a restore that was not this device's to make. Every other kept-other or conflict
+--       still refuses the whole command. Changed: the phase3_compound expression and that check. Mirrors
+--       server/memory-backend.ts.
 -- Order: this goes out before the app that sends base (an app from before this sends none). An app with base that still
 -- meets a server without this gets 'shape' for the whole command (nothing changes) and sends no block op again: the block
 -- stays (fix2/fix3, store/outbox.ts settleBlockAnswer; no emptying or restore is ever sent without base).
@@ -17,7 +20,7 @@
 -- 다시 생성 (run this generator again on the combined migrations; the md5s below then change).
 -- md5 of prosrc (\r removed): base → after
 --   tu_time_block_op_v1(jsonb,jsonb)   base 187d1769e40eb8b2d82b1b60342dbe05 (20261202110000_flowme_tu_time_blocks_v1.sql)  →  0b63df1f43d6e8e0f8fbc67cdd440fda
---   tu_apply_v1(text,text)             base cb2fe1b028064d343dfa982f2040fd77 (20261204100000_flowme_tu_batch_v14.sql)  →  b830aa78e07e2c5a61c247324192c5bf
+--   tu_apply_v1(text,text)             base cb2fe1b028064d343dfa982f2040fd77 (20261204100000_flowme_tu_batch_v14.sql)  →  0c4c509d832a90e1a5d1a45e20d64fbf
 -- Rollback: supabase/rollback/20261208120000_flowme_tu_fix1_v1.sql (both base bodies; no row depends on either).
 begin;
 set local search_path=pg_catalog;
@@ -27,7 +30,7 @@ declare r record; got text;
 begin
   for r in select * from (values
       ('tu_time_block_op_v1(jsonb,jsonb)','187d1769e40eb8b2d82b1b60342dbe05','0b63df1f43d6e8e0f8fbc67cdd440fda'),
-      ('tu_apply_v1(text,text)','cb2fe1b028064d343dfa982f2040fd77','b830aa78e07e2c5a61c247324192c5bf')
+      ('tu_apply_v1(text,text)','cb2fe1b028064d343dfa982f2040fd77','0c4c509d832a90e1a5d1a45e20d64fbf')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
     if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
@@ -249,7 +252,10 @@ begin
             values (actor,op->>'opId',command->>'cmdId',batch->>'batchId',account.epoch,current_seq,batch->>'deviceId',
               op->>'kind',op->>'id',op,result_name,effect_value,pg_catalog.to_timestamp((op->'at')::double precision / 1000));
         end if;
-        if phase3_compound and result_name in ('kept-other','conflict') then raise exception using errcode='TU001',message='exists'; end if;
+        -- 20261208120000 (fix4): a block op's kept-other is no failure (the block stays, quietly), so it never refuses the rest.
+        if phase3_compound and (result_name='conflict' or result_name='kept-other' and op->>'kind' not like 'block.%') then
+          raise exception using errcode='TU001',message='exists';
+        end if;
         command_results := command_results || pg_catalog.jsonb_build_array(pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
           'opId',op->>'opId','result',result_name,'reason',effect_value->>'reason','conflictId',effect_value->>'conflictId')));
       end loop;
@@ -293,7 +299,7 @@ begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_time_block_op_v1(jsonb,jsonb)');
   if got is distinct from '0b63df1f43d6e8e0f8fbc67cdd440fda' then raise exception 'BODY_DRIFT tu_time_block_op_v1 got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
-  if got is distinct from 'b830aa78e07e2c5a61c247324192c5bf' then raise exception 'BODY_DRIFT tu_apply_v1 got %',got; end if;
+  if got is distinct from '0c4c509d832a90e1a5d1a45e20d64fbf' then raise exception 'BODY_DRIFT tu_apply_v1 got %',got; end if;
 end;
 $after$;
 commit;

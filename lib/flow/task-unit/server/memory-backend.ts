@@ -353,7 +353,9 @@ export class TuMemoryBackend {
           reason = answer.reason ?? 'internal';
           break;
         }
-        if(compound && (answer.result==='kept-other'||answer.result==='conflict')){reason='exists';break;}
+        // fix4 (Codex fix3 closure P1, reply17): a block op's kept-other is no failure (the block stays, quietly: fix1/fix3), so
+        // it never refuses the rest of a command (a goal's 끝냄 취소 beside a restore that was not this device's to make).
+        if(compound && (answer.result==='conflict'||answer.result==='kept-other' && !op.kind.startsWith('block.'))){reason='exists';break;}
         answers.push(answer);
       }
       if (reason) {

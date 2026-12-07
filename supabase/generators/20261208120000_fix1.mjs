@@ -81,12 +81,18 @@ const edits = {
       return '{"result":"kept-other"}'::jsonb;
     end if;
 `, 'delete base')),
-  tu_apply_v1: body => replaceOnce(body,
+  tu_apply_v1: body => replaceOnce(replaceOnce(body,
     `        where q->>'kind' like 'task.%' and t.own_values ?| array['base','due_base','milestone']));
 `, `        where q->>'kind' like 'task.%' and t.own_values ?| array['base','due_base','milestone'])
       -- 20261208120000 (fix1 P1-1): one 되돌리기 of several changes (store undoGroup) lands whole or not at all.
       or exists(select 1 from jsonb_array_elements(command->'ops') q where q ? 'undoOf' and q->>'kind'<>'task.move'));
 `, 'apply compound'),
+    `        if phase3_compound and result_name in ('kept-other','conflict') then raise exception using errcode='TU001',message='exists'; end if;
+`, `        -- 20261208120000 (fix4): a block op's kept-other is no failure (the block stays, quietly), so it never refuses the rest.
+        if phase3_compound and (result_name='conflict' or result_name='kept-other' and op->>'kind' not like 'block.%') then
+          raise exception using errcode='TU001',message='exists';
+        end if;
+`, 'apply block kept'),
 };
 
 const out = {};
@@ -125,7 +131,10 @@ const migration = `-- fix1 (12/8 Codex QA of next-batch int): two server rules. 
 --   tu_apply_v1         P1-1: a command of two or more ops where one holds undoOf (one 되돌리기 of several changes, store
 --       undoGroup) is all or nothing, like a phase-3 command: one kept-other or conflict rejects the whole command ('exists').
 --       A 날짜 되돌리기 (task.move with undoOf) keeps its rule: a lost one is a 'when' conflict card beside the rest.
---       The only change is the phase3_compound expression. Mirrors server/memory-backend.ts.
+--       fix4: a block op's kept-other is no failure in such a command (the block stays, quietly); the rest applies. So a
+--       goal's 끝냄 취소 lands beside a restore that was not this device's to make. Every other kept-other or conflict
+--       still refuses the whole command. Changed: the phase3_compound expression and that check. Mirrors
+--       server/memory-backend.ts.
 -- Order: this goes out before the app that sends base (an app from before this sends none). An app with base that still
 -- meets a server without this gets 'shape' for the whole command (nothing changes) and sends no block op again: the block
 -- stays (fix2/fix3, store/outbox.ts settleBlockAnswer; no emptying or restore is ever sent without base).

@@ -6,7 +6,7 @@ declare r record; got text;
 begin
   for r in select * from (values
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda'),
-      ('tu_apply_v1(text,text)','b830aa78e07e2c5a61c247324192c5bf')
+      ('tu_apply_v1(text,text)','0c4c509d832a90e1a5d1a45e20d64fbf')
     ) v(signature,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
     if got is distinct from r.applied_md5 then
