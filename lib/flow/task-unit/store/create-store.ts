@@ -327,8 +327,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(!writable())throw new Error('read-only');
       }
       const more=seriesRule?seriesRule(planned,{series:memory.getAnchorSeries(),getTask:memory.getTask,
-        getRepeat:id=>memory.getRepeats().find(r=>r.id===id),hasRecords:id=>memory.getOccurrences().some(o=>o.repeat_id===id&&!o.deleted_at)||
-          [...memory.getRecordNotes(),...memory.getTimeBlocks()].some(r=>r.target_type==='repeat'&&r.target_id===id&&!r.deleted_at)},today,now()):[];
+        getRepeat:id=>memory.getRepeats().find(r=>r.id===id),lastRecord:id=>[...memory.getOccurrences().filter(o=>o.repeat_id===id),
+          ...[...memory.getRecordNotes(),...memory.getTimeBlocks()].filter(r=>r.target_type==='repeat'&&r.target_id===id)]
+          .reduce<string|null>((m,r)=>!r.deleted_at&&(!m||r.day>m)?r.day:m,null)},today,now()):[];
       if(more.length)planned=[...planned,...more];
     }
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).

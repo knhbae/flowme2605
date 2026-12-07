@@ -74,19 +74,27 @@ export type SeriesRuleData = {
   getTask(id: string): Pick<TuTask, 'title' | 'deleted_at'> | undefined;
   series: readonly TuAnchorSeries[];
   getRepeat(id: string): TuRepeat | undefined;
-  /** A live round row, record note or time block on this repeat. */
-  hasRecords(repeatId: string): boolean;
+  /** The last day this repeat holds a live round row, record note or time block on; null when none. */
+  lastRecord(repeatId: string): string | null;
 };
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** The ops that take a projection away: stopped from today when it holds a record, else deleted. */
+/**
+ * Where a projection with records ends: the day after its last record, today at the earliest. Its rounds before stay
+ * (every record shows where it was made); the new projection takes over from there.
+ */
+const boundaryOf = (p: TuRepeat | undefined, data: SeriesRuleData, today: string): string => {
+  const last = p ? data.lastRecord(p.id) : null;
+  return last && addDays(last, 1) > today ? addDays(last, 1) : today;
+};
+/** The ops that take a projection away: stopped at boundaryOf when it holds a record, else deleted. */
 function dropOps(p: TuRepeat | undefined, data: SeriesRuleData, today: string, at: number): TuOp[] {
   if (!p) return [];
   const head = { id: p.id, at, opId: newOpId() };
-  if (!data.hasRecords(p.id)) return [{ ...head, kind: 'repeat.delete', base: p.seq, deleteBatch: SERIES_BATCH_PREFIX + newCmdId() }];
-  const day = p.start_date > today ? p.start_date : today;
-  if (p.ends.kind === 'until' && p.ends.date < day) return [];
+  if (data.lastRecord(p.id) === null) return [{ ...head, kind: 'repeat.delete', base: p.seq, deleteBatch: SERIES_BATCH_PREFIX + newCmdId() }];
+  const day = boundaryOf(p, data, today);
+  if (day <= p.start_date || p.ends.kind === 'until' && p.ends.date < day) return [];
   return [{ ...head, kind: 'repeat.stop', base: p.seq, day }];
 }
 const putOp = (s: TuAnchorSeries, change: Partial<TuAnchorSeriesDraft>, at: number): TuOp =>
@@ -142,7 +150,8 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
       out.push(...reproject(s, live, null, { anchor_task_id: null, ext: { ...s.ext, ...(title ? { lost_anchor: title } : {}) } }, data, today, now));
       continue;
     }
-    const at = seriesSchedule(s, dates.get(a) ?? null, today);
+    // A projection with records keeps its rounds up to its last record; the rule counts the rest from the day after.
+    const at = seriesSchedule(s, dates.get(a) ?? null, boundaryOf(live, data, today));
     if (!live && !at) continue;
     if (live && at && live.start_date === at.start_date && same(live.ends, at.ends)) continue;
     out.push(...reproject(s, live, at, {}, data, today, now));
@@ -162,5 +171,6 @@ export function seriesPickOps(s: TuAnchorSeries, day: string, data: SeriesRuleDa
   } else if (s.fixed_start && s.fixed_until) fixed_until = addDays(day, daysBetween(s.fixed_start, s.fixed_until));
   const change: Partial<TuAnchorSeriesDraft> = { anchor_task_id: null, fixed_start: day, fixed_until, until_offset: null };
   const p = s.projection_id ? data.getRepeat(s.projection_id) : undefined;
-  return reproject(s, p && !p.deleted_at ? p : undefined, seriesSchedule({ ...s, ...change } as Def, null, today), change, data, today, now);
+  const live = p && !p.deleted_at ? p : undefined;
+  return reproject(s, live, seriesSchedule({ ...s, ...change } as Def, null, boundaryOf(live, data, today)), change, data, today, now);
 }
