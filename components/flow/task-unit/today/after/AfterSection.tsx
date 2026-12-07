@@ -1,11 +1,11 @@
 'use client';
 // 이어진 일 (DETAIL-MOVE-v1.md 7행, 사용자 승인) in 자세히, with the detail rows' look (TaskDetail's head · dsec · drow).
 // 다음 할 일 v1 (12/5, mockup next-task-link-v1 ⑧): the same words as the list tails, [끊기] on every row, and
-// '→ 다음 할 일 넣기' for an open task as well as a done one:
+// '→ 끝난 뒤 할 일 잇기' (다음 묶음 A①: the ⋯ menu's name; was '다음 할 일 넣기') for an open task as well as a done one:
 //   이어진 일
 //   ← 서류 출력 다음                    [끊기]
 //   → 제출하기 · 12/8                   [끊기]
-//   [→ 다음 할 일 넣기] [앞 할 일 고르기]
+//   [→ 끝난 뒤 할 일 잇기] [앞 할 일 고르기]
 // `after` is stored on this task; the followers are found from the others (followersOf). Lazy: TaskDetail's chunk.
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { hasAfterContent, recentDoneCandidates } from '../../../../../lib/flow/task-unit/actions/next-task';
@@ -101,7 +101,7 @@ export function AfterSection({ store, task, tasks, today, readOnly, open, onOpen
       {rows}
       {(canPick || canNext) && <div className={a.acts}>
         {canNext && <button type="button" className={a.act} disabled={busy} data-v4-after-write-next=""
-          onClick={() => openNextTask(task.id)}>→ 다음 할 일 넣기</button>}
+          onClick={() => openNextTask(task.id)}>→ 끝난 뒤 할 일 잇기</button>}
         {canPick && <button type="button" className={a.act} aria-expanded={picking} disabled={busy} data-v4-after-pick=""
           onClick={() => { setPicking(!picking); setQuery(''); }}>앞 할 일 고르기</button>}
       </div>}

@@ -94,6 +94,19 @@ test('G①·G③ 화면: 맨 위 입력줄 문구, 빈 폴더 첫 줄과 붙여 
   assert.doesNotMatch(html([], folderOf('독서', { closed_on: '2026-12-01' })), /data-v14-folder-write=/);
 });
 
+test('G③ 빈 폴더 첫 줄 자동 포커스는 PC만: 폰·터치 화면에서는 키보드가 갑자기 올라오지 않게', () => {
+  const { focusFirstLineOnOpen } = req('./FolderWriteLine') as typeof import('./FolderWriteLine');
+  const win = (phone: boolean, coarse: boolean) => ({
+    matchMedia: (q: string) => ({ matches: q.includes('max-width') ? phone : q.includes('pointer: coarse') ? coarse : false }),
+  });
+  assert.equal(focusFirstLineOnOpen(win(false, false)), true, 'PC');
+  assert.equal(focusFirstLineOnOpen(win(true, true)), false, '폰');
+  assert.equal(focusFirstLineOnOpen(win(false, true)), false, '태블릿(터치)');
+  assert.equal(focusFirstLineOnOpen(win(true, false)), false, '폰 너비');
+  assert.equal(focusFirstLineOnOpen({}), false, 'matchMedia 없음');
+  assert.match(src('./FolderWriteLine.tsx'), /if \(!empty \|\| store\.readOnly \|\| !focusFirstLineOnOpen\(\)\) return;/);
+});
+
 test('G① 폰 오른쪽 아래 +와 PC + 할 일: 폴더 상세에서는 그 폴더의 맨 위 입력줄을 연다', () => {
   const today = src('../today/TuToday.tsx');
   const writeNew = today.slice(today.indexOf('function writeNew('), today.indexOf('const highlight='));

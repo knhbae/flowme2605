@@ -1,7 +1,7 @@
 'use client';
 // 폴더에서 할 일 추가 G (다음 묶음 ①, 12/8, mockup subtask-ongoing-mockup/next-batch-v2.html G①~④; first user: "폴더에서 뭔가
 // 할일을 추가하는 경험이 쉽지 않네?"): the folder page's own write line at the top of its list, '이사 준비에 할 일 쓰기' (an
-// empty folder: '독서에 첫 할 일을 써 보세요', focused, with the paste hint). It is today's write line (TuLineList, its board's
+// empty folder: '독서에 첫 할 일을 써 보세요', focused on a PC, with the paste hint). It is today's write line (TuLineList, its board's
 // chips 폴더 · 이사 준비 / 날짜 없음 / 시각) with the open folder and no date. Enter (or a paste) puts what was written first in
 // its group and the line is empty again for the next one; the phone's + (TuToday writeNew) and PC + 할 일 open this line.
 import { useEffect, useLayoutEffect, useMemo, useRef, type Dispatch, type SetStateAction } from 'react';
@@ -9,6 +9,7 @@ import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { TuLineList } from '../line/TuLineList';
+import { PHONE_QUERY } from '../phone';
 import { revealLine } from '../today/reveal';
 import { folderWritePlan } from './folder-write';
 import w from './FolderWrite.module.css';
@@ -19,6 +20,16 @@ export const freshWrite = (folder: string, after: string | null = null): FolderW
 
 // A press or focus in a sheet opened from the line (붙여 넣기 question, the line's ⋯ menu) is not leaving it.
 const inSheet = (node: EventTarget | null) => node instanceof Element && !!node.closest('[role="dialog"], [data-v4-scrim]');
+
+type Media = { matchMedia?: (query: string) => { matches: boolean } };
+/**
+ * 다음 묶음 통합 (12/8): an empty folder's first line takes focus by itself on a PC only. On a phone (the phone width) or a
+ * touch screen (a coarse main pointer, as a tablet) the on-screen keyboard would jump up the moment the folder opens.
+ */
+export function focusFirstLineOnOpen(win: Media | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+  if (typeof win?.matchMedia !== 'function') return false;
+  try { return !win.matchMedia(PHONE_QUERY).matches && !win.matchMedia('(pointer: coarse)').matches; } catch { return false; }
+}
 
 export function FolderWriteLine({ store, folder, rows, empty, write, setWrite, onMenu }: {
   store: TuStore; folder: TuFolder;
@@ -80,9 +91,9 @@ export function FolderWriteLine({ store, folder, rows, empty, write, setWrite, o
     const field = box.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(write.id) + '"]');
     if (field) { field.focus({ preventScroll: true }); revealLine(field); }
   }, [write.id]);
-  // G③ an empty folder opens with its first line ready (unless something else has focus).
+  // G③ an empty folder opens with its first line ready (unless something else has focus) — on a PC only.
   useLayoutEffect(() => {
-    if (!empty || store.readOnly) return;
+    if (!empty || store.readOnly || !focusFirstLineOnOpen()) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
     box.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]')?.focus({ preventScroll: true });
