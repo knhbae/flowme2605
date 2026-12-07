@@ -213,9 +213,27 @@ const needsCreated = (ops: readonly TuOp[], created: ReadonlySet<string>) =>
  * waits any more: 02 stays on the server once applied, so every build sends it as it is.) A command's cells are its round
  * or the settings and, for an undo, the op it undoes; a waiting command holds its cells and its own op ids.
  */
-const orderCells = (ops: readonly TuOp[]) => ops.flatMap(op =>
-  [op.kind === 'occ.put' ? 'occ:' + op.id + ':' + op.day : op.kind === 'settings.set' && 'settings', (op as { undoOf?: string }).undoOf]
-    .filter(Boolean) as string[]);
+const orderCells = (ops: readonly TuOp[], undone: (opId: string) => readonly string[] = () => []) => ops.flatMap(op => {
+  const undoOf = (op as { undoOf?: string }).undoOf;
+  return [op.kind === 'occ.put' ? 'occ:' + op.id + ':' + op.day : op.kind === 'settings.set' && 'settings', undoOf,
+    op.kind === 'note.undo' && op.target === 'repeat' && 'occ:' + op.id + ':' + op.day, ...(undoOf ? undone(undoOf) : [])]
+    .filter(Boolean) as string[];
+});
+/**
+ * r4 원칙 3 (Codex r3 P1-4): an undo also holds the round (or the settings) of the op it undoes, so a later write to that
+ * round never passes an undo a switch holds back. note.undo names its round itself; stage3.undo's round is in this device's
+ * record of what the undone op changed (its S3 effect, kept with the undo history) or in the undone op while still queued.
+ */
+function undoneCells(s: Snapshot): (opId: string) => readonly string[] {
+  const cells = new Map<string, string[]>();
+  const effects = [...s.meta.undo, ...[...s.outbox.values()].flatMap(q => q.undoContext ? [q.undoContext] : [])];
+  for (const u of effects) for (const r of u.s3 ?? []) cells.set(r.opId, r.effect.entries.flatMap(e => {
+    const bar = e.key.lastIndexOf('|');
+    return e.kind === 'occurrence' && bar > 0 ? ['occ:' + e.key.slice(0, bar) + ':' + e.key.slice(bar + 1)] : e.kind === 'preferences' ? ['settings'] : [];
+  }));
+  for (const q of s.outbox.values()) for (const op of q.ops) if (!cells.has(op.opId)) cells.set(op.opId, orderCells([op]));
+  return opId => cells.get(opId) ?? [];
+}
 /** An incomplete server receipt may only be retried with its identical batch. */
 export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
   return batch.commands.every(({ops}) => {
@@ -308,6 +326,7 @@ export function nextBatch(
   const batchCreatedRepeats = new Set<string>();
   const waitingCreates = new Set<string>();
   const waiting = new Set<string>();
+  const undone = undoneCells(s);
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
     // The block side waits for its task side's answer; nothing queued after it goes ahead of it.
@@ -320,11 +339,11 @@ export function nextBatch(
     }
     // Leave the whole wire command intact until notes can be sent again. A command that waits keeps behind it what must
     // follow it (규칙 2): its round or the settings, and its undo.
-    const behind = orderCells(q.ops).some(cell => waiting.has(cell));
+    const cells = orderCells(q.ops, undone), behind = cells.some(cell => waiting.has(cell));
     if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing) ||
         needsCreated(q.ops, waitingCreates) || behind) {
       for (const id of createdIn(q.ops)) waitingCreates.add(id);
-      for (const cell of [...q.ops.map(op => op.opId), ...orderCells(q.ops)]) waiting.add(cell);
+      for (const cell of [...q.ops.map(op => op.opId), ...cells]) waiting.add(cell);
       continue;
     }
     let current = q;

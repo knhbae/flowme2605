@@ -230,6 +230,31 @@ test('r3 규칙 2: behind a command a switch holds back, a later command on the 
   assert.equal(s.held.size, 0);
 });
 
+test('r4 원칙 3 (Codex r3 P1-4): an undo a switch holds back keeps the round it undoes; a later write to that round waits behind it', () => {
+  const repId = newRepeatId();
+  // Already applied (so only in the undo history): the mixed note + memo command.
+  const note = { kind: 'note.put', target: 'repeat', id: repId, day: TODAY, values: { note: '메모' }, opId: newOpId(), at: CLOCK } as unknown as TuOp;
+  const memo = occ(repId, TODAY, { memo: '예전' });
+  const effect = { opId: memo.opId, effect: { id: repId, device: 'd', entries: [{ kind: 'occurrence', key: repId + '|' + TODAY, before: null, after: { seq: 2 } }] } };
+  const history = [{ ops: [note, memo], firstOpId: note.opId, s3: [effect] }];
+  const queued = (key: number, ops: TuOp[]) => [key, { key, cmdId: newCmdId(), ops, createdAt: CLOCK }] as const;
+  const snapshot = (outbox: (readonly [number, unknown])[]) => ({ rows: new Map(), held: new Map(), outbox: new Map(outbox),
+    meta: { deviceId: 'd', cursor: 0, epoch: 1, state: 'moved', undo: history, batch: null, serial: 9, generation: 0, stop: null, persisted: true, lease: null } } as never as Parameters<typeof nextBatch>[0]);
+  const undoBoth = [{ kind: 'note.undo', target: 'repeat', id: repId, day: TODAY, undoOf: note.opId, opId: newOpId(), at: CLOCK },
+    { kind: 'stage3.undo', id: repId, undoOf: memo.opId, opId: newOpId(), at: CLOCK }] as unknown as TuOp[];
+  const undoMemo = [{ kind: 'stage3.undo', id: repId, undoOf: memo.opId, opId: newOpId(), at: CLOCK } as unknown as TuOp];
+  const later = [occ(repId, TODAY, { memo: '새것' })], otherDay = [occ(repId, DAY2, { memo: '다른 날' })];
+  const waitingNote = [{ kind: 'note.put', target: 'repeat', id: repId, day: TODAY, values: { note: '또' }, opId: newOpId(), at: CLOCK } as unknown as TuOp, occ(repId, TODAY, { memo: '같이' })];
+  // [queue] → what the batch takes with the notes switch off (r3 took `later` in both rows: the undo held only op ids).
+  const table: [string, (readonly [number, unknown])[], TuOp[][]][] = [
+    ['note.undo + stage3.undo held by the notes switch, then a later memo', [queued(1, undoBoth), queued(2, later), queued(3, otherDay)], [otherDay]],
+    ['stage3.undo alone behind a held write to its round, then a later memo', [queued(1, waitingNote), queued(2, undoMemo), queued(3, later), queued(4, otherDay)], [otherDay]],
+    ['with nothing held the undo goes first, then the later memo', [queued(1, undoMemo), queued(2, later)], [undoMemo, later]],
+  ];
+  for (const [label, outbox, want] of table)
+    assert.deepEqual(nextBatch(snapshot(outbox), CLOCK, true, false, true)?.commands.map(c => c.ops) ?? [], want, label);
+});
+
 test('r3 규칙 1 (Codex r2 P0-1): a mute sent with a memo is not a record write — B saves 50; A\'s held mute+memo, then A\'s stale 5: kept-other', async () => {
   await withFixture(async ({ store, backend }) => {
     const rep = await daily(store);

@@ -6,6 +6,11 @@
 -- 되돌리기는 ALARM_ONCE_WRITE=false 빌드(화면에서 스위치만 숨김)다. 02가 쓰는 01의 판정 함수(matches·day_check·
 -- month_day·lunar)와 두 색인도 남긴다. 2부는 03 전체와 01의 tu_alarm_rounds_v1만 지운다.
 -- r3 규칙 6: 03이 강화한 11/23 tu_push_remove_v1·tu_push_drop_v1은 되돌리지 않는다(03의 열을 쓰지 않는다).
+-- r4 원칙 3 (Codex r3 P1-4): 앱 되돌리기 순서는 "스위치 OFF(이 파일 1부) → 기기 outbox 비움 확인 → 앱 되돌리기"다.
+-- 알림 앱(notify_off를 보내는 빌드) 뒤로 옛 앱(336a1276 등)으로 바로 되돌리는 것은 지원하지 않는다. 옛 앱은 기기에 남은
+-- notify_off 명령을 모양 오류로 보류하고, 옛 라우트는 이미 보낸 묶음을 invalid로 바꾼다. 되돌릴 앱은 ALARM_ONCE_WRITE=false
+-- 빌드(같은 wire를 읽고 보낼 수 있고, 화면에서 스위치만 숨김)이고, 옛 앱은 outbox가 빈 것을 확인한 뒤에만 배포한다.
+-- 다시 설치는 아래 2부 끝의 순서를 따른다(r4 원칙 9).
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
