@@ -140,6 +140,8 @@ export function RepeatRowV4({
   const memoRepeatBaseRef = useRef(series.seq);
   const timeBaseRef = useRef(0);
   const timeRepeatBaseRef = useRef(series.seq);
+  // r6 원칙 2 (Codex r5 1): the 진행률 sheet too keeps the round version it opened on.
+  const progressBaseRef = useRef(0);
 
   useLayoutEffect(() => {
     if (titleRef.current) return observeText(titleRef.current);
@@ -356,6 +358,7 @@ export function RepeatRowV4({
       return;
     }
     if (key === 'progress') {
+      progressBaseRef.current = seenSeq(occurrence);
       setProgressValue(String(view.percent));
       setModal('progress');
       return;
@@ -974,6 +977,7 @@ export function RepeatRowV4({
                     day,
                     { percent, status: percent === 100 ? 'done' : 'open', done_on: percent === 100 ? localToday() : null },
                     occurrence,
+                    progressBaseRef.current,
                   );
                   await store.commitOps([op]);
                   setModal(null);

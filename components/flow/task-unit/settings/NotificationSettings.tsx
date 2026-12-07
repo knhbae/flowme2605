@@ -22,6 +22,8 @@ export function NotificationSettings({store,owner,day,rows,overdue,close,open,pu
   const box=useRef<HTMLFormElement>(null);
   useSheetClose(close,box,{escape:false});
   const [opened]=useState<NotificationPreferences>(()=>({...store.getSettings().notifications}));
+  // r6 원칙 2 (Codex r5 2): the account version this form opened on; 저장 sends it with what changed here.
+  const [openedBase]=useState(()=>store.settingsBase?.()??0);
   const [prefs,setPrefs]=useState(opened);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const pushHere=!!(v4&&push);
@@ -32,7 +34,7 @@ export function NotificationSettings({store,owner,day,rows,overdue,close,open,pu
     try{
       const patch=Object.fromEntries((Object.keys(prefs) as (keyof NotificationPreferences)[])
         .filter(key=>prefs[key]!==opened[key]).map(key=>[key,prefs[key]]));
-      if(Object.keys(patch).length)await store.updateSettings({notifications:patch});
+      if(Object.keys(patch).length)await store.updateSettings({notifications:patch},openedBase);
       close();
     }catch{setError('알림 설정을 저장하지 못했습니다. 고른 값을 확인하고 다시 시도해 주세요.');}
     finally{setBusy(false);}

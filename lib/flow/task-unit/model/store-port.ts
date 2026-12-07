@@ -60,14 +60,19 @@ export interface TuStore {
   /** 시각 알림 r4 원칙 4 (Codex r3 P1-10): the settings as the server last answered them; a change still on the way is not laid
    * over (getSettings lays it over). Same object until it changes; subscribe covers it. Optional: test doubles may lack it. */
   getConfirmedSettings?():TuPreferences;
+  /** r6 (Codex r5 9): the task as the server last answered it (null: the server has none); a change still on its way or
+   * refused and kept here is not laid over. Read again on subscribe and subscribeStatus. Optional: test doubles may lack it. */
+  getConfirmedTask?(id:string):TuTask|null;
   getHasUnsent():boolean;
   getDayMemoDrafts():readonly TuDayMemoEdit[];
   editDayMemoDraft(id:string,body:string,base:number):void;
   saveDayMemoDraft(id:string):Promise<void>;
-  updateSettings(value:TuSettingsPatch):Promise<void>;
+  /** r6 원칙 2 (Codex r5 2): base is the account version the editor showed when it opened (settingsBase then); the store never
+   * puts the latest one in its place. */
+  updateSettings(value:TuSettingsPatch,base:number):Promise<void>;
   /** 시각 알림 r3 규칙 4 (Codex r2 P1-10): the same change, answered per command: resolves with its command id once it is on
    * this device; getCommandReceipt(id) then says what the server did with that command (a refused one is never overlaid). */
-  updateSettingsTracked?(value:TuSettingsPatch,base?:number):Promise<string>;
+  updateSettingsTracked?(value:TuSettingsPatch,base:number):Promise<string>;
   /** r5 원칙 2 (Codex r4 P1-4): the account version this device holds now. An editor that stays open reads it when it opens
    * and sends it with what it changed (updateSettingsTracked), so a change made elsewhere meanwhile is not written over. */
   settingsBase?():number;

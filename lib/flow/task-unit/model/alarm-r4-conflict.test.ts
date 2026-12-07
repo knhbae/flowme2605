@@ -238,9 +238,9 @@ test('r5 원칙 2 (Codex r4 P1-5): undoing a settings change is a new write; A\'
   };
   const morning = () => (backend.inspectBackup(OWNER).rows.preferences?.[0]?.settings.notifications as Record<string, unknown> | undefined)?.morningTime;
   try {
-    await store.updateSettingsTracked!({ notifications: { morningTime: '07:30' } });
+    await store.updateSettingsTracked!({ notifications: { morningTime: '07:30' } }, store.settingsBase!());
     await store.flush();
-    await store.updateSettingsTracked!({ notifications: { morningTime: '09:00' } });
+    await store.updateSettingsTracked!({ notifications: { morningTime: '09:00' } }, store.settingsBase!());
     await store.flush();
     const seen = store.settingsBase!();
     sent.length = 0;

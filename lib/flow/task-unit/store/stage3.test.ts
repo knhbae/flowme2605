@@ -69,7 +69,7 @@ test('day note and settings survive reopen, stale body is retained, subscribers 
   try{
     await s.putDayMemo(id,{day:date,body:'첫 원문'});assert.equal(s.getHasUnsent(),true);await s.flush();
     assert.equal(s.getHasUnsent(),false);assert.ok(events);
-    await s.updateSettings({displayName:'작성자',notifications:{leadMinutes:25}});await s.flush();
+    await s.updateSettings({displayName:'작성자',notifications:{leadMinutes:25}},s.settingsBase!());await s.flush();
     f.send([{...h('account'),kind:'settings.set',base:0,value:{notifications:{evening:false}}}]);
     await s.flush();assert.equal(s.getSettings().notifications.evening,false);assert.equal(s.getSettings().notifications.leadMinutes,25);
     s.close();s=await f.start();assert.equal(s.getSettings().displayName,'작성자');
@@ -104,7 +104,7 @@ test('account notification settings accept every valid HH:MM and reject malforme
   const f=fixture(),s=await f.start();
   const notifications={morning:true,morningTime:'08:38',timed:true,leadMinutes:37,evening:false,eveningTime:'23:59',quiet:true,quietFrom:'22:15',quietTo:'00:00'};
   try{
-    await s.updateSettings({notifications});await s.flush();assert.equal(s.getHasUnsent(),false);
+    await s.updateSettings({notifications},s.settingsBase!());await s.flush();assert.equal(s.getHasUnsent(),false);
     assert.deepEqual(s.getSettings().notifications,notifications);
     assert.deepEqual(f.page().rows.preferences![0].settings.notifications,notifications);
     // r4 원칙 1: the stored settings also hold each key's writer mark ('~' keys), so 'unchanged' compares the whole row.
@@ -136,7 +136,7 @@ test('cross-device conversion or second detach cannot leave a duplicate task or 
 test('undo settings preserves independent remote preferences and refuses to overwrite later edits to the same switch',async()=>{
   const f=fixture(),s=await f.start();
   try{
-    await s.updateSettings({displayName:'로컬',notifications:{morningTime:'07:10'}});await s.flush();
+    await s.updateSettings({displayName:'로컬',notifications:{morningTime:'07:10'}},s.settingsBase!());await s.flush();
     f.send([{...h('account'),kind:'settings.set',base:0,value:{notifications:{quiet:false}}}]);
     await s.flush();await s.undo();await s.flush();
     // r4 원칙 1: '~' keys are the writer marks beside the values; the values are what the test is about.
@@ -145,7 +145,7 @@ test('undo settings preserves independent remote preferences and refuses to over
     // restore of the old row and its marks; the other device's quiet:false stays.
     assert.deepEqual(values(f.page().rows.preferences![0].settings),{notifications:{quiet:false,morningTime:'08:00'},displayName:''});
     assert.deepEqual([s.getSettings().displayName,s.getSettings().notifications.morningTime,s.getSettings().notifications.quiet],['','08:00',false]);
-    await s.updateSettings({notifications:{leadMinutes:45}});await s.flush();
+    await s.updateSettings({notifications:{leadMinutes:45}},s.settingsBase!());await s.flush();
     // r4 원칙 1 (새 위험 1): the other device's later edit has seen this one (from base 0 it would be stale and kept out).
     f.send([{...h('account'),kind:'settings.set',base:f.page().rows.preferences![0].seq,value:{notifications:{leadMinutes:12}}}]);
     await s.flush();await s.undo();await s.flush();

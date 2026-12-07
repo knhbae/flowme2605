@@ -65,6 +65,11 @@ export type AlarmLineInput = {
 };
 /** The 저장 대기 line under 알림 while a change waits on this device. */
 export const ALARM_WAITING = '저장 대기 중이에요. 연결되면 바꾼 대로 알려요.';
+type AlarmFields = { notify_off: boolean; status: string; do_unit: string; do_date: string | null; do_time: string | null; deleted_at?: string | null };
+/** r6 (Codex r5 9): what the server rings a task by, as one string: 'off|…' when muted, '' when the server has no such task,
+ * '?' when the store cannot tell (the screen's copy is used then). 자세히 compares the server's copy with the screen's. */
+export const alarmKeyOf = (t: AlarmFields | null | undefined): string => t === undefined ? '?' : t === null ? '' :
+  [t.notify_off ? 'off' : 'on', t.status, t.do_unit, t.do_date ?? '', t.do_time ?? '', t.deleted_at ?? ''].join('|');
 /** toggle: 'on'/'off' a working switch, 'disabled' a switch that cannot change, 'none' no switch (a 설정 › link instead). */
 export type AlarmLine = { text: string; sub?: string; toggle: 'on' | 'off' | 'disabled' | 'none'; link?: 'settings' };
 

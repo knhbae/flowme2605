@@ -1,5 +1,5 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
 import { completedHistoryGroups, pastFilterFolders } from '../../../../lib/flow/task-unit/compute/past-days';
@@ -169,13 +169,15 @@ export function AccountSheet({store,displayName,saveName,signOut,close,erase}:Sh
   const [draft,setDraft]=useState<string|null>(null),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[notice,setNotice]=useState('');
   const [watch,setWatch]=useState<SendWatch|null>(null);
   const phase=useSendPhase(store,watch);
+  // r6 원칙 2 (Codex r5 2): the account version shown when the name started changing here; 저장 sends it.
+  const nameBase=useRef(0);
   async function save(){
     const name=(draft??original).trim();
     if(busy || !name)return;
     setBusy(true);setNotice('');setWatch(null);
     // A saveName call answers from the server; the store's settings change goes on its way first.
     const next=saveName?null:startSendWatch(store,['account']);
-    try{if(saveName)await saveName(name);else await store.updateSettings({displayName:name});setDraft(null);setNotice('표시 이름을 저장했습니다.');setWatch(next);}
+    try{if(saveName)await saveName(name);else await store.updateSettings({displayName:name},nameBase.current);setDraft(null);setNotice('표시 이름을 저장했습니다.');setWatch(next);}
     catch{setNotice('표시 이름을 저장하지 못했습니다.');}finally{setBusy(false);}
   }
   async function leave(){
@@ -186,7 +188,7 @@ export function AccountSheet({store,displayName,saveName,signOut,close,erase}:Sh
   }
   return <DailyDialog title="계정" close={close}><form onSubmit={e=>{e.preventDefault();void save();}}>
     <label>표시 이름<input className={styles.name} maxLength={100} value={draft??original} data-back-original={original} disabled={store.readOnly || busy}
-      onChange={e=>{setDraft(e.target.value);setConfirm(false);}}/></label>
+      onChange={e=>{if(draft===null)nameBase.current=store.settingsBase?.()??0;setDraft(e.target.value);setConfirm(false);}}/></label>
     <button type="submit" disabled={store.readOnly || busy || !draft?.trim() || draft.trim()===original}>이름 저장</button>
     </form>{erase&&!confirm&&<button type="button" disabled={busy||store.readOnly} onClick={erase}>계정 지우기</button>}{confirm?<section><p role="alert">{unsent?'이 기기에 아직 보내지 못한 변경이 있습니다. ':draft!==null && draft.trim()!==original?'아직 저장하지 않은 표시 이름이 있습니다. ':''}로그아웃할까요?</p>
       <button type="button" disabled={busy} onClick={()=>setConfirm(false)}>계속 사용하기</button><button type="button" disabled={busy} onClick={()=>void leave()}>로그아웃하기</button></section>:

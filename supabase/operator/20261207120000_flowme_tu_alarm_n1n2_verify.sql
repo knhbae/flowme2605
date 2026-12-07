@@ -16,7 +16,7 @@ BEGIN
     ('flowme_private.tu_account_clear_v1()', 'dc133fcfb20ccf9932efb49178136188'),
     ('flowme_private.tu_alarm_day_check_v1(uuid,jsonb,date,boolean)', '77095afb906675c4901f420fbaa54476'),
     ('flowme_private.tu_alarm_device_generation_v1()', '6592a0ceda9a0d05d83352fa98cf764b'),
-    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'c9ca0aee352995c6f744760496fb6608'),
+    ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'be87f8b702e48cad726c8f8e3e7f6517'),
     ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)', '7935d08f4d3419d5c4a06cf4b7028778'),
     ('flowme_private.tu_alarm_enabled_v1()', '1874b68a3a8c7f8603357694eb6cb89b'),
     ('flowme_private.tu_alarm_finish_v1(uuid,text)', 'ac629b5f3eb6487f223854e92166ccf4'),
@@ -27,18 +27,18 @@ BEGIN
     ('flowme_private.tu_alarm_month_day_v1(jsonb,date)', 'f3c633927d4c0db053dc88a168189396'),
     ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)', '4207332636b0ed5441ea8a69b9fa4492'),
     ('flowme_private.tu_alarm_prefs_v1(jsonb)', '5eaf4b7d41477645a60f1532be127d10'),
-    ('flowme_private.tu_alarm_prepare_v1(uuid)', 'cc81674f48c606da51d7cb7333404151'),
+    ('flowme_private.tu_alarm_prepare_v1(uuid)', '30621887c40eb854f5da26e72d99e823'),
     ('flowme_private.tu_alarm_prune_v1()', 'da9c700e125409e116be36c31c51497b'),
     ('flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)', '36a0f25f5a590d3687937ad47c754e24'),
     ('flowme_private.tu_alarm_ready_v1(flowme_private.tu_alarm_log_v1,timestamptz)', 'cd63551e8948b823f8bca64b9187d330'),
     ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', 'dd42fc850d4ce1d20e708d4c0fc9857a'),
-    ('flowme_private.tu_alarm_sending_v1(uuid)', 'c7fbad9ec3557e21a65fd0116dc8463f'),
+    ('flowme_private.tu_alarm_sending_v1(uuid)', '8e27bd7ed91b96584490b42673d749f8'),
     ('flowme_private.tu_alarm_summary_v1(uuid,date)', 'dd58e0e53aad55cfc37f7ebf010d3b0f'),
     ('flowme_private.tu_alarm_sweep_v1()', 'ce54598630576ad628b95c67f905ca90'),
-    ('flowme_private.tu_alarm_switch_v1(boolean)', '6c92e4081522c8be95a9d942918b0bc3'),
+    ('flowme_private.tu_alarm_switch_v1(boolean)', '388dc572c107eb26c582f77ae984cae1'),
     ('flowme_private.tu_alarm_take_v1(integer,uuid)', 'ea1532710d74b12961d91774c6f7b50f'),
     ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '7e345370b6c9a379936670b56df93ce2'),
-    ('flowme_private.tu_alarm_tick_v1()', '58866144b412fd9240b408ca33b17ff7'),
+    ('flowme_private.tu_alarm_tick_v1()', '817dba266652f3715b8fcc7951090d17'),
     ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '6904f43bf34e4d7805321f6cddec379c'),
     ('flowme_private.tu_morning_rows_internal_v1(uuid,date)', '48e3db00a94964f570523d5678f063cc'),
     ('flowme_private.tu_occ_record_version_v1()', 'c1f5aaa923bdcd8e57fb0a66174c08b2'),
@@ -143,7 +143,8 @@ FROM checked LEFT JOIN pg_class c ON c.oid=to_regclass('flowme_private.' || chec
 
 WITH expected(tab,col,typ,not_null) AS (VALUES
  ('tu_push_v1','alarm_device_id','uuid',true),('tu_push_v1','alarm_timed_enabled','boolean',true),
- ('tu_alarm_control_v1','enabled','boolean',true),
+ ('tu_alarm_control_v1','enabled','boolean',true),('tu_alarm_control_v1','turned_on_at','timestamptz',false),
+ ('tu_alarm_log_v1','prepared_digest','text',false),
  ('tu_alarm_log_v1','owner_id','uuid',true),('tu_alarm_log_v1','device_id','uuid',true),('tu_alarm_log_v1','endpoint_key','uuid',true),
  ('tu_alarm_log_v1','kind','text',true),('tu_alarm_log_v1','item_key','text',true),
  ('tu_alarm_log_v1','round_day','date',true),('tu_alarm_log_v1','start_min','smallint',true),
@@ -269,23 +270,36 @@ SELECT label,CASE WHEN (due>tick-interval '5 minutes' AND due<=tick)=expected TH
 FROM fixture ORDER BY label;
 
 -- r5 원칙 4 (Codex r4 P1-3, P1-8): 첫날 보충은 없다. 켜기 전에 지난 시각은 그날 보내지 않고, 다음 날부터 위 5분 창으로만 보낸다.
--- (위 morning_window_arithmetic가 due_v1과 같은 식이다. 켠 시각을 읽는 별도 경로가 없으므로 따로 검사할 식이 없다.)
+-- r6 (Codex r5 7): tick은 위 5분 창에 더해 발송 시각이 켠 시각(turned_on_at) 이상인 것만 넣는다. 04:30 요약, 04:32 tick:
+-- 04:31에 켰으면 0건, 04:30에 켰으면 1건, 04:29에 켰으면 1건. 아래 식은 tick의 조건(d.fire_at>=on_at)과 같다.
+WITH fixture(label,due,turned_on,tick,expected) AS (VALUES
+ ('on_after_due',timestamp '2026-12-08 04:30',timestamp '2026-12-08 04:31',timestamp '2026-12-08 04:32',false),
+ ('on_at_due',timestamp '2026-12-08 04:30',timestamp '2026-12-08 04:30',timestamp '2026-12-08 04:32',true),
+ ('on_before_due',timestamp '2026-12-08 04:30',timestamp '2026-12-08 04:29',timestamp '2026-12-08 04:32',true),
+ ('next_day',timestamp '2026-12-09 04:30',timestamp '2026-12-08 04:31',timestamp '2026-12-09 04:32',true))
+SELECT label,CASE WHEN (due>tick-interval '5 minutes' AND due<=tick AND due>=turned_on)=expected THEN 'PASS' ELSE 'HOLD' END AS first_day_rule
+FROM fixture ORDER BY label;
 
 -- 예약 전환을 하지 않는다. r5 원칙 1: 11/23 아침 작업은 없어야 하고, 꺼져 있으면 tick도 없다(아무것도 보내지 않음),
 -- 켜져 있으면 분 단위 tick 하나만 있다. 같은 스냅샷에서 이름·주기·명령 해시·작업자·DB를 비교한다.
+-- r6 (Codex r5 6): OFF 판정에는 시험 알림 경로도 들어간다. 기기 함수의 test 분기가 스위치를 먼저 보아야(꺼져 있으면
+-- not-ready) PASS_OFF_NOTHING_SENT다. 켠 상태는 켠 시각(turned_on_at)이 적혀 있어야 PASS_ON_ONE_TICK이다.
 WITH jobs AS (SELECT jobid,jobname,username,database,schedule,active,md5(replace(command,E'\r','')) AS digest,
     lower(command) ~ '(morning[-_]push|morning_claim_v1|tu_alarm_(tick|switch|take)_v1)' AS mentions_sender FROM cron.job),
-state AS (SELECT enabled FROM flowme_private.tu_alarm_control_v1 WHERE singleton),
+state AS (SELECT enabled,turned_on_at FROM flowme_private.tu_alarm_control_v1 WHERE singleton),
+test_gate AS (SELECT coalesce(bool_and(position($gate$if action='test' then
+    if not flowme_private.tu_alarm_enabled_v1() then return '{"ok":false,"reason":"not-ready"}'; end if;$gate$ IN replace(p.prosrc,E'\r',''))>0),false) AS ok
+  FROM pg_proc p WHERE p.oid=to_regprocedure('flowme_private.tu_alarm_device_v1(text,jsonb)')),
 numbers AS (SELECT count(*) FILTER (WHERE jobname='flowme-morning-push') AS morning_count,
   count(*) FILTER (WHERE jobname='flowme-alarm-tick') AS tick_count,
   count(*) FILTER (WHERE active AND jobname IS DISTINCT FROM 'flowme-alarm-tick' AND mentions_sender) AS suspected_extra FROM jobs)
 SELECT CASE WHEN row_security_active('cron.job'::regclass) OR (SELECT count(*) FROM state)<>1 OR n.suspected_extra<>0 OR n.morning_count<>0
     OR coalesce(current_setting('cron.timezone',true),'GMT') NOT IN ('UTC','GMT','Etc/UTC') THEN 'HOLD'
-   WHEN NOT s.enabled AND n.tick_count=0 THEN 'PASS_OFF_NOTHING_SENT'
-   WHEN s.enabled AND n.tick_count=1 AND EXISTS (SELECT 1 FROM jobs t WHERE t.jobname='flowme-alarm-tick' AND t.active
+   WHEN NOT s.enabled AND n.tick_count=0 AND g.ok THEN 'PASS_OFF_NOTHING_SENT'
+   WHEN s.enabled AND s.turned_on_at IS NOT NULL AND n.tick_count=1 AND g.ok AND EXISTS (SELECT 1 FROM jobs t WHERE t.jobname='flowme-alarm-tick' AND t.active
        AND t.database=current_database() AND t.username=current_user AND t.schedule='* * * * *'
        AND t.digest=md5('select flowme_private.tu_alarm_tick_v1();')) THEN 'PASS_ON_ONE_TICK'
-   ELSE 'HOLD' END AS schedule_stage FROM numbers n LEFT JOIN state s ON true;
+   ELSE 'HOLD' END AS schedule_stage FROM numbers n LEFT JOIN state s ON true CROSS JOIN test_gate g;
 
 -- 별도 승인된 합성 DB/계정에서만 시험할 상태 변경 항목. 이 파일은 실행하지 않는다.
 -- · 끝냄·삭제·시각 이동/제거·되돌리기 직후, claim 직후 편집, 이전 알림 0건과 새 시각 1건 확인.
@@ -303,4 +317,8 @@ SELECT CASE WHEN row_security_active('cron.job'::regclass) OR (SELECT count(*) F
 --   요약 수락 직후 같은 브라우저가 기기를 껐다 켜도(새 기기 UUID, 같은 endpoint) 그날 두 번째 요약 0건.
 -- · r5 원칙 4: 05:40에 켠 날, 예전 화면이 저장한 04:30 요약은 그날 0건이고 다음 날 04:30에 1건. 05:50 이후 켜기는 HOLD.
 -- · r3: endpoint 없는 tu_push_remove_v1은 0건 삭제(endpoint-required), 버전 없는 tu_push_drop_v1은 0건 삭제.
+-- · r6 (Codex r5 5): 할 일 둘로 요약을 prepare한 뒤 하나를 지우면 sending false, POST 0회, 그 행은 stale(그날 요약 없음).
+-- · r6 (Codex r5 6): switch(false) 뒤 시험 버튼 → not-ready, POST 0회. switch(true) 뒤 → 1회.
+-- · r6 (Codex r5 7): 04:30 요약, 04:31에 켜고 04:32 tick → 0건. 04:30에 켠 경우는 1건.
+-- · r6 (Codex r5 10): 기록이 있는 상태에서 switch(false) → 원장 0행. 다시 켜도 지난 시각은 위 켠 시각 비교로 0건.
 ROLLBACK;

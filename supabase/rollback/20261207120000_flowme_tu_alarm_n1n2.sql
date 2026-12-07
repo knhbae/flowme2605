@@ -9,22 +9,38 @@
 -- 없으면 503 not-installed로 아무것도 보내지 않는다).
 -- r5 원칙 6: v1 앱은 회차 알림 끄기(notify_off)를 만들지 않는다. 그래서 앱을 되돌릴 때 기다릴 회차 알림 명령이 없다.
 -- 다시 설치는 아래 2부 끝의 순서를 따른다(r4 원칙 9).
+-- r6 (Codex r5 10, 11): 1부는 어느 배포 단계에서 실행해도 같은 결과를 낸다 — 알림 작업 0개, 아무것도 보내지 않음.
+-- 03 전이나 03이 실패한 뒤(스위치 함수 없음)에는 남아 있는 11/23 아침 cron을 같은 확인(주기·명령 지문·DB·작업자) 뒤 지운다.
+-- 그 작업이 원본과 다르면 아무것도 바꾸지 않고 HOLD로 멈춘다. 스위치가 있으면 switch(false)가 tick을 지우고 발송 기록을 모두
+-- 지운다(꺼진 동안 30일을 넘는 기록이 남지 않는다). 끝에 PASS_OFF_NOTHING_SENT 한 줄이 나와야 성공이다.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
 do $stop$
-declare m text;
+declare m text; job cron.job%rowtype; had_03 boolean := to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)') is not null;
 begin
-  if to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)') is not null then
+  select * into job from cron.job where jobname='flowme-morning-push';
+  if found then
+    if job.schedule<>'0 23 * * *' or md5(replace(job.command,chr(13),''))<>'1f43cd1459ef24d0cb5765a04ebd6ecc'
+       or job.database<>current_database() or job.username<>current_user then
+      raise exception 'HOLD: 11/23 morning job differs; nothing was turned off';
+    end if;
+    perform cron.unschedule(job.jobid);
+  end if;
+  if had_03 then
     select md5(replace(prosrc,chr(13),'')) into m from pg_proc where oid=to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)');
-    if m is distinct from '6c92e4081522c8be95a9d942918b0bc3' then raise exception 'HOLD: switch drift'; end if;
+    if m is distinct from '388dc572c107eb26c582f77ae984cae1' then raise exception 'HOLD: switch drift'; end if;
     perform flowme_private.tu_alarm_switch_v1(false);
   end if;
+  if exists(select from cron.job where jobname in ('flowme-alarm-tick','flowme-morning-push')) then
+    raise exception 'HOLD: an alarm job is still scheduled';
+  end if;
+  raise notice 'PASS_OFF_NOTHING_SENT: no alarm job is scheduled (03 %)', case when had_03 then 'applied: switch off, delivery log cleared' else 'not applied: 11/23 morning job removed if it was there' end;
 end
 $stop$;
 commit;
 -- r5 원칙 1: 여기까지면 tick이 없어지고 아무것도 보내지 않는다(아침 요약 포함). 11/23 cron을 다시 켜지 않는다.
--- 이미 푸시 서비스에 넘어간 요청은 취소할 수 없다. 80의 PASS_OFF_NOTHING_SENT로 대조.
+-- 이미 푸시 서비스에 넘어간 요청은 취소할 수 없다. 80의 PASS_OFF_NOTHING_SENT로 대조(03 전이면 80 대신 위 알림 한 줄).
 
 begin;
 set local search_path=pg_catalog;
@@ -61,16 +77,16 @@ begin
       ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)','24743c50322ba5f6c998302c539f5803'),
       ('flowme_private.tu_alarm_summary_v1(uuid,date)','dd58e0e53aad55cfc37f7ebf010d3b0f'),
       ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)','7935d08f4d3419d5c4a06cf4b7028778'),
-      ('flowme_private.tu_alarm_device_v1(text,jsonb)','c9ca0aee352995c6f744760496fb6608'),
+      ('flowme_private.tu_alarm_device_v1(text,jsonb)','be87f8b702e48cad726c8f8e3e7f6517'),
       ('public.flowme_tu_alarm_device_v1(text,jsonb)','d603ceb8e1169a3cafaa9fa601e92ea9'),
       ('flowme_private.tu_alarm_prune_v1()','da9c700e125409e116be36c31c51497b'),
       ('flowme_private.tu_alarm_sweep_v1()','ce54598630576ad628b95c67f905ca90'),
       ('public.flowme_tu_alarm_prune_v1()','25e6bf7b6a41d9160a80b300d7dad53d'),
-      ('flowme_private.tu_alarm_tick_v1()','58866144b412fd9240b408ca33b17ff7'),
+      ('flowme_private.tu_alarm_tick_v1()','817dba266652f3715b8fcc7951090d17'),
       ('flowme_private.tu_alarm_take_v1(integer,uuid)','ea1532710d74b12961d91774c6f7b50f'),
       ('flowme_private.tu_alarm_ready_v1(flowme_private.tu_alarm_log_v1,timestamptz)','cd63551e8948b823f8bca64b9187d330'),
-      ('flowme_private.tu_alarm_prepare_v1(uuid)','cc81674f48c606da51d7cb7333404151'),
-      ('flowme_private.tu_alarm_sending_v1(uuid)','c7fbad9ec3557e21a65fd0116dc8463f'),
+      ('flowme_private.tu_alarm_prepare_v1(uuid)','30621887c40eb854f5da26e72d99e823'),
+      ('flowme_private.tu_alarm_sending_v1(uuid)','8e27bd7ed91b96584490b42673d749f8'),
       ('flowme_private.tu_alarm_finish_v1(uuid,text)','ac629b5f3eb6487f223854e92166ccf4'),
       ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','7e345370b6c9a379936670b56df93ce2'),
       ('flowme_private.tu_alarm_enabled_v1()','1874b68a3a8c7f8603357694eb6cb89b'),
@@ -80,7 +96,7 @@ begin
       ('public.flowme_tu_alarm_finish_v1(uuid,text)','f9011533af9ca5037ff4fe72161a6e5d'),
       ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','0270f29f3fec99feef05781e24a3569a'),
       ('public.flowme_tu_alarm_enabled_v1()','db755fddaf4f54ac638c76e1ed89505a'),
-      ('flowme_private.tu_alarm_switch_v1(boolean)','6c92e4081522c8be95a9d942918b0bc3')
+      ('flowme_private.tu_alarm_switch_v1(boolean)','388dc572c107eb26c582f77ae984cae1')
   ) x(sig,digest) loop
     if to_regprocedure(r.sig) is not null then
       select md5(replace(prosrc,chr(13),'')) into actual from pg_proc where oid=to_regprocedure(r.sig);
@@ -168,4 +184,7 @@ notify pgrst,'reload schema';
 commit;
 -- 2부 성공 후 00을 다시 읽어 확인한다. r4 원칙 9: 남긴 것(02 디스패처 6904f43b…, 강화한 push 두 함수, 01의 판정 함수 넷과
 -- 두 색인)은 00이 PASS_REINSTALL로 보고하고, 그 밖의 알림 객체가 하나라도 남으면 new_alarm_objects가 HOLD다.
--- 다시 설치는 00 → 01(남긴 것을 지문으로 받고 그 자리에 다시 만든다) → 02(이미 적용, 그대로 끝) → 03(강화본을 받는다) → 80.
+-- 다시 설치는 최초 설치와 같은 순서다(r6, Codex r5 12): 00 → 01(남긴 것을 지문으로 받고 그 자리에 다시 만든다) → 02(이미 적용,
+-- 그대로 끝) → 03(강화본을 받는다) → 새 Edge → 80(PASS_OFF_NOTHING_SENT여야 다음으로) → KST 00:00~05:50에 switch(true)
+-- → 80(PASS_ON_ONE_TICK). 80이 HOLD면 켜지 않는다. 2부가 기기별 시각 알림 동의 열을 지웠으므로 다시 만든 열은 모두 false다:
+-- 시작 전 알림을 받을 기기마다 사용자가 알림 설정에서 '이 기기에서 받기'를 다시 눌러야 한다(아침 요약은 동의 없이 받는다).

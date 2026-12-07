@@ -90,8 +90,8 @@ test('r3 규칙 4 (P1-10): two saves in one batch, the server refuses one; each 
     wait: async () => {},
   });
   try {
-    const lead = await store.updateSettingsTracked!({ notifications: { leadMinutes: 30 } });
-    const morning = await store.updateSettingsTracked!({ notifications: { morningTime: '07:00' } });
+    const lead = await store.updateSettingsTracked!({ notifications: { leadMinutes: 30 } }, store.settingsBase!());
+    const morning = await store.updateSettingsTracked!({ notifications: { morningTime: '07:00' } }, store.settingsBase!());
     assert.notEqual(lead, morning, 'one command each (not merged)');
     const answers = Promise.all([settleCommand(store, lead, 5000), settleCommand(store, morning, 5000)]);
     await store.flush();
@@ -118,11 +118,11 @@ test('r4 원칙 4 (Codex r3 P1-10): offline the settings screen reads the server
   const store = await start();
   let reopened: Awaited<ReturnType<typeof start>> | undefined;
   try {
-    await store.updateSettingsTracked!({ notifications: { morningTime: '07:00' } });
+    await store.updateSettingsTracked!({ notifications: { morningTime: '07:00' } }, store.settingsBase!());
     await store.flush();
     // r3's model: the screen took the new value before the receipt and a reopen read the unsent value (server true, screen false).
     up = false;
-    const off = await store.updateSettingsTracked!({ notifications: { morning: false } });
+    const off = await store.updateSettingsTracked!({ notifications: { morning: false } }, store.settingsBase!());
     let answer: string | undefined;
     void settleCommand(store, off, 20).then(x => { answer = x; });
     await store.flush();
@@ -136,7 +136,7 @@ test('r4 원칙 4 (Codex r3 P1-10): offline the settings screen reads the server
     assert.deepEqual([notifications(store.getSettings()).morning, notifications(store.getConfirmedSettings!()).morning], [true, true]);
     // Saved offline, then the screen (and the app) closed and opened again before it went.
     up = false;
-    const lead = await store.updateSettingsTracked!({ notifications: { leadMinutes: 30 } });
+    const lead = await store.updateSettingsTracked!({ notifications: { leadMinutes: 30 } }, store.settingsBase!());
     await store.flush();
     store.close();
     reopened = await start();
@@ -171,7 +171,7 @@ test('r4 원칙 4 (P1-10, P1-9): the settings screen reads the confirmed value o
 
 test('r5 원칙 2, P2-17, 원칙 1 (Codex r4 P1-4, P2-17, P0-1): the quiet editor keeps what it opened on; chips compare with the latest choice; no 08:00-only mode', () => {
   const src = readFileSync(new URL('./AlarmSettings.tsx', import.meta.url), 'utf8');
-  assert.ok(src.includes('const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: store.settingsBase?.() };'), 'the version seen at open');
+  assert.ok(src.includes('const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: shown };'), 'the version seen at open (r6: the one on screen)');
   assert.ok(src.includes("save({ ...(from !== seen.from ? { quietFrom: from } : {}), ...(to !== seen.to ? { quietTo: to } : {}) },") && src.includes('seen.base);'),
     'only the ends changed here, on that version');
   assert.ok(src.includes('store.updateSettingsTracked({ notifications: patch }, base)'));

@@ -93,7 +93,7 @@ test('r5 원칙 1·3 (Codex r4 P0-1, P1-6, P1-7, P1-9): one tick, a ledger keyed
   // prepare and sending run the same check now; sending also compares the subscription version prepare handed out.
   assert.ok(prepare.includes('select * into r from flowme_private.tu_alarm_ready_v1(l,clock_timestamp());'));
   assert.ok(sending.includes('select * into r from flowme_private.tu_alarm_ready_v1(l,clock_timestamp());'));
-  assert.ok(sending.includes("if r.verdict<>'ok' or r.sub_version is distinct from l.subscription_version then"));
+  assert.ok(sending.includes("if r.verdict<>'ok' or r.sub_version is distinct from l.subscription_version\n     or md5(r.body::text) is distinct from l.prepared_digest then"));
   assert.ok(sending.indexOf('tu_alarm_ready_v1') < sending.indexOf("set state='posting',attempts=attempts+1"), 'checked before the mark');
   assert.ok(sending.includes("state='leased' for update") && sending.includes('l.lease_until<=clock_timestamp() or l.expires_at<=clock_timestamp()'));
   assert.ok(ready.includes('md5(p.endpoint)::uuid<>l.endpoint_key') && ready.includes('x.fire_at=l.fire_at'), 'same browser, same task at the same time (done, deleted or muted: gone)');
@@ -287,4 +287,88 @@ test('r5 P2-18 (Codex r4): 00 and 80 compare whole index definitions, and they s
     assert.ok(P00.includes("('" + name + "','" + def + "')"), '00 ' + name);
   }
   assert.ok(P00.includes('pg_get_indexdef(x.indexrelid)=i.def) AS ix_same') && P00.includes('same=4 AND ix=2 AND ix_same=2'));
+});
+
+test('r6 (Codex r5 5): a body recomputed in sending that differs from the one prepare handed out closes the round, no POST', () => {
+  const b = bodies(M03);
+  const prepare = b.get('flowme_private.tu_alarm_prepare_v1(uuid)')!, sending = b.get('flowme_private.tu_alarm_sending_v1(uuid)')!;
+  assert.ok(M03.includes('  prepared_digest text,'), 'the ledger keeps the digest, not the body');
+  assert.ok(prepare.includes('set subscription_version=r.sub_version,prepared_digest=md5(r.body::text) where lease_token=token;'));
+  assert.ok(prepare.indexOf('prepared_digest=md5(r.body::text)') < prepare.indexOf("'content',r.body"), 'stored before the body leaves');
+  const cond = sending.slice(sending.indexOf("if r.verdict<>'ok'"), sending.indexOf("set state='posting'"));
+  assert.ok(cond.includes('md5(r.body::text) is distinct from l.prepared_digest') && cond.includes('return false;'), 'differs: closed, sending answers false');
+  assert.ok(cond.includes("else 'stale' end"), 'closed as stale (that day is skipped)');
+  // The recomputed body depends on the row and the data only (no clock), so an unchanged round matches.
+  const due = b.get('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)')!;
+  assert.ok(!/clock_timestamp|statement_timestamp|now\(\)/.test(due), 'the body is the same when nothing changed');
+});
+
+test('r6 (Codex r5 6): with the switch off the test push sends nothing, and 80 OFF checks that path', () => {
+  const device = bodies(M03).get('flowme_private.tu_alarm_device_v1(text,jsonb)')!;
+  const gate = "if action='test' then\n    if not flowme_private.tu_alarm_enabled_v1() then return '{\"ok\":false,\"reason\":\"not-ready\"}'; end if;";
+  assert.ok(device.includes(gate), 'the switch is read first in the test branch');
+  assert.ok(device.indexOf(gate) < device.indexOf("'sub',jsonb_build_object('endpoint',p.endpoint"), 'before the subscription is handed out');
+  const literal = /test_gate AS \(SELECT coalesce\(bool_and\(position\(\$gate\$([\s\S]*?)\$gate\$ IN replace\(p\.prosrc,E'\\r',''\)\)>0\),false\) AS ok/.exec(V80);
+  assert.ok(literal, '80 reads the gate from the live function');
+  assert.equal(literal![1], gate, '80 looks for exactly the text 03 writes');
+  assert.ok(V80.includes("WHEN NOT s.enabled AND n.tick_count=0 AND g.ok THEN 'PASS_OFF_NOTHING_SENT'"));
+  assert.ok(V80.includes('CROSS JOIN test_gate g;'));
+  // The screen says it plainly.
+  const tile = readFileSync(join(process.cwd(), 'components/flow/task-unit/settings/AlarmSettings.tsx'), 'utf8');
+  assert.ok(tile.includes("'not-ready': '아직 서버 준비가 끝나지 않았어요.'"), 'not-ready has a line on screen');
+});
+
+/** The tick's first-day rule (d.fire_at>=on_at) on top of the 5-minute window, as 80's fixture writes it. */
+const firstDay = (due: string, on: string, tick: string) => {
+  const t = (s: string) => Date.parse(s.replace(' ', 'T') + ':00Z');
+  return t(due) > t(tick) - 300_000 && t(due) <= t(tick) && t(due) >= t(on);
+};
+test('r6 (Codex r5 7): a send time before the switch-on time is not sent — 04:30 summary, on at 04:30/04:31, tick 04:32', () => {
+  assert.equal(firstDay('2026-12-08 04:30', '2026-12-08 04:31', '2026-12-08 04:32'), false, 'on at 04:31: nothing that day');
+  assert.equal(firstDay('2026-12-08 04:30', '2026-12-08 04:30', '2026-12-08 04:32'), true, 'on at 04:30: one');
+  assert.equal(firstDay('2026-12-09 04:30', '2026-12-08 04:31', '2026-12-09 04:32'), true, 'the next day: one');
+  const b = bodies(M03), tick = b.get('flowme_private.tu_alarm_tick_v1()')!, sw = b.get('flowme_private.tu_alarm_switch_v1(boolean)')!;
+  assert.ok(M03.includes('  turned_on_at timestamptz,'));
+  assert.ok(tick.includes('select c.turned_on_at into on_at from flowme_private.tu_alarm_control_v1 c where c.singleton and c.enabled for share;'));
+  assert.ok(tick.includes('and d.fire_at>=on_at'), 'the tick compares every row with the on time');
+  assert.ok(sw.includes('set enabled=true,turned_on_at=statement_timestamp() where singleton;'), 'switching on stores the time');
+  // 80's fixture: every row's expected value is what the tick rule gives.
+  const rows = [...V80.matchAll(/\('(on_after_due|on_at_due|on_before_due|next_day)',timestamp '([^']+)',timestamp '([^']+)',timestamp '([^']+)',(true|false)\)/g)];
+  assert.equal(rows.length, 4);
+  for (const [, label, due, on, at, expected] of rows) assert.equal(firstDay(due, on, at), expected === 'true', label);
+  assert.ok(V80.includes("CASE WHEN (due>tick-interval '5 minutes' AND due<=tick AND due>=turned_on)=expected THEN 'PASS' ELSE 'HOLD' END AS first_day_rule"));
+  assert.ok(V80.includes("WHEN s.enabled AND s.turned_on_at IS NOT NULL AND n.tick_count=1"), 'ON needs the on time');
+  assert.ok(V80.includes("('tu_alarm_control_v1','turned_on_at','timestamptz',false)") && V80.includes("('tu_alarm_log_v1','prepared_digest','text',false)"));
+});
+
+test('r6 (Codex r5 10): switching off deletes the delivery log, so nothing older than 30 days stays through a long OFF', () => {
+  const sw = bodies(M03).get('flowme_private.tu_alarm_switch_v1(boolean)')!;
+  const off = sw.slice(sw.indexOf('if turn_on then return; end if;'), sw.indexOf('else', sw.indexOf('if turn_on then return; end if;')));
+  assert.ok(off.includes('perform cron.unschedule(job.jobid);') && off.includes('update flowme_private.tu_alarm_control_v1 set enabled=false where singleton;'));
+  assert.ok(off.includes('delete from flowme_private.tu_alarm_log_v1;'), 'the whole log goes with the switch');
+  assert.ok(!sw.includes("set state='stale'"), 'no rows kept as stale');
+  // The only writer of the log is the tick, which the switch removes; the prune keeps 29 days while it runs.
+  const writers = [...M03.matchAll(/insert into flowme_private\.tu_alarm_log_v1/g)].length;
+  assert.equal(writers, 1);
+  assert.ok(R90.includes("'applied: switch off, delivery log cleared'"), '90 part 1 says so');
+});
+
+test('r6 (Codex r5 11, 12): 90 part 1 ends with no alarm job at any stage; reinstall follows the first-install order', () => {
+  const stop = R90.slice(R90.indexOf('do $stop$'), R90.indexOf('$stop$;'));
+  const legacy = stop.indexOf("select * into job from cron.job where jobname='flowme-morning-push';");
+  const sw = stop.indexOf('perform flowme_private.tu_alarm_switch_v1(false);');
+  const hold = stop.indexOf("if exists(select from cron.job where jobname in ('flowme-alarm-tick','flowme-morning-push')) then");
+  const pass = stop.indexOf("raise notice 'PASS_OFF_NOTHING_SENT:");
+  assert.ok(legacy > 0 && legacy < sw && sw < hold && hold < pass, '11/23 job first (before 03 or after a failed 03), then the switch, then a check, then PASS');
+  // The 11/23 job is removed only when it is the original (same checks as 03).
+  const guard = M03.slice(M03.indexOf('do $legacy_cron$'), M03.indexOf('$legacy_cron$;', M03.indexOf('do $legacy_cron$') + 20));
+  for (const check of ["job.schedule<>'0 23 * * *'", "md5(replace(job.command,chr(13),''))<>'1f43cd1459ef24d0cb5765a04ebd6ecc'", 'job.database<>current_database()', 'job.username<>current_user'])
+    assert.ok(stop.includes(check) && guard.includes(check), check);
+  assert.ok(stop.includes("raise exception 'HOLD: 11/23 morning job differs; nothing was turned off';"));
+  assert.ok(stop.includes("had_03 boolean := to_regprocedure('flowme_private.tu_alarm_switch_v1(boolean)') is not null"));
+  // Reinstall: the same order as the first install, and the consent step.
+  const tail = R90.slice(R90.indexOf('다시 설치는 최초 설치와 같은 순서다'));
+  const order = ['00 →', '01(', '02(', '03(', '새 Edge', '80(PASS_OFF_NOTHING_SENT', 'switch(true)', '80(PASS_ON_ONE_TICK)'].map(s => tail.indexOf(s));
+  assert.ok(order.every((at, i) => at > 0 && (i === 0 || at > order[i - 1])), 'Edge → 80 OFF → switch → 80 ON: ' + order.join(','));
+  assert.ok(tail.includes('이 기기에서 받기'), 'devices give their consent again');
 });

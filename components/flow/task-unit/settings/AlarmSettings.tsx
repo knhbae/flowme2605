@@ -61,6 +61,11 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const saved = useSyncExternalStore(store.subscribe, confirmed, confirmed);
   const prefs = notificationPreferences(saved?.notifications as Parameters<typeof notificationPreferences>[0]);
   const waiting = useSyncExternalStore(store.subscribeStatus, () => store.sendState?.(['account']) === 'waiting', () => false);
+  // r6 원칙 2 (Codex r5 2): the account version the screen shows now. A switch or chip tapped here goes with it; a picker that
+  // opens (아침 시각, 알리지 않는 시간) keeps the one it opened on.
+  const version = () => store.settingsBase?.() ?? 0;
+  const shown = useSyncExternalStore(store.subscribe, version, version);
+  const morningSeen = useRef(0);
   const life = useRef<AbortController | null>(null);
   useEffect(() => { const c = new AbortController(); life.current = c; return () => c.abort(); }, []);
   const [device, setDevice] = useState<Device | null>(null);
@@ -69,8 +74,8 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const [picker, setPicker] = useState<'morning' | 'quiet' | null>(null);
   // r5 원칙 2 (Codex r4 P1-4): the quiet-hours editor keeps what it showed when it opened and the settings version then.
-  const [draft, setDraft] = useState<{ from: string; to: string; seen: { from: string; to: string; base?: number } }>(() =>
-    ({ from: prefs.quietFrom, to: prefs.quietTo, seen: { from: prefs.quietFrom, to: prefs.quietTo } }));
+  const [draft, setDraft] = useState<{ from: string; to: string; seen: { from: string; to: string; base: number } }>(() =>
+    ({ from: prefs.quietFrom, to: prefs.quietTo, seen: { from: prefs.quietFrom, to: prefs.quietTo, base: shown } }));
   /** r5 (Codex r4 P2-17): the latest choice on this device, a change on its way included, so tapping back to the server's
    * value while the first tap waits is still sent (the switches and chips show the server's value). */
   const latest = () => notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
@@ -119,13 +124,13 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   /** Sent at once; the switches change only when the server took this very command (r4 원칙 4: its own receipt, read through
    * the confirmed settings). Until then the note says it is on the way; offline it says 저장 대기 and keeps listening, so a
    * refusal that comes later still shows (the switches simply stay on the server's value). */
-  function save(patch: Partial<NotificationPreferences>, said: string, base?: number) {
+  function save(patch: Partial<NotificationPreferences>, said: string, base: number) {
     const signal = life.current?.signal;
     if (store.readOnly || !signal) return;
     setNote(SAVE_SENDING);
     const answered = store.updateSettingsTracked
       ? store.updateSettingsTracked({ notifications: patch }, base).then(id => settleCommand(store, id, undefined, signal))
-      : store.updateSettings({ notifications: patch }).then(() => 'unknown' as const);
+      : store.updateSettings({ notifications: patch }, base).then(() => 'unknown' as const);
     answered.then(out => { if (!signal.aborted) setNote(out === 'sent' ? said : out === 'refused' ? SAVE_FAILED : SAVE_UNKNOWN); },
       () => { if (!signal.aborted) setNote(SAVE_FAILED); });
   }
@@ -148,7 +153,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const leads = withCurrent(LEAD_CHOICES, prefs.leadMinutes, byNumber);
   const froms = withCurrent(QUIET_FROM_CHOICES, draft.from, byEvening), tos = withCurrent(QUIET_TO_CHOICES, draft.to, byText);
   const openQuiet = () => {
-    const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: store.settingsBase?.() };
+    const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: shown };
     setDraft({ from: seen.from, to: seen.to, seen }); setPicker(p => p === 'quiet' ? null : 'quiet');
   };
   const quietUnchanged = draft.from === draft.seen.from && draft.to === draft.seen.to;
@@ -180,30 +185,30 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
       <div className={a.row} data-alarm-row="morning">
         <span className={a.name}>아침 요약 · {prefs.morning ? clockLabel(prefs.morningTime) : '꺼짐'}</span>
         <button type="button" className={a.change} disabled={!prefs.morning} aria-expanded={picker === 'morning'}
-          onClick={() => setPicker(p => p === 'morning' ? null : 'morning')}>바꾸기 ›</button>
-        {sw(prefs.morning, '아침 요약', () => save({ morning: !prefs.morning }, prefs.morning ? '아침 요약을 껐어요.' : '아침 요약을 켰어요 · ' + clockLabel(prefs.morningTime)))}
+          onClick={() => { morningSeen.current = shown; setPicker(p => p === 'morning' ? null : 'morning'); }}>바꾸기 ›</button>
+        {sw(prefs.morning, '아침 요약', () => save({ morning: !prefs.morning }, prefs.morning ? '아침 요약을 껐어요.' : '아침 요약을 켰어요 · ' + clockLabel(prefs.morningTime), shown))}
       </div>
       <p className={a.sub}>{ALARM_MORNING_SUB}</p>
       {picker === 'morning' && prefs.morning && <div className={a.pick} role="group" aria-label="아침 요약 시각 고르기" data-alarm-pick="morning">
         <p className={a.cap}>오전 6:00~11:00 · 30분 단위</p>
         <div className={a.chips}>{mornings.map(t => <button type="button" key={t} aria-pressed={prefs.morningTime === t} onClick={() => {
           setPicker(null);
-          if (t !== latest().morningTime) save({ morningTime: t }, '아침 요약 시각을 바꿨어요 · ' + clockLabel(t));
+          if (t !== latest().morningTime) save({ morningTime: t }, '아침 요약 시각을 바꿨어요 · ' + clockLabel(t), morningSeen.current);
         }}>{clockLabel(t)}{t === notificationDefaults.morningTime ? ' · 기본' : ''}</button>)}</div>
       </div>}
       <div className={a.row} data-alarm-row="timed">
         <span className={a.name}>시각 있는 할 일 · {prefs.timed ? leadLabel(prefs.leadMinutes) : '꺼짐'}</span>
         {sw(prefs.timed, '시각 있는 할 일', () => save({ timed: !prefs.timed }, prefs.timed ? '시각 있는 할 일 알림을 껐어요.'
-          : soon ? soonNote('시각 있는 할 일 알림을 켰어요 · ' + leadLabel(prefs.leadMinutes) + '.') : '시각 있는 할 일을 ' + leadLabel(prefs.leadMinutes) + '에 알려 드려요.'))}
+          : soon ? soonNote('시각 있는 할 일 알림을 켰어요 · ' + leadLabel(prefs.leadMinutes) + '.') : '시각 있는 할 일을 ' + leadLabel(prefs.leadMinutes) + '에 알려 드려요.', shown))}
       </div>
       <div className={a.chips} role="group" aria-label="몇 분 전에 알릴지" data-alarm-pick="lead">
         {leads.map(m => <button type="button" key={m} aria-pressed={prefs.leadMinutes === m} disabled={!prefs.timed}
-          onClick={() => { if (m !== latest().leadMinutes) save({ leadMinutes: m }, soon ? soonNote('시각 있는 할 일 알림을 ' + leadLabel(m) + '으로 바꿨어요.') : '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.'); }}>{leadLabel(m)}</button>)}
+          onClick={() => { if (m !== latest().leadMinutes) save({ leadMinutes: m }, soon ? soonNote('시각 있는 할 일 알림을 ' + leadLabel(m) + '으로 바꿨어요.') : '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.', shown); }}>{leadLabel(m)}</button>)}
       </div>
       <div className={a.row} data-alarm-row="quiet">
         <span className={a.name}>알리지 않는 시간 · {prefs.quiet ? quietText : '꺼짐'}</span>
         <button type="button" className={a.change} disabled={!prefs.quiet} aria-expanded={picker === 'quiet'} onClick={openQuiet}>바꾸기 ›</button>
-        {sw(prefs.quiet, '알리지 않는 시간', () => save({ quiet: !prefs.quiet }, prefs.quiet ? '알리지 않는 시간을 껐어요.' : '알리지 않는 시간을 켰어요 · ' + quietText))}
+        {sw(prefs.quiet, '알리지 않는 시간', () => save({ quiet: !prefs.quiet }, prefs.quiet ? '알리지 않는 시간을 껐어요.' : '알리지 않는 시간을 켰어요 · ' + quietText, shown))}
       </div>
       <p className={a.sub}>{ALARM_QUIET_SUB}</p>
       {picker === 'quiet' && prefs.quiet && <div className={a.pick} role="group" aria-label="알리지 않는 시간 고르기" data-alarm-pick="quiet">

@@ -27,7 +27,7 @@ import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
-import { applyLocal,commandUndoIndex,forgetRejectedUndo,rejectedOpIds } from './undo';
+import { applyLocal,commandUndoIndex,forgetOldSettingsUndo,forgetRejectedUndo,rejectedOpIds } from './undo';
 import { localOpText,readOwnerStagedDetailOps,type LocalText } from './returned-recovery';
 
 export interface TuStoreOptions {
@@ -138,6 +138,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     organizeHeldNotes(s);
     // 저장 믿음 (12/1, Codex r2): a refusal held before this rule leaves the undo history too.
     for(const h of s.held.values())if(!h.previousEpoch)forgetRejectedUndo(s,h);
+    forgetOldSettingsUndo(s);
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
     dayDrafts=new DayMemoDrafts(options.owner,s.meta.deviceId,storage,
       Array.from(s.rows.values()).flatMap(r=>r.kind==='dayMemo'?[r.id]:[]));
@@ -479,9 +480,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
     getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
-    updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
+    // r6 (Codex r5 9): the server's copy of a task under this device's change (local.server), or the row as the server sent it.
+    getConfirmedTask(id){
+      const r=snapshot.rows.get(rowKey('task',id));
+      return r?((r.local?r.local.server:r.value) as TuTask|null):null;
+    },
+    // r6 원칙 2 (Codex r5 2): the editor's own version, never the cursor at the moment it saves.
+    updateSettings:(value,base)=>commit([{...head('account'),kind:'settings.set',base,value}]),
     settingsBase:()=>snapshot.meta.cursor,
-    async updateSettingsTracked(value,base=snapshot.meta.cursor){
+    async updateSettingsTracked(value,base){
       let id='';
       await commit([{...head('account'),kind:'settings.set',base,value}],undefined,true,undefined,cmd=>{id=cmd;});
       if(!id)throw new Error('epoch-mismatch');

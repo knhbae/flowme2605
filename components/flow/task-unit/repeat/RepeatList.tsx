@@ -38,7 +38,8 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
   const [edit,setEdit]=useState<Edit|null>(null),[scope,setScope]=useState<Scope|null>(null);
   const [value,setValue]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const lock=useRef(false);
-  const titleBase=useRef(0);
+  // r6 원칙 2 (Codex r5 1): every round editor here (제목·시간·진행률) keeps the round version it opened on and sends it.
+  const seen=useRef(0);
   const view=projected??describeOccurrence(intervalSchedule(repeat,store.getOccurrences()),day,occurrence,today);
   const memos=roundMemos(repeat,occurrence);
   const recordUnit=view.unit==='week'||view.unit==='month'?view.unit:'day';
@@ -51,8 +52,8 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
     finally{lock.current=false;setBusy(false);}
   }
   function open(kind:Edit){
-    setEdit(kind);setError('');setScope(null);
-    if(kind==='title'){titleBase.current=seenSeq(occurrence);setValue(view.title);}
+    setEdit(kind);setError('');setScope(null);seen.current=seenSeq(occurrence);
+    if(kind==='title')setValue(view.title);
     if(kind==='time')setValue(view.time?.slice(0,5)??'');
     if(kind==='date')setValue(day);
     if(kind==='progress')setValue(String(view.percent));
@@ -60,7 +61,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
   function saveEdit(){
     if(edit==='progress'){
       const percent=Number(value);if(value===''||!Number.isInteger(percent)||percent<0||percent>100)return;
-      void run(()=>setOccurrence(store,repeat,day,{percent,status:percent===100?'done':'open'}));return;
+      void run(()=>setOccurrence(store,repeat,day,{percent,status:percent===100?'done':'open'},seen.current));return;
     }
     if(edit!=='title' && edit!=='time' && edit!=='date')return;
     if(edit==='title' && !value.trim()){setError('제목을 적어 주세요.');return;}
@@ -79,8 +80,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
         return splitSeries(store,repeat,day,draft);
       }
       if(scope==='date')return detachOccurrence(store,repeat,day,{do_unit:'day',do_date:value,do_time:view.time},occurrence);
-      return scope==='title'?setOccurrence(store,repeat,day,{title_snapshot:value},titleBase.current):
-        setOccurrence(store,repeat,day,{time:value||null});
+      return setOccurrence(store,repeat,day,scope==='title'?{title_snapshot:value}:{time:value||null},seen.current);
     });
   }
   const pastRule=Boolean(repeat.deleted_at || repeat.stopped_on && day>=repeat.stopped_on);

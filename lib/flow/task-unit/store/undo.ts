@@ -74,6 +74,14 @@ export function commandUndoIndex(s:Snapshot,target:TuCommandUndoTarget){
  * before it, with the base the change itself was made on. It never puts back an older mark, so a change another device made
  * since (a newer mark) keeps the undo out (kept-other) instead of letting a stale write through afterwards.
  */
+/**
+ * r6 (Codex r5 3): a settings undo kept on this device from before r5 is the old form (stage3.undo of the account's
+ * settings.set: the server puts the older mark back). It is dropped when the store opens; only the new form above is kept.
+ */
+export function forgetOldSettingsUndo(s:Snapshot){
+  const old=(e:Inverse)=>e.ops.some(op=>op.kind==='stage3.undo' && op.id==='account');
+  if(s.meta.undo.some(old))s.meta.undo=s.meta.undo.filter(e=>!old(e));
+}
 function settingsInverse(op:Extract<TuOp,{kind:'settings.set'}>, row:TuPreferenceRow|undefined, h:{id:string;at:number;opId:string}):TuOp{
   const shown=preferences(row),value:TuSettingsPatch={};
   if(Object.hasOwn(op.value,'displayName'))value.displayName=shown.displayName;

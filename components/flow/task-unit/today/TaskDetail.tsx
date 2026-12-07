@@ -71,7 +71,7 @@ import {
 } from './detail-autosave';
 import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
 // 시각 알림 1단계 (12/7): the 알림 line says when this task's push rings, or why it does not.
-import { alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
+import { alarmKeyOf, alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
 import { notificationPreferences } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { readDeviceNote } from '../settings/alarm-device';
 import { OPEN_NOTIFY_EVENT } from '../settings/alarm-arrival';
@@ -89,6 +89,7 @@ import { hasLinksKey, LINK_LIMITS, LINKS_WRITE, readLinks, type TuLink } from '.
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { occurrenceLinksOp, taskLinksOp } from '../../../../lib/flow/task-unit/actions/link-commands';
 import { occurrenceItemMemoOp } from '../../../../lib/flow/task-unit/actions/item-memo-commands';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 import { LinkSection } from './links/LinkSection';
 import { AfterSection, afterShown } from './after/AfterSection';
 import { RepeatItemMemo } from './RepeatItemMemo';
@@ -114,7 +115,6 @@ type RepeatForwardSnapshot = {
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
 const openNotifySettings = () => { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_NOTIFY_EVENT)); };
-
 /** 자세히 한 뼈대: a row label with its grey icon at the left. */
 function Lab({ icon, text }: { icon?: DetailIconName; text: string }) {
   return <>{icon && <DIcon name={icon} className={dd.ic} />}{text}</>;
@@ -326,6 +326,9 @@ export function TaskDetail(props: TaskDetailProps) {
   const recordNotes = useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const taskWaiting = useSyncExternalStore(store.subscribeStatus, () => store.sendState?.([taskId]) === 'waiting', () => false);
+  // r6 (Codex r5 9): the server's copy of this task, read again on every row change and every send answer.
+  const subscribeBoth = useCallback((fn: () => void) => { const a = store.subscribe(fn), b = store.subscribeStatus(fn); return () => { a(); b(); }; }, [store]);
+  const serverAlarmKey = useSyncExternalStore(subscribeBoth, () => alarmKeyOf(store.getConfirmedTask ? store.getConfirmedTask(taskId) : undefined), () => '?');
 
   // Re-target open repeat detail to the new series and its first occurrence after a start-date shift.
   const [activeTarget, setActiveTarget] = useState<(RepeatDetailTarget & { sourceKey: string }) | null>(null);
@@ -484,6 +487,9 @@ export function TaskDetail(props: TaskDetailProps) {
   // 시각 알림 1단계: this device as the 알림 settings last saw it (no request while 자세히 is open).
   const [alarmDevice] = useState(() => readDeviceNote(store.owner ?? ''));
   const [occMemoDraft, setOccMemoDraft] = useState<string | null>(null);
+  // r6 원칙 2 (Codex r5 1): each '이번만' memo box (the round's and a sub-task's) keeps the round version shown when writing
+  // starts in it, and every save from it goes with that version (never re-read when it saves).
+  const onceBases = useRef(new Map<string, number>());
   const saveOccMemoRef = useRef<(text: string, flushStore: boolean) => void>(() => {});
   const chooseFirstMemoRef = useRef<(to: 'all' | 'once', flushStore: boolean) => void>(() => {});
   const occMemoAutosaveRef = useRef<DetailAutosave<string> | null>(null);
@@ -742,10 +748,14 @@ export function TaskDetail(props: TaskDetailProps) {
   }
   // r5 원칙 6 (Codex r4 P1-15): a change to this task still on this device (offline, not yet answered) is not what the server
   // rings by; the line says so (저장 대기) instead of reading as settled.
+  // r6 (Codex r5 9): '알리지 않아요' only when the server holds notify_off. While the screen's copy differs from the server's in
+  // what rings it (sending, waiting, or refused and kept here), the line also says 저장 대기.
+  const serverKnown = serverAlarmKey !== '?';
   const taskAlarm: AlarmLine | null = !isRepeat && taskRow ? alarmLine({
     day: taskRow.do_date ?? today, time: taskRow.do_unit === 'day' && taskRow.do_date ? taskRow.do_time : null,
-    finished: taskRow.status === 'done' ? 'done' : null, paused: alarmPaused, itemOff: taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
-    waiting: taskWaiting,
+    finished: taskRow.status === 'done' ? 'done' : null, paused: alarmPaused,
+    itemOff: serverKnown ? serverAlarmKey.startsWith('off|') : taskRow.notify_off, prefs: alarmPrefs, device: alarmDevice,
+    waiting: taskWaiting || (serverKnown && serverAlarmKey !== alarmKeyOf(taskRow)),
   }) : null;
 
   const commitTaskTitle = async (raw: string, reason: DetailAutosaveFlushReason = 'blur') => {
@@ -1367,6 +1377,11 @@ export function TaskDetail(props: TaskDetailProps) {
     }
   };
 
+  // r6 원칙 2 (Codex r5 1): a box is keyed with the round it writes to. A box showing the server's text (no draft of its own)
+  // takes the round version on screen when writing starts in it (focus); a box with a draft keeps the version it took.
+  const onceKey = (box: string) => box + '|' + (occOwner?.id ?? '') + '|' + effectiveDayRef.current;
+  const seeOnce = (box: string) => { onceBases.current.set(onceKey(box), seenSeq(occurrence)); };
+  const onceBase = (box: string) => onceBases.current.get(onceKey(box));
   // 반복 메모 (결정 #8): '이번만' is this occurrence's own note, saved with occ.put; '+ 메모' asks once where its first save goes.
   const saveOccMemo = (text: string, flushStore: boolean) => {
     if (!occOwner || occDisabled) return;
@@ -1379,7 +1394,7 @@ export function TaskDetail(props: TaskDetailProps) {
       return;
     }
     let op: TuOp;
-    try { op = buildOccurrenceEditOp(occOwner, day, { memo: next }, cur); }
+    try { op = buildOccurrenceEditOp(occOwner, day, { memo: next }, cur, onceBase('memo')); }
     catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
     saveTaskOp(op, flushStore, true);
   };
@@ -1456,7 +1471,7 @@ export function TaskDetail(props: TaskDetailProps) {
     const day = effectiveDayRef.current;
     const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === day);
     let op: TuOp | null;
-    try { op = occurrenceItemMemoOp(occOwner, day, cur, itemId, text); }
+    try { op = occurrenceItemMemoOp(occOwner, day, cur, itemId, text, undefined, onceBase('item:' + itemId)); }
     catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
     if (!op) { if (flushStore) flushStoreNow(store); return; }
     saveTaskOp(op, flushStore, true);
@@ -1478,7 +1493,7 @@ export function TaskDetail(props: TaskDetailProps) {
         allCompositionStart={() => repeatAutosave.onCompositionStart()}
         allCompositionEnd={text => { setItemAllMemo(item.id, text); repeatAutosave.onCompositionEnd('itemmemo:' + item.id + ':' + text); }}
         commitAll={(text, flushStore) => { setItemAllMemo(item.id, text); void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore }); }}
-        saveOnce={(text, flushStore) => saveItemOnceMemo(item.id, text, flushStore)} />
+        saveOnce={(text, flushStore) => saveItemOnceMemo(item.id, text, flushStore)} onceFocus={() => seeOnce('item:' + item.id)} />
     );
   };
 
@@ -1620,6 +1635,7 @@ export function TaskDetail(props: TaskDetailProps) {
           <div className={v4.dmemo}>
             <textarea className={s.detailMemo} aria-label="이번만 메모" placeholder={occDay + '에만 보여요'} data-v4-occ-memo=""
               value={occMemoDraft ?? occurrence?.memo ?? ''} disabled={occDisabled}
+              onFocus={() => { if (occMemoDraft === null) seeOnce('memo'); }}
               onCompositionStart={() => occMemoAutosave.onCompositionStart()}
               onCompositionEnd={e => { const val = e.currentTarget.value; setOccMemoDraft(val); occMemoAutosave.onCompositionEnd(val); }}
               onChange={e => { const val = e.target.value; setOccMemoDraft(val); occMemoAutosave.onInput(val, composingOf(e)); }}
@@ -1633,6 +1649,7 @@ export function TaskDetail(props: TaskDetailProps) {
           <div className={v4.dmemo}>
             <textarea className={s.detailMemo} aria-label="메모" placeholder="+ 메모" data-v4-memo-first="" value={firstMemo}
               disabled={repeatDisabled && occDisabled}
+              onFocus={() => { if (occMemoDraft === null) seeOnce('memo'); }}
               onCompositionStart={() => firstMemoAutosave.onCompositionStart()}
               onCompositionEnd={e => { const val = e.currentTarget.value; firstMemoRef.current = val; setFirstMemo(val); firstMemoAutosave.onCompositionEnd(val); }}
               onChange={e => { const val = e.target.value; firstMemoRef.current = val; setFirstMemo(val); firstMemoAutosave.onInput(val, composingOf(e)); }}
