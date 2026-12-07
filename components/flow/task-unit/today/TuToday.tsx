@@ -1,6 +1,7 @@
 'use client';
 import { useMorningArrival } from '../settings/morning-arrival';
 import type { PushCall } from '../settings/push-client';
+import type { AlarmHost } from '../settings/alarm-arrival';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -41,7 +42,7 @@ import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from
 import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
 import { DWELL_BAND_TEXT, TT_SWITCH_EVENT } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import { revealLine } from './reveal';
-import { loadV4Parts, OPEN_NOTIFY_EVENT, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
+import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
@@ -163,8 +164,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(sheet!=='notifications')return [];
     const virtual=projectRepeats(repeats,occurrences,today,addDays(today,1),today).filter(item=>item.status==='open');
     return [...tasks,...virtual.map(item=>({id:item.repeat.id,title:item.title,parent_id:null,status:'open' as const,
-      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,
-      notify_off:item.repeat.notify_off||(!item.occurrence?.deleted_at&&item.occurrence?.ext.notify_off===true),deleted_at:null}))];
+      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off,deleted_at:null}))];
   },[sheet,tasks,repeats,occurrences,today]);
   const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false),[land,setLand]=useState(false);
   const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);
@@ -527,23 +527,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     else {setPhoneView('list');jump(today);setPanel('other');}
     highlight(target);
   }
-  // 시각 알림 1단계 (12/7): a tapped push — the address it opened, or the worker's message to this open window (answered at
-  // once so the worker does not reload it) — is handled in v4-parts (settings/alarm-arrival.ts).
-  const arrive=useRef<import('../settings/alarm-arrival').ArrivalApi|null>(null);
-  arrive.current={store,owner,today:()=>{setSheet(null);setSettings(false);jump(today);},settings:()=>{setSettings(false);setSheet('notifications');},
-    day:date=>{setSheet(null);setSettings(false);jump(date);},
-    task:id=>{const t=store.getTask(id);setSheet(null);setSettings(false);if(t?.do_unit==='day'&&t.do_date)jump(t.do_date);actions.openDetail(id);}};
-  useEffect(()=>{
-    if(!preview)return;
-    const run=(href:string)=>{void loadV4Parts().then(m=>{if(arrive.current)m.takeAlarmArrival(href,arrive.current);},()=>{});};
-    if(/[?&]from=(timed|push-test)(&|$)/.test(location.search))run(location.href);
-    const sw=typeof navigator!=='undefined'?navigator.serviceWorker:undefined;
-    const message=(e:MessageEvent)=>{if(e.data?.type!=='flowme-open'||typeof e.data.url!=='string')return;e.ports[0]?.postMessage(true);run(e.data.url);};
-    sw?.addEventListener('message',message);sw?.startMessages?.();
-    const notify=()=>{closeTaskDetailRef.current();setRepeatDetail(null);arrive.current?.settings();};
-    window.addEventListener(OPEN_NOTIFY_EVENT,notify);
-    return ()=>{sw?.removeEventListener('message',message);window.removeEventListener(OPEN_NOTIFY_EVENT,notify);};
-  },[preview]);
+  // 시각 알림 1단계 (12/7): a tapped push and 자세히's '설정 ›' are wired in v4-parts (settings/alarm-arrival.ts; the chunk
+  // the preview loads with its snackbar anyway).
+  const arrive=useRef<AlarmHost|null>(null);
+  arrive.current={store,owner,today,jump,setSheet,setSettings,openDetail:actions.openDetail,closeDetail:()=>{closeTaskDetailRef.current();setRepeatDetail(null);}};
+  useEffect(()=>{if(!preview)return;let stop=()=>{},live=true;void loadV4Parts().then(m=>{if(live)stop=m.alarmKit.wire(arrive);},()=>{});return ()=>{live=false;stop();};},[preview]);
   const archiveJump=useRef<string|null>(null);
   useEffect(()=>{const id=new URLSearchParams(location.search).get('folderId');if(id&&archiveJump.current!==id&&folders.some(f=>f.id===id&&!f.deleted_at)){archiveJump.current=id;openFolder(id);}},[folders,openFolder]);
   useEffect(()=>{

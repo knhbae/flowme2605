@@ -27,8 +27,8 @@ export { dailyTargetKit } from '../daily/daily-target';
 export { OverduePanel, OverdueSide } from '../daily/OverduePanel';
 export { ExportSheet } from '../export/ExportSheet';
 export { NotificationSettings } from '../settings/NotificationSettings';
-// 시각 알림 1단계 (12/7): where a tapped push opens (the first load only reads the address and the worker's message).
-export { takeAlarmArrival } from '../settings/alarm-arrival';
+// 시각 알림 1단계 (12/7): where a tapped push opens, and 자세히's '설정 ›' (the first load only keeps a ref).
+export { alarmKit } from '../settings/alarm-arrival';
 export { AccountDeletionEntry } from '../account/AccountRemovalResult';
 export { ConflictPick } from './ConflictPick';
 export { SaveSheet } from './SaveSheet';

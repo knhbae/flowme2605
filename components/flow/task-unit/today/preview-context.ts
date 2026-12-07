@@ -41,8 +41,6 @@ export type Snack = {
   /** Said while the change is on its way (default '보내는 중이에요'). */
   pending?: string;
 };
-/** 시각 알림 1단계: 자세히's '기기 알림이 꺼져 있어요 · 설정 ›' opens 알림 settings. */
-export const OPEN_NOTIFY_EVENT = 'flowme:v4-open-notify';
 /** 저장 상태 (the save badge's sheet) opened from a notice: "저장하지 못했어요 · 저장 상태". */
 export const OPEN_SAVE_STATUS_EVENT = 'flowme:v4-open-save-status';
 export function openSaveStatus() { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_SAVE_STATUS_EVENT)); }

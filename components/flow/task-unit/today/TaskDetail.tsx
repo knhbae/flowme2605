@@ -69,11 +69,12 @@ import {
   clearStagedDetailOp, createDetailAutosave, DETAIL_AUTOSAVE_MS, releaseInFlightDetailOp,
   stageDetailOp, subscribePageHideFlush, type DetailAutosave, type DetailAutosaveFlushReason,
 } from './detail-autosave';
-import { OPEN_NOTIFY_EVENT, openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
+import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
 // 시각 알림 1단계 (12/7): the 알림 line says when this task's push rings, or why it does not.
 import { ALARM_ONCE_WRITE, alarmLine, type AlarmLine } from '../../../../lib/flow/task-unit/compute/alarm-plan';
 import { notificationPreferences } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { readDeviceNote } from '../settings/alarm-device';
+import { OPEN_NOTIFY_EVENT } from '../settings/alarm-arrival';
 import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';

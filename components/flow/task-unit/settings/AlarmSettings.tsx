@@ -65,7 +65,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   }
   const toggleDevice = () => run(async signal => {
     if (device?.on) {
-      if (await turnOff(call, signal)) { setDevice(d => ({ on: false, timed: false, publicKey: d?.publicKey ?? null })); setNote('이 기기에서 알림을 껐어요.'); }
+      if (await turnOff(call, signal, owner)) { setDevice(d => ({ on: false, timed: false, publicKey: d?.publicKey ?? null })); setNote('이 기기에서 알림을 껐어요.'); }
       else setNote('끄지 못했어요. 다시 시도해 주세요.');
       return;
     }

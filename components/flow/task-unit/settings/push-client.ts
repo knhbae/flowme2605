@@ -1,7 +1,6 @@
 // Browser side of the morning summary switch (step 1). Nothing here runs until the person turns the switch on:
 // no service worker is registered for anyone who never does.
 import type { PushReply, PushRequest } from '../../../../lib/flow/task-unit/server/push-handler';
-import { alarmScope } from '../../../../lib/flow/task-unit/compute/alarm-scope';
 
 export type PushCall = (body: PushRequest, signal: AbortSignal) => Promise<PushReply>;
 export const PUSH_WORKER = '/alpha/sw.js';
@@ -9,13 +8,14 @@ export const PUSH_SCOPE = '/alpha/';
 export const WORKER_WAIT_MS = 10_000;
 
 /**
- * 시각 알림 1단계: this browser's note of its own alarm state (account scope + whether it takes 시각 알림), written whenever
- * the server answers about this device, so 자세히 can say "기기 알림이 꺼져 있어요" without a request (alarm-device.ts
- * reads it). No title, no endpoint.
+ * 시각 알림 1단계: this browser's note of its own state for the account ('timed': it takes 시각 알림 too, 'morning': only the
+ * summary), written whenever the server answers about this device, so 자세히 can say "기기 알림이 꺼져 있어요" without a
+ * request (alarm-device.ts reads it). The key is the account's 'notifications' key, so deleting the account clears it.
  */
-export const DEVICE_NOTE = 'flowme.alarm.device.v1';
+export const deviceNoteKey = (owner: string) => 'flowme:tu:notifications:' + owner + ':device';
 export function noteDevice(owner: string | undefined, on: boolean, timed = false) {
-  try { if (!on) localStorage.removeItem(DEVICE_NOTE); else if (owner) localStorage.setItem(DEVICE_NOTE, JSON.stringify({ scope: alarmScope(owner), timed })); } catch { /* private mode */ }
+  if (!owner) return;
+  try { if (on) localStorage.setItem(deviceNoteKey(owner), timed ? 'timed' : 'morning'); else localStorage.removeItem(deviceNoteKey(owner)); } catch { /* private mode */ }
 }
 
 type Env = { navigator: Navigator; Notification?: typeof Notification; PushManager?: unknown; isSecureContext: boolean };
@@ -89,14 +89,14 @@ export async function turnOn(call: PushCall, publicKey: string | null, signal: A
  * 시각 알림 1단계: with no subscription on this browser, this device is already off; nothing is asked of the server (the
  * old endpoint-less remove deleted every device of the account).
  */
-export async function turnOff(call: PushCall, signal: AbortSignal): Promise<boolean> {
+export async function turnOff(call: PushCall, signal: AbortSignal, owner?: string): Promise<boolean> {
   const sub = await currentSubscription().catch(() => null);
   if (sub) {
     const reply = await call({ kind: 'remove', endpoint: sub.endpoint }, signal);
     if (!reply.ok) return false;
     await sub.unsubscribe().catch(() => false);
   }
-  noteDevice(undefined, false);
+  noteDevice(owner, false);
   return true;
 }
 /**
@@ -119,8 +119,8 @@ export async function reconcileDevice(call: PushCall, signal: AbortSignal, owner
  * works (best effort, a few seconds at most); the browser subscription is dropped either way, so a later push to it
  * fails and the server forgets it. Does nothing when this browser never subscribed.
  */
-export async function forgetDevice(call: PushCall, timeoutMs = 4000): Promise<void> {
-  noteDevice(undefined, false);
+export async function forgetDevice(call: PushCall, timeoutMs = 4000, owner?: string): Promise<void> {
+  noteDevice(owner, false);
   const sub = await currentSubscription().catch(() => null);
   if (!sub) return;
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), timeoutMs);

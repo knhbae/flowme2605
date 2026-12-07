@@ -243,7 +243,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} push={pushRequest} migrationEntry={config?(settings,onLink)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings} onLink={onLink}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     // Morning summary: this browser stops receiving this account's pushes (preview accounts; nothing if never turned on).
-    if(screen.preview)await forgetDevice(pushRequest).catch(()=>undefined);
+    if(screen.preview)await forgetDevice(pushRequest,undefined,owner).catch(()=>undefined);
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the

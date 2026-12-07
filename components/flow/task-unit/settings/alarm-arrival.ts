@@ -1,12 +1,18 @@
 // 시각 알림 1단계 (12/7): a tapped push opens FlowMe at one place — the morning summary at the top of 오늘, the test at
 // 알림 settings, a 시작 전 알림 at that task's (or that round's) 자세히 on its day. It comes as the address (FlowMe was not
 // open; the address is cleaned at once so a reload does not open it again) or as the worker's message to an open window
-// (what is being written stays). Lazy (v4-parts): the first load only checks the address and listens for the message.
+// (answered at once so the worker does not reload it; what is being written stays). 자세히's '설정 ›' opens 알림 settings
+// the same way. Lazy (v4-parts, which the preview loads with its snackbar): the first load only keeps a ref to TuToday.
 import { alarmArrival } from '../../../../lib/flow/task-unit/alpha-routes';
 import { alarmScope } from '../../../../lib/flow/task-unit/compute/alarm-scope';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { openRepeatDetail, snack } from '../today/preview-context';
 
+/** 자세히's '기기 알림이 꺼져 있어요 · 설정 ›' (TaskDetail) asks the workspace to open 알림 settings. */
+export const OPEN_NOTIFY_EVENT = 'flowme:v4-open-notify';
+/** What TuToday hands over (its own state setters; nothing is computed on the first load). */
+export type AlarmHost = { store: TuStore; owner: string; today: string; jump: (day: string) => void;
+  setSheet: (sheet: 'notifications' | null) => void; setSettings: (open: boolean) => void; openDetail: (id: string) => void; closeDetail: () => void };
 export type ArrivalApi = { store: TuStore; owner: string; today: () => void; settings: () => void; day: (date: string) => void; task: (id: string) => void };
 /** Said without the task's title: the link may be another account's, or the task may be gone. */
 export const ALARM_MISSING = '알림을 보낸 할 일을 찾지 못했어요. 지웠거나 반복을 바꿨을 수 있어요.';
@@ -44,3 +50,31 @@ export function takeAlarmArrival(href: string, api: ArrivalApi, wait = ARRIVAL_W
   });
   return true;
 }
+
+/** The workspace's moves, as takeAlarmArrival uses them. */
+export function arrivalApi(h: AlarmHost): ArrivalApi {
+  const leave = () => { h.setSheet(null); h.setSettings(false); };
+  return {
+    store: h.store, owner: h.owner,
+    today: () => { leave(); h.jump(h.today); },
+    settings: () => { h.setSettings(false); h.setSheet('notifications'); },
+    day: date => { leave(); h.jump(date); },
+    task: id => { const t = h.store.getTask(id); leave(); if (t?.do_unit === 'day' && t.do_date) h.jump(t.do_date); h.openDetail(id); },
+  };
+}
+/** Listens while the workspace is open (preview only); the returned function stops it. */
+export function wireAlarm(host: { current: AlarmHost | null }): () => void {
+  const run = (href: string) => { if (host.current) takeAlarmArrival(href, arrivalApi(host.current)); };
+  if (/[?&]from=(timed|push-test)(&|$)/.test(location.search)) run(location.href);
+  const sw = typeof navigator !== 'undefined' ? navigator.serviceWorker : undefined;
+  const message = (e: MessageEvent) => {
+    if (e.data?.type !== 'flowme-open' || typeof e.data.url !== 'string') return;
+    e.ports[0]?.postMessage(true); run(e.data.url);
+  };
+  sw?.addEventListener('message', message); sw?.startMessages?.();
+  const notify = () => { const h = host.current; if (!h) return; h.closeDetail(); arrivalApi(h).settings(); };
+  window.addEventListener(OPEN_NOTIFY_EVENT, notify);
+  return () => { sw?.removeEventListener('message', message); window.removeEventListener(OPEN_NOTIFY_EVENT, notify); };
+}
+/** As v4-parts carries it (an object, like its other kits, so v4Part never takes it for a component). */
+export const alarmKit = { wire: wireAlarm };

@@ -1,16 +1,15 @@
 // 시각 알림 1단계 (12/7): this device's alarm state for 알림 settings and 자세히. Lazy (only AlarmSettings and TaskDetail
 // import it), so the first load carries only push-client's switch-off and check.
 import type { PushReply } from '../../../../lib/flow/task-unit/server/push-handler';
-import { alarmScope } from '../../../../lib/flow/task-unit/compute/alarm-scope';
-import { currentSubscription, DEVICE_NOTE, noteDevice, pushSupported, type PushCall } from './push-client';
+import { currentSubscription, deviceNoteKey, noteDevice, pushSupported, type PushCall } from './push-client';
 
 export type DeviceNote = 'on' | 'off' | 'timed-off';
-/** What 자세히 says about this device, from the note the last server answer left (no request). */
+/** What 자세히 says about this device, from the note the last server answer left for this account (no request). */
 export function readDeviceNote(owner: string): DeviceNote {
   try {
-    if (!pushSupported() || Notification.permission !== 'granted') return 'off';
-    const note = JSON.parse(localStorage.getItem(DEVICE_NOTE) ?? 'null') as { scope?: string; timed?: boolean } | null;
-    return note?.scope !== alarmScope(owner) ? 'off' : note.timed ? 'on' : 'timed-off';
+    if (!owner || !pushSupported() || Notification.permission !== 'granted') return 'off';
+    const note = localStorage.getItem(deviceNoteKey(owner));
+    return note === 'timed' ? 'on' : note === 'morning' ? 'timed-off' : 'off';
   } catch { return 'off'; }
 }
 /** What the server holds for this device: on, its 시각 알림 consent, and the key needed to switch it on. */
