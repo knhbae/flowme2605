@@ -102,12 +102,14 @@ function MenuRow({r}:{r:MenuRowSpec}){
     data-v4-menu-row={r.key} {...r.attrs} onClick={r.onClick}>{body}</button>;
 }
 
-export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,next,top,tiles,date,dateMore,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
+export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,lead,link,top,tiles,date,dateMore,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
   kind:MenuKind;title:React.ReactNode;badge?:React.ReactNode;meta:React.ReactNode;
   /** '자세히 ›' beside the date · folder line; absent: not offered. */
   detail?:()=>void;
-  /** 다음 할 일 v1 (mockup next-task-link-v1 ②): the row right under 자세히 ('→ 다음 할 일 넣기'). */
-  next?:MenuRowSpec|null;
+  /** 다음 묶음 A①·G⑥ (12/8): the rows right under the tiles ('하위 할 일 추가', on a folder row '아래에 할 일 추가' too). */
+  lead?:readonly MenuRowSpec[];
+  /** 다음 묶음 A①·G⑥ (12/8): the last group above danger, '잇기' ('끝난 뒤 할 일 잇기', the 다음 할 일 sheet). */
+  link?:MenuRowSpec|null;
   /** When set, moves '자세히' out of the head meta into a full-width 52px '자세히 보기' row below the tiles. */
   detailSub?:string;
   /** The 시간표 v5 slot (setMenuTop): one first row right under the head. */
@@ -147,10 +149,10 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,next,top,t
     <div className={v4.menuTop}><SheetHead title={title} close={close}>{badge}</SheetHead></div>
     <div className={v4.menuMeta+' '+m.meta} data-v4-menu-meta=""><span>{meta}</span>
       {detail&&!detailSub&&<button type="button" className={m.detail} data-v4-detail="" onClick={detail}>자세히 ›</button>}</div>
-    {next&&<div className={v4.ls} data-v4-menu-group="next"><MenuRow r={next}/></div>}
     {top}
     <div className={v4.tiles} data-v4-menu-group="tiles">{tiles.map(t=><button type="button" key={t.key} data-v4-menu-tile={t.key} aria-pressed={t.pressed}
       disabled={t.disabled} onClick={t.onClick}><span className={v4.ico}>{t.glyph}</span><span className={v4.tlb}>{t.label}</span></button>)}</div>
+    {!!lead?.length&&<div className={v4.ls} data-v4-menu-group="lead">{lead.map(r=><MenuRow key={r.key} r={r}/>)}</div>}
     {detail&&detailSub&&<div className={m.detailWrap} data-v4-menu-group="detail"><button type="button" className={m.detailBig} data-v4-detail="" onClick={detail}>
       <span className={m.detailTitle}>자세히 보기</span><span className={m.detailSub}>{detailSub}</span><span className={m.detailChev} aria-hidden="true">›</span></button></div>}
     {isDateSpec(date)?<div data-v4-menu-group="date"><div className={v4.qlabel} id={qid}>{date.label}{date.note&&<span className={m.qnote}>{date.note}</span>}</div>
@@ -161,6 +163,7 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,next,top,t
     {dateMore}
     {rows.length>0&&<div className={v4.ls} data-v4-menu-group="change">{rows.map(r=>isSlot(r)?<Fragment key={r.key}>{r.node}</Fragment>:<MenuRow key={r.key} r={r}/>)}</div>}
     {after}
+    {link&&<div data-v4-menu-group="link"><div className={v4.qlabel}>잇기</div><div className={v4.ls}><MenuRow r={link}/></div></div>}
     {danger.length>0&&<div className={v4.ls+' '+v4.del} data-v4-menu-group="danger">{danger.map(r=><MenuRow key={r.key} r={r}/>)}</div>}
     {error}
   </section></div>;
@@ -200,7 +203,7 @@ function SubTimeGroup({store,task,today,commit}:{store:TuStore;task:TuTask;today
 
 export type LineMenuChoice=MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'|'under'|'folderPick'|'flowSend';
 /** today-v4 preview menu for an ordinary task and a 하위 할 일 (묶음 5 skeleton). */
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null,folderName=null,parentTitle=null,store,ownTime,flowSend=null}:{
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null,folderName=null,parentTitle=null,store,ownTime,flowSend=null,inFolder=false}:{
   task:TuTask;choose:(action:LineMenuChoice)=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;
   /** 다른 날 이어 하기 (정리 v1): "40%까지" · "120/300쪽까지" for a task with a record; null hides it (compute/task-detail continueNote). */
@@ -220,6 +223,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   /** F6 할 일에서 Flow 보내기 (mockup flow-task-send-v2 ①): the number of 하위 할 일 that become steps; null hides the row
    *  (no 하위 할 일, not a preview account, a repeat). It sits right under '폴더로 만들기'. */
   flowSend?:number|null;
+  /** G⑥ (12/8): opened from a folder page's row; '아래에 할 일 추가' then sits right under '하위 할 일 추가'. */
+  inFolder?:boolean;
 }){
   const original=originalLink(task.origin);
   const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped',flag=milestoneFlag(task);
@@ -248,18 +253,22 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   // A subtask's '시간 정하기' (D5); not under the timetable's own '빈 시간에 놓기' row, nor for a done or skipped one.
   const dateMore=!root && store && ownTime && !top && !done && !skipped && !pastNote?<SubTimeGroup store={store} task={task} today={today} commit={ownTime}/>:null;
   const under:MenuRowSpec={key:'under',label:UNDER_LABEL,sub:UNDER_SUB,glyph:menuIcons.under,onClick:go('under')};
-  const shared=menuList<MenuRowItem>([
+  const kept=menuList<MenuRowItem>([
     continueNote&&{key:'continue',label:'다른 날 이어 하기',sub:continueNote,glyph:menuIcons.cont,attrs:{'data-v4-continue':''},onClick:go('continue')},
     recordRow?{key:'record',node:recordRow}:null,
-    // calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out.
-    !pastNote&&{key:'below',label:'아래에 할 일 추가',glyph:menuIcons.below,onClick:go('below')},
   ]);
+  // calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out.
+  const below:MenuRowSpec|null=pastNote?null:{key:'below',label:'아래에 할 일 추가',sub:'같은 단계에 새 줄이 생겨요',glyph:menuIcons.below,onClick:go('below')};
+  // 다음 묶음 A①·G⑥ (12/8): '하위 할 일 추가' is the first row under the tiles; on a folder row '아래에 할 일 추가' right under it.
+  const lead=root?menuList<MenuRowSpec>([{key:'child',label:'하위 할 일 추가',sub:'이 할 일 안에 작은 단계를 넣어요',glyph:menuIcons.child,onClick:go('child')},
+    inFolder&&below]):[];
   const rows=root?menuList<MenuRowItem>([
     {key:'folder-pick',label:'폴더 바꾸기',em:folderName??'폴더 없음',glyph:menuIcons.move,onClick:go('folderPick')},
+    // A task with no date keeps its own note ('날짜 없이 이어 가고 …').
+    ongoing&&{key:'ongoing',label:'하는 중으로 바꾸기',sub:task.do_date?'날짜는 두고 계속 진행해요':ongoing,glyph:menuIcons.progress,attrs:{'data-v4-to-ongoing':''},onClick:go('ongoing')},
+    !inFolder&&below,
     under,
-    ongoing&&{key:'ongoing',label:'하는 중으로 바꾸기',sub:ongoing,glyph:menuIcons.progress,attrs:{'data-v4-to-ongoing':''},onClick:go('ongoing')},
-    ...shared,
-    {key:'child',label:'하위 할 일 추가',glyph:menuIcons.child,onClick:go('child')},
+    ...kept,
     // Without a time it looks off but still answers: a short notice offers to set a time.
     {key:'notify',label:notify&&task.notify_off?'알림 받기':notify?'이 일은 알리지 않기':'알림',sub:notify?null:'시간을 정한 일만',dim:!notify,glyph:menuIcons.bell,onClick:go('notify')},
     {key:'copy',label:'복사',glyph:menuIcons.copy,onClick:go('copy')},
@@ -269,13 +278,15 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   ]):menuList<MenuRowItem>([
     under,
     {key:'detach',label:'따로 떼어 내기',sub:'위 할 일에서 빼서 같은 날 따로 둬요',glyph:menuIcons.detach,onClick:go('detach')},
-    ...shared,
+    ...kept,
+    below,
     original&&{key:'original',label:'예전 글에서 보기',href:original,glyph:menuIcons.original},
   ]);
   // 다음 할 일 v1 (mockup ②): an open top-level task can get its next one before it is finished; the sheet opens at once.
-  const next:MenuRowSpec|null=root && task.status==='open' && store && nextTaskOffered(store,task.id)
-    ?{key:'next-task',label:'다음 할 일 넣기',glyph:<span aria-hidden="true">→</span>,attrs:{'data-v4-menu-next':''},
+  // 다음 묶음 A① (12/8): named '끝난 뒤 할 일 잇기' and moved to the last group, '잇기', away from '아래에 할 일 추가'.
+  const link:MenuRowSpec|null=root && task.status==='open' && store && nextTaskOffered(store,task.id)
+    ?{key:'next-task',label:'끝난 뒤 할 일 잇기',sub:'이 일을 끝내면 이어서 할 일을 만들어요',glyph:<span aria-hidden="true">→</span>,attrs:{'data-v4-menu-next':''},
       onClick:()=>{openNextTask(task.id);close();}}:null;
-  return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} next={next} top={top?.render(close)}
+  return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} lead={lead} link={link} top={top?.render(close)}
     tiles={tiles} date={date} dateMore={dateMore} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]} close={close} anchor={anchor}/>;
 }

@@ -31,6 +31,11 @@ import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
 // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
 import './line-arrows';
+// 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): list pastes on preview lines.
+import { pasteAsks, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-lines';
+import { onListPaste, type ListPaste } from './use-line-keys';
+import { PasteAsk, pasteNotice, pasteWords } from './PasteAsk';
+import { listWords, nestedSubEnds } from './write-rules';
 import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
@@ -263,11 +268,39 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (marked) settleLater(store, id);
   }, [store, id]);
   const pendingKind = (): Kind | null => store.readOnly || kindOff.current ? null : kindRef.current ?? (ctx.startKind ? { k: 'memo', parent: ctx.startKind.parent } : null);
+  // 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): several lines pasted here are one task each (a memo line pastes as before); up to
+  // 10 go in at once with '… N개를 넣었어요 · 되돌리기', more wait for '할 일 N개를 넣을까요?'.
+  const [ask, setAsk] = useState<{ list: PasteList; put: Parameters<ListPaste>[1]; done: ReturnType<typeof pasteNotice> } | null>(null);
+  const takeList = useRef<ListPaste>(() => false);
+  takeList.current = (list, put) => {
+    const kind = currentKind();
+    if (kind.k === 'memo') return false;
+    if (list.items.length < 2) { if (list.items.length) put(list.items[0]); return true; }
+    const done = pasteNotice(store, id, pasteWords(kind.k === 'sub', slotNow().folder));
+    if (pasteAsks(list)) setAsk({ list, put, done });
+    else put(list.items.join('\n'), done);
+    return true;
+  };
+  useEffect(() => (store.readOnly ? undefined : onListPaste(id, (list, put) => takeList.current(list, put))), [store, id]);
+  /** The answer: the line takes focus again (its edit begins anew) and the lines go where the paste was. */
+  function answer(text: string, notice: boolean) {
+    const now = ask, el = field.current;
+    setAsk(null);
+    if (!now || !el) return;
+    el.focus({ preventScroll: true });
+    if (!now.put(text, notice ? now.done : undefined)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
+  }
+  const asking = ask ? <PasteAsk list={ask.list} close={() => setAsk(null)} many={() => answer(ask.list.items.join('\n'), true)}
+    one={() => answer(ask.list.line, false)} /> : null;
 
   handle.current = {
     nextKind() { const k = currentKind(); return k.k === 'memo' ? { k: 'memo', parent: k.parent } : undefined; },
     outward() {
       if (store.readOnly) return false;
+      // 다음 묶음 A② (12/8): in a 하위 할 일 list (under its task, 자세히) Enter on the empty line ends the writing; the folder
+      // page's own top line (G) stays in its folder.
+      if (nestedSubEnds({ nested: ctx.nested, chosen: !!kindRef.current, parent: ctx.place().parent_id })
+        || field.current?.closest('[data-v14-folder-write]')) return false;
       const step = emptyEnter(slotNow());
       if (step === 'finish') return false;
       if (step === 'to-task') setKind({ k: 'task' });
@@ -398,6 +431,10 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // hides them on the board). TuLine leaves these to this part for preview accounts.
   const k = currentKind(), p = ctx.place();
   const placeholder = lineHint(slotNow(), ctx.blankPlaceholder, !row);
+  // 다음 묶음 A③·G③ (12/8): 자세히's empty 하위 line and an empty folder's top line say their list's words.
+  const home = actions.place(id);
+  const hint = listWords({ words: ctx.blankPlaceholder, rowless: !row, chosen: !!kindRef.current, left, kind: k.k, nested: ctx.nested,
+    atHome: p.folder_id === home.folder_id && p.parent_id === home.parent_id, entry: !!field.current?.closest('[data-v14-folder-write]') }) ?? placeholder;
   const indent = k.k !== 'task' && !ctx.nested;
   const chosen: string[] = [];
   if (ctx.board && override.current && k.k === 'task') {
@@ -416,7 +453,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   useLayoutEffect(() => {
     if (k.k === 'memo' && ctx.isEditing() && !kindOff.current) noteMemoLine(id, k.parent);
     const el = field.current, shell = ctx.shell.current, host = ctx.chosenHost.current;
-    if (el && el.placeholder !== placeholder) el.placeholder = placeholder;
+    if (el && el.placeholder !== hint) el.placeholder = hint;
     if (shell) {
       shell.dataset.tuLineKind = k.k;
       if (indent) shell.dataset.tuLineIndent = ''; else delete shell.dataset.tuLineIndent;
@@ -424,7 +461,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (host) host.replaceChildren(...(chosenKey ? chosenKey.split('\u0000') : []).map(text => {
       const span = document.createElement('span'); span.dataset.tuLineChosen = ''; span.textContent = text; return span; }));
   });
-  if (!ctx.board) return null;
+  // The paste question stays while the line's edit ends (its button takes focus).
+  if (!ctx.board) return asking;
 
   // ---- the board ----
   function moveTo(when: TuWhen, fromSub: boolean) {
@@ -574,6 +612,6 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   const chipButtons = suggestions.length && roomy && !panel ? suggestions.map(s => <button type="button" key={s.title} data-line-suggest="" onClick={() => pickSuggestion(s)}>
     {s.title}{s.folderId && s.folderId !== p.folder_id && folderTitle(s.folderId) ? <small>{folderTitle(s.folderId)}</small> : null}</button>) : null;
   const chips = physical ? chipButtons : folderBand ?? (panel ? null : <>{chipButtons}</>);
-  return <LineBoard items={items} label={label} sheet={sheet} done={() => field.current?.blur()} inline={physical} doneHint={hints?.done}
-    onEscape={() => ctx.restoreFocus()} chips={chips} />;
+  return <>{asking}<LineBoard items={items} label={label} sheet={sheet} done={() => field.current?.blur()} inline={physical} doneHint={hints?.done}
+    onEscape={() => ctx.restoreFocus()} chips={chips} /></>;
 }

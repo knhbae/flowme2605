@@ -1788,7 +1788,7 @@ export function TaskDetail(props: TaskDetailProps) {
             </div>
             ) : (
               <div className={v4.dsub}>
-                <TuLineList store={store} ids={children.map(c => c.id)} place={{ ...place!, parent_id: taskId }} showBlank
+                <TuLineList store={store} ids={children.map(c => c.id)} place={{ ...place!, parent_id: taskId }} showBlank blankPlaceholder="+ 하위 할 일 추가"
                   focusBlank={subOpen && children.length === 0} onMenu={actions?.openMenu ?? noop} />
               </div>
             )}

@@ -1,0 +1,10 @@
+/* 붙여 넣기 규칙 (다음 묶음 G④-2, 12/8): the question for more than 10 pasted lines. */
+.sheet { max-width: 440px; z-index: 40; }
+.note { margin: 0 0 8px; font-size: 13px; line-height: 20px; color: var(--v4-ink2, #5b5f66); }
+.list { margin: 0 0 12px; padding: 0; list-style: none; border-radius: 12px; background: var(--v4-field, #f1f4f3); }
+.list li { padding: 10px 14px; font-size: 15px; line-height: 22px; overflow-wrap: anywhere; }
+.list li + li { border-top: 1px solid var(--v4-line, rgb(0 0 0 / 6%)); }
+.more { color: var(--v4-ink2, #5b5f66); }
+.btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btns button { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-field, #f1f4f3); color: var(--v4-ink, #141417); font-weight: 600; text-align: center; word-break: keep-all; }
+.btns .pri { background: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); }
