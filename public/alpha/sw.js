@@ -54,7 +54,8 @@ self.addEventListener('push', event => {
 });
 
 // An open FlowMe window is focused and asked to go there itself (what is being written stays); it answers within 1.5 s.
-// Without an answer the window is moved to the address when it can be, else a new window opens.
+// r3 (Codex r2 P2-7): a window that does not answer (the old screen, a tab without the listener) is never moved — it may
+// hold unsaved typing — and a new window opens instead. At most 3 windows are asked.
 function ask(client, url) {
   if (typeof MessageChannel !== 'function') return Promise.resolve(false);
   return new Promise(resolve => {
@@ -71,12 +72,10 @@ self.addEventListener('notificationclick', event => {
   const url = new URL(path, self.location.origin).href;
   event.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    for (const client of open) {
-      if (!new URL(client.url).pathname.startsWith('/alpha')) continue;
+    const ours = open.filter(client => new URL(client.url).pathname.startsWith('/alpha')).slice(0, 3);
+    for (const client of ours) {
       await client.focus().catch(() => undefined);
       if (await ask(client, path)) return;
-      if ('navigate' in client) { try { await client.navigate(url); return; } catch { /* not controlled by this worker */ } }
-      break;
     }
     return self.clients.openWindow(url);
   })());

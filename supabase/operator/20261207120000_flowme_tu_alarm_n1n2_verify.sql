@@ -19,34 +19,37 @@ BEGIN
     ('flowme_private.tu_alarm_device_v1(text,jsonb)', 'c4d835dc42d4cc9f296783a3bfc4088a'),
     ('flowme_private.tu_alarm_due_v1(text,timestamptz,uuid)', 'edb406534554fd3c7406ed917769984b'),
     ('flowme_private.tu_alarm_enabled_v1()', '1874b68a3a8c7f8603357694eb6cb89b'),
-    ('flowme_private.tu_alarm_finish_v1(uuid,text)', '23fbbf83616cbaae899e2191649daa65'),
+    ('flowme_private.tu_alarm_finish_v1(uuid,text)', 'f47890628069bdedafa5249217d1274b'),
     ('flowme_private.tu_alarm_folder_live_v1(uuid,text)', 'a9a151baf7ec68e115c72c71b6f1fcd3'),
     ('flowme_private.tu_alarm_items_v1(uuid,date,date,time)', '24743c50322ba5f6c998302c539f5803'),
-    ('flowme_private.tu_alarm_legacy_claim_v1(date)', '4dffa8b4293e24173dae1227768316b7'),
+    ('flowme_private.tu_alarm_legacy_enqueue_v1(date)', '25a1d299fc933dfa9761ba68ca4c3ed6'),
     ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)', '34a561015dceb8bbd6ba551288f1d08a'),
     ('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)', '9b48e80aa0e5c982d2fd76d45d6f1813'),
     ('flowme_private.tu_alarm_month_day_v1(jsonb,date)', 'f3c633927d4c0db053dc88a168189396'),
     ('flowme_private.tu_alarm_parents_live_v1(uuid,text,text)', '4207332636b0ed5441ea8a69b9fa4492'),
     ('flowme_private.tu_alarm_prefs_v1(jsonb)', '5eaf4b7d41477645a60f1532be127d10'),
-    ('flowme_private.tu_alarm_prepare_v1(uuid)', '28aa76f8fe3ba49b570ea266ac7a5d57'),
-    ('flowme_private.tu_alarm_prune_v1()', 'ff0d37292cf56833b4bfd6322282e8fe'),
+    ('flowme_private.tu_alarm_prepare_v1(uuid)', 'fed1550ab73a8253568317c2582d2e76'),
+    ('flowme_private.tu_alarm_prune_v1()', 'da9c700e125409e116be36c31c51497b'),
     ('flowme_private.tu_alarm_quiet_v1(time,boolean,time,time)', '36a0f25f5a590d3687937ad47c754e24'),
-    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', 'c599367415128f6fd2ea4fca6393f50c'),
+    ('flowme_private.tu_alarm_rounds_v1(uuid,date,date)', '9cc24a8bb071e0c50a313f338a91c635'),
     ('flowme_private.tu_alarm_summary_v1(uuid,date)', 'dd58e0e53aad55cfc37f7ebf010d3b0f'),
-    ('flowme_private.tu_alarm_switch_v1(boolean)', '7fc7d10d07f546a22bd74588d2dbfce6'),
-    ('flowme_private.tu_alarm_take_v1(integer)', 'ed36b1c1afe8ee8dd404e69c3a521520'),
+    ('flowme_private.tu_alarm_sweep_v1()', '18eb23f59a7043cc30fc44e161d9b99e'),
+    ('flowme_private.tu_alarm_switch_v1(boolean)', '62f58f612c037cfd0d84cb6ed7e6ccfc'),
+    ('flowme_private.tu_alarm_take_v1(integer,uuid)', 'f0cfcc43c45857c07ae1f8a1b015c7cc'),
     ('flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '7e345370b6c9a379936670b56df93ce2'),
-    ('flowme_private.tu_alarm_tick_v1(text)', '1baee85047a5e35964f193cac12539d9'),
-    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '98ef1ae8f1a75254be08f97582875fa6'),
+    ('flowme_private.tu_alarm_tick_v1(text)', '6fd0e36462760cf0af76adc5ce0376a7'),
+    ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)', '87be80730511cc26e6ac7148423ea2d7'),
     ('flowme_private.tu_morning_rows_internal_v1(uuid,date)', '48e3db00a94964f570523d5678f063cc'),
     ('flowme_private.tu_occ_record_version_v1()', 'c1f5aaa923bdcd8e57fb0a66174c08b2'),
+    ('flowme_private.tu_push_drop_v1(jsonb)', 'af4a41bc6e443a95826654fc58f57997'),
+    ('flowme_private.tu_push_remove_v1(text)', '473a36186cac836ba5666cec281963f4'),
     ('public.flowme_tu_alarm_device_v1(text,jsonb)', 'd603ceb8e1169a3cafaa9fa601e92ea9'),
     ('public.flowme_tu_alarm_enabled_v1()', 'db755fddaf4f54ac638c76e1ed89505a'),
     ('public.flowme_tu_alarm_finish_v1(uuid,text)', 'f9011533af9ca5037ff4fe72161a6e5d'),
-    ('public.flowme_tu_alarm_legacy_claim_v1(date)', 'd0b82dbae9d5edf4362e1be40ebd10fb'),
+    ('public.flowme_tu_alarm_legacy_enqueue_v1(date)', 'a28b2042a754caa435fa6c7b9d0d1d35'),
     ('public.flowme_tu_alarm_prepare_v1(uuid)', '6ec827bbbe2bb69175317911c82e37dd'),
     ('public.flowme_tu_alarm_prune_v1()', '25e6bf7b6a41d9160a80b300d7dad53d'),
-    ('public.flowme_tu_alarm_take_v1(integer)', 'e1e0562db9b800fc9a3ead5280e8f254'),
+    ('public.flowme_tu_alarm_take_v1(integer,uuid)', '3cc2331efc35c45682efae8dde803555'),
     ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)', '0270f29f3fec99feef05781e24a3569a')
     -- PINS_END
   ) v(signature,expected) LOOP
@@ -65,10 +68,10 @@ $pins$;
 -- 공개 래퍼는 SECURITY INVOKER, 내부 구현은 private 소유자 권한으로 실행한다.
 WITH roles AS (SELECT to_regrole('anon') AS anon, to_regrole('authenticated') AS auth, to_regrole('service_role') AS svc),
  policies(suffix,auth_allowed,svc_allowed,impl_lang) AS (VALUES
-  ('device_v1(text,jsonb)',true,false,'plpgsql'),('take_v1(integer)',false,true,'sql'),
+  ('device_v1(text,jsonb)',true,false,'plpgsql'),('take_v1(integer,uuid)',false,true,'plpgsql'),
   ('prepare_v1(uuid)',false,true,'plpgsql'),('finish_v1(uuid,text)',false,true,'plpgsql'),
   ('test_gone_v1(uuid,uuid,timestamptz)',false,true,'sql'),('enabled_v1()',false,true,'sql'),('prune_v1()',false,true,'plpgsql'),
-  ('legacy_claim_v1(date)',false,true,'sql')),
+  ('legacy_enqueue_v1(date)',false,true,'plpgsql')),
  expected AS (SELECT r.* ,p.*,n.prefix||p.suffix AS sig,n.definer FROM roles r CROSS JOIN policies p
    CROSS JOIN (VALUES ('public.flowme_tu_alarm_',false),('flowme_private.tu_alarm_',true)) n(prefix,definer))
 SELECT e.sig,
@@ -85,10 +88,10 @@ SELECT e.sig,
 FROM expected e LEFT JOIN pg_proc p ON p.oid=to_regprocedure(e.sig) LEFT JOIN pg_language l ON l.oid=p.prolang ORDER BY e.sig;
 
 WITH expected(sig,result) AS (VALUES
- ('public.flowme_tu_alarm_device_v1(text,jsonb)','jsonb'),('public.flowme_tu_alarm_take_v1(integer)','TABLE(token uuid)'),
+ ('public.flowme_tu_alarm_device_v1(text,jsonb)','jsonb'),('public.flowme_tu_alarm_take_v1(integer,uuid)','TABLE(token uuid)'),
  ('public.flowme_tu_alarm_prepare_v1(uuid)','jsonb'),('public.flowme_tu_alarm_finish_v1(uuid,text)','boolean'),
  ('public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','void'),('public.flowme_tu_alarm_enabled_v1()','boolean'),('public.flowme_tu_alarm_prune_v1()','void'),
- ('public.flowme_tu_alarm_legacy_claim_v1(date)','jsonb'))
+ ('public.flowme_tu_alarm_legacy_enqueue_v1(date)','integer'))
 SELECT sig,CASE WHEN pg_get_function_result(to_regprocedure(sig))=result THEN 'PASS' ELSE 'HOLD' END AS rpc_result_shape
 FROM expected ORDER BY sig;
 
@@ -99,16 +102,26 @@ SELECT s.sig,CASE WHEN p.prosecdef=s.definer AND NOT EXISTS (SELECT 1 FROM roles
   AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')
   THEN 'PASS' ELSE 'HOLD' END AS original_private_acl FROM expected s LEFT JOIN pg_proc p ON p.oid=to_regprocedure(s.sig) ORDER BY s.sig;
 
+-- r3 규칙 6: 03이 create or replace로 강화한 11/23 두 함수는 권한이 그대로다(remove는 authenticated, drop은 service_role).
+WITH expected(sig,auth_exec,svc_exec) AS (VALUES ('flowme_private.tu_push_remove_v1(text)',true,false),
+  ('flowme_private.tu_push_drop_v1(jsonb)',false,true)),
+roles AS (SELECT to_regrole('anon') AS anon, to_regrole('authenticated') AS auth, to_regrole('service_role') AS svc)
+SELECT e.sig,CASE WHEN p.prosecdef AND NOT has_function_privilege(r.anon,p.oid,'EXECUTE')
+    AND has_function_privilege(r.auth,p.oid,'EXECUTE')=e.auth_exec AND has_function_privilege(r.svc,p.oid,'EXECUTE')=e.svc_exec
+    AND NOT EXISTS (SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE')
+  THEN 'PASS' ELSE 'HOLD' END AS hardened_push_acl
+FROM expected e CROSS JOIN roles r LEFT JOIN pg_proc p ON p.oid=to_regprocedure(e.sig) ORDER BY e.sig;
+
 -- 내부 함수와 운영자 전환은 세 클라이언트 역할/PUBLIC에서 열리지 않아야 한다. 공개 오버로드도 막는다.
 WITH api(suffix,private_sig,public_sig) AS (VALUES
  ('device_v1','flowme_private.tu_alarm_device_v1(text,jsonb)','public.flowme_tu_alarm_device_v1(text,jsonb)'),
- ('take_v1','flowme_private.tu_alarm_take_v1(integer)','public.flowme_tu_alarm_take_v1(integer)'),
+ ('take_v1','flowme_private.tu_alarm_take_v1(integer,uuid)','public.flowme_tu_alarm_take_v1(integer,uuid)'),
  ('prepare_v1','flowme_private.tu_alarm_prepare_v1(uuid)','public.flowme_tu_alarm_prepare_v1(uuid)'),
  ('finish_v1','flowme_private.tu_alarm_finish_v1(uuid,text)','public.flowme_tu_alarm_finish_v1(uuid,text)'),
  ('test_gone_v1','flowme_private.tu_alarm_test_gone_v1(uuid,uuid,timestamptz)','public.flowme_tu_alarm_test_gone_v1(uuid,uuid,timestamptz)'),
  ('enabled_v1','flowme_private.tu_alarm_enabled_v1()','public.flowme_tu_alarm_enabled_v1()'),
  ('prune_v1','flowme_private.tu_alarm_prune_v1()','public.flowme_tu_alarm_prune_v1()'),
- ('legacy_claim_v1','flowme_private.tu_alarm_legacy_claim_v1(date)','public.flowme_tu_alarm_legacy_claim_v1(date)')),
+ ('legacy_enqueue_v1','flowme_private.tu_alarm_legacy_enqueue_v1(date)','public.flowme_tu_alarm_legacy_enqueue_v1(date)')),
 roles AS (SELECT oid FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')),
 checked AS (SELECT p.*, n.nspname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
   WHERE (n.nspname='public' AND p.proname::text ~ '^flowme_tu_alarm_') OR (n.nspname='flowme_private' AND p.proname::text ~ '^tu_alarm_'))
@@ -136,7 +149,8 @@ WITH expected(tab,col,typ,not_null) AS (VALUES
  ('tu_alarm_log_v1','kind','text',true),('tu_alarm_log_v1','item_key','text',true),
  ('tu_alarm_log_v1','round_day','date',true),('tu_alarm_log_v1','start_min','smallint',true),
  ('tu_alarm_log_v1','fire_at','timestamptz',true),('tu_alarm_log_v1','expires_at','timestamptz',true),
- ('tu_alarm_log_v1','created_at','timestamptz',true),('tu_alarm_log_v1','state','text',true),('tu_alarm_log_v1','lease_token','uuid',false))
+ ('tu_alarm_log_v1','created_at','timestamptz',true),('tu_alarm_log_v1','state','text',true),('tu_alarm_log_v1','lease_token','uuid',false),
+ ('tu_alarm_log_v1','legacy','boolean',true),('tu_alarm_log_v1','lease_claim','uuid',false))
 SELECT e.tab,e.col, CASE WHEN a.atttypid=to_regtype(e.typ) AND a.attnotnull=e.not_null THEN 'PASS' ELSE 'HOLD' END AS schema_contract
 FROM expected e LEFT JOIN pg_attribute a ON a.attrelid=to_regclass('flowme_private.'||e.tab) AND a.attname=e.col
    AND a.attnum>0 AND NOT a.attisdropped ORDER BY e.tab,e.col;
@@ -168,7 +182,7 @@ SELECT CASE WHEN EXISTS (SELECT 1 FROM keys WHERE conrelid=to_regclass('flowme_p
 
 WITH ins(name,tab) AS (VALUES ('tu_alarm_occ_day_ix_v1','tu_occurrences_v1'),('tu_alarm_round_done_ix_v1','tu_occurrences_v1'),
  ('tu_alarm_pending_ix_v1','tu_alarm_log_v1'),('tu_alarm_expiry_ix_v1','tu_alarm_log_v1'),('tu_alarm_carry_ix_v1','tu_alarm_log_v1'),
- ('tu_alarm_retention_ix_v1','tu_alarm_log_v1'),('tu_alarm_task_clock_ix_v1','tu_tasks_v1'),
+ ('tu_alarm_retention_ix_v1','tu_alarm_log_v1'),('tu_alarm_claim_ix_v1','tu_alarm_log_v1'),('tu_alarm_task_clock_ix_v1','tu_tasks_v1'),
  ('tu_alarm_template_clock_ix_v1','tu_repeats_v1'),('tu_alarm_override_clock_ix_v1','tu_occurrences_v1'))
 SELECT ins.name,CASE WHEN i.indisvalid AND i.indisready AND i.indislive AND i.indrelid=to_regclass('flowme_private.'||ins.tab)
   THEN 'PASS' ELSE 'HOLD' END AS index_status FROM ins LEFT JOIN pg_index i ON i.indexrelid=to_regclass('flowme_private.'||ins.name) ORDER BY ins.name;
@@ -262,4 +276,7 @@ SELECT CASE WHEN row_security_active('cron.job'::regclass) OR (SELECT count(*) F
 -- · 두 기기 중 하나를 끄면 그 기기의 on/timedDevice만 false다. 구 08시 cron 복귀 뒤 N2만 켠 기기·다른 아침 시각·조용한 시간은 발송 0건이다.
 -- · 07:32 요약, 13:50 N2, 중복 틱/리스 만료/외부 수락 불명, 429 이후 재시도, 30일 삭제와 계정 탈퇴.
 -- · 하루 종일 조용함, 야간 누락분의 다음 아침 요약, 중복 합산 방지, 요약 하루 한 번·N2 여러 건.
+-- · r3: 08:00 호환 경로 — enqueue 두 번(두 번째는 0건), take·prepare 응답 손실 뒤 같은 claim/unsent로 08:05 전 발송,
+--   finish 전에는 last_sent_on이 그대로, 만료된 posting은 unknown과 함께 그날 처리. 전환 05:50 이후 HOLD.
+-- · r3: endpoint 없는 tu_push_remove_v1은 0건 삭제(endpoint-required), 버전 없는 tu_push_drop_v1은 0건 삭제.
 ROLLBACK;

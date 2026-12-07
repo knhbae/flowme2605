@@ -12,13 +12,16 @@ import type { TuTimeBlock } from '../model/time-blocks';
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
 export function unmarkPreviewRepeatSplit(opId: string) { previewRepeatSplits.delete(opId); }
-/** 시각 알림 r2 (Codex P1-2): a held (refused) command stays recoverable, but whether a round rings is the server's
- * value on screen too: its notify_off is not laid over the row; an op that only carried it adds nothing. */
+/** 시각 알림 r3 규칙 4 (Codex r2 P1-2·P1-10): a held (refused) command stays recoverable, but what rings is only what the
+ * server confirmed: a held round mute (notify_off) and held alarm settings (notifications) are not laid over the screen.
+ * The rest of the same command still is (a held +3 with a mute still shows +3); an op that carried nothing else adds
+ * nothing (for a round: no other field and no add). */
 const serverAlarm = (op: TuOp): TuOp[] => {
-  if (op.kind !== 'occ.put' || !Object.hasOwn(op.value, 'notify_off')) return [op];
-  const value = { ...op.value };
-  delete value.notify_off;
-  return Object.keys(value).length ? [{ ...op, value }] : [];
+  if (op.kind !== 'occ.put' && op.kind !== 'settings.set') return [op];
+  const key = op.kind === 'occ.put' ? 'notify_off' : 'notifications', value: Record<string, unknown> = { ...op.value };
+  if (!Object.hasOwn(value, key)) return [op];
+  delete value[key];
+  return Object.keys(value).length || (op.kind === 'occ.put' && op.add !== undefined) ? [{ ...op, value } as TuOp] : [];
 };
 
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {

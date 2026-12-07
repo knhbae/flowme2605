@@ -41,8 +41,6 @@ export interface TuStoreOptions {
   progressNotesWrite?:boolean;
   /** Optional test override for ONGOING_WRITE at send time (defaults to ONGOING_WRITE). */
   ongoingWrite?:boolean;
-  /** Optional test override for ALARM_ONCE_WRITE at send time (defaults to ALARM_ONCE_WRITE). */
-  alarmOnceWrite?:boolean;
   /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
   timeBlocksWrite?:boolean;
   /** Says a refusal the store makes on its own to the person (the app's snackbar), e.g. LINK_RULE_RETRY_TEXT. */
@@ -295,7 +293,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
     return droppedOwnKeys(prior,next).length>0;
   }
-  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
+  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void){
     if(!writable())throw new Error('read-only');
     if(!asked.length)throw new RangeError('command size');
     // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
@@ -331,10 +329,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(input){stopTimer(input.id);consumed.set(input.id,input.entry);}
     pending.set(token,{ops});
     show(snapshot,false,new Set(ops.map(op=>op.id)));
+    let trackedId='';
     try{
       let checkedCommand:{opId:string;ids:string[]}|null=null;
       await write('local',s=>{
-        checkedCommand=null;
+        checkedCommand=null;trackedId='';
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
         // If that first transaction aborted, restore its create as part of this structural change.
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
@@ -350,6 +349,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           const split=splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
+          else if(track){
+            // 시각 알림 r3 규칙 4: its own receipt, kept with the command (sender.ts acknowledge), never merged into another.
+            const q=enqueue(s,chunk,now(),false);
+            s.outbox.set(q.key,{...q,trackReceipt:true});trackedId=q.cmdId;
+          }
           else enqueue(s,chunk,now(),changes.length<=TU_COMMAND_OPS);
         }
       },token,()=>{if(checkedCommand)lastCheck=checkedCommand;});
@@ -358,6 +362,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(input && equal(consumed.get(input.id),input.entry))consumed.delete(input.id);
       refreshStatus();
     }
+    if(track && trackedId)track(trackedId);
     syncAfterInput();
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});
@@ -436,7 +441,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
-      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite,writeAlarm:options.alarmOnceWrite});
+      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
   // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
   // one waits in the outbox.
   if(options.ongoingWrite??ONGOING_WRITE)void import('../model/ongoing').catch(()=>{});
@@ -475,6 +480,12 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
     getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
     updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
+    async updateSettingsTracked(value){
+      let id='';
+      await commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}],undefined,true,undefined,cmd=>{id=cmd;});
+      if(!id)throw new Error('epoch-mismatch');
+      return id;
+    },
     putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
     getDayMemoDrafts:dayDrafts.all,
     editDayMemoDraft(id,body,base){

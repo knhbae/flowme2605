@@ -52,15 +52,29 @@ SELECT n.tab,
             THEN 'PASS' ELSE 'HOLD' END AS direct_access_and_rls
 FROM names n LEFT JOIN pg_class c ON c.oid = to_regclass('flowme_private.' || n.tab) ORDER BY n.tab;
 
-WITH pins(signature,expected) AS (VALUES
- ('flowme_private.tu_account_clear_v1()','2d59b4fad4cf3330c85e4b3e1646c485'),
- ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)','25dd38209b311797ba0020bc5760665c'),
- ('flowme_private.tu_occ_record_version_v1()','c1f5aaa923bdcd8e57fb0a66174c08b2'),
- ('flowme_private.tu_morning_rows_internal_v1(uuid,date)','48e3db00a94964f570523d5678f063cc')
+-- r3 (Codex r2 추가 5): 계정 삭제 검사는 기준(2d59b4fa…) 또는 item 6(20261207130000)만 적용된 본문(645453af…)을
+-- 받는다. 03도 같은 두 값을 받는다(item 6 r2가 2d59b4fa→645453af, dc133fcf→cc4eb79b로 옮기고 정확히 되돌린다).
+-- r3 (규칙 6): 03이 강화하는 11/23 tu_push_remove_v1·tu_push_drop_v1의 원본 지문.
+WITH pins(signature,expected,item6) AS (VALUES
+ ('flowme_private.tu_account_clear_v1()','2d59b4fad4cf3330c85e4b3e1646c485','645453af51ad52c144485fba3aa76e07'),
+ ('flowme_private.tu_dispatch_stage3(jsonb,jsonb)','25dd38209b311797ba0020bc5760665c',NULL),
+ ('flowme_private.tu_occ_record_version_v1()','c1f5aaa923bdcd8e57fb0a66174c08b2',NULL),
+ ('flowme_private.tu_morning_rows_internal_v1(uuid,date)','48e3db00a94964f570523d5678f063cc',NULL),
+ ('flowme_private.tu_push_remove_v1(text)','5c92570363aab83ca44268d54c51b2ae',NULL),
+ ('flowme_private.tu_push_drop_v1(jsonb)','df9593b673c7d569e1ef97b720e8218e',NULL)
 )
 SELECT s.signature, s.expected, md5(replace(p.prosrc,E'\r','')) AS actual_md5,
-       CASE WHEN md5(replace(p.prosrc,E'\r','')) = s.expected THEN 'PASS' ELSE 'HOLD' END AS status
+       CASE WHEN md5(replace(p.prosrc,E'\r','')) = s.expected THEN 'PASS'
+            WHEN md5(replace(p.prosrc,E'\r','')) = s.item6 THEN 'PASS_ITEM6' ELSE 'HOLD' END AS status
 FROM pins s LEFT JOIN pg_proc p ON p.oid = to_regprocedure(s.signature) ORDER BY s.signature;
+DO $item6_notice$
+BEGIN
+  IF (SELECT md5(replace(prosrc,E'\r','')) FROM pg_proc WHERE oid = to_regprocedure('flowme_private.tu_account_clear_v1()'))
+     = '645453af51ad52c144485fba3aa76e07' THEN
+    RAISE NOTICE 'PASS_ITEM6: item 6 (20261207130000, tu_anchor_series_v1) is already applied; 03 adds the alarm ledger after it (cc4eb79b…). To roll the alarm back later, roll item 6 back first.';
+  END IF;
+END
+$item6_notice$;
 
 WITH required(signature) AS (VALUES
   ('auth.uid()'),('flowme_private.live_session_v1()'),('flowme_private.tu_push_preview_internal_v1(uuid)'),

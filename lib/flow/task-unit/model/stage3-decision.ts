@@ -6,7 +6,7 @@ import { noteKey, occurrenceKey, type NoteOp, type RecordNote } from './stage3';
 import { noteFields, isValidRecordValues, sameRecordValues } from './record-extra';
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
-import { recordVersion, rowVersion, withVersion, withoutVersion } from './version';
+import { occurrenceRecordChanged, recordVersion, rowVersion, withVersion, withoutVersion } from './version';
 import { isTimeBlockOp, timeBlockDecision, type TuTimeBlock } from './time-blocks';
 
 /**
@@ -253,13 +253,15 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
-    // 시각 알림 r2 (Codex P0-1, 02 does the same): an alarm-only change is not a record write. It keeps the record's writer
-    // and time, which the stale check above reads (its own writer is textMarks.notify_off); a round it creates has no record
-    // time yet (0). Otherwise a held mute would let a stale number land over a newer one, or turn away an older offline one.
-    if(alarmOnly){
-      if(existing){row.at_ms=existing.at_ms;row.device_id=existing.device_id;}
-      else row.at_ms=0;
-    }
+    // 시각 알림 r3 규칙 1 (Codex r2 P0-1, 추가 1; 02 does the same): a write that does not change a field never moves that
+    // field's stamp. Text fields (title, memo, time), 이번만 values and the alarm each have their mark above; the record's
+    // writer and time (read by the stale check with recVer) move only when a record field changes, as recVer does. So a
+    // memo or a mute sent with it never makes this device the record's writer, and a stale number cannot land after it.
+    const stampRecord=(r:TuOccurrence)=>{
+      if(occurrenceRecordChanged(existing,r))return;
+      if(existing){r.at_ms=existing.at_ms;r.device_id=existing.device_id;}
+      else r.at_ms=0;
+    };
     const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
     if(hasOwnValues){
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;
@@ -271,7 +273,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     }
     row.ext=nextExt;
     // An alarm-only change keeps the round's time, progress, ending and split task as they are (02 skips that part too).
-    if(alarmOnly){write('occurrence',key,row);return result();}
+    if(alarmOnly){stampRecord(row);write('occurrence',key,row);return result();}
     // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;
@@ -303,6 +305,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(row.status==='detached' && !row.detached_task_id || row.detached_task_id && row.status!=='detached')return reject('shape');
     const task=row.detached_task_id?ctx.getTask?.(row.detached_task_id):undefined;
     if(row.detached_task_id && (!task || task.deleted_at || task.repeat_from && !same(task.repeat_from,{repeat_id:op.id,day:op.day})))return reject('missing');
+    stampRecord(row);
     write('occurrence',key,row);
     return {...result(),...(task?{row:{...task,repeat_from:{repeat_id:op.id,day:op.day},...update}}:{})};
   }

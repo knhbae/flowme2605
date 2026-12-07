@@ -5,6 +5,9 @@
 -- 키를 생략한 구버전 요청은 기존 경로를 사용한다. DB에는 끈 경우만 ext.notify_off=true로 남긴다.
 -- API의 계정 확인, 서명, epoch, 재시도 영수증, 권한, 회차 키(repeat_id, day)는 기존 코드를 사용한다.
 -- 설치 대상은 비공개 TU 쓰기 함수 하나다.
+-- r3 규칙 1 (Codex r2 P0-1·추가 1): 바꾸지 않은 칸의 작성 표시는 옮기지 않는다. 회차 시각도 제목·메모처럼 자기 표시를 두고,
+-- 기록의 작성 기기·시각은 기록 칸이 바뀔 때만 옮긴다(앱 stage3-decision.ts와 같은 규칙). 이 쓰기 함수는 되돌리지 않는다:
+-- 배포된 앱이 보낼 수 있는 모양을 계속 받고, 위 두 수정도 남긴다(90 참고).
 
 begin;
 
@@ -13,7 +16,7 @@ declare
   dispatcher regprocedure := pg_catalog.to_regprocedure('flowme_private.tu_dispatch_stage3(jsonb,jsonb)');
   matcher regprocedure := pg_catalog.to_regprocedure('flowme_private.tu_alarm_matches_v1(uuid,jsonb,date)');
   base_md5 constant text := '25dd38209b311797ba0020bc5760665c';
-  next_md5 constant text := '98ef1ae8f1a75254be08f97582875fa6';
+  next_md5 constant text := '87be80730511cc26e6ac7148423ea2d7';
   begin_mark constant text := E'/* FLOWME-ALARM-02-BEGIN */\n';
   end_mark constant text := E'/* FLOWME-ALARM-02-END */\n';
   original_body text;
@@ -53,6 +56,7 @@ begin
        $add$  alarm_has boolean := false;
   alarm_only boolean := false;
   alarm_muted boolean;
+  time_patch jsonb;
 $add$),
       ($anchor$        if (old is null or old->>'deleted_at' is not null) and flowme_private.tu_matches_stage3(template,target) is not true$anchor$,
        $add$        alarm_has := patch ? 'notify_off';
@@ -85,7 +89,22 @@ $add$),
        $add$        end if;
 $add$),
       ($anchor$        foreach text_field in array array['title_snapshot','memo'] loop$anchor$,
-       $add$        if alarm_has then
+       $add$        -- r3 규칙 1 (Codex r2 추가 1): 회차 시각도 제목·메모와 같은 자기 표시를 쓴다. 값이 바뀔 때만 표시를 옮기고, 기준보다
+        -- 새로운 다른 기기의 표시가 있으면 거절한다. 표시가 없던 예전 형식 행은 그 행의 seq와 기기를 표시로 본다.
+        if old is not null and old->>'deleted_at' is null and jsonb_typeof(old#>'{ext,textMarks}') is distinct from 'object' then
+          text_marks := text_marks || jsonb_build_object('time', jsonb_build_object('s', old->'seq', 'd', old->'device_id'));
+        end if;
+        if patch ? 'time' then
+          incoming_fields := incoming_fields + 1;
+          if (fresh->>'time')::time is distinct from (patch->>'time')::time then
+            prior_mark := text_marks->'time';
+            if (prior_mark->>'s')::bigint > (op->>'base')::bigint and prior_mark->>'d' <> device then
+              raise exception using errcode='TU001',message='exists';
+            end if;
+            text_marks := jsonb_set(text_marks,'{time}',jsonb_build_object('s',mark->'s','d',device));
+          end if;
+        end if;
+        if alarm_has then
           incoming_fields := incoming_fields + 1;
           if alarm_muted is distinct from coalesce(fresh#>'{ext,notify_off}' = 'true'::jsonb, false) then
             prior_mark := text_marks->'notify_off';
@@ -104,22 +123,37 @@ $add$),
           end if;
         end if;
 $add$),
+      ($anchor$        -- 20261124140000 (Neon review of 17819716): the round's version (after an undo, the one it put back) against base;$anchor$,
+       $add$        -- r3 규칙 1: 시각은 기록 칸이 아니다. 아래 기록 낡음 검사는 시각을 글자 칸처럼 보고(stage3-decision.ts와 같다) 끝나면 되돌린다.
+        time_patch := patch->'time';
+        patch := patch - 'time';
+$add$),
+      ($anchor$        fresh:=fresh||jsonb_build_object('ext',coalesce(fresh->'ext','{}'::jsonb)||jsonb_build_object('textMarks',text_marks));$anchor$,
+       $add$        if time_patch is not null then patch := patch || jsonb_build_object('time', time_patch); end if;
+$add$),
       ($anchor$        -- 20261124140000: an add lands on what the occurrence holds now;$anchor$,
-       $add$        -- 알림만 바꾼 쓰기는 진행 기록의 작성이 아니다. 기존 회차는 기록의 작성 기기와 시각을 그대로 두고(알림의
-        -- 작성자는 textMarks.notify_off에 남는다), 새로 만드는 회차는 기록 시각을 0으로 둔다(stage3-decision.ts와 같은 규칙).
-        if alarm_only then
-          if old is not null and old->>'deleted_at' is null then
-            fresh := fresh || jsonb_build_object('at_ms', old->'at_ms', 'device_id', old->'device_id');
-          else
-            fresh := fresh || '{"at_ms":0}'::jsonb;
-          end if;
-        end if;
-        -- 알림만 바꿨을 때에는 기존 시각, 진행률, 완료 상태, 분리한 할 일을 다시 쓰지 않는다.
+       $add$        -- 알림만 바꿨을 때에는 기존 시각, 진행률, 완료 상태, 분리한 할 일을 다시 쓰지 않는다.
         if not alarm_only then
 $add$),
       ($anchor$    end case;
     if fresh ? 'groups' then$anchor$,
        $add$        end if;
+        -- r3 규칙 1 (Codex r2 P0-1): 기록의 작성 기기·시각(device_id, at_ms)은 recVer와 함께, 기록 칸이 바뀔 때만 옮긴다
+        -- (tu_occ_record_version_v1과 같은 칸, stage3-decision.ts occurrenceRecordChanged). 메모·시각·음소거만 바꾼 쓰기는
+        -- 기존 회차의 기록 표시를 그대로 두어, 그 뒤에 도착한 오래된 진행값이 더 새로운 값을 덮지 못한다. 기록이 없는 새
+        -- 회차의 기록 시각은 0이다.
+        if old is not null and old->>'deleted_at' is null then
+          if (fresh->>'status', (fresh->>'percent')::numeric, (fresh->>'done_on')::date, fresh->>'done_kind',
+              (fresh->>'amount')::numeric, (fresh->>'started_at')::timestamptz, coalesce(fresh->'done_item_ids','[]'::jsonb))
+             is not distinct from (old->>'status', (old->>'percent')::numeric, (old->>'done_on')::date, old->>'done_kind',
+              (old->>'amount')::numeric, (old->>'started_at')::timestamptz, coalesce(old->'done_item_ids','[]'::jsonb)) then
+            fresh := fresh || jsonb_build_object('at_ms', old->'at_ms', 'device_id', old->'device_id');
+          end if;
+        elsif coalesce(fresh->>'status','open') = 'open' and coalesce((fresh->>'percent')::numeric,0) = 0
+              and fresh->>'amount' is null and fresh->>'started_at' is null and fresh->>'done_kind' is null
+              and fresh->>'done_on' is null and jsonb_array_length(coalesce(fresh->'done_item_ids','[]'::jsonb)) = 0 then
+          fresh := fresh || '{"at_ms":0}'::jsonb;
+        end if;
 $add$)
     ) as changes(anchor, addition)
   loop

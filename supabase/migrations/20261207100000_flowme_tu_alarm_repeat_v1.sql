@@ -349,7 +349,9 @@ as $rounds$
   ), left_rows as (
     -- repeat/projection.ts leftBySplit (next14d): a row a split left on its day holds nothing of its own (no record, record
     -- version 0, no 이번만 values, no second memo, a title and HH:MM that are the successor's or its own repeat's). It does
-    -- not own the day; with no other row the range member's virtual round does. notify_off alone does not keep it.
+    -- not own the day; with no other row the range member's virtual round does.
+    -- r3 (Codex r2 P1-3): a row without own_values reads false here, not NULL (NULL left every such row owning the day), and a
+    -- muted row (ext.notify_off, '이번 차례만 알리지 않기') holds a choice of its own and keeps the day, as leftBySplit does.
     select h.repeat_id
     from split_pairs sp
     join day_hits h on h.repeat_id = sp.member_id
@@ -360,7 +362,8 @@ as $rounds$
       and h.done_kind is null and h.done_on is null and coalesce(jsonb_array_length(h.done_item_ids), 0) = 0
       and coalesce((h.ext->>'recVer')::bigint,
                    case when (h.ext#>>'{version,row}')::bigint = h.seq then (h.ext#>>'{version,s}')::bigint else h.seq end) = 0
-      and not (jsonb_typeof(h.ext->'own_values') in ('object', 'array') and h.ext->'own_values' not in ('{}'::jsonb, '[]'::jsonb))
+      and not coalesce(jsonb_typeof(h.ext->'own_values') in ('object', 'array') and h.ext->'own_values' not in ('{}'::jsonb, '[]'::jsonb), false)
+      and not coalesce(h.ext->'notify_off' = 'true'::jsonb, false)
       and (nullif(btrim(h.memo, E' \t\r\n'), '') is null
            or nullif(btrim(h.memo, E' \t\r\n'), '') = nullif(btrim(m.memo, E' \t\r\n'), '')
            or nullif(btrim(h.memo, E' \t\r\n'), '') = nullif(btrim(n.memo, E' \t\r\n'), ''))

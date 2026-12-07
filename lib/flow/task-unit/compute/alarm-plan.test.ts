@@ -82,8 +82,15 @@ test('r2: a paused Flow says it will not ring (P1-5); a server not switched on y
   assert.deepEqual(line({ paused: true }), { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' });
   assert.deepEqual(line({ paused: true, itemOff: true }), { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' });
   assert.equal(line({ paused: true, seriesOff: true })!.text, '이 반복은 알리지 않아요');
-  assert.deepEqual(line({ device: 'soon' }), { text: '시작 전 알림은 준비 중이에요', toggle: 'none' });
+  assert.deepEqual(line({ device: 'soon' }), { text: '시작 전 알림은 준비 중이에요', toggle: 'on' });
   assert.equal(line({ device: 'soon', itemOff: true })!.toggle, 'off', 'the item switch still works while it is 준비 중');
+});
+
+test('r3 (Codex r2 P1-8): 준비 중, a round muted then turned back on keeps its switch, so it can be muted again in place', () => {
+  const muted = line({ device: 'soon', itemOff: true, round: true })!, back = line({ device: 'soon', itemOff: false, round: true })!;
+  assert.deepEqual([muted.toggle, back.toggle], ['off', 'on']);
+  assert.equal(back.text, '시작 전 알림은 준비 중이에요', 'no time is promised before the switch');
+  assert.ok(!/에 알려 줘요/.test(back.text));
 });
 
 test('the push link: exactly the allowed shapes open the new screen; the scope is not the account id', () => {

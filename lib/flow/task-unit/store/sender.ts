@@ -15,7 +15,7 @@ export type TuTransport = (request:TuRequest,signal?:AbortSignal)=>Promise<unkno
 type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
   lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
   wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
-  writeExtras?:boolean; writeNotes?:boolean; writeOngoing?:boolean; writeAlarm?:boolean};
+  writeExtras?:boolean; writeNotes?:boolean; writeOngoing?:boolean};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
@@ -238,7 +238,7 @@ export class Sender {
       let changed=false;
       const assigned=await this.p.write('meta',s=>{
         changed=s.meta.batch?.batchId!==previous?.batchId;
-        if(!changed && s.meta.state==='moved' && !s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes,this.p.writeOngoing,this.p.writeAlarm);
+        if(!changed && s.meta.state==='moved' && !s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes,this.p.writeOngoing);
       });
       if(changed){state=assigned;continue;}
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;

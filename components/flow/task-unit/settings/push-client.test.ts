@@ -11,6 +11,18 @@ test('old-screen sign-out unsubscribes this browser directly, without loading ot
   assert.ok(!src.includes('push-client'), 'no import of the push code, static or lazy: the flag-off /alpha bundle stays free of it');
 });
 
+test('r3 (Codex r2 추가 4): new-screen sign-out drops this browser\'s subscription whatever the preview flag says now', () => {
+  const app = readFileSync(join(process.cwd(), 'components/flow/task-unit/TuApp.tsx'), 'utf8');
+  const signOut = app.slice(app.indexOf('signOut={async()=>{'), app.indexOf('auth.signOut({scope:\'local\'})'));
+  assert.ok(signOut.includes('await forgetDevice(pushRequest,undefined,owner).catch(()=>undefined);'));
+  assert.ok(!/screen\.preview\)\s*await forgetDevice/.test(signOut) && !signOut.includes('noteDevice('), 'no preview branch left');
+  // forgetDevice unsubscribes the endpoint even when the server's remove fails or is refused (preview off): the push
+  // service then answers 410 and the server drops the row, so a later preview never reaches this browser.
+  const client = readFileSync(join(process.cwd(), 'components/flow/task-unit/settings/push-client.ts'), 'utf8');
+  const forget = client.slice(client.indexOf('export async function forgetDevice('));
+  assert.match(forget, /finally \{ clearTimeout\(timer\); \}\s*await sub\.unsubscribe\(\)\.catch\(\(\) => false\);/);
+});
+
 // A registration whose worker moves through its states, as the browser reports them.
 function registration(start: ServiceWorkerState | 'none', activeAtStart = false) {
   const worker = Object.assign(new EventTarget(), { state: start }) as unknown as ServiceWorker & { state: ServiceWorkerState };

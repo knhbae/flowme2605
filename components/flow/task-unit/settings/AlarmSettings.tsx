@@ -13,6 +13,7 @@ import { deviceKind, deviceState, enableTimed, sendTest } from './alarm-device';
 import a from './AlarmSettings.module.css';
 import { pushSupported, type PushCall } from './push-client';
 import { turnOff, turnOn } from './push-switch';
+import { settleCommand, type Settled } from './settings-receipt';
 
 /** 약관·개인정보 안내 (12/7 승인): what leaves FlowMe with a push, and how long its record stays. */
 export const ALARM_PRIVACY = '할 일 제목과 시각이 브라우저 푸시 서비스(Google·Apple)를 거쳐 잠금 화면에 보일 수 있어요. 보낸 기록은 30일 동안 두고, 계정을 지우면 함께 지워요.';
@@ -40,30 +41,12 @@ const MORNING_SOON_OTHER = '고른 시각은 준비가 끝나면 적용돼요. �
 const TIMED_SOON = '시작 전 알림은 준비 중이에요. 준비가 끝나면 이 설정대로 알려 드려요.';
 const LEGACY_MORNING = '08:00';
 
+/** r3 (Codex r2 P1-9): the device lookup failed — its own state, never shown as "off" (the server may still send here). */
+export const DEVICE_UNKNOWN = '이 기기 알림 상태를 확인하지 못했어요. 다시 확인해 주세요.';
+/** r3 (Codex r2 P1-8): before the new schedule is on, a timed change is kept but nothing rings before a start yet. */
+const soonNote = (text: string) => text + ' ' + TIMED_SOON;
+
 type Device = { on: boolean; timed: boolean; publicKey: string | null; live: boolean };
-type Settled = 'sent' | 'refused' | 'waiting' | 'unknown';
-/**
- * Waits for the server's answer to a settings change (r2, Codex P1-10: updateSettings resolves once this device has it).
- * 'refused': the command was held (the server turned it down); 'waiting': it waits on this device (offline, sign-in);
- * 'unknown': its reply was lost or no answer came in time.
- */
-function settleSettings(store: TuStore, heldBefore: ReadonlySet<string>, timeoutMs = 20_000): Promise<Settled> {
-  if (typeof store.sendState !== 'function') return Promise.resolve('sent');
-  return new Promise(resolve => {
-    let done = false;
-    const check = () => {
-      if (done) return;
-      const refused = store.getHeld().some(h => !heldBefore.has(h.cmdId) && h.ops.some(op => op.kind === 'settings.set'));
-      const state = store.sendState!(['account']);
-      const out: Settled | null = refused ? 'refused' : state === 'sent' ? 'sent' : state === 'waiting' ? 'waiting' : state === 'unknown' ? 'unknown' : null;
-      if (out) finish(out);
-    };
-    const finish = (out: Settled) => { done = true; clearTimeout(timer); stopA(); stopB(); resolve(out); };
-    const timer = setTimeout(() => finish('unknown'), timeoutMs);
-    const stopA = store.subscribe(check), stopB = store.subscribeStatus(check);
-    check();
-  });
-}
 const withCurrent = <T,>(choices: readonly T[], current: T, order: (x: T, y: T) => number) =>
   choices.includes(current) ? choices : [...choices, current].sort(order);
 const byText = (x: string, y: string) => x.localeCompare(y), byNumber = (x: number, y: number) => x - y;
@@ -74,18 +57,21 @@ const requestId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString
 export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: string; call: PushCall }) {
   const [prefs, setPrefs] = useState<NotificationPreferences>(() => notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]));
   const [device, setDevice] = useState<Device | null>(null);
+  // r3 규칙 4 (Codex r2 P1-9): a lookup that failed is its own state; the switch is not shown as off and can be checked again.
+  const [lookupFailed, setLookupFailed] = useState(false);
   const [busy, setBusy] = useState(false), [note, setNote] = useState('');
   const [picker, setPicker] = useState<'morning' | 'quiet' | null>(null);
   const [draft, setDraft] = useState({ from: prefs.quietFrom, to: prefs.quietTo });
   const [kind] = useState(deviceKind);
   const job = useRef<AbortController | null>(null);
+  const lookup = (signal: AbortSignal) => deviceState(call, signal, owner).then(d => {
+    if (!signal.aborted) { setDevice(d); setLookupFailed(false); }
+  }, () => { if (!signal.aborted) { setDevice(null); setLookupFailed(true); } });
   useEffect(() => {
     const controller = new AbortController();
-    deviceState(call, controller.signal, owner).then(d => { if (!controller.signal.aborted) setDevice(d); }, () => {
-      if (controller.signal.aborted) return;
-      setDevice({ on: false, timed: false, publicKey: null, live: false }); setNote('알림 상태를 확인하지 못했어요. 잠시 뒤 다시 열어 주세요.');
-    });
+    void lookup(controller.signal);
     return () => { controller.abort(); job.current?.abort(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [call, owner]);
 
   async function run(work: (signal: AbortSignal) => Promise<void>) {
@@ -103,25 +89,33 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
     }
     const result = await turnOn(call, device?.publicKey ?? null, signal, owner);
     if (!result.ok) { setNote(TURN_ON_NOTE[result.reason]); return; }
-    setDevice(d => ({ on: true, timed: result.timed, publicKey: d?.publicKey ?? null, live: result.live })); setNote('이 기기에서 알림을 받아요.');
+    setDevice(d => ({ on: true, timed: result.timed, publicKey: d?.publicKey ?? null, live: result.live }));
+    setNote(result.live ? '이 기기에서 알림을 받아요.' : soonNote('이 기기에서 알림을 받아요.'));
   });
   const consent = () => run(async signal => {
-    if (await enableTimed(call, signal, owner)) { setDevice(d => d && { ...d, timed: true }); setNote('이 기기에서 시각 있는 할 일 알림도 받아요.'); }
+    if (await enableTimed(call, signal, owner)) {
+      setDevice(d => d && { ...d, timed: true });
+      setNote(soon ? soonNote('이 기기에서도 시각 있는 할 일 알림을 받기로 했어요.') : '이 기기에서 시각 있는 할 일 알림도 받아요.');
+    }
     else setNote('바꾸지 못했어요. 잠시 뒤 다시 시도해 주세요.');
   });
+  const recheck = () => run(async signal => { await lookup(signal); });
   const test = () => run(async signal => {
     const reply = await sendTest(call, signal, requestId());
     setNote(reply.ok ? '시험 알림을 보냈어요. 잠시 뒤 이 기기에 도착해요.' : TEST_NOTE[reply.reason] ?? '보내지 못했어요. 잠시 뒤 다시 시도해 주세요.');
   });
-  /** Saved at once; the note says so only once the server took it (r2, Codex P1-10). A refused change goes back to what it
-   * was; one still on the way says it is not on the server yet (the server sends with the previous settings until then). */
+  /** Saved at once; the note says so only once the server took this very command (r3 규칙 4, Codex r2 P1-10: its own
+   * receipt). A refused change is never laid over the screen: the switches go back to what the store holds (the server's
+   * value, plus this device's changes still on the way). One still on the way says it is not on the server yet. */
   function save(patch: Partial<NotificationPreferences>, said: string) {
     if (store.readOnly) return;
-    const before = Object.fromEntries((Object.keys(patch) as (keyof NotificationPreferences)[]).map(key => [key, prefs[key]])) as Partial<NotificationPreferences>;
-    const back = () => { setPrefs(p => ({ ...p, ...before })); setNote(SAVE_FAILED); };
-    const heldBefore = new Set(store.getHeld().map(h => h.cmdId));
+    const confirmed = () => notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
+    const back = () => { setPrefs(confirmed()); setNote(SAVE_FAILED); };
     setPrefs(p => ({ ...p, ...patch })); setNote('');
-    store.updateSettings({ notifications: patch }).then(() => settleSettings(store, heldBefore)).then(out => {
+    const answered: Promise<Settled> = store.updateSettingsTracked
+      ? store.updateSettingsTracked({ notifications: patch }).then(id => settleCommand(store, id))
+      : store.updateSettings({ notifications: patch }).then(() => 'unknown' as const);
+    answered.then(out => {
       if (out === 'refused') back();
       else setNote(out === 'sent' ? said : out === 'waiting' ? SAVE_WAITING : SAVE_UNKNOWN);
     }, back);
@@ -132,6 +126,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   const on = !!device?.on;
   const help = !supported ? (kind === 'ios-browser' ? '아이폰은 홈 화면에 추가해야 알림을 받을 수 있어요' : '이 브라우저는 알림을 받을 수 없어요')
     : denied && !on ? (kind === 'pc' ? '브라우저 설정에서 FlowMe 알림을 허용해야 받을 수 있어요' : '폰 설정에서 FlowMe 알림을 켜야 받을 수 있어요')
+    : lookupFailed ? DEVICE_UNKNOWN
     : device === null ? '알림 상태를 확인하고 있어요'
     : !on ? '이 기기에서 알림을 받지 않아요'
     : kind === 'pc' ? '브라우저가 켜져 있어야 알림이 제때 와요' : '';
@@ -153,7 +148,9 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
   return <div className={a.box} data-alarm-settings="">
     <div className={a.row} data-alarm-row="device">
       <span className={a.name}>이 기기 알림</span>
-      {sw(on, '이 기기 알림', () => void toggleDevice(), busy || device === null || store.readOnly || (!supported && !on))}
+      {lookupFailed
+        ? <button type="button" className={a.change} disabled={busy} onClick={() => void recheck()} data-alarm-recheck="">다시 확인</button>
+        : sw(on, '이 기기 알림', () => void toggleDevice(), busy || device === null || store.readOnly || (!supported && !on))}
     </div>
     {help && <p className={a.sub} data-alarm-device-help="">{help}</p>}
     {on && device && !device.timed && <div className={a.consent} data-alarm-consent="">
@@ -179,11 +176,12 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
       </div>}
       <div className={a.row} data-alarm-row="timed">
         <span className={a.name}>시각 있는 할 일 · {prefs.timed ? leadLabel(prefs.leadMinutes) : '꺼짐'}</span>
-        {sw(prefs.timed, '시각 있는 할 일', () => save({ timed: !prefs.timed }, prefs.timed ? '시각 있는 할 일 알림을 껐어요.' : '시각 있는 할 일을 ' + leadLabel(prefs.leadMinutes) + '에 알려 드려요.'))}
+        {sw(prefs.timed, '시각 있는 할 일', () => save({ timed: !prefs.timed }, prefs.timed ? '시각 있는 할 일 알림을 껐어요.'
+          : soon ? soonNote('시각 있는 할 일 알림을 켰어요 · ' + leadLabel(prefs.leadMinutes) + '.') : '시각 있는 할 일을 ' + leadLabel(prefs.leadMinutes) + '에 알려 드려요.'))}
       </div>
       <div className={a.chips} role="group" aria-label="몇 분 전에 알릴지" data-alarm-pick="lead">
         {leads.map(m => <button type="button" key={m} aria-pressed={prefs.leadMinutes === m} disabled={!prefs.timed}
-          onClick={() => { if (m !== prefs.leadMinutes) save({ leadMinutes: m }, '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.'); }}>{leadLabel(m)}</button>)}
+          onClick={() => { if (m !== prefs.leadMinutes) save({ leadMinutes: m }, soon ? soonNote('시각 있는 할 일 알림을 ' + leadLabel(m) + '으로 바꿨어요.') : '시각 있는 할 일은 ' + leadLabel(m) + '에 알려 드려요.'); }}>{leadLabel(m)}</button>)}
       </div>
       {soon && prefs.timed && <p className={a.sub} data-alarm-soon="timed">{TIMED_SOON}</p>}
       <div className={a.row} data-alarm-row="quiet">

@@ -62,6 +62,9 @@ export interface TuStore {
   editDayMemoDraft(id:string,body:string,base:number):void;
   saveDayMemoDraft(id:string):Promise<void>;
   updateSettings(value:TuSettingsPatch):Promise<void>;
+  /** 시각 알림 r3 규칙 4 (Codex r2 P1-10): the same change, answered per command: resolves with its command id once it is on
+   * this device; getCommandReceipt(id) then says what the server did with that command (a refused one is never overlaid). */
+  updateSettingsTracked?(value:TuSettingsPatch):Promise<string>;
   putDayMemo(id:string,row:TuDayMemoDraft):Promise<void>;
   updateDayMemo(id:string,body:string,expectedBase?:number):Promise<void>;
   deleteDayMemo(id:string):Promise<void>;

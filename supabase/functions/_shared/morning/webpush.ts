@@ -104,3 +104,33 @@ export function pushOutcome(status: number, retryAfter: string | null | undefine
   if (status === 429) { const wait = retrySeconds(retryAfter, now); return wait !== null && wait <= 30 && now + wait * 1000 < expiresAt ? 'retry' : 'failed'; }
   return status >= 500 ? 'unknown' : 'failed';
 }
+
+/** 시각 알림 r3 규칙 5 (Codex r2 P1-6): rows taken per take, all sent at once. */
+export const DISPATCH_BATCH = 16;
+/** Stop taking new rows after this long (pg_net gives up on the call at 30 s; a send has 8 s at most). */
+export const DISPATCH_BUDGET_MS = 12_000;
+export type DispatchPort = {
+  /** flowme_tu_alarm_take_v1: the tokens leased under this claim; null when the reply was lost or refused. */
+  take(claim: string): Promise<readonly { token: string }[] | null>;
+  /** prepare → send → finish for one row; resolves with how it ended. */
+  sendOne(token: string): Promise<string>;
+  newClaim(): string;
+  now(): number;
+};
+/**
+ * One dispatch call (r3 규칙 5): take 16 rows and send them all at once; take again while less than budgetMs has passed.
+ * At 7.6 s a send that is two rounds, 32 rows in about 16 s. r3 규칙 3: a take whose reply was lost is asked again with the
+ * same claim, which hands back the rows it already leased (nothing waits out a 20 s lease).
+ */
+export async function dispatchLoop(port: DispatchPort, budgetMs = DISPATCH_BUDGET_MS): Promise<Record<string, number>> {
+  const started = port.now(), counts: Record<string, number> = {};
+  while (port.now() - started < budgetMs) {
+    const claim = port.newClaim();
+    let taken = await port.take(claim).catch(() => null);
+    if (taken === null) taken = await port.take(claim).catch(() => null);
+    if (!taken || !taken.length) break;
+    const results = await Promise.allSettled(taken.map(row => port.sendOne(row.token)));
+    for (const r of results) { const key = r.status === 'fulfilled' ? r.value : 'error'; counts[key] = (counts[key] ?? 0) + 1; }
+  }
+  return counts;
+}

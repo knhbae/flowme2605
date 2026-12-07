@@ -41,14 +41,15 @@ test('the worker shows the pushed two-line summary and caches nothing', async ()
   assert.equal(JSON.stringify(w.shown[1].options.data), '{"url":"/alpha?from=morning"}', 'only FlowMe paths are opened');
 });
 
-test('tapping opens /alpha?from=morning, reusing an open FlowMe window', async () => {
+test('tapping opens /alpha?from=morning; an open FlowMe window that cannot be asked is left as it is (r3, Codex r2 P2-7)', async () => {
   const w = worker();
   let closed = 0;
   await w.fire('notificationclick', { notification: { close: () => { closed++; }, data: { url: '/alpha?from=morning' } } });
   assert.deepEqual(w.opened, ['https://alpha.example/alpha?from=morning']);
   w.clients.list.push({ url: 'https://alpha.example/alpha', focus: async () => undefined, navigate: async (u: string) => { w.navigated.push(u); } });
   await w.fire('notificationclick', { notification: { close: () => { closed++; }, data: { url: '/alpha?from=morning' } } });
-  assert.deepEqual(w.navigated, ['https://alpha.example/alpha?from=morning']);
+  assert.deepEqual(w.navigated, [], 'never moved: it may hold typing');
+  assert.deepEqual(w.opened, ['https://alpha.example/alpha?from=morning', 'https://alpha.example/alpha?from=morning']);
   assert.equal(closed, 2);
 });
 
@@ -96,9 +97,15 @@ test('tapping with FlowMe open: the window is asked to go there itself (its answ
   await w.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
   assert.equal(JSON.stringify(posted), JSON.stringify([{ type: 'flowme-open', url: timedUrl }]));
   assert.deepEqual([w.navigated, w.opened], [[], []]);
-  // A window that does not answer and cannot be moved (not controlled by the worker): a new window opens.
+  // r3 (Codex r2 P2-7): a window that does not answer (/alpha/old, a tab without the listener) is never moved, even when it
+  // could be; a new window opens. The next window that answers is used.
   const quiet = worker({ MessageChannel, setTimeout: (fn: () => void) => setTimeout(fn, 5), clearTimeout });
-  quiet.clients.list.push({ url: 'https://alpha.example/alpha', focus: async () => undefined, navigate: async () => { throw new TypeError('not controlled'); }, postMessage: () => {} });
+  quiet.clients.list.push({ url: 'https://alpha.example/alpha/old', focus: async () => undefined, navigate: async (u: string) => { quiet.navigated.push(u); }, postMessage: () => {} });
   await quiet.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
-  assert.deepEqual(quiet.opened, ['https://alpha.example' + timedUrl]);
+  assert.deepEqual([quiet.navigated, quiet.opened], [[], ['https://alpha.example' + timedUrl]]);
+  const asked: string[] = [];
+  quiet.clients.list.push({ url: 'https://alpha.example/alpha', focus: async () => undefined, navigate: async (u: string) => { quiet.navigated.push(u); },
+    postMessage: (_m, ports) => { asked.push('second'); ports[0].postMessage(true); } });
+  await quiet.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
+  assert.deepEqual([quiet.navigated, quiet.opened.length, asked], [[], 1, ['second']], 'the second window answered and went there itself');
 });

@@ -9,7 +9,6 @@ import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import { gateOngoingOpForSend } from '../model/ongoing-wire';
-import { ALARM_ONCE_WRITE, waitsForAlarm } from '../model/alarm-write';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
 import { forgetRejectedUndo } from './undo';
@@ -208,6 +207,15 @@ const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) => !writeO
 const createdIn = (ops: readonly TuOp[]) => ops.flatMap(op => op.kind === 'task.put' ? [op.id] : []);
 const needsCreated = (ops: readonly TuOp[], created: ReadonlySet<string>) =>
   created.size > 0 && ops.some(op => created.has(op.id) || (op.kind === 'task.put' && !!op.row.parent_id && created.has(op.row.parent_id)));
+/**
+ * 시각 알림 r3 규칙 2 (Codex r2 P1-4): commands for the same repeat round or for the account settings go in the order they
+ * were made, whatever a write switch holds back; an undo goes only after the command it undoes. (The mute itself never
+ * waits any more: 02 stays on the server once applied, so every build sends it as it is.) A command's cells are its round
+ * or the settings and, for an undo, the op it undoes; a waiting command holds its cells and its own op ids.
+ */
+const orderCells = (ops: readonly TuOp[]) => ops.flatMap(op =>
+  [op.kind === 'occ.put' ? 'occ:' + op.id + ':' + op.day : op.kind === 'settings.set' && 'settings', (op as { undoOf?: string }).undoOf]
+    .filter(Boolean) as string[]);
 /** An incomplete server receipt may only be retried with its identical batch. */
 export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
   return batch.commands.every(({ops}) => {
@@ -239,7 +247,6 @@ export function nextBatch(
   writeExtras = REPEAT_EXTRAS_WRITE,
   writeNotes = PROGRESS_NOTES_WRITE,
   writeOngoing = ONGOING_WRITE,
-  writeAlarm = ALARM_ONCE_WRITE,
 ): TuBatch | null {
   if (s.meta.batch?.commands.some(c => c.ops.some(op => legacyRecordNote(op) !== undefined))) {
     for (const [key, q] of s.outbox) if (q.batchId === s.meta.batch.batchId)
@@ -300,6 +307,7 @@ export function nextBatch(
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
   const waitingCreates = new Set<string>();
+  const waiting = new Set<string>();
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
     // The block side waits for its task side's answer; nothing queued after it goes ahead of it.
@@ -310,11 +318,13 @@ export function nextBatch(
       holdRejected(s, q, 'legacy-note', now);
       continue;
     }
-    // Leave the whole wire command intact until notes can be sent again.
-    if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
-    // 시각 알림 r2 (Codex P1-4): a queued mute waits the same way while its switch is off (02 not applied or rolled back).
-    if (waitsForOngoing(q.ops, writeOngoing) || waitsForAlarm(q.ops, writeAlarm) || needsCreated(q.ops, waitingCreates)) {
+    // Leave the whole wire command intact until notes can be sent again. A command that waits keeps behind it what must
+    // follow it (규칙 2): its round or the settings, and its undo.
+    const behind = orderCells(q.ops).some(cell => waiting.has(cell));
+    if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing) ||
+        needsCreated(q.ops, waitingCreates) || behind) {
       for (const id of createdIn(q.ops)) waitingCreates.add(id);
+      for (const cell of [...q.ops.map(op => op.opId), ...orderCells(q.ops)]) waiting.add(cell);
       continue;
     }
     let current = q;

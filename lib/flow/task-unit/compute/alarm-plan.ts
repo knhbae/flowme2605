@@ -6,7 +6,7 @@ import { alarmScope } from './alarm-scope';
 import { addDays } from './dates';
 import { inQuietHours, type NotificationPreferences } from './notification-plan';
 
-/** '이번 차례만 알리지 않기' write switch (model/alarm-write.ts: off before 02 is applied; queued mutes then wait unsent). */
+/** '이번 차례만 알리지 않기' switch (model/alarm-write.ts: off before 02 is applied hides it; nothing queued waits on it). */
 export { ALARM_ONCE_WRITE } from '../model/alarm-write';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -80,7 +80,9 @@ export function alarmLine(x: AlarmLineInput): AlarmLine | null {
   if (x.itemOff) return { text: x.round ? '이번 차례만 알리지 않아요' : '이 할 일은 알리지 않아요', toggle: 'off' };
   if (!x.prefs.timed) return { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
   if (x.device === 'off') return { text: '기기 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
-  if (x.device === 'soon') return { text: '시작 전 알림은 준비 중이에요', toggle: 'none' };
+  // r3 (Codex r2 P1-8): before the switch the item's own switch still works (mute, unmute, mute again in place); only the
+  // promise of a ring is held back.
+  if (x.device === 'soon') return { text: '시작 전 알림은 준비 중이에요', toggle: 'on' };
   if (x.device === 'timed-off') return { text: '이 기기에서는 시각 알림을 받지 않아요', toggle: 'none', link: 'settings' };
   const fire = alarmFire(x.day, x.time, x.prefs.leadMinutes);
   if (inQuietHours(fire.time, x.prefs))
