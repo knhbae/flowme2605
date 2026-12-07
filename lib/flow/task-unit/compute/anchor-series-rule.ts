@@ -257,10 +257,13 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
       if (ids.length) throw Object.assign(new RangeError('series-folder'), { series: ids });
     }
   }
+  // r5b (Codex r5 P1 2; model/conflict task.restore): a restore brings back the tasks under it deleted in its batch, so a
+  // deleted 이정표 is live after this command when it is restored itself or was deleted in the batch of a restored task above.
+  const back = (a: TuTask) => !!up(a, id => restores.has(id) && (id === a.id || !!a.delete_batch && data.getTask(id)?.delete_batch === a.delete_batch));
   // r4 rule 3: a series comes back only into a live folder, counting from a live 이정표 (or one this command brings back).
   const into = (s: TuAnchorSeries) => {
     const a = s.anchor_task_id ? data.getTask(s.anchor_task_id) : undefined;
-    return (!s.folder_id || data.folderLive?.(s.folder_id) !== false) && (!s.anchor_task_id || !!a && (!a.deleted_at || !!up(a, id => restores.has(id))));
+    return (!s.folder_id || data.folderLive?.(s.folder_id) !== false) && (!s.anchor_task_id || !!a && (!a.deleted_at || back(a)));
   };
   const out: TuOp[] = [];
   const done = new Set<string>();
@@ -296,9 +299,10 @@ export function seriesRuleOps(planned: readonly TuOp[], data: SeriesRuleData, to
     const a = row.anchor_task_id;
     let s = row;
     if (row.deleted_at) {
-      // Back with its 이정표 (one batch); placed again when that command also dates it (날짜 정하기 from the trash).
+      // Back with its 이정표 (one batch) when the 이정표 is live after this command (into → back); placed again when that command
+      // also dates it (날짜 정하기 from the trash).
       const anchor = a ? data.getTask(a) : undefined;
-      if (!a || !row.delete_batch || !up(anchor, id => restores.has(id)) || !anchor?.deleted_at || anchor.delete_batch !== row.delete_batch || !into(row)) continue;
+      if (!a || !anchor?.deleted_at || !row.delete_batch || anchor.delete_batch !== row.delete_batch || !into(row)) continue;
       out.push({ ...head(row), kind: 'series.restore', deleteBatch: row.delete_batch });
       if (!moves.has(a)) continue;
       s = { ...row, deleted_at: null, delete_batch: null };
@@ -346,31 +350,43 @@ export const seriesRuleFrom = (planned: readonly TuOp[], src: SeriesSource, toda
 
 /**
  * r4 rule 2 (Codex r3 P1-09): a refused command is a series command when it holds a series op, moves an 이정표 a live series
- * counts from (an older build's, 규칙 10) or deletes a folder holding a live series (r4 rule 3). taskId: the 이정표 the notice
- * names; own: the command holds a series op.
+ * counts from (an older build's, 규칙 10) or deletes a folder holding a live series (r4 rule 3). r5b (Codex r5 P1 1): a delete
+ * the guard refuses is one too, the folder and the 이정표 the same way: a folder delete taking the 이정표 with its tasks, and a
+ * task delete of the 이정표 or of a task above it (tasks: this device's rows over the answer's). taskId: the 이정표 the notice
+ * names; own: the command holds a series op; deleted: it deletes one.
  */
-export function seriesHold(ops: readonly TuOp[], series: readonly TuAnchorSeries[]): { taskId: string | null; own: boolean } | null {
+export function seriesHold(ops: readonly TuOp[], series: readonly TuAnchorSeries[], tasks: ReadonlyMap<string, TuTask> = new Map()):
+  { taskId: string | null; own: boolean; deleted?: true } | null {
   const own = ops.filter(isSeriesOp);
-  const hit = series.find(x => !x.deleted_at && ops.some(op =>
-    op.kind === 'task.move' && op.id === x.anchor_task_id || op.kind === 'folder.delete' && op.id === x.folder_id));
+  const chain = (id: string | null) => {
+    const out: TuTask[] = [];
+    for (let t = id ? tasks.get(id) : undefined, n = 0; t && n < 64; n++, t = t.parent_id ? tasks.get(t.parent_id) : undefined) out.push(t);
+    return out;
+  };
+  const drops = (op: TuOp, x: TuAnchorSeries) => op.kind === 'folder.delete' && (op.id === x.folder_id
+    || op.withTasks && chain(x.anchor_task_id).find(t => t.folder_id)?.folder_id === op.id)
+    || op.kind === 'task.delete' && (op.id === x.anchor_task_id || chain(x.anchor_task_id).some(t => t.id === op.id));
+  const hit = series.find(x => !x.deleted_at && ops.some(op => op.kind === 'task.move' && op.id === x.anchor_task_id || drops(op, x)));
   if (!own.length && !hit) return null;
   const taskId = own.map(op => series.find(x => x.id === op.id)?.anchor_task_id ?? (op.kind === 'series.put' ? op.row.anchor_task_id : null))
     .find(Boolean) ?? hit?.anchor_task_id ?? null;
-  return { taskId, own: own.length > 0 };
+  return { taskId, own: own.length > 0, ...(hit && ops.some(op => drops(op, hit)) ? { deleted: true as const } : {}) };
 }
 /**
  * The refusal of one command (store/sender, through store/series-rule seriesRefusalNow; in this chunk for G-02), read once
  * from the rows the answer brought over this device's and kept on the held command (Held.series): such a command is not shown
  * on this device (memory-store rebuild) and waits whole in 저장 못 한 변경 with 버리기 only (r5 rule 3). On 'exists' another
- * device changed that 이정표's series first: the notice names the 이정표 ("다른 기기에서 '시험 날'을 12/15로 정했어요."); an
- * undo refused that way kept another device's later change.
+ * device changed that 이정표's series first: the notice names the 이정표 ("다른 기기에서 '시험 날'을 12/15로 정했어요."), or
+ * says a delete waits for 규칙 먼저 끄기 (r5b); an undo refused that way kept another device's later change.
  */
 export function seriesRefusal(ops: readonly TuOp[], local: Iterable<StoredRow>, rows: TuRows | undefined, failed: TuOpResult): { notice?: TuSyncNotice } | null {
-  const by = new Map<string, TuAnchorSeries>();
-  for (const r of local) if (r.kind === 'anchorSeries') by.set(r.id, r.value as TuAnchorSeries);
+  const by = new Map<string, TuAnchorSeries>(), tasks = new Map<string, TuTask>();
+  for (const r of local) if (r.kind === 'anchorSeries') by.set(r.id, r.value as TuAnchorSeries); else if (r.kind === 'task') tasks.set(r.id, r.value as TuTask);
   for (const r of rows?.anchorSeries ?? []) by.set(r.id, r);
-  const hold = seriesHold(ops, [...by.values()]);
+  for (const t of rows?.tasks ?? []) tasks.set(t.id, t);
+  const hold = seriesHold(ops, [...by.values()], tasks);
   if (!hold?.taskId || failed.reason !== 'exists') return hold && {};
   const undo = ops.some(op => op.kind === 'stage3.undo' || typeof (op as { undoOf?: unknown }).undoOf === 'string');
-  return { notice: { id: failed.opId, taskId: hold.taskId, ...(undo ? { kind: 'kept-other' } : { kind: 'series-refused', ...(hold.own ? {} : { stale: true }) }) } };
+  return { notice: { id: failed.opId, taskId: hold.taskId, ...(undo ? { kind: 'kept-other' }
+    : { kind: 'series-refused', ...(hold.own ? {} : { stale: true }), ...(hold.deleted ? { deleted: true } : {}) }) } };
 }

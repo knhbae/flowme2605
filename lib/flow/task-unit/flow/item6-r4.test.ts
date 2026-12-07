@@ -235,7 +235,7 @@ test('P1-09 (rule 3): an old folder delete refused for a rule it never read is h
 test('P1-09 (rule 2): seriesHold reads the series the answer brought: own ops, an 이정표 move or a folder holding a rule', () => {
   const series = [{ id: 'series-1', anchor_task_id: 'task-a', projection_id: null, folder_id: 'folder-1', deleted_at: null, ext: {} } as unknown as TuAnchorSeries];
   const fdel = { kind: 'folder.delete', id: 'folder-1', opId: 'op-f', at: CLOCK, base: 1, withTasks: false, deleteBatch: 'b' } as TuOp;
-  assert.deepEqual(seriesHold([fdel], series), { taskId: 'task-a', own: false });
+  assert.deepEqual(seriesHold([fdel], series), { taskId: 'task-a', own: false, deleted: true }, 'r5b: a delete');
   assert.equal(seriesHold([{ ...fdel, id: 'folder-2' } as TuOp], series), null);
   assert.equal(seriesHold([fdel], [{ ...series[0], deleted_at: STAMP }]), null, 'a rule already off');
 });

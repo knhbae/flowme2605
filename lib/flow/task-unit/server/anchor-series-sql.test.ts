@@ -166,6 +166,9 @@ test('r5 rule 1 (Codex r4 P0 롤백, P0-06): the tables keep the rule — trigge
   assert.match(rollback, /flowme_private\.tu_anchor_series_guard_v1\(\);\ndo \$drop\$/);
   assert.ok(rollback.indexOf('$guard_off$') < rollback.indexOf('flowme_private.tu_anchor_series_guard_v1();\ndo $drop$'), 'triggers before their function');
   assert.match(verify, /raise exception 'ANCHOR_SERIES_GUARD_MISSING'/);
+  // r5b (Codex r5 P1 3): only a trigger that fires on ordinary writes counts ('O' or 'A'; not 'R' replica-only or 'D').
+  assert.match(verify, /not g\.tgisinternal and g\.tgenabled in \('O','A'\)\r?\n\s+and g\.tgfoid=to_regprocedure\('flowme_private\.tu_anchor_series_guard_v1\(\)'\)/);
+  assert.doesNotMatch(verify, /tgenabled<>'D'/);
   // r5 rule 2 (Codex r4 P0-04): a put keeps the series' folder and 이정표.
   const op = made.get('flowme_private.tu_anchor_series_op_v1')!;
   assert.match(op, /if had_prior and \(prior\.folder_id is distinct from n_folder or prior\.anchor_task_id is distinct from n_anchor\) then\n\s+raise exception using errcode='TU001',message='shape';/);

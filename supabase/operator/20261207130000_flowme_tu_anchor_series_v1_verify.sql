@@ -87,9 +87,10 @@ begin
   if not (select c.relrowsecurity from pg_class c where c.oid='flowme_private.tu_anchor_series_v1'::regclass) then
     raise exception 'ANCHOR_SERIES_RLS_OFF';
   end if;
-  -- r5 rule 1: the 5 guard triggers are there and on.
+  -- r5 rule 1: the 5 guard triggers are there and fire on ordinary writes (r5b, Codex r5 P1 3: 'O' or
+  -- 'A'; a replica-only 'R' or a disabled 'D' one does not count).
   if (select count(*) from pg_trigger g join pg_class c on c.oid=g.tgrelid join pg_namespace n on n.oid=c.relnamespace
-      where n.nspname='flowme_private' and not g.tgisinternal and g.tgenabled<>'D'
+      where n.nspname='flowme_private' and not g.tgisinternal and g.tgenabled in ('O','A')
         and g.tgfoid=to_regprocedure('flowme_private.tu_anchor_series_guard_v1()')
         and (c.relname,g.tgname) in (('tu_anchor_series_v1','tu_anchor_series_guard_v1'),('tu_folders_v1','tu_anchor_series_guard_trash_v1'),('tu_folders_v1','tu_anchor_series_guard_purge_v1'),('tu_tasks_v1','tu_anchor_series_guard_trash_v1'),('tu_tasks_v1','tu_anchor_series_guard_purge_v1')))<>5 then
     raise exception 'ANCHOR_SERIES_GUARD_MISSING';

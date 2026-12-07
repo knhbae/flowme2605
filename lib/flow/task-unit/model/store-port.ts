@@ -6,7 +6,9 @@ export type TuPlace = { do_unit: TuUnit; do_date: string | null; do_time?:string
 /** series-refused (날짜 미정 일정 보관 규칙 10): another device set the 이정표's date first; taskId is that 이정표. */
 export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed'|'series-refused';taskId:string;
   /** series-refused from a save an older build made (it named no series): the date was not saved and is set again by hand. */
-  stale?:true};
+  stale?:true;
+  /** r5b: series-refused for a delete of a folder or 이정표 a live series points at (it waits for 규칙 먼저 끄기). */
+  deleted?:true};
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};

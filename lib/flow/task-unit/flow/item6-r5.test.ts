@@ -258,6 +258,65 @@ test('r5 rule 9 (G-02, r4 ①): the lazy 규칙 먼저 끄기 offer turns the fo
   } finally { a.close(); }
 });
 
+// ───────── r5b (Codex r5 closure, 새 P1 3건; P1 3, the _verify trigger mode, is in server/anchor-series-sql.test.ts) ─────────
+const rulesOff = (a: Store, batch = newCmdId()) =>
+  a.commitOps(liveSeries(a).map(x => ({ kind: 'series.delete', id: x.id, opId: newOpId(), at: CLOCK, base: x.seq, deleteBatch: batch }) as TuOp));
+
+test('r5b P1 1: a delete the guard refuses is a rule refusal, the 이정표 and the folder alike: 버리기 only, both back as the server keeps them', async () => {
+  const { db, rows, apply } = server();
+  const a = await device(db), b = await device(db), c = await device(db);
+  try {
+    const ms = await saved(a);
+    const batch = newCmdId();
+    await rulesOff(a, batch);
+    await a.flush(); await b.flush(); await c.flush();
+    // another device turns the rules back on after B and C read them off
+    for (const s of rows().anchorSeries!) assert.equal(apply([{ kind: 'series.restore', id: s.id, opId: newOpId(), at: CLOCK, deleteBatch: batch } as TuOp])[0].result, 'applied');
+    const folder = b.getTask(ms)!.folder_id!;
+    await b.commitOps([{ kind: 'task.delete', id: ms, opId: newOpId(), at: CLOCK, base: b.getTask(ms)!.seq, deleteBatch: newCmdId() } as TuOp]);
+    await b.flush(); await b.flush();
+    await c.deleteFolder(folder, false);
+    await c.flush(); await c.flush();
+    for (const [d, label] of [[b, '이정표'], [c, '폴더']] as const) {
+      const held = d.getHeld();
+      assert.equal(held.length, 1, label);
+      assert.equal(heldRetryable(held[0]), false, label + ': 버리기 only');
+      await assert.rejects(d.retryHeld(held[0].cmdId), /series-held/, label);
+      assert.deepEqual([d.getSyncNotice()?.kind, d.getSyncNotice()?.deleted], ['series-refused', true], label);
+      assert.ok(!d.getTask(ms)!.deleted_at, label + ': the 이정표 shows as the server keeps it');
+      assert.ok(!d.getFolders().find(f => f.id === folder)!.deleted_at, label + ': and its folder');
+    }
+    assert.ok(!rows().tasks.find(x => x.id === ms)!.deleted_at && !rows().folders.find(f => f.id === folder)!.deleted_at);
+  } finally { a.close(); b.close(); c.close(); }
+});
+
+test('r5b P1 2: restoring a parent leaves the rules of a child 이정표 still in the trash; the parent comes back', async () => {
+  const { db, rows } = server();
+  const a = await device(db);
+  try {
+    const ms = await saved(a);
+    const folder = a.getTask(ms)!.folder_id!, parent = newTaskId();
+    await a.commitOps([{ kind: 'task.put', id: parent, opId: newOpId(), at: CLOCK, row: { title: '준비', do_unit: 'none', sort_key: 'a0', folder_id: folder } } as TuOp]);
+    const t = a.getTask(ms)!;
+    await a.commitOps([{ kind: 'task.set', group: 'parent', id: ms, opId: newOpId(), at: CLOCK, base: t.seq, value: { parent_id: parent, sort_key: t.sort_key } } as TuOp]);
+    await a.flush();
+    const childBatch = newCmdId();
+    await a.commitOps([{ kind: 'task.delete', id: ms, opId: newOpId(), at: CLOCK, base: a.getTask(ms)!.seq, deleteBatch: childBatch } as TuOp]);
+    await a.commitOps([{ kind: 'task.delete', id: parent, opId: newOpId(), at: CLOCK, base: a.getTask(parent)!.seq, deleteBatch: newCmdId() } as TuOp]);
+    await a.flush();
+    assert.ok(rows().anchorSeries!.every(s => s.deleted_at && s.delete_batch === childBatch));
+    await a.commitOps([{ kind: 'task.restore', id: parent, opId: newOpId(), at: CLOCK } as TuOp]);
+    await a.flush(); await a.flush();
+    assert.equal(a.getHeld().length, 0, 'not refused');
+    assert.ok(!rows().tasks.find(x => x.id === parent)!.deleted_at, 'the parent is back');
+    assert.ok(rows().tasks.find(x => x.id === ms)!.deleted_at, 'the 이정표 stays in the trash');
+    assert.ok(rows().anchorSeries!.every(s => s.deleted_at), 'its rules stay off');
+    await a.commitOps([{ kind: 'task.restore', id: ms, opId: newOpId(), at: CLOCK } as TuOp]);
+    await a.flush();
+    assert.ok(rows().anchorSeries!.every(s => !s.deleted_at), 'the 이정표 itself brings them back');
+  } finally { a.close(); }
+});
+
 test('r5 rule 8 (P1-08): the outbox does not re-file a command with a series op; its series.delete ops go first', () => {
   const loser = newFolderId(), winner = newFolderId();
   const s = emptySnapshot();
