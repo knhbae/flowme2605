@@ -83,14 +83,14 @@ test('② 아래에 할 일 추가: 편집줄 목록이 아닌 화면(폴더 상
   const asked: string[] = [];
   const off = addBelowTarget({
     el: () => ({ getClientRects: () => [{}] }) as unknown as HTMLElement,
-    insert: id => { asked.push(id); return id === 'row-1'; },
+    insert: id => { asked.push(id); return id === 'shown-task'; },
   });
   try {
-    assert.equal(insertLineBelow('row-1'), true);
-    assert.equal(insertLineBelow('row-2'), false);
+    assert.equal(insertLineBelow('shown-task'), true);
+    assert.equal(insertLineBelow('other-task'), false);
   } finally { off(); }
-  assert.equal(insertLineBelow('row-1'), false, '등록을 풀면 찾지 않는다');
-  assert.deepEqual(asked, ['row-1', 'row-2']);
+  assert.equal(insertLineBelow('shown-task'), false, '등록을 풀면 찾지 않는다');
+  assert.deepEqual(asked, ['shown-task', 'other-task']);
   const folderSrc = src('./FolderV2Detail.tsx');
   assert.match(folderSrc, /addBelowTarget\(\{/);
   assert.match(folderSrc, /<TuLineList[^>]*seed=\{below\.seed\}[^>]*before=\{below\.before\}/);
