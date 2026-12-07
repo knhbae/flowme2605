@@ -159,7 +159,7 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
         return sent.data?.reason === 'invalid' ? fail('not-ready', 503) : fail(sent.data?.reason ?? 'unavailable', sent.status >= 500 ? 503 : 400);
       }
       const subscription = body.kind === 'set' || body.kind === 'remove' ? body.subscription : undefined;
-      const endpoint = subscription ? subscription.endpoint : body.endpoint;
+      const endpoint = subscription ? subscription.endpoint : 'endpoint' in body ? body.endpoint : undefined;
       // 20261207120000: this device's own row (and its 시각 알림 consent); before it is applied, the 11/23 RPCs. An older
       // screen's set registers the device only; this screen's set (timed) says yes to 시각 알림 too (Codex r2 P1-1).
       const action = body.kind === 'set' && body.timed ? 'set-timed' : body.kind;

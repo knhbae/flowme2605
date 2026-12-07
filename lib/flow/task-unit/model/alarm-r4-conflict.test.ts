@@ -41,7 +41,7 @@ async function fixture(seed?: { occ?: Partial<TuOccurrence>; settings?: Record<s
     const occurrences = seed.occ ? [{ repeat_id: repeatId, day: TODAY, status: 'open', percent: 0, time: '14:00:00', title_snapshot: '약 먹기',
       done_on: null, done_item_ids: [], detached_task_id: null, memo: null, ext: {}, at_ms: 0, device_id: A, seq: 6,
       created_at: stamp, updated_at: stamp, deleted_at: null, ...seed.occ } as TuOccurrence] : [];
-    const preferences = seed.settings ? [{ id: 'account' as const, settings: seed.settings, seq: 6, updated_at: stamp }] : [];
+    const preferences: TuPreferenceRow[] = seed.settings ? [{ id: 'account', settings: seed.settings as TuPreferenceRow['settings'], seq: 6, updated_at: stamp }] : [];
     backend.installMigration(OWNER, { ...rows, occurrences, preferences }, seed.seq ?? 10, 1);
   }
   const send = (device: string, at: number, op: Record<string, unknown>) => {

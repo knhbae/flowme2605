@@ -490,7 +490,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
     updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
     async updateSettingsTracked(value){
       let id='';

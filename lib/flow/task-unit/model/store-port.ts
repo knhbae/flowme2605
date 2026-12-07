@@ -57,6 +57,9 @@ export interface TuStore {
   getTimeBlocks?():readonly import('./time-blocks').TuTimeBlock[];
   getDayMemos():readonly TuDayMemo[];
   getSettings():TuPreferences;
+  /** 시각 알림 r4 원칙 4 (Codex r3 P1-10): the settings as the server last answered them; a change still on the way is not laid
+   * over (getSettings lays it over). Same object until it changes; subscribe covers it. Optional: test doubles may lack it. */
+  getConfirmedSettings?():TuPreferences;
   getHasUnsent():boolean;
   getDayMemoDrafts():readonly TuDayMemoEdit[];
   editDayMemoDraft(id:string,body:string,base:number):void;

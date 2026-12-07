@@ -12,17 +12,12 @@ import type { TuTimeBlock } from '../model/time-blocks';
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
 export function unmarkPreviewRepeatSplit(opId: string) { previewRepeatSplits.delete(opId); }
-/** 시각 알림 r3 규칙 4 (Codex r2 P1-2·P1-10): a held (refused) command stays recoverable, but what rings is only what the
- * server confirmed: a held round mute (notify_off) and held alarm settings (notifications) are not laid over the screen.
- * The rest of the same command still is (a held +3 with a mute still shows +3); an op that carried nothing else adds
- * nothing (for a round: no other field and no add). */
-const serverAlarm = (op: TuOp): TuOp[] => {
-  if (op.kind !== 'occ.put' && op.kind !== 'settings.set') return [op];
-  const key = op.kind === 'occ.put' ? 'notify_off' : 'notifications', value: Record<string, unknown> = { ...op.value };
-  if (!Object.hasOwn(value, key)) return [op];
-  delete value[key];
-  return Object.keys(value).length || (op.kind === 'occ.put' && op.add !== undefined) ? [{ ...op, value } as TuOp] : [];
-};
+/** 시각 알림 r4 원칙 4 (Codex r3 P1-2): a held (refused) command stays recoverable, but the screen shows only what the
+ * server confirmed. A held command that carries an alarm field (a round's notify_off, the account's notifications) is left
+ * out whole — a +3, a memo or anything else sent with it included — so the same refusal reads the same with or without a
+ * memo mixed in. Any op counts, superseded or not: the command is undone as one. */
+const carriesAlarm = (op: TuOp) =>
+  (op.kind === 'occ.put' && Object.hasOwn(op.value, 'notify_off')) || (op.kind === 'settings.set' && Object.hasOwn(op.value, 'notifications'));
 
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
   return s.rows.get(rowKey(kind,id))?.value as R | undefined;
@@ -109,10 +104,10 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     const task = value<TuTask>(s,'task',c.entity_id);
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
-  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !q.ops.some(carriesAlarm)).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
       !op.kind.startsWith('note.') &&
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
-      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value)))).flatMap(serverAlarm)}));
+      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }
@@ -147,6 +142,9 @@ export class MemoryRows {
   getTimeBlocks=()=>this.timeBlocks;
   private dayMemos:readonly TuDayMemo[]=[];
   private settings=preferences();
+  /** r4 원칙 4 (Codex r3 P1-10): the account settings as the server last answered them, this device's unsent change not laid over. */
+  private confirmedSettings=preferences();
+  getConfirmedSettings=()=>this.confirmedSettings;
   getRepeats=()=>this.repeats;
   getOccurrences=()=>this.occurrences;
   getDayMemos=()=>this.dayMemos;
@@ -240,7 +238,8 @@ export class MemoryRows {
         continue;
       }
       if(kind==='task' && owned?.has(id))this.waiting.delete(key);
-      if (same(old?.value,r?.value)) continue;
+      // The settings row also tells what the server holds under a change on the way (local.server).
+      if (same(old?.value,r?.value) && (kind!=='preferences' || same(old?.local,r?.local))) continue;
       if (r) this.rows.set(key,r); else this.rows.delete(key);
       if (kind==='task') {
         const before = old?.value as TuTask | undefined, after = r?.value as TuTask | undefined;
@@ -279,7 +278,11 @@ export class MemoryRows {
     if(extra.has('recordNote'))this.recordNotes=entries().flatMap(r=>r.kind==='recordNote'?[r.value as RecordNote]:[]);
     if(extra.has('timeBlock'))this.timeBlocks=entries().flatMap(r=>r.kind==='timeBlock'?[r.value as TuTimeBlock]:[]);
     if(extra.has('dayMemo'))this.dayMemos=entries().flatMap(r=>r.kind==='dayMemo'?[r.value as TuDayMemo]:[]);
-    if(extra.has('preferences'))this.settings=preferences(this.rows.get(rowKey('preferences','account'))?.value as TuPreferenceRow|undefined);
+    if(extra.has('preferences')){
+      const row=this.rows.get(rowKey('preferences','account'));
+      this.settings=preferences(row?.value as TuPreferenceRow|undefined);
+      this.confirmedSettings=preferences(((row?.local ? row.local.server : row?.value) ?? undefined) as TuPreferenceRow|undefined);
+    }
     for(const [id,listed] of this.listedBeforeEdit) {
       if(this.editing===id || this.finishing.has(id))continue;
       this.listedBeforeEdit.delete(id);

@@ -11,6 +11,8 @@
 -- notify_off 명령을 모양 오류로 보류하고, 옛 라우트는 이미 보낸 묶음을 invalid로 바꾼다. 되돌릴 앱은 ALARM_ONCE_WRITE=false
 -- 빌드(같은 wire를 읽고 보낼 수 있고, 화면에서 스위치만 숨김)이고, 옛 앱은 outbox가 빈 것을 확인한 뒤에만 배포한다.
 -- 다시 설치는 아래 2부 끝의 순서를 따른다(r4 원칙 9).
+-- r4 원칙 2: 새 Edge(morning-push)는 03이 없으면(상태 RPC 404) 아무것도 보내지 않는다(503 not-installed, 11/23 claim으로
+-- 돌아가지 않는다). 2부(물리 철거)를 하려면 그 전에 Edge를 11/23 판으로 되돌린다. 1부만 할 때는 새 Edge를 둔다.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';

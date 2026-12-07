@@ -306,20 +306,26 @@ test('r3 규칙 1 (Codex r2 추가 1): a round\'s time has its own mark — B sa
   });
 });
 
-test('r3 규칙 4 (Codex r2 P1-2): a held mute sent with +3 — the screen shows the +3 on the server\'s 2 (5), not the mute', async () => {
-  await withFixture(async ({ store, peer, backend }) => {
-    const rep = await daily(store);
-    const seen = () => backend.inspectBackup(OWNER).rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!.seq;
-    assert.equal(peer([occ(rep.id, TODAY, { notify_off: true })]), 'applied');
-    assert.equal(peer([occ(rep.id, TODAY, { notify_off: false }, seen())]), 'applied');
-    assert.equal(peer([occ(rep.id, TODAY, { amount: 2 }, seen())]), 'applied');
-    // This device, not caught up, mutes and adds 3 in one command from base 0: refused (the mute is older than the peer's).
-    await store.commitOps([{ ...buildOccurrenceEditOp(rep, TODAY, { notify_off: true }), add: 3 } as TuOp]);
-    await store.flush();
-    const held = store.getHeld();
-    assert.deepEqual(held.map(h => h.reason), ['exists']);
-    const row = occurrenceOf(store, rep.id, TODAY)!;
-    assert.equal(row.amount, 5, 'the +3 of the held command is still laid over the server value');
-    assert.notEqual(row.ext.notify_off, true, 'the mute is not: the round rings, as on the server');
+// r4 원칙 4 (Codex r3 P1-2): a refused command that carries a mute is undone whole, memo mixed in or not. The old model laid
+// the +3 over the server's 2 without a memo (5) and left it out with one (2): one refusal, two screens.
+for (const [name, extra, shownBefore] of [
+  ['mute + add:3', {}, 5],
+  ['mute + add:3 + memo', { memo: '같이 보낸 메모' }, 2],
+] as const) {
+  test('r4 원칙 4 (Codex r3 P1-2): refused ' + name + ' — the screen shows the server\'s 2 (r3 showed ' + shownBefore + ')', async () => {
+    await withFixture(async ({ store, peer, backend }) => {
+      const rep = await daily(store);
+      const seen = () => backend.inspectBackup(OWNER).rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!.seq;
+      assert.equal(peer([occ(rep.id, TODAY, { notify_off: true })]), 'applied');
+      assert.equal(peer([occ(rep.id, TODAY, { notify_off: false }, seen())]), 'applied');
+      assert.equal(peer([occ(rep.id, TODAY, { amount: 2, memo: '서버 메모' }, seen())]), 'applied');
+      // This device, not caught up, mutes and adds 3 in one command from base 0: refused (the mute is older than the peer's).
+      const op = buildOccurrenceEditOp(rep, TODAY, { notify_off: true }) as TuOp & { value: Record<string, unknown> };
+      await store.commitOps([{ ...op, value: { ...op.value, ...extra }, add: 3 } as TuOp]);
+      await store.flush();
+      assert.deepEqual(store.getHeld().map(h => h.reason), ['exists'], 'the refused command is kept for recovery');
+      const row = occurrenceOf(store, rep.id, TODAY)!;
+      assert.deepEqual([row.amount, row.ext.notify_off === true, row.memo], [2, false, '서버 메모'], 'nothing of it is laid over the server row');
+    });
   });
-});
+}

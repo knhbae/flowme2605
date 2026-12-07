@@ -738,7 +738,8 @@ export function TaskDetail(props: TaskDetailProps) {
     catch { setError('저장하지 못했습니다. 다시 시도해 주세요.'); return; }
     saveTaskOp(op, false, true);
   };
-  const alarmPrefs = notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
+  // r4 원칙 4: what rings is the server's settings, not a change still on the way.
+  const alarmPrefs = notificationPreferences((store.getConfirmedSettings?.() ?? store.getSettings?.())?.notifications as Parameters<typeof notificationPreferences>[0]);
   const liveOcc = occurrence && !occurrence.deleted_at ? occurrence : undefined;
   // 시각 알림 r2 (Codex P1-5, 03 tu_alarm_folder_live_v1/parents_live_v1): nothing rings for a paused Flow — the task's own
   // folder or the folder of any task above it (a Flow's sub-task has no folder of its own), or the repeat's folder.

@@ -135,7 +135,8 @@ test('r4 원칙 7 (Codex r3 새 위험 2, 추가 4): off deletes only that subsc
   assert.deepEqual(memoryPush().subs.get(preview)?.get(sub.endpoint), renewed);
   assert.equal(memoryPush().timed!.has(sub.endpoint), true);
   // The preview is turned off, then this browser signs out: its own off is still taken.
-  db.accounts.get(preview)!.s3.set('preferences:account', { id: 'account', settings: {}, seq: 1, updated_at: new Date().toISOString() } as never);
+  (db as unknown as { accounts: Map<string, { s3: Map<string, unknown> }> }).accounts.get(preview)!.s3
+    .set('preferences:account', { id: 'account', settings: {}, seq: 1, updated_at: new Date().toISOString() });
   assert.equal((await handle(post(preview, { kind: 'state', endpoint: sub.endpoint }))).status, 404, 'other kinds still need the preview');
   assert.deepEqual(await off(preview, { kind: 'remove', subscription: renewed }), { status: 200, body: { ok: true, value: { on: false, publicKey: env.FLOWME_ALPHA_PUSH_PUBLIC_KEY, timedDevice: false, live: true } } });
   assert.equal(memoryPush().subs.get(preview)?.size, 0);

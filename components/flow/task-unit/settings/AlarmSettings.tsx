@@ -4,7 +4,7 @@
 // 아침 요약 and its time, 시각 있는 할 일 and how long before, 알리지 않는 시간 and its hours. 저녁 is 준비 중. The test goes to
 // this device only. The pickers open in place under their row (no sheet over the sheet). Lazy: inside NotificationSettings
 // (v4-parts), so nothing here is on the first load.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { clockLabel, hourLabel, LEAD_CHOICES, leadLabel, MORNING_CHOICES, QUIET_FROM_CHOICES, QUIET_TO_CHOICES } from '../../../../lib/flow/task-unit/compute/alarm-plan';
 import { notificationDefaults, notificationPreferences, type NotificationPreferences } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -13,7 +13,7 @@ import { deviceKind, deviceState, enableTimed, sendTest } from './alarm-device';
 import a from './AlarmSettings.module.css';
 import { pushSupported, type PushCall } from './push-client';
 import { turnOff, turnOn } from './push-switch';
-import { settleCommand, type Settled } from './settings-receipt';
+import { settleCommand } from './settings-receipt';
 
 /** 약관·개인정보 안내 (12/7 승인): what leaves FlowMe with a push, and how long its record stays. */
 export const ALARM_PRIVACY = '할 일 제목과 시각이 브라우저 푸시 서비스(Google·Apple)를 거쳐 잠금 화면에 보일 수 있어요. 보낸 기록은 30일 동안 두고, 계정을 지우면 함께 지워요.';
@@ -32,8 +32,10 @@ const TEST_NOTE: Record<string, string> = {
   unauthenticated: '다시 로그인한 뒤 보내 주세요.',
 };
 const SAVE_FAILED = '알림 설정을 저장하지 못했어요. 다시 시도해 주세요.';
-/** r2 (Codex P1-10): a change kept on this device but not yet on the server (offline, or its reply was lost). */
-const SAVE_WAITING = '아직 서버에 저장하지 못했어요. 연결되면 저장하고, 그 전까지는 이전 설정으로 알려요.';
+/** r4 원칙 4 (Codex r3 P1-10): a change kept on this device but not yet on the server (offline, sign-in). The switches keep
+ * the server's value meanwhile. */
+export const SAVE_WAITING = '저장 대기 중이에요. 연결되면 저장하고, 그 전까지는 이전 설정으로 알려요.';
+const SAVE_SENDING = '저장하는 중이에요.';
 const SAVE_UNKNOWN = '저장됐는지 확인하지 못했어요. 잠시 뒤 이 화면을 다시 열어 확인해 주세요.';
 /** r2 (Codex P1-8): before the new schedule is switched on, only the 08:00 summary goes out and nothing rings before a start. */
 const MORNING_SOON = '지금은 오전 8:00에만 보내요. 다른 시각은 준비 중이에요.';
@@ -55,7 +57,14 @@ const byEvening = (x: string, y: string) => ((x < '12:00' ? '1' : '0') + x).loca
 const requestId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
 
 export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: string; call: PushCall }) {
-  const [prefs, setPrefs] = useState<NotificationPreferences>(() => notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]));
+  // r4 원칙 4 (Codex r3 P1-10): the switches show only what the server confirmed, read again on every store change (a reply,
+  // a pull, a refusal that comes late, a reopen). This device's change on the way is never laid over; it shows 저장 대기.
+  const confirmed = () => store.getConfirmedSettings?.() ?? store.getSettings?.();
+  const saved = useSyncExternalStore(store.subscribe, confirmed, confirmed);
+  const prefs = notificationPreferences(saved?.notifications as Parameters<typeof notificationPreferences>[0]);
+  const waiting = useSyncExternalStore(store.subscribeStatus, () => store.sendState?.(['account']) === 'waiting', () => false);
+  const life = useRef<AbortController | null>(null);
+  useEffect(() => { const c = new AbortController(); life.current = c; return () => c.abort(); }, []);
   const [device, setDevice] = useState<Device | null>(null);
   // r3 규칙 4 (Codex r2 P1-9): a lookup that failed is its own state; the switch is not shown as off and can be checked again.
   const [lookupFailed, setLookupFailed] = useState(false);
@@ -104,21 +113,18 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
     const reply = await sendTest(call, signal, requestId());
     setNote(reply.ok ? '시험 알림을 보냈어요. 잠시 뒤 이 기기에 도착해요.' : TEST_NOTE[reply.reason] ?? '보내지 못했어요. 잠시 뒤 다시 시도해 주세요.');
   });
-  /** Saved at once; the note says so only once the server took this very command (r3 규칙 4, Codex r2 P1-10: its own
-   * receipt). A refused change is never laid over the screen: the switches go back to what the store holds (the server's
-   * value, plus this device's changes still on the way). One still on the way says it is not on the server yet. */
+  /** Sent at once; the switches change only when the server took this very command (r4 원칙 4: its own receipt, read through
+   * the confirmed settings). Until then the note says it is on the way; offline it says 저장 대기 and keeps listening, so a
+   * refusal that comes later still shows (the switches simply stay on the server's value). */
   function save(patch: Partial<NotificationPreferences>, said: string) {
-    if (store.readOnly) return;
-    const confirmed = () => notificationPreferences(store.getSettings?.()?.notifications as Parameters<typeof notificationPreferences>[0]);
-    const back = () => { setPrefs(confirmed()); setNote(SAVE_FAILED); };
-    setPrefs(p => ({ ...p, ...patch })); setNote('');
-    const answered: Promise<Settled> = store.updateSettingsTracked
-      ? store.updateSettingsTracked({ notifications: patch }).then(id => settleCommand(store, id))
+    const signal = life.current?.signal;
+    if (store.readOnly || !signal) return;
+    setNote(SAVE_SENDING);
+    const answered = store.updateSettingsTracked
+      ? store.updateSettingsTracked({ notifications: patch }).then(id => settleCommand(store, id, undefined, signal))
       : store.updateSettings({ notifications: patch }).then(() => 'unknown' as const);
-    answered.then(out => {
-      if (out === 'refused') back();
-      else setNote(out === 'sent' ? said : out === 'waiting' ? SAVE_WAITING : SAVE_UNKNOWN);
-    }, back);
+    answered.then(out => { if (!signal.aborted) setNote(out === 'sent' ? said : out === 'refused' ? SAVE_FAILED : SAVE_UNKNOWN); },
+      () => { if (!signal.aborted) setNote(SAVE_FAILED); });
   }
 
   const supported = typeof window !== 'undefined' && pushSupported();
@@ -202,7 +208,8 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
     </fieldset>
     <button type="button" className={a.test} disabled={busy || !on} onClick={() => void test()} data-alarm-test="">
       {kind === 'pc' ? '이 기기로 시험 알림 보내기' : '내 폰으로 시험 알림 보내기'}</button>
-    {note && <p role="status" className={a.note}>{note}</p>}
+    {waiting && <p role="status" className={a.note} data-alarm-waiting="">{SAVE_WAITING}</p>}
+    {note && !(waiting && note === SAVE_SENDING) && <p role="status" className={a.note}>{note}</p>}
     <p className={a.privacy} data-alarm-privacy="">{ALARM_PRIVACY}</p>
   </div>;
 }

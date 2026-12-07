@@ -131,8 +131,8 @@ test('시각 알림 1단계: 나 → 알림 in the preview (device switch, three
   // The privacy line is inside the sheet (12/7 승인 문구).
   assert.ok(ALARM_PRIVACY.includes('Google·Apple') && ALARM_PRIVACY.includes('잠금 화면') && ALARM_PRIVACY.includes('30일') && ALARM_PRIVACY.includes('계정을 지우면'));
   const alarm = src('../settings/AlarmSettings.tsx');
-  // r3 규칙 4 (Codex r2 P1-10): the answer to that one command; a refused one goes back to what the store holds.
-  assert.ok(alarm.includes('store.updateSettingsTracked({ notifications: patch }).then(id => settleCommand(store, id))') && alarm.includes('setPrefs(confirmed())'), 'saved at once, put back when refused');
+  // r4 원칙 4 (Codex r3 P1-10): the answer to that one command; the switches read only the server's value (nothing to put back).
+  assert.ok(alarm.includes('store.updateSettingsTracked({ notifications: patch }).then(id => settleCommand(store, id, undefined, signal))') && !alarm.includes('setPrefs'), 'saved at once, shown once answered');
   assert.ok(!alarm.includes('getHeld()'), 'no guessing from the held list');
   assert.ok(!alarm.includes('localStorage'), 'the device note lives in push-client / alarm-device');
 });
