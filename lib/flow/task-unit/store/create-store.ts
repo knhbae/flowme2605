@@ -6,7 +6,7 @@ import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-ba
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ANCHOR_SERIES_WRITE, isSeriesOp } from '../model/anchor-series';
-import { loadSeriesRule, seriesRecords, seriesRuleNow, touchesSeries } from './series-rule';
+import { loadSeriesRule, seriesRuleData, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -326,9 +326,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
         if(!writable())throw new Error('read-only');
       }
-      const more=seriesRule?seriesRule(planned,{series:memory.getAnchorSeries(),getTask:memory.getTask,
-        getRepeat:id=>memory.getRepeats().find(r=>r.id===id),records:id=>seriesRecords(id,memory.getOccurrences(),[...memory.getRecordNotes(),...memory.getTimeBlocks()]),
-        folderBatch:id=>memory.getFolders().find(f=>f.id===id)?.delete_batch??null},today,now()):[];
+      const more=seriesRule?seriesRule(planned,seriesRuleData(memory),today,now()):[];
       if(more.length)planned=[...planned,...more];
     }
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).

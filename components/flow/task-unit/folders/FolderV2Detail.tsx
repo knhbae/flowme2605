@@ -14,6 +14,8 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { RecordNote } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuAnchorSeries } from '../../../../lib/flow/task-unit/model/anchor-series';
+import { seriesRuleData } from '../../../../lib/flow/task-unit/store/series-rule';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
@@ -55,12 +57,15 @@ import { FolderFootprintBox } from '../reward/FolderFootprint';
 
 // Flow 보내기 F2 (G-02): load the send sheet and folder-to-flow only when opened, never on the first load.
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
+// 날짜 미정 일정 보관: the rows of repeats waiting for their 기준 날, loaded only for a folder holding one.
+const LazySeriesRows = lazy(() => import('./SeriesRows'));
 
 export type FolderV14ViewMode = 'date' | 'section';
 
 export { archiveFolderOp, isFolderArchived } from './folder-archive';
 
 const EMPTY_RECORD_NOTES: readonly RecordNote[] = [];
+const EMPTY_SERIES: readonly TuAnchorSeries[] = [];
 const NOOP_UNSUB = () => {};
 const NOOP_SUBSCRIBE = () => NOOP_UNSUB;
 
@@ -326,6 +331,7 @@ export function MilestoneDeleteSheet({
   milestone,
   linkedCount,
   hadDate,
+  seriesCount = 0,
   readOnly,
   onClearDateOnly,
   onDelete,
@@ -334,6 +340,8 @@ export function MilestoneDeleteSheet({
   milestone: TuTask;
   linkedCount: number;
   hadDate: boolean;
+  /** 날짜 미정 일정 보관: repeats counted from it (they stay: placed ones as they are, waiting ones until a date is picked). */
+  seriesCount?: number;
   readOnly: boolean;
   onClearDateOnly: () => void;
   onDelete: () => void;
@@ -353,7 +361,16 @@ export function MilestoneDeleteSheet({
       >
         <SheetHead title={`'${milestone.title}' 이정표를 지울까요?`} close={close} />
         <div className={s.sbody}>
-          <div className={s.cfl}>
+          {seriesCount > 0 && (
+            <div className={s.cfl} data-v14-ms-delete-series={seriesCount}>
+              <V14Icon name="link" />
+              <span className={s.cflTx}>
+                {`'${milestone.title}'${eulReul(milestone.title)} 지워도 묶인 반복 ${seriesCount}개는 폴더에 남아요`}
+                <small>{hadDate ? '놓인 날짜 그대로 남고, 더는 따라 움직이지 않아요' : '날짜를 다시 정하면 그 날짜에 맞춰 시작해요'}</small>
+              </span>
+            </div>
+          )}
+          {(linkedCount > 0 || seriesCount === 0) && <div className={s.cfl}>
             <V14Icon name="link" />
             <span className={s.cflTx}>
               {hadDate
@@ -364,7 +381,7 @@ export function MilestoneDeleteSheet({
                 {eulReul(milestone.title)} 따라 움직이지 않아요
               </small>
             </span>
-          </div>
+          </div>}
           <div className={s.cfl + ' ' + s.cflNb}>
             <V14Icon name="cal" />
             <span className={s.cflTx}>
@@ -628,6 +645,8 @@ type LastMoveUndo = {
   plan: V14MilestoneMovePlan<TuTask, TuRepeat>;
   /** 저장 믿음: the rows the move's command touched, followed to the server (compute/send-watch). */
   watch: SendWatch | null;
+  /** 날짜 미정 일정 보관 규칙 4: rounds of its repeats not placed because their day is past ("지난 5회는 넣지 않았어요"). */
+  missed?: number;
 };
 
 /** Estimate whether a completion memo overflows 2 lines before DOM measurement (SSR & initial render). */
@@ -739,6 +758,8 @@ export function FolderV2Detail({
   const getRecordNotes = () => store.getRecordNotes?.() ?? EMPTY_RECORD_NOTES;
   const getSaveStatus = () => store.getStatus?.() ?? null;
   const recordNotes = useSyncExternalStore(store.subscribe, getRecordNotes, getRecordNotes);
+  const getSeries = () => store.getAnchorSeries?.() ?? EMPTY_SERIES;
+  const allSeries = useSyncExternalStore(store.subscribe, getSeries, getSeries);
   const saveStatus = useSyncExternalStore(store.subscribeStatus ?? NOOP_SUBSCRIBE, getSaveStatus, getSaveStatus);
 
   const folderTasks = useMemo(
@@ -760,6 +781,16 @@ export function FolderV2Detail({
     [repeats, folder.id],
   );
   const sectionDefs = useMemo(() => readSectionDefs(folder, run), [folder, run]);
+  // 날짜 미정 일정 보관: this folder's live series; per 이정표, how many (bound) and how many show no repeat (waiting).
+  const folderSeries = useMemo(() => allSeries.filter(x => !x.deleted_at && x.folder_id === folder.id), [allSeries, folder.id]);
+  const seriesCounts = useMemo(() => {
+    const bound = new Map<string, number>(), waiting = new Map<string, number>();
+    for (const x of folderSeries) if (x.anchor_task_id) {
+      bound.set(x.anchor_task_id, (bound.get(x.anchor_task_id) ?? 0) + 1);
+      if (!x.projection_id) waiting.set(x.anchor_task_id, (waiting.get(x.anchor_task_id) ?? 0) + 1);
+    }
+    return { bound, waiting };
+  }, [folderSeries]);
   const sectionLabels = useMemo(() => new Map(sectionDefs.map(d => [d.key, d.label])), [sectionDefs]);
 
   const milestones = useMemo(
@@ -906,6 +937,14 @@ export function FolderV2Detail({
     //    toast; one undo by firstOpId puts all of it back.
 
     if (!ops.length) return;
+    // 날짜 미정 일정 보관 규칙 4: rounds the rule leaves out because their day is past, said once the save is confirmed.
+    let missed = 0;
+    if (nextDate && folderSeries.some(x => x.anchor_task_id === milestoneId)) {
+      try {
+        const rule = await import('../../../../lib/flow/task-unit/compute/anchor-series-rule'), data = seriesRuleData(store);
+        for (const x of data.series) if (!x.deleted_at && x.anchor_task_id === milestoneId) missed += rule.seriesPlacementNow(x, nextDate, data, today).missed;
+      } catch { missed = 0; }
+    }
     try {
       await store.commitOps(checkCommand(ops));
     } catch (e) {
@@ -921,7 +960,7 @@ export function FolderV2Detail({
     setLinkedInSheet(new Map());
     const firstOpId = ops[0].opId;
     const watch = startSendWatch(store, store.commandIds?.({ firstOpId }) ?? [ms.id, ...plan.movedTasks.map(m => m.task.id)], firstOpId);
-    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId, plan, watch });
+    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId, plan, watch, missed });
     setToastOpen(true);
     setFreshChangedMsId(milestoneId);
     setFreshMovedIds(new Set(plan.movedTasks.map(m => m.task.id)));
@@ -1133,6 +1172,7 @@ export function FolderV2Detail({
 
   function renderMilestoneStrip(ms: V14MilestoneSummary<TuTask>, opts: { stacked?: boolean; insideBundle?: boolean } = {}) {
     const isChanged = freshChangedMsId === ms.milestone.id;
+    const waitingCount = ms.waitingCount + (seriesCounts.waiting.get(ms.milestone.id) ?? 0);
 
     return (
       <div
@@ -1223,7 +1263,7 @@ export function FolderV2Detail({
             </span>
             <V14Icon name="go" size={16} />
           </button>
-        ) : ms.waitingCount > 0 ? (
+        ) : waitingCount > 0 ? (
           <button
             type="button"
             className={s.msSubBtn + ' ' + s.msWaitBtn}
@@ -1232,7 +1272,7 @@ export function FolderV2Detail({
           >
             <V14Icon name="wait" size={16} />
             <span>
-              날짜 기다림 <b>{ms.waitingCount}</b>개
+              날짜 기다림 <b>{waitingCount}</b>개
             </span>
             <V14Icon name="go" size={16} />
           </button>
@@ -1360,6 +1400,12 @@ export function FolderV2Detail({
 
       {/* 폴더 맨 위 이정표 줄 */}
       {topMilestones.map((ms, idx) => renderMilestoneStrip(ms, { stacked: idx > 0 }))}
+      {folderSeries.length > 0 && (
+        <Suspense fallback={null}>
+          <LazySeriesRows store={store} series={folderSeries} tasks={tasks} repeats={repeats} folderId={folder.id} today={today}
+            onOpenDate={id => { const m = milestones.find(x => x.milestone.id === id); if (m) openMilestoneDatePicker(m); }} />
+        </Suspense>
+      )}
 
       {/* 날짜별 / 묶음별 바꿔 보기 (묶음이 있는 폴더에만 표시) */}
       {hasBundles && (
@@ -1652,7 +1698,7 @@ export function FolderV2Detail({
             <SheetHead title={`${activeDateMs.milestone.title} 날짜 바꾸기`} close={() => setDateSheetMsId(null)} />
             <div className={s.sbody}>
               <p className={s.sheetSub}>
-                날짜를 바꾸면 이어진 일 {activeDateMs.linkedCount + activeDateMs.waitingCount}개가 같이 움직여요.
+                날짜를 바꾸면 이어진 일 {activeDateMs.linkedCount + activeDateMs.waitingCount + (seriesCounts.bound.get(activeDateMs.milestone.id) ?? 0)}개가 같이 움직여요.
               </p>
               <input
                 type="date"
@@ -1967,6 +2013,7 @@ export function FolderV2Detail({
           milestone={activeDeletePlan.milestone}
           linkedCount={activeDeletePlan.totalAffectedOpenCount}
           hadDate={activeDeletePlan.milestoneHadDate}
+          seriesCount={seriesCounts.bound.get(activeDeletePlan.milestone.id) ?? 0}
           readOnly={store.readOnly}
           onClearDateOnly={() => {
             const id = activeDeletePlan.milestone.id;
@@ -2031,7 +2078,7 @@ export function FolderV2Detail({
       {toastOpen && lastMove && (
         <V14ChangeToast
           line1={lastMove.plan.toast.line1}
-          line2={lastMove.plan.toast.line2}
+          line2={[lastMove.plan.toast.line2, lastMove.missed ? `지난 ${lastMove.missed}회는 넣지 않았어요` : ''].filter(Boolean).join(' · ') || undefined}
           phase={movePhase}
           onView={() => {
             setToastOpen(false);

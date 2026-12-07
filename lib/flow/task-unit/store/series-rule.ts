@@ -3,7 +3,9 @@
 // and if it cannot be loaded that command alone is refused with nothing changed (LINK_RULE_RETRY_TEXT).
 import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOp } from '../model/ops';
-import type { TuOccurrence } from '../model/stage3';
+import type { RecordNote, TuOccurrence } from '../model/stage3';
+import type { TuTimeBlock } from '../model/time-blocks';
+import type { TuFolder, TuRepeat, TuTask } from '../model/types';
 import type { SeriesRuleData } from '../compute/anchor-series-rule';
 
 type SeriesRule = (planned: readonly TuOp[], data: SeriesRuleData, today: string, at?: number) => TuOp[];
@@ -27,6 +29,17 @@ export function seriesRecords(repeatId: string, occurrences: readonly TuOccurren
   for (const r of notes) if (r.target_type === 'repeat' && r.target_id === repeatId && !r.deleted_at && (!last || r.day > last)) last = r.day;
   return { last, done };
 }
+/** What the rule reads, from the store (or its memory rows): the same reads for a commit and for the folder screen. */
+export type SeriesSource = {
+  getTask(id: string): TuTask | undefined; getRepeats(): readonly TuRepeat[]; getOccurrences(): readonly TuOccurrence[];
+  getRecordNotes(): readonly RecordNote[]; getTimeBlocks?(): readonly TuTimeBlock[]; getAnchorSeries?(): readonly TuAnchorSeries[];
+  getFolders(): readonly TuFolder[];
+};
+export const seriesRuleData = (src: SeriesSource): SeriesRuleData => ({
+  series: src.getAnchorSeries?.() ?? [], getTask: id => src.getTask(id), getRepeat: id => src.getRepeats().find(r => r.id === id),
+  records: id => seriesRecords(id, src.getOccurrences(), [...src.getRecordNotes(), ...(src.getTimeBlocks?.() ?? [])]),
+  folderBatch: id => src.getFolders().find(f => f.id === id)?.delete_batch ?? null,
+});
 export const seriesRuleNow = (): SeriesRule | null => rule;
 export function loadSeriesRule(): Promise<SeriesRule> {
   return loading ??= import('../compute/anchor-series-rule').then(m => (rule = m.seriesRuleOps), e => { loading = null; throw e; });
