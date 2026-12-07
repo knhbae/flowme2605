@@ -74,14 +74,16 @@ export type Stage3Op=NoteOp|Command<'repeat.put',{row:TuRepeatDraft}>|Command<'r
   Command<'occ.put',{base:number;day:string;value:OccPatch}&OccProgress>|Command<'memo.put',{row:TuDayMemoDraft}>|
   Command<'memo.set',{base:number;value:Partial<TuDayMemoDraft>}>|Command<'memo.delete',{base:number;deleteBatch:string}>|Command<'memo.restore'>|
   Command<'settings.set',{base:number;value:TuSettingsPatch}>|Command<'stage3.undo',{undoOf:string}>|Command<'trash.purge'>|
-  import('./time-blocks').TuTimeBlockOp;
+  import('./time-blocks').TuTimeBlockOp|import('./anchor-series').TuSeriesOp;
 export type Stage3Tables={recordNote:RecordNote;repeat:TuRepeat;occurrence:TuOccurrence;dayMemo:TuDayMemo;preferences:TuPreferenceRow;
   /** 시간 조각 (tu_time_blocks_v1), keyed by block id. */
-  timeBlock:import('./time-blocks').TuTimeBlock};
+  timeBlock:import('./time-blocks').TuTimeBlock;
+  /** 날짜 미정 일정 보관 (tu_anchor_series_v1), keyed by series id. */
+  anchorSeries:import('./anchor-series').TuAnchorSeries};
 export type S3Kind=keyof Stage3Tables;
 export type S3Row=Stage3Tables[S3Kind];
 export type S3Change={kind:S3Kind;key:string;row:S3Row};
 /** A round's entry (Neon review of 17819716) keeps before as the changed fields only, ver, and after as {seq}. */
 export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|Partial<TuOccurrence>|null;after:S3Row|{seq:number};ver?:number}[]};
 export const occurrenceKey=(id:string,day:string)=>id+'|'+day;
-export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(note\.|repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.|block\.)/.test(op.kind);
+export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(note\.|repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.|block\.|series\.)/.test(op.kind);

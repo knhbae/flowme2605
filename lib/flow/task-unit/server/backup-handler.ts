@@ -3,7 +3,7 @@ import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-or
 import { localFixtureOrigin } from './tasks-handler';
 import { readTuJson } from './validate-batch';
 import { isBackupDocument } from './backup-format';
-import { readTuReadGate, tuReadLevel } from './read-gate';
+import { readTuReadGate, seriesReadOpen, tuReadLevel } from './read-gate';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -45,7 +45,8 @@ export function createBackupHandler(env:Env,fetcher:typeof fetch=fetch,local?: (
         const user=await session.json();
         if(typeof user?.id!=='string'||!uuid.test(user.id)||user.is_anonymous!==false)return failure(401,'unauthenticated');
         owner=user.id;
-        const result=await call('/rest/v1/rpc/flowme_tu_backup_v1',{});
+        // 날짜 미정 일정 보관 (묶음 A): a level-4 app's backup holds tu_anchor_series_v1 (flowme_tu_backup_v2).
+        const result=await call('/rest/v1/rpc/flowme_tu_backup_'+(seriesReadOpen(readTuReadGate(env),tuReadLevel(request.headers))?'v2':'v1'),{});
         if(!result.ok)return upstream(result.status);
         const reply=await result.json();
         if(reply?.ok===false&&reply.reason==='unauthenticated')return failure(401,'unauthenticated');

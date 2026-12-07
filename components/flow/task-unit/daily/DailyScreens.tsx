@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
 import { completedHistoryGroups, pastFilterFolders } from '../../../../lib/flow/task-unit/compute/past-days';
-import { TRASH_DAYS, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
+import { TRASH_DAYS, deletedWithFolder, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -136,7 +136,7 @@ function TrashList({store,today,preview}:{store:TuStore;today:string;preview:boo
   const expiredCount=[tasks,folders,repeats,memos].reduce((n,rows)=>n+rows.filter(row=>row.deleted_at && Date.parse(row.deleted_at)<cutoff).length,0);
   const items=useMemo(()=>{
     const list:(Omit<TrashItem,'kind'> & {kind:TrashItem['kind']|'memo'})[]=trashRows(tasks,folders,today);
-    for(const row of repeats)if(row.deleted_at && showDeletedRepeat(row) && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'repeat',title:row.title,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
+    for(const row of repeats)if(row.deleted_at && showDeletedRepeat(row) && !deletedWithFolder(row,folders) && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'repeat',title:row.title,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
     for(const row of memos)if(row.deleted_at && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'memo',title:row.body,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
     return list.sort((a,b)=>b.deleted.localeCompare(a.deleted));
   },[tasks,folders,repeats,memos,today]);

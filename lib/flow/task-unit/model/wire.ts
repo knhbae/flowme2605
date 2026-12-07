@@ -17,8 +17,9 @@ export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
  * (20261204100000). Builds before 12/1 send nothing (0).
  * Raise it with every new row family or own_values key; the server's FLOWME_TU_MIN_READ is raised to it (old apps then
  * wait) before that data may be written (server/read-gate.ts).
+ * 4 (12/7, 날짜 미정 일정 보관): reads anchorSeries rows (model/anchor-series.ts).
  */
-export const TU_READ_LEVEL = 3;
+export const TU_READ_LEVEL = 4;
 export const TU_READ_HEADER = 'X-FlowMe-TU-Read';
 export type TuFailureReason = 'invalid' | 'origin-denied' | 'signing-config' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
 export type TuResult<T> = { ok: true; value: T } | { ok: false; reason: TuFailureReason };
@@ -146,6 +147,12 @@ const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),t
 // 기록 종류 v3: optional on drafts and on rows (rows written before have no goal).
 // Repeat extras (20261126): optional own_values validated by the same EXTRA_KEYS registry as tasks.
 const repeatGoal={goal:nullable(isGoal),own_values:isRepeatOwnValues};
+// 날짜 미정 일정 보관 (20261207130000): a series keeps a repeat draft without its days, and when it starts and ends.
+const seriesOffset:Check=v=>int(-36500,36500)(v)||fields(v,{months:int(-1200,1200),days:int(-36500,36500)},{first:x=>x===true});
+const seriesFields={folder_id:nullable(id),anchor_task_id:nullable(id),anchor_title:title(TU_TITLE_LIMIT,1),start_unit:oneOf('day','week','month','monthday'),
+  start_offset:int(-36500,36500),end_count:nullable(int(1,1000000)),until_offset:nullable(seriesOffset),projection_id:nullable(id),origin:json,ext:jsonObject,
+  definition:(v:unknown)=>fields(v,{title:title(TU_TITLE_LIMIT,1),rule},{memo:nullable(str(TU_MEMO_LIMIT)),time:nullable(time),checklist,notify_off:bool,...repeatGoal})};
+const seriesShape=(v:Dict)=>v.end_count===null||v.until_offset===null;
 const repeatDraft:Check=v=>fields(v,repeatRequired,{...repeatOptional,...repeatGoal}) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
 const occurrenceFields={status:oneOf('open','done','skipped','detached'),percent,time:nullable(time),title_snapshot:title(TU_TITLE_LIMIT,1),
   done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT))};
@@ -180,6 +187,9 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'memo.put':return fields(x,{...opHead,row:v=>fields(v,{day:date,body:str(TU_MEMO_LIMIT)},{folder_id:nullable(id),sort_key:order})});
     case 'memo.set':return fields(x,{...opHead,base:nat,value:nonempty(memoFields)});
     case 'settings.set':return x.id==='account' && fields(x,{...opHead,base:nat,value:nonempty(settingsFields)});
+    case 'series.put':return fields(x,{...opHead,base:nat,row:v=>fields(v,seriesFields)&&seriesShape(v)});
+    case 'series.delete':return fields(x,{...opHead,base:nat,deleteBatch:token});
+    case 'series.restore':return fields(x,{...opHead,deleteBatch:token});
     case 'stage3.undo':return fields(x,{...opHead,undoOf:token});
     case 'task.put':
       return fields(x, {...opHead, row: row => fields(row, {title: title(TU_TITLE_LIMIT), do_unit: unit, sort_key: order},
@@ -279,7 +289,7 @@ export function isTuConflict(x: unknown): x is TuConflict {
 }
 const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:nat,t:millis,d:dev}));
 const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
-const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes','timeBlocks'] as const;
+const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes','timeBlocks','anchorSeries'] as const;
 function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
 const occExt:Check=x=>recExt(x) && (!Object.hasOwn(x as Dict,'own_values') || isOccurrenceOwnValues((x as Dict).own_values));
 const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
@@ -289,6 +299,7 @@ const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),fold
     fields:v=>object(v)&&isRecordValues(v),at_ms:millis,device_id:dev}) && (r.deleted_at!==null)===(Object.keys(r.fields as object).length===0)),
   timeBlocks:array(r=>fields(r,{...deletable,id,target_type:oneOf('task','repeat'),target_id:id,day:isTuDate,start_min:int(0,1439),
     minutes:int(5,1440),at_ms:millis,device_id:dev}) && validBlockSpan(r.start_min,r.minutes) && BLOCK_ID.test(String(r.id))),
+  anchorSeries:array(r=>fields(r,{...deletable,...seriesFields,id,at_ms:millis,device_id:dev,delete_batch:nullable(token)})&&seriesShape(r)),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
 export function isTuRows(value:unknown):value is TuRows{return rows(value);}
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);

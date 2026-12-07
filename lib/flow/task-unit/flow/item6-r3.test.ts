@@ -1,0 +1,227 @@
+// 날짜 미정 일정 보관 r3 (Codex item6 r2 FIX, 12/7): one check per finding an r3 rule closed. The SQL ones are in
+// server/anchor-series-sql.test.ts; #2 whole-held is also in item6-r2.test.ts (FIX 2). r4 changed #1 ②, #3, #16 and #18 and
+// dropped #14 (P1-13 cut, ITEM6-REPORT r4). Synthetic rows only (no real account, no operations DB).
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { FlowDraftV14, FlowPublic, FlowStepV14, TakeChoiceV14 } from './types';
+import { putV14Ops } from './put-v14';
+import { folderToFlowV14 } from './folder-to-flow';
+import { createImport } from '../server/flow-import';
+import { blankRows, type Plan } from '../server/flow-state';
+import { TuMemoryBackend } from '../server/memory-backend';
+import { createTuStore } from '../store/create-store';
+import { memoryDatabase } from '../store/idb';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newSeriesId, newTaskId, newTimeBlockId } from '../model/ids';
+import type { TuOp } from '../model/ops';
+import type { TuAnchorSeriesDraft } from '../model/anchor-series';
+import type { TuRows } from '../model/types';
+import { readBase, readChecks } from '../model/task-base';
+import { anchorPickOps, seriesRecords, type SeriesRuleData } from '../compute/anchor-series-rule';
+import { occurrencesBetween } from '../repeat/engine';
+import { planSectionRemove, repeatStopDay } from '../../../../components/flow/task-unit/v14-view';
+
+const TODAY = '2026-12-06', CLOCK = Date.parse('2026-12-06T01:00:00Z'), STAMP = new Date(CLOCK).toISOString();
+const step = (id: string, title: string, extra: Partial<FlowStepV14> = {}): FlowStepV14 => ({ id, title, description: '', completion: '', sourceUrl: '', caution: '',
+  when: { unit: 'day', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null, ...extra });
+/** 시안 v6 A: 시험 날 with 단어 외우기 ×7 from −7, 모의고사 매주 토 −14 ~ −1, 수험표 챙기기 −1. */
+const draft: FlowDraftV14 = {
+  title: '시험 준비', summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'first',
+  anchors: [{ key: 'm1', label: '시험 날' }],
+  steps: [
+    step('step-1', '단어 외우기', { when: { unit: 'day', offset: -7 }, anchorKey: 'm1', time: '07:30', repeat: { rule: { freq: 'daily' }, untilOffset: null, count: 7 } }),
+    step('step-2', '모의고사', { when: { unit: 'day', offset: -14 }, anchorKey: 'm1', repeat: { rule: { freq: 'weekly', weekdays: [6] }, untilOffset: -1, count: null } }),
+    step('step-3', '수험표 챙기기', { when: { unit: 'day', offset: -1 }, anchorKey: 'm1' }),
+  ],
+};
+const waiting: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: draft.steps.map(s => s.id), past: {} };
+const publicOf = (d: FlowDraftV14) => ({ ...d, flowId: 'flow-synthetic', versionId: 'fver-synthetic', number: 1, publishedAt: '2026-12-01T00:00:00Z' }) as unknown as FlowPublic;
+const flow = publicOf(draft);
+
+function server() {
+  const db = new TuMemoryBackend(['owner-6'], () => CLOCK);
+  const rows = () => { const r = db.handle('owner-6', { kind: 'pull', cursor: 0, max: 2000 }); assert.ok(r.ok); return (r.value as { rows: TuRows }).rows; };
+  const apply = (ops: TuOp[]) => {
+    const reply = db.handle('owner-6', { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: newDeviceId(), commands: [{ cmdId: newCmdId(), ops }] } });
+    assert.ok(reply.ok && reply.value && 'results' in reply.value); return reply.value.results;
+  };
+  const plan = (): Plan => { const s = db.flowSnapshot('owner-6'); return { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null }; };
+  let req = 0;
+  const commit = (p: Plan, kind: string) => db.commitFlow('owner-6', p, 'req-' + (++req), (++req).toString(16).padStart(64, '0'), kind);
+  return { db, rows, apply, plan, commit };
+}
+async function device(db: TuMemoryBackend) {
+  const storage = new Map<string, string>();
+  return createTuStore({
+    owner: 'owner-6', database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => db.handle('owner-6', req), wait: async () => {},
+  });
+}
+type Store = Awaited<ReturnType<typeof device>>;
+const move = (store: Store, id: string, date: string | null): TuOp => {
+  const t = store.getTask(id)!;
+  return { kind: 'task.move', id, opId: newOpId(), at: CLOCK, base: t.seq, today: TODAY, sort_key: t.sort_key,
+    to: date ? { do_unit: 'day', do_date: date, do_time: null } : { do_unit: 'none', do_date: null, do_time: null } } as TuOp;
+};
+const del = (store: Store, id: string): TuOp => ({ kind: 'task.delete', id, opId: newOpId(), at: CLOCK, base: store.getTask(id)!.seq, deleteBatch: newCmdId() } as TuOp);
+const putTask = (id: string, title: string, date: string | null): TuOp =>
+  ({ kind: 'task.put', id, opId: newOpId(), at: CLOCK, row: { title, do_unit: date ? 'day' : 'none', do_date: date, do_time: null, sort_key: 'a' + title.length } } as TuOp);
+const occDone = (repeatId: string, day: string): TuOp =>
+  ({ kind: 'occ.put', id: repeatId, opId: newOpId(), at: CLOCK, base: 0, day, value: { status: 'done', percent: 100, done_on: TODAY } } as TuOp);
+const liveSeries = (store: Store) => (store.getAnchorSeries?.() ?? []).filter(s => !s.deleted_at);
+const liveRepeats = (store: Store) => store.getRepeats().filter(r => !r.deleted_at && !r.stopped_on);
+const dataOf = (store: Store): SeriesRuleData => ({ series: store.getAnchorSeries?.() ?? [], getTask: store.getTask, tasks: () => store.getTasks(),
+  getRepeat: id => store.getRepeats().find(r => r.id === id), records: id => seriesRecords(id, store.getOccurrences(), []) });
+async function put(a: Store, d: FlowDraftV14, choice: TakeChoiceV14) {
+  const out = putV14Ops({ folders: a.getFolders(), tasks: a.getTasks(), repeats: a.getRepeats() }, { draft: d, choice, folderName: '시험', today: TODAY },
+    CLOCK, undefined, { series: true });
+  await a.commitOps(out.ops);
+  return a.getTasks().find(t => t.title === '시험 날')!.id;
+}
+const sendOf = (a: Store) => folderToFlowV14({ folder: a.getFolders().find(f => f.title === '시험')!, tasks: a.getTasks(), repeats: a.getRepeats(), series: a.getAnchorSeries?.() ?? [] });
+
+test('#1 ① (rule 1): undoing a task made here keeps it when another device put a time block on it', async () => {
+  const { db, rows, apply } = server();
+  const a = await device(db);
+  try {
+    const id = newTaskId();
+    await a.commitOps([putTask(id, '장보기', '2026-12-08')]);
+    await a.flush();
+    const block = { kind: 'block.put', id: newTimeBlockId(), opId: newOpId(), at: CLOCK, target: 'task', targetId: id, day: '2026-12-08', start: 900, minutes: 60 } as TuOp;
+    assert.equal(apply([block])[0].result, 'applied', "B's block");
+    await a.undo();
+    await a.flush(); await a.flush();
+    assert.ok(rows().tasks.some(t => t.id === id && !t.deleted_at), 'the task stays (its delete would take the block along)');
+    assert.ok((rows().timeBlocks ?? []).some(b => b.target_id === id && !b.deleted_at), "B's block stays");
+    assert.equal(a.getSyncNotice()?.kind, 'kept-other');
+  } finally { a.close(); }
+});
+
+test('#2, #19, r2 new P1 (rule 2): a new build with no series read yet classifies the refusal from the answer, holds it whole, shows none of it', async () => {
+  const { db, rows, apply } = server();
+  const a = await device(db);
+  try {
+    const ms = newTaskId(), other = newTaskId();
+    await a.commitOps([putTask(ms, '시험 날', null), putTask(other, '장보기', '2026-12-08')]);
+    await a.flush();
+    // another device keeps a rule on 시험 날 after A last read
+    const row: TuAnchorSeriesDraft = { folder_id: null, anchor_task_id: ms, anchor_title: '시험 날', start_unit: 'day', start_offset: -7, end_count: 7, until_offset: null,
+      definition: { title: '단어 외우기', memo: null, time: null, checklist: [], rule: { freq: 'daily' } }, projection_id: null, origin: null, ext: {} };
+    assert.equal(apply([{ kind: 'series.put', id: newSeriesId(), opId: newOpId(), at: CLOCK, base: 0, row } as TuOp])[0].result, 'applied');
+    assert.equal(liveSeries(a).length, 0, 'A has not read it');
+    const asked = [move(a, ms, '2026-12-15'), move(a, other, '2026-12-09')];
+    await a.commitOps(asked);
+    await a.flush(); await a.flush();
+    assert.deepEqual(a.getSyncNotice() && { kind: a.getSyncNotice()!.kind, taskId: (a.getSyncNotice() as { taskId?: string }).taskId,
+      stale: (a.getSyncNotice() as { stale?: boolean }).stale }, { kind: 'series-refused', taskId: ms, stale: true }, 'read from the rows the answer brought');
+    const r = rows();
+    assert.equal(r.tasks.find(t => t.id === ms)!.do_date, null);
+    assert.equal(r.tasks.find(t => t.id === other)!.do_date, '2026-12-08', 'never split');
+    assert.equal(a.getHeld().length, 1);
+    assert.ok(asked.every(op => a.getHeld()[0].ops.some(h => h.opId === op.opId)), 'its own op ids');
+    assert.equal(a.getTask(other)!.do_date, '2026-12-08', 'the held command is not shown');
+    assert.equal(a.getTask(ms)!.do_date, null);
+  } finally { a.close(); }
+});
+
+test('#3 (r4 rule 3): the server refuses a folder delete while its rules are on; the store refuses it before sending', async () => {
+  const { db, rows, apply } = server();
+  const a = await device(db);
+  try {
+    await put(a, draft, waiting);
+    await a.flush();
+    const folder = rows().folders.find(f => f.title === '시험')!;
+    const bare = apply([{ kind: 'folder.delete', id: folder.id, opId: newOpId(), at: CLOCK, base: 1000, withTasks: false, deleteBatch: newCmdId() } as TuOp]);
+    assert.deepEqual([bare[0].result, (bare[0] as { reason?: string }).reason], ['rejected', 'exists']);
+    assert.ok(!rows().folders.find(f => f.id === folder.id)!.deleted_at);
+    await assert.rejects(a.deleteFolder(folder.id, false), /series-folder/);
+    assert.equal(a.getHeld().length, 0);
+    assert.ok(a.getFolders().some(f => f.id === folder.id && !f.deleted_at), 'nothing changed here');
+    await a.flush();
+    assert.ok(!rows().folders.find(f => f.id === folder.id)!.deleted_at, 'nothing was sent');
+  } finally { a.close(); }
+});
+
+test('#7 (rule 6): clearing the date stops the repeat from its first open day; the round done ahead keeps its row', async () => {
+  const { db } = server();
+  const a = await device(db);
+  try {
+    const ms = await put(a, draft, waiting);
+    await a.commitOps([move(a, ms, '2026-12-15')]);
+    const words = liveRepeats(a).find(r => r.title === '단어 외우기')!;
+    assert.deepEqual([words.start_date, words.ends], ['2026-12-08', { kind: 'count', count: 7 }], '12/8 ~ 12/14');
+    await a.commitOps([occDone(words.id, '2026-12-14')]);
+    await a.commitOps([move(a, ms, null)]);
+    const w = a.getRepeats().find(r => r.id === words.id)!;
+    assert.ok(!w.deleted_at);
+    assert.deepEqual(occurrencesBetween(w, '2026-12-06', '2026-12-31'), [], 'no open round 12/8 ~ 12/13 is left');
+    assert.ok(a.getOccurrences().some(o => o.repeat_id === w.id && o.day === '2026-12-14' && o.status === 'done' && !o.deleted_at), 'the record stays');
+  } finally { a.close(); }
+});
+
+test('#11 (rule 5): with series writes closed, a repeat its rule cannot place on the date picked is refused, not made a task', () => {
+  const d: FlowDraftV14 = { ...draft, steps: [step('s-sat', '토요일 모의고사', { when: { unit: 'day', offset: -3 }, anchorKey: 'm1',
+    repeat: { rule: { freq: 'weekly', weekdays: [6] }, untilOffset: -1, count: null } })] };
+  // 12/16 (수): 12/13 ~ 12/15 holds no Saturday
+  const choice: TakeChoiceV14 = { anchor: null, anchors: { m1: '2026-12-16' }, selected: ['s-sat'], past: {} };
+  const { db, plan } = server();
+  assert.throws(() => createImport(db.flowSnapshot('owner-6'), plan(), publicOf(d), { choice, folderName: '시험', today: TODAY }, STAMP), /series-off/);
+  assert.throws(() => putV14Ops({ folders: [], tasks: [], repeats: [] }, { draft: d, choice, folderName: '시험', today: TODAY }, CLOCK),
+    (e: unknown) => (e as { reason?: string }).reason === 'series-off');
+  const open = plan();
+  createImport(db.flowSnapshot('owner-6'), open, publicOf(d), { choice, folderName: '시험', today: TODAY }, STAMP, undefined, true);
+  assert.equal((open.rows.anchorSeries ?? []).length, 1, 'open: the rule is kept');
+  assert.ok(!open.rows.tasks.some(t => t.title === '토요일 모의고사'), 'never a dateless task');
+});
+
+test('#15 (rule 8): in a folder of one-offs, an 이정표 deleted with no date keeps its followers linked; back on a day, it dates them', async () => {
+  const d: FlowDraftV14 = { ...draft, steps: [draft.steps[2]] };
+  const { db } = server();
+  const a = await device(db);
+  try {
+    const ms = await put(a, d, { ...waiting, selected: ['step-3'] });
+    const ticket = () => a.getTasks().find(t => t.title === '수험표 챙기기' && !t.deleted_at)!;
+    assert.equal(readBase(ticket().own_values)?.id, ms);
+    await a.commitOps([del(a, ms)]);
+    assert.equal(readBase(ticket().own_values)?.id, ms, 'the link stays');
+    assert.ok(readChecks(ticket().own_values).includes('no-base'), "'기준 날이 지워졌어요' in the 확인 place");
+    await a.commitOps(anchorPickOps(ms, '2026-12-24', dataOf(a), TODAY, CLOCK));
+    assert.equal(ticket().do_date, '2026-12-23', 'back on 12/24, it dates the follower (−1)');
+  } finally { a.close(); }
+});
+
+test('#16 (r4 rule 9, P1-15 cut): a repeat placed from a rule is in no 묶음, so 묶음 빼기 leaves it and its rule; deleting it takes the rule', async () => {
+  const d: FlowDraftV14 = { ...draft, sections: [{ key: 'sec-1', label: '아침', anchorKey: null }],
+    steps: draft.steps.map(s => (s.id === 'step-1' ? { ...s, sectionKey: 'sec-1' } : s)) };
+  const { db } = server();
+  const a = await device(db);
+  try {
+    const ms = await put(a, d, waiting);
+    await a.commitOps([move(a, ms, '2026-12-15')]);
+    const folder = a.getFolders().find(f => f.title === '시험')!;
+    const words = liveRepeats(a).find(r => r.title === '단어 외우기')!;
+    const plan = planSectionRemove(a.getTasks().filter(t => t.folder_id === folder.id), a.getRepeats().filter(r => r.folder_id === folder.id),
+      a.getOccurrences(), '아침');
+    assert.deepEqual(plan.openFlowRepeats, [], 'not in the 묶음');
+    assert.equal(repeatStopDay(words, a.getOccurrences(), [], TODAY), null, 'no record: a delete');
+    await a.commitOps([{ kind: 'repeat.delete', id: words.id, opId: newOpId(), at: CLOCK, base: words.seq, deleteBatch: newCmdId() } as TuOp]);
+    assert.ok(!liveSeries(a).some(x => x.definition.title === '단어 외우기'), 'the rule went in the same command');
+    assert.ok(!sendOf(a).draft.steps.some(s => s.title === '단어 외우기'), '다시 보내기 does not bring it back');
+    assert.ok(sendOf(a).draft.steps.some(s => s.title === '모의고사'), 'the rest stays');
+  } finally { a.close(); }
+});
+
+test('#17 (rule 7): one active-rule count: deleted repeats do not count, a restore counts', () => {
+  const { db, plan, commit } = server();
+  const s = db.flowSnapshot('owner-6');
+  const filler = (n: number, deleted: boolean) => Array.from({ length: n }, (_, i) =>
+    ({ ...(s.repeats[0] ?? {}), id: 'repeat-fill-' + i, folder_id: null, deleted_at: deleted ? STAMP : null }) as never);
+  createImport({ ...s, repeats: filler(5000, true) }, plan(), flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
+  const p = plan();
+  createImport(s, p, flow, { choice: waiting, folderName: '시험', today: TODAY }, STAMP, undefined, true);
+  commit(p, 'import.create');
+  assert.throws(() => putV14Ops({ folders: [], tasks: [], repeats: filler(4999, false) }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true }),
+    (e: unknown) => (e as { reason?: string }).reason === 'limit');
+  putV14Ops({ folders: [], tasks: [], repeats: filler(5000, true) }, { draft, choice: waiting, folderName: '시험', today: TODAY }, CLOCK, undefined, { series: true });
+});

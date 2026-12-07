@@ -62,4 +62,6 @@ export type TuRows = { tasks: TuTask[]; folders: TuFolder[]; dayRecords: TuDayRe
   recordNotes?:import('./stage3').RecordNote[];
   /** 시간 조각 (tu_time_blocks_v1, 20261202110000): sent only once an account has one. */
   timeBlocks?:import('./time-blocks').TuTimeBlock[];
+  /** 날짜 미정 일정 보관 (tu_anchor_series_v1, 20261207130000): sent only once an account has one; read level 4. */
+  anchorSeries?:import('./anchor-series').TuAnchorSeries[];
   dayMemos?:import('./stage3').TuDayMemo[];preferences?:import('./stage3').TuPreferenceRow[] };

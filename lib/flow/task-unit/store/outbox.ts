@@ -135,7 +135,11 @@ export function keepOthers(s: Snapshot, ops: readonly TuOp[]) {
 
 export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true, after?: string): Queued {
   if (!ops.length || ops.length > 500) throw new RangeError('command size');
-  const {ops:placed,unfiled}=redirectedOps(ops,s.meta.folderRedirects);
+  // r5 rule 8 (Codex r4 P1-08): a command holding a series op is not re-filed (the folder recovery skips it too). r5 rule 1:
+  // its series.delete ops go first, so a rule is off before the 이정표 it points at goes (the server refuses that after).
+  const {ops:placed,unfiled}=ops.some(op=>op.kind.startsWith('series.'))
+    ?{ops:[...ops.filter(op=>op.kind==='series.delete'),...ops.filter(op=>op.kind!=='series.delete')],unfiled:undefined}
+    :redirectedOps(ops,s.meta.folderRedirects);
   const op=placed[0];
   if (merge && ops.length === 1 && op.kind === 'task.set') {
     const previous = [...s.outbox.values()].reverse().find(cmd=>cmd.ops.some(o=>o.id===op.id));

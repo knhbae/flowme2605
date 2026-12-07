@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowPublicV14,FlowStep,TakeChoice,TakeChoiceV14} from '../flow/types';
-import {takeOwnValues,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
+import {takeOwnValues,takeSeriesDraft as seriesDraftOf,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
 import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
@@ -10,7 +10,16 @@ import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
 import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
+import {SERIES_LIMIT} from '../model/anchor-series';
+import {activeRuleCount} from '../model/anchor-series-ops';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
+
+/** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
+ *  series op and the SQL count them (deleted rows left out); past SERIES_LIMIT the import or restore is refused. */
+function overLimit(s:Snapshot,p:Plan){
+  const after=<T extends {id:string}>(a:readonly T[],b:readonly T[]|undefined)=>[...new Map([...a,...(b??[])].map(x=>[x.id,x])).values()];
+  return activeRuleCount(after(s.repeats,p.rows.repeats),after(s.anchorSeries??[],p.rows.anchorSeries))>SERIES_LIMIT;
+}
 
 type Take={choice:TakeChoice;folderName:string;today:string};
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
@@ -41,12 +50,14 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
 // 지난 일로 접어 둬요 (Codex int-v14 r2 FIX 2), one rule for every past step taken as done (import.create, import.anchor, a
 // task or a repeat's round): it is done on its own day, so done_on is the date it is stored on (do_date; a week or month
 // step's stored date), not the day of the import.
-export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
+/** series: the series gate is open (server/read-gate seriesWriteOpen): a v1.4 repeat counted from a named 이정표 is kept as a
+ *  series (take-v14 TakeV14Series), as flow/put-v14 does. */
+export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE,series=false){
   const name=r.folderName.trim();
   demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
   demand(s.folders.length<1000,'limit');
   // Flow 보내기 F3: a Flow with 이정표, 묶음, calendar days or a repeat with no day is placed by the v1.4 rules.
-  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras);return;}
+  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras,series);return;}
   const selected=resolveFlowSelection(flow,r.choice,r.today);
   demand(selected.steps.length,'empty');
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
@@ -76,7 +87,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
       p.rows.tasks.push(row);items.push({id:row.id,kind:'task',stepId:step.id,createdSeq:row.seq,parentId:root.id});
     }
   }
-  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&!overLimit(s,p),'limit');
   p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
     seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:selected.steps.length};
@@ -87,22 +98,33 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
  * tasks (own_values.milestone), linked steps with own_values.base / due_base to them, 박힌 날짜 on their day, 묶음 as
  * own_values.section, repeats as series. Every own_values goes through isValidOwnValues (takeOwnValues). The rows are the
  * ones a legacy import writes (an import row with its items, the folder's source, origin on each task and repeat), so
- * 가져오기 되돌리기 / 다시 살리기 / 멈춤 work as they do; the anchor moves with the 이정표 task, not through the import.
+ * 다시 살리기 / 멈춤 work as they do (no 가져오기 되돌리기 since r5 rule 4); the anchor moves with the 이정표 task, not through the import.
  */
-function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean){
+function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false){
   let take:TakeV14;
-  try{take=takeV14(flow,r.choice as TakeChoiceV14,r.today);}
+  try{
+    take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true});
+    // r5 rule 7 (Codex r4 P1-11): series writes closed, a Flow with date rules is refused whole, dated or not ('지금은 날짜
+    // 규칙이 있는 Flow를 받을 수 없어요 · 잠시 뒤 다시'); it never goes in with its rules dropped.
+    if(!series)demand(!take.rows.some(row=>row.kind==='series'),'series-off');
+  }
   catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
   const folder:TuFolder={id:folderId,title:r.folderName.trim(),sort_key:rank(s.folders.length),parent_id:null,color:null,icon:null,end_date:null,pinned:false,closed_on:null,
     source:{import_id:id,flow_id:flow.flowId,version_id:flow.versionId},ext:{},groups:{},seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
   p.rows.folders.push(folder);
-  const ids=new Map(take.rows.map(row=>[row.ref,(row.kind==='repeat'?'repeat-':'task-')+randomUUID()]));
+  const ids=new Map(take.rows.map(row=>[row.ref,(row.kind==='repeat'?'repeat-':row.kind==='series'?'series-':'task-')+randomUUID()]));
   const idOf=(ref:string)=>{const v=ids.get(ref);demand(v,'invalid');return v;};
   const items:FlowItem[]=[];
   for(const row of take.rows){
     const rowId=idOf(row.ref),stepId=row.kind==='task'&&row.stepId===null?'#'+row.anchorKey:row.stepId!;
     const origin={import_id:id,step_id:stepId,offset:row.offset};
+    // 날짜 미정 일정 보관: the series row (not an item).
+    if(row.kind==='series'){
+      (p.rows.anchorSeries??=[]).push({...seriesDraftOf(row,folderId,idOf,origin),id:rowId,seq:++p.to,at_ms:Date.parse(stamp),device_id:'flow',
+        created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
+      continue;
+    }
     if(row.kind==='repeat'){
       const seq=++p.to;
       p.rows.repeats.push({id:rowId,folder_id:folderId,title:row.title,memo:row.memo,time:row.time,checklist:row.checklist,rule:row.rule,start_date:row.start_date,
@@ -122,13 +144,14 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
     items.push({id:rowId,kind:'task',stepId,createdSeq:seq,...(parent?{parentId:parent}:{})});
   }
-  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&!overLimit(s,p),'limit');
   p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow as unknown as FlowPublic),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,
     paused_at:null,push_choice:null,seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:take.steps};
 }
 
-type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'}>:never;
+/** r5 rule 4 (Codex r4 P0-02): 가져오기 되돌리기 is gone; an older screen's import.undo is refused 'gone' (flow-plan). */
+type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'|'import.undo'}>:never;
 export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
   const i:ImportRow={...old,items:old.items.map(m=>({...m})),flow_ref:{...old.flow_ref}};
   const f=s.folders.find(f=>f.id===i.folder_id);
@@ -136,7 +159,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
   const flow=i.flow_ref.flow,batch='flow-undo-'+i.id;
   const tasks=new Map(s.tasks.map(t=>[t.id,t])),repeats=new Map(s.repeats.map(t=>[t.id,t]));
   const members=new Map(i.items.map(m=>[m.id,m])),steps=new Map(flow.steps.map(s=>[s.id,s]));
-  let affected=0,kept=0,clamped=0;
+  // kept: always 0 (no import undo since r5 rule 4); the outcome keeps the field for the apps that read it.
+  let affected=0,clamped=0;const kept=0;
   const folder=(patch:Partial<TuFolder>)=>p.rows.folders.push({...f,...patch,seq:++p.to,updated_at:stamp});
   const writeTask=(t:TuTask,patch:Partial<TuTask>,auto=false)=>{
     const seq=++p.to,m=members.get(t.id);
@@ -163,35 +187,10 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
   };
   demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');
   // F3: a v1.4 import's dates follow its 이정표 tasks (compute/linked-dates); the projection's anchor change, resume and
-  // push would place them the old way, so they are refused ('state'). 되돌리기 · 다시 살리기 · 멈춤 work on its items.
+  // push would place them the old way, so they are refused ('state'). 다시 살리기 (an import undone before r5) · 멈춤 work on its items.
   if(r.kind==='import.anchor'||r.kind==='import.resume'||r.kind==='import.move')demand(!importPlacedV14(flow),'state');
   if(r.kind!=='import.restore')demand(!f.deleted_at,'folder-missing');
-  if(r.kind==='import.undo'){
-    const protect=new Set<string>();
-    // A changed child needs its parent. Imported tasks with unrelated new children also keep their parent.
-    for(const t of s.tasks){
-      const m=members.get(t.id);
-      if(!t.deleted_at&&(!m||m.createdSeq!==t.seq||t.status!=='open'||t.percent>0||s.dayRecords.some(dr=>dr.task_id===t.id&&!dr.deleted_at))){
-        protect.add(t.id);if(t.parent_id)protect.add(t.parent_id);
-      }
-    }
-    for(const m of i.items){
-      if(m.kind==='repeat'){
-        const t=repeats.get(m.id);if(!t||t.deleted_at)continue;
-        if(t.seq!==m.createdSeq||s.occurrences.some(o=>o.repeat_id===t.id&&!o.deleted_at)){kept++;continue;}
-        writeRepeat(t,{deleted_at:stamp,delete_batch:batch});
-      }else{
-        const t=tasks.get(m.id);if(!t||t.deleted_at)continue;
-        if(protect.has(t.id)){kept++;continue;}
-        writeTask(t,{deleted_at:stamp,delete_batch:batch});
-      }
-      affected++;
-    }
-    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id));
-    if(!kept&&!other&&f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
-    else folder({ext:{...f.ext,flow_paused_at:null}});
-    i.paused_at=null;i.flow_ref.undone=true;
-  }else if(r.kind==='import.restore'){
+  if(r.kind==='import.restore'){
     demand(!f.deleted_at||f.delete_batch===batch,'folder-missing');
     if(f.deleted_at){
       demand(!s.folders.some(o=>o.id!==f.id&&!o.deleted_at&&normalizedFolderTitle(o.title)===normalizedFolderTitle(f.title)),'folder-name');
@@ -206,6 +205,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       }else{const t=repeats.get(m.id);if(!t||t.delete_batch!==batch)continue;writeRepeat(t,patch);m.createdSeq=p.to;}
       affected++;
     }
+    // r3 rule 7 (Codex r2 #17): a restore counts against the active-rule limit too.
+    demand(!overLimit(s,p),'limit');
     i.flow_ref.undone=false;
   }else if(r.kind==='import.pause'){
     demand(!i.paused_at,'state');i.paused_at=stamp;folder({ext:{...f.ext,flow_paused_at:stamp}});

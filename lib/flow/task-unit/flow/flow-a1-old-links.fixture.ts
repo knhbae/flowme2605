@@ -3,7 +3,8 @@
  * eval-r3-20261206 b/flow/F*-link-payload.json, `draft` only; synthetic plans, no personal data) taken by the import code
  * on a fixed set of choices. flow-a1-old-links.golden.json holds what the import code of 718e08f1 stored for each — made
  * by `replayAll()` while every import-side file was byte-identical to 718e08f1 (FLOW_A1_GOLDEN=write in
- * flow-a1-compat.test.ts). flow-a1 changes only what an author writes for new links, so these must never change.
+ * flow-a1-compat.test.ts). flow-a1 changes only what an author writes for new links, so these must never change; item 6
+ * (Codex r1 FIX 5) refuses one take while series writes are closed (flow-a1-compat.test.ts seriesOff).
  */
 import { createImport } from '../server/flow-import';
 import { blankRows, type Plan } from '../server/flow-state';
@@ -32,8 +33,8 @@ function stable(x: unknown): unknown {
   return JSON.parse(json);
 }
 
-/** One import of `draft` with `choice`: the rows it makes (ids made stable), or the refusal it throws. */
-export function replayOldLink(draft: Record<string, unknown>, choice: Choice): unknown {
+/** One import of `draft` with `choice`: the rows it makes (ids made stable), or the refusal it throws. series: the series gate. */
+export function replayOldLink(draft: Record<string, unknown>, choice: Choice, series = false): unknown {
   const db = new TuMemoryBackend([OWNER], () => STAMP);
   const pub = { ...draft, flowId: 'flow-00000000-0000-4000-8000-0000000000a1', versionId: 'fver-00000000-0000-4000-8000-0000000000a1',
     number: 1, publishedAt: '2026-12-01T00:00:00Z' } as unknown as FlowPublicV14;
@@ -44,7 +45,7 @@ export function replayOldLink(draft: Record<string, unknown>, choice: Choice): u
   const p: Plan = { rows: blankRows(), removedDrafts: [], from: s.cursor, to: s.cursor, epoch: s.epoch, outcome: {}, publication: null };
   try {
     createImport(s, p, pub as unknown as FlowPublic, { choice: take, folderName: '받은 Flow', today: choice.today } as Parameters<typeof createImport>[3],
-      new Date(STAMP).toISOString());
+      new Date(STAMP).toISOString(), undefined, series);
   } catch (e) {
     return { refused: e instanceof Error ? e.message : String(e) };
   }

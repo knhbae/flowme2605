@@ -463,6 +463,25 @@
   padding: 0 0 12px 28px;
 }
 
+/* FLOW-A2-SPEC 2-2 시작 날 묻기: the question reads as body text, bold. */
+.tuImp14-ask {
+  padding: 4px 0 12px;
+}
+
+.tuImp14-askQ {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 21px;
+  font-weight: 700;
+  color: var(--imp-ink);
+}
+
+.tuImp14-askC {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .tuImp14-nt {
   font-size: 13px;
   line-height: 20px;

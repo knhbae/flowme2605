@@ -88,7 +88,8 @@ export type LinkedChange = { id: string; field: 'do' | 'due'; date: string | nul
  * A row's new date is the one it will store (countedDoDate: a week/month row lands on its period's start), and the next
  * level counts from that stored date, as readLink does (Codex int-v14 r1 FIX 2).
  */
-export function linkedDateChanges(rows: ReadonlyMap<string, LinkMoveRow>, moved: ReadonlyMap<string, string | null>): LinkedChange[] {
+export function linkedDateChanges(rows: ReadonlyMap<string, LinkMoveRow>, moved: ReadonlyMap<string, string | null>,
+  revived: ReadonlySet<string> = new Set()): LinkedChange[] {
   const followers = new Map<string, { row: LinkMoveRow; field: LinkField }[]>();
   for (const row of rows.values()) {
     if (!live(row)) continue;
@@ -104,7 +105,8 @@ export function linkedDateChanges(rows: ReadonlyMap<string, LinkMoveRow>, moved:
     const next: { id: string; date: string | null }[] = [];
     for (const { id, date } of level) {
       const parent = rows.get(id);
-      if (!live(parent)) continue;
+      // A task restored in this command counts again (날짜 정하기 brings a deleted 이정표 back with its date, 규칙 8).
+      if (!parent || parent.deleted_at && !revived.has(id)) continue;
       for (const { row, field } of followers.get(id) ?? []) {
         if (!sameFolder(row, parent) || row.status !== 'open') continue;
         const gap = linkOf(row, field)!.gap;
@@ -185,7 +187,9 @@ function extraOp(row: LinkRow, own: TuExtraValues | null, at: number): TuSetOp {
 /**
  * §12 one rule for a base that goes away (folder delete of a milestone, 묶음 빼기, a deleted task): each task counting from
  * it directly is fixed at its counted date (its own followers keep counting from it). A base without a date leaves the
- * follower with no date and a '확인' no-base. `gone` are the ids leaving together (their followers among them are skipped).
+ * follower with no date and a '확인' no-base, and keeps its link to it (FLOW-A2-SPEC 규칙 8; r3 rule 8, Codex r2 #15:
+ * '기준 날이 지워졌어요' in the '확인' place), so the 이정표 back from the trash on a day (or 날짜 정하기) dates it again.
+ * `gone` are the ids leaving together (their followers among them are skipped).
  */
 export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now()): TuOp[] {
   const ops: TuOp[] = [];
@@ -196,16 +200,17 @@ export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: stri
     for (const field of ['base', 'due_base'] as const) {
       const link = linkOf(row, field);
       if (!link || !gone.has(link.id)) continue;
-      drop.push(field);
       const base = rows.get(link.id);
+      const kept = live(base) && !base.do_date && sameFolder(row, base) && row.status === 'open';
+      if (!kept) drop.push(field);
       // Already broken (another folder) or a done task: the link goes, the stored dates stay.
       if (!live(base) || !sameFolder(row, base) || row.status !== 'open') continue;
       const counted = base.do_date ? applyGap(base.do_date, link.gap) : null;
       if (!base.do_date) noBase = true;
       if (field === 'base') date = counted; else due = counted;
     }
-    if (!drop.length) continue;
-    ops.push(extraOp(row, ownWithout(row.own_values, drop, noBase ? ['no-base'] : []), at));
+    if (drop.length || noBase && !readChecks(row.own_values).includes('no-base'))
+      ops.push(extraOp(row, ownWithout(row.own_values, drop, noBase ? ['no-base'] : []), at));
     if (date !== undefined) ops.push(...linkedChangeOps(rows, [{ id: row.id, field: 'do', date }], today, at));
     if (due !== undefined && due !== row.due_date) ops.push(...linkedChangeOps(rows, [{ id: row.id, field: 'due', date: due }], today, at));
   }
@@ -248,6 +253,7 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
     drops.set(id, new Set([...(drops.get(id) ?? []), field]));
   };
   const moved = new Map<string, string | null>(), gone = new Set<string>();
+  const revived = new Set(planned.filter(op => op.kind === 'task.restore').map(op => op.id));
   for (const op of planned) {
     if (isLinkedOp(op)) continue;
     const row = getTask(op.id);
@@ -282,7 +288,7 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
     out.push(...detached.filter(op => !(op.kind === 'task.move' && commandMoves.has(op.id)) && !(op.kind === 'task.set' && op.group === 'due' && commandDue.has(op.id))));
   }
   if (moved.size) {
-    const changes = linkedDateChanges(byId, moved).filter(c => !gone.has(c.id) && !ownSet.has(c.id) &&
+    const changes = linkedDateChanges(byId, moved, revived).filter(c => !gone.has(c.id) && !ownSet.has(c.id) &&
       !(c.field === 'do' ? commandMoves.has(c.id) : commandDue.has(c.id)) && !(drops.get(c.id)?.has(c.field === 'do' ? 'base' : 'due_base')));
     out.push(...linkedChangeOps(byId, changes, today, at));
   }

@@ -174,7 +174,13 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       const folderDelete=await deleteFolderForUndo(store,folderId,withTasks);
       setMessage({text:'폴더를 지웠습니다.',folderDelete,watch});
       return true;
-    }catch{setError('폴더를 지우지 못했습니다.');return false;}
+    }catch(e){
+      // r4 rule 3 (날짜 미정 일정 보관): a folder holding date rules is not deleted until they are turned off ('규칙 먼저 끄기',
+      // series-folder-hint, loaded only then for G-02).
+      if(e instanceof RangeError && e.message==='series-folder')void import('./series-folder-hint').then(m=>m.seriesFolderHint(store,(e as RangeError&{series?:string[]}).series??[],setHint,setError),()=>setError('폴더를 지우지 못했습니다.'));
+      else setError('폴더를 지우지 못했습니다.');
+      return false;
+    }
     finally{busy.current=false;}
   }
   function deliver(t:Transfer,d:Destination){

@@ -80,6 +80,8 @@ export const V14_DRAFT_TEXT='이 초안은 새 보내기 화면에서 고칠 수
 export type FlowPublicV14=FlowDraftV14 & {flowId:string;versionId:string;number:number;publishedAt:string};
 /** v1.4 take: a date per root milestone (null = 나중에 정하기; chained ones are counted) and the 묶음 left out. `years`
  *  (Codex next1 r1 FIX 3): the year picked in the preview for a 박힌 날짜 (its step id → year), in place of rule '라'. */
-export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[];years?:Record<string,number>};
+export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[];years?:Record<string,number>;
+  /** FLOW-A2-SPEC 2-2 시작 날 묻기: where the steps with only a 마감 after their 기준 날 start ('anchor': on it). None (old apps) = 'today'. */
+  early?:'anchor'|'today'};
 export type ResolvedFlowStep={step:FlowStep;date:string|null;dueDate:string|null;done:boolean;wasPast:boolean};
 export type FlowSelection={steps:ResolvedFlowStep[];pastIds:string[];omitted:string[]};

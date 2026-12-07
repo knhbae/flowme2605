@@ -11,6 +11,7 @@ import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 import { localToday } from '../compute/dates';
 import { ongoingUndoOp } from '../model/ongoing-wire';
 import { isTimeBlockOp, timeBlockInverse, type TuTimeBlock } from '../model/time-blocks';
+import { isSeriesOp, seriesOps, type TuAnchorSeries } from '../model/anchor-series';
 
 /** Task set groups that do not touch record state (ext.recVer) or day records. */
 const RECORD_SAFE_SET_GROUPS = new Set<TuSetGroup>(['title', 'memo', 'due', 'order', 'notify']);
@@ -37,6 +38,8 @@ function opsConflict(s: Snapshot, targetOp: TuOp, laterOp: TuOp): boolean {
   }
   if (laterOp.id !== targetOp.id) {
     if ((laterOp.kind === 'task.restore' || laterOp.kind === 'task.delete') && hasAncestor(s, targetOp.id, laterOp.id)) return true;
+    // r3 rule 1: a time block put on a task later keeps that task from an older undo that deletes it.
+    if (targetOp.kind === 'task.delete' && laterOp.kind.startsWith('block.') && value<TuTimeBlock>(s, 'timeBlock', laterOp.id)?.target_id === targetOp.id) return true;
     if (isFieldOnlyTaskOp(targetOp)) return false;
     return (value<TuTask>(s, 'task', laterOp.id)?.parent_id ?? '') === targetOp.id;
   }
@@ -142,24 +145,36 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
   // 기록 종류 v3 r7 (Neon audit P1-6): a task this command makes goes back by its delete alone. Undoing what the same command
   // then wrote on it (a record, a check) is not needed, and the server would count those writes as later changes.
   const created=new Set<string>();
+  // 날짜 미정 일정 보관: series ops go back after the command's other ops have gone back (a put checks the projection then;
+  // a series.delete still goes first on the wire, outbox enqueue).
+  const last:TuOp[]=[];
   for (const op of ops) {
     const row = value<TuTask>(s,'task',op.id);
     const madeHere=op.kind!=='task.put' && created.has(op.id);
     if(op.kind==='task.put' && !row)created.add(op.id);
     // 시간 조각: undone by the opposite put/delete (the server keeps no block undo).
     const back = madeHere ? undefined : isTimeBlockOp(op) ? timeBlockInverse(op,value<TuTimeBlock>(s,'timeBlock',op.id),now)
+      : isSeriesOp(op) ? seriesOps()?.inverse(op,value<TuAnchorSeries>(s,'anchorSeries',op.id),now)
       : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now,s);
     if(op.kind==='task.put'&&back?.kind==='task.delete'){
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);
       if(batch)back.deleteBatch=batch;
     }
     const result=localOp(s,op,now);
-    if (back && result.result!=='noop' && result.result!=='rejected') { inverse.ops.unshift(back); (inverse.sources??={})[op.opId]=back.opId; }
+    // A series put the save carried unchanged (its seq stands for the read, 규칙 10) goes back as the same row too: the undo of
+    // that 이정표's date must name the series again, or the server refuses it whole (Codex r1 FIX 6).
+    const keep=result.result!=='noop' || op.kind==='series.put' && back?.kind==='series.put';
+    if (back && keep && result.result!=='rejected'){
+      if(isSeriesOp(back))last.unshift(back);else inverse.ops.unshift(back);
+      // fix3: which op each undo op takes back (outbox keepOthers, by op id).
+      (inverse.sources??={})[op.opId]=back.opId;
+    }
     if(result.s3Effect)(inverse.s3??=[]).push({opId:op.opId,effect:result.s3Effect});
     if(op.kind==='task.move' && result.effect)(inverse.moves??=[]).push({id:op.opId,effect:result.effect});
     if(op.kind==='record.put' && result.progressEffect)(inverse.progress??=[]).push({opId:op.opId,id:op.id,device:s.meta.deviceId,effect:result.progressEffect});
     if(op.kind==='conflict.resolve' && result.resolutionEffect)(inverse.resolutions??=[]).push({opId:op.opId,effect:result.resolutionEffect});
     if(op.kind==='task.ongoing' && result.ongoingEffect)(inverse.ongoing??=[]).push({opId:op.opId,id:op.id,effect:result.ongoingEffect});
   }
+  inverse.ops.push(...last);
   if (logUndo && inverse.ops.length && (!edit || s.meta.undo.at(-1)?.edit!==edit)) s.meta.undo=[...s.meta.undo,inverse].slice(-100);
 }

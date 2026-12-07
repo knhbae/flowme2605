@@ -27,7 +27,8 @@ const PUBLISH_CLOSED_TEXT='공개는 아직 열려 있지 않아요. 초안만 �
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
 function reason(code:string){return code==='v14-draft'?V14_DRAFT_TEXT:code==='withdrawn'?'끈 링크는 다시 열지 않아요. 보내기에서 새 링크를 만들어 주세요.':
   code==='link-fixed'?'링크로 보낸 판은 그대로 둬요. 바꾸려면 링크를 끄고 새로 만들어 주세요.':
-  code==='folder-missing'?'보낼 폴더나 할 일을 찾지 못했어요. 지우지 않았는지 확인해 주세요.':/stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
+  code==='folder-missing'?'보낼 폴더나 할 일을 찾지 못했어요. 지우지 않았는지 확인해 주세요.':
+  code==='gone'?'이미 받은 Flow예요 · 폴더에서 지울 수 있어요':/stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
   /author|source|invalid|validation/.test(code)?'제목, 작성자 이름, 출처와 단계의 시점을 확인해 주세요.':
   /limit|cap/.test(code)?'가져올 수 있는 개수나 날짜 범위를 확인해 주세요.':'변경을 저장하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
 export function FlowProvider({store,owner,base,transport,refresh,children,publishing=true,preview=false,links=false}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode;
@@ -239,16 +240,12 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     void import('./public-put-receive').then(m=>m.receivePublicPut(store,localStorage),()=>({failed:'넣지 못했어요. 공개 페이지에서 다시 넣어 주세요.'}))
       .then(result=>{if(result)setPublicPut(result);});
   },[store]);
-  async function undoPublicPut(firstOpId:string){
-    if(!store.canUndoCommand({firstOpId})){setPublicPut({failed:'그사이 고친 할 일이 있어 한 번에 되돌릴 수 없어요. 폴더에서 직접 지워 주세요.'});return;}
-    try{await store.undo({firstOpId});setPublicPut(null);setNotice('넣은 할 일을 모두 뺐어요.');}
-    catch{setPublicPut({failed:'되돌리지 못했어요. 폴더에서 직접 지워 주세요.'});}
-  }
+  // r5 rule 4 (Codex r4 P0-02): a Flow taken in has no 되돌리기; it is deleted from its folder like any other.
   return <FlowContext.Provider value={access}>{children}
     {publicPut&&('failed' in publicPut
       ?<aside className={flowStyles.notice} role="alert" data-public-put-failed="">{publicPut.failed}<button onClick={()=>setPublicPut(null)}>닫기</button></aside>
       :<aside className={flowStyles.notice} role="status" data-public-put-done="">‘{publicPut.folder}’ 폴더에 할 일 {publicPut.count}개를 넣었어요
-        <button onClick={()=>void undoPublicPut(publicPut.firstOpId)}>되돌리기</button><button onClick={()=>setPublicPut(null)}>닫기</button></aside>)}
+        <button onClick={()=>setPublicPut(null)}>닫기</button></aside>)}
     {screen&&(()=>{const sheet=<div className={styles.overlay} style={preview&&keyboard?{paddingBottom:keyboard}:undefined}><section ref={modal} tabIndex={-1}
       onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!locked.current)setScreen(null);}}}
       className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} style={preview&&keyboard?{maxHeight:'calc(86dvh - '+keyboard+'px)'}:undefined}

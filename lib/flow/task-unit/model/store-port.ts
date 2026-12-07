@@ -3,7 +3,12 @@ import type { TuFolderPatch, TuOp, TuPutRow } from './ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuTask, TuUnit, TuWhen } from './types';
 
 export type TuPlace = { do_unit: TuUnit; do_date: string | null; do_time?:string|null; due_date?:string|null; folder_id: string | null; parent_id: string | null; sort_key: string };
-export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed';taskId:string};
+/** series-refused (날짜 미정 일정 보관 규칙 10): another device set the 이정표's date first; taskId is that 이정표. */
+export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed'|'series-refused';taskId:string;
+  /** series-refused from a save an older build made (it named no series): the date was not saved and is set again by hand. */
+  stale?:true;
+  /** r5b: series-refused for a delete of a folder or 이정표 a live series points at (it waits for 규칙 먼저 끄기). */
+  deleted?:true};
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};
@@ -21,7 +26,13 @@ export type TuHeldCommand = {
   supersededFields?:Record<string,string[]>;
   /** Original input that exceeded the title limit. Kept locally for copying, with no operation to replay. */
   source?: {journalId:string; text:string};
+  /** r4 rule 2 (Codex r3 P1-09): refused as a series command (compute/anchor-series-rule seriesRefusal), read when it was refused.
+   * r5 rule 3: such a command, or one holding a series op, has no 다시 시도 (heldRetryable), only 버리기. */
+  series?: true;
 };
+/** r5 rule 3 (Codex r4 P0-01, P0-03): a command the server refused for a series (a conflict or the rule) is not sent
+ * again; a transient failure never holds a command (the outbox sends the same bytes again, store/sender). */
+export const heldRetryable = (command: TuHeldCommand): boolean => !command.series && !command.ops.some(op => op.kind.startsWith('series.'));
 export function activeHeldOps(command: TuHeldCommand): TuOp[] {
   const superseded = command.superseded;
   const ops=superseded ? command.ops.filter(op => !superseded.includes(op.opId)) : command.ops;
@@ -55,6 +66,8 @@ export interface TuStore {
   getRecordNotes():readonly import('./stage3').RecordNote[];
   /** 시간 조각 rows (deleted ones included). Optional: test doubles and older ports may lack it. */
   getTimeBlocks?():readonly import('./time-blocks').TuTimeBlock[];
+  /** 날짜 미정 일정 보관 rows (deleted ones included). Optional like getTimeBlocks. */
+  getAnchorSeries?():readonly import('./anchor-series').TuAnchorSeries[];
   getDayMemos():readonly TuDayMemo[];
   getSettings():TuPreferences;
   /** 시각 알림 r4 원칙 4 (Codex r3 P1-10): the settings as the server last answered them; a change still on the way is not laid

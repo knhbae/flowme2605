@@ -7,12 +7,13 @@
 // A refused request answers 503 'unavailable': the app keeps its outbox and retries, so nothing is lost; an old app keeps
 // waiting until it is reloaded (it already shows the newer-build notice, W-VER-01).
 import { isTimeBlockOp } from '../model/time-blocks';
+import { isSeriesOp } from '../model/anchor-series';
 import { V14_RULE_KEYS, V14_TASK_KEYS } from '../model/task-base';
 import type { TuRequest } from '../model/wire';
 
 type Env = Record<string, string | undefined>;
-export type TuReadGate = { minRead: number; fields: boolean; timeBlocks: boolean; oldScreenClosed: boolean; dates: boolean };
-export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off' | 'dates-off';
+export type TuReadGate = { minRead: number; fields: boolean; timeBlocks: boolean; oldScreenClosed: boolean; dates: boolean; series?: boolean; seriesRead?: boolean };
+export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off' | 'dates-off' | 'series-off';
 /**
  * The read level each switch's data needs, fixed per switch (TECH-DESIGN §3 '함정'). Comparing against the build's own
  * TU_READ_LEVEL tied every older switch to the newest level: a level-3 build on a MIN_READ=2 server answered link and
@@ -21,6 +22,8 @@ export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off' | 'd
 export const FIELDS_MIN_READ = 2;
 /** 묶음 v1.4 (20261204100000): base · due_base · milestone · checks · section, repeat months · from · calendar, Flow 이정표·묶음. */
 export const DATES_MIN_READ = 3;
+/** 날짜 미정 일정 보관 (20261207130000): anchorSeries rows (model/anchor-series.ts). */
+export const SERIES_MIN_READ = 4;
 
 /**
  * FLOWME_TU_MIN_READ: the lowest read level served (unset or not a small whole number: 0, every app).
@@ -39,6 +42,8 @@ export function readTuReadGate(env: Env): TuReadGate {
     timeBlocks: env.FLOWME_TU_TIME_BLOCKS_WRITE === 'on',
     oldScreenClosed: env.FLOWME_ALPHA_TU === 'enabled' && env.FLOWME_ALPHA_OLD_SCREEN === 'closed',
     dates: env.FLOWME_TU_DATES_WRITE === 'on',
+    ...(env.FLOWME_TU_SERIES_WRITE === 'on' ? { series: true } : {}),
+    ...(env.FLOWME_TU_SERIES_READ === 'on' ? { seriesRead: true } : {}),
   };
 }
 /** Whether block writes may be on: also what keeps the old screen's return closed while they are (migration-handler). */
@@ -125,6 +130,27 @@ export function datesWriteOpen(gate: TuReadGate, level: number): boolean {
   return gate.dates && gate.minRead >= DATES_MIN_READ && level >= DATES_MIN_READ;
 }
 
+/**
+ * FLOWME_TU_SERIES_WRITE=on: series writes (series.* ops, a Flow import that keeps a series) accepted from an app at read
+ * level 4 with the series read open, and only with the old screen closed (its return would hard-delete the 이정표 a series
+ * counts from). The one switch for new series (r4 rule 7, Codex r3 P1-11): the app's ANCHOR_SERIES_WRITE only picks what
+ * its screens offer. Off: an import with a repeat that would wait for its 이정표 is refused, 'series-off'
+ * (server/flow-import); one its rule places now goes in as an ordinary repeat; a series command waits (503) and goes again.
+ * r4 rule 5 (Codex r3 P0-06): it does not follow FLOWME_TU_MIN_READ, so an app rollback (MIN_READ back to 3) leaves it open,
+ * and no rollback closes it: the series stay, an older app never sees them.
+ */
+export function seriesWriteOpen(gate: TuReadGate, level: number): boolean {
+  return !!gate.series && seriesReadOpen(gate, level) && gate.oldScreenClosed;
+}
+/**
+ * FLOWME_TU_SERIES_READ=on (묶음 A applied: tu_anchor_series_v1 and the v2 functions, FLOW-A2-SPEC 3-1): an app at read
+ * level 4 is served by flowme_tu_pull_v2 / flowme_tu_apply_v2 / flowme_tu_backup_v2 (anchorSeries rows; an 이정표 date save
+ * must carry its series). Below 4, or with it off, the v1 functions answer exactly as before: an old app never sees a series.
+ */
+export function seriesReadOpen(gate: TuReadGate, level: number): boolean {
+  return !!gate.seriesRead && level >= SERIES_MIN_READ;
+}
+
 export function tuGateRefusal(gate: TuReadGate, level: number, body: TuRequest<unknown>): TuGateRefusal | null {
   if (level < gate.minRead) return 'read-level';
   if (body.kind !== 'apply') return null;
@@ -134,5 +160,6 @@ export function tuGateRefusal(gate: TuReadGate, level: number, body: TuRequest<u
   if (ops.some(op => carriesNewFields(op)) && !(gate.fields && floor)) return 'fields-off';
   if (ops.some(op => isTimeBlockOp(op as { kind: string })) && !(gate.timeBlocks && floor && gate.oldScreenClosed)) return 'time-blocks-off';
   if (ops.some(op => carriesV14(op)) && !datesWriteOpen(gate, level)) return 'dates-off';
+  if (ops.some(op => isSeriesOp(op as { kind: string })) && !seriesWriteOpen(gate, level)) return 'series-off';
   return null;
 }

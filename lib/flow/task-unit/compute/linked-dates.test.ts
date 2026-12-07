@@ -154,12 +154,13 @@ test('§12: a milestone that goes away fixes its direct followers at their count
   // Stored dates that drifted (another device): fixed at the counted date.
   const drifted = moving().map(r => r.id === 'bill' ? { ...r, do_date: '2027-01-01' } : r);
   assert.equal(moveTo(linkRuleOps([del], drifted, TODAY, AT), 'bill')?.do_date, '2027-03-21');
-  // A milestone without a date: its followers get no date and a '확인' no-base, other checks kept.
+  // A milestone without a date: its followers get no date and a '확인' no-base, other checks kept, and keep their link to it
+  // (r3 rule 8, Codex r2 #15: back from the trash on a day, or 날짜 정하기, it dates them again).
   const undated = [row('m', null, { milestone: true }), row('s', null, { checks: ['ampm'], ...on('m', gap(0, -14)) }),
     row('t', '2027-01-09', on('m', gap(0, 2)))];
   const gone = detachFromOps(rowsById(undated), new Set(['m']), TODAY, AT);
-  assert.deepEqual(ownOf(gone, 's')?.own_values, { checks: ['ampm', 'no-base'] });
-  assert.deepEqual(ownOf(gone, 't')?.own_values, { checks: ['no-base'] });
+  assert.deepEqual(ownOf(gone, 's')?.own_values, { checks: ['ampm', 'no-base'], ...on('m', gap(0, -14)) });
+  assert.deepEqual(ownOf(gone, 't')?.own_values, { checks: ['no-base'], ...on('m', gap(0, 2)) });
   assert.deepEqual(moveTo(gone, 't'), { do_unit: 'none', do_date: null, do_time: null });
   assert.ok(gone.every(op => isTuOp(op)));
   // Followers deleted in the same command are left alone.

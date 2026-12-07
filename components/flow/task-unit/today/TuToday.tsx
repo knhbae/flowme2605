@@ -64,6 +64,8 @@ const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingT
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 // 모바일 시간표 (11/30, mockup v8): the phone 오늘 tab's [시간표], in the same lazy chunk.
 const MobileTimetable = v4Part('MobileTimetable');
+// 날짜 미정 일정 보관 규칙 10: the words of a refused series save (G-02: in the lazy parts).
+const SeriesNotice = v4Part('SeriesNotice');
 // v1.4 Today parts (M5 + e5 + adds B, gated behind V14_UI).
 const MissedRepeatsBanner = v4Part('MissedRepeatsBanner');
 const DueSoonPastRows = v4Part('DueSoonPastRows');
@@ -720,7 +722,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]} subAsk={subAsk}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
-      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
+      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='series-refused'?<SeriesNotice store={store} {...syncNotice}/>:syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
       {tab==='today' && preview && past && <PastDays store={store} repeatDays={pastRepeats?.days} tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}

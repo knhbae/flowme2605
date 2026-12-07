@@ -1,12 +1,13 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
 import { recoverFolderCommands } from './folder-recovery';
-import type { TuFolder,TuRows } from '../model/types';
+import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
+import { seriesFirst, seriesRefusalNow } from './series-rule';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -19,7 +20,8 @@ type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Sna
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
-function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,folders?:readonly TuFolder[]) {
+function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows) {
+  const folders=rows?.folders;
   let index=0;
   const commandResults=new Map(batch.commands.map(cmd=>{
     const answers=results.slice(index,index+cmd.ops.length);index+=cmd.ops.length;return [cmd.cmdId,answers];
@@ -53,8 +55,12 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
     }
     if(failed){
       // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.
-      const draft=heldDraft(q,failed.reason??failed.result,now);
+      // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 규칙 10; r4 rule 2): a refused series command is read now from the answer's rows
+      // and kept so (Held.series, its notice; compute/anchor-series-rule seriesRefusal, loaded before this write).
+      const hold=failed.result==='rejected'?seriesRefusalNow(q.ops,s.rows.values(),rows,failed):null;
+      const draft:Held={...heldDraft(q,failed.reason??failed.result,now),...(hold?{series:true as const}:{})};
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
+      if(hold?.notice)s.meta.syncNotice=hold.notice;
     }
     else {
       if(q.resolvesHeld)s.held.delete(q.resolvesHeld);
@@ -79,6 +85,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
   // Coalescing a title before repairing its task's placement could move its create past another queued edit.
   for(const {q,draft} of rejected)if(s.held.get(q.cmdId)===draft){
     s.held.delete(q.cmdId);holdRejected(s,q,draft.reason,now,false);
+    const h=s.held.get(q.cmdId);
+    if(draft.series && h)s.held.set(q.cmdId,{...h,series:true});
   }
   if(s.held.size && (rejected.some(({draft})=>noteDraft(draft)) || batch.commands.some(c=>c.ops.some(op=>op.kind.startsWith('note.')))))organizeHeldNotes(s);
 }
@@ -148,6 +156,7 @@ export class Sender {
     });
   }
   private async pull(ack?:{batch:TuBatch;results:TuOpResult[]}):Promise<void> {
+    if(ack?.results.some(r=>r.result==='rejected'))await seriesFirst(true);
     let full:{epoch:number;from:number;floor:number;next:number;pages:TuRows[]}|undefined;
     while(!this.closed) {
       const current=await this.p.read();
@@ -185,7 +194,7 @@ export class Sender {
       const rows:TuRows=pages?{
         tasks:pages.flatMap(p=>p.tasks),folders:pages.flatMap(p=>p.folders),dayRecords:pages.flatMap(p=>p.dayRecords),
         repeats:pages.flatMap(p=>p.repeats??[]),occurrences:pages.flatMap(p=>p.occurrences??[]),
-        recordNotes:pages.flatMap(p=>p.recordNotes??[]),timeBlocks:pages.flatMap(p=>p.timeBlocks??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
+        recordNotes:pages.flatMap(p=>p.recordNotes??[]),timeBlocks:pages.flatMap(p=>p.timeBlocks??[]),anchorSeries:pages.flatMap(p=>p.anchorSeries??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
       }:v.rows;
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{
@@ -195,7 +204,7 @@ export class Sender {
         if(v.done){
           const ackId=ack?.batch.batchId;
           if(ack && (s.meta.batch?.batchId===ackId || s.meta.unconfirmedBatches?.some(b=>b.batchId===ackId)))
-            acknowledge(s,ack.batch,ack.results,this.p.now(),rows.folders);
+            acknowledge(s,ack.batch,ack.results,this.p.now(),rows);
           else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
         rebuild(s,rows,v.conflicts,this.p.now());
@@ -302,11 +311,12 @@ export class Sender {
         }
         const v=raw.value;
         if(!completeReceipt(batch,v.results,true))throw new Error('incomplete apply');
+        if(v.results.some(r=>r.result==='rejected'))await seriesFirst(true);
         if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
         if(v.changed===null){await this.pull({batch,results:v.results});}
         else await this.p.write('ack',s=>{
           if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
-          acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders);
+          acknowledge(s,batch,v.results,this.p.now(),v.changed ?? undefined);
           rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
           resolveQueuedRepeatBases(s,this.p.now());
           s.meta.cursor=Math.max(s.meta.cursor,v.seq);

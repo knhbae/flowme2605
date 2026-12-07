@@ -2,9 +2,12 @@ import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
 import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
+import { folderRepeatOps } from '../repeat/stop-day';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { finishFreedOps, isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
+import { isSeriesOp } from '../model/anchor-series';
+import { loadSeriesRule, seriesFirst, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -14,7 +17,7 @@ import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
-import { activeHeldOps, type TuHeldNoteState, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
+import { activeHeldOps, heldRetryable, type TuHeldNoteState, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Inverse, type Snapshot, type TuDatabase, type WriteKind } from './idb';
@@ -161,6 +164,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   memory.replace(snapshot,false);
   preloadLinkRule(memory.getTasks());
+  // 날짜 미정 일정 보관 (G-02): an account with a series, or a series op waiting to go, gets its rule and decision ahead.
+  const seriesQueued=(s:Snapshot)=>[...s.outbox.values(),...s.held.values()].some(q=>q.ops.some(isSeriesOp));
+  void seriesFirst(memory.getAnchorSeries().length>0 || seriesQueued(snapshot));
   // 음력 반복 (S3a, G-02): the lunar table loads only for an account with a live lunar repeat; once in, the repeats are
   // published again so each lunar series shows its days.
   const offLunar=onLunarLoaded(()=>memory.republishRepeats());
@@ -237,6 +243,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       memory.replace(projection,remote,owned);
     } else memory.replace(s,remote,owned);
     if(remote && !linkRuleNow())preloadLinkRule(memory.getTasks());
+    if(remote)void seriesFirst(memory.getAnchorSeries().length>0);
     preloadLunar(memory.getRepeats());
     refreshStatus(stateChanged);
   };
@@ -318,9 +325,23 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // fix1 P1-3: 끝내기 is endsTask's one rule (끝냄, or a record that ends it: the circle, a goal reached, 여기까지).
     const freed=(options.timeBlocksWrite??TIME_BLOCKS_WRITE)?finishFreedOps(asked,memory.getTimeBlocks?.() ?? [],now(),
       {getTask:id=>memory.getTask(id),getDayRecords:id=>memory.getDayRecords(id)}):[];
-    const planned=linked.length||freed.length?[...asked,...linked,...freed]:asked;
+    let planned=linked.length||freed.length?[...asked,...linked,...freed]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
+    // 날짜 미정 일정 보관 (store/series-rule): a moved or deleted 이정표 takes its series' repeats along, in this command; a
+    // command holding a series op waits for the rule too (it brings the series decision and undo, G-02). Whether a series may
+    // be written is the server's switch alone (r4 rule 7): a refused command waits in 저장 못 한 변경.
+    const series=memory.getAnchorSeries(), seriesOps=planned.some(isSeriesOp);
+    if(series.length || seriesOps){
+      let seriesRule=seriesRuleNow();
+      if(!seriesRule && (seriesOps || touchesSeries(planned,series))){
+        try{seriesRule=await loadSeriesRule();}
+        catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
+        if(!writable())throw new Error('read-only');
+      }
+      const more=seriesRule&&series.length?seriesRule(planned,memory,today,now()):[];
+      if(more.length)planned=[...planned,...more];
+    }
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
     if(planned.some(losesUnknownOwnValues))throw new RangeError('unknown-fields');
     // P2: an 이정표 is never finished, from any screen, batch or record (model/task-base endsMilestone).
@@ -328,8 +349,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // Split/merge may have been planned against our newly typed row while its first write was still in flight.
     const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
     // 이어진 날짜 are all or nothing on the server (model/task-base touchesDateLink): such a command is never split into
-    // TU_COMMAND_OPS pieces, it is refused before anything changes.
-    if(planned.length+(journalCreate?1:0)>TU_COMMAND_OPS && touchesDateLink(planned,id=>memory.getTask(id)?.own_values))
+    // TU_COMMAND_OPS pieces, it is refused before anything changes. So is one holding a series op (r3 rule 2, Codex r2 #3:
+    // a folder delete and its series detach go together or not at all).
+    if(planned.length+(journalCreate?1:0)>TU_COMMAND_OPS && (planned.some(isSeriesOp) || touchesDateLink(planned,id=>memory.getTask(id)?.own_values)))
       throw new RangeError('linked-too-many');
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
@@ -348,15 +370,20 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
           !ops.some(op=>op.id===journalCreate.id && op.kind==='task.put');
         const changes=needsCreate?[journalCreate,...ops]:ops;
+        const group=changes.length>TU_COMMAND_OPS?newCmdId():undefined;
         for(let i=0;i<changes.length;i+=TU_COMMAND_OPS){
           const chunk=changes.slice(i,i+TU_COMMAND_OPS);
           checkNoteCapacity(s,chunk);
+          const top=s.meta.undo.at(-1);
           const tracked=logUndo
             ? applyTrackedCheck(s,chunk,()=>applyLocal(s,chunk,now(),logUndo,edit))
             : (applyLocal(s,chunk,now(),logUndo,edit),null);
+          const entry=s.meta.undo.at(-1);
+          if(group && entry && entry!==top)entry.group=group;
           if(tracked)checkedCommand=tracked;
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
-          const split=splitBlockSide(chunk);
+          // A command holding a series op is never split (r4 rule 2, Codex r3 P0-03): it goes, is held or is dropped whole.
+          const split=chunk.some(isSeriesOp)?null:splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
           else if(track){
             // 시각 알림 r3 규칙 4: its own receipt, kept with the command (sender.ts acknowledge), never merged into another.
@@ -448,7 +475,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
-    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
+    // 날짜 미정 일정 보관 (G-02): a queued series op waits for its decision before the answer is read back over it.
+    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(async()=>{await seriesFirst(seriesQueued(snapshot));await work();}),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
   // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
@@ -487,7 +515,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getAnchorSeries:memory.getAnchorSeries,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
     // r6 (Codex r5 9): the server's copy of a task under this device's change (local.server), or the row as the server sent it.
     getConfirmedTask(id){
       const r=snapshot.rows.get(rowKey('task',id));
@@ -585,6 +613,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!writable())throw new Error('read-only');
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
+        if(!heldRetryable(old))throw new Error('series-held');
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length || old.reason==='legacy-note')throw new Error('superseded');
         if(old.copyBeforeDiscard || old.ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'))throw Error('review-note');
@@ -666,10 +695,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     updateFolder:(id,patch)=>commit([{...head(id),kind:'folder.set',base:snapshot.meta.cursor,value:patch}]),
     async deleteFolder(id,withTasks,deleteBatch){
       if(deleteBatch && !database.durable)throw new Error('폴더 삭제를 이 기기에 저장할 수 없습니다.');
-      try{await commit([{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:deleteBatch??newCmdId()}]);}
+      const batch=deleteBatch??newCmdId();
+      // r5c (Codex r5b browser P1 1): 할 일도 같이 지우기 takes the folder's repeats in the same command and batch (one stopped
+      // when it holds a record, else trashed with the folder: repeat/stop-day). The folder op goes last, so its undo comes first.
+      const repeats=withTasks?folderRepeatOps(memory.getRepeats(),memory.getOccurrences(),memory.getRecordNotes(),id,batch,localToday(new Date(now())),head):[];
+      try{await commit([...repeats,{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:batch}]);}
       catch(e){show(snapshot,false);throw e;}
     },
-    restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
+    // A repeat trashed with its folder (same batch) comes back with it, after it (a repeat restored into a deleted folder loses it).
+    restoreFolder:id=>{const batch=value<TuFolder>(snapshot,'folder',id)?.delete_batch;
+      return commit([{...head(id),kind:'folder.restore'},...memory.getRepeats().filter(r=>batch && r.folder_id===id && r.deleted_at && r.delete_batch===batch)
+        .map(r=>({...head(r.id),kind:'repeat.restore'}) as TuOp)]);},
     resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
       ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
     async keepLegacyNote(op){
@@ -712,6 +748,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     async undo(target,onQueued){
       if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
+      // A series op goes back on this device once its decision is in (G-02); without it the server's answer shows it.
+      await seriesFirst(snapshot.meta.undo.some(e=>e.ops.some(isSeriesOp)));
       let queuedId:string|undefined;
       await write('local',s=>{
         let index=s.meta.undo.length-1;
@@ -722,20 +760,36 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const folder=value<TuFolder>(s,'folder',folderId);
           if(!folder?.deleted_at || folder.delete_batch!==deleteBatch)return;
           if([...s.held.values()].some(c=>activeHeldOps(c).some(op=>op.kind==='folder.delete' && op.deleteBatch===deleteBatch)))return;
-          index=s.meta.undo.findLastIndex(entry=>entry.ops.length===1 && entry.ops[0].kind==='folder.restore' &&
+          index=s.meta.undo.findLastIndex(entry=>entry.ops[0]?.kind==='folder.restore' &&
             entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
         }
         const back=s.meta.undo[index];if(!back)return;
-        if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))return;
-        const ops=freshOps(back.ops,now());
-        applyLocal(s,ops,now(),false);
-        // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
-        // undo what the server kept for another device).
-        const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(back,ops)};s.outbox.set(q.key,q);
-        if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)
-          s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]},...(onQueued?{trackReceipt:true}:{})});
-        if(!onQueued)s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
-        queuedId=q.cmdId;
+        // r5d (Codex r5c P1, 반복 500개): a folder delete split into TU_COMMAND_OPS pieces goes back whole, every piece (one
+        // group), the folder's piece first (it holds folder.restore, so the repeats come back into a live folder).
+        const folderTarget=!!target && !('firstOpId' in target);
+        const entries=folderTarget && back.group?s.meta.undo.filter(e=>e.group===back.group).reverse():[back];
+        if(entries.some(e=>e.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===e.firstOpId)))return;
+        for(const entry of entries){
+          const ops=freshOps(entry.ops,now());
+          applyLocal(s,ops,now(),false);
+          // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
+          // undo what the server kept for another device).
+          const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(entry,ops)};s.outbox.set(q.key,q);
+          if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
+            s.outbox.set(q.key,{...q,undoContext:{...entry,ops:[]},...(onQueued?{trackReceipt:true}:{})});
+          queuedId??=q.cmdId;
+        }
+        // And as 휴지통 복구 does (restoreFolder): a repeat still in the trash in this folder's batch (a piece's entry gone) comes back.
+        if(folderTarget){
+          const {folderId,deleteBatch}=target as {folderId:string;deleteBatch:string};
+          const left=memory.getRepeats().filter(r=>r.folder_id===folderId).map(r=>value<TuRepeat>(s,'repeat',r.id))
+            .filter((r):r is TuRepeat=>!!r?.deleted_at && r.delete_batch===deleteBatch);
+          for(let i=0;i<left.length;i+=TU_COMMAND_OPS){
+            const ops=left.slice(i,i+TU_COMMAND_OPS).map(r=>({...head(r.id),kind:'repeat.restore'}) as TuOp);
+            applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
+          }
+        }
+        if(!onQueued)s.meta.undo=s.meta.undo.filter(e=>!entries.includes(e));
       });
       if(queuedId)onQueued?.(queuedId);
       if(target && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');

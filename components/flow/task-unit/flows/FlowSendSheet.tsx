@@ -51,6 +51,8 @@ export type FlowSendSheetProps = {
   imports?: FolderToFlowInput['imports'];
   sections?: FolderToFlowInput['sections'];
   origin?: FolderToFlowInput['origin'];
+  /** 날짜 미정 일정 보관: the repeats counted from an 이정표 go as their rule (without it, the store's are read). */
+  series?: FolderToFlowInput['series'];
   /** 예전 길(onExportFlow → FlowManager author-start). F3 전까지 [다른 방법] 맨 아래 작은 글씨로 유지. */
   onLegacyExport?: () => void;
   close: () => void;
@@ -91,6 +93,7 @@ const ISSUE_NOTICE: Partial<Record<FlowSendIssueWhy, string>> = {
   'step-limit': '할 일과 하위 할 일이 500개를 넘어 줄을 꺼야 보낼 수 있어요.',
   'text-too-long': '계획 글이 20,000자를 넘어 일부 줄이나 메모를 꺼야 보낼 수 있어요.',
   'period-as-day': '주·달 단위 할 일은 첫날 기준으로 나가요.',
+  'series-left': '날짜 기준이 지워진 반복은 이번 링크에 들어가지 않아요.',
 };
 
 const LINK_COMING_SOON_LINE = '링크 보내기는 곧 열려요 · 지금은 계획 글 복사로 보낼 수 있어요';
@@ -695,6 +698,7 @@ function FolderSendSheet({
   imports,
   sections,
   origin,
+  series,
   onLegacyExport,
   close,
   copyText = defaultCopyText,
@@ -721,8 +725,8 @@ function FolderSendSheet({
   }, [origin, store?.deviceId, folder.id]);
 
   const input = useMemo<FolderToFlowInput>(
-    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin }),
-    [folder, tasks, repeats, imports, sections, resolvedOrigin],
+    () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin, series: series ?? store?.getAnchorSeries?.() }),
+    [folder, tasks, repeats, imports, sections, resolvedOrigin, series, store],
   );
 
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.

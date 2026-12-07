@@ -8,6 +8,7 @@ import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 import { occurrenceRecordChanged, recordVersion, rowVersion, withVersion, withoutVersion } from './version';
 import { isTimeBlockOp, timeBlockDecision, type TuTimeBlock } from './time-blocks';
+import { isSeriesOp, seriesOps } from './anchor-series';
 
 /**
  * A receipt entry (기록 종류 v3, Neon review of 17819716 P2-2): a round keeps only the before values of the fields its command
@@ -28,6 +29,12 @@ export type Stage3Context={
   getS3Effect?:(op:string)=>{effect:S3Effect;undone?:boolean}|undefined;
   /** 시간 조각: every block (live or deleted) of one task, for the 4-a-day limit. */
   getTimeBlocks?:(targetId:string)=>Iterable<TuTimeBlock>;
+  /** 날짜 미정 일정 보관: a repeat holds a live round row, record note or time block (model/anchor-series-ops). */
+  hasRepeatRecords?:(repeatId:string)=>boolean;
+  /** 날짜 미정 일정 보관 규칙 12: the account's active rules (model/anchor-series-ops activeRuleCount); the server only. */
+  activeRuleCount?:()=>number;
+  /** 날짜 미정 일정 보관 (Codex r1 FIX 7): rounds done or skipped on these repeats; the server only. */
+  seriesDone?:(repeatIds:readonly string[])=>number;
 };
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
@@ -128,6 +135,7 @@ function noteDecision(op: NoteOp, mark: TuMark, stamp: string, ctx: TuDecisionCo
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   if (op.kind==='note.put' || op.kind==='note.delete' || op.kind==='note.undo') return noteDecision(op,mark,stamp,ctx);
   if (isTimeBlockOp(op)) return timeBlockDecision(op,mark,stamp,ctx);
+  if (isSeriesOp(op)) return seriesOps()?.decide(op,mark,stamp,ctx) ?? {result:'noop'};
   const get=ctx.getS3,changes:S3Change[]=[];
   const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
   const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>

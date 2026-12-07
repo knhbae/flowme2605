@@ -17,7 +17,11 @@ export function freshRetryOps(s: Snapshot, ops: readonly TuOp[], now: number): T
     // A block op keeps the slot it saw (fix1 P0-2, fix3): a fresh retry never deletes, or brings back over, a block someone
     // moved since.
     if (op.kind === 'block.delete' || op.kind === 'block.put') return op;
-    if (op.kind === 'task.delete' || op.kind === 'folder.set' || op.kind === 'folder.delete' || isStage3(op) && 'base' in op) return { ...op, base: s.meta.cursor };
+    // r4 rule 2 (Codex r3 P0-01): a delete goes again with the base it was made with (an undo's delete keeps base 0), so a
+    // retry never wins over another device's later change (a block) that refused it first. A command with a series op has
+    // no 다시 시도 at all (r5 rule 3, model/store-port heldRetryable).
+    if (op.kind === 'task.delete' || op.kind === 'folder.delete') return op;
+    if (op.kind === 'folder.set' || isStage3(op) && 'base' in op) return { ...op, base: s.meta.cursor };
     const row = value<TuTask>(s, 'task', op.id);
     if (op.kind === 'task.set' && row) return { ...op, base: row.seq, value: groupValue(row, op.group) } as TuOp;
     if (op.kind === 'record.put') { const rec = value<TuDayRecord>(s, 'record', op.id + '|' + op.day); return { ...op, base: Math.max(row?.seq ?? 0, rec?.seq ?? 0) }; }

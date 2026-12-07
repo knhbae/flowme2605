@@ -13,11 +13,12 @@ import { FlowImportSheet } from '../import/FlowImportSheet';
 import { fromFlowPublic, rereadFlowPreview, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
+import { ANCHOR_SERIES_WRITE } from '../../../../lib/flow/task-unit/model/anchor-series';
 import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 
-export type NewFolderStore = Pick<TuStore, 'readOnly' | 'getFolders' | 'getTasks' | 'getRepeats' | 'commitOps'> & { deviceId?: string };
+export type NewFolderStore = Pick<TuStore, 'readOnly' | 'getFolders' | 'getTasks' | 'getRepeats' | 'commitOps'> & Partial<Pick<TuStore, 'getAnchorSeries'>> & { deviceId?: string };
 
 export const PUT_ERROR_TEXT: Record<string, string> = {
   'folder-name': '같은 이름의 폴더가 이미 있어요. 폴더 이름을 바꿔 주세요.',
@@ -27,6 +28,8 @@ export const PUT_ERROR_TEXT: Record<string, string> = {
   'too-big': '할 일이 너무 많아 한 번에 만들 수 없어요. 줄을 덜고 다시 넣어 주세요.',
   invalid: '날짜와 할 일을 확인한 뒤 다시 해 주세요.',
   'read-only': '이 탭에서는 읽을 수만 있어 새 폴더를 만들지 못했어요.',
+  // r3 rule 5: a repeat waiting for its 이정표's date cannot be kept as a rule right now; nothing was written.
+  'series-off': '지금은 날짜를 정하고 넣어 주세요.',
 };
 
 /** The draft as the preview reads a Flow. It has no Flow id: it never leaves this device. */
@@ -44,10 +47,10 @@ export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof u
   return rereadFlowPreview(flow, opened, today).model;
 }
 /** What the sheet's [N개 넣기] saves: the operations for the model as shown (its choice is read again from the Flow). */
-export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
+export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
   const read = rereadFlowPreview(previewFlowOf(draft), model, today);
-  return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats() },
-    { draft, choice: read.choice, folderName: read.model.folder.name, today });
+  return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats(), series: store.getAnchorSeries?.() ?? [] },
+    { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
 export function FlowSendNewFolder({ draft, store, today, close, onCreated, say = text => snack({ text }) }: {

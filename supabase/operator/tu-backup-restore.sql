@@ -38,6 +38,7 @@ declare
     ["tu_occurrences_v1","repeat_id day status percent time title_snapshot done_on done_item_ids detached_task_id memo ext at_ms device_id seq created_at updated_at deleted_at"],
     ["tu_record_notes_v1","target_type target_id day fields version seq at_ms device_id created_at updated_at deleted_at"],
     ["tu_time_blocks_v1","id target_type target_id day start_min minutes seq at_ms device_id created_at updated_at deleted_at"],
+    ["tu_anchor_series_v1","id folder_id anchor_task_id anchor_title start_unit start_offset end_count until_offset definition projection_id origin ext seq at_ms device_id created_at updated_at deleted_at delete_batch"],
     ["tu_day_memos_v1","id day folder_id body sort_key origin ext groups delete_batch seq created_at updated_at deleted_at"],
     ["tu_migrations_v1","id status rules_version source_revision source_token request_hash preview_digest snapshot answers counts checks retained_repeat_days seq_at_commit discarded committed_at returned_at return_fence"],
     ["tu_migration_ledger_v1","migration_id doc_id line_index line_id raw kind dest dest_id dest_field note"],
@@ -59,6 +60,9 @@ declare
   -- 시간 조각 (20261202110000): optional like the notes; a backup without the key restores none, one with it needs the table.
   blocks_table constant text:='tu_time_blocks_v1';
   has_blocks boolean:=to_regclass('flowme_private.tu_time_blocks_v1') is not null;
+  -- 날짜 미정 일정 보관 (20261207130000): optional like the blocks; read back through tu_backup_document_v2.
+  series_table constant text:='tu_anchor_series_v1';
+  has_series boolean:=to_regclass('flowme_private.tu_anchor_series_v1') is not null and to_regprocedure('flowme_private.tu_backup_document_v2()') is not null;
   bound_rows jsonb;
   table_names text[]; spec jsonb; target text; fields text[]; actual_fields text[]; key_fields text[]; columns_sql text; select_sql text;
   rows_in jsonb; actual jsonb; populated boolean; inserted bigint; optional_fields text[]; present_fields text[];
@@ -81,9 +85,11 @@ begin
   select array_agg(item->>0 order by ord) into table_names from jsonb_array_elements(manifest) with ordinality m(item,ord)
     where (wire_format='flowme-tu-backup/2' or (item->>0)<>all(flow_tables))
       and ((item->>0)<>notes_table or doc->'tables' ? notes_table)
-      and ((item->>0)<>blocks_table or doc->'tables' ? blocks_table);
+      and ((item->>0)<>blocks_table or doc->'tables' ? blocks_table)
+      and ((item->>0)<>series_table or doc->'tables' ? series_table);
   if notes_table=any(table_names) and not has_notes then raise exception 'restore-schema-mismatch';end if;
   if blocks_table=any(table_names) and not has_blocks then raise exception 'restore-schema-mismatch';end if;
+  if series_table=any(table_names) and not has_series then raise exception 'restore-schema-mismatch';end if;
   if flowme_private.tu_keys_internal_v1(doc->'tables',table_names) is not true or flowme_private.tu_keys_internal_v1(doc->'counts',table_names) is not true
     then raise exception 'restore-table-set-mismatch';end if;
 
@@ -93,6 +99,7 @@ begin
     target:=spec->>0;
     if target=notes_table and not has_notes then continue;end if;
     if target=blocks_table and not has_blocks then continue;end if;
+    if target=series_table and to_regclass('flowme_private.tu_anchor_series_v1') is null then continue;end if;
     if target=any(flow_tables) and not has_heads then continue;end if;
     fields:=string_to_array(spec->>1,' ');
     select array_agg(a.attname::text) into actual_fields from pg_catalog.pg_attribute a
@@ -142,7 +149,7 @@ begin
       and not exists(select 1 from flowme_private.tu_flow_versions_v1 v where v.owner_id=h.owner_id and v.flow_id=h.id and v.id=h.current_version_id))
       then raise exception 'restore-current-version-missing';end if;
   end if;
-  actual:=flowme_private.tu_backup_document_v1();
+  if has_series then actual:=flowme_private.tu_backup_document_v2(); else actual:=flowme_private.tu_backup_document_v1(); end if;
   if wire_format='flowme-tu-backup/1' and has_heads then
     if actual->>'format' is distinct from 'flowme-tu-backup/2' or actual#>'{tables,tu_flows_v1}' is distinct from '[]'::jsonb
       or actual#>'{tables,tu_flow_versions_v1}' is distinct from '[]'::jsonb then raise exception 'restore-schema-mismatch';end if;

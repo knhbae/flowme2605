@@ -88,6 +88,22 @@ export function fixedDay(date: FlowFixedDate): ReadDay | null {
 const counted = (s: FlowStepV14) => !isFixedWhen(s.when) && s.when.unit !== 'none';
 
 /**
+ * FLOW-A2-SPEC 2-2 시작 날 묻기: the steps whose start is unclear: a one-off with no start and only a 마감 after its 기준 날
+ * (`when: none`, dueOffset > 0) in a Flow with 이정표. Placed from the day taken unless the receiver picks the 기준 날.
+ */
+export function startUnclearSteps(draft: Pick<FlowDraftV14, 'anchors' | 'steps'>): FlowStepV14[] {
+  if (!draft.anchors?.length) return [];
+  return draft.steps.filter(s => !s.repeat && s.when.unit === 'none' && !s.dueDate && s.dueOffset !== null &&
+    (typeof s.dueOffset === 'number' ? s.dueOffset : s.dueOffset.months * 30 + s.dueOffset.days) > 0);
+}
+/** early 'anchor': those steps start on their 기준 날 (`day 0`, so they follow it); 'today' or none (old apps) changes nothing. */
+export function earlyDraft<D extends Pick<FlowDraftV14, 'anchors' | 'steps'>>(draft: D, early: TakeChoiceV14['early']): D {
+  if (early !== 'anchor') return draft;
+  const ids = new Set(startUnclearSteps(draft).map(s => s.id));
+  return ids.size ? { ...draft, steps: draft.steps.map(s => (ids.has(s.id) ? { ...s, when: { unit: 'day' as const, offset: 0 } } : s)) } : draft;
+}
+
+/**
  * No 이정표 or 묶음 and no step with anchorKey, sectionKey, dueDate, a 'fixed' day or a repeat with no day of its own: the
  * projection places it. Flow 보내기 F3: a repeat with no day ('날짜 없이 순서만', publishable since F3) starts on the import day
  * (e2) instead of going in as one task with no date, so such a Flow is placed by the v1.4 rules (the import saves it with
@@ -135,8 +151,9 @@ function yearDay(year: number, month: number, day: number): string | null {
 }
 
 /** `choice.years` (Codex next1 r1 FIX 3): a 박힌 날짜 whose year was picked in the preview is on that year, not rule '라'. */
-export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years'>, today: string): PlacedStepV14[] {
+export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years' | 'early'>, today: string): PlacedStepV14[] {
   if (!isTuDate(today)) throw new RangeError('today');
+  draft = earlyDraft(draft, choice.early);
   if (placesAsProjection(draft)) return draft.steps.map(s => projected(s, choice.anchor, today));
   const first = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);

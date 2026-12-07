@@ -191,8 +191,9 @@ const v14Repeat = (rule: unknown) => ({ kind: 'repeat.put', id: newRepeatId(), o
   row: { title: '분기 정산', rule, ends: { kind: 'none' }, start_date: TODAY } });
 const BASE = { id: 'task-m1', gap: { months: 0, days: -14 } };
 
-test('함정: a level-3 build on a MIN_READ=2 server keeps link and block writes and the closed return', async () => {
-  assert.equal(TU_READ_LEVEL, 3);
+test('함정: a level-4 build on a MIN_READ=2 server keeps link and block writes and the closed return', async () => {
+  // 12/7 날짜 미정 일정 보관: the build reads anchorSeries (level 4); the older switches keep their own fixed levels.
+  assert.equal(TU_READ_LEVEL, 4);
   assert.equal(FIELDS_MIN_READ, 2);
   assert.equal(DATES_MIN_READ, 3);
   const level = String(TU_READ_LEVEL);

@@ -197,7 +197,7 @@ test('F3 import: 이정표, base, due_base, 묶음, 박힌 날짜, repeat and co
   assert.throws(() => flow({ kind: 'import.anchor', importId: imp.id, base: imp.seq, anchor: '2027-04-01', today: TODAY }), refused('state'));
 });
 
-test('F3 import: 되돌리기 takes the whole folder back; with the dates gate closed a v1.4 Flow is not taken (dates-off)', () => {
+test('F3 import: no 되돌리기 (r5 rule 4, gone); with the dates gate closed a v1.4 Flow is not taken (dates-off)', () => {
   const draft = sendDraft();
   const { backend, flow, flowId, versionId } = published(draft);
   const plain = { anchor: '2027-03-10', selected: draft.steps.map(s => s.id), past: {} };
@@ -206,12 +206,10 @@ test('F3 import: 되돌리기 takes the whole folder back; with the dates gate c
 
   const took = flow({ kind: 'import.create', flowId, versionId, choice: { ...plain, anchors: { m1: '2027-03-10' } }, folderName: '이사 한번 더', today: TODAY });
   const imp = took.imports.find(i => i.id === took.importId)!;
-  const undone = flow({ kind: 'import.undo', importId: imp.id, base: imp.seq });
-  assert.equal(undone.affected, imp.items.length);
+  assert.throws(() => flow({ kind: 'import.undo', importId: imp.id, base: imp.seq }), refused('gone'));
   const snap = backend.flowSnapshot(owner);
-  assert.ok(snap.folders.find(f => f.id === took.folderId)!.deleted_at, 'the folder goes too');
-  assert.ok(snap.tasks.filter(t => imp.items.some(m => m.id === t.id)).every(t => t.deleted_at));
-  assert.ok(snap.repeats.filter(r => imp.items.some(m => m.id === r.id)).every(r => r.deleted_at));
+  assert.equal(snap.folders.find(f => f.id === took.folderId)!.deleted_at, null, 'the folder stays');
+  assert.ok(snap.tasks.filter(t => imp.items.some(m => m.id === t.id)).every(t => !t.deleted_at));
 });
 
 test('FIX 3 (Codex next1 r1): the import saves a 박힌 날짜 on the year picked in the preview (choice.years); only for a step with one', () => {
@@ -316,8 +314,8 @@ test('next14 #1: F4 open period (11/27~12/28 on 12/01) imports open with origina
   };
 
   const { backend, flowId, versionId } = published(f4Draft);
-  const runAt = (today: string, request: Record<string, unknown>) =>
-    memoryFlow(backend, owner, { requestId: crypto.randomUUID(), epoch: 1, ...request }, Date.parse(today + 'T01:00:00Z'), true) as FlowState;
+  const runAt = (today: string, request: Record<string, unknown>, seriesOpen = false) =>
+    memoryFlow(backend, owner, { requestId: crypto.randomUUID(), epoch: 1, ...request }, Date.parse(today + 'T01:00:00Z'), true, seriesOpen) as FlowState;
   const pubFlow: FlowPublicV14 = { ...f4Draft, flowId, versionId, number: 1, publishedAt: '2026-12-01T00:00:00Z' };
   const baseChoice: TakeChoiceV14 = { anchor: '2026-11-27', anchors: { m1: '2026-11-27' }, selected: f4Draft.steps.map(s => s.id), past: {} };
 
@@ -405,7 +403,10 @@ test('next14 #1: F4 open period (11/27~12/28 on 12/01) imports open with origina
   const laterChoice: TakeChoiceV14 = { anchor: null, anchors: { m1: null }, selected: f4Draft.steps.map(s => s.id), past: {} };
   const previewLater = fromFlowPublic(pubFlow, laterChoice, '2026-12-01');
   assert.equal(previewLater.milestones[0].pastCount, 0);
-  const tookLater = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: '아기 맞이 미정', today: '2026-12-01' });
+  // 날짜 미정 일정 보관 (Codex item6 r1 FIX 5): series writes closed, the repeat counted from the unset 이정표 is refused, not
+  // stored as a dateless one-off task; open, it waits as a series.
+  assert.throws(() => runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: 'series-off', today: '2026-12-01' }), /series-off/);
+  const tookLater = runAt('2026-12-01', { kind: 'import.create', flowId, versionId, choice: buildTakeChoiceV14(previewLater, laterChoice), folderName: '아기 맞이 미정', today: '2026-12-01' }, true);
   const laterTasks = backend.flowSnapshot(owner).tasks.filter(t => t.folder_id === tookLater.folderId);
   const shotLater = laterTasks.find(t => t.title === '1차 접종 2가지')!;
   assert.deepEqual([shotLater.status, shotLater.percent, shotLater.done_on, shotLater.do_date, shotLater.due_date], ['open', 0, null, null, null]);

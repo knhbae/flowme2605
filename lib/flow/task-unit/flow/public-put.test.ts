@@ -105,8 +105,9 @@ test('해 본 사람: other accounts that took a readable Flow and did not undo 
   run(author,{kind:'import.create',flowId,versionId:published.versionId,folderName:'내 것',today,choice:{anchor:'2027-03-02',selected:published.steps.map(s=>s.id),past:{}}});
   const imports=takers.slice(0,3).map(take);
   assert.equal(db.flowImporters(flowId),3,'the author does not count');
-  run(takers[2],{kind:'import.undo',importId:imports[2].importId,base:imports[2].imports[0].seq});
-  assert.equal(db.flowImporters(flowId),2,'an undone import does not count');
+  // r5 rule 4: no 가져오기 되돌리기 (an older screen's is refused 'gone'); one taken in stays counted.
+  assert.throws(()=>run(takers[2],{kind:'import.undo',importId:imports[2].importId,base:imports[2].imports[0].seq}),/gone/);
+  assert.equal(db.flowImporters(flowId),3);
   assert.equal(db.flowImporters('flow-00000000-0000-4000-8000-000000000000'),null);
   // The approved route reads the RPC; fewer than 3, or anything but a number, is not shown.
   const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_PUBLIC:'enabled',FLOWME_ALPHA_TU_PUBLIC_APPROVAL:'approved',FLOWME_ALPHA_TU_BACKEND:'supabase',

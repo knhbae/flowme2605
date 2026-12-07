@@ -51,5 +51,7 @@ export { MissedRepeatsBanner, DueSoonPastRows, DueWaitingFold, DueSoonChip, Line
 export { TodayTraceBar, TodayBaselineSetting } from '../reward/TodayTrace';
 // 뒤로 버튼 (next14d 0): the history entry that turns the back button into 'close the newest thing'.
 export { BackGuard } from './back-guard';
+// 날짜 미정 일정 보관 (G-02): the words of a refused series save.
+export { SeriesNotice } from './SeriesNotice';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.
 import './record/press-wait';

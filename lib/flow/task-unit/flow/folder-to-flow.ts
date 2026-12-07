@@ -57,6 +57,7 @@
 // folder is never written: this returns new values only.
 import { daysBetween, isTuDate, periodEnd, startOfWeek } from '../compute/dates';
 import { isGoal, type TuGoal } from '../model/goal';
+import type { TuAnchorSeries } from '../model/anchor-series';
 import { compareOrder } from '../model/sort-key';
 import type { TuRepeatRule } from '../model/stage3';
 import { BASE_DEPTH_LIMIT, isMilestone, readBase, readDueBase, readSection, type TuGap } from '../model/task-base';
@@ -84,7 +85,7 @@ export type FlowSendRepeat = Pick<TuRepeat, 'id' | 'folder_id' | 'title' | 'memo
 export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'> &
   Partial<Pick<FlowStep, 'when' | 'dueOffset' | 'repeat'>>;
 /** FlowState.imports items fit this as they are. */
-export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> & {
+export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> & Partial<Pick<FlowImport, 'id'>> & {
   anchor?: string | null;
   flow: {
     title: string;
@@ -101,7 +102,14 @@ export type FolderToFlowInput = {
   sections?: readonly { key: string; label: string }[];
   /** Plan origin (planOrigin / importOrigin) for preserving anchor label/date, week spans, and calendar-month spans. */
   origin?: FolderOrigin | null;
+  /**
+   * 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1 'Flow로 보내기'): the repeats counted from an 이정표 go as their rule (gap from the
+   * 이정표, count or end), never as the days placed now; one still waiting for a date goes too.
+   */
+  series?: readonly FlowSendSeries[];
 };
+export type FlowSendSeries = Pick<TuAnchorSeries, 'id' | 'folder_id' | 'anchor_task_id' | 'start_unit' | 'start_offset' | 'end_count'
+  | 'until_offset' | 'definition' | 'projection_id' | 'origin' | 'deleted_at' | 'created_at'> & { ext?: TuAnchorSeries['ext'] };
 export type FlowSendBasis = 'first' | 'last' | 'none';
 export type FolderToFlowOptions = {
   basis?: FlowSendBasis; basisLabel?: string;
@@ -157,7 +165,9 @@ export type FlowSendIssueWhy =
   /** A week or month task ('이번 주 안에'): it goes on its first day. */
   | 'period-as-day'
   /** The plan text is longer than 20,000 characters (the stored plan-text limit). */
-  | 'text-too-long';
+  | 'text-too-long'
+  /** A 날짜 미정 repeat whose 이정표 was deleted or is not sent (the 4th on): it stays home (Codex r1 FIX 15). */
+  | 'series-left';
 export type FlowSendIssue = { why: FlowSendIssueWhy; key?: string };
 export type FlowSendResult = {
   shape: FlowSendShape;
@@ -276,9 +286,13 @@ export function ruleWords(rule: TuRepeatRule, goal: TuGoal | null | undefined): 
 }
 
 // ───────── the folder → its rows ─────────
+/** About how many days an offset reaches past its 이정표 (its sign is what is read). */
+const gapDays = (o: FlowOffset) => (typeof o === 'number' ? o : o.months * 30 + o.days);
 type AnchorInfo = { key: string; rowId: string; label: string; date: string | null; base?: { key: string; months: number; days: number } };
 type Row = {
   key: string; task: FlowSendTask | null; repeat: FlowSendRepeat | null;
+  /** The rule this repeat is placed from (or the rule alone while it waits): it goes as the rule. */
+  series: FlowSendSeries | null;
   title: string; sortKey: string; date: string | null; due: string | null; time: string | null;
   period: boolean; folderSection: string | null; checks: string[]; goal: TuGoal | null;
   from: FlowSendOriginStep | null; mine: FlowSendRow['mine']; edits: FlowSendRow['edits'];
@@ -334,17 +348,27 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   };
   const repeats = (input.repeats ?? []).filter(r => r && r.folder_id === folderId && !r.deleted_at && !r.stopped_on)
     .sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)) || (a.id < b.id ? -1 : 1));
+  // 날짜 미정 일정 보관: this folder's live series, by the repeat showing each (none while it waits).
+  const series = (input.series ?? []).filter(x => x && x.folder_id === folderId && !x.deleted_at)
+    .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : 1));
+  const seriesOfRepeat = new Map(series.flatMap(x => (x.projection_id ? [[x.projection_id, x] as const] : [])));
+  const shownRepeats = new Set(repeats.map(r => r.id));
+  // A repeat stopped with 그만하기 is over, its series too (Codex r1 FIX 12): neither goes out again.
+  const stoppedRepeats = new Set((input.repeats ?? []).filter(r => r && r.folder_id === folderId && !r.deleted_at && r.stopped_on).map(r => r.id));
 
   // The Flow this folder was taken from: which rows are its steps as they were (기획 §2-1 ③, §3-2 1).
   const run = (input.imports ?? []).find(i => i && i.folderId === folderId && !i.undone) ?? null;
   const fromStep = new Map<string, FlowSendOriginStep>();
-  if (run) {
-    const steps = new Map(run.flow.steps.map(s => [s.id, s]));
-    for (const item of run.items) if (!item.parentId) { const st = steps.get(item.stepId); if (st) fromStep.set(item.id, st); }
-  }
-  const mineOf = (id: string, title: string, checks: readonly string[]) => {
+  const runSteps = new Map(run ? run.flow.steps.map(s => [s.id, s]) : []);
+  if (run) for (const item of run.items) if (!item.parentId) { const st = runSteps.get(item.stepId); if (st) fromStep.set(item.id, st); }
+  // A series is not an import item: its origin names the step (its repeat may have been made again since).
+  const seriesStep = (x: FlowSendSeries | null): FlowSendOriginStep | null => {
+    const o = plain(x?.origin) ? x!.origin as { import_id?: unknown; step_id?: unknown } : null;
+    return run && o && typeof o.step_id === 'string' && (!run.id || o.import_id === run.id) ? runSteps.get(o.step_id) ?? null : null;
+  };
+  const mineOf = (id: string, title: string, checks: readonly string[], alt: FlowSendOriginStep | null = null) => {
     if (!run) return { from: null, mine: 'own' as const, edits: [] as FlowSendRow['edits'] };
-    const from = fromStep.get(id) ?? null;
+    const from = fromStep.get(id) ?? alt;
     if (!from) return { from: null, mine: 'added' as const, edits: [] as FlowSendRow['edits'] };
     const edits: FlowSendRow['edits'] = [];
     if (title !== oneLine(from.title, 2000)) edits.push('title');
@@ -439,7 +463,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const unit = t.do_unit;
     const date = dateOf(t);
     rows.push({
-      key: t.id, task: t, repeat: null, title, sortKey: t.sort_key, date, due: isTuDate(t.due_date) ? t.due_date : null,
+      key: t.id, task: t, repeat: null, series: null, title, sortKey: t.sort_key, date, due: isTuDate(t.due_date) ? t.due_date : null,
       time: unit === 'day' ? clockOf(t.do_time) : null, period: unit === 'week' || unit === 'month', folderSection: readSection(t.own_values),
       checks, goal: goalOf(readGoal(t.own_values)), from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(t.memo, t.own_values, o.from),
     });
@@ -447,13 +471,31 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   for (const r of repeats) {
     const title = oneLine(r.title, 2000) || '반복';
     const checks = (r.checklist ?? []).map(c => oneLine(c?.title, 2000)).filter(Boolean);
-    const o = mineOf(r.id, title, checks);
+    const x = seriesOfRepeat.get(r.id) ?? null, bound = x?.anchor_task_id && anchorByRow.has(x.anchor_task_id) ? x : null;
+    const o = mineOf(r.id, title, checks, seriesStep(x));
     rows.push({
-      key: r.id, task: null, repeat: r, title, sortKey: '', date: isTuDate(r.start_date) ? r.start_date : null, due: null,
+      key: r.id, task: null, repeat: r, series: bound, title, sortKey: '', date: isTuDate(r.start_date) ? r.start_date : null, due: null,
       time: clockOf(r.time), period: false, folderSection: readSection(r.own_values), checks, goal: goalOf(r.goal),
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(r.memo, r.own_values, o.from),
     });
   }
+  // A series with no repeat on the days (waiting for its 이정표's date, or every counted day past): its rule alone, as its row.
+  // One whose 이정표 is gone ('기준 날이 지워졌어요') or not sent (a 4th 이정표) has nothing to count from: it stays home.
+  let left = 0;
+  for (const x of series) {
+    if (x.projection_id && (shownRepeats.has(x.projection_id) || stoppedRepeats.has(x.projection_id))) continue;
+    if (!x.anchor_task_id || !anchorByRow.has(x.anchor_task_id)) { left++; continue; }
+    const d = x.definition;
+    const title = oneLine(d.title, 2000) || '반복';
+    const checks = (d.checklist ?? []).map(c => oneLine(c?.title, 2000)).filter(Boolean);
+    const o = mineOf(x.id, title, checks, seriesStep(x));
+    rows.push({
+      key: x.id, task: null, repeat: null, series: x, title, sortKey: '', date: null, due: null,
+      time: clockOf(d.time), period: false, folderSection: readSection(d.own_values), checks, goal: goalOf(d.goal),
+      from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(d.memo, d.own_values, o.from),
+    });
+  }
+  if (left) issue('series-left');
 
   // Plan / import origin (next14 #2, #4, #5): keeps the plan's own anchor date, anchor name, week spans, and month spans.
   const runOrigin: FolderOrigin | null = !input.origin && run && isTuDate(run.anchor)
@@ -585,6 +627,18 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   const place = (row: Row): Placed => {
     const out: Placed = { when: { unit: 'none', offset: 0 }, dueOffset: null, untilOffset: null, count: null, kind: 'none', near: null, linkable: false, linked: false };
     const r = row.repeat, lunar = r?.rule.calendar === 'lunar';
+    // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1): the rule as stored, the gap from its 이정표 and its count or end; the days placed
+    // now (and the 이정표's date) stay home. take-v14 reads it back into the same series.
+    const sx = row.series, sa = sx?.anchor_task_id ? anchorByRow.get(sx.anchor_task_id) : undefined;
+    if (sx && sa) {
+      out.when = { unit: sx.start_unit, offset: sx.start_offset };
+      out.anchorKey = sa.key;
+      const u = sx.until_offset;
+      if (u !== null) out.untilOffset = typeof u === 'object' ? (u.first ? { months: u.months, days: u.days, first: true } : { months: u.months, days: u.days }) : u;
+      else out.count = sx.end_count;
+      out.kind = 'linked';
+      return out;
+    }
     if (row.period && row.date && basis !== 'none') issue('period-as-day', row.key);
     if (basis === 'none') {
       // A one-off keeps its actual year and whole period. The existing importer places a still-open window on
@@ -674,6 +728,18 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       else issue('two-anchors', row.key);
     }
     if (out.dueOffset === null && row.due) { fixedDue = row.due; out.dueDate = md(row.due); }
+    // FLOW-A2-SPEC 2-2 (새로 보내는 링크): a one-off with only a 마감 after its 이정표 starts on that 이정표 (day 0), so the
+    // receiver is not asked. One taken from a step that left its start open (an old link, or one sent so) goes open again,
+    // whatever start the receiver picked then: their day never reaches the next person.
+    if (!r && out.dueOffset !== null && gapDays(out.dueOffset) > 0) {
+      const f = row.from;
+      // r4 rule 9 (Codex r3 P1-13): a row with no Flow step behind it keeps its start day; a copy into my own folder cannot
+      // be told from a row made by hand, so its open start is not kept (ITEM6-REPORT, 뺀 범위).
+      if (f && !f.repeat && f.when?.unit === 'none' && f.dueOffset != null && gapDays(f.dueOffset) > 0) {
+        out.when = { unit: 'none', offset: 0 };
+        fixedStart = null;
+      } else if (out.when.unit === 'none') out.when = { unit: 'day', offset: 0 };
+    }
     if (r) out.count = countOf(r);
     // ±30 days: a calendar day this close to an 이정표 date shows when it was; '이정표에 잇기' sends it as D-N instead.
     const fixedDays = [fixedStart, fixedDue].filter((d): d is string => !!d);
@@ -750,8 +816,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       return { id, kind: v.kind, text: v.text, on: on && master && !valuesOff.has(id) };
     });
     let stepId: string | null = null;
-    const repeat: FlowStepV14['repeat'] = row.repeat
-      ? { rule: cleanRule(row.repeat.rule), untilOffset: p.untilOffset, count: p.untilOffset ? null : p.count }
+    const rule = row.repeat?.rule ?? row.series?.definition.rule ?? null;
+    const repeat: FlowStepV14['repeat'] = rule
+      ? { rule: cleanRule(rule), untilOffset: p.untilOffset, count: p.untilOffset ? null : p.count }
       : null;
     const timeOk = p.when.unit === 'day' || p.when.unit === 'monthday' || p.when.unit === 'fixed' || !!repeat;
     const step: FlowStepV14 = {
@@ -795,7 +862,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     }
     const lineDraft = { ...step, title: '' };
     outRows.push({
-      key: row.key, title: row.title, repeat: !!row.repeat, sectionKey: row.folderSection, on, stepId, kind: p.kind,
+      key: row.key, title: row.title, repeat: !!repeat, sectionKey: row.folderSection, on, stepId, kind: p.kind,
       whenText: dateWords(lineDraft, name => anchors.find(a => a.key === name)?.label ?? ''),
       mine: row.mine, edits: row.edits, near: p.near, linkable: p.linkable, linked: p.linked, values,
       done: row.task?.status === 'done',
