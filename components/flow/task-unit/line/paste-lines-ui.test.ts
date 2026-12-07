@@ -101,8 +101,8 @@ test('wiring: LineV21 takes list pastes and asks over 10; TuLineList hands its s
   assert.match(v21, /onListPaste\(id, /);
   assert.match(v21, /pasteAsks\(list\)/);
   assert.match(v21, /<PasteAsk /);
-  // G-02 (12/8 fix 1): the question loads on its first use; the notice comes with the line.
-  assert.match(v21, /const PasteAsk = lazy\(\(\) => import\('\.\/PasteAsk'\)/);
+  // G-02 (12/8 fix 1): the question is a part of its own (fix2: chunk-part, asked for as the line opens); the notice comes with the line.
+  assert.match(v21, /const pasteAsk = chunk\(\(\) => import\('\.\/PasteAsk'\)\);/);
   assert.doesNotMatch(v21, /import \{[^}]*PasteAsk[^}]*\} from '\.\/PasteAsk'/);
   assert.match(v21, /import \{ pasteNotice, pasteWords \} from '\.\/paste-notice';/);
   const list = read('TuLineList.tsx');

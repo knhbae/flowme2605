@@ -7,9 +7,11 @@
 --       undoGroup) is all or nothing, like a phase-3 command: one kept-other or conflict rejects the whole command ('exists').
 --       A 날짜 되돌리기 (task.move with undoOf) keeps its rule: a lost one is a 'when' conflict card beside the rest.
 --       The only change is the phase3_compound expression. Mirrors server/memory-backend.ts.
--- Before an app may send base: an app from before this sends none. An app with base on a server without this gets 'shape'
--- for the whole command (nothing changes); it learns that (meta.blockBase), sends again without base only what did not wait
--- in the queue, and never sends an emptying that waited offline (store/outbox.ts settleBlockSide, settleBlockAnswer).
+-- Order: this goes out before the app that sends base (an app from before this sends none). An app with base that still
+-- meets a server without this gets 'shape' for the whole command (nothing changes) and sends nothing again: the block stays
+-- (fix2, store/outbox.ts settleBlockAnswer; no emptying is ever sent without base).
+-- item 6 (20261207130000, tu_apply_v2) pins tu_apply_v1's base md5 and copies its old body: item 6과 같이 갈 때는 합칠 때
+-- 다시 생성 (run this generator again on the combined migrations; the md5s below then change).
 -- md5 of prosrc (\r removed): base → after
 --   tu_time_block_op_v1(jsonb,jsonb)   base 187d1769e40eb8b2d82b1b60342dbe05 (20261202110000_flowme_tu_time_blocks_v1.sql)  →  785466aabb1437ee855bed52d959c3a2
 --   tu_apply_v1(text,text)             base cb2fe1b028064d343dfa982f2040fd77 (20261204100000_flowme_tu_batch_v14.sql)  →  b830aa78e07e2c5a61c247324192c5bf

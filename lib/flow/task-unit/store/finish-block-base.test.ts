@@ -118,31 +118,83 @@ test('fix1 P0-2: the server keeps a block whose slot differs from base (kept-oth
   });
 });
 
-test('fix1 P0-2: a server before 20261208120000 — a fresh emptying goes again without base; one that waited offline never goes', async () => {
-  await withStore(async ({ store, backend, requests, net, tick }) => {
-    // Online finish: the based delete is refused 'shape' whole; the device learns it and sends it again without base.
-    const a = await taskWithBlock(store);
-    const from = requests.length;
-    await store.setDone(a.id, true, L);
-    await settle(store);
-    assert.deepEqual(sentKinds(requests, from), [['task.set'], ['block.delete+base'], ['block.delete']]);
-    assert.deepEqual(live(backend), [], 'the time ahead was emptied');
-    assert.deepEqual(store.getHeld(), [], 'the refusal was not held');
-
-    // Offline finish that waits 5 minutes: the device already knows the server cannot check, so it does not send it.
-    const b = await taskWithBlock(store, 600);
+test('fix2 (reply65): a server before 20261208120000 refuses base — nothing goes again without it; the moved block stays', async () => {
+  let move: (() => void) | null = null;
+  await withStore(async ({ store, backend, requests, peer, net, tick }) => {
+    const { id, block } = await taskWithBlock(store);
+    // Offline finish, 30 s, back online; between the finish's answer and the emptying the other device moves the block.
+    move = () => { move = null; peer([{ kind: 'block.put', id: block, opId: newOpId(), at: START + 30_000, target: 'task', targetId: id, day: TOMORROW, start: 1200, minutes: 45 } as TuOp]); };
     net(false);
-    await store.setDone(b.id, true, L);
+    await store.setDone(id, true, L);
     await store.flush().catch(() => {});
-    tick(5 * 60_000);
+    tick(30_000);
     net(true);
-    const later = requests.length;
+    const from = requests.length;
     await settle(store);
-    assert.deepEqual(sentKinds(requests, later), [['task.set']], 'only the finish went');
-    assert.deepEqual(live(backend).map(x => x[0]), [b.block], 'the block stays rather than risk emptying a moved one');
-    assert.equal(store.getTask(b.id)!.status, 'done');
+    assert.deepEqual(sentKinds(requests, from), [['task.set'], ['block.delete+base']], 'refused once, never sent without base');
+    assert.deepEqual(live(backend), [[block, TOMORROW, 1200]], 'the moved block stays');
+    assert.equal(store.getTask(id)!.status, 'done');
+    assert.deepEqual(store.getHeld(), [], 'nothing held');
+    assert.equal(store.getSyncNotice(), null, 'nothing said');
+    assert.deepEqual(store.getTimeBlocks!().filter(b => !b.deleted_at).map(b => [b.id, b.start_min]), [[block, 1200]], 'and here');
+    // Its 되돌리기 takes back the finish only: the block it never emptied is not put back over the move.
+    const undoFrom = requests.length;
+    await store.undo();
+    await settle(store);
+    assert.deepEqual(sentKinds(requests, undoFrom), [['task.set']]);
+    assert.deepEqual(live(backend), [[block, TOMORROW, 1200]]);
+  }, { oldServer: true, after: req => { if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(op => op.kind === 'task.set'))) move?.(); } });
+});
+
+test('fix2 (reply59): the server kept another device\'s block (kept-other) — 되돌리기 takes back the finish and leaves the block', async () => {
+  let move: (() => void) | null = null;
+  await withStore(async ({ store, backend, requests, peer }) => {
+    const { id, block } = await taskWithBlock(store);
+    move = () => { move = null; peer([{ kind: 'block.put', id: block, opId: newOpId(), at: START + 1, target: 'task', targetId: id, day: L, start: 900, minutes: 75 } as TuOp]); };
+    await store.setDone(id, true, L);
+    await settle(store);
+    assert.deepEqual(live(backend), [[block, L, 900]], 'kept-other: the moved block stays');
+    const from = requests.length;
+    await store.undo();
+    await settle(store);
+    assert.deepEqual(sentKinds(requests, from), [['task.set']], 'no block.put back to 12/9 19:00');
+    assert.deepEqual(serverBlocks(backend).filter(b => !b.deleted_at).map(b => [b.day, b.start_min, b.minutes]), [[L, 900, 75]]);
+    assert.equal(store.getTask(id)!.status, 'open', 'the finish itself is taken back');
+  }, { after: req => { if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(op => op.kind === 'task.set'))) move?.(); } });
+});
+
+test('fix2 (reply59): a 되돌리기 queued behind the emptying loses its block.put when the block turns out moved', async () => {
+  await withStore(async ({ store, backend, requests, peer, net, tick }) => {
+    const { id, block } = await taskWithBlock(store);
+    net(false);
+    await store.setDone(id, true, L);
+    await store.undo();
+    await store.flush().catch(() => {});
+    tick(60_000);
+    peer([{ kind: 'block.put', id: block, opId: newOpId(), at: START + 60_000, target: 'task', targetId: id, day: L, start: 900, minutes: 75 } as TuOp]);
+    net(true);
+    const from = requests.length;
+    await settle(store);
+    assert.deepEqual(sentKinds(requests, from).flat().filter(k => k.startsWith('block.')), [], 'neither the emptying nor its undo touched the block');
+    assert.deepEqual(serverBlocks(backend).filter(b => !b.deleted_at).map(b => [b.day, b.start_min, b.minutes]), [[L, 900, 75]]);
+    assert.equal(store.getTask(id)!.status, 'open');
     assert.deepEqual(store.getHeld(), []);
-  }, { oldServer: true });
+  });
+});
+
+test('fix2 (reply59): a paste-undo task.delete the server kept (kept-other) leaves the history; its task.restore never goes', async () => {
+  await withStore(async ({ store, peer }) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '파랑', do_unit: 'day', do_date: L, do_time: null, sort_key: 'J', folder_id: null, parent_id: null } as never);
+    await store.flush();
+    const seq = store.getTask(id)!.seq;
+    peer([{ kind: 'task.set', group: 'memo', id, opId: newOpId(), at: START + 1, base: seq, value: { memo: '다른 기기 메모' } } as TuOp]);
+    const del: TuOp = { kind: 'task.delete', id, opId: newOpId(), at: START + 2, base: seq, deleteBatch: newBatchId() } as TuOp;
+    await store.commitOps([del]);
+    await settle(store);
+    assert.equal(store.getTask(id)?.deleted_at ?? null, null, 'the server kept the line another device changed');
+    assert.equal(store.canUndoCommand({ firstOpId: del.opId }), false, 'its undo (task.restore) left the history');
+  });
 });
 
 test('fix1 P1-3 (reply61): a goal reached through the ring (record.put end=full) empties the time ahead, as the notice says', async () => {

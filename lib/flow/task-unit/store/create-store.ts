@@ -704,7 +704,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))return;
         const ops=freshOps(back.ops,now());
         applyLocal(s,ops,now(),false);
-        const q=enqueue(s,ops,now(),false);
+        // fix2: marked as a 되돌리기 (outbox keepOthers takes out an op that would undo what the server kept for another device).
+        const q={...enqueue(s,ops,now(),false),undo:true as const};s.outbox.set(q.key,q);
         if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)
           s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]},...(onQueued?{trackReceipt:true}:{})});
         if(!onQueued)s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
@@ -728,7 +729,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const all:TuOp[]=[],taken=new Set<Inverse>();
         const context:Inverse={ops:[]};
         for(const target of order){
-          const index=commandUndoIndex(s,target),back=s.meta.undo[index];
+          const index=commandUndoIndex(s,target,taken),back=s.meta.undo[index];
           if(index<0 || !back || taken.has(back))throw new Error('이 작업은 되돌릴 수 없습니다.');
           if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))throw new Error('이 작업은 되돌릴 수 없습니다.');
           const ops=freshOps(back.ops,now());
@@ -742,8 +743,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           if(back.ongoing)context.ongoing=[...(context.ongoing??[]),...back.ongoing];
         }
         if(!all.length)return;
-        const q=enqueue(s,all,now(),false);
-        if(context.moves||context.progress||context.resolutions||context.s3||context.ongoing)s.outbox.set(q.key,{...q,undoContext:context});
+        // fix2 (reply71): a part the window saved more than once goes back to its first value in one op. An undo the server
+        // reads as a chain (undoOf: a line, a record) goes newest first; one checked by its base (a memo, a block) keeps only
+        // the oldest, which holds the first value (`all` runs newest first, so that is its last one).
+        const slot=(op:TuOp)=>'undoOf' in op && op.undoOf ? null : op.kind==='task.set' ? `task:${op.id}:${op.group}`
+          : op.kind==='block.put'||op.kind==='block.delete' ? `block:${op.id}` : op.kind==='folder.set' ? `folder:${op.id}` : null;
+        const firstValue=all.filter((op,i)=>{const k=slot(op);return !k || !all.slice(i+1).some(o=>slot(o)===k);});
+        const q={...enqueue(s,firstValue,now(),false),undo:true as const};
+        s.outbox.set(q.key,context.moves||context.progress||context.resolutions||context.s3||context.ongoing?{...q,undoContext:context}:q);
         s.meta.undo=s.meta.undo.filter(entry=>!taken.has(entry));
       });
       if(auto)sender?.schedule();

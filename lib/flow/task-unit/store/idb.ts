@@ -18,7 +18,10 @@ export type Queued = TuCommand & {key: number; createdAt: number; batchId?: stri
   originalRetry?:boolean;
   /** 저장 믿음 (12/1): ops of earlier queued edits this command took the place of (enqueue merges a task.set). A rejection
    * of this command is theirs too, so their undo entries go with it (undo.ts forgetRejectedUndo). */
-  absorbed?:string[]};
+  absorbed?:string[];
+  /** fix2: a 되돌리기 (store undo / undoGroup). Until it is sent it loses an op that takes back what the server kept for
+   * another device (outbox.ts keepOthers). */
+  undo?:true};
 export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean; absorbed?:string[];
   /** Held again after 다시 시도 sent its originals: the next 다시 시도 goes fresh (held-retry.ts). */
   originalTried?:boolean};
@@ -33,8 +36,6 @@ export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
   unconfirmedBatches?: TuBatch[];
-  /** fix1 P0-2: whether the server reads block.delete base (false: one before 20261208120000 refused it as 'shape'). */
-  blockBase?: { ok: boolean; at: number };
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
   recordReceipts?:Record<string,CommandReceipt>;

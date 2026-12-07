@@ -3,7 +3,7 @@
 // follow when the line is left. TuLine loads this lazily, so other accounts do not download it (first load as before).
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -36,8 +36,10 @@ import { pasteAsks, type PasteList } from '../../../../lib/flow/task-unit/action
 import { onListPaste, type ListPaste } from './use-line-keys';
 import { pasteNotice, pasteWords } from './paste-notice';
 import { listWords, nestedSubEnds } from './write-rules';
-// G-02 (12/8 fix 1): the question for more than 10 lines loads when it is first asked.
-const PasteAsk = lazy(() => import('./PasteAsk').then(m => ({ default: m.PasteAsk })));
+import { chunk, ChunkPart } from '../chunk-part';
+// G-02 (12/8 fix 1): the question for more than 10 lines is not in the first screen's code. fix2 (Codex closure P1): it is
+// asked for when a write line opens, and when it still cannot come the line says so with [다시] (chunk-part's one rule).
+const pasteAsk = chunk(() => import('./PasteAsk'));
 import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
@@ -284,6 +286,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     return true;
   };
   useEffect(() => (store.readOnly ? undefined : onListPaste(id, (list, put) => takeList.current(list, put))), [store, id]);
+  // fix2: the question's part comes while the line opens, before a paste can need it (offline later: it is already here).
+  useEffect(() => { if (!store.readOnly) pasteAsk.preload(); }, [store]);
   /** The answer: the line takes focus again (its edit begins anew) and the lines go where the paste was. */
   function answer(text: string, notice: boolean) {
     const now = ask, el = field.current;
@@ -292,8 +296,9 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     el.focus({ preventScroll: true });
     if (!now.put(text, notice ? now.done : undefined)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
   }
-  const asking = ask ? <Suspense fallback={null}><PasteAsk list={ask.list} close={() => setAsk(null)} many={() => answer(ask.list.items.join('\n'), true)}
-    one={() => answer(ask.list.line, false)} /></Suspense> : null;
+  // A question that cannot load keeps the paste (nothing goes in, the line keeps its text) and says so in the line's place.
+  const asking = ask ? <ChunkPart chunk={pasteAsk} render={({ PasteAsk }) => <PasteAsk list={ask.list} close={() => setAsk(null)}
+    many={() => answer(ask.list.items.join('\n'), true)} one={() => answer(ask.list.line, false)} />} /> : null;
 
   handle.current = {
     nextKind() { const k = currentKind(); return k.k === 'memo' ? { k: 'memo', parent: k.parent } : undefined; },

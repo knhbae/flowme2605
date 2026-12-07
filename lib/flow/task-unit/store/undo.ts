@@ -59,12 +59,16 @@ function opsConflict(s: Snapshot, targetOp: TuOp, laterOp: TuOp): boolean {
   return true;
 }
 
-/** A delayed button can undo an older command if newer work did not touch overlapping rows or field groups. */
-export function commandUndoIndex(s:Snapshot,target:TuCommandUndoTarget){
+/**
+ * A delayed button can undo an older command if newer work did not touch overlapping rows or field groups. `together`: newer
+ * entries taken back in the same 되돌리기 (store undoGroup), which are no later work (fix2 reply71: a record window that saved
+ * the same memo twice takes both back).
+ */
+export function commandUndoIndex(s:Snapshot,target:TuCommandUndoTarget,together?:ReadonlySet<Inverse>){
   const index=s.meta.undo.findLastIndex(entry=>entry.firstOpId===target.firstOpId);
   if(index<0 || [...s.held.values()].some(cmd=>activeHeldOps(cmd).some(op=>op.opId===target.firstOpId)))return -1;
   const targetOps=s.meta.undo[index].ops;
-  const later=s.meta.undo.slice(index+1);
+  const later=s.meta.undo.slice(index+1).filter(entry=>!together?.has(entry));
   if(later.some(entry=>entry.ops.some(laterOp=>targetOps.some(targetOp=>opsConflict(s,targetOp,laterOp)))))return -1;
   return index;
 }

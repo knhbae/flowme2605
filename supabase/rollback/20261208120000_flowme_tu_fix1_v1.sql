@@ -1,6 +1,6 @@
 -- Rollback of 20261208120000_flowme_tu_fix1_v1: tu_time_block_op_v1 and tu_apply_v1 back to their base bodies. No row depends on either: it can
--- run at any time. After it, a block.delete with base is refused as 'shape' (the app learns it and sends none that waited),
--- and an undo of several changes may land in part again. Same signatures, attributes and ACL.
+-- run at any time. After it, a block.delete with base is refused as 'shape' (the app then sends nothing again: the block
+-- stays), and an undo of several changes may land in part again. Same signatures, attributes and ACL.
 -- md5 of prosrc (\r removed): after → base
 --   tu_time_block_op_v1(jsonb,jsonb)   785466aabb1437ee855bed52d959c3a2 → 187d1769e40eb8b2d82b1b60342dbe05
 --   tu_apply_v1(text,text)             b830aa78e07e2c5a61c247324192c5bf → cb2fe1b028064d343dfa982f2040fd77

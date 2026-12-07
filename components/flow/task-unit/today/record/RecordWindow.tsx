@@ -24,7 +24,7 @@ import { finishParent } from '../sub-finish';
 import { clearSheetNotes, Overlay, stageSheetNote, useSheetJournal, useStoreTick } from './RecordShell';
 import { runningTimer, sheetTaskView, taskRecordOp } from './record-model';
 import {
-  appendedText, composeLine, dayWithWeekday, gatherRecords, kidLine, lineOpened, openStep, planWindow, windowNotice, windowStatus, windowSteps,
+  appendedText, composeLine, dayWithWeekday, gatherRecords, kidLine, lineOpened, openStep, planWindow, stepsAfterSave, windowNotice, windowStatus, windowSteps,
   windowTarget, windowTrack, type LineOpened, type StepOpened, type WindowEdit, type WindowLine, type WindowPlan,
 } from './record-window';
 import s from './record.module.css';
@@ -112,19 +112,18 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
     clearSheetNotes(store, journal, [...journal]);
     session.current.targets.push(...p.commands.map(ops => ({ firstOpId: ops[0].opId })));
     session.current.kinds.push(...p.kinds);
-    // What was just sent is the new starting point (a later save sends only what changes after this one). Each line is
-    // what this window sent with its own version (fix1 P0-1: not whatever the store shows now, another device's included).
-    for (const id of Object.keys(opened.current)) { const o = openStep(store, id, today); if (o) opened.current[id] = o; }
+    // Only what was just sent is a new starting point (a later save sends only what changes after this one); a part this
+    // save did not send keeps what it held when the window opened (fix2, reply68: never another device's line read since).
+    opened.current = stepsAfterSave(store, opened.current, p, today);
     for (const op of p.commands.flat()) {
       if (op.kind !== 'note.put' && op.kind !== 'note.delete') continue;
       const sent = { id: op.id, day: op.day, fields: op.kind === 'note.put' ? op.values : {}, version: op.opId };
-      if (op.day === today && opened.current[op.id]) opened.current[op.id] = { ...opened.current[op.id], fields: sent.fields, noteVersion: sent.version };
       if (retroOpened.current && retroOpened.current.id === op.id && retroOpened.current.day === op.day) retroOpened.current = sent;
       const key = op.id + ':' + op.day;
       if (pastOpened.current[key]) pastOpened.current[key] = sent;
     }
     const memoSent = latest.current().memo?.text;
-    if (memoSent !== undefined) memoOpened.current = { ...memoOpened.current, text: memoSent };
+    if (memoSent !== undefined && p.kinds.some(k => k.kind === 'memo')) memoOpened.current = { ...memoOpened.current, text: memoSent };
   };
   const notifySaved = () => {
     const { targets, kinds } = session.current;

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { recordNoteOp, taskPercentOps } from '../../../../components/flow/task-unit/today/record/record-model';
 import { newOpId, newTaskId } from '../model/ids';
 import type { TuOp } from '../model/ops';
-import type { TuOpenValue } from '../model/wire';
+import type { TuOpenValue, TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
 import { memoryDatabase } from './idb';
@@ -18,16 +18,16 @@ const open: TuOpenValue = { exists: true, state: 'moved', epoch: 1, seq: 0, purg
 
 async function start() {
   const server = new TuMemoryBackend([owner], () => now);
-  const data = new Map<string, string>();
+  const data = new Map<string, string>(), requests: TuRequest[] = [];
   const store = await createTuStore({ owner, open, database: memoryDatabase({ durable: true }), tabs: {},
     storage: { getItem: k => data.get(k) ?? null, setItem: (k, v) => { data.set(k, v); }, removeItem: k => { data.delete(k); } },
-    transport: async req => server.handle(owner, req), autoSync: false, now: () => now, online: () => true, wait: async () => {} });
+    transport: async req => { requests.push(req); return server.handle(owner, req); }, autoSync: false, now: () => now, online: () => true, wait: async () => {} });
   const id = newTaskId();
   await store.putTask(id, { do_unit: 'day', do_date: TODAY, do_time: null, folder_id: null, parent_id: null, sort_key: 'K', title: '발표 준비' });
   await store.flush();
   const serverNote = () => server.inspectBackup(owner).rows.recordNotes?.find(r => r.target_id === id && r.day === TODAY && !r.deleted_at)?.fields;
   const serverTask = () => server.inspectBackup(owner).rows.tasks.find(r => r.id === id)!;
-  return { store, id, serverNote, serverTask };
+  return { store, id, serverNote, serverTask, requests };
 }
 type Started = Awaited<ReturnType<typeof start>>;
 
@@ -108,6 +108,35 @@ test('fix1 P1-1 (reply56): an offline 되돌리기 is one command; a line anothe
     assert.equal(held.length, 1, 'one held item for the whole 되돌리기');
     assert.deepEqual(new Set(held[0].ops.map(op => op.kind)), new Set(['record.put', 'note.undo']), 'both inverses in one command');
   } finally { pc.close(); other.close(); }
+});
+
+test('fix2 (reply71): a memo and a line saved twice in one window (pagehide, then 완료) go back to their first values in one 되돌리기', async () => {
+  const w = await start();
+  try {
+    const memo = (text: string): TuOp[] => [{ kind: 'task.set', group: 'memo', id: w.id, opId: newOpId(), at: now, base: w.store.getTask(w.id)!.seq, value: { memo: text } } as TuOp];
+    const line = (text: string): TuOp[] => [recordNoteOp('task', w.id, TODAY, w.store.getSavedNote('task', w.id, TODAY).expected, { note: text })!];
+    // pagehide: the memo and the line go; 완료: both again, changed.
+    const first = [memo('중간 메모'), line('중간 줄')];
+    await w.store.commitRecordCommands(first);
+    await w.store.flush();
+    const second = [memo('마지막 메모'), line('마지막 줄')];
+    await w.store.commitRecordCommands(second);
+    await w.store.flush();
+    assert.deepEqual([w.serverTask().memo, w.serverNote()], ['마지막 메모', { note: '마지막 줄' }]);
+    const targets = [...first, ...second].map(ops => ({ firstOpId: ops[0].opId }));
+    const from = w.requests.length;
+    await w.store.undoGroup!(targets);
+    assert.equal(w.store.getTask(w.id)!.memo, null, 'the memo is back to its first value at once');
+    await w.store.flush(); await w.store.flush();
+    const undo = w.requests.slice(from).flatMap(r => r.kind === 'apply' ? r.batch.commands : []);
+    assert.equal(undo.length, 1, 'one command');
+    assert.deepEqual(undo[0].ops.map(op => op.kind + (op.kind === 'task.set' ? ':' + JSON.stringify(op.value) : '')),
+      ['note.undo', 'note.undo', 'task.set:{"memo":null}'], 'the line newest first; the memo once, to its first value');
+    assert.equal(w.serverTask().memo, null);
+    assert.equal(w.serverNote(), undefined, 'the line walks back to before the window (newest first, one command)');
+    assert.deepEqual(w.store.getHeld(), []);
+    assert.ok(targets.every(t => !w.store.canUndoCommand(t)));
+  } finally { w.store.close(); }
 });
 
 test('undoGroup with no targets changes nothing', async () => {

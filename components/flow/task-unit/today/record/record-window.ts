@@ -146,6 +146,25 @@ export function openStep(data: WindowData, id: string, today: string): StepOpene
   return { amount: view.amount, base, recordBase: base, noteVersion: note?.version ?? null, fields: noteFields(note, todayRec?.ext), view };
 }
 
+/**
+ * The steps' starting points after a save in the middle (pagehide, a button that leaves) (fix2, Codex closure reply68): only
+ * what that save sent moves — a number it sent starts again from the step as it now reads, today's line it sent from its own
+ * values and version. Everything it did not send keeps what it held when the window opened, so another device's line that
+ * arrived in between is never taken for this window's and written over at 완료.
+ */
+export function stepsAfterSave(data: WindowData, opened: Readonly<Record<string, StepOpened>>, sent: WindowPlan, today: string): Record<string, StepOpened> {
+  const next = { ...opened };
+  for (const k of sent.kinds) {
+    if (k.kind !== 'root-value' && k.kind !== 'step-value') continue;
+    const was = next[k.id], now = openStep(data, k.id, today);
+    if (was && now) next[k.id] = { ...now, fields: was.fields, noteVersion: was.noteVersion };
+  }
+  for (const op of sent.commands.flat())
+    if ((op.kind === 'note.put' || op.kind === 'note.delete') && op.target === 'task' && op.day === today && next[op.id])
+      next[op.id] = { ...next[op.id], fields: op.kind === 'note.put' ? op.values : {}, noteVersion: op.opId };
+  return next;
+}
+
 /** What one line's row held when its editing started (fix1 P0-1): closing compares with it and sends it as the version. */
 export type LineOpened = { id: string; day: string; fields: TuRecordValues; version: string | null };
 export type WindowEdit = {

@@ -5,7 +5,7 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -31,7 +31,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
     if(taskSideFailed(answers))for(const [key,side] of s.outbox)if(side.after===q.cmdId && !side.batchId)s.outbox.delete(key);
     // fix1 P0-2: a server that cannot read the block's base refused it unchanged; it is settled quietly there (no hold).
-    if(settleBlockAnswer(s,q,answers,now))continue;
+    if(settleBlockAnswer(s,q,answers))continue;
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
     const failed=answers.find(r=>r.result==='rejected' || preserve && (r.result==='kept-other'||r.result==='conflict'));
     // 다시 시도's originals were rejected, so they were never applied: now the fresh retry goes (held-retry.ts).
@@ -62,6 +62,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
       for(const [i,answer] of answers.entries())if((answer.result==='kept-other'&&q.ops[i]?.kind!=='block.delete')||answer.result==='revived'){
         s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
       }
+      // fix2 (reply59): what the server kept for another device is out of reach of 되돌리기 (its undo, and a queued one).
+      keepOthers(s,q.ops.filter((_,i)=>answers[i]?.result==='kept-other'));
       if(q.unfiled){
         const i=q.ops.findIndex(o=>o.id===q.unfiled && (o.kind==='task.put' || o.kind==='task.set' && o.group==='folder'));
         if(i>=0 && ['applied','noop','revived'].includes(answers[i]?.result))

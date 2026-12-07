@@ -1,9 +1,11 @@
-import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {FlowContext,publicFlowPath,type FlowCommand,type FlowLink,type FlowLinks,type FlowResult,type FlowTransport,type ShareBase} from './FlowContext';
 import type {FlowScreen} from './FlowManager';
 import {authorCommand} from './author-command';
-// fix1 G-02: the Flow sheet (its manager and the draft editor) loads when it opens, not with the first screen.
-const FlowManager=lazy(()=>import('./FlowManager').then(m=>({default:m.FlowManager})));
+import {chunk,ChunkPart} from '../chunk-part';
+// fix1 G-02: the Flow sheet (its manager and the draft editor) loads when it opens, not with the first screen. fix2: asked
+// for as the sheet opens (with the Flow list); when it cannot come the sheet says so with [다시] (chunk-part's one rule).
+const flowManager=chunk(()=>import('./FlowManager'));
 import {importLines,pushPreview} from './run-model';
 import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
@@ -92,7 +94,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
   // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, focus back on close; the sheet keeps its own place
   // over the keyboard (above), so no lift.
   useSheet(modal,screen&&screen.kind,true);
-  function open(next:FlowScreen){setNotice('');setLimitFolder(null);setError('');setScreen(next);void load();}
+  function open(next:FlowScreen){setNotice('');setLimitFolder(null);setError('');setScreen(next);flowManager.preload();void load();}
   async function sendReply(body:FlowCommand,silentError=false){
     const control=controller.current,current=snapshot.current;
     if(!control||!current||locked.current||store.readOnly)return null;
@@ -252,7 +254,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} style={preview&&keyboard?{maxHeight:'calc(86dvh - '+keyboard+'px)'}:undefined}
       data-v4-keyboard={preview&&keyboard?keyboard:undefined} role="dialog" aria-modal="true" aria-label="Flow 관리">
       {preview&&<div className={v4.flowTop} data-flow-top=""><button type="button" aria-label="닫기" disabled={busy} onClick={()=>setScreen(null)}>✕</button></div>}
-      {state?<Suspense fallback={<p role="status">Flow를 불러오고 있습니다.</p>}><FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base,publishing}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/></Suspense>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
+      {state?<ChunkPart chunk={flowManager} waiting={<p role="status">Flow를 불러오고 있습니다.</p>} render={({FlowManager})=><FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base,publishing}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/>}/>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
       {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>목록 다시 읽기</button></p>}
       {notice&&<p role="status">{notice}</p>}
       {!preview&&<button disabled={busy} onClick={()=>setScreen(null)}>닫기</button>}</section></div>;

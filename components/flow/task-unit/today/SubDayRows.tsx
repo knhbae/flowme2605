@@ -6,7 +6,6 @@
 import { useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
-import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { blockRowsOn } from '../../../../lib/flow/task-unit/model/time-block-ops';
 import { buildUncheckTaskOp } from '../../../../lib/flow/task-unit/compute/task-detail';
@@ -39,10 +38,10 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
   // B 1단계 (mockup B ③): a task placed on this day by a time block shows here too, '19:00–20:00 · 2/2' (blockRowsOn).
   const rows: { task: TuTask; parent: TuTask | null; root: TuTask; slotText?: string }[] = [...ownDatedOn(tasks, unit, date, shownParents),
     ...(preview && unit === 'day' && date ? blockRowsOn(tasks, blocks, date, shownParents) : [])];
-  // A 하는 중 under today lists its subtasks itself (D1, preview only), so not again here.
-  const subs = rows.filter(s =>
-    !(preview && unit === 'day' && date === today && isOpenOngoing(s.root)) &&
-    (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId));
+  // fix2 (12/8 Codex closure, P1-4 OPEN; 다음 묶음 E 위험 '날짜 있는 하위는 접혀도 오늘·다가오는 일에 따로 나온다', rule A): a
+  // 하위 할 일 with a date or a time slot on this day shows here even when the task above is 하는 중 — folded or not, as on any
+  // other day (was: left to the 하는 중 list under today, D1, which shows it only while unfolded).
+  const subs = rows.filter(s => !folderId || (s.root.folder_id ?? s.task.folder_id) === folderId);
   if (!subs.length) return null;
   const toggle = async (task: TuTask) => {
     const now = store.getTask(task.id);
