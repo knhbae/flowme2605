@@ -29,6 +29,11 @@ set local lock_timeout='2s';
 do $verify_before_removal$
 declare r record; actual text; has_03 boolean := to_regclass('flowme_private.tu_alarm_control_v1') is not null;
 begin
+  -- r2 (item 6 결합): 철거를 시작하기 전에 먼저 멈춘다(아래 restore_erase_guard와 같은 조건).
+  if (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=to_regprocedure('flowme_private.tu_account_clear_v1()'))
+     = 'cc4eb79b093e8570ee0561474e17771d' then
+    raise exception 'HOLD: item 6 (20261207130000, tu_anchor_series_v1) is applied on top of the alarm in tu_account_clear_v1(); roll back item 6 first so this function is dc133fcfb20ccf9932efb49178136188 again, then rerun part 2';
+  end if;
   for r in select * from (values
       ('flowme_private.tu_alarm_lunar_v1(integer,integer,integer,boolean)','34a561015dceb8bbd6ba551288f1d08a'),
       ('flowme_private.tu_alarm_month_day_v1(jsonb,date)','f3c633927d4c0db053dc88a168189396'),
@@ -124,6 +129,9 @@ begin
 end
 $restore_writer$;
 
+-- r2 (item 6 결합): item 6(20261207130000)이 같은 목록에 'tu_anchor_series_v1'을 넣은 상태(cc4eb79b…)면 여기서 멈춘다.
+-- item 6을 먼저 되돌려 이 함수가 dc133fcf…(알림만)로 돌아온 뒤 2부를 다시 실행한다. 알림 항목이 이미 빠진 본문
+-- (기준 2d59b4fa… 또는 item 6만 645453af…)은 할 일이 없다.
 do $restore_erase_guard$
 declare
   f oid := 'flowme_private.tu_account_clear_v1()'::regprocedure;
@@ -132,6 +140,13 @@ declare
 begin
   select md5(replace(prosrc,chr(13),'')),pg_get_functiondef(f) into strict current_hash,def from pg_proc where oid=f;
   if current_hash='2d59b4fad4cf3330c85e4b3e1646c485' then return; end if;
+  if current_hash='645453af51ad52c144485fba3aa76e07' then
+    raise notice 'account guard: the alarm entry is already gone; item 6 (tu_anchor_series_v1) stays';
+    return;
+  end if;
+  if current_hash='cc4eb79b093e8570ee0561474e17771d' then
+    raise exception 'HOLD: item 6 (20261207130000, tu_anchor_series_v1) is applied on top of the alarm in tu_account_clear_v1(); roll back item 6 first so this function is dc133fcfb20ccf9932efb49178136188 again, then rerun part 2';
+  end if;
   if current_hash<>'dc133fcfb20ccf9932efb49178136188'
      or (length(def)-length(replace(def,new_end,'')))/length(new_end)<>2 then raise exception 'HOLD: account guard drift'; end if;
   execute replace(def,new_end,old_end);

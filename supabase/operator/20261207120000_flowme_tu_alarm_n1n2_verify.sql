@@ -51,7 +51,10 @@ BEGIN
     -- PINS_END
   ) v(signature,expected) LOOP
     SELECT md5(replace(p.prosrc,E'\r','')) INTO actual FROM pg_proc p WHERE p.oid=to_regprocedure(s.signature);
-    IF actual IS DISTINCT FROM s.expected THEN
+    -- r2 (item 6 결합): 계정 삭제 검사는 알림만(위 값) 또는 알림+item 6 20261207130000(cc4eb79b…)이다.
+    IF s.signature='flowme_private.tu_account_clear_v1()' AND actual='cc4eb79b093e8570ee0561474e17771d' THEN
+      RAISE NOTICE 'PASS: tu_account_clear_v1() carries the alarm ledger and item 6 (tu_anchor_series_v1)';
+    ELSIF actual IS DISTINCT FROM s.expected THEN
       RAISE EXCEPTION 'HOLD: % md5 expected % observed %', s.signature,s.expected,coalesce(actual,'MISSING');
     END IF;
   END LOOP;

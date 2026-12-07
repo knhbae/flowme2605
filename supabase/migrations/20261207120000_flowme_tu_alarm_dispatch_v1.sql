@@ -6,11 +6,12 @@ begin;
 set local search_path = pg_catalog;
 set local lock_timeout = '2s';
 
+-- r2 (item 6 결합): tu_account_clear_v1은 기준(2d59b4fa…) 또는 item 6(20261207130000)만 적용된 본문(645453af…)을 받는다.
 do $guard$
 begin
-  if (select md5(replace(prosrc, chr(13), '')) from pg_proc
+  if coalesce((select md5(replace(prosrc, chr(13), '')) from pg_proc
       where oid = to_regprocedure('flowme_private.tu_account_clear_v1()'))
-       is distinct from '2d59b4fad4cf3330c85e4b3e1646c485'
+       not in ('2d59b4fad4cf3330c85e4b3e1646c485', '645453af51ad52c144485fba3aa76e07'), true)
      or (select md5(replace(prosrc, chr(13), '')) from pg_proc
          where oid = to_regprocedure('flowme_private.tu_morning_rows_internal_v1(uuid,date)'))
        is distinct from '48e3db00a94964f570523d5678f063cc'
@@ -82,19 +83,27 @@ create index tu_alarm_override_clock_ix_v1 on flowme_private.tu_occurrences_v1(o
   where deleted_at is null and status = 'open' and "time" is not null;
 
 -- 계정 삭제 검사에서 정확히 이 원장만 소유 표·허용된 FK 자식 양쪽에 등록. 기존 검사/권한 보존.
+-- r2 (item 6 결합): item 6(20261207130000)은 같은 두 목록의 'tu_time_blocks_v1' 뒤에 'tu_anchor_series_v1'을 넣는다. 이미
+-- 들어 있으면 이 원장을 그 뒤에 넣어, 어느 순서로 적용해도 결과 본문이 같다(알림만 dc133fcf…, 알림+item 6 cc4eb79b…).
 do $erase_guard$
 declare
   object_id oid := 'flowme_private.tu_account_clear_v1()'::regprocedure;
   def text := pg_get_functiondef(object_id);
-  old_end text := '''tu_record_notes_v1'',''tu_time_blocks_v1''';
+  before_hash text := (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=object_id);
+  with_item6 boolean := before_hash = '645453af51ad52c144485fba3aa76e07';
+  old_end text := case when with_item6 then '''tu_record_notes_v1'',''tu_time_blocks_v1'',''tu_anchor_series_v1'''
+                       else '''tu_record_notes_v1'',''tu_time_blocks_v1''' end;
   new_end text := old_end || ',''tu_alarm_log_v1''';
+  after_hash text := case when with_item6 then 'cc4eb79b093e8570ee0561474e17771d' else 'dc133fcfb20ccf9932efb49178136188' end;
 begin
+  if before_hash is null or before_hash not in ('2d59b4fad4cf3330c85e4b3e1646c485','645453af51ad52c144485fba3aa76e07') then
+    raise exception 'HOLD: deletion guard source differs';
+  end if;
   if (length(def)-length(replace(def,old_end,'')))/length(old_end) <> 2 then
     raise exception 'HOLD: two deletion allow-lists expected';
   end if;
   execute replace(def,old_end,new_end);
-  if (select md5(replace(replace(prosrc,new_end,old_end),chr(13),'')) from pg_proc where oid=object_id)
-       is distinct from '2d59b4fad4cf3330c85e4b3e1646c485' then
+  if (select md5(replace(prosrc,chr(13),'')) from pg_proc where oid=object_id) is distinct from after_hash then
     raise exception 'HOLD: deletion guard drift';
   end if;
 end
