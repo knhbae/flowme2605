@@ -11,7 +11,8 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import v4 from '../today/TuTodayV4.module.css';
 import { deviceKind, deviceState, enableTimed, sendTest } from './alarm-device';
 import a from './AlarmSettings.module.css';
-import { pushSupported, turnOff, turnOn, type PushCall } from './push-client';
+import { pushSupported, type PushCall } from './push-client';
+import { turnOff, turnOn } from './push-switch';
 
 /** 약관·개인정보 안내 (12/7 승인): what leaves FlowMe with a push, and how long its record stays. */
 export const ALARM_PRIVACY = '할 일 제목과 시각이 브라우저 푸시 서비스(Google·Apple)를 거쳐 잠금 화면에 보일 수 있어요. 보낸 기록은 30일 동안 두고, 계정을 지우면 함께 지워요.';

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { waitActive } from './push-client';
+import { waitActive } from './push-switch';
 
 test('old-screen sign-out unsubscribes this browser directly, without loading other code (QA e6f5d9a1)', () => {
   const src = readFileSync(join(process.cwd(), 'components/flow/integrated-poc/AlphaAuthPanel.tsx'), 'utf8');

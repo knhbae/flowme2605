@@ -1,5 +1,5 @@
 // 시각 알림 1단계 (12/7): this device's alarm state for 알림 settings and 자세히. Lazy (only AlarmSettings and TaskDetail
-// import it), so the first load carries only push-client's switch-off and check.
+// import it), so the first load carries only push-client's check and sign-out.
 import type { PushReply } from '../../../../lib/flow/task-unit/server/push-handler';
 import { currentSubscription, deviceNoteKey, noteDevice, pushSupported, type PushCall } from './push-client';
 
