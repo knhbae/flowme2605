@@ -35,6 +35,7 @@ const FolderViewSheet = v4Part('FolderViewSheet', <div className={styles.overlay
 const FolderJourneyList = v4Part('FolderJourneyList', <div aria-busy="true" />);
 const FolderJourneyDetail = v4Part('FolderJourneyDetail', <div aria-busy="true" />);
 const UndatedView = v4Part('UndatedView', <div aria-busy="true" />);
+const UnfiledView = v4Part('UnfiledView', <div aria-busy="true" />);
 // Flow 흐름 v1 7 (PC): the folder tab's right column shows 밀린 일 grouped by Flow.
 const OverdueSide = v4Part('OverdueSide', <div aria-busy="true" />);
 // v1.4 Folder v2 (gated behind V14_UI).
@@ -51,7 +52,9 @@ type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];d
   folderView?:number;
   /** today2 D2: 폴더 탭 '날짜 없는 일' screen state (preview accounts only). */
   noDate?:{focusId:string|null}|null;
-  openNoDate?:()=>void};
+  openNoDate?:()=>void;
+  /** 오늘 폴더 머리 v2 (12/8): the '폴더 없음' page is open, and how the list's '폴더 없음 N' row opens it (preview only). */
+  unfiled?:boolean;openUnfiled?:()=>void};
 function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   const parent=folder.parent_id && folders.find(other=>other.id===folder.parent_id && !other.deleted_at);
   return (parent?parent.title+' › ':'')+folder.title;
@@ -448,12 +451,13 @@ export function FoldersView(props:Props) {
       {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.rows.length} color={item.color}/>}
     </button>;
   }
-  return <div className={styles.foldersLayout} data-detail={!!folder || (preview && !!props.noDate)}>
+  return <div className={styles.foldersLayout} data-detail={!!folder || (preview && (!!props.noDate || !!props.unfiled))}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
       preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}
         onOpenFlowHub={()=>setFlowHubOpen(true)} onOpenUndated={props.openNoDate} undatedSelected={!!props.noDate && !folder}
+        onOpenUnfiled={props.openUnfiled} unfiledSelected={!!props.unfiled && !folder}
         side={wide?<OverdueSide store={store} today={day}/>:undefined}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
       {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
@@ -472,6 +476,7 @@ export function FoldersView(props:Props) {
       onToggleCompleted={()=>{setCompleted(!completed);setViewSheet(false);}}
       close={()=>setViewSheet(false)}/>}
     {!folder && preview && props.noDate && <UndatedView store={store} folders={folders} tasks={tasks} today={day} focusTaskId={props.noDate.focusId}/>}
+    {!folder && preview && !props.noDate && props.unfiled && <UnfiledView store={store} blocks={props.blocks} today={day} render={props.render}/>}
     {folder && <FolderDetail key={folder.id} {...props} folder={folder} edit={()=>setForm('edit')}
       organize={preview?()=>{open(null);setOrganizing(true);}:undefined} openExamples={preview?()=>setFlowHubOpen(true):undefined} remove={async withTasks=>{
       if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);

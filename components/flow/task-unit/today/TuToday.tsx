@@ -122,6 +122,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const shownToday=useRef(today);shownToday.current=today;
   const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today),[topBucket,setTopBucket]=useState<string|null>(null),[calendarLabel,setCalendarLabel]=useState('');
   const [folderId,setFolderId]=useState<string|null>(null),[noDate,setNoDate]=useState<{focusId:string|null}|null>(null),[panel,setPanel]=useState<Panel|null>(null);
+  // 오늘 폴더 머리 v2 (12/8): the folder tab's '폴더 없음' page, and where the today list was when a head's name opened a
+  // folder page or that page (null: opened some other way). ‹ 오늘 and 뒤로 bring the list back to that place.
+  const [unfiled,setUnfiled]=useState(false),[folderBack,setFolderBack]=useState<number|null>(null);
+  const restoreTop=useRef<number|null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
   const [saveOpen,setSaveOpen]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
@@ -403,6 +407,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       .filter(r=>r.unit==='day' && !(r.status==='open' && r.repeat.folder_id && paused.has(r.repeat.folder_id)));
   },[preview,tab,past,allRepeats,occurrences,today,paused]);
   const liveFolderIds=useMemo(()=>new Set(folders.filter(f=>!f.deleted_at).map(f=>f.id)),[folders]);
+  // 오늘 폴더 머리 v2: the '폴더 없음' page's 고르기 shows while the page lists an open task.
+  const unfiledOpen=preview && tab==='folders' && unfiled && tasks.some(t=>!t.deleted_at && !t.parent_id && t.status==='open' && (!t.folder_id || !liveFolderIds.has(t.folder_id)));
   const render:RenderBlock=(block,options={})=>{
     const unit=block.unit??'day';
     const isPreviewToday=preview && tab==='today' && !past && !options.flat && options.folderId===undefined && unit==='day' && block.date===today;
@@ -417,7 +423,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       : undefined;
     const calOmit=calRepeats?.length?new Map(calRepeats.map(r=>[r.repeat.folder_id!,true])):undefined;
     return <DayBlock key={unit+'/'+block.date+'/'+(options.folderId??'')}
-      {...options} flowFolders={folders} flowRepeats={calRepeats?.length?calRepeats:!isPreviewToday && !options.flat && options.folderId===undefined && !(listOnly&&block.date&&!repeatOnDList(block.date,today,unit))?flowRepeatBlocks.get(unit+block.date):undefined}
+      {...options} openFolder={isPreviewToday?openFromToday:undefined} flowFolders={folders} flowRepeats={calRepeats?.length?calRepeats:!isPreviewToday && !options.flat && options.folderId===undefined && !(listOnly&&block.date&&!repeatOnDList(block.date,today,unit))?flowRepeatBlocks.get(unit+block.date):undefined}
       todayRepeats={isPreviewToday?todayRepeats:undefined}
       openDetail={preview?actions.openDetail:undefined}
       flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
@@ -426,7 +432,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
         {!isPreviewToday && !options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year'
           && !(listOnly&&!repeatOnDList(block.date,today,unit)) && <RepeatList store={store} omitFolders={calOmit??(tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has(unit+block.date)?flowRuns:undefined)} hiddenFolders={paused} from={block.date} to={block.date} unit={unit} folderId={options.folderId}/>}
-        {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
+        {/* 오늘 폴더 머리 v2: the '폴더 없음' page (folderId null) lists tasks only, not the day's memos. */}
+        {!options.flat && options.folderId!==null && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
           .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
           .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
         {options.history && block.date && <DayHistory entries={options.history} today={today} day={block.date}/>}
@@ -442,7 +449,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const doneToday=useMemo(()=>!preview||tab!=='today'?0:tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='done' && row.done_on===today).length
     +projectRepeats(repeats,occurrences,today,today,today).filter(row=>row.unit==='day' && row.status==='done').length,[preview,tab,tasks,repeats,occurrences,today]);
   function jump(date:string) {
-    setTab('today');setPanel(null);setPast(false);setDayScreen(null);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);setTtDay(date===today?null:date);
+    setTab('today');setPanel(null);setPast(false);setDayScreen(null);setFolderBack(null);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);setTtDay(date===today?null:date);
     if(preview){
       const inBucket=date>=addDays(today,8);
       setTopBucket(inBucket?monthOf(date):null);setCalDay(null);setUnpin(null);
@@ -454,10 +461,20 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   }
   useLayoutEffect(()=>{
     if(tab==='today' && view.current){
+      // 오늘 폴더 머리 v2: back from a page a head's name opened, the list is where it was (the effect below).
+      if(preview && restoreTop.current!==null){/* restored below, once the phone date head has left the list */}
       // today-v4: the list opens at its top (the 지난 날 보기 row, then today).
-      if(preview && anchor===today){markJump(view.current);view.current.scrollTop=0;}else scrollToDay(view.current,anchor);
+      else if(preview && anchor===today){markJump(view.current);view.current.scrollTop=0;}else scrollToDay(view.current,anchor);
       initialized.current=true;}
   },[tab,anchor,past]);
+  // On the way back the phone date head first sits atop the list until its host in the header is set (V4Days portals
+  // it there); setting the place before that leaves the list short by the head's height.
+  useLayoutEffect(()=>{
+    const top=restoreTop.current;
+    if(top===null || tab!=='today' || (view.current && !wide && !phoneHeadHost))return;
+    restoreTop.current=null;
+    if(view.current){markJump(view.current);view.current.scrollTop=top;}
+  },[tab,phoneHeadHost]);
   // A day picked on the wide screens' calendar: scrolled to, and an empty one from today on opens a write line (V10-11).
   function pickDay(date:string){
     if(preview)setAimDay(date>today?date:null);
@@ -477,15 +494,26 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   /** The day in the list: scrolled to; an empty day from today on gets a temporary write line (V10-11). */
   function showDay(date:string){jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
-    actions.closeDetail();setRepeatDetail(null);setAimDay(null);
-    if(next==='today'){setNoDate(null);jump(today);return;}
+    actions.closeDetail();setRepeatDetail(null);setAimDay(null);setFolderBack(null);
+    if(next==='today'){setNoDate(null);setUnfiled(false);jump(today);return;}
     setPanel(null);setTab(next);setPast(false);setCompact(false);setDayScreen(null);
-    if(next!=='folders')setNoDate(null);
-    if(next==='folders' && tab==='folders'){setFolderId(null);setNoDate(null);}
+    if(next!=='folders'){setNoDate(null);setUnfiled(false);}
+    if(next==='folders' && tab==='folders'){setFolderId(null);setNoDate(null);setUnfiled(false);}
   }
-  const openFolder=useCallback((id:string|null)=>{setNoDate(null);setFolderId(id);setTab('folders');},[]);
-  const openNoDate=useCallback((focusId:string|null=null)=>{setFolderId(null);setNoDate({focusId});setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
+  const openFolder=useCallback((id:string|null)=>{setNoDate(null);setUnfiled(false);setFolderId(id);setTab('folders');if(id===null)setFolderBack(null);},[]);
+  const openNoDate=useCallback((focusId:string|null=null)=>{setFolderId(null);setUnfiled(false);setFolderBack(null);setNoDate({focusId});setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
+  /** 오늘 폴더 머리 v2 (12/8): the '폴더 없음' page (the folder list's '폴더 없음 N' row, the today head's name). */
+  const openUnfiled=useCallback(()=>{setFolderId(null);setNoDate(null);setUnfiled(true);setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
+  /** A today folder head's name: that folder's page (the same openFolder as 다른 날 화면's 폴더 열기) or the '폴더 없음' page,
+   *  keeping where the list was for ‹ 오늘 and 뒤로. */
+  const openFromToday=useCallback((id:string|null)=>{
+    const top=view.current?.scrollTop??0;
+    if(id===null)openUnfiled();else openFolder(id);
+    setFolderBack(top);
+  },[openFolder,openUnfiled]);
   const closeNoDate=useCallback(()=>setNoDate(null),[]);
+  /** ‹ 오늘 and 뒤로 from a page a today head's name opened: 오늘 as it was, the list where it was (the folder tab back at its list). */
+  const backToToday=()=>{restoreTop.current=folderBack;setFolderBack(null);setFolderId(null);setNoDate(null);setUnfiled(false);setTab('today');};
   // + : a new focused line at the end of today; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
   // Always a new top-level line (never a stale subtask or folder-group blank line), and always back at today first.
   // D (11/23): the day + 할 일 writes into: the day picked on the calendar (phone calendar tab, or a wide screen's side
@@ -648,7 +676,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(actions.selecting||actions.picking)dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));
     else if(activeDetail && (!wide||sideNow==='detail')){actions.closeDetail();setRepeatDetail(null);}
     else if(panel)setPanel(null);else if(dayScreen){setDayScreen(null);setTtDay(null);}else if(past)setPast(false);
-    else if(tab==='folders'&&(folderId||noDate)){setFolderId(null);setNoDate(null);}
+    // 오늘 폴더 머리 v2: a page a today head's name opened goes back to 오늘 (where the list was), not to the folder list.
+    else if(tab==='folders'&&(folderId||noDate||unfiled)){if(folderBack!==null)backToToday();else{setFolderId(null);setNoDate(null);setUnfiled(false);}}
     else if(tab!=='today'||ttDay||v4Past||anchor!==today||viewDay!==today){navigate('today');if(view.current){markJump(view.current);view.current.scrollTop=0;}}
     else return false;
     return true;
@@ -686,7 +715,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       </header>:preview?<header className={v4.top+' '+d4.top+(compactTop?' '+v4.cmp:'')} data-v4-top={compactTop?'compact':'full'}>
         {/* D (11/23, review): 오늘 · + 할 일 · 보기 (the date is in the day header once); 밀린 일 and the old screen's lines are quiet links. */}
         <div className={v4.r1}>
-          {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
+          {/* 오늘 폴더 머리 v2: '‹ 오늘' on a page a today head's name opened (back where the list was), else '‹ 폴더'. */}
+          {tab==='folders' && (folderId||unfiled)?<button type="button" className={v4.back} data-v4-folder-back={folderBack!==null?'today':'list'}
+            onClick={folderBack!==null?backToToday:()=>openFolder(null)}>{folderBack!==null?'‹ 오늘':'‹ 폴더'}</button>:
           tab==='folders' && noDate?<><button type="button" className={v4.back} data-v4-nodate-back="" onClick={closeNoDate}>‹ 폴더</button><span className={v4.title+' '+d4.title+' '+v4.noDateTitle} data-v4-nodate-title="">날짜 없는 일</span></>:
           /* 머리 3단계 v2 (12/5, 장면 ③): '오늘 · 12월 5일 (토)' — the list below has no '오늘' head of its own; r1: this line also
              takes a block dragged out of the time panel (to today, no time), lit as the day head was. */
@@ -700,12 +731,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
             {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
             {/* 폴더를 연 화면 v1 (묶음 3 r2): '‹ 폴더 · ⋯' — 되돌리기 is in the 5-second notice; + 할 일 is the round button (PC: here). */}
-            {tab==='folders' && !folderId && !noDate && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
+            {/* 오늘 폴더 머리 v2 (시안 ③): the '폴더 없음' page's 고르기 (phone, tablet) → the 고르기 bar's '폴더' moves them. */}
+            {unfiledOpen && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-unfiled-select="" onClick={actions.beginSelect}>고르기</button>}
+            {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
-            {tab==='folders' && !folderId && !noDate && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
+            {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). */}
-            {tab==='folders' && !folderId && !noDate && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
-            {(tab!=='folders' || (wide && !noDate)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
+            {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
+            {(tab!=='folders' || (wide && !noDate && !unfiled)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
               {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
             {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" onClick={()=>setTopMenu(true)}>보기</button>}</div>
@@ -720,7 +753,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}
-      {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]} subAsk={subAsk}/>}
+      {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tab==='folders'&&unfiled?'폴더 없음':tabs[tab]} subAsk={subAsk}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='series-refused'?<SeriesNotice store={store} {...syncNotice}/>:syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='repeat-kept'?REPEAT_KEPT_NOTICE:syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
@@ -787,7 +820,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
+        unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}

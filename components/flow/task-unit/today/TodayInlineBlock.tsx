@@ -48,6 +48,8 @@ export type TodayInlineBlockProps = {
   children?: ReactNode;
   v4?: BlockOptions['v4'];
   folderMove?: (folder: { id: string; title: string }, ids: readonly string[], day: string | null) => void;
+  /** 오늘 폴더 머리 v2 (12/8): a head's name opens that folder's page (null: the '폴더 없음' page); its ⌄ / › folds. */
+  openFolder?: (id: string | null) => void;
   dayName: string;
   headAttrs: HTMLAttributes<HTMLHeadingElement> & Record<`data-${string}`, string | undefined>;
   sectionRef: RefObject<HTMLElement | null>;
@@ -84,6 +86,7 @@ export function TodayInlineBlock({
   tail,
   children,
   v4,
+  openFolder,
   dayName,
   headAttrs,
   sectionRef,
@@ -162,6 +165,33 @@ export function TodayInlineBlock({
     folders: allFolders,
   });
   const hasAnyFolder = planned.namedFolders.length > 0 || doneItems.some(d => d.folderTitle !== null);
+
+  // 오늘 폴더 머리 v2 (12/8, mockup today-folder-head-v2, replaces 12/5's fold-only head): the name goes to that folder's page
+  // (폴더 탭, as 다른 날 화면's '폴더 열기'); the ⌄ / › at the right end folds (44px to press). '폴더 없음' works the same and
+  // opens the '폴더 없음' page, its words one tone lighter. `key` is the folder id (UNFILED_FOLD_KEY for 폴더 없음).
+  const folderHead = (key: string, title: string, closed: boolean, count: number, small?: ReactNode) => {
+    const unfiled = key === UNFILED_FOLD_KEY;
+    const nameClass = v4css.s2 + ' ' + v4css.ghGo + (unfiled ? ' ' + v4css.ghNone : '');
+    const words = (
+      <>
+        <span className={v4css.ghName}>{title}</span>
+        {closed && count > 0 && <span className={v4css.n} data-v4-group-count="">{count}</span>}
+        {small}
+      </>
+    );
+    return (
+      <>
+        {openFolder ? (
+          <button type="button" className={nameClass} data-v4-folder-go={key}
+            aria-label={title + (unfiled ? ' 화면으로 가기' : ' 폴더로 가기')} onClick={() => openFolder(unfiled ? null : key)}>{words}</button>
+        ) : <span className={nameClass}>{words}</span>}
+        <button type="button" className={v4css.s2 + ' ' + v4css.ghFold} aria-expanded={!closed} data-v4-folder-fold={key}
+          aria-label={title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, key))}>
+          <span className={v4css.chev} aria-hidden="true">{closed ? '›' : '⌄'}</span>
+        </button>
+      </>
+    );
+  };
 
   const renderMixedGroup = (items: readonly TodayGroupItem<ProjectedRepeat>[], folderId: string | null, blank: boolean) => {
     const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
@@ -295,16 +325,8 @@ export function TodayInlineBlock({
         <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-group=""
           data-v4-folder-folded={closed ? '' : undefined} data-v14-today-folded={v14Folded ? '' : undefined}>
           <div className={styles.groupHead} data-tu-folder-target={folder.id}>
-            <h3>
-              {v4 ? (
-                <button type="button" className={v4css.s2} aria-expanded={!closed} data-v4-folder-fold={folder.id}
-                  aria-label={folder.title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, folder.id))}>
-                  <span>{folder.title}</span>
-                  {closed && openCount > 0 && <span className={v4css.n} data-v4-group-count="">{openCount}</span>}
-                  {flowSmall}
-                  <span className={v4css.chev} aria-hidden="true">{closed ? '›' : '⌄'}</span>
-                </button>
-              ) : <>{folder.title}{flowSmall}</>}
+            <h3 className={v4 ? v4css.gh : undefined}>
+              {v4 ? folderHead(folder.id, folder.title, closed, openCount, flowSmall) : <>{folder.title}{flowSmall}</>}
             </h3>
           </div>
           {body}
@@ -323,15 +345,8 @@ export function TodayInlineBlock({
           >
             {planned.showUnfiledHead && (
               <div className={styles.groupHead} data-v4-group-head="">
-                <h3 data-v4-unfiled-head="">
-                  {v4 ? (
-                    <button type="button" className={v4css.s2} aria-expanded={!unfiledClosed} data-v4-folder-fold={UNFILED_FOLD_KEY}
-                      aria-label={'폴더 없음' + (unfiledClosed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, UNFILED_FOLD_KEY))}>
-                      <span>폴더 없음</span>
-                      {unfiledClosed && <span className={v4css.n} data-v4-group-count="">{planned.unfiled.items.length}</span>}
-                      <span className={v4css.chev} aria-hidden="true">{unfiledClosed ? '›' : '⌄'}</span>
-                    </button>
-                  ) : '폴더 없음'}
+                <h3 data-v4-unfiled-head="" className={v4 ? v4css.gh : undefined}>
+                  {v4 ? folderHead(UNFILED_FOLD_KEY, '폴더 없음', unfiledClosed, planned.unfiled.items.length) : '폴더 없음'}
                 </h3>
               </div>
             )}

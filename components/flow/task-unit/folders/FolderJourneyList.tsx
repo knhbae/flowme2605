@@ -18,6 +18,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyParts';
 import { FolderDropSheet, useFolderDrag } from './FolderDrag';
+import { unfiledOpenCount } from './unfiled-plan';
 import { manualFolderOrder } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import s from './FolderJourney.module.css';
 
@@ -76,6 +77,8 @@ export function FolderJourneyList({
   onOpenFlowHub,
   onOpenUndated,
   undatedSelected = false,
+  onOpenUnfiled,
+  unfiledSelected = false,
   side,
 }: {
   store: TuStore;
@@ -95,6 +98,9 @@ export function FolderJourneyList({
   onOpenFlowHub?: () => void;
   onOpenUndated?: () => void;
   undatedSelected?: boolean;
+  /** 오늘 폴더 머리 v2 (12/8): the '폴더 없음 N' row (open tasks in no folder) opens the '폴더 없음' page. */
+  onOpenUnfiled?: () => void;
+  unfiledSelected?: boolean;
   /** PC (1200px+): a right column, e.g. 밀린 일 by Flow. */
   side?: ReactNode;
 }) {
@@ -152,6 +158,7 @@ export function FolderJourneyList({
 
   const runs = useMemo(() => new Map((imports ?? []).filter(r => !r.undone).map(r => [r.folderId, r])), [imports]);
   const undatedCount = useMemo(() => countOpenUndated(tasks, folders), [tasks, folders]);
+  const unfiledCount = useMemo(() => unfiledOpenCount(tasks, folders), [tasks, folders]);
   const mine = active.filter(card => !card.imported);
   const following = active.filter(card => card.imported);
   const shownMine = allFolders ? mine : mine.slice(0, FOLDER_FIRST_ROWS);
@@ -252,6 +259,17 @@ export function FolderJourneyList({
         <button type="button" className={s.moreFolders} data-journey-more-folders="" onClick={() => setAllFolders(true)}>
           폴더 {mine.length - FOLDER_FIRST_ROWS}개 더 보기 ›
         </button>
+      )}
+      {/* 오늘 폴더 머리 v2 (시안 ⑤): '폴더 없음 N' at the end of 내 폴더 — no rename, colour or ⋯; gone at 0. */}
+      {unfiledCount > 0 && onOpenUnfiled && (
+        <button
+          type="button"
+          className={s.unfiledRow}
+          aria-label={'폴더 없음 ' + unfiledCount + '개'}
+          aria-current={unfiledSelected ? 'true' : undefined}
+          data-journey-unfiled={unfiledCount}
+          onClick={onOpenUnfiled}
+        ><b>폴더 없음</b><span className={s.unfiledN}>{unfiledCount}</span></button>
       )}
 
       <div className={s.sec} data-journey-flow-section="">

@@ -1106,3 +1106,19 @@
 /* next14c 2차 A: 보내는 중/대기 완료 줄의 작은 대기 표시 (체크·취소선 유지, 다시 눌러 취소 가능). */
 .donePending { display: inline-flex; align-items: center; gap: 5px; margin-top: -2px; padding-bottom: 4px; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
 .donePendingDot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--v4-ink3); box-sizing: border-box; }
+
+/* ---------- 오늘 폴더 머리 v2 (12/8, today-folder-head-v2): 이름 = 그 폴더 화면으로 가기, 오른쪽 끝 ⌄ / › = 접기 · 펴기
+   (60px, 누르는 곳은 .s2 그대로 44px). 그 사이는 누르지 않는 빈칸. '폴더 없음'도 같고 글자만 한 단계 옅게 (ink3).
+   12/5 .s2의 크기 · 글자 값은 그대로 두고, 머리를 둘로 나누는 규칙과 '폴더 없음' 화면 규칙만 더함. ---------- */
+.root .section :global(section[data-v4-group]) h3.gh { display: flex; align-items: stretch; }
+.root .section :global(section[data-v4-group]) .gh > .ghGo { flex: 0 1 auto; width: auto; min-width: 56px; padding-inline-end: 12px; }
+.root .section :global(section[data-v4-group]) .gh > .ghFold { flex: none; width: 60px; margin-inline-start: auto; justify-content: flex-end; }
+.root .section :global(section[data-v4-group]) .gh > .ghNone { color: var(--v4-ink3); }
+.ghName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* '폴더 없음' 화면 (시안 ③): 제목 22/30 800 ink2, 부제 13/19 ink3, 구역 머리는 1 구역(.s1), 날짜 머리는 다가오는 일의 날짜처럼 14/20 700. */
+.ufPage { padding-bottom: 24px; }
+.ufTitle { margin: 0; padding: 8px 16px 6px; font-size: 1.375rem; line-height: 1.875rem; font-weight: 800; color: var(--v4-ink2); }
+.ufSub { margin: -4px 16px 6px; font-size: 0.8125rem; line-height: 1.1875rem; color: var(--v4-ink3); }
+.ufEmpty { margin: 0; padding: 40px 24px; text-align: center; font-size: 0.9375rem; line-height: 1.375rem; color: var(--v4-ink3); }
+.root .ufPage .s1.ufFirst { margin-top: 0; border-block-start: 0; }
+.ufDate { margin: 0; padding: 14px 16px 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 700; color: var(--v4-ink); }

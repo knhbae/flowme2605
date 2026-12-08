@@ -271,7 +271,7 @@ test('the workspace step order: 고르기, 자세히, 오늘 안의 화면, 폴�
   assert.ok(src.includes('{preview && <BackGuard step={backStep}/>}'));
   const body = src.slice(src.indexOf('const backStep=()=>{'), src.indexOf('return true;\n  };', src.indexOf('const backStep=()=>{')));
   const marks = ['actions.selecting||actions.picking', 'activeDetail && (!wide||sideNow===\'detail\')', 'else if(panel)setPanel(null)',
-    'else if(dayScreen)', 'else if(past)setPast(false)', "tab==='folders'&&(folderId||noDate)",
+    'else if(dayScreen)', 'else if(past)setPast(false)', "tab==='folders'&&(folderId||noDate||unfiled)",
     "tab!=='today'||ttDay||v4Past||anchor!==today||viewDay!==today){navigate('today')", 'else return false;'];
   let last = -1;
   for (const m of marks) { const i = body.indexOf(m); assert.ok(i > last, 'order: ' + m); last = i; }
