@@ -80,6 +80,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     demand(r.kind!=='import.undo','gone');
     const i=s.imports.find(i=>i.id===r.importId);
     demand(i,'not-found');demand(i.seq===r.base,'stale');
+    p.read=r.base;
     if(r.kind==='import.again'){
       const flow=i.flow_ref.flow;
       demand(s.repeatableFlows.includes(flow.flowId),'not-found');

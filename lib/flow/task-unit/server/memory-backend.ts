@@ -21,6 +21,7 @@ import '../model/ongoing';
 import { activeRuleCount, seriesPast } from '../model/anchor-series-ops';
 import type { TuRepeat } from '../model/stage3';
 import { flowTaskBatch, holdsRecord, seoulDay, stopInstead, taskTree, type RecordRow } from '../repeat/stop-day';
+import { unseenRecord, type UnseenRows } from './unseen-record';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -98,23 +99,30 @@ function seriesCutsToday(a:Account,ops:readonly TuServerOp[],now:number):boolean
  */
 const treeHolds=(a:Account,id:string)=>holdsRecord(taskTree(id,a.tasks.values()),[...a.records.values(),...a.s3.values()] as RecordRow[],'task');
 /**
- * r5 rule A (Codex r4; SQL tu_apply_internal_v1, 20261208150000, one statement there too): one who deletes deletes only the
- * records they saw. Anywhere a delete reaches (the roots and every task under them now, at any depth, through a task already
- * in the trash too: taskTree, as far as 휴지통 비우기 reaches), something another device wrote after the read the delete was
- * sent from: a record note, time block or day record, or a task made or changed there (a mark on its fields). Read by every
- * delete a user sends (keptByRecords): it is kept whole (kept-other).
+ * r5 rule A (Codex r4), r6 (Codex r5): one who deletes deletes only the records they saw, read by one judgment on every
+ * path that deletes a task (unseenRecord; SQL the one unseen statement, 20261208150000): a delete a user sends
+ * (keptByRecords: kept whole, kept-other), a Flow plan's 빼기 (commitFlow) and 휴지통 비우기 (purgeExpired: what an older
+ * server trashed so comes back). What the account holds for it: tasks, day records, record notes and time blocks, receipts.
  */
-function unseenRecord(a:Account,roots:Iterable<string>,read:number,device:string):boolean{
-  const ids=new Set<string>();
-  for(const root of roots)for(const id of taskTree(root,a.tasks.values()))ids.add(id);
-  const after=(r:{seq:number;device_id:string|null;deleted_at:string|null})=>!r.deleted_at&&r.seq>read&&r.device_id!==device;
-  for(const id of ids)if(Object.values(a.tasks.get(id)?.groups??{}).some(m=>!!m&&m.s>read&&m.d!==device))return true;
-  for(const r of a.records.values())if(ids.has(r.task_id)&&after(r))return true;
-  for(const [k,r] of a.s3)if(k.startsWith('timeBlock:')||k.startsWith('recordNote:')){
-    const x=r as {target_type:string;target_id:string;seq:number;device_id:string|null;deleted_at:string|null};
-    if(x.target_type==='task'&&ids.has(x.target_id)&&after(x))return true;
+function accountRows(a:Account):UnseenRows{
+  return {tasks:a.tasks.values(),dayRecords:a.records.values(),records:[...a.s3].flatMap(([k,r])=>k.startsWith('timeBlock:')||k.startsWith('recordNote:')?[r]:[]),
+    receipts:[...a.ops.values()].map(r=>({seq:r.seq,device:r.device??null,entity:r.entity,result:r.answer.result,payload:r.payload}))};
+}
+/**
+ * r6 (Codex r5): the read and device of the delete that put a task in the trash, from its receipt: 할 일 지우기 and the
+ * folder's '할 일도 같이 지우기' (its batch; the read it was sent from), 충돌 사본 되돌리기 (the copy's resolve, undone by
+ * the reopen whose op id is the copy's batch; the resolve's read). None for any other trash (a Flow write's has no read).
+ */
+function deleteReads(a:Account,t:TuTask):{read:number;device:string|null}[]{
+  if(!t.delete_batch)return [];
+  const out:{read:number;device:string|null}[]=[];
+  for(const r of a.ops.values())if(r.answer.result==='applied'){
+    if(r.resolutionEffect?.copyId===t.id&&r.undoneBy===t.delete_batch){out.push({read:r.resolutionEffect.seq,device:r.device??null});continue;}
+    if(!r.payload.includes(t.delete_batch))continue;
+    const op=JSON.parse(r.payload) as {kind?:string;deleteBatch?:string;base?:number};
+    if((op.kind==='task.delete'||op.kind==='folder.delete')&&op.deleteBatch===t.delete_batch&&typeof op.base==='number')out.push({read:op.base,device:r.device??null});
   }
-  return false;
+  return out;
 }
 /**
  * r5 rule B: the folder a task stands in, read from it or the first task above it with one (a sub-task has none of its own),
@@ -155,8 +163,11 @@ function purgeExpired(a:Account,now:number,mark:{t:number;d:string}){
   }
   // r3 (Codex r2 P0), r4 (Codex r3; SQL the same place): the same for a task a Flow plan sent to the trash (flow-omit-,
   // flow-promote-) while its tree held a record (an older server did so): it comes back live, the same id, out of a folder
-  // that is not live, each with its own seq.
-  const keptTasks=[...a.tasks.values()].filter(t=>expired(t)&&flowTaskBatch(t.delete_batch)&&treeHolds(a,t.id))
+  // that is not live, each with its own seq. r6 (Codex r5): and for one a delete sent to the trash past what another device
+  // wrote in its tree after the delete's read (rule A's judgment, unseenRecord, read from the delete's receipt: deleteReads),
+  // as an older server's delete did.
+  const keptTasks=[...a.tasks.values()].filter(t=>expired(t)&&(flowTaskBatch(t.delete_batch)&&treeHolds(a,t.id)
+    ||deleteReads(a,t).some(d=>unseenRecord(accountRows(a),[t.id],d.read,d.device))))
     .sort((x,y)=>textOrder(x.id,y.id));
   for(const t of keptTasks){
     const folder=t.folder_id&&a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
@@ -219,9 +230,9 @@ function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:strin
   // r5 rule A (Codex r4): every delete a user sends reads one judgment (unseenRecord) wherever it reaches, from the read it
   // was sent from: 할 일 지우기 (its base), 폴더의 '할 일도 같이 지우기' (its base; the folder's live tasks) and 충돌 사본
   // 되돌리기 (the resolve that made the copy).
-  if(op.kind==='task.delete')return unseenRecord(a,[op.id],op.base,deviceId);
-  if(op.kind==='folder.delete')return op.withTasks&&unseenRecord(a,[...a.tasks.values()].filter(t=>!t.deleted_at&&t.folder_id===op.id).map(t=>t.id),op.base,deviceId);
-  if(op.kind==='conflict.reopen'){const made=a.ops.get(op.undoOf)?.resolutionEffect;return !!made?.copyId&&unseenRecord(a,[made.copyId],made.seq,deviceId);}
+  if(op.kind==='task.delete')return unseenRecord(accountRows(a),[op.id],op.base,deviceId);
+  if(op.kind==='folder.delete')return op.withTasks&&unseenRecord(accountRows(a),[...a.tasks.values()].filter(t=>!t.deleted_at&&t.folder_id===op.id).map(t=>t.id),op.base,deviceId);
+  if(op.kind==='conflict.reopen'){const made=a.ops.get(op.undoOf)?.resolutionEffect;return !!made?.copyId&&unseenRecord(accountRows(a),[made.copyId],made.seq,deviceId);}
   if(op.kind!=='stage3.undo')return false;
   return !!a.ops.get(op.undoOf)?.s3Effect?.entries.some(e=>e.kind==='repeat'&&(!e.before||!!(e.before as {deleted_at?:string|null}).deleted_at)
     &&repeatHasRecords(a,e.key));
@@ -394,8 +405,10 @@ export class TuMemoryBackend {
     draft.flowImports=upsert(a.flowImports,p.rows.imports);
     // r3 P0 (Codex r2), r4 (Codex r3; SQL tu_flow_publish_v1/v2): a plan that sends a live task to the trash (빼기 or its
     // step made a repeat again, planned from a read without recordHolders) keeps it live, same id, while its tree holds a
-    // record.
-    const keep=(r:TuTask)=>!!r.deleted_at&&flowTaskBatch(r.delete_batch)&&a.tasks.get(r.id)?.deleted_at===null&&treeHolds(a,r.id);
+    // record. r6 (Codex r5): or while rule A's judgment (unseenRecord) finds something written in its tree after the read the
+    // request was sent from (p.read, the import row's seq when the 기준 날 choice opened) by any writer but the Flow.
+    const keep=(r:TuTask)=>!!r.deleted_at&&flowTaskBatch(r.delete_batch)&&a.tasks.get(r.id)?.deleted_at===null
+      &&(treeHolds(a,r.id)||p.read!==undefined&&unseenRecord(accountRows(a),[r.id],p.read,'flow'));
     for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),keep(r)?{...r,deleted_at:null,delete_batch:null}:r));
     for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);

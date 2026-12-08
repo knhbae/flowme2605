@@ -75,7 +75,9 @@ export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];v
 export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>&{
   /** 날짜 미정 일정 보관: series an import keeps (tu_flow_publish_v2 data_rows.anchorSeries, 20261207130000). */
   anchorSeries?:import('../model/anchor-series').TuAnchorSeries[]};
-export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null};
+export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null;
+  /** r6 (Codex r5): an import request's read (its base, the import row's seq): 빼기 keeps what was written after it (rule A). */
+  read?:number};
 export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]};}
 /** A version as a draft: plain, or with the v1.4 keys when its steps or ext hold them (FlowDraftV14). Typed as the plain
  *  draft for the screens that list drafts; nothing in F3 opens an editor on a v1.4 one. */

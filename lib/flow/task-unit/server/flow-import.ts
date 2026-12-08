@@ -14,6 +14,7 @@ import {SERIES_LIMIT} from '../model/anchor-series';
 import {activeRuleCount} from '../model/anchor-series-ops';
 import {holdsRecord,seoulDay,stopFrom,taskTree,type RecordTarget} from '../repeat/stop-day';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
+import {unseenRecord} from './unseen-record';
 
 /** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
  *  series op and the SQL count them (deleted rows left out); past SERIES_LIMIT the import or restore is refused. */
@@ -259,6 +260,10 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     // r4 (Codex r3 P0): a task's trash reaches it and every task under it as the parent links are now (repeat/stop-day
     // taskTree; 휴지통 비우기 takes them all), never as the import wrote them down; its records are read over the same tasks.
     const tree=(id:string)=>taskTree(id,s.tasks),treeHeld=(id:string)=>heldBy(tree(id),'task');
+    // r6 (Codex r5): rule A's one judgment (unseenRecord) too: something written in the tree after the read the request was
+    // sent from (p.read, the import row's seq when the 기준 날 choice opened) by any writer but the Flow, a mark on a task's
+    // memo or a task made under it included. The write (commitFlow, tu_flow_publish_v1/v2) reads it again with all it holds.
+    const unseen=(id:string)=>p.read!==undefined&&unseenRecord({tasks:s.tasks,dayRecords:s.dayRecords},[id],p.read,'flow');
     for(const m of [...i.items]){
       if(m.parentId)continue;
       const step=steps.get(m.stepId);if(!step)continue;
@@ -270,8 +275,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         if(pick.action==='omit'){
           // r4 P0-1 (Codex r3): 빼기 takes the step out of the plan, never a record. It reaches the step's task and the tasks
           // under it now (one taken out of it, 따로 떼어 내기, is not); each goes to the trash only while nothing in its own
-          // tree holds a record, and stays in the folder otherwise.
-          for(const id of tree(task.id)){const t=tasks.get(id);if(t&&!t.deleted_at&&!treeHeld(id))writeTask(t,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});}
+          // tree holds a record, and stays in the folder otherwise. r6: nor while its tree holds what was written after the read.
+          for(const id of tree(task.id)){const t=tasks.get(id);if(t&&!t.deleted_at&&!treeHeld(id)&&!unseen(id))writeTask(t,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});}
           i.items=i.items.filter(c=>c.id!==task.id&&c.parentId!==task.id);
         }else{
           writeTask(task,{status:'done',percent:100,done_on:date,do_unit:'day',do_date:date,do_time:null,first_date:date,

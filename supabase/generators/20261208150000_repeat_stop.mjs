@@ -11,6 +11,9 @@
 // the same id; 휴지통 비우기 brings one back), and an 이정표 move never cuts a round of today a record is on.
 // r5 (Codex r4 closure): one who deletes deletes only the records they saw (unseen below), and 휴지통 비우기 never takes a
 // live task (folderAbove below); both in tu_apply_internal_v1, so no other body changes.
+// r6 (Codex r5 closure): rule A on every path that deletes a task through the one unseen statement, seen read from what
+// changed after the read (the op receipts too), not from who wrote a row last: a delete a user sends, a Flow plan's 빼기
+// (tu_flow_publish_v1/v2) and 휴지통 비우기, which brings back what an older server's delete trashed so.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -90,7 +93,12 @@ const flowBatch = col => `(${FLOW_BATCHES.map(b => `${col} like '${b}%'`).join('
 // task under them now, at any depth, through a task already in the trash too: as far as 휴지통 비우기 reaches), something
 // another device wrote after the read the delete was sent from: a record note, time block or day record, or a task made or
 // changed there (a mark on its fields). One statement, read by every delete a user sends; the app's unseenRecord
-// (server/memory-backend.ts). A writer with no device on it counts (IS DISTINCT FROM, as the app's !==).
+// (server/unseen-record.ts). A writer with no device on it counts (IS DISTINCT FROM, as the app's !==).
+// r6 (Codex r5): seen is read from what changed after the read, not from who wrote a row last: an op another device sent
+// after the read that wrote there (its receipt in tu_ops_v1: on a task of the tree, or a time block put on one) counts too, so
+// a row the deleting device took over later (a timer start on another device's minutes) still holds what it had not read.
+// Every path that deletes a task reads this one statement: a delete a user sends, a Flow plan's 빼기 (tu_flow_publish_v1/v2,
+// the request's read, every writer but the Flow) and 휴지통 비우기 (an older server's delete, read from its receipt).
 const unseen = (roots, read, device, pad) => `exists(with recursive tree(id) as (${roots}
 ${pad}    union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
 ${pad}  select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g
@@ -100,7 +108,9 @@ ${pad}      and o.seq>${read} and o.device_id is distinct from ${device})
 ${pad}    or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null
 ${pad}      and n.seq>${read} and n.device_id is distinct from ${device})
 ${pad}    or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
-${pad}      and k.seq>${read} and k.device_id is distinct from ${device}))`;
+${pad}      and k.seq>${read} and k.device_id is distinct from ${device})
+${pad}    or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>${read} and rc.device_id is distinct from ${device}
+${pad}      and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))`;
 // r5 rule B: the folder a task stands in, read from it or the first task above it with one (a sub-task has none of its own),
 // while that folder is live; else null. The app's liveFolderAbove (server/memory-backend.ts).
 const folderAbove = (id, pad) => `(select case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=top.folder_id and f.deleted_at is null) then top.folder_id end
@@ -150,9 +160,17 @@ const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op
             -- r3 (Codex r2 P0), r4 (Codex r3): the same for a task a Flow plan sent to the trash (${FLOW_BATCHES.join(', ')})
             -- while its tree (it and every task under it now, at any depth: as far as the purge reaches) held a record (an
             -- older server did so): it comes back live, the same id, out of a folder that is not live, each with its own seq.
+            -- r6 (Codex r5): and one a delete sent to the trash past what another device wrote in its tree after the delete's
+            -- read, as an older server's delete did (rule A's one statement, read from the delete's receipt: 할 일 지우기 and the
+            -- folder's '할 일도 같이 지우기' by its batch, with the read it was sent from; 충돌 사본 되돌리기 by the copy's
+            -- resolve, undone by the reopen whose op id is the copy's batch, with the resolve's read).
             for kept in select t.id from flowme_private.tu_tasks_v1 t
-                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and ${flowBatch('t.delete_batch')}
-                  and ${treeHolds('t.id', '                  ')}
+                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days'
+                  and (${flowBatch('t.delete_batch')} and ${treeHolds('t.id', '                    ')}
+                    or exists(select 1 from flowme_private.tu_ops_v1 d where d.owner_id=actor and d.result='applied'
+                      and (d.kind in ('task.delete','folder.delete') and d.payload->>'deleteBatch'=t.delete_batch
+                        or d.kind='conflict.resolve' and d.effect->>'undone_by'=t.delete_batch and d.effect->>'copyId'=t.id)
+                      and ${unseen('select t.id', `(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint`, 'd.device_id', '                      ')}))
                 order by t.id collate pg_catalog."C" loop
               current_seq := current_seq + 1;
               update flowme_private.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,updated_at=pg_catalog.now(),
@@ -334,6 +352,9 @@ const PUBLISH_TASK_KEEP = ` -- 20261208150000 r3 (Codex r2 P0), r4 (Codex r3): o
  -- to the trash (${FLOW_BATCHES.join(', ')}: 빼기, or its step made a repeat again; planned from a read without
  -- recordHolders) keeps it live, the same id, while its tree (it and every task under it now, at any depth) holds a record
  -- (a live day record, record note or time block). Mirrors commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+ -- r6 (Codex r5): or while rule A's one statement finds something written in its tree after the read the request was sent
+ -- from (the plan's read: the import row's seq when the 기준 날 choice opened) by any writer but the Flow, a mark on a
+ -- task's memo or a task made under it included.
  if jsonb_typeof(data_rows->'tasks')='array' then
   data_rows:=jsonb_set(data_rows,'{tasks}',(select coalesce(jsonb_agg(case when held.id is null then x.v
     else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb end order by x.n),'[]'::jsonb)
@@ -341,7 +362,8 @@ const PUBLISH_TASK_KEEP = ` -- 20261208150000 r3 (Codex r2 P0), r4 (Codex r3): o
    left join lateral (select x.v->>'id' as id
      where x.v->>'deleted_at' is not null and ${flowBatch(`x.v->>'delete_batch'`)}
        and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
-       and ${treeHolds(`x.v->>'id'`, '       ')}) held on true));
+       and (${treeHolds(`x.v->>'id'`, '         ')}
+         or p->>'read' is not null and ${unseen(`select x.v->>'id'`, `(p->>'read')::bigint`, `'flow'`, '         ')})) held on true));
  end if;
 `;
 const publish = ['tu_flow_publish_v1', 'tu_flow_publish_v2'].map(name => {
@@ -460,6 +482,16 @@ const migration = `-- 반복 지울지 멈출지 (12/8): the server decides a re
 --    12. B. 휴지통 비우기 never takes a live task: before the purge runs, a live task under a task it takes comes off it,
 --        into the folder it stood in (while live), each with its own seq. A task.put under a task in the trash goes in at
 --        the top, in that folder (the receipt keeps the op as sent); a task.set parent onto one is refused (parent-missing).
+-- r6 (Codex r5): rule A on every path that deletes a task, through the one statement of 11.
+--    13. Seen is read from what changed after the read, not from who wrote a row last: an op another device sent after the
+--        read that wrote in the tree (its receipt in tu_ops_v1) counts too, so a row the deleting device took over later (a
+--        timer start on another device's minutes) still holds what it had not read.
+--    14. tu_flow_publish_v1 / v2: a plan row 8 would write to the trash stays live, the same id, also while that statement
+--        finds something written in its tree after the plan's read (the import row's seq the request was sent from) by any
+--        writer but the Flow (a mark on a task's memo, a task made under it).
+--    15. tu_apply_internal_v1, 휴지통 비우기: a task a delete sent to the trash past what another device wrote in its tree
+--        after the delete's read (an older server's 할 일 지우기, '할 일도 같이 지우기' or 사본 되돌리기; read from its receipt)
+--        comes back live as in 9.
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).
