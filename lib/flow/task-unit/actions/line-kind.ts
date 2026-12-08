@@ -121,13 +121,14 @@ export type SubLineWhen = Omit<TuWhen, 'do_time'> & { do_time?: string | null };
 /**
  * 12/4 rule A: the 날짜 panel of a 하위 line. Another day keeps it under its task with that day as its own (the same own-date
  * move as a drag, commands transferTasks); null ('위 할 일과 같이') takes its own date away, so it follows. G3 (12/8 d5): a day
- * alone keeps its time, as a task's day move does; a time given with the day is that time (null takes it away). On its
- * task's day with no time of its own it follows its task (keptUnder).
+ * alone keeps its time, as a task's day move does; a time given with the day is that time (null takes it away). Moved
+ * onto its task's day with no time of its own it follows its task (keptUnder); E116: a time taken away on its own day
+ * keeps that day (commands ownDayMove), and only null ('위 할 일과 같이') lets it follow.
  */
 export function subLineDateOps(data: Data, row: TuTask, when: SubLineWhen | null, today = localToday()): TuOp[] {
   if (!row.parent_id) return [];
-  // The time it has already ('09:00' is the stored '09:00:00') is no change.
-  const time = when?.do_time === undefined || when.do_time?.slice(0, 5) === row.do_time?.slice(0, 5) ? undefined : when.do_time;
+  // The time it has already ('09:00' is the stored '09:00:00') is no change. A null stays a time taken away (E116).
+  const time = when?.do_time === undefined || (when.do_time !== null && when.do_time.slice(0, 5) === row.do_time?.slice(0, 5)) ? undefined : when.do_time;
   const day: SubLineWhen = when ? { do_unit: when.do_unit, do_date: when.do_date, ...(time !== undefined ? { do_time: time } : {}) }
     : { do_unit: 'none', do_date: null };
   return transferTasks(data, [row.id], { when: day }, 'move', today);
