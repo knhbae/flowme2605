@@ -63,9 +63,9 @@ test('two devices: B writes a memo after A opened 반복 지우기; the server s
     await a.commitOps([putRepeat(walk, '걷기')]);
     await a.commitOps([putRepeat(plain, '물 마시기')]);
     await drain(a); await drain(b);
-    // A opens the confirmation: it reads no record, so the line is the one it always had.
+    // A opens the confirmation: it reads no record, so the line says the repeat goes to the trash (r2 P2-2).
     assert.deepEqual(held(a, walk), NO_RECORDS);
-    assert.equal(repeatEndLine('delete', held(a, walk), TODAY, TODAY), '지난 회차의 기록은 남습니다.');
+    assert.equal(repeatEndLine('delete', held(a, walk), TODAY, TODAY), '반복을 휴지통으로 보내요.');
     // B writes a memo of its own on a past round (no round row that day) while A's sheet is open.
     await b.commitOps([note(walk, '2026-12-05', '발목 조심')]);
     await drain(b);

@@ -77,7 +77,10 @@ export function anchorSeriesDecision(op: TuSeriesOp, mark: TuMark, stamp: string
   }
   if (r.projection_id) { const p = ctx.getS3?.('repeat', r.projection_id); if (!p || p.deleted_at) return { result: 'rejected', reason: 'missing' }; }
   const dropped = prior?.projection_id && prior.projection_id !== r.projection_id ? ctx.getS3?.('repeat', prior.projection_id) : undefined;
-  if (dropped?.deleted_at && ctx.hasRepeatRecords?.(dropped.id)) return { result: 'rejected', reason: 'exists' };
+  // r2 P1-1 (Codex FIX 9; SQL tu_anchor_series_op_v1): the repeat a move lets go of keeps its records only live and in the
+  // series' past list (anchor-series-rule reproject). A writer that had not read one of them (deleted it, or left it out of
+  // the list) is refused whole; its device reads the records and places it again (held, then 다시 시도).
+  if (dropped && ctx.hasRepeatRecords?.(dropped.id) && (dropped.deleted_at || !seriesPast(r).includes(dropped.id))) return { result: 'rejected', reason: 'exists' };
   // Codex r1 FIX 7: placed again with the rounds done or skipped the writer counted (ext.done); another device's since → 'exists'.
   if (prior && prior.projection_id !== r.projection_id && typeof r.ext.done === 'number' && ctx.seriesDone &&
     ctx.seriesDone([...new Set([...seriesPast(r), ...(prior.projection_id ? [prior.projection_id] : [])])]) !== r.ext.done) return { result: 'rejected', reason: 'exists' };

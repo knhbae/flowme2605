@@ -11,19 +11,19 @@ begin
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','5822ead5975edf3ebd6db5a58ff106ad'),
       ('tu_backup_document_v1()','9c9a0dd1fae9db38acb3f063e2a695dc'),
       ('tu_backup_v1()','a4d3d84c0734084b7fa613c372de6253'),
-      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6'),
+      ('tu_flow_publish_v1(text,text)','92cf1274de19c7281404350dfe935431'),
       ('tu_flow_read_v1(text,text,text)','fa9c54001ed84d601da0a6d818568b5e'),
       ('tu_anchor_series_guard_v1()','17d640bbc46c5e1f4a8823c1bcb69e8a'),
-      ('tu_anchor_series_op_v1(jsonb,jsonb)','86a0d5956d8beb0a868250c433cd27d9'),
+      ('tu_anchor_series_op_v1(jsonb,jsonb)','059e7b3f44f7f4619841100b44032ed9'),
       ('tu_operation_internal_v2(jsonb,jsonb)','b4a3b6efce159b007ae2c66178e773f4'),
       ('tu_page_internal_v2(bigint,bigint,integer,boolean)','cb64ad2763a201d3b2f8ba7824e54f60'),
       ('tu_pull_v2(bigint,integer)','e2a802e19aee451b12a6b5f703aa8e11'),
       ('tu_backup_document_v2()','a6f5302911f1dbdfbd33b648da08ed01'),
       ('tu_backup_v2()','986a2808cd9124228b91f440e0673b3a'),
-      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b'),
+      ('tu_flow_publish_v2(text,text)','891f8989068d53afdfb80235483bd6fc'),
       ('tu_flow_read_v2(text,text,text)','31633932820d8286d55fa4e1dd5b0689'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda'),
-      ('tu_apply_internal_v1(text,text,boolean)','4cfc5d894425f4fc3549bb946f71c496'),
+      ('tu_apply_internal_v1(text,text,boolean)','c551d97529f3b0ee9480d0cd2dc7b6bf'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64'),
@@ -129,8 +129,10 @@ select count(*) filter (where kind='repeat.delete' and effect ? 'stopped') as st
        count(*) filter (where kind='repeat.delete' and result='applied' and not (effect ? 'stopped')) as trashed_deletes,
        count(*) filter (where kind='stage3.undo' and result='kept-other') as undo_kept
   from flowme_private.tu_ops_v1 where server_at > now() - interval '7 days';
--- Repeats in the trash that hold a record (from before this step): 휴지통 비우기 still takes them 30 days after their delete.
+-- Repeats in the trash that hold a record (the same three records; from before this step): 휴지통 비우기 brings each back
+-- stopped when it reaches it, 30 days after its delete.
 select count(*) as trashed_with_records from flowme_private.tu_repeats_v1 r
   where r.deleted_at is not null and (exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=r.owner_id and o.repeat_id=r.id and o.deleted_at is null)
-    or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=r.owner_id and n.target_type='repeat' and n.target_id=r.id and n.deleted_at is null));
+    or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=r.owner_id and n.target_type='repeat' and n.target_id=r.id and n.deleted_at is null)
+    or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=r.owner_id and k.target_type='repeat' and k.target_id=r.id and k.deleted_at is null));
 rollback;

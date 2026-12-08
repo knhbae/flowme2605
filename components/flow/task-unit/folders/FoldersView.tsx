@@ -168,9 +168,10 @@ export function FolderDateListShell({ title, onBack, children }: {
 }
 type DeleteCount={tasks:number;repeats:number;stopping:number};
 /** r5c (Codex r5b browser P1 1): what 폴더 지우기 takes: its tasks, its running repeats, and how many of those only stop (a record). */
-export function folderDeleteCount(store:Pick<TuStore,'getRepeats'|'getOccurrences'|'getRecordNotes'>,folderId:string,tasks:number,day:string):DeleteCount{
+export function folderDeleteCount(store:Pick<TuStore,'getRepeats'|'getOccurrences'|'getRecordNotes'|'getTimeBlocks'>,folderId:string,tasks:number,day:string):DeleteCount{
   const repeats=store.getRepeats().filter(r=>r.folder_id===folderId && !r.deleted_at && !r.stopped_on),notes=store.getRecordNotes?.()??[];
-  return {tasks,repeats:repeats.length,stopping:repeats.filter(r=>repeatStopDay(r,store.getOccurrences(),notes,day)).length};
+  // r2 P2-1: a time block is a record too (repeat/stop-day holdsRecord).
+  return {tasks,repeats:repeats.length,stopping:repeats.filter(r=>repeatStopDay(r,store.getOccurrences(),notes,day,store.getTimeBlocks?.()??[])).length};
 }
 /** 폴더 지우기 when the folder holds tasks or repeats. 부품 규칙 시트: the shell holds it (focus, Tab inside, Esc and a swipe cancel). */
 export function DeleteChoice({remove,cancel,count}:{remove:(withTasks:boolean)=>void;cancel:()=>void;count:DeleteCount}) {

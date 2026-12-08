@@ -136,7 +136,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
       <button type="button" disabled={busy} onClick={close}>취소</button>{error && <p role="alert">{error}</p>}
     </div></RepeatDialog>}
     {(edit==='stop'||edit==='delete') && <RepeatDialog title={editName} close={close}><p>{repeatEndLine(edit,
-      repeatRecords(repeat.id,store.getOccurrences(),store.getRecordNotes(),today),day>today?day:today,today)}</p><footer>
+      repeatRecords(repeat.id,store.getOccurrences(),store.getRecordNotes(),today,store.getTimeBlocks?.()??[]),day>today?day:today,today,repeat.start_date)}</p><footer>
       <button type="button" onClick={close}>취소</button><button type="button" disabled={disabled} onClick={()=>void run(()=>edit==='stop'?stopSeries(store,repeat,day,today):
         store.commitOps([{kind:'repeat.delete',id:repeat.id,at:Date.now(),opId:newOpId(),deleteBatch:newBatchId(),base:repeat.seq}]))}>{editName}</button>
       </footer>{error && <p role="alert">{error}</p>}</RepeatDialog>}

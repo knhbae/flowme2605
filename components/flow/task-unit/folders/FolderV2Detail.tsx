@@ -1480,7 +1480,7 @@ export function FolderV2Detail({
     ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds, repeatSections)
     : null;
   // r5c: the 묶음's repeats holding a record stop (repeatStopDay), so the sheet counts them apart from what goes to the trash.
-  const removeStops = activeRemovePlan?.openFlowRepeats.filter(r => repeatStopDay(r, occurrences, recordNotes, today)).length ?? 0;
+  const removeStops = activeRemovePlan?.openFlowRepeats.filter(r => repeatStopDay(r, occurrences, recordNotes, today, store.getTimeBlocks?.() ?? [])).length ?? 0;
   const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
 
   const folderTint = folderColors[folder.color ?? 'indigo']?.[1] ?? folderColors.indigo[1];

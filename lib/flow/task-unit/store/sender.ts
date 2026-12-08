@@ -9,6 +9,7 @@ import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepOthers, k
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
 import { rebuild, value } from './memory-store';
+import { rowKey } from './idb';
 import type { TuRepeat } from '../model/stage3';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -21,7 +22,16 @@ type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Sna
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
-function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows) {
+/** The repeats this batch's repeat.delete ops show in the trash on this device (read before the answer's rows are applied). */
+function trashedHere(s:Snapshot,batch:TuBatch):ReadonlySet<string>{
+  return new Set(batch.commands.flatMap(c=>c.ops).filter(op=>op.kind==='repeat.delete' && value<TuRepeat>(s,'repeat',op.id)?.deleted_at).map(op=>op.id));
+}
+/** The server's row of a repeat as this device last read it (under any change of its own still on its way). */
+function serverRepeat(s:Snapshot,id:string):TuRepeat|undefined{
+  const entry=s.rows.get(rowKey('repeat',id)), row=entry?.local ? entry.local.server : entry?.value;
+  return row ? row as TuRepeat : undefined;
+}
+function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows,trashed=trashedHere(s,batch)) {
   const folders=rows?.folders;
   let index=0;
   const commandResults=new Map(batch.commands.map(cmd=>{
@@ -71,12 +81,13 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
         s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
       }
       // 12/8 (반복 지울지 멈출지): a repeat this device took to the trash that the server stopped instead, for a record this
-      // device had not read (another device wrote it): one line says so (repeat/stop-day REPEAT_KEPT_NOTICE).
+      // device had not read (another device wrote it): one line says so (repeat/stop-day REPEAT_KEPT_NOTICE). r2 P1-3: what
+      // this device showed is read before the answer's first page (pull), and the server's row may have come on an earlier one.
       for(const [i,answer] of answers.entries()){
         const op=q.ops[i];
         if(op?.kind!=='repeat.delete' || answer.result!=='applied' && answer.result!=='noop')continue;
-        const server=rows?.repeats?.find(r=>r.id===op.id);
-        if(server && !server.deleted_at && server.stopped_on && value<TuRepeat>(s,'repeat',op.id)?.deleted_at)
+        const server=rows?.repeats?.find(r=>r.id===op.id) ?? serverRepeat(s,op.id);
+        if(server && !server.deleted_at && server.stopped_on && trashed.has(op.id))
           s.meta.syncNotice={id:answer.opId,kind:'repeat-kept',taskId:op.id};
       }
       // fix2 (reply59): what the server kept for another device is out of reach of 되돌리기 (its undo, and a queued one).
@@ -168,10 +179,13 @@ export class Sender {
   private async pull(ack?:{batch:TuBatch;results:TuOpResult[]}):Promise<void> {
     if(ack?.results.some(r=>r.result==='rejected'))await seriesFirst(true);
     let full:{epoch:number;from:number;floor:number;next:number;pages:TuRows[]}|undefined;
+    let trashed:ReadonlySet<string>|undefined;
     while(!this.closed) {
       const current=await this.p.read();
       const {cursor,epoch}=current.meta;
       if(current.meta.state==='returned')return;
+      // r2 P1-3: what this device showed of its deletes, before a page of the answer replays them over the server's rows.
+      if(ack && !trashed)trashed=trashedHere(current,ack.batch);
       if(full && (full.epoch!==epoch || full.from!==cursor))full=undefined;
       if(!full && (current.meta.purgeFloor??0)>cursor) {
         full={epoch,from:cursor,floor:current.meta.purgeFloor!,next:0,pages:[]};
@@ -214,7 +228,7 @@ export class Sender {
         if(v.done){
           const ackId=ack?.batch.batchId;
           if(ack && (s.meta.batch?.batchId===ackId || s.meta.unconfirmedBatches?.some(b=>b.batchId===ackId)))
-            acknowledge(s,ack.batch,ack.results,this.p.now(),rows);
+            acknowledge(s,ack.batch,ack.results,this.p.now(),rows,trashed);
           else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
         rebuild(s,rows,v.conflicts,this.p.now());

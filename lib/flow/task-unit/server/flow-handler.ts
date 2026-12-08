@@ -112,7 +112,9 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
         if(!(account?.ok===true&&draftOnlyAllowed(body.kind,account.value?.settings)))return notFound();
       }
       // 날짜 미정 일정 보관: with the series read open the snapshot carries the account's series (flowme_tu_flow_read_v2; its
-      // recordHolders served the import undo, gone since r5 rule 4).
+      // recordHolders served the import undo, gone since r5 rule 4; r2 P0-1: flow-import reads them when a 기준 날 change leaves
+      // a step no day). A plan read without them (v1) may trash a repeat holding a record; flowme_tu_flow_publish_v1/v2 write it
+      // stopped instead (20261208150000, the server's one rule).
       const read='/rest/v1/rpc/flowme_tu_flow_read_'+(seriesReadOpen(gate,level)?'v2':'v1');
       const data=await call(read,{request_key:body.kind==='list'?null:body.requestId,
         source_flow:body.kind==='import.create'?body.flowId:null,source_version:body.kind==='import.create'?body.versionId:null});

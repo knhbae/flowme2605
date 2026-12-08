@@ -9,6 +9,7 @@ import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model
 import { rowKey, type Inverse, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
 import type { TuTimeBlock } from '../model/time-blocks';
 import { isSeriesOp, type TuAnchorSeries } from '../model/anchor-series';
+import { holdsRecord, type RecordRow } from '../repeat/stop-day';
 
 const previewRepeatSplits = new Set<string>();
 export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
@@ -51,8 +52,7 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuD
     getTimeBlocks:function*(id){for(const r of s.rows.values())if(r.kind==='timeBlock'){
       const block=r.value as TuTimeBlock;if(block.target_id===id)yield block;
     }},
-    hasRepeatRecords:id=>Array.from(s.rows.values()).some(r=>{const v=r.value as {deleted_at?:string|null;repeat_id?:string;target_type?:string;target_id?:string};
-      return !v.deleted_at && (r.kind==='occurrence'?v.repeat_id===id:(r.kind==='recordNote'||r.kind==='timeBlock')&&v.target_type==='repeat'&&v.target_id===id);}),
+    hasRepeatRecords:id=>holdsRecord(id,Array.from(s.rows.values(),r=>r.value as RecordRow)),
     getS3Effect:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.s3??[]).findLast(r=>r.opId===id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
     getLastRecord:(id,day)=>{let best;for(const r of Array.from(s.rows.values()).flatMap(r=>r.kind==='record'?[r.value as TuDayRecord]:[]))if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},

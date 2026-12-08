@@ -19,6 +19,8 @@ import type { TuOngoingEffect } from '../model/ongoing-read';
 import '../model/ongoing';
 // Registers the series decision (SQL: tu_anchor_series_op_v1); one active-rule count with the imports (r3 rule 7).
 import { activeRuleCount } from '../model/anchor-series-ops';
+import type { TuRepeat } from '../model/stage3';
+import { holdsRecord, seoulDay, stopInstead, type RecordRow } from '../repeat/stop-day';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -87,6 +89,15 @@ function seriesGuard(a:Account):Set<string>{
 function purgeExpired(a:Account,now:number){
   const expiry=now-30*86400000;
   const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&Date.parse(r.deleted_at)<expiry;
+  // r2 P0-2 (Codex FIX 9; SQL tu_apply_internal_v1 before tu_purge_stage3): a trashed repeat 휴지통 비우기 would take while it
+  // holds a record (an older server or app put it there) comes back stopped from the day it was deleted, out of a folder that
+  // is not live, each with its own seq.
+  const kept=[...a.s3].flatMap(([k,r])=>k.startsWith('repeat:')&&expired(r as TuRepeat)&&repeatHasRecords(a,(r as TuRepeat).id)?[r as TuRepeat]:[])
+    .sort((x,y)=>textOrder(x.id,y.id));
+  for(const row of kept){
+    const folder=row.folder_id&&a.folders.get(row.folder_id)?.deleted_at===null?row.folder_id:null;
+    a.s3.set(s3Key('repeat',row.id),{...stopInstead(row,seoulDay(Date.parse(row.deleted_at!))),folder_id:folder,seq:++a.seq,updated_at:new Date(now).toISOString()});
+  }
   const tasks=new Set([...a.tasks.values()].filter(expired).map(r=>r.id));
   // Legacy clients may have soft-deleted only the parent. Include every descendant and its records.
   const children=new Map<string,string[]>();
@@ -103,7 +114,7 @@ function purgeExpired(a:Account,now:number){
   }
   for(const [k,c] of a.conflicts)if(tasks.has(c.entity_id)){a.conflicts.delete(k);changed=true;}
   if(changed)a.floor=a.seq;
-  return changed;
+  return changed||kept.length>0;
 }
 function changes(a: Account, cursor: number): TuRows {
   const included = (row: {seq: number}) => row.seq > cursor && row.seq <= a.seq;
@@ -116,8 +127,8 @@ function changes(a: Account, cursor: number): TuRows {
   return { ...extras,tasks: [...a.tasks.values()].filter(included).sort(ordered), folders: [...a.folders.values()].filter(included).sort(ordered),
     dayRecords: [...a.records.values()].filter(included).sort((x,y) => x.seq - y.seq || textOrder(x.task_id,y.task_id) || textOrder(x.day,y.day)) };
 }
-const repeatHasRecords=(a:Account,id:string)=>[...a.s3.values()].some(r=>'deleted_at' in r && !r.deleted_at &&
-  ('repeat_id' in r ? r.repeat_id===id : 'target_type' in r && r.target_type==='repeat' && r.target_id===id));
+// The one record condition (repeat/stop-day holdsRecord; SQL flowme_private.tu_repeat_holds_v1).
+const repeatHasRecords=(a:Account,id:string)=>holdsRecord(id,a.s3.values() as Iterable<RecordRow>);
 /**
  * Two record guards on the server only (G-02: not in the app's model/conflict and model/stage3-decision; SQL
  * tu_operation_internal_v2, 20261207130000). r3 rule 1 (Codex r2 #1): a time block or record note another device put on a
@@ -303,7 +314,12 @@ export class TuMemoryBackend {
     for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),r));
     for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
-    for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
+    // r2 P0-1 (Codex FIX 9; SQL tu_flow_publish_v1/v2): a plan that sends a live repeat holding a record to the trash (one
+    // read without recordHolders, tu_flow_read_v1) has it stopped from today instead.
+    for(const r of p.rows.repeats){
+      const before=a.s3.get(s3Key('repeat',r.id)) as TuRepeat|undefined;
+      draft.s3.set(s3Key('repeat',r.id),r.deleted_at&&before&&!before.deleted_at&&repeatHasRecords(a,r.id)?stopInstead(r,seoulDay(this.now())):r);
+    }
     for(const r of p.rows.anchorSeries??[])draft.s3.set(s3Key('anchorSeries',r.id),r);
     for(const r of p.rows.occurrences){const k=s3Key('occurrence',r.repeat_id+'|'+r.day);draft.s3.set(k,withOccurrenceRecordVersion(draft.s3.get(k) as never,r as never));}
     draft.seq=p.to;draft.updatedAt=stamp;

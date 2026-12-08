@@ -42,6 +42,8 @@ export type Snack = {
   track?: readonly string[];
   /** Said while the change is on its way (default '보내는 중이에요'). */
   pending?: string;
+  /** The text once the server has the change, read then (반복 지우기 r2 P1-4: the server may stop instead of deleting). */
+  settled?: () => string;
 };
 /** 저장 상태 (the save badge's sheet) opened from a notice: "저장하지 못했어요 · 저장 상태". */
 export const OPEN_SAVE_STATUS_EVENT = 'flowme:v4-open-save-status';

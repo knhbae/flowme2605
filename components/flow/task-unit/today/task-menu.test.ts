@@ -146,7 +146,7 @@ test('반복 회차: rule badge, 끝내기 · 기록하기 · 안 하기 · 메�
   assert.match(group(menu, 'date'), /aria-pressed="true" disabled=""[^>]*>오늘</);
   assert.deepEqual(keys(group(menu, 'change'), 'data-v4-menu-row'), ['rule']);
   assert.deepEqual(keys(group(menu, 'danger'), 'data-v4-menu-row'), ['stop', 'delete']);
-  assert.ok(group(menu, 'danger').includes('오늘부터 안 나와요. 지난 기록은 남아요') && group(menu, 'danger').includes('지난 기록도 지워져요'));
+  assert.ok(group(menu, 'danger').includes('오늘부터 안 나와요. 지난 기록은 남아요') && group(menu, 'danger').includes('반복을 휴지통으로 보내요'));
 });
 
 test('PC: the same order as a 240px popover beside the row (날짜 고르기 as an icon); the timetable slot still sits under the head', () => {

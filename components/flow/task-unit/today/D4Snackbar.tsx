@@ -364,7 +364,8 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   // 이어진 일: the 다음 할 일 sheet (openNextTask from the bar, this notice or 자세히) lives here, in the same lazy chunk.
   const nextHost = <NextTaskHost store={store} />;
   if (!shown) return <>{finishBar}{nextHost}</>;
-  const s = shown;
+  // r2 P1-4: a notice whose words depend on what the server did (반복 지우기) reads them once the change is sent.
+  const s = shown.settled && phase === 'sent' ? { ...shown, text: shown.settled() } : shown;
   const undo = () => {
     setShown(null);
     const target = s.undo === 'last' ? undefined : s.undo;

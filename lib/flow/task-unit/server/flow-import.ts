@@ -12,6 +12,7 @@ import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
 import {SERIES_LIMIT} from '../model/anchor-series';
 import {activeRuleCount} from '../model/anchor-series-ops';
+import {holdsRecord,seoulDay,stopFrom} from '../repeat/stop-day';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 /** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
@@ -287,10 +288,14 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         // 12/1 r5: a count is written too (a "매주 안에" span holds another number of weeks from another date).
         writeRepeat(rep,{start_date:start,...(ends.kind!=='none'?{ends}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
       }else if(rep&&step.repeat&&!date&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&(everything||!rep.ext.moved_by_hand)
-        &&rep.seq===m.createdSeq&&!s.occurrences.some(o=>o.repeat_id===rep.id&&!o.deleted_at)){
+        &&rep.seq===m.createdSeq){
         // 12/1 r6: no day of its rule in its span from this date — no series; one task with no date, as the plan text gives
         // (a series nobody has touched; it becomes a series again, by the promote path above, on a date that has its days).
-        writeRepeat(rep,{deleted_at:stamp,delete_batch:'flow-demote-'+rep.id});
+        // r2 P0-1 (Codex FIX 9): a repeat holding a record (a round row, or a record note or time block: recordHolders, read
+        // by tu_flow_read_v2) stops from today instead of going to the trash (repeat/stop-day; the server's write, commitFlow
+        // and tu_flow_publish, does the same for a plan read without them).
+        const held=holdsRecord(rep.id,s.occurrences)||!!s.recordHolders?.includes(rep.id);
+        writeRepeat(rep,held?{stopped_on:stopFrom(rep.start_date,seoulDay(Date.parse(stamp)))}:{deleted_at:stamp,delete_batch:'flow-demote-'+rep.id});
         const index=Math.max(0,flow.steps.findIndex(x=>x.id===step.id)),seq=++p.to;
         const root:TuTask={id:'task-'+randomUUID(),folder_id:i.folder_id,parent_id:null,title:step.title,memo:datelessMemo(step)||null,status:'open',percent:0,
           done_on:null,do_unit:'none',do_date:null,do_time:null,due_date:stepDue(step,r.anchor),wait_since:null,sort_key:rank(index),first_date:null,

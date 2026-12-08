@@ -1,9 +1,12 @@
 // Generates supabase/{migrations,rollback,operator} files for 20261208150000_flowme_tu_repeat_stop_v1, the step after the
 // next15 SQL line (alarm 00 → 01 → 02 → item 6 → fix 20261208120000 → this).
 // Run from the repo root: node supabase/generators/20261208150000_repeat_stop.mjs
-// It reads the latest definition of tu_apply_internal_v1 (the fix's shared apply body) from the migrations before it, checks
-// that it and every function it leans on are at the next15 final state (fingerprints 'after'), and changes three places of
-// that body. Nothing is applied.
+// It reads the latest definitions of tu_apply_internal_v1 (the fix's shared apply body), tu_anchor_series_op_v1 and
+// tu_flow_publish_v1/v2 from the migrations before it, checks that they and every function they lean on are at the next15
+// final state (fingerprints 'after'), and changes them as below. Nothing is applied.
+// r2 (Codex FIX 9): one rule on every server path. A repeat that would go to the trash, or out of it for good, while it holds
+// a record (holds() below: a live round row, record note or time block; repeat/stop-day holdsRecord in the app) is stopped
+// instead: a delete (r1), 휴지통 비우기, a Flow write, and an 이정표 move that lets go of it.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,12 +54,20 @@ if (!fs.readFileSync(path.join(migDir, '20261207110000_flowme_tu_alarm_wire_v1.s
   throw Error('alarm 02 no longer names tu_dispatch_stage3 ' + NEXT15.at(-1)[2]);
 const shared = def('tu_apply_internal_v1');
 if (shared.file !== FIX1 + '.sql') throw Error('tu_apply_internal_v1 is not the fix\'s body');
+// r2: the other functions this step changes, at the next15 state (the fix _verify pins the same).
+const MORE = [
+  ['tu_anchor_series_op_v1', 'tu_anchor_series_op_v1(jsonb,jsonb)', '86a0d5956d8beb0a868250c433cd27d9'],
+  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', 'b822a4a8ecb0efac2f98649b5a0e68f6'],
+  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '0b8732d60220da4d560e29013c425b5b'],
+];
+for (const [name, sig, h] of MORE) if (md5(def(name).body) !== h) throw Error(`${sig} in the migrations is not the next15 state ${h}: rebase this generator`);
 
-// A repeat holds a record: a live round row, record note or time block on it (model/anchor-series-ops hasRepeatRecords;
-// server/memory-backend repeatHasRecords; the fix's v2 undo rule reads the same three).
-const holds = (id, pad) => `(exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=${id} and o.deleted_at is null)
-${pad}or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=${id} and n.deleted_at is null)
-${pad}or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=${id} and k.deleted_at is null))`;
+// The one record condition: a repeat holds a record when a live round row, record note or time block is on it (the app's
+// repeat/stop-day holdsRecord; server/memory-backend repeatHasRecords; the fix's v2 undo rule reads the same three). Every
+// place below reads it through this one text.
+const holds = (id, pad, owner = 'actor') => `(exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=${owner} and o.repeat_id=${id} and o.deleted_at is null)
+${pad}or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=${owner} and n.target_type='repeat' and n.target_id=${id} and n.deleted_at is null)
+${pad}or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=${owner} and k.target_type='repeat' and k.target_id=${id} and k.deleted_at is null))`;
 const mark = v => `flowme_private.tu_operation_internal_${v}(run_op, pg_catalog.jsonb_build_object(
               's', current_seq, 't', least((op->'at')::bigint, now_ms), 'd', batch->>'deviceId'));`;
 const OP_BEFORE = `          if with_series then
@@ -67,7 +78,37 @@ const OP_BEFORE = `          if with_series then
               's', current_seq, 't', least((op->'at')::bigint, now_ms), 'd', batch->>'deviceId'));
           end if;
 `;
-const OP_AFTER = `          -- 20261208150000 (반복 지울지 멈출지, 12/8): a repeat.delete is decided with what the repeat holds when it is applied,
+const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op sent with an older version (base) is refused when the repeat
+          -- changed since and not by this device, a write with no device on it (a Flow write, an import) too: the dispatcher
+          -- compares the writer with <>, which a missing one passes. As guarded in stage3Decision (model/stage3-decision.ts),
+          -- after its noop cases. Read before the delete below, so a stale delete is refused, not stopped.
+          if op->>'kind' like 'repeat.%' and flowme_private.tu_uint_internal_v1(op->'base')
+             and exists(select 1 from flowme_private.tu_repeats_v1 r where r.owner_id=actor and r.id=op->>'id'
+               and not (op->>'kind'='repeat.delete' and r.deleted_at is not null) and not (op->>'kind'='repeat.restore' and r.deleted_at is null)
+               and r.seq>(op->>'base')::bigint and r.groups#>>'{change,d}' is distinct from batch->>'deviceId') then
+            raise exception using errcode='TU001',message='exists';
+          end if;
+          -- 20261208150000 r2 (Codex FIX 9 P0-2): 휴지통 비우기 never takes a repeat holding a record. Before the purge runs
+          -- (its function unchanged), a trashed repeat it would take (deleted over 30 days ago) that holds one (an older server
+          -- or app put it there) comes back stopped from the day it was deleted (Seoul; its start at the latest; an earlier stop
+          -- stays), out of a folder that is not live, each with its own seq; the purge then says applied. Mirrors purgeExpired
+          -- in lib/flow/task-unit/server/memory-backend.ts.
+          purge_kept := false;
+          if op->>'kind'='trash.purge' and op->>'id'='account' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at']) then
+            for kept in select r.id,greatest(r.start_date,(r.deleted_at at time zone 'Asia/Seoul')::date) as day
+                from flowme_private.tu_repeats_v1 r
+                where r.owner_id=actor and r.deleted_at<pg_catalog.now()-interval '30 days'
+                  and ${holds('r.id', '                    ')}
+                order by r.id collate pg_catalog."C" loop
+              current_seq := current_seq + 1;
+              update flowme_private.tu_repeats_v1 r set deleted_at=null,delete_batch=null,
+                stopped_on=case when r.stopped_on<=kept.day then r.stopped_on else kept.day end,seq=current_seq,updated_at=pg_catalog.now(),
+                folder_id=case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=r.folder_id and f.deleted_at is null) then r.folder_id end
+                where r.owner_id=actor and r.id=kept.id;
+              purge_kept := true;
+            end loop;
+          end if;
+          -- 20261208150000 (반복 지울지 멈출지, 12/8): a repeat.delete is decided with what the repeat holds when it is applied,
           -- not with what the sending device read. A live repeat holding a record (a round row, a record note or a time block,
           -- any day, from any device) is stopped from the command's day (Seoul; its start at the latest) instead of going to the
           -- trash, so 휴지통 비우기 never takes a record with it. The op runs as that repeat.stop (same opId, id, at and base);
@@ -113,17 +154,82 @@ const EFFECT_AFTER = `          effect_value := outcome->'effect';
           if stop_day is not null and result_name='applied' then
             effect_value := effect_value || pg_catalog.jsonb_build_object('stopped',pg_catalog.to_char(stop_day,'YYYY-MM-DD'));
           end if;
+          -- 20261208150000 r2: a 휴지통 비우기 that kept a repeat (above) changed the account even when nothing else went.
+          if purge_kept and result_name='noop' then
+            result_name := 'applied';
+          end if;
 `;
 const DECLARE_BEFORE = '  phase3_compound boolean;\n  series_unknown boolean;\n';
-const DECLARE_AFTER = DECLARE_BEFORE + '  run_op jsonb;\n  stop_day date;\n';
+const DECLARE_AFTER = DECLARE_BEFORE + '  run_op jsonb;\n  stop_day date;\n  kept record;\n  purge_kept boolean;\n';
 const body = replaceOnce(replaceOnce(replaceOnce(shared.body, DECLARE_BEFORE, DECLARE_AFTER, 'declare'),
   OP_BEFORE, OP_AFTER, 'operation'), EFFECT_BEFORE, EFFECT_AFTER, 'effect');
 const sharedSql = head(shared) + shared.tag + body + shared.tag + ';';
 
-// signature, md5 before (next15 state), md5 after. Only the shared body changes; the rest is pinned unchanged.
-const fns = [{ sig: SHARED_SIG, from: shared.file, base: NEXT15[0][2], applied: md5(body) }];
+// r2 P1-1 (Codex FIX 9): an 이정표 move that lets go of a projection holding a record keeps it live and in the series' past
+// list (the app's reproject); one that does not (a writer that had not read the record) is refused whole.
+const anchor = def('tu_anchor_series_op_v1');
+const ANCHOR_BEFORE = `  -- another device's records (the app stops such a repeat instead, compute/anchor-series-rule.ts).
+  if had_prior and prior.projection_id is not null and prior.projection_id is distinct from n_projection
+     and exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=prior.projection_id and p.deleted_at is not null)
+     and ${holds('prior.projection_id', '       ')} then
+`;
+const ANCHOR_AFTER = `  -- another device's records (the app stops such a repeat instead, compute/anchor-series-rule.ts).
+  -- 20261208150000 r2 (Codex FIX 9 P1-1): nor a live one holding a record that the put leaves out of the series' past list
+  -- (ext.past), as a writer that had not read the record sends it. The command fails whole; the device reads the records and
+  -- places it again. Mirrors anchorSeriesDecision in lib/flow/task-unit/model/anchor-series-ops.ts.
+  if had_prior and prior.projection_id is not null and prior.projection_id is distinct from n_projection
+     and exists(select 1 from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=prior.projection_id
+       and (p.deleted_at is not null or not (case when jsonb_typeof(r#>'{ext,past}')='array' then (r#>'{ext,past}') ? prior.projection_id else false end)))
+     and ${holds('prior.projection_id', '       ')} then
+`;
+const anchorBody = replaceOnce(anchor.body, ANCHOR_BEFORE, ANCHOR_AFTER, 'anchor series');
+
+// r2 P0-1 (Codex FIX 9): a Flow plan's write that sends a live repeat holding a record to the trash (a 기준 날 change that
+// leaves its step no day, planned from a read without recordHolders) stops it from today instead, before the rows go in.
+const REPEATS_INSERT = ' insert into flowme_private.tu_repeats_v1(';
+const PUBLISH_KEEP = ` -- 20261208150000 r2 (Codex FIX 9 P0-1): a plan that sends a live repeat holding a record to the trash (a 기준 날 change
+ -- that leaves its step no day, planned from a read without recordHolders) has it stopped from today instead (Seoul; its
+ -- start at the latest; an earlier stop stays). Mirrors commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+ if jsonb_typeof(data_rows->'repeats')='array' then
+  data_rows:=jsonb_set(data_rows,'{repeats}',(select coalesce(jsonb_agg(case when held.day is null then x.v
+    else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb||jsonb_build_object('stopped_on',
+      case when (x.v->>'stopped_on')::date<=held.day then x.v->'stopped_on' else to_jsonb(to_char(held.day,'YYYY-MM-DD')) end) end order by x.n),'[]'::jsonb)
+   from jsonb_array_elements(data_rows->'repeats') with ordinality x(v,n)
+   left join lateral (select greatest((x.v->>'start_date')::date,(now() at time zone 'Asia/Seoul')::date) as day
+     where x.v->>'deleted_at' is not null
+       and exists(select 1 from flowme_private.tu_repeats_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
+       and ${holds(`x.v->>'id'`, '       ')}) held on true));
+ end if;
+`;
+const publish = ['tu_flow_publish_v1', 'tu_flow_publish_v2'].map(name => {
+  const d = def(name);
+  return { d, body: replaceOnce(d.body, REPEATS_INSERT, PUBLISH_KEEP + REPEATS_INSERT, name) };
+});
+
+// signature, md5 before (next15 state), md5 after. These four bodies change; the rest is pinned unchanged.
+const fns = [{ sig: SHARED_SIG, from: shared.file, base: NEXT15[0][2], applied: md5(body) },
+  { sig: MORE[0][1], from: anchor.file, base: MORE[0][2], applied: md5(anchorBody) },
+  ...publish.map((p, i) => ({ sig: MORE[i + 1][1], from: p.d.file, base: MORE[i + 1][2], applied: md5(p.body) }))];
 const pins = NEXT15.slice(1).map(([, sig, h]) => ({ sig, base: h, applied: h }));
 const all = [...fns, ...pins];
+const sql = (d, b) => head(d) + d.tag + b + d.tag + ';';
+const ANCHOR_REVOKE = `revoke all on function flowme_private.${MORE[0][1]} from public,anon,authenticated,service_role;`;
+const upBodies = `${sharedSql}
+revoke all on function flowme_private.${SHARED_SIG} from public,anon,authenticated,service_role;
+
+${sql(anchor, anchorBody)}
+${ANCHOR_REVOKE}
+
+${publish.map(p => sql(p.d, p.body)).join('\n\n')}
+`;
+const downBodies = `${shared.full}
+revoke all on function flowme_private.${SHARED_SIG} from public,anon,authenticated,service_role;
+
+${anchor.full}
+${ANCHOR_REVOKE}
+
+${publish.map(p => p.d.full).join('\n\n')}
+`;
 const q = x => (x === null ? 'null::text' : `'${x}'`);
 const md5q = `md5(replace(p.prosrc,E'${B}r',''))`;
 const guard = (rows, label) => `do $guard$
@@ -176,11 +282,24 @@ const migration = `-- 반복 지울지 멈출지 (12/8): the server decides a re
 --        tu_operation_internal_v2 only, so v1 reads it too) or brought back from the trash. kept-other, nothing changes.
 --     3. The receipt mark of 1.
 --   Mirrors stage3Decision (model/stage3-decision.ts) and keptByRecords (server/memory-backend.ts).
+-- r2 (Codex FIX 9): one rule on every server path. A repeat that would go to the trash, or out of it for good, while it
+-- holds a record (a live round row, record note or time block: one condition text, the same in every place below; the
+-- app's repeat/stop-day holdsRecord) is stopped instead:
+--     4. tu_apply_internal_v1, 휴지통 비우기 (trash.purge): before the purge runs, a trashed repeat it would take that holds a
+--        record (an older server or app put it there) comes back stopped from the Seoul day it was deleted (its start at
+--        the latest), out of a folder that is not live, each with its own seq. The purge function itself is unchanged.
+--     5. tu_apply_internal_v1, every repeat op with a base: refused ('exists') when the repeat changed after that version and
+--        not by this device, a write with no device too (IS DISTINCT FROM; the dispatcher's <> lets a missing one pass),
+--        before the delete is read, as the app's guarded rule.
+--     6. tu_flow_publish_v1 / v2 (the Flow write): a plan row that sends a live repeat holding a record to the trash (a 기준
+--        날 change leaving its step no day, from a read without recordHolders) is written stopped from today instead.
+--     7. tu_anchor_series_op_v1: a series.put that lets go of a projection holding a record is refused whole unless that
+--        repeat stays live and in the put's ext.past (a writer that had not read the record); before, only a deleted one.
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).
--- Changes no other function: tu_dispatch_stage3 (alarm 02, in place), tu_operation_internal_v1/v2, tu_purge_stage3 and the
--- triggers stay as they are (pinned below unchanged).
+-- Changes no other function: tu_dispatch_stage3 (alarm 02, in place), tu_operation_internal_v1/v2, the purge function and
+-- the triggers stay as they are (pinned below unchanged). Owners and ACLs of the replaced functions stay as they are.
 -- md5 of prosrc (\\r removed): next15 state → after
 ${all.map(f => `--   ${f.sig.padEnd(52)} ${f.base}  →  ${f.applied}${f.from ? `  (${f.from})` : ''}`).join('\n')}
 -- Rollback: supabase/rollback/${NAME}.sql (no row depends on it; repeats stopped by it stay stopped). Reverse order: this →
@@ -189,34 +308,32 @@ begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
 ${guard(all.map(f => [f.sig, f.base, f.applied]), 'BASE_CHANGED')}
-${sharedSql}
-revoke all on function flowme_private.${SHARED_SIG} from public,anon,authenticated,service_role;
-
+${upBodies}
 ${after(all.map(f => [f.sig, f.applied]), 'BODY_DRIFT')}
 ${OWNERS}
 commit;
 `;
 
 const rollback = `-- Rollback of ${NAME}, the first step back after the next15 SQL line (this → fix rollback → item 6 teardown → alarm 90):
--- tu_apply_internal_v1 back to the fix's body. No row depends on it: it can run at any time. After it, a repeat.delete goes
--- to the trash whatever the repeat holds (as next15), and an undo on v1 may trash a repeat holding a record again. Repeats
--- this stopped stay stopped (a stop is an ordinary state). Same signature, attributes, owner and ACL.
+-- tu_apply_internal_v1, tu_anchor_series_op_v1 and tu_flow_publish_v1/v2 back to their next15 bodies. No row depends on
+-- them: it can run at any time. After it, a repeat.delete goes to the trash whatever the repeat holds (as next15), an undo on
+-- v1 may trash a repeat holding a record again, 휴지통 비우기 takes a trashed one holding a record, and a Flow write may trash
+-- one. Repeats this stopped or brought back stay so (a stop is an ordinary state). Same signatures, attributes, owners and
+-- ACLs.
 -- md5 of prosrc (\\r removed): after → next15 state
 ${all.map(f => `--   ${f.sig.padEnd(52)} ${f.applied}  →  ${f.base}`).join('\n')}
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
 ${guard(all.map(f => [f.sig, f.applied, f.base]), 'BASE_CHANGED')}
-${shared.full}
-revoke all on function flowme_private.${SHARED_SIG} from public,anon,authenticated,service_role;
-
+${downBodies}
 ${after(all.map(f => [f.sig, f.base]), 'BODY_DRIFT')}
 ${OWNERS}
 commit;
 `;
 
-// The final verify: the fix _verify (the line's final state) with tu_apply_internal_v1 at this body, plus the two functions
-// the conversion leans on, then this rule's own counts.
+// The final verify: the fix _verify (the line's final state) with the four bodies this step changes at their new
+// fingerprints, plus the functions the conversion leans on, then this rule's own counts.
 const fixVerify = LF(fs.readFileSync(path.join(root, 'supabase/operator', FIX1 + '_verify.sql'), 'utf8'));
 const fixHead = fixVerify.slice(0, fixVerify.indexOf('begin read only;'));
 const fixStats = fixVerify.slice(fixVerify.indexOf('-- Emptyings kept since'));
@@ -225,6 +342,8 @@ let verify = replaceOnce(fixVerify, fixHead, `-- Read-only post-apply verificati
 -- Changes nothing.
 `, 'verify head');
 verify = replaceOnce(verify, `      ('${SHARED_SIG}','${NEXT15[0][2]}'),\n`, `      ('${SHARED_SIG}','${fns[0].applied}'),\n`, 'verify shared');
+// r2: the other three bodies this step changes, at their new fingerprints.
+for (const f of fns.slice(1)) verify = replaceOnce(verify, `('${f.sig}','${f.base}')`, `('${f.sig}','${f.applied}')`, 'verify ' + f.sig);
 verify = replaceOnce(verify, `      ('tu_apply_v2(text,text)','${NEXT15[2][2]}')\n    ) v(signature,want) loop`,
   `      ('tu_apply_v2(text,text)','${NEXT15[2][2]}'),
 ${pins.filter(p => !fixVerify.includes(`('${p.sig}',`)).map((p, i, list) => `      ('${p.sig}','${p.base}')${i < list.length - 1 ? ',' : ''}`).join('\n')}
@@ -234,10 +353,10 @@ select count(*) filter (where kind='repeat.delete' and effect ? 'stopped') as st
        count(*) filter (where kind='repeat.delete' and result='applied' and not (effect ? 'stopped')) as trashed_deletes,
        count(*) filter (where kind='stage3.undo' and result='kept-other') as undo_kept
   from flowme_private.tu_ops_v1 where server_at > now() - interval '7 days';
--- Repeats in the trash that hold a record (from before this step): 휴지통 비우기 still takes them 30 days after their delete.
+-- Repeats in the trash that hold a record (the same three records; from before this step): 휴지통 비우기 brings each back
+-- stopped when it reaches it, 30 days after its delete.
 select count(*) as trashed_with_records from flowme_private.tu_repeats_v1 r
-  where r.deleted_at is not null and (exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=r.owner_id and o.repeat_id=r.id and o.deleted_at is null)
-    or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=r.owner_id and n.target_type='repeat' and n.target_id=r.id and n.deleted_at is null));
+  where r.deleted_at is not null and ${holds('r.id', '    ', 'r.owner_id')};
 rollback;
 `, 'verify stats');
 
