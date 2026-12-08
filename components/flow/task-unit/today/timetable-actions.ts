@@ -224,6 +224,34 @@ export function ttDateMoveKind(item: TtTimed, day: string, today: string): 'task
 }
 
 /**
+ * 끌던 블록을 옆 날로 (12/8): the day move a lifted block may take to another day — the block sheet's own, so no new rule.
+ * - 'block': a time block ('이 칸만 다른 날로', buildMoveTimeBlock); one of several, a 하는 중's or a subtask's block alike.
+ * - 'task': the task's own time ('다른 날로 옮기기', the list's transferTasks with the date and the dropped time).
+ * - 'once': a repeat occurrence today or later ('이번만 다른 날로', it becomes a task of its own).
+ * - null: it stays on its day (done, a 하는 중's own time, a past repeat, …); the edge does not turn the day for it.
+ */
+export function ttDayMoveKind(item: TtTimed, day: string, today: string): 'block' | 'task' | 'once' | null {
+  if (item.done) return null;
+  if (item.kind === 'task' && item.slotKind === 'block' && item.block) return item.task.status === 'open' && !item.task.deleted_at ? 'block' : null;
+  const kind = ttDateMoveKind(item, day, today);
+  return kind === 'task' && item.kind === 'task' && item.slotKind === 'block' ? null : kind;
+}
+
+/**
+ * A lifted block let go on another day (12/8): the saves of '이 칸만 다른 날로' (a block: that block, at the dropped time) and
+ * '다른 날로 옮기기' (a task: the PC grid's other-day drop, i.e. the list's transferTasks with the date and the dropped time and
+ * the version seen when the press began; a subtask's own day and time through '따로 정하기'). One 되돌리기 each.
+ */
+export function ttMoveDay(store: TuStore, s: TtSubject, kind: 'block' | 'task', fromDay: string, toDay: string, minute: number, today: string): TtDropResult {
+  if (s.kind !== 'task' || toDay === fromDay) return { ok: false };
+  if (kind === 'block') return s.block ? ttSetTime(store, s, toDay, minute, today, 'move') : { ok: false };
+  if (s.task.parent_id) return ttOwnTime(store, s.task, toDay, hm(minute), today);
+  const res = buildTimeGridDrop(store, { kind: 'task', id: s.task.id, baseSeq: s.baseSeq ?? s.task.seq, originDay: fromDay }, { kind: 'set-time', day: toDay, time: hm(minute) }, today);
+  if (!res.ok) return refused(res);
+  return { ok: true, ops: res.ops, text: res.notice, undo: true, ...(res.sub ? { sub: res.sub } : {}) };
+}
+
+/**
  * 이번만 다른 날로 (next12 D): the repeat row's 이번만 옮기기 from a block — this occurrence leaves the series and becomes a
  * task of its own on that day at the block's time (detachOps, one 되돌리기). The notice is the row's (DETACH_NOTICE).
  */

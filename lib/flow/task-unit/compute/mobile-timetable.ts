@@ -184,9 +184,11 @@ export function numberSlots(items: readonly { kind: string }[], blocks: readonly
 // ---- B 1단계 '시간 더 잡기' (mockup B ②, phone sheet and PC popover alike) ----
 const KO_DAY = '월화수목금토일';
 const koDay = (d: string) => KO_DAY[(weekday(d) + 6) % 7];
+/** '12/9 (수)': a day in short (a slot's place, the day a lifted block is carried to). */
+export function ttDayShort(d: string): string { return `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))} (${koDay(d)})`; }
 /** '12/9 (수) 19:00–20:00' (a slot's place; the end only when it has a length). */
 export function slotRangeText(d: string, start: number, minutes: number | null): string {
-  const head = `${Number(d.slice(5, 7))}/${Number(d.slice(8, 10))} (${koDay(d)}) ${formatTimeMinutes(start)}`;
+  const head = `${ttDayShort(d)} ${formatTimeMinutes(start)}`;
   return minutes && start + minutes <= DAY_MINUTES ? `${head}–${formatTimeMinutes(start + minutes)}` : head;
 }
 /** A day chip: '수 9'. */
@@ -311,6 +313,55 @@ export function edgeScrollStep(y: number, top: number, bottom: number): number {
   if (y < top + TT_EDGE_PX) return -TT_EDGE_STEP_PX;
   if (y > bottom - TT_EDGE_PX) return TT_EDGE_STEP_PX;
   return 0;
+}
+
+// ---- 좌우 손짓 (12/8 사용자): on the empty grid a sideways swipe views the next or previous day (as › and ‹); a lifted block
+// held at the left or right edge goes to that day with the finger. One gesture per touch: a press on a block is never a swipe.
+/** The direction is decided once the finger has gone 10px: sideways only when |dx| is at least 1.5 times |dy|. */
+export const TT_SWIPE_LOCK_PX = 10;
+export const TT_SWIPE_RATIO = 1.5;
+/** A fifth of the timetable's width turns the day, or a flick: 30px or more at 0.5 px/ms or faster, the same way. */
+export const TT_SWIPE_TURN = 0.2;
+export const TT_SWIPE_FLICK_PX = 30;
+export const TT_SWIPE_FLICK_SPEED = 0.5;
+/** The grid follows the finger a third of the way, at most 48px (a hint of the turn, not a page drag). */
+export const TT_SWIPE_FOLLOW = 0.35;
+export const TT_SWIPE_FOLLOW_MAX_PX = 48;
+/** A lifted block's finger within 32px of the left or right edge for 0.6 s turns a day; staying there turns one more each 0.6 s. */
+export const TT_DAY_EDGE_PX = 32;
+export const TT_DAY_HOLD_MS = 600;
+
+/** null until the finger has gone 10px; then 'x' (the day's gesture) or 'y' (the page scrolls, the swipe is over). */
+export function swipeAxis(dx: number, dy: number): 'x' | 'y' | null {
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (Math.max(ax, ay) < TT_SWIPE_LOCK_PX) return null;
+  return ax >= TT_SWIPE_RATIO * ay ? 'x' : 'y';
+}
+/** The day a let-go swipe turns to: +1 (to the left: the next day), -1 (to the right: the day before) or 0 (springs back). */
+export function swipeDayStep(dx: number, speed: number, width: number): -1 | 0 | 1 {
+  const far = Math.abs(dx) >= width * TT_SWIPE_TURN;
+  const flick = Math.abs(dx) >= TT_SWIPE_FLICK_PX && Math.abs(speed) >= TT_SWIPE_FLICK_SPEED && Math.sign(speed) === Math.sign(dx);
+  if (!dx || (!far && !flick)) return 0;
+  return dx < 0 ? 1 : -1;
+}
+/** How far the grid follows a sideways finger. */
+export function swipeFollowPx(dx: number): number {
+  const px = Math.round(Math.min(TT_SWIPE_FOLLOW_MAX_PX, Math.abs(dx) * TT_SWIPE_FOLLOW));
+  return dx < 0 ? -px : px;
+}
+/** -1 / 1 when a lifted block's finger is at the left / right edge of the timetable, else 0. */
+export function edgeDaySide(x: number, left: number, right: number): -1 | 0 | 1 {
+  if (x < left + TT_DAY_EDGE_PX) return -1;
+  if (x > right - TT_DAY_EDGE_PX) return 1;
+  return 0;
+}
+export type EdgeHold = { side: -1 | 1; since: number } | null;
+/** The edge hold at time now: the day to turn (step) and the hold to keep (its clock starts again after each turn). */
+export function edgeHold(hold: EdgeHold, side: -1 | 0 | 1, now: number): { hold: EdgeHold; step: -1 | 0 | 1 } {
+  if (!side) return { hold: null, step: 0 };
+  if (!hold || hold.side !== side) return { hold: { side, since: now }, step: 0 };
+  if (now - hold.since >= TT_DAY_HOLD_MS) return { hold: { side, since: now }, step: side };
+  return { hold, step: 0 };
 }
 
 /** The write sheet's folder: '폴더 없음', or the previous folder when it was written within 10 minutes and still exists. */

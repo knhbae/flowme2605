@@ -1,5 +1,5 @@
 /* 모바일 시간표 (mockup style-mockup/mobile-timetable-v1.html v8), on the today-v4 tokens. 30 minutes = 40px. */
-.root { --tt-now: var(--v4-now, #c0261a); --tt-fld-ink: var(--v4-ink2, #5b5c66); flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
+.root { --tt-now: var(--v4-now, #c0261a); --tt-fld-ink: var(--v4-ink2, #5b5c66); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
 @media (prefers-color-scheme: dark) {
   /* r2: desaturated red token for now line; folder text keeps >= 4.5:1 contrast on dark #1b1b21 blocks. */
   .root { --tt-now: var(--v4-now, #e06c65); --tt-fld-ink: #b4b4be; }
@@ -20,7 +20,9 @@
 .adr b { flex: 0 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .adrT { flex: 1 1 0; min-width: 0; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .adrGo { flex: none; font-size: 18px; color: var(--v4-ink3); }
-.body { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; padding: 10px 0 80px; }
+/* 12/8 좌우 손짓: the page scrolls up and down; sideways belongs to the timetable (the day). pinch-zoom stays where it is known. */
+.body { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; padding: 10px 0 80px;
+  touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .grid { position: relative; margin: 0 4px 0 44px; }
 .hour { position: absolute; left: -44px; width: 38px; text-align: right; font-size: 12px; color: var(--v4-ink3); transform: translateY(-7px);
   font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -86,6 +88,21 @@
 .lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }
 .lifted::after { content: attr(data-time); position: absolute; right: 8px; top: 7px; padding: 1px 6px; border-radius: 8px; background: var(--v4-acc);
   color: var(--v4-onacc); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* 12/8 끌던 블록을 옆 날로: the edge a lifted block's finger holds — the day it goes to, filling up over the 0.6 s hold. */
+.edgeHint { position: absolute; z-index: 7; width: 44px; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; }
+.edgePrev { left: 0; background: linear-gradient(to right, var(--v4-accbg), transparent); }
+.edgeNext { right: 0; background: linear-gradient(to left, var(--v4-accbg), transparent); }
+.edgeHint::before { content: ""; position: absolute; inset: 0; background: var(--v4-acc); opacity: .14; transform-origin: bottom; animation: ttEdgeFill .6s linear both; }
+.edgeHint > span { position: relative; font-size: 11px; line-height: 15px; font-weight: 700; color: var(--v4-accd); text-align: center; word-break: keep-all;
+  font-variant-numeric: tabular-nums; }
+@keyframes ttEdgeFill { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+/* On another day: '12/9 (수)로' at the top of the grid. */
+.dayTo { position: absolute; left: 50%; z-index: 7; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: var(--v4-acc);
+  color: var(--v4-onacc); font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
+  box-shadow: 0 4px 12px var(--v4-shadow); }
+@media (prefers-reduced-motion: reduce) {
+  .edgeHint::before { animation: none; transform: none; }
+}
 
 .scrim { position: fixed; inset: 0; z-index: 30; background: var(--v4-scrim); }
 .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-width: 560px; max-height: 70dvh; margin: 0 auto; overflow-y: auto;
