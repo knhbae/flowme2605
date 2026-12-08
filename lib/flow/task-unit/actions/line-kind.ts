@@ -8,9 +8,10 @@ import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuPlace, TuStore } from '../model/store-port';
 import { blocksLeftByMove } from '../model/time-blocks';
 import type { TuTask, TuWhen } from '../model/types';
-import { keptUnder } from '../compute/subtask-own';
+import { followsParent, keptUnder, ownDated } from '../compute/subtask-own';
+import { ownTimeText } from '../compute/subtask-date';
 import { dateValue } from '../compute/line-input';
-import { eulReul, eunNeun, euroRo, subMovedText } from '../compute/today-d4';
+import { eulReul, eunNeun, euroRo, monthDay, subMovedText } from '../compute/today-d4';
 import { between, checkCommand, children, effective, transferTasks } from './commands';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
@@ -115,13 +116,32 @@ export function strayMemoTask(data: Data, id: string, text: string, parentId: st
   if (!parent || parent.deleted_at || !(parent.memo ?? '').split('\n').some(l => l.trim() === line)) return [];
   return [{ ...head(id), kind: 'task.delete', base: row.seq, deleteBatch: newCmdId() }];
 }
+/** A 하위 line's 날짜 panel pick: a day, with a time only when one was picked (시간, 시간 빼기, or the sheet's time changed). */
+export type SubLineWhen = Omit<TuWhen, 'do_time'> & { do_time?: string | null };
 /**
  * 12/4 rule A: the 날짜 panel of a 하위 line. Another day keeps it under its task with that day as its own (the same own-date
- * move as a drag, commands transferTasks; its time stays); null ('위 할 일과 같이') takes its own date away, so it follows.
+ * move as a drag, commands transferTasks); null ('위 할 일과 같이') takes its own date away, so it follows. G3 (12/8 d5): a day
+ * alone keeps its time, as a task's day move does; a time given with the day is that time (null takes it away). On its
+ * task's day with no time of its own it follows its task (keptUnder).
  */
-export function subLineDateOps(data: Data, row: TuTask, when: Omit<TuWhen, 'do_time'> | null, today = localToday()): TuOp[] {
+export function subLineDateOps(data: Data, row: TuTask, when: SubLineWhen | null, today = localToday()): TuOp[] {
   if (!row.parent_id) return [];
-  return transferTasks(data, [row.id], { when: when ? { do_unit: when.do_unit, do_date: when.do_date } : { do_unit: 'none', do_date: null } }, 'move', today);
+  // The time it has already ('09:00' is the stored '09:00:00') is no change.
+  const time = when?.do_time === undefined || when.do_time?.slice(0, 5) === row.do_time?.slice(0, 5) ? undefined : when.do_time;
+  const day: SubLineWhen = when ? { do_unit: when.do_unit, do_date: when.do_date, ...(time !== undefined ? { do_time: time } : {}) }
+    : { do_unit: 'none', do_date: null };
+  return transferTasks(data, [row.id], { when: day }, 'move', today);
+}
+/**
+ * G3: the day a 하위 line's 시간 goes on — its own day, else the day of the nearest task above with one (the day it shows on
+ * under its task). Today when that is not a day from today on (a week, no date, a past day), as a task line's 시간 and the
+ * ⋯ '시간 정하기' do. `row` is undefined for a line not saved yet.
+ */
+export function subTimeDay(data: Pick<TuStore, 'getTask'>, row: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date'> | undefined, parentId: string, today: string): string {
+  let at: Pick<TuTask, 'id' | 'parent_id' | 'do_unit' | 'do_date'> | undefined = row && ownDated(row) ? { id: '', ...row } : data.getTask(parentId);
+  const seen = new Set<string>();
+  while (at && at.parent_id && followsParent(at) && !seen.has(at.id)) { seen.add(at.id); at = data.getTask(at.parent_id); }
+  return at && at.do_unit === 'day' && at.do_date && at.do_date >= today ? at.do_date : today;
 }
 /** "견적 받기를 12/5 금요일로 옮겼어요" · "짐 목록을 다음 주로 옮겼어요" · "짐 목록은 위 할 일 날짜를 따라가요". */
 export function subLineDateText(title: string, when: Omit<TuWhen, 'do_time'> | null, today: string): string {
@@ -130,6 +150,17 @@ export function subLineDateText(title: string, when: Omit<TuWhen, 'do_time'> | n
   if (when.do_unit === 'day') return subMovedText(t, when.do_date);
   const where = dateValue(when, today);
   return t + eulReul(t) + ' ' + where + euroRo(where) + ' 옮겼어요';
+}
+/**
+ * G3: the notice after a 하위 line's 날짜 panel — a time set says the day and time ("'견적 받기' 오늘 14:00에 놓았어요", the ⋯
+ * '시간 정하기' words); a time taken away on its day says so ("시간을 뺐어요 · 오늘 목록에 있어요", the timetable's words);
+ * anything else is the day move (subLineDateText).
+ */
+export function subLineNotice(title: string, row: Pick<TuTask, 'do_unit' | 'do_date' | 'do_time'>, when: SubLineWhen | null, today: string): string {
+  if (when?.do_unit === 'day' && when.do_date && typeof when.do_time === 'string') return ownTimeText(title, when.do_date, when.do_time, today);
+  if (when?.do_unit === 'day' && when.do_date && when.do_time === null && row.do_time && row.do_unit === 'day' && row.do_date === when.do_date)
+    return '시간을 뺐어요 · ' + (when.do_date === today ? '오늘' : monthDay(when.do_date)) + ' 목록에 있어요';
+  return subLineDateText(title, when, today);
 }
 /** A sub-task given another day: it leaves its parent as a task on that day (in the parent's folder). Since rule A the line's 날짜 panel uses subLineDateOps instead; ⋯ 따로 떼어 내기 is detachTask. */
 export function detachTo(data: Data, row: TuTask, when: TuWhen, today = localToday()): TuOp[] {

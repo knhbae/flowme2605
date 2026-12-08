@@ -8,7 +8,8 @@ import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/date
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, subLineDateOps, subLineDateText, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, subLineDateOps, subLineNotice, subTimeDay, taskToMemo,
+  type SubLineWhen } from '../../../../lib/flow/task-unit/actions/line-kind';
 import { ownDated } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -243,8 +244,15 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     const open = () => { if (store.getTask(id)) taskActions.openDetail(id); else if (++tries < 40) requestAnimationFrame(open); else lineReturn.id = ''; };
     open();
   }
-  /** 시간: the line goes to that time on its day (today when it has no day); null takes the time away. */
+  /** The line's saved task, if any. */
+  const savedRow = () => { const t = row && !row.deleted_at ? store.getTask(id) : undefined; return t && !t.deleted_at ? t : undefined; };
+  /**
+   * 시간: the line goes to that time on its day (today when it has no day); null takes the time away. G3 (12/8 d5): a 하위
+   * line keeps its task and its place under it — the day it shows on gets that time as its own (the own-date move, 되돌리기).
+   */
   function pickTime(time: string | null) {
+    const kind = currentKind();
+    if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: 'day', do_date: subTimeDay(store, savedRow(), kind.parent, localToday()), do_time: time }); return; }
     const at = ctx.place(), day = at.do_unit === 'day' && at.do_date ? at.do_date : localToday();
     if (store.getTask(id)) { reopen.id = id; reopen.panel = 'time'; reopen.at = Date.now(); }
     ctx.changePlace({ ...at, do_unit: 'day', do_date: day, do_time: time });
@@ -458,23 +466,31 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   if (!ctx.board) return asking;
 
   // ---- the board ----
-  function moveTo(when: TuWhen, fromSub: boolean) {
+  function moveTo(when: TuWhen) {
     setPanel(null);
-    if (fromSub) { subDate(when); return; }
     ctx.changePlace({ ...ctx.place(), ...when });
+  }
+  /** G3: 날짜 정하기 on a 하위 line — a day alone keeps its time (a task's rule); a changed time in the sheet goes with it. */
+  function subPick(w: TuWhen, timeChanged: boolean) {
+    setPanel(null);
+    subDate(timeChanged ? w : { do_unit: w.do_unit, do_date: w.do_date });
   }
   /**
    * 12/4 rule A: a 하위 line given another day stays under its task with that day as its own (the drag's own-date move),
    * "견적 받기를 12/5 토요일로 옮겼어요" with 되돌리기; null ('위 할 일과 같이') takes the own date away. The edit closes first
    * (the text is saved and a line just made 하위 joins its task); then the move is one command. 따로 떼어 내기 stays in ⋯.
+   * G3: a time given with the day (시간, 시간 빼기, the sheet's time) is saved with it; without one its time stays.
    */
-  function subDate(when: TuWhen | null) {
+  function subDate(when: SubLineWhen | null) {
     const el = field.current, kind = currentKind();
     if (!el || kind.k !== 'sub' || store.readOnly) return;
     keys.commitComposition(el);
     const text = el.value;
     if (!store.getTask(id) && !text.trim()) { snack({ text: '먼저 할 일을 써 주세요' }); ctx.restoreFocus(); return; }
-    el.blur();
+    // The tap may have been on the board (시간's 정하기, the sheet's 확인 or day): blur what holds the focus in the line, so
+    // the line's onBlur ends the edit as the field's own blur does (the board would stay open once that button is gone).
+    const at = document.activeElement;
+    (at instanceof HTMLElement && at !== el && ctx.shell.current?.contains(at) ? at : el).blur();
     let tries = 0;
     const apply = () => {
       const now = store.getTask(id);
@@ -483,7 +499,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       try { ops = subLineDateOps(store, now, when, localToday()); }
       catch (error) { snack({ text: error instanceof Error ? error.message : '날짜를 바꾸지 못했어요.' }); return; }
       if (!ops.length) return;
-      void store.commitOps(ops).then(() => snack({ text: subLineDateText(text.trim() || now.title, when, localToday()), undo: { firstOpId: ops[0].opId } }),
+      void store.commitOps(ops).then(() => snack({ text: subLineNotice(text.trim() || now.title, now, when, localToday()), undo: { firstOpId: ops[0].opId } }),
         () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
     };
     apply();
@@ -499,7 +515,9 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (choice.key === 'time') { setPanel(panel === 'time' ? 'date' : 'time'); return; }
     if (choice.key === 'pick' || !choice.when) { setPanel(panel === 'date-sheet' ? 'date' : 'date-sheet'); return; }
     if (ctx.maxDay && choice.when.do_date > ctx.maxDay) { setPanel('date-sheet'); return; }
-    moveTo({ do_unit: choice.when.do_unit, do_date: choice.when.do_date, do_time: choice.when.do_unit === 'day' ? at.do_time ?? null : null }, kind.k === 'sub');
+    // A 하위 line: the day alone — its own time stays on a day, as a task's does (G3).
+    if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: choice.when.do_unit, do_date: choice.when.do_date }); return; }
+    moveTo({ do_unit: choice.when.do_unit, do_date: choice.when.do_date, do_time: choice.when.do_unit === 'day' ? at.do_time ?? null : null });
   }
   function pickFolder(folderId: string | null) { setPanel(null); setLeft(false); ctx.changePlace({ ...ctx.place(), folder_id: folderId }); }
   function pickRepeat(key: (typeof REPEAT_CHOICES)[number]['key'], button: HTMLButtonElement) {
@@ -534,17 +552,20 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       pressed: c.key === 'pick' || c.key === 'time' ? undefined : sub ? (ownRow ? c.key !== 'same' && dateChoiceOn(c, ownRow) : c.key === 'same') : dateChoiceOn(c, p),
       expanded: c.key === 'pick' ? panel === 'date-sheet' : c.key === 'time' ? panel === 'time' : undefined, onClick: () => pickDate(c) })), back('날짜')];
     if (panel === 'time') {
-      const saved = row && !row.deleted_at ? store.getTask(id) : undefined, now = new Date();
-      // 오늘 화면 정리 2 — D5: the timetable's free times of the day pickTime puts the line on (its own day, else today).
-      const freeDay = p.do_unit === 'day' && p.do_date ? p.do_date : today;
-      sheet = <TimePanel value={p.do_unit === 'day' ? p.do_time ?? null : null} onToday={(p.do_unit === 'day' ? p.do_date : today) === today}
+      const saved = savedRow(), now = new Date();
+      // 오늘 화면 정리 2 — D5: the timetable's free times of the day pickTime puts the line on (its own day, else today; a 하위
+      // line's own day, else the day it shows on under its task — G3).
+      const timeDay = k.k === 'sub' ? subTimeDay(store, savedRow(), k.parent, today) : p.do_unit === 'day' && p.do_date ? p.do_date : today;
+      sheet = <TimePanel value={p.do_unit === 'day' ? p.do_time ?? null : null} onToday={timeDay === today}
         nowMinutes={now.getHours() * 60 + now.getMinutes()} choose={pickTime}
-        free={{ store, day: freeDay, today, minutes: blockDurationMinutes(readTaskDuration(saved?.own_values ?? null)), selfKey: saved ? id : null }} />;
+        free={{ store, day: timeDay, today, minutes: blockDurationMinutes(readTaskDuration(saved?.own_values ?? null)), selfKey: saved ? id : null }} />;
     }
     label = '날짜 고르기';
+    // G3 (E113): a 하위 line's sheet starts from its own day and time, so its time field is that time and is saved.
     if (panel === 'date-sheet') sheet = <>
-      <DateSheet commitTimeOnly value={sub ? ownRow?.do_date ?? null : p.do_date} when={sub ? undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
-        maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={w => moveTo(w, sub)} />
+      <DateSheet commitTimeOnly value={sub ? ownRow?.do_date ?? null : p.do_date}
+        when={sub ? ownRow ? { do_unit: ownRow.do_unit, do_date: ownRow.do_date, do_time: ownRow.do_time } : undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
+        maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={(w, timeChanged) => sub ? subPick(w, timeChanged) : moveTo(w)} />
       {!sub && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
     const folders = store.getFolders(), current = p.folder_id ?? null;

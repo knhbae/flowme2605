@@ -50,7 +50,7 @@ test('the 날짜 panel follows the line: on another day nothing is marked and �
   assert.deepEqual(onDay('2026-11-25'), ['tomorrow']);
   assert.deepEqual(onDay('2026-11-26'), [], 'a line on 11/26 marks no choice');
   assert.deepEqual(choices.filter(c => dateChoiceOn(c, { do_unit: 'week', do_date: '2026-11-30' })).map(c => c.key), ['next-week']);
-  assert.deepEqual(dateChoices(today, true).map(c => c.label), ['위 할 일과 같이', '내일', '다음 주', '날짜 정하기']);
+  assert.deepEqual(dateChoices(today, true).map(c => c.label), ['위 할 일과 같이', '내일', '다음 주', '시간', '날짜 정하기']);
   assert.equal(dateValue({ do_unit: 'day', do_date: '2026-11-26' }, today), '11/26(목)');
   assert.equal(dateValue({ do_unit: 'day', do_date: today }, today), '오늘');
   assert.equal(dateValue({ do_unit: 'day', do_date: '2026-11-25' }, today), '내일');
@@ -72,7 +72,7 @@ test('시간 (11/24 19:5x): quick times 30 minutes apart, from the next half hou
   assert.deepEqual(quickTimes(true, 14 * 60 + 30), ['15:00', '15:30', '16:00', '16:30', '17:00', '17:30'], 'at 14:30 the next is 15:00');
   assert.deepEqual(quickTimes(false, 22 * 60), ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30']);
   assert.deepEqual(quickTimes(true, 23 * 60 + 10), ['23:30'], 'none past midnight');
-  assert.deepEqual(dateChoices('2026-11-24', true).map(c => c.key), ['same', 'tomorrow', 'next-week', 'pick'], 'a sub-task has no 시간 (its parent\'s day)');
+  assert.deepEqual(dateChoices('2026-11-24', true).map(c => c.key), ['same', 'tomorrow', 'next-week', 'time', 'pick'], 'G3: a sub-task has 시간 too (its own day, else its task\'s)');
 });
 
 test('physical keyboard (11/24 19:3x): the keys shown on the board under the line', () => {
