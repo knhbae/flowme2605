@@ -23,7 +23,7 @@ begin
       ('tu_flow_publish_v2(text,text)','5e11f3df71f5ecd6e216cbd6a7deb67e'),
       ('tu_flow_read_v2(text,text,text)','31633932820d8286d55fa4e1dd5b0689'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda'),
-      ('tu_apply_internal_v1(text,text,boolean)','5075324c25931a8413b961ba5cf23d81'),
+      ('tu_apply_internal_v1(text,text,boolean)','20bc23d68ae946c8368abf5b0482592a'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64'),
@@ -143,4 +143,9 @@ select count(*) as flow_trashed_with_records from flowme_private.tu_tasks_v1 t
       select 1 from tree where (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=t.owner_id and o.task_id=tree.id and o.deleted_at is null)
         or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=t.owner_id and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null)
         or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=t.owner_id and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null)));
+-- r5: live tasks under a task in the trash (a sub-task that came after its parent's delete, or one older rules left):
+-- 휴지통 비우기 takes each off its parent, into its folder, when it reaches that parent.
+select count(*) as live_under_trash from flowme_private.tu_tasks_v1 t
+  join flowme_private.tu_tasks_v1 p on p.owner_id=t.owner_id and p.id=t.parent_id
+  where t.deleted_at is null and p.deleted_at is not null;
 rollback;

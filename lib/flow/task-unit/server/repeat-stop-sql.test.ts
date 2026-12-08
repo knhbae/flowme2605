@@ -17,7 +17,7 @@ const md5 = (s: string) => createHash('md5').update(s).digest('hex');
 const NAME = '20261208150000_flowme_tu_repeat_stop_v1';
 const FIX1 = '20261208120000_flowme_tu_fix1_v1';
 const SHARED = 'tu_apply_internal_v1(text,text,boolean)';
-const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = '5075324c25931a8413b961ba5cf23d81';
+const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = '20bc23d68ae946c8368abf5b0482592a';
 /** r2: the other bodies this step changes — name, signature, the migration holding the next15 body, before → after. */
 const CHANGED: [string, string, string, string, string][] = [
   ['tu_anchor_series_op_v1', 'tu_anchor_series_op_v1(jsonb,jsonb)', '20261207130000_flowme_tu_anchor_series_v1', '86a0d5956d8beb0a868250c433cd27d9', '059e7b3f44f7f4619841100b44032ed9'],
@@ -53,7 +53,7 @@ test('20261208150000: the shared apply body changes by its pieces, three more by
   const removed = body
     .replace('  run_op jsonb;\n  stop_day date;\n  kept record;\n  purge_kept boolean;\n', '')
     .replace(/ {6}-- 20261208150000 r3 \(Codex r2 P1\)[\s\S]*?\n {6}end if;\n/, '')
-    .replace(/ {10}-- 20261208150000 r2 \(Codex FIX 9 P1-2\)[\s\S]*?\n {10}if op->>'kind'='stage3\.undo'[\s\S]*?outcome := '\{"result":"kept-other"\}'::jsonb;\n {10}elsif with_series then\n/, '          if with_series then\n')
+    .replace(/ {10}-- 20261208150000 r2 \(Codex FIX 9 P1-2\)[\s\S]*?\n {10}elsif op->>'kind'='stage3\.undo'[\s\S]*?outcome := '\{"result":"kept-other"\}'::jsonb;\n {10}elsif with_series then\n/, '          if with_series then\n')
     .replace(/tu_operation_internal_(v[12])\(run_op, /g, 'tu_operation_internal_$1(op, ')
     .replace(/ {10}-- 20261208150000: a delete the server stopped[\s\S]*?\n {10}end if;\n {10}-- 20261208150000 r2: [\s\S]*?\n {10}end if;\n/, '');
   assert.equal(removed, fix.body, 'nothing else changes');
@@ -218,6 +218,53 @@ test('20261208150000 r3 (Codex r2), r4 (Codex r3): a task a Flow plan would tras
   assert.ok(shared.indexOf('if with_series and not series_unknown then') < shared.indexOf('select o.* into stored'), 'read before the ops run');
   // The verify counts such tasks in the trash, over the same tree.
   assert.ok(verify.includes('as flow_trashed_with_records') && verify.includes(FLOW_BATCH('t.delete_batch')) && tree(verify, 't.id', 't.owner_id'));
+});
+
+/**
+ * r5 rule A (Codex r4): one statement — anywhere a delete reaches (the roots and every task under them now, at any depth,
+ * with no live-only filter, so through a task in the trash too), something another device wrote after the read: a mark on a
+ * task's fields, a day record, record note or time block.
+ */
+const UNSEEN = (roots: string, read: string) => [
+  `exists(with recursive tree(id) as (${roots}`,
+  'union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)',
+  'select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g',
+  `where w.owner_id=actor and w.id=tree.id and (g.value->>'s')::bigint>${read} and g.value->>'d' is distinct from batch->>'deviceId')`,
+  'or exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null',
+  `and o.seq>${read} and o.device_id is distinct from batch->>'deviceId')`,
+  "or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null",
+  `and n.seq>${read} and n.device_id is distinct from batch->>'deviceId')`,
+  "or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null",
+  `and k.seq>${read} and k.device_id is distinct from batch->>'deviceId'))`].map(esc).join('\n +');
+
+test('20261208150000 r5 (Codex r4): every delete a user sends reads one judgment wherever it reaches; 휴지통 비우기 takes no live task; nothing goes in under a task in the trash', () => {
+  const up = read(`migrations/${NAME}.sql`), verify = read(`operator/${NAME}_verify.sql`);
+  const shared = fns(up).get('tu_apply_internal_v1')!.body;
+  // A: 할 일 지우기 (v1 and v2: before either operation function), the folder's '할 일도 같이 지우기' and 사본 되돌리기.
+  const ruleA = shared.slice(shared.indexOf('-- r5 rule A'), shared.indexOf("elsif op->>'kind'='stage3.undo'"));
+  assert.ok(ruleA.length > 0 && shared.indexOf('-- r5 rule A') < shared.indexOf('outcome := flowme_private.tu_operation_internal_v2(run_op'));
+  assert.match(ruleA, new RegExp(UNSEEN(`select op->>'id'`, `(op->>'base')::bigint`)));
+  assert.match(ruleA, new RegExp(UNSEEN(`select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null`, `(op->>'base')::bigint`)));
+  assert.match(ruleA, new RegExp(UNSEEN(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`)));
+  assert.equal(ruleA.match(/with recursive tree\(id\)/g)?.length, 3, 'one statement, three deletes');
+  assert.doesNotMatch(ruleA, /join tree on u\.parent_id=tree\.id where u\.owner_id=actor and/, 'no live-only filter: through a task in the trash too');
+  assert.match(ruleA, /op->'withTasks'='true'::jsonb/);
+  assert.match(ruleA, /p\.kind='conflict\.resolve' and p\.entity_id=op->>'id' and p\.result='applied'\n\s+and p\.device_id=batch->>'deviceId' and p\.epoch=account\.epoch and not \(p\.effect \? 'undone_by'\)/);
+  assert.match(ruleA, /then\n\s+outcome := '\{"result":"kept-other"\}'::jsonb;/);
+  // B: before the purge runs, a live task under one it takes (a task deleted over 30 days ago, or in the trash under one)
+  // comes off it into its folder, each with its own seq; then a put under a task in the trash goes in at the top and a
+  // move under one is refused.
+  const purge = shared.slice(shared.indexOf('-- r5 rule B (Codex r4): 휴지통 비우기'), shared.indexOf('-- 20261208150000 (반복 지울지 멈출지'));
+  assert.match(purge, /select d\.id from flowme_private\.tu_tasks_v1 d where d\.owner_id=actor and d\.deleted_at<pg_catalog\.now\(\)-interval '30 days'\n\s+union select u\.id from flowme_private\.tu_tasks_v1 u join doomed on u\.parent_id=doomed\.id where u\.owner_id=actor and u\.deleted_at is not null\)/);
+  assert.match(purge, /from flowme_private\.tu_tasks_v1 t join doomed on t\.parent_id=doomed\.id\n\s+where t\.owner_id=actor and t\.deleted_at is null\n\s+order by t\.id collate pg_catalog\."C" loop/);
+  assert.match(purge, /update flowme_private\.tu_tasks_v1 t set parent_id=null,folder_id=kept\.folder,seq=current_seq,/);
+  assert.ok(shared.indexOf('-- r5 rule B (Codex r4): 휴지통 비우기') < shared.indexOf('outcome := flowme_private.tu_operation_internal_v1(run_op'), 'before the purge runs');
+  const FOLDER_ABOVE = /\(select case when exists\(select 1 from flowme_private\.tu_folders_v1 f where f\.owner_id=actor and f\.id=top\.folder_id and f\.deleted_at is null\) then top\.folder_id end/g;
+  assert.equal(shared.match(FOLDER_ABOVE)?.length, 2, 'one folder rule for the purge and the put');
+  assert.match(shared, /if op->>'kind'='task\.set' and op->>'group'='parent'\n\s+and exists\(select 1 from flowme_private\.tu_tasks_v1 d where d\.owner_id=actor and d\.id=op#>>'\{value,parent_id\}' and d\.deleted_at is not null\) then\n\s+raise exception using errcode='TU001',message='parent-missing';/);
+  assert.match(shared, /run_op := pg_catalog\.jsonb_set\(op,'\{row\}',\(op->'row'\)\|\|pg_catalog\.jsonb_build_object\('parent_id',null,/);
+  assert.ok(shared.indexOf("if op->>'kind'='task.put' and pg_catalog.jsonb_typeof") > shared.indexOf('run_op := op;'), 'after run_op is set');
+  assert.match(verify, /as live_under_trash from flowme_private\.tu_tasks_v1 t\n\s+join flowme_private\.tu_tasks_v1 p on p\.owner_id=t\.owner_id and p\.id=t\.parent_id\n\s+where t\.deleted_at is null and p\.deleted_at is not null;/);
 });
 
 test('20261208150000 r3 (Codex r2 P2): the rollback puts back each of the four statements as its migration holds it on disk, before any CR is taken out', () => {

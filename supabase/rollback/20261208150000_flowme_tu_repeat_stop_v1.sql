@@ -2,11 +2,12 @@
 -- tu_apply_internal_v1, tu_anchor_series_op_v1 and tu_flow_publish_v1/v2 back to their next15 bodies. No row depends on
 -- them: it can run at any time. After it, a repeat.delete goes to the trash whatever the repeat holds (as next15), an undo on
 -- v1 may trash a repeat holding a record again, 휴지통 비우기 takes a trashed one holding a record, a Flow write may trash
--- one, or a task holding one as its step becomes a repeat again, and an 이정표 move may cut today's round. Repeats this
--- stopped or brought back, and tasks it kept, stay so (a stop is an ordinary state). Same signatures, attributes, owners
--- and ACLs.
+-- one, or a task holding one as its step becomes a repeat again, and an 이정표 move may cut today's round; a delete may
+-- take another device's records it never read, 휴지통 비우기 may take a live task under one it takes, and a task may be
+-- put under one in the trash. Repeats this stopped or brought back, and tasks it kept or took off a parent, stay so (a stop
+-- is an ordinary state). Same signatures, attributes, owners and ACLs.
 -- md5 of prosrc (\r removed): after → next15 state
---   tu_apply_internal_v1(text,text,boolean)              5075324c25931a8413b961ba5cf23d81  →  f03faa0ea1cd96d8f33e956cabf15b2b
+--   tu_apply_internal_v1(text,text,boolean)              20bc23d68ae946c8368abf5b0482592a  →  f03faa0ea1cd96d8f33e956cabf15b2b
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  059e7b3f44f7f4619841100b44032ed9  →  86a0d5956d8beb0a868250c433cd27d9
 --   tu_flow_publish_v1(text,text)                        ef4eb5d70ccb54fd0e1e1fe9d11c18c1  →  b822a4a8ecb0efac2f98649b5a0e68f6
 --   tu_flow_publish_v2(text,text)                        5e11f3df71f5ecd6e216cbd6a7deb67e  →  0b8732d60220da4d560e29013c425b5b
@@ -24,7 +25,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','5075324c25931a8413b961ba5cf23d81','f03faa0ea1cd96d8f33e956cabf15b2b'),
+      ('tu_apply_internal_v1(text,text,boolean)','20bc23d68ae946c8368abf5b0482592a','f03faa0ea1cd96d8f33e956cabf15b2b'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','059e7b3f44f7f4619841100b44032ed9','86a0d5956d8beb0a868250c433cd27d9'),
       ('tu_flow_publish_v1(text,text)','ef4eb5d70ccb54fd0e1e1fe9d11c18c1','b822a4a8ecb0efac2f98649b5a0e68f6'),
       ('tu_flow_publish_v2(text,text)','5e11f3df71f5ecd6e216cbd6a7deb67e','0b8732d60220da4d560e29013c425b5b'),

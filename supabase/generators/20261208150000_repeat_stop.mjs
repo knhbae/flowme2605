@@ -9,6 +9,8 @@
 // instead: a delete (r1), 휴지통 비우기, a Flow write, and an 이정표 move that lets go of it.
 // r3 (Codex r2 closure): the same rule for tasks (a task a Flow write would trash as its step becomes a repeat again stays,
 // the same id; 휴지통 비우기 brings one back), and an 이정표 move never cuts a round of today a record is on.
+// r5 (Codex r4 closure): one who deletes deletes only the records they saw (unseen below), and 휴지통 비우기 never takes a
+// live task (folderAbove below); both in tu_apply_internal_v1, so no other body changes.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -84,6 +86,28 @@ ${pad}    union select u.id from flowme_private.tu_tasks_v1 u join tree on u.par
 ${pad}  select 1 from tree where ${holds('tree.id', pad + '    ', owner, 'task')})`;
 const FLOW_BATCHES = ['flow-omit-', 'flow-promote-'];
 const flowBatch = col => `(${FLOW_BATCHES.map(b => `${col} like '${b}%'`).join(' or ')})`;
+// r5 rule A (Codex r4): one who deletes deletes only the records they saw. Anywhere a delete reaches (the roots and every
+// task under them now, at any depth, through a task already in the trash too: as far as 휴지통 비우기 reaches), something
+// another device wrote after the read the delete was sent from: a record note, time block or day record, or a task made or
+// changed there (a mark on its fields). One statement, read by every delete a user sends; the app's unseenRecord
+// (server/memory-backend.ts). A writer with no device on it counts (IS DISTINCT FROM, as the app's !==).
+const unseen = (roots, read, device, pad) => `exists(with recursive tree(id) as (${roots}
+${pad}    union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+${pad}  select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g
+${pad}      where w.owner_id=actor and w.id=tree.id and (g.value->>'s')::bigint>${read} and g.value->>'d' is distinct from ${device})
+${pad}    or exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null
+${pad}      and o.seq>${read} and o.device_id is distinct from ${device})
+${pad}    or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null
+${pad}      and n.seq>${read} and n.device_id is distinct from ${device})
+${pad}    or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
+${pad}      and k.seq>${read} and k.device_id is distinct from ${device}))`;
+// r5 rule B: the folder a task stands in, read from it or the first task above it with one (a sub-task has none of its own),
+// while that folder is live; else null. The app's liveFolderAbove (server/memory-backend.ts).
+const folderAbove = (id, pad) => `(select case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=top.folder_id and f.deleted_at is null) then top.folder_id end
+${pad}  from (with recursive up(id,parent_id,folder_id,depth) as (select x.id,x.parent_id,x.folder_id,1 from flowme_private.tu_tasks_v1 x where x.owner_id=actor and x.id=${id}
+${pad}      union all select x.id,x.parent_id,x.folder_id,up.depth+1 from flowme_private.tu_tasks_v1 x join up on x.id=up.parent_id
+${pad}        where x.owner_id=actor and up.folder_id is null and up.depth<64)
+${pad}    select up.folder_id from up where up.folder_id is not null order by up.depth limit 1) top)`;
 const mark = v => `flowme_private.tu_operation_internal_${v}(run_op, pg_catalog.jsonb_build_object(
               's', current_seq, 't', least((op->'at')::bigint, now_ms), 'd', batch->>'deviceId'));`;
 const OP_BEFORE = `          if with_series then
@@ -136,6 +160,24 @@ const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op
                 where t.owner_id=actor and t.id=kept.id;
               purge_kept := true;
             end loop;
+            -- r5 rule B (Codex r4): 휴지통 비우기 never takes a live task. The purge takes a task deleted over 30 days ago and
+            -- what is under it (the foreign key); a live one there (a sub-task that came after its parent's delete, or one an
+            -- older rule left) comes off the task above it first, into the folder it stood in (the folder of it or the first
+            -- task above it with one, while live), each with its own seq. The rest goes as before. Mirrors purgeExpired.
+            for kept in with recursive doomed(id) as (
+                  select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.deleted_at<pg_catalog.now()-interval '30 days'
+                  union select u.id from flowme_private.tu_tasks_v1 u join doomed on u.parent_id=doomed.id where u.owner_id=actor and u.deleted_at is not null)
+                select t.id,${folderAbove('t.id', '                  ')} as folder
+                from flowme_private.tu_tasks_v1 t join doomed on t.parent_id=doomed.id
+                where t.owner_id=actor and t.deleted_at is null
+                order by t.id collate pg_catalog."C" loop
+              current_seq := current_seq + 1;
+              update flowme_private.tu_tasks_v1 t set parent_id=null,folder_id=kept.folder,seq=current_seq,updated_at=pg_catalog.now(),
+                groups=t.groups||pg_catalog.jsonb_build_object('parent',m.mark,'folder',m.mark)
+                from (select pg_catalog.jsonb_build_object('s',current_seq,'t',least((op->'at')::bigint, now_ms),'d',batch->>'deviceId') as mark) m
+                where t.owner_id=actor and t.id=kept.id;
+              purge_kept := true;
+            end loop;
           end if;
           -- 20261208150000 (반복 지울지 멈출지, 12/8): a repeat.delete is decided with what the repeat holds when it is applied,
           -- not with what the sending device read. A live repeat holding a record (a round row, a record note or a time block,
@@ -159,10 +201,43 @@ const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op
                 'day',pg_catalog.to_char(stop_day,'YYYY-MM-DD'));
             end if;
           end if;
+          -- r5 rule B (Codex r4): a task in the trash takes no new task under it (휴지통 비우기 would take it along). A move
+          -- under one is refused; a put under one goes in at the top, in the folder that task stood in while live. The op runs
+          -- so; its receipt keeps the op as sent. Mirrors operation in lib/flow/task-unit/server/memory-backend.ts.
+          if op->>'kind'='task.set' and op->>'group'='parent'
+             and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op#>>'{value,parent_id}' and d.deleted_at is not null) then
+            raise exception using errcode='TU001',message='parent-missing';
+          end if;
+          if op->>'kind'='task.put' and pg_catalog.jsonb_typeof(op->'row')='object'
+             and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op#>>'{row,parent_id}' and d.deleted_at is not null) then
+            run_op := pg_catalog.jsonb_set(op,'{row}',(op->'row')||pg_catalog.jsonb_build_object('parent_id',null,
+              'folder_id',${folderAbove(`op#>>'{row,parent_id}'`, '                ')}));
+          end if;
+          -- r5 rule A (Codex r4): one who deletes deletes only the records they saw. Every delete a user sends, 할 일 지우기
+          -- (v1 and v2 alike; its base), 폴더의 '할 일도 같이 지우기' (its base; the folder's live tasks) and 충돌 사본 되돌리기
+          -- (the read of the resolve that made the copy), is kept whole (kept-other) when, anywhere it reaches, another
+          -- device wrote something after that read (the one statement above). Mirrors keptByRecords (memory-backend.ts).
+          if op->>'kind'='task.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','deleteBatch'])
+               and flowme_private.tu_uint_internal_v1(op->'base') and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
+               and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
+               and ${unseen(`select op->>'id'`, `(op->>'base')::bigint`, `batch->>'deviceId'`, '               ')}
+             or op->>'kind'='folder.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','withTasks','deleteBatch'])
+               and flowme_private.tu_uint_internal_v1(op->'base') and op->'withTasks'='true'::jsonb and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
+               and exists(select 1 from flowme_private.tu_folders_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
+               and ${unseen(`select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null`,
+                 `(op->>'base')::bigint`, `batch->>'deviceId'`, '               ')}
+             or op->>'kind'='conflict.reopen' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
+               and exists(select 1 from flowme_private.tu_ops_v1 p
+                 join flowme_private.tu_tasks_v1 d on d.owner_id=actor and d.id=p.effect->>'copyId' and d.deleted_at is null
+                 join flowme_private.tu_tasks_v1 e on e.owner_id=actor and e.id=p.effect#>>'{before,entity_id}'
+                 where p.owner_id=actor and p.op_id=op->>'undoOf' and p.kind='conflict.resolve' and p.entity_id=op->>'id' and p.result='applied'
+                   and p.device_id=batch->>'deviceId' and p.epoch=account.epoch and not (p.effect ? 'undone_by')
+                   and ${unseen(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`, `batch->>'deviceId'`, '                   ')}) then
+            outcome := '{"result":"kept-other"}'::jsonb;
           -- 20261208150000: an undo never takes a repeat to the trash while it holds a record: one its command made (Codex r1
           -- FIX 1, read by tu_operation_internal_v2 only until now, so v1 reads it here too) or brought back from the trash.
           -- Nothing changes (kept-other). Mirrors keptByRecords in lib/flow/task-unit/server/memory-backend.ts.
-          if op->>'kind'='stage3.undo' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
+          elsif op->>'kind'='stage3.undo' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
              and exists(select 1 from flowme_private.tu_ops_v1 p
               cross join lateral pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(p.effect->'stage3')='array' then p.effect->'stage3' else '[]'::jsonb end) e(entry)
               where p.owner_id=actor and p.op_id=op->>'undoOf' and p.entity_id=op->>'id' and p.device_id=batch->>'deviceId'
@@ -376,6 +451,15 @@ const migration = `-- 반복 지울지 멈출지 (12/8): the server decides a re
 --    10. tu_apply_internal_v1, the 규칙 10 command check: a command that stops a live series' projection on or before today
 --        (Seoul) and lets go of it in a series.put, while one of the series' repeats holds a record on today, is refused
 --        whole (a writer that had not read that record; with it, the move stops the repeat tomorrow).
+-- r5 (Codex r4): two rules close the record losses older than this step, in tu_apply_internal_v1 too.
+--    11. A. One who deletes deletes only the records they saw: a task.delete (v1 and v2 alike), a folder.delete withTasks
+--        and a conflict.reopen (the copy a resolve made) is kept whole (kept-other) when, anywhere it reaches (its tasks
+--        and every task under them now, at any depth, through a task already in the trash too), another device wrote a
+--        record note, time block, day record or task (a mark on its fields) after the read it was sent from (its base; for
+--        a reopen, the resolve). One statement; v2's own narrower check (tu_operation_internal_v2) stays as it is.
+--    12. B. 휴지통 비우기 never takes a live task: before the purge runs, a live task under a task it takes comes off it,
+--        into the folder it stood in (while live), each with its own seq. A task.put under a task in the trash goes in at
+--        the top, in that folder (the receipt keeps the op as sent); a task.set parent onto one is refused (parent-missing).
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).
@@ -399,9 +483,10 @@ const rollback = `-- Rollback of ${NAME}, the first step back after the next15 S
 -- tu_apply_internal_v1, tu_anchor_series_op_v1 and tu_flow_publish_v1/v2 back to their next15 bodies. No row depends on
 -- them: it can run at any time. After it, a repeat.delete goes to the trash whatever the repeat holds (as next15), an undo on
 -- v1 may trash a repeat holding a record again, 휴지통 비우기 takes a trashed one holding a record, a Flow write may trash
--- one, or a task holding one as its step becomes a repeat again, and an 이정표 move may cut today's round. Repeats this
--- stopped or brought back, and tasks it kept, stay so (a stop is an ordinary state). Same signatures, attributes, owners
--- and ACLs.
+-- one, or a task holding one as its step becomes a repeat again, and an 이정표 move may cut today's round; a delete may
+-- take another device's records it never read, 휴지통 비우기 may take a live task under one it takes, and a task may be
+-- put under one in the trash. Repeats this stopped or brought back, and tasks it kept or took off a parent, stay so (a stop
+-- is an ordinary state). Same signatures, attributes, owners and ACLs.
 -- md5 of prosrc (\\r removed): after → next15 state
 ${all.map(f => `--   ${f.sig.padEnd(52)} ${f.applied}  →  ${f.base}`).join('\n')}
 begin;
@@ -443,6 +528,11 @@ select count(*) as trashed_with_records from flowme_private.tu_repeats_v1 r
 -- before this step): 휴지통 비우기 brings each back, the same id, 30 days after its delete.
 select count(*) as flow_trashed_with_records from flowme_private.tu_tasks_v1 t
   where t.deleted_at is not null and ${flowBatch('t.delete_batch')} and ${treeHolds('t.id', '    ', 't.owner_id')};
+-- r5: live tasks under a task in the trash (a sub-task that came after its parent's delete, or one older rules left):
+-- 휴지통 비우기 takes each off its parent, into its folder, when it reaches that parent.
+select count(*) as live_under_trash from flowme_private.tu_tasks_v1 t
+  join flowme_private.tu_tasks_v1 p on p.owner_id=t.owner_id and p.id=t.parent_id
+  where t.deleted_at is null and p.deleted_at is not null;
 rollback;
 `, 'verify stats');
 

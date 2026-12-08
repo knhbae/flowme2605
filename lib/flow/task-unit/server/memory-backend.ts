@@ -98,6 +98,37 @@ function seriesCutsToday(a:Account,ops:readonly TuServerOp[],now:number):boolean
  */
 const treeHolds=(a:Account,id:string)=>holdsRecord(taskTree(id,a.tasks.values()),[...a.records.values(),...a.s3.values()] as RecordRow[],'task');
 /**
+ * r5 rule A (Codex r4; SQL tu_apply_internal_v1, 20261208150000, one statement there too): one who deletes deletes only the
+ * records they saw. Anywhere a delete reaches (the roots and every task under them now, at any depth, through a task already
+ * in the trash too: taskTree, as far as 휴지통 비우기 reaches), something another device wrote after the read the delete was
+ * sent from: a record note, time block or day record, or a task made or changed there (a mark on its fields). Read by every
+ * delete a user sends (keptByRecords): it is kept whole (kept-other).
+ */
+function unseenRecord(a:Account,roots:Iterable<string>,read:number,device:string):boolean{
+  const ids=new Set<string>();
+  for(const root of roots)for(const id of taskTree(root,a.tasks.values()))ids.add(id);
+  const after=(r:{seq:number;device_id:string|null;deleted_at:string|null})=>!r.deleted_at&&r.seq>read&&r.device_id!==device;
+  for(const id of ids)if(Object.values(a.tasks.get(id)?.groups??{}).some(m=>!!m&&m.s>read&&m.d!==device))return true;
+  for(const r of a.records.values())if(ids.has(r.task_id)&&after(r))return true;
+  for(const [k,r] of a.s3)if(k.startsWith('timeBlock:')||k.startsWith('recordNote:')){
+    const x=r as {target_type:string;target_id:string;seq:number;device_id:string|null;deleted_at:string|null};
+    if(x.target_type==='task'&&ids.has(x.target_id)&&after(x))return true;
+  }
+  return false;
+}
+/**
+ * r5 rule B: the folder a task stands in, read from it or the first task above it with one (a sub-task has none of its own),
+ * while that folder is live; else none. Where a task coming off a parent in the trash goes.
+ */
+function liveFolderAbove(a:Account,id:string):string|null{
+  const seen=new Set<string>();
+  for(let t=a.tasks.get(id);t&&!seen.has(t.id)&&seen.size<64;t=t.parent_id?a.tasks.get(t.parent_id):undefined){
+    seen.add(t.id);
+    if(t.folder_id)return a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
+  }
+  return null;
+}
+/**
  * r5 rule 1 (SQL: the tu_anchor_series_guard_v1 triggers, op by op on every path): a live series points only at a live
  * folder and a live 이정표. The live series that do not, in this account: an op that adds one (a folder or task deleted under
  * a live series, a series written live onto a deleted or gone one) refuses its command whole ('exists').
@@ -110,7 +141,7 @@ function seriesGuard(a:Account):Set<string>{
   }
   return out;
 }
-function purgeExpired(a:Account,now:number){
+function purgeExpired(a:Account,now:number,mark:{t:number;d:string}){
   const expiry=now-30*86400000;
   const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&Date.parse(r.deleted_at)<expiry;
   // r2 P0-2 (Codex FIX 9; SQL tu_apply_internal_v1 before tu_purge_stage3): a trashed repeat 휴지통 비우기 would take while it
@@ -131,10 +162,23 @@ function purgeExpired(a:Account,now:number){
     const folder=t.folder_id&&a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
     a.tasks.set(t.id,withRecordVersion(t,{...t,deleted_at:null,delete_batch:null,folder_id:folder,seq:++a.seq,updated_at:new Date(now).toISOString()}));
   }
+  // r5 rule B (Codex r4; SQL the same place): 휴지통 비우기 never takes a live task. It takes a task deleted over 30 days ago
+  // and what is under it; a live one there (a sub-task that came after its parent's delete, or one an older rule left) comes
+  // off the task above it first, into the folder it stood in (liveFolderAbove), each with its own seq; the rest goes as before.
+  const kids=()=>{const m=new Map<string,string[]>();for(const t of a.tasks.values())if(t.parent_id){const list=m.get(t.parent_id)??[];list.push(t.id);m.set(t.parent_id,list);}return m;};
+  const under=kids(),doomed=[...a.tasks.values()].filter(expired).map(t=>t.id),seen=new Set(doomed),loose:TuTask[]=[];
+  for(let i=0;i<doomed.length;i++)for(const id of under.get(doomed[i])??[]){
+    const t=a.tasks.get(id)!;
+    if(!t.deleted_at)loose.push(t);else if(!seen.has(id)){seen.add(id);doomed.push(id);}
+  }
+  const freed=loose.sort((x,y)=>textOrder(x.id,y.id)).map(t=>({t,folder:liveFolderAbove(a,t.id)}));
+  for(const {t,folder} of freed){
+    const seq=++a.seq,m={s:seq,t:mark.t,d:mark.d};
+    a.tasks.set(t.id,withRecordVersion(t,{...t,parent_id:null,folder_id:folder,groups:{...t.groups,parent:m,folder:m},seq,updated_at:new Date(now).toISOString()}));
+  }
   const tasks=new Set([...a.tasks.values()].filter(expired).map(r=>r.id));
   // Legacy clients may have soft-deleted only the parent. Include every descendant and its records.
-  const children=new Map<string,string[]>();
-  for(const t of a.tasks.values())if(t.parent_id){const list=children.get(t.parent_id)??[];list.push(t.id);children.set(t.parent_id,list);}
+  const children=kids();
   for(const id of tasks)for(const child of children.get(id)??[])tasks.add(child);
   let changed=false;
   for(const id of tasks){a.tasks.delete(id);changed=true;}
@@ -147,7 +191,7 @@ function purgeExpired(a:Account,now:number){
   }
   for(const [k,c] of a.conflicts)if(tasks.has(c.entity_id)){a.conflicts.delete(k);changed=true;}
   if(changed)a.floor=a.seq;
-  return changed||kept.length>0||keptTasks.length>0;
+  return changed||kept.length>0||keptTasks.length>0||freed.length>0;
 }
 function changes(a: Account, cursor: number): TuRows {
   const included = (row: {seq: number}) => row.seq > cursor && row.seq <= a.seq;
@@ -172,14 +216,12 @@ const repeatHasRecords=(a:Account,id:string)=>holdsRecord(id,a.s3.values() as It
  * both for v1 and v2 (20261208150000).
  */
 function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:string):boolean{
-  if(op.kind==='task.delete'){
-    const ids=new Set([op.id,...(decided.ancestors??[]).map(r=>r.id)]);
-    for(const [k,r] of a.s3)if(k.startsWith('timeBlock:')||k.startsWith('recordNote:')){
-      const x=r as {target_id:string;deleted_at:string|null;device_id:string;seq:number};
-      if(ids.has(x.target_id)&&!x.deleted_at&&x.device_id!==deviceId&&x.seq>op.base)return true;
-    }
-    return false;
-  }
+  // r5 rule A (Codex r4): every delete a user sends reads one judgment (unseenRecord) wherever it reaches, from the read it
+  // was sent from: 할 일 지우기 (its base), 폴더의 '할 일도 같이 지우기' (its base; the folder's live tasks) and 충돌 사본
+  // 되돌리기 (the resolve that made the copy).
+  if(op.kind==='task.delete')return unseenRecord(a,[op.id],op.base,deviceId);
+  if(op.kind==='folder.delete')return op.withTasks&&unseenRecord(a,[...a.tasks.values()].filter(t=>!t.deleted_at&&t.folder_id===op.id).map(t=>t.id),op.base,deviceId);
+  if(op.kind==='conflict.reopen'){const made=a.ops.get(op.undoOf)?.resolutionEffect;return !!made?.copyId&&unseenRecord(a,[made.copyId],made.seq,deviceId);}
   if(op.kind!=='stage3.undo')return false;
   return !!a.ops.get(op.undoOf)?.s3Effect?.entries.some(e=>e.kind==='repeat'&&(!e.before||!!(e.before as {deleted_at?:string|null}).deleted_at)
     &&repeatHasRecords(a,e.key));
@@ -189,11 +231,17 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   const prior = a.ops.get(op.opId);
   if (prior) return prior.payload === payload ? prior.answer : { opId: op.opId, result: 'rejected', reason: 'idempotency-conflict' };
   if (op.kind === 'invalid') return {opId: op.opId, result: 'rejected', reason: 'shape'};
+  // r5 rule B (Codex r4; SQL tu_apply_internal_v1): a task in the trash takes no new task under it (휴지통 비우기 would take it
+  // along). A move under one is refused; a put under one goes in at the top, in the folder that task stood in while live
+  // (liveFolderAbove). The receipt keeps the op as sent.
+  const trashed=(id:string|null|undefined)=>!!id&&!!a.tasks.get(id)?.deleted_at;
+  if(op.kind==='task.set'&&op.group==='parent'&&trashed(op.value.parent_id))return {opId:op.opId,result:'rejected',reason:'parent-missing'};
+  const run=op.kind==='task.put'&&trashed(op.row.parent_id)?{...op,row:{...op.row,parent_id:null,folder_id:liveFolderAbove(a,op.row.parent_id!)}}:op;
   const group = op.kind === 'task.move' ? 'when' : op.kind === 'task.set' ? op.group : undefined;
   const conflict = op.kind === 'conflict.resolve' ? a.conflicts.get(op.id) : group ?
     [...a.conflicts.values()].find(c => c.entity_id === op.id && c.grp === group && c.resolved_at === null) : undefined;
   const decided = decide(a.tasks.get(op.kind === 'conflict.resolve' && conflict ? conflict.entity_id : op.id),
-    op, batch.deviceId, now, conflict, {
+    run, batch.deviceId, now, conflict, {
       seq: ++a.seq, taskCount: a.tasks.size, folderCount: a.folders.size,
       getS3:<K extends S3Kind>(kind:K,key:string)=>a.s3.get(s3Key(kind,key)) as Stage3Tables[K]|undefined,
       getOccurrences:function*(id){for(const row of a.s3.values())if('repeat_id' in row && row.repeat_id===id)yield row;},
@@ -233,7 +281,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   const answer: TuOpResult = { opId: op.opId, result: decision.result, ...(decision.reason ? {reason: decision.reason} : {}),
     ...(decision.conflictId ? {conflictId: decision.conflictId} : {}) };
   if (decision.result === 'rejected') return answer;
-  if(op.kind==='trash.purge' && !purgeExpired(a,now))answer.result='noop';
+  if(op.kind==='trash.purge' && !purgeExpired(a,now,{t:Math.min(op.at,now),d:batch.deviceId}))answer.result='noop';
   for(const [i,change] of (decision.s3??[]).entries()){
     const seq=i===0 && !decision.row?a.seq:++a.seq;
     const ext=(change.row as {ext?:TuJsonObject}).ext,version=ext?.version as {s:number;row:number}|undefined;

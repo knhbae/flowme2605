@@ -41,13 +41,22 @@
 --    10. tu_apply_internal_v1, the 규칙 10 command check: a command that stops a live series' projection on or before today
 --        (Seoul) and lets go of it in a series.put, while one of the series' repeats holds a record on today, is refused
 --        whole (a writer that had not read that record; with it, the move stops the repeat tomorrow).
+-- r5 (Codex r4): two rules close the record losses older than this step, in tu_apply_internal_v1 too.
+--    11. A. One who deletes deletes only the records they saw: a task.delete (v1 and v2 alike), a folder.delete withTasks
+--        and a conflict.reopen (the copy a resolve made) is kept whole (kept-other) when, anywhere it reaches (its tasks
+--        and every task under them now, at any depth, through a task already in the trash too), another device wrote a
+--        record note, time block, day record or task (a mark on its fields) after the read it was sent from (its base; for
+--        a reopen, the resolve). One statement; v2's own narrower check (tu_operation_internal_v2) stays as it is.
+--    12. B. 휴지통 비우기 never takes a live task: before the purge runs, a live task under a task it takes comes off it,
+--        into the folder it stood in (while live), each with its own seq. A task.put under a task in the trash goes in at
+--        the top, in that folder (the receipt keeps the op as sent); a task.set parent onto one is refused (parent-missing).
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).
 -- Changes no other function: tu_dispatch_stage3 (alarm 02, in place), tu_operation_internal_v1/v2, the purge function and
 -- the triggers stay as they are (pinned below unchanged). Owners and ACLs of the replaced functions stay as they are.
 -- md5 of prosrc (\r removed): next15 state → after
---   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  5075324c25931a8413b961ba5cf23d81  (20261208120000_flowme_tu_fix1_v1.sql)
+--   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  20bc23d68ae946c8368abf5b0482592a  (20261208120000_flowme_tu_fix1_v1.sql)
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  86a0d5956d8beb0a868250c433cd27d9  →  059e7b3f44f7f4619841100b44032ed9  (20261207130000_flowme_tu_anchor_series_v1.sql)
 --   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  ef4eb5d70ccb54fd0e1e1fe9d11c18c1  (20261205120000_flowme_tu_flow_link_v1.sql)
 --   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  5e11f3df71f5ecd6e216cbd6a7deb67e  (20261207130000_flowme_tu_anchor_series_v1.sql)
@@ -67,7 +76,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','5075324c25931a8413b961ba5cf23d81'),
+      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','20bc23d68ae946c8368abf5b0482592a'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','86a0d5956d8beb0a868250c433cd27d9','059e7b3f44f7f4619841100b44032ed9'),
       ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','ef4eb5d70ccb54fd0e1e1fe9d11c18c1'),
       ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','5e11f3df71f5ecd6e216cbd6a7deb67e'),
@@ -285,6 +294,28 @@ begin
                 where t.owner_id=actor and t.id=kept.id;
               purge_kept := true;
             end loop;
+            -- r5 rule B (Codex r4): 휴지통 비우기 never takes a live task. The purge takes a task deleted over 30 days ago and
+            -- what is under it (the foreign key); a live one there (a sub-task that came after its parent's delete, or one an
+            -- older rule left) comes off the task above it first, into the folder it stood in (the folder of it or the first
+            -- task above it with one, while live), each with its own seq. The rest goes as before. Mirrors purgeExpired.
+            for kept in with recursive doomed(id) as (
+                  select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.deleted_at<pg_catalog.now()-interval '30 days'
+                  union select u.id from flowme_private.tu_tasks_v1 u join doomed on u.parent_id=doomed.id where u.owner_id=actor and u.deleted_at is not null)
+                select t.id,(select case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=top.folder_id and f.deleted_at is null) then top.folder_id end
+                    from (with recursive up(id,parent_id,folder_id,depth) as (select x.id,x.parent_id,x.folder_id,1 from flowme_private.tu_tasks_v1 x where x.owner_id=actor and x.id=t.id
+                        union all select x.id,x.parent_id,x.folder_id,up.depth+1 from flowme_private.tu_tasks_v1 x join up on x.id=up.parent_id
+                          where x.owner_id=actor and up.folder_id is null and up.depth<64)
+                      select up.folder_id from up where up.folder_id is not null order by up.depth limit 1) top) as folder
+                from flowme_private.tu_tasks_v1 t join doomed on t.parent_id=doomed.id
+                where t.owner_id=actor and t.deleted_at is null
+                order by t.id collate pg_catalog."C" loop
+              current_seq := current_seq + 1;
+              update flowme_private.tu_tasks_v1 t set parent_id=null,folder_id=kept.folder,seq=current_seq,updated_at=pg_catalog.now(),
+                groups=t.groups||pg_catalog.jsonb_build_object('parent',m.mark,'folder',m.mark)
+                from (select pg_catalog.jsonb_build_object('s',current_seq,'t',least((op->'at')::bigint, now_ms),'d',batch->>'deviceId') as mark) m
+                where t.owner_id=actor and t.id=kept.id;
+              purge_kept := true;
+            end loop;
           end if;
           -- 20261208150000 (반복 지울지 멈출지, 12/8): a repeat.delete is decided with what the repeat holds when it is applied,
           -- not with what the sending device read. A live repeat holding a record (a round row, a record note or a time block,
@@ -310,10 +341,73 @@ begin
                 'day',pg_catalog.to_char(stop_day,'YYYY-MM-DD'));
             end if;
           end if;
+          -- r5 rule B (Codex r4): a task in the trash takes no new task under it (휴지통 비우기 would take it along). A move
+          -- under one is refused; a put under one goes in at the top, in the folder that task stood in while live. The op runs
+          -- so; its receipt keeps the op as sent. Mirrors operation in lib/flow/task-unit/server/memory-backend.ts.
+          if op->>'kind'='task.set' and op->>'group'='parent'
+             and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op#>>'{value,parent_id}' and d.deleted_at is not null) then
+            raise exception using errcode='TU001',message='parent-missing';
+          end if;
+          if op->>'kind'='task.put' and pg_catalog.jsonb_typeof(op->'row')='object'
+             and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op#>>'{row,parent_id}' and d.deleted_at is not null) then
+            run_op := pg_catalog.jsonb_set(op,'{row}',(op->'row')||pg_catalog.jsonb_build_object('parent_id',null,
+              'folder_id',(select case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=top.folder_id and f.deleted_at is null) then top.folder_id end
+                  from (with recursive up(id,parent_id,folder_id,depth) as (select x.id,x.parent_id,x.folder_id,1 from flowme_private.tu_tasks_v1 x where x.owner_id=actor and x.id=op#>>'{row,parent_id}'
+                      union all select x.id,x.parent_id,x.folder_id,up.depth+1 from flowme_private.tu_tasks_v1 x join up on x.id=up.parent_id
+                        where x.owner_id=actor and up.folder_id is null and up.depth<64)
+                    select up.folder_id from up where up.folder_id is not null order by up.depth limit 1) top)));
+          end if;
+          -- r5 rule A (Codex r4): one who deletes deletes only the records they saw. Every delete a user sends, 할 일 지우기
+          -- (v1 and v2 alike; its base), 폴더의 '할 일도 같이 지우기' (its base; the folder's live tasks) and 충돌 사본 되돌리기
+          -- (the read of the resolve that made the copy), is kept whole (kept-other) when, anywhere it reaches, another
+          -- device wrote something after that read (the one statement above). Mirrors keptByRecords (memory-backend.ts).
+          if op->>'kind'='task.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','deleteBatch'])
+               and flowme_private.tu_uint_internal_v1(op->'base') and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
+               and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
+               and exists(with recursive tree(id) as (select op->>'id'
+                   union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+                 select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g
+                     where w.owner_id=actor and w.id=tree.id and (g.value->>'s')::bigint>(op->>'base')::bigint and g.value->>'d' is distinct from batch->>'deviceId')
+                   or exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null
+                     and o.seq>(op->>'base')::bigint and o.device_id is distinct from batch->>'deviceId')
+                   or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null
+                     and n.seq>(op->>'base')::bigint and n.device_id is distinct from batch->>'deviceId')
+                   or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
+                     and k.seq>(op->>'base')::bigint and k.device_id is distinct from batch->>'deviceId'))
+             or op->>'kind'='folder.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','withTasks','deleteBatch'])
+               and flowme_private.tu_uint_internal_v1(op->'base') and op->'withTasks'='true'::jsonb and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
+               and exists(select 1 from flowme_private.tu_folders_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
+               and exists(with recursive tree(id) as (select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null
+                   union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+                 select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g
+                     where w.owner_id=actor and w.id=tree.id and (g.value->>'s')::bigint>(op->>'base')::bigint and g.value->>'d' is distinct from batch->>'deviceId')
+                   or exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null
+                     and o.seq>(op->>'base')::bigint and o.device_id is distinct from batch->>'deviceId')
+                   or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null
+                     and n.seq>(op->>'base')::bigint and n.device_id is distinct from batch->>'deviceId')
+                   or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
+                     and k.seq>(op->>'base')::bigint and k.device_id is distinct from batch->>'deviceId'))
+             or op->>'kind'='conflict.reopen' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
+               and exists(select 1 from flowme_private.tu_ops_v1 p
+                 join flowme_private.tu_tasks_v1 d on d.owner_id=actor and d.id=p.effect->>'copyId' and d.deleted_at is null
+                 join flowme_private.tu_tasks_v1 e on e.owner_id=actor and e.id=p.effect#>>'{before,entity_id}'
+                 where p.owner_id=actor and p.op_id=op->>'undoOf' and p.kind='conflict.resolve' and p.entity_id=op->>'id' and p.result='applied'
+                   and p.device_id=batch->>'deviceId' and p.epoch=account.epoch and not (p.effect ? 'undone_by')
+                   and exists(with recursive tree(id) as (select p.effect->>'copyId'
+                       union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+                     select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g
+                         where w.owner_id=actor and w.id=tree.id and (g.value->>'s')::bigint>(p.effect->>'s')::bigint and g.value->>'d' is distinct from batch->>'deviceId')
+                       or exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null
+                         and o.seq>(p.effect->>'s')::bigint and o.device_id is distinct from batch->>'deviceId')
+                       or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null
+                         and n.seq>(p.effect->>'s')::bigint and n.device_id is distinct from batch->>'deviceId')
+                       or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
+                         and k.seq>(p.effect->>'s')::bigint and k.device_id is distinct from batch->>'deviceId'))) then
+            outcome := '{"result":"kept-other"}'::jsonb;
           -- 20261208150000: an undo never takes a repeat to the trash while it holds a record: one its command made (Codex r1
           -- FIX 1, read by tu_operation_internal_v2 only until now, so v1 reads it here too) or brought back from the trash.
           -- Nothing changes (kept-other). Mirrors keptByRecords in lib/flow/task-unit/server/memory-backend.ts.
-          if op->>'kind'='stage3.undo' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
+          elsif op->>'kind'='stage3.undo' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
              and exists(select 1 from flowme_private.tu_ops_v1 p
               cross join lateral pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(p.effect->'stage3')='array' then p.effect->'stage3' else '[]'::jsonb end) e(entry)
               where p.owner_id=actor and p.op_id=op->>'undoOf' and p.entity_id=op->>'id' and p.device_id=batch->>'deviceId'
@@ -807,7 +901,7 @@ do $after$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_internal_v1(text,text,boolean)');
-  if got is distinct from '5075324c25931a8413b961ba5cf23d81' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
+  if got is distinct from '20bc23d68ae946c8368abf5b0482592a' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_anchor_series_op_v1(jsonb,jsonb)');
   if got is distinct from '059e7b3f44f7f4619841100b44032ed9' then raise exception 'BODY_DRIFT tu_anchor_series_op_v1(jsonb,jsonb) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
