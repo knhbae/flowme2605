@@ -150,10 +150,9 @@
 .section :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-ink3); }
 .section :global([data-tu-line] textarea[aria-label="메모"]) { margin-inline-start: 44px; width: calc(100% - 54px); }
 .section :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: 46px; color: var(--v4-more); font-size: 18px; }
-/* "+ 할 일 쓰기": the write line shows a faint + in the circle column. */
+/* 새 줄 자리 (12/8): the write line shows an empty dashed circle in its circle column (the line between lines too). */
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]) { opacity: 1; }
-.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-color: transparent; color: var(--v4-ink3); font-size: 22px; font-weight: 400; line-height: 20px; }
-.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span::after) { content: "+"; }
+.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-style: dashed; }
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }
 .section :global(textarea[data-tu-blank="true"]) { color: var(--v4-ink); }
 /* The line being written gets the app-colour caret and a faint fill instead of the browser's blue outline (today, folders, detail). */
@@ -162,7 +161,7 @@
 .root :global([data-tu-line]:focus-within) > div:first-child { background: var(--v4-tint); border-radius: 8px; }
 .root[data-v4-kb-focus] :global([data-tu-line]:has(textarea[data-tu-title]:focus-visible)) > div:first-child { box-shadow: inset 0 0 0 2px var(--v4-focus); }
 .root[data-v4-kb-focus] :global([data-tu-line] textarea[aria-label="메모"]:focus-visible) { box-shadow: inset 0 0 0 2px var(--v4-focus); border-radius: 8px; }
-.root :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { color: var(--v4-acc); }
+.root :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-color: var(--v4-acc); }
 /* folder block: the shared container spec, folder icon in the circle column */
 .section :global(section[data-tu-folder]) { margin: 6px var(--v4-box-m) 8px; padding: 2px 8px 8px 0; border: 0; border-radius: var(--v4-box-r); background: var(--v4-tint); }
 .section :global(section[data-tu-folder] [data-tu-place]) > div { padding-inline: 0 2px; }

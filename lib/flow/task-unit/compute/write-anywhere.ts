@@ -97,6 +97,8 @@ export type WaPopPlacementInput = {
   popHeight: number;
   viewport: { top: number; bottom: number; left: number; right: number };
   list: { left: number; right: number };
+  /** Where the write line's text starts (the title column of the task it makes); the list's left + 44 when not known. */
+  anchorLeft?: number;
   gap?: number;
   margin?: number;
 };
@@ -110,8 +112,8 @@ export type WaPopPlacement = {
 
 /**
  * Places the write-anywhere choice popup directly below the write line (`lineY + gap`), flipping directly
- * above (`lineY - gap - popHeight`) when there is not enough room below. Aligns with the write line's left
- * inset (+44px) while staying clamped within the list and viewport.
+ * above (`lineY - gap - popHeight`) when there is not enough room below. Aligns with where the write line's text
+ * starts (`anchorLeft`, else the list's left + 44px) while staying clamped within the list and viewport.
  */
 export function placeWritePop(input: WaPopPlacementInput): WaPopPlacement {
   const gap = input.gap ?? 6;
@@ -133,7 +135,7 @@ export function placeWritePop(input: WaPopPlacementInput): WaPopPlacement {
   const availRight = Math.min(input.viewport.right - margin, input.list.right - margin);
   const maxWidth = Math.max(160, Math.min(312, Math.floor(availRight - availLeft)));
   const effWidth = Math.min(input.popWidth, maxWidth);
-  const desiredLeft = input.list.left + 44;
+  const desiredLeft = input.anchorLeft ?? input.list.left + 44;
   const left = Math.round(Math.max(availLeft, Math.min(desiredLeft, availRight - effWidth)));
   return { side, top: Math.round(top), left, maxWidth };
 }

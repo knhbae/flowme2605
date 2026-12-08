@@ -684,3 +684,99 @@ test('R2-4: .section의 display: flow-root는 오늘 탭([data-tu-scroll="days"]
   assert.match(css, /\.root\s+:global\(\[data-tu-scroll="days"\]\)\s+\.section\s*\{\s*display:\s*flow-root;\s*\}/);
   assert.doesNotMatch(css, /\.root\s+\.section\s*\{[^}]*display:\s*flow-root/);
 });
+
+test('새 줄 자리 (12/8): 빈 곳의 쓰기 줄은 만들 할 일의 동그라미 열(점선 원)·제목 열에서 시작하고, 조합 중 키는 가로채지 않는다', () => {
+  withWriteAnywhereEnv(({ doc, rootEl, FakeElement: E, FakeTextArea: T, dispatchWin, dispatchRoot, mountWriteAnywhere }) => {
+    let inFolder = 0;
+    const mounted = mountWriteAnywhere({ onInFolder: () => { inFolder++; } });
+    try {
+      // A task row as TuLine draws it: [circle cell `left`..+44 | title column from +44 > title], then its memo.
+      const row = (id: string, left: number, top: number, memo = 0) => {
+        const title = new T({ attrs: { 'data-tu-title': id }, rect: { top, bottom: top + 46, left: left + 44, right: 344 } });
+        const col = new E({ attrs: { 'data-v4-title-col': '' }, rect: { top, bottom: top + 46, left: left + 44, right: 344 }, children: [title] });
+        const mark = new E({ tagName: 'BUTTON', attrs: { 'aria-label': '끝냄' }, rect: { top, bottom: top + 46, left, right: left + 44 } });
+        const kids: unknown[] = [new E({ rect: { top, bottom: top + 46, left, right: 388 }, children: [mark, col] })];
+        if (memo) kids.push(new T({ attrs: { 'aria-label': '메모' }, rect: { top: top + 46, bottom: top + 46 + memo, left: left + 44, right: 378 } }));
+        return new E({ attrs: { 'data-tu-line': id }, rect: { top, bottom: top + 46 + memo + (memo ? 8 : 0), left, right: 388 }, children: kids });
+      };
+      const place = (folder: string, parent: string, top: number, bottom: number, children: unknown[]) =>
+        new E({ attrs: { 'data-tu-place': '', 'data-tu-folder-id': folder, 'data-tu-parent-id': parent }, rect: { top, bottom }, children });
+      // 지식인 모임: '지수님 미팅' with its memo open (the 12/8 capture), then no-folder '발표 자료' with two sub-tasks.
+      const hub = new E({ tagName: 'SECTION', attrs: { 'data-tu-folder': 'hub' }, rect: { top: 90, bottom: 236 }, children: [
+        new E({ attrs: { 'data-tu-folder-target': '' }, rect: { top: 90, bottom: 122 } }), place('hub', '', 122, 220, [row('a', 0, 122, 44)])] });
+      const subs = place('', 'p', 306, 438, [row('s1', 34, 306, 24), row('s2', 34, 392)]);
+      const dayEl = new E({ tagName: 'SECTION', attrs: { 'data-tu-day': '2026-12-08' }, rect: { top: 40, bottom: 600 }, children: [
+        new E({ tagName: 'H2', rect: { top: 40, bottom: 80 } }), hub, place('', '', 260, 438, [row('p', 4, 260), subs])] });
+      (rootEl as unknown as { children: unknown[] }).children.push(dayEl);
+      (dayEl as unknown as { parent: unknown }).parent = rootEl;
+      const tap = (y: number, at: number) => {
+        dispatchWin('pointerdown', { target: dayEl, clientY: y, timeStamp: at });
+        dispatchRoot('click', { target: dayEl, clientY: y, timeStamp: at + 10 });
+        return mounted.render();
+      };
+      const propsOf = (tree: React.ReactNode, attr: string) => {
+        const out: Record<string, unknown>[] = [];
+        const walk = (node: unknown) => {
+          if (!node || typeof node !== 'object') return;
+          if (Array.isArray(node)) { node.forEach(walk); return; }
+          const props = (node as { props?: Record<string, unknown> }).props;
+          // The popup is a portal: its tree hangs on `children`, not `props`.
+          if (!props) { walk((node as { children?: unknown }).children); return; }
+          if (props[attr] !== undefined) out.push(props);
+          walk(props.children);
+        };
+        walk(tree);
+        return out[0];
+      };
+      const styleOf = (tree: React.ReactNode, attr: string) => propsOf(tree, attr)?.style as Record<string, unknown> | undefined;
+
+      // Below the memo of a folder's last task: a top-level line — the dashed circle in that task's circle column
+      // (centre 22), the line from its title column (44), not from the memo's indent alone.
+      const folderEnd = tap(228, 100);
+      const line = styleOf(folderEnd, 'data-wa-line'), ring = styleOf(folderEnd, 'data-wa-ring'), pop = styleOf(folderEnd, 'data-wa-side');
+      assert.ok(line && ring && pop, 'the write line shows with its circle and the folder chips');
+      assert.equal(line.left, 44, 'the line starts at the title column of the task it makes');
+      assert.equal((ring.left as number) + 11, 22, 'the circle sits in the circle column of the task above');
+      assert.equal((ring.top as number) + 11, (line.top as number) + 1, 'circle and line share one row');
+      assert.equal(pop.left, 44, 'the folder chips follow the line');
+
+      // 조합 중 (Korean IME): the popup takes no composing key — no choice runs, nothing closes, the focus stays put.
+      const popBox = new E({ tagName: 'DIV', attrs: { 'data-wa-pop': '' } });
+      mounted.setPopBox(popBox);
+      doc.activeElement = popBox;
+      for (const ev of [{ key: 'Process', keyCode: 229, isComposing: true }, { key: 'Enter', keyCode: 229, isComposing: true }, { key: 'Enter', keyCode: 13, isComposing: true }]) {
+        const res = dispatchWin('keydown', { ...ev, target: popBox });
+        assert.equal(res.prevented, false, ev.key + ' while composing is not taken');
+      }
+      assert.equal(inFolder, 0, 'no line is opened while composing');
+      assert.ok(mounted.render() !== null, 'the write line stays while composing');
+      assert.equal(doc.activeElement, popBox, 'the focus does not jump while composing');
+      // The composition over, Enter writes in the folder (its own line: no list registered in this harness) once.
+      assert.equal(dispatchWin('keydown', { key: 'Enter', keyCode: 13, isComposing: false, target: popBox }).prevented, true);
+      assert.equal(inFolder, 1);
+      assert.equal(mounted.render(), null);
+
+      // Between two sub-tasks: a sub-task line — circle and line at the sub-task's indent (circle centre 56, title 78).
+      doc.activeElement = doc.body;
+      const sub = tap(384, 300);
+      const subLine = styleOf(sub, 'data-wa-line'), subRing = styleOf(sub, 'data-wa-ring');
+      assert.ok(subLine && subRing);
+      assert.match(JSON.stringify(propsOf(sub, 'data-wa-plus')?.children), /하위 할 일/);
+      assert.equal(subLine.left, 78);
+      assert.equal((subRing.left as number) + 11, 56);
+      assert.equal(styleOf(sub, 'data-wa-side')?.left, 78);
+    } finally {
+      mounted.unmount();
+    }
+  });
+});
+
+test('새 줄 자리 (12/8): 쓰는 줄은 동그라미 열에 빈 점선 원을 두고(＋ 없음), 사이 줄의 원도 점선이다', () => {
+  const v4 = readFileSync(path.resolve(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  assert.match(v4, /\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span\) \{ border-style: dashed; \}/);
+  assert.doesNotMatch(v4, /textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span::after\) \{ content: "\+"; \}/);
+  const wa = readFileSync(path.resolve(__dirname, 'write-anywhere.module.css'), 'utf8');
+  assert.match(wa, /\.ring \{[^}]*width: 22px; height: 22px; border: 2px dashed/);
+  const folderPage = readFileSync(path.resolve(__dirname, '../folders/FolderWrite.module.css'), 'utf8');
+  assert.match(folderPage, /\.write :global\(\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span\) \{ border-style: dashed; \}/);
+});

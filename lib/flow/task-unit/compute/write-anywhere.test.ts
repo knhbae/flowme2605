@@ -157,6 +157,12 @@ test('선택 창 위치 계산(placeWritePop)과 첫 칸 한 줄 안내(primaryC
   });
   assert.ok(wide.left >= 8 && wide.left + Math.min(360, wide.maxWidth) <= 382);
 
+  // 새 줄 자리 (12/8): the popup follows where the write line's text starts (a sub-task's title column 78), still clamped.
+  const sub = placeWritePop({ lineY: 160, popWidth: 240, popHeight: 112, viewport: phoneViewport, list: phoneList, anchorLeft: 78 });
+  assert.equal(sub.left, 78);
+  const subWide = placeWritePop({ lineY: 160, popWidth: 312, popHeight: 112, viewport: phoneViewport, list: phoneList, anchorLeft: 78 });
+  assert.equal(subWide.left, 390 - 8 - 312, 'a wide popup still stays inside the list');
+
   assert.equal(primaryChoiceHint('지식 허브에 할 일'), '지식 허브에 할 일 · Enter');
   assert.equal(primaryChoiceHint('폴더 없이 할 일'), '폴더 없이 할 일 · Enter');
 });
