@@ -30,7 +30,7 @@ import { REWARD_V1 } from '../reward-flag';
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 import { Toast } from '../today/Toast';
 import { useSendPhase } from '../today/use-send-phase';
-import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
+import { DELETE_KEPT_TEXT, deleteKept, SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
 import { deleteWithSubsText, liveSubCount, openSubIds } from '../../../../lib/flow/task-unit/actions/parent-done';
 import { deleteTaskConfirmText, followersOf } from '../../../../lib/flow/task-unit/model/task-after';
@@ -60,7 +60,9 @@ type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** 묶음 3 Codex r1 FIX 3: from the [고르기] bar, so a picked day or folder first shows what changes. */
   confirm?:boolean};
 /** watch (저장 믿음 12/1, Codex FIX): the change on its way to the server; the toast says 보내는 중 until it has an answer. */
-type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null};
+type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null;
+  /** 12/8 (반복 P2 QA): a 할 일 지우기's task.delete op ids; the server may keep the task (DELETE_KEPT_TEXT). */
+  deletes?:readonly string[]};
 /** 'folder-row': opened from a folder page row (12/7), which is not a write line: '하위 할 일 추가' goes to 자세히 there. */
 type MenuFrom='folder-row';
 type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
@@ -97,11 +99,20 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
   const current=!target || isFolderDeletionCurrent(target,folders,held);
   const phase=useSendPhase(store,notice.watch);
   const trouble=phase==='failed'||phase==='waiting'||phase==='unknown';
+  // 12/8 (반복 P2 QA): a delete the server kept says so, once it has the answer, and stays so for this notice (a later sync
+  // notice takes the store's one slot). Nothing is left to undo then (its history entry went with the answer, store/outbox
+  // keepOthers), so no 되돌리기: a plain undo would take back an older change.
+  const readSync=()=>store.getSyncNotice?.()??null;
+  const sync=useSyncExternalStore(store.subscribeStatus,readSync,readSync);
+  const keptNow=phase==='sent' && deleteKept(sync,notice.deletes);
+  const [keptFor,setKeptFor]=useState<Notice|null>(null);
+  useEffect(()=>{if(keptNow)setKeptFor(notice);},[keptNow,notice]);
+  const kept=keptNow || keptFor===notice;
   // A refused folder delete is no longer "current", but its failure still shows (with 저장 상태).
   useEffect(()=>{if(!current && phase!=='failed')dismiss();},[current,phase,dismiss]);
-  return current||phase==='failed'?<Toast message={notice.watch?sendNoticeText(phase,notice.text):notice.text} dismiss={dismiss} hold={phase==='sending'}
+  return current||phase==='failed'?<Toast message={kept?DELETE_KEPT_TEXT:notice.watch?sendNoticeText(phase,notice.text):notice.text} dismiss={dismiss} hold={phase==='sending'}
     extra={trouble?{label:SAVE_STATUS_LABEL,run:openSaveStatus}:undefined}
-    undo={phase==='failed'?undefined:()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
+    undo={phase==='failed'||kept?undefined:()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
 }
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
@@ -162,7 +173,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setError('');busy.current=true;
     try{const ops=checkCommand(make());if(ops.length){const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);await store.commitOps(ops);
       // today-v4 D: the shared 5 s notice ("11월 30일로 옮겼어요 · 보기", 되돌리기) instead of the toast.
-      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,watch});}cancel();}
+      // 12/8: a 지우기 (only task.delete ops) tells the toast its ops, to read whether the server kept the task.
+      const deletes=ops.every(op=>op.kind==='task.delete')?ops.map(op=>op.opId):undefined;
+      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,watch,...(deletes?{deletes}:{})});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }

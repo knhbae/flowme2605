@@ -2,7 +2,7 @@
 // FlowMe writes on this device first and sends a moment later, so "12월 2일로 옮겼어요" right after the tap only meant
 // "kept on this device". A 400 or a 503 still showed it (codex-eval-r1-a 2절 1, 4절). Now the notice reads the change's
 // way to the server: 보내는 중 → done text, or 기기에 보관 / 저장하지 못했어요 with the save-status sheet one tap away.
-import type { TuSendState, TuStore } from '../model/store-port';
+import type { TuSendState, TuStore, TuSyncNotice } from '../model/store-port';
 
 export type SendWatch = {
   /** The rows the change touched (task, repeat or folder ids). */
@@ -40,6 +40,16 @@ export function sendPhase(store: WatchStore, watch: SendWatch | null): SendPhase
 /** A change still sending after SEND_SLOW_MS reads as kept on this device. */
 export function shownSendPhase(phase: SendPhase, slow: boolean): SendPhase {
   return phase === 'sending' && slow ? 'waiting' : phase;
+}
+
+/**
+ * 12/8 (반복 P2 QA): the server held a 할 일 지우기 for what another place wrote that this device had not read (kept-other)
+ * and the task came back, while the notice said '지웠습니다.'. Once the server has the delete, the notice says it was kept.
+ */
+export const DELETE_KEPT_TEXT = '다른 곳에서 쓴 기록이 있어 남겨 뒀어요';
+/** True when the server kept one of these task.delete ops: the sync notice store/sender sets from its kept-other answer. */
+export function deleteKept(notice: TuSyncNotice | null | undefined, deleteOpIds: readonly string[] | undefined): boolean {
+  return !!notice && notice.kind === 'kept-other' && !!deleteOpIds?.includes(notice.id);
 }
 
 /** The notice's main line for a phase: the change's own text once the server has it. */
