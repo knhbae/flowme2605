@@ -17,12 +17,12 @@ const md5 = (s: string) => createHash('md5').update(s).digest('hex');
 const NAME = '20261208150000_flowme_tu_repeat_stop_v1';
 const FIX1 = '20261208120000_flowme_tu_fix1_v1';
 const SHARED = 'tu_apply_internal_v1(text,text,boolean)';
-const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = 'fe00f0f1a61ec75f111b7f68f7830915';
+const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = 'e49f4cdc0a20bc3184f728700140ed47';
 /** r2: the other bodies this step changes — name, signature, the migration holding the next15 body, before → after. */
 const CHANGED: [string, string, string, string, string][] = [
   ['tu_anchor_series_op_v1', 'tu_anchor_series_op_v1(jsonb,jsonb)', '20261207130000_flowme_tu_anchor_series_v1', '86a0d5956d8beb0a868250c433cd27d9', '059e7b3f44f7f4619841100b44032ed9'],
-  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', '20261205120000_flowme_tu_flow_link_v1', 'b822a4a8ecb0efac2f98649b5a0e68f6', '1056e27d4b643bbff96265a980f7869a'],
-  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '20261207130000_flowme_tu_anchor_series_v1', '0b8732d60220da4d560e29013c425b5b', '56ff67a4e2954fd32dc3fe3fceda222b'],
+  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', '20261205120000_flowme_tu_flow_link_v1', 'b822a4a8ecb0efac2f98649b5a0e68f6', '3ff30182783a25cd7871af5281c7f3b3'],
+  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '20261207130000_flowme_tu_anchor_series_v1', '0b8732d60220da4d560e29013c425b5b', '9e636b7fc170b40e10d5c9aa8953e521'],
 ];
 /** next15 final state (fingerprints 'after'), pinned unchanged. */
 const UNCHANGED: [string, string][] = [
@@ -225,7 +225,7 @@ test('20261208150000 r3 (Codex r2), r4 (Codex r3): a task a Flow plan would tras
  * with no live-only filter, so through a task in the trash too), something another device wrote after the read: a mark on a
  * task's fields, a day record, record note or time block.
  */
-const UNSEEN = (roots: string, read: string, device = `batch->>'deviceId'`) => [
+const UNSEEN = (roots: string, read: string, device = `batch->>'deviceId'`, batch = `batch->>'batchId'`) => [
   `exists(with recursive tree(id) as (${roots}`,
   'union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)',
   'select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g',
@@ -237,8 +237,15 @@ const UNSEEN = (roots: string, read: string, device = `batch->>'deviceId'`) => [
   "or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null",
   `and k.seq>${read} and k.device_id is distinct from ${device})`,
   // r6 (Codex r5): an op another device sent after the read that wrote in the tree (its receipt) counts too.
-  `or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>${read} and rc.device_id is distinct from ${device}`,
-  "and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))"].map(esc).join('\n +');
+  `or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>${read}`,
+  "and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)",
+  // P2 (Codex r6 closure): the deleting tab's read. Another batch of the same device counts (another tab); a day row the
+  // deleting batch's record.put took over keeps what it held (ver/dev; later days not written by that batch).
+  `and (rc.device_id is distinct from ${device} or ${batch} is not null and ${read}>0 and rc.batch_id is distinct from ${batch}`,
+  `or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>${read} and rc.effect->>'dev' is distinct from ${device}`,
+  "or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)",
+  `where (l.v->>3)::bigint>${read} and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint`,
+  `and b.result in ('applied','conflict','revived') and b.device_id is not distinct from ${device} and (${batch} is null or ${read}=0 or b.batch_id=${batch})))))))`].map(esc).join('\n +');
 
 test('20261208150000 r5 (Codex r4): every delete a user sends reads one judgment wherever it reaches; 휴지통 비우기 takes no live task; nothing goes in under a task in the trash', () => {
   const up = read(`migrations/${NAME}.sql`), verify = read(`operator/${NAME}_verify.sql`);
@@ -248,7 +255,7 @@ test('20261208150000 r5 (Codex r4): every delete a user sends reads one judgment
   assert.ok(ruleA.length > 0 && shared.indexOf('-- r5 rule A') < shared.indexOf('outcome := flowme_private.tu_operation_internal_v2(run_op'));
   assert.match(ruleA, new RegExp(UNSEEN(`select op->>'id'`, `(op->>'base')::bigint`)));
   assert.match(ruleA, new RegExp(UNSEEN(`select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null`, `(op->>'base')::bigint`)));
-  assert.match(ruleA, new RegExp(UNSEEN(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`)));
+  assert.match(ruleA, new RegExp(UNSEEN(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`, `batch->>'deviceId'`, 'null::text')));
   assert.equal(ruleA.match(/with recursive tree\(id\)/g)?.length, 3, 'one statement, three deletes');
   assert.doesNotMatch(ruleA, /join tree on u\.parent_id=tree\.id where u\.owner_id=actor and/, 'no live-only filter: through a task in the trash too');
   assert.match(ruleA, /op->'withTasks'='true'::jsonb/);
@@ -280,7 +287,7 @@ test('20261208150000 r6 (Codex r5): the one statement reads the receipts too, on
   for (const name of ['tu_flow_publish_v1', 'tu_flow_publish_v2']) {
     const body = mine.get(name)!.body;
     assert.match(body, new RegExp(esc(`and (exists(with recursive tree(id) as (select x.v->>'id'`) + '[\\s\\S]*?\\)\\)\\)\\n +' + esc(`or p->>'read' is not null and `)
-      + UNSEEN(`select x.v->>'id'`, `(p->>'read')::bigint`, `'flow'`) + esc(')) held on true));')), name);
+      + UNSEEN(`select x.v->>'id'`, `(p->>'read')::bigint`, `'flow'`, 'null::text') + esc(')) held on true));')), name);
     assert.equal(count(body), 1, name);
   }
   // 휴지통 비우기: an older server's delete, read from its receipt (its batch and base; a copy's resolve, undone by the reopen).
@@ -288,7 +295,8 @@ test('20261208150000 r6 (Codex r5): the one statement reads the receipts too, on
   assert.match(purge, new RegExp(esc(`or exists(select 1 from flowme_private.tu_ops_v1 d where d.owner_id=actor and d.result='applied'`) + '\\n +'
     + esc(`and (d.kind in ('task.delete','folder.delete') and d.payload->>'deleteBatch'=t.delete_batch`) + '\\n +'
     + esc(`or d.kind='conflict.resolve' and d.effect->>'undone_by'=t.delete_batch and d.effect->>'copyId'=t.id)`) + '\\n +and '
-    + UNSEEN('select t.id', `(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint`, 'd.device_id') + esc(')')));
+    + UNSEEN('select t.id', `(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint`, 'd.device_id',
+      `(case when d.kind<>'conflict.resolve' then d.batch_id end)`) + esc(')')));
   assert.equal(count(shared), 4, 'three deletes and the purge: one statement');
 });
 
