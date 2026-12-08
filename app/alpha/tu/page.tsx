@@ -11,8 +11,11 @@ import { OldScreenProvider } from '@/components/flow/task-unit/old-screen';
 import { oldScreenClosed } from '@/lib/flow/task-unit/alpha-routes';
 
 export const dynamic = 'force-dynamic';
+// 폰 글자 크기 1단계 (12/8): Android Chrome (146+) puts the phone's text size into 1rem only with <meta name="text-scale">.
+// The Today list's text is in rem (16px = 1rem, the same at 100%); px text elsewhere keeps its size until 2단계.
 export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false,follow:false},manifest:'/alpha/manifest.webmanifest',
-  icons:{icon:'/icon.svg',apple:{url:'/alpha/apple-touch-icon.png',sizes:'180x180'}},appleWebApp:{title:'FlowMe'}};
+  icons:{icon:'/icon.svg',apple:{url:'/alpha/apple-touch-icon.png',sizes:'180x180'}},appleWebApp:{title:'FlowMe'},
+  other:{'text-scale':'scale'}};
 export const viewport: Viewport = { themeColor: '#fbfaf7' };
 
 export default async function TuPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {

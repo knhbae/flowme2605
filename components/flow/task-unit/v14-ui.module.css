@@ -28,13 +28,13 @@
 .btnSm { height: 44px; min-height: 44px; padding: 0 12px; font-size: 13px; line-height: 20px; font-weight: 600; }
 
 .info {
-  height: 24px;
+  height: 1.5rem;
   padding: 0 8px;
   border-radius: 999px;
   background: var(--v4-field);
   color: var(--v4-ink2);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: .75rem;
+  line-height: 1.125rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;

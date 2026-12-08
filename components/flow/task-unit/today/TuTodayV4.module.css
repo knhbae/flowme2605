@@ -107,7 +107,7 @@
    Room under the last row so the + button never covers it. */
 .root :global([data-tu-scroll="days"]) { padding: 0 0 112px; background: var(--v4-bg); overflow-anchor: auto; }
 .root :global([data-detail] > section[data-tu-pane]) { padding-block-end: 112px; }
-.pastRow0 { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; font-size: 13px; color: var(--v4-ink3); text-align: start; }
+.pastRow0 { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; font-size: .8125rem; color: var(--v4-ink3); text-align: start; }
 .pastRow0 svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .blockWrap { display: contents; }
 .root .section { padding: 0 0 4px; border-block-end: 0; }
@@ -140,16 +140,16 @@
 /* lines: no hairlines, 46px rows, 44px left circle/ring hit target, 22px circles, a light ··· with a 44px target */
 .root :global([data-v4-box] [data-tu-place]) > div, .section :global([data-tu-place]) > div { padding-inline: 4px 2px; }
 .section :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0,1fr) max-content 44px; column-gap: 0; }
-.section :global([data-tu-line] textarea) { font-size: 16px; line-height: 22px; padding-block: 12px; min-height: 46px; }
+.section :global([data-tu-line] textarea) { font-size: 1rem; line-height: 1.375rem; padding-block: 12px; min-height: 46px; }
 .section :global([data-tu-line] textarea::placeholder) { color: var(--v4-ink3); opacity: 1; }
-.section :global([data-tu-line] button[aria-label="끝냄"]), .section :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: 46px; }
+.section :global([data-tu-line] button[aria-label="끝냄"]), .section :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); }
 .section :global([data-tu-line] button[aria-label="끝냄"] span),
 .section :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .section :global([data-tu-line] button[aria-pressed="true"] span) { background: var(--v4-flow); border-color: var(--v4-flow); color: var(--v4-onacc); }
 .section :global([data-tu-line] button[aria-pressed="true"] + textarea),
 .section :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-ink3); }
 .section :global([data-tu-line] textarea[aria-label="메모"]) { margin-inline-start: 44px; width: calc(100% - 54px); }
-.section :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: 46px; color: var(--v4-more); font-size: 18px; }
+.section :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: max(46px, calc(1.375rem + 24px)); color: var(--v4-more); font-size: 18px; }
 /* 새 줄 자리 (12/8): the write line shows an empty dashed circle in its circle column (the line between lines too). */
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]) { opacity: 1; }
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-style: dashed; }
@@ -192,7 +192,7 @@
 /* done fold of a later day or a period (머리 3단계 v2: a level-3 fold row '끝낸 일 1 ›', no ✓ badge, no '접기 ▴') */
 .donef { margin-block-start: 2px; }
 .donef > button { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 62px); min-height: 36px; margin: 0 16px 0 46px; padding: 0;
-  border-block-end: 1px solid var(--v4-line); font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v4-ink2); text-align: start; box-sizing: border-box; }
+  border-block-end: 1px solid var(--v4-line); font-size: .8125rem; line-height: 1.125rem; font-weight: 500; color: var(--v4-ink2); text-align: start; box-sizing: border-box; }
 .donef > button::after { content: ""; position: absolute; inset: -4px 0; }
 .donef > button > span:last-child { margin-inline-start: auto; width: 16px; flex: none; text-align: center; color: var(--v4-more); font-size: 16px; line-height: 16px; }
 
@@ -271,20 +271,20 @@
 .pastRow[data-status="done"] .pastTitle { color: var(--v4-ink3); text-decoration: line-through; }
 .pastRow[data-status="skipped"] .pastTitle { color: var(--v4-ink3); }
 .pastSkip { font-size: 13px; color: var(--v4-ink3); }
-.late { flex: none; font-size: 12px; font-weight: 700; color: var(--v4-late); background: var(--v4-latebg); border-radius: 8px; padding: 3px 8px; }
+.late { flex: none; font-size: .75rem; font-weight: 700; color: var(--v4-late); background: var(--v4-latebg); border-radius: 8px; padding: 3px 8px; }
 /* 하는 중 모델 v2: a 하는 중 on a past day (지난 계획), grey instead of the red 밀림. */
-.pastPlan { flex: none; font-size: 12px; color: var(--v4-ink3); padding: 3px 0; }
+.pastPlan { flex: none; font-size: .75rem; color: var(--v4-ink3); padding: 3px 0; }
 .loadMore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 46px; margin-block-start: 8px; font-size: 13px; color: var(--v4-ink2); }
 
 /* ---------- v10 round 1 ---------- */
 /* due this week / later this month inside the folded row, marked 마감 */
 .dueg { padding: 2px 0 0; }
-.dueh { padding: 8px 16px 0; font-size: 13px; font-weight: 700; color: var(--v4-late); }
+.dueh { padding: 8px 16px 0; font-size: .8125rem; font-weight: 700; color: var(--v4-late); }
 .dueg :global(section) { padding: 0; border: 0; }
 .dueg :global([data-tu-place]) > div { padding-inline: 0 2px; }
 .dueg :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0,1fr) max-content 44px; }
-.dueg :global([data-tu-line] textarea) { font-size: 16px; line-height: 22px; padding-block: 12px; min-height: 46px; }
-.dueg :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: 46px; color: var(--v4-more); }
+.dueg :global([data-tu-line] textarea) { font-size: 1rem; line-height: 1.375rem; padding-block: 12px; min-height: 46px; }
+.dueg :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: max(46px, calc(1.375rem + 24px)); color: var(--v4-more); }
 /* past view: progress, day memos and moved/late traces */
 .pastPct { flex: none; font-size: 13px; color: var(--v4-ink2); }
 .pastMemo { display: flex; gap: 8px; margin: 2px 16px 4px 50px; font-size: 13px; color: var(--v4-ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -295,10 +295,10 @@
 .root .dbar { flex-wrap: wrap; }
 .root .dbar > button { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .root .dbar > .dok { flex: none; }
-.dueg :global([data-tu-line] button[aria-label="끝냄"]), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: 46px; }
+.dueg :global([data-tu-line] button[aria-label="끝냄"]), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); }
 .dueg :global([data-tu-line] button[aria-label="끝냄"] span), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .dueg :global([data-tu-line]) { border: 0; }
-.dueg :global([data-tu-line] ~ div) { font-size: 13px; color: var(--v4-late); }
+.dueg :global([data-tu-line] ~ div) { font-size: .8125rem; color: var(--v4-late); }
 
 /* ---------- v10 round 2 ---------- */
 /* The chip bar never widens the page: chips scroll inside it, 완료 is pinned at the right edge. */
@@ -429,19 +429,19 @@
   grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .titleCol { display: flex; flex-direction: column; min-width: 0; }
 .titleColTimed { padding-top: 8px; }
-.timeAbove { display: flex; align-items: center; min-height: 16px; font-size: 12px; line-height: 16px; color: var(--v4-ink2); margin-bottom: 1px; }
-.root .timeAbove > button { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 14px 14px 14px 0; margin: -14px -14px -14px 0; background: none; border: 0; font-size: 12px; line-height: 16px;
+.timeAbove { display: flex; align-items: center; min-height: 1rem; font-size: .75rem; line-height: 1rem; color: var(--v4-ink2); margin-bottom: 1px; }
+.root .timeAbove > button { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 14px 14px 14px 0; margin: -14px -14px -14px 0; background: none; border: 0; font-size: .75rem; line-height: 1rem;
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
 .mainTimed > button:first-child,
-.mainTimed :global([data-record-ring]) { margin-top: 10px; }
+.mainTimed :global([data-record-ring]) { margin-top: calc(1rem - 6px); }
 .section :global([data-v4-meta-row]),
-.dueg :global([data-v4-meta-row]) { margin: -4px 0 6px 44px; font-size: 13px; line-height: 1.35; color: var(--v4-ink2); gap: 4px 8px; }
+.dueg :global([data-v4-meta-row]) { margin: -4px 0 6px 44px; font-size: .8125rem; line-height: 1.35; color: var(--v4-ink2); gap: 4px 8px; }
 .root :global([data-v4-record-meta]) { color: var(--v4-ink2); white-space: nowrap; }
 .root :global([data-tu-line][data-v4-dragging="true"]) { opacity: .45; }
 .root :global([data-v4-drop-target="true"]) { background: var(--v4-accbg) !important; outline: 2px dashed var(--v4-acc); outline-offset: -2px; border-radius: 8px; }
-.dueTxt { font-size: 13px; color: var(--v4-due); white-space: nowrap; }
+.dueTxt { font-size: .8125rem; color: var(--v4-due); white-space: nowrap; }
 /* Long-press opens 자세히: a line that is not being written does not select its text on a long press. */
 .root :global([data-tu-line] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* 오늘 화면 정리 2 — D5: a repeat row lifts on a long press too, so its title shows no cursor or selection under the finger. */
@@ -766,9 +766,9 @@
 .wkMix { display: inline-flex; align-items: baseline; gap: 4px; flex-wrap: wrap; color: var(--v4-ink2); }
 .wkMeta { margin-inline-start: auto; font-size: 13px; font-weight: 600; color: var(--v4-ink-dim); white-space: nowrap; }
 .wkOpen { margin: 4px 12px 2px; }
-.root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 32px; min-height: 32px; max-height: 32px; padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
+.root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
 .root .todaySpacer:active { background: var(--v4-press); }
-.root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 32px; min-height: 32px; max-height: 32px; padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
+.root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
 .root .todayWriteSpacer:active { background: var(--v4-press); }
 .todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .futureRow { display: contents; }
@@ -781,7 +781,7 @@
 .root .futureSection :global([data-tu-line] [data-v4-skipped] textarea) { color: var(--v4-ink3); }
 .root .futureSection :global([data-tu-line] button[aria-label="끝냄"]),
 .root .futureSection :global([data-tu-line] button[aria-label="끝냄 취소"]),
-.root .futureSection :global([data-tu-line] [data-tu-handle]) { min-height: 44px; }
+.root .futureSection :global([data-tu-line] [data-tu-handle]) { min-height: max(44px, calc(1.375rem + 22px)); }
 .dm { font-size: 16px; font-weight: 700; color: var(--v4-ink2); }
 /* Tablet/PC empty day row (unchanged). */
 .root .empRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border-block-end: 1px dashed var(--v4-line);
@@ -867,7 +867,7 @@
 .weekWriteLabel { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
 .root .perq { height: 42px; min-height: 42px; max-height: 42px; box-sizing: border-box; }
 .root .bucketToggle { height: 48px; min-height: 48px; max-height: 48px; box-sizing: border-box; }
-.root .navHint { margin-inline-start: auto; font-size: 12px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .1s; }
+.root .navHint { margin-inline-start: auto; font-size: .75rem; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .1s; }
 .root .navHint + .wkMeta,
 .root .navHint + .empCaret,
 .root .navHint + .bucketChevron,
@@ -902,28 +902,28 @@
   .root .empRow:hover .navHint { display: inline; opacity: 1; }
 }
 /* In-place empty-day write line keeps the 44px row height and single-line ellipsis while typing (no .blockWrap +11px divider). */
-.root .inlineWriteWrap { position: relative; display: block; height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
-.root .inlineWriteSection { padding: 0; height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
-.root .inlineWriteSection :global([data-tu-line]) > div:first-child { height: 44px; min-height: 44px; max-height: 44px; align-items: center; box-sizing: border-box; }
+.root .inlineWriteWrap { position: relative; display: block; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); box-sizing: border-box; }
+.root .inlineWriteSection { padding: 0; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); box-sizing: border-box; }
+.root .inlineWriteSection :global([data-tu-line]) > div:first-child { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); align-items: center; box-sizing: border-box; }
 .root .inlineWriteSection :global([data-tu-line] textarea) {
-  field-sizing: fixed; height: 44px !important; min-height: 44px; max-height: 44px; padding-block: 12px; line-height: 22px;
+  field-sizing: fixed; height: calc(1.375rem + 22px) !important; min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding-block: 12px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
 .root .inlineWriteSection :global([data-tu-line] button[aria-label="끝냄"]),
-.root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { height: 44px; min-height: 44px; max-height: 44px; }
+.root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); }
 /* In-place today-spacer write line keeps exact 32px height (and todayArea fill + 32px on wide so scrollHeight never changes). */
-.root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 32px); }
+.root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 1.375rem + 10px); }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"])) > div:first-child,
-.root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: 32px; min-height: 32px; max-height: 32px; align-items: center; box-sizing: border-box; }
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); align-items: center; box-sizing: border-box; }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) textarea),
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within textarea) {
-  field-sizing: fixed; height: 32px !important; min-height: 32px; max-height: 32px; padding-block: 4px; line-height: 22px;
+  field-sizing: fixed; height: calc(1.375rem + 10px) !important; min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding-block: 4px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]),
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]),
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within button[aria-label="끝냄"]),
-.root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-handle]) { height: 32px; min-height: 32px; max-height: 32px; }
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-handle]) { height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); }
 /* Floating inline LineBoard overlay during inline write so opening/typing never grows list scrollHeight. */
 .root .inlineWriteSection :global([data-tu-line] [data-tu-line-board][data-board-inline]),
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-line-board][data-board-inline]),
@@ -983,7 +983,7 @@
 .dhead5 > .ttHead:not([hidden]) { flex: 0 0 auto; max-width: 100%; }
 .phoneTop5 { height: auto; min-height: 48px; max-height: none; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
 .root .phoneTop5 .phoneDateHead { height: auto; min-height: 44px; max-height: none; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
-.phoneTop5 .phoneDateHead b { font-size: 18px; line-height: 1.4; font-weight: 700; }
+.phoneTop5 .phoneDateHead b { font-size: 1.125rem; line-height: 1.4; font-weight: 700; }
 .doneCnt { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--v4-ink2); }
 .doneCnt svg { width: 14px; height: 14px; fill: none; stroke: var(--v4-flow); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
 .doneCnt .bump { display: inline-block; animation: v5bump .45s ease-out; }
@@ -1062,7 +1062,7 @@
    3 접기 줄. 머리에 그림 · '접기 ▴' · ▾ 없음, 오른쪽 끝에 › (닫힘) / ⌄ (열림) 하나. 위에 붙는 머리는 1단계뿐. ---------- */
 .root .s1 { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; margin: 8px 0 0; padding: 12px 16px 4px;
   border: 0; border-block-start: 1px solid var(--v4-line); border-radius: 0; background: var(--v4-bg); box-sizing: border-box;
-  font-size: 15px; line-height: 22px; font-weight: 700; color: var(--v4-ink); text-align: start; }
+  font-size: .9375rem; line-height: 1.375rem; font-weight: 700; color: var(--v4-ink); text-align: start; }
 .root :global([data-tu-scroll="days"]) .s1 { position: sticky; top: 0; z-index: 3; }
 .root button.s1:active { background: var(--v4-press); }
 .root .s1 .n { font-weight: 500; color: var(--v4-ink3); }
@@ -1077,25 +1077,25 @@
 .root .section :global(section[data-v4-group] h3)::before { content: none; display: none; }
 .root .section :global(section[data-v4-group]) .s2 { position: relative; display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px;
   margin: 0; padding: 8px 16px 0; border: 0; border-radius: 0; background: none; box-sizing: border-box;
-  font-size: 13px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); text-align: start; }
+  font-size: .8125rem; line-height: 1.125rem; font-weight: 600; color: var(--v4-ink2); text-align: start; }
 .root .section :global(section[data-v4-group]) .s2::after { content: ""; position: absolute; inset: -6px 0; }
 .root .section > :global(section[data-v4-group]:first-child) .s2 { padding-top: 2px; }
 .root .section :global(section[data-v4-group]) .s2:active { background: var(--v4-press); }
-.root .section :global(section[data-v4-group]) .s2 small { font-size: 13px; font-weight: 400; color: var(--v4-ink3); }
+.root .section :global(section[data-v4-group]) .s2 small { font-size: .8125rem; font-weight: 400; color: var(--v4-ink3); }
 /* 2 묶음 · 날짜 (다가오는 일): 14/20 700 ink, 위 16px, 높이 40px, 토 · 일 색 없음, 위에 붙지 않음. 꼬리표 칩 · 숫자 · › 없음. */
 .root :global([data-tu-scroll="days"]) .section > h2.dh { position: static; top: auto; z-index: auto; border-block-start: 0; background: none; }
 .root :global([data-tu-scroll="days"]) .section > h2.dh > button { gap: 0 4px; min-height: 40px; padding: 16px 16px 0; background: none;
-  font-size: 14px; line-height: 20px; font-weight: 700; color: var(--v4-ink); }
+  font-size: .875rem; line-height: 1.25rem; font-weight: 700; color: var(--v4-ink); }
 .root :global([data-tu-scroll="days"]) .dh :is(.dn, .wd, .dm) { font-size: inherit; line-height: inherit; font-weight: inherit; letter-spacing: 0; color: inherit; }
 .root :global([data-tu-scroll="days"]) .dh .meta { display: none; }
 /* 3 접기 줄: 바탕 없음, 아래 1px 선, 높이 36px, 13/18 500 ink2, 숫자 400 ink3, 제목 세로선(왼쪽 46px)에서 시작, 누르는 곳 44px. */
 .root .f3 { position: relative; display: flex; align-items: center; gap: 4px; width: calc(100% - 62px); height: auto; min-height: 36px; max-height: none;
   margin: 0 16px 0 46px; padding: 0; border: 0; border-block-end: 1px solid var(--v4-line); border-radius: 0; background: none; box-sizing: border-box;
-  font-size: 13px; line-height: 18px; font-weight: 500; color: var(--v4-ink2); text-align: start; }
+  font-size: .8125rem; line-height: 1.125rem; font-weight: 500; color: var(--v4-ink2); text-align: start; }
 .root .f3::after { content: ""; position: absolute; inset: -4px 0; }
 .root .f3:active { background: var(--v4-press); }
 .root .f3 .n { font-weight: 400; color: var(--v4-ink3); }
-.root .f3 small { font-size: 12px; font-weight: 400; color: var(--v4-ink3); }
+.root .f3 small { font-size: .75rem; font-weight: 400; color: var(--v4-ink3); }
 /* An opened fold row's body (기간 할 일, a month) has no box around it. */
 .root .perx.f3Body, .root .bucketBody.f3Body { margin: 0; padding: 0 0 4px; border: 0; border-radius: 0; background: none; }
 .root .bucketWrap.f3Wrap { margin: 0; }
@@ -1104,5 +1104,5 @@
 /* PC 윗줄 '오늘 · 12월 5일 (토)': 시간 칸에서 끌어 온 블록을 받는 곳 (오늘 머리가 하던 일, 같은 [data-v4-drop-target] 빛). */
 .todayTop { display: inline-flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; margin-inline: -4px; padding-inline: 4px; border-radius: 8px; }
 /* next14c 2차 A: 보내는 중/대기 완료 줄의 작은 대기 표시 (체크·취소선 유지, 다시 눌러 취소 가능). */
-.donePending { display: inline-flex; align-items: center; gap: 5px; margin-top: -2px; padding-bottom: 4px; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
+.donePending { display: inline-flex; align-items: center; gap: 5px; margin-top: -2px; padding-bottom: 4px; font-size: .75rem; line-height: 1rem; color: var(--v4-ink3); }
 .donePendingDot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--v4-ink3); box-sizing: border-box; }
