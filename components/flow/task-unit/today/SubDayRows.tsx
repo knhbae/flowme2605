@@ -92,6 +92,9 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
                   aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>}
               </small>
             </div>
+            {/* 12/8 use check d5: its ⋯ as on any line — the same menu where its day was set (시간 정하기 › 위를 따르기). */}
+            {actions && <button type="button" className={line.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={store.readOnly}
+              onClick={() => actions.openMenu(task.id)}>⋯</button>}
             <button type="button" className={line.selectLine} data-tu-select-line="" aria-label={name(task.title) + ' 선택'} aria-pressed="false">✓</button>
           </div>
         );
