@@ -746,6 +746,10 @@ export function RepeatRowV4({
           …
         </button>
       </div>
+      {/* PC with a mouse: the ⋮⋮ grip at the row's left edge drags this occurrence onto the time panel, as a task line's grip
+          does (PcTimePanel listRepeatPress); hidden on touch screens and without a time panel (TaskActions.module.css). It
+          comes after the row so the row stays the first child (write-anywhere rowColumns reads the circle there). */}
+      {view.status === 'open' && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
       {isSkipped ? (
         <p className={s.skipMeta} data-v4-repeat-skip-meta="">
           {[intervalSub?.full ?? ruleLabel(liveRepeat.rule), '이번은 안 함'].filter(Boolean).join(' · ')}

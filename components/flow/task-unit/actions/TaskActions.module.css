@@ -57,4 +57,10 @@
   .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line]:has(> [data-tu-grip]) button[data-tu-select-line][aria-pressed="true"])::after{inset-inline-start:26px}
   .scope[data-tu-move-v2] :global([data-tu-line]:hover [data-tu-grip]),.scope[data-tu-move-v2] :global([data-tu-drag]:hover [data-tu-grip]),.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-grip]){opacity:1}
   .scope[data-tu-move-v2] :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-grip]){visibility:hidden}
+  /* An open repeat row's grip drags it onto the time panel only, so it shows while the panel takes drops ([data-v4-grid-drop],
+     PcTimePanel). The row moves 14px right and the grip sits in that strip, where a task line's grip is, clear of 끝냄. */
+  .scope[data-tu-move-v2] :global([data-tu-repeat] > [data-tu-grip]){display:none}
+  .scope[data-tu-move-v2] :global([data-v4-grid-drop] [data-tu-repeat] > [data-tu-grip]){display:flex;inset-inline-start:-14px}
+  .scope[data-tu-move-v2] :global([data-v4-grid-drop] [data-tu-repeat]:has(> [data-tu-grip])){position:relative;margin-inline-start:14px}
+  .scope[data-tu-move-v2] :global([data-tu-repeat]:hover > [data-tu-grip]){opacity:1}
 }

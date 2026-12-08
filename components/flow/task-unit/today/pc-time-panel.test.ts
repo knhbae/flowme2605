@@ -12,7 +12,7 @@ import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
-import { dropChoicePosition, shouldTogglePcPanelKey } from '../../../../lib/flow/task-unit/compute/time-grid';
+import { dropChoicePosition, REPEAT_CROSS_DAY_TIP, shouldTogglePcPanelKey } from '../../../../lib/flow/task-unit/compute/time-grid';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
@@ -197,7 +197,62 @@ test('repeat drags commit through buildRepeatTimeGridDrop (this occurrence only)
   assert.ok(src.includes('buildRepeatTimeGridDrop(repeat, day, occ, drop, baseSeq)'));
   assert.ok(src.includes('commitRepeatDrop(subject.repeat.id, subject.day, baseSeq, drop)'));
   assert.ok(src.includes("[data-tu-repeat][data-tu-occ-day]"), 'list repeat rows are drag sources');
-  assert.ok(src.includes("repRow.dataset.tuOccStatus !== 'open'"), 'done/skipped repeat rows do not drag');
+  assert.ok(src.includes("row.dataset.tuOccStatus !== 'open'"), 'done/skipped repeat rows do not drag');
+});
+
+// PC repeat grip (Codex repro 12/9): the list press decision and the refusal shown before an other-day drop.
+/** A tiny element stand-in: tag, data-* attributes, a parent, and closest() for tag / [attr] selector lists. */
+type FakeEl = { tagName: string; dataset: Record<string, string>; is: (part: string) => boolean; parent: FakeEl | null; closest: (sel: string) => FakeEl | null };
+function fakeEl(tag: string, attrs: Record<string, string>, parent: FakeEl | null = null): FakeEl {
+  const dataset: Record<string, string> = {};
+  for (const [k, v] of Object.entries(attrs)) if (k.startsWith('data-')) dataset[k.slice(5).replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase())] = v;
+  const el: FakeEl = {
+    tagName: tag.toUpperCase(), dataset, parent,
+    is: part => {
+      const m = /^([a-z]*)((?:\[[^\]]+\])*)$/.exec(part.trim());
+      return !!m && (!m[1] || m[1] === tag) && [...m[2].matchAll(/\[([^\]]+)\]/g)].every(a => a[1] in attrs);
+    },
+    closest: sel => {
+      for (let n: FakeEl | null = el; n; n = n.parent) if (sel.split(',').some(p => n!.is(p))) return n;
+      return null;
+    },
+  };
+  return el;
+}
+
+test('PC repeat grip: a press on an open row’s ⋮⋮ grip starts a list handle drag; 끝냄, done rows and a title being written do not', () => {
+  const { listRepeatPress } = req('./PcTimePanel') as typeof import('./PcTimePanel');
+  const row = (status: string) => fakeEl('div', { 'data-tu-repeat': 'r1', 'data-tu-occ-day': TODAY, 'data-tu-occ-status': status });
+  const open = row('open');
+  const grip = fakeEl('span', { 'data-tu-grip': '' }, open);
+  const markRow = fakeEl('div', {}, open);
+  const mark = fakeEl('button', { 'aria-label': '끝냄' }, markRow);
+  const title = fakeEl('textarea', { 'data-v4-repeat-title': '' }, markRow);
+  const press = (t: FakeEl, active: FakeEl | null = null) => listRepeatPress(t as unknown as Element, active as unknown as Element | null);
+  const fromGrip = press(grip);
+  assert.ok(fromGrip && fromGrip.fromHandle && fromGrip.repeatId === 'r1' && fromGrip.day === TODAY && fromGrip.row === (open as unknown));
+  assert.equal(press(mark), null, 'the 끝냄 button stays a button');
+  assert.equal(press(title)?.fromHandle, false, 'the title body still drags (not as a handle)');
+  assert.equal(press(title, title), null, 'a title being written does not drag');
+  const done = row('done');
+  assert.equal(press(fakeEl('span', { 'data-tu-grip': '' }, done)), null, 'a done row does not drag');
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes('const press = listRepeatPress(e.target, document.activeElement);') && src.includes('fromHandle: repFromHandle,'));
+  assert.ok(src.includes("list?.setAttribute('data-v4-grid-drop', '');") && src.includes("list?.removeAttribute('data-v4-grid-drop');"),
+    'the list shows repeat grips only while the panel takes drops');
+});
+
+test('PC repeat drag over another day’s column shows the refusal before the drop; today and task drags show none', () => {
+  const { dragRefusal } = req('./PcTimePanel') as typeof import('./PcTimePanel');
+  const rep = { taskId: 'rep|r1|' + TODAY, dayLocked: true, originDay: TODAY };
+  assert.equal(dragRefusal({ ...rep, hover: { kind: 'grid', day: '2026-11-26', startMin: 840, blocked: false } }), REPEAT_CROSS_DAY_TIP);
+  assert.equal(dragRefusal({ ...rep, hover: { kind: 'allday', day: '2026-11-26' } }), REPEAT_CROSS_DAY_TIP);
+  assert.equal(dragRefusal({ ...rep, hover: { kind: 'grid', day: TODAY, startMin: 840, blocked: false } }), null);
+  assert.equal(dragRefusal({ ...rep, hover: null }), null);
+  assert.equal(dragRefusal({ taskId: 't1', dayLocked: false, originDay: TODAY, hover: { kind: 'grid', day: '2026-11-26', startMin: 840, blocked: false } }), null);
+  assert.equal(dragRefusal(null), null);
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes('{refusal && <span className={s.dragRefusal}>{refusal}</span>}') && src.includes("data-v4-drag-refused={refusal ? '' : undefined}"));
 });
 
 test('T toggles panel when idle, but never while composing (IME) or typing in a line', () => {
