@@ -18,7 +18,7 @@ import type { TuOngoingEffect } from '../model/ongoing-read';
 // Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
 import '../model/ongoing';
 // Registers the series decision (SQL: tu_anchor_series_op_v1); one active-rule count with the imports (r3 rule 7).
-import { activeRuleCount } from '../model/anchor-series-ops';
+import { activeRuleCount, seriesPast } from '../model/anchor-series-ops';
 import type { TuRepeat } from '../model/stage3';
 import { holdsRecord, seoulDay, stopInstead, type RecordRow } from '../repeat/stop-day';
 
@@ -74,6 +74,30 @@ function seriesUnknown(a:Account,ops:readonly TuServerOp[]):boolean{
   return false;
 }
 /**
+ * r3 (Codex r2 P1; SQL tu_apply_internal_v1, 20261208150000): an 이정표 move never cuts a round of today a record is on. A
+ * command that stops a live series' projection on or before today (Seoul) and lets go of it in a series.put, while one of
+ * the series' repeats (its past list and that projection, as compute/anchor-series-rule cutDay reads them) holds a record on
+ * today, comes from a device that had not read that record (reading it, the move stops it tomorrow): refused whole, as
+ * seriesUnknown; the device holds it, reads the records and places it again. Ops already stored answer as stored.
+ */
+function seriesCutsToday(a:Account,ops:readonly TuServerOp[],now:number):boolean{
+  const today=seoulDay(now);
+  for(const op of ops){
+    if(op.kind!=='repeat.stop'||a.ops.has(op.opId)||!(op.day<=today))continue;
+    for(const [k,row] of a.s3)if(k.startsWith('anchorSeries:')){
+      const s=row as TuAnchorSeries;
+      if(s.deleted_at||s.projection_id!==op.id||!ops.some(x=>x.kind==='series.put'&&x.id===s.id&&x.row.projection_id!==op.id))continue;
+      if(holdsRecord([...seriesPast(s),op.id],a.s3.values() as Iterable<RecordRow>,'repeat',today))return true;
+    }
+  }
+  return false;
+}
+/** r3 (Codex r2 P0): the trash batch of a task a Flow plan makes a repeat of (flow-import, its step a repeat again). */
+const PROMOTE='flow-promote-';
+/** A task and the ones under it hold a record: a day record, record note or time block (repeat/stop-day holdsRecord). */
+const familyHolds=(a:Account,root:string)=>holdsRecord([root,...[...a.tasks.values()].filter(t=>t.parent_id===root).map(t=>t.id)],
+  [...a.records.values(),...a.s3.values()] as RecordRow[],'task');
+/**
  * r5 rule 1 (SQL: the tu_anchor_series_guard_v1 triggers, op by op on every path): a live series points only at a live
  * folder and a live 이정표. The live series that do not, in this account: an op that adds one (a folder or task deleted under
  * a live series, a series written live onto a deleted or gone one) refuses its command whole ('exists').
@@ -98,6 +122,15 @@ function purgeExpired(a:Account,now:number){
     const folder=row.folder_id&&a.folders.get(row.folder_id)?.deleted_at===null?row.folder_id:null;
     a.s3.set(s3Key('repeat',row.id),{...stopInstead(row,seoulDay(Date.parse(row.deleted_at!))),folder_id:folder,seq:++a.seq,updated_at:new Date(now).toISOString()});
   }
+  // r3 (Codex r2 P0; SQL the same place): the same for a task a Flow plan sent to the trash as its step became a repeat
+  // again (flow-promote-) while it or one under it held a record (an older server did so): it comes back live, the same id,
+  // out of a folder that is not live, each with its own seq.
+  const keptTasks=[...a.tasks.values()].filter(t=>expired(t)&&t.delete_batch?.startsWith(PROMOTE)&&familyHolds(a,t.delete_batch.slice(PROMOTE.length)))
+    .sort((x,y)=>textOrder(x.id,y.id));
+  for(const t of keptTasks){
+    const folder=t.folder_id&&a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
+    a.tasks.set(t.id,withRecordVersion(t,{...t,deleted_at:null,delete_batch:null,folder_id:folder,seq:++a.seq,updated_at:new Date(now).toISOString()}));
+  }
   const tasks=new Set([...a.tasks.values()].filter(expired).map(r=>r.id));
   // Legacy clients may have soft-deleted only the parent. Include every descendant and its records.
   const children=new Map<string,string[]>();
@@ -114,7 +147,7 @@ function purgeExpired(a:Account,now:number){
   }
   for(const [k,c] of a.conflicts)if(tasks.has(c.entity_id)){a.conflicts.delete(k);changed=true;}
   if(changed)a.floor=a.seq;
-  return changed||kept.length>0;
+  return changed||kept.length>0||keptTasks.length>0;
 }
 function changes(a: Account, cursor: number): TuRows {
   const included = (row: {seq: number}) => row.seq > cursor && row.seq <= a.seq;
@@ -311,7 +344,12 @@ export class TuMemoryBackend {
     draft.flowHeads=upsert(a.flowHeads,p.rows.heads);
     draft.flowVersions=upsert(a.flowVersions?.filter(v=>!p.removedDrafts.includes(v.id)),p.rows.versions);
     draft.flowImports=upsert(a.flowImports,p.rows.imports);
-    for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),r));
+    // r3 P0 (Codex r2; SQL tu_flow_publish_v1/v2): a plan that sends a live task to the trash as its step becomes a repeat
+    // again (flow-promote-, planned from a read without recordHolders) keeps it live, same id, while it or one under it holds
+    // a record.
+    const keep=(r:TuTask)=>!!r.deleted_at&&!!r.delete_batch?.startsWith(PROMOTE)&&a.tasks.get(r.id)?.deleted_at===null
+      &&familyHolds(a,r.delete_batch.slice(PROMOTE.length));
+    for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),keep(r)?{...r,deleted_at:null,delete_batch:null}:r));
     for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     // r2 P0-1 (Codex FIX 9; SQL tu_flow_publish_v1/v2): a plan that sends a live repeat holding a record to the trash (one
@@ -447,7 +485,7 @@ export class TuMemoryBackend {
         if([...seriesGuard(draft)].some(id=>!stranded.has(id)||op.kind.startsWith('series.')&&op.id===id)){reason='exists';break;}
         answers.push(answer);
       }
-      if(!reason && seriesUnknown(account,cmd.ops))reason='exists';
+      if(!reason && (seriesUnknown(account,cmd.ops)||seriesCutsToday(account,cmd.ops,now)))reason='exists';
       if (reason) {
         for (const op of cmd.ops) {
           const answer: TuOpResult = {opId: op.opId, result:'rejected', reason};

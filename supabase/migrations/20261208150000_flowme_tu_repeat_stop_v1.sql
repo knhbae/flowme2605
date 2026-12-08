@@ -28,16 +28,27 @@
 --        날 change leaving its step no day, from a read without recordHolders) is written stopped from today instead.
 --     7. tu_anchor_series_op_v1: a series.put that lets go of a projection holding a record is refused whole unless that
 --        repeat stays live and in the put's ext.past (a writer that had not read the record); before, only a deleted one.
+-- r3 (Codex r2 closure): one record rule for repeats and tasks. A server recompute that would trash or purge a repeat or a
+-- task while it (or one under it) holds a record keeps it: a repeat stops, a task stays with its id. A task's records are a
+-- live day record, record note or time block on it (the app's holdsRecord(ids, rows, 'task')).
+--     8. tu_flow_publish_v1 / v2: a plan row that sends a live task to the trash as its step becomes a repeat again
+--        (flow-promote-, from a read without recordHolders) is written live, the same id, while it or one under it holds a
+--        record.
+--     9. tu_apply_internal_v1, 휴지통 비우기: such a task already in the trash (an older server put it there) comes back live,
+--        the same id, out of a folder that is not live, each with its own seq.
+--    10. tu_apply_internal_v1, the 규칙 10 command check: a command that stops a live series' projection on or before today
+--        (Seoul) and lets go of it in a series.put, while one of the series' repeats holds a record on today, is refused
+--        whole (a writer that had not read that record; with it, the move stops the repeat tomorrow).
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).
 -- Changes no other function: tu_dispatch_stage3 (alarm 02, in place), tu_operation_internal_v1/v2, the purge function and
 -- the triggers stay as they are (pinned below unchanged). Owners and ACLs of the replaced functions stay as they are.
 -- md5 of prosrc (\r removed): next15 state → after
---   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  c551d97529f3b0ee9480d0cd2dc7b6bf  (20261208120000_flowme_tu_fix1_v1.sql)
+--   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  7853243b6fa920e74eb3c691171ea618  (20261208120000_flowme_tu_fix1_v1.sql)
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  86a0d5956d8beb0a868250c433cd27d9  →  059e7b3f44f7f4619841100b44032ed9  (20261207130000_flowme_tu_anchor_series_v1.sql)
---   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  92cf1274de19c7281404350dfe935431  (20261205120000_flowme_tu_flow_link_v1.sql)
---   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  891f8989068d53afdfb80235483bd6fc  (20261207130000_flowme_tu_anchor_series_v1.sql)
+--   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  5cce02d39310efeadabd2791b2a250ec  (20261205120000_flowme_tu_flow_link_v1.sql)
+--   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  1310d9d55c057487d50f7a205eb0af2a  (20261207130000_flowme_tu_anchor_series_v1.sql)
 --   tu_apply_v1(text,text)                               b19082f2afa4f844e96fc2b6c1755188  →  b19082f2afa4f844e96fc2b6c1755188
 --   tu_apply_v2(text,text)                               27af2be32d5309f39ffbf7857aa58ab0  →  27af2be32d5309f39ffbf7857aa58ab0
 --   tu_time_block_op_v1(jsonb,jsonb)                     0b63df1f43d6e8e0f8fbc67cdd440fda  →  0b63df1f43d6e8e0f8fbc67cdd440fda
@@ -54,10 +65,10 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','c551d97529f3b0ee9480d0cd2dc7b6bf'),
+      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','7853243b6fa920e74eb3c691171ea618'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','86a0d5956d8beb0a868250c433cd27d9','059e7b3f44f7f4619841100b44032ed9'),
-      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','92cf1274de19c7281404350dfe935431'),
-      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','891f8989068d53afdfb80235483bd6fc'),
+      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','5cce02d39310efeadabd2791b2a250ec'),
+      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','1310d9d55c057487d50f7a205eb0af2a'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','0b63df1f43d6e8e0f8fbc67cdd440fda'),
@@ -195,6 +206,25 @@ begin
             and (t.do_unit is distinct from q#>>'{to,do_unit}' or pg_catalog.to_char(t.do_date,'YYYY-MM-DD') is distinct from q#>>'{to,do_date}')
             and not exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind' like 'series.%' and x->>'id'=s.id));
       end if;
+      -- 20261208150000 r3 (Codex r2 P1): nor does an 이정표 move cut a round of today a record is on. A command that stops a
+      -- live series' projection on or before today (Seoul) and lets go of it in a series.put of the same command, while one
+      -- of the series' repeats (its ext.past list and that projection) holds a record on today, comes from a device that had
+      -- not read that record (reading it, the move stops it tomorrow: compute/anchor-series-rule cutDay): refused whole, as
+      -- above. Mirrors seriesCutsToday in lib/flow/task-unit/server/memory-backend.ts.
+      if with_series and not series_unknown then
+        series_unknown:=exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') q
+          join flowme_private.tu_anchor_series_v1 s on s.owner_id=actor and s.projection_id=q->>'id' and s.deleted_at is null
+          cross join lateral (select (pg_catalog.now() at time zone 'Asia/Seoul')::date as today) d
+          where q->>'kind'='repeat.stop' and (q->>'day') collate pg_catalog."C"<=pg_catalog.to_char(d.today,'YYYY-MM-DD')
+            and not exists(select 1 from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=q->>'opId')
+            and exists(select 1 from pg_catalog.jsonb_array_elements(command->'ops') x where x->>'kind'='series.put' and x->>'id'=s.id
+              and x#>>'{row,projection_id}' is distinct from s.projection_id)
+            and exists(select 1 from (select s.projection_id as id union select e.id from pg_catalog.jsonb_array_elements_text(
+                case when pg_catalog.jsonb_typeof(s.ext->'past')='array' then s.ext->'past' else '[]'::jsonb end) e(id)) h
+              where (exists(select 1 from flowme_private.tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=h.id and o.day=d.today and o.deleted_at is null)
+                or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=h.id and n.day=d.today and n.deleted_at is null)
+                or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=h.id and k.day=d.today and k.deleted_at is null))));
+      end if;
       for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
         select o.* into stored from flowme_private.tu_ops_v1 o where o.owner_id = actor and o.op_id = op->>'opId';
         if found then
@@ -234,6 +264,23 @@ begin
                 stopped_on=case when r.stopped_on<=kept.day then r.stopped_on else kept.day end,seq=current_seq,updated_at=pg_catalog.now(),
                 folder_id=case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=r.folder_id and f.deleted_at is null) then r.folder_id end
                 where r.owner_id=actor and r.id=kept.id;
+              purge_kept := true;
+            end loop;
+            -- r3 (Codex r2 P0): the same for a task a Flow plan sent to the trash as its step became a repeat again
+            -- (flow-promote-) while it or one under it held a record (an older server did so): it comes back live, the same
+            -- id, out of a folder that is not live, each with its own seq.
+            for kept in select t.id from flowme_private.tu_tasks_v1 t
+                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and t.delete_batch like 'flow-promote-%'
+                  and exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=actor
+                      and (f.id=pg_catalog.substr(t.delete_batch,14) or f.parent_id=pg_catalog.substr(t.delete_batch,14))
+                      and (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=f.id and o.deleted_at is null)
+                        or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id and n.deleted_at is null)
+                        or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id and k.deleted_at is null)))
+                order by t.id collate pg_catalog."C" loop
+              current_seq := current_seq + 1;
+              update flowme_private.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,updated_at=pg_catalog.now(),
+                folder_id=case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=t.folder_id and f.deleted_at is null) then t.folder_id end
+                where t.owner_id=actor and t.id=kept.id;
               purge_kept := true;
             end loop;
           end if;
@@ -564,6 +611,23 @@ begin
   select actor,r.id,r.folder_id,r.flow_ref,r.anchor_date,r.items,r.paused_at,r.push_choice,r.seq,r.created_at,r.updated_at
   from jsonb_populate_recordset(null::flowme_private.tu_flow_imports_v1,data_rows->'imports') r
   on conflict(owner_id,id) do update set folder_id=excluded.folder_id,flow_ref=excluded.flow_ref,anchor_date=excluded.anchor_date,items=excluded.items,paused_at=excluded.paused_at,push_choice=excluded.push_choice,seq=excluded.seq,updated_at=excluded.updated_at;
+ -- 20261208150000 r3 (Codex r2 P0): one record rule for repeats and tasks. A plan that sends a live task to the trash as
+ -- its step becomes a repeat again (flow-promote-: a 기준 날 change, planned from a read without recordHolders) keeps it
+ -- live, the same id, while it or one under it holds a record (a live day record, record note or time block). Mirrors
+ -- commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+ if jsonb_typeof(data_rows->'tasks')='array' then
+  data_rows:=jsonb_set(data_rows,'{tasks}',(select coalesce(jsonb_agg(case when held.id is null then x.v
+    else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb end order by x.n),'[]'::jsonb)
+   from jsonb_array_elements(data_rows->'tasks') with ordinality x(v,n)
+   left join lateral (select x.v->>'id' as id
+     where x.v->>'deleted_at' is not null and x.v->>'delete_batch' like 'flow-promote-%'
+       and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
+       and exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=actor
+         and (f.id=pg_catalog.substr((x.v->>'delete_batch'),14) or f.parent_id=pg_catalog.substr((x.v->>'delete_batch'),14))
+         and (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=f.id and o.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id and n.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id and k.deleted_at is null)))) held on true));
+ end if;
  insert into flowme_private.tu_tasks_v1(owner_id,id,parent_id,folder_id,title,memo,status,percent,done_on,do_unit,do_date,do_time,due_date,wait_since,sort_key,first_date,postpone_count,moved_by_hand,notify_off,repeat_from,origin,own_values,ext,groups,seq,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.parent_id,r.folder_id,r.title,r.memo,r.status,r.percent,r.done_on,r.do_unit,r.do_date,r.do_time,r.due_date,r.wait_since,r.sort_key,r.first_date,r.postpone_count,r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
   from jsonb_populate_recordset(null::flowme_private.tu_tasks_v1,data_rows->'tasks') r
@@ -672,6 +736,23 @@ begin
   select actor,r.id,r.folder_id,r.flow_ref,r.anchor_date,r.items,r.paused_at,r.push_choice,r.seq,r.created_at,r.updated_at
   from jsonb_populate_recordset(null::flowme_private.tu_flow_imports_v1,data_rows->'imports') r
   on conflict(owner_id,id) do update set folder_id=excluded.folder_id,flow_ref=excluded.flow_ref,anchor_date=excluded.anchor_date,items=excluded.items,paused_at=excluded.paused_at,push_choice=excluded.push_choice,seq=excluded.seq,updated_at=excluded.updated_at;
+ -- 20261208150000 r3 (Codex r2 P0): one record rule for repeats and tasks. A plan that sends a live task to the trash as
+ -- its step becomes a repeat again (flow-promote-: a 기준 날 change, planned from a read without recordHolders) keeps it
+ -- live, the same id, while it or one under it holds a record (a live day record, record note or time block). Mirrors
+ -- commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+ if jsonb_typeof(data_rows->'tasks')='array' then
+  data_rows:=jsonb_set(data_rows,'{tasks}',(select coalesce(jsonb_agg(case when held.id is null then x.v
+    else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb end order by x.n),'[]'::jsonb)
+   from jsonb_array_elements(data_rows->'tasks') with ordinality x(v,n)
+   left join lateral (select x.v->>'id' as id
+     where x.v->>'deleted_at' is not null and x.v->>'delete_batch' like 'flow-promote-%'
+       and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
+       and exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=actor
+         and (f.id=pg_catalog.substr((x.v->>'delete_batch'),14) or f.parent_id=pg_catalog.substr((x.v->>'delete_batch'),14))
+         and (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=f.id and o.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id and n.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id and k.deleted_at is null)))) held on true));
+ end if;
  insert into flowme_private.tu_tasks_v1(owner_id,id,parent_id,folder_id,title,memo,status,percent,done_on,do_unit,do_date,do_time,due_date,wait_since,sort_key,first_date,postpone_count,moved_by_hand,notify_off,repeat_from,origin,own_values,ext,groups,seq,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.parent_id,r.folder_id,r.title,r.memo,r.status,r.percent,r.done_on,r.do_unit,r.do_date,r.do_time,r.due_date,r.wait_since,r.sort_key,r.first_date,r.postpone_count,r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
   from jsonb_populate_recordset(null::flowme_private.tu_tasks_v1,data_rows->'tasks') r
@@ -724,13 +805,13 @@ do $after$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_internal_v1(text,text,boolean)');
-  if got is distinct from 'c551d97529f3b0ee9480d0cd2dc7b6bf' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
+  if got is distinct from '7853243b6fa920e74eb3c691171ea618' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_anchor_series_op_v1(jsonb,jsonb)');
   if got is distinct from '059e7b3f44f7f4619841100b44032ed9' then raise exception 'BODY_DRIFT tu_anchor_series_op_v1(jsonb,jsonb) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
-  if got is distinct from '92cf1274de19c7281404350dfe935431' then raise exception 'BODY_DRIFT tu_flow_publish_v1(text,text) got %',got; end if;
+  if got is distinct from '5cce02d39310efeadabd2791b2a250ec' then raise exception 'BODY_DRIFT tu_flow_publish_v1(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v2(text,text)');
-  if got is distinct from '891f8989068d53afdfb80235483bd6fc' then raise exception 'BODY_DRIFT tu_flow_publish_v2(text,text) got %',got; end if;
+  if got is distinct from '1310d9d55c057487d50f7a205eb0af2a' then raise exception 'BODY_DRIFT tu_flow_publish_v2(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
   if got is distinct from 'b19082f2afa4f844e96fc2b6c1755188' then raise exception 'BODY_DRIFT tu_apply_v1(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v2(text,text)');

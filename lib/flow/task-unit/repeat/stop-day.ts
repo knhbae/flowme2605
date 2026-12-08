@@ -8,26 +8,42 @@
 // r2 (Codex FIX 9): one rule on every server path. A repeat that would go to the trash, or out of it for good, while it holds
 // a record is stopped instead: a delete, a Flow write (flow-import 날짜 없는 할 일로, memory-backend commitFlow) and 휴지통
 // 비우기 (memory-backend purgeExpired). holdsRecord is that one condition; SQL flowme_private.tu_repeat_holds_v1 reads the same.
+// r3 (Codex r2 P0): the same condition for tasks. A server recompute (a Flow 기준 날 change, an 이정표 move, a step turning
+// into a repeat or out of one) that would trash or purge a repeat or a task while it (or one under it) holds a record keeps
+// it: a repeat stops, a task stays with its id. holdsRecord(ids, rows, 'task') reads a task's records (a day record, record
+// note or time block); the server reads it in flow-import, commitFlow and purgeExpired, SQL in the same places.
 import type { TuOp } from '../model/ops';
 import type { TuOccurrence, TuRepeat } from '../model/types';
 
 type Notes = readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[];
 type Rounds = readonly Pick<TuOccurrence, 'repeat_id' | 'day' | 'deleted_at'>[];
 type Blocks = readonly { target_type: string; target_id: string; day: string; deleted_at: string | null }[];
-/** Any stored row, read for holdsRecord: a round row has repeat_id, a record note or time block a repeat target. */
-export type RecordRow = { deleted_at?: string | null; repeat_id?: unknown; target_type?: unknown; target_id?: unknown };
+/**
+ * Any stored row, read for holdsRecord: a round row has repeat_id, a day record task_id, a record note or time block a
+ * target (repeat or task).
+ */
+export type RecordRow = { deleted_at?: string | null; repeat_id?: unknown; task_id?: unknown; target_type?: unknown; target_id?: unknown; day?: unknown };
+/** What a record is on. */
+export type RecordTarget = 'repeat' | 'task';
 
 /** The day a repeat holding a record stops on: `today`, never before its start (one rule with the server). */
 export const stopFrom = (start: string, today: string) => (today > start ? today : start);
 /** Seoul's day of a command's time: the server reads a repeat.delete's day so (as an occurrence's done_on). */
 export const seoulDay = (t: number) => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
 
-/** One record on repeat `id`: a live round row (repeat_id), or a live record note or time block on the repeat (target). */
-export const recordOn = (id: string, row: RecordRow) =>
-  !row.deleted_at && (row.repeat_id === id || (row.target_type === 'repeat' && row.target_id === id));
-/** The one condition (r2): does any of these rows (rounds, notes, time blocks, mixed or not) hold a record on repeat `id`? */
-export function holdsRecord(id: string, rows: Iterable<RecordRow>): boolean {
-  for (const row of rows) if (recordOn(id, row)) return true;
+/**
+ * One record on `id`: a live round row (repeat_id) of a repeat or a live day record (task_id) of a task, or a live record
+ * note or time block on it (target).
+ */
+export const recordOn = (id: string, row: RecordRow, target: RecordTarget = 'repeat') =>
+  !row.deleted_at && ((target === 'repeat' ? row.repeat_id : row.task_id) === id || (row.target_type === target && row.target_id === id));
+/**
+ * The one condition (r2; r3 for tasks too): does any of these rows (rounds or day records, notes, time blocks, mixed or not)
+ * hold a record on one of `ids` (a repeat, or a task and the ones under it), on `day` when given?
+ */
+export function holdsRecord(ids: string | readonly string[], rows: Iterable<RecordRow>, target: RecordTarget = 'repeat', day?: string): boolean {
+  const list = typeof ids === 'string' ? [ids] : ids;
+  for (const row of rows) if ((day === undefined || row.day === day) && list.some(id => recordOn(id, row, target))) return true;
   return false;
 }
 /**

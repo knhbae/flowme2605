@@ -1,8 +1,9 @@
 // 20261208150000 (반복 지울지 멈출지, 12/8): pinned SQL text, the step after the next15 SQL line. No database here: the shared
 // apply body differs from the fix's (20261208120000) only by the intended pieces, and r2 (Codex FIX 9) changes three more
-// bodies (tu_anchor_series_op_v1, tu_flow_publish_v1/v2) by one piece each; the guard pins the next15 final state; the
-// rollback restores each statement byte for byte; the verify is read-only and checks the final state; the generator
-// reproduces its files. Behaviour is in repeat-server-stop.test.ts and repeat-server-stop-r2.test.ts (the synthetic server).
+// bodies (tu_anchor_series_op_v1, tu_flow_publish_v1/v2) by one piece each (r3: one more in each publish body, and in the
+// shared body a task purge and an 이정표 command check); the guard pins the next15 final state; the rollback restores each
+// statement byte for byte; the verify is read-only and checks the final state; the generator reproduces its files.
+// Behaviour is in repeat-server-stop.test.ts, repeat-server-stop-r2.test.ts and -r3.test.ts (the synthetic server).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -16,12 +17,12 @@ const md5 = (s: string) => createHash('md5').update(s).digest('hex');
 const NAME = '20261208150000_flowme_tu_repeat_stop_v1';
 const FIX1 = '20261208120000_flowme_tu_fix1_v1';
 const SHARED = 'tu_apply_internal_v1(text,text,boolean)';
-const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = 'c551d97529f3b0ee9480d0cd2dc7b6bf';
+const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = '7853243b6fa920e74eb3c691171ea618';
 /** r2: the other bodies this step changes — name, signature, the migration holding the next15 body, before → after. */
 const CHANGED: [string, string, string, string, string][] = [
   ['tu_anchor_series_op_v1', 'tu_anchor_series_op_v1(jsonb,jsonb)', '20261207130000_flowme_tu_anchor_series_v1', '86a0d5956d8beb0a868250c433cd27d9', '059e7b3f44f7f4619841100b44032ed9'],
-  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', '20261205120000_flowme_tu_flow_link_v1', 'b822a4a8ecb0efac2f98649b5a0e68f6', '92cf1274de19c7281404350dfe935431'],
-  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '20261207130000_flowme_tu_anchor_series_v1', '0b8732d60220da4d560e29013c425b5b', '891f8989068d53afdfb80235483bd6fc'],
+  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', '20261205120000_flowme_tu_flow_link_v1', 'b822a4a8ecb0efac2f98649b5a0e68f6', '5cce02d39310efeadabd2791b2a250ec'],
+  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '20261207130000_flowme_tu_anchor_series_v1', '0b8732d60220da4d560e29013c425b5b', '1310d9d55c057487d50f7a205eb0af2a'],
 ];
 /** next15 final state (fingerprints 'after'), pinned unchanged. */
 const UNCHANGED: [string, string][] = [
@@ -47,9 +48,11 @@ test('20261208150000: the shared apply body changes by its pieces, three more by
   assert.equal(md5(body), AFTER);
   assert.equal(mine.get('tu_apply_internal_v1')!.head, fix.head, 'same signature and attributes (invoker, empty search_path)');
   assert.equal(back.get('tu_apply_internal_v1')!.stmt, fix.stmt, 'rollback restores the fix\'s statement byte for byte');
-  // Taken out, the pieces leave the fix's body exactly: r2's guard and purge, the conversion, the undo rule, the marks.
+  // Taken out, the pieces leave the fix's body exactly: r2's guard and purge (r3's task purge in it), the conversion, the
+  // undo rule, the marks, and r3's 이정표 command check.
   const removed = body
     .replace('  run_op jsonb;\n  stop_day date;\n  kept record;\n  purge_kept boolean;\n', '')
+    .replace(/ {6}-- 20261208150000 r3 \(Codex r2 P1\)[\s\S]*?\n {6}end if;\n/, '')
     .replace(/ {10}-- 20261208150000 r2 \(Codex FIX 9 P1-2\)[\s\S]*?\n {10}if op->>'kind'='stage3\.undo'[\s\S]*?outcome := '\{"result":"kept-other"\}'::jsonb;\n {10}elsif with_series then\n/, '          if with_series then\n')
     .replace(/tu_operation_internal_(v[12])\(run_op, /g, 'tu_operation_internal_$1(op, ')
     .replace(/ {10}-- 20261208150000: a delete the server stopped[\s\S]*?\n {10}end if;\n {10}-- 20261208150000 r2: [\s\S]*?\n {10}end if;\n/, '');
@@ -64,7 +67,8 @@ test('20261208150000: the shared apply body changes by its pieces, three more by
     const piece = name === 'tu_anchor_series_op_v1'
       ? (s: string) => s.replace(/ {2}-- 20261208150000 r2 \(Codex FIX 9 P1-1\)[\s\S]*?\n(?= {2}if had_prior)/, '')
         .replace(/p\.id=prior\.projection_id\n {7}and \(p\.deleted_at is not null or not \(case [^\n]*\)\)\)\n/, 'p.id=prior.projection_id and p.deleted_at is not null)\n')
-      : (s: string) => s.replace(/ -- 20261208150000 r2 \(Codex FIX 9 P0-1\)[\s\S]*?\n end if;\n(?= insert into flowme_private\.tu_repeats_v1\()/, '');
+      : (s: string) => s.replace(/ -- 20261208150000 r2 \(Codex FIX 9 P0-1\)[\s\S]*?\n end if;\n(?= insert into flowme_private\.tu_repeats_v1\()/, '')
+        .replace(/ -- 20261208150000 r3 \(Codex r2 P0\)[\s\S]*?\n end if;\n(?= insert into flowme_private\.tu_tasks_v1\()/, '');
     assert.equal(piece(now.body), was.body, name + ': nothing else changes');
     for (const sql of [up, down]) assert.ok(sql.includes(`('${sig}','${sql === up ? base : after}','${sql === up ? after : base}')`), sig + ': guard');
     assert.ok(up.includes(`if got is distinct from '${after}' then raise exception 'BODY_DRIFT ${sig}`) && down.includes(`if got is distinct from '${base}' then raise exception 'BODY_DRIFT ${sig}`));
@@ -165,12 +169,63 @@ test('20261208150000 r2 (Codex FIX 9): every server path that trashes or purges 
   assert.ok(holds(verify, 'r.id', 'r.owner_id'), 'trashed_with_records');
 });
 
+/** r3 (Codex r2): a task's records — a live day record, record note or time block on it — on one day when given. */
+const TASK_HOLDS = (id: string, owner = 'actor') => [
+  `exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=${owner} and o.task_id=${id} and o.deleted_at is null)`,
+  `exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=${owner} and n.target_type='task' and n.target_id=${id} and n.deleted_at is null)`,
+  `exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=${owner} and k.target_type='task' and k.target_id=${id} and k.deleted_at is null)`];
+const FAMILY = (batch: string) => `(f.id=pg_catalog.substr(${batch},14) or f.parent_id=pg_catalog.substr(${batch},14))`;
+
+test('20261208150000 r3 (Codex r2): a task a recompute would trash or purge stays while it or one under it holds a record; an 이정표 move cuts no round of today with one', () => {
+  const up = read(`migrations/${NAME}.sql`), verify = read(`operator/${NAME}_verify.sql`);
+  const mine = fns(up);
+  const shared = mine.get('tu_apply_internal_v1')!.body;
+  assert.equal('flow-promote-'.length + 1, 14);
+  // P0, the Flow write: a plan row trashing a live task in its promote batch is written live while its family holds a record.
+  for (const name of ['tu_flow_publish_v1', 'tu_flow_publish_v2']) {
+    const body = mine.get(name)?.body ?? '';
+    const at = body.indexOf(`data_rows:=jsonb_set(data_rows,'{tasks}'`);
+    assert.ok(at > 0 && at < body.indexOf('insert into flowme_private.tu_tasks_v1('), name + ': before the tasks go in');
+    assert.ok(body.includes(`x.v->>'delete_batch' like 'flow-promote-%'`) && body.includes(FAMILY(`(x.v->>'delete_batch')`)), name);
+    assert.ok(TASK_HOLDS('f.id').every(t => body.includes(t)), name + ': the task records');
+    assert.match(body, /and exists\(select 1 from flowme_private\.tu_tasks_v1 b where b\.owner_id=actor and b\.id=x\.v->>'id' and b\.deleted_at is null\)/);
+    assert.match(body, /x\.v\|\|'\{"deleted_at":null,"delete_batch":null\}'::jsonb end order by x\.n/);
+  }
+  // P0, 휴지통 비우기: such a task already in the trash comes back live, the same id, with its own seq.
+  assert.match(shared, /for kept in select t\.id from flowme_private\.tu_tasks_v1 t\n\s+where t\.owner_id=actor and t\.deleted_at<pg_catalog\.now\(\)-interval '30 days' and t\.delete_batch like 'flow-promote-%'/);
+  assert.ok(shared.includes(FAMILY('t.delete_batch')) && TASK_HOLDS('f.id').every(t => shared.includes(t)));
+  assert.match(shared, /update flowme_private\.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,/);
+  // P1: the 규칙 10 command check also refuses a move that stops a projection on or before today while the series' repeats
+  // hold a record on today (Seoul).
+  assert.match(shared, /if with_series and not series_unknown then\n\s+series_unknown:=exists\(/);
+  assert.match(shared, /where q->>'kind'='repeat\.stop' and \(q->>'day'\) collate pg_catalog\."C"<=pg_catalog\.to_char\(d\.today,'YYYY-MM-DD'\)/);
+  assert.match(shared, /x->>'kind'='series\.put' and x->>'id'=s\.id\n\s+and x#>>'\{row,projection_id\}' is distinct from s\.projection_id/);
+  for (const t of ['tu_occurrences_v1 o where o.owner_id=actor and o.repeat_id=h.id and o.day=d.today and o.deleted_at is null',
+    "tu_record_notes_v1 n where n.owner_id=actor and n.target_type='repeat' and n.target_id=h.id and n.day=d.today and n.deleted_at is null",
+    "tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=h.id and k.day=d.today and k.deleted_at is null"])
+    assert.ok(shared.includes(t), t);
+  assert.ok(shared.indexOf('if with_series and not series_unknown then') < shared.indexOf('select o.* into stored'), 'read before the ops run');
+  // The verify counts such tasks in the trash.
+  assert.ok(verify.includes('as promoted_with_records') && TASK_HOLDS('f.id', 't.owner_id').every(t => verify.includes(t)));
+});
+
+test('20261208150000 r3 (Codex r2 P2): the rollback puts back each of the four statements as its migration holds it on disk, before any CR is taken out', () => {
+  const raw = (p: string) => readFileSync(path.join(root, 'supabase', p), 'utf8');
+  const back = fns(raw(`rollback/${NAME}.sql`));
+  for (const [name, file] of [['tu_apply_internal_v1', FIX1], ...CHANGED.map(c => [c[0], c[2]])]) {
+    const text = raw(`migrations/${file}.sql`);
+    assert.equal(text.includes('\r'), false, file + ' has no CR on disk');
+    assert.equal(back.get(name)!.stmt, fns(text).get(name)!.stmt, name + ': byte for byte');
+  }
+});
+
 test('20261208150000 r2 P2-3: the SQL files are LF in Git and on disk', () => {
-  for (const f of [`migrations/${NAME}.sql`, `rollback/${NAME}.sql`, `operator/${NAME}_verify.sql`])
+  for (const f of [`migrations/${NAME}.sql`, `rollback/${NAME}.sql`, `operator/${NAME}_verify.sql`, 'migrations/20261205120000_flowme_tu_flow_link_v1.sql'])
     assert.equal(readFileSync(path.join(root, 'supabase', f)).includes(13), false, f + ' has no CR byte');
-  // Pinned for every checkout (a Windows one with core.autocrlf too): this step and the line it follows.
+  // Pinned for every checkout (a Windows one with core.autocrlf too): this step, the line it follows and (r3) the 12/5 Flow
+  // link migration whose tu_flow_publish_v1 the rollback puts back.
   const attrs = readFileSync(path.join(root, '.gitattributes'), 'utf8').replace(/\r/g, '');
-  for (const f of [`migrations/${NAME}.sql`, `rollback/${NAME}.sql`, `operator/${NAME}_verify.sql`, `migrations/${FIX1}.sql`, `rollback/${FIX1}.sql`,
+  for (const f of ['migrations/20261205120000_flowme_tu_flow_link_v1.sql', `migrations/${NAME}.sql`, `rollback/${NAME}.sql`, `operator/${NAME}_verify.sql`, `migrations/${FIX1}.sql`, `rollback/${FIX1}.sql`,
     `operator/${FIX1}_verify.sql`, 'migrations/20261207130000_flowme_tu_anchor_series_v1.sql', 'rollback/20261207130000_flowme_tu_anchor_series_v1.sql',
     'operator/20261207130000_flowme_tu_anchor_series_v1_verify.sql', 'operator/20261207130000_flowme_tu_anchor_series_v1_precheck.sql'])
     assert.ok(attrs.split('\n').includes(`supabase/${f} text eol=lf`), f);

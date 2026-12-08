@@ -25,6 +25,8 @@ supabase/operator/20261207100000_flowme_tu_alarm_n1n2_precheck.sql text eol=lf
 supabase/operator/20261207120000_flowme_tu_alarm_n1n2_verify.sql text eol=lf
 supabase/rollback/20261207120000_flowme_tu_alarm_n1n2.sql text eol=lf
 # 12/8 (Codex FIX 9 P2-3): item 6, fix1 and 반복 지울지 멈출지 SQL are fingerprinted (md5) and compared byte for byte; LF on every checkout.
+# r3 (Codex r2 P2): the 12/5 Flow link migration too (its tu_flow_publish_v1 is the body the 12/8 rollback puts back).
+supabase/migrations/20261205120000_flowme_tu_flow_link_v1.sql text eol=lf
 supabase/migrations/20261207130000_flowme_tu_anchor_series_v1.sql text eol=lf
 supabase/rollback/20261207130000_flowme_tu_anchor_series_v1.sql text eol=lf
 supabase/operator/20261207130000_flowme_tu_anchor_series_v1_verify.sql text eol=lf

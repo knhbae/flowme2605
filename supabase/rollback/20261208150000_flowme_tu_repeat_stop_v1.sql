@@ -1,14 +1,15 @@
 -- Rollback of 20261208150000_flowme_tu_repeat_stop_v1, the first step back after the next15 SQL line (this → fix rollback → item 6 teardown → alarm 90):
 -- tu_apply_internal_v1, tu_anchor_series_op_v1 and tu_flow_publish_v1/v2 back to their next15 bodies. No row depends on
 -- them: it can run at any time. After it, a repeat.delete goes to the trash whatever the repeat holds (as next15), an undo on
--- v1 may trash a repeat holding a record again, 휴지통 비우기 takes a trashed one holding a record, and a Flow write may trash
--- one. Repeats this stopped or brought back stay so (a stop is an ordinary state). Same signatures, attributes, owners and
--- ACLs.
+-- v1 may trash a repeat holding a record again, 휴지통 비우기 takes a trashed one holding a record, a Flow write may trash
+-- one, or a task holding one as its step becomes a repeat again, and an 이정표 move may cut today's round. Repeats this
+-- stopped or brought back, and tasks it kept, stay so (a stop is an ordinary state). Same signatures, attributes, owners
+-- and ACLs.
 -- md5 of prosrc (\r removed): after → next15 state
---   tu_apply_internal_v1(text,text,boolean)              c551d97529f3b0ee9480d0cd2dc7b6bf  →  f03faa0ea1cd96d8f33e956cabf15b2b
+--   tu_apply_internal_v1(text,text,boolean)              7853243b6fa920e74eb3c691171ea618  →  f03faa0ea1cd96d8f33e956cabf15b2b
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  059e7b3f44f7f4619841100b44032ed9  →  86a0d5956d8beb0a868250c433cd27d9
---   tu_flow_publish_v1(text,text)                        92cf1274de19c7281404350dfe935431  →  b822a4a8ecb0efac2f98649b5a0e68f6
---   tu_flow_publish_v2(text,text)                        891f8989068d53afdfb80235483bd6fc  →  0b8732d60220da4d560e29013c425b5b
+--   tu_flow_publish_v1(text,text)                        5cce02d39310efeadabd2791b2a250ec  →  b822a4a8ecb0efac2f98649b5a0e68f6
+--   tu_flow_publish_v2(text,text)                        1310d9d55c057487d50f7a205eb0af2a  →  0b8732d60220da4d560e29013c425b5b
 --   tu_apply_v1(text,text)                               b19082f2afa4f844e96fc2b6c1755188  →  b19082f2afa4f844e96fc2b6c1755188
 --   tu_apply_v2(text,text)                               27af2be32d5309f39ffbf7857aa58ab0  →  27af2be32d5309f39ffbf7857aa58ab0
 --   tu_time_block_op_v1(jsonb,jsonb)                     0b63df1f43d6e8e0f8fbc67cdd440fda  →  0b63df1f43d6e8e0f8fbc67cdd440fda
@@ -23,10 +24,10 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','c551d97529f3b0ee9480d0cd2dc7b6bf','f03faa0ea1cd96d8f33e956cabf15b2b'),
+      ('tu_apply_internal_v1(text,text,boolean)','7853243b6fa920e74eb3c691171ea618','f03faa0ea1cd96d8f33e956cabf15b2b'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','059e7b3f44f7f4619841100b44032ed9','86a0d5956d8beb0a868250c433cd27d9'),
-      ('tu_flow_publish_v1(text,text)','92cf1274de19c7281404350dfe935431','b822a4a8ecb0efac2f98649b5a0e68f6'),
-      ('tu_flow_publish_v2(text,text)','891f8989068d53afdfb80235483bd6fc','0b8732d60220da4d560e29013c425b5b'),
+      ('tu_flow_publish_v1(text,text)','5cce02d39310efeadabd2791b2a250ec','b822a4a8ecb0efac2f98649b5a0e68f6'),
+      ('tu_flow_publish_v2(text,text)','1310d9d55c057487d50f7a205eb0af2a','0b8732d60220da4d560e29013c425b5b'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','0b63df1f43d6e8e0f8fbc67cdd440fda'),

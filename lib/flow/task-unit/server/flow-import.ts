@@ -12,7 +12,7 @@ import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
 import {SERIES_LIMIT} from '../model/anchor-series';
 import {activeRuleCount} from '../model/anchor-series-ops';
-import {holdsRecord,seoulDay,stopFrom} from '../repeat/stop-day';
+import {holdsRecord,seoulDay,stopFrom,type RecordTarget} from '../repeat/stop-day';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 /** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
@@ -253,6 +253,9 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     i.anchor_date=r.anchor;
     // flow-import-v1: changing the anchor keeps hand-moved tasks by default; "모두 다시 계산" (all) re-places them too.
     const everything=r.kind==='import.resume'||r.all===true;
+    // r3 (Codex r2 P0): one record condition for repeats and tasks (repeat/stop-day holdsRecord): a round row or day record,
+    // or a record note or time block (recordHolders, tu_flow_read_v2; the server's write reads a plan without them again).
+    const heldBy=(ids:string[],target:RecordTarget)=>holdsRecord(ids,target==='task'?s.dayRecords:s.occurrences,target)||ids.some(id=>!!s.recordHolders?.includes(id));
     for(const m of [...i.items]){
       if(m.parentId)continue;
       const step=steps.get(m.stepId);if(!step)continue;
@@ -273,7 +276,9 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         affected++;continue;
       }
       if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(everything||!task.moved_by_hand)){
-        if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
+        // r3 P0 (Codex r2): the task becomes a repeat (and goes to the trash) only while it and the ones under it hold no
+        // record (a day record, or a record note or time block: recordHolders); one that holds one is placed as a task, same id.
+        if(step.repeat&&date&&task.seq===m.createdSeq&&!heldBy([task.id,...s.tasks.filter(c=>c.parent_id===task.id).map(c=>c.id)],'task')&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
           const row=repeatRow(p,flow,step,i.folder_id,r.anchor,date,past,task.origin,stamp,writeExtras);
           p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
           for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
@@ -294,7 +299,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         // r2 P0-1 (Codex FIX 9): a repeat holding a record (a round row, or a record note or time block: recordHolders, read
         // by tu_flow_read_v2) stops from today instead of going to the trash (repeat/stop-day; the server's write, commitFlow
         // and tu_flow_publish, does the same for a plan read without them).
-        const held=holdsRecord(rep.id,s.occurrences)||!!s.recordHolders?.includes(rep.id);
+        const held=heldBy([rep.id],'repeat');
         writeRepeat(rep,held?{stopped_on:stopFrom(rep.start_date,seoulDay(Date.parse(stamp)))}:{deleted_at:stamp,delete_batch:'flow-demote-'+rep.id});
         const index=Math.max(0,flow.steps.findIndex(x=>x.id===step.id)),seq=++p.to;
         const root:TuTask={id:'task-'+randomUUID(),folder_id:i.folder_id,parent_id:null,title:step.title,memo:datelessMemo(step)||null,status:'open',percent:0,
