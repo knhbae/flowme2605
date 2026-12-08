@@ -4,7 +4,8 @@ import type { TuConflict, TuDayRecord, TuFolder, TuTask, TuUnit, TuWhen } from '
 
 export type TuPlace = { do_unit: TuUnit; do_date: string | null; do_time?:string|null; due_date?:string|null; folder_id: string | null; parent_id: string | null; sort_key: string };
 /** series-refused (날짜 미정 일정 보관 규칙 10): another device set the 이정표's date first; taskId is that 이정표. */
-export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed'|'series-refused';taskId:string;
+/** repeat-kept (12/8): the server stopped a repeat this device deleted, for a record another device wrote; taskId is the repeat. */
+export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed'|'series-refused'|'repeat-kept';taskId:string;
   /** series-refused from a save an older build made (it named no series): the date was not saved and is set again by hand. */
   stale?:true;
   /** r5b: series-refused for a delete of a folder or 이정표 a live series points at (it waits for 규칙 먼저 끄기). */

@@ -679,7 +679,9 @@ test('the note undo can succeed when a more recent value blocks the other undo',
   } finally { store.close(); }
 });
 
-test('purging an expired repeat keeps notes on surviving occurrences only', () => {
+test('a repeat holding notes is stopped, not trashed, by a delete, so 휴지통 비우기 keeps every note (12/8, the server\'s rule)', () => {
+  // Before 12/8 the delete trashed it and the purge kept only the note on the surviving round (the 11-27 one went with the
+  // repeat: SQL tu_prune_repeat_notes_v2). Now the delete stops it (repeat/stop-day): nothing of it is purged.
   let now=BASE_MS;
   const backend=new TuMemoryBackend([OWNER],()=>now);
   const repeat=createGoalRepeat(backend,'지난 회차',null);
@@ -688,8 +690,9 @@ test('purging an expired repeat keeps notes on surviving occurrences only', () =
   for(const day of [TODAY,'2026-11-27']) assert.equal(resultOf(backend,recordNoteOp('repeat',repeat.id,day,null,{note:day},true)!),'applied');
   assert.equal(resultOf(backend,{...op,opId:newOpId(),kind:'repeat.delete',base:999,deleteBatch:newCmdId()}),'applied');
   now+=31*86400000;
-  assert.equal(resultOf(backend,{id:'account',at:now,opId:newOpId(),kind:'trash.purge'}),'applied');
-  assert.deepEqual(pullAll(backend).recordNotes?.map(row=>row.fields.note),[TODAY]);
+  assert.equal(resultOf(backend,{id:'account',at:now,opId:newOpId(),kind:'trash.purge'}),'noop');
+  assert.deepEqual(pullAll(backend).recordNotes?.map(row=>row.fields.note).sort(),['2026-11-27',TODAY].sort());
+  assert.deepEqual(pullAll(backend).repeats?.filter(r=>r.id===repeat.id).map(r=>[r.deleted_at,r.stopped_on]),[[null,TODAY]]);
 });
 
 test('distinct rejected notes have ten recovery slots per day; oldest overflow must be copied first', async () => {

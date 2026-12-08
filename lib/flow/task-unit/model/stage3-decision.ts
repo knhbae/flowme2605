@@ -9,6 +9,7 @@ import type { TuJsonObject,TuMark } from './types';
 import { occurrenceRecordChanged, recordVersion, rowVersion, withVersion, withoutVersion } from './version';
 import { isTimeBlockOp, timeBlockDecision, type TuTimeBlock } from './time-blocks';
 import { isSeriesOp, seriesOps } from './anchor-series';
+import { seoulDay, stopFrom } from '../repeat/stop-day';
 
 /**
  * A receipt entry (기록 종류 v3, Neon review of 17819716 P2-2): a round keeps only the before values of the fields its command
@@ -331,6 +332,17 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   if(guarded(old))return reject('exists');
   const version={...old,...update,groups:{change:mark}};
   if(op.kind==='repeat.restore')write('repeat',op.id,{...version,deleted_at:null,delete_batch:null,folder_id:folderOk(old.folder_id)?old.folder_id:null});
+  // 반복을 지울지 멈출지 (12/8): decided with what the repeat holds when the delete is applied, not with what the sending
+  // device read. One holding a record (a live round row, record note or time block, any day, any device) is stopped from
+  // the command's day (Seoul; its start at the latest), never trashed, so no record goes with it; the receipt says so
+  // (stopped). Every app's delete reads so, an older one's too. SQL: tu_apply_internal_v1 (20261208150000); repeat/stop-day.
+  if(op.kind==='repeat.delete' && ctx.hasRepeatRecords?.(op.id)){
+    const day=stopFrom(old.start_date,seoulDay(mark.t));
+    if(old.stopped_on && old.stopped_on<=day)return {result:'noop'};
+    write('repeat',op.id,{...version,stopped_on:day});
+    const done=result();
+    return {...done,s3Effect:{...done.s3Effect!,stopped:day}};
+  }
   if(op.kind==='repeat.delete')write('repeat',op.id,{...version,deleted_at:stamp,delete_batch:op.deleteBatch});
   if(op.kind==='repeat.stop'||op.kind==='repeat.split'){
     if(old.deleted_at || op.day<old.start_date)return reject('date');

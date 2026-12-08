@@ -8,7 +8,8 @@ import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
-import { rebuild } from './memory-store';
+import { rebuild, value } from './memory-store';
+import type { TuRepeat } from '../model/stage3';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 
@@ -68,6 +69,15 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
       // that did not happen.
       for(const [i,answer] of answers.entries())if((answer.result==='kept-other'&&!q.ops[i]?.kind.startsWith('block.'))||answer.result==='revived'){
         s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
+      }
+      // 12/8 (반복 지울지 멈출지): a repeat this device took to the trash that the server stopped instead, for a record this
+      // device had not read (another device wrote it): one line says so (repeat/stop-day REPEAT_KEPT_NOTICE).
+      for(const [i,answer] of answers.entries()){
+        const op=q.ops[i];
+        if(op?.kind!=='repeat.delete' || answer.result!=='applied' && answer.result!=='noop')continue;
+        const server=rows?.repeats?.find(r=>r.id===op.id);
+        if(server && !server.deleted_at && server.stopped_on && value<TuRepeat>(s,'repeat',op.id)?.deleted_at)
+          s.meta.syncNotice={id:answer.opId,kind:'repeat-kept',taskId:op.id};
       }
       // fix2 (reply59): what the server kept for another device is out of reach of 되돌리기 (its undo, and a queued one).
       keepOthers(s,q.ops.filter((_,i)=>answers[i]?.result==='kept-other'));

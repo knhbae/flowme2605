@@ -16,6 +16,7 @@ import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/mode
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
 import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
+import { NO_RECORDS, repeatDeletedText, repeatEndLine, repeatRecords } from '../../../../lib/flow/task-unit/repeat/stop-day';
 import { resolveItemMemos } from '../../../../lib/flow/task-unit/model/item-memo';
 import { LINK_MARK_LABEL, occurrenceHasLinks } from '../../../../lib/flow/task-unit/compute/link-mark';
 import { intervalRowMeta, intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
@@ -418,10 +419,13 @@ export function RepeatRowV4({
     has('detail') && { key: 'rule', label: '반복 고치기', sub: '요일·시간을 앞으로 모두 바꿔요', glyph: menuIcons.rule, disabled,
       attrs: { 'data-v4-repeat-menu-item': 'detail' }, onClick: () => handleMenuAction('detail') },
   ]);
+  // 12/8: what this device reads the repeat to hold words 그만두기 / 지우기 (the server decides the delete: repeat/stop-day).
+  const held = modal ? repeatRecords(series.id, store.getOccurrences(), store.getRecordNotes(), today) : NO_RECORDS;
+  const stopDay = day > today ? day : today;
   const menuDanger = menuList<MenuRowSpec>([
-    has('stop') && { key: 'stop', label: '반복 그만두기', sub: '오늘부터 안 나와요. 지난 기록은 남아요', glyph: menuIcons.stop, calm: true, disabled,
+    has('stop') && { key: 'stop', label: '반복 그만두기', sub: repeatEndLine('stop', held, stopDay, today), glyph: menuIcons.stop, calm: true, disabled,
       attrs: { 'data-v4-repeat-menu-item': 'stop' }, onClick: () => handleMenuAction('stop') },
-    has('delete') && { key: 'delete', label: '반복 지우기', sub: '지난 기록도 지워져요', glyph: menuIcons.trash, disabled,
+    has('delete') && { key: 'delete', label: '반복 지우기', sub: held.any ? '기록이 있어서 지우지 않고 멈춰요' : '지난 기록도 지워져요', glyph: menuIcons.trash, disabled,
       attrs: { 'data-v4-repeat-menu-item': 'delete' }, onClick: () => handleMenuAction('delete') },
   ]);
   const menuFolder = liveRepeat.folder_id ? store.getFolders().find(f => f.id === liveRepeat.folder_id && !f.deleted_at)?.title ?? null : null;
@@ -993,7 +997,7 @@ export function RepeatRowV4({
 
       {(modal === 'stop' || modal === 'delete') && (
         <D4Sheet title={modal === 'stop' ? '반복 그만두기' : '반복 지우기'} close={closeModal}>
-          <p className={s.confirmText}>지난 회차의 기록은 남습니다.</p>
+          <p className={s.confirmText}>{repeatEndLine(modal, held, stopDay, today)}</p>
           {error && <p role="alert" className={s.rowErr}>{error}</p>}
           <div className={s.confirmBtns}>
             <button type="button" className={s.btnSecondary} disabled={busy} onClick={closeModal}>취소</button>
@@ -1007,7 +1011,7 @@ export function RepeatRowV4({
                   await store.commitOps([op]);
                   setModal(null);
                   snack({
-                    text: modal === 'stop' ? '반복을 그만두었어요' : '반복을 지웠어요',
+                    text: modal === 'stop' ? '반복을 그만두었어요' : repeatDeletedText(held),
                     undo: { firstOpId: op.opId },
                   });
                 })

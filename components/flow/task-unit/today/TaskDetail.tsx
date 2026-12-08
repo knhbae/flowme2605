@@ -49,6 +49,7 @@ import {
   PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE, watchPromoteSplit,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
+import { NO_RECORDS, repeatDeletedText, repeatEndLine, repeatRecords } from '../../../../lib/flow/task-unit/repeat/stop-day';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
 // 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 straight away (the current folder ✓).
@@ -1168,16 +1169,19 @@ export function TaskDetail(props: TaskDetailProps) {
     await commitRepeatForward({ closeAfter: true, silentValidation: false, flushStore: false });
   }
 
+  // 12/8: what this device reads the repeat to hold words 그만두기 / 지우기 (the server decides the delete: repeat/stop-day).
+  const dangerHeld = () => (series ? repeatRecords(series.id, store.getOccurrences(), store.getRecordNotes(), today) : NO_RECORDS);
   async function runRepeatDanger(kind: 'stop' | 'delete') {
     if (store.readOnly || busy || !series) return;
     repeatAutosave.cancel();
     setBusy(true);
     setError('');
     try {
+      const held = dangerHeld();
       const op = kind === 'stop' ? buildStopSeriesOp(series, effectiveDay, today) : buildDeleteRepeatOp(series);
       await store.commitOps([op]);
       repeatClose();
-      snack({ text: kind === 'stop' ? '반복을 그만두었어요' : '반복을 지웠어요', undo: { firstOpId: op.opId } });
+      snack({ text: kind === 'stop' ? '반복을 그만두었어요' : repeatDeletedText(held), undo: { firstOpId: op.opId } });
     } catch (err) {
       setError(err instanceof Error ? err.message : '변경을 저장하지 못했습니다.');
       setBusy(false);
@@ -1985,7 +1989,8 @@ export function TaskDetail(props: TaskDetailProps) {
           )}
           {confirmDanger && (
             <div className={v4.dsec} data-v4-rsec-danger-confirm="">
-              <p className={s.confirmText}>{confirmDanger === 'stop' ? '반복 그만두기' : '반복 지우기'} — 지난 회차의 기록은 남습니다.</p>
+              <p className={s.confirmText}>{confirmDanger === 'stop' ? '반복 그만두기' : '반복 지우기'} — {repeatEndLine(confirmDanger, dangerHeld(),
+                effectiveDay > today ? effectiveDay : today, today)}</p>
               <div className={s.confirmBtns}>
                 <button type="button" className={s.btnSecondary} disabled={busy} onClick={() => setConfirmDanger(null)}>취소</button>
                 <button type="button" className={s.btnDanger} disabled={store.readOnly || busy} onClick={() => void runRepeatDanger(confirmDanger)}>

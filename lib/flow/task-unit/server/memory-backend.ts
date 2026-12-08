@@ -123,7 +123,9 @@ const repeatHasRecords=(a:Account,id:string)=>[...a.s3.values()].some(r=>'delete
  * tu_operation_internal_v2, 20261207130000). r3 rule 1 (Codex r2 #1): a time block or record note another device put on a
  * task (or under it) since this device read it keeps the task from a delete (an undo of a create reads 0). Codex r1 FIX 1
  * (날짜 미정 일정 보관): a repeat a command made stays while it holds a record from any device (a round row, a record note or
- * a time block); undoing that command would hide those, then purge them.
+ * a time block); undoing that command would hide those, then purge them. 12/8 (반복 지울지 멈출지, the server's rule): the
+ * same for a repeat a command brought back from the trash (its undo would trash it again); SQL tu_apply_internal_v1 reads
+ * both for v1 and v2 (20261208150000).
  */
 function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:string):boolean{
   if(op.kind==='task.delete'){
@@ -135,7 +137,8 @@ function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:strin
     return false;
   }
   if(op.kind!=='stage3.undo')return false;
-  return !!a.ops.get(op.undoOf)?.s3Effect?.entries.some(e=>e.kind==='repeat'&&!e.before&&repeatHasRecords(a,e.key));
+  return !!a.ops.get(op.undoOf)?.s3Effect?.entries.some(e=>e.kind==='repeat'&&(!e.before||!!(e.before as {deleted_at?:string|null}).deleted_at)
+    &&repeatHasRecords(a,e.key));
 }
 function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: number,cmdId:string): TuOpResult {
   const payload = canonicalJson(op);
@@ -336,7 +339,8 @@ export class TuMemoryBackend {
         const payload=JSON.parse(r.payload);
         const resolution=r.resolutionEffect;
         const noteBefore=r.s3Effect?.entries.find(e=>e.kind==='recordNote')?.before as import('../model/stage3').RecordNote|undefined;
-        const effect=r.ongoingEffect?{...r.ongoingEffect}:noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
+        const effect=r.ongoingEffect?{...r.ongoingEffect}:noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true,
+          ...(r.s3Effect.stopped?{stopped:r.s3Effect.stopped}:{})}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
           :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
         return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,
           result:r.answer.result,effect:r.flowOutcome??(r.manualBefore!==undefined?{...effect,manualBefore:r.manualBefore}:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null),

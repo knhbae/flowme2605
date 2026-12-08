@@ -154,7 +154,11 @@ test('trash excludes undone repeat creation, split and detach (including childre
     const manual=await move(date2);await s.deleteTasks([manual]);await settle(s);
     assert.deepEqual(trash().map(t=>t.id),[manual]);assert.equal(trash()[0].family.length,2);
     await s.commitOps([{kind:'repeat.delete',opId:newOpId(),id:series.id,at:clock,base:s.getRepeats().find(r=>r.id===series.id)!.seq,deleteBatch:newBatchId()}]);await settle(s);
-    assert.deepEqual(s.getRepeats().filter(showDeletedRepeat).map(r=>r.id),[series.id]);
+    // 12/8 (repeat/stop-day): it holds a round row (the moved round), so the delete stops it instead; it is not in the trash.
+    const kept=s.getRepeats().find(r=>r.id===series.id)!;assert.deepEqual([kept.deleted_at,!!kept.stopped_on],[null,true]);
+    const plain=await make('기록 없는 반복');
+    await s.commitOps([{kind:'repeat.delete',opId:newOpId(),id:plain.id,at:clock,base:plain.seq,deleteBatch:newBatchId()}]);await settle(s);
+    assert.deepEqual(s.getRepeats().filter(showDeletedRepeat).map(r=>r.id),[plain.id]);
   });
 });
 

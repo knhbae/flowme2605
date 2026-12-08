@@ -696,9 +696,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     async deleteFolder(id,withTasks,deleteBatch){
       if(deleteBatch && !database.durable)throw new Error('폴더 삭제를 이 기기에 저장할 수 없습니다.');
       const batch=deleteBatch??newCmdId();
-      // r5c (Codex r5b browser P1 1): 할 일도 같이 지우기 takes the folder's repeats in the same command and batch (one stopped
-      // when it holds a record, else trashed with the folder: repeat/stop-day). The folder op goes last, so its undo comes first.
-      const repeats=withTasks?folderRepeatOps(memory.getRepeats(),memory.getOccurrences(),memory.getRecordNotes(),id,batch,localToday(new Date(now())),head):[];
+      // r5c (Codex r5b browser P1 1): 할 일도 같이 지우기 takes the folder's repeats in the same command and batch, each a
+      // repeat.delete: the server stops one holding a record when it applies it, else it is trashed with the folder (12/8,
+      // repeat/stop-day). The folder op goes last, so its undo comes first.
+      const repeats=withTasks?folderRepeatOps(memory.getRepeats(),id,batch,head):[];
       try{await commit([...repeats,{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:batch}]);}
       catch(e){show(snapshot,false);throw e;}
     },

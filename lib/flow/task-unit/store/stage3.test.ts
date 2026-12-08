@@ -95,7 +95,9 @@ test('only an explicit cleanup after 30 days purges a family and keeps touched r
     await s.commitOps([{...h(id),kind:'repeat.delete',base:999,deleteBatch:newCmdId()}]);await s.deleteTasks([root]);await s.flush();
     f.advance(30);await s.purgeExpired();await s.flush();assert.equal(f.page().purgeFloor,0);
     f.advance(31);await s.flush();assert.ok(s.getTask(root));await s.purgeExpired();await s.flush();
-    assert.ok(f.page().purgeFloor>0);assert.equal(s.getTask(root),undefined);assert.equal(s.getRepeats().length,0);
+    // 12/8 (repeat/stop-day): the repeat holds a done round, so its delete stopped it instead; nothing of it is purged.
+    assert.ok(f.page().purgeFloor>0);assert.equal(s.getTask(root),undefined);
+    assert.deepEqual(s.getRepeats().map(r=>[r.id,r.deleted_at,!!r.stopped_on]),[[id,null,true]]);
     assert.equal(s.getOccurrences()[0].title_snapshot,'기록');assert.equal(s.getHeld().length,0);
   }finally{s.close();}
 });

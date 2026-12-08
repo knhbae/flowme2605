@@ -11,6 +11,7 @@ import {useFlows} from '../flows/FlowContext';
 import {originalWhen} from '../flows/run-model';
 import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
+import { repeatEndLine, repeatRecords } from '../../../../lib/flow/task-unit/repeat/stop-day';
 import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
 import { openOverdue, openRepeatDetail, usePreview, v4Part } from '../today/preview-context';
@@ -134,7 +135,8 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
       {!pastRule && <button type="button" disabled={disabled} onClick={()=>scoped(true)}>이번부터 앞으로 모두</button>}
       <button type="button" disabled={busy} onClick={close}>취소</button>{error && <p role="alert">{error}</p>}
     </div></RepeatDialog>}
-    {(edit==='stop'||edit==='delete') && <RepeatDialog title={editName} close={close}><p>지난 회차의 기록은 남습니다.</p><footer>
+    {(edit==='stop'||edit==='delete') && <RepeatDialog title={editName} close={close}><p>{repeatEndLine(edit,
+      repeatRecords(repeat.id,store.getOccurrences(),store.getRecordNotes(),today),day>today?day:today,today)}</p><footer>
       <button type="button" onClick={close}>취소</button><button type="button" disabled={disabled} onClick={()=>void run(()=>edit==='stop'?stopSeries(store,repeat,day,today):
         store.commitOps([{kind:'repeat.delete',id:repeat.id,at:Date.now(),opId:newOpId(),deleteBatch:newBatchId(),base:repeat.seq}]))}>{editName}</button>
       </footer>{error && <p role="alert">{error}</p>}</RepeatDialog>}

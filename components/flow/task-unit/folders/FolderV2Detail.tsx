@@ -1257,11 +1257,10 @@ export function FolderV2Detail({
     for (const t of plan.openFlowTasks) {
       ops.push({ kind: 'task.delete', id: t.id, opId: newOpId(), at, base: t.seq, deleteBatch });
     }
-    // r4 rule 4 (Codex r3 P0-05): a repeat holding a record on any day (a round row or a note) is stopped, never deleted.
+    // r4 rule 4 (Codex r3 P0-05), 12/8: a repeat holding a record on any day (a round row or a note) is stopped, never
+    // deleted. The server decides when it applies the delete (repeat/stop-day); the sheet's count is this device's reading.
     for (const r of plan.openFlowRepeats) {
-      const stop = repeatStopDay(r, occurrences, recordNotes, today);
-      ops.push(stop ? { kind: 'repeat.stop', id: r.id, opId: newOpId(), at, base: r.seq, day: stop }
-        : { kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
+      ops.push({ kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
     }
 
     // 4. Handle user-added open tasks
