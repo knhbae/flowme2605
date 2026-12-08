@@ -50,12 +50,12 @@
   color: var(--v4-red); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; }
 .marks { display: flex; gap: 3px; height: 6px; margin-top: 3px; align-items: center; flex: none; }
 .holidayHead { color: var(--v4-red); }
-.holidayChip { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 999px; background: var(--v4-redbg); color: var(--v4-red); font-size: 12px; font-weight: 700; white-space: nowrap; }
+.holidayChip { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 8px; border-radius: 999px; background: var(--v4-redbg); color: var(--v4-red); font-size: .75rem; font-weight: 700; white-space: nowrap; }
 .holidayFoot { margin: 4px 16px 6px; font-size: 11px; line-height: 16px; color: var(--v4-ink3); }
 .cells .corner { position: absolute; top: 3px; right: 5px; }
 .unfold { align-self: flex-end; margin: 0 12px 4px; min-height: 44px; padding: 0 8px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--v4-ink3); }
 
-.into { margin-left: 8px; flex: none; font-size: 12px; font-weight: 700; color: var(--v4-accd); background: var(--v4-accbg); border-radius: 8px; padding: 2px 8px; }
+.into { margin-left: 8px; flex: none; font-size: .75rem; font-weight: 700; color: var(--v4-accd); background: var(--v4-accbg); border-radius: 8px; padding: 2px 8px; }
 .dayPanel { border-top: 1px solid var(--v4-line); margin-top: 2px; }
 .pastHint { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 6px 16px 4px; padding: 0 4px 0 12px; border-radius: 8px;
   background: var(--v4-accbg); color: var(--v4-accd); font-size: 13px; }

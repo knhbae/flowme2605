@@ -55,3 +55,48 @@ test('Today list text is rem, the same px at 100%', () => {
   assert.match(info, /height:\s*1\.5rem;/);
   assert.match(info, /font-size:\s*\.75rem;/);
 });
+
+// 1b: one screen or sheet either grows as a whole or stays fixed as a whole; narrow head rows wrap instead of cutting.
+test('1b: a repeat row in the Today list grows like the task lines beside it', () => {
+  const rep = read('components/flow/task-unit/repeat/RepeatEdit.module.css');
+  const at = (marker: string, prop: string) => new RegExp('(^|[\\s;{])' + prop + ':\\s*([^;]+);').exec(rule(rep, marker))?.[2] ?? '';
+  assert.equal(px(at('.titleInput {', 'font-size')), 16);
+  assert.equal(px(at('.titleInput {', 'line-height')), 22);
+  assert.equal(px(at('.timeBtn {', 'font-size')), 12);
+  assert.equal(px(at('.recordMeta {', 'font-size')), 13);
+  assert.equal(px(at('.memoInput {', 'font-size')), 16);
+  for (const badge of ['.repBadge {', '.onceBadge {', '.statusBadge {', '.lateBadge {']) assert.equal(px(at(badge, 'height')), 22, badge);
+  assert.match(rule(rep, '.mark {'), /min-height:\s*max\(46px, calc\(1\.375rem \+ 24px\)\)/);
+  assert.match(rule(rep, '.more {'), /min-height:\s*max\(44px, calc\(1\.375rem \+ 22px\)\)/); // ⋯ stays on the first line
+  // The V12-6 ⋯ 44x44 rules come later in TuTodayV4 and would hold ⋯ at 44px above a grown title line.
+  const v4 = read('components/flow/task-unit/today/TuTodayV4.module.css');
+  assert.match(rule(v4, '.root :global([data-tu-repeat] button[aria-label="반복 할 일 메뉴"]) {'), /min-height:\s*max\(44px, calc\(1\.375rem \+ 22px\)\)/);
+  const v12 = v4.indexOf('.root :global([data-tu-line] [data-tu-handle]) {');
+  const grow = v4.indexOf('.root .section :global([data-tu-line] [data-tu-handle]), .root .dueg :global([data-tu-line] [data-tu-handle]) {');
+  assert.ok(v12 >= 0 && grow > v12, 'the Today ⋯ rule outweighs V12-6');
+  assert.match(rule(v4, '.root .section :global([data-tu-line] [data-tu-handle]), .root .dueg'), /min-height:\s*max\(44px, calc\(1\.375rem \+ 22px\)\)/);
+  assert.equal(px(/font-size:\s*([^;]+);/.exec(rule(read('components/flow/task-unit/today/TodayD4.module.css'), '.repeatHint {'))?.[1] ?? ''), 13);
+  // 자세히 shares itemMemo/memoTag and stays fixed; the row overrides them under its own root.
+  assert.match(rep, /\.occ \.itemMemo \{ font-size: \.8125rem;/);
+});
+
+test('1b: sheets whose words grow mark themselves, and their title grows too', () => {
+  assert.match(read('components/flow/task-unit/today/TuToday.tsx'), /aria-label="설정" data-v4-text-scale=""/);
+  assert.match(read('components/flow/task-unit/settings/NotificationSettings.tsx'), /aria-label="알림" data-v4-text-scale=""/);
+  assert.match(read('components/flow/task-unit/today/MoveSheet.tsx'), /aria-label=\{title\} data-v4-text-scale=""/);
+  const v4 = read('components/flow/task-unit/today/TuTodayV4.module.css');
+  assert.match(v4, /:global\(\[data-v4-text-scale\]\) \.shRow > \.shTitle \{ font-size: 1\.125rem; line-height: 1\.625rem; \}/);
+  // Day heads beside the rem lines (캘린더 아래 '8 화', 지난 날·다가오는 날).
+  assert.equal(px(/font-size:\s*([^;]+);/.exec(rule(v4, '.dn {'))?.[1] ?? ''), 22);
+  assert.equal(px(/font-size:\s*([^;]+);/.exec(rule(v4, '.wd {'))?.[1] ?? ''), 16);
+  // 찾기·끝낸 기록·복구·계정·글로 내보내기: the title follows the body.
+  assert.match(read('components/flow/task-unit/daily/Daily.module.css'), /\.dialog h2,\.overdue h2 \{[^}]*font-size:1\.125rem;/);
+});
+
+test('1b: the Flow head never cuts its title or folds 내 Flow N at a large text size', () => {
+  const a = read('components/flow/task-unit/authoring/authoring.module.css');
+  assert.match(rule(a, '.hubTop {'), /flex-wrap:\s*wrap/);
+  assert.match(a, /\.hubTop \.hubTitle \{ min-width: max-content; \}/);
+  assert.match(rule(a, '.hubAdd {'), /margin-inline-start:\s*auto/);
+  assert.match(rule(a, '.hubSegBtn {'), /white-space:\s*nowrap/);
+});

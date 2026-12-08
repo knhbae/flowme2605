@@ -382,6 +382,7 @@ test('next14c #7: … 대비 >= 4.5:1 (라이트/다크 모든 바탕) 및 폰 �
   assert.match(repTimeRule, /min-height:\s*44px/);
   assert.match(repTimeRule, /padding:\s*14px 14px 14px 0/);
   assert.match(repTimeRule, /margin:\s*-14px -14px -14px 0/);
-  assert.match(repTimeRule, /font-size:\s*12px/);
-  assert.match(repTimeRule, /line-height:\s*16px/);
+  // 폰 글자 크기 1b: the repeat row's time follows the task row's (12px/16px at 100%).
+  assert.match(repTimeRule, /font-size:\s*\.75rem/);
+  assert.match(repTimeRule, /line-height:\s*1rem/);
 });

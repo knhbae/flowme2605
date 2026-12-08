@@ -279,10 +279,11 @@
   --v4-field: var(--a-field); --v4-cbb: var(--a-line2); --v4-gauge: var(--a-line2);
   --v4-late: var(--a-warn); --v4-latebg: var(--a-warnbg); --v4-red: var(--a-red);
 }
-.hubTop { gap: .5rem; padding-inline: .75rem 1rem; }
+.hubTop { flex-wrap: wrap; gap: .5rem; padding-inline: .75rem 1rem; }
 .hubBack { padding: 0 .25rem; color: var(--a-ink2); font-size: .875rem; font-weight: 500; white-space: nowrap; }
+.hubTop .hubTitle { min-width: max-content; }
 .hubTitle { flex: 1; font-size: 1.25rem !important; font-weight: 800 !important; }
-.hubAdd { padding: 0 .75rem; border-radius: 12px; background: var(--a-accbg); color: var(--a-accd); font-size: .875rem; font-weight: 700; white-space: nowrap; }
+.hubAdd { margin-inline-start: auto; padding: 0 .75rem; border-radius: 12px; background: var(--a-accbg); color: var(--a-accd); font-size: .875rem; font-weight: 700; white-space: nowrap; }
 .hubSeg {
   flex: none; display: flex; gap: 4px; padding: 4px;
   margin: .5rem auto 0; width: min(calc(100% - 2rem), 37.5rem);
@@ -290,7 +291,7 @@
 }
 .hubSegBtn {
   flex: 1; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  border-radius: 10px; font-size: .875rem; font-weight: 600; color: var(--a-ink2); padding: 0 .5rem;
+  border-radius: 10px; font-size: .875rem; font-weight: 600; color: var(--a-ink2); padding: 0 .5rem; white-space: nowrap;
 }
 .hubSegBtn[aria-selected="true"] {
   background: var(--a-bg); color: var(--a-ink); font-weight: 700;

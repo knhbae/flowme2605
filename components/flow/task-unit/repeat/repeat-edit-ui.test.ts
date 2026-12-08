@@ -381,7 +381,7 @@ test('비미리보기(non-preview) 계정: 기존 RepeatOccurrenceRow 유지, �
   const badgesRule = repeatCss.slice(repeatCss.indexOf('.badges {'), repeatCss.indexOf('}', repeatCss.indexOf('.badges {')) + 1);
   assert.match(badgesRule, /flex-wrap:\s*nowrap/);
   const onceRule = repeatCss.slice(repeatCss.indexOf('.onceBadge {'), repeatCss.indexOf('}', repeatCss.indexOf('.onceBadge {')) + 1);
-  assert.match(onceRule, /height:\s*22px/);
+  assert.match(onceRule, /height:\s*1\.375rem/); // 22px at 100%; follows the text size with the row (text-scale 1b)
   const d4Css = fs.readFileSync(path.join(__dirname, '../today/TodayD4.module.css'), 'utf8');
   const snackRule = d4Css.slice(d4Css.indexOf('.snack {'), d4Css.indexOf('}', d4Css.indexOf('.snack {')) + 1);
   assert.match(snackRule, /position:\s*fixed/);

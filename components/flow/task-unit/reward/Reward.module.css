@@ -83,7 +83,7 @@
 
 .traceNum {
   flex: none;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--v4-ink, #141417);
@@ -95,7 +95,7 @@
 
 .traceCopy {
   min-width: 0;
-  font-size: 12.5px;
+  font-size: .78125rem;
   font-weight: 500;
   color: var(--v4-ink2, #5b5c66);
   white-space: nowrap;
@@ -121,7 +121,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: .78125rem;
   font-weight: 600;
   color: var(--traj-txt);
   white-space: nowrap;
@@ -435,13 +435,13 @@
 }
 
 .baseLabel {
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   color: var(--v4-ink, #141417);
 }
 
 .baseVal {
-  font-size: 12.5px;
+  font-size: .78125rem;
   color: var(--v4-ink2, #5b5c66);
   font-variant-numeric: tabular-nums;
 }
@@ -459,7 +459,7 @@
   border-radius: 8px;
   background: var(--v4-bg, #ffffff);
   color: var(--v4-ink, #141417);
-  font-size: 13.5px;
+  font-size: .84375rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;

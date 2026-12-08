@@ -744,11 +744,11 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.match(rule('.phoneTop {'), /justify-content:\s*space-between/);
   assert.match(rule('.phoneTop5 {'), /height: auto; min-height: 48px; max-height: none/);
   assert.match(rule('.root .phoneDateHead {'), /background:\s*var\(--v4-pill\)/);
-  assert.match(rule('.lb {'), /font-size:\s*13px/); // parts rules v1.3: 14 → 13 (t4)
+  assert.match(rule('.lb {'), /font-size:\s*\.8125rem/); // parts rules v1.3: 14 → 13 (t4); 13px in rem since text-scale 1b
   assert.match(rule('.lb {'), /font-weight:\s*600/);
   assert.match(rule('.wkTitle {'), /font-size:\s*13px/);
   assert.match(rule('.wkTitle {'), /font-weight:\s*600/);
-  assert.match(rule('.rg {'), /font-size:\s*12px/);
+  assert.match(rule('.rg {'), /font-size:\s*\.75rem/);
   assert.match(rule('.wkRange {'), /font-size:\s*12px/);
   assert.match(rule('.root .todaySpacer {'), /height:\s*calc\(1\.375rem \+ 10px\)/);
   assert.match(rule('.root .todaySpacer {'), /min-height:\s*calc\(1\.375rem \+ 10px\)/);
