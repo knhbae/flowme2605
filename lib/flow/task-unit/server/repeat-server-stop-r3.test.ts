@@ -98,7 +98,7 @@ test('P0: the next 기준 날 change keeps that task (same id) with its memo and
   }
 });
 
-test('P0: a task an older server sent to the trash that way comes back with its records when 휴지통 비우기 reaches it; one the user took out (빼기) goes as before', () => {
+test('P0: a task an older server sent to the trash that way comes back with its records when 휴지통 비우기 reaches it; one 빼기 took (r4) too, and a task the user deleted goes as before', () => {
   const author = 'owner-author', older = 'owner-older';
   const { db, clock, rows, raw, take } = datelessWithRecords([author, older]);
   const { task } = take(older);
@@ -113,11 +113,17 @@ test('P0: a task an older server sent to the trash that way comes back with its 
   clock.now = NOON + 31 * DAY;
   assert.equal(raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older)[0].result, 'applied');
   assert.deepEqual(kept(rows(older), task.id), { task: null, notes: ['날짜 없는 할 일에서 쓴 메모'], blocks: 1 }, 'back, the same id');
-  // 빼기 (the user's own choice, flow-omit-) is not a recompute: purged with its records, as before.
-  const now = (db as unknown as Internals).accounts.get(older)!;
-  now.tasks.set(task.id, { ...now.tasks.get(task.id)!, deleted_at: new Date(clock.now).toISOString(), delete_batch: 'flow-omit-' + task.id, seq: ++now.seq });
-  clock.now += 31 * DAY;
-  raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older);
+  // r4 (Codex r3): 빼기 (flow-omit-) takes a step out of the plan, never a record: an older server's comes back the same way.
+  const trash = (batch: string) => {
+    const now = (db as unknown as Internals).accounts.get(older)!;
+    now.tasks.set(task.id, { ...now.tasks.get(task.id)!, deleted_at: new Date(clock.now).toISOString(), delete_batch: batch, seq: ++now.seq });
+    clock.now += 31 * DAY;
+    raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older);
+  };
+  trash('flow-omit-' + task.id);
+  assert.deepEqual(kept(rows(older), task.id), { task: null, notes: ['날짜 없는 할 일에서 쓴 메모'], blocks: 1 });
+  // A task the user deleted (its own batch, not a Flow plan's) goes with its records after 30 days, as before.
+  trash('batch-user-delete');
   assert.deepEqual(kept(rows(older), task.id), { task: 'gone', notes: [], blocks: 0 });
 });
 

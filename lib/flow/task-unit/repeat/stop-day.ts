@@ -12,6 +12,10 @@
 // into a repeat or out of one) that would trash or purge a repeat or a task while it (or one under it) holds a record keeps
 // it: a repeat stops, a task stays with its id. holdsRecord(ids, rows, 'task') reads a task's records (a day record, record
 // note or time block); the server reads it in flow-import, commitFlow and purgeExpired, SQL in the same places.
+// r4 (Codex r3): the records are looked for wherever the delete reaches. A task's delete reaches it and every task under it
+// at any depth by the parent links as they are now (taskTree; 휴지통 비우기 takes them all), so that is where its records are
+// read. A Flow plan never trashes, and 휴지통 비우기 never purges, a task in a Flow trash batch while its tree holds a record:
+// a step made a repeat again keeps its task, and 빼기 takes a step out of the plan, never a record (the task stays).
 import type { TuOp } from '../model/ops';
 import type { TuOccurrence, TuRepeat } from '../model/types';
 
@@ -46,6 +50,21 @@ export function holdsRecord(ids: string | readonly string[], rows: Iterable<Reco
   for (const row of rows) if ((day === undefined || row.day === day) && list.some(id => recordOn(id, row, target))) return true;
   return false;
 }
+/**
+ * r4 (Codex r3): the tasks a task's delete reaches — it and every task under it at any depth, by the parent links as they
+ * are now (휴지통 비우기 takes all of them with it). A task's records are read over these, never over the links an import
+ * wrote down.
+ */
+export function taskTree(id: string, tasks: Iterable<{ id: string; parent_id: string | null }>): string[] {
+  const children = new Map<string, string[]>();
+  for (const t of tasks) if (t.parent_id) { const list = children.get(t.parent_id) ?? []; list.push(t.id); children.set(t.parent_id, list); }
+  const out = [id], seen = new Set(out);
+  for (let i = 0; i < out.length; i++) for (const c of children.get(out[i]) ?? []) if (!seen.has(c)) { seen.add(c); out.push(c); }
+  return out;
+}
+/** r4: a Flow plan's trash batches (server/flow-import): a step 빼기 (flow-omit-) and a step made a repeat again (flow-promote-). */
+export const FLOW_TASK_BATCHES = ['flow-omit-', 'flow-promote-'] as const;
+export const flowTaskBatch = (batch: string | null | undefined): batch is string => !!batch && FLOW_TASK_BATCHES.some(p => batch.startsWith(p));
 /**
  * A trashed or trashing repeat kept instead because it holds a record: live, out of its trash batch, stopped from `today`
  * (its start at the latest) unless it already stopped earlier.

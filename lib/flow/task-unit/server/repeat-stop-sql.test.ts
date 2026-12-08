@@ -17,12 +17,12 @@ const md5 = (s: string) => createHash('md5').update(s).digest('hex');
 const NAME = '20261208150000_flowme_tu_repeat_stop_v1';
 const FIX1 = '20261208120000_flowme_tu_fix1_v1';
 const SHARED = 'tu_apply_internal_v1(text,text,boolean)';
-const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = '7853243b6fa920e74eb3c691171ea618';
+const BEFORE = 'f03faa0ea1cd96d8f33e956cabf15b2b', AFTER = '5075324c25931a8413b961ba5cf23d81';
 /** r2: the other bodies this step changes — name, signature, the migration holding the next15 body, before → after. */
 const CHANGED: [string, string, string, string, string][] = [
   ['tu_anchor_series_op_v1', 'tu_anchor_series_op_v1(jsonb,jsonb)', '20261207130000_flowme_tu_anchor_series_v1', '86a0d5956d8beb0a868250c433cd27d9', '059e7b3f44f7f4619841100b44032ed9'],
-  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', '20261205120000_flowme_tu_flow_link_v1', 'b822a4a8ecb0efac2f98649b5a0e68f6', '5cce02d39310efeadabd2791b2a250ec'],
-  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '20261207130000_flowme_tu_anchor_series_v1', '0b8732d60220da4d560e29013c425b5b', '1310d9d55c057487d50f7a205eb0af2a'],
+  ['tu_flow_publish_v1', 'tu_flow_publish_v1(text,text)', '20261205120000_flowme_tu_flow_link_v1', 'b822a4a8ecb0efac2f98649b5a0e68f6', 'ef4eb5d70ccb54fd0e1e1fe9d11c18c1'],
+  ['tu_flow_publish_v2', 'tu_flow_publish_v2(text,text)', '20261207130000_flowme_tu_anchor_series_v1', '0b8732d60220da4d560e29013c425b5b', '5e11f3df71f5ecd6e216cbd6a7deb67e'],
 ];
 /** next15 final state (fingerprints 'after'), pinned unchanged. */
 const UNCHANGED: [string, string][] = [
@@ -174,27 +174,38 @@ const TASK_HOLDS = (id: string, owner = 'actor') => [
   `exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=${owner} and o.task_id=${id} and o.deleted_at is null)`,
   `exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=${owner} and n.target_type='task' and n.target_id=${id} and n.deleted_at is null)`,
   `exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=${owner} and k.target_type='task' and k.target_id=${id} and k.deleted_at is null)`];
-const FAMILY = (batch: string) => `(f.id=pg_catalog.substr(${batch},14) or f.parent_id=pg_catalog.substr(${batch},14))`;
+/**
+ * r4 (Codex r3): a task's tree — it and every task under it now, at any depth, by the current parent links (as far as
+ * 휴지통 비우기 reaches) — read by one recursive statement in every place.
+ */
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const tree = (text: string, id: string, owner = 'actor') =>
+  new RegExp([`exists(with recursive tree(id) as (select ${id}`,
+    `union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=${owner})`,
+    'select 1 from tree where ('].map(esc).join('\n +')).test(text) && TASK_HOLDS('tree.id', owner).every(t => text.includes(t));
+const FLOW_BATCH = (col: string) => `(${col} like 'flow-omit-%' or ${col} like 'flow-promote-%')`;
 
-test('20261208150000 r3 (Codex r2): a task a recompute would trash or purge stays while it or one under it holds a record; an 이정표 move cuts no round of today with one', () => {
+test('20261208150000 r3 (Codex r2), r4 (Codex r3): a task a Flow plan would trash or 휴지통 비우기 purge stays while its whole tree holds a record; an 이정표 move cuts no round of today with one', () => {
   const up = read(`migrations/${NAME}.sql`), verify = read(`operator/${NAME}_verify.sql`);
   const mine = fns(up);
   const shared = mine.get('tu_apply_internal_v1')!.body;
-  assert.equal('flow-promote-'.length + 1, 14);
-  // P0, the Flow write: a plan row trashing a live task in its promote batch is written live while its family holds a record.
+  // P0, the Flow write: a plan row trashing a live task (빼기 or a step made a repeat again) is written live while its tree
+  // holds a record.
   for (const name of ['tu_flow_publish_v1', 'tu_flow_publish_v2']) {
     const body = mine.get(name)?.body ?? '';
     const at = body.indexOf(`data_rows:=jsonb_set(data_rows,'{tasks}'`);
     assert.ok(at > 0 && at < body.indexOf('insert into flowme_private.tu_tasks_v1('), name + ': before the tasks go in');
-    assert.ok(body.includes(`x.v->>'delete_batch' like 'flow-promote-%'`) && body.includes(FAMILY(`(x.v->>'delete_batch')`)), name);
-    assert.ok(TASK_HOLDS('f.id').every(t => body.includes(t)), name + ': the task records');
+    assert.ok(body.includes(FLOW_BATCH(`x.v->>'delete_batch'`)), name + ': both Flow batches');
+    assert.ok(tree(body, `x.v->>'id'`), name + ': the whole tree');
     assert.match(body, /and exists\(select 1 from flowme_private\.tu_tasks_v1 b where b\.owner_id=actor and b\.id=x\.v->>'id' and b\.deleted_at is null\)/);
     assert.match(body, /x\.v\|\|'\{"deleted_at":null,"delete_batch":null\}'::jsonb end order by x\.n/);
   }
   // P0, 휴지통 비우기: such a task already in the trash comes back live, the same id, with its own seq.
-  assert.match(shared, /for kept in select t\.id from flowme_private\.tu_tasks_v1 t\n\s+where t\.owner_id=actor and t\.deleted_at<pg_catalog\.now\(\)-interval '30 days' and t\.delete_batch like 'flow-promote-%'/);
-  assert.ok(shared.includes(FAMILY('t.delete_batch')) && TASK_HOLDS('f.id').every(t => shared.includes(t)));
+  assert.ok(shared.includes(`for kept in select t.id from flowme_private.tu_tasks_v1 t\n                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and ${FLOW_BATCH('t.delete_batch')}`));
+  assert.ok(tree(shared, 't.id'), 'the whole tree');
   assert.match(shared, /update flowme_private\.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,/);
+  // No record check is left that reads one level down only (r3's family by the batch's task).
+  for (const text of [up, verify]) assert.doesNotMatch(text, /f\.parent_id=pg_catalog\.substr|substr\(t\.delete_batch/);
   // P1: the 규칙 10 command check also refuses a move that stops a projection on or before today while the series' repeats
   // hold a record on today (Seoul).
   assert.match(shared, /if with_series and not series_unknown then\n\s+series_unknown:=exists\(/);
@@ -205,8 +216,8 @@ test('20261208150000 r3 (Codex r2): a task a recompute would trash or purge stay
     "tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='repeat' and k.target_id=h.id and k.day=d.today and k.deleted_at is null"])
     assert.ok(shared.includes(t), t);
   assert.ok(shared.indexOf('if with_series and not series_unknown then') < shared.indexOf('select o.* into stored'), 'read before the ops run');
-  // The verify counts such tasks in the trash.
-  assert.ok(verify.includes('as promoted_with_records') && TASK_HOLDS('f.id', 't.owner_id').every(t => verify.includes(t)));
+  // The verify counts such tasks in the trash, over the same tree.
+  assert.ok(verify.includes('as flow_trashed_with_records') && verify.includes(FLOW_BATCH('t.delete_batch')) && tree(verify, 't.id', 't.owner_id'));
 });
 
 test('20261208150000 r3 (Codex r2 P2): the rollback puts back each of the four statements as its migration holds it on disk, before any CR is taken out', () => {

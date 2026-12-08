@@ -20,7 +20,7 @@ import '../model/ongoing';
 // Registers the series decision (SQL: tu_anchor_series_op_v1); one active-rule count with the imports (r3 rule 7).
 import { activeRuleCount, seriesPast } from '../model/anchor-series-ops';
 import type { TuRepeat } from '../model/stage3';
-import { holdsRecord, seoulDay, stopInstead, type RecordRow } from '../repeat/stop-day';
+import { flowTaskBatch, holdsRecord, seoulDay, stopInstead, taskTree, type RecordRow } from '../repeat/stop-day';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -92,11 +92,11 @@ function seriesCutsToday(a:Account,ops:readonly TuServerOp[],now:number):boolean
   }
   return false;
 }
-/** r3 (Codex r2 P0): the trash batch of a task a Flow plan makes a repeat of (flow-import, its step a repeat again). */
-const PROMOTE='flow-promote-';
-/** A task and the ones under it hold a record: a day record, record note or time block (repeat/stop-day holdsRecord). */
-const familyHolds=(a:Account,root:string)=>holdsRecord([root,...[...a.tasks.values()].filter(t=>t.parent_id===root).map(t=>t.id)],
-  [...a.records.values(),...a.s3.values()] as RecordRow[],'task');
+/**
+ * r3 (Codex r2 P0), r4 (Codex r3): a task or any task under it now, at any depth (repeat/stop-day taskTree: as far as its
+ * trash and 휴지통 비우기 reach), holds a record: a day record, record note or time block (holdsRecord).
+ */
+const treeHolds=(a:Account,id:string)=>holdsRecord(taskTree(id,a.tasks.values()),[...a.records.values(),...a.s3.values()] as RecordRow[],'task');
 /**
  * r5 rule 1 (SQL: the tu_anchor_series_guard_v1 triggers, op by op on every path): a live series points only at a live
  * folder and a live 이정표. The live series that do not, in this account: an op that adds one (a folder or task deleted under
@@ -122,10 +122,10 @@ function purgeExpired(a:Account,now:number){
     const folder=row.folder_id&&a.folders.get(row.folder_id)?.deleted_at===null?row.folder_id:null;
     a.s3.set(s3Key('repeat',row.id),{...stopInstead(row,seoulDay(Date.parse(row.deleted_at!))),folder_id:folder,seq:++a.seq,updated_at:new Date(now).toISOString()});
   }
-  // r3 (Codex r2 P0; SQL the same place): the same for a task a Flow plan sent to the trash as its step became a repeat
-  // again (flow-promote-) while it or one under it held a record (an older server did so): it comes back live, the same id,
-  // out of a folder that is not live, each with its own seq.
-  const keptTasks=[...a.tasks.values()].filter(t=>expired(t)&&t.delete_batch?.startsWith(PROMOTE)&&familyHolds(a,t.delete_batch.slice(PROMOTE.length)))
+  // r3 (Codex r2 P0), r4 (Codex r3; SQL the same place): the same for a task a Flow plan sent to the trash (flow-omit-,
+  // flow-promote-) while its tree held a record (an older server did so): it comes back live, the same id, out of a folder
+  // that is not live, each with its own seq.
+  const keptTasks=[...a.tasks.values()].filter(t=>expired(t)&&flowTaskBatch(t.delete_batch)&&treeHolds(a,t.id))
     .sort((x,y)=>textOrder(x.id,y.id));
   for(const t of keptTasks){
     const folder=t.folder_id&&a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
@@ -344,11 +344,10 @@ export class TuMemoryBackend {
     draft.flowHeads=upsert(a.flowHeads,p.rows.heads);
     draft.flowVersions=upsert(a.flowVersions?.filter(v=>!p.removedDrafts.includes(v.id)),p.rows.versions);
     draft.flowImports=upsert(a.flowImports,p.rows.imports);
-    // r3 P0 (Codex r2; SQL tu_flow_publish_v1/v2): a plan that sends a live task to the trash as its step becomes a repeat
-    // again (flow-promote-, planned from a read without recordHolders) keeps it live, same id, while it or one under it holds
-    // a record.
-    const keep=(r:TuTask)=>!!r.deleted_at&&!!r.delete_batch?.startsWith(PROMOTE)&&a.tasks.get(r.id)?.deleted_at===null
-      &&familyHolds(a,r.delete_batch.slice(PROMOTE.length));
+    // r3 P0 (Codex r2), r4 (Codex r3; SQL tu_flow_publish_v1/v2): a plan that sends a live task to the trash (빼기 or its
+    // step made a repeat again, planned from a read without recordHolders) keeps it live, same id, while its tree holds a
+    // record.
+    const keep=(r:TuTask)=>!!r.deleted_at&&flowTaskBatch(r.delete_batch)&&a.tasks.get(r.id)?.deleted_at===null&&treeHolds(a,r.id);
     for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),keep(r)?{...r,deleted_at:null,delete_batch:null}:r));
     for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);

@@ -12,7 +12,7 @@ import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
 import {SERIES_LIMIT} from '../model/anchor-series';
 import {activeRuleCount} from '../model/anchor-series-ops';
-import {holdsRecord,seoulDay,stopFrom,type RecordTarget} from '../repeat/stop-day';
+import {holdsRecord,seoulDay,stopFrom,taskTree,type RecordTarget} from '../repeat/stop-day';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 /** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
@@ -256,6 +256,9 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     // r3 (Codex r2 P0): one record condition for repeats and tasks (repeat/stop-day holdsRecord): a round row or day record,
     // or a record note or time block (recordHolders, tu_flow_read_v2; the server's write reads a plan without them again).
     const heldBy=(ids:string[],target:RecordTarget)=>holdsRecord(ids,target==='task'?s.dayRecords:s.occurrences,target)||ids.some(id=>!!s.recordHolders?.includes(id));
+    // r4 (Codex r3 P0): a task's trash reaches it and every task under it as the parent links are now (repeat/stop-day
+    // taskTree; 휴지통 비우기 takes them all), never as the import wrote them down; its records are read over the same tasks.
+    const tree=(id:string)=>taskTree(id,s.tasks),treeHeld=(id:string)=>heldBy(tree(id),'task');
     for(const m of [...i.items]){
       if(m.parentId)continue;
       const step=steps.get(m.stepId);if(!step)continue;
@@ -264,10 +267,11 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       if(pick?.action==='date')demand(isTuDate(pick.day)&&pick.day>=r.today&&(!limit||pick.day<=limit),'invalid');
       const date=past?(pick?.action==='date'?pick.day!:pick?.action==='done'?raw:r.today):raw;
       if(task&&pick&&(pick.action==='omit'||pick.action==='done')&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'){
-        const kids=i.items.filter(c=>c.parentId===task.id).map(c=>tasks.get(c.id)).filter((c):c is TuTask=>!!c&&!c.deleted_at);
         if(pick.action==='omit'){
-          writeTask(task,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});
-          for(const child of kids)writeTask(child,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});
+          // r4 P0-1 (Codex r3): 빼기 takes the step out of the plan, never a record. It reaches the step's task and the tasks
+          // under it now (one taken out of it, 따로 떼어 내기, is not); each goes to the trash only while nothing in its own
+          // tree holds a record, and stays in the folder otherwise.
+          for(const id of tree(task.id)){const t=tasks.get(id);if(t&&!t.deleted_at&&!treeHeld(id))writeTask(t,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});}
           i.items=i.items.filter(c=>c.id!==task.id&&c.parentId!==task.id);
         }else{
           writeTask(task,{status:'done',percent:100,done_on:date,do_unit:'day',do_date:date,do_time:null,first_date:date,
@@ -276,12 +280,14 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         affected++;continue;
       }
       if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(everything||!task.moved_by_hand)){
-        // r3 P0 (Codex r2): the task becomes a repeat (and goes to the trash) only while it and the ones under it hold no
-        // record (a day record, or a record note or time block: recordHolders); one that holds one is placed as a task, same id.
-        if(step.repeat&&date&&task.seq===m.createdSeq&&!heldBy([task.id,...s.tasks.filter(c=>c.parent_id===task.id).map(c=>c.id)],'task')&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
+        // r3 P0 (Codex r2), r4 P0-2 (Codex r3): the task becomes a repeat (and goes to the trash with every task under it now)
+        // only while nothing in its tree holds a record (a day record, or a record note or time block: recordHolders) and
+        // every live task in it is the import's own; otherwise it is placed as a task, same id.
+        const under=tree(task.id).slice(1).map(id=>tasks.get(id)).filter((c):c is TuTask=>!!c);
+        if(step.repeat&&date&&task.seq===m.createdSeq&&!treeHeld(task.id)&&!under.some(c=>!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
           const row=repeatRow(p,flow,step,i.folder_id,r.anchor,date,past,task.origin,stamp,writeExtras);
           p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
-          for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
+          for(const child of under)if(!child.deleted_at)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
         }else{
           const unit=date?(past?'day':flowTaskUnit(step.when.unit)):'none';

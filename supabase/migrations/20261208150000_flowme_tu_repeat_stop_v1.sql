@@ -31,11 +31,13 @@
 -- r3 (Codex r2 closure): one record rule for repeats and tasks. A server recompute that would trash or purge a repeat or a
 -- task while it (or one under it) holds a record keeps it: a repeat stops, a task stays with its id. A task's records are a
 -- live day record, record note or time block on it (the app's holdsRecord(ids, rows, 'task')).
---     8. tu_flow_publish_v1 / v2: a plan row that sends a live task to the trash as its step becomes a repeat again
---        (flow-promote-, from a read without recordHolders) is written live, the same id, while it or one under it holds a
---        record.
+--     8. tu_flow_publish_v1 / v2: a plan row that sends a live task to the trash (flow-omit-, flow-promote-: 빼기, or its
+--        step made a repeat again; from a read without recordHolders) is written live, the same id, while its tree holds
+--        a record.
 --     9. tu_apply_internal_v1, 휴지통 비우기: such a task already in the trash (an older server put it there) comes back live,
 --        the same id, out of a folder that is not live, each with its own seq.
+--   r4 (Codex r3): a task's tree is the task and every task under it now, at any depth, by the current parent links: as far
+--   as its trash and 휴지통 비우기 reach. One recursive statement reads it in 8, 9 and the verify.
 --    10. tu_apply_internal_v1, the 규칙 10 command check: a command that stops a live series' projection on or before today
 --        (Seoul) and lets go of it in a series.put, while one of the series' repeats holds a record on today, is refused
 --        whole (a writer that had not read that record; with it, the move stops the repeat tomorrow).
@@ -45,10 +47,10 @@
 -- Changes no other function: tu_dispatch_stage3 (alarm 02, in place), tu_operation_internal_v1/v2, the purge function and
 -- the triggers stay as they are (pinned below unchanged). Owners and ACLs of the replaced functions stay as they are.
 -- md5 of prosrc (\r removed): next15 state → after
---   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  7853243b6fa920e74eb3c691171ea618  (20261208120000_flowme_tu_fix1_v1.sql)
+--   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  5075324c25931a8413b961ba5cf23d81  (20261208120000_flowme_tu_fix1_v1.sql)
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  86a0d5956d8beb0a868250c433cd27d9  →  059e7b3f44f7f4619841100b44032ed9  (20261207130000_flowme_tu_anchor_series_v1.sql)
---   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  5cce02d39310efeadabd2791b2a250ec  (20261205120000_flowme_tu_flow_link_v1.sql)
---   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  1310d9d55c057487d50f7a205eb0af2a  (20261207130000_flowme_tu_anchor_series_v1.sql)
+--   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  ef4eb5d70ccb54fd0e1e1fe9d11c18c1  (20261205120000_flowme_tu_flow_link_v1.sql)
+--   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  5e11f3df71f5ecd6e216cbd6a7deb67e  (20261207130000_flowme_tu_anchor_series_v1.sql)
 --   tu_apply_v1(text,text)                               b19082f2afa4f844e96fc2b6c1755188  →  b19082f2afa4f844e96fc2b6c1755188
 --   tu_apply_v2(text,text)                               27af2be32d5309f39ffbf7857aa58ab0  →  27af2be32d5309f39ffbf7857aa58ab0
 --   tu_time_block_op_v1(jsonb,jsonb)                     0b63df1f43d6e8e0f8fbc67cdd440fda  →  0b63df1f43d6e8e0f8fbc67cdd440fda
@@ -65,10 +67,10 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','7853243b6fa920e74eb3c691171ea618'),
+      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','5075324c25931a8413b961ba5cf23d81'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','86a0d5956d8beb0a868250c433cd27d9','059e7b3f44f7f4619841100b44032ed9'),
-      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','5cce02d39310efeadabd2791b2a250ec'),
-      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','1310d9d55c057487d50f7a205eb0af2a'),
+      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','ef4eb5d70ccb54fd0e1e1fe9d11c18c1'),
+      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','5e11f3df71f5ecd6e216cbd6a7deb67e'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','0b63df1f43d6e8e0f8fbc67cdd440fda'),
@@ -266,16 +268,16 @@ begin
                 where r.owner_id=actor and r.id=kept.id;
               purge_kept := true;
             end loop;
-            -- r3 (Codex r2 P0): the same for a task a Flow plan sent to the trash as its step became a repeat again
-            -- (flow-promote-) while it or one under it held a record (an older server did so): it comes back live, the same
-            -- id, out of a folder that is not live, each with its own seq.
+            -- r3 (Codex r2 P0), r4 (Codex r3): the same for a task a Flow plan sent to the trash (flow-omit-, flow-promote-)
+            -- while its tree (it and every task under it now, at any depth: as far as the purge reaches) held a record (an
+            -- older server did so): it comes back live, the same id, out of a folder that is not live, each with its own seq.
             for kept in select t.id from flowme_private.tu_tasks_v1 t
-                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and t.delete_batch like 'flow-promote-%'
-                  and exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=actor
-                      and (f.id=pg_catalog.substr(t.delete_batch,14) or f.parent_id=pg_catalog.substr(t.delete_batch,14))
-                      and (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=f.id and o.deleted_at is null)
-                        or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id and n.deleted_at is null)
-                        or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id and k.deleted_at is null)))
+                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and (t.delete_batch like 'flow-omit-%' or t.delete_batch like 'flow-promote-%')
+                  and exists(with recursive tree(id) as (select t.id
+                      union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+                    select 1 from tree where (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null)
+                      or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null)
+                      or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null)))
                 order by t.id collate pg_catalog."C" loop
               current_seq := current_seq + 1;
               update flowme_private.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,updated_at=pg_catalog.now(),
@@ -611,22 +613,22 @@ begin
   select actor,r.id,r.folder_id,r.flow_ref,r.anchor_date,r.items,r.paused_at,r.push_choice,r.seq,r.created_at,r.updated_at
   from jsonb_populate_recordset(null::flowme_private.tu_flow_imports_v1,data_rows->'imports') r
   on conflict(owner_id,id) do update set folder_id=excluded.folder_id,flow_ref=excluded.flow_ref,anchor_date=excluded.anchor_date,items=excluded.items,paused_at=excluded.paused_at,push_choice=excluded.push_choice,seq=excluded.seq,updated_at=excluded.updated_at;
- -- 20261208150000 r3 (Codex r2 P0): one record rule for repeats and tasks. A plan that sends a live task to the trash as
- -- its step becomes a repeat again (flow-promote-: a 기준 날 change, planned from a read without recordHolders) keeps it
- -- live, the same id, while it or one under it holds a record (a live day record, record note or time block). Mirrors
- -- commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+ -- 20261208150000 r3 (Codex r2 P0), r4 (Codex r3): one record rule for repeats and tasks. A plan that sends a live task
+ -- to the trash (flow-omit-, flow-promote-: 빼기, or its step made a repeat again; planned from a read without
+ -- recordHolders) keeps it live, the same id, while its tree (it and every task under it now, at any depth) holds a record
+ -- (a live day record, record note or time block). Mirrors commitFlow in lib/flow/task-unit/server/memory-backend.ts.
  if jsonb_typeof(data_rows->'tasks')='array' then
   data_rows:=jsonb_set(data_rows,'{tasks}',(select coalesce(jsonb_agg(case when held.id is null then x.v
     else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb end order by x.n),'[]'::jsonb)
    from jsonb_array_elements(data_rows->'tasks') with ordinality x(v,n)
    left join lateral (select x.v->>'id' as id
-     where x.v->>'deleted_at' is not null and x.v->>'delete_batch' like 'flow-promote-%'
+     where x.v->>'deleted_at' is not null and (x.v->>'delete_batch' like 'flow-omit-%' or x.v->>'delete_batch' like 'flow-promote-%')
        and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
-       and exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=actor
-         and (f.id=pg_catalog.substr((x.v->>'delete_batch'),14) or f.parent_id=pg_catalog.substr((x.v->>'delete_batch'),14))
-         and (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=f.id and o.deleted_at is null)
-           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id and n.deleted_at is null)
-           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id and k.deleted_at is null)))) held on true));
+       and exists(with recursive tree(id) as (select x.v->>'id'
+           union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+         select 1 from tree where (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null)))) held on true));
  end if;
  insert into flowme_private.tu_tasks_v1(owner_id,id,parent_id,folder_id,title,memo,status,percent,done_on,do_unit,do_date,do_time,due_date,wait_since,sort_key,first_date,postpone_count,moved_by_hand,notify_off,repeat_from,origin,own_values,ext,groups,seq,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.parent_id,r.folder_id,r.title,r.memo,r.status,r.percent,r.done_on,r.do_unit,r.do_date,r.do_time,r.due_date,r.wait_since,r.sort_key,r.first_date,r.postpone_count,r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
@@ -736,22 +738,22 @@ begin
   select actor,r.id,r.folder_id,r.flow_ref,r.anchor_date,r.items,r.paused_at,r.push_choice,r.seq,r.created_at,r.updated_at
   from jsonb_populate_recordset(null::flowme_private.tu_flow_imports_v1,data_rows->'imports') r
   on conflict(owner_id,id) do update set folder_id=excluded.folder_id,flow_ref=excluded.flow_ref,anchor_date=excluded.anchor_date,items=excluded.items,paused_at=excluded.paused_at,push_choice=excluded.push_choice,seq=excluded.seq,updated_at=excluded.updated_at;
- -- 20261208150000 r3 (Codex r2 P0): one record rule for repeats and tasks. A plan that sends a live task to the trash as
- -- its step becomes a repeat again (flow-promote-: a 기준 날 change, planned from a read without recordHolders) keeps it
- -- live, the same id, while it or one under it holds a record (a live day record, record note or time block). Mirrors
- -- commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+ -- 20261208150000 r3 (Codex r2 P0), r4 (Codex r3): one record rule for repeats and tasks. A plan that sends a live task
+ -- to the trash (flow-omit-, flow-promote-: 빼기, or its step made a repeat again; planned from a read without
+ -- recordHolders) keeps it live, the same id, while its tree (it and every task under it now, at any depth) holds a record
+ -- (a live day record, record note or time block). Mirrors commitFlow in lib/flow/task-unit/server/memory-backend.ts.
  if jsonb_typeof(data_rows->'tasks')='array' then
   data_rows:=jsonb_set(data_rows,'{tasks}',(select coalesce(jsonb_agg(case when held.id is null then x.v
     else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb end order by x.n),'[]'::jsonb)
    from jsonb_array_elements(data_rows->'tasks') with ordinality x(v,n)
    left join lateral (select x.v->>'id' as id
-     where x.v->>'deleted_at' is not null and x.v->>'delete_batch' like 'flow-promote-%'
+     where x.v->>'deleted_at' is not null and (x.v->>'delete_batch' like 'flow-omit-%' or x.v->>'delete_batch' like 'flow-promote-%')
        and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
-       and exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=actor
-         and (f.id=pg_catalog.substr((x.v->>'delete_batch'),14) or f.parent_id=pg_catalog.substr((x.v->>'delete_batch'),14))
-         and (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=f.id and o.deleted_at is null)
-           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=f.id and n.deleted_at is null)
-           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=f.id and k.deleted_at is null)))) held on true));
+       and exists(with recursive tree(id) as (select x.v->>'id'
+           union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
+         select 1 from tree where (exists(select 1 from flowme_private.tu_day_records_v1 o where o.owner_id=actor and o.task_id=tree.id and o.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=actor and n.target_type='task' and n.target_id=tree.id and n.deleted_at is null)
+           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null)))) held on true));
  end if;
  insert into flowme_private.tu_tasks_v1(owner_id,id,parent_id,folder_id,title,memo,status,percent,done_on,do_unit,do_date,do_time,due_date,wait_since,sort_key,first_date,postpone_count,moved_by_hand,notify_off,repeat_from,origin,own_values,ext,groups,seq,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.parent_id,r.folder_id,r.title,r.memo,r.status,r.percent,r.done_on,r.do_unit,r.do_date,r.do_time,r.due_date,r.wait_since,r.sort_key,r.first_date,r.postpone_count,r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
@@ -805,13 +807,13 @@ do $after$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_internal_v1(text,text,boolean)');
-  if got is distinct from '7853243b6fa920e74eb3c691171ea618' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
+  if got is distinct from '5075324c25931a8413b961ba5cf23d81' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_anchor_series_op_v1(jsonb,jsonb)');
   if got is distinct from '059e7b3f44f7f4619841100b44032ed9' then raise exception 'BODY_DRIFT tu_anchor_series_op_v1(jsonb,jsonb) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
-  if got is distinct from '5cce02d39310efeadabd2791b2a250ec' then raise exception 'BODY_DRIFT tu_flow_publish_v1(text,text) got %',got; end if;
+  if got is distinct from 'ef4eb5d70ccb54fd0e1e1fe9d11c18c1' then raise exception 'BODY_DRIFT tu_flow_publish_v1(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v2(text,text)');
-  if got is distinct from '1310d9d55c057487d50f7a205eb0af2a' then raise exception 'BODY_DRIFT tu_flow_publish_v2(text,text) got %',got; end if;
+  if got is distinct from '5e11f3df71f5ecd6e216cbd6a7deb67e' then raise exception 'BODY_DRIFT tu_flow_publish_v2(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
   if got is distinct from 'b19082f2afa4f844e96fc2b6c1755188' then raise exception 'BODY_DRIFT tu_apply_v1(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v2(text,text)');

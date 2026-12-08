@@ -6,10 +6,10 @@
 -- stopped or brought back, and tasks it kept, stay so (a stop is an ordinary state). Same signatures, attributes, owners
 -- and ACLs.
 -- md5 of prosrc (\r removed): after → next15 state
---   tu_apply_internal_v1(text,text,boolean)              7853243b6fa920e74eb3c691171ea618  →  f03faa0ea1cd96d8f33e956cabf15b2b
+--   tu_apply_internal_v1(text,text,boolean)              5075324c25931a8413b961ba5cf23d81  →  f03faa0ea1cd96d8f33e956cabf15b2b
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  059e7b3f44f7f4619841100b44032ed9  →  86a0d5956d8beb0a868250c433cd27d9
---   tu_flow_publish_v1(text,text)                        5cce02d39310efeadabd2791b2a250ec  →  b822a4a8ecb0efac2f98649b5a0e68f6
---   tu_flow_publish_v2(text,text)                        1310d9d55c057487d50f7a205eb0af2a  →  0b8732d60220da4d560e29013c425b5b
+--   tu_flow_publish_v1(text,text)                        ef4eb5d70ccb54fd0e1e1fe9d11c18c1  →  b822a4a8ecb0efac2f98649b5a0e68f6
+--   tu_flow_publish_v2(text,text)                        5e11f3df71f5ecd6e216cbd6a7deb67e  →  0b8732d60220da4d560e29013c425b5b
 --   tu_apply_v1(text,text)                               b19082f2afa4f844e96fc2b6c1755188  →  b19082f2afa4f844e96fc2b6c1755188
 --   tu_apply_v2(text,text)                               27af2be32d5309f39ffbf7857aa58ab0  →  27af2be32d5309f39ffbf7857aa58ab0
 --   tu_time_block_op_v1(jsonb,jsonb)                     0b63df1f43d6e8e0f8fbc67cdd440fda  →  0b63df1f43d6e8e0f8fbc67cdd440fda
@@ -24,10 +24,10 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','7853243b6fa920e74eb3c691171ea618','f03faa0ea1cd96d8f33e956cabf15b2b'),
+      ('tu_apply_internal_v1(text,text,boolean)','5075324c25931a8413b961ba5cf23d81','f03faa0ea1cd96d8f33e956cabf15b2b'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','059e7b3f44f7f4619841100b44032ed9','86a0d5956d8beb0a868250c433cd27d9'),
-      ('tu_flow_publish_v1(text,text)','5cce02d39310efeadabd2791b2a250ec','b822a4a8ecb0efac2f98649b5a0e68f6'),
-      ('tu_flow_publish_v2(text,text)','1310d9d55c057487d50f7a205eb0af2a','0b8732d60220da4d560e29013c425b5b'),
+      ('tu_flow_publish_v1(text,text)','ef4eb5d70ccb54fd0e1e1fe9d11c18c1','b822a4a8ecb0efac2f98649b5a0e68f6'),
+      ('tu_flow_publish_v2(text,text)','5e11f3df71f5ecd6e216cbd6a7deb67e','0b8732d60220da4d560e29013c425b5b'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','0b63df1f43d6e8e0f8fbc67cdd440fda'),

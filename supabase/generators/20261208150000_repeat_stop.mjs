@@ -75,12 +75,15 @@ const holds = (id, pad, owner = 'actor', target = 'repeat', day = null) => {
 ${pad}or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.owner_id=${owner} and n.target_type='${target}' and n.target_id=${id}${on('n')} and n.deleted_at is null)
 ${pad}or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=${owner} and k.target_type='${target}' and k.target_id=${id}${on('k')} and k.deleted_at is null))`;
 };
-// r3 (Codex r2 P0): the trash batch of a task a Flow plan makes a repeat of (flow-import, its step a repeat again; 13
-// characters), and "it or one under it holds a record", read from that batch's task.
-const PROMOTE = 'flow-promote-';
-const familyHolds = (batch, pad, owner = 'actor') => `exists(select 1 from flowme_private.tu_tasks_v1 f where f.owner_id=${owner}
-${pad}  and (f.id=pg_catalog.substr(${batch},${PROMOTE.length + 1}) or f.parent_id=pg_catalog.substr(${batch},${PROMOTE.length + 1}))
-${pad}  and ${holds('f.id', pad + '    ', owner, 'task')})`;
+// r4 (Codex r3): the records of a task's delete are read wherever it reaches: the task and every task under it now, at any
+// depth, by the current parent links (휴지통 비우기 takes them all). One recursive statement (the app's taskTree), every
+// place below. The trash batches of a Flow plan's write (flow-import): 빼기 (flow-omit-) and a step made a repeat again
+// (flow-promote-); a task in one of them is never trashed by the write nor purged while its tree holds a record.
+const treeHolds = (id, pad, owner = 'actor') => `exists(with recursive tree(id) as (select ${id}
+${pad}    union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=${owner})
+${pad}  select 1 from tree where ${holds('tree.id', pad + '    ', owner, 'task')})`;
+const FLOW_BATCHES = ['flow-omit-', 'flow-promote-'];
+const flowBatch = col => `(${FLOW_BATCHES.map(b => `${col} like '${b}%'`).join(' or ')})`;
 const mark = v => `flowme_private.tu_operation_internal_${v}(run_op, pg_catalog.jsonb_build_object(
               's', current_seq, 't', least((op->'at')::bigint, now_ms), 'd', batch->>'deviceId'));`;
 const OP_BEFORE = `          if with_series then
@@ -120,12 +123,12 @@ const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op
                 where r.owner_id=actor and r.id=kept.id;
               purge_kept := true;
             end loop;
-            -- r3 (Codex r2 P0): the same for a task a Flow plan sent to the trash as its step became a repeat again
-            -- (${PROMOTE}) while it or one under it held a record (an older server did so): it comes back live, the same
-            -- id, out of a folder that is not live, each with its own seq.
+            -- r3 (Codex r2 P0), r4 (Codex r3): the same for a task a Flow plan sent to the trash (${FLOW_BATCHES.join(', ')})
+            -- while its tree (it and every task under it now, at any depth: as far as the purge reaches) held a record (an
+            -- older server did so): it comes back live, the same id, out of a folder that is not live, each with its own seq.
             for kept in select t.id from flowme_private.tu_tasks_v1 t
-                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and t.delete_batch like '${PROMOTE}%'
-                  and ${familyHolds('t.delete_batch', '                    ')}
+                where t.owner_id=actor and t.deleted_at<pg_catalog.now()-interval '30 days' and ${flowBatch('t.delete_batch')}
+                  and ${treeHolds('t.id', '                  ')}
                 order by t.id collate pg_catalog."C" loop
               current_seq := current_seq + 1;
               update flowme_private.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,updated_at=pg_catalog.now(),
@@ -252,18 +255,18 @@ const PUBLISH_KEEP = ` -- 20261208150000 r2 (Codex FIX 9 P0-1): a plan that send
 // r3 (Codex r2 P0): one record rule for repeats and tasks. The same write keeps a task its step's new repeat would trash
 // while it or one under it holds a record, before the tasks go in.
 const TASKS_INSERT = ' insert into flowme_private.tu_tasks_v1(';
-const PUBLISH_TASK_KEEP = ` -- 20261208150000 r3 (Codex r2 P0): one record rule for repeats and tasks. A plan that sends a live task to the trash as
- -- its step becomes a repeat again (${PROMOTE}: a 기준 날 change, planned from a read without recordHolders) keeps it
- -- live, the same id, while it or one under it holds a record (a live day record, record note or time block). Mirrors
- -- commitFlow in lib/flow/task-unit/server/memory-backend.ts.
+const PUBLISH_TASK_KEEP = ` -- 20261208150000 r3 (Codex r2 P0), r4 (Codex r3): one record rule for repeats and tasks. A plan that sends a live task
+ -- to the trash (${FLOW_BATCHES.join(', ')}: 빼기, or its step made a repeat again; planned from a read without
+ -- recordHolders) keeps it live, the same id, while its tree (it and every task under it now, at any depth) holds a record
+ -- (a live day record, record note or time block). Mirrors commitFlow in lib/flow/task-unit/server/memory-backend.ts.
  if jsonb_typeof(data_rows->'tasks')='array' then
   data_rows:=jsonb_set(data_rows,'{tasks}',(select coalesce(jsonb_agg(case when held.id is null then x.v
     else x.v||'{"deleted_at":null,"delete_batch":null}'::jsonb end order by x.n),'[]'::jsonb)
    from jsonb_array_elements(data_rows->'tasks') with ordinality x(v,n)
    left join lateral (select x.v->>'id' as id
-     where x.v->>'deleted_at' is not null and x.v->>'delete_batch' like '${PROMOTE}%'
+     where x.v->>'deleted_at' is not null and ${flowBatch(`x.v->>'delete_batch'`)}
        and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
-       and ${familyHolds(`(x.v->>'delete_batch')`, '       ')}) held on true));
+       and ${treeHolds(`x.v->>'id'`, '       ')}) held on true));
  end if;
 `;
 const publish = ['tu_flow_publish_v1', 'tu_flow_publish_v2'].map(name => {
@@ -363,11 +366,13 @@ const migration = `-- 반복 지울지 멈출지 (12/8): the server decides a re
 -- r3 (Codex r2 closure): one record rule for repeats and tasks. A server recompute that would trash or purge a repeat or a
 -- task while it (or one under it) holds a record keeps it: a repeat stops, a task stays with its id. A task's records are a
 -- live day record, record note or time block on it (the app's holdsRecord(ids, rows, 'task')).
---     8. tu_flow_publish_v1 / v2: a plan row that sends a live task to the trash as its step becomes a repeat again
---        (${PROMOTE}, from a read without recordHolders) is written live, the same id, while it or one under it holds a
---        record.
+--     8. tu_flow_publish_v1 / v2: a plan row that sends a live task to the trash (${FLOW_BATCHES.join(', ')}: 빼기, or its
+--        step made a repeat again; from a read without recordHolders) is written live, the same id, while its tree holds
+--        a record.
 --     9. tu_apply_internal_v1, 휴지통 비우기: such a task already in the trash (an older server put it there) comes back live,
 --        the same id, out of a folder that is not live, each with its own seq.
+--   r4 (Codex r3): a task's tree is the task and every task under it now, at any depth, by the current parent links: as far
+--   as its trash and 휴지통 비우기 reach. One recursive statement reads it in 8, 9 and the verify.
 --    10. tu_apply_internal_v1, the 규칙 10 command check: a command that stops a live series' projection on or before today
 --        (Seoul) and lets go of it in a series.put, while one of the series' repeats holds a record on today, is refused
 --        whole (a writer that had not read that record; with it, the move stops the repeat tomorrow).
@@ -434,10 +439,10 @@ select count(*) filter (where kind='repeat.delete' and effect ? 'stopped') as st
 -- stopped when it reaches it, 30 days after its delete.
 select count(*) as trashed_with_records from flowme_private.tu_repeats_v1 r
   where r.deleted_at is not null and ${holds('r.id', '    ', 'r.owner_id')};
--- r3: tasks a Flow plan sent to the trash as their step became a repeat again while one of them holds a record (from before
--- this step): 휴지통 비우기 brings each back, the same id, 30 days after its delete.
-select count(*) as promoted_with_records from flowme_private.tu_tasks_v1 t
-  where t.deleted_at is not null and t.delete_batch like '${PROMOTE}%' and ${familyHolds('t.delete_batch', '    ', 't.owner_id')};
+-- r3, r4: tasks a Flow plan sent to the trash (빼기, or a step made a repeat again) while their tree holds a record (from
+-- before this step): 휴지통 비우기 brings each back, the same id, 30 days after its delete.
+select count(*) as flow_trashed_with_records from flowme_private.tu_tasks_v1 t
+  where t.deleted_at is not null and ${flowBatch('t.delete_batch')} and ${treeHolds('t.id', '    ', 't.owner_id')};
 rollback;
 `, 'verify stats');
 
