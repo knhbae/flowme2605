@@ -1,0 +1,3 @@
+/* 폴더 없음 화면 (12/8 QA P2): a past day's line the today screen keeps off 밀린 일 (어제 못 한 일 · 마감 지남 · 마감 남음)
+   is listed under 오늘, so the row's own '밀림' tail does not show there. */
+.carried :global([data-v4-late]) { display: none; }
