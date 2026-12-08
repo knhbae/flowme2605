@@ -4,7 +4,7 @@
   field-sizing: content; box-sizing: border-box; display: block; width: 100%; min-width: 0;
   min-height: 44px; padding: 8px 0; border: 0; border-radius: 0; outline-offset: 1px;
   color: inherit; background: transparent; resize: none; overflow: hidden;
-  font: inherit; font-size: 16px; line-height: 26px; overflow-wrap: anywhere;
+  font: inherit; font-size: 1rem; line-height: 1.625rem; overflow-wrap: anywhere;
 }
 .title:focus, .memo:focus { outline: none; }
 .title::placeholder { color: var(--flowme-text-tertiary, #666770); opacity: 1; }
@@ -25,7 +25,7 @@
 .mark[data-milestone-mark] span { border: 0; font-size: 16px; }
 .menu { font-size: 18px; }
 .tag { align-self: center; font-size: .75rem; color: var(--flowme-text-secondary); }
-.memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 16px; }
+.memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 1rem; }
 @media (hover: hover) and (pointer: fine) {
   .menu { opacity: 0; }
   .line:hover .menu, .line:focus-within .menu, .menu:focus-visible { opacity: 1; }

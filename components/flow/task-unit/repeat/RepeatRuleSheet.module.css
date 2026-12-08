@@ -74,7 +74,7 @@
   background: none;
   color: var(--v4-ink2);
   font: inherit;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -83,7 +83,7 @@
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 700;
   line-height: 1.3;
   color: var(--v4-ink);
@@ -105,7 +105,7 @@
   background: none;
   color: var(--v4-ink2);
   font: inherit;
-  font-size: 18px;
+  font-size: 1.125rem;
   cursor: pointer;
 }
 
@@ -130,7 +130,7 @@
 
 .source {
   margin: 0;
-  font-size: 13px;
+  font-size: .8125rem;
   color: var(--v4-ink2);
   overflow-wrap: anywhere;
 }
@@ -157,7 +157,7 @@
   background: transparent;
   color: var(--v4-ink2);
   font: inherit;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -179,7 +179,7 @@
 }
 
 .label {
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 600;
   color: var(--v4-ink2);
 }
@@ -203,7 +203,7 @@
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -239,7 +239,7 @@
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -262,7 +262,7 @@
   background: var(--v4-field);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -286,7 +286,7 @@
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   text-align: start;
   cursor: pointer;
@@ -308,7 +308,7 @@
   border-radius: var(--v4-r-pill);
   background: var(--v4-field);
   color: var(--v4-ink3);
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 600;
 }
 
@@ -327,7 +327,7 @@
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -357,7 +357,7 @@
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 700;
   cursor: pointer;
 }
@@ -370,7 +370,7 @@
 .stepVal {
   min-width: 72px;
   text-align: center;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   color: var(--v4-ink);
@@ -390,7 +390,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 600;
   color: var(--v4-ink2);
 }
@@ -407,7 +407,7 @@
   background: var(--v4-sheetfield);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 15px;
+  font-size: .9375rem;
 }
 
 .summaryRow {
@@ -418,7 +418,7 @@
   padding: 8px 12px;
   border-radius: var(--v4-r-md);
   background: var(--v4-field);
-  font-size: 14px;
+  font-size: .875rem;
   color: var(--v4-ink);
 }
 
@@ -431,14 +431,14 @@
   background: transparent;
   color: var(--v4-flow-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 600;
   cursor: pointer;
 }
 
 .note {
   margin: 0;
-  font-size: 13px;
+  font-size: .8125rem;
   line-height: 1.45;
   color: var(--v4-ink2);
 }
@@ -457,7 +457,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 600;
   color: var(--v4-ink2);
 }
@@ -480,7 +480,7 @@
   border-radius: var(--v4-r-sm);
   background: var(--v4-bg);
   color: var(--v4-ink);
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -493,7 +493,7 @@
   border-radius: var(--v4-r-sm);
   background: var(--v4-bg);
   color: var(--v4-ink2);
-  font-size: 13px;
+  font-size: .8125rem;
 }
 
 .details {
@@ -505,7 +505,7 @@
   display: flex;
   align-items: center;
   min-height: 44px;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   color: var(--v4-ink2);
   cursor: pointer;
@@ -523,7 +523,7 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
-  font-size: 14px;
+  font-size: .875rem;
   color: var(--v4-ink);
 }
 
@@ -533,7 +533,7 @@
   border-radius: var(--v4-r-sm);
   background: var(--v4-redbg);
   color: var(--v4-red);
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 600;
 }
 
@@ -554,7 +554,7 @@
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 15px;
+  font-size: .9375rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -568,7 +568,7 @@
   background: var(--v4-acc);
   color: var(--v4-onacc);
   font: inherit;
-  font-size: 15px;
+  font-size: .9375rem;
   font-weight: 700;
   cursor: pointer;
 }
@@ -594,13 +594,13 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  font-size: 14px;
+  font-size: .875rem;
   font-weight: 600;
   color: var(--v4-ink);
 }
 
 .switchSub {
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 400;
   color: var(--v4-ink2);
 }

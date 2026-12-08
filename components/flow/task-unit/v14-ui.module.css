@@ -4,14 +4,14 @@
 
 /* ---------- shared pills, chips, buttons ---------- */
 .btn {
-  height: 44px;
+  height: max(44px, calc(1.5rem + 20px));
   min-height: 44px;
   padding: 0 16px;
   border: 0;
   border-radius: 8px;
   font: inherit;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5rem;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
@@ -25,7 +25,7 @@
 .btnS { background: var(--v4-sheetfield); color: var(--v4-ink); }
 .btnTx { padding: 0 8px; background: none; color: var(--v4-accd); }
 .btnW { width: 100%; }
-.btnSm { height: 44px; min-height: 44px; padding: 0 12px; font-size: 13px; line-height: 20px; font-weight: 600; }
+.btnSm { height: 44px; min-height: 44px; padding: 0 12px; font-size: .8125rem; line-height: 1.25rem; font-weight: 600; }
 
 .info {
   height: 1.5rem;
@@ -50,14 +50,14 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
+  height: 1.25rem;
   padding: 0 8px 0 6px;
   border-radius: 999px;
   background: var(--v4-field);
   box-shadow: inset 0 0 0 1px var(--v4-line);
   color: var(--v4-ink2);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: .75rem;
+  line-height: 1.125rem;
   font-weight: 600;
   white-space: nowrap;
   vertical-align: 1px;
@@ -86,9 +86,9 @@
 }
 .fhead { padding: 4px 16px 8px; }
 .fheadNm { display: flex; align-items: center; gap: 8px; }
-.fheadTitle { margin: 0; font-size: 22px; line-height: 30px; font-weight: 700; color: var(--v4-ink); overflow-wrap: anywhere; }
+.fheadTitle { margin: 0; font-size: 1.375rem; line-height: 1.875rem; font-weight: 700; color: var(--v4-ink); overflow-wrap: anywhere; }
 .fheadChips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-.fheadMemo { margin: 6px 0 0; font-size: 13px; line-height: 20px; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fheadMemo { margin: 6px 0 0; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .segw { padding: 8px 16px 4px; }
 .seg {
@@ -99,7 +99,7 @@
 }
 .seg button {
   position: relative;
-  height: 38px;
+  height: max(38px, calc(1.25rem + 18px));
   min-height: 38px;
   padding: 0 16px;
   border: 0;
@@ -107,8 +107,8 @@
   background: none;
   color: var(--v4-ink2);
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   font-weight: 400;
   display: inline-flex;
   align-items: center;
@@ -161,15 +161,15 @@
   background: none;
   color: var(--v4-ink);
   font: inherit;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5rem;
   font-weight: 700;
   text-align: left;
   cursor: pointer;
   min-width: 0;
 }
 .msSpacer { flex: 1; }
-.msLeft { font-size: 13px; line-height: 20px; color: var(--v4-ink2); white-space: nowrap; }
+.msLeft { font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); white-space: nowrap; }
 .msDateBtn {
   height: 44px;
   min-height: 44px;
@@ -180,8 +180,8 @@
   align-items: center;
   gap: 4px;
   font: inherit;
-  font-size: 16px;
-  line-height: 24px;
+  font-size: 1rem;
+  line-height: 1.5rem;
   font-weight: 600;
   color: var(--v4-accd);
   white-space: nowrap;
@@ -193,13 +193,13 @@
 .msDateBtn svg { width: 16px; height: 16px; color: var(--v4-ink2); }
 .msDateNone {
   position: relative;
-  height: 36px;
+  height: max(36px, calc(1.25rem + 16px));
   min-height: 36px;
   margin: 4px 0;
   border: 1.5px dashed var(--v4-cbb);
   border-radius: 999px;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   font-weight: 600;
   padding: 0 12px;
   color: var(--v4-ink);
@@ -222,8 +222,8 @@
   border-top: 1px solid var(--v4-line);
   background: none;
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   color: var(--v4-ink2);
   text-align: left;
   cursor: pointer;
@@ -235,7 +235,7 @@
 .msChainBtn > svg:first-child,
 .msWaitBtn > svg:first-child { color: var(--v4-ink2); }
 
-.hint { padding: 6px 16px 6px 48px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); margin: 0; }
+.hint { padding: 6px 16px 6px 48px; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); margin: 0; }
 
 /* ---------- 묶음 머리줄 · 접힌 줄 · 날짜 그룹 · 할 일 줄 ---------- */
 .bh {
@@ -255,8 +255,8 @@
   cursor: pointer;
 }
 .bh > svg { width: 20px; height: 20px; color: var(--v4-ink2); flex: none; }
-.bh b { font-size: 16px; line-height: 24px; font-weight: 700; }
-.bhCt { font-size: 13px; line-height: 20px; color: var(--v4-ink2); font-weight: 600; margin-left: auto; white-space: nowrap; }
+.bh b { font-size: 1rem; line-height: 1.5rem; font-weight: 700; }
+.bhCt { font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); font-weight: 600; margin-left: auto; white-space: nowrap; }
 .bhBar { width: 48px; height: 4px; border-radius: 2px; background: var(--v4-gauge); overflow: hidden; flex: none; }
 .bhBar i { display: block; height: 100%; background: var(--v4-flow); }
 
@@ -274,16 +274,16 @@
   cursor: pointer;
 }
 .foldRow > svg { position: absolute; left: 16px; top: 12px; width: 20px; height: 20px; color: var(--v4-ink2); }
-.foldRow b { display: block; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--v4-ink); }
-.foldRow small { display: block; font-size: 13px; line-height: 20px; color: var(--v4-ink2); }
+.foldRow b { display: block; font-size: .8125rem; line-height: 1.25rem; font-weight: 600; color: var(--v4-ink); }
+.foldRow small { display: block; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); }
 
 .dgrp {
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 12px 16px 2px 16px;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   font-weight: 600;
   color: var(--v4-ink2);
 }
@@ -320,12 +320,12 @@
   display: grid;
   place-items: center;
   font-style: normal;
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 700;
   color: var(--v4-onacc);
 }
 .rowCk[data-milestone-mark] { cursor: default; }
-.rowCk[data-milestone-mark] i { border: 0; color: var(--v4-flow); font-size: 16px; }
+.rowCk[data-milestone-mark] i { border: 0; color: var(--v4-flow); font-size: 1rem; }
 .rowCk[aria-pressed="true"] i {
   background: var(--v4-flow);
   border-color: var(--v4-flow);
@@ -341,11 +341,11 @@
   color: inherit;
   cursor: pointer;
 }
-.rowTitle { font-size: 16px; line-height: 24px; color: var(--v4-ink); overflow-wrap: anywhere; }
+.rowTitle { font-size: 1rem; line-height: 1.5rem; color: var(--v4-ink); overflow-wrap: anywhere; }
 .rowMeta {
   margin-top: 2px;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   color: var(--v4-ink2);
   display: flex;
   align-items: center;
@@ -363,8 +363,8 @@
   background: none;
   text-align: left;
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   color: var(--v4-ink2);
   cursor: pointer;
 }
@@ -403,7 +403,7 @@
   background: none;
   color: var(--v4-accd);
   font: inherit;
-  font-size: 12px;
+  font-size: .75rem;
   font-weight: 600;
   cursor: pointer;
 }
@@ -416,8 +416,8 @@
   display: flex;
   align-items: center;
   font: inherit;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   font-weight: 600;
   color: var(--v4-accd);
   text-align: left;
@@ -452,7 +452,7 @@
 @media (min-width: 700px) {
   .sheet { border-radius: 20px; max-width: 480px; max-height: 86dvh; }
 }
-.sheetSub { font-size: 13px; line-height: 20px; color: var(--v4-ink2); margin: 0 0 8px; }
+.sheetSub { font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); margin: 0 0 8px; }
 .sbody { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-bottom: 24px; }
 .sheetHasFoot .sbody { padding-bottom: 12px; }
 .sfoot {
@@ -465,8 +465,8 @@
 .bt2 > button { flex: 1; }
 
 .lab {
-  font-size: 13px;
-  line-height: 20px;
+  font-size: .8125rem;
+  line-height: 1.25rem;
   font-weight: 600;
   color: var(--v4-ink2);
   margin: 14px 0 4px;
@@ -489,9 +489,9 @@
 .lnTwo { min-height: 52px; padding: 6px 0; }
 .lnDim .lnName { color: var(--v4-ink3); }
 .lnLkd { background: var(--v4-accbg); margin: 0 -16px; padding: 6px 16px; }
-.lnName { flex: 1; min-width: 0; font-size: 16px; line-height: 22px; overflow-wrap: anywhere; }
-.lnName small { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); margin-top: 2px; }
-.lnDate { font-size: 13px; line-height: 20px; color: var(--v4-ink2); white-space: nowrap; }
+.lnName { flex: 1; min-width: 0; font-size: 1rem; line-height: 1.375rem; overflow-wrap: anywhere; }
+.lnName small { display: block; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink2); margin-top: 2px; }
+.lnDate { font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); white-space: nowrap; }
 .lnDate b { color: var(--v4-ink); font-weight: 600; }
 .lnOld { color: var(--v4-ink3); }
 .lnAct {
@@ -502,12 +502,12 @@
   background: none;
   color: var(--v4-accd);
   font: inherit;
-  font-size: 13px;
+  font-size: .8125rem;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
-.note { font-size: 13px; line-height: 20px; color: var(--v4-ink2); padding: 8px 0 0; margin: 0; }
+.note { font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); padding: 8px 0 0; margin: 0; }
 
 /* 메뉴 항목 (폴더 ⋯ · 이정표 메뉴) */
 .mi {
@@ -527,8 +527,8 @@
 }
 .mi:disabled { opacity: 0.45; cursor: default; }
 .mi > svg { position: absolute; left: 0; top: 16px; color: var(--v4-ink2); }
-.mi b { font-size: 16px; line-height: 24px; font-weight: 400; }
-.mi span { font-size: 13px; line-height: 20px; color: var(--v4-ink2); }
+.mi b { font-size: 1rem; line-height: 1.5rem; font-weight: 400; }
+.mi span { font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); }
 .miDg b,
 .miDg > svg { color: var(--v4-red); }
 .hr { height: 1px; background: var(--v4-line); margin: 4px 0; }
@@ -540,12 +540,12 @@
   align-items: flex-start;
   padding: 10px 0;
   border-bottom: 1px solid var(--v4-line);
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 1rem;
+  line-height: 1.375rem;
 }
 .cfl > svg { margin-top: 2px; color: var(--v4-ink2); flex: none; }
 .cflTx { flex: 1; min-width: 0; }
-.cflTx small { display: block; font-size: 13px; line-height: 20px; color: var(--v4-ink2); margin-top: 2px; }
+.cflTx small { display: block; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); margin-top: 2px; }
 .cflNb { border-bottom: 0; }
 
 .rdos { padding: 0 0 4px 30px; display: flex; flex-direction: column; }
@@ -560,8 +560,8 @@
   background: none;
   color: var(--v4-ink);
   font: inherit;
-  font-size: 16px;
-  line-height: 22px;
+  font-size: 1rem;
+  line-height: 1.375rem;
   text-align: left;
   cursor: pointer;
 }
@@ -583,7 +583,7 @@
   border-radius: 50%;
   background: var(--v4-acc);
 }
-.rdo small { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); font-weight: 400; }
+.rdo small { display: block; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink2); font-weight: 400; }
 
 /* ---------- 바뀜 알림 토스트 (M2, 10초, 두 줄 + [보기] [되돌리기]) ---------- */
 .toast2 {
@@ -605,17 +605,17 @@
 /* r5c (Codex r5b browser P2 4): while any sheet or confirm is open (a [role=dialog][aria-modal=true], the test SheetShell and
    back-guard use), the notice steps aside and comes back when it closes, so it never covers a sheet's buttons. */
 :global(body:has([role='dialog'][aria-modal='true'])) .toast2 { visibility: hidden; }
-.toastTx b { display: block; font-size: 16px; line-height: 24px; font-weight: 600; }
-.toastTx span { display: block; font-size: 13px; line-height: 20px; color: var(--v4-on-toast); opacity: 0.78; }
+.toastTx b { display: block; font-size: 1rem; line-height: 1.5rem; font-weight: 600; }
+.toastTx span { display: block; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-on-toast); opacity: 0.78; }
 .toastBt { display: flex; justify-content: flex-end; gap: 4px; padding: 0 0 4px; }
 .toastBt button {
-  height: 44px;
+  height: max(44px, calc(1.5rem + 20px));
   min-height: 44px;
   padding: 0 10px;
   border: 0;
   background: none;
   font: inherit;
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--v4-toast-acc);
   white-space: nowrap;

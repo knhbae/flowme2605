@@ -85,7 +85,7 @@ test('1b: sheets whose words grow mark themselves, and their title grows too', (
   assert.match(read('components/flow/task-unit/settings/NotificationSettings.tsx'), /aria-label="알림" data-v4-text-scale=""/);
   assert.match(read('components/flow/task-unit/today/MoveSheet.tsx'), /aria-label=\{title\} data-v4-text-scale=""/);
   const v4 = read('components/flow/task-unit/today/TuTodayV4.module.css');
-  assert.match(v4, /:global\(\[data-v4-text-scale\]\) \.shRow > \.shTitle \{ font-size: 1\.125rem; line-height: 1\.625rem; \}/);
+  assert.match(v4, /:global\(\[data-v4-text-scale\]\) \.shRow > \.shTitle(, \.menu \.shRow > \.shTitle)? \{ font-size: 1\.125rem; line-height: 1\.625rem; \}/);
   // Day heads beside the rem lines (캘린더 아래 '8 화', 지난 날·다가오는 날).
   assert.equal(px(/font-size:\s*([^;]+);/.exec(rule(v4, '.dn {'))?.[1] ?? ''), 22);
   assert.equal(px(/font-size:\s*([^;]+);/.exec(rule(v4, '.wd {'))?.[1] ?? ''), 16);

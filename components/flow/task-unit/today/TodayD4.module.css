@@ -32,17 +32,17 @@
 .sheetHead { flex: none; padding: 0 16px; background: inherit; border-radius: inherit; }
 .sheetBody { overflow: auto; padding: 4px 8px 16px; }
 .item, .dayList > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 8px 8px; border-radius: 8px;
-  background: none; text-align: start; font-size: 16px; color: var(--v4-ink); }
+  background: none; text-align: start; font-size: 1rem; color: var(--v4-ink); }
 .item > span:first-child, .dayList > button > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .item:disabled, .dayList > button:disabled { color: var(--v4-ink-off); }
 .item:active, .dayList > button:active { background: var(--v4-press); }
-.meta { flex: none; font-size: 13px; color: var(--v4-ink3); }
+.meta { flex: none; font-size: .8125rem; color: var(--v4-ink3); }
 .divider { height: 1px; margin: 6px 8px; background: var(--v4-line); }
-.sub { margin: 2px 8px 8px; font-size: 13px; line-height: 1.5; color: var(--v4-ink2); }
-.back { min-height: 44px; padding: 0 8px; background: none; font-size: 13px; color: var(--v4-accd); }
-.error { margin: 8px; font-size: 13px; color: var(--v4-red); }
+.sub { margin: 2px 8px 8px; font-size: .8125rem; line-height: 1.5; color: var(--v4-ink2); }
+.back { min-height: 44px; padding: 0 8px; background: none; font-size: .8125rem; color: var(--v4-accd); }
+.error { margin: 8px; font-size: .8125rem; color: var(--v4-red); }
 .checks { display: flex; flex-direction: column; }
-.check { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 8px; background: none; text-align: start; color: var(--v4-ink); font-size: 16px; }
+.check { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px 8px; background: none; text-align: start; color: var(--v4-ink); font-size: 1rem; }
 .box { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 8px; border: 1.5px solid var(--v4-cbb); font-size: 13px; font-weight: 700; }
 .check[aria-checked="true"] .box, .ocheck[aria-checked="true"] .box { background: var(--v4-acc); border-color: transparent; color: var(--v4-onacc); }
 .checkTitle { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -50,11 +50,11 @@
 /* ---------- 날짜 고르기 ---------- */
 .cal { padding: 4px 4px 8px; }
 .calHead { display: flex; align-items: center; gap: 4px; padding: 0 4px 8px; }
-.calHead b { flex: 1; font-size: 16px; }
+.calHead b { flex: 1; font-size: 1rem; }
 .calHead button { width: 44px; height: 44px; background: none; font-size: 18px; color: var(--v4-ink2); }
 .calGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
-.calWd { text-align: center; font-size: 12px; color: var(--v4-ink3); padding: 4px 0; }
-.calGrid > button { min-height: 44px; border-radius: 8px; background: none; font-size: 16px; color: var(--v4-ink); }
+.calWd { text-align: center; font-size: .75rem; color: var(--v4-ink3); padding: 4px 0; }
+.calGrid > button { min-height: 44px; border-radius: 8px; background: none; font-size: 1rem; color: var(--v4-ink); }
 .calGrid > button[aria-current="date"] { font-weight: 700; color: var(--v4-acc); }
 .calGrid > button[aria-pressed="true"] { background: var(--v4-accbg); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
 
@@ -93,7 +93,7 @@
 .dotOld { background: var(--v4-late); }
 .add.add { min-height: 44px; border-radius: 12px; white-space: nowrap; }
 .aimX { flex: none; width: 44px; min-height: 44px; padding: 0; background: none; color: var(--v4-ink3); font-size: 13px; }
-.menuBtn.menuBtn { min-height: 44px; padding: 0 4px 0 8px; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }
+.menuBtn.menuBtn { min-height: 44px; padding: 0 4px 0 8px; font-size: .8125rem; color: var(--v4-ink2); white-space: nowrap; }
 /* 오늘 화면 정리 2 — D6b + next14 #9 (phone 오늘): date + arrows keep priority width so [목록 | 시간표] wraps
    to row 2 at 150% font instead of truncating '12월 1일 (화)' into '12월 …', while staying 1 line at 100%. */
 .todayNav:not([hidden]) { display: flex; align-items: center; gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0; }
@@ -105,7 +105,7 @@
 
 /* ---------- bottom nav (phone): 오늘 · 캘린더 · 폴더 · 찾기 · 설정 ---------- */
 .nav > button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 54px; padding: 4px 0;
-  background: none; font-size: 12px; color: var(--v4-ink2); }
+  background: none; font-size: .75rem; color: var(--v4-ink2); white-space: nowrap; }
 .nav > button > svg { width: 22px; height: 22px; }
 
 /* ---------- today fills the first screen; the tomorrow bar sits at its bottom ---------- */
@@ -128,9 +128,9 @@
 
 /* Phone: the whole top row fits 390px (오늘 · date · ✓ · + 할 일 · 보기·되돌리기); it wraps only with big text. */
 :global([data-v4-layout="phone"]) .top > div:first-child { gap: 4px; }
-:global([data-v4-layout="phone"]) .title.title { font-size: 22px; }
+:global([data-v4-layout="phone"]) .title.title { font-size: 1.375rem; }
 :global([data-v4-layout="phone"]) .add.add { margin-inline-start: 2px; padding: 0 12px; }
-:global([data-v4-layout="phone"]) .menuBtn.menuBtn { padding: 0 0 0 8px; font-size: 13px; }
+:global([data-v4-layout="phone"]) .menuBtn.menuBtn { padding: 0 0 0 8px; font-size: .8125rem; }
 
 /* ---------- review 11/23 ---------- */
 /* A folder subtitle is a button with a small ▾ (its menu holds N건 옮기기 and 폴더 열기). */

@@ -64,14 +64,14 @@
 /* ---------- top (V10-1 full, V10-2 compact while scrolled) ---------- */
 .top { flex: none; padding: env(safe-area-inset-top) 12px 0 16px; background: var(--v4-bg); position: relative; z-index: 4; }
 .r1 { display: flex; align-items: center; gap: 8px; min-height: 52px; }
-.title { font-size: 26px; font-weight: 700; letter-spacing: -.03em; padding: 0; min-height: 44px; color: var(--v4-ink); }
-.mon { font-size: 16px; font-weight: 600; color: var(--v4-ink2); margin-inline-start: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title { font-size: 1.625rem; font-weight: 700; letter-spacing: -.03em; padding: 0; min-height: 44px; color: var(--v4-ink); }
+.mon { font-size: 1rem; font-weight: 600; color: var(--v4-ink2); margin-inline-start: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt { margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
-.rt > button { min-height: 44px; padding: 0 8px; font-size: 13px; color: var(--v4-ink2); }
+.rt > button { min-height: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
 .rt > button:disabled { opacity: .45; }
 /* Save status: a small grey ✓ when saved; words only while saving, failed or offline. */
 .save { display: flex; align-items: center; }
-.save > button { min-height: 44px; min-width: 44px; padding: 0 4px; font-size: 13px; color: var(--v4-ink3); display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.save > button { min-height: 44px; min-width: 44px; padding: 0 4px; font-size: .8125rem; color: var(--v4-ink3); display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .save > button > span { display: inline; }
 .save > button[data-tu-status="saved"] > span:not([aria-hidden]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .save > button[data-tu-status="saved"] > span[aria-hidden] { font-size: 16px; }
@@ -80,18 +80,18 @@
 .save button[data-tu-status="saving"] { color: var(--v4-ink2); }
 .r2 { display: flex; align-items: center; min-height: 44px; padding-block-end: 0; }
 .odb { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px; border-block: 8px solid transparent; border-radius: 20px; background: var(--v4-accbg); background-clip: padding-box;
-  color: var(--v4-accd); font-size: 13px; font-weight: 600; white-space: nowrap; }
+  color: var(--v4-accd); font-size: .8125rem; font-weight: 600; white-space: nowrap; }
 .r1 > .odb { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .odb b { font-weight: 700; }
 .odb[aria-expanded="true"] { background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .cmp { border-block-end: 1px solid var(--v4-line); }
 .cmp .r1 { min-height: 44px; }
-.cmp .title { font-size: 18px; min-height: 44px; }
-.cmp .mon { font-size: 13px; }
-.cmp .rt > button { font-size: 13px; }
-.cmp .odb { min-height: 44px; border-block: 10px solid transparent; border-radius: 20px; background-clip: padding-box; font-size: 12px; padding: 0 8px; margin-inline-start: 8px; }
-.back { min-height: 44px; padding: 0 4px 0 0; font-size: 16px; color: var(--v4-ink2); flex: none; }
-.noDateTitle { font-size: 22px; line-height: 30px; min-height: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cmp .title { font-size: 1.125rem; min-height: 44px; }
+.cmp .mon { font-size: .8125rem; }
+.cmp .rt > button { font-size: .8125rem; }
+.cmp .odb { min-height: 44px; border-block: 10px solid transparent; border-radius: 20px; background-clip: padding-box; font-size: .75rem; padding: 0 8px; margin-inline-start: 8px; }
+.back { min-height: 44px; padding: 0 4px 0 0; font-size: 1rem; color: var(--v4-ink2); flex: none; }
+.noDateTitle { font-size: 1.375rem; line-height: 1.875rem; min-height: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pastTitle2 { display: flex; align-items: baseline; gap: 8px; padding: 0 0 12px; }
 .pastTitle2 h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
 .pastTitle2 span { font-size: 13px; color: var(--v4-ink2); }
@@ -166,12 +166,12 @@
 .section :global(section[data-tu-folder]) { margin: 6px var(--v4-box-m) 8px; padding: 2px 8px 8px 0; border: 0; border-radius: var(--v4-box-r); background: var(--v4-tint); }
 .section :global(section[data-tu-folder] [data-tu-place]) > div { padding-inline: 0 2px; }
 .section :global(section[data-tu-folder] [data-tu-folder-target]) { min-height: 44px; padding-inline: 16px 0; flex-wrap: nowrap; }
-.section :global(section[data-tu-folder] h3) { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
+.section :global(section[data-tu-folder] h3) { display: flex; align-items: center; gap: 12px; margin: 0; font-size: .8125rem; font-weight: 700; color: var(--v4-accd); }
 .section :global(section[data-tu-folder] h3)::before { content: ""; width: 22px; height: 19px; flex: none; background: var(--v4-accd);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z' fill='black' fill-opacity='.25' stroke='black' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E") center / 19px no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z' fill='black' fill-opacity='.25' stroke='black' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E") center / 19px no-repeat; }
-.section :global(section[data-tu-folder] [data-tu-folder-target] button) { min-height: 44px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); padding: 0 8px; background: none; border: 0; }
-.section :global(section[data-tu-folder] [data-tu-folder-target] small) { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.section :global(section[data-tu-folder] [data-tu-folder-target] button) { min-height: 44px; font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); padding: 0 8px; background: none; border: 0; }
+.section :global(section[data-tu-folder] [data-tu-folder-target] small) { font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); }
 
 /* this week / this month: one folded row above today (V10-1), opened in place (V10-4) */
 .perq { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 2 * var(--v4-box-m)); min-height: 42px; margin: 2px var(--v4-box-m) 4px;
@@ -208,10 +208,10 @@
 .root div:has(> .menu) { background: var(--v4-scrim); }
 .root .menu .qd > button:not([aria-pressed="true"]), .root .menu .tiles > button:not([aria-pressed="true"]), .root .menu .ti { background: var(--v4-sheetfield); }
 .menuTop { padding: 0 16px; background: inherit; border-radius: inherit; position: sticky; top: 0; z-index: 2; }
-.menuMeta { padding: 0 16px 12px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); }
-.qlabel { padding: 0 16px 8px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.menuMeta { padding: 0 16px 12px; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); }
+.qlabel { padding: 0 16px 8px; font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); }
 .qd { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 8px; padding: 0 16px 12px; }
-.root .qd > button { min-height: 44px; border-radius: 999px; background: var(--v4-field); font-size: 13px; font-weight: 600; color: var(--v4-ink); padding: 4px 6px; white-space: normal; word-break: keep-all; }
+.root .qd > button { min-height: 44px; border-radius: 999px; background: var(--v4-field); font-size: .8125rem; font-weight: 600; color: var(--v4-ink); padding: 4px 6px; white-space: normal; word-break: keep-all; }
 /* Parts rules v1.3 (4-2): a chosen chip is a light fill + 1.5px outline + ✓, never a filled button. */
 .root .qd > button[aria-pressed="true"], .root .dbar > button[aria-pressed="true"], .root .dscroll > button[aria-pressed="true"], .root .qp > button[aria-pressed="true"] {
   background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
@@ -226,17 +226,17 @@
 .ico svg, .ti svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .f { fill: currentColor; opacity: .2; stroke: none; }
 .half { fill: currentColor; opacity: .45; stroke: none; }
-.tlb { font-size: 12px; line-height: 16px; font-weight: 600; word-break: keep-all; }
+.tlb { font-size: .75rem; line-height: 1rem; font-weight: 600; word-break: keep-all; }
 .root .moreRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px;
-  color: var(--v4-accd); font-size: 16px; font-weight: 600; text-align: start; }
+  color: var(--v4-accd); font-size: 1rem; font-weight: 600; text-align: start; }
 .moreRow .sub { font-weight: 400; }
-.sub { margin-inline-start: auto; font-size: 13px; color: var(--v4-ink3); }
+.sub { margin-inline-start: auto; font-size: .8125rem; color: var(--v4-ink3); }
 .menuBack { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px 16px; }
-.root .menuBack > button { min-height: 44px; padding: 0 2px; font-size: 16px; color: var(--v4-ink2); }
-.menuBack b { font-size: 18px; margin-inline-start: 6px; color: var(--v4-ink); }
-.menuBack span { margin-inline-start: auto; min-width: 0; max-width: 45%; font-size: 13px; color: var(--v4-ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.root .menuBack > button { min-height: 44px; padding: 0 2px; font-size: 1rem; color: var(--v4-ink2); }
+.menuBack b { font-size: 1.125rem; margin-inline-start: 6px; color: var(--v4-ink); }
+.menuBack span { margin-inline-start: auto; min-width: 0; max-width: 45%; font-size: .8125rem; color: var(--v4-ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ls { padding: 2px 0; }
-.root .ls > button, .root .ls > a { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 16px;
+.root .ls > button, .root .ls > a { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 1rem;
   color: var(--v4-ink); text-align: start; text-decoration: none; border-radius: 0; }
 .ls > button:disabled { opacity: .45; }
 .ti { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--v4-field); display: grid; place-items: center; color: var(--v4-ink2); }
@@ -447,54 +447,54 @@
 /* 오늘 화면 정리 2 — D5: a repeat row lifts on a long press too, so its title shows no cursor or selection under the finger. */
 .root :global([data-tu-repeat] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* ⋯ level 1: 자세히 and 오늘은 여기까지, 이어 하기 rows */
-.root .detailRow { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 16px; font-weight: 400; color: var(--v4-ink); text-align: start; }
+.root .detailRow { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 1rem; font-weight: 400; color: var(--v4-ink); text-align: start; }
 .root .detailRow .sub { font-weight: 400; }
 /* 오늘의 "↪ … 40%까지 · 이어서 →" trace */
 .cont { margin: 0 6px 4px; }
-.contRow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; font-size: 16px; color: var(--v4-ink3); }
+.contRow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; font-size: 1rem; color: var(--v4-ink3); }
 .contMark { width: 22px; flex: none; text-align: center; color: var(--v4-flow-ink); font-weight: 700; }
 .contT { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.contP { flex: none; font-size: 13px; color: var(--v4-ink2); }
-.root .contRow > button { flex: none; min-height: 44px; padding: 0 4px; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
+.contP { flex: none; font-size: .8125rem; color: var(--v4-ink2); }
+.root .contRow > button { flex: none; min-height: 44px; padding: 0 4px; font-size: .8125rem; font-weight: 700; color: var(--v4-accd); }
 /* 자세히 보기 (V11-2b): a page over the list; the tab bar stays. */
 .detail { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--v4-bg); }
 .dhead { position: relative; flex: none; display: flex; align-items: center; min-height: 48px; padding: env(safe-area-inset-top) 8px 0 12px; border-block-end: 1px solid var(--v4-line); }
-.root .dback { min-height: 44px; padding: 0 8px; font-size: 16px; color: var(--v4-ink2); }
+.root .dback { min-height: 44px; padding: 0 8px; font-size: 1rem; color: var(--v4-ink2); }
 .root .dmenu { margin-inline-start: auto; min-width: 44px; min-height: 44px; font-size: 18px; letter-spacing: 1px; color: var(--v4-ink); }
 .dpop { position: absolute; top: 46px; right: 8px; z-index: 7; min-width: 180px; padding: 4px 0; border-radius: 12px; background: var(--v4-sheet, var(--v4-bg));
   box-shadow: 0 8px 24px rgb(0 0 0 / 14%), 0 0 0 1px rgb(0 0 0 / 5%); }
-.root .dpop > button { display: block; width: 100%; min-height: 46px; padding: 0 16px; text-align: start; font-size: 16px; color: var(--v4-ink); }
+.root .dpop > button { display: block; width: 100%; min-height: 46px; padding: 0 16px; text-align: start; font-size: 1rem; color: var(--v4-ink); }
 .root .dpop > .dred { color: var(--v4-red); }
 .dbody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 8px 0 112px; }
 .dtitle { padding: 0 8px; }
-.dtitle :global([data-tu-line] textarea) { font-size: 18px; font-weight: 700; line-height: 28px; padding-block: 8px; }
+.dtitle :global([data-tu-line] textarea) { font-size: 1.125rem; font-weight: 700; line-height: 1.75rem; padding-block: 8px; }
 .dtitle :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .dsec { margin: 8px 6px 0; padding: 4px 4px; border-radius: var(--v4-box-r); background: var(--v4-field); }
-.root .drow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 0 8px; font-size: 16px; color: var(--v4-ink); text-align: start; background: none; }
+.root .drow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 0 8px; font-size: 1rem; color: var(--v4-ink); text-align: start; background: none; }
 .root .drow:disabled { opacity: 1; color: var(--v4-ink); }
-.dl { width: 84px; flex: none; font-size: 13px; color: var(--v4-ink2); }
+.dl { width: 84px; flex: none; font-size: .8125rem; color: var(--v4-ink2); }
 .dval { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dmute { color: var(--v4-ink3); }
 .dslider { display: block; width: calc(100% - 20px); margin: 0 10px 6px; accent-color: var(--v4-acc); }
 .qp { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 8px; padding: 2px 8px 8px; }
-.root .qp > button { min-height: 44px; border-radius: 8px; background: var(--v4-bg); font-size: 13px; font-weight: 700; color: var(--v4-ink); }
+.root .qp > button { min-height: 44px; border-radius: 8px; background: var(--v4-bg); font-size: .8125rem; font-weight: 700; color: var(--v4-ink); }
 .root .dtg { position: relative; width: 44px; height: 44px; min-height: 44px; margin-inline-start: auto; border-block: 9px solid transparent; border-radius: 22px; background: var(--v4-cbb); background-clip: padding-box; box-sizing: border-box; }
 .root .dtg[aria-checked="true"] { background: var(--v4-acc); }
 .dtg > i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
 .dtg[aria-checked="true"] > i { background: var(--v4-onacc); }
 .dtg[aria-checked="true"] > i { left: 21px; }
 .dmemo { padding: 0 8px 8px; }
-.dmemo :global(textarea) { width: 100%; margin: 0; padding: 8px 12px; border: 0; border-radius: 8px; background: var(--v4-bg); color: var(--v4-ink); font-size: 16px; line-height: 1.55; }
+.dmemo :global(textarea) { width: 100%; margin: 0; padding: 8px 12px; border: 0; border-radius: 8px; background: var(--v4-bg); color: var(--v4-ink); font-size: 1rem; line-height: 1.55; }
 .root .dmemo :global(textarea:focus),
 .root .dmemo :global(textarea:focus-visible) { outline: none !important; outline-offset: 0 !important; background: var(--v4-tint); }
 .root[data-v4-kb-focus] .dmemo :global(textarea:focus-visible) { box-shadow: inset 0 0 0 2px var(--v4-focus); }
 .dsub { padding: 0 0 4px; }
-.dnone, .derr { padding: 16px; font-size: 13px; color: var(--v4-ink2); }
+.dnone, .derr { padding: 16px; font-size: .8125rem; color: var(--v4-ink2); }
 .duncheck { justify-content: space-between; }
-.duncheckBtn { flex: none; min-height: 44px; padding: 8px 12px; border-radius: 8px; background: var(--v4-bg); color: var(--v4-accd); font-size: 13px; font-weight: 700; white-space: nowrap; }
+.duncheckBtn { flex: none; min-height: 44px; padding: 8px 12px; border-radius: 8px; background: var(--v4-bg); color: var(--v4-accd); font-size: .8125rem; font-weight: 700; white-space: nowrap; }
 .root .duncheck:disabled .duncheckBtn, .root .duncheckBtn:disabled { opacity: .45; cursor: default; }
-.dscope { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 8px; background: var(--v4-accbg); color: var(--v4-accd); font-size: 12px; font-weight: 700; white-space: nowrap; }
-.dtitleInput { flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--v4-ink); font: inherit; font-size: 18px; font-weight: 700; }
+.dscope { flex: none; display: inline-flex; align-items: center; height: 1.375rem; padding: 0 8px; border-radius: 8px; background: var(--v4-accbg); color: var(--v4-accd); font-size: .75rem; font-weight: 700; white-space: nowrap; }
+.dtitleInput { flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--v4-ink); font: inherit; font-size: 1.125rem; font-weight: 700; }
 .root .dtitleInput:focus,
 .root .dtitleInput:focus-visible { outline: none !important; outline-offset: 0 !important; background: var(--v4-tint); }
 .root[data-v4-kb-focus] .dtitleInput:focus-visible { box-shadow: inset 0 0 0 2px var(--v4-focus); }
@@ -508,37 +508,37 @@
 .root .dcheck:disabled { opacity: .45; cursor: default; }
 .dcheck[data-milestone-mark] > span { border: 0; color: var(--v4-flow); font-size: 16px; }
 .root .dtitleDone { text-decoration: line-through; color: var(--v4-ink3); }
-.dstatus { flex: none; font-size: 13px; color: var(--v4-ink3); white-space: nowrap; }
-.root .dkind { flex: none; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }
+.dstatus { flex: none; font-size: .8125rem; color: var(--v4-ink3); white-space: nowrap; }
+.root .dkind { flex: none; min-height: 44px; padding: 0 4px; font-size: .8125rem; color: var(--v4-ink2); white-space: nowrap; }
 .root .dkind:disabled { opacity: .45; cursor: default; }
 .drowDisabled { opacity: .65; cursor: default; }
 .dangerRow { display: flex; gap: 8px; margin: 12px 6px 0; }
-.root .btnDanger { flex: 1; min-height: 44px; padding: 0 16px; border: 1px solid var(--v4-line); border-radius: 8px; background: var(--v4-bg); color: var(--v4-red); font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.root .btnDanger { flex: 1; min-height: 44px; padding: 0 16px; border: 1px solid var(--v4-line); border-radius: 8px; background: var(--v4-bg); color: var(--v4-red); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
 .root .btnDanger:disabled { opacity: .45; cursor: default; }
 
 /* 이어 하기 sheet (V11-3): the shared date picker with the v4 look. */
 .root .contSheet { background: var(--v4-sheet); color: var(--v4-ink); }
-.root .contSheet h2 { font-size: 18px; font-weight: 700; }
-.root .contSheet > p { margin: 4px 0 12px; font-size: 13px; color: var(--v4-ink2); }
+.root .contSheet h2 { font-size: 1.125rem; font-weight: 700; }
+.root .contSheet > p { margin: 4px 0 12px; font-size: .8125rem; color: var(--v4-ink2); }
 .root .contSheet section[role="group"] > div:first-child > button { white-space: nowrap; word-break: keep-all; color: var(--v4-ink); }
 .root .contSheet section[role="group"] > div:first-child > button small { display: block; color: var(--v4-ink2); }
 .root .contSheet section[role="group"] > div:not(:first-child) > button { min-height: 44px; margin: 8px 6px 0 0; padding: 0 16px; border-radius: 8px;
-  background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 13px; }
+  background: var(--v4-sheetfield); color: var(--v4-ink); font-size: .8125rem; }
 /* 정리 v1: 내일 · 모레 · 다음 주 월 · 날짜 고르기, two by two. */
 .root .contDays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .root .contDays > button { min-height: 52px; padding: 4px 8px; border-radius: 12px; background: var(--v4-sheetfield); color: var(--v4-ink);
-  font-size: 16px; font-weight: 700; word-break: keep-all; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.root .contDays > button small { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+  font-size: 1rem; font-weight: 700; word-break: keep-all; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.root .contDays > button small { font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); }
 /* 자세히: the title line's own ⋯ (the header has one) and the empty 하위 할 일 line's ⋯ are not shown. */
 .dtitle :global([data-tu-handle]), .dsub :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }
 /* 장소 · 비용 · 준비물 · 걸리는 시간 (own_values) */
 .root .dedit { cursor: text; }
-.dedit input { flex: 1; min-width: 0; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 16px; }
+.dedit input { flex: 1; min-width: 0; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 1rem; }
 .root .dedit input:focus,
 .root .dedit input:focus-visible { outline: none !important; outline-offset: 0 !important; }
 .root[data-v4-kb-focus] .dedit input:focus-visible { box-shadow: inset 0 0 0 2px var(--v4-focus); }
 .addf { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 8px 0; }
-.root .addf > button { min-height: 44px; padding: 0 16px; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box; color: var(--v4-accd); font-size: 13px; font-weight: 600; }
+.root .addf > button { min-height: 44px; padding: 0 16px; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box; color: var(--v4-accd); font-size: .8125rem; font-weight: 600; }
 
 /* ---------- wide screens (V10-8 ~ V10-11; the grid is in TuToday.module.css under [data-v4-layout]) ---------- */
 /* Right column: [달력 | 자세히] on top; 자세히 swaps in for the calendar (tablet and PC alike, no close button). */
@@ -557,7 +557,7 @@
 .root .pop { position: fixed; margin: 0; padding: 8px 0 8px; border-radius: 12px; overflow-y: auto; overscroll-behavior: contain;
   box-shadow: 0 12px 32px rgb(0 0 0 / 16%), 0 0 0 1px rgb(0 0 0 / 6%); }
 /* PC: + 할 일 at the right end of the top bar (the round + button is not shown there). */
-.root .rt > .addbtn { margin-inline-start: 6px; min-height: 44px; padding: 0 16px; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-acc); background-clip: padding-box; color: var(--v4-onacc); font-size: 13px; font-weight: 700; }
+.root .rt > .addbtn { margin-inline-start: 6px; min-height: 44px; padding: 0 16px; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-acc); background-clip: padding-box; color: var(--v4-onacc); font-size: .8125rem; font-weight: 700; }
 /* Tablet: the + button stays over the list column, not the right column. */
 .root :global([data-v4-layout="tablet"]):has(:global([data-v4-side])) .fab { right: calc((100vw - 82px) / 2 + 20px); }
 /* A day picked on the calendar with nothing in it (V10-11). */
@@ -573,7 +573,7 @@
 .root .tmpd > button { background: var(--v4-accbg); }
 
 /* ---------- v11 priority 4: folder tab (V11-5 / V11-6) ---------- */
-.root .rt > .addbtn2 { min-height: 44px; padding: 0 12px; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-accbg); background-clip: padding-box; color: var(--v4-accd); font-size: 13px; font-weight: 700; }
+.root .rt > .addbtn2 { min-height: 44px; padding: 0 12px; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-accbg); background-clip: padding-box; color: var(--v4-accd); font-size: .8125rem; font-weight: 700; }
 .root .fcard { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 16px 16px; border: 0; border-radius: var(--v4-box-r); background: var(--v4-field); text-align: start; }
 .fn { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 16px; }
 .fn strong { font-weight: 700; overflow-wrap: anywhere; }
@@ -590,7 +590,7 @@
 .root .fpage { padding: 0 0 112px; background: var(--v4-bg); }
 .fph { padding: 0 12px 8px 16px; }
 .fpr1 { display: flex; align-items: center; min-height: 44px; }
-.root .fmenu { margin-inline-start: auto; min-height: 44px; padding: 0 8px; font-size: 13px; color: var(--v4-ink2); }
+.root .fmenu { margin-inline-start: auto; min-height: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
 .fpt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .fpt h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .fpmemo { margin: 4px 0 0; font-size: 13px; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -602,8 +602,8 @@
 
 /* Browser-pass fixes (tablet/PC, folder page) */
 .root .menu { word-break: keep-all; }
-.root .pop .qd > button { white-space: normal; word-break: keep-all; font-size: 13px; padding-inline: 4px; }
-.root .rt > .fmenu { min-height: 44px; padding: 0 8px; font-size: 13px; color: var(--v4-ink2); }
+.root .pop .qd > button { white-space: normal; word-break: keep-all; font-size: .8125rem; padding-inline: 4px; }
+.root .rt > .fmenu { min-height: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
 .root .fph { padding-top: 4px; }
 /* 자세히 in the right column: its ⋯ sits on the [달력 | 자세히] row instead of a row of its own. */
 .root .dpane .dhead { position: absolute; top: -46px; right: 6px; z-index: 2; min-height: 44px; padding: 0; background: none; }
@@ -698,7 +698,7 @@
 /* ---------- D (4th round, 11/23): a folder is a quiet subtitle, not a tinted box ---------- */
 .section :global(section[data-tu-folder]) { margin: 12px 4px 2px 0; padding: 0; border-radius: 0; background: none; }
 .section :global(section[data-tu-folder] [data-tu-folder-target]) { min-height: 44px; padding-inline: 8px 0; }
-.section :global(section[data-tu-folder] h3) { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.section :global(section[data-tu-folder] h3) { font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); }
 .section :global(section[data-tu-folder] h3)::before { width: 16px; height: 14px; background: var(--v4-ink3); }
 /* D: repeats on the calendars are faint (a dot, or muted >= 4.5:1 title on a wide calendar). */
 .root :global([data-v4-dots] i[data-v4-repeat-dot]) { background: var(--v4-flow); opacity: .35; }
@@ -957,8 +957,9 @@
 .shRow > :not(.shTitle):not(.shX) { flex: none; align-self: center; }
 .shRow > .shTitle { flex: 1; min-width: 0; margin: 0; padding-block-start: 8px; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--v4-ink, #141417);
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-/* 폰 글자 크기 1b (12/8): a sheet whose words follow the phone's text size (data-v4-text-scale) has its title follow too. */
-:global([data-v4-text-scale]) .shRow > .shTitle { font-size: 1.125rem; line-height: 1.625rem; }
+/* 폰 글자 크기 1b (12/8): a sheet whose words follow the phone's text size (data-v4-text-scale) has its title follow too; 2단계: so do
+   the ⋯ menu and the other sheets drawn with .menu, whose rows (.ls, .qd, .tlb, .menuMeta) are rem. */
+:global([data-v4-text-scale]) .shRow > .shTitle, .menu .shRow > .shTitle { font-size: 1.125rem; line-height: 1.625rem; }
 .shRow > .shX, .root .menuBack > .shX { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;
   font: inherit; font-size: 18px; line-height: 1; color: var(--v4-ink2, #5b5c66); cursor: pointer; }
 .shRow > .shX:hover { background: var(--v4-press, #f0f0f2); }
@@ -973,10 +974,10 @@
 
 /* ---- today v5 (묶음 4, phone): top bar 오늘 · ◷ 밀린 일 N · ⋯, one date head, + round button, 하는 중 section, day screen ---- */
 .top5 .r1 { min-height: 52px; gap: 4px; flex-wrap: wrap; }
-.top5 .title { font-size: 22px; line-height: 30px; letter-spacing: 0; margin-inline-end: 4px; }
+.top5 .title { font-size: 1.375rem; line-height: 1.875rem; letter-spacing: 0; margin-inline-end: 4px; }
 .top5 .back { font-weight: 600; color: var(--v4-ink); }
 .root .lateChip { display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 44px; padding: 0 8px; border: 0; border-block: 8px solid transparent; border-radius: 999px;
-  background: var(--v4-latebg); background-clip: padding-box; color: var(--v4-late); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  background: var(--v4-latebg); background-clip: padding-box; color: var(--v4-late); font: inherit; font-size: .8125rem; font-weight: 600; white-space: nowrap; }
 .lateChip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 .root .lateChip[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--v4-late); }
 .root .more { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;
