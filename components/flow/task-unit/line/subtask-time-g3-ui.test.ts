@@ -22,4 +22,8 @@ test('G3 도구판 E102·E113: the 하위 날짜 panel’s 시간 and 날짜 정
   // The 시간 sheet reads the 하위's own time and the free times of its day.
   assert.ok(src.includes("const timeDay = k.k === 'sub' ? subTimeDay(store, savedRow(), k.parent, today) : p.do_unit === 'day' && p.do_date ? p.do_date : today;"));
   assert.ok(src.includes('onToday={timeDay === today}') && src.includes('free={{ store, day: timeDay, today,'));
+  // The edit closes even when the tap was on the board (시간's 정하기, the sheet's 확인): the focused button inside the line
+  // is blurred, so the line's own onBlur ends the edit (3118 check: the board stayed open with the focus on the page).
+  assert.ok(src.includes('const at = document.activeElement;')
+    && src.includes('(at instanceof HTMLElement && at !== el && ctx.shell.current?.contains(at) ? at : el).blur();'));
 });

@@ -487,7 +487,10 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     keys.commitComposition(el);
     const text = el.value;
     if (!store.getTask(id) && !text.trim()) { snack({ text: '먼저 할 일을 써 주세요' }); ctx.restoreFocus(); return; }
-    el.blur();
+    // The tap may have been on the board (시간's 정하기, the sheet's 확인 or day): blur what holds the focus in the line, so
+    // the line's onBlur ends the edit as the field's own blur does (the board would stay open once that button is gone).
+    const at = document.activeElement;
+    (at instanceof HTMLElement && at !== el && ctx.shell.current?.contains(at) ? at : el).blur();
     let tries = 0;
     const apply = () => {
       const now = store.getTask(id);
