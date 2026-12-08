@@ -43,7 +43,7 @@ export function NotificationSettings({store,owner,day,rows,overdue,close,open,pu
   const toggle=(key:'morning'|'timed'|'evening'|'quiet',label:string)=><label><input type="checkbox" checked={prefs[key]} onChange={e=>change(key,e.target.checked)}/>{label}</label>;
   const clock=(key:'morningTime'|'eveningTime'|'quietFrom'|'quietTo',label:string,accessible=label)=><label>{label}<input type="time" aria-label={accessible} required value={prefs[key]} onChange={e=>change(key,e.target.value)}/></label>;
   const leadChoices=[5,10,30,60];
-  return <div className={styles.overlay} data-v4-scrim={v4?'':undefined} onClick={v4?close:undefined}><form ref={box} role="dialog" aria-modal="true" aria-label="알림" className={styles.sheet} data-v4-sheet={v4?'form':undefined} onClick={e=>e.stopPropagation()} onSubmit={save}>
+  return <div className={styles.overlay} data-v4-scrim={v4?'':undefined} onClick={v4?close:undefined}><form ref={box} role="dialog" aria-modal="true" aria-label="알림" data-v4-text-scale="" className={styles.sheet} data-v4-sheet={v4?'form':undefined} onClick={e=>e.stopPropagation()} onSubmit={save}>
     {v4?<SheetHead title="알림" close={close}/>:<h2>알림</h2>}
     {pushHere&&push?<AlarmSettings store={store} owner={owner} call={push}/>:<>
       <p data-tu-notify-device="">{NOTIFY_DEVICE_LATER}</p>

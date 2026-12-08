@@ -915,7 +915,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           for(const el of elements)if(el.getClientRects().length)el.animate([{backgroundColor:'var(--flowme-border)'},{backgroundColor:'transparent'}],1100);
         });
       }}/>}
-    {settings && <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={()=>setSettings(false)}><SheetSection close={()=>setSettings(false)} escape={false} className={styles.sheet} role="dialog" aria-modal="true" aria-label="설정" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>
+    {settings && <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={()=>setSettings(false)}><SheetSection close={()=>setSettings(false)} escape={false} className={styles.sheet} role="dialog" aria-modal="true" aria-label="설정" data-v4-text-scale="" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>
       {preview?<SheetHead title="설정" close={()=>setSettings(false)}/>:<h2>설정</h2>}{preview && !store.readOnly && <button type="button" onClick={()=>{setSettings(false);actions.beginSelect();}}>여러 줄 고르기</button>}
       <div id="tu-migration-settings"/>
       <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>

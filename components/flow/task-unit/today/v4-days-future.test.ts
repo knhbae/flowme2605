@@ -278,9 +278,10 @@ test('게이트 및 44px 터치 영역: 비미리보기 경로 분리, v4Part �
     assert.match(block, /min-height:\s*(44|48)px/, sel + ' keeps >= 44px touch target');
   }
   const spacerBlock = css.slice(css.indexOf('.root .todaySpacer'), css.indexOf('}', css.indexOf('.root .todaySpacer')));
-  assert.match(spacerBlock, /height:\s*32px/);
-  assert.match(spacerBlock, /min-height:\s*32px/);
-  assert.match(spacerBlock, /max-height:\s*32px/);
+  // 32px at 100%: the title line + 10px, so the write line that takes its place fits a bigger phone text size (1단계).
+  assert.match(spacerBlock, /height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(spacerBlock, /min-height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(spacerBlock, /max-height:\s*calc\(1\.375rem \+ 10px\)/);
   const bucketWrapBlock = css.slice(css.indexOf('.bucketWrap {'), css.indexOf('}', css.indexOf('.bucketWrap {')));
   assert.match(bucketWrapBlock, /scroll-margin-top:\s*52px/, 'sim fix 2: scroll-margin-top = 44 + 8 = 52px');
 });
@@ -743,22 +744,22 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.match(rule('.phoneTop {'), /justify-content:\s*space-between/);
   assert.match(rule('.phoneTop5 {'), /height: auto; min-height: 48px; max-height: none/);
   assert.match(rule('.root .phoneDateHead {'), /background:\s*var\(--v4-pill\)/);
-  assert.match(rule('.lb {'), /font-size:\s*13px/); // parts rules v1.3: 14 → 13 (t4)
+  assert.match(rule('.lb {'), /font-size:\s*\.8125rem/); // parts rules v1.3: 14 → 13 (t4); 13px in rem since text-scale 1b
   assert.match(rule('.lb {'), /font-weight:\s*600/);
   assert.match(rule('.wkTitle {'), /font-size:\s*13px/);
   assert.match(rule('.wkTitle {'), /font-weight:\s*600/);
-  assert.match(rule('.rg {'), /font-size:\s*12px/);
+  assert.match(rule('.rg {'), /font-size:\s*\.75rem/);
   assert.match(rule('.wkRange {'), /font-size:\s*12px/);
-  assert.match(rule('.root .todaySpacer {'), /height:\s*32px/);
-  assert.match(rule('.root .todaySpacer {'), /min-height:\s*32px/);
-  assert.match(rule('.root .todaySpacer {'), /max-height:\s*32px/);
+  assert.match(rule('.root .todaySpacer {'), /height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(rule('.root .todaySpacer {'), /min-height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(rule('.root .todaySpacer {'), /max-height:\s*calc\(1\.375rem \+ 10px\)/);
   assert.match(rule('.todayDivider {'), /height:\s*1px/);
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /color:\s*var\(--v4-ink\)/);
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /padding-block:\s*8px/); // parts rules v1.3: 4px steps
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /min-height:\s*42px/);
 
   // next14c #4 (Gemini 6b): upcoming title uses primary text color, folder/time metadata above uses secondary muted color and 12px font.
-  assert.match(rule('.timeAbove {'), /font-size:\s*12px/);
+  assert.match(rule('.timeAbove {'), /font-size:\s*\.75rem/); // 12px at 100%
   assert.match(rule('.timeAbove {'), /color:\s*var\(--v4-ink2\)/);
   assert.match(rule('.root .timeAbove > button {'), /color:\s*var\(--v4-ink2\)/);
   assert.match(rule('.root .futureSection :global([data-tu-line] [data-v4-skipped] textarea) {'), /color:\s*var\(--v4-ink3\)/);

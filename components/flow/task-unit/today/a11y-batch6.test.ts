@@ -175,7 +175,7 @@ test('2. Hit targets outside timetable are at least 44px', () => {
     ['.qd > button', /\.root \.qd > button\s*\{[^}]*min-height:\s*44px;/],
     ['.dtg', /\.root \.dtg\s*\{[^}]*width:\s*44px;[^}]*height:\s*44px;/],
     ['.ttSeg > button', /\.root \.ttSeg > button\s*\{[^}]*min-height:\s*44px;/],
-    ['.futureSection handle', /\.root \.futureSection :global\(\[data-tu-line\] \[data-tu-handle\]\)\s*\{\s*min-height:\s*44px;/],
+    ['.futureSection handle', /\.root \.futureSection :global\(\[data-tu-line\] \[data-tu-handle\]\)\s*\{\s*min-height:\s*max\(44px,/],
   ];
   for (const [name, re] of checks) {
     assert.match(v4Css, re, `expected >= 44px hit target for ${name}`);
@@ -372,8 +372,9 @@ test('next14c #7: … 대비 >= 4.5:1 (라이트/다크 모든 바탕) 및 폰 �
   assert.match(timeBtnRule, /min-height:\s*44px/);
   assert.match(timeBtnRule, /padding:\s*14px 14px 14px 0/);
   assert.match(timeBtnRule, /margin:\s*-14px -14px -14px 0/);
-  assert.match(timeBtnRule, /font-size:\s*12px/);
-  assert.match(timeBtnRule, /line-height:\s*16px/);
+  // 폰 글자 크기 1단계: 12px/16px at 100%, in rem so they follow the phone's text size.
+  assert.match(timeBtnRule, /font-size:\s*\.75rem/);
+  assert.match(timeBtnRule, /line-height:\s*1rem/);
 
   const repCss = read('components/flow/task-unit/repeat/RepeatEdit.module.css');
   const repTimeRule = /\.timeBtn \{([^}]*)\}/.exec(repCss)?.[1] ?? '';
@@ -381,6 +382,7 @@ test('next14c #7: … 대비 >= 4.5:1 (라이트/다크 모든 바탕) 및 폰 �
   assert.match(repTimeRule, /min-height:\s*44px/);
   assert.match(repTimeRule, /padding:\s*14px 14px 14px 0/);
   assert.match(repTimeRule, /margin:\s*-14px -14px -14px 0/);
-  assert.match(repTimeRule, /font-size:\s*12px/);
-  assert.match(repTimeRule, /line-height:\s*16px/);
+  // 폰 글자 크기 1b: the repeat row's time follows the task row's (12px/16px at 100%).
+  assert.match(repTimeRule, /font-size:\s*\.75rem/);
+  assert.match(repTimeRule, /line-height:\s*1rem/);
 });

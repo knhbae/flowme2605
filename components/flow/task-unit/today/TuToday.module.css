@@ -11,7 +11,7 @@
 .viewport { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; padding: 0 8px 48px;
   scroll-padding-bottom: 60px; }
 .day { padding: 16px 4px; border-block-end: 1px solid var(--flowme-border); }
-.day h2, .sheet h2 { font-size: 18px; line-height: 1.5; font-weight: 600; }
+.day h2, .sheet h2 { font-size: 1.125rem; line-height: 1.5; font-weight: 600; }
 .day h2 { margin: 0 0 6px 8px; }
 .day h2[aria-current] { color: var(--flowme-action); }
 .folder { border-inline-start: 2px solid var(--flowme-border); margin: 4px 0 7px 10px; padding-inline-start: 4px; }

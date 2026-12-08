@@ -1,9 +1,9 @@
 /* 시각 알림 1단계 (12/7, 시안 alarm-mockup-v2 1·2·5장): 나 → 알림 for preview accounts. Lazy with NotificationSettings. */
 .box { display: grid; gap: 4px; }
 .row { display: flex; align-items: center; gap: 8px; min-height: 46px; }
-.name { flex: 1; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
+.name { flex: 1; min-width: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .change { min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--v4-ink2, inherit); font: inherit; }
-.sub, .cap { margin: 0; font-size: 13px; line-height: 18px; color: var(--v4-ink3, inherit); }
+.sub, .cap { margin: 0; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink3, inherit); }
 .sub { margin-top: -6px; padding-bottom: 6px; }
 .group { display: grid; gap: 4px; min-width: 0; }
 .group:disabled { opacity: .55; }
@@ -18,8 +18,8 @@
 .apply:disabled, .test:disabled { opacity: .45; }
 .later .name { color: var(--v4-ink3, GrayText); }
 .consent { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v4-tint, transparent); }
-.consent > p { margin: 0; font-size: 14px; line-height: 20px; }
+.consent > p { margin: 0; font-size: .875rem; line-height: 1.25rem; }
 .consent > button { justify-self: start; }
 .test { margin-top: 8px; }
-.note { margin: 0; font-size: 14px; line-height: 20px; }
-.privacy { margin: 4px 0 0; font-size: 12px; line-height: 17px; color: var(--v4-ink3, inherit); }
+.note { margin: 0; font-size: .875rem; line-height: 1.25rem; }
+.privacy { margin: 4px 0 0; font-size: .75rem; line-height: 1.0625rem; color: var(--v4-ink3, inherit); }

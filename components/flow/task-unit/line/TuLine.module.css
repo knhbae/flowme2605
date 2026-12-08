@@ -24,7 +24,7 @@
 .mark[data-milestone-mark] { cursor: default; color: var(--v4-flow, var(--flowme-action, #254e48)); }
 .mark[data-milestone-mark] span { border: 0; font-size: 16px; }
 .menu { font-size: 18px; }
-.tag { align-self: center; font-size: 12px; color: var(--flowme-text-secondary); }
+.tag { align-self: center; font-size: .75rem; color: var(--flowme-text-secondary); }
 .memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 16px; }
 @media (hover: hover) and (pointer: fine) {
   .menu { opacity: 0; }
@@ -42,5 +42,5 @@
 /* 12/8 Codex QA P1: a write line's disabled circle and ⋯ let a tap through to the row, which hands it to the title (writeLineTap). */
 .line:has(textarea[data-tu-blank="true"]) > .main :is(.mark, .menu):disabled { pointer-events: none; }
 .line:has(textarea[data-tu-blank="true"]) > .main { cursor: text; }
-.chosen > [data-tu-line-chosen] { margin-inline-start: 6px; font-size: 13px; color: var(--v4-ink2, #58625f); white-space: nowrap; }
+.chosen > [data-tu-line-chosen] { margin-inline-start: 6px; font-size: .8125rem; color: var(--v4-ink2, #58625f); white-space: nowrap; }
 .chosen:empty { display: none; }

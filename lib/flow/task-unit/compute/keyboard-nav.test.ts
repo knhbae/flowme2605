@@ -210,14 +210,15 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
     return css.slice(idx, css.indexOf('}', idx) + 1);
   };
   const spacerRule = rule('.root .todaySpacer {');
-  assert.match(spacerRule, /height:\s*32px/);
-  assert.match(spacerRule, /min-height:\s*32px/);
-  assert.match(spacerRule, /max-height:\s*32px/);
+  // 32px at 100% (폰 글자 크기 1단계: the title line + 10px).
+  assert.match(spacerRule, /height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(spacerRule, /min-height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(spacerRule, /max-height:\s*calc\(1\.375rem \+ 10px\)/);
 
   const wideSpacerRule = rule('.root .todayWriteSpacer {');
-  assert.match(wideSpacerRule, /height:\s*32px/);
-  assert.match(wideSpacerRule, /min-height:\s*32px/);
-  assert.match(wideSpacerRule, /max-height:\s*32px/);
+  assert.match(wideSpacerRule, /height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(wideSpacerRule, /min-height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(wideSpacerRule, /max-height:\s*calc\(1\.375rem \+ 10px\)/);
 
   const fixed44Match = /\.root \.wkFold,[\r\n]+\.root \.empRow,[\s\S]*?\}/.exec(css);
   assert.ok(fixed44Match, 'missing fixed 44px rule');
@@ -480,14 +481,15 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
 
   // Verify CSS enforces exact 32px today-spacer inline write, todayArea fill + 32px on wide,
   // 44px single-line ellipsis on empty day inline write, and floating inline LineBoard overlay.
-  assert.match(css, /\.root \.todayInlineWriteSection\.todayInlineWide\s*\{\s*min-height:\s*calc\(var\(--v4-today-fill,\s*0px\)\s*\+\s*32px\)/);
-  assert.match(css, /\.root \.todayInlineWriteSection[\s\S]*?height:\s*32px\s*!important/);
-  assert.match(css, /\.root \.inlineWriteWrap\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?max-height:\s*44px/);
+  // 폰 글자 크기 1단계: 32px = the title line (1.375rem) + 10px, 44px = the title line + 22px at 100%.
+  assert.match(css, /\.root \.todayInlineWriteSection\.todayInlineWide\s*\{\s*min-height:\s*calc\(var\(--v4-today-fill,\s*0px\)\s*\+\s*1\.375rem \+ 10px\)/);
+  assert.match(css, /\.root \.todayInlineWriteSection[\s\S]*?height:\s*calc\(1\.375rem \+ 10px\)\s*!important/);
+  assert.match(css, /\.root \.inlineWriteWrap\s*\{[\s\S]*?height:\s*calc\(1\.375rem \+ 22px\);[\s\S]*?min-height:\s*calc\(1\.375rem \+ 22px\);[\s\S]*?max-height:\s*calc\(1\.375rem \+ 22px\)/);
   const inlineTextAreaIdx = css.indexOf('.root .inlineWriteSection :global([data-tu-line] textarea)');
   assert.ok(inlineTextAreaIdx >= 0);
   const inlineTextAreaRule = css.slice(inlineTextAreaIdx, css.indexOf('}', inlineTextAreaIdx) + 1);
   assert.match(inlineTextAreaRule, /field-sizing:\s*fixed/);
-  assert.match(inlineTextAreaRule, /height:\s*44px\s*!important/);
+  assert.match(inlineTextAreaRule, /height:\s*calc\(1\.375rem \+ 22px\)\s*!important/);
   assert.match(inlineTextAreaRule, /white-space:\s*nowrap/);
   assert.match(inlineTextAreaRule, /text-overflow:\s*ellipsis/);
   assert.match(css, /\[data-tu-line-board\]\[data-board-inline\][\s\S]*?position:\s*absolute/);

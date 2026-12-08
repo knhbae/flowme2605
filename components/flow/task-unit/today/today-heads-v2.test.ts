@@ -370,21 +370,22 @@ test('머리 3단계 v2: 폴더 메뉴는 폴더 탭에 남고, 머리 크기 ·
     assert.ok(at >= 0, 'rule ' + selector);
     return block.slice(at, block.indexOf('}', at));
   };
+  // Sizes in px at 100%; the CSS has them in rem (16px = 1rem) so they follow the phone's text size (폰 글자 크기 1단계).
   // Level 1: 15/22 700, sticks to the top of the days list (the only head that sticks).
-  assert.match(rule('.root .s1'), /font-size: 15px; line-height: 22px; font-weight: 700;/);
+  assert.match(rule('.root .s1'), /font-size: \.9375rem; line-height: 1\.375rem; font-weight: 700;/);
   assert.match(rule('.root :global([data-tu-scroll="days"]) .s1'), /position: sticky; top: 0;/);
   assert.equal(block.match(/position: sticky/g)?.length, 1, 'only level 1 sticks');
   // Level 2: folder 13/18 600 ink2; date 14/20 700 ink, 16px above, not sticky, no weekend colour.
-  assert.match(rule('.root .section :global(section[data-v4-group]) .s2'), /font-size: 13px; line-height: 18px; font-weight: 600; color: var\(--v4-ink2\);/);
+  assert.match(rule('.root .section :global(section[data-v4-group]) .s2'), /font-size: \.8125rem; line-height: 1\.125rem; font-weight: 600; color: var\(--v4-ink2\);/);
   assert.match(rule('.root :global([data-tu-scroll="days"]) .section > h2.dh'), /position: static;/);
-  assert.match(rule('.root :global([data-tu-scroll="days"]) .section > h2.dh > button'), /padding: 16px 16px 0;[\s\S]*font-size: 14px; line-height: 20px; font-weight: 700; color: var\(--v4-ink\);/);
+  assert.match(rule('.root :global([data-tu-scroll="days"]) .section > h2.dh > button'), /padding: 16px 16px 0;[\s\S]*font-size: \.875rem; line-height: 1\.25rem; font-weight: 700; color: var\(--v4-ink\);/);
   assert.match(rule('.root :global([data-tu-scroll="days"]) .dh :is(.dn, .wd, .dm)'), /color: inherit;/);
   // Level 3: no background, 1px line under it, 36px tall, 13/18 500.
   const f3 = rule('.root .f3');
   assert.match(f3, /min-height: 36px;/);
   assert.match(f3, /border-block-end: 1px solid var\(--v4-line\);/);
   assert.match(f3, /background: none;/);
-  assert.match(f3, /font-size: 13px; line-height: 18px; font-weight: 500;/);
+  assert.match(f3, /font-size: \.8125rem; line-height: 1\.125rem; font-weight: 500;/);
   // Under the 어제 못 한 일 box: one 1px line.
   assert.match(rule('.askSep'), /height: 1px;/);
 });
