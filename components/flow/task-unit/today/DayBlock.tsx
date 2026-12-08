@@ -62,6 +62,8 @@ export type BlockOptions = {
   createDone?:string;
   /** 폰 달력 (12/2): the words of this block's own write line ('+ 12월 5일에 할 일 쓰기'). */
   blankPlaceholder?:string;
+  /** 오늘 폴더 머리 v2 (12/8): false — no own-dated 하위 rows on the day (the '폴더 없음' page lists top-level tasks only). */
+  subRows?:boolean;
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
@@ -77,9 +79,11 @@ type Props = BlockOptions & {
   onOpenRepeatDetail?:(target:RepeatDetailTarget)=>void;
   /** today-v4 D (review 11/23): a folder subtitle opens its menu: N건 옮기기 (two or more open tasks), 폴더 열기. */
   folderMove?:(folder:{id:string;title:string},ids:readonly string[],day:string|null)=>void;
+  /** 오늘 폴더 머리 v2 (12/8): today's folder head name opens that folder (null: the '폴더 없음' page). */
+  openFolder?:(id:string|null)=>void;
 };
 export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,tail}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
@@ -294,7 +298,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   // Rule A (12/4) & next14 #11: show own-dated standalone subtasks on both preview and classic day/period blocks,
   // A subtask is already inline only if its immediate parent made it into this block's tree.
   const shownParents=!flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].map(l=>l.task.id)) : undefined;
-  const hasSubRows=!flat && unit!=='none' && !!date && (preview || (typeof store.getTasks==='function' && ownDatedSubtasks(store.getTasks()).some(s =>
+  const hasSubRows=dayRows!==false && !flat && unit!=='none' && !!date && (preview || (typeof store.getTasks==='function' && ownDatedSubtasks(store.getTasks()).some(s =>
     s.task.do_unit === unit && s.task.do_date === date && !shownParents!.has(s.parent.id)
     && (!scope || (s.root.folder_id ?? s.task.folder_id) === scope))));
   const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope}/> : null;
@@ -323,6 +327,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         tail={tail}
         v4={v4}
         folderMove={folderMove}
+        openFolder={openFolder}
         dayName={dayName}
         headAttrs={headAttrs}
         sectionRef={sectionRef}

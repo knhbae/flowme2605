@@ -104,6 +104,8 @@ export const LINE_FIELD_SELECTOR =
 export const HEADER_BRIDGE_SELECTOR = [
   '[data-v4-folder-head]',
   '[data-v4-folder-fold]',
+  // 오늘 폴더 머리 v2 (12/8): a today head's name (it opens the folder; ⌄ beside it folds).
+  '[data-v4-folder-go]',
   'section[data-tu-folder] [data-tu-folder-target] button',
   '[data-v4-repeat-fold]',
   '[data-tu-repeat-card] > h3 button',

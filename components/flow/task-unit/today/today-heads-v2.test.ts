@@ -205,7 +205,7 @@ const todayTasks = () => [
   mkTask('d1', '아침 산책', { status: 'done', percent: 100, done_on: TODAY }),
 ];
 
-function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode } = {}) {
+function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode; openFolder?: (id: string | null) => void } = {}) {
   const tasks = todayTasks();
   const folders = [fm, home];
   const store = makeStore(tasks, folders);
@@ -231,6 +231,7 @@ function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode } 
       showGroupMove: true,
       // The folder menu callback is still handed down; the today screen no longer opens it from a folder head.
       folderMove: noop,
+      openFolder: opts.openFolder,
       showBlank: false,
       v4: {
         head: null, hideHead: true, headClass: '', onHead: noop, foldDone: true, hideDone: false, todayFoldDone: true,
@@ -239,47 +240,64 @@ function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode } 
     })));
 }
 
-test('머리 3단계 v2: 오늘 폴더 머리(2단계)는 접기 단추 하나 — 열림 "FM ⌄", 닫힘 "FM 2 ›", 폴더 메뉴 없음, 접힘은 이 기기에 남는다', async () => {
+test('오늘 폴더 머리 v2 (12/8): 이름은 그 폴더 화면으로 가기, 오른쪽 ⌄ / › 는 접기 · 펴기 (닫힘 "FM 2 ›"), 폴더 없음도 같고, 접힘은 이 기기에 남는다', async () => {
   await loadV4Parts();
   const storage = memStorage();
+  const opened: (string | null)[] = [];
+  const openFolder = (id: string | null) => { opened.push(id); };
 
-  const open = withLocalStorage(storage, () => renderToday());
+  const open = withLocalStorage(storage, () => renderToday({ openFolder }));
+  const fmGo = buttonWith(open, 'data-v4-folder-go="f-fm"');
+  assert.match(fmGo, /aria-label="FM 폴더로 가기"/);
+  assert.match(fmGo, /><span>FM<\/span><\/button>$/, 'open: the name only (no count, no icon)');
   const fmOpen = buttonWith(open, 'data-v4-folder-fold="f-fm"');
   assert.match(fmOpen, /aria-expanded="true"/);
   assert.match(fmOpen, /aria-label="FM 접기"/);
-  assert.match(fmOpen, /><span>FM<\/span><span aria-hidden="true">⌄<\/span><\/button>$/, 'open: name and ⌄ only (no count, no icon)');
+  assert.match(fmOpen, /data-v4-folder-fold="f-fm"[^>]*><span aria-hidden="true">⌄<\/span><\/button>$/, 'the fold button holds the ⌄ alone');
+  assert.ok(open.indexOf('data-v4-folder-go="f-fm"') < open.indexOf('data-v4-folder-fold="f-fm"'), 'name first, ⌄ at the right end');
   assert.ok(open.includes('FM 회의') && open.includes('FM 메모 정리'));
   assert.ok(!open.includes('data-v4-folder-head') && !open.includes('폴더 메뉴'), 'no folder menu path on the today screen');
   assert.ok(!/<h3><button[^>]*aria-haspopup/.test(open), 'a folder head opens no menu');
-  assert.ok(!fmOpen.includes('<svg'), 'no folder picture');
-  // 폴더 없음 is a folder head like the others (beside named folders), with its own fold key.
-  const unfiledOpen = buttonWith(open, 'data-v4-folder-fold="' + UNFILED_FOLD_KEY + '"');
-  assert.match(unfiledOpen, /><span>폴더 없음<\/span><span aria-hidden="true">⌄<\/span><\/button>$/);
+  assert.ok(!fmGo.includes('<svg') && !fmOpen.includes('<svg'), 'no folder picture');
+  // 폴더 없음 is a head like the others (beside named folders): its name opens the '폴더 없음' page, its own fold key.
+  const unfiledGo = buttonWith(open, 'data-v4-folder-go="' + UNFILED_FOLD_KEY + '"');
+  assert.match(unfiledGo, /aria-label="폴더 없음 화면으로 가기"/);
+  assert.match(unfiledGo, /><span>폴더 없음<\/span><\/button>$/);
+  assert.match(buttonWith(open, 'data-v4-folder-fold="' + UNFILED_FOLD_KEY + '"'), /aria-label="폴더 없음 접기"[^>]*><span aria-hidden="true">⌄<\/span><\/button>$/);
   assert.ok(!open.includes('오늘 할 일'), 'no 오늘 할 일 head in the first section');
+  // The name buttons call openFolder (a folder's id; null for 폴더 없음), as 다른 날 화면's 폴더 열기 does.
+  const src = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
+  assert.ok(src.includes('onClick={() => openFolder(unfiled ? null : key)}'));
+  assert.deepEqual(opened, [], 'rendering opens nothing');
+
+  // Without openFolder (not today's own list) the name is words only.
+  const plain = withLocalStorage(storage, () => renderToday());
+  assert.ok(!plain.includes('data-v4-folder-go') && plain.includes('data-v4-folder-fold="f-fm"'));
 
   // Tapping 'FM ⌄' folds it: stored in the existing fold key, the next render shows 'FM 2 ›' and hides its rows.
   toggleFoldedFolder(readFoldedFolders(storage), 'f-fm', storage);
   assert.equal(storage.getItem(FOLDED_FOLDERS_KEY), '["f-fm"]');
-  const closed = withLocalStorage(storage, () => renderToday());
+  const closed = withLocalStorage(storage, () => renderToday({ openFolder }));
   const fmClosed = buttonWith(closed, 'data-v4-folder-fold="f-fm"');
   assert.match(fmClosed, /aria-expanded="false"/);
   assert.match(fmClosed, /aria-label="FM 펼치기"/);
-  assert.match(fmClosed, /><span>FM<\/span><span data-v4-group-count="">2<\/span><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.match(fmClosed, /><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.match(buttonWith(closed, 'data-v4-folder-go="f-fm"'), /><span>FM<\/span><span data-v4-group-count="">2<\/span><\/button>$/, "closed: 'FM 2' beside the name");
   assert.match(closed, /data-tu-folder="f-fm" data-v4-group="" data-v4-folder-folded=""/);
   assert.ok(!closed.includes('FM 회의') && !closed.includes('FM 메모 정리'), 'a folded folder hides its rows');
   assert.ok(closed.includes('빨래 개기'), 'other folders stay open');
 
   // Tapping 'FM 2 ›' opens it again.
   toggleFoldedFolder(readFoldedFolders(storage), 'f-fm', storage);
-  const reopened = withLocalStorage(storage, () => renderToday());
+  const reopened = withLocalStorage(storage, () => renderToday({ openFolder }));
   assert.match(buttonWith(reopened, 'data-v4-folder-fold="f-fm"'), /aria-expanded="true"/);
   assert.ok(reopened.includes('FM 회의'));
 
   // 폴더 없음 folds the same way.
   toggleFoldedFolder(readFoldedFolders(storage), UNFILED_FOLD_KEY, storage);
-  const unfiledClosed = withLocalStorage(storage, () => renderToday());
-  assert.match(buttonWith(unfiledClosed, 'data-v4-folder-fold="' + UNFILED_FOLD_KEY + '"'),
-    /aria-expanded="false"[\s\S]*><span>폴더 없음<\/span><span data-v4-group-count="">1<\/span><span aria-hidden="true">›<\/span><\/button>$/);
+  const unfiledClosed = withLocalStorage(storage, () => renderToday({ openFolder }));
+  assert.match(buttonWith(unfiledClosed, 'data-v4-folder-fold="' + UNFILED_FOLD_KEY + '"'), /aria-expanded="false"[\s\S]*><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.match(buttonWith(unfiledClosed, 'data-v4-folder-go="' + UNFILED_FOLD_KEY + '"'), /><span>폴더 없음<\/span><span data-v4-group-count="">1<\/span><\/button>$/);
   assert.ok(!unfiledClosed.includes('물 마시기'));
 });
 

@@ -310,7 +310,7 @@ test('TuToday & FoldersView wiring: header ‹ 폴더 / 날짜 없는 일, no se
   assert.doesNotMatch(tuToday, /그 밖 \{otherRows\}개/, 'settings 그 밖 entry removed');
   assert.doesNotMatch(tuToday, /Undated/, 'Today still has no undated banner/sheet');
   assert.match(foldersView, /const UndatedView = v4Part\('UndatedView'/);
-  assert.match(foldersView, /data-detail=\{!!folder \|\| \(preview && !!props\.noDate\)\}/);
+  assert.match(foldersView, /data-detail=\{!!folder \|\| \(preview && \(!!props\.noDate \|\| !!props\.unfiled\)\)\}/);
   assert.doesNotMatch(undatedCss, /#[0-9a-fA-F]{3,8}/, 'no hardcoded hex colours in UndatedView.module.css');
   assert.doesNotMatch(journeyCss, /#[0-9a-fA-F]{3,8}/, 'no hardcoded hex colours in FolderJourney.module.css');
 });

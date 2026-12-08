@@ -436,6 +436,16 @@ button.bl:active, a.bl:active { background: var(--v4-press); }
 }
 .myFlows b { color: var(--v4-accd); font-weight: 700; }
 .moreFolders { display: block; width: 100%; min-height: 44px; border: 0; background: none; color: var(--v4-accd); font-weight: 700; font-size: 0.875rem; text-align: left; padding: 0 2px; cursor: pointer; }
+/* 오늘 폴더 머리 v2 (12/8, 시안 ⑤): '폴더 없음 N' at the end of 내 폴더 — a quiet row (ink3, 500), a line above, no ⋯. */
+.unfiledRow {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; margin: 2px 0 10px; padding: 0 16px;
+  border: 0; border-block-start: 1px solid var(--v4-line); border-radius: 0; background: none;
+  color: var(--v4-ink3); font: inherit; text-align: left; cursor: pointer;
+}
+.unfiledRow:active { background: var(--v4-press); }
+.unfiledRow[aria-current="true"] { background: var(--v4-tint); }
+.unfiledRow b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1rem; font-weight: 500; }
+.unfiledN { flex: none; font-size: 0.875rem; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
 .pcSide { display: none; }
 /* The 밀린 일 side sits beside the list only when the list itself still gets 360px; otherwise it wraps below.
    On PC the main column is only ~1fr next to the calendar, and a fixed side squeezed the folders to ~127px (12/4 live). */

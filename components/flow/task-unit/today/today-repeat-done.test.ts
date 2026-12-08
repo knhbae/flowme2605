@@ -361,8 +361,8 @@ test('2. 폴더 없음 묶음: 다른 폴더가 있을 때만 "폴더 없음" �
       mkRepeat('r-u', '물 마시기', { folder_id: null }),
     ],
   });
-  // 머리 3단계 v2: '폴더 없음' is a fold button like a folder head (last, 'FM ⌄' look).
-  assert.match(withFolderHtml, /data-v4-unfiled-head=""><button[^>]*data-v4-folder-fold="__unfiled__"[^>]*><span>폴더 없음<\/span>/, 'shows 폴더 없음 head when other folders exist');
+  // 머리 3단계 v2 → 오늘 폴더 머리 v2 (12/8): '폴더 없음' is a head like a folder's (last): its name, then the ⌄ that folds.
+  assert.match(withFolderHtml, /data-v4-unfiled-head="">[^]*?<span>폴더 없음<\/span>[^]*?<button[^>]*data-v4-folder-fold="__unfiled__"/, 'shows 폴더 없음 head when other folders exist');
   assert.ok(withFolderHtml.includes('data-v4-unfiled-group=""'));
   assert.ok(!withFolderHtml.includes('data-tu-folder=""'), 'folderless section does not use data-tu-folder');
   const unfiledStart = withFolderHtml.indexOf('data-v4-unfiled-group=""');
