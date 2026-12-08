@@ -79,3 +79,19 @@ test('bottom tabs never wrap; timetable block text stops growing at 150%', () =>
   // The move sheet's week strip follows the phone width at 100% and grows up to 150%.
   assert.match(rule(read('components/flow/task-unit/line/PropertyBar.module.css'), '.week > button {'), /font-size:\s*min\(clamp\(\.75rem, 3\.6vw, \.9375rem\), 18px\)/);
 });
+
+test('repeat sheet: the start day drops under its row before its year is cut; the mode buttons take two lines', () => {
+  const css = read('components/flow/task-unit/repeat/RepeatRuleSheet.module.css');
+  // 130px at 100% (two fields share the row on every phone), 210px at 150%, 290px at 200%: wider than half the sheet, so the
+  // start day and the time each take a whole row (label above, input below) and the full date shows.
+  assert.match(rule(css, '.fieldRow > .field {'), /flex-basis:\s*max\(130px, calc\(10rem - 30px\)\)/);
+  // '달력 날짜대로', '며칠·몇 주 간격으로', '날짜까지' wrap at a space, never inside a word: a column is never narrower than its
+  // longest word ('날짜까지' takes room from '몇 번'), and at 100% the columns stay equal.
+  assert.match(rule(css, '\n.seg {'), /grid-template-columns:\s*repeat\(2, minmax\(min-content, 1fr\)\)/);
+  assert.match(rule(css, '\n.seg3 {'), /grid-template-columns:\s*repeat\(3, minmax\(min-content, 1fr\)\)/);
+  const seg = rule(css, '\n.segBtn {');
+  assert.match(seg, /white-space:\s*normal/);
+  assert.match(seg, /word-break:\s*keep-all/);
+  assert.match(seg, /overflow-wrap:\s*break-word/);
+  assert.doesNotMatch(seg, /text-overflow:\s*ellipsis/);
+});

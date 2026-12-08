@@ -137,7 +137,8 @@
 
 .seg {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 폰 글자 크기 2단계 (12/8): equal columns, but a column never gets narrower than its longest word. */
+  grid-template-columns: repeat(2, minmax(min-content, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: var(--v4-r-md);
@@ -145,7 +146,7 @@
 }
 
 .seg3 {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(min-content, 1fr));
 }
 
 .segBtn {
@@ -160,9 +161,10 @@
   font-size: .8125rem;
   font-weight: 600;
   cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* 폰 글자 크기 2단계 (12/8): a long name wraps at a space (two lines), never inside a word. */
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 .segBtn[aria-pressed="true"] {
@@ -393,6 +395,12 @@
   font-size: .75rem;
   font-weight: 600;
   color: var(--v4-ink2);
+}
+
+/* 폰 글자 크기 2단계 (12/8): 130px at 100% keeps two fields on a row on every phone; with larger text the basis passes half the
+   sheet (210px at 150%, 290px at 200%), so the start day and the time each take their own row and the whole date shows. */
+.fieldRow > .field {
+  flex-basis: max(130px, calc(10rem - 30px));
 }
 
 .input,
