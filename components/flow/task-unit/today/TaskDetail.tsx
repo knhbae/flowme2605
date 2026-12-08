@@ -298,6 +298,23 @@ export type TaskDetailProps = NormalDetailProps | RepeatDetailUnifiedProps;
 let subAnswered = 0;
 
 /**
+ * 12/8 (Codex QA text-scale-s2 P3): 자세히 '반복' saves a new repeat and deletes this task in one command (createFromLine,
+ * unchanged). The page kept reading the old task id and said '이 할 일은 지워졌습니다'. It now turns to the new repeat's
+ * 자세히: the repeat this save added (not in the ids read before it), on its first round from today. `converting` is set
+ * before the commit (this device shows the task gone at once) and cleared again if the save fails.
+ */
+export async function saveAsRepeat(store: TuStore, taskId: string, draft: TuRepeatDraft, today: string,
+  converting: { current: boolean }): Promise<RepeatDetailTarget | null> {
+  const before = new Set(store.getRepeats().map(r => r.id));
+  converting.current = true;
+  try { await createFromLine(store, taskId, draft); } catch (e) { converting.current = false; throw e; }
+  const made = store.getRepeats().find(r => !before.has(r.id) && !r.deleted_at);
+  if (!made) return null;
+  const from = made.start_date > today ? made.start_date : today;
+  return { repeatId: made.id, day: nextOccurrence(intervalSchedule(made, store.getOccurrences()), from) ?? from };
+}
+
+/**
  * Unified detail page (normal task & repeat task) for preview accounts.
  * pane: inside the wide screens' right column (V10-8/V10-10), where [달력 | 자세히] replaces the back button.
  */
@@ -393,6 +410,8 @@ export function TaskDetail(props: TaskDetailProps) {
   // Shared UI states
   const [dueOpen, setDueOpen] = useState(false);
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null);
+  /** This task is being saved as a repeat (saveAsRepeat): the page waits for the repeat's 자세히, not '지워졌습니다'. */
+  const convertingRef = useRef(false);
   const [editingExtra, setEditingExtra] = useState<string | null>(null);
   const [recordSheetOpen, setRecordSheetOpen] = useState(false);
   const [pinnedRepeatRecord, setPinnedRepeatRecord] = useState<{
@@ -616,7 +635,7 @@ export function TaskDetail(props: TaskDetailProps) {
     return (
       <section ref={page} className={cls} aria-label="자세히" data-v4-detail-page="">
         <header className={v4.dhead}>{back}</header>
-        <p className={v4.dnone}>이 할 일은 지워졌습니다.</p>
+        {convertingRef.current ? null : <p className={v4.dnone}>이 할 일은 지워졌습니다.</p>}
       </section>
     );
   }
@@ -2051,7 +2070,10 @@ export function TaskDetail(props: TaskDetailProps) {
 
       {!isRepeat && repeatDraft && (
         <RuleEditor draft={repeatDraft} minDay={today} pane={pane} close={() => setRepeatDraft(null)}
-          save={draft => Promise.resolve(createFromLine(store, taskId, draft)).then(() => setRepeatDraft(null))} />
+          save={draft => saveAsRepeat(store, taskId, draft, today, convertingRef).then(target => {
+            setRepeatDraft(null);
+            if (target) openRepeatDetail(target); else actions?.closeDetail();
+          })} />
       )}
 
       {isRepeat && series && ruleSheetOpen && (
