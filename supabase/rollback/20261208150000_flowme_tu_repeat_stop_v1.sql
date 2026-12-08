@@ -7,10 +7,10 @@
 -- put under one in the trash. Repeats this stopped or brought back, and tasks it kept or took off a parent, stay so (a stop
 -- is an ordinary state). Same signatures, attributes, owners and ACLs.
 -- md5 of prosrc (\r removed): after → next15 state
---   tu_apply_internal_v1(text,text,boolean)              fe00f0f1a61ec75f111b7f68f7830915  →  f03faa0ea1cd96d8f33e956cabf15b2b
+--   tu_apply_internal_v1(text,text,boolean)              e49f4cdc0a20bc3184f728700140ed47  →  f03faa0ea1cd96d8f33e956cabf15b2b
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  059e7b3f44f7f4619841100b44032ed9  →  86a0d5956d8beb0a868250c433cd27d9
---   tu_flow_publish_v1(text,text)                        1056e27d4b643bbff96265a980f7869a  →  b822a4a8ecb0efac2f98649b5a0e68f6
---   tu_flow_publish_v2(text,text)                        56ff67a4e2954fd32dc3fe3fceda222b  →  0b8732d60220da4d560e29013c425b5b
+--   tu_flow_publish_v1(text,text)                        3ff30182783a25cd7871af5281c7f3b3  →  b822a4a8ecb0efac2f98649b5a0e68f6
+--   tu_flow_publish_v2(text,text)                        9e636b7fc170b40e10d5c9aa8953e521  →  0b8732d60220da4d560e29013c425b5b
 --   tu_apply_v1(text,text)                               b19082f2afa4f844e96fc2b6c1755188  →  b19082f2afa4f844e96fc2b6c1755188
 --   tu_apply_v2(text,text)                               27af2be32d5309f39ffbf7857aa58ab0  →  27af2be32d5309f39ffbf7857aa58ab0
 --   tu_time_block_op_v1(jsonb,jsonb)                     0b63df1f43d6e8e0f8fbc67cdd440fda  →  0b63df1f43d6e8e0f8fbc67cdd440fda
@@ -25,10 +25,10 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','fe00f0f1a61ec75f111b7f68f7830915','f03faa0ea1cd96d8f33e956cabf15b2b'),
+      ('tu_apply_internal_v1(text,text,boolean)','e49f4cdc0a20bc3184f728700140ed47','f03faa0ea1cd96d8f33e956cabf15b2b'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','059e7b3f44f7f4619841100b44032ed9','86a0d5956d8beb0a868250c433cd27d9'),
-      ('tu_flow_publish_v1(text,text)','1056e27d4b643bbff96265a980f7869a','b822a4a8ecb0efac2f98649b5a0e68f6'),
-      ('tu_flow_publish_v2(text,text)','56ff67a4e2954fd32dc3fe3fceda222b','0b8732d60220da4d560e29013c425b5b'),
+      ('tu_flow_publish_v1(text,text)','3ff30182783a25cd7871af5281c7f3b3','b822a4a8ecb0efac2f98649b5a0e68f6'),
+      ('tu_flow_publish_v2(text,text)','9e636b7fc170b40e10d5c9aa8953e521','0b8732d60220da4d560e29013c425b5b'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','0b63df1f43d6e8e0f8fbc67cdd440fda'),

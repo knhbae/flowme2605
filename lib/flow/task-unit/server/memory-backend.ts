@@ -106,21 +106,23 @@ const treeHolds=(a:Account,id:string)=>holdsRecord(taskTree(id,a.tasks.values())
  */
 function accountRows(a:Account):UnseenRows{
   return {tasks:a.tasks.values(),dayRecords:a.records.values(),records:[...a.s3].flatMap(([k,r])=>k.startsWith('timeBlock:')||k.startsWith('recordNote:')?[r]:[]),
-    receipts:[...a.ops.values()].map(r=>({seq:r.seq,device:r.device??null,entity:r.entity,result:r.answer.result,payload:r.payload}))};
+    receipts:[...a.ops.values()].map(r=>({seq:r.seq,device:r.device??null,batch:r.batchId,entity:r.entity,result:r.answer.result,payload:r.payload,prior:r.progressEffect}))};
 }
 /**
  * r6 (Codex r5): the read and device of the delete that put a task in the trash, from its receipt: 할 일 지우기 and the
  * folder's '할 일도 같이 지우기' (its batch; the read it was sent from), 충돌 사본 되돌리기 (the copy's resolve, undone by
  * the reopen whose op id is the copy's batch; the resolve's read). None for any other trash (a Flow write's has no read).
  */
-function deleteReads(a:Account,t:TuTask):{read:number;device:string|null}[]{
+function deleteReads(a:Account,t:TuTask):{read:number;device:string|null;batch?:string}[]{
   if(!t.delete_batch)return [];
-  const out:{read:number;device:string|null}[]=[];
+  const out:{read:number;device:string|null;batch?:string}[]=[];
   for(const r of a.ops.values())if(r.answer.result==='applied'){
+    // P2 (Codex r6 closure): and the batch that sent a delete, whose own ops are the deleting tab's (a reopen has no read of
+    // its own: its device's, as before).
     if(r.resolutionEffect?.copyId===t.id&&r.undoneBy===t.delete_batch){out.push({read:r.resolutionEffect.seq,device:r.device??null});continue;}
     if(!r.payload.includes(t.delete_batch))continue;
     const op=JSON.parse(r.payload) as {kind?:string;deleteBatch?:string;base?:number};
-    if((op.kind==='task.delete'||op.kind==='folder.delete')&&op.deleteBatch===t.delete_batch&&typeof op.base==='number')out.push({read:op.base,device:r.device??null});
+    if((op.kind==='task.delete'||op.kind==='folder.delete')&&op.deleteBatch===t.delete_batch&&typeof op.base==='number')out.push({read:op.base,device:r.device??null,batch:r.batchId});
   }
   return out;
 }
@@ -167,7 +169,7 @@ function purgeExpired(a:Account,now:number,mark:{t:number;d:string}){
   // wrote in its tree after the delete's read (rule A's judgment, unseenRecord, read from the delete's receipt: deleteReads),
   // as an older server's delete did.
   const keptTasks=[...a.tasks.values()].filter(t=>expired(t)&&(flowTaskBatch(t.delete_batch)&&treeHolds(a,t.id)
-    ||deleteReads(a,t).some(d=>unseenRecord(accountRows(a),[t.id],d.read,d.device))))
+    ||deleteReads(a,t).some(d=>unseenRecord(accountRows(a),[t.id],d.read,d.device,d.batch))))
     .sort((x,y)=>textOrder(x.id,y.id));
   for(const t of keptTasks){
     const folder=t.folder_id&&a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
@@ -226,12 +228,13 @@ const repeatHasRecords=(a:Account,id:string)=>holdsRecord(id,a.s3.values() as It
  * same for a repeat a command brought back from the trash (its undo would trash it again); SQL tu_apply_internal_v1 reads
  * both for v1 and v2 (20261208150000).
  */
-function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:string):boolean{
+function keptByRecords(a:Account,op:TuServerOp,decided:TuDecision,deviceId:string,batchId:string):boolean{
   // r5 rule A (Codex r4): every delete a user sends reads one judgment (unseenRecord) wherever it reaches, from the read it
   // was sent from: 할 일 지우기 (its base), 폴더의 '할 일도 같이 지우기' (its base; the folder's live tasks) and 충돌 사본
-  // 되돌리기 (the resolve that made the copy).
-  if(op.kind==='task.delete')return unseenRecord(accountRows(a),[op.id],op.base,deviceId);
-  if(op.kind==='folder.delete')return op.withTasks&&unseenRecord(accountRows(a),[...a.tasks.values()].filter(t=>!t.deleted_at&&t.folder_id===op.id).map(t=>t.id),op.base,deviceId);
+  // 되돌리기 (the resolve that made the copy). P2 (Codex r6 closure): a delete's base is the sending tab's read; its batch's
+  // own ops are its own, another batch of the same device is another tab (a reopen has no read of its own: its device's).
+  if(op.kind==='task.delete')return unseenRecord(accountRows(a),[op.id],op.base,deviceId,batchId);
+  if(op.kind==='folder.delete')return op.withTasks&&unseenRecord(accountRows(a),[...a.tasks.values()].filter(t=>!t.deleted_at&&t.folder_id===op.id).map(t=>t.id),op.base,deviceId,batchId);
   if(op.kind==='conflict.reopen'){const made=a.ops.get(op.undoOf)?.resolutionEffect;return !!made?.copyId&&unseenRecord(accountRows(a),[made.copyId],made.seq,deviceId);}
   if(op.kind!=='stage3.undo')return false;
   return !!a.ops.get(op.undoOf)?.s3Effect?.entries.some(e=>e.kind==='repeat'&&(!e.before||!!(e.before as {deleted_at?:string|null}).deleted_at)
@@ -280,7 +283,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
         return r?.effect ? { id: r.entity, result: r.answer.result, effect: r.effect,device:r.device } : undefined;
       },
     });
-  const decision:typeof decided=decided.result==='applied' && keptByRecords(a,op,decided,batch.deviceId)?{result:'kept-other'}:decided;
+  const decision:typeof decided=decided.result==='applied' && keptByRecords(a,op,decided,batch.deviceId,batch.batchId)?{result:'kept-other'}:decided;
   let manualBefore:boolean|undefined;
   if((op.kind==='task.move'||op.kind==='conflict.resolve'&&conflict?.grp==='when')&&decision.row){
     const row=decision.row,old=a.tasks.get(row.id),imported=a.flowImports?.find(i=>!i.flow_ref.undone&&i.items.some(m=>m.id===row.id));
