@@ -46,6 +46,26 @@ test('TuLine wires it on a write line only, and the disabled circle and ⋯ let 
   assert.ok(css.includes('.line:has(textarea[data-tu-blank="true"]) > .main :is(.mark, .menu):disabled { pointer-events: none; }'));
 });
 
+// 12/8 Codex QA r2 P1: on 오늘 a tap on an open write line's circle (a tap through to its row) counted as a gap, so the
+// '+ 새 할 일' popup came back, ate the first '하위로' and the next caret tap. Rule: a tap inside an open write line is not a gap.
+test('r2: a tap inside an open write line (its circle, its row) is no write-anywhere gap; other rows keep their gaps', () => {
+  Object.assign(globalThis, { React: req('react') }); // write-anywhere's imports render JSX at load (FolderIcon)
+  const wa = req('../today/write-anywhere') as typeof import('../today/write-anywhere');
+  assert.equal(typeof wa.notAGap, 'function', 'the gap test the click and the touch-snap paths share');
+  const lineOf = (blank: string) => ({ querySelector: (q: string) => (q === 'textarea[data-tu-title]' ? { dataset: { tuBlank: blank } } : null) });
+  /** An element whose `closest` answers the selectors in `hits` (a selector list matches when one part does). */
+  const el = (hits: Record<string, unknown>) => ({ closest: (q: string) => { for (const [k, v] of Object.entries(hits)) if (q === k || q.split(',').some(s => s.trim() === k)) return v; return null; } }) as unknown as Element;
+  const writeLine = lineOf('true'), taskLine = lineOf('false');
+  assert.equal(wa.notAGap(el({ '[data-tu-line]': writeLine })), true, 'the open write line: its row under the let-through circle');
+  assert.equal(wa.notAGap(el({ '[data-tu-line]': taskLine })), false, "a task line's padding below its title stays a gap");
+  assert.equal(wa.notAGap(el({})), false, 'the day itself stays a gap');
+  assert.equal(wa.notAGap(el({ a: {} })), true, 'a link (any control) is never a gap');
+  assert.equal(wa.notAGap(el({ '[data-tu-line-board]': {}, '[data-tu-line]': taskLine })), true, "the write line's board of chips");
+  const src = fs.readFileSync(path.join(__dirname, '../today/write-anywhere.tsx'), 'utf8');
+  assert.ok(src.includes('if (!t || notAGap(t) || sheetTakesTap(t)) return;'), 'the click path');
+  assert.ok(src.includes('if (!gapHit || (el.contains(gapHit) && !notAGap(gapHit))) {'), 'the touch-snapped path');
+});
+
 test('P2: on PC the folder page write line skips the ⋮⋮ grip margin its rows do not have (stronger than TaskActions)', () => {
   const css = fs.readFileSync(path.join(__dirname, '../folders/FolderWrite.module.css'), 'utf8');
   assert.ok(css.includes('.write.write[data-v14-folder-write] :global([data-tu-line]:has(> [data-tu-grip])) > div:first-child { margin-inline-start: 0; }'));

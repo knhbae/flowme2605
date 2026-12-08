@@ -60,6 +60,14 @@ export function isFuzzedTextareaHit(field: HTMLTextAreaElement, clientY: number)
 const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page], [data-v4-ongoing-group], [data-v4-row="periods"]';
 /** 머리 3단계 v2 (12/5): today's section also holds its done fold and the period fold row (with its own blocks); their rows are not today's gaps. */
 const NOT_TODAY_ROWS = '[data-v4-today-done], [data-v4-row="periods"]';
+/**
+ * 12/8 Codex QA r2 P1: a tap inside a write line already open (its circle lets the tap through to its row, writeLineTap) is
+ * no gap — the row hands it to its title, and the '+ 새 할 일' popup does not come back. Other lines keep their gaps.
+ */
+export function notAGap(t: Element): boolean {
+  if (t.closest(WA_SKIP_SELECTOR)) return true;
+  return t.closest('[data-tu-line]')?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]')?.dataset.tuBlank === 'true';
+}
 
 function isEditableNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
@@ -387,7 +395,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
           : null;
         // A repeat title's own padding is gap too (repeatTitleBox): the point is on the field itself, so the row stands in.
         const gapHit = hit === t ? t.closest('[data-v4-repeat-row]') : hit;
-        if (!gapHit || (el.contains(gapHit) && !gapHit.closest(WA_SKIP_SELECTOR))) {
+        if (!gapHit || (el.contains(gapHit) && !notAGap(gapHit))) {
           fuzzed = { field: t, x: e.clientX, y: e.clientY, hit: gapHit, at: e.timeStamp };
         }
       }
@@ -459,7 +467,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
         ? (activeFuzzed.hit ?? activeFuzzed.field.closest('section[data-tu-day]'))
         : (e.target instanceof Element ? e.target : null);
       if (e.defaultPrevented || store.readOnly) return;
-      if (!t || t.closest(WA_SKIP_SELECTOR) || sheetTakesTap(t)) return;
+      if (!t || notAGap(t) || sheetTakesTap(t)) return;
       if (t instanceof HTMLTextAreaElement) return;
       const band = t.closest<HTMLElement>('[data-v4-repeat-band]');
       const bandDay = band && dayOf(band);

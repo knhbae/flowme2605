@@ -162,5 +162,7 @@ test('an open sheet takes every tap: inside it, on its scrim, or anywhere while 
   assert.equal(sheetTakesTap(at(), null), false);
   // The list's tap handler asks it before it opens a write line.
   const wa = fs.readFileSync(path.join(__dirname, 'write-anywhere.tsx'), 'utf8');
-  assert.match(wa, /t\.closest\(WA_SKIP_SELECTOR\) \|\| sheetTakesTap\(t\)\) return;/);
+  // (12/8 r2: notAGap holds WA_SKIP_SELECTOR plus an open write line.)
+  assert.match(wa, /notAGap\(t\) \|\| sheetTakesTap\(t\)\) return;/);
+  assert.match(wa, /export function notAGap\(t: Element\): boolean \{\r?\n\s*if \(t\.closest\(WA_SKIP_SELECTOR\)\) return true;/);
 });
