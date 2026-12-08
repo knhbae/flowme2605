@@ -11,7 +11,7 @@ import { SheetHead, SheetSection, useSheetClose } from './SheetShell';
 import { UNDER_LABEL, UNDER_SUB } from '../actions/under-words';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { hm } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
-import { OWN_TIME_SUB, ownDateOp, ownTimeText, subPlaceOf, subRowWhenLabel, subWhenWords } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { followParentOp, followsParent, OWN_TIME_SUB, ownDateOp, ownTimeText, subPlaceOf, subRowWhenLabel, subWhenWords } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -177,10 +177,16 @@ export function quickChips(pressed:Partial<Record<QuickWhen,boolean>>,pick:(q:Qu
 
 /** What commits a subtask's own day and time (TaskActions: one command, a notice with 되돌리기). */
 export type OwnTimeCommit=(make:()=>TuOp[],notice:{text:string;sub:string})=>void;
+/** '위를 따르기' (12/8 use check d5, "시간해제가 안되었음"): the subtask's own day and time go; it follows its task again. */
+export function subFollowOps(store:Pick<TuStore,'getTask'>,id:string,today:string):TuOp[]{
+  const cur=store.getTask(id);
+  return cur && !cur.deleted_at && cur.parent_id && !followsParent(cur)?[followParentOp(cur,today)]:[];
+}
 /**
  * 오늘 화면 정리 2 — D5 (규칙 3, mockup today2-v3 s3menu): a subtask's ⋯ '시간 정하기' — the day's free whole hours as the
  * timetable shows them ('빈 14:00 · 빈 15:00'), 내일, and 고르기 (every free half hour). Each gives this subtask alone its own
- * day and time through '따로 정하기' (ownDateOp); the task above stays where it is.
+ * day and time through '따로 정하기' (ownDateOp); the task above stays where it is. One with its own day or time also gets
+ * '위를 따르기' here (12/8), the same release as 자세히: back under its task, its '↳' label gone.
  */
 function SubTimeGroup({store,task,today,commit}:{store:TuStore;task:TuTask;today:string;commit:OwnTimeCommit}){
   const at=subPlaceOf(task,id=>store.getTask(id)),day=at?.do_unit==='day' && at.do_date && at.do_date>=today?at.do_date:today;
@@ -196,6 +202,8 @@ function SubTimeGroup({store,task,today,commit}:{store:TuStore;task:TuTask;today
       <button type="button" data-v4-sub-time="tomorrow" aria-pressed={task.do_unit==='day' && task.do_date===tomorrow && !task.do_time} disabled={ro}
         onClick={()=>put(tomorrow,null)}>내일</button>
       {!!free?.more.length && <button type="button" data-v4-sub-time="pick" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>고르기</button>}
+      {!followsParent(task) && <button type="button" data-v4-sub-time="follow" disabled={ro}
+        onClick={()=>commit(()=>subFollowOps(store,task.id,today),{text:'위 할 일의 날짜를 따라요',sub:'“'+task.title+'”'})}>위를 따르기</button>}
     </div>
     {open && free && <div className={m.subMore} role="group" aria-label="시간 고르기" data-v4-sub-time-more="">{free.more.map(chip)}</div>}
   </div>;

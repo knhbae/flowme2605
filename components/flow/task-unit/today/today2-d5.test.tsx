@@ -11,7 +11,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { repeatDragId, staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { gridStartHour, hm, timetableDay } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
-import { OWN_TIME_SUB, subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { OWN_TIME_SUB, ownDatedOn, subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { parseTimeMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -238,6 +238,53 @@ test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내�
   const own = { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' };
   const ownHtml = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: own, parentTitle: '보고서 초안', store: fakeStore([parent, own]), ownTime: () => {} }));
   assert.ok(ownHtml.includes('하위 할 일 · 보고서 초안 · 오늘 14:00'));
+});
+
+test('12/8 d5 해제 ("시간해제가 안되었음"): own day or time → 시간 정하기 has 위를 따르기; it follows its task again (↳ gone), 되돌리기', async () => {
+  const { subFollowOps } = req('./LineMenu') as typeof import('./LineMenu');
+  const parent = mkTask('p', '보고서 초안');
+  const sub = mkTask('s', '1단계 범위 적기', { parent_id: 'p', do_unit: 'none', do_date: null });
+  const base = { choose: () => {}, when: () => {}, close: () => {}, today: DAY, nextWeek: '2026-12-07', dayLabel: '11월 30일 월요일' };
+  const menu = (task: TuTask) => renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task, parentTitle: '보고서 초안', store: fakeStore([parent, task]), ownTime: () => {} }));
+  assert.ok(!at(menu(sub), 'data-v4-sub-time').includes('follow'), 'a following one has nothing to release');
+  for (const own of [{ ...sub, do_unit: 'day' as const, do_date: NEXT }, { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' }]) {
+    const html = menu(own);
+    assert.equal(at(html, 'data-v4-sub-time').at(-1), 'follow', 'the last chip of 시간 정하기');
+    assert.ok(html.includes('>위를 따르기<'));
+  }
+  const s = await realStore();
+  try {
+    const p = newTaskId(), c = newTaskId();
+    await s.putTask(p, { title: '이사 준비', do_unit: 'day', do_date: DAY, sort_key: 'K1' });
+    await s.putTask(c, { title: '관리실에 전화하기', parent_id: p, do_unit: 'none', sort_key: 'K1' });
+    await s.flush();
+    const tomorrow = await apply(s, actions.ttOwnTime(s, s.getTask(c)!, NEXT, null, DAY));
+    assert.equal(ownDatedOn(s.getTasks(), 'day', NEXT).map(o => o.task.id).join(), c, 'on tomorrow with ↳ 이사 준비');
+    const ops = subFollowOps(s, c, DAY);
+    assert.deepEqual(ops.map(o => o.kind), ['task.move']);
+    await s.commitOps(ops); await s.flush();
+    assert.deepEqual([s.getTask(c)!.do_unit, s.getTask(c)!.do_date, s.getTask(c)!.do_time, s.getTask(c)!.parent_id], ['none', null, null, p], 'follows its task, under it');
+    assert.equal(ownDatedOn(s.getTasks(), 'day', NEXT).length, 0, 'no longer on tomorrow (its ↳ label gone)');
+    assert.deepEqual([s.getTask(p)!.do_date, s.getTask(p)!.do_time], [DAY, null], 'the task above stays');
+    assert.deepEqual(subFollowOps(s, c, DAY), [], 'twice: nothing more');
+    assert.deepEqual(subFollowOps(s, p, DAY), [], 'not for a task that is not a subtask');
+    await undo(s, ops);
+    assert.equal(s.getTask(c)!.do_date, NEXT, '되돌리기: its own day again');
+    // With its own time too (빈 14:00): the time goes with the day.
+    await undo(s, tomorrow.ops);
+    await apply(s, actions.ttOwnTime(s, s.getTask(c)!, DAY, '14:00', DAY));
+    const timed = subFollowOps(s, c, DAY);
+    await s.commitOps(timed); await s.flush();
+    assert.deepEqual([s.getTask(c)!.do_unit, s.getTask(c)!.do_time], ['none', null]);
+  } finally { s.close(); }
+  const src = fs.readFileSync(path.join(__dirname, 'LineMenu.tsx'), 'utf8');
+  assert.ok(src.includes("commit(()=>subFollowOps(store,task.id,today),{text:'위 할 일의 날짜를 따라요'"), 'the chip commits through TaskActions (one command, 되돌리기)');
+  // On its own day the row (SubDayRows) had no ⋯; now it opens the same menu as any line, and shows on hover on PC.
+  const day = fs.readFileSync(path.join(__dirname, 'SubDayRows.tsx'), 'utf8');
+  assert.ok(day.includes('className={line.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={store.readOnly}'));
+  assert.ok(day.includes('onClick={() => actions.openMenu(task.id)}>⋯</button>'));
+  const css = fs.readFileSync(path.join(__dirname, 'TaskDetail.module.css'), 'utf8');
+  assert.ok(css.includes('.subRow:hover > [data-tu-handle], .subRow:focus-within > [data-tu-handle] { opacity: 1; }'));
 });
 
 test('완료 기준 4: an empty timetable cell’s pick sheet lists subtasks of that day (following, or own day without a time)', () => {

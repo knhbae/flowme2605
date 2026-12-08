@@ -39,5 +39,8 @@
 .line[data-tu-line-indent] > .main { padding-inline-start: 28px; }
 .line[data-tu-line-kind="memo"] .title { font-size: .94em; color: var(--v4-ink2, var(--flowme-text-muted, #58625f)); }
 .line[data-tu-line-kind="memo"] > .main > .mark { visibility: hidden; }
+/* 12/8 Codex QA P1: a write line's disabled circle and ⋯ let a tap through to the row, which hands it to the title (writeLineTap). */
+.line:has(textarea[data-tu-blank="true"]) > .main :is(.mark, .menu):disabled { pointer-events: none; }
+.line:has(textarea[data-tu-blank="true"]) > .main { cursor: text; }
 .chosen > [data-tu-line-chosen] { margin-inline-start: 6px; font-size: 13px; color: var(--v4-ink2, #58625f); white-space: nowrap; }
 .chosen:empty { display: none; }

@@ -1,4 +1,10 @@
 /* G (다음 묶음 ①, 12/8): the folder page's top write line and an empty folder's paste hint (mockup next-batch-v2 G①·G③). */
 .write { padding: 2px 0 6px; border-bottom: 1px solid var(--v4-line); }
 .write > div { padding-inline: 4px 2px; }
+/* 새 줄 자리 (12/8): the write line's circle is an empty dashed one, as on today's list. */
+.write :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-style: dashed; }
+/* 12/8 Codex QA P2: the folder page's rows have no ⋮⋮, so on PC the write line skips the grip's 14px (TaskActions.module.css)
+   and its grip: its circle and title stand in the rows' columns, as on the phone. */
+.write.write[data-v14-folder-write] :global([data-tu-line]:has(> [data-tu-grip])) > div:first-child { margin-inline-start: 0; }
+.write :global([data-tu-line] > [data-tu-grip]) { display: none; }
 .hint { margin: 2px 16px 4px 48px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); }

@@ -60,6 +60,14 @@ export function isFuzzedTextareaHit(field: HTMLTextAreaElement, clientY: number)
 const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page], [data-v4-ongoing-group], [data-v4-row="periods"]';
 /** 머리 3단계 v2 (12/5): today's section also holds its done fold and the period fold row (with its own blocks); their rows are not today's gaps. */
 const NOT_TODAY_ROWS = '[data-v4-today-done], [data-v4-row="periods"]';
+/**
+ * 12/8 Codex QA r2 P1: a tap inside a write line already open (its circle lets the tap through to its row, writeLineTap) is
+ * no gap — the row hands it to its title, and the '+ 새 할 일' popup does not come back. Other lines keep their gaps.
+ */
+export function notAGap(t: Element): boolean {
+  if (t.closest(WA_SKIP_SELECTOR)) return true;
+  return t.closest('[data-tu-line]')?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]')?.dataset.tuBlank === 'true';
+}
 
 function isEditableNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
@@ -201,14 +209,60 @@ function gapAt(day: Element, y: number): { line: number; top: number; above: num
   return { line, top: line + 6, above: line - 6 };
 }
 
+/**
+ * 새 줄 자리 (12/8, first user: "할일 입력 가능 줄이 짧아서 하위 할일입력으로 보이지 않을까함"): the write line starts where the
+ * task it makes stands — its circle column (an empty dashed circle there) and its title column (the line and the text).
+ * `circle`: the centre of that circle column; `text`: where the title starts.
+ */
+export type WaColumns = { circle: number; text: number };
+/** A task row's (or a repeat row's) columns: its row's first cell (the circle or ring) and its title column. */
+export function rowColumns(row: Element): WaColumns | null {
+  const mark = row.children[0]?.children[0];
+  const title = row.querySelector('[data-v4-title-col]') ?? row.querySelector('textarea');
+  if (!mark || !title) return null;
+  const m = mark.getBoundingClientRect(), t = title.getBoundingClientRect();
+  if (!m.width || !t.width) return null;
+  return { circle: Math.round(m.left + m.width / 2), text: Math.round(t.left) };
+}
+function taskRow(day: Element, id: string): Element | null {
+  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line]')) if (el.dataset.tuLine === id && el.getClientRects().length) return el;
+  return null;
+}
+/**
+ * A top-level row (a task or a repeat row, not a line being written) of `folder` (null: no folder; undefined: any) in the day:
+ * the last one at or above `y`, else the first. A folder with none shown takes any top-level row of the day.
+ */
+function rootRowNear(day: Element, folder: string | null | undefined, y: number): Element | null {
+  const rows = [...day.querySelectorAll<HTMLElement>('[data-tu-line], [data-v4-repeat-row]')].filter(el => {
+    if (!el.getClientRects().length || el.closest(NOT_TODAY_ROWS)) return false;
+    if (!el.hasAttribute('data-tu-line')) return true;
+    return !el.closest<HTMLElement>('[data-tu-place]')?.dataset.tuParentId && !el.querySelector('textarea[data-tu-blank="true"]');
+  });
+  const own = folder === undefined ? rows : rows.filter(el => (el.closest<HTMLElement>('[data-tu-place]')?.dataset.tuFolderId || null) === folder);
+  const pool = own.length ? own : rows;
+  return [...pool].reverse().find(el => el.getBoundingClientRect().top <= y) ?? pool[0] ?? null;
+}
+/**
+ * The columns of the line a gap writes: a sub-task's line under that sub-task, a task's line (+ 새 할 일, a folder's own box)
+ * under that task; otherwise (a folder's or the day's own line) a top-level row of that folder near the line.
+ */
+export function waColumns(day: Element, hit: WaHit, line: number): WaColumns | null {
+  const after = hit.kind === 'task' || hit.kind === 'sub' || hit.kind === 'folder-end' ? hit.after : null;
+  const folder = hit.kind === 'folder-end' || hit.kind === 'folder-task' ? hit.folder : hit.kind === 'top' ? null : undefined;
+  const row = (after ? taskRow(day, after) : null) ?? rootRowNear(day, folder, line);
+  return row ? rowColumns(row) : null;
+}
+
 /** The 칩 줄 of a gap: its order is made once (the chips do not move while they are pressed); `pick` writes in that folder. */
 type Chips = { order: (string | null)[]; def: string | null; pick: (folder: string | null) => void; find: (seed: string) => void };
 /**
  * `line`: the write line's y; `top`/`left`/`maxWidth`: computed attachment right below (or above) `line`.
  * `anchor`: the date head it belongs to; it follows that head when the list moves. `hold`: the new folder name
- * is being written — no timer, no closing on a scroll.
+ * is being written — no timer, no closing on a scroll. `cols`: where the line's task stands (WaColumns; the list's
+ * left + 22/44 when not known); `bare`: no circle of its own (the start line under it shows one).
  */
 type Pop = { line: number; top: number; above: number; left?: number; maxWidth?: number; anchor?: HTMLElement; anchorAt?: number; grab?: boolean; hold?: boolean;
+  cols?: WaColumns; bare?: boolean;
   side: 'above' | 'below'; plus?: { label: string; run: () => void }; chips?: Chips;
   find?: { def: string | null; seed: string; pick: (folder: string | null, made?: { opId: string }) => void } };
 /** The top choices for a day (date head, start line, above everything), opened by V4Days. */
@@ -285,7 +339,8 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     flushSync(() => setPop(p => p && { ...p, chips: undefined, plus: undefined, find: { def, seed, pick: findPick }, hold: true }));
   }
   function popFor(hit: WaHit, day: string, dayEl: Element, y: number): Pop | null {
-    const at = { ...gapAt(dayEl, y), side: 'below' as const, grab: true };
+    const gap = gapAt(dayEl, y);
+    const at = { ...gap, cols: waColumns(dayEl, hit, gap.line) ?? undefined, side: 'below' as const, grab: true };
     if (hit.kind === 'task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
     if (hit.kind === 'folder-task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { if (hit.folder) folderLine(hit.folder, day); else noFolder(day); }) } };
     if (hit.kind === 'sub') return { ...at, plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
@@ -305,10 +360,15 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       const top = view?.getBoundingClientRect().top ?? 0;
       if (view && (r.bottom < top + 4 || r.top > window.innerHeight - 4)) { view.scrollTop += r.top - top - 8; r = anchor.getBoundingClientRect(); }
       const headBottom = (anchor.closest('h2') ?? anchor).getBoundingClientRect().bottom;
-      const at = dayEl && !anchor.hasAttribute('data-wa-start')
+      const start = anchor.hasAttribute('data-wa-start');
+      const at = dayEl && !start
         ? gapAt(dayEl, headBottom + 1)
         : { line: Math.round(r.bottom + 2), top: Math.round(r.bottom + 8), above: Math.round(r.top - 6) };
-      show({ ...at, anchor, anchorAt: r.bottom, grab: true, side: 'below', chips: chipsAt(null, null, day) }, 6000);
+      // The empty day's start line shows its own dashed circle: the line under it starts at its words.
+      const ring = start && typeof anchor.querySelector === 'function' ? anchor.querySelector('span')?.getBoundingClientRect() : undefined;
+      const cols = dayEl && !start ? waColumns(dayEl, { kind: 'top', y: at.line }, at.line)
+        : ring?.width ? { circle: Math.round(ring.left + ring.width / 2), text: Math.round(ring.right + 8) } : null;
+      show({ ...at, cols: cols ?? undefined, bare: start, anchor, anchorAt: r.bottom, grab: true, side: 'below', chips: chipsAt(null, null, day) }, 6000);
     };
     return () => { waTop.open = undefined; };
   });
@@ -335,7 +395,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
           : null;
         // A repeat title's own padding is gap too (repeatTitleBox): the point is on the field itself, so the row stands in.
         const gapHit = hit === t ? t.closest('[data-v4-repeat-row]') : hit;
-        if (!gapHit || (el.contains(gapHit) && !gapHit.closest(WA_SKIP_SELECTOR))) {
+        if (!gapHit || (el.contains(gapHit) && !notAGap(gapHit))) {
           fuzzed = { field: t, x: e.clientX, y: e.clientY, hit: gapHit, at: e.timeStamp };
         }
       }
@@ -407,7 +467,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
         ? (activeFuzzed.hit ?? activeFuzzed.field.closest('section[data-tu-day]'))
         : (e.target instanceof Element ? e.target : null);
       if (e.defaultPrevented || store.readOnly) return;
-      if (!t || t.closest(WA_SKIP_SELECTOR) || sheetTakesTap(t)) return;
+      if (!t || notAGap(t) || sheetTakesTap(t)) return;
       if (t instanceof HTMLTextAreaElement) return;
       const band = t.closest<HTMLElement>('[data-v4-repeat-band]');
       const bandDay = band && dayOf(band);
@@ -500,6 +560,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
           left: listRect?.left ?? 0,
           right: listRect?.right ?? window.innerWidth,
         },
+        anchorLeft: pop.cols?.text,
       });
       setPop(p => {
         if (!p) return p;
@@ -523,10 +584,13 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   const list = root()?.getBoundingClientRect();
   const listLeft = list?.left ?? 0;
   const listRight = list?.right ?? window.innerWidth;
-  const popLeft = pop.left ?? Math.max(8, listLeft + 44);
+  // The line's task: a top-level one stands in the circle column of the tasks around it, a sub-task under its sub-tasks.
+  const cols = pop.cols ?? { circle: listLeft + 22, text: listLeft + 44 };
+  const popLeft = pop.left ?? Math.max(8, cols.text);
   const popMaxWidth = pop.maxWidth ?? Math.max(160, Math.min(312, Math.floor(listRight - listLeft - 16)));
   return createPortal(<div className={v4.root}><div className={s.layer} data-wa-pop="">
-    <div className={s.line} data-wa-line="" style={{ top: pop.line - 1, left: listLeft + 44, right: Math.max(0, window.innerWidth - listRight) + 16 }} />
+    {!pop.bare && <span className={s.ring} data-wa-ring="" aria-hidden="true" style={{ top: pop.line - 11, left: cols.circle - 11 }} />}
+    <div className={s.line} data-wa-line="" style={{ top: pop.line - 1, left: cols.text, right: Math.max(0, window.innerWidth - listRight) + 16 }} />
     <div ref={box} tabIndex={-1} className={s.pop} data-wa-side={pop.side}
       style={{ top: pop.top, left: popLeft, maxWidth: popMaxWidth }}>
       {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}

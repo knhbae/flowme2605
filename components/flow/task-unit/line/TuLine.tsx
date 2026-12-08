@@ -47,6 +47,20 @@ export const lastEditEnd = { id: '', at: 0 };
  * otherwise, tried until it renders (about 1.5 s). `text`, when given, is put in the field first so typing continues
  * from what was committed even if the saved title has not reached the store yet.
  */
+const WRITE_LINE_OWN = 'textarea,input,select,a[href],[contenteditable="true"],button:not(:disabled)';
+/**
+ * 12/8 Codex QA P1: on a write line (no task yet) the circle and the rest of the row stand for its title field. A press there
+ * keeps the caret, and a Korean composition, where it is; the tap then puts it in the title. The circle was a disabled 끝냄,
+ * so the tap left the field and the typing went nowhere. The field, inputs, links and live buttons keep their own taps.
+ */
+export function writeLineTap(field: { current: { focus(): void } | null }, active: () => unknown) {
+  const row = (e: { target: EventTarget | null }) => !(e.target as { closest?: (q: string) => unknown } | null)?.closest?.(WRITE_LINE_OWN);
+  return {
+    onMouseDown: (e: { target: EventTarget | null; preventDefault(): void }) => { if (row(e)) e.preventDefault(); },
+    onClick: (e: { target: EventTarget | null }) => { const f = field.current; if (row(e) && f && active() !== f) f.focus(); },
+  };
+}
+
 export function followLine(id: string, unit: string, date: string | null, text?: string) {
   const sel = 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
   const at = '[data-tu-place][data-tu-unit="' + unit + '"][data-tu-date="' + (date ?? '') + '"] ' + sel;
@@ -365,12 +379,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         }}
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
         onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />;
+  const writeTap = !row && !store.readOnly ? writeLineTap(field, () => document.activeElement) : undefined;
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
     <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton || tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}
-      data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined}>
+      data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined} {...writeTap}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
       {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
       {preview ? <div className={v4.titleCol + (timeButton || tagged || pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
