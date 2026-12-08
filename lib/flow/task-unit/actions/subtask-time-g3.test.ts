@@ -11,7 +11,8 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { dateChoices } from '../compute/line-input';
-import { transferTasks } from './commands';
+import { ownDateOp } from '../compute/subtask-own';
+import { effective, transferTasks } from './commands';
 import { subLineDateOps, subLineNotice, subTimeDay } from './line-kind';
 
 const DAY = '2026-12-08', NEXT = '2026-12-09', LATER = '2026-12-11', PAST = '2026-12-01';
@@ -70,9 +71,9 @@ test('G3 완료 기준 1·3: 시간 on a 하위 line sets, changes and takes awa
     assert.equal(subTimeDay(s, s.getTask(o), p, DAY), LATER, 'its own day');
     await run(o, { do_unit: 'day', do_date: LATER, do_time: null });
     assert.deepEqual(at(o), [p, 'day', LATER, null]);
-    // 지우기 on its task's day: rule A (keptUnder) — the same day without a time of its own is following its task.
+    // 지우기 on its task's day (E116, 12/9): only the time goes; the day stays its own, as 자세히's 시간 없음 does.
     await run(c, { do_unit: 'day', do_date: DAY, do_time: null });
-    assert.deepEqual(at(c), [p, 'none', null, null]);
+    assert.deepEqual(at(c), [p, 'day', DAY, null]);
     assert.deepEqual([s.getTask(p)!.do_date, s.getTask(p)!.do_time], [DAY, null], 'the task above never changes');
     // 도구판 '날짜 정하기' with a time typed in its field (E113): the time is saved with the day.
     await run(c, { do_unit: 'day', do_date: NEXT, do_time: '09:30' });
@@ -123,4 +124,71 @@ test('G3: the 하위 날짜 panel has 시간 like a task’s; the day its time g
   assert.equal(subLineNotice('견적 받기', { ...own, do_date: DAY }, { do_unit: 'day', do_date: DAY, do_time: null }, DAY), '시간을 뺐어요 · 오늘 목록에 있어요');
   assert.equal(subLineNotice('견적 받기', own, { do_unit: 'day', do_date: NEXT }, DAY), '견적 받기를 12/9 수요일로 옮겼어요', 'a day alone: the day words');
   assert.equal(subLineNotice('견적 받기', own, null, DAY), '견적 받기는 위 할 일 날짜를 따라가요');
+});
+
+test('E116 (Codex P1, 12/9): 시간 없음 · 시간 빼기 on its task’s day keep the 하위’s own day at every entry, as 자세히; only 위를 따르기 lets it follow', async () => {
+  const client = world();
+  const s = await client();
+  const p = newTaskId(), menu = newTaskId(), sheet = newTaskId(), detail = newTaskId(), follow = newTaskId();
+  try {
+    await s.putTask(p, { title: '발표 준비', do_unit: 'day', do_date: DAY, sort_key: 'K1' });
+    for (const [i, id] of [menu, sheet, detail, follow].entries()) await s.putTask(id, { title: '자료 조사', parent_id: p, do_unit: 'none', sort_key: 'K' + i });
+    await s.flush();
+    const commit = async (ops: TuOp[]) => {
+      assert.ok(ops.length, 'a change');
+      await s.commitOps(ops); await s.flush();
+      assert.deepEqual(s.getHeld().map(h => h.reason), []);
+    };
+    const at = (id: string) => { const t = s.getTask(id)!; return [t.parent_id, t.do_unit, t.do_date, clock(t.do_time)]; };
+    // Each is given its task's day, 12/8, and 13:40 of its own.
+    for (const id of [menu, sheet, detail, follow]) {
+      await commit(subLineDateOps(s, s.getTask(id)!, { do_unit: 'day', do_date: DAY, do_time: '13:40' }, DAY));
+      assert.deepEqual(at(id), [p, 'day', DAY, '13:40']);
+    }
+    // 줄 ⋯ → 날짜 고르기 → 시간 없음: MoveSheet delivers the day with a null time (transferTasks).
+    await commit(transferTasks(s, [menu], { when: { do_unit: 'day', do_date: DAY, do_time: null } }, 'move', DAY));
+    // 도구판: 날짜 정하기's 시간 없음 and 시간's 시간 빼기 (subLineDateOps on the day it shows on).
+    await commit(subLineDateOps(s, s.getTask(sheet)!, { do_unit: 'day', do_date: subTimeDay(s, s.getTask(sheet), p, DAY), do_time: null }, DAY));
+    // 자세히's 시간 없음 (ownDateOp), the rule the others follow.
+    await commit([ownDateOp(s.getTask(detail)!, { do_unit: 'day', do_date: DAY, do_time: null }, DAY)]);
+    // 위를 따르기 (위 할 일과 같이) still takes the day away too.
+    await commit(subLineDateOps(s, s.getTask(follow)!, null, DAY));
+    for (const id of [menu, sheet, detail]) assert.deepEqual(at(id), [p, 'day', DAY, null], 'only the time went');
+    assert.deepEqual(at(follow), [p, 'none', null, null]);
+    // The task above moves to 12/9: the three stay on 12/8; the one following goes with it.
+    await commit(transferTasks(s, [p], { when: { do_unit: 'day', do_date: NEXT } }, 'move', DAY));
+    for (const id of [menu, sheet, detail]) {
+      assert.deepEqual(at(id), [p, 'day', DAY, null]);
+      assert.equal(effective(s, s.getTask(id)!).do_date, s.getTask(p)!.do_date, 'still under its task');
+    }
+    assert.equal(s.getTask(p)!.do_date, NEXT);
+    assert.deepEqual(at(follow), [p, 'none', null, null]);
+    // A reload sees the same.
+    const again = await client();
+    try {
+      await again.flush();
+      for (const id of [menu, sheet, detail, follow]) {
+        const t = again.getTask(id)!;
+        assert.deepEqual([t.parent_id, t.do_unit, t.do_date, clock(t.do_time)], at(id), id);
+      }
+    } finally { again.close(); }
+  } finally { s.close(); }
+});
+
+test('E116: rule A stays where a 하위 is moved onto its task’s day (a move, not only the time taken away)', () => {
+  const tasks = [mk('p'), sub('later', 'p', { do_unit: 'day', do_date: LATER, do_time: '15:00:00' }), sub('bare', 'p', { do_unit: 'day', do_date: LATER }),
+    sub('same', 'p', { do_unit: 'day', do_date: DAY }), sub('f', 'p')];
+  const d = data(tasks);
+  // A day alone onto its task's day, with no time of its own: it follows (line chips, MoveSheet, drag).
+  assert.deepEqual(moves(subLineDateOps(d, tasks[2], { do_unit: 'day', do_date: DAY }, DAY)), [['bare', 'none', null, null]]);
+  assert.deepEqual(moves(transferTasks(d, ['bare'], { when: { do_unit: 'day', do_date: DAY } }, 'move', DAY)), [['bare', 'none', null, null]]);
+  // Another day and the time taken away together, onto its task's day: a move, so it follows as before.
+  assert.deepEqual(moves(transferTasks(d, ['later'], { when: { do_unit: 'day', do_date: DAY, do_time: null } }, 'move', DAY)), [['later', 'none', null, null]]);
+  assert.deepEqual(moves(subLineDateOps(d, tasks[1], { do_unit: 'day', do_date: DAY, do_time: null }, DAY)), [['later', 'none', null, null]]);
+  // 시간 없음 on its own day without a time (a time typed, then cleared): nothing — it never starts following.
+  assert.deepEqual(subLineDateOps(d, tasks[3], { do_unit: 'day', do_date: DAY, do_time: null }, DAY), []);
+  assert.deepEqual(transferTasks(d, ['same'], { when: { do_unit: 'day', do_date: DAY, do_time: null } }, 'move', DAY), []);
+  // One following its task: 시간 없음 on that day is no change; 위 할 일과 같이 none either.
+  assert.deepEqual(subLineDateOps(d, tasks[4], { do_unit: 'day', do_date: DAY, do_time: null }, DAY), []);
+  assert.deepEqual(subLineDateOps(d, tasks[4], null, DAY), []);
 });
