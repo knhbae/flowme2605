@@ -276,3 +276,104 @@ test('the workspace step order: 고르기, 자세히, 오늘 안의 화면, 폴�
   let last = -1;
   for (const m of marks) { const i = body.indexOf(m); assert.ok(i > last, 'order: ' + m); last = i; }
 });
+
+/** Chrome on Android as the 12/8 use check met it (t6 3: "그냥 닫힐때도 있고, 한번 더 누르면 닫혀요가 뜰때도 있음"). The back
+ *  button closes the newest close watcher first (its close event; no cancel without an activation), else goes down the history,
+ *  skipping an entry its document pushed another past with no user activation yet (the history manipulation intervention; the
+ *  document's first activation lifts it). history.back() from the page is not affected. */
+function chromePhone() {
+  const target = new EventTarget();
+  const entries: unknown[] = [{ __NA: true }];
+  const skippable = new Set<number>();
+  let at = 0, left = 0, active = false, clock = 0, ids = 0;
+  const timers: { f: () => void; due: number; id: number }[] = [];
+  const watchers: (() => void)[][] = [];
+  const go = (to: number) => {
+    if (to < 0) { left++; return; }
+    at = to;
+    const e = new Event('popstate');
+    Object.defineProperty(e, 'state', { value: entries[at] });
+    target.dispatchEvent(e);
+  };
+  class CloseWatcher {
+    private closes: (() => void)[] = [];
+    constructor() { watchers.push(this.closes); }
+    addEventListener(_type: 'close', f: () => void) { this.closes.push(f); }
+    destroy() { const i = watchers.indexOf(this.closes); if (i >= 0) watchers.splice(i, 1); }
+  }
+  const doc = documentStub();
+  const win = {
+    history: {
+      get state() { return entries[at]; },
+      pushState(state: unknown) {
+        if (!active) skippable.add(at);
+        for (const i of [...skippable]) if (i > at) skippable.delete(i);
+        entries.splice(at + 1); entries.push(structuredClone(state)); at = entries.length - 1;
+      },
+      back() { go(at - 1); },
+    },
+    addEventListener: (t: 'popstate', f: (e: PopStateEvent) => void) => target.addEventListener(t, f as EventListener),
+    removeEventListener: (t: 'popstate', f: (e: PopStateEvent) => void) => target.removeEventListener(t, f as EventListener),
+    setTimeout: (f: () => void, ms: number) => { const id = ++ids; timers.push({ f, due: clock + ms, id }); return id; },
+    clearTimeout: (id: unknown) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    document: doc,
+    CloseWatcher,
+    navigator: { userActivation: { get hasBeenActive() { return active; } } },
+  };
+  const press = () => {
+    const closes = watchers.pop();
+    if (closes) { for (const f of closes) f(); return; }
+    let to = at - 1;
+    while (to >= 0 && !active && skippable.has(to)) to--;
+    go(to);
+  };
+  const tap = () => { active = true; doc.dispatchEvent(new Event('pointerup')); doc.dispatchEvent(new Event('click')); };
+  const tick = (ms: number) => {
+    clock += ms;
+    for (const t of [...timers].sort((a, b) => a.due - b.due)) if (t.due <= clock) { timers.splice(timers.indexOf(t), 1); t.f(); }
+  };
+  return { win, press, tap, tick, entries, get left() { return left; }, get watchers() { return watchers.length; } };
+}
+
+test('뒤로 (12/8 t6): a freshly opened app, not touched yet: the first back still only says so, a second one in 2 s closes it', () => {
+  const p = chromePhone();
+  let notices = 0;
+  const off = installBackGuard(p.win, () => false, () => notices++);
+  p.press();
+  assert.equal(p.left, 0, 'the first press keeps the app open (Chrome would skip the entry under ours)');
+  assert.equal(notices, 1, 'the first press asks');
+  p.tick(BACK_HOLD_MS - 1);
+  p.press();
+  assert.equal(p.left, 1, 'the second press within 2 s closes the app');
+  assert.equal(notices, 1);
+  off();
+});
+
+test('뒤로 (12/8 t6): still not touched, the notice runs out: the next back asks again, one entry of ours', () => {
+  const p = chromePhone();
+  let notices = 0;
+  const off = installBackGuard(p.win, () => false, () => notices++);
+  p.press();
+  p.tick(BACK_HOLD_MS);
+  assert.ok(ours(p.win.history.state), 'entry back after 2 s');
+  assert.equal(p.entries.length, 2);
+  p.press();
+  assert.deepEqual([notices, p.left], [2, 0]);
+  off();
+  assert.equal(p.watchers, 0, 'nothing left watching after the guard goes');
+});
+
+test('뒤로 (12/8 t6): before a touch a restored tab still steps to 오늘; after the first touch our history entry answers as before', () => {
+  const p = chromePhone();
+  let tab = 'calendar', notices = 0;
+  const off = installBackGuard(p.win, () => { if (tab === 'today') return false; tab = 'today'; return true; }, () => notices++);
+  p.press();
+  assert.deepEqual([tab, notices, p.left, p.watchers], ['today', 0, 0, 1], 'stepped to 오늘, watching the next press');
+  p.tap();
+  assert.equal(p.watchers, 0, 'the first touch hands back presses to the history entry');
+  p.press();
+  assert.deepEqual([notices, p.left], [1, 0]);
+  p.press();
+  assert.equal(p.left, 1);
+  off();
+});

@@ -8,6 +8,9 @@
 // (the installed app closes). A screen of ours above this entry (Flow 만들기 keeps its own entries, spread from ours) answers
 // its own back. The entry keeps the Next.js router's state (spread from the current one), so the router stays as it was.
 // A PC (fine pointer) keeps the browser's own back and forward: nothing is added there.
+// 12/8 (t6 3, "그냥 닫힐때도 있고"): Chrome's back button skips an entry its page pushed another past before any user activation
+// (history manipulation intervention), so a freshly opened app closed on the first back. Until the first touch a close watcher
+// (Chrome 126+) takes that press instead and answers it the same way; the first touch lifts the skip, the history entry goes on.
 import { useEffect, useRef } from 'react';
 import { closeTopLayer, onLayerOpen } from './back-layers';
 import { snack } from './preview-context';
@@ -24,7 +27,10 @@ export type BackWindow = {
   setTimeout(f: () => void, ms: number): unknown;
   clearTimeout(id: unknown): void;
   document?: Document;
+  CloseWatcher?: new () => { addEventListener(type: 'close', f: () => void): void; destroy(): void };
+  navigator?: { userActivation?: { hasBeenActive: boolean } };
 };
+const TOUCHES = ['pointerup', 'touchend', 'keydown', 'click'] as const;
 
 const ours = (state: unknown) => !!state && typeof state === 'object' && BACK_KEY in state;
 const flowDepth = (state: unknown) => ours(state) && 'flowmePlan' in state && typeof state.flowmePlan === 'number' ? state.flowmePlan : 0;
@@ -48,6 +54,7 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
     armed = false;
     win.clearTimeout(timer);
     mark();
+    watch();
   };
   const key = (e: KeyboardEvent) => { if (e.key.length === 1 || e.key === 'Enter') rearm(); };
   const doc = win.document;
@@ -66,6 +73,35 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
   doc?.addEventListener('click', rearm, true);
   doc?.addEventListener('input', rearm, true);
   doc?.addEventListener('keydown', key, true);
+  // Before the first touch: one close watcher stands for the back press Chrome would not bring to our entry.
+  let watcher: { destroy(): void } | null = null;
+  const untouched = () => win.navigator?.userActivation?.hasBeenActive === false;
+  const watch = () => {
+    if (watcher || !win.CloseWatcher || !untouched()) return;
+    const w = new win.CloseWatcher();
+    w.addEventListener('close', () => {
+      if (watcher !== w) return;
+      watcher = null;
+      // Still on our entry: a handled press keeps it; the notice steps under it like a popped press, so the next one leaves.
+      if (!answer()) h.back();
+    });
+    watcher = w;
+  };
+  const touched = () => {
+    if (untouched()) return;
+    watcher?.destroy();
+    watcher = null;
+    for (const t of TOUCHES) doc?.removeEventListener(t, touched, true);
+  };
+  for (const t of TOUCHES) doc?.addEventListener(t, touched, true);
+  /** One back press at the workspace: true when something closed or moved (our entry stays), false after the exit notice. */
+  const answer = () => {
+    if (composing?.isConnected || closeTopLayer() || escapeDialog(doc) || step()) { mark(); watch(); return true; }
+    armed = true;
+    notice();
+    timer = win.setTimeout(rearm, hold);
+    return false;
+  };
   const pop = (e: PopStateEvent) => {
     if (restoring) {
       if (restoring === 'flow' && ours(e.state)) {
@@ -74,22 +110,23 @@ export function installBackGuard(win: BackWindow, step: () => boolean, notice: (
       } else {
         restoring = null;
         mark();
+        watch();
       }
       return;
     }
     // Back onto our own entry (a screen above it went back), or the second press after the notice: not ours to answer.
     if (ours(e.state) || armed) return;
-    if (composing?.isConnected || closeTopLayer() || escapeDialog(doc) || step()) { mark(); return; }
-    armed = true;
-    notice();
-    timer = win.setTimeout(rearm, hold);
+    answer();
   };
   win.addEventListener('popstate', pop);
   // Scheduling the first step also lets a development effect remount cancel it before navigation.
   const restoreTimer = restoring ? win.setTimeout(() => h.back(), 0) : undefined;
-  if (!restoring) mark();
+  if (!restoring) { mark(); watch(); }
   return () => {
     win.removeEventListener('popstate', pop);
+    watcher?.destroy();
+    watcher = null;
+    for (const t of TOUCHES) doc?.removeEventListener(t, touched, true);
     if (restoreTimer !== undefined) win.clearTimeout(restoreTimer);
     if (armed) win.clearTimeout(timer);
     doc?.removeEventListener('click', rearm, true);
