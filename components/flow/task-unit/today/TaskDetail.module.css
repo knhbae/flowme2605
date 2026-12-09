@@ -39,6 +39,12 @@
 .subBody { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-block: 4px; }
 .subBody > .subMain.subMain { flex: none; min-height: 28px; }
 .subParentLink.subParentLink { min-height: 28px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
+/* 12/9 R4: the name and '11:30 · ↳ 위' are 28px each in a 64px row. Press areas grow without moving anything: the name reaches
+   its body's top padding and 12px down over the meta line (44px; the meta buttons, later and positioned, stay on top there);
+   the time and '↳ 위' reach 4px up and the body's 4px bottom padding (36px). Two 44px targets would need an 88px row. */
+.subBody > .subMain.subMain, .subTime.subTime, .subParentLink.subParentLink { position: relative; }
+.subBody > .subMain.subMain::before, .subTime.subTime::before, .subParentLink.subParentLink::before { content: ""; position: absolute; inset: -4px 0; }
+.subBody > .subMain.subMain::before { inset: -4px 0 -12px; }
 /* 12/9 P0-2: the time in '11:30 · ↳ 위' is a button (SubDayRows) that reads as the text it was. */
 .subTime.subTime { min-height: 28px; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 .subMeta { display: block; font-size: .75rem; line-height: 1rem; color: var(--v4-ink3); }
