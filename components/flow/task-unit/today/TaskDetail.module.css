@@ -30,15 +30,16 @@
 /* 고르기 (Codex next6 r1 FIX 7): the shared round choose mark sits where the 끝냄 circle is, so the circle steps aside. */
 :global([data-tu-selecting]) .subCheck > span { visibility: hidden; }
 .subCheck.subCheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; background: none; }
-.subCheck > span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+.subCheck > span { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 50%;
   border: 2px solid var(--v4-cbb); color: transparent; font-size: 12px; font-weight: 700; line-height: 1; }
 .subCheck[aria-pressed="true"] > span { border-color: var(--v4-flow); background: var(--v4-flow); color: var(--v4-onacc); }
 .subMain.subMain { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font-size: 16px; text-align: start; }
 .subParent { color: var(--v4-ink2); }
 /* 12/4: name and '하위 · 위 할 일 ›' are two taps in one row. */
-.subBody { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-block: 4px; }
-.subBody > .subMain.subMain { flex: none; min-height: 28px; }
-.subParentLink.subParentLink { min-height: 28px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
+/* Codex FIX 2·3 (12/9): name and '하위 · 위 ›' side by side, each a 44px tap; the time is the row's [언제] 알약. */
+.subBody { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.subBody > .subMain.subMain { flex: 0 1 auto; min-width: 0; min-height: 44px; }
+.subParentLink.subParentLink { flex: 0 1 auto; min-width: 44px; max-width: 50%; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
 .subMeta { display: block; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
 .subDone { text-decoration: line-through; color: var(--v4-ink3); }
 /* 12/8 d5: the row's ⋯ (할 일 메뉴) shows on hover on PC, as a line's does. */

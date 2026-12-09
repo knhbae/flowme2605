@@ -316,6 +316,13 @@
   margin-left: -6px;
 }
 .rowIn .rowCk { left: 28px; }
+/* 핵심 줄 A (시안 5절, Codex FIX 2): 하위 할 일 rows 20px, then 36px in, with the 17px circle. */
+.rowSub1 { padding-left: 68px; }
+.rowSub2 { padding-left: 84px; }
+.rowSub1 .rowCk { left: 32px; }
+.rowSub2 .rowCk { left: 48px; }
+.rowSub1 .rowCk i, .rowSub2 .rowCk i { width: 17px; height: 17px; }
+.moreBelow { display: block; width: 100%; min-height: 44px; padding: 0 12px 0 84px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--v4-acc-ink, var(--v4-acc)); text-align: left; }
 .rowCk i {
   width: 22px;
   height: 22px;
@@ -335,9 +342,12 @@
   border-color: var(--v4-flow);
 }
 .rowBodyBtn {
+  /* Codex FIX 3: a one-line title is a 44px tap (10px above and below, taken back by the margin). */
   display: block;
   width: 100%;
-  padding: 0;
+  min-height: 44px;
+  margin-block: -10px;
+  padding: 10px 0;
   border: 0;
   background: none;
   text-align: left;

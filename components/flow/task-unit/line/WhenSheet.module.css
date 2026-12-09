@@ -1,0 +1,17 @@
+/* 핵심 줄 A 언제 창 (시안 v3.3 6절). Lazy with WhenSheet. */
+.box { display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
+.kind { margin: 0; font-size: 13px; color: var(--v4-ink3); }
+.scope { margin: 0; padding: 8px 10px; border-radius: 10px; background: #fff4d6; color: #7a5200; font-size: 14px; line-height: 20px; }
+.sec { display: flex; flex-direction: column; gap: 6px; }
+.head { font-size: 13px; font-weight: 700; color: var(--v4-ink2); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.chip { min-height: 44px; padding: 0 14px; border: 1px solid var(--v4-line, #d9dde3); border-radius: 22px; background: var(--v4-bg, #fff);
+  color: var(--v4-ink); font: inherit; font-size: 15px; font-variant-numeric: tabular-nums; }
+.chip[aria-pressed="true"] { border-color: var(--v4-acc); background: var(--v4-acc); color: var(--v4-onacc); }
+.own { display: inline-flex; gap: 6px; align-items: center; }
+.own input, .line input { min-height: 44px; font: inherit; font-size: 15px; }
+.line { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; color: var(--v4-ink); }
+.link { min-height: 44px; padding: 0 8px; border: 0; background: none; font: inherit; color: var(--v4-acc-ink, var(--v4-acc)); text-decoration: underline; }
+.dueWord { color: #b13a22; font-weight: 600; }
+.note { margin: 0; font-size: 13px; color: var(--v4-ink3); }
+.foot { margin: 0; font-size: 12px; color: var(--v4-ink3); }

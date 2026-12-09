@@ -1,19 +1,18 @@
-/* 핵심 줄 A (시안 core-row v3.3 · core-row-clean A): [icons] [언제 알약] at the row's right end. */
+/* 핵심 줄 A (시안 core-row v3.3 · core-row-clean A): [icons] [~마감] [언제 알약] at the row's right end. */
 .end { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
-.icons { display: inline-flex; align-items: center; gap: 4px; color: #9a9ea6; }
-.icons svg { width: 12px; height: 12px; flex: none; }
+.icons { display: inline-flex; gap: 4px; color: #9a9ea6; }
+.icons svg { width: 12px; height: 12px; }
 .end svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 /* The face is 32px high; the hit area reaches 44px (R4) above and below without covering the neighbours at the sides. */
-.pill { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+.pill, .due { position: relative; display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
   min-height: 32px; min-width: 44px; padding: 0 9px; border: 0; border-radius: 999px; background: #f1f2f4;
-  color: var(--v4-ink, #1b1d21); font: inherit; font-size: .78125rem; line-height: 1; font-variant-numeric: tabular-nums;
-  white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-span.pill { cursor: default; }
-button.pill::before { content: ""; position: absolute; inset: -6px 0; }
+  color: #1b1d21; font: inherit; font-size: .78125rem; line-height: 1; font-variant-numeric: tabular-nums; cursor: pointer; }
+span.pill, span.due { cursor: default; }
+button.pill::before, button.due::before { content: ""; position: absolute; inset: -6px 0; }
 .pill[data-tone="once"] { background: #fdf0cc; color: #7a4a08; }
-.pill[data-tone="due"] { background: #fbe6e1; color: #b13a22; }
+.pill[data-tone="due"], .due { background: #fbe6e1; color: #b13a22; }
+.due { background: none; padding: 0 2px; }
 /* 일정 줄 2a: light purple face, no border (시안 v3.3 '일정 표시' X). */
 .pill[data-tone="event"] { background: #efe7fb; color: #5b34a3; }
-.pill[data-tone="empty"] { background: transparent; color: #b3b7be; padding: 0 6px; }
-.pill[data-tone="empty"] svg { width: 17px; height: 17px; }
-.pill:focus-visible { outline: 2px solid var(--v4-acc, #2f63d6); outline-offset: 1px; }
+.pill[data-tone="empty"] { background: none; color: #b3b7be; padding: 0 6px; }
+.pill svg { width: 17px; height: 17px; }

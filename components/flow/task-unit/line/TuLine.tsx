@@ -14,7 +14,7 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
-import { snack, usePreview } from '../today/preview-context';
+import { snack, usePreview, v4Part } from '../today/preview-context';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { parentDoneSnack } from '../actions/parent-done-snack';
 import { subDoneSnack } from '../today/sub-finish';
@@ -27,14 +27,13 @@ import styles from './TuLine.module.css';
 import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
-import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
-import { RowWhen, rowAlarmIcon, type RowIcon } from './RowWhen';
-import { EventMark } from './EventMark';
-import { eventEnd, isEvent, isHeading } from '../../../../lib/flow/task-unit/model/event-read';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
-import { allTaskSlots, finishFreedText, hasBlockAhead, minutesClock, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
-
+import { finishFreedText, hasBlockAhead, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { EventMark } from './EventMark';
+import { eventEnd, isEvent, isHeading } from '../../../../lib/flow/task-unit/model/event-read';
+// 핵심 줄 A: the right end ([반복·알림][언제 알약]) is preview only, so it loads with the v4 parts (Codex FIX 8, G-02).
+const LineWhenEnd = v4Part('LineWhenEnd');
 
 /** 기록 종류 v3: a task with a goal records a number. 다음 묶음 C (12/7): an older percent without a goal no longer does —
  * its circle ends it, and the percent stays small on the line (smallPercent). */
@@ -336,33 +335,29 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // 다음 묶음 C: a percent recorded without a goal (the record window, or an older task) shows small after the time ('· 40%').
   const pctSmall=preview ? smallPercent(row) : null;
   const pctNote=pctSmall!==null ? <span data-v4-line-pct="">{timeButton ? ' · ' : ''}{pctSmall}%</span> : null;
-  // 핵심 줄 A: [반복·알림 icons][언제 pill] at the right end — the time, or the date where the list does not say it (a
-  // 하위 할 일's own day or time pieces too); 마감 in the pill (red) when nothing else is there or it is near; '달력 +' when empty.
-  // A 하위 할 일 whose one time piece ahead is on this list's day reads the time only ('14:00', not '수 14:00').
-  const subAhead=subSlots && listDay ? allTaskSlots({id,do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null},store.getTimeBlocks?.()??[]).filter(s=>s.day>=localToday()) : [];
-  const subOwn=subAhead.length===1 && subAhead[0].day===listDay ? minutesClock(subAhead[0].start) : subSlots;
-  const ownTime=props.parent_id ? subOwn ?? (props.do_unit!=='none' && props.do_time ? props.do_time.slice(0,5) : null) : timeText;
-  // A blank writing line (no row yet) shows only the time its place already holds (folder date sheet, a timed slot).
-  const blankTime=preview && !row && !props.parent_id && !hints.some(h=>h.sheet==='day') ? timeText : null;
-  // 일정 줄 2a: an 일정's pill is purple (its span when it runs over days); with no day it is a 소제목.
+  // 일정 줄 2a: an 일정's pill is purple (LineWhenEnd reads the row); with no day it is a 소제목.
   const rowEvent=row && isEvent(row) ? {end:eventEnd(row)} : null;
   // A past 일정 is faint on its day and after (never 밀림): its last day is before today.
   const eventPast=!!rowEvent && props.do_unit==='day' && !!props.do_date && (rowEvent.end ?? props.do_date)<localToday();
-  const whenView=preview && (row || blankTime) ? rowWhen({do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,status:row?.status ?? 'open',event:rowEvent},
-    listUnit===undefined && listDay===undefined ? null : {unit:listUnit,date:listDay},ownTime,localToday()) : null;
-  const timedOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
-  const alarmMark=preview && row ? rowAlarmIcon({open:row.status==='open',timed:props.do_unit==='day' && !!props.do_time,muted:row.notify_off,accountOn:timedOn}) : null;
-  const rowIcons:RowIcon[]=alarmMark ? [alarmMark] : [];
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
-  const rowEnd=preview && (row || blankTime) ? <RowWhen view={whenView} icons={rowIcons} disabled={store.readOnly}
-    onOpen={pastLine ? undefined : ()=>openProperty('day')} /> : null;
+  // 핵심 줄 A: [반복·알림 icons][언제 pill] at the right end (LineWhenEnd). A blank writing line (no row yet) shows only the
+  // time its place already holds (folder date sheet, a timed slot).
+  const blankTime=preview && !row && !props.parent_id && !hints.some(h=>h.sheet==='day') ? timeText : null;
+  const rowEnd=preview && (row || blankTime) ? <LineWhenEnd store={store} id={id} row={row} past={pastLine} openDay={()=>openProperty('day')}
+    at={{do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,parent_id:props.parent_id??null}}
+    list={listUnit===undefined && listDay===undefined ? null : {unit:listUnit,date:listDay}} time={props.parent_id ? null : timeText} subSlots={subSlots} /> : null;
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
   const goalSet = !!row && !!(row.own_values as {goal?: unknown} | null)?.goal;
   const recordLine = preview && !!row && recordTask(row);
   // P2: an 이정표 shows its flag and no 끝냄 (model/task-base milestoneFlag); a done one (older data) can still be reopened.
   // 일정 줄 2a: an 일정 shows the two-tone calendar; tapping it opens 언제 (it has no 끝냄).
-  const mark = rowMark(row) === 'event' ? <EventMark className={styles.mark} disabled={store.readOnly} onOpen={pastLine ? undefined : () => openProperty('day')} />
+  // 일정 줄 2a: the calendar mark opens the 언제 창 like the pill (LineWhenEnd askWhen: the same event, inline so the
+  // first load does not carry LineWhenEnd); the old date sheet where no TaskActions takes it.
+  const mark = rowMark(row) === 'event' ? <EventMark className={styles.mark} disabled={store.readOnly} onOpen={pastLine ? undefined : () => {
+      const from = shell.current;
+      if (!from || from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id } }))) openProperty('day');
+    }} />
     : checkless(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();

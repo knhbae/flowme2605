@@ -1,0 +1,137 @@
+'use client';
+// 핵심 줄 A (12/9, 시안 ux-eval/core-row v3.3 6·9절, Codex FIX 1): the 언제 창 a row's [언제] 알약 opens on its first tap,
+// the same window on every list (오늘, 폴더, 하위 할 일, 반복 회차). 날짜 · 시간 · 알림 · 마감 lines, each choice saved at once
+// through the paths that already wrote them (되돌리기 on the snack). A repeat round says what a change touches (이번 회차만)
+// and offers 원래대로 when this round differs. Lazy (v4-parts): never on the first load.
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
+import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { snack } from '../today/preview-context';
+import { D4Sheet } from '../today/D4Parts';
+import w from './WhenSheet.module.css';
+
+export type WhenChip = { key: string; label: string; on?: boolean; run: () => void };
+export const WHEN_TIMES = ['09:00', '11:00', '15:00'] as const;
+const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+
+export function WhenSheet({ title, kind, scope, close, dates, dateNote, time, alarm, due, more, part }: {
+  title: string; kind: string;
+  /** A repeat round: what a change here touches, and 원래대로 when this round differs. */
+  scope?: { text: string; restore?: () => void };
+  close: () => void;
+  dates: readonly WhenChip[];
+  /** Said under the date chips (a round follows its repeat). */
+  dateNote?: string;
+  /** null: the row cannot take a time where it is (a week or month row); the line says why. */
+  time: { value: string | null; choose: (t: string | null) => void } | { note: string };
+  alarm?: { text: string; toggle?: { on: boolean; run: () => void } } | null;
+  /** 마감; undefined: this row has none to set (a repeat round). */
+  due?: { value: string | null; set: (d: string | null) => void };
+  more?: readonly WhenChip[];
+  /** 'due': opened from the red ~M/D, so the 마감 line is open and in view. */
+  part?: 'due';
+}) {
+  const [own, setOwn] = useState(false);
+  const [dueOpen, setDueOpen] = useState(part === 'due' || !!due?.value);
+  const dueRef = useRef<HTMLDivElement>(null);
+  const ownRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (part !== 'due') return;
+    const el = dueRef.current;
+    el?.scrollIntoView({ block: 'nearest' });
+    el?.querySelector<HTMLElement>('input, button')?.focus({ preventScroll: true });
+  }, [part]);
+  const timeLine = 'choose' in time ? time : null;
+  const chip = (c: WhenChip) => <button key={c.key} type="button" className={w.chip} aria-pressed={c.on ? 'true' : 'false'}
+    data-when-chip={c.key} onClick={c.run}>{c.label}</button>;
+  const saveOwn = () => {
+    const v = ownRef.current?.value ?? '';
+    if (timeLine && /^\d\d:\d\d$/.test(v)) { timeLine.choose(v); setOwn(false); }
+  };
+  return (
+    <D4Sheet title={title + ' · 언제'} label={title + ' 언제'} close={close}>
+      <div className={w.box} data-when-sheet={part ?? ''}>
+        <p className={w.kind}>{kind}</p>
+        {scope && <p className={w.scope} data-when-scope="">{scope.text}
+          {scope.restore && <button type="button" className={w.link} data-when-restore="" onClick={scope.restore}>원래대로</button>}</p>}
+        <div className={w.sec}><span className={w.head}>날짜</span><div className={w.chips}>{dates.map(chip)}</div>
+          {dateNote && <p className={w.note}>{dateNote}</p>}</div>
+        <div className={w.sec}><span className={w.head}>시간</span>
+          {timeLine ? <div className={w.chips}>
+            {chip({ key: 'no-time', label: '시간 빼기', on: !timeLine.value, run: () => timeLine.choose(null) })}
+            {WHEN_TIMES.map(t => chip({ key: t, label: t, on: timeLine.value === t, run: () => timeLine.choose(t) }))}
+            {timeLine.value && !(WHEN_TIMES as readonly string[]).includes(timeLine.value) && chip({ key: 'now', label: timeLine.value, on: true, run: () => setOwn(true) })}
+            {chip({ key: 'own', label: '직접', on: own, run: () => setOwn(o => !o) })}
+            {own && <span className={w.own}><input ref={ownRef} type="time" aria-label="시간 직접 적기" defaultValue={timeLine.value ?? ''}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); saveOwn(); } }} />
+              <button type="button" className={w.chip} onClick={saveOwn}>확인</button></span>}
+          </div> : <p className={w.note}>{'note' in time ? time.note : ''}</p>}</div>
+        {alarm && <div className={w.sec} data-when-alarm=""><span className={w.head}>알림</span>
+          <p className={w.line}>{alarm.text}{alarm.toggle && <button type="button" className={w.link} aria-pressed={alarm.toggle.on}
+            onClick={alarm.toggle.run}>{alarm.toggle.on ? '끄기' : '켜기'}</button>}</p></div>}
+        {due && dueOpen && <div ref={dueRef} className={w.sec} data-when-due=""><span className={w.head}>마감</span>
+          <p className={w.line}>
+            <input type="date" aria-label="마감 날짜" value={due.value ?? ''} onChange={e => { if (/^\d{4}-\d\d-\d\d$/.test(e.target.value)) due.set(e.target.value); }} />
+            {due.value && <span className={w.dueWord}>~{slash(due.value)}</span>}
+            {due.value && <button type="button" className={w.link} onClick={() => { due.set(null); setDueOpen(false); }}>마감 빼기</button>}
+          </p></div>}
+        {(more?.length || (due && !dueOpen)) ? <div className={w.sec}><span className={w.head}>더</span><div className={w.chips}>
+          {due && !dueOpen && chip({ key: 'due', label: '+ 마감', run: () => setDueOpen(true) })}
+          {more?.map(chip)}</div></div> : null}
+        <p className={w.foot}>✓ 고르는 즉시 저장돼요 · 알림 줄에서 되돌리기</p>
+      </div>
+    </D4Sheet>
+  );
+}
+
+/** The 언제 창 of a task or a 하위 할 일 (TaskActions opens it). Dates and times go through `move` (TaskActions deliver →
+ *  transferTasks: rule A for 하위 할 일, follow moves, 되돌리기); 달력 through the move sheet; 마감 and 알림 as 자세히 writes them. */
+export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
+  store: TuStore; id: string; part?: 'due'; close: () => void;
+  move: (when: NonNullable<Destination['when']>) => void; pick: () => void; detail: () => void;
+}) {
+  const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
+  const task = tasks.find(t => t.id === id && !t.deleted_at);
+  useEffect(() => { if (!task) close(); }, [task, close]);
+  if (!task) return null;
+  const today = localToday(), nextWeek = addDays(startOfWeek(today), 7);
+  const sub = !!task.parent_id;
+  const day = task.do_unit === 'day' ? task.do_date : null;
+  const on = (unit: string, date: string) => task.do_unit === unit && task.do_date === date;
+  const write = (op: TuOp, text: string) => {
+    if (store.readOnly) return;
+    void store.commitOps([op]).then(() => snack({ text, undo: { firstOpId: op.opId } }), () => snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }));
+  };
+  const head = () => ({ id, opId: newOpId(), at: Date.now(), base: store.getTask(id)?.seq ?? task.seq });
+  const accountOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
+  const timed = !!day && !!task.do_time;
+  // A 하위 할 일 whose time is pieces on the timetable (B 1단계) keeps them there; the line says where they are.
+  const pieces = sub ? allTaskSlots(task, store.getTimeBlocks?.() ?? []).filter(s => s.day >= today) : [];
+  return <WhenSheet title={task.title.trim() || '제목 없음'} kind={sub ? '하위 할 일' : '할 일'} close={close} part={part}
+    dates={[
+      { key: 'today', label: '오늘', on: on('day', today), run: () => move({ do_unit: 'day', do_date: today }) },
+      { key: 'tomorrow', label: '내일', on: on('day', addDays(today, 1)), run: () => move({ do_unit: 'day', do_date: addDays(today, 1) }) },
+      { key: 'next-week', label: '다음 주', on: on('week', nextWeek), run: () => move({ do_unit: 'week', do_date: nextWeek }) },
+      { key: 'pick', label: '달력 ›', run: () => { close(); pick(); } },
+      { key: 'none', label: sub ? '위를 따르기' : '날짜 빼기', on: task.do_unit === 'none', run: () => move({ do_unit: 'none', do_date: null }) },
+    ]}
+    time={pieces.length ? { note: '시간표에 잡아 둔 시간 ' + pieces.map(s => minutesClock(s.start)).join(' · ') + ' · 시간표에서 바꿔요' }
+      : task.do_unit === 'day' || task.do_unit === 'none'
+      ? { value: day ? task.do_time?.slice(0, 5) ?? null : null, choose: t => { if (t || day) move({ do_unit: 'day', do_date: day ?? today, do_time: t }); } }
+      : { note: '하루를 고르면 시간을 정할 수 있어요' }}
+    alarm={!timed ? { text: '시간을 정한 일만 알려요' }
+      : !accountOn ? { text: '시각 있는 할 일 알림이 꺼져 있어요' }
+      : { text: task.notify_off ? '이 할 일은 알리지 않아요' : task.do_time!.slice(0, 5) + '에 맞춰 알려요',
+        toggle: { on: !task.notify_off, run: () => write({ ...head(), kind: 'task.set', group: 'notify', value: { notify_off: !task.notify_off } },
+          task.notify_off ? '알림을 켰어요' : '이 일의 알림을 껐어요') } }}
+    due={{ value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
+      d ? '마감을 ' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '로 정했어요' : '마감을 뺐어요') }}
+    more={sub ? [] : [
+      { key: 'repeat', label: '+ 반복 ›', run: () => { close(); detail(); } },
+      { key: 'ongoing', label: '+ 며칠 계속 ›', run: () => { close(); detail(); } },
+    ]} />;
+}

@@ -21,7 +21,7 @@ Object.assign(globalThis, { React });
 const { PcTimePanel } = req('./PcTimePanel') as typeof import('./PcTimePanel');
 const { TuToday } = req('./TuToday') as typeof import('./TuToday');
 const { TuLine } = req('../line/TuLine') as typeof import('../line/TuLine');
-const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+const { PreviewContext, loadV4Parts } = req('./preview-context') as typeof import('./preview-context');
 
 const TODAY = '2026-11-25';
 
@@ -217,7 +217,9 @@ test('T toggles panel when idle, but never while composing (IME) or typing in a 
   assert.equal(folded, false, 'plain T unfolds the panel again');
 });
 
-test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on preview, unchanged "09:00" on non-preview', () => {
+test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on preview, unchanged "09:00" on non-preview', async () => {
+  // 핵심 줄 A (Codex FIX 8): the line's right end loads with the v4 parts; load them as the app does before reading it.
+  await loadV4Parts();
   const tasks = [
     mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } }),
     mkTask('t2', '점심 약속', { do_time: '12:30' }),

@@ -1,0 +1,44 @@
+'use client';
+// 핵심 줄 A: a line's right end ([반복·알림 icons][언제 알약]) for preview accounts. It loads with the shared v4 chunk, so the
+// signed-out first load carries none of it (Codex FIX 8, G-02); TuLine passes what it already knows.
+// The pill holds the time, or the date where the list does not say it (a 하위 할 일's own day or time pieces too); a near
+// 마감 red '~M/D' left of it; '달력 +' only on a row with no date. Its first tap opens the 언제 창 (TaskActions, by askWhen).
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { rowAlarmIcon, rowWhen, type RowWhenList } from '../../../../lib/flow/task-unit/compute/row-when';
+import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { RowWhen } from './RowWhen';
+import { eventEnd, isEvent } from '../../../../lib/flow/task-unit/model/event-read';
+
+type At = Pick<TuTask, 'do_unit' | 'do_date' | 'parent_id'> & { do_time?: string | null; due_date?: string | null };
+
+/** Asks the TaskActions around `from` for the 언제 창; false: none took it. */
+export function askWhen(from: Element, id: string, part?: 'due'): boolean {
+  return !from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id, part } }));
+}
+
+export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, openDay }: {
+  store: TuStore; id: string; row: TuTask | undefined; at: At; list: RowWhenList | null;
+  /** The time the list shows for a top line (formatTaskListTimeLabel), or the place's time on a blank line. */
+  time: string | null;
+  /** A 하위 할 일's time pieces from today on (slotPiecesText). */
+  subSlots: string | null;
+  /** A line dated before today: a plain label (no chips there, V12-3). */
+  past: boolean;
+  /** The old date sheet, where no TaskActions is around. */
+  openDay: () => void;
+}) {
+  const today = localToday(), when = { id, do_unit: at.do_unit, do_date: at.do_date, do_time: at.do_time ?? null };
+  // A 하위 할 일 whose one time piece ahead is on this list's day reads the time only ('14:00', not '수 14:00').
+  const ahead = subSlots && list?.date ? allTaskSlots(when, store.getTimeBlocks?.() ?? []).filter(s => s.day >= today) : [];
+  const own = ahead.length === 1 && ahead[0].day === list?.date ? minutesClock(ahead[0].start) : subSlots;
+  const shown = at.parent_id ? own ?? (at.do_unit !== 'none' && at.do_time ? at.do_time.slice(0, 5) : null) : time;
+  // 일정 줄 2a: an 일정's pill is purple (its span when it runs over days), never a 마감 or a '달력 +'.
+  const event = row && isEvent(row) ? { end: eventEnd(row) } : null;
+  const view = rowWhen({ ...when, due_date: at.due_date ?? null, status: row?.status ?? 'open', event }, list, shown, today);
+  const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
+  const alarm = row ? rowAlarmIcon({ open: row.status === 'open', timed: at.do_unit === 'day' && !!at.do_time, muted: row.notify_off, accountOn: timedOn }) : null;
+  return <RowWhen view={view} icons={alarm ? [alarm] : []} disabled={store.readOnly}
+    onOpen={past ? undefined : (part, from) => { if (!row || !askWhen(from, id, part)) openDay(); }} />;
+}

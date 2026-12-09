@@ -11,7 +11,7 @@ import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-ba
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { belowPlan, splitPlan, splitSiblingPlace } from '../line/split-merge';
-import { PreviewContext } from '../today/preview-context';
+import { loadV4Parts, PreviewContext } from '../today/preview-context';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = (m) => { m.exports = {}; };
@@ -69,6 +69,8 @@ test('폴더 날짜 고르기의 선택 시간은 해당 일자 블록에만 전
 });
 
 test('DayBlock은 doTime을 일 단위 쓰기 줄의 초기 place로 전달하고, 비미리보기·미리보기 모두 시간을 표시한다', async () => {
+  // 핵심 줄 A (Codex FIX 8): the line's right end loads with the v4 parts; load them as the app does before reading it.
+  await loadV4Parts();
   const { store } = await openStore('folder-dayblock-time');
   try {
     const folderId = newFolderId();
