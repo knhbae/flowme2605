@@ -1,15 +1,14 @@
 # 지금 FlowMe
 
-## 한눈에 (12/8 밤)
+## 한눈에 (12/9 밤)
 
-- 운영: **next14d `8a5e4432`** (BUILD `YLdjCMj-SCWUztOXu6q0P`, 12/7 03:5x). 롤백 = next14c `9b27b989`. 12/8에는 배포하지 않았다.
-- 금요일 12/11 후보: next14e `35eb357b`(작은 고침, 폴더에서 할 일 추가 버그 3개). 목요일에 정한다.
-- 다음 주 후보: **next15b `018c8268`** PACKAGED(BUILD `L-ebACYyYwhFogmeSeSOL`) = next15 `d916c175`(다음 묶음 + 시각 알림 + 날짜 미정 보관) + 반복 지우기 서버 판정 r6 `296cad6b` + 작은 고침 `f31c1257`. SQL은 적용 계획만 있고 운영 DB 미적용(배포 직전 한 흐름).
-- 그 위 **next15c `c79d614e`**(`claude/next15c-int-20261208`) = next15b + 오늘 폴더 머리 `09cd328f`(이름 = 그 폴더로, ⌄ = 접기, '폴더 없음' 화면) + 폰 글자 크기 1·1b `75f9b54d`(text-scale 메타 + rem) + 폰 시간표 좌우 밀기 `2dbc32d2`. 충돌 0. 폴더 머리 Codex QA 중 → PASS면 next15c Codex QA + 패키징 자동 시작.
-- 개발 중: 글자 크기 2단계(달력·탭·자세히 등, next15c 위), 반복 서버 판정 남은 P2 두 건(같은 기기 두 탭, 영수증 없이 이전된 일지 메모).
-- 배포 전 남은 것: 운영 읽기 전용 조회(Flow '빼기'로 휴지통에 간 할 일 memo 수), 실제 폰 15분 확인(통합 후보로), 실제 런처 3104 시작.
-- 기획: 기능·입구 지도(경험 11 → 요구 60 → 기능 96 → 입구 286, 빈틈 18, 눌러도 아무 일 없는 입구 14). 보람 첫 묶음·일 맡기기·만드는 사람 여정은 아이디어 묶음으로 두고 써 보며 구체화.
-
+- 운영: **Vercel `flowme-alpha`(hnd1) = next15c `c79d614e` + vercel 패치**. BUILD `ME871a-uaLrKs0kFKTdQ8`, 12/9 18:03 KST. alpha CNAME → `202de483e05c4729.vercel-dns-017.com`(DNS only). 패치 브랜치 `claude/vercel-hosting-20261209` `16cff5bd`는 아직 push 안 함. 다음 통합 후보에 넣어야 한다.
+- 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
+- 운영 DB: next15b SQL 10단계 적용. 지문 11개 일치, 백업 `flowme_backup_20261209.fn_defs`. 기록: scratch `db-backups/20261209-next15b-sql/APPLIED.md`.
+- 아직 확인 안 함: 큰 계정 백업 내려받기·복원(Vercel 본문 한도 4.5MB), 공식 Flow 목록(카탈로그 팩).
+- 다음 판 후보: next16 `48943485`(Codex 통합 PASS). 배포는 이제 PC 런처가 아니라 Vercel로 한다.
+- 개발 중: 일정 줄(event-line) `claude/event-line-20261209` `6a6a8290`. 핵심 줄 A 수정 `60e80a46`을 합쳤다. Codex 3차 FIX 9건은 원칙 A–G로 한 번에 고치는 중이고, 4차는 고친 곳만 좁게 본다. 쓰기 스위치 off, SQL은 운영 DB에 적용하지 않았다.
+- 기획: 바깥 연결 경험 기획 v1.1(planning `EXTERNAL-JOURNEY-v1.md`, Gemini 비평 반영, 정할 것 5개는 사용자가 보는 중). 시간표 '다른 날로 옮기기', 폴더/Flow 빈 곳 정리.
 ## 운영 기록 (아래 12/2 단락은 옛것, 12/7 이후 줄이 최신)
 
 - 운영 앱: **`ad7c2f0a` / `ccJ183cQhv1z2Mein2OeE`**(`claude/int-20261202b`), release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-int-ad7c2f0a-review-r3-20261202/release`. 런처 env: `FLOWME_TU_MIN_READ=2`, `FLOWME_TU_FIELDS_WRITE=on`, `FLOWME_TU_TIME_BLOCKS_WRITE=on`, `FLOWME_ALPHA_OLD_SCREEN=closed`. 12/2 오후 DEPLOYED(Inspect 1,106초, 배포 1,225초, CPU UNDER_60). 3105·외부 /alpha 200 + BUILD, /alpha/old 307, /f 404, 503 read-level, 수준 2 + 가짜 토큰 401.
