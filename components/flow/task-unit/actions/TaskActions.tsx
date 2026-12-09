@@ -267,17 +267,13 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // 일정 줄 2a (Codex FIX 10): a task with 일정 under it asks first ([일정은 남기기] is the default; without the preview parts it
   // simply keeps them). Either way one command, one 되돌리기.
   function askDelete(id:string){
-    if(!subEventRoots(store.getTasks(),id).length){void deleteNow(id,false);return;}
-    if(preview)loadEventKit().then(()=>setEventAsk(id),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));else void deleteNow(id,true);
+    if(!subEventRoots(store.getTasks(),id).length){void deleteNow(id);return;}
+    // Codex 4차 FIX 5 (G-02): the sheet, its keep command and its notice come in one module on first use.
+    loadEventKit().then(m=>{if(preview)setEventAsk(id);else void deleteKeeping(m,id);},()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
-  async function deleteNow(id:string,keepEvents:boolean){
-    const kept=keepEvents?subEventRoots(store.getTasks(),id).length:0;
-    const text=kept?(deletedText(id,kept)):deletedText(id);
-    let m:typeof eventKit=null;
-    if(kept)try{m=eventKit??await loadEventKit();}catch{setError('저장하지 못했습니다. 다시 시도해 주세요.');return;}
-    return run(()=>m?m.deleteKeepingEvents(store,id):batchTasks(store,[id],'delete'),text)
-      .then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});
-  }
+  const goneDetail=(id:string)=>()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);};
+  function deleteNow(id:string){return run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(goneDetail(id));}
+  function deleteKeeping(m:NonNullable<typeof eventKit>,id:string){return run(()=>m.deleteKeepingEvents(store,id),m.keptDeleteText(store,id)).then(goneDetail(id));}
   // F6 (mockup flow-task-send-v2 ①, 기획 §4–5): offered for a top task with live 하위 할 일 (preview accounts, V14_UI, Flow
   // access); never for a 하위 할 일 or a task made from a repeat (반복 보내기 is hidden in the first version).
   function flowSendCount(id:string){
@@ -291,10 +287,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);setFlowSend({id,ask:!!folder?.source});
   }
   // 12/4 rule A (mockup s11): a task with 하위 할 일 takes them along — "이사 준비와 하위 3개를 지웠어요" (the same 되돌리기).
-  function deletedText(id:string,keptEvents=0){const row=store.getTask(id);
-    // The kept 일정 take their own 하위 along, so neither is counted as gone.
-    if(row && keptEvents){const tasks=store.getTasks(),gone=liveSubCount(tasks,id)-subEventRoots(tasks,id).reduce((n,e)=>n+1+liveSubCount(tasks,e.id),0);
-      return (deleteWithSubsText(row.title,gone)??'지웠습니다.')+' · 일정 '+keptEvents+'개는 남겼어요';}
+  function deletedText(id:string){const row=store.getTask(id);
     return (row && deleteWithSubsText(row.title,liveSubCount(store.getTasks(),id)))??'지웠습니다.';}
   // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
   function quickWhen(quick:QuickWhen){if(task)moveWhen(task.id,quick);}
@@ -527,14 +520,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           return <kit.FolderConvertSheet preview={shown} close={()=>setFolderAsk(null)}
             go={()=>{const now=store.getTask(folderAsk);setFolderAsk(null);if(now && !now.deleted_at)void run(()=>convertToFolder(store,now),'폴더로 만들었습니다.');}}/>;
         })()}
-        {preview && eventKit && eventAsk && (()=>{
-          const row=store.getTask(eventAsk);
-          if(!row || row.deleted_at)return null;
-          const id=eventAsk,count=subEventRoots(store.getTasks(),id).length;
-          if(!count)return null;
-          return <eventKit.EventDeleteSheet title={row.title} events={count} close={()=>setEventAsk(null)} escape
-            keep={()=>{setEventAsk(null);void deleteNow(id,true);}} all={()=>{setEventAsk(null);void deleteNow(id,false);}}/>;
-        })()}
+        {preview && eventKit && eventAsk && <eventKit.EventDeleteHost store={store} id={eventAsk} close={()=>setEventAsk(null)}
+          keep={()=>{const id=eventAsk;setEventAsk(null);void deleteKeeping(eventKit,id);}} all={()=>{const id=eventAsk;setEventAsk(null);void deleteNow(id);}}/>}
         {flowSend && flows && store.getTask(flowSend.id) && (()=>{
           const row=store.getTask(flowSend.id)!,folder=row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)??null:null;
           return <Suspense fallback={null}><LazyFlowSendSheet taskId={flowSend.id} askScope={flowSend.ask} folder={folder} tasks={tasks}
