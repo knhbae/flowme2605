@@ -198,6 +198,12 @@ export function isTuOp(x: unknown): x is TuOp {
       return fields(x, {...opHead, base: nat, group: g => g !== 'when', value: v => validGroup(x.group, v)});
     case 'task.move':
       return fields(x, {...opHead, base: nat, today: isTuDate, to: when, sort_key: order}, {undoOf: token});
+    case 'task.kind': {
+      // 일정 줄 2a (model/event.ts): set to event|task (end only with event), or undo with undoOf.
+      if (x.action === 'undo') return fields(x, {...opHead, base: nat, action: oneOf('undo'), undoOf: token});
+      if (x.to === 'event') return fields(x, {...opHead, base: nat, action: oneOf('set'), to: oneOf('event')}, {end: isTuDate});
+      return fields(x, {...opHead, base: nat, action: oneOf('set'), to: oneOf('task')});
+    }
     case 'task.ongoing': {
       // '하는 중' 1단계 (model/ongoing.ts): return carries a dated place and its order; undo carries undoOf only.
       const head = {...opHead, base: nat, today: isTuDate, action: oneOf('start','pause','resume','return','undo')};

@@ -1,7 +1,8 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { placePopover, type PopoverPlace } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -235,7 +236,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   inFolder?:boolean;
 }){
   const original=originalLink(task.origin);
-  const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped',flag=milestoneFlag(task);
+  const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped',flag=checkless(task);
   const tomorrow=new Date(today+'T12:00:00Z');tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const tomorrowDay=tomorrow.toISOString().slice(0,10);
   const notify=!!task.do_time && root;

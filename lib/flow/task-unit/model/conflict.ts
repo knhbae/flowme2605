@@ -152,6 +152,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if(op.kind==='conflict.reopen')return reopenConflict(op,mark,stamp,ctx);
   // Decided by model/ongoing.ts once loaded (G-02); before that the device's copy waits for the server's answer.
   if(op.kind==='task.ongoing'){const ongoing=laterDecide(op.kind);return ongoing?ongoing(row,op,mark,stamp,ctx):{result:'noop'};}
+  // 일정 줄 2a: decided by model/event.ts once loaded; before that the server decides.
+  if(op.kind==='task.kind'){const kind=laterDecide(op.kind);return kind?kind(row,op,mark,stamp,ctx):{result:'noop'};}
   if (op.kind === 'task.put') {
     if (!taskId.test(op.id)) return rejected('id');
     if (row || ctx.getTask?.(op.id)) return rejected('exists');

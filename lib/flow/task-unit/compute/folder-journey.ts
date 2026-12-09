@@ -2,6 +2,7 @@
 // Days are in Asia/Seoul (UTC+9, no DST). Reuses existing date and workspace helpers.
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from './dates';
 import { slashDay } from './today-d4';
+import { isEventRow } from '../model/event-read';
 import { isLate, todayPeriodLabel, type PeriodUnit } from './workspace';
 import { compareOrder } from '../model/sort-key';
 import type { TuDayRecord, TuFolder, TuJson, TuOccurrence, TuRepeat, TuTask, TuUnit } from '../model/types';
@@ -213,7 +214,7 @@ export function buildFolderCard(
     /** '하는 중' 1단계: progress notes, so a day with only a note counts as a record day. */
     notes?: readonly RecordNote[] } = {},
 ): FolderJourneyCard {
-  const liveTasks = folderTasks.filter(t => !t.deleted_at && !t.parent_id);
+  const liveTasks = folderTasks.filter(t => !t.deleted_at && !t.parent_id && !isEventRow(t)); // 일정 줄 2a: not a task to finish
   const openTasks = liveTasks.filter(t => t.status === 'open');
   const doneTasks = liveTasks.filter(t => t.status === 'done');
   const liveRepeats = folderRepeats.filter(r => !r.deleted_at);

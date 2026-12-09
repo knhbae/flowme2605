@@ -5,9 +5,10 @@
 import { addDays, daysBetween, isTuDate, startOfWeek } from './dates';
 import { DUE_SOON_DAYS } from './overdue';
 
-export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty';
+export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty' | 'event';
 export type RowWhenView = { label: string; tone: RowWhenTone; aria: string };
-type Row = { do_unit: string; do_date: string | null; do_time: string | null; due_date?: string | null; status: string };
+/** event: the row is an 일정 (model/event-read), with the last day of a 여러 날 일정 (null for one day). */
+type Row = { do_unit: string; do_date: string | null; do_time: string | null; due_date?: string | null; status: string; event?: { end: string | null } | null };
 /** The list the row sits in: its unit and date (a day block, a period block); null date for folder or undated lists. */
 export type RowWhenList = { unit?: string | null; date?: string | null };
 
@@ -27,6 +28,7 @@ function periodWord(unit: string, date: string, today: string): string | null {
  * A row on the list's own day (or period) shows that time only; elsewhere the day word goes before it.
  */
 export function rowWhen(row: Row, list: RowWhenList | null, time: string | null, today: string): RowWhenView | null {
+  if (row.event) return eventWhen(row, row.event.end, list, time, today);
   const open = row.status === 'open';
   let label: string | null = time;
   if (row.do_date && row.do_unit !== 'none') {
@@ -47,6 +49,21 @@ export function rowWhen(row: Row, list: RowWhenList | null, time: string | null,
   }
   if (label) return { label, tone: 'plain', aria: '언제 ' + label };
   return open ? { label: '', tone: 'empty', aria: '언제 정하기' } : null;
+}
+
+/**
+ * 일정 줄 2a: an 일정's pill, light purple (#efe7fb / #5b34a3). The same words as a task's (time on the list's day, else the
+ * day), a 여러 날 일정 its span ('12/24~27', '12/30~1/2'), and never a 마감 or a '달력 +': a 일정 with no day is a 소제목 (no pill).
+ */
+function eventWhen(row: Row, end: string | null, list: RowWhenList | null, time: string | null, today: string): RowWhenView | null {
+  if (!row.do_date || row.do_unit === 'none') return null;
+  if (end && row.do_unit === 'day' && end > row.do_date) {
+    const sameMonth = end.slice(0, 7) === row.do_date.slice(0, 7);
+    const label = slash(row.do_date) + '~' + (sameMonth ? String(Number(end.slice(8, 10))) : slash(end));
+    return { label, tone: 'event', aria: '일정 ' + slash(row.do_date) + '부터 ' + slash(end) + '까지' };
+  }
+  const plain = rowWhen({ ...row, event: null, due_date: null, status: 'open' }, list, time, today);
+  return plain && plain.tone !== 'empty' ? { label: plain.label, tone: 'event', aria: '일정 ' + plain.label } : null;
 }
 
 export type RowIcon = 'repeat' | 'alarm' | 'alarm-off';

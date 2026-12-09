@@ -22,6 +22,9 @@ import { usePreview, useShowDone, v4Part, type RepeatDetailTarget } from './prev
 import { RecordMeta } from './RecordMeta';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
+import { EVENT_ROW_READ } from '../../../../lib/flow/task-unit/model/event-read';
+import { todayBlockWithEvents, todayEventBand } from '../../../../lib/flow/task-unit/compute/event-day';
+import { EventCalendar } from '../line/EventMark';
 import styles from './TuToday.module.css';
 
 // Preview-only today inline repeats & done fold live inside the shared lazy v4-parts chunk.
@@ -82,7 +85,7 @@ type Props = BlockOptions & {
   /** 오늘 폴더 머리 v2 (12/8): today's folder head name opens that folder (null: the '폴더 없음' page). */
   openFolder?:(id:string|null)=>void;
 };
-export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
+export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
   conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
@@ -90,6 +93,10 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
   const preview=usePreview();
   const showDone=useShowDone();
+  // 일정 줄 2a: today's all-day 일정 go to the purple band at the top; timed 일정 lead their folder, in time order.
+  const rawUnit=rawBlock.unit ?? (rawBlock.date?'day':'none');
+  const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date===today ? todayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], today).filter(b=>scope===null || b.folderId===scope) : [];
+  const block=EVENT_ROW_READ && rawUnit==='day' ? todayBlockWithEvents(rawBlock, new Set(band.map(b=>b.id))) : rawBlock;
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
@@ -305,6 +312,12 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
 
+  // 일정 줄 2a: the band goes first on today, on both paths (the inline today list draws `before` at its top). The lines it
+  // shows are taken out of the block above, so it must draw wherever that block does.
+  const bandNode=band.length>0 ? <div className={styles.eventBand} role="group" aria-label="오늘 일정" data-tu-event-band="">
+    <span className={styles.eventBandHead}><EventCalendar /> 오늘 일정</span>
+    {band.map(b=><button key={b.id} type="button" className={styles.eventBandItem} data-tu-event-band-item={b.id} disabled={!openTaskDetail} onClick={()=>openTaskDetail?.(b.id)}>{b.title}{b.tail?<span className={styles.eventBandTail}> · {b.tail}</span>:null}</button>)}
+  </div> : null;
   if (isTodayInline) {
     return (
       <TodayInlineBlock
@@ -322,7 +335,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         todayRepeats={todayRepeats}
         openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
-        before={beforeRows}
+        before={bandNode||beforeRows?<>{bandNode}{beforeRows}</>:undefined}
         tail={tail}
         v4={v4}
         folderMove={folderMove}
@@ -382,6 +395,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   return <section ref={sectionRef} className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName} onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined} onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}>
     {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}>{v4.headAction?<><span data-v4-head-words="">{v4.head}</span>{v4.headAction}</>:<button type="button" aria-label={dayName+' '+(v4.headVerb??'할 일 쓰기')} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button>}</h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
+    {bandNode}
     {beforeRows}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}
     {folded && doneCount>0 && !hideDone && <div className={v4!.foldClass} data-open={doneOpen||undefined}>

@@ -6,6 +6,8 @@
 // 12/1 밤: the sheet opens 자세히 (title · date · memo · 하위 할 일 · extras · 지우기), and a row with subtasks says 하위 2/3
 // (its subtasks are not on today's list: the parent lives here, not on a day).
 import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventMark } from '../line/EventMark';
 import { createPortal } from 'react-dom';
 import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-time';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -29,7 +31,7 @@ import {
 import { noteAt, readRecordNoteFromExt, smallPercent } from '../../../../lib/flow/task-unit/model/record-extra';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import { deleteTaskConfirmText, followersOf } from '../../../../lib/flow/task-unit/model/task-after';
 import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -109,7 +111,7 @@ async function send(store: TuStore, op: Parameters<typeof checkCommand>[0][numbe
 
 /** Toggles a subtask: 끝내기 is the one 하위 끝내기 (sub-finish finishSub, fix1 P1-6); 끝내기 취소 as an ordinary subtask. */
 async function toggleSubtask(store: TuStore, sub: TuTask, today: string) {
-  if (store.readOnly || milestoneFlag(sub)) return;
+  if (store.readOnly || checkless(sub)) return;
   const now = store.getTask(sub.id) ?? sub;
   if (now.status === 'open') { await finishSub(store, now.id, today); return; }
   if (recordTask(now)) {
@@ -136,7 +138,7 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
 }) {
   const title = sub.title.trim() || '제목 없음';
   const done = sub.status === 'done';
-  const milestone = milestoneFlag(sub);
+  const milestone = checkless(sub);
   // fix1 P1-4: its when reads all its slots (own day and time blocks) as a task's: today's slot first ('오늘 19:00').
   const when = subtaskWhenLabel(sub, store.getTimeBlocks?.() ?? NO_BLOCKS, today);
   // 다음 묶음 C: a % recorded on a 하위 (in the window above) shows small at the end of its line.
@@ -154,7 +156,7 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
       data-tu-drag={drag ? sub.id : undefined}
     >
       {drag && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
-      {milestone ? (
+      {rowMark(sub) === 'event' ? <EventMark className={og.subCheck} /> : milestone ? (
         <span className={og.subCheck} role="img" aria-label="이정표" data-milestone-mark="">
           <span aria-hidden="true">⚑</span>
         </span>

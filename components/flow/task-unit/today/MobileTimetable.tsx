@@ -6,6 +6,7 @@
 // 목록에서 보기) and the 0.45 s long press that lifts a block to move it. Preview accounts on a phone only, loaded with the
 // preview parts (v4-parts); every change is a PC time grid command.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { createPortal, flushSync } from 'react-dom';
 import { LIFT_VIBRATE_MS, LONG_PRESS_MS } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
@@ -25,7 +26,7 @@ import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/
 import { subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { recordsInOngoing } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
@@ -657,7 +658,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {records && item.kind === 'task' && <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="record" disabled={ro}
               onClick={() => { close(); setRecord(item.task.id); }}>기록하기<small>오늘 한 만큼과 한 줄을 남겨요</small></button>}
         {!(ongoing && item.kind === 'task') &&
-          <button type="button" className={s.act + (records ? '' : ' ' + s.actFirst)} data-v4-tt-act="done" disabled={ro || (item.kind === 'task' && milestoneFlag(item.task))}
+          <button type="button" className={s.act + (records ? '' : ' ' + s.actFirst)} data-v4-tt-act="done" disabled={ro || (item.kind === 'task' && checkless(item.task))}
               onClick={() => { close(); toggleDone(item); }}>
               {item.done ? '끝냄 취소' : '끝내기'}
               {!item.done && slotTotal > 1 && <small>할 일 하나라서 다른 칸도 함께 끝나요</small>}

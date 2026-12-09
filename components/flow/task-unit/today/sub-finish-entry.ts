@@ -1,10 +1,11 @@
 // fix1 P1-6: the one 하위 할 일 끝내기 of the screens that load later (하는 중 펼침, PC 시간표 블록, 폰 시간표 시트, 폰 날짜
 // 목록, 자세히). Apart from sub-finish.ts (subDoneSnack, finishParent), which the line loads on the first screen (fix1 G-02).
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import { finishFreedText } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { snack, type Snack } from './preview-context';
 import { subDoneSnack } from './sub-finish';
@@ -23,7 +24,7 @@ export type SubFinishCommand = { ops: readonly TuOp[]; notice: string | null; ch
 export function subFinish(store: Store & Pick<TuStore, 'getTimeBlocks'>, id: string, command: SubFinishCommand, today: string, nowMs = Date.now()):
   { ops: readonly TuOp[]; snack: () => Snack } | null {
   const t = store.getTask(id);
-  if (!t || t.deleted_at || !t.parent_id || t.status !== 'open' || milestoneFlag(t) || !command.ops.length) return null;
+  if (!t || t.deleted_at || !t.parent_id || t.status !== 'open' || checkless(t) || !command.ops.length) return null;
   const freed = finishFreedText(command.ops, store, nowMs), title = t.title.trim() || '할 일';
   return { ops: command.ops, snack: () => {
     const done = store.getTask(id)?.status === 'done';

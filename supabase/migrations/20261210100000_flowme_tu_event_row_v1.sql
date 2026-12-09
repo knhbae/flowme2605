@@ -8,7 +8,7 @@
 --   b. next15 SQL 줄(알림 00·01·02 → item 6 → fix1 → repeat_stop)이 먼저 적용돼 있어야 한다. 그 줄이
 --      tu_alarm_summary_v1을 만들고 tu_operation_internal_v2(시리즈 op 말고는 v1으로 넘김)를 더한다. 없으면 HOLD.
 --   c. 날짜 문자열은 pg_input_is_valid(text,'date')로 본다(PG 17, 운영 확인 12/9). '2026-02-30'에서 예외가 나지 않는다.
---   d. 적용 전 막이에 groups.kind 표식이 없는지도 본다.
+--   d. 적용 전 막이에 ext.kind_mark 표식이 없는지도 본다.
 --
 -- 저장: tu_tasks_v1.ext.event. 새 칸·새 표·트리거·행 변환 없음.
 --   ext.event = {"v":1}                       일정. do_date 있으면 그날(시각은 do_time), do_unit='none'이면 소제목
@@ -23,7 +23,8 @@
 --   1. tu_event_valid_v1(jsonb)              new  ext.event 모양
 --   2. tu_task_kind_op_v1(jsonb,jsonb)       new  task.kind: set {to:'event'|'task', end?} / undo {undoOf}
 --   3. tu_operation_internal_v1(jsonb,jsonb) 표식 사이 한 갈래 (기준 df04b02ca482f8f34a9e7a9aa4360e64 = 운영 12/9 = next15)
---   4. tu_alarm_summary_v1(uuid,date)        아침 요약 'overdue'에서 일정 제외 (기준 dd58e0e53aad55cfc37f7ebf010d3b0f)
+--   4. tu_alarm_summary_v1(uuid,date)        아침 요약: 일정은 할 일 수와 따로 'events'·'eventItems'로, 'overdue'에서 제외
+--                                            (기준 dd58e0e53aad55cfc37f7ebf010d3b0f, 본문 통째 교체; 12/9 답 ①)
 -- 반복 일정(tu_repeats_v1.ext.event, tu_dispatch_stage3의 repeat.kind)은 2b로 나눈다. 이 파일에는 없다.
 -- 다음 지문(표식 포함 본문의 md5, \r 제거)은 로컬 계산값이다. 리허설에서 같으면 FILL 자리에 넣는다:
 --   scratch D:\flowme-claude-scratch\event-line-20261209\next-md5.cjs 가 이 파일과 기준 본문으로 계산한다.
@@ -63,9 +64,9 @@ begin
   -- rollback 뒤 다시 적용할 때는 이 기능이 쓴 표시가 남아 있다(rollback은 행을 안 고친다). task.kind 영수증이 있으면
   -- 그 표시는 이 기능의 것이라 막지 않는다. 영수증 없이 표시가 있으면 누가 썼는지 모르므로 멈춘다.
   if to_regprocedure('flowme_private.tu_task_kind_op_v1(jsonb,jsonb)') is null
-     and exists(select from flowme_private.tu_tasks_v1 t where t.ext ? 'event' or t.groups ? 'kind')
+     and exists(select from flowme_private.tu_tasks_v1 t where t.ext ? 'event' or t.ext ? 'kind_mark')
      and not exists(select from flowme_private.tu_ops_v1 o where o.kind='task.kind') then
-    raise exception 'EVENT_ROWS_EXIST: ext.event or groups.kind is already on some task rows';
+    raise exception 'EVENT_ROWS_EXIST: ext.event or ext.kind_mark is already on some task rows';
   end if;
 end;
 $guard$;
@@ -114,8 +115,10 @@ begin
   select t.* into task from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=tid for update;
   if not found or task.deleted_at is not null then raise exception using errcode='TU001',message='missing'; end if;
   cur:=case when flowme_private.tu_event_valid_v1(task.ext->'event') then task.ext->'event' end;
-  by_other:=(task.groups#>>'{kind,d}') is distinct from (mark->>'d')
-    and coalesce((task.groups#>>'{kind,s}')::bigint > (op->>'base')::bigint,false);
+  -- 종류 표식은 ext.kind_mark({s,t,d})에 둔다. groups에 새 키를 넣으면 모든 앱의 행 검사(wire.ts groups)가 그 행을
+  -- 거절해 동기화가 멈춘다(12/9 2a 로컬 화면 확인에서 찾음).
+  by_other:=(task.ext#>>'{kind_mark,d}') is distinct from (mark->>'d')
+    and coalesce((task.ext#>>'{kind_mark,s}')::bigint > (op->>'base')::bigint,false);
 
   if act='set' then
     if op->>'to'='event' then
@@ -131,8 +134,8 @@ begin
     if coalesce(cur,'null'::jsonb) is not distinct from coalesce(nxt,'null'::jsonb) then return '{"result":"noop"}'::jsonb; end if;
     if by_other then return '{"result":"kept-other"}'::jsonb; end if;
     update flowme_private.tu_tasks_v1 t set
-      ext=case when nxt is null then t.ext-'event' else t.ext||pg_catalog.jsonb_build_object('event',nxt) end,
-      groups=t.groups||pg_catalog.jsonb_build_object('kind',mark),seq=n,updated_at=pg_catalog.now()
+      ext=(case when nxt is null then t.ext-'event' else t.ext||pg_catalog.jsonb_build_object('event',nxt) end)
+        ||pg_catalog.jsonb_build_object('kind_mark',mark),seq=n,updated_at=pg_catalog.now()
       where t.owner_id=actor and t.id=tid;
     return pg_catalog.jsonb_build_object('result','applied','effect',pg_catalog.jsonb_build_object('action','set',
       'before',coalesce(cur,'null'::jsonb),'after',coalesce(nxt,'null'::jsonb)));
@@ -148,9 +151,9 @@ begin
   -- 그 사이 아무도 종류를 바꾸지 않았을 때만 되돌린다.
   if coalesce(cur,'null'::jsonb) is distinct from coalesce(e->'after','null'::jsonb) then return '{"result":"kept-other"}'::jsonb; end if;
   update flowme_private.tu_tasks_v1 t set
-    ext=case when coalesce(e->'before','null'::jsonb)='null'::jsonb then t.ext-'event'
-      else t.ext||pg_catalog.jsonb_build_object('event',e->'before') end,
-    groups=t.groups||pg_catalog.jsonb_build_object('kind',mark),seq=n,updated_at=pg_catalog.now()
+    ext=(case when coalesce(e->'before','null'::jsonb)='null'::jsonb then t.ext-'event'
+      else t.ext||pg_catalog.jsonb_build_object('event',e->'before') end)||pg_catalog.jsonb_build_object('kind_mark',mark),
+    seq=n,updated_at=pg_catalog.now()
     where t.owner_id=actor and t.id=tid;
   update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
     where o.owner_id=actor and o.op_id=receipt.op_id;
@@ -159,7 +162,7 @@ end;
 $kind$;
 revoke all on function flowme_private.tu_task_kind_op_v1(jsonb,jsonb) from public,anon,authenticated,service_role;
 
--- 3·4. 기존 두 함수에 표식 사이로만 더한다(20261207110000 alarm_wire와 같은 방식). 표식과 그 사이를 지우면 원문 지문으로
+-- 3. 기존 함수에 표식 사이로만 더한다(20261207110000 alarm_wire와 같은 방식). 표식과 그 사이를 지우면 원문 지문으로
 -- 돌아간다(rollback이 그렇게 한다).
 do $patch$
 declare
@@ -174,14 +177,7 @@ begin
    return flowme_private.tu_task_kind_op_v1(op,mark);
  end if;
 $add$,
-       'df04b02ca482f8f34a9e7a9aa4360e64','FILL-AT-REHEARSAL'),
-      -- 일정은 밀리지 않는다: 'overdue' 수에서만 뺀다. live에서는 빼지 않으므로 오늘 일정은 total과 첫 두 제목에 남는다.
-      ('tu_alarm_summary_v1(uuid,date)',
-       $anchor$    'overdue',(select count(*) from live where not (coalesce(own_values,'{}'::jsonb) ? 'milestone') and$anchor$,
-       'after',
-       $add$ not (ext ? 'event') and
-$add$,
-       'dd58e0e53aad55cfc37f7ebf010d3b0f','FILL-AT-REHEARSAL')
+       'df04b02ca482f8f34a9e7a9aa4360e64','FILL-AT-REHEARSAL')
     ) v(signature,anchor,place,addition,base_md5,next_md5) loop
     if piece.next_md5='FILL-AT-REHEARSAL' and not rehearsal then raise exception 'DRAFT: %',piece.signature; end if;
     fn:=to_regprocedure('flowme_private.'||piece.signature);
@@ -207,5 +203,79 @@ $add$,
   end loop;
 end;
 $patch$;
+
+-- 4. 아침 요약 (12/9 답 ①): 일정은 할 일 수에 넣지 않고 따로 말한다('일정 2개: 15:00 리허설 …'). 바뀌는 곳이 셋이라 표식
+-- 대신 본문을 통째로 바꾼다. 0이 기준 지문(dd58e0e…, 20261207120000 원문)이나 적용 뒤 지문인지 이미 봤다. 일정이 없는
+-- 날은 예전과 같은 값을 돌려준다. rollback은 20261207120000 원문 본문으로 되돌린다.
+create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
+returns jsonb language sql stable security invoker set search_path = '' as $body$
+  with live as materialized (
+    select t.*,p.title as parent_title,(t.ext ? 'event') as is_event
+    from flowme_private.tu_tasks_v1 t
+    left join flowme_private.tu_tasks_v1 p on p.owner_id=t.owner_id and p.id=t.parent_id
+    where t.owner_id=actor and t.deleted_at is null and t.status='open'
+      and (t.parent_id is null or (t.do_unit<>'none' and t.do_date is not null))
+      and (t.repeat_from->>'migration_series') is distinct from t.id
+      and flowme_private.tu_alarm_folder_live_v1(actor,t.folder_id)
+      and flowme_private.tu_alarm_parents_live_v1(actor,t.id,t.parent_id)
+  ), todays as materialized (
+    select 'task'::text as item_kind,id,title,do_unit,do_date,do_time,due_date,sort_key,parent_title,false as is_event from live
+    where not is_event and ((do_unit='day' and do_date=today) or due_date=today)
+    union all
+    select 'repeat',r.series_id,r.title,'day',r.round_day,r.start_time,null::date,''::text,null::text,false
+    from flowme_private.tu_alarm_rounds_v1(actor,today,today) r
+    join flowme_private.tu_repeats_v1 s on s.owner_id=actor and s.id=r.series_id
+    where flowme_private.tu_alarm_folder_live_v1(actor,s.folder_id)
+    union all
+    -- 일정 (event-row 2a): 오늘의 일정, 여러 날 일정은 오늘을 지나는 것까지. 할 일 수와 따로 센다('events').
+    select 'task',id,title,do_unit,do_date,do_time,null::date,sort_key,parent_title,true from live
+    where is_event and do_unit='day' and do_date is not null and (do_date=today or (do_date<today
+      and coalesce(ext->'event'->>'end','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+      and ext->'event'->>'end'>=pg_catalog.to_char(today,'YYYY-MM-DD')))
+  ), tasks as materialized (select * from todays where not is_event
+  ), events as materialized (select * from todays where is_event
+  ), suppressed as (
+    select distinct l.kind,l.item_key,l.round_day,l.start_min
+    from flowme_private.tu_alarm_log_v1 l where l.owner_id=actor and l.carry_day=today and l.state='quiet'
+  ), carry as materialized (
+    select s.*, item.title, exists(select from todays t where t.item_kind=s.kind and t.id=s.item_key
+      and (s.kind='task' or t.do_date=s.round_day)) as already_counted
+    from suppressed s
+    cross join lateral flowme_private.tu_alarm_items_v1(actor,s.round_day,s.round_day,
+      time '00:00'+s.start_min*interval '1 minute') item
+    where item.kind=s.kind and item.item_key=s.item_key and not item.item_off
+  ), first_due as (select * from tasks where due_date=today order by do_time nulls last,sort_key,id limit 1),
+  first_timed as (select * from tasks where do_unit='day' and do_date=today and do_time is not null
+                  order by do_time,sort_key,item_kind,id limit 1),
+  first_two as (select * from tasks order by do_time nulls last,sort_key,item_kind,id limit 2),
+  first_events as (select * from events order by do_time nulls last,sort_key,id limit 2)
+  -- 'total'은 오늘 보이는 것 전부(일정 포함)다: 아침 알림을 보낼지 정하는 tu_alarm_due_v1이 이 값을 본다. 문구는 할 일을
+  -- total-events로 센다. 일정이 없는 날은 예전과 같은 값을 돌려준다('events' 키 없음).
+  select jsonb_build_object(
+    'total',(select count(*) from todays),'due',(select count(*) from tasks where due_date=today),
+    'overdue',(select count(*) from live where not (coalesce(own_values,'{}'::jsonb) ? 'milestone') and not is_event and
+      (due_date<today or (due_date is null and do_date is not null and case do_unit
+        when 'day' then do_date when 'week' then do_date+6
+        when 'month' then (date_trunc('month',do_date)+interval '1 month - 1 day')::date
+        when 'year' then (date_trunc('year',do_date)+interval '1 year - 1 day')::date end<today))),
+    'firstDue',(select title from first_due),'firstDueParent',(select parent_title from first_due),
+    'firstTimed',(select jsonb_build_object('time',to_char(do_time,'HH24:MI'),'title',title,'parent',parent_title) from first_timed),
+    'titles',coalesce((select jsonb_agg(title order by do_time nulls last,sort_key,item_kind,id) from first_two),'[]'::jsonb),
+    'titleParents',coalesce((select jsonb_agg(parent_title order by do_time nulls last,sort_key,item_kind,id) from first_two),'[]'::jsonb),
+    'quietCount',(select count(*) from carry),'quietExtra',(select count(*) from carry where not already_counted),
+    'firstQuiet',(select title from carry order by already_counted,round_day,start_min,kind,item_key limit 1))
+  || case when exists(select from events) then jsonb_build_object('events',(select count(*) from events),
+    'eventItems',(select jsonb_agg(jsonb_build_object('time',to_char(do_time,'HH24:MI'),'title',title)
+      order by do_time nulls last,sort_key,id) from first_events)) else '{}'::jsonb end
+$body$;
+
+do $summary$
+declare got text; want text:='FILL-AT-REHEARSAL';
+begin
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p
+    where p.oid=to_regprocedure('flowme_private.tu_alarm_summary_v1(uuid,date)');
+  if want<>'FILL-AT-REHEARSAL' and got<>want then raise exception 'VERIFY tu_alarm_summary_v1 got %',got; end if;
+end;
+$summary$;
 
 commit;

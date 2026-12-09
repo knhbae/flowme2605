@@ -2,6 +2,7 @@
 // asks first: the task ends, and the notice offers [같이 끝내기] for the 하위 할 일 still open — one command, so its own
 // 되돌리기 reopens just those. Deleting it takes its 하위 할 일 along (model/conflict task.delete), and the notice names them.
 import { compareOrder } from '../model/sort-key';
+import { isEventStored } from '../model/event-read';
 import type { TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 import { doneText, gwaWa } from '../compute/today-d4';
@@ -9,9 +10,13 @@ import { batchTasks } from './commands';
 
 type Data = Parameters<typeof batchTasks>[0];
 
-/** The 하위 할 일 right under `parentId` still to do: not done, not skipped (안 하기), not deleted; in their order. */
+/**
+ * The 하위 할 일 right under `parentId` still to do: not done, not skipped (안 하기), not deleted; in their order. An 일정 is
+ * never one (no 끝냄; 일정 줄 rules ③ ④): not counted in '안 끝낸 하위 N개', never ended by [같이 끝내기], and it does not hold
+ * back '하위를 모두 끝냈어요'. Read from the stored marker, whatever the screen flag says.
+ */
 export function openSubIds(tasks: readonly TuTask[], parentId: string): string[] {
-  return tasks.filter(t => t.parent_id === parentId && !t.deleted_at && t.status === 'open').sort(compareOrder).map(t => t.id);
+  return tasks.filter(t => t.parent_id === parentId && !t.deleted_at && t.status === 'open' && !isEventStored(t)).sort(compareOrder).map(t => t.id);
 }
 /** Every live row under `id` (any depth): what a delete of `id` takes along. */
 export function liveSubCount(tasks: readonly TuTask[], id: string): number {

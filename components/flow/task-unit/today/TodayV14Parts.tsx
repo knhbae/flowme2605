@@ -8,6 +8,8 @@
 // - DueWaitingFold (date-passed + due > 3 days away -> bottom '마감 남은 일 · N개 [펼치기]')
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import {
   BUSY_TODAY_BULK_TOAST_MS,
@@ -34,7 +36,7 @@ import { folderColors } from '../folders/FolderIcon';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
 import v4 from './TuTodayV4.module.css';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import {
   classifyOverdueAndDueWaiting,
   dueSoonStatus,
@@ -528,14 +530,14 @@ export function DueSoonPastRows({
           <div key={t.id} className={s.row} data-v14-due-soon-task={t.id}>
             <button
               type="button"
-              className={s.rowCk}
-              aria-label={milestoneFlag(t) ? '이정표' : '끝냄'}
+              className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
+              aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '이정표' : '끝냄'}
               aria-pressed="false"
-              data-milestone-mark={milestoneFlag(t) ? '' : undefined}
-              disabled={store.readOnly || milestoneFlag(t)}
+              data-milestone-mark={checkless(t) ? '' : undefined}
+              disabled={store.readOnly || checkless(t)}
               onClick={() => void store.setDone(t.id, true, today)}
             >
-              <i aria-hidden="true">{milestoneFlag(t) ? '⚑' : null}</i>
+              <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? '⚑' : null}</i>
             </button>
             <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
               <div className={s.rowTitle}>{t.title}</div>
@@ -622,14 +624,14 @@ export function DueWaitingFold({
             <div key={t.id} className={s.row + ' ' + s.rowIn} data-v14-due-waiting-row={t.id}>
               <button
                 type="button"
-                className={s.rowCk}
-                aria-label={milestoneFlag(t) ? '이정표' : '끝냄'}
+                className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
+                aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '이정표' : '끝냄'}
                 aria-pressed="false"
-                data-milestone-mark={milestoneFlag(t) ? '' : undefined}
-                disabled={store.readOnly || milestoneFlag(t)}
+                data-milestone-mark={checkless(t) ? '' : undefined}
+                disabled={store.readOnly || checkless(t)}
                 onClick={() => void store.setDone(t.id, true, today)}
               >
-                <i aria-hidden="true">{milestoneFlag(t) ? '⚑' : null}</i>
+                <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? '⚑' : null}</i>
               </button>
               <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
                 <div className={s.rowTitle}>{t.title}</div>

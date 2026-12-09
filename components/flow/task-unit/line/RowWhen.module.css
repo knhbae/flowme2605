@@ -12,6 +12,8 @@ span.pill { cursor: default; }
 button.pill::before { content: ""; position: absolute; inset: -6px 0; }
 .pill[data-tone="once"] { background: #fdf0cc; color: #7a4a08; }
 .pill[data-tone="due"] { background: #fbe6e1; color: #b13a22; }
+/* 일정 줄 2a: light purple face, no border (시안 v3.3 '일정 표시' X). */
+.pill[data-tone="event"] { background: #efe7fb; color: #5b34a3; }
 .pill[data-tone="empty"] { background: transparent; color: #b3b7be; padding: 0 6px; }
 .pill[data-tone="empty"] svg { width: 17px; height: 17px; }
 .pill:focus-visible { outline: 2px solid var(--v4-acc, #2f63d6); outline-offset: 1px; }

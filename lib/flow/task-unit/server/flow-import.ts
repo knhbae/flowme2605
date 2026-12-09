@@ -15,6 +15,7 @@ import {activeRuleCount} from '../model/anchor-series-ops';
 import {holdsRecord,seoulDay,stopFrom,taskTree,type RecordTarget} from '../repeat/stop-day';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 import {unseenRecord} from './unseen-record';
+import {isEventStored} from '../model/event-read';
 
 /** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
  *  series op and the SQL count them (deleted rows left out); past SERIES_LIMIT the import or restore is refused. */
@@ -270,8 +271,11 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       const task=tasks.get(m.id),rep=repeats.get(m.id),{date:raw,past}=stepPlacement(step,r.anchor,r.today);
       const pick=past&&task?choices?.[step.id]:undefined;
       if(pick?.action==='date')demand(isTuDate(pick.day)&&pick.day>=r.today&&(!limit||pick.day<=limit),'invalid');
-      const date=past?(pick?.action==='date'?pick.day!:pick?.action==='done'?raw:r.today):raw;
-      if(task&&pick&&(pick.action==='omit'||pick.action==='done')&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'){
+      // 일정 줄 (12/9): an 일정 is never late, so a past one keeps its own day (no pull to today, no 했어요 that ends it). Only a
+      // day picked by hand moves it. The stored marker decides, whatever the screen flag says.
+      const ev=!!task&&isEventStored(task);
+      const date=past?(pick?.action==='date'?pick.day!:pick?.action==='done'||ev?raw:r.today):raw;
+      if(task&&pick&&(pick.action==='omit'||(pick.action==='done'&&!ev))&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'){
         if(pick.action==='omit'){
           // r4 P0-1 (Codex r3): 빼기 takes the step out of the plan, never a record. It reaches the step's task and the tasks
           // under it now (one taken out of it, 따로 떼어 내기, is not); each goes to the trash only while nothing in its own
@@ -289,7 +293,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         // only while nothing in its tree holds a record (a day record, or a record note or time block: recordHolders) and
         // every live task in it is the import's own; otherwise it is placed as a task, same id.
         const under=tree(task.id).slice(1).map(id=>tasks.get(id)).filter((c):c is TuTask=>!!c);
-        if(step.repeat&&date&&task.seq===m.createdSeq&&!treeHeld(task.id)&&!under.some(c=>!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
+        // 일정 줄: an 일정 does not become a repeat here (반복 일정 is 2b); it stays the same row, placed on its day.
+        if(step.repeat&&date&&!ev&&task.seq===m.createdSeq&&!treeHeld(task.id)&&!under.some(c=>!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
           const row=repeatRow(p,flow,step,i.folder_id,r.anchor,date,past,task.origin,stamp,writeExtras);
           p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
           for(const child of under)if(!child.deleted_at)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});

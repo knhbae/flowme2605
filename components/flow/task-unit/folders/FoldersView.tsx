@@ -378,11 +378,11 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       <span><FolderIcon icon={folder.icon}/> {folder.title}</span></div>
     <header className={styles.folderHero} data-tu-folder-target={folder.id}>
       <FolderIcon icon={folder.icon??(folder.source?'flow':'folder')} color={folder.color} size={40}/>
-      {(end||run) && <ProgressRing done={summary.done} total={summary.rows.length} color={folder.color}/>}
+      {(end||run) && <ProgressRing done={summary.done} total={summary.total} color={folder.color}/>}
       <h2>{folderPath(folder,folders)}</h2>
       {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={styles.folderMemo}>{folder.ext.memo}</p>}
       <p>남은 일 {summary.open.length}개 · 끝낸 일 {summary.done}개 · 밀린 일 {summary.late}개</p>
-      {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.rows.length}개 중 {summary.done}개 끝냄</p>}
+      {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.total}개 중 {summary.done}개 끝냄</p>}
       {!!folder.source && <p>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
       {flows&&imported&&<p><button disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'} onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<button onClick={()=>flows.openRun(folder.id,'copy')}>출처 보기</button>}</p>}
       <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 내기</button>
@@ -445,10 +445,10 @@ export function FoldersView(props:Props) {
       <span><strong>{item.pinned?'⌖ ':''}{folderPath(item,folders)}</strong>
       {!!item.source && <small>가져온 Flow</small>}{publishedFolders.has(item.id)&&<small>공개 중</small>}{summary.late>0 && <small>밀린 일 {summary.late}개</small>}
       <small>{summary.finished || summary.ended?'끝남'+(summary.ended?' · '+shortDay(summary.ended):''):item.end_date || item.source?
-        (summary.remainingDays!==null?daysLabel(summary.remainingDays,endName,'오늘 끝남')+' · ':'')+summary.rows.length+'개 중 '+summary.done+'개 끝냄':
+        (summary.remainingDays!==null?daysLabel(summary.remainingDays,endName,'오늘 끝남')+' · ':'')+summary.total+'개 중 '+summary.done+'개 끝냄':
         '이번 주 남은 일 '+summary.week+'개 · '+(item.updated_at.startsWith(day)?'오늘 고침':shortDay(item.updated_at.slice(0,10))+' 고침')}</small>
       {summary.open[0] && <small>{nextLabel(summary.open[0],day)}</small>}</span>
-      {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.rows.length} color={item.color}/>}
+      {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.total} color={item.color}/>}
     </button>;
   }
   return <div className={styles.foldersLayout} data-detail={!!folder || (preview && (!!props.noDate || !!props.unfiled))}>

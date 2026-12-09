@@ -1,4 +1,5 @@
 import { periodEnd } from '../compute/dates';
+import { isEventRow } from '../model/event-read';
 import { buildTaskBlocks, type TuTaskLine } from '../compute/today-window';
 import { groupTitle } from '../compute/workspace';
 import { compareOrder } from '../model/sort-key';
@@ -20,7 +21,8 @@ function writeMemo(lines:string[], prefix:string, value:string|null) {
 function taskLines(task:TuTask, depth:number, blocks:readonly TuTimeBlock[] = []) {
   const pad = '  '.repeat(depth), attr = pad+'  ';
   const mark = task.status==='done' ? 'x' : task.status==='skipped' ? '안 함' : task.percent ? task.percent+'%' : ' ';
-  const lines = [pad+'- ['+mark+'] '+task.title];
+  // 일정 줄 2a: an 일정 has no check box (another app would read one as a task).
+  const lines = [isEventRow(task) ? pad+'- 일정 '+task.title : pad+'- ['+mark+'] '+task.title];
   if (depth && task.parent_id && task.do_unit!=='none' && task.do_date) {
     lines.push(attr+'- 날짜: '+(task.do_unit==='day'?task.do_date:groupTitle(task.do_unit,task.do_date)));
   }

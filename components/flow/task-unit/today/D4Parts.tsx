@@ -2,6 +2,8 @@
 // today-v4 preview, D layout (4th round, 11/23): the notice after a change, the 보기·되돌리기 menu, the date list with
 // 날짜 고르기, and a folder's N건 옮기기. Mockup: style-mockup/today-roomy-compare.html (D).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventMark } from '../line/EventMark';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
@@ -10,7 +12,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from './preview-context';
 import { SheetHead, useSheetClose } from './SheetShell';
 import d4 from './TodayD4.module.css';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 
 /** A month to pick a day from (날짜 고르기). Monday first, like the rest of the app. */
 export function D4Calendar({ value, pick }: { value: string; pick: (day: string) => void }) {
@@ -135,7 +137,8 @@ export function SideDayList({ store, day, today, lines, repeats, folderTitle, op
   const ordered = [...groups.entries()].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : 0));
   const open = lines.filter(l => l.task.status === 'open').length;
   const row = ({ task, parent }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
-    {milestoneFlag(task) ? <span className={d4.sideCheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+    {rowMark(task) === 'event' ? <EventMark className={d4.sideCheck} />
+      : checkless(task) ? <span className={d4.sideCheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
       : <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
       onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>}
     <div style={{ flex: 1, minWidth: 0 }}>

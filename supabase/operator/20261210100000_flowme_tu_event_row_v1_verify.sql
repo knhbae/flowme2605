@@ -14,7 +14,7 @@ where n.nspname='flowme_private' and p.proname in
 order by 1,2;
 
 -- 2. 일정 표시·종류 표식이 붙은 행 (적용 직후 0이어야 한다: 마이그레이션은 행을 고치지 않는다)
-select count(*) filter (where ext ? 'event') as event_rows, count(*) filter (where groups ? 'kind') as kind_marks
+select count(*) filter (where ext ? 'event') as event_rows, count(*) filter (where ext ? 'kind_mark') as kind_marks
 from flowme_private.tu_tasks_v1;
 
 -- 3. 행 지문: 수, 최근 수정, 내용 해시 (전후 같아야 한다; 그 사이 사용자가 쓰면 달라지므로 쓰기가 없는 시각에 돌린다)

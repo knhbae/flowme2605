@@ -1,9 +1,10 @@
 -- Rollback of 20261210100000_flowme_tu_event_row_v1 (DRAFT · 적용 금지, 12/9). 일정 줄 서버 쪽을 next15 상태로 되돌린다.
 -- 순서: 먼저 앱의 일정 쓰기 스위치(EVENT_ROW_WRITE)를 끈 빌드를 배포해 새 task.kind가 나가지 않게 한다. 대기열에 남은
 -- task.kind는 이 rollback 뒤 'shape'로 거절된다(저장 실패로 보임, 데이터는 그대로).
--- 행은 고치지 않는다. 이미 쓰인 ext.event·groups.kind는 남는다: 옛 앱과 스위치 꺼진 앱은 그 줄을 할 일로 읽는다
+-- 행은 고치지 않는다. 이미 쓰인 ext.event·ext.kind_mark는 남는다: 옛 앱과 스위치 꺼진 앱은 그 줄을 할 일로 읽는다
 -- (readEvent가 꺼져 있으면 null). 다시 적용하면 그대로 일정으로 돌아온다. 표시를 지우려면 따로 승인받은 데이터 변경이다.
---   tu_operation_internal_v1, tu_alarm_summary_v1: 표식(FLOWME-EVENT-ROW-BEGIN … END) 사이를 지워 기준 지문으로.
+--   tu_operation_internal_v1: 표식(FLOWME-EVENT-ROW-BEGIN … END) 사이를 지워 기준 지문으로.
+--   tu_alarm_summary_v1: 20261207120000 원문 본문으로 다시 만든다(기준 지문 확인). 일정 없는 날의 값은 전후 같다.
 --   tu_task_kind_op_v1, tu_event_valid_v1: 지운다(다른 함수가 부르지 않는다: 3이 먼저 빠지므로).
 -- md5 of prosrc (\r removed): after → base
 --   tu_operation_internal_v1(jsonb,jsonb)  FILL-AT-REHEARSAL  →  df04b02ca482f8f34a9e7a9aa4360e64
@@ -18,8 +19,7 @@ declare
   marker_begin text:='/* FLOWME-EVENT-ROW-BEGIN */'; marker_end text:='/* FLOWME-EVENT-ROW-END */';
 begin
   for piece in select * from (values
-      ('tu_operation_internal_v1(jsonb,jsonb)','before','df04b02ca482f8f34a9e7a9aa4360e64'),
-      ('tu_alarm_summary_v1(uuid,date)','after','dd58e0e53aad55cfc37f7ebf010d3b0f')
+      ('tu_operation_internal_v1(jsonb,jsonb)','before','df04b02ca482f8f34a9e7a9aa4360e64')
     ) v(signature,place,base_md5) loop
     fn:=to_regprocedure('flowme_private.'||piece.signature);
     if fn is null then raise exception 'HOLD: % missing',piece.signature; end if;
@@ -42,6 +42,62 @@ begin
   end loop;
 end;
 $unpatch$;
+-- 아침 요약: 20261207120000의 본문 그대로(줄바꿈 하나까지). 아래에서 기준 지문을 확인한다.
+create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
+returns jsonb language sql stable security invoker set search_path = '' as $body$
+  with live as materialized (
+    select t.*,p.title as parent_title
+    from flowme_private.tu_tasks_v1 t
+    left join flowme_private.tu_tasks_v1 p on p.owner_id=t.owner_id and p.id=t.parent_id
+    where t.owner_id=actor and t.deleted_at is null and t.status='open'
+      and (t.parent_id is null or (t.do_unit<>'none' and t.do_date is not null))
+      and (t.repeat_from->>'migration_series') is distinct from t.id
+      and flowme_private.tu_alarm_folder_live_v1(actor,t.folder_id)
+      and flowme_private.tu_alarm_parents_live_v1(actor,t.id,t.parent_id)
+  ), todays as materialized (
+    select 'task'::text as item_kind,id,title,do_unit,do_date,do_time,due_date,sort_key,parent_title from live
+    where (do_unit='day' and do_date=today) or due_date=today
+    union all
+    select 'repeat',r.series_id,r.title,'day',r.round_day,r.start_time,null::date,''::text,null::text
+    from flowme_private.tu_alarm_rounds_v1(actor,today,today) r
+    join flowme_private.tu_repeats_v1 s on s.owner_id=actor and s.id=r.series_id
+    where flowme_private.tu_alarm_folder_live_v1(actor,s.folder_id)
+  ), suppressed as (
+    select distinct l.kind,l.item_key,l.round_day,l.start_min
+    from flowme_private.tu_alarm_log_v1 l where l.owner_id=actor and l.carry_day=today and l.state='quiet'
+  ), carry as materialized (
+    select s.*, item.title, exists(select from todays t where t.item_kind=s.kind and t.id=s.item_key
+      and (s.kind='task' or t.do_date=s.round_day)) as already_counted
+    from suppressed s
+    cross join lateral flowme_private.tu_alarm_items_v1(actor,s.round_day,s.round_day,
+      time '00:00'+s.start_min*interval '1 minute') item
+    where item.kind=s.kind and item.item_key=s.item_key and not item.item_off
+  ), first_due as (select * from todays where due_date=today order by do_time nulls last,sort_key,id limit 1),
+  first_timed as (select * from todays where do_unit='day' and do_date=today and do_time is not null
+                  order by do_time,sort_key,item_kind,id limit 1),
+  first_two as (select * from todays order by do_time nulls last,sort_key,item_kind,id limit 2)
+  select jsonb_build_object(
+    'total',(select count(*) from todays),'due',(select count(*) from todays where due_date=today),
+    'overdue',(select count(*) from live where not (coalesce(own_values,'{}'::jsonb) ? 'milestone') and
+      (due_date<today or (due_date is null and do_date is not null and case do_unit
+        when 'day' then do_date when 'week' then do_date+6
+        when 'month' then (date_trunc('month',do_date)+interval '1 month - 1 day')::date
+        when 'year' then (date_trunc('year',do_date)+interval '1 year - 1 day')::date end<today))),
+    'firstDue',(select title from first_due),'firstDueParent',(select parent_title from first_due),
+    'firstTimed',(select jsonb_build_object('time',to_char(do_time,'HH24:MI'),'title',title,'parent',parent_title) from first_timed),
+    'titles',coalesce((select jsonb_agg(title order by do_time nulls last,sort_key,item_kind,id) from first_two),'[]'::jsonb),
+    'titleParents',coalesce((select jsonb_agg(parent_title order by do_time nulls last,sort_key,item_kind,id) from first_two),'[]'::jsonb),
+    'quietCount',(select count(*) from carry),'quietExtra',(select count(*) from carry where not already_counted),
+    'firstQuiet',(select title from carry order by already_counted,round_day,start_min,kind,item_key limit 1))
+$body$;
+do $summary$
+declare got text;
+begin
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p
+    where p.oid=to_regprocedure('flowme_private.tu_alarm_summary_v1(uuid,date)');
+  if got is distinct from 'dd58e0e53aad55cfc37f7ebf010d3b0f' then raise exception 'VERIFY tu_alarm_summary_v1 got %',got; end if;
+end;
+$summary$;
 
 drop function if exists flowme_private.tu_task_kind_op_v1(jsonb,jsonb);
 drop function if exists flowme_private.tu_event_valid_v1(jsonb);

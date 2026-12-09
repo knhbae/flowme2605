@@ -2,7 +2,7 @@ import { localToday } from '../compute/dates';
 import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import { normalizedFolderTitle } from '../model/folders';
-import { isMilestone } from '../model/task-base';
+import { noCheckStored } from '../model/event-read';
 import type { TuOp } from '../model/ops';
 import type { TuStore } from '../model/store-port';
 import { compareOrder, keyBetween } from '../model/sort-key';
@@ -168,8 +168,8 @@ export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{
 }
 export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete',today=localToday()):TuOp[]{
   const deleteBatch=newCmdId();
-  // P2: 끝냄 leaves an 이정표 out (it has no done check); 지우기 takes it.
-  return checkCommand([...new Set(ids)].filter(id=>action==='delete' || !isMilestone(data.getTask(id)?.own_values)).map((id):TuOp=>{
+  // P2: 끝냄 leaves an 이정표 or an 일정 out (no done check; the stored marker, flag or not); 지우기 takes it.
+  return checkCommand([...new Set(ids)].filter(id=>action==='delete' || !noCheckStored(data.getTask(id))).map((id):TuOp=>{
     const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
     if(action==='delete')return {...head(id),base:row.seq,kind:'task.delete',deleteBatch};
     return {...head(id),base:row.seq,kind:'task.set',group:'done',value:{status:'done',percent:100,done_on:today}};

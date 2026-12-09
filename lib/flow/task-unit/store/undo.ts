@@ -10,6 +10,7 @@ import { localOp, value } from './memory-store';
 import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 import { localToday } from '../compute/dates';
 import { ongoingUndoOp } from '../model/ongoing-wire';
+import { eventMarker } from '../model/event-read';
 import { isTimeBlockOp, timeBlockInverse, type TuTimeBlock } from '../model/time-blocks';
 import { isSeriesOp, seriesOps, type TuAnchorSeries } from '../model/anchor-series';
 
@@ -112,6 +113,9 @@ function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, 
   }
   if (!row) return;
   if(op.kind==='task.ongoing')return ongoingUndoOp(op,row,now,h.opId,localToday());
+  // 일정 줄 2a: the undo of 할 일 ↔ 일정 sets the kind back to what the row was (its end too).
+  if(op.kind==='task.kind'){if(op.action!=='set')return;const was=eventMarker(row.ext);
+    return {...h,kind:'task.kind',base:row.seq,action:'set',to:was?'event':'task',...(was?.end?{end:was.end}:{})};}
   switch(op.kind) {
     case 'record.put':return {...h,kind:'record.put',base:op.base,day:op.day,percent:row.percent,undoOf:op.opId};
     case 'task.set': return {...h,kind:'task.set',group:op.group,value:groupValue(row,op.group),base:row.seq} as TuOp;

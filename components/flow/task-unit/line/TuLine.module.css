@@ -7,6 +7,10 @@
   font: inherit; font-size: 16px; line-height: 26px; overflow-wrap: anywhere;
 }
 .title:focus, .memo:focus { outline: none; }
+/* 일정 줄 2a: a 일정 with no day is a 소제목 (small bold); a past 일정 is faint. */
+.line[data-event-heading] .title { font-weight: 700; font-size: 13px; letter-spacing: .01em; color: var(--flowme-text-secondary, #4a4c55); }
+.line[data-event-past] .title { color: var(--flowme-text-tertiary, #8a8d95); }
+.line[data-event-past] [data-event-mark] { opacity: .55; }
 .title::placeholder { color: var(--flowme-text-tertiary, #666770); opacity: 1; }
 .complete .title { color: var(--flowme-text-secondary); text-decoration: line-through; }
 .skipped .title {color:var(--flowme-text-tertiary,#666770);}

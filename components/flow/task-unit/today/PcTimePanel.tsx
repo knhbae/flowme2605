@@ -3,6 +3,7 @@
 // Mockup: style-mockup/future-view-v1.2.html §2 & §3; today-v5 r2 item 5 (12/1): blocks are folder bar · title · time with
 // a ✓ when done, a circle on mouse hover finishes in one click, an empty slot opens a one-line write, all-day keeps 2 rows + '+N'.
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
@@ -39,7 +40,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { recordsInOngoing } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
 import { subFinish } from './sub-finish-entry';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import { openRepeatDetail, snack } from './preview-context';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import { RecordSheetFor } from './record/RecordSlots';
@@ -1737,7 +1738,7 @@ export function PcTimePanel({
                       const doneMark = item.done ? <span className={s.doneMark} data-v4-block-done="" aria-hidden="true">✓</span> : null;
                       // v5 r2: a circle at the block's right end appears on mouse hover (or keyboard focus) and finishes it in one
                       // click, where the block is wide enough; a done block (✓) and a 하는 중 one (기록하기) have none.
-                      const showCheck = !item.done && !(item.kind === 'task' && (isOpenOngoing(item.task) || milestoneFlag(item.task)))
+                      const showCheck = !item.done && !(item.kind === 'task' && (isOpenOngoing(item.task) || checkless(item.task)))
                         && (gridView === 'day' ? item.lanes <= 2 : gridView === '3day' && item.lanes === 1);
                       const checkButton = showCheck ? (
                         <button type="button"
@@ -2211,7 +2212,7 @@ export function PcTimePanel({
                       onClick={() => { closeMenus(); setRecordId(popTask.id); }}>기록하기</button>
                   )}
                   {!isOpenOngoing(popTask) && (
-                    <button type="button" data-v4-block-act="done" disabled={store.readOnly || milestoneFlag(popTask)}
+                    <button type="button" data-v4-block-act="done" disabled={store.readOnly || checkless(popTask)}
                       title={popover.slotTotal > 1 ? '할 일 하나라서 다른 칸도 함께 끝나요' : undefined}
                       onClick={() => void finishTaskBlock(popTask.id)}>끝냄</button>
                   )}

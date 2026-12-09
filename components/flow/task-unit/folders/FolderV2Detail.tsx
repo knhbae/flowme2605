@@ -3,6 +3,8 @@
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { checkless, eventEnd, isEventRow, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
@@ -28,7 +30,7 @@ import s from '../v14-ui.module.css';
 import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
 import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import {
   applyGap,
   buildFolderDateGroups,
@@ -1405,13 +1407,14 @@ export function FolderV2Detail({
     // A task being written in the top line or the line under a row shows there, not as a row as well.
     if (task.id === write.id || below?.box.includes(task.id)) return null;
     const isFresh = freshMovedIds.has(task.id);
-    const isDone = task.status === 'done', flag = milestoneFlag(task);
+    const isDone = task.status === 'done', flag = checkless(task);
     const memoOpen = expandedPastMemos.has(task.id);
     // 핵심 줄 A (12/9): an open row's day (and its own time) is the [언제] pill at the right end; no day: a faint '달력 +'.
     // Both open 자세히, where 언제 is. Rows waiting for a date and the done list keep their words.
     const openDetail = onOpenTask ?? taskActions?.openDetail;
-    const whenView = !isDone && !flag && !opts.waiting && opts.date !== undefined
-      ? rowWhen({ do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
+    // 일정 줄 2a: an 일정 has no check but keeps its pill (purple, rowWhen tone 'event'); only an 이정표 keeps its words.
+    const whenView = !isDone && (!flag || isEventRow(task)) && !opts.waiting && opts.date !== undefined
+      ? rowWhen({ event: isEventRow(task) ? { end: eventEnd(task) } : null, do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
         due_date: opts.dueLabel ? null : task.due_date, status: task.status }, { unit: 'none', date: null }, null, today) : null;
     // 알림 icon only for an exception (rowAlarmIcon): a timed row muted on its own shows the bell with a slash.
     const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
@@ -1427,14 +1430,14 @@ export function FolderV2Detail({
       >
         <button
           type="button"
-          className={s.rowCk}
-          aria-label={flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
+          className={s.rowCk + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
+          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
           aria-pressed={isDone}
           data-milestone-mark={flag ? '' : undefined}
           disabled={store.readOnly || flag}
           onClick={() => void store.setDone(task.id, !isDone, today)}
         >
-          <i aria-hidden="true">{flag ? '⚑' : isDone ? '✓' : ''}</i>
+          <i aria-hidden="true">{rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : isDone ? '✓' : ''}</i>
         </button>
         <button
           type="button"

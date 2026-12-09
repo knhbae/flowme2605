@@ -1,4 +1,5 @@
 import { isOpenOngoing } from '../model/ongoing-read';
+import { isEventRow } from '../model/event-read';
 import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } from './dates';
 import { liveParentAndRoot, ownDatedSubtasks } from './subtask-own';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
@@ -133,10 +134,13 @@ export function weekDueTasks(tasks:readonly TuTask[],viewDay:string,today:string
 }
 export function folderSummary(folder:TuFolder, tasks:readonly TuTask[],today:string) {
   const rows=tasks.filter(row=>!row.deleted_at && !row.parent_id && row.folder_id===folder.id);
-  const open=rows.filter(row=>row.status==='open').sort((a,b)=>(a.do_date??'9999').localeCompare(b.do_date??'9999')||compareOrder(a,b));
-  const ended=folder.closed_on ?? (rows.length && !open.length ? rows.reduce<string|null>((last,row)=>row.done_on && (!last || row.done_on>last)?row.done_on:last,null) : null);
+  // 일정 줄 2a: an 일정 is shown and deleted with the folder (rows), but it is not a task to finish: it never keeps the
+  // folder open, nor counts in 남은 일 / 끝낸 일 / the ring (work, total).
+  const work=rows.filter(row=>!isEventRow(row));
+  const open=work.filter(row=>row.status==='open').sort((a,b)=>(a.do_date??'9999').localeCompare(b.do_date??'9999')||compareOrder(a,b));
+  const ended=folder.closed_on ?? (work.length && !open.length ? work.reduce<string|null>((last,row)=>row.done_on && (!last || row.done_on>last)?row.done_on:last,null) : null);
   const monday=startOfWeek(today), sunday=addDays(monday,6);
-  return {rows,open,ended,finished:rows.length>0 && !open.length,done:rows.filter(row=>row.status==='done').length,
+  return {rows,total:work.length,open,ended,finished:work.length>0 && !open.length,done:work.filter(row=>row.status==='done').length,
     late:open.filter(row=>isLate(row,today)).length,week:open.filter(row=>row.do_date && row.do_date<=sunday && (periodEnd(row.do_unit,row.do_date)??'')>=monday).length,
     remainingDays:folder.end_date?daysBetween(today,folder.end_date):null};
 }

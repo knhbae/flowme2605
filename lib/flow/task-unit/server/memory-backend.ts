@@ -17,6 +17,8 @@ import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOngoingEffect } from '../model/ongoing-read';
 // Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
 import '../model/ongoing';
+// Registers task.kind (일정 줄 2a; SQL: tu_task_kind_op_v1).
+import '../model/event';
 // Registers the series decision (SQL: tu_anchor_series_op_v1); one active-rule count with the imports (r3 rule 7).
 import { activeRuleCount, seriesPast } from '../model/anchor-series-ops';
 import type { TuRepeat } from '../model/stage3';

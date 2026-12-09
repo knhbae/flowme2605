@@ -4,6 +4,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
@@ -359,8 +360,10 @@ export function V4Days({
   const layoutNow = useMemo<Layout>(() => {
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
       const lines = block.unfiled.concat(block.folders.flatMap(g => g.lines)).filter(l => !l.depth);
-      return { open: lines.filter(l => l.task.status === 'open').length + (repeatRows.open.get(key) ?? 0), all: lines.length + (repeatRows.all.get(key) ?? 0),
-        done: lines.filter(l => l.task.status === 'done').length }; };
+      // 일정 줄 2a: an 일정 keeps its period shown (all) but is never open or done work.
+      const counted = lines.filter(l => !isEventRow(l.task));
+      return { open: counted.filter(l => l.task.status === 'open').length + (repeatRows.open.get(key) ?? 0), all: lines.length + (repeatRows.all.get(key) ?? 0),
+        done: counted.filter(l => l.task.status === 'done').length }; };
     const none = { open: 0, all: 0, done: 0 }, yearRoots = roots(yearKey);
     const yearShown = yearRoots.all > 0 || writing === yearKey || live === yearKey;
     const foldKeys = [weekKey, monthKey, ...(yearShown ? [yearKey] : [])].filter(k => !rowsNow.some(r => r.key === k));

@@ -2,6 +2,7 @@
 // is ('하위 1/3 · 다음: 초안 · 오늘 60%'); one task opens at a time with five 하위, then '하위 N개 더'; past the first rows
 // '1개 더 · 주간 회고'; a task grown big (하위 6개 이상, 2주 넘게) gets one quiet '일이 커졌어요' line in its open list.
 import { daysBetween } from './dates';
+import { isEventRow } from '../model/event-read';
 import { slashDay } from './today-d4';
 
 export const ONGOING_SUB_SHOWN = 5;
@@ -17,11 +18,11 @@ export function ongoingLowerLine(p: {
   subs: readonly { title: string; status: string }[]; expanded: boolean; recordedToday: boolean; progress: string;
   due: string | null; startedOn: string; today: string;
 }): string {
-  const done = p.subs.filter(t => t.status === 'done').length;
+  const done = p.subs.filter(t => t.status === 'done' && !isEventRow(t)).length;
   const next = p.expanded ? undefined : p.subs.find(t => t.status === 'open');
   const start = startOf(p.startedOn, p.today);
   return [
-    p.subs.length ? '하위 ' + done + '/' + p.subs.length : '',
+    p.subs.some(t => !isEventRow(t)) ? '하위 ' + done + '/' + p.subs.filter(t => !isEventRow(t)).length : '',
     next ? '다음: ' + (next.title.trim() || '제목 없음') : '',
     daysBetween(start, p.today) >= BIG_DAYS ? slashDay(start) + ' 시작' : '',
     p.recordedToday ? (p.progress ? '오늘 ' + p.progress : '오늘 기록함') : '오늘 기록 없음',

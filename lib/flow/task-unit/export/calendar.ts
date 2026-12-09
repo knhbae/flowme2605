@@ -1,4 +1,5 @@
 import { addDays, endOfMonth, isTuDate, startOfWeek } from '../compute/dates';
+import { isEventRow } from '../model/event-read';
 import { inQuietHours, notificationDefaults, notificationPreferences, type NotificationPreferences } from '../compute/notification-plan';
 import type { TuOccurrence, TuRepeatEnd, TuRepeatRule, TuTask, TuUnit } from '../model/types';
 import { repeatHistory } from '../repeat/projection';
@@ -89,7 +90,7 @@ export function buildCalendar({rows,today,scope,notifications}:TuExportSource,op
   }
   const items:Item[]=tasks.filter(t=>!t.parent_id && accepts(t.folder_id)).map(t=>{
     const sub=(children.get(t.id)??[]).sort((a,b)=>textOrder(a.sort_key,b.sort_key)||textOrder(a.id,b.id));
-    const status=(row:TuTask)=>(row.status==='done'?'[x] ':row.status==='skipped'?'[안 함] ':'')+row.title;
+    const status=(row:TuTask)=>(isEventRow(row)?'':row.status==='done'?'[x] ':row.status==='skipped'?'[안 함] ':'')+row.title;
     const childVersion=childVersions.get(t.id),version=childVersion && childVersion.seq>t.seq?childVersion:t;
     return {uid:'flowme-task-'+encodeURIComponent(t.id)+'@flowme',dueUid:'flowme-due-'+encodeURIComponent(t.id)+'@flowme',title:status(t),
       description:[t.memo,...sub.map(c=>'- '+status(c)),...readLinks(t.own_values).map(linkExportLine)].filter(Boolean).join('\n'),unit:t.do_unit,day:t.do_date,time:t.do_time,due:t.due_date,

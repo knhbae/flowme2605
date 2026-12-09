@@ -1,5 +1,6 @@
 'use client';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -28,10 +29,12 @@ import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
 import { RowWhen, rowAlarmIcon, type RowIcon } from './RowWhen';
+import { EventMark } from './EventMark';
+import { eventEnd, isEvent, isHeading } from '../../../../lib/flow/task-unit/model/event-read';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { allTaskSlots, finishFreedText, hasBlockAhead, minutesClock, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 
 /** 기록 종류 v3: a task with a goal records a number. 다음 묶음 C (12/7): an older percent without a goal no longer does —
  * its circle ends it, and the percent stays small on the line (smallPercent). */
@@ -341,7 +344,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const ownTime=props.parent_id ? subOwn ?? (props.do_unit!=='none' && props.do_time ? props.do_time.slice(0,5) : null) : timeText;
   // A blank writing line (no row yet) shows only the time its place already holds (folder date sheet, a timed slot).
   const blankTime=preview && !row && !props.parent_id && !hints.some(h=>h.sheet==='day') ? timeText : null;
-  const whenView=preview && (row || blankTime) ? rowWhen({do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,status:row?.status ?? 'open'},
+  // 일정 줄 2a: an 일정's pill is purple (its span when it runs over days); with no day it is a 소제목.
+  const rowEvent=row && isEvent(row) ? {end:eventEnd(row)} : null;
+  // A past 일정 is faint on its day and after (never 밀림): its last day is before today.
+  const eventPast=!!rowEvent && props.do_unit==='day' && !!props.do_date && (rowEvent.end ?? props.do_date)<localToday();
+  const whenView=preview && (row || blankTime) ? rowWhen({do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,status:row?.status ?? 'open',event:rowEvent},
     listUnit===undefined && listDay===undefined ? null : {unit:listUnit,date:listDay},ownTime,localToday()) : null;
   const timedOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
   const alarmMark=preview && row ? rowAlarmIcon({open:row.status==='open',timed:props.do_unit==='day' && !!props.do_time,muted:row.notify_off,accountOn:timedOn}) : null;
@@ -354,7 +361,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const goalSet = !!row && !!(row.own_values as {goal?: unknown} | null)?.goal;
   const recordLine = preview && !!row && recordTask(row);
   // P2: an 이정표 shows its flag and no 끝냄 (model/task-base milestoneFlag); a done one (older data) can still be reopened.
-  const mark = milestoneFlag(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+  // 일정 줄 2a: an 일정 shows the two-tone calendar; tapping it opens 언제 (it has no 끝냄).
+  const mark = rowMark(row) === 'event' ? <EventMark className={styles.mark} disabled={store.readOnly} onOpen={pastLine ? undefined : () => openProperty('day')} />
+    : checkless(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
           // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).
@@ -387,10 +396,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
         onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />;
   const writeTap = !row && !store.readOnly ? writeLineTap(field, () => document.activeElement) : undefined;
-  return <div ref={shell} className={styles.line} data-tu-line={id} data-tu-sub={preview && props.parent_id ? '' : undefined} onBlur={event => {
+  return <div ref={shell} className={styles.line} data-tu-line={id} data-tu-sub={preview && props.parent_id ? '' : undefined}
+    data-event={rowEvent ? '' : undefined} data-event-heading={row && isHeading(row) ? '' : undefined} data-event-past={eventPast ? '' : undefined} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (preview ? ' ' + v4.main5 + (tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
+    <div className={styles.main + (preview ? ' ' + v4.main5 + (tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' && !rowEvent ? ' ' + styles.complete : row?.status==='skipped' && !rowEvent?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}
       data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined} {...writeTap}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
@@ -407,7 +417,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           <span ref={chosenHost} className={styles.chosen} />
           {/* Preview (11/26): no right-side %/record badge; progress/record entry lives on the left ring and meta line. */}
           {/* 하는 중 모델 v2 (12/1): a 하는 중 on a past day is never 밀림; it reads 지난 계획 in grey. */}
-          {pastLine && row?.status==='open' && (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
+          {pastLine && row?.status==='open' && !rowEvent && (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
               : hasBlockAhead(id, store.getTimeBlocks?.() ?? [], localToday()) ? null : <span className={v4.late} data-v4-late="">밀림</span>)}
           {rowEnd}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
