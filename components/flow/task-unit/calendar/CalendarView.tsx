@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
@@ -10,7 +10,8 @@ import type { RenderBlock } from '../today/DayBlock';
 import { useMemo } from 'react';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
-import { YearCalendar } from './YearCalendar';
+// Codex 4차 FIX 5 (G-02): the 년 보기 loads when 년 is first opened, not with the first page.
+const YearCalendar = lazy(() => import('./YearCalendar').then(m => ({ default: m.YearCalendar })));
 import { MonthCalendar } from './MonthCalendar';
 import styles from '../today/TuToday.module.css';
 import { CalendarV12 } from './CalendarV12';
@@ -65,9 +66,9 @@ function CalendarClassic({day,today,select,tasks,folders,blocks,render,repeats,o
         <button type="button" aria-pressed={!annual} onClick={()=>setAnnual(false)}>달</button>
         <button type="button" aria-pressed={annual} onClick={()=>setAnnual(true)}>년</button>
       </div>
-      {annual?<YearCalendar day={day} tasks={tasks} folderId={folder?.id??null} missed={missed} selectYear={select}
+      {annual?<Suspense fallback={null}><YearCalendar day={day} tasks={tasks} folderId={folder?.id??null} missed={missed} selectYear={select}
         openMonth={date=>{select(date);setAnnual(false);}}>
-        {render(getBlock(blocks,'year',periodStart('year',day),folder?.id),{folderId:folder?.id})}</YearCalendar>:
+        {render(getBlock(blocks,'year',periodStart('year',day),folder?.id),{folderId:folder?.id})}</YearCalendar></Suspense>:
         <MonthCalendar hiddenFolders={hiddenFolders} {...{tasks,today,day,select,folder,repeats,occurrences}} write={preview?pick:write} pick={preview?pick:undefined} v4Dots={preview}/>}
     </section>
     {!annual && preview && <div className={styles.panel+' '+v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일"
