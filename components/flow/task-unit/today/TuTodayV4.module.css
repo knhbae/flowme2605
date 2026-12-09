@@ -434,7 +434,7 @@
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 /* 12/9 R4: a title under its time was a 32px press target. It reaches 12px up over the time row (padding up, the same margin
    back, so the text and the row stay put) to 44px; the time button, positioned, stays on top of it. */
-.root .timeAbove > button { position: relative; }
+.root .timeAbove > button { position: relative; min-height: 30px; padding-bottom: 0; margin-bottom: 0; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 12px 8px; margin-top: -12px; min-height: 44px; }
 .mainTimed > button:first-child,

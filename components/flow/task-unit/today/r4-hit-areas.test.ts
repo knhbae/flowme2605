@@ -42,8 +42,11 @@ test('R4 시각 아래 제목: 위로 12px 넓혀 44px, 같은 만큼 margin으�
     assert.ok(px(decl, 'min-height')[0] >= 42);
   }
   assert.equal(px(today, 'min-height')[0], 44);
-  assert.match(v4, /\.root \.timeAbove > button \{ position: relative; \}/, "the time button paints over the title's new top");
+  
   assert.match(rule(css('../repeat/RepeatEdit.module.css'), '.timeBtn'), /position: relative;/);
+  // 12/9 QA FIX: the time's press box stops at its own row's bottom (14px up, none down), so the title's first line stays the title's.
+  assert.match(v4, /\.root \.timeAbove > button \{ position: relative; min-height: 30px; padding-bottom: 0; margin-bottom: 0; \}/);
+  assert.match(rule(css('../repeat/RepeatEdit.module.css'), '.timeBtn'), /min-height: 30px;\s+padding: 14px 14px 0 0;\s+margin: -14px -14px 0 0;/);
   // The fixed-height write lines set their own padding; they take the margin back too (no 12px jump while writing).
   assert.equal((v4.match(/padding-block: (?:12|4)px; margin-top: 0; line-height: 1\.375rem;/g) ?? []).length, 2);
 });

@@ -379,9 +379,10 @@ test('next14c #7: … 대비 >= 4.5:1 (라이트/다크 모든 바탕) 및 폰 �
   const repCss = read('components/flow/task-unit/repeat/RepeatEdit.module.css');
   const repTimeRule = /\.timeBtn \{([^}]*)\}/.exec(repCss)?.[1] ?? '';
   assert.match(repTimeRule, /min-width:\s*44px/);
-  assert.match(repTimeRule, /min-height:\s*44px/);
-  assert.match(repTimeRule, /padding:\s*14px 14px 14px 0/);
-  assert.match(repTimeRule, /margin:\s*-14px -14px -14px 0/);
+  // 12/9 stage-1 QA: the time now paints over the title (R4), so its box reaches 14px up but not down: the title's first line stays the title's.
+  assert.match(repTimeRule, /min-height:\s*30px/);
+  assert.match(repTimeRule, /padding:\s*14px 14px 0 0/);
+  assert.match(repTimeRule, /margin:\s*-14px -14px 0 0/);
   // 폰 글자 크기 1b: the repeat row's time follows the task row's (12px/16px at 100%).
   assert.match(repTimeRule, /font-size:\s*\.75rem/);
   assert.match(repTimeRule, /line-height:\s*1rem/);
