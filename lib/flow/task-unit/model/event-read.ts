@@ -62,6 +62,13 @@ export function eventMarker(ext: TuJsonObject | null | undefined): TuEvent | nul
   if (v.end !== undefined && !isTuDate(v.end)) return null;
   return v.end !== undefined ? { v: 1, end: v.end as string } : { v: 1 };
 }
+/**
+ * 마감 can be set (Codex 14143f4d P2-3): never on a row carrying the 일정 marker, a 기준 날 included — the same test the save
+ * path uses (conflict.ts, SQL tu_operation_internal_v1), so no screen offers a 마감 that would be refused.
+ */
+export function dueAllowed(row: { ext?: TuJsonObject | null } | null | undefined): boolean {
+  return !eventMarker(row?.ext);
+}
 /** The marker as the screens read it (off with the flag). */
 export function readEvent(ext: TuJsonObject | null | undefined): TuEvent | null {
   return EVENT_ROW_READ ? eventMarker(ext) : null;

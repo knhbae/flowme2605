@@ -12,9 +12,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { TuTask } from './types';
 import type { TuKindOp } from './ops';
-import { BASEDATE_WRITE, EVENT_ROW_WRITE, baseDayExt, baseDayWrite, checkless, endsEvent, eventEnd, eventOf, isBaseDay, isEvent,
+import { BASEDATE_WRITE, EVENT_ROW_WRITE, baseDayExt, baseDayWrite, checkless, dueAllowed, endsEvent, eventEnd, eventOf, isBaseDay, isEvent,
   isEventRow, isEventStored, isHeading, noCheck, noCheckStored, rowMark, rowShow } from './event-read';
 import { decideKind } from './event';
+import { detailChips } from '../../../../components/flow/task-unit/today/detail-layout';
 import { endsMilestone, milestoneFlag } from './task-base';
 import { decide } from './conflict';
 import { eventsOn } from '../compute/event-day';
@@ -83,6 +84,12 @@ test('기준 날 2: task.kind — an 이정표 becomes an 일정 줄 (no end); a
   const due = decide(moved(), { kind: 'task.set', id: 'm-new', opId: 'op-2', at: 0, base: 5, group: 'due', value: { due_date: '2027-03-01' } } as never,
     mark, '2026-12-10T00:00:00Z', {} as never);
   assert.deepEqual(due, { result: 'rejected', reason: 'shape' });
+  // Codex 14143f4d P2-3: so no screen offers it — 자세히 has no '+ 마감' on a moved 기준 날 (an old 이정표 keeps it)
+  assert.deepEqual([dueAllowed(old()), dueAllowed(moved()), dueAllowed(row('t'))], [true, false, true]);
+  const chips = (t: TuTask) => detailChips({ kind: 'task', readOnly: false, subtasksShown: false, dueShown: false, noDue: !dueAllowed(t),
+    repeatFrom: false, kindChip: false, emptyExtras: [], extrasLocked: false, hasLink: true }).map(c => c.key);
+  assert.ok(chips(old()).includes('due'));
+  assert.ok(!chips(moved()).includes('due'));
 });
 
 // ───────── 3. writing behind the switch ─────────
@@ -150,9 +157,20 @@ test('기준 날 4: the move SQL and its rollback carry the bodies their fingerp
   for (const sql of [mig, rb]) {
     assert.ok(sql.includes(BASE) && sql.includes(NEW));
     assert.match(sql, /^begin;$/m); assert.match(sql, /^commit;$/m);
-    assert.doesNotMatch(sql, /\bdelete\s+from\b|\bdrop\s+(table|function)\b|\btruncate\b|\bgrant\b/i, 'no deletes, drops or grants');
-    assert.match(sql, /for update loop/, 'the account row is locked as tu_apply locks it');
+    // the one drop: the rollback removes the moved-rows list the move made
+    const rest = sql.replace('drop table if exists flowme_private.tu_basedate_moved_v1;', '');
+    assert.doesNotMatch(rest, /\bdelete\s+from\b|\bdrop\s+(table|function)\b|\btruncate\b|\bgrant\b/i, 'no deletes, drops or grants');
+    // Codex 14143f4d P1-2: every account row locked as tu_apply locks it, then the checks again, then the change
+    const lock = sql.indexOf('perform 1 from flowme_private.tu_accounts_v1 a order by a.owner_id for update;');
+    assert.ok(lock > 0, 'all account rows locked');
+    const recheck = sql === mig ? 't.due_date is not null' : "t.ext->'event' ? 'end'";
+    const change = sql.indexOf('update flowme_private.tu_tasks_v1 t set ext=', lock);
+    assert.ok(sql.indexOf(recheck, lock) > lock && sql.indexOf(recheck, lock) < change, 'checked again under the lock, before the change');
   }
+  // Codex 14143f4d P1-1: the rollback undoes only the rows the move listed (a row that was an 일정 before keeps its marker)
+  assert.ok(mig.includes('insert into flowme_private.tu_basedate_moved_v1(owner_id,task_id)'));
+  assert.ok(rb.slice(rb.indexOf('do $unmove$')).includes('join flowme_private.tu_basedate_moved_v1 m on m.owner_id=t.owner_id and m.task_id=t.id'));
+  assert.match(rb, /tu_basedate_moved_v1'\) is null then\s+if got='48e995f714e80447f1537f1c0f36f102' then raise exception 'HOLD/, 'no list after the move: stop');
   // the guard runs the event-line fingerprints and the 마감 stop before any change
   const guard = mig.slice(0, mig.indexOf('create or replace function'));
   for (const s of ['782d6b91b4fa590963d2aedfb2e78094', 'a61ae0bd8ba0d2d44e06d53396b07f4e', '6d4705165b9353664ad5d81115561b4a', 'due_date is not null'])

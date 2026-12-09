@@ -11,7 +11,7 @@
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
-import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventMark } from '../line/EventMark';
 import { useFocusBack } from './focus-back';
 import { revealLine } from './reveal';
@@ -1316,7 +1316,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const afterChipShown = afterAllowed && !afterGroupShown && !store.readOnly;
   const chips = detailChips({
     kind: detailKind, readOnly: readOnlyAll, subtasksShown,
-    dueShown: !!taskRow?.due_date || dueOpen, repeatFrom: !!taskRow?.repeat_from,
+    dueShown: !!taskRow?.due_date || dueOpen, noDue: !!taskRow && !dueAllowed(taskRow), repeatFrom: !!taskRow?.repeat_from,
     kindChip: !showRecordRow && !kindBoxOpen && !kindDisabled,
     emptyExtras: chipExtra, extrasLocked: isRepeat && !repeatExtrasWrite,
     hasLink: LINKS_WRITE

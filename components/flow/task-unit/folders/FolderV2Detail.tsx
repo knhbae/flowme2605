@@ -8,7 +8,7 @@ import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
-import { BASEDAY_MOVES_OPEN, baseDayShiftOps, baseDayShifts } from '../../../../lib/flow/task-unit/compute/base-day-move';
+import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps } from '../../../../lib/flow/task-unit/compute/base-day-move';
 import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendPhase, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -1067,9 +1067,11 @@ export function FolderV2Detail({
     //    (week/month rows stay on their period) and link. plan.movedTasks is what it will write (linkedDateChanges), for the
     //    toast; one undo by firstOpId puts all of it back.
     // 3. 기준 날 옮기기 (compute/base-day-move): the folder's other open one-time tasks with a day move by the same days, in this
-    //    command too (mine in a received folder included; done ones, repeats and 일정 stay).
-    const shifts = BASEDAY_MOVES_OPEN && !keepTasks ? baseDayShifts(tasks, ms.id, plan.oldDate, nextDate, today) : [];
-    ops.push(...baseDayShiftOps(shifts, today, () => ({ opId: newOpId(), at })));
+    //    command too (mine in a received folder included; done ones, repeats and 일정 stay). The linked ones follow the same
+    //    conditions; with keepTasks they all stay and stop counting.
+    const dayPlan = BASEDAY_MOVES_OPEN ? baseDayPlan(tasks, ms.id, plan.oldDate, nextDate, today, keepTasks) : { shifts: [], unlinks: [] };
+    const shifts = dayPlan.shifts;
+    ops.push(...baseDayPlanOps(dayPlan, today, () => ({ opId: newOpId(), at })));
 
     if (!ops.length) return;
     // 날짜 미정 일정 보관 규칙 4: rounds the rule leaves out because their day is past, said once the save is confirmed.
@@ -1087,7 +1089,7 @@ export function FolderV2Detail({
       await store.commitOps(checkCommand(ops));
     } catch (e) {
       // Past the command size with the open tasks along: refused whole, like too many linked ones.
-      if (shifts.length && e instanceof RangeError && e.message !== 'link-rule-unavailable') { setMoveRefused(true); return; }
+      if ((shifts.length || dayPlan.unlinks.length) && e instanceof RangeError && e.message !== 'link-rule-unavailable') { setMoveRefused(true); return; }
       if (e instanceof RangeError && e.message === 'linked-too-many') {
         setMoveRefused(true);
         return;

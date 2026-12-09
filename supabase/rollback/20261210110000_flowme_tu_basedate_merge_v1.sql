@@ -1,11 +1,12 @@
 -- 되돌리기: 20261210110000_flowme_tu_basedate_merge_v1 (기준 날 합치기).
 -- 먼저 앱: 기준 날 쓰기 스위치(BASEDATE_WRITE)를 끈 빌드를 배포한다. 켜진 앱이 보낸 '이정표 → 일정' op는 이 뒤 'shape'로
 -- 거절되고 저장 실패로 보인다(데이터는 그대로).
--- 하는 일: tu_task_kind_op_v1을 20261210100000 본문으로 되돌린다(48e995f714e80447f1537f1c0f36f102 → c5db1c560d4d143248cf95c42505235c). 이정표 줄에서 ext.event만 뺀다
--- (seq를 새로 매겨 기기들이 다시 받는다). own_values·status·날짜·kind_mark는 그대로다. 이정표는 옛 모양(milestone만)이 되고,
--- 모든 앱이 그 모양을 기준 날로 읽는다.
--- 멈춤: kind_op 지문이 둘 다 아님(다른 마이그레이션이 그 뒤 고침), 이정표 줄의 ext.event에 end가 있음(여러 날로 바뀐
--- 기준 날: 빼면 끝 날이 사라진다; 손으로 정할 것).
+-- 하는 일: tu_task_kind_op_v1을 20261210100000 본문으로 되돌린다(48e995f714e80447f1537f1c0f36f102 → c5db1c560d4d143248cf95c42505235c). 옮기기가 기록한 줄
+-- (tu_basedate_moved_v1) 가운데 아직 '기준' 표시가 있는 줄에서만 ext.event를 뺀다(seq를 새로 매겨 기기들이 다시 받는다). 적용 전부터 ext.event가 있던 줄과,
+-- 쓰기 스위치가 켜진 뒤 받기로 생긴 기준 날은 그대로 둔다(isBaseDay 읽기 빌드는 둘 다 기준 날로 읽는다). own_values·status·
+-- 날짜·kind_mark는 그대로다. 끝으로 목록 표를 지운다.
+-- 멈춤: kind_op 지문이 둘 다 아님(다른 마이그레이션이 그 뒤 고침), kind_op은 적용 뒤인데 목록 표가 없음, 목록의 줄에
+-- end가 있음(여러 날로 바뀐 기준 날: 빼면 끝 날이 사라진다; 손으로 정할 것). 계정 줄을 모두 잠근 뒤 다시 검사한다.
 -- 순서: 일정 줄(20261210100000)까지 되돌릴 때는 이 파일을 먼저 돌린다.
 begin;
 set local search_path=pg_catalog;
@@ -17,7 +18,12 @@ begin
   if got is null or got not in ('c5db1c560d4d143248cf95c42505235c','48e995f714e80447f1537f1c0f36f102') then
     raise exception 'HOLD: tu_task_kind_op_v1 expected 48e995f714e80447f1537f1c0f36f102 or c5db1c560d4d143248cf95c42505235c got %',got;
   end if;
-  select count(*) into n from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone' and t.ext->'event' ? 'end';
+  if to_regclass('flowme_private.tu_basedate_moved_v1') is null then
+    if got='48e995f714e80447f1537f1c0f36f102' then raise exception 'HOLD: kind_op은 적용 뒤인데 옮긴 줄 목록(tu_basedate_moved_v1)이 없다'; end if;
+    return;
+  end if;
+  select count(*) into n from flowme_private.tu_basedate_moved_v1 m join flowme_private.tu_tasks_v1 t on t.owner_id=m.owner_id and t.id=m.task_id
+    where t.ext->'event' ? 'end';
   if n>0 then raise exception 'HOLD: 끝 날이 있는 기준 날 % 줄',n; end if;
 end;
 $guard$;
@@ -103,14 +109,22 @@ $kind$;
 revoke all on function flowme_private.tu_task_kind_op_v1(jsonb,jsonb) from public,anon,authenticated,service_role;
 
 do $unmove$
-declare acc record; moved bigint:=0; k bigint;
+declare acc record; moved bigint:=0; k bigint; n bigint;
 begin
+  if to_regclass('flowme_private.tu_basedate_moved_v1') is null then raise notice 'basedate rollback: nothing moved'; return; end if;
+  -- 모든 계정 줄을 owner_id 순서로 잠근다(tu_apply와 같은 잠금). 그 뒤 문장은 새 스냅숏이라, 잠금을 기다리는 동안 커밋된
+  -- 쓰기(예: 이정표에 마감)를 보고 아래 검사에서 멈춘다(Codex 14143f4d P1-2).
+  perform 1 from flowme_private.tu_accounts_v1 a order by a.owner_id for update;
+  select count(*) into n from flowme_private.tu_basedate_moved_v1 m join flowme_private.tu_tasks_v1 t on t.owner_id=m.owner_id and t.id=m.task_id
+    where t.ext->'event' ? 'end';
+  if n>0 then raise exception 'HOLD: 끝 날이 있는 기준 날 % 줄',n; end if;
   for acc in select a.owner_id, a.seq from flowme_private.tu_accounts_v1 a
-      where exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=a.owner_id and t.own_values ? 'milestone' and t.ext ? 'event')
-      order by a.owner_id for update loop
+      where exists(select 1 from flowme_private.tu_basedate_moved_v1 m join flowme_private.tu_tasks_v1 t on t.owner_id=m.owner_id and t.id=m.task_id
+        where m.owner_id=a.owner_id and t.own_values ? 'milestone' and t.ext ? 'event')
+      order by a.owner_id loop
     with todo as (
       select t.id, acc.seq + row_number() over (order by t.id collate "C") as s
-      from flowme_private.tu_tasks_v1 t
+      from flowme_private.tu_tasks_v1 t join flowme_private.tu_basedate_moved_v1 m on m.owner_id=t.owner_id and m.task_id=t.id
       where t.owner_id=acc.owner_id and t.own_values ? 'milestone' and t.ext ? 'event')
     update flowme_private.tu_tasks_v1 t set ext=t.ext-'event', seq=todo.s, updated_at=now()
       from todo where t.owner_id=acc.owner_id and t.id=todo.id;
@@ -127,9 +141,17 @@ declare got text; n bigint;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_task_kind_op_v1(jsonb,jsonb)');
   if got is distinct from 'c5db1c560d4d143248cf95c42505235c' then raise exception 'VERIFY tu_task_kind_op_v1 got %',got; end if;
-  select count(*) into n from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone' and t.ext ? 'event';
-  if n>0 then raise exception 'VERIFY % rows still carry ext.event',n; end if;
+  if to_regclass('flowme_private.tu_basedate_moved_v1') is not null then
+    select count(*) into n from flowme_private.tu_basedate_moved_v1 m join flowme_private.tu_tasks_v1 t on t.owner_id=m.owner_id and t.id=m.task_id
+      where t.own_values ? 'milestone' and t.ext ? 'event';
+    if n>0 then raise exception 'VERIFY % moved rows still carry ext.event',n; end if;
+  end if;
+  select count(*) into n from flowme_private.tu_accounts_v1 a
+    where a.seq < (select coalesce(max(t.seq),0) from flowme_private.tu_tasks_v1 t where t.owner_id=a.owner_id);
+  if n>0 then raise exception 'VERIFY account seq behind its rows (% accounts)',n; end if;
 end;
 $verify$;
+
+drop table if exists flowme_private.tu_basedate_moved_v1;
 
 commit;

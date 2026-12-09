@@ -6,7 +6,7 @@
 //    puts every one of them back (완료 기준 2).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { BASEDAY_MOVES_OPEN, baseDayShiftOps, baseDayShifts } from './base-day-move';
+import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps, baseDayShiftOps, baseDayShifts } from './base-day-move';
 import type { TuTask } from '../model/types';
 import type { TuOp } from '../model/ops';
 import { TuMemoryBackend } from '../server/memory-backend';
@@ -44,6 +44,7 @@ test('기준 날 옮기기 1: the folder\'s open one-time tasks move by the same
   assert.equal(BASEDAY_MOVES_OPEN, false, 'the screen switch waits for the 기준 날 sheet');
   const shifts = baseDayShifts(rows(), 'm1', '2027-02-20', '2027-02-27', TODAY);
   assert.deepEqual(shifts.map(s => [s.task.id, s.to, s.dueTo]), [
+    ['f1', '2027-02-20', null],
     ['t1', '2027-02-17', '2027-02-19'],
     ['t2-mine', '2027-02-22', null],
     ['t3-received', '2027-02-23', null],
@@ -61,7 +62,34 @@ test('기준 날 옮기기 1: the folder\'s open one-time tasks move by the same
     assert.deepEqual(baseDayShifts(rows(), id, from, to, TODAY), [], `${id} ${from} ${to}`);
   // the ops: a move per task, a 마감 op only where one moved
   const ops = baseDayShiftOps(shifts, TODAY, () => ({ opId: newOpId(), at: CLOCK }));
-  assert.deepEqual(ops.map(o => [o.kind, o.id]), [['task.move', 't1'], ['task.set', 't1'], ['task.move', 't2-mine'], ['task.move', 't3-received'], ['task.move', 's1-sub']]);
+  assert.deepEqual(ops.map(o => [o.kind, o.id]), [['task.move', 'f1'], ['task.move', 't1'], ['task.set', 't1'], ['task.move', 't2-mine'], ['task.move', 't3-received'], ['task.move', 's1-sub']]);
+});
+
+test('기준 날 옮기기 1b (Codex P2-4): linked tasks follow the same conditions; [할 일은 그대로 두기] keeps them all', () => {
+  const link = (days: number) => ({ base: { id: 'm1', gap: { months: 0, days } } }) as TuTask['own_values'];
+  const more = () => [...rows(),
+    row('le-event', { own_values: link(-1), ext: { event: { v: 1 } } }),
+    row('lr-repeat', { own_values: link(-2), repeat_from: { repeat_id: 'repeat-1', day: '2027-02-18' } } as Partial<TuTask>),
+    row('ld-done', { own_values: link(-3), status: 'done', done_on: '2026-12-09' }),
+    row('lw-week', { own_values: link(-14), do_unit: 'week', do_date: '2027-02-01' }),
+    row('ldue', { do_date: '2027-02-14', own_values: { due_base: { id: 'm1', gap: { months: 0, days: 2 } } } as TuTask['own_values'] }),
+  ];
+  // moving: a linked 일정 and a row from a repeat stay and stop counting; a done one and a week row are not touched here
+  const go = baseDayPlan(more(), 'm1', '2027-02-20', '2027-02-27', TODAY);
+  assert.deepEqual(go.unlinks.map(u => [u.task.id, u.drop]), [['le-event', ['base']], ['lr-repeat', ['base']]]);
+  assert.ok(go.shifts.some(x => x.task.id === 'f1' && x.to === '2027-02-20'));
+  assert.ok(go.shifts.some(x => x.task.id === 'ldue' && x.to === '2027-02-21' && x.dueTo === null), 'its 마감 is left to the link rule');
+  assert.ok(!go.shifts.some(x => ['ld-done', 'lw-week', 'le-event', 'lr-repeat'].includes(x.task.id)));
+  // before today: the linked one lands on today too
+  assert.equal(baseDayPlan(more(), 'm1', '2027-02-20', '2026-12-11', TODAY).shifts.find(x => x.task.id === 'f1')!.to, TODAY);
+  // keep: nothing moves, every open linked task stops counting (done ones keep their link, as the link rule ignores them)
+  const keep = baseDayPlan(more(), 'm1', '2027-02-20', '2027-02-27', TODAY, true);
+  assert.deepEqual(keep.shifts, []);
+  assert.deepEqual(keep.unlinks.map(u => [u.task.id, u.drop]),
+    [['f1', ['base']], ['le-event', ['base']], ['lr-repeat', ['base']], ['lw-week', ['base']], ['ldue', ['due_base']]]);
+  const ops = baseDayPlanOps(keep, TODAY, () => ({ opId: newOpId(), at: CLOCK }));
+  assert.ok(ops.every(o => o.kind === 'task.set' && o.group === 'extra'));
+  assert.deepEqual((ops[0] as { value: { own_values: unknown } }).value.own_values, null, 'f1 had only the link');
 });
 
 const owner = '00000000-0000-4000-8000-' + 'c'.padStart(12, '0');
@@ -102,5 +130,26 @@ test('기준 날 옮기기 2: one command with the 기준 날, the linked task f
       [['2027-02-27', null], ['2027-02-20', null], ['2027-02-17', '2027-02-19'], ['2027-02-22', null], ['2027-02-11', null]]);
     await store.undo({ firstOpId: ops[0].opId });
     for (const t of store.getTasks()) assert.deepEqual([t.do_date, t.due_date, t.status], before.get(t.id), t.id);
+    assert.equal(JSON.stringify(store.getTask(f1)!.own_values), JSON.stringify({ base: { id: m1, gap: { months: 0, days: -7 } } }), 'link back too');
+
+    // [할 일은 그대로 두기]: only the 기준 날 moves; the linked one stays and stops counting; one 되돌리기 brings the link back
+    const keepPlan = baseDayPlan(store.getTasks(), m1, '2027-02-20', '2027-03-06', TODAY, true);
+    const m1b = store.getTask(m1)!;
+    const keepOps: TuOp[] = [{ kind: 'task.move', id: m1, ...head(), base: m1b.seq, today: TODAY, sort_key: m1b.sort_key,
+      to: { do_unit: 'day', do_date: '2027-03-06', do_time: null } } as TuOp, ...baseDayPlanOps(keepPlan, TODAY, head)];
+    await store.commitOps(keepOps);
+    assert.deepEqual([at(m1), at(f1), at(t1), at(t2)], [['2027-03-06', null], ['2027-02-13', null], ['2027-02-10', '2027-02-12'], ['2027-02-15', null]]);
+    assert.equal(store.getTask(f1)!.own_values, null);
+    await store.undo({ firstOpId: keepOps[0].opId });
+    assert.deepEqual([at(m1), at(f1)], [['2027-02-20', null], ['2027-02-13', null]]);
+    assert.equal(JSON.stringify(store.getTask(f1)!.own_values), JSON.stringify({ base: { id: m1, gap: { months: 0, days: -7 } } }));
+
+    // back into the past: the linked one lands on today and stops counting (a hand move off its counted day)
+    const pastPlan = baseDayPlan(store.getTasks(), m1, '2027-02-20', '2026-12-12', TODAY);
+    const m1c = store.getTask(m1)!;
+    await store.commitOps([{ kind: 'task.move', id: m1, ...head(), base: m1c.seq, today: TODAY, sort_key: m1c.sort_key,
+      to: { do_unit: 'day', do_date: '2026-12-12', do_time: null } } as TuOp, ...baseDayPlanOps(pastPlan, TODAY, head)]);
+    assert.deepEqual([at(m1)[0], at(f1)[0], at(t1)[0], at(t2)[0]], ['2026-12-12', TODAY, TODAY, TODAY]);
+    assert.equal(store.getTask(f1)!.own_values, null);
   } finally { store.close(); }
 });

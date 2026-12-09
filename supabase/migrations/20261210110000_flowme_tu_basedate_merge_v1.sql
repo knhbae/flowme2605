@@ -2,7 +2,7 @@
 -- 설계: planning/20261117-talk/BASEDATE-MERGE-v1.md. 이정표를 일정 줄로 옮기고 '기준' 표시를 단다.
 -- 운영 적용은 총괄이 백업과 md5(prosrc) 확인 뒤에 한다. 순서: 20261210100000(일정 줄) → 이 파일.
 --
--- 저장 (새 칸·새 표·트리거 없음):
+-- 저장 (새 칸·트리거 없음; 표는 되돌리기용 목록 하나):
 --   기준 날 = own_values.milestone = true 이고 ext.event = {"v":1} 인 줄. '기준' 표시는 이미 있는 own_values.milestone을
 --   그대로 쓴다. 그래서 v1.4 날짜 연결(base·due_base), 시리즈(tu_anchor_series_v1), 통째 규칙(touchesDateLink,
 --   20261204100000 phase3), 아침 요약·밀린 일에서 빼기가 하나도 바뀌지 않는다.
@@ -12,8 +12,10 @@
 --   1. tu_task_kind_op_v1(jsonb,jsonb)  본문 통째 (기준 c5db1c560d4d143248cf95c42505235c → 48e995f714e80447f1537f1c0f36f102)
 --        이정표를 일정으로: 받는다(end 없이만). 기준 표시가 있는 줄을 할 일로: 'shape'.
 --        (가져오기·붙여 넣기로 새 기준 날을 만드는 앱이 쓰기 스위치를 켜면 이 op를 같은 명령에 붙인다.)
---   2. 행: own_values.milestone 이고 ext.event가 없는 tu_tasks_v1 줄(휴지통 포함)에 ext.event = {"v":1}.
---        계정마다 seq를 새로 매겨 모든 기기가 다시 받는다(tu_accounts_v1.seq를 그만큼 올림, 계정 줄 잠금).
+--   2. 표 flowme_private.tu_basedate_moved_v1(owner_id, task_id): 이 파일이 옮긴 줄 목록. 되돌리기만 읽고, 되돌리기가 지운다.
+--   3. 행: own_values.milestone 이고 ext.event가 없는 tu_tasks_v1 줄(휴지통 포함)에 ext.event = {"v":1}.
+--        모든 계정 줄을 잠근 뒤 0단계 검사를 한 번 더 한다(검사와 변환 사이에 끼어든 쓰기를 막음).
+--        계정마다 seq를 새로 매겨 모든 기기가 다시 받는다(tu_accounts_v1.seq를 그만큼 올림).
 --        status·날짜·own_values·groups는 그대로. kind_mark도 안 단다.
 -- 멈춤(0단계, 하나라도 맞지 않으면 아무것도 안 바뀜):
 --   일정 줄 SQL 적용 지문(valid·operation·apply), kind_op이 기준이나 적용 뒤 지문,
@@ -134,20 +136,45 @@ end;
 $kind$;
 revoke all on function flowme_private.tu_task_kind_op_v1(jsonb,jsonb) from public,anon,authenticated,service_role;
 
--- 2. 행 옮기기. 계정 줄을 잠그고(tu_apply와 같은 잠금) seq를 이어서 매긴다.
+-- 2. 옮긴 줄 목록. 되돌리기는 이 목록의 줄만 되돌린다(적용 전부터 ext.event가 있던 줄은 그대로; Codex 14143f4d P1-1).
+create table if not exists flowme_private.tu_basedate_moved_v1 (
+  owner_id uuid not null,
+  task_id text not null,
+  moved_at timestamptz not null default now(),
+  primary key (owner_id, task_id)
+);
+alter table flowme_private.tu_basedate_moved_v1 enable row level security;
+revoke all on flowme_private.tu_basedate_moved_v1 from public,anon,authenticated,service_role;
+
+-- 3. 행 옮기기. 계정 줄을 모두 잠근 뒤 0단계 검사를 다시 하고, seq를 계정마다 이어서 매긴다.
 do $move$
-declare acc record; moved bigint:=0; k bigint;
+declare acc record; moved bigint:=0; k bigint; n bigint;
 begin
+  -- 모든 계정 줄을 owner_id 순서로 잠근다(tu_apply와 같은 잠금). 그 뒤 문장은 새 스냅숏이라, 잠금을 기다리는 동안 커밋된
+  -- 쓰기(예: 이정표에 마감)를 보고 아래 검사에서 멈춘다(Codex 14143f4d P1-2).
+  perform 1 from flowme_private.tu_accounts_v1 a order by a.owner_id for update;
+  select count(*) into n from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone' and t.due_date is not null;
+  if n>0 then raise exception 'HOLD: 마감이 있는 이정표 % 줄 (일정은 마감이 없다; 먼저 정할 것)',n; end if;
+  select count(*) into n from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone' and t.own_values->'milestone' is distinct from 'true'::jsonb;
+  if n>0 then raise exception 'HOLD: milestone 값이 true가 아닌 줄 %',n; end if;
+  select count(*) into n from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone' and t.ext ? 'event'
+    and (not flowme_private.tu_event_valid_v1(t.ext->'event') or t.ext->'event' ? 'end');
+  if n>0 then raise exception 'HOLD: 이정표 줄의 ext.event 모양이 틀리거나 end가 있다 %',n; end if;
+  select count(*) into n from flowme_private.tu_repeats_v1 r where coalesce(r.own_values,'{}'::jsonb) ? 'milestone';
+  if n>0 then raise exception 'HOLD: 반복에 milestone %',n; end if;
   for acc in select a.owner_id, a.seq from flowme_private.tu_accounts_v1 a
       where exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=a.owner_id and t.own_values ? 'milestone' and not (t.ext ? 'event'))
-      order by a.owner_id for update loop
+      order by a.owner_id loop
     with todo as (
       select t.id, acc.seq + row_number() over (order by t.id collate "C") as s
       from flowme_private.tu_tasks_v1 t
-      where t.owner_id=acc.owner_id and t.own_values ? 'milestone' and not (t.ext ? 'event'))
-    update flowme_private.tu_tasks_v1 t set ext=t.ext||'{"event":{"v":1}}'::jsonb, seq=todo.s, updated_at=now()
-      from todo where t.owner_id=acc.owner_id and t.id=todo.id;
-    get diagnostics k = row_count;
+      where t.owner_id=acc.owner_id and t.own_values ? 'milestone' and not (t.ext ? 'event')),
+    done as (
+      update flowme_private.tu_tasks_v1 t set ext=t.ext||'{"event":{"v":1}}'::jsonb, seq=todo.s, updated_at=now()
+        from todo where t.owner_id=acc.owner_id and t.id=todo.id returning t.id),
+    ins as (insert into flowme_private.tu_basedate_moved_v1(owner_id,task_id) select acc.owner_id, done.id from done
+      on conflict (owner_id,task_id) do nothing)
+    select count(*) into k from done;
     update flowme_private.tu_accounts_v1 a set seq=acc.seq+k, updated_at=now() where a.owner_id=acc.owner_id;
     moved:=moved+k;
   end loop;
@@ -155,7 +182,7 @@ begin
 end;
 $move$;
 
--- 3. 확인.
+-- 4. 확인.
 do $verify$
 declare got text; n bigint;
 begin
@@ -164,6 +191,9 @@ begin
   select count(*) into n from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone'
     and not (t.ext ? 'event' and flowme_private.tu_event_valid_v1(t.ext->'event') and not (t.ext->'event' ? 'end'));
   if n>0 then raise exception 'VERIFY % 이정표 rows not moved',n; end if;
+  select count(*) into n from flowme_private.tu_basedate_moved_v1 m where not exists(select 1 from flowme_private.tu_tasks_v1 t
+    where t.owner_id=m.owner_id and t.id=m.task_id and t.own_values ? 'milestone' and t.ext ? 'event');
+  if n>0 then raise exception 'VERIFY % 옮긴 줄 목록이 줄과 맞지 않음',n; end if;
   select count(*) into n from flowme_private.tu_accounts_v1 a
     where a.seq < (select coalesce(max(t.seq),0) from flowme_private.tu_tasks_v1 t where t.owner_id=a.owner_id);
   if n>0 then raise exception 'VERIFY account seq behind its rows (% accounts)',n; end if;
