@@ -29,7 +29,6 @@ export function RowWhen({ view, icons = [], onOpen, disabled }: {
   const pill = view && (view.tone !== 'empty' || live) ? view : null;
   if (!pill && !shown.length) return null;
   const words = [...names, pill?.aria].filter(Boolean).join(', ');
-  // A round whose time was taken away this once keeps its amber face with '달력 +' in it (Codex FIX 6).
   const face = pill && (pill.label || <Icon d={PATHS.cal} />);
   const due = pill?.due;
   return <span className={s.end} data-row-when="">

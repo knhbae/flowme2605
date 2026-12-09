@@ -59,7 +59,6 @@
 .root input { caret-color: var(--v4-acc); }
 .root textarea::placeholder,
 .root input::placeholder { color: var(--v4-ink3); opacity: 1; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- top (V10-1 full, V10-2 compact while scrolled) ---------- */
 .top { flex: none; padding: env(safe-area-inset-top) 12px 0 16px; background: var(--v4-bg); position: relative; z-index: 4; }
@@ -132,7 +131,6 @@
 .tag.soft { color: var(--v4-accd); background: var(--v4-accbg); }
 .meta { margin-inline-start: auto; font-size: .8125rem; font-weight: 400; color: var(--v4-ink2); }
 .meta:empty { display: none; }
-.plusf { margin-inline-start: auto; width: 44px; height: 44px; display: grid; place-items: center; font-size: 22px; font-weight: 400; color: var(--v4-ink3); }
 .month { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 16px; margin-block-start: 6px; }
 .month b { font-size: 13px; font-weight: 700; color: var(--v4-ink2); }
 .month i { flex: 1; height: 1px; background: var(--v4-line); }
@@ -178,8 +176,6 @@
   padding: 0 16px; border-radius: var(--v4-box-r); background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); text-align: start; }
 .perq b, .ph2 b { color: var(--v4-ink); font-weight: 600; }
 .perx { margin: 2px var(--v4-box-m) 6px; border-radius: var(--v4-box-r); background: var(--v4-field); padding: 0 8px 8px 0; }
-.ph2 { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding-inline-start: 16px; font-size: 13px; color: var(--v4-ink2); }
-.ph2 > button { min-height: 44px; padding: 0 8px; font-size: 13px; font-weight: 600; color: var(--v4-accd); }
 .perx .section { padding: 0; }
 .root .gl { position: static; margin: 0; background: transparent; }
 .gl > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 4px 16px; text-align: start; }
@@ -227,9 +223,6 @@
 .f { fill: currentColor; opacity: .2; stroke: none; }
 .half { fill: currentColor; opacity: .45; stroke: none; }
 .tlb { font-size: 12px; line-height: 16px; font-weight: 600; word-break: keep-all; }
-.root .moreRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px;
-  color: var(--v4-accd); font-size: 16px; font-weight: 600; text-align: start; }
-.moreRow .sub { font-weight: 400; }
 .sub { margin-inline-start: auto; font-size: 13px; color: var(--v4-ink3); }
 .menuBack { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px 16px; }
 .root .menuBack > button { min-height: 44px; padding: 0 2px; font-size: 16px; color: var(--v4-ink2); }
@@ -264,13 +257,6 @@
 .dv { height: 1px; background: var(--v4-line); margin: 10px 16px; }
 .root .pastHead { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; min-height: 52px; margin: 0; padding: 4px 16px;
   background: var(--v4-bg); font-size: inherit; }
-.pastRow { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; font-size: 16px; }
-.pastMark { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid var(--v4-cbb); display: grid; place-items: center; font-size: 12px; font-weight: 700; }
-.pastTitle { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-block: 12px; line-height: 1.4; }
-.pastRow[data-status="done"] .pastMark { background: var(--v4-flow); border-color: var(--v4-flow); color: var(--v4-onacc); }
-.pastRow[data-status="done"] .pastTitle { color: var(--v4-ink3); text-decoration: line-through; }
-.pastRow[data-status="skipped"] .pastTitle { color: var(--v4-ink3); }
-.pastSkip { font-size: 13px; color: var(--v4-ink3); }
 .late { flex: none; font-size: .75rem; font-weight: 700; color: var(--v4-late); background: var(--v4-latebg); border-radius: 8px; padding: 3px 8px; }
 /* 하는 중 모델 v2: a 하는 중 on a past day (지난 계획), grey instead of the red 밀림. */
 .pastPlan { flex: none; font-size: .75rem; color: var(--v4-ink3); padding: 3px 0; }
@@ -286,7 +272,6 @@
 .dueg :global([data-tu-line] textarea) { font-size: 1rem; line-height: 1.375rem; padding-block: 12px; min-height: 46px; }
 .dueg :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: max(46px, calc(1.375rem + 24px)); color: var(--v4-more); }
 /* past view: progress, day memos and moved/late traces */
-.pastPct { flex: none; font-size: 13px; color: var(--v4-ink2); }
 .pastMemo { display: flex; gap: 8px; margin: 2px 16px 4px 50px; font-size: 13px; color: var(--v4-ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
 .pastMemo > span { flex: none; font-size: 12px; font-weight: 700; color: var(--v4-ink3); padding-top: 1px; }
 .pastTrace { margin: 0 16px 0 50px; font-size: 13px; color: var(--v4-ink2); }
@@ -335,12 +320,10 @@
 .section :global(section[data-tu-folder] h3) { gap: 8px; }
 .perq { width: calc(100% - 12px); margin: 2px 6px 4px; padding: 0 8px; }
 .perx { margin: 2px 6px 6px; padding: 0 8px 8px 2px; }
-.ph2 { padding-inline-start: 8px; }
 .gl > button { padding: 4px 8px; }
 .dueh { padding: 8px 8px 0; color: var(--v4-due); }
 .pastOd { width: calc(100% - 12px); margin: 12px 6px 4px; padding: 0 8px; }
 .donef > button { gap: 8px; }
-.pastRow { gap: 8px; }
 .pastMemo, .pastTrace { margin-inline-start: 46px; }
 /* 6. Due text: darker, at least 4.5:1 in both themes. */
 .dueg :global([data-tu-line] ~ div) { color: var(--v4-due); }
@@ -349,12 +332,9 @@
 .dueg :global([data-tu-line] button[aria-pressed="true"] + textarea),
 .section :global([data-tu-line] [data-v4-done] textarea),
 .dueg :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx); }
-.pastRow[data-status="done"] .pastTitle { color: var(--v4-donetx); }
 /* 10. 밀림 badge. */
 .late { background: var(--v4-latebg2); color: var(--v4-latetx); }
 /* 3. Progress gauge next to the percentage. */
-.gauge { display: inline-block; position: relative; width: 36px; height: 4px; margin-inline-end: 6px; border-radius: 2px; background: var(--v4-gauge); overflow: hidden; vertical-align: middle; }
-.gauge > i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--v4-flow); border-radius: 2px; }
 /* 4. Saved: a circled check icon. */
 .svIcon { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
 /* 7 / P3: short notices with one action. */
@@ -393,12 +373,6 @@
 
 /* ---------- v11 · 밀린 일 정리 (V11-7) ---------- */
 .root .odp { padding: 0 0 8px; border: 0; }
-.odh { display: flex; align-items: baseline; gap: 8px; padding: 12px 16px 2px; }
-.root .odh h2 { margin: 0; font-size: 22px; font-weight: 700; }
-.odc { font-size: 16px; font-weight: 700; color: var(--v4-accd); }
-.root .odh > button { margin-inline-start: auto; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--v4-ink2); }
-.odsub { margin: 0; padding: 2px 16px 8px; font-size: 13px; color: var(--v4-ink2); }
-.odfix { position: sticky; top: 0; z-index: 2; background: var(--v4-bg); border-block-end: 1px solid var(--v4-line); box-shadow: 0 6px 12px -10px rgb(0 0 0 / 20%); margin-block-end: 4px; }
 .og { margin: 8px 6px 0; padding: 2px 8px 8px; border-radius: var(--v4-box-r); background: var(--v4-field); }
 .gh { display: flex; align-items: center; min-height: 42px; font-size: 16px; font-weight: 700; }
 .gh > span { margin-inline-start: 6px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
@@ -406,21 +380,17 @@
 .root .ga > button { min-height: 44px; padding: 4px 8px; border-radius: 8px; background: var(--v4-bg); font-size: 13px; font-weight: 700; color: var(--v4-accd); white-space: normal; word-break: keep-all; }
 .root .ga > button:last-child { color: var(--v4-ink2); font-weight: 600; }
 .root .ga > button:disabled { opacity: .5; }
-.root .morex { display: block; min-height: 44px; padding: 0; font-size: 13px; color: var(--v4-ink2); text-align: start; }
 .root .pickRow { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 0 2px; text-align: start; color: var(--v4-ink); }
 .sq { width: 22px; height: 22px; flex: none; border-radius: 8px; border: 2px solid var(--v4-cbb); background: var(--v4-bg); display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--v4-onacc); }
 .pickRow[aria-checked="true"] .sq { background: var(--v4-acc); border-color: var(--v4-acc); }
 .pickRow[aria-checked="true"] .sq::after { content: "✓"; }
 .pt { flex: 1; min-width: 0; font-size: 16px; overflow-wrap: anywhere; }
 .pd { flex: none; font-size: 13px; color: var(--v4-ink3); }
-.selbar { position: sticky; bottom: 0; z-index: 3; margin-block-start: 8px; padding: 8px 12px max(12px, env(safe-area-inset-bottom)); background: var(--v4-bg);
-  border-block-start: 1px solid var(--v4-line); box-shadow: 0 -4px 14px rgb(0 0 0 / 5%); }
 .sc { display: flex; justify-content: space-between; align-items: center; margin: 0 4px 8px; font-size: 13px; color: var(--v4-ink2); }
 .sc b { color: var(--v4-ink); }
 .root .sc > button { min-height: 44px; padding: 0 4px; color: var(--v4-accd); font-weight: 700; }
 .bb { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
 .root .bb > button { min-height: 44px; padding: 4px 6px; border-radius: 12px; background: var(--v4-field); font-size: 13px; font-weight: 700; color: var(--v4-ink); white-space: normal; word-break: keep-all; }
-.root .bb > button.pri { background: var(--v4-acc); color: var(--v4-onacc); }
 .root .bb > button:disabled { opacity: .45; }
 
 /* ---------- v11/polish-b · row layout (time above title, left ring entry, single-line meta) ---------- */
@@ -441,7 +411,6 @@
 .root :global([data-v4-record-meta]) { color: var(--v4-ink2); white-space: nowrap; }
 .root :global([data-tu-line][data-v4-dragging="true"]) { opacity: .45; }
 .root :global([data-v4-drop-target="true"]) { background: var(--v4-accbg) !important; outline: 2px dashed var(--v4-acc); outline-offset: -2px; border-radius: 8px; }
-.dueTxt { font-size: .8125rem; color: var(--v4-due); white-space: nowrap; }
 /* Long-press opens 자세히: a line that is not being written does not select its text on a long press. */
 .root :global([data-tu-line] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* 오늘 화면 정리 2 — D5: a repeat row lifts on a long press too, so its title shows no cursor or selection under the finger. */
@@ -460,22 +429,13 @@
 .detail { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--v4-bg); }
 .dhead { position: relative; flex: none; display: flex; align-items: center; min-height: 48px; padding: env(safe-area-inset-top) 8px 0 12px; border-block-end: 1px solid var(--v4-line); }
 .root .dback { min-height: 44px; padding: 0 8px; font-size: 16px; color: var(--v4-ink2); }
-.root .dmenu { margin-inline-start: auto; min-width: 44px; min-height: 44px; font-size: 18px; letter-spacing: 1px; color: var(--v4-ink); }
-.dpop { position: absolute; top: 46px; right: 8px; z-index: 7; min-width: 180px; padding: 4px 0; border-radius: 12px; background: var(--v4-sheet, var(--v4-bg));
-  box-shadow: 0 8px 24px rgb(0 0 0 / 14%), 0 0 0 1px rgb(0 0 0 / 5%); }
-.root .dpop > button { display: block; width: 100%; min-height: 46px; padding: 0 16px; text-align: start; font-size: 16px; color: var(--v4-ink); }
-.root .dpop > .dred { color: var(--v4-red); }
 .dbody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 8px 0 112px; }
-.dtitle { padding: 0 8px; }
-.dtitle :global([data-tu-line] textarea) { font-size: 18px; font-weight: 700; line-height: 28px; padding-block: 8px; }
-.dtitle :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .dsec { margin: 8px 6px 0; padding: 4px 4px; border-radius: var(--v4-box-r); background: var(--v4-field); }
 .root .drow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 46px; padding: 0 8px; font-size: 16px; color: var(--v4-ink); text-align: start; background: none; }
 .root .drow:disabled { opacity: 1; color: var(--v4-ink); }
 .dl { width: 84px; flex: none; font-size: 13px; color: var(--v4-ink2); }
 .dval { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dmute { color: var(--v4-ink3); }
-.dslider { display: block; width: calc(100% - 20px); margin: 0 10px 6px; accent-color: var(--v4-acc); }
 .qp { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 8px; padding: 2px 8px 8px; }
 .root .qp > button { min-height: 44px; border-radius: 8px; background: var(--v4-bg); font-size: 13px; font-weight: 700; color: var(--v4-ink); }
 .root .dtg { position: relative; width: 44px; height: 44px; min-height: 44px; margin-inline-start: auto; border-block: 9px solid transparent; border-radius: 22px; background: var(--v4-cbb); background-clip: padding-box; box-sizing: border-box; }
@@ -574,26 +534,16 @@
 
 /* ---------- v11 priority 4: folder tab (V11-5 / V11-6) ---------- */
 .root .rt > .addbtn2 { min-height: 44px; padding: 0 12px; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-accbg); background-clip: padding-box; color: var(--v4-accd); font-size: 13px; font-weight: 700; }
-.root .fcard { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 16px 16px; border: 0; border-radius: var(--v4-box-r); background: var(--v4-field); text-align: start; }
 .fn { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 16px; }
 .fn strong { font-weight: 700; overflow-wrap: anywhere; }
-.ftg { font-size: 13px; font-weight: 600; color: var(--v4-ink2); white-space: nowrap; }
 .fs { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--v4-ink2); }
 .fs b { color: var(--v4-late); font-weight: 700; }
-.fbar { display: inline-block; width: 72px; height: 4px; border-radius: 2px; background: var(--v4-line); overflow: hidden; }
-.fbar > i { display: block; height: 100%; background: var(--v4-flow); }
 .fx { font-size: 13px; color: var(--v4-ink); overflow-wrap: anywhere; }
 .fk { color: var(--v4-ink3); margin-inline-end: 4px; }
-.fdt { color: var(--v4-ink2); }
-.latet { margin-inline-start: 6px; font-size: 13px; font-weight: 700; color: var(--v4-late); }
 /* Folder page */
 .root .fpage { padding: 0 0 112px; background: var(--v4-bg); }
 .fph { padding: 0 12px 8px 16px; }
-.fpr1 { display: flex; align-items: center; min-height: 44px; }
 .root .fmenu { margin-inline-start: auto; min-height: 44px; padding: 0 8px; font-size: 13px; color: var(--v4-ink2); }
-.fpt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.fpt h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
-.fpmemo { margin: 4px 0 0; font-size: 13px; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .fps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-start: 6px; font-size: 13px; color: var(--v4-ink2); }
 .root .fps a, .root .fps > button { display: inline-flex; align-items: center; min-height: 44px; padding: 0; color: var(--v4-accd); font-size: 13px; }
 .root .pastf { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 12px); min-height: 46px; margin: 4px 6px 6px; padding: 0 16px;
@@ -627,11 +577,6 @@
 .dbody { padding-bottom: 24px; }
 .root .fpage { padding-bottom: 24px; }
 .root :global(nav[aria-label="탭"]) { align-items: center; padding-inline-end: 0; }
-.root .navAdd { flex: none; display: grid; place-items: center; width: 64px; min-height: 46px; padding: 0; background: none; }
-.root .navAdd > span { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--v4-acc); color: var(--v4-onacc);
-  font-size: 26px; font-weight: 400; line-height: 1; box-shadow: 0 2px 6px var(--v4-shadow); }
-.root .navAdd:disabled > span { opacity: .45; }
-.root .navAdd[data-v4-hidden] { visibility: hidden; }
 @media (max-width: 699px) { .hintToast { right: 12px; } }
 
 /* Flow sheet for a preview account (Flow로 내기, 초안 고치기, the draft page): the app's light/dark tokens, a ✕ at the top,
@@ -651,19 +596,13 @@
 .root .flowSave > button:hover, .root .flowSave > button:focus-visible { background: var(--v4-acc); }
 .root .flowSave > button:disabled { opacity: .45; color: var(--v4-onacc); }
 /* Phone tab bar: a hairline between 폴더 and the round +, so the + is not read as a fourth tab. */
-.root .navAdd { position: relative; }
-.root .navAdd::before { content: ''; position: absolute; left: 0; top: 11px; bottom: 11px; width: 1px; background: var(--v4-line); }
 
 /* ---------- v12 ---------- */
 /* V12-1: an empty day (or a run of them) after tomorrow inside this week: one thin date-only row. */
-.root .emp { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; font-size: 13px; color: var(--v4-ink3); text-align: start; }
-.root .emp:active { background: var(--v4-press); }
-.empPlus { margin-inline-start: auto; font-size: 18px; color: var(--v4-ink3); }
 /* V12-6: every ⋯ is at least 44px wide and tall. */
 .root :global([data-tu-line] [data-tu-handle]) { min-width: 44px; min-height: 44px; }
 /* 폰 글자 크기 1b (12/8): in the Today list (the lines whose title follows the text size) ⋯ grows with the title's first line. */
 .root .section :global([data-tu-line] [data-tu-handle]), .root .dueg :global([data-tu-line] [data-tu-handle]) { min-height: max(44px, calc(1.375rem + 22px)); }
-.root .detailFirst { margin-block-end: 4px; }
 /* V12-2: week header (tap: "그 주 안에" write line) and later month header. */
 .root .wkh { display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 48px; padding: 16px 16px 8px; text-align: start; color: var(--v4-ink);
   border-block-start: 1px solid var(--v4-line); }
@@ -673,7 +612,6 @@
 .mhd { display: flex; align-items: baseline; gap: 8px; min-height: 52px; padding: 16px 16px 8px; }
 .mhd b { font-size: 18px; font-weight: 700; letter-spacing: -.02em; color: var(--v4-ink); }
 /* V12-3/7: the past view's hint, lines, and the notes that send date changes to 밀린 일. */
-.phint { margin: 8px 12px 4px; padding: 8px 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; line-height: 1.55; color: var(--v4-ink2); }
 .root .phint > button, .root .pastNote > button { display: inline; min-height: 0; margin-inline-start: 4px; padding: 0; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
 .pastLines { padding: 0 8px 8px; }
 .pastNote { margin: 4px 16px 12px; font-size: 13px; color: var(--v4-ink2); }
@@ -749,15 +687,11 @@
 @media (prefers-reduced-motion: reduce) { .dwellBand[data-tu-dwell-on] { transition: none; } }
 /* Top row: [icon 11월 26일 목] ... [다음 달까지 n ›] [‹ 지난 날 / 오늘로]. Fixed single-line height keeps top bar invariant. */
 .phoneTop { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; background: var(--v4-bg); box-sizing: border-box; }
-.phoneTopRight { display: flex; align-items: center; flex: none; gap: 4px; }
 .root .phoneDateHead { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 8px; flex: 0 1 auto; min-width: 0; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; border-radius: 999px;
   border-block: 5px solid transparent; background: var(--v4-pill); background-clip: padding-box; font-size: 13px; color: var(--v4-ink); text-align: start; white-space: nowrap; box-sizing: border-box; }
-.phoneCalIcon { width: 15px; height: 15px; flex: none; color: var(--v4-ink2); }
 .phoneDateHead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v4-ink); font-size: 13px; font-weight: 700; }
 .phoneDateHead span { flex: none; font-weight: 600; color: var(--v4-ink2); }
 .root .phoneTopLink { display: inline-flex; align-items: center; flex: none; height: 44px; min-height: 44px; padding: 0 8px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
-.root .phoneTopPast { color: var(--v4-ink2); }
-.aheadSlot { flex: none; min-width: 7.6em; height: 44px; min-height: 44px; display: flex; align-items: center; justify-content: flex-end; font-size: 13px; }
 .root .aheadBtn { display: inline-flex; align-items: center; height: 44px; min-height: 44px; padding: 0 4px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
 .root .aheadBtnHidden, .root .aheadBtn[data-v4-ahead-hidden="true"] { visibility: hidden; pointer-events: none; }
 /* Today Tidy v1.3 + polish: "이번 주 안에" matches "다음 주 안에" (14px semibold), fixed 32px breathing spacer + 1px divider, softer/tighter future rows. */
@@ -765,9 +699,6 @@
 .root .wkFold:active { background: var(--v4-press); }
 .wkTitle { font-size: 13px; font-weight: 600; color: var(--v4-accd); }
 .wkRange { font-size: 12px; font-weight: 600; color: var(--v4-ink-dim); }
-.wkMix { display: inline-flex; align-items: baseline; gap: 4px; flex-wrap: wrap; color: var(--v4-ink2); }
-.wkMeta { margin-inline-start: auto; font-size: 13px; font-weight: 600; color: var(--v4-ink-dim); white-space: nowrap; }
-.wkOpen { margin: 4px 12px 2px; }
 .root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
 .root .todaySpacer:active { background: var(--v4-press); }
 .root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
@@ -790,40 +721,26 @@
   font-size: 13px; color: var(--v4-ink3); text-align: start; background: none; }
 .root .empRow:active { background: var(--v4-press); }
 .empRow b { font-weight: 600; color: var(--v4-ink2); min-width: 4.6em; }
-.empWrite { margin-inline-start: auto; color: var(--v4-accd); font-weight: 600; }
 /* Phone v1.3 B empty day / folded empty run: faint >= 4.5:1 text, no "+ 쓰기", 44px target. */
 .root .empRowPhone { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px;
   font-size: 13px; color: var(--v4-ink-dim); text-align: start; background: none; }
 .root .empRowPhone:active { background: var(--v4-field); color: var(--v4-ink2); }
 .empRowPhone b { font-weight: 600; color: var(--v4-ink-dim); }
-.empCaret { margin-inline-start: auto; font-size: 12px; color: var(--v4-ink-dim); }
 .empRunExpanded { display: flex; flex-direction: column; }
 .empRunItem { display: flex; align-items: center; }
 .empRunItem > .empRowPhone { flex: 1; min-width: 0; }
 .root .empCollapse { flex: none; min-height: 44px; padding: 0 16px 0 8px; background: none; font-size: 12px; color: var(--v4-ink-dim); white-space: nowrap; }
-.bucketDivider { height: 1px; margin: 8px 16px 2px; background: var(--v4-line); }
 /* Sim fix (2): scroll-margin-top = top row (44) + 8 = 52px so bucket headers stop fully visible. */
 .bucketWrap { margin: 6px 16px 0; scroll-margin-top: 52px; }
-.bucketEmptyGroup { scroll-margin-top: 52px; }
 .root .bucketPhone { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 4px; background: none;
   font-size: 13px; color: var(--v4-ink-dim); text-align: start; }
 .root .bucketPhone:active { background: var(--v4-press); border-radius: 8px; }
 .bucketPhone b { font-weight: 600; color: var(--v4-ink2); }
-.bucketPhoneHas b { color: var(--v4-ink); }
-.bucketPhoneOpen { padding-inline: 8px; border-radius: 12px 12px 0 0; background: var(--v4-tint); }
-.bucketPhoneCount { margin-inline-start: auto; color: var(--v4-accd); font-weight: 600; white-space: nowrap; }
-.bucketChevron { margin-inline-start: auto; color: var(--v4-ink-dim); }
-.bucketAbove { margin-inline-start: auto; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
-.bucketPhoneHas .bucketAbove + .bucketPhoneCount { margin-inline-start: 6px; }
 .bucket { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 2px 8px 2px 0; border-radius: 12px; background: var(--v4-tint); font-size: 13px; }
-.bucketEmpty { background: none; border: 1px dashed var(--v4-line); color: var(--v4-ink3); }
 .bucketOpen { border-radius: 12px 12px 0 0; }
 .root .bucketToggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 4px 0 12px;
   background: none; text-align: start; color: var(--v4-ink); }
 .bucketToggle b { font-size: 16px; font-weight: 700; }
-.bucketEmpty .bucketToggle b { color: var(--v4-ink2); font-weight: 600; }
-.bucketEmptyHint { color: var(--v4-ink-dim); font-weight: 400; }
-.bucketCount { margin-inline-start: auto; color: var(--v4-ink2); white-space: nowrap; }
 .root .bucketPick { flex: none; min-height: 44px; padding: 0 8px; border-radius: 8px; border: 1.5px solid var(--v4-acc);
   background: var(--v4-bg); color: var(--v4-accd); font-size: 13px; font-weight: 700; white-space: nowrap; }
 .bucketBody { border: 1px solid var(--v4-tint); border-top: 0; border-radius: 0 0 12px 12px; padding: 0 4px 8px; margin-block-end: 4px; }
@@ -835,7 +752,6 @@
 .calScrim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: var(--v4-scrim); }
 .calSheet { width: 100%; max-width: 520px; max-height: min(88dvh, 680px); overflow-y: auto; background: var(--v4-sheet); color: var(--v4-ink);
   border-radius: 20px 20px 0 0; padding: 0 16px max(16px, env(safe-area-inset-bottom)); box-shadow: 0 8px 24px var(--v4-shadow); overscroll-behavior: contain; }
-.calGrab { width: 40px; height: 5px; border-radius: 3px; background: var(--v4-cbb); margin: 0 auto 8px; }
 .calHead { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .calHead span { flex: 1; text-align: center; font-size: 18px; font-weight: 700; }
 .root .calHead button { min-width: 44px; min-height: 44px; border-radius: 8px; background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 18px; }
@@ -864,8 +780,6 @@
 .root .empRowPhone,
 .root .empWeek,
 .root .bucketPhone { height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
-.root .empWeek { display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 16px; border: 0; border-radius: 8px; background: none; font-size: 13px; color: var(--v4-ink2); text-align: start; }
-.root .empWeek:active { background: var(--v4-press); }
 .weekWriteLabel { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
 .root .perq { height: 42px; min-height: 42px; max-height: 42px; box-sizing: border-box; }
 .root .bucketToggle { height: 48px; min-height: 48px; max-height: 48px; box-sizing: border-box; }
@@ -889,8 +803,6 @@
 .root .dh > button[data-v4-nav-stop]:focus-visible .navHint,
 .root .gl > button[data-v4-nav-stop]:focus .navHint,
 .root .gl > button[data-v4-nav-stop]:focus-visible .navHint { opacity: 1; }
-.root .empRow:focus .empWrite,
-.root .empRow:focus-visible .empWrite { display: none; }
 .root .empRow:focus .navHint,
 .root .empRow:focus-visible .navHint { display: inline; opacity: 1; }
 @media (hover: hover) and (pointer: fine) {
@@ -900,7 +812,6 @@
   .root .navRow:hover .navHint,
   .root .dh > button[data-v4-nav-stop]:hover .navHint,
   .root .gl > button[data-v4-nav-stop]:hover .navHint { opacity: 1; }
-  .root .empRow:hover .empWrite { display: none; }
   .root .empRow:hover .navHint { display: inline; opacity: 1; }
 }
 /* In-place empty-day write line keeps the 44px row height and single-line ellipsis while typing (no .blockWrap +11px divider). */
@@ -999,11 +910,7 @@
 .dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: 88px; }
 .dayGo { margin-inline-start: auto; padding-inline-start: 8px; font-size: 18px; color: var(--v4-ink3); }
 .root .dhGo > button { display: flex; align-items: center; }
-.root .wkQuiet { min-height: 44px; margin: 8px 16px; padding: 0 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); }
 .ogSec { margin-top: 0; }
-.ogHead { display: flex; align-items: center; gap: 4px; }
-.ogHead svg { width: 16px; height: 16px; fill: none; stroke: var(--v4-flow); stroke-width: 2; }
-.ogHead b { font-weight: 600; }
 .root .fab5 { position: fixed; right: 16px; bottom: max(calc(72px + env(safe-area-inset-bottom)), var(--v4-fab-bar-top, 0px)); z-index: 6; display: grid; place-items: center;
   width: 56px; height: 56px; min-height: 56px; padding: 0; border: 0; border-radius: 999px; background: var(--v4-acc); color: var(--v4-onacc);
   box-shadow: 0 8px 24px var(--v4-shadow); transition: bottom .18s ease; }

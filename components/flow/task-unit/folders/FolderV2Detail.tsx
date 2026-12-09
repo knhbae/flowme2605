@@ -822,6 +822,7 @@ export function FolderV2Detail({
     return map;
   }, [tasks]);
   const [subLevels, setSubLevels] = useState(2);
+  const [shownBelow, setShownBelow] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { if (!phoneScreen()) setSubLevels(3); }, []);
   // Rule A (12/4): folder month calendar includes the folder's live subtasks (monthGrid keeps only own-dated ones).
   const folderCalendarTasks = useMemo(() => {
@@ -1440,7 +1441,7 @@ export function FolderV2Detail({
       <Fragment key={task.id}>
       <div
         className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '') + (whenView ? ' ' + s.rowHasWhen : '')
-          + (level ? ' ' + (level > 1 ? s.rowSub2 : s.rowSub1) : '')}
+          + (level ? ' ' + (level > 2 ? s.rowSub3 : level > 1 ? s.rowSub2 : s.rowSub1) : '')}
         data-v14-sub-level={level || undefined}
         data-v14-task={task.id}
       >
@@ -1512,8 +1513,13 @@ export function FolderV2Detail({
   function subRows(id: string, level: number): React.ReactNode {
     const kids = subsOf.get(id);
     if (!kids?.length) return null;
-    if (level > subLevels) return <button type="button" className={s.moreBelow} data-tu-more-below={id}
-      onClick={() => (onOpenTask ?? taskActions?.openDetail)?.(id)}>› 아래 {kids.length}개 더</button>;
+    // '› 아래 N개 더' counts every line below and opens them in place (Codex 2차 FIX 1).
+    if (level > subLevels && !shownBelow.has(id)) {
+      const all: string[] = [], walk = (p: string) => { for (const c of subsOf.get(p) ?? []) { all.push(c.id); walk(c.id); } };
+      walk(id);
+      return <button type="button" className={s.moreBelow} data-tu-more-below={id}
+        onClick={() => setShownBelow(old => new Set([...old, id, ...all]))}>› 아래 {all.length}개 더</button>;
+    }
     // A 하위 할 일 with time pieces ahead (B 1단계) reads them: '오늘 14:00', or the pieces' days and times.
     const blocks = store.getTimeBlocks?.() ?? [];
     return kids.map(k => {
