@@ -120,13 +120,17 @@ test('write sheet: ‹ back, time range, input + [넣기], the shared 칩 줄 �
   assert.ok(tag(html, 'data-v4-tt-wrow').includes('--fc:var(--fc-slate, #5f6470)'), 'the input bar shows the chosen folder’s colour');
 });
 
-test('block sheet: the 동작 줄 (끝내기 · 다른 날로) first, then ±30 chips, 시간 해제 · 목록에서 보기 (no 내일로); 하는 중 → 기록하기; a future repeat offers 자세히', () => {
+test('block sheet: the 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히], then ±30 chips in one row, 시간 해제 (no 목록에서 보기, no 내일로); 하는 중 → 기록하기 first; a future repeat offers 자세히', () => {
   const html = render(sampleTasks(), [], { initialSheet: { kind: 'block', key: 't2' } });
-  assert.ok(html.includes('<h3>추가 작업 확인하기</h3>') && html.includes('14:00–14:30 · 벤처 투자'));
-  for (const label of ['시작 −30분', '시작 +30분', '길이 +30분', '목록에서 보기', '기록·진행률·폴더는 여기서', '오늘 목록에는 남아요'])
+  assert.ok(html.includes('<h3>추가 작업 확인하기</h3>') && html.includes('<p class="sub">14:00–14:30</p>'), 'the folder is the link above, not repeated under the title');
+  assert.ok(html.includes('data-v4-tt-sheet-folder'), 'the folder link');
+  assert.ok(!html.includes('목록에서 보기') && !html.includes('기록·진행률·폴더는 여기서'), '자세히 and the folder link cover it (v1.2)');
+  assert.match(html, /class="chips adjust" data-v4-tt-adjust=""/, 'the four chips share one row');
+  for (const label of ['시작 −30분', '시작 +30분', '길이 +30분', '오늘 목록에는 남아요'])
     assert.ok(html.includes(label), label);
   const tiles = [...html.matchAll(/class="tile" data-v4-tt-act="([^"]+)"[^>]*><i aria-hidden="true">[^<]*<\/i>([^<]+)</g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(tiles.slice(0, 2), [['done', '끝내기'], ['date', '다른 날로']], 'the 동작 줄 finishes, then moves (다른 날로 v1.1)');
+  // No TaskActions here, so no 자세히 (timetable-date-move.test.ts renders all four).
+  assert.deepEqual(tiles, [['done', '끝내기'], ['date', '다른 날로'], ['record', '기록하기']], 'the 동작 줄 as planned (다른 날로 v1.2)');
   assert.ok(html.indexOf('data-v4-tt-act="done"') < html.indexOf('data-v4-tt-adjust'), '끝내기 comes before the time chips');
   assert.ok(tag(html, 'data-v4-tt-adj="len:-30"').includes('disabled'), 'a 30-minute block cannot be shorter');
   assert.ok(!html.includes('내일로'));
@@ -357,8 +361,9 @@ test('Codex fix 2: 목록에서 보기 on a done block opens today’s 끝낸 �
   revealDoneRow('task-1', false, doc, cb => frames.push(cb), 'hl');
   for (let i = 0; i < 70 && frames.length; i++) frames.shift()!();
   assert.equal(open, false);
+  // 다른 날로 v1.2: the phone block sheet no longer has 목록에서 보기 (자세히 and the folder link); the PC done menu still uses this.
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
-  assert.ok(src.includes("item.kind === 'task' ? { kind: 'task', id: item.task.id } : { kind: 'repeat', id: item.repeat.id, day }"));
+  assert.ok(!src.includes('data-v4-tt-act="line"'));
 });
 
 test('Codex fix 3 (v5 r2: no circle): Enter / Space on the block opens its sheet, whose first row is 끝내기', () => {
