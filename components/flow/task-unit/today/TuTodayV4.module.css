@@ -998,11 +998,11 @@
 .dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.125rem; line-height: 1.4; font-weight: 700; color: var(--v4-ink); }
 /* QA 12/9: a finish bar or notice docked at the bottom sets --v4-fab-bar-top (its top + 12px); the last row then
    clears the bar too (+16px), not only the tab bar. */
-.dayScreen { padding-bottom: max(96px, calc(var(--v4-fab-bar-top, 0px) + 16px)); }
-.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(88px, calc(var(--v4-fab-bar-top, 0px) + 16px)); }
+.dayScreen { padding-bottom: max(96px, calc(var(--v4-list-room, 0px) + 16px)); }
+.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(88px, calc(var(--v4-list-room, 0px) + 16px)); }
 /* ux-eval 12/9 (A-T2): with the phone + on the page, the last row's ⋯ clears it even when the list runs to the screen's
-   bottom edge: + sits 72px up and is 56px tall, then 16px of air. A bar lifts the + to --v4-fab-bar-top; same 72px over it. */
-.root:has(.fab5) .dhead5 ~ :global([data-tu-scroll="days"]), .root:has(.fab5) .dayScreen { padding-bottom: max(calc(144px + env(safe-area-inset-bottom)), calc(var(--v4-fab-bar-top, 0px) + 72px)); }
+   bottom edge: + sits 72px up and is 56px tall, then 16px of air. A bar lifts the + over it; the room (--v4-list-room) keeps 72px over that. */
+.root:has(.fab5) .dhead5 ~ :global([data-tu-scroll="days"]), .root:has(.fab5) .dayScreen { padding-bottom: max(calc(144px + env(safe-area-inset-bottom)), calc(var(--v4-list-room, 0px) + 72px)); }
 .dayGo { margin-inline-start: auto; padding-inline-start: 8px; font-size: 18px; color: var(--v4-ink3); }
 .root .dhGo > button { display: flex; align-items: center; }
 .root .wkQuiet { min-height: 44px; margin: 8px 16px; padding: 0 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); }
