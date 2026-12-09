@@ -114,12 +114,15 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
     {sheet && <div className={styles.sheet} data-board-sheet="">{sheet}</div>}
     {chips !== undefined && chips !== null && <div className={styles.chips} data-board-chips="">{chips}</div>}
     <div className={styles.grid + (rows === 1 ? ' ' + styles.one : '')} data-board-row="">
+      {/* ux-eval 12/9 (real phone): the cells scroll in their own strip that ends where 완료 begins, so 완료 never sits on a cell. */}
+      <div className={styles.cells} data-board-cells="">
       {items.map(item => <button key={item.key} type="button" data-board-key={item.key} disabled={item.disabled}
         className={styles.cell + (item.back ? ' ' + styles.back : '')} aria-pressed={item.pressed} aria-expanded={item.expanded}
         aria-keyshortcuts={inline && item.hint ? item.hint.replace('Ctrl+', 'Control+').replace('⌘', 'Meta+').replace('⇧Tab', 'Shift+Tab') : undefined}
         onClick={event => item.onClick(event.currentTarget)}>
         <span className={styles.name}>{item.label}</span>{item.value ? <small className={styles.value}>{item.value}</small> : null}
         {inline && item.hint ? <kbd className={styles.key}>{item.hint}</kbd> : null}</button>)}
+      </div>
       <button type="button" data-board-key="done" className={styles.cell + ' ' + styles.done} onClick={done}><span className={styles.name}>완료</span>
         {inline && doneHint ? <kbd className={styles.key}>{doneHint}</kbd> : null}</button>
     </div>

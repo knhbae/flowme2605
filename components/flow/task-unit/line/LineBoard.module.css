@@ -47,11 +47,15 @@
 /* 총괄 11/25 (Gemini web review): above the phone keyboard, two rows at most — the 자동 완성 row, kept at its height even
    when empty (nothing moves while a syllable is composed), and one row of buttons that scrolls sideways, 완료 held at
    the right. */
-.board:not(.inline) .grid { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.board:not(.inline) .grid::-webkit-scrollbar { display: none; }
-.board:not(.inline) .cell { flex: none; min-width: 76px; }
-.board:not(.inline) .done { position: sticky; inset-inline-end: 0; min-width: 64px; background: var(--v4-bg, var(--flowme-surface, #fff));
-  box-shadow: -10px 0 10px -8px rgb(0 0 0 / 22%); }
+/* ux-eval 12/9 (real phone, '반복 자세히' cut under 완료): the cells scroll in their own strip, which ends where 완료 begins;
+   완료 is outside it and covers nothing. A cell is as wide as its words (at least 56px) and the cells share what is left,
+   so four cells fit a 360px phone; more scroll sideways. */
+.cells { display: contents; }
+.board:not(.inline) .grid { display: flex; gap: 8px; }
+.board:not(.inline) .cells { flex: 1 1 auto; min-width: 0; display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.board:not(.inline) .cells::-webkit-scrollbar { display: none; }
+.board:not(.inline) .cell { flex: 1 0 auto; min-width: 56px; }
+.board:not(.inline) .done { flex: none; min-width: 64px; background: var(--v4-bg, var(--flowme-surface, #fff)); }
 .board:not(.inline) .chips { min-height: 46px; height: auto; box-sizing: border-box; overflow: hidden; }
 .board:not(.inline) .chips > button { flex: 0 1 auto; max-width: calc(50% - 3px); }
 /* 자동 완성 (11/24): earlier titles above the buttons; one row, it never takes the buttons' place. Only its own buttons (the

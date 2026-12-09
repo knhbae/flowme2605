@@ -31,6 +31,20 @@ test('줄 쓰기 v2.1 board: 완료 is always last; one row of buttons (it scrol
   assert.match(memo, /할 일로/);
 });
 
+test('ux-eval 12/9 real phone: the cells scroll in their own strip; 완료 sits after it and covers no cell', () => {
+  const html = board(['date', 'time', 'memo', 'detail']);
+  const strip = html.indexOf('data-board-cells=""'), done = html.indexOf('data-board-key="done"');
+  assert.ok(strip > html.indexOf('data-board-row=""') && strip < html.indexOf('data-board-key="date"'), 'the strip holds the cells');
+  // 완료 is a sibling of the strip (the strip's </div> comes before it), not a cell inside it.
+  assert.match(html.slice(html.indexOf('data-board-key="detail"'), done), /<\/button><\/div><button/);
+  const fs = req('node:fs') as typeof import('node:fs');
+  const css = fs.readFileSync(req.resolve('./LineBoard.module.css'), 'utf8');
+  assert.match(css, /\.board:not\(\.inline\) \.cells \{ flex: 1 1 auto; min-width: 0; display: flex; gap: 8px; overflow-x: auto;/);
+  assert.match(css, /\.board:not\(\.inline\) \.done \{ flex: none; min-width: 64px;/);
+  assert.doesNotMatch(css, /position: sticky/, '완료 no longer floats over the cells');
+  assert.match(css, /\.cells \{ display: contents; \}/, 'the inline board keeps its wrapping row');
+});
+
 test('physical keyboard (11/24 19:3x): the board under the line is one row with its keys; arrows move between cells', () => {
   const html = renderToStaticMarkup(React.createElement(LineBoard, { label: '이 줄에서 할 수 있는 것', done: noop, inline: true, doneHint: 'Esc',
     items: [{ key: 'sub', label: '→ 하위로', hint: 'Tab', onClick: noop }, { key: 'memo', label: '메모', hint: 'Ctrl+M', onClick: noop },

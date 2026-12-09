@@ -161,6 +161,16 @@ test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head w
   assert.match(css, /\.root:has\(textarea:focus, input:focus\) \.fab5 \{ display: none; \}/, '+ steps aside while the keyboard is up');
 });
 
+test('ux-eval 12/9 A-T2: with the phone + shown, the list and a day screen leave room under the last row (+ 72px up, 56px tall, 16px air)', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const fab = css.match(/\.root \.fab5 \{ position: fixed; right: 16px; bottom: max\(calc\((\d+)px \+ env\(safe-area-inset-bottom\)\)[^}]*height: (\d+)px;/);
+  assert.ok(fab, 'the + keeps its place and size');
+  const room = css.match(/\.root:has\(\.fab5\) \.dhead5 ~ :global\(\[data-tu-scroll="days"\]\), \.root:has\(\.fab5\) \.dayScreen \{ padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\); \}/);
+  assert.ok(room, 'the room rule');
+  assert.ok(Number(room![1]) >= Number(fab![1]) + Number(fab![2]) + 16, 'the last row clears the + even when the list runs to the screen bottom');
+  assert.ok(css.indexOf(room![0]) > css.indexOf('.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: 88px; }'), 'it wins over the plain 88px');
+});
+
 test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks quiet by colour; dark settings fields; the summary row shrinks', () => {
   const verbs = new Map<string, string | undefined>();
   const render: RenderBlock = (block, options = {}) => {
