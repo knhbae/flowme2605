@@ -151,5 +151,26 @@ test('기준 날 옮기기 2: one command with the 기준 날, the linked task f
       to: { do_unit: 'day', do_date: '2026-12-12', do_time: null } } as TuOp, ...baseDayPlanOps(pastPlan, TODAY, head)]);
     assert.deepEqual([at(m1)[0], at(f1)[0], at(t1)[0], at(t2)[0]], ['2026-12-12', TODAY, TODAY, TODAY]);
     assert.equal(store.getTask(f1)!.own_values, null);
+
+    // Codex e5e05c7d P2-4: the linked task is already on today and today is still past its counted day — no move is written
+    // for it, and the link rule must not count it to yesterday. 기준 날 12/12 with D−2 on 12/10 (today), moved to 12/11.
+    const [m2, f2] = [newTaskId(), newTaskId()];
+    await put(m2, '2026-12-12', 'F'); await put(f2, TODAY, 'G');
+    await store.commitOps([own(m2, { milestone: true }), own(f2, { base: { id: m2, gap: { months: 0, days: -2 } } })]);
+    const samePlan = baseDayPlan(store.getTasks(), m2, '2026-12-12', '2026-12-11', TODAY);
+    assert.deepEqual(samePlan.shifts.filter(x => x.task.id === f2).map(x => [x.from, x.to]), [[TODAY, TODAY]]);
+    assert.deepEqual(samePlan.unlinks.map(u => [u.task.id, u.drop]), [[f2, ['base']]]);
+    const m2r = store.getTask(m2)!;
+    const sameOps: TuOp[] = [{ kind: 'task.move', id: m2, ...head(), base: m2r.seq, today: TODAY, sort_key: m2r.sort_key,
+      to: { do_unit: 'day', do_date: '2026-12-11', do_time: null } } as TuOp, ...baseDayPlanOps(samePlan, TODAY, head)];
+    assert.ok(!sameOps.some(o => o.kind === 'task.move' && o.id === f2), 'no move written for it');
+    await store.commitOps(sameOps);
+    assert.deepEqual([at(m2)[0], at(f2)[0], store.getTask(f2)!.own_values], ['2026-12-11', TODAY, null], 'stays on today, link gone');
+    await store.flush();
+    const srv = db.inspectMigration(owner).rows.tasks.find(x => x.id === f2)!;
+    assert.deepEqual([srv.do_date, srv.own_values], [TODAY, null], 'the server holds the same');
+    await store.undo({ firstOpId: sameOps[0].opId });
+    assert.deepEqual([at(m2)[0], at(f2)[0]], ['2026-12-12', TODAY]);
+    assert.equal(JSON.stringify(store.getTask(f2)!.own_values), JSON.stringify({ base: { id: m2, gap: { months: 0, days: -2 } } }), 'link back');
   } finally { store.close(); }
 });

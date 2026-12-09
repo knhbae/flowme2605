@@ -1,6 +1,6 @@
 'use client';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -444,7 +444,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     {v21Context && <Suspense fallback={null}><LineV21 handle={v21} ctx={v21Context} /></Suspense>}
     {!preview && showBar && !props.parent_id && !pastLine && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
-      onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
+      onDay={when=>changePlace({...place(),...when})} onDue={dueAllowed(row)?due_date=>changePlace({...place(),due_date}):undefined}
       onRepeat={openRuleEditor}
       onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={createFolder}
       close={() => { restoreFocus(); setShowBar(false); }} done={() => field.current?.blur()} />}

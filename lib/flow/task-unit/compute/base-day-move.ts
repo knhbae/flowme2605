@@ -6,7 +6,7 @@
 // lands on today. A 마감 of its own moves by the same N days, never before the task's new day.
 // The linked ones (own_values.base / due_base on this 기준 날) follow the same conditions (Codex 14143f4d P2-4), not the
 // store's link rule alone: this command moves a linked task itself to its counted day (the rule then keeps the link; landing
-// on today instead drops it, as any hand move does); a linked 일정 or row from a repeat stays and stops counting (link
+// on today instead drops it in the same command, as any hand move does); a linked 일정 or row from a repeat stays and stops counting (link
 // dropped); with [할 일은 그대로 두기] every linked task stays and stops counting. A linked week/month row is left to the link
 // rule (it keeps its period, as v1.4).
 // No server change: these are ordinary task.move / task.set due ops (the SQL already takes a command touching an 이정표
@@ -64,7 +64,12 @@ export function baseDayPlan(tasks: readonly TuTask[], baseDayId: string, from: s
     }
     if (t.do_unit !== 'day' || !t.do_date || !isTuDate(t.do_date) || (link && !here)) continue;
     let day = (here ? applyGap(to, link!.gap) : null) ?? addDays(t.do_date, n);
-    if (day < today) day = today;
+    if (day < today) {
+      day = today;
+      // Landing on today, not on its counted day: the link goes in this command, so the link rule cannot count it back into
+      // the past — also when today is already its day and no move is written (Codex e5e05c7d P2-4).
+      if (here) plan.unlinks.push({ task: t, drop: ['base'] });
+    }
     const own = t.due_date && !dueLink ? t.due_date : null;
     let due = own ? addDays(own, n) : null;
     if (due && due < day) due = day;
