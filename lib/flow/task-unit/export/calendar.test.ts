@@ -126,3 +126,12 @@ test('E-03 deleted members, child edits, occurrence edits and split histories pa
   assert.equal(prop(entriesById.get('flowme-repeat-new@flowme')!,'EXDATE;VALUE=DATE'),'20280226');
   assert.equal(prop(entriesById.get('flowme-repeat-old@flowme')!,'SEQUENCE'),'8');
 });
+
+test('일정 줄 2a (Codex FIX 16): a 여러 날 일정 exports its whole span (DTEND the day after its last day)',()=>{
+  const events=byUid(buildCalendar(source([task('trip',{do_date:'2028-02-27',do_time:'09:00',ext:{event:{v:1,end:'2028-03-01'}}}),
+    task('one',{do_date:'2028-02-27',ext:{event:{v:1}}})])).text);
+  const trip=events.get('flowme-task-trip@flowme')!;
+  assert.equal(prop(trip,'DTSTART;VALUE=DATE'),'20280227');
+  assert.equal(prop(trip,'DTEND;VALUE=DATE'),'20280302');
+  assert.equal(prop(events.get('flowme-task-one@flowme')!,'DTEND;VALUE=DATE'),'20280228');
+});

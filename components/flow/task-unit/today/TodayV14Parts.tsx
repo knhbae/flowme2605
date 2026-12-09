@@ -8,6 +8,8 @@
 // - DueWaitingFold (date-passed + due > 3 days away -> bottom '마감 남은 일 · N개 [펼치기]')
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import {
   BUSY_TODAY_BULK_TOAST_MS,
@@ -32,9 +34,12 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { folderColors } from '../folders/FolderIcon';
 import { V14Icon } from '../v14-icons';
+import { RowWhen } from '../line/RowWhen';
+import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { useOptionalTaskActions } from '../actions/TaskActions';
 import s from '../v14-ui.module.css';
 import v4 from './TuTodayV4.module.css';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import {
   classifyOverdueAndDueWaiting,
   dueSoonStatus,
@@ -513,37 +518,35 @@ export function DueSoonPastRows({
   );
   const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
   const folderById = useMemo(() => new Map(folders.map(f => [f.id, f])), [folders]);
+  const actions = useOptionalTaskActions();
 
   if (!pastDueSoon.length) return null;
 
   return (
     <div data-v14-due-soon-rows={pastDueSoon.length}>
       {pastDueSoon.map(t => {
-        const status = dueSoonStatus(t, today);
         const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;
         const folderId = anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
         const folder = folderId ? folderById.get(folderId) : undefined;
         const dotColor = folder ? folderColors[folder.color ?? 'slate']?.[1] ?? folderColors.slate[1] : null;
         return (
-          <div key={t.id} className={s.row} data-v14-due-soon-task={t.id}>
+          // 핵심 줄 A (Codex FIX 4): the 마감 is the row's red '~M/D' at the right end, as on any list (was the grey chip and
+          // words); its day, when it has one, is the pill beside it. Both open the 언제 창 (the 마감 line).
+          <div key={t.id} className={s.row + ' ' + s.rowHasWhen} data-v14-due-soon-task={t.id}>
             <button
               type="button"
-              className={s.rowCk}
-              aria-label={milestoneFlag(t) ? '이정표' : '끝냄'}
+              className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
+              aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '이정표' : '끝냄'}
               aria-pressed="false"
-              data-milestone-mark={milestoneFlag(t) ? '' : undefined}
-              disabled={store.readOnly || milestoneFlag(t)}
+              data-milestone-mark={checkless(t) ? '' : undefined}
+              disabled={store.readOnly || checkless(t)}
               onClick={() => void store.setDone(t.id, true, today)}
             >
-              <i aria-hidden="true">{milestoneFlag(t) ? '⚑' : null}</i>
+              <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? '⚑' : null}</i>
             </button>
             <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
               <div className={s.rowTitle}>{t.title}</div>
               <div className={s.rowMeta}>
-                {status && <span>{status.dueLabel}</span>}
-                {status && (status.kind === 'due-today' || status.kind === 'due-soon') && (
-                  <DueSoonChip status={status} />
-                )}
                 {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
                 {folder && (
                   <span>
@@ -565,6 +568,8 @@ export function DueSoonPastRows({
                 )}
               </div>
             </button>
+            <span className={s.rowWhenEnd}><RowWhen view={rowWhen(t, { unit: 'day', date: today }, null, today)} disabled={store.readOnly}
+              onOpen={actions ? part => actions.openWhen(t.id, part ?? 'due') : openDetail ? () => openDetail(t.id) : undefined} /></span>
           </div>
         );
       })}
@@ -622,14 +627,14 @@ export function DueWaitingFold({
             <div key={t.id} className={s.row + ' ' + s.rowIn} data-v14-due-waiting-row={t.id}>
               <button
                 type="button"
-                className={s.rowCk}
-                aria-label={milestoneFlag(t) ? '이정표' : '끝냄'}
+                className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
+                aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '이정표' : '끝냄'}
                 aria-pressed="false"
-                data-milestone-mark={milestoneFlag(t) ? '' : undefined}
-                disabled={store.readOnly || milestoneFlag(t)}
+                data-milestone-mark={checkless(t) ? '' : undefined}
+                disabled={store.readOnly || checkless(t)}
                 onClick={() => void store.setDone(t.id, true, today)}
               >
-                <i aria-hidden="true">{milestoneFlag(t) ? '⚑' : null}</i>
+                <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? '⚑' : null}</i>
               </button>
               <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
                 <div className={s.rowTitle}>{t.title}</div>

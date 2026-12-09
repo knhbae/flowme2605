@@ -13,6 +13,7 @@ import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
 import { keepOngoingOpen, readOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing-read';
 import { laterDecide } from './op-registry';
+import { eventMarker } from './event-read';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
@@ -152,6 +153,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if(op.kind==='conflict.reopen')return reopenConflict(op,mark,stamp,ctx);
   // Decided by model/ongoing.ts once loaded (G-02); before that the device's copy waits for the server's answer.
   if(op.kind==='task.ongoing'){const ongoing=laterDecide(op.kind);return ongoing?ongoing(row,op,mark,stamp,ctx):{result:'noop'};}
+  // 일정 줄 2a: decided by model/event.ts once loaded; before that the server decides.
+  if(op.kind==='task.kind'){const kind=laterDecide(op.kind);return kind?kind(row,op,mark,stamp,ctx):{result:'noop'};}
   if (op.kind === 'task.put') {
     if (!taskId.test(op.id)) return rejected('id');
     if (row || ctx.getTask?.(op.id)) return rejected('exists');
@@ -207,6 +210,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     return {result:'applied',row:remove(row),ancestors:members.map(remove)};
   }
   if (op.kind === 'task.restore' && row.deleted_at === null) return {result: 'noop'};
+  // 일정 줄 (Codex 3차 FIX 2, 원칙 A): an 일정 has no 마감 (SQL: the same refusal in tu_operation_internal_v1).
+  if (op.kind === 'task.set' && op.group === 'due' && op.value.due_date && eventMarker(row.ext)) return rejected('shape');
   if (op.kind === 'task.set' && op.group === 'parent') {
     const reason = checkParent(op.id, op.value.parent_id, ctx);
     if (reason) return rejected(reason);

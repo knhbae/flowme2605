@@ -2,6 +2,7 @@
 // Kept separate from today-v4.ts so first-load bundles that only read preview flags never pull these in.
 import { isTuDate } from './dates';
 import type { TuTaskLine } from './today-window';
+import { isEventRow } from '../model/event-read';
 import { compareOrder } from '../model/sort-key';
 import type { TuFolder, TuTask } from '../model/types';
 
@@ -169,7 +170,8 @@ function sortTodayGroupItems<R extends TodayRepeatLike>(
   for (const bundle of bundleTaskLines(taskLines)) {
     indexed.push({
       item: bundle,
-      rank: bundle.time ? 0 : 1,
+      // 일정 줄 2a (Codex FIX 14): a timed 일정 leads its group, by its time, before timed tasks and repeats.
+      rank: bundle.time ? (isEventRow(bundle.task) ? -1 : 0) : 1,
       hm: bundle.time ?? '',
       idx: idx++,
     });
@@ -185,7 +187,7 @@ function sortTodayGroupItems<R extends TodayRepeatLike>(
   }
   indexed.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
-    if (a.rank === 0) {
+    if (a.rank <= 0) {
       const cmp = a.hm.localeCompare(b.hm);
       if (cmp !== 0) return cmp;
       if (a.item.kind !== b.item.kind) return a.item.kind === 'task' ? -1 : 1;

@@ -1,6 +1,7 @@
 // 오늘 화면 정리 2 — D1(하는 중 할 일의 하위): pure helpers for subtask listing, 3-row folding, own date/time labels,
 // and subtask creation through the existing task.put command path (newTaskPlace + insertionKeys + checkCommand).
 import { checkCommand } from '../actions/commands';
+import { isEventRow } from '../model/event-read';
 import { insertionKeys } from '../actions/insertion';
 import { newTaskPlace } from '../actions/placement';
 import { addDays, isTuDate, startOfWeek } from './dates';
@@ -34,8 +35,9 @@ export function ongoingSubtaskProgress(subtasks: readonly Pick<TuTask, 'status'>
   total: number;
   label: string;
 } {
-  const total = subtasks.length;
-  const done = subtasks.filter(t => t.status === 'done').length;
+  const counted = subtasks.filter(t => !isEventRow(t)); // 일정 줄 2a: an 일정 is not counted
+  const total = counted.length;
+  const done = counted.filter(t => t.status === 'done').length;
   return { done, total, label: total ? `${done}/${total}` : '' };
 }
 

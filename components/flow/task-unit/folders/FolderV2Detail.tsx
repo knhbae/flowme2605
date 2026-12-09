@@ -3,6 +3,8 @@
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { checkless, eventEnd, isEventRow, isHeading, rowMark, rowShow } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
@@ -22,11 +24,16 @@ import { revealLine } from '../today/reveal';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { openSaveStatus } from '../today/preview-context';
+import { RepeatRowV4 } from '../repeat/RepeatRowV4';
+import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import { rowDayWord, rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import {
   applyGap,
   buildFolderDateGroups,
@@ -806,6 +813,19 @@ export function FolderV2Detail({
     () => tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id),
     [tasks, folder.id],
   );
+  // Live 하위 할 일 by the task above, in list order (subRows).
+  const subsOf = useMemo(() => {
+    const map = new Map<string, TuTask[]>();
+    for (const t of tasks) if (t.parent_id && !t.deleted_at && t.status !== 'skipped') {
+      const list = map.get(t.parent_id);
+      if (list) list.push(t); else map.set(t.parent_id, [t]);
+    }
+    for (const list of map.values()) list.sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : 0));
+    return map;
+  }, [tasks]);
+  const [subLevels, setSubLevels] = useState(2);
+  const [shownBelow, setShownBelow] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { if (!phoneScreen()) setSubLevels(3); }, []);
   // Rule A (12/4): folder month calendar includes the folder's live subtasks (monthGrid keeps only own-dated ones).
   const folderCalendarTasks = useMemo(() => {
     const byId = new Map(tasks.map(t => [t.id, t]));
@@ -1399,28 +1419,48 @@ export function FolderV2Detail({
     );
   }
 
-  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
+  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; date?: string | null; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null; level?: number; time?: string | null } = {}) {
     // A task being written in the top line or the line under a row shows there, not as a row as well.
     if (task.id === write.id || below?.box.includes(task.id)) return null;
     const isFresh = freshMovedIds.has(task.id);
-    const isDone = task.status === 'done', flag = milestoneFlag(task);
+    const isDone = task.status === 'done', flag = checkless(task);
     const memoOpen = expandedPastMemos.has(task.id);
+    // 핵심 줄 A (12/9): an open row's day (and its own time) is the [언제] pill at the right end; no day: a faint '달력 +';
+    // a near 마감 red '~M/D' (Codex FIX 4, in place of the '곧 마감' words). Both open the 언제 창 (FIX 1; 자세히 where there is
+    // no TaskActions). Rows waiting for a date and the done list keep their words.
+    const openDetail = onOpenTask ?? taskActions?.openDetail;
+    // 일정 줄 2a: an 일정 has no check but keeps its pill (purple, rowWhen tone 'event'); only an 이정표 keeps its words.
+    const whenView = !isDone && (!flag || isEventRow(task)) && !opts.waiting && opts.date !== undefined
+      ? rowWhen({ event: isEventRow(task) ? { end: eventEnd(task) } : null, do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
+        due_date: task.due_date, status: task.status }, { unit: 'none', date: null }, opts.time ?? null, today) : null;
+    // 알림 icon only for an exception (rowAlarmIcon): a timed row muted on its own shows the bell with a slash.
+    const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
+    const alarmMark = whenView ? rowAlarmIcon({ open: task.status === 'open', muted: task.notify_off, accountOn: timedOn,
+      timed: !!opts.date && opts.date === task.do_date && task.do_unit === 'day' && !!task.do_time }) : null;
+    const rowIcons: RowIcon[] = alarmMark ? [alarmMark] : [];
+    const dateText = whenView ? null : opts.dateLabel;
+    const level = opts.level ?? 0;
     return (
       <Fragment key={task.id}>
       <div
-        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '')}
+        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '') + (whenView ? ' ' + s.rowHasWhen : '')
+          + (level ? ' ' + (level > 2 ? s.rowSub3 : level > 1 ? s.rowSub2 : s.rowSub1) : '')}
+        data-v14-sub-level={level || undefined}
         data-v14-task={task.id}
       >
+        {/* 일정 줄 2a (Codex FIX 12·13): the 일정 calendar opens the 언제 창 like the pill; a 소제목 (no day) has no mark. */}
         <button
           type="button"
-          className={s.rowCk}
-          aria-label={flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
-          aria-pressed={isDone}
-          data-milestone-mark={flag ? '' : undefined}
-          disabled={store.readOnly || flag}
-          onClick={() => void store.setDone(task.id, !isDone, today)}
+          className={s.rowCk + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
+          aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
+          aria-pressed={rowMark(task) === 'event' ? undefined : isDone}
+          data-milestone-mark={flag && rowMark(task) !== 'event' ? '' : undefined}
+          // Codex 3차 FIX 5 (원칙 D): the 끝냄 circle is a 할 일's only; an 일정 or 소제목 keeps just the place.
+          data-no-check={rowShow(task).check ? undefined : ''}
+          disabled={store.readOnly || (flag && rowMark(task) !== 'event') || isHeading(task)}
+          onClick={() => rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
         >
-          <i aria-hidden="true">{flag ? '⚑' : isDone ? '✓' : ''}</i>
+          <i aria-hidden="true">{isHeading(task) ? '' : rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : isDone ? '✓' : ''}</i>
         </button>
         <button
           type="button"
@@ -1428,17 +1468,17 @@ export function FolderV2Detail({
           onClick={() => (onOpenTask ?? taskActions?.openDetail)?.(task.id)}
         >
           <div className={s.rowTitle}>{task.title}</div>
-          {(opts.dateLabel || opts.waiting || opts.sectionLabel || opts.gapLabel || opts.dueLabel) && (
+          {(dateText || (opts.late && whenView) || opts.waiting || opts.sectionLabel || opts.gapLabel || (opts.dueLabel && !whenView)) && (
             <div className={s.rowMeta}>
               {opts.waiting ? (
                 <span>날짜 기다림</span>
-              ) : opts.dateLabel ? (
+              ) : dateText ? (
                 <span className={opts.late ? s.lateTxt : isFresh ? s.to : undefined}>
-                  {opts.dateLabel}
+                  {dateText}
                   {opts.late ? ' · 지난 날짜' : ''}
                 </span>
-              ) : null}
-              {opts.dueLabel && <span>{opts.dueLabel}</span>}
+              ) : opts.late ? <span className={s.lateTxt}>지난 날짜</span> : null}
+              {opts.dueLabel && !whenView && <span>{opts.dueLabel}</span>}
               {opts.sectionLabel && <span>· {opts.sectionLabel}</span>}
               {opts.gapLabel && (
                 <span className={s.lk} data-v14-link-tag="">
@@ -1449,6 +1489,8 @@ export function FolderV2Detail({
             </div>
           )}
         </button>
+        {whenView && <span className={s.rowWhenEnd}><RowWhen view={whenView} icons={rowIcons} disabled={store.readOnly || (!taskActions && !openDetail)}
+          onOpen={taskActions ? part => taskActions.openWhen(task.id, part) : openDetail ? () => openDetail(task.id) : undefined} /></span>}
         {opts.doneNote && (
           <PastDoneMemo
             taskId={task.id}
@@ -1468,8 +1510,30 @@ export function FolderV2Detail({
         </button>
       </div>
       {below?.after === task.id && belowLine()}
+      {!isDone && subRows(task.id, level + 1)}
       </Fragment>
     );
+  }
+  // 핵심 줄 A (시안 v3.3 5절, Codex FIX 2): an open task's 하위 할 일 show under it as the same row (was the top level only);
+  // phone 2 levels, PC 3; deeper folds into '› 아래 N개 더' (opens that row's 자세히, which lists them).
+  function subRows(id: string, level: number): React.ReactNode {
+    const kids = subsOf.get(id);
+    if (!kids?.length) return null;
+    // '› 아래 N개 더' counts the lines it opens in place (Codex 2차 FIX 1): a done line shows none of its own (renderTaskRow),
+    // so the count stops there too (Codex 3차 FIX 7, 원칙 E).
+    if (level > subLevels && !shownBelow.has(id)) {
+      const all: string[] = [], walk = (p: string) => { for (const c of subsOf.get(p) ?? []) { all.push(c.id); if (c.status !== 'done') walk(c.id); } };
+      walk(id);
+      return <button type="button" className={s.moreBelow} data-tu-more-below={id}
+        onClick={() => setShownBelow(old => new Set([...old, id, ...all]))}>› 아래 {all.length}개 더</button>;
+    }
+    // A 하위 할 일 with time pieces ahead (B 1단계) reads them: '오늘 14:00', or the pieces' days and times.
+    const blocks = store.getTimeBlocks?.() ?? [];
+    return kids.map(k => {
+      const ahead = allTaskSlots(k, blocks).filter(x => x.day >= today);
+      const time = ahead.length ? ahead.slice(0, 2).map(x => rowDayWord(x.day, today) + ' ' + minutesClock(x.start)).join(' · ') + (ahead.length > 2 ? ' 외' : '') : null;
+      return renderTaskRow(k, { date: time ? null : k.do_unit !== 'none' ? k.do_date : null, level, time });
+    });
   }
 
   const activeDateMs = dateSheetMsId ? milestones.find(m => m.milestone.id === dateSheetMsId) ?? null : null;
@@ -1608,6 +1672,7 @@ export function FolderV2Detail({
                       const late = !!effDate && isTuDate(effDate) && effDate < today && (!t.due_date || t.due_date < today);
                       return renderTaskRow(t, {
                         dateLabel: effDate ? (effDate === today ? '오늘' : formatV14Day(effDate)) : undefined,
+                        date: effDate ?? null,
                         waiting: res.waiting,
                         late,
                         gapLabel,
@@ -1678,6 +1743,7 @@ export function FolderV2Detail({
                 const effDate = res.linked ? res.date : t.do_date;
                 return renderTaskRow(t, {
                   dateLabel: effDate ? (effDate === today ? '오늘' : formatV14Day(effDate)) : undefined,
+                  date: effDate ?? null,
                   waiting: res.waiting,
                   gapLabel,
                 });
@@ -1743,6 +1809,12 @@ export function FolderV2Detail({
                 {group.label} <span>{group.items.length}</span>
               </div>
               {group.items.map(item => {
+                // 핵심 줄 A (Codex FIX 6): a round with a day is the same row as on 오늘 — its [언제] 알약 (시각, 이번만), icons
+                // and menu (both in the shared v4 chunk this page is in).
+                if (item.kind === 'repeat' && item.date) {
+                  return <div key={'rep:' + item.repeat.id} data-v14-repeat-row={item.repeat.id}>
+                    <RepeatRowV4 store={store} repeat={item.repeat} day={item.date} today={today} compactMark /></div>;
+                }
                 if (item.kind === 'repeat') {
                   const ivMeta = intervalRowMeta(item.repeat, occurrences);
                   return (
@@ -1764,6 +1836,7 @@ export function FolderV2Detail({
                 }
                 return renderTaskRow(item.task, {
                   dateLabel: item.date ? (item.date === today ? '오늘' : formatV14Day(item.date)) : undefined,
+                  date: item.waiting ? undefined : item.date ?? null,
                   waiting: item.waiting,
                   late: item.late,
                   sectionLabel: item.sectionLabel,

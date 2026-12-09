@@ -7,6 +7,10 @@
   font: inherit; font-size: 1rem; line-height: 1.625rem; overflow-wrap: anywhere;
 }
 .title:focus, .memo:focus { outline: none; }
+/* 일정 줄 2a: a 일정 with no day is a 소제목 (small bold); a past 일정 is faint. */
+.line[data-event-heading] .title { font-weight: 700; font-size: 13px; letter-spacing: .01em; color: var(--flowme-text-secondary, #4a4c55); }
+.line[data-event-past] .title { color: var(--flowme-text-tertiary, #8a8d95); }
+.line[data-event-past] [data-event-mark] { opacity: .55; }
 .title::placeholder { color: var(--flowme-text-tertiary, #666770); opacity: 1; }
 .complete .title { color: var(--flowme-text-secondary); text-decoration: line-through; }
 .skipped .title {color:var(--flowme-text-tertiary,#666770);}
@@ -25,6 +29,9 @@
 .mark[data-milestone-mark] span { border: 0; font-size: 16px; }
 .menu { font-size: 18px; }
 .tag { align-self: center; font-size: .75rem; color: var(--flowme-text-secondary); }
+/* 핵심 줄 A (preview): the status words and the [언제] end sit in one row at the right; a 하위 할 일 has a smaller circle. */
+.tag:has(> [data-row-when]) { display: inline-flex; align-items: center; gap: 6px; padding-inline-start: 6px; }
+.line[data-tu-sub] > .main > .mark > span { width: 17px; height: 17px; }
 .memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 1rem; }
 @media (hover: hover) and (pointer: fine) {
   .menu { opacity: 0; }

@@ -17,6 +17,8 @@ import type { TuAnchorSeries } from '../model/anchor-series';
 import type { TuOngoingEffect } from '../model/ongoing-read';
 // Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
 import '../model/ongoing';
+// Registers task.kind (일정 줄 2a; SQL: tu_task_kind_op_v1).
+import '../model/event';
 // Registers the series decision (SQL: tu_anchor_series_op_v1); one active-rule count with the imports (r3 rule 7).
 import { activeRuleCount, seriesPast } from '../model/anchor-series-ops';
 import type { TuRepeat } from '../model/stage3';
@@ -532,9 +534,12 @@ export class TuMemoryBackend {
       // (20261204100000) a task op on a row holding base, due_base or milestone: 이어진 날짜 land whole or not at all — or
       // (20261208120000, fix1 P1-1) an op carrying undoOf: one 되돌리기 of several changes (store undoGroup) lands whole. A
       // 날짜 되돌리기 (task.move undoOf) keeps its own rule: a lost one is a 'when' conflict card beside the rest (organize.test).
+      // 20261210100000 (일정 줄 2a, Codex FIX 5): a command holding task.kind (할 일 → 일정: 끝냄 풀기, 마감 비우기, the kind; or
+      // its 되돌리기) lands whole, so a stale screen never leaves a 마감 on an 일정 or a reopened task that stayed a task.
       const compound=cmd.ops.length>1 && (cmd.ops.some(op=>isStage3(op) && !op.kind.startsWith('note.') && !op.kind.startsWith('block.'))
         || touchesDateLink(cmd.ops,id=>account!.tasks.get(id)?.own_values)
-        || cmd.ops.some(op=>op.kind!=='task.move' && 'undoOf' in op && op.undoOf!==undefined));
+        || cmd.ops.some(op=>op.kind!=='task.move' && 'undoOf' in op && op.undoOf!==undefined)
+        || cmd.ops.some(op=>op.kind==='task.kind'));
       for (const op of cmd.ops) {
         const stranded=seriesGuard(draft);
         const answer = operation(draft, op, batch, now,cmd.cmdId);

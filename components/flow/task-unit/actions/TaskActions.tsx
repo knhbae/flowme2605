@@ -1,10 +1,10 @@
 'use client';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
+import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
@@ -15,7 +15,8 @@ import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dat
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
-import { MoveSheet } from '../today/MoveSheet';
+// Codex 4차 FIX 5 (G-02): the 옮기기·복사 sheet opens only after a choice in the menu, so it loads then, not with the first page.
+const MoveSheet = lazy(() => import('../today/MoveSheet').then(m => ({ default: m.MoveSheet })));
 import { SheetSection } from '../today/SheetShell';
 import { insertLineBelow } from '../line/TuLineList';
 import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
@@ -48,6 +49,7 @@ const FolderFind=lazy(()=>loadV4Parts().then(m=>({default:m.moveV2Kit.FolderFind
 import styles from './TaskActions.module.css';
 // 다른 날 이어 하기 (preview accounts only): loaded from the shared v4-parts chunk; non-interactive overlay while loading.
 const ContinueSheet = v4Part('ContinueSheet', <div className={sheet.overlay} aria-busy="true" />);
+const TaskWhenSheet = v4Part('TaskWhenSheet');
 // 옮기기 v2 (preview accounts): the [고르기] bars load with the preview parts.
 const SelectBarV2 = v4Part('SelectBarV2');
 // G-02 (Codex combined r4/r5): the ⋯ menus (both screens) are not on the first load. useLineMenu fetches their module while
@@ -60,7 +62,8 @@ type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** 묶음 3 Codex r1 FIX 3: from the [고르기] bar, so a picked day or folder first shows what changes. */
   confirm?:boolean};
 /** watch (저장 믿음 12/1, Codex FIX): the change on its way to the server; the toast says 보내는 중 until it has an answer. */
-type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null;
+// undo: the command the notice is about (Codex 3차 FIX 3): its 되돌리기 takes that one back, not a later edit.
+type Notice={text:string;folderDelete?:TuFolderUndoTarget;undo?:TuCommandUndoTarget;watch?:SendWatch|null;
   /** 12/8 (반복 P2 QA): a 할 일 지우기's task.delete op ids; the server may keep the task (DELETE_KEPT_TEXT). */
   deletes?:readonly string[]};
 /** 'folder-row': opened from a folder page row (12/7), which is not a write line: '하위 할 일 추가' goes to 자세히 there. */
@@ -79,6 +82,8 @@ type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;mem
   toFolder:(id:string,folderId:string|null)=>void;
   /** 묶음 5 (하는 중 메뉴): the menu's date chips, 폴더 바꾸기 and 다른 할 일 아래로 for a task shown outside the list. */
   moveWhen:(id:string,quick:QuickWhen)=>void;pickFolder:(id:string)=>void;
+  /** 핵심 줄 A (Codex FIX 1): the [언제] 알약 opens the 언제 창; 'due' from the red ~M/D (its 마감 line open). */
+  openWhen:(id:string,part?:'due')=>void;
   /** 다음 묶음 E③: the 하는 중 nudge '폴더로 옮기기' asks as the menu's 폴더로 만들기 does. */
   folderConvert?:(id:string)=>void;
   /** 다른 할 일 아래로 from anywhere (the menu, 자세히): the 결정 #7 notice for a task with subtasks, else the pick sheet. */
@@ -112,7 +117,7 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
   useEffect(()=>{if(!current && phase!=='failed')dismiss();},[current,phase,dismiss]);
   return current||phase==='failed'?<Toast message={kept?DELETE_KEPT_TEXT:notice.watch?sendNoticeText(phase,notice.text):notice.text} dismiss={dismiss} hold={phase==='sending'}
     extra={trouble?{label:SAVE_STATUS_LABEL,run:openSaveStatus}:undefined}
-    undo={phase==='failed'||kept?undefined:()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
+    undo={phase==='failed'||kept?undefined:()=>{dismiss();void store.undo(target??notice.undo).catch(failed);}}/>:null;
 }
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
@@ -136,13 +141,18 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
-  const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const [detail,setDetail]=useState<string|null>(null),[whenFor,setWhenFor]=useState<{id:string;part?:'due'}|null>(null),[continuing,setContinuing]=useState<string|null>(null);
   const [subAsk,setSubAsk]=useState<{id:string;n:number}|null>(null),menuFrom=useRef<MenuFrom|null>(null);
   // An ask belongs to the 자세히 it opened: another task's 자세히 (or none) drops it.
   useEffect(()=>{setSubAsk(old=>old && old.id!==detail?null:old);},[detail]);
   const [under,setUnder]=useState<string[]|null>(null),[folderPick,setFolderPick]=useState<string|null>(null);
   // 12/4 rule A (mockup s7): the task 폴더로 만들기 asks about (the sheet comes with the preview parts).
   const [folderAsk,setFolderAsk]=useState<string|null>(null);
+  // 일정 줄 2a (Codex FIX 10): the task whose 지우기 asks what to do with the 일정 under it.
+  const [eventAsk,setEventAsk]=useState<string|null>(null);
+  // Codex 4차 FIX 5 (G-02): the sheet and its keep command load on first use, not with the first page.
+  const [eventKit,setEventKit]=useState<typeof import('./EventDeleteSheet')|null>(null);
+  const loadEventKit=()=>import('./EventDeleteSheet').then(m=>{setEventKit(m);return m;});
   // F6 (mockup flow-task-send-v2): the task whose 하위 할 일 are being sent; ask = a task of a folder taken from a Flow (⑤).
   const [flowSend,setFlowSend]=useState<{id:string;ask:boolean}|null>(null);
   // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
@@ -150,6 +160,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
   const fromEditing=useRef(false);
   const scope=useRef<HTMLDivElement>(null),busy=useRef(false),anchor=useRef<string|null>(null);
+  // 핵심 줄 A (Codex FIX 1): a [언제] 알약 inside (TuLine, which cannot reach this context) asks for the 언제 창 (askWhen).
+  useEffect(()=>{const el=scope.current;if(!el)return;
+    const on=(e:Event)=>{const d=(e as CustomEvent<{id:string;part?:'due'}>).detail;if(store.readOnly||!store.getTask(d.id))return;
+      e.preventDefault();e.stopPropagation();setMenu(null);setWhenFor({id:d.id,part:d.part});};
+    el.addEventListener('tu-open-when',on);return ()=>el.removeEventListener('tu-open-when',on);},[store]);
   // 옮기기 v2: the lines on screen, top to bottom (Shift ranges, a drag of chosen lines, 모두 고르기).
   const lineOrder=()=>{const seen=new Set<string>();
     for(const el of scope.current?.querySelectorAll<HTMLElement>('[data-tu-line]')??[]){const id=el.dataset.tuLine,row=id?store.getTask(id):undefined;
@@ -167,7 +182,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);setFlowSend(null);anchor.current=null;}
+  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);setEventAsk(null);setFlowSend(null);anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string},ops:readonly TuOp[])=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -175,7 +190,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       // today-v4 D: the shared 5 s notice ("11월 30일로 옮겼어요 · 보기", 되돌리기) instead of the toast.
       // 12/8: a 지우기 (only task.delete ops) tells the toast its ops, to read whether the server kept the task.
       const deletes=ops.every(op=>op.kind==='task.delete')?ops.map(op=>op.opId):undefined;
-      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,watch,...(deletes?{deletes}:{})});}cancel();}
+      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,undo:{firstOpId:ops[0].opId},watch,...(deletes?{deletes}:{})});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
@@ -259,9 +274,19 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
     if(action==='delete'){
       if(followersOf(tasks,id).length>0 && !window.confirm(deleteTaskConfirmText(tasks,id)))return;
-      void run(()=>batchTasks(store,[id],'delete'),deletedText(id));
+      askDelete(id);
     }
   }
+  // 일정 줄 2a (Codex FIX 10): a task with 일정 under it asks first ([일정은 남기기] is the default; without the preview parts it
+  // simply keeps them). Either way one command, one 되돌리기.
+  function askDelete(id:string){
+    if(!subEventRoots(store.getTasks(),id).length){void deleteNow(id);return;}
+    // Codex 4차 FIX 5 (G-02): the sheet, its keep command and its notice come in one module on first use.
+    loadEventKit().then(m=>{if(preview)setEventAsk(id);else void deleteKeeping(m,id);},()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
+  }
+  const goneDetail=(id:string)=>()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);};
+  function deleteNow(id:string){return run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(goneDetail(id));}
+  function deleteKeeping(m:NonNullable<typeof eventKit>,id:string){return run(()=>m.deleteKeepingEvents(store,id),m.keptDeleteText(store,id)).then(goneDetail(id));}
   // F6 (mockup flow-task-send-v2 ①, 기획 §4–5): offered for a top task with live 하위 할 일 (preview accounts, V14_UI, Flow
   // access); never for a 하위 할 일 or a task made from a repeat (반복 보내기 is hidden in the first version).
   function flowSendCount(id:string){
@@ -275,7 +300,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);setFlowSend({id,ask:!!folder?.source});
   }
   // 12/4 rule A (mockup s11): a task with 하위 할 일 takes them along — "이사 준비와 하위 3개를 지웠어요" (the same 되돌리기).
-  function deletedText(id:string){const row=store.getTask(id);return (row && deleteWithSubsText(row.title,liveSubCount(store.getTasks(),id)))??'지웠습니다.';}
+  function deletedText(id:string){const row=store.getTask(id);
+    return (row && deleteWithSubsText(row.title,liveSubCount(store.getTasks(),id)))??'지웠습니다.';}
   // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
   function quickWhen(quick:QuickWhen){if(task)moveWhen(task.id,quick);}
   function moveWhen(id:string,quick:QuickWhen){
@@ -452,15 +478,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   }
   // 다른 날 이어 하기 (V11-3, 정리 v1): the menu's side text; the sheet itself loads lazily from v4-parts.
   const folderNameOf=(row:{folder_id:string|null})=>row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)?.title??null:null;
+  const closeWhen=()=>setWhenFor(null);
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,subAsk,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||flowSend),
+    modal:!!(whenFor||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
-    remove:id=>{void run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
+    remove:id=>askDelete(id),
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
-    moveWhen,moveUnder,flowSendCount,sendFlow,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
+    moveWhen,openWhen:(id,part)=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setWhenFor({id,part});}},moveUnder,flowSendCount,sendFlow,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
     folderConvert:id=>{const t=store.getTask(id);if(!t || t.deleted_at || store.readOnly)return;setMenu(null);
       if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,t),'폴더로 만들었습니다.');}}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
@@ -486,11 +513,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null} flowSend={flowSendCount(task.id)||null} inFolder={menuFrom.current==='folder-row'}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
-        {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
+        {current && transfer && !transfer.direct && <Suspense fallback={null}><MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})}
           choose={when=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{when}}):deliver(transfer,{when})}
-          chooseFolder={folderId=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{folderId}}):deliver(transfer,{folderId})}/>}
+          chooseFolder={folderId=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{folderId}}):deliver(transfer,{folderId})}/></Suspense>}
         {preview && kit && confirmMove && (()=>{
           const {t,d}=confirmMove;
           let shown;
@@ -506,6 +533,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           return <kit.FolderConvertSheet preview={shown} close={()=>setFolderAsk(null)}
             go={()=>{const now=store.getTask(folderAsk);setFolderAsk(null);if(now && !now.deleted_at)void run(()=>convertToFolder(store,now),'폴더로 만들었습니다.');}}/>;
         })()}
+        {preview && eventKit && eventAsk && <eventKit.EventDeleteHost store={store} id={eventAsk} close={()=>setEventAsk(null)}
+          keep={()=>{const id=eventAsk;setEventAsk(null);void deleteKeeping(eventKit,id);}} all={()=>{const id=eventAsk;setEventAsk(null);void deleteNow(id);}}/>}
         {flowSend && flows && store.getTask(flowSend.id) && (()=>{
           const row=store.getTask(flowSend.id)!,folder=row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)??null:null;
           return <Suspense fallback={null}><LazyFlowSendSheet taskId={flowSend.id} askScope={flowSend.ask} folder={folder} tasks={tasks}
@@ -515,6 +544,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {folderPick && <Suspense fallback={null}><FolderFind folders={folders} tasks={tasks} value={store.getTask(folderPick)?.folder_id??null} title="폴더 바꾸기" sub="날짜는 그대로예요."
           store={store} anchor={wide && menuAnchor instanceof HTMLElement?menuAnchor:null} close={()=>setFolderPick(null)}
           pick={folderId=>{const id=folderPick;setFolderPick(null);if(store.getTask(id))deliver({ids:[id],mode:'move',direct:false},{folderId});}}/></Suspense>}
+        {whenFor && <TaskWhenSheet store={store} id={whenFor.id} part={whenFor.part} close={closeWhen} detail={()=>setDetail(whenFor.id)}
+          pick={()=>moveWhen(whenFor.id,'pick')} move={when=>deliver({ids:[whenFor.id],mode:'move',direct:false},{when})}/>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}
         {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}
         {/* 부품 규칙 시트: the menu, move and 진행률 sheets are held by the shell (focus, Tab inside, on the keyboard). */}

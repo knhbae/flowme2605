@@ -43,11 +43,13 @@ import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
 import v4css from '../today/TuTodayV4.module.css';
 import s from './RepeatEdit.module.css';
+import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
+import { WhenSheet } from '../line/WhenSheet';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
 
-type ModalKind = 'menu' | 'promote' | 'move' | 'progress' | 'stop' | 'delete';
+type ModalKind = 'menu' | 'promote' | 'move' | 'progress' | 'stop' | 'delete' | 'when';
 type BoardPanel = 'date' | 'time' | null;
 
 export type RepeatRowV4Props = {
@@ -431,6 +433,12 @@ export function RepeatRowV4({
   const menuFolder = liveRepeat.folder_id ? store.getFolders().find(f => f.id === liveRepeat.folder_id && !f.deleted_at)?.title ?? null : null;
 
   const isSkipped = view.status === 'skipped';
+  // 핵심 줄 A: 반복 always, then the 알림 exception (rowAlarmIcon): a timed round of a muted repeat, or a round muted on its own
+  // (ext.notify_off, as the 알림 sheet reads it — Codex FIX 7), shows the bell with a slash.
+  const repeatAlarm = rowAlarmIcon({ open: view.status === 'open', timed: !!view.time,
+    muted: !!liveRepeat.notify_off || occurrence?.ext?.notify_off === true,
+    accountOn: (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false });
+  const repeatIcons: RowIcon[] = repeatAlarm ? ['repeat', repeatAlarm] : ['repeat'];
   const status = view.status === 'missed'
     ? '하지 않음'
     : !isSkipped && !goalRow && view.percent && view.percent < 100
@@ -600,30 +608,11 @@ export function RepeatRowV4({
         }
       }}
     >
-      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '') + (view.time ? ' ' + s.rowTimed : '')}>
+      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '')}>
         {goalRow
           ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={liveRepeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled} /></Suspense>
           : mark}
-        <div className={s.titleCol + (view.time ? ' ' + s.titleColTimed : '')} data-v4-title-col="">
-          {view.time && (
-            <div className={s.timeAbove} data-v4-time-above="">
-              <button
-                type="button"
-                className={s.timeBtn}
-                disabled={disabled}
-                aria-label="시간 바꾸기"
-                onClick={() => {
-                  timeBaseRef.current = seenSeq(occurrence);
-                  timeRepeatBaseRef.current = series.seq;
-                  titleRef.current?.focus({ preventScroll: true });
-                  setEditingLine(true);
-                  setBoardPanel('time');
-                }}
-              >
-                {view.time.slice(0, 5)}
-              </button>
-            </div>
-          )}
+        <div className={s.titleCol} data-v4-title-col="">
           <textarea
             ref={titleRef}
             rows={1}
@@ -722,16 +711,28 @@ export function RepeatRowV4({
             </div>
           )}
         </div>
-        <span className={s.badges}>
-          {compactMark
-            ? <>
-              <span className={s.repMark} data-v4-repeat-mark="" title="반복" aria-label="반복">↻</span>
-              {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
-            </>
-            : <span className={s.repBadge} data-v4-repeat-badge="">반복</span>}
-          {diff.hasAny && <span className={s.onceBadge} data-v4-once-tag="">{ONCE_TAG}</span>}
+        {/* 핵심 줄 A (12/9): 반복 (and 알림) as grey line icons left of the [언제] pill; the pill holds the time only and opens
+            시간 (this round). 이번만 is the pill's amber face, not a chip; the status words stay before it. */}
+        <span className={s.badges} data-v4-repeat-mark="" data-v4-once-tag={diff.hasAny ? '' : undefined}>
+          {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
           {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
           {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
+          <RowWhen
+            view={view.time
+              ? { label: view.time.slice(0, 5), tone: diff.hasAny ? 'once' : 'plain', aria: (diff.hasAny ? ONCE_TAG + ' ' : '') + '시간 ' + view.time.slice(0, 5) }
+              // A round is on its day already (Codex FIX 5): no time shows nothing, unless the time was taken away this once —
+              // then the amber face says '시간 없음' ('달력 +' is only for a row with no date, 2차 FIX 3).
+              : view.unit === 'day' && view.status === 'open' && diff.hasAny ? { label: '시간 없음', tone: 'once', aria: ONCE_TAG + ' 시간 없음' } : null}
+            icons={repeatIcons}
+            disabled={disabled}
+            // Codex FIX 1: the first tap opens the 언제 창 for this round (its scope said at the top).
+            onOpen={view.unit === 'day' ? () => {
+              timeBaseRef.current = seenSeq(occurrence);
+              timeRepeatBaseRef.current = series.seq;
+              finishLineEditing();
+              setModal('when');
+            } : undefined}
+          />
         </span>
         <button
           type="button"
@@ -896,6 +897,25 @@ export function RepeatRowV4({
           detail={has('detail') ? () => handleMenuAction('detail') : undefined}
           tiles={menuTiles} date={menuDate} rows={menuRows} danger={menuDanger}
           error={error && <p role="alert" className={s.rowErr}>{error}</p>} />
+      )}
+
+      {modal === 'when' && (
+        <WhenSheet title={view.title} kind={'반복 회차 · ' + ruleLabel(series.rule) + ' · ' + groupTitle('day', day)} close={closeModal}
+          scope={{
+            text: diff.time
+              ? ONCE_TAG + ' ' + (view.time ? view.time.slice(0, 5) : '시간 없음') + ' · 다른 날은 ' + (series.time ? series.time.slice(0, 5) : '시간 없음') + ' 그대로예요'
+              : diff.hasAny ? diff.summary + ' · 다른 날은 그대로예요' : '여기서 바꾸면 이번 회차만 바뀌어요',
+            restore: diff.time && !disabled ? () => void runExclusive(() => commitTimePick(series.time?.slice(0, 5) ?? null)) : undefined,
+          }}
+          dates={past || pastRule || disabled ? [] : [
+            { key: 'tomorrow', label: '내일로', run: () => void runExclusive(() => detachToDay(addDays(day, 1))) },
+            { key: 'pick', label: '다른 날 ›', run: () => { setModal(null); setEditingLine(true); setBoardPanel('date'); } },
+          ]}
+          dateNote="다른 날로 옮기면 이번 회차만 반복에서 떼어 일반 할 일이 돼요"
+          time={disabled ? { note: '지금은 바꿀 수 없어요' } : { value: view.time?.slice(0, 5) ?? null, choose: t => void runExclusive(() => commitTimePick(t)) }}
+          alarm={{ text: !view.time ? '시간을 정한 회차만 알려요' : repeatAlarm === 'alarm-off' || liveRepeat.notify_off || occurrence?.ext?.notify_off === true
+            ? '이 회차는 알리지 않아요' : view.time.slice(0, 5) + '에 맞춰 알려요' }}
+          more={pastRule ? [] : [{ key: 'detail', label: '반복 자세히 ›', run: () => { closeModal(); openRepeatDetail({ repeatId: series.id, day }); } }]} />
       )}
 
       {modal === 'promote' && confirmInfo && (

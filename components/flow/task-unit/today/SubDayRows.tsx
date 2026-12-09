@@ -19,16 +19,22 @@ import { snack, usePreview } from './preview-context';
 import { finishSub } from './sub-finish-entry';
 import dd from './TaskDetail.module.css';
 import line from '../line/TuLine.module.css';
+import { RowWhen } from '../line/RowWhen';
+import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { eventEnd, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventMark } from '../line/EventMark';
 
 const name = (t: string) => t.trim() || '제목 없음';
 const NO_BLOCKS: readonly TuTimeBlock[] = [];
 
-export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null }: {
+export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null, hide }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
   /** Rows in this block's inline tree, including nested parents. */
   shownParents?: ReadonlySet<string>;
   /** Optional folder filter (e.g. calendar filtered by folder). */
   folderId?: string | null;
+  /** 일정 the day's band already shows (Codex 4차 3: an ID shows once). */
+  hide?: ReadonlySet<string>;
 }) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const actions = useOptionalTaskActions();
@@ -41,7 +47,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
   // fix2 (12/8 Codex closure, P1-4 OPEN; 다음 묶음 E 위험 '날짜 있는 하위는 접혀도 오늘·다가오는 일에 따로 나온다', rule A): a
   // 하위 할 일 with a date or a time slot on this day shows here even when the task above is 하는 중 — folded or not, as on any
   // other day (was: left to the 하는 중 list under today, D1, which shows it only while unfolded).
-  const subs = rows.filter(s => !folderId || (s.root.folder_id ?? s.task.folder_id) === folderId);
+  const subs = rows.filter(s => (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId) && !hide?.has(s.task.id));
   if (!subs.length) return null;
   const toggle = async (task: TuTask) => {
     const now = store.getTask(task.id);
@@ -77,21 +83,26 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
         // (as a 하는 중 row) and the ⋮⋮ grip drags it on PC. A drop goes through the same deliver → transferTasks own-day
         // move as an indented subtask line (it stays a subtask; snack + 되돌리기). A plain tap still opens 자세히.
         const movable = !store.readOnly;
+        // 일정 줄 2a (Codex FIX 13): a 하위 일정 here shows the calendar (no 끝냄; it opens 언제) and the purple pill.
+        const ev = isEventRow(task) ? { end: eventEnd(task) } : null;
         return (
           <div key={task.id} className={dd.subRow} data-v4-subday-row={task.id} data-tu-line={task.id} data-tu-drag={movable ? task.id : undefined}>
             {movable && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
-            <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
-              disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>
+            {ev ? <EventMark className={dd.subCheck} disabled={store.readOnly} onOpen={actions ? () => actions.openWhen(task.id) : open ? () => open(task.id) : undefined} />
+              : <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
+              disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>}
+            {/* 핵심 줄 A (Codex FIX 2·3): the same row as a 하위 할 일 line — name and '하위 · 위 ›' side by side, each a 44px
+                tap, and its time in the [언제] 알약 at the right end (was small words under the name), which opens 언제. */}
             <div className={dd.subBody}>
               <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
                 <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
               </button>
-              <small className={dd.subMeta}>
-                {time ? time + (parent ? ' · ' : '') : ''}
-                {parent && <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
-                  aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>}
-              </small>
+              {parent && <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
+                aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>}
             </div>
+            {/* A row here by its time piece on this day reads that piece (not its own day elsewhere). */}
+            {(!done || ev) && <RowWhen view={rowWhen({ ...(slotText ? { ...task, do_unit: unit, do_date: date } : task), event: ev }, { unit, date }, time || null, today)} disabled={store.readOnly}
+              onOpen={actions ? part => actions.openWhen(task.id, part) : undefined} />}
             {/* 12/8 use check d5: its ⋯ as on any line — the same menu where its day was set (시간 정하기 › 위를 따르기). */}
             {actions && <button type="button" className={line.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={store.readOnly}
               onClick={() => actions.openMenu(task.id)}>⋯</button>}

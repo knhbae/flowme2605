@@ -2,7 +2,7 @@ import { localToday } from '../compute/dates';
 import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import { normalizedFolderTitle } from '../model/folders';
-import { isMilestone } from '../model/task-base';
+import { isEventStored, noCheckStored } from '../model/event-read';
 import type { TuOp } from '../model/ops';
 import type { TuStore } from '../model/store-port';
 import { compareOrder, keyBetween } from '../model/sort-key';
@@ -15,11 +15,11 @@ import { blocksLeftByMove } from '../model/time-blocks';
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
   when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
 export type TransferMode = 'move'|'copy';
-type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'> & Partial<Pick<TuStore,'getTimeBlocks'>>;
-const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
+export type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'> & Partial<Pick<TuStore,'getTimeBlocks'>>;
+export const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
 const sameWhen=(a:TuWhen,b:TuWhen)=>a.do_unit===b.do_unit && a.do_date===b.do_date && a.do_time===b.do_time;
 const whenOf=(r:TuTask):TuWhen=>({do_unit:r.do_unit,do_date:r.do_date,do_time:r.do_time});
-const visible=(row:TuTask)=>!row.deleted_at;
+export const visible=(row:TuTask)=>!row.deleted_at;
 export function checkCommand(ops:TuOp[]):TuOp[] {
   if(ops.length>500)throw new RangeError('한 번에 처리할 수 있는 줄 수를 넘었습니다. 더 적은 줄을 골라 주세요.');
   // Include the enclosing single-command request, using the longest valid cursor and epoch.
@@ -169,10 +169,22 @@ export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{
   ops.push({...head(row.id),kind:'task.delete',base:row.seq,deleteBatch:newCmdId()});
   return checkCommand(ops);
 }
+/**
+ * 일정 줄 2a (Codex FIX 10; 3차 FIX 3, 원칙 C): the topmost 일정 under the tasks being deleted that are not chosen themselves
+ * (an 일정's own 하위 go with it). One id (a line's 지우기) or the chosen ones (고르기).
+ */
+export function subEventRoots(rows:readonly TuTask[],ids:string|readonly string[]):TuTask[]{
+  const chosen=new Set(typeof ids==='string'?[ids]:ids),out:TuTask[]=[],seen=new Set<string>();
+  const walk=(p:string)=>{for(const c of children(rows,p)){
+    if(seen.has(c.id) || chosen.has(c.id))continue;seen.add(c.id);
+    if(isEventStored(c))out.push(c);else walk(c.id);}};
+  for(const id of chosen)walk(id);
+  return out;
+}
 export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete',today=localToday()):TuOp[]{
   const deleteBatch=newCmdId();
-  // P2: 끝냄 leaves an 이정표 out (it has no done check); 지우기 takes it.
-  return checkCommand([...new Set(ids)].filter(id=>action==='delete' || !isMilestone(data.getTask(id)?.own_values)).map((id):TuOp=>{
+  // P2: 끝냄 leaves an 이정표 or an 일정 out (no done check; the stored marker, flag or not); 지우기 takes it.
+  return checkCommand([...new Set(ids)].filter(id=>action==='delete' || !noCheckStored(data.getTask(id))).map((id):TuOp=>{
     const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
     if(action==='delete')return {...head(id),base:row.seq,kind:'task.delete',deleteBatch};
     return {...head(id),base:row.seq,kind:'task.set',group:'done',value:{status:'done',percent:100,done_on:today}};

@@ -7,6 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { RecordView } from '../../../../lib/flow/task-unit/compute/record-kind';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -185,7 +186,8 @@ test('1. 진행률·기록 할 일(미리보기): 오른쪽 큰 % 배지 없음,
   const repHtml = renderToStaticMarkup(React.createElement(RepeatRowV4, { store: repStore, repeat: rep, day: TODAY, occurrence: occ, today: TODAY }));
   assert.ok(!repHtml.includes('data-record-chip'), 'RepeatRowV4 has no right-side record chip');
   assert.ok(repHtml.includes('data-v4-record-meta="">3/8잔</div>'), 'RepeatRowV4 shows short meta line');
-  assert.ok(repHtml.includes('data-v4-time-above=""') && repHtml.indexOf('12:30') < repHtml.indexOf('data-v4-repeat-title=""'), 'RepeatRowV4 places time above title');
+  // 핵심 줄 A (12/9): the time is the [언제] pill at the right end, after the title.
+  assert.ok(!repHtml.includes('data-v4-time-above=""') && repHtml.indexOf('>12:30</button>') > repHtml.indexOf('data-v4-repeat-title=""'), 'RepeatRowV4 time pill after title');
 
   let occOpened = 0;
   const occRingTree = renderTree(OccurrenceRecord, {
@@ -263,10 +265,12 @@ test('1b. 메타 줄 두 가지 형태("35% · 3일째" / "20% → 35% · 3일�
   assert.ok(!nonPreviewHtml.includes('data-v4-record-meta='), 'non-preview does not emit preview record meta');
 });
 
-test('2. 시간 위치(미리보기): 제목 위 작은 회색 라벨, 제목 전체 폭, 시간 유무와 무관한 왼쪽 정렬, 비미리보기 무변경', () => {
-  const timedRange = mkTask('t-range', '디자인 리뷰', { do_time: '13:00', own_values: { duration: '2시간' }, percent: 35 });
-  const timedSingle = mkTask('t-single', '점심 약속', { do_time: '12:30' });
-  const untimed = mkTask('t-plain', '이메일 답장', { do_time: null });
+test('2. 시간 위치(미리보기, 핵심 줄 A): 제목 오른쪽 [언제] 알약, 제목 전체 폭, 시간 유무와 무관한 왼쪽 정렬, 비미리보기 무변경', () => {
+  // 핵심 줄 A: on the real today, so the pill is a live button (a past day's line shows it as a plain label).
+  const day = localToday();
+  const timedRange = mkTask('t-range', '디자인 리뷰', { do_date: day, do_time: '13:00', own_values: { duration: '2시간' }, percent: 35 });
+  const timedSingle = mkTask('t-single', '점심 약속', { do_date: day, do_time: '12:30' });
+  const untimed = mkTask('t-plain', '이메일 답장', { do_date: day, do_time: null });
   const store = makeStore([timedRange, timedSingle, untimed]);
 
   const renderLine = (t: TuTask, preview: boolean) => renderToStaticMarkup(
@@ -274,24 +278,24 @@ test('2. 시간 위치(미리보기): 제목 위 작은 회색 라벨, 제목 �
       React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) })),
   );
 
-  // Preview: time sits inside data-v4-title-col > data-v4-time-above ABOVE <textarea>
+  // Preview (핵심 줄 A, 12/9): the time is the [언제] pill at the row's right end, after the title (not above it).
   const rangeHtml = renderLine(timedRange, true);
   assert.ok(rangeHtml.includes('data-v4-title-col=""'));
-  assert.ok(rangeHtml.includes('data-v4-time-above=""'));
-  const colStart = rangeHtml.indexOf('data-v4-title-col=""');
-  const timeIdx = rangeHtml.indexOf('>13:00\u201315:00</button>');
   const titleIdx = rangeHtml.indexOf('<textarea');
-  assert.ok(colStart >= 0 && timeIdx > colStart && titleIdx > timeIdx, 'time label sits above textarea inside titleCol');
-  assert.ok(!rangeHtml.includes('>35%<'), 'no right-side 35% badge in preview');
+  const timeIdx = rangeHtml.indexOf('>13:00\u201315:00</button>');
+  assert.ok(titleIdx >= 0 && timeIdx > titleIdx && rangeHtml.indexOf('data-row-when') > titleIdx, 'time pill after the title');
+  assert.ok(rangeHtml.indexOf('35%') < titleIdx, 'the small % stays above the title, no right-side 35% badge');
 
   const singleHtml = renderLine(timedSingle, true);
-  assert.ok(singleHtml.includes('data-v4-time-above=""'));
-  assert.ok(singleHtml.indexOf('>12:30</button>') < singleHtml.indexOf('<textarea'));
+  assert.ok(!singleHtml.includes('data-v4-time-above=""'));
+  assert.ok(singleHtml.indexOf('>12:30</button>') > singleHtml.indexOf('<textarea'));
 
-  // Untimed line uses the exact same data-v4-title-col wrapper (same left edge) without timeAbove
+  // Untimed line uses the exact same data-v4-title-col wrapper (same left edge); dated today, its pill place stays empty
+  // (12/9 총괄 rule, Codex FIX 5: '달력 +' only on a row with no date).
   const untimedHtml = renderLine(untimed, true);
   assert.ok(untimedHtml.includes('data-v4-title-col=""'));
   assert.ok(!untimedHtml.includes('data-v4-time-above=""'));
+  assert.ok(!untimedHtml.includes('data-row-when'));
 
   // Non-preview line is strictly unchanged: no titleCol/timeAbove, plain HH:MM after textarea, and 35% kept
   const nonPreviewRange = renderLine(timedRange, false);

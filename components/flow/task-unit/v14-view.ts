@@ -4,6 +4,7 @@
 // for the screens (labels, groups, folding, plans the screens confirm before writing).
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from '../../../lib/flow/task-unit/compute/dates';
 import { linkedDateChanges, readLink, rowsById } from '../../../lib/flow/task-unit/compute/linked-dates';
+import { eventEnd, isEventRow } from '../../../lib/flow/task-unit/model/event-read';
 import { DUE_SOON_DAYS as COMPUTE_DUE_SOON_DAYS, overdueState } from '../../../lib/flow/task-unit/compute/overdue';
 import { liveParentAndRoot, ownDated } from '../../../lib/flow/task-unit/compute/subtask-own';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
@@ -253,7 +254,8 @@ export function classifyOverdueAndDueWaiting<
   for (const row of tasks) {
     if (row.deleted_at || row.status !== 'open') continue;
     if (row.parent_id && ((!ownDated(row) && !row.due_date) || !liveParentAndRoot(byId, row))) continue;
-    if (isTaskMilestone(row)) continue;
+    // 일정 줄 2a (Codex FIX 15): an 일정 is never 밀림 or 마감 (its own span shows on the row).
+    if (isTaskMilestone(row) || isEventRow(row)) continue;
     const state = overdueState(row, today);
     if (state === 'overdue') overdue.push(row);
     else if (state === 'due-pending') dueWaiting.push(row);
@@ -538,7 +540,7 @@ export function summarizeMilestones<T extends V14TaskLike>(
   const byId = new Map(live.map(t => [t.id, t]));
   const milestones = live.filter(isTaskMilestone);
   const milestoneIds = new Set(milestones.map(m => m.id));
-  const nonMilestone = live.filter(t => !milestoneIds.has(t.id));
+  const nonMilestone = live.filter(t => !milestoneIds.has(t.id) && !isEventRow(t)); // 일정 줄 2a: no check, no progress
 
   // Determine which tasks are pinned (open, dated, not linked to any live same-folder task).
   const allPinnedOpen = nonMilestone.filter(t => {
@@ -1034,6 +1036,8 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
 
   const bundles: V14BundleGroup<T, R>[] = order.map(def => {
     const secTasks = live.filter(t => !isTaskMilestone(t) && readTaskSection(t.own_values) === def.key);
+    // 일정 줄 2a: an 일정 is shown in its section but never counted in its progress (no 끝냄).
+    const counted = secTasks.filter(t => !isEventRow(t));
     // 12/7 (Codex QA ④): shown by date, then saved order key, as 날짜별 보기 is (the order read changed on reload, and a line
     // written under a row is kept right under it by that key).
     const openTasks = byShownOrder(live, secTasks.filter(t => t.status === 'open'));
@@ -1047,7 +1051,7 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
         weekTarget: weeklyTargetOf(r),
       }));
 
-    const repeatOnly = secTasks.length === 0 && secRepeats.length > 0;
+    const repeatOnly = counted.length === 0 && secRepeats.length > 0;
     let done: number;
     let total: number;
     let label: string;
@@ -1056,8 +1060,8 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
       total = secRepeats.reduce((acc, r) => acc + (r.weekTarget ?? 1), 0);
       label = `이번 주 ${done}/${total}`;
     } else {
-      done = doneTasks.length;
-      total = openTasks.length + doneTasks.length;
+      done = counted.filter(t => t.status === 'done').length;
+      total = counted.filter(t => t.status === 'open' || t.status === 'done').length;
       label = `${done}/${total}`;
     }
     const percent = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
@@ -1276,13 +1280,18 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
     const res = resolveLinkedDate(folderTasks, t.id);
     const effDate = res.linked ? res.date : t.do_date;
     const due = resolveLinkedDueDate(folderTasks, t.id) ?? t.due_date;
-    const late = !!effDate && isTuDate(effDate) && effDate < today && (!due || due < today);
+    // 일정 줄 2a (Codex FIX 15): an 일정 is never 지난 날짜 (밀림). One running through today sits with today's; one that is
+    // over goes under '지난 일정', apart from late work. Its pill shows its span (rowWhen).
+    const ev = isEventRow(t), evEnd = ev ? eventEnd(t as unknown as Parameters<typeof eventEnd>[0]) ?? effDate : null;
+    const late = !ev && !!effDate && isTuDate(effDate) && effDate < today && (!due || due < today);
     const b = readTaskBase(t.own_values);
     const bNode = b ? byId.get(b.id) : undefined;
     const gapLabel = res.linked && b && bNode ? formatGapLabel(bNode.title, b.gap) : null;
     const sec = readTaskSection(t.own_values);
     const sectionLabel = sec ? sectionLabels?.get(sec) ?? sec : null;
-    const bucket = bucketForDate(effDate, res.waiting, late);
+    const bucket = ev && effDate && isTuDate(effDate) && effDate < today
+      ? (evEnd && evEnd >= today ? bucketForDate(today, false, false) : { key: '0-past-event', label: '지난 일정', late: false })
+      : bucketForDate(effDate, res.waiting, late);
     pushRow(
       bucket.key,
       bucket.label,

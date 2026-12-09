@@ -3,6 +3,8 @@
 // Reuses compute/undated (built over compute/today-window buildTaskBlocks) and existing commands only.
 // Loaded lazily inside the v4-parts chunk.
 import { useMemo, useState, type ReactNode } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { createPortal } from 'react-dom';
 import { batchTasks, checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { doneText, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -18,7 +20,7 @@ import {
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { ONGOING_WRITE } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import type { TuFolder, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { DateSheet } from '../line/DateSheet';
@@ -69,7 +71,7 @@ export function UndatedTaskSheet({
   close: () => void;
   error?: string;
 }) {
-  const flag = milestoneFlag(task);
+  const flag = checkless(task);
   const tiles: MenuTileSpec[] = [
     { key: 'done', label: '끝내기', glyph: menuIcons.done, disabled: readOnly || flag, onClick: onDone },
     { key: 'ongoing', label: '하는 중', glyph: menuIcons.progress, disabled: readOnly || !ongoingAllowed, onClick: onOngoing },
@@ -145,7 +147,7 @@ export function UndatedView({
   };
 
   async function finishTask(task: TuTask) {
-    if (store.readOnly || milestoneFlag(task)) return;
+    if (store.readOnly || checkless(task)) return;
     setError('');
     try {
       if (recordTask(task)) {
@@ -214,18 +216,18 @@ export function UndatedView({
   }
 
   function renderRow(task: TuTask) {
-    const flag = milestoneFlag(task);
+    const flag = checkless(task);
     return (
       <div key={task.id} className={u.row} data-tu-line={task.id} data-v4-undated-row={task.id}>
         <button
           type="button"
-          className={u.ck}
-          aria-label={flag ? '이정표' : '끝냄'}
+          className={u.ck + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
+          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '이정표' : '끝냄'}
           aria-pressed="false"
           disabled={store.readOnly || flag}
           onClick={() => void finishTask(task)}
         >
-          <i aria-hidden="true">{flag ? '⚑' : null}</i>
+          <i aria-hidden="true">{rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : null}</i>
         </button>
         <button
           type="button"

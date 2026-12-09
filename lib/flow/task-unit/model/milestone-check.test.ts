@@ -66,12 +66,14 @@ test('store: 끝냄 or a record on an 이정표 is refused before anything chang
   } finally { store.close(); }
 });
 
-test('every screen that can finish a line asks milestoneFlag (calendar, today, folder, 자세히, 시간표, ⋯ menu)', () => {
+test('every screen that can finish a line asks checkless: milestoneFlag, or an 일정 since 12/9 (calendar, today, folder, 자세히, 시간표, ⋯ menu)', () => {
   const src = (p: string) => readFileSync(new URL('../../../../components/flow/task-unit/' + p, import.meta.url), 'utf8');
   for (const p of ['line/TuLine.tsx', 'today/D4Parts.tsx', 'today/TodayV14Parts.tsx', 'folders/FolderV2Detail.tsx', 'today/TaskDetail.tsx',
-    'today/MobileTimetable.tsx', 'today/PcTimePanel.tsx', 'today/LineMenu.tsx']) assert.match(src(p), /milestoneFlag\(/, p);
+    'today/MobileTimetable.tsx', 'today/PcTimePanel.tsx', 'today/LineMenu.tsx']) assert.match(src(p), /checkless\(/, p);
+  // 일정 줄 2a (model/event-read.ts): checkless is milestoneFlag first, then the 일정 marker.
+  assert.match(readFileSync(new URL('./event-read.ts', import.meta.url), 'utf8'), /return milestoneFlag\(row\) \|\| /);
   assert.match(src('today/LineMenu.tsx'), /key:'done',[^\n]*disabled:flag\}/, 'the ⋯ menu 끝내기 tile is off for an 이정표');
-  assert.match(src('line/TuLine.tsx'), /milestoneFlag\(row\) \? <span className=\{styles\.mark\} role="img" aria-label="이정표" data-milestone-mark="">/);
+  assert.match(src('line/TuLine.tsx'), /checkless\(row\) \? <span className=\{styles\.mark\} role="img" aria-label="이정표" data-milestone-mark="">/);
   const t = { status: 'open', own_values: MS } as unknown as TuTask;
   assert.equal(milestoneFlag(t), true);
 });

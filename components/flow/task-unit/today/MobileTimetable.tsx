@@ -6,6 +6,7 @@
 // 시간 더 잡기 · 시간 해제) and the 0.45 s long press that lifts a block to move it. Preview accounts on a phone only, loaded with the
 // preview parts (v4-parts); every change is a PC time grid command.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { createPortal, flushSync } from 'react-dom';
 import { LIFT_VIBRATE_MS, LONG_PRESS_MS } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
@@ -25,7 +26,7 @@ import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { recordsInOngoing } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
-import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
+
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
@@ -678,7 +679,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       <div className={s.tiles} data-v4-tt-tiles="" role="group" aria-label="동작">
         {recordFirst && recordTile}
         {!(ongoing && item.kind === 'task') &&
-          tile('done', '✓', item.done ? '끝냄 취소' : '끝내기', () => { close(); toggleDone(item); }, ro || (item.kind === 'task' && milestoneFlag(item.task)))}
+          tile('done', '✓', item.done ? '끝냄 취소' : '끝내기', () => { close(); toggleDone(item); }, ro || (item.kind === 'task' && checkless(item.task)))}
         {dayMove && tile('date', '→', '다른 날로', () => setSheet({ kind: 'day', key: item.key }), ro, { 'data-v4-tt-move': dayMove })}
         {!recordFirst && recordTile}
         {detail && tile('detail', '≡', '자세히', detail)}

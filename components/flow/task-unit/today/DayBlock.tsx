@@ -6,7 +6,7 @@ import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { originalWhen } from '../flows/run-model';
 import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
 // G-02: from subtask-own (first load), so subtask-date.ts and the screens' helpers stay in the lazy parts.
-import { otherDaySubtasksLabel, ownDatedSubtasks, subRowWhenLabel, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { otherDaySubtasksLabel, ownDatedSubtasks, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -22,7 +22,14 @@ import { usePreview, useShowDone, v4Part, type RepeatDetailTarget } from './prev
 import { RecordMeta } from './RecordMeta';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
+import { EVENT_ROW_READ } from '../../../../lib/flow/task-unit/model/event-read';
+import { dayEventBand, todayBlockWithEvents } from '../../../../lib/flow/task-unit/compute/event-day';
+import { EventCalendar } from '../line/EventMark';
 import styles from './TuToday.module.css';
+import { phoneScreen } from '../phone';
+
+/** 하위 할 일 levels shown open (시안 v3.3 5절): phone 2, PC 3. */
+function useSubLevels(){const [n,setN]=useState(2);useEffect(()=>{if(!phoneScreen())setN(3);},[]);return n;}
 
 // Preview-only today inline repeats & done fold live inside the shared lazy v4-parts chunk.
 const TodayInlineBlock = v4Part('TodayInlineBlock');
@@ -82,14 +89,21 @@ type Props = BlockOptions & {
   /** 오늘 폴더 머리 v2 (12/8): today's folder head name opens that folder (null: the '폴더 없음' page). */
   openFolder?:(id:string|null)=>void;
 };
-export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
+export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
   conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
+  const subLevels=useSubLevels(),[shownBelow,setShownBelow]=useState<ReadonlySet<string>>(()=>new Set());
   // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
   const preview=usePreview();
   const showDone=useShowDone();
+  // 일정 줄 2a: today's all-day 일정 go to the purple band at the top; timed 일정 lead their folder, in time order.
+  const rawUnit=rawBlock.unit ?? (rawBlock.date?'day':'none');
+  const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date ? dayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], rawBlock, scope) : [];
+  // Codex 4차 3: a 일정 in the band leaves the list and the 하위 rows below (one ID once).
+  const bandIds=new Set(band.map(b=>b.id));
+  const block=EVENT_ROW_READ && rawUnit==='day' ? todayBlockWithEvents(rawBlock, bandIds) : rawBlock;
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
@@ -232,7 +246,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const onToday=unit==='day' && date===today;
     const placedTail=preview && task && !task.parent_id && onToday ? periodTail(task.do_unit,today) : null;
     const pastTail=preview && task && !task.parent_id && unit!=='day' && unit!=='none' ? pastBlockTail(task,store.getTimeBlocks?.()??[],today) : null;
-    const subWhen=preview && task?.parent_id ? subRowWhenLabel(task,today,onToday) : null;
+    // 핵심 줄 A (12/9): a subtask's own day and time are its [언제] pill now (TuLine RowWhen), not a meta line.
     // Rule A (12/4): parent row meta for own-dated subtasks folded onto other days ('하위 0/3 · 다른 날 2').
     const otherMeta=preview && task && !task.parent_id ? rootMetaById.get(id) : undefined;
     const otherDayLabel=otherMeta ? otherDaySubtasksLabel(otherMeta.subtaskCount, otherMeta.otherDaySubtasks) : null;
@@ -240,10 +254,9 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const flatParent=flat && task?.parent_id ? store.getTask(task.parent_id) : undefined;
     const subParentLabel=flatParent && !flatParent.deleted_at ? subtaskTail(flatParent.title) : null;
     const doneNote=task?.status==='done' ? resolvedDoneNoteLine(store,'task',id,task.done_on) : null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen && !otherDayLabel && !subParentLabel && !doneNote) return null;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !otherDayLabel && !subParentLabel && !doneNote) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
       {doneNote && <span className={d4.doneNote} data-v4-done-note={id}>{doneNote}</span>}
-      {subWhen && <span data-v4-sub-when="">{subWhen}</span>}
       {subParentLabel && (openTaskDetail && flatParent
         ? <button type="button" className={d4.periodTag} data-v4-sub-parent={flatParent.id} onClick={() => openTaskDetail(flatParent.id)}>{subParentLabel} ›</button>
         : <span className={d4.periodTag} data-v4-sub-parent={flatParent?.id ?? ''}>{subParentLabel}</span>)}
@@ -267,25 +280,34 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
       if (!depth) roots.push(task.id);
-      else if (depth === 1 && task.parent_id) {
+      // 핵심 줄 A (시안 v3.3 5절, Codex FIX 2): every level is the same line; was the first level only.
+      else if (task.parent_id) {
         const siblings = childrenMap.get(task.parent_id);
         if (siblings) siblings.push(task.id); else childrenMap.set(task.parent_id,[task.id]);
       }
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
-      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => {
-        const childIds = childrenMap.get(id) ?? [];
-        const adding = menuBlock===instance && childOf===id;
-        const childPlace = {...base, parent_id:id};
-        return <>{notice(id)}
+      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
           {preview && !flat && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
-          {(childIds.length > 0 || adding) && <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
-            <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
-              onEditing={childId => editing(childId, childPlace)} renderAfter={notice} />
-          </div>}
-        </>;
-      }} />;
+          {kids(id, 1)}</>} />;
+    // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더' (every line below), which opens there.
+    function kids(id: string, level: number): React.ReactNode {
+      const childIds = childrenMap.get(id) ?? [];
+      const adding = menuBlock===instance && childOf===id;
+      if (!childIds.length && !adding) return null;
+      if (preview && level > subLevels && !adding && !shownBelow.has(id)) {
+        const all: string[] = [], walk = (p: string) => { for (const c of childrenMap.get(p) ?? []) { all.push(c); walk(c); } };
+        walk(id);
+        return <button type="button" className={styles.moreBelow} data-tu-more-below={id}
+          onClick={() => setShownBelow(old => new Set([...old, id, ...all]))}>› 아래 {all.length}개 더</button>;
+      }
+      const childPlace = {...base, parent_id:id};
+      return <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
+        <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
+          onEditing={childId => editing(childId, childPlace)} renderAfter={cid => <>{notice(cid)}{kids(cid, level + 1)}</>} />
+      </div>;
+    }
   }
   function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank, lineTag?: string) {
     const base = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};
@@ -301,11 +323,20 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const hasSubRows=dayRows!==false && !flat && unit!=='none' && !!date && (preview || (typeof store.getTasks==='function' && ownDatedSubtasks(store.getTasks()).some(s =>
     s.task.do_unit === unit && s.task.do_date === date && !shownParents!.has(s.parent.id)
     && (!scope || (s.root.folder_id ?? s.task.folder_id) === scope))));
-  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope}/> : null;
+  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope} hide={bandIds}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
 
+  // 일정 줄 2a: the band goes first on today, on both paths (the inline today list draws `before` at its top). The lines it
+  // shows are taken out of the block above, so it must draw wherever that block does.
+  const bandNode=band.length>0 ? <div className={styles.eventBand} role="group" aria-label={rawBlock.date===today?'오늘 일정':'이날 일정'} data-tu-event-band="">
+    <span className={styles.eventBandHead}><EventCalendar /> {rawBlock.date===today?'오늘':'이날'} 일정</span>
+    {band.map(b=><button key={b.id} type="button" className={styles.eventBandItem} data-tu-event-band-item={b.id} disabled={!openTaskDetail} onClick={e=>{
+      // Codex FIX 12: an 일정 in a folder opens that folder; one without opens the 언제 창 (자세히 where no TaskActions takes it).
+      if(b.folderId && openFolder){openFolder(b.folderId);return;}
+      if(e.currentTarget.dispatchEvent(new CustomEvent('tu-open-when',{bubbles:true,cancelable:true,detail:{id:b.id}})))openTaskDetail?.(b.id);}}>{b.title}{b.tail?<span className={styles.eventBandTail}> · {b.tail}</span>:null}</button>)}
+  </div> : null;
   if (isTodayInline) {
     return (
       <TodayInlineBlock
@@ -323,7 +354,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         todayRepeats={todayRepeats}
         openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
-        before={beforeRows}
+        before={bandNode||beforeRows?<>{bandNode}{beforeRows}</>:undefined}
         tail={tail}
         v4={v4}
         folderMove={folderMove}
@@ -383,6 +414,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   return <section ref={sectionRef} className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName} onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined} onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}>
     {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}>{v4.headAction?<><span data-v4-head-words="">{v4.head}</span>{v4.headAction}</>:<button type="button" aria-label={dayName+' '+(v4.headVerb??'할 일 쓰기')} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button>}</h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
+    {bandNode}
     {beforeRows}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}
     {folded && doneCount>0 && !hideDone && <div className={v4!.foldClass} data-open={doneOpen||undefined}>

@@ -295,6 +295,10 @@
   min-height: 48px;
   padding: 12px 52px 12px 48px;
 }
+/* 핵심 줄 A (12/9): the [언제] pill sits between the title and ⋯, level with the title's first line. */
+.rowHasWhen { display: flex; align-items: flex-start; gap: 6px; padding-right: 48px; }
+.rowHasWhen > .rowBodyBtn { flex: 1; min-width: 0; }
+.rowWhenEnd { flex: none; display: inline-flex; margin-top: -4px; }
 .rowNew { background: var(--v4-accbg); }
 .rowIn { padding-left: 64px; }
 .rowDone .rowTitle { text-decoration: line-through; color: var(--v4-ink3); }
@@ -312,6 +316,16 @@
   margin-left: -6px;
 }
 .rowIn .rowCk { left: 28px; }
+/* 핵심 줄 A (시안 5절, Codex FIX 2): 하위 할 일 rows 20px, then 36px in, with the 17px circle. */
+.rowSub1 { padding-left: 68px; }
+.rowSub2 { padding-left: 84px; }
+.rowSub1 .rowCk { left: 32px; }
+.rowSub2 .rowCk { left: 48px; }
+/* The third level (PC, or lines opened by '아래 N개 더') 16px further in. */
+.rowSub3 { padding-left: 100px; }
+.rowSub3 .rowCk { left: 64px; }
+.rowSub1 .rowCk i, .rowSub2 .rowCk i, .rowSub3 .rowCk i { width: 17px; height: 17px; }
+.moreBelow { display: block; width: 100%; min-height: 44px; padding: 0 12px 0 84px; border: 0; background: none; font: inherit; font-size: .8125rem; color: var(--v4-acc-ink, var(--v4-acc)); text-align: left; }
 .rowCk i {
   width: 22px;
   height: 22px;
@@ -326,14 +340,18 @@
 }
 .rowCk[data-milestone-mark] { cursor: default; }
 .rowCk[data-milestone-mark] i { border: 0; color: var(--v4-flow); font-size: 1rem; }
+.rowCk[data-no-check] i { border: 0; }
 .rowCk[aria-pressed="true"] i {
   background: var(--v4-flow);
   border-color: var(--v4-flow);
 }
 .rowBodyBtn {
+  /* Codex FIX 3: a one-line title is a 44px tap (10px above and below, taken back by the margin). */
   display: block;
   width: 100%;
-  padding: 0;
+  min-height: 44px;
+  margin-block: -10px;
+  padding: 10px 0;
   border: 0;
   background: none;
   text-align: left;

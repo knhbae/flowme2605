@@ -117,7 +117,6 @@
 .repeatHintText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repeatHintClose { flex: none; min-width: 44px; min-height: 44px; display: grid; place-items: center; background: none; color: var(--v4-ink3); font-size: 16px; line-height: 1; }
 .repeatHintHidden { visibility: hidden; pointer-events: none; }
-.emptyNote { margin-inline-start: auto; padding-inline-start: 8px; font-size: 13px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; }
 
 /* ---------- day block: N건 옮기기, today's repeats, "M/D에서 옮김" ---------- */
 .movedFrom { font-size: .75rem; color: var(--v4-ink3); }
@@ -139,11 +138,6 @@
 .folderHead { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 0; background: none; font: inherit; color: inherit; }
 .caret { font-size: 12px; color: var(--v4-ink3); }
 /* Today's repeats: one folded "반복 N" row at the bottom of today; open, its rows share the task rows' circle column. */
-.repeatFold { margin: 6px 0 0; }
-.repeatFoldRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px 0 8px; background: none; font-size: 13px; color: var(--v4-ink2); text-align: start; }
-.repeatFoldRow > span:nth-child(2) { flex: 1; }
-.repeatFold :global([data-tu-repeat]) { padding-inline-start: 8px; }
-.repeatFold :global([data-tu-repeat]) span[class*="tag"]:first-of-type { display: none; }
 /* Tablet/PC: another day picked on the right calendar, listed under it in the same ○ rows. */
 .sideDay { margin: 8px 0 0; padding: 4px 4px 12px; border-top: 1px solid var(--v4-line); }
 .sideHead { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 8px 8px 4px; font-size: 16px; font-weight: 700; color: var(--v4-ink); }
@@ -161,12 +155,8 @@
 
 /* ---------- today inline repeats, 폴더 없음 & done fold (11/26) ---------- */
 .unfiledGroup { margin: 12px 4px 2px 0; padding: 0; border: 0; background: none; }
-.unfiledHead { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .8125rem; font-weight: 600; color: var(--v4-ink3); }
 .repeatBand { display: block; width: 100%; height: 12px; min-height: 12px; padding: 0; border: 0; background: none; cursor: pointer; }
 .doneFold { margin: 6px 0 0; }
-.doneFoldBtn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; background: none; font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); text-align: start; }
-.doneFoldCheck { color: var(--v4-flow-ink); font-weight: 700; }
-.doneFoldCaret { margin-inline-start: auto; font-size: 13px; color: var(--v4-ink3); }
 .doneFoldBody { padding: 0 2px 4px 4px; }
 .doneRow { display: flex; align-items: center; gap: 0; min-height: 44px; color: var(--v4-ink3); }
 .doneCheck { flex: none; display: grid; place-items: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }

@@ -42,9 +42,14 @@ export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:
  */
 export type TuOngoingOp = OpHead<'task.ongoing'> & {base:number;today:string} & (
   {action:'start'|'pause'|'resume'} | {action:'return';to:TuWhen;sort_key:string} | {action:'undo';undoOf:string});
+/**
+ * task.kind (일정 줄 2a, model/event.ts; SQL tu_task_kind_op_v1): 할 일 ↔ 일정. set carries to (and end for a 여러 날 일정);
+ * undo carries undoOf (server side only for now: the device undoes with a set back).
+ */
+export type TuKindOp = OpHead<'task.kind'> & {base:number} & ({action:'set';to:'event'|'task';end?:string} | {action:'undo';undoOf:string});
 export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other' | 'both'; otherDevice?: string; copyId?:string };
 export type TuReopenOp=OpHead<'conflict.reopen'> & {undoOf:string};
-export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuOngoingOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp | import('./stage3').Stage3Op;
+export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuOngoingOp | TuKindOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp | import('./stage3').Stage3Op;
 export type TuCommand<Op = TuOp> = { cmdId: string; ops: Op[] };
 export type TuBatch<Op = TuOp> = {
   schema: 'flowme-tu-batch/1'; epoch: number; deviceId: string; batchId: string; cursor: number;

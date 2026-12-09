@@ -3,6 +3,8 @@
 // (답 11: more than 10 → 오늘 · 이번 주 · 다음 주 · N월 안에 · 나중, 오늘 and 이번 주 open, '모두 펼치기 / 모두 접기').
 import { addDays, isTuDate, weekday } from './dates';
 import { ownDatedSubtasks } from './subtask-own';
+import { eventsOn } from './event-day';
+import { isEventRow } from '../model/event-read';
 import { slashDay } from './today-d4';
 import { nextOpenRepeatDay, recent7Window } from './folder-journey';
 import type { OpenNextItem } from './folder-journey-open';
@@ -184,17 +186,19 @@ export function monthGrid(month: string, tasks: readonly TuTask[]): MonthCell[] 
   const end = addDays(last, 7 - weekday(last));
   const byDay = new Map<string, TuTask[]>();
   for (const t of tasks) {
-    if (t.deleted_at || t.parent_id || t.do_unit !== 'day' || !isTuDate(t.do_date) || t.do_date < start || t.do_date > end) continue;
+    if (t.deleted_at || t.parent_id || isEventRow(t) || t.do_unit !== 'day' || !isTuDate(t.do_date) || t.do_date < start || t.do_date > end) continue;
     const list = byDay.get(t.do_date);
     if (list) list.push(t); else byDay.set(t.do_date, [t]);
   }
   // Rule A (12/4): live non-skipped own-dated subtasks join the folder month calendar (undated/orphaned/skipped stay out).
   for (const s of ownDatedSubtasks(tasks)) {
     const t = s.task;
-    if (t.do_unit !== 'day' || !isTuDate(t.do_date) || t.do_date < start || t.do_date > end) continue;
+    if (isEventRow(t) || t.do_unit !== 'day' || !isTuDate(t.do_date) || t.do_date < start || t.do_date > end) continue;
     const list = byDay.get(t.do_date);
     if (list) list.push(t); else byDay.set(t.do_date, [t]);
   }
+  // 일정 줄 (Codex 5차 1): an 일정 is on every day of its span (eventsOn, the one rule; the caller passes this folder's rows).
+  for (const [d, list] of eventsOn(tasks, start, end)) { const at = byDay.get(d); if (at) at.push(...list); else byDay.set(d, [...list]); }
   const cells: MonthCell[] = [];
   for (let d = start; d <= end; d = addDays(d, 1)) {
     const list = (byDay.get(d) ?? []).sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || a.sort_key.localeCompare(b.sort_key));

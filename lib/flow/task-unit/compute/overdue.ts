@@ -1,4 +1,5 @@
 import { addDays, daysBetween, periodEnd } from './dates';
+import { noCheckStored } from '../model/event-read';
 import { periodStart } from './workspace';
 import type { TuFolder, TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
@@ -91,7 +92,8 @@ export function overdueList(rows:readonly TuTask[],today:string,missed:readonly 
   // 묶음 v1.4 P2: an 이정표 has no check and is never late.
   // Rule A (12/4): own-dated subtasks (and subtasks with a due date) whose parent/root are alive join overdue like top-level tasks.
   for(const row of rows){
-    if(row.deleted_at || row.status!=='open' || isOpenOngoing(row) || isMilestone(row.own_values))continue;
+    // 일정 줄 2a: an 일정 is never late either (stored marker: no '오늘로' ever moves one).
+    if(row.deleted_at || row.status!=='open' || isOpenOngoing(row) || noCheckStored(row))continue;
     let parentId:string|null|undefined,parentTitle:string|null|undefined;
     if(row.parent_id){
       if(!ownDated(row) && !row.due_date)continue;

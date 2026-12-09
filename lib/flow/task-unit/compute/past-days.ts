@@ -1,5 +1,6 @@
 // Pure rules for '지난 날' (today2 D6a) shared with CompletedSheet so [끝낸 것만] and '끝낸 기록' always agree.
 import { completedGroups, finishedTasks, type FinishedItem } from './completed';
+import { isEventRow } from '../model/event-read';
 import { addDays, isTuDate } from './dates';
 import { liveParentAndRoot } from './subtask-own';
 import { PAST_PAGE_DAYS } from './today-v4';
@@ -92,12 +93,13 @@ export function pageCompletedGroups(
 
 /** Counts done and undone items on a past day (tasks + repeat occurrences; skipped/detached are excluded from both). */
 export function pastDayCounts(
-  tasks: readonly Pick<TuTask, 'status'>[],
+  tasks: readonly (Pick<TuTask, 'status'> & Partial<Pick<TuTask, 'ext' | 'deleted_at'>>)[],
   repeats: readonly { row: { status: string } }[] = [],
 ): { done: number; undone: number } {
   let done = 0;
   let undone = 0;
   for (const task of tasks) {
+    if (isEventRow(task)) continue; // 일정 줄 2a: shown on its day, never 한 일 / 못 한 일
     if (task.status === 'done') done++;
     else if (task.status === 'open') undone++;
   }

@@ -1,4 +1,5 @@
 import { endOfMonth, startOfWeek, addDays } from './dates';
+import { isEventRow } from '../model/event-read';
 import { monthOf } from './workspace';
 import type { TuTask } from '../model/types';
 import { taskDailyTarget, type DailyTarget } from './search';
@@ -8,7 +9,7 @@ export function finishedTasks(tasks:readonly TuTask[]):FinishedItem[] {
   const byId=new Map(tasks.map(task=>[task.id,task]));
   const result:FinishedItem[]=[];
   for(const task of tasks){
-    if(task.deleted_at || task.status!=='done')continue;
+    if(task.deleted_at || task.status!=='done' || isEventRow(task))continue;
     let root:TuTask|undefined=task;
     const visited=new Set<string>();
     while(root?.parent_id && !root.deleted_at && !visited.has(root.id)){visited.add(root.id);root=byId.get(root.parent_id);}

@@ -9,6 +9,8 @@ import { finishFreedOps, isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-
 import { isSeriesOp } from '../model/anchor-series';
 import { loadSeriesRule, seriesFirst, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
+import { EVENT_ROW_WRITE } from '../model/event-read';
+import { endsEvent } from '../model/event-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
 import type { TuDayMemo } from '../model/stage3';
@@ -346,6 +348,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(planned.some(losesUnknownOwnValues))throw new RangeError('unknown-fields');
     // P2: an 이정표 is never finished, from any screen, batch or record (model/task-base endsMilestone).
     if(planned.some(op=>endsMilestone(op as never,memory.getTask(op.id)?.own_values)))throw new RangeError('milestone-no-check');
+    // 일정 줄 2a: an 일정 has no 끝냄 either (the stored marker, whatever the screen flag says).
+    if(planned.some(op=>endsEvent(op as never,memory.getTask(op.id))))throw new RangeError('milestone-no-check');
     // Split/merge may have been planned against our newly typed row while its first write was still in flight.
     const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
     // 이어진 날짜 are all or nothing on the server (model/task-base touchesDateLink): such a command is never split into
@@ -482,6 +486,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
   // one waits in the outbox.
   if(options.ongoingWrite??ONGOING_WRITE)void import('../model/ongoing').catch(()=>{});
+  if(EVENT_ROW_WRITE)void import('../model/event').catch(()=>{});
   }
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);

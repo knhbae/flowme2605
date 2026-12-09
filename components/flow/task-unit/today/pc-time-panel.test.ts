@@ -21,7 +21,7 @@ Object.assign(globalThis, { React });
 const { PcTimePanel } = req('./PcTimePanel') as typeof import('./PcTimePanel');
 const { TuToday } = req('./TuToday') as typeof import('./TuToday');
 const { TuLine } = req('../line/TuLine') as typeof import('../line/TuLine');
-const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+const { PreviewContext, loadV4Parts } = req('./preview-context') as typeof import('./preview-context');
 
 const TODAY = '2026-11-25';
 
@@ -217,7 +217,9 @@ test('T toggles panel when idle, but never while composing (IME) or typing in a 
   assert.equal(folded, false, 'plain T unfolds the panel again');
 });
 
-test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on preview, unchanged "09:00" on non-preview', () => {
+test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on preview, unchanged "09:00" on non-preview', async () => {
+  // 핵심 줄 A (Codex FIX 8): the line's right end loads with the v4 parts; load them as the app does before reading it.
+  await loadV4Parts();
   const tasks = [
     mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } }),
     mkTask('t2', '점심 약속', { do_time: '12:30' }),
@@ -234,10 +236,11 @@ test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on p
       React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) })),
   );
 
-  // Preview account
-  assert.ok(renderLine(tasks[0], true).includes('>09:00\u201310:00</button>'));
-  assert.ok(renderLine(tasks[1], true).includes('>12:30</button>'));
-  assert.ok(renderLine(tasks[2], true).includes('>20:00\u201320:40</button>'));
+  // Preview account (\ud575\uc2ec \uc904 A: the label is the [\uc5b8\uc81c] pill at the right end)
+  const pill = (html: string, label: string) => html.includes('data-tone="plain"') && html.includes('>' + label + '</');
+  assert.ok(pill(renderLine(tasks[0], true), '09:00\u201310:00'));
+  assert.ok(pill(renderLine(tasks[1], true), '12:30'));
+  assert.ok(pill(renderLine(tasks[2], true), '20:00\u201320:40'));
 
   // Non-preview account: strictly unchanged "HH:MM"
   assert.ok(renderLine(tasks[0], false).includes('>09:00</button>'));

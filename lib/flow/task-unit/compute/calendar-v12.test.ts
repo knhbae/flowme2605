@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayChip, dayMark, periodLabels, weekOf, yearMonthLabel, yearMonths } from './calendar-v12';
+import { dayChip, dayMark, periodLabels, weekOf } from './calendar-v12';
+import { yearMonthLabel, yearMonths } from './calendar-year';
 import type { TuTask } from '../model/types';
 
 const today = '2026-11-17';

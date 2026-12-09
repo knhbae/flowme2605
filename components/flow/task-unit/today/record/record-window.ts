@@ -3,6 +3,7 @@
 // line per 하위 per day, with its name on the line. The window opens with a step chosen ('전체' = the task itself), writes
 // only what changed when it closes, and one notice takes all of it back (store.undoGroup). The pure part lives here.
 import { daysBetween, localToday, weekday } from '../../../../../lib/flow/task-unit/compute/dates';
+import { checkless, rowMark } from '../../../../../lib/flow/task-unit/model/event-read';
 import { amountText, setAmount, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { slashDay } from '../../../../../lib/flow/task-unit/compute/today-d4';
 import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
@@ -15,7 +16,7 @@ import { compareOrder } from '../../../../../lib/flow/task-unit/model/sort-key';
 import type { RecordNote } from '../../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
 import { readGoal } from '../../../../../lib/flow/task-unit/model/task-extra';
-import { milestoneFlag } from '../../../../../lib/flow/task-unit/model/task-base';
+
 import type { TuDayRecord, TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { recordNoteOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
 
@@ -42,7 +43,7 @@ export function windowTarget(data: WindowData, id: string): { rootId: string; st
 /** The chips of '오늘 어디까지': '전체' (the task itself), then its 하위 할 일 still open, in order (C③: finished ones drop out). */
 export function windowSteps(data: WindowData, rootId: string): { id: string; label: string }[] {
   return [{ id: rootId, label: '전체' },
-    ...subsOf(data, rootId).filter(t => t.status === 'open' && !milestoneFlag(t)).map(t => ({ id: t.id, label: t.title.trim() || '제목 없음' }))];
+    ...subsOf(data, rootId).filter(t => t.status === 'open' && !checkless(t)).map(t => ({ id: t.id, label: t.title.trim() || '제목 없음' }))];
 }
 
 /** The window's view of a task: its own record kind, a check written as a percent (C: a check task may carry a % beside it). */

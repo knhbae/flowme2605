@@ -16,7 +16,10 @@
 .day h2[aria-current] { color: var(--flowme-action); }
 .folder { border-inline-start: 2px solid var(--flowme-border); margin: 4px 0 7px 10px; padding-inline-start: 4px; }
 .folder h3 { margin-inline-start: 8px; font-size: 13px; line-height: 1.6; font-weight: 600; color: var(--flowme-text-secondary); }
-.children { margin-inline-start: 26px; }
+.children { margin-inline-start: 20px; /* 핵심 줄 A: 20px a level (시안 v3.3) */ }
+/* 시안 5절: the second level 16px more (36px), so its title keeps room; deeper levels on PC the same. */
+.children .children { margin-inline-start: 16px; }
+.moreBelow { display: block; min-height: 44px; padding: 0 2px 0 36px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--v4-acc-ink, var(--v4-acc)); text-align: start; }
 .issues { display: flex; gap: 8px; margin-inline-start: 38px; }
 .issues button { text-decoration: underline; min-height: 44px; padding: 4px; font-size: 13px; }
 .failed::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-end: 5px; background: #c15e14; border-radius: 50%; }
@@ -187,3 +190,10 @@
   .workspace[data-v4-layout] .rightPane .monthGrid>button>.number {align-self:flex-start;padding-inline:4px;}
   .workspace[data-v4-layout] .rightPane .monthGrid>button>.holidayName {align-self:flex-start;max-width:100%;padding-inline:4px;}
 }
+/* 일정 줄 2a: today's all-day 일정 band (시안 core-row v3.3 '오늘 화면'). */
+.eventBand { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 4px 8px; padding: 8px 10px; border-radius: 10px; background: #efe7fb; color: #5b34a3; }
+.eventBandHead { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8125rem; font-weight: 600; margin-inline-end: 2px; }
+.eventBandItem { border: 0; border-radius: 999px; padding: 3px 10px; background: #fff; color: #5b34a3; font: inherit; font-size: 0.875rem; cursor: pointer; }
+.eventBandItem:disabled { cursor: default; }
+.eventBandItem:focus-visible { outline: 2px solid #5b34a3; outline-offset: 2px; }
+.eventBandTail { opacity: 0.75; font-size: 0.8125rem; }

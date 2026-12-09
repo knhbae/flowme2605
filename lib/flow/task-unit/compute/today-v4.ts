@@ -1,5 +1,6 @@
 // Pure rules for the test-account-only "today-v4" preview screen.
 import { addDays, endOfMonth, isTuDate, weekday } from './dates';
+import { isEventRow } from '../model/event-read';
 import { liveParentAndRoot, ownDated } from './subtask-own';
 import { monthOf, periodStart, shiftMonth, type PeriodUnit } from './workspace';
 import type { TuTaskLine } from './today-window';
@@ -543,7 +544,7 @@ export function pastPage<T extends PastRow>(rows: readonly T[], today: string, p
   const shown = dates.slice(0, Math.max(Math.max(1, pages) * perPage, reached ? reached + (Math.max(1, pages) - 1) * perPage : 0));
   const days: PastDay<T>[] = shown.map(date => {
     const tasks = byDay.get(date)!.sort((a, b) => a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.id.localeCompare(b.id));
-    return { date, tasks, done: tasks.filter(t => t.status === 'done').length };
+    return { date, tasks, done: tasks.filter(t => t.status === 'done' && !isEventRow(t)).length };
   });
   const more = dates.length > shown.length ? addDays(shown[shown.length - 1], -1) : null;
   return { days, more };

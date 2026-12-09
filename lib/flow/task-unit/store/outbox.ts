@@ -9,6 +9,7 @@ import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import { gateOngoingOpForSend } from '../model/ongoing-wire';
+import { EVENT_ROW_WRITE, gateKindOpForSend, waitsForKind } from '../model/event-read';
 import { isTuOp } from '../model/wire';
 import { sameSlot, type TuBlockSeen, type TuTimeBlock } from '../model/time-blocks';
 import { reapplyPending } from './memory-store';
@@ -285,9 +286,9 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number, or
   if(organize && q.ops.some(op=>op.kind.startsWith('note.') || legacyRecordNote(op)!==undefined))organizeHeldNotes(s);
   s.outbox.delete(q.key);
 }
-function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean, writeOngoing = ONGOING_WRITE): TuOp[] {
+function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean, writeOngoing = ONGOING_WRITE, writeKind = EVENT_ROW_WRITE): TuOp[] {
   const gated = writeExtras ? ops : gateCommandOpsForSend(ops, false);
-  return gated.filter(op => gateRecordOpForSend(op, writeNotes) && gateOngoingOpForSend(op, writeOngoing));
+  return gated.filter(op => gateRecordOpForSend(op, writeNotes) && gateOngoingOpForSend(op, writeOngoing) && gateKindOpForSend(op, writeKind));
 }
 /** '하는 중' 1단계: with the switch off a command holding task.ongoing waits in the outbox, whole (never dropped). */
 const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) => !writeOngoing && ops.some(op => op.kind === 'task.ongoing');
@@ -326,7 +327,7 @@ function undoneCells(s: Snapshot): (opId: string) => readonly string[] {
 export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
   return batch.commands.every(({ops}) => {
     // A batch already sent goes again as it was, task.ongoing included (Codex r2: the switch must not stall later writes).
-    const gated = gateOpsForSend(ops, writeExtras, writeNotes, true);
+    const gated = gateOpsForSend(ops, writeExtras, writeNotes, true, true);
     return gated.length === ops.length && gated.every((op,i) => op === ops[i]);
   });
 }
@@ -367,7 +368,7 @@ export function nextBatch(
     let droppedAny = false;
     const nextCommands: TuCommand[] = [];
     for (const cmd of s.meta.batch.commands) {
-      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes, assignedOngoing);
+      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes, assignedOngoing, assignedOngoing);
       if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
       else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
       if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
@@ -376,11 +377,11 @@ export function nextBatch(
       if (droppedAny || !nextCommands.length) {
         for (const [key, q] of s.outbox) {
           if (q.batchId !== s.meta.batch.batchId) continue;
-          if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, assignedOngoing)) {
+          if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, assignedOngoing) || waitsForKind(q.ops, assignedOngoing)) {
             s.outbox.set(key, { ...q, batchId: undefined });
             continue;
           }
-          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes, assignedOngoing);
+          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes, assignedOngoing, assignedOngoing);
           if (!gated.length) s.outbox.delete(key);
           else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
         }
@@ -436,7 +437,7 @@ export function nextBatch(
     // Leave the whole wire command intact until notes can be sent again. A command that waits keeps behind it what must
     // follow it (규칙 2): its round or the settings, and its undo.
     const cells = orderCells(q.ops, undone), behind = cells.some(cell => waitingCells.has(cell));
-    if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing) ||
+    if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing) || waitsForKind(q.ops) ||
         needsCreated(q.ops, waitingCreates) || behind) {
       for (const id of createdIn(q.ops)) waitingCreates.add(id);
       for (const cell of [...q.ops.map(op => op.opId), ...cells]) waitingCells.add(cell);

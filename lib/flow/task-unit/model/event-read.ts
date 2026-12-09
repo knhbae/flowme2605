@@ -1,0 +1,132 @@
+// 일정 줄 2a (12/9 사용자 승인, 시안 ux-eval/core-row v3.3 3절): the read side of tu_tasks_v1.ext.event, small enough for the
+// first TU load (G-02), like model/ongoing-read.ts. An 일정 has no 끝냄 check, is never late, and can sit anywhere (top level,
+// under a task, in a folder). Without a date it is a 소제목. Design: planning briefs/event-line-design-20261209.md.
+// SQL: tu_event_valid_v1 (supabase/migrations/20261210100000_flowme_tu_event_row_v1.sql), the same shape rule.
+import { isTuDate } from '../compute/dates';
+import { isMilestone, milestoneFlag } from './task-base';
+import type { TuOp } from './ops';
+import type { TuJsonObject, TuTask } from './types';
+
+/**
+ * Screen flag. On: rows carrying ext.event read and show as 일정. Rows without the marker read exactly as before, so with
+ * no such row stored (the write switch below is off and the server has no task.kind) every screen gives today's answers.
+ */
+export const EVENT_ROW_READ: boolean = true;
+/**
+ * Write switch (2단 스위치, like ONGOING_WRITE). Off: 할 일 ↔ 일정 is not offered and task.kind is never sent. Turn it on only
+ * when (memo §9-3): the SQL 20261210100000 is applied and verified, and every device runs a build that reads ext.event
+ * (one with EVENT_ROW_READ on has been live for at least a week, so an older app no longer moves or ends 일정 as 할 일).
+ */
+export const EVENT_ROW_WRITE: boolean = false;
+
+export type TuEvent = { v: 1; end?: string };
+
+/** Send gate (first path, store/outbox.ts): with the write switch off a command holding task.kind waits in the outbox, whole. */
+export function gateKindOpForSend(op: TuOp, writeKind = EVENT_ROW_WRITE): TuOp | null {
+  return !writeKind && op.kind === 'task.kind' ? null : op;
+}
+export const waitsForKind = (ops: readonly TuOp[], writeKind = EVENT_ROW_WRITE) => !writeKind && ops.some(op => op.kind === 'task.kind');
+
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+/**
+ * The stored marker, whatever the screen flag says: data rules (a Flow recompute, 같이 끝내기) keep an 일정 an 일정 even in a
+ * build that does not show it. Shape only, never the date: an older app may move the start past `end` (task.move does not
+ * read ext), and the row must stay an 일정 (then it reads as one day). Anything malformed reads as an ordinary task.
+ */
+export function eventMarker(ext: TuJsonObject | null | undefined): TuEvent | null {
+  const v = ext?.event;
+  if (!isObject(v) || v.v !== 1) return null;
+  for (const k of Object.keys(v)) if (k !== 'v' && k !== 'end') return null;
+  if (v.end !== undefined && !isTuDate(v.end)) return null;
+  return v.end !== undefined ? { v: 1, end: v.end as string } : { v: 1 };
+}
+/** The marker as the screens read it (off with the flag). */
+export function readEvent(ext: TuJsonObject | null | undefined): TuEvent | null {
+  return EVENT_ROW_READ ? eventMarker(ext) : null;
+}
+type EventRow = Pick<TuTask, 'ext' | 'deleted_at'>;
+/** A live row's 일정 marker (top level or 하위, any depth). */
+export function eventOf(task: EventRow | null | undefined): TuEvent | null {
+  return task && !task.deleted_at ? readEvent(task.ext) : null;
+}
+export function isEvent(task: EventRow | null | undefined): boolean {
+  return eventOf(task) !== null;
+}
+/** The stored marker on a live row, flag or not (data rules only). */
+export function isEventStored(task: EventRow | null | undefined): boolean {
+  return !!task && !task.deleted_at && eventMarker(task.ext) !== null;
+}
+/** A 여러 날 일정's last day: only when it is after the start day (else one day). */
+export function eventEnd(task: Pick<TuTask, 'ext' | 'deleted_at' | 'do_unit' | 'do_date'>): string | null {
+  const e = eventOf(task);
+  return e?.end && task.do_unit === 'day' && task.do_date && e.end > task.do_date ? e.end : null;
+}
+/** A 일정 with no date: a 소제목 (small bold heading) in its folder or under its task. */
+export function isHeading(task: Pick<TuTask, 'ext' | 'deleted_at' | 'do_unit' | 'do_date'>): boolean {
+  return isEvent(task) && (task.do_unit === 'none' || !task.do_date);
+}
+/** Whether a day falls on this 일정 (its start day, or any day of its span). */
+export function eventOnDay(task: Pick<TuTask, 'ext' | 'deleted_at' | 'do_unit' | 'do_date'>, day: string): boolean {
+  if (!isEvent(task) || task.do_unit !== 'day' || !task.do_date) return false;
+  const end = eventEnd(task);
+  return end ? task.do_date <= day && day <= end : task.do_date === day;
+}
+/** '2/4일째' on a day inside a 여러 날 일정 (rule ⑥), null otherwise. */
+export function eventDayOf(task: Pick<TuTask, 'ext' | 'deleted_at' | 'do_unit' | 'do_date'>, day: string): string | null {
+  const end = eventEnd(task);
+  if (!end || !task.do_date || day < task.do_date || day > end) return null;
+  const n = (a: string, b: string) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  return (n(task.do_date, day) + 1) + '/' + (n(task.do_date, end) + 1) + '일째';
+}
+/**
+ * One rule for every 끝냄 / late / progress test: a row with no check — an 이정표 or an 일정. With no 일정 stored this is
+ * exactly isMilestone(own_values), the test those places used before.
+ */
+export function noCheck(row: { own_values?: unknown; ext?: TuJsonObject | null; deleted_at?: string | null } | null | undefined): boolean {
+  if (!row) return false;
+  return isMilestone(row.own_values) || readEvent(row.ext ?? null) !== null;
+}
+/** noCheck on the stored marker, flag or not (data rules). */
+export function noCheckStored(row: { own_values?: unknown; ext?: TuJsonObject | null } | null | undefined): boolean {
+  if (!row) return false;
+  return isMilestone(row.own_values) || eventMarker(row.ext ?? null) !== null;
+}
+/**
+ * Every screen's 끝냄 test (was milestoneFlag): no check on this row — an open 이정표 (a done one, older data, can still be
+ * reopened), or an 일정 whatever its status (an older app may have ended one; it still shows as an 일정, never as done).
+ */
+export function checkless(row: { status: string; own_values?: unknown; ext?: TuJsonObject | null; deleted_at?: string | null } | null | undefined): boolean {
+  if (!row) return false;
+  return milestoneFlag(row) || (!row.deleted_at && readEvent(row.ext ?? null) !== null);
+}
+/** Which mark a row shows where the 끝냄 circle would be: the 일정 calendar, the 이정표 flag, or the circle (null). */
+export function rowMark(row: Parameters<typeof checkless>[0]): 'event' | 'milestone' | null {
+  if (!row) return null;
+  if (!row.deleted_at && readEvent(row.ext ?? null) !== null) return 'event';
+  return milestoneFlag(row) ? 'milestone' : null;
+}
+/** isEvent for any row shape that may carry ext (counts, lists): an 일정 is left out of 끝냄 / progress / late counts. */
+export function isEventRow(row: object | null | undefined): boolean {
+  // Any row shape: one picked without ext (a narrow Pick) simply reads as not an 일정.
+  const r = row as { ext?: TuJsonObject | null; deleted_at?: string | null } | null | undefined;
+  return !!r && !r.deleted_at && readEvent(r.ext ?? null) !== null;
+}
+/** Ends a row's check (끝냄 from any screen or a batch, or a record): refused on an 일정 like on an 이정표 (create-store). */
+export function endsEvent(op: { kind: string; group?: string; value?: unknown; end?: string }, row: { ext?: TuJsonObject | null; deleted_at?: string | null } | null | undefined): boolean {
+  if (!row || eventMarker(row.ext ?? null) === null) return false;
+  return op.kind === 'record.put' ? op.end !== 'open' : op.kind === 'task.set' && op.group === 'done' && (op.value as { status?: unknown })?.status === 'done';
+}
+type ShowRow = Pick<TuTask, 'id' | 'parent_id' | 'folder_id' | 'status' | 'own_values' | 'ext' | 'deleted_at' | 'do_unit' | 'do_date'>;
+/**
+ * 일정 줄 (Codex 3차 원칙 D): how a row shows, one rule for every list and count. folderId: its task's folder for a 하위 줄
+ * (the top row above it, as the calendar reads it), else its own. check: the 끝냄 circle, a 할 일 only (an 일정, 소제목 or
+ * 이정표 has none). counts: a 할 일 counts as left / done / late; an 일정 never. days: the first and last day it shows on —
+ * an 일정 every day of its span, anything else its own day (null: not on a day).
+ */
+export function rowShow(row: ShowRow, above?: (id: string) => ShowRow | undefined) {
+  let top = row;
+  for (let n = 0, p = row.parent_id && above?.(row.parent_id); p && n < 64; n++, p = p.parent_id ? above!(p.parent_id) : undefined) top = p;
+  const event = isEvent(row), day = row.do_unit === 'day' && row.do_date ? row.do_date : null;
+  return { event, check: rowMark(row) === null, counts: !event, folderId: top.folder_id ?? row.folder_id,
+    days: day ? [day, (event && eventEnd(row)) || day] as const : null };
+}

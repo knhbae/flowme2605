@@ -1,0 +1,13 @@
+/* 일정 줄 2a: the two-tone calendar in the 끝냄 circle's slot. The slot keeps its own size and hit area; the circle look goes. */
+.mark {
+  display: inline-grid;
+  place-items: center;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0;
+  color: #5b34a3;
+}
+.mark::after { content: none !important; }
+.cal { width: 16px; height: 16px; display: block; flex: none; }
