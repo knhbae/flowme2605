@@ -48,3 +48,17 @@ export function rowWhen(row: Row, list: RowWhenList | null, time: string | null,
   if (label) return { label, tone: 'plain', aria: '언제 ' + label };
   return open ? { label: '', tone: 'empty', aria: '언제 정하기' } : null;
 }
+
+export type RowIcon = 'repeat' | 'alarm' | 'alarm-off';
+/** 핵심 줄 A: 알림 icons on rows. One switch for every row kind (today, folder, repeat). */
+export const ROW_ALARM_ICON = true;
+/** 12/9 총괄 rule: only an exception gets an icon, so a timed row that rings as usual stays quiet.
+ * - account 시각 알림 off: nothing (matches what really rings).
+ * - a timed open row muted on its own (notify_off): '알림 끔' (bell with a slash).
+ * - an alarm set on the row itself (minutes ahead, a chosen moment, a date-only row): '알림' — no such field is stored
+ *   yet (rows only carry notify_off), so `custom` is always false today. */
+export function rowAlarmIcon(o: { open: boolean; timed: boolean; muted: boolean; accountOn: boolean; custom?: boolean }): RowIcon | null {
+  if (!ROW_ALARM_ICON || !o.accountOn || !o.open) return null;
+  if (o.timed && o.muted) return 'alarm-off';
+  return o.custom && !o.muted ? 'alarm' : null;
+}

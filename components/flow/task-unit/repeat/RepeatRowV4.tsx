@@ -43,7 +43,7 @@ import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
 import v4css from '../today/TuTodayV4.module.css';
 import s from './RepeatEdit.module.css';
-import { ROW_ALARM_ICON, RowWhen, type RowIcon } from '../line/RowWhen';
+import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
@@ -432,10 +432,10 @@ export function RepeatRowV4({
   const menuFolder = liveRepeat.folder_id ? store.getFolders().find(f => f.id === liveRepeat.folder_id && !f.deleted_at)?.title ?? null : null;
 
   const isSkipped = view.status === 'skipped';
-  // 핵심 줄 A: 반복 always; 알림 when a timed open round rings (account 시각 알림 on, the repeat not muted).
-  const repeatIcons: RowIcon[] = ['repeat'];
-  if (ROW_ALARM_ICON && view.time && view.status === 'open' && !liveRepeat.notify_off
-    && (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false) repeatIcons.push('alarm');
+  // 핵심 줄 A: 반복 always, then the 알림 exception (rowAlarmIcon): a timed round of a muted repeat shows the bell with a slash.
+  const repeatAlarm = rowAlarmIcon({ open: view.status === 'open', timed: !!view.time, muted: !!liveRepeat.notify_off,
+    accountOn: (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false });
+  const repeatIcons: RowIcon[] = repeatAlarm ? ['repeat', repeatAlarm] : ['repeat'];
   const status = view.status === 'missed'
     ? '하지 않음'
     : !isSkipped && !goalRow && view.percent && view.percent < 100

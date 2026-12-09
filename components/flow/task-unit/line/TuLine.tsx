@@ -27,7 +27,7 @@ import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
-import { ROW_ALARM_ICON, RowWhen, type RowIcon } from './RowWhen';
+import { RowWhen, rowAlarmIcon, type RowIcon } from './RowWhen';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { allTaskSlots, finishFreedText, hasBlockAhead, minutesClock, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
@@ -344,7 +344,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const whenView=preview && (row || blankTime) ? rowWhen({do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,status:row?.status ?? 'open'},
     listUnit===undefined && listDay===undefined ? null : {unit:listUnit,date:listDay},ownTime,localToday()) : null;
   const timedOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
-  const rowIcons:RowIcon[]=ROW_ALARM_ICON && preview && row?.status==='open' && props.do_unit==='day' && props.do_time && !row.notify_off && timedOn ? ['alarm'] : [];
+  const alarmMark=preview && row ? rowAlarmIcon({open:row.status==='open',timed:props.do_unit==='day' && !!props.do_time,muted:row.notify_off,accountOn:timedOn}) : null;
+  const rowIcons:RowIcon[]=alarmMark ? [alarmMark] : [];
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
   const rowEnd=preview && (row || blankTime) ? <RowWhen view={whenView} icons={rowIcons} disabled={store.readOnly}

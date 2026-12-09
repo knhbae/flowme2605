@@ -26,7 +26,7 @@ import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
 import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
-import { ROW_ALARM_ICON, RowWhen, type RowIcon } from '../line/RowWhen';
+import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import {
@@ -1413,10 +1413,11 @@ export function FolderV2Detail({
     const whenView = !isDone && !flag && !opts.waiting && opts.date !== undefined
       ? rowWhen({ do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
         due_date: opts.dueLabel ? null : task.due_date, status: task.status }, { unit: 'none', date: null }, null, today) : null;
-    // The bell (left of the pill) on a timed open row that will ring: its own switch and the account's timed alarms on.
+    // 알림 icon only for an exception (rowAlarmIcon): a timed row muted on its own shows the bell with a slash.
     const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
-    const rowIcons: RowIcon[] = ROW_ALARM_ICON && whenView && task.status === 'open' && opts.date && opts.date === task.do_date
-      && task.do_unit === 'day' && task.do_time && !task.notify_off && timedOn ? ['alarm'] : [];
+    const alarmMark = whenView ? rowAlarmIcon({ open: task.status === 'open', muted: task.notify_off, accountOn: timedOn,
+      timed: !!opts.date && opts.date === task.do_date && task.do_unit === 'day' && !!task.do_time }) : null;
+    const rowIcons: RowIcon[] = alarmMark ? [alarmMark] : [];
     const dateText = whenView ? null : opts.dateLabel;
     return (
       <Fragment key={task.id}>
