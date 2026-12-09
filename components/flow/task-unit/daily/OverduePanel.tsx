@@ -40,6 +40,15 @@ export { DayHistory, useOverdue };
  * a ‹ 오늘 head (today-v4 only). Without it the panel draws where it is put (the drawer, the right column), as before.
  */
 export type OverdueScreen={onClose:()=>void;backLabel?:string};
+/**
+ * next16b FIX 1 (12/9): 전체 미루기 saved. The notice never covers a sheet (its layer stays low), so the screen that finished
+ * the change closes — the sheet, then the 밀린 일 screen (the phone's own screen) — and its 되돌리기 shows over 오늘.
+ * Called only after a save; a failed one keeps both open with the sheet's error.
+ */
+export function delayDone(message:string,undo:TuCommandUndoTarget|undefined,close:{sheet:()=>void;screen?:OverdueScreen}){
+  close.sheet();close.screen?.onClose();
+  snack(undo?{text:message,undo}:{text:message});
+}
 export function OverduePanel({store,today,model,screen}:{store:TuStore;today:string;model:ReturnType<typeof overdueList> & {split?:boolean};screen?:OverdueScreen}) {
   const [delayFor,setDelayFor]=useState<OverdueFlowGroup<OverdueItem>|null>(null);
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
@@ -178,7 +187,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
     today={today}/>
     {delayFor && delayFor.anchor && <FlowDelaySheet key={delayFor.folderId} store={store} today={today} folderId={delayFor.folderId} title={delayFor.title}
       anchorName={delayFor.anchorName} anchor={delayFor.anchor} firstLate={delayFor.firstLate} onClose={()=>setDelayFor(null)}
-      onDone={(message,undo)=>{setDelayFor(null);snack(undo?{text:message,undo}:{text:message});}}/>}</>;
+      onDone={(message,undo)=>delayDone(message,undo,{sheet:()=>setDelayFor(null),screen})}/>}</>;
   return <section className={styles.overdue} aria-label="밀린 일"><h2>밀린 일 {model.total}개</h2>
     {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={moveAll}>밀린 일을 모두 오늘로</button>}
     {model.items.map(entry)}

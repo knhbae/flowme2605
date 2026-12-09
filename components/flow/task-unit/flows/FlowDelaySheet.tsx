@@ -39,6 +39,17 @@ export function v14Milestones(item: FlowImport, tasks: readonly TuTask[]): TuTas
   return tasks.filter((t) => ids.has(t.id) && !t.deleted_at && t.status === 'open' && t.folder_id === item.folderId && isMilestone(t.own_values)
     && t.do_unit === 'day' && !!t.do_date && !readBase(t.own_values)).sort((a, b) => a.do_date!.localeCompare(b.do_date!));
 }
+/**
+ * E261: 전체 미루기 on a v1.4 import — those 이정표 moved in one command. The command 되돌리기 undoes (undefined: none to
+ * offer), or null when nothing was saved (the sheet stays open and says so).
+ */
+export async function delayV14(store: TuStore, milestones: readonly TuTask[], days: number, today: string): Promise<TuCommandUndoTarget | undefined | null> {
+  try {
+    const ops = v14DelayOps(milestones, days, today), target = { firstOpId: ops[0].opId };
+    await store.commitOps(checkCommand(ops));
+    return store.canUndoCommand(target) ? target : undefined;
+  } catch { return null; }
+}
 /** E261: those 이정표 moved `days` later, one task.move each (the existing move op; the link rule adds the steps). */
 export function v14DelayOps(milestones: readonly TuTask[], days: number, today: string, at = Date.now()): TuOp[] {
   return milestones.map((t) => ({ id: t.id, at, opId: newOpId(), base: t.seq, kind: 'task.move', today,
@@ -107,11 +118,9 @@ export function FlowDelaySheet({ store, today, folderId, title, anchorName, anch
     if (v14) {
       setBusy(true); setError('');
       try {
-        const ops = v14DelayOps(milestones, days, today), target = { firstOpId: ops[0].opId };
-        await store.commitOps(checkCommand(ops));
-        onDone(message, store.canUndoCommand(target) ? target : undefined);
-      } catch {
-        setError('미루지 못했어요. 잠시 뒤 다시 해 주세요.');
+        const undo = await delayV14(store, milestones, days, today);
+        if (undo === null) setError('미루지 못했어요. 잠시 뒤 다시 해 주세요.');
+        else onDone(message, undo);
       } finally { setBusy(false); }
       return;
     }

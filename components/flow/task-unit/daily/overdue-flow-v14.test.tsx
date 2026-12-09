@@ -21,15 +21,23 @@ import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-ba
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { loadLinkRule } from '../../../../lib/flow/task-unit/store/link-rule';
-import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import type { FlowAccess } from '../flows/FlowContext';
 
 const req = createRequire(__filename); req.extensions['.css'] = (m) => { m.exports = {}; };
 (globalThis as { React?: typeof React }).React = React;
-const { OverduePanel } = req('./OverduePanel') as typeof import('./OverduePanel');
-const { FlowDelaySheet, v14DelayOps, v14Milestones } = req('../flows/FlowDelaySheet') as typeof import('../flows/FlowDelaySheet');
+const { OverduePanel, delayDone } = req('./OverduePanel') as typeof import('./OverduePanel');
+const { FlowDelaySheet, delayV14, v14DelayOps, v14Milestones } = req('../flows/FlowDelaySheet') as typeof import('../flows/FlowDelaySheet');
 const { FlowContext } = req('../flows/FlowContext') as typeof import('../flows/FlowContext');
-const { PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+const { PreviewContext, SNACK_EVENT } = req('../today/preview-context') as typeof import('../today/preview-context');
+type Snack = import('../today/preview-context').Snack;
+/** The notices sent while `run` goes (a window stand-in: snack() dispatches on window). */
+async function snacks(run: () => Promise<void>): Promise<Snack[]> {
+  const g = globalThis as { window?: unknown }, was = g.window, seen: Snack[] = [], target = new EventTarget();
+  target.addEventListener(SNACK_EVENT, (e) => seen.push((e as CustomEvent<Snack>).detail));
+  g.window = target;
+  try { await run(); } finally { g.window = was; }
+  return seen;
+}
 const TODAY = '2026-12-09';
 
 const folder: TuFolder = { id: 'f-move', parent_id: null, title: 'E261 이사 준비', sort_key: 'f', groups: {}, ext: {}, delete_batch: null, color: null,
@@ -87,7 +95,7 @@ test('E261 시트: 이정표만 옮기는 명령이고, 미리보기는 따라�
   assert.equal(shifted, 0);
 });
 
-test('E261 저장: 이정표 이동 한 명령에 단계가 같이 옮겨지고 서버에 그대로 가며, 되돌리기 한 번에 둘 다 돌아온다', async () => {
+test('E261 저장 + next16b FIX 1: 이정표 이동 한 명령에 단계가 같이 옮겨지고, 성공하면 시트와 밀린 일 화면이 닫히고 되돌리기 알림이 뜨며, 되돌리기 한 번에 둘 다 돌아온다', async () => {
   const owner = 'synthetic-e261';
   const now = Date.UTC(2026, 11, 9, 3);
   const open: TuOpenValue = { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
@@ -105,19 +113,45 @@ test('E261 저장: 이정표 이동 한 명령에 단계가 같이 옮겨지고 
       value: { own_values: own } }) as unknown as TuOp;
     await store.commitOps([extra(m, { milestone: true }), extra(p, { base: { id: m, gap: { months: 0, days: -5 } } })]);
     const item = { ...imp, folderId: f, items: [{ id: m, kind: 'task', stepId: '#default', createdSeq: 1 }, { id: p, kind: 'task', stepId: 's1', createdSeq: 1 }] } as FlowImport;
-    const ops = v14DelayOps(v14Milestones(item, store.getTasks()), 4, TODAY, now), target = { firstOpId: ops[0].opId };
-    await store.commitOps(checkCommand(ops));
+    // As the sheet sends it: saved → onDone → delayDone (OverduePanel) closes the sheet and the 밀린 일 screen, then the notice.
+    const closed: string[] = [];
+    let target: { firstOpId: string } | undefined;
+    const notices = await snacks(async () => {
+      const undo = await delayV14(store, v14Milestones(item, store.getTasks()), 4, TODAY);
+      assert.notEqual(undo, null, 'saved');
+      target = undo ?? undefined;
+      delayDone('‘E261 이사 준비’를 4일 미뤘어요.', target, { sheet: () => closed.push('sheet'), screen: { onClose: () => closed.push('screen') } });
+    });
+    assert.deepEqual(closed, ['sheet', 'screen'], 'the 밀린 일 screen closes, so the notice shows over 오늘 (its layer stays under sheets)');
+    assert.ok(target, 'there is a command to undo');
+    assert.equal(notices.length, 1);
+    assert.deepEqual(notices[0].undo, target, 'the notice carries 되돌리기 for that command');
     assert.equal(store.getTask(m)!.do_date, '2026-12-14');
     assert.equal(store.getTask(p)!.do_date, '2026-12-09', 'the step counted from the 이정표 moved in the same command');
     assert.ok(store.getTask(p)!.own_values && (store.getTask(p)!.own_values as { base?: unknown }).base, 'and it still counts from it');
     await store.flush();
     const rows = server.inspectMigration(owner).rows.tasks;
     assert.deepEqual([m, p].map(id => rows.find(t => t.id === id)!.do_date), ['2026-12-14', '2026-12-09'], 'the server took it');
-    assert.ok(store.canUndoCommand(target));
-    await store.undo(target);
+    assert.ok(store.canUndoCommand(target!));
+    await store.undo(target!);
     assert.deepEqual([m, p].map(id => store.getTask(id)!.do_date), ['2026-12-10', '2026-12-05'], 'one 되돌리기 brings both back');
     await store.flush();
     const back = server.inspectMigration(owner).rows.tasks;
     assert.deepEqual([m, p].map(id => back.find(t => t.id === id)!.do_date), ['2026-12-10', '2026-12-05']);
   } finally { store.close(); }
+});
+
+test('next16b FIX 1: 저장에 실패하면 밀린 일 화면을 닫지 않는다 (시트가 오류를 말한다)', async () => {
+  const failing = { ...standIn([ms, pack]), commitOps: async () => { throw new RangeError('linked-too-many'); } } as unknown as TuStore;
+  const closed: string[] = [];
+  const notices = await snacks(async () => {
+    const undo = await delayV14(failing, v14Milestones(imp, [ms, pack]), 4, TODAY);
+    assert.equal(undo, null);
+    if (undo !== null) delayDone('x', undo, { sheet: () => closed.push('sheet'), screen: { onClose: () => closed.push('screen') } });
+  });
+  assert.deepEqual(closed, []);
+  assert.deepEqual(notices, []);
+  // The sheet calls onDone only when something was saved.
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../flows/FlowDelaySheet.tsx'), 'utf8') as string;
+  assert.match(src, /if \(undo === null\) setError\('미루지 못했어요\. 잠시 뒤 다시 해 주세요\.'\);\s*else onDone\(message, undo\);/);
 });
