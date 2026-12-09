@@ -101,7 +101,8 @@ test('DayBlock은 doTime을 일 단위 쓰기 줄의 초기 place로 전달하�
         React.createElement(DayBlock, { ...baseProps, doTime: TIME })),
     );
     assert.match(withTimePreview, /data-tu-blank="true"/);
-    assert.match(withTimePreview, />11:54<\/button>/);
+    // 핵심 줄 A: on preview the time is the [언제] pill at the right end of the blank line.
+    assert.match(withTimePreview, /data-tone="plain"[^>]*>11:54</);
 
     const withoutTime = renderToStaticMarkup(React.createElement(DayBlock, { ...baseProps, doTime: null }));
     assert.doesNotMatch(withoutTime, />11:54<\/button>/);

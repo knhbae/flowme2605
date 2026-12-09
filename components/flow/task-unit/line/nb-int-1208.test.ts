@@ -41,7 +41,7 @@ const actionsFor = (t: TuTask) => ({
 const line = (store: TuStore, t: TuTask) => renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
   React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) }))).replace(/<!-- -->/g, '');
 
-test('하위 줄: ③ 시간 조각 + ② 작은 % 한 줄 (화 19:00 · 수 19:00 · 40%)', () => {
+test('하위 줄: ③ 시간 조각은 [언제] 알약, ② 작은 %는 제목 위 (핵심 줄 A)', () => {
   const today = localToday(), tomorrow = addDays(today, 1);
   const parent = mkTask('task-parent', { title: '초안' });
   const sub = mkTask('task-sub', { parent_id: parent.id, title: '자료 모으기', percent: 40 });
@@ -49,14 +49,16 @@ test('하위 줄: ③ 시간 조각 + ② 작은 % 한 줄 (화 19:00 · 수 19:
   const pieces = slotPiecesText(sub, blocks, today);
   assert.ok(pieces && pieces.includes(' · '), String(pieces));
   const html = line(storeOf([parent, sub], blocks), sub);
-  assert.ok(html.includes('<span data-v4-sub-slots="">' + pieces + '</span><span data-v4-line-pct=""> · 40%</span>'), html);
-  // 칸이 없으면 %만, 앞에 점 없이.
+  // 핵심 줄 A (12/9): the time pieces are the [언제] pill at the right end; the small % stays above the title, without a dot.
+  assert.ok(html.includes('data-tone="plain" aria-label="언제 ' + pieces + '">' + pieces + '</button>'), html);
+  assert.ok(html.includes('<span data-v4-line-pct="">40%</span>') && html.indexOf('data-v4-line-pct') < html.indexOf('data-row-when'), html);
+  // 칸이 없으면 %만, 알약은 흐린 '달력 +' (언제 정하기).
   const bare = line(storeOf([parent, sub], []), sub);
-  assert.ok(!bare.includes('data-v4-sub-slots') && bare.includes('<span data-v4-line-pct="">40%</span>'), bare);
+  assert.ok(bare.includes('data-tone="empty"') && bare.includes('<span data-v4-line-pct="">40%</span>'), bare);
   // 목표가 있으면 작은 % 대신 고리 (②), 칸 글씨는 그대로 (③).
   const goal = mkTask('task-sub', { parent_id: parent.id, percent: 40, own_values: { goal: { target: 100, unit: '%' } } });
   const ringed = line(storeOf([parent, goal], blocks), goal);
-  assert.ok(ringed.includes('data-v4-sub-slots') && !ringed.includes('data-v4-line-pct'), ringed);
+  assert.ok(ringed.includes('>' + pieces + '</button>') && !ringed.includes('data-v4-line-pct'), ringed);
 });
 
 test('시간표 끝내기 (ttFinish): 하위도 끝내기 막대 — fix1 P1-6: 남은 칸을 비워도 막대 (그 문구는 알림에 남김)', () => {

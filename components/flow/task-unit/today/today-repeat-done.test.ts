@@ -307,14 +307,14 @@ test('1. 오늘 반복이 자기 폴더 아래 인라인(↻)으로 표시되고
   const compactHtml = renderToStaticMarkup(React.createElement(RepeatRowV4, {
     store: repStore, repeat: repeats[0], day: TODAY, today: TODAY, compactMark: true,
   }));
-  assert.ok(compactHtml.includes('data-v4-repeat-mark=""') && compactHtml.includes('↻'));
+  assert.ok(compactHtml.includes('data-v4-repeat-mark=""') && compactHtml.includes('aria-label="반복'));
   assert.ok(!compactHtml.includes('data-v4-repeat-badge'));
 
   const html = renderTodayBlock({ tasks, folders: [work, health], repeats });
 
   // Today inline repeats use compact ↻ mark (data-v4-repeat-mark), not the old "반복 N" fold row
   assert.ok(html.includes('data-v4-repeat-mark=""'));
-  assert.ok(html.includes('↻'));
+  assert.ok(html.includes('aria-label="반복'));
   assert.ok(!html.includes('data-v4-repeat-fold'));
 
   // Repeat-only folder ("건강") is also rendered in folder order after "업무"

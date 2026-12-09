@@ -349,8 +349,9 @@ test('머리 3단계 v2: 다가오는 일의 날은 폴더 머리 없이 줄마�
   assert.ok(html.includes('data-v4-folder-flat="f-fm"'));
   const tags = html.match(/<span data-v4-folder-tag="">[^]*?<\/span>/g) ?? [];
   assert.equal(tags.length, 2, 'both FM rows name their folder; the unfiled row has none');
-  assert.match(html, /10:00[^<]*<\/button><span data-v4-folder-tag=""> · (<!-- -->)?FM<\/span>/, "'10:00 · FM' beside the time");
-  assert.ok(tags.some(t => /^<span data-v4-folder-tag="">(<!-- -->)?FM<\/span>$/.test(t)), "an untimed row reads 'FM' alone");
+  // 핵심 줄 A: the time moved to the [언제] pill at the right end, so every row's folder tag reads 'FM' alone.
+  assert.ok(tags.every(t => /^<span data-v4-folder-tag="">(<!-- -->)?FM<\/span>$/.test(t)), "each row reads 'FM' alone");
+  assert.match(html, /data-tone="plain"[^>]*>10:00</, 'the time is in the pill');
   assert.ok(html.includes('FM 발표') && html.includes('FM 자료 모으기') && html.includes('장보기'));
 });
 

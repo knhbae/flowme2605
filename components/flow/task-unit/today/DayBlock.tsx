@@ -6,7 +6,7 @@ import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { originalWhen } from '../flows/run-model';
 import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
 // G-02: from subtask-own (first load), so subtask-date.ts and the screens' helpers stay in the lazy parts.
-import { otherDaySubtasksLabel, ownDatedSubtasks, subRowWhenLabel, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { otherDaySubtasksLabel, ownDatedSubtasks, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -232,7 +232,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const onToday=unit==='day' && date===today;
     const placedTail=preview && task && !task.parent_id && onToday ? periodTail(task.do_unit,today) : null;
     const pastTail=preview && task && !task.parent_id && unit!=='day' && unit!=='none' ? pastBlockTail(task,store.getTimeBlocks?.()??[],today) : null;
-    const subWhen=preview && task?.parent_id ? subRowWhenLabel(task,today,onToday) : null;
+    // 핵심 줄 A (12/9): a subtask's own day and time are its [언제] pill now (TuLine RowWhen), not a meta line.
     // Rule A (12/4): parent row meta for own-dated subtasks folded onto other days ('하위 0/3 · 다른 날 2').
     const otherMeta=preview && task && !task.parent_id ? rootMetaById.get(id) : undefined;
     const otherDayLabel=otherMeta ? otherDaySubtasksLabel(otherMeta.subtaskCount, otherMeta.otherDaySubtasks) : null;
@@ -240,10 +240,9 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const flatParent=flat && task?.parent_id ? store.getTask(task.parent_id) : undefined;
     const subParentLabel=flatParent && !flatParent.deleted_at ? subtaskTail(flatParent.title) : null;
     const doneNote=task?.status==='done' ? resolvedDoneNoteLine(store,'task',id,task.done_on) : null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen && !otherDayLabel && !subParentLabel && !doneNote) return null;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !otherDayLabel && !subParentLabel && !doneNote) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
       {doneNote && <span className={d4.doneNote} data-v4-done-note={id}>{doneNote}</span>}
-      {subWhen && <span data-v4-sub-when="">{subWhen}</span>}
       {subParentLabel && (openTaskDetail && flatParent
         ? <button type="button" className={d4.periodTag} data-v4-sub-parent={flatParent.id} onClick={() => openTaskDetail(flatParent.id)}>{subParentLabel} ›</button>
         : <span className={d4.periodTag} data-v4-sub-parent={flatParent?.id ?? ''}>{subParentLabel}</span>)}

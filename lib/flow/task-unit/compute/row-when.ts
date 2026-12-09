@@ -1,0 +1,64 @@
+// 핵심 줄 A (12/9 사용자 승인, 시안 ux-eval/core-row v3.3): what a row's [언제] 알약 at the right end says.
+// One rule for every list: the pill holds only the time, or the date when the list does not already say it. Repeat and
+// alarm are separate icons beside it (not in it). A row with nothing to say shows a faint '달력 +' that opens 언제.
+// Pure, and small: the line on the first load (line/TuLine) reads it.
+import { addDays, daysBetween, isTuDate, startOfWeek } from './dates';
+import { DUE_SOON_DAYS } from './overdue';
+
+export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty';
+export type RowWhenView = { label: string; tone: RowWhenTone; aria: string };
+type Row = { do_unit: string; do_date: string | null; do_time: string | null; due_date?: string | null; status: string };
+/** The list the row sits in: its unit and date (a day block, a period block); null date for folder or undated lists. */
+export type RowWhenList = { unit?: string | null; date?: string | null };
+
+const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+/** '오늘', '내일', or '12/18'. */
+export function rowDayWord(day: string, today: string): string {
+  return day === today ? '오늘' : day === addDays(today, 1) ? '내일' : slash(day);
+}
+function periodWord(unit: string, date: string, today: string): string | null {
+  if (unit === 'week') { const w = startOfWeek(today); return date === w ? '이번 주' : date === addDays(w, 7) ? '다음 주' : slash(date) + ' 주'; }
+  if (unit === 'month') return Number(date.slice(5, 7)) + '월';
+  if (unit === 'year') return date.slice(0, 4) + '년';
+  return null;
+}
+/**
+ * `time`: the row's time as the list already shows it (formatTaskListTimeLabel or the 하위 할 일's time pieces), null if none.
+ * A row on the list's own day (or period) shows that time only; elsewhere the day word goes before it.
+ */
+export function rowWhen(row: Row, list: RowWhenList | null, time: string | null, today: string): RowWhenView | null {
+  const open = row.status === 'open';
+  let label: string | null = time;
+  if (row.do_date && row.do_unit !== 'none') {
+    const listUnit = list?.unit || 'day';
+    // No list given (a lone line): the row's own day is taken as the list's, as the time-only label was before.
+    const same = !list || (!!list.date && list.date === row.do_date && listUnit === row.do_unit);
+    // Elsewhere a day row reads '12/18 15:00' (its own time); a period row its block today ('오늘 20:00') or the period.
+    if (!same) label = row.do_unit === 'day' ? rowDayWord(row.do_date, today) + (row.do_time ? ' ' + row.do_time.slice(0, 5) : '')
+      : time ?? periodWord(row.do_unit, row.do_date, today);
+  }
+  const due = open && isTuDate(row.due_date) ? row.due_date : null;
+  if (due) {
+    const late = due < today, left = Math.round(daysBetween(today, due));
+    const aria = '마감 ' + slash(due) + (late ? ' · ' + -left + '일 지남' : left === 0 ? ' · 오늘' : ' · ' + left + '일 남음');
+    // A due date shows in the pill when nothing else does, or with the time (one pill, never two).
+    if (!label) return { label: '~' + slash(due), tone: 'due', aria };
+    if (late || left <= DUE_SOON_DAYS) return { label: label + ' ~' + slash(due), tone: 'due', aria: label + ', ' + aria };
+  }
+  if (label) return { label, tone: 'plain', aria: '언제 ' + label };
+  return open ? { label: '', tone: 'empty', aria: '언제 정하기' } : null;
+}
+
+export type RowIcon = 'repeat' | 'alarm' | 'alarm-off';
+/** 핵심 줄 A: 알림 icons on rows. One switch for every row kind (today, folder, repeat). */
+export const ROW_ALARM_ICON = true;
+/** 12/9 총괄 rule: only an exception gets an icon, so a timed row that rings as usual stays quiet.
+ * - account 시각 알림 off: nothing (matches what really rings).
+ * - a timed open row muted on its own (notify_off): '알림 끔' (bell with a slash).
+ * - an alarm set on the row itself (minutes ahead, a chosen moment, a date-only row): '알림' — no such field is stored
+ *   yet (rows only carry notify_off), so `custom` is always false today. */
+export function rowAlarmIcon(o: { open: boolean; timed: boolean; muted: boolean; accountOn: boolean; custom?: boolean }): RowIcon | null {
+  if (!ROW_ALARM_ICON || !o.accountOn || !o.open) return null;
+  if (o.timed && o.muted) return 'alarm-off';
+  return o.custom && !o.muted ? 'alarm' : null;
+}

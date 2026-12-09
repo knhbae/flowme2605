@@ -43,6 +43,7 @@ import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
 import v4css from '../today/TuTodayV4.module.css';
 import s from './RepeatEdit.module.css';
+import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
@@ -431,6 +432,10 @@ export function RepeatRowV4({
   const menuFolder = liveRepeat.folder_id ? store.getFolders().find(f => f.id === liveRepeat.folder_id && !f.deleted_at)?.title ?? null : null;
 
   const isSkipped = view.status === 'skipped';
+  // 핵심 줄 A: 반복 always, then the 알림 exception (rowAlarmIcon): a timed round of a muted repeat shows the bell with a slash.
+  const repeatAlarm = rowAlarmIcon({ open: view.status === 'open', timed: !!view.time, muted: !!liveRepeat.notify_off,
+    accountOn: (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false });
+  const repeatIcons: RowIcon[] = repeatAlarm ? ['repeat', repeatAlarm] : ['repeat'];
   const status = view.status === 'missed'
     ? '하지 않음'
     : !isSkipped && !goalRow && view.percent && view.percent < 100
@@ -600,30 +605,11 @@ export function RepeatRowV4({
         }
       }}
     >
-      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '') + (view.time ? ' ' + s.rowTimed : '')}>
+      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '')}>
         {goalRow
           ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={liveRepeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled} /></Suspense>
           : mark}
-        <div className={s.titleCol + (view.time ? ' ' + s.titleColTimed : '')} data-v4-title-col="">
-          {view.time && (
-            <div className={s.timeAbove} data-v4-time-above="">
-              <button
-                type="button"
-                className={s.timeBtn}
-                disabled={disabled}
-                aria-label="시간 바꾸기"
-                onClick={() => {
-                  timeBaseRef.current = seenSeq(occurrence);
-                  timeRepeatBaseRef.current = series.seq;
-                  titleRef.current?.focus({ preventScroll: true });
-                  setEditingLine(true);
-                  setBoardPanel('time');
-                }}
-              >
-                {view.time.slice(0, 5)}
-              </button>
-            </div>
-          )}
+        <div className={s.titleCol} data-v4-title-col="">
           <textarea
             ref={titleRef}
             rows={1}
@@ -722,16 +708,26 @@ export function RepeatRowV4({
             </div>
           )}
         </div>
-        <span className={s.badges}>
-          {compactMark
-            ? <>
-              <span className={s.repMark} data-v4-repeat-mark="" title="반복" aria-label="반복">↻</span>
-              {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
-            </>
-            : <span className={s.repBadge} data-v4-repeat-badge="">반복</span>}
-          {diff.hasAny && <span className={s.onceBadge} data-v4-once-tag="">{ONCE_TAG}</span>}
+        {/* 핵심 줄 A (12/9): 반복 (and 알림) as grey line icons left of the [언제] pill; the pill holds the time only and opens
+            시간 (this round). 이번만 is the pill's amber face, not a chip; the status words stay before it. */}
+        <span className={s.badges} data-v4-repeat-mark="" data-v4-once-tag={diff.hasAny ? '' : undefined}>
+          {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
           {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
           {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
+          <RowWhen
+            view={view.time
+              ? { label: view.time.slice(0, 5), tone: diff.hasAny ? 'once' : 'plain', aria: (diff.hasAny ? ONCE_TAG + ' ' : '') + '시간 ' + view.time.slice(0, 5) }
+              : view.unit === 'day' && view.status === 'open' ? { label: '', tone: diff.hasAny ? 'once' : 'empty', aria: '시간 정하기' } : null}
+            icons={repeatIcons}
+            disabled={disabled}
+            onOpen={view.unit === 'day' ? () => {
+              timeBaseRef.current = seenSeq(occurrence);
+              timeRepeatBaseRef.current = series.seq;
+              titleRef.current?.focus({ preventScroll: true });
+              setEditingLine(true);
+              setBoardPanel('time');
+            } : undefined}
+          />
         </span>
         <button
           type="button"

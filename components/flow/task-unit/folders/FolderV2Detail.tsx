@@ -25,6 +25,8 @@ import { openSaveStatus } from '../today/preview-context';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import {
@@ -1399,16 +1401,28 @@ export function FolderV2Detail({
     );
   }
 
-  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
+  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; date?: string | null; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
     // A task being written in the top line or the line under a row shows there, not as a row as well.
     if (task.id === write.id || below?.box.includes(task.id)) return null;
     const isFresh = freshMovedIds.has(task.id);
     const isDone = task.status === 'done', flag = milestoneFlag(task);
     const memoOpen = expandedPastMemos.has(task.id);
+    // 핵심 줄 A (12/9): an open row's day (and its own time) is the [언제] pill at the right end; no day: a faint '달력 +'.
+    // Both open 자세히, where 언제 is. Rows waiting for a date and the done list keep their words.
+    const openDetail = onOpenTask ?? taskActions?.openDetail;
+    const whenView = !isDone && !flag && !opts.waiting && opts.date !== undefined
+      ? rowWhen({ do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
+        due_date: opts.dueLabel ? null : task.due_date, status: task.status }, { unit: 'none', date: null }, null, today) : null;
+    // 알림 icon only for an exception (rowAlarmIcon): a timed row muted on its own shows the bell with a slash.
+    const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
+    const alarmMark = whenView ? rowAlarmIcon({ open: task.status === 'open', muted: task.notify_off, accountOn: timedOn,
+      timed: !!opts.date && opts.date === task.do_date && task.do_unit === 'day' && !!task.do_time }) : null;
+    const rowIcons: RowIcon[] = alarmMark ? [alarmMark] : [];
+    const dateText = whenView ? null : opts.dateLabel;
     return (
       <Fragment key={task.id}>
       <div
-        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '')}
+        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '') + (whenView ? ' ' + s.rowHasWhen : '')}
         data-v14-task={task.id}
       >
         <button
@@ -1428,16 +1442,16 @@ export function FolderV2Detail({
           onClick={() => (onOpenTask ?? taskActions?.openDetail)?.(task.id)}
         >
           <div className={s.rowTitle}>{task.title}</div>
-          {(opts.dateLabel || opts.waiting || opts.sectionLabel || opts.gapLabel || opts.dueLabel) && (
+          {(dateText || (opts.late && whenView) || opts.waiting || opts.sectionLabel || opts.gapLabel || opts.dueLabel) && (
             <div className={s.rowMeta}>
               {opts.waiting ? (
                 <span>날짜 기다림</span>
-              ) : opts.dateLabel ? (
+              ) : dateText ? (
                 <span className={opts.late ? s.lateTxt : isFresh ? s.to : undefined}>
-                  {opts.dateLabel}
+                  {dateText}
                   {opts.late ? ' · 지난 날짜' : ''}
                 </span>
-              ) : null}
+              ) : opts.late ? <span className={s.lateTxt}>지난 날짜</span> : null}
               {opts.dueLabel && <span>{opts.dueLabel}</span>}
               {opts.sectionLabel && <span>· {opts.sectionLabel}</span>}
               {opts.gapLabel && (
@@ -1449,6 +1463,7 @@ export function FolderV2Detail({
             </div>
           )}
         </button>
+        {whenView && <span className={s.rowWhenEnd}><RowWhen view={whenView} icons={rowIcons} disabled={!openDetail} onOpen={openDetail ? () => openDetail(task.id) : undefined} /></span>}
         {opts.doneNote && (
           <PastDoneMemo
             taskId={task.id}
@@ -1608,6 +1623,7 @@ export function FolderV2Detail({
                       const late = !!effDate && isTuDate(effDate) && effDate < today && (!t.due_date || t.due_date < today);
                       return renderTaskRow(t, {
                         dateLabel: effDate ? (effDate === today ? '오늘' : formatV14Day(effDate)) : undefined,
+                        date: effDate ?? null,
                         waiting: res.waiting,
                         late,
                         gapLabel,
@@ -1678,6 +1694,7 @@ export function FolderV2Detail({
                 const effDate = res.linked ? res.date : t.do_date;
                 return renderTaskRow(t, {
                   dateLabel: effDate ? (effDate === today ? '오늘' : formatV14Day(effDate)) : undefined,
+                  date: effDate ?? null,
                   waiting: res.waiting,
                   gapLabel,
                 });
@@ -1764,6 +1781,7 @@ export function FolderV2Detail({
                 }
                 return renderTaskRow(item.task, {
                   dateLabel: item.date ? (item.date === today ? '오늘' : formatV14Day(item.date)) : undefined,
+                  date: item.waiting ? undefined : item.date ?? null,
                   waiting: item.waiting,
                   late: item.late,
                   sectionLabel: item.sectionLabel,

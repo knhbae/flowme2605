@@ -234,10 +234,11 @@ test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on p
       React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) })),
   );
 
-  // Preview account
-  assert.ok(renderLine(tasks[0], true).includes('>09:00\u201310:00</button>'));
-  assert.ok(renderLine(tasks[1], true).includes('>12:30</button>'));
-  assert.ok(renderLine(tasks[2], true).includes('>20:00\u201320:40</button>'));
+  // Preview account (\ud575\uc2ec \uc904 A: the label is the [\uc5b8\uc81c] pill at the right end)
+  const pill = (html: string, label: string) => html.includes('data-tone="plain"') && html.includes('>' + label + '</');
+  assert.ok(pill(renderLine(tasks[0], true), '09:00\u201310:00'));
+  assert.ok(pill(renderLine(tasks[1], true), '12:30'));
+  assert.ok(pill(renderLine(tasks[2], true), '20:00\u201320:40'));
 
   // Non-preview account: strictly unchanged "HH:MM"
   assert.ok(renderLine(tasks[0], false).includes('>09:00</button>'));
