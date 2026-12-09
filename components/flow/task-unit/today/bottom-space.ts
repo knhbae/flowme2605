@@ -119,7 +119,8 @@ export function holdListRoom(host: HTMLElement, px: number) {
     if (!roomHost || roomHost.hasAttribute('data-v4-fab-lifted')) return;
     const t = e.target;
     const box = t instanceof Element ? t : document.scrollingElement;
-    if (!box || (box !== document.scrollingElement && !box.hasAttribute('data-tu-scroll'))) return;
+    // The page, or a list that scrolls inside the workspace (a day screen scrolls its own box); never a sheet.
+    if (!box || (box !== document.scrollingElement && (!roomHost.contains(box) || box.closest('[role="dialog"]')))) return;
     if (listRoomFree(box) < roomPx) return;
     roomHost.style.removeProperty('--v4-list-room');
     roomHost = null; roomPx = 0;
