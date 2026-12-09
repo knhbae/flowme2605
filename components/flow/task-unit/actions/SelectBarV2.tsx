@@ -6,7 +6,8 @@
 // 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 ("N개를 폴더로 옮기기 · 날짜는 그대로예요"), imported Flow folders left
 // out as before; a folder made there takes the chosen lines at once.
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { subEventRoots, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
+import { transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
+import { freezeDeleteAsk, sameSelection, type DeleteAsk } from '../../../../lib/flow/task-unit/actions/delete-ask';
 import {
   DELETE_SUB, deleteChosenOps, doneChosenOps, folderChosenOps, selectBar, selectSnackText,
 } from '../../../../lib/flow/task-unit/actions/move-v2-select';
@@ -29,7 +30,8 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
 }) {
   const [step, setStep] = useState<'bar' | 'folder' | 'sub'>('bar');
   // 일정 줄 (Codex 3차 FIX 3, 원칙 C): 지우기 with 일정 under the chosen ones asks like one line's 지우기 (how many kept).
-  const [eventAsk, setEventAsk] = useState<number | null>(null);
+  // Codex 5차 FIX 2: the selection at the [지우기] press, frozen; the 지우기 창 reads only this.
+  const [eventAsk, setEventAsk] = useState<DeleteAsk | null>(null);
   // Codex 4차 FIX 5 (G-02): the sheet and its keep command load when first asked for.
   const [eventKit, setEventKit] = useState<typeof import('./EventDeleteSheet') | null>(null);
   const [error, setError] = useState('');
@@ -58,6 +60,9 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
   }
 
   const liveIds = () => ids.filter(id => { const r = store.getTask(id); return !!r && !r.deleted_at; });
+  // The selection as of the latest draw, for a 창 that finishes loading after the press.
+  const liveNow = useRef(liveIds);
+  liveNow.current = liveIds;
   const allTop = ids.every(id => !store.getTask(id)?.parent_id);
   const n = bar.count;
 
@@ -85,15 +90,16 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
             onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
         </>}
       <button type="button" className={s.del} data-v2-act="delete" disabled={!bar.enabled.delete || store.readOnly}
-        onClick={() => { const kept = subEventRoots(store.getTasks(), liveIds()).length;
-          if (kept) void import('./EventDeleteSheet').then(m => { setEventKit(m); setEventAsk(kept); }, () => setError('저장하지 못했어요. 다시 해 주세요.')); else void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }}><span aria-hidden="true">✕</span>지우기</button>
+        onClick={() => { const ask = freezeDeleteAsk(store.getTasks(), liveIds());
+          // Opened only if the selection is still the one pressed on (it may change while the 창 loads).
+          if (ask.events) void import('./EventDeleteSheet').then(m => { setEventKit(m); if (sameSelection(ask, liveNow.current())) setEventAsk(ask); }, () => setError('저장하지 못했어요. 다시 해 주세요.')); else void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>
       <span className={s.hint}>Shift 범위 · Ctrl(Cmd) 추가</span>
     </div>}
     {error && <p role="alert" className={s.error}>{error}</p>}
-    {eventAsk !== null && eventKit && <eventKit.EventDeleteSheet title={titles(liveIds())[0] ?? ''} count={liveIds().length} events={eventAsk} escape close={() => setEventAsk(null)}
-      keep={() => { setEventAsk(null); void commit(() => eventKit.deleteKeepingEvents(store, liveIds()), selectSnackText('delete', titles(liveIds())) + ' · 일정 ' + eventAsk + '개는 남겼어요', DELETE_SUB); }}
-      all={() => { setEventAsk(null); void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }} />}
+    {eventAsk && eventKit && <eventKit.EventDeleteSheet title={titles(eventAsk.ids)[0] ?? ''} count={eventAsk.ids.length} events={eventAsk.events} escape close={() => setEventAsk(null)}
+      keep={() => { const ask = eventAsk; setEventAsk(null); void commit(() => eventKit.deleteKeepingEvents(store, ask.ids), selectSnackText('delete', titles(ask.ids)) + ' · 일정 ' + ask.events + '개는 남겼어요', DELETE_SUB); }}
+      all={() => { const ask = eventAsk; setEventAsk(null); void commit(() => deleteChosenOps(store, ask.ids), selectSnackText('delete', titles(ask.ids)), DELETE_SUB); }} />}
     {step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}
     {confirm && <MoveConfirmSheet title={n + '개를 폴더로 옮기기'} preview={confirm.preview} go={confirm.go} close={() => setConfirm(null)} />}
     {step === 'folder' && <FolderFind folders={allFolders} tasks={tasks} title={n + '개를 폴더로 옮기기'} sub="날짜는 그대로예요." noSource allowNone={allTop}

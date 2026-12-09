@@ -4,6 +4,7 @@ import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } fro
 import { liveParentAndRoot, ownDatedSubtasks } from './subtask-own';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
 import { compareOrder } from '../model/sort-key';
+import { eventsOn } from './event-day';
 import type { TuFolder, TuTask, TuUnit } from '../model/types';
 
 export type PeriodUnit = 'week'|'month'|'year';
@@ -78,9 +79,9 @@ export function openTodayCount(calendar:{days:ReadonlyMap<string,readonly TuTask
 export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:string|null,withEvents=true) {
   const days=new Map<string,TuTask[]>(), due=new Set<string>();
   const addDay=(date:string,task:TuTask)=>{const list=days.get(date);if(list)list.push(task);else days.set(date,[task]);};
-  // 일정 줄 (Codex 4차 2–4): the V12 calendar asks for 할 일 only (withEvents false) and reads its 일정 from compute/event-day
-  // eventsOn, the one rule for them; the older month view keeps an 일정 on its first day as before.
-  const span=(task:TuTask)=>!withEvents && isEventRow(task);
+  // 일정 줄 (Codex 4차 2–4, 5차 1): 일정 are placed by eventsOn alone (every day of the span, below). The V12 calendar asks for
+  // 할 일 only (withEvents false) and reads eventsOn itself.
+  const span=(task:TuTask)=>isEventRow(task);
   for (const task of tasks) {
     if (task.deleted_at || task.parent_id || (folderId && task.folder_id!==folderId) || span(task)) continue;
     if (task.due_date && task.status==='open') due.add(task.due_date);
@@ -97,6 +98,7 @@ export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:stri
     if (s.task.due_date && s.task.status==='open') due.add(s.task.due_date);
     if (s.task.do_unit==='day' && s.task.do_date) addDay(s.task.do_date,s.task);
   }
+  if(withEvents)for(const [date,list] of eventsOn(tasks,'0000-01-01','9999-12-31',folderId))for(const task of list)addDay(date,task);
   const order=(task:TuTask)=>isLate(task,today)?0:task.status==='open'?1:2;
   for(const rows of days.values()) rows.sort((a,b)=>order(a)-order(b)||compareOrder(a,b));
   return {days,due};

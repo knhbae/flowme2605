@@ -289,3 +289,34 @@ test('4차 FIX 2 (source): the day head counts 할 일 only and says 일정 N개
   assert.match(actions, /import\('\.\/EventDeleteSheet'\)/);
   assert.doesNotMatch(actions, /deleteKeepingEvents[,}]/);
 });
+
+// Codex 5차 FIX 1 (재현): a 12/8~11 일정 in its own folder showed only on 12/8 in the PC folder's right calendar
+// (folder-screen monthGrid) and in the shared index (MonthCalendar). Both read eventsOn now: every day of the span.
+test('5차 FIX 1 재현: the folder month calendar and the shared index put a 12/8~11 일정 on each of its days', async () => {
+  const { monthGrid } = await import('../compute/folder-screen');
+  const { calendarIndex } = await import('../compute/workspace');
+  const trip = ev({ id: 'trip', folder_id: 'f-trip', do_date: '2026-12-08' }, '2026-12-11');
+  const cells = monthGrid('2026-12', [trip]).filter(c => c.tasks.some(t => t.id === 'trip')).map(c => c.date);
+  assert.deepEqual(cells, ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+  const index = calendarIndex([trip], '2026-12-08', 'f-trip');
+  assert.deepEqual([...index.days.keys()].sort(), ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+  assert.equal(calendarIndex([trip], '2026-12-08', 'f-other').days.size, 0);
+  assert.equal(calendarIndex([trip], '2026-12-08', 'f-trip', false).days.size, 0, 'V12 reads eventsOn itself');
+});
+
+// Codex 5차 FIX 2 (재현): 2 chosen with 2 일정 under them, [지우기] pressed, the 창 still loading; a third task with 1 일정
+// joins the selection. The 창 showed '3개 지우기' with '일정 2개'. The press's selection is frozen, and the 창 does not open.
+test('5차 FIX 2 재현: the 지우기 창 reads the selection frozen at the press, and skips opening once it changed', async () => {
+  const { freezeDeleteAsk, sameSelection } = await import('../actions/delete-ask');
+  const a = row({ id: 'a' }), b = row({ id: 'b' }), c = row({ id: 'c' });
+  const tasks = [a, b, c, ev({ id: 'ea', parent_id: 'a' }), ev({ id: 'eb', parent_id: 'b' }), ev({ id: 'ec', parent_id: 'c' })];
+  const ask = freezeDeleteAsk(tasks, ['a', 'b']);
+  assert.deepEqual(ask, { ids: ['a', 'b'], events: 2 });
+  assert.equal(sameSelection(ask, ['a', 'b', 'c']), false, 'changed while loading: not opened');
+  assert.equal(sameSelection(ask, ['a', 'b']), true);
+  const bar = readFileSync(new URL('../../../../components/flow/task-unit/actions/SelectBarV2.tsx', import.meta.url), 'utf8');
+  assert.match(bar, /if \(sameSelection\(ask, liveNow\.current\(\)\)\) setEventAsk\(ask\)/);
+  assert.match(bar, /count=\{eventAsk\.ids\.length\} events=\{eventAsk\.events\}/);
+  assert.match(bar, /deleteKeepingEvents\(store, ask\.ids\)/);
+  assert.match(bar, /deleteChosenOps\(store, ask\.ids\)/);
+});
