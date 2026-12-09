@@ -12,7 +12,9 @@ import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-ba
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { ttDayMoveKind, ttDetachOnce, ttMoveDay, ttSetTime } from './timetable-actions';
-import { ttDayAria, ttDayChips, ttDayPickable, ttDotDay, ttMonthTitle, ttMonthWeeks, ttMovedText } from './tt-day-move';
+import { TT_PROGRESS_STEPS, ttDayAria, ttDayChips, ttDayPickable, ttDotDay, ttMonthTitle, ttMonthWeeks, ttMovedText, ttOnceText, ttOnceTwice,
+  ttProgressSavedText, ttRepeatProgressOp } from './tt-day-move';
+import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const TODAY = '2026-12-09', THU = '2026-12-10', NEXT_THU = '2026-12-17';
 
@@ -44,6 +46,20 @@ test('the notice says the day and the time, with 으로/로 read from the time',
   assert.equal(ttMovedText(NEXT_THU, 14 * 60), '12월 17일 (목) 14:00으로 옮겼어요');
   assert.equal(ttMovedText(THU, 10 * 60 + 5), '12월 10일 (목) 10:05로 옮겼어요', '오 has no batchim');
   assert.equal(ttMovedText('2027-01-01', 9 * 60 + 30), '1월 1일 (금) 09:30으로 옮겼어요');
+});
+
+test('반복 이번만 확인 문장 (v1.1): the day, the time with 으로/로, and when it is back', () => {
+  assert.equal(ttOnceText(THU, 10 * 60, { freq: 'weekly' }, TODAY), '12월 10일 (목) 10:00으로 이번만 옮겨요. 다음 주부터는 원래대로 수요일이에요.',
+    'the mockup sentence (a Wednesday weekly repeat)');
+  assert.equal(ttOnceText(THU, 10 * 60 + 20, { freq: 'daily' }, TODAY), '12월 10일 (목) 10:20으로 이번만 옮겨요. 다음 회차부터는 원래대로예요.');
+  assert.equal(ttOnceText(THU, 9 * 60 + 5, { freq: 'weekly', interval: 2 }, TODAY), '12월 10일 (목) 09:05로 이번만 옮겨요. 다음 회차부터는 원래대로예요.',
+    'every other week: not "다음 주"');
+  const daily = { rule: { freq: 'daily' as const }, start_date: TODAY, ends: { kind: 'none' as const }, stopped_on: null, deleted_at: null };
+  assert.equal(ttOnceTwice(daily, THU), true, 'a daily repeat is on that day too');
+  assert.equal(ttOnceTwice({ ...daily, rule: { freq: 'weekly', weekdays: [3] } }, THU), false, 'a Wednesday repeat is not on Thursday');
+  assert.equal(ttOnceTwice({ ...daily, ends: { kind: 'until', date: TODAY } }, THU), false, 'it has ended by then');
+  assert.deepEqual([...TT_PROGRESS_STEPS], [0, 20, 40, 60, 80, 100]);
+  assert.equal(ttProgressSavedText(60), '진행률 60%를 저장했어요');
 });
 
 // ---- the move on a real store, then closed and opened again ----
@@ -168,5 +184,39 @@ test('반복 이번만: the occurrence becomes a task on that day at its time, k
     const made = s.getTasks().find(t => !t.deleted_at && t.title === '영양제 먹기');
     assert.deepEqual([made?.do_date, hm(made?.do_time)], [THU, '07:00']);
     assert.ok(!timed(s, TODAY).some(t => t.kind === 'repeat' && t.repeat.id === rid), "today's occurrence left");
+  } finally { s.close(); }
+});
+
+test('반복 블록의 기록하기: 20% then 60% saved on a real store, kept after opening again, 되돌리기 brings 20% back; 100% ends that day', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const phone = device(server);
+  const rid = newRepeatId();
+  let s = await phone();
+  let first = '';
+  try {
+    await s.commitOps([{ id: rid, opId: newOpId(), at: now, kind: 'repeat.put', row: { title: '스트레칭 — 목·어깨 풀기', folder_id: null, time: '07:00',
+      rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' } } } as TuOp]);
+    await s.flush();
+    const at = () => { const it = timed(s, TODAY).find(t => t.kind === 'repeat'); if (!it || it.kind !== 'repeat') throw new Error('no occurrence'); return it; };
+    // (A first record on an occurrence with no row yet is not taken back by 되돌리기 — the store's occ.put undo, the same as the
+    // repeat row's 진행률 sheet; reported separately. Here the occurrence already has a record.)
+    let item = at();
+    await s.commitOps([ttRepeatProgressOp(item.repeat, TODAY, item.occurrence, seenSeq(item.occurrence), 20, TODAY)]); await s.flush();
+    item = at();
+    const op = ttRepeatProgressOp(item.repeat, TODAY, item.occurrence, seenSeq(item.occurrence), 60, TODAY);
+    first = op.opId;
+    await s.commitOps([op]); await s.flush();
+  } finally { s.close(); }
+  s = await phone();
+  try {
+    const occ = () => s.getOccurrences().find(o => o.repeat_id === rid && o.day === TODAY);
+    assert.deepEqual([occ()?.percent, occ()?.status], [60, 'open'], 'reopened: 60%, still open');
+    assert.equal(s.getRepeats().find(r => r.id === rid)?.title, '스트레칭 — 목·어깨 풀기', 'the Korean title is intact');
+    await s.undo({ firstOpId: first }); await s.flush();
+    assert.equal(occ()?.percent, 20, '되돌리기: back to 20%');
+    const item = timed(s, TODAY).find(t => t.kind === 'repeat');
+    if (!item || item.kind !== 'repeat') return assert.fail('the occurrence is there');
+    await s.commitOps([ttRepeatProgressOp(item.repeat, TODAY, item.occurrence, seenSeq(item.occurrence), 100, TODAY)]); await s.flush();
+    assert.deepEqual([occ()?.percent, occ()?.status, occ()?.done_on], [100, 'done', TODAY], '100% ends it that day');
   } finally { s.close(); }
 });
