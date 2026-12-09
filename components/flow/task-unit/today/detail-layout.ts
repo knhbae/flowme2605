@@ -45,6 +45,12 @@ export type ChipInput = {
 };
 const EXTRA_LABEL: Record<string, string> = { place: '장소', cost: '비용', supplies: '준비물' };
 
+/**
+ * The 마감 picker shows only while the row can take a 마감 (Codex 2f29811f): when a sync gives the row the 일정 marker while
+ * the picker is open (a moved 기준 날), it closes on that render instead of offering a choice the save refuses.
+ */
+export const duePickerOpen = (open: boolean, allowed: boolean): boolean => open && allowed;
+
 /** '+' chips in the mockup order: 하위 할 일 · 마감 · 반복 · (목표 / 기록 종류) · 장소 · 비용 · 준비물 · (이어진 일) · 링크 · 사진·파일. */
 export function detailChips(i: ChipInput): Chip[] {
   if (i.readOnly) return [];

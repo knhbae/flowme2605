@@ -34,7 +34,7 @@ test('기준 날 마감 입구: PropertyBar has no 마감일 without onDue (both
   assert.match(src('TuLine.tsx'), /onDue=\{dueAllowed\(row\)\?due_date=>changePlace\(\{\.\.\.place\(\),due_date\}\):undefined\}/);
   assert.match(src('LineV21.tsx'), /\{!sub && dueAllowed\(saved\) && <DateSheet due /);
   assert.match(src('WhenSheet.tsx'), /due=\{ev \|\| !dueAllowed\(task\) \? undefined : \{/);
-  assert.match(src('../today/TaskDetail.tsx'), /noDue: !!taskRow && !dueAllowed\(taskRow\)/);
+  assert.match(src('../today/TaskDetail.tsx'), /noDue: !dueOk,/);
   // every place that opens the 마감 date picker is one of those (a new one must take the same rule)
   const dir = path.join(__dirname, '..');
   const opens: string[] = [];
@@ -45,4 +45,32 @@ test('기준 날 마감 입구: PropertyBar has no 마감일 without onDue (both
   } };
   walk(dir);
   assert.deepEqual(opens.sort(), ['line/LineV21.tsx', 'line/PropertyBar.tsx', 'today/TaskDetail.tsx']);
+});
+
+test('기준 날 마감 입구 (Codex 2f29811f): a picker already open closes when a sync gives the row the 일정 marker', () => {
+  const { duePickerOpen } = req('../today/detail-layout') as typeof import('../today/detail-layout');
+  const { dueAllowed } = req('../../../../lib/flow/task-unit/model/event-read') as typeof import('../../../../lib/flow/task-unit/model/event-read');
+  const before = { ext: {} }, synced = { ext: { event: { v: 1 } } };
+  // 자세히: the picker was opened on the old 이정표; the next render after the sync shows it closed
+  assert.equal(duePickerOpen(true, dueAllowed(before)), true);
+  assert.equal(duePickerOpen(true, dueAllowed(synced)), false);
+  assert.equal(duePickerOpen(false, true), false);
+  // every open picker reads the row on each render, so the same render closes it
+  const src = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
+  const detail = src('../today/TaskDetail.tsx');
+  assert.match(detail, /const dueOk = !!taskRow && dueAllowed\(taskRow\), dueShownOpen = duePickerOpen\(dueOpen, dueOk\);/);
+  assert.match(detail, /\{dueShownOpen && <DateSheet due /);
+  assert.match(detail, /\(taskRow!\.due_date \|\| dueShownOpen\) &&/);
+  assert.doesNotMatch(detail, /\{dueOpen && <DateSheet due/);
+  // [언제]: the task comes from the store subscription; `due` is undefined once the marker is there, and its field needs `due`
+  const when = src('WhenSheet.tsx');
+  assert.match(when, /const tasks = useSyncExternalStore\(store\.subscribe/);
+  assert.match(when, /\{due && dueOpen && </);
+  // 줄 편집: TuLine re-renders on its row (useSyncExternalStore) and drops onDue; the bar's open sheet needs onDue
+  assert.match(src('TuLine.tsx'), /const row = useSyncExternalStore\(subscribe, getSnapshot, getSnapshot\);/);
+  assert.match(src('PropertyBar.tsx'), /\{sheet === 'due' && onDue && <DateSheet due /);
+  // 미리보기 줄 날짜 창: LineV21 (not memoized, rendered by TuLine) reads the saved row on every render
+  const v21 = src('LineV21.tsx');
+  assert.match(v21, /const saved = row && !row\.deleted_at \? store\.getTask\(id\) : undefined;/);
+  assert.doesNotMatch(v21, /memo\(function LineV21|React\.memo\(LineV21/);
 });
