@@ -170,7 +170,7 @@ function rowsOf(day: Element): Row[] {
       if (!field) continue;
       const g = glyphBox(field), r = el.getBoundingClientRect();
       let inkTop = g.top, inkBottom = g.bottom;
-      for (const part of el.querySelectorAll('[data-v4-time-above], [data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
+      for (const part of el.querySelectorAll('[data-v4-time-above], [data-row-when], [data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
         const p = part.getBoundingClientRect();
         if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
       }
@@ -181,7 +181,7 @@ function rowsOf(day: Element): Row[] {
     if (!field || field.dataset.tuBlank === 'true') continue;
     const g = glyphBox(field), r = el.getBoundingClientRect();
     let inkTop = g.top, inkBottom = g.bottom;
-    for (const part of el.querySelectorAll('[data-record-chip], [data-v4-time-above], textarea[aria-label="메모"]')) {
+    for (const part of el.querySelectorAll('[data-record-chip], [data-v4-time-above], [data-row-when], textarea[aria-label="메모"]')) {
       const p = part.getBoundingClientRect();
       if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
     }

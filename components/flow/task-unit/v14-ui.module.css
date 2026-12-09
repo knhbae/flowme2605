@@ -295,6 +295,10 @@
   min-height: 48px;
   padding: 12px 52px 12px 48px;
 }
+/* 핵심 줄 A (12/9): the [언제] pill sits between the title and ⋯, level with the title's first line. */
+.rowHasWhen { display: flex; align-items: flex-start; gap: 6px; padding-right: 48px; }
+.rowHasWhen > .rowBodyBtn { flex: 1; min-width: 0; }
+.rowWhenEnd { flex: none; display: inline-flex; margin-top: -4px; }
 .rowNew { background: var(--v4-accbg); }
 .rowIn { padding-left: 64px; }
 .rowDone .rowTitle { text-decoration: line-through; color: var(--v4-ink3); }

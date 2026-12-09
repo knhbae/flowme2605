@@ -174,7 +174,8 @@ test('연결: 오늘 맨 위 어제 못 한 일 → 마감 지난 일, 놓친 �
   const days = src('V4Days.tsx');
   // 머리 3단계 v2: the missed-repeats line still follows the folded row, now inside today's block (phone and PC).
   assert.ok(days.includes('{foldRow()}{todayEnd}'), 'after the folded row');
-  assert.ok(src('../line/TuLine.tsx').includes('v14Due ?? v14Late ??'), "a line on its own day reads '마감 12/2 · 2일 지남' too");
+  // 핵심 줄 A: the line's due is in the [언제] pill (red); the pill's label reads '마감 12/2 · 2일 지남'.
+  assert.ok(src('../line/TuLine.tsx').includes('due_date:props.due_date??null') && src('../../../../lib/flow/task-unit/compute/row-when.ts').includes('일 지남'), "a line on its own day reads '마감 12/2 · 2일 지남' too");
 });
 
 test('밀린 일 화면 줄: 한 번짜리 일 앞에 [오늘로][날짜 빼기], Flow 단계·반복은 그대로 (s1d)', () => {

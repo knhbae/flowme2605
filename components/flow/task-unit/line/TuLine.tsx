@@ -1,7 +1,6 @@
 'use client';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { daysBetween, isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { DUE_SOON_DAYS, dueLateLabel } from '../../../../lib/flow/task-unit/compute/overdue';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -14,7 +13,7 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
-import { snack, usePreview, v4Part } from '../today/preview-context';
+import { snack, usePreview } from '../today/preview-context';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { parentDoneSnack } from '../actions/parent-done-snack';
 import { subDoneSnack } from '../today/sub-finish';
@@ -27,14 +26,12 @@ import styles from './TuLine.module.css';
 import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
-import { rowEndStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { ROW_ALARM_ICON, RowWhen, type RowIcon } from './RowWhen';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
-import { finishFreedText, hasBlockAhead, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
-import { V14_UI } from '../v14-flag';
+import { allTaskSlots, finishFreedText, hasBlockAhead, minutesClock, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
-// v1.4 마감 칩: the line checks the day only; the chip and its words load with the lazy parts (G-02).
-const LineDueChip = v4Part('LineDueChip');
 
 /** 기록 종류 v3: a task with a goal records a number. 다음 묶음 C (12/7): an older percent without a goal no longer does —
  * its circle ends it, and the percent stays small on the line (smallPercent). */
@@ -97,7 +94,7 @@ export type LineActions = {
   menu(id: string): void;
   closeMemo(id: string): void;
 };
-export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder, tag}: {
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder, tag, listUnit, listDay}: {
   id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
   /** 줄 쓰기 v2.1: the task right above in the same list, how a new line starts, and whether the list is a sub-task list. */
   above?: string | null; startKind?: StartKind; nested?: boolean;
@@ -105,6 +102,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   blankPlaceholder?: string;
   /** 머리 3단계 v2 (다가오는 일): the folder name beside the time ('10:00 · FM'), as the list there has no folder heads. */
   tag?: string;
+  /** 핵심 줄 A: the list's unit and day; the [언제] pill leaves out what the list already says (a day block's date). */
+  listUnit?: string | null; listDay?: string | null;
 }) {
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
@@ -327,22 +326,29 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     : (props.do_time ? props.do_time.slice(0, 5) : null);
   // B 1단계 (mockup B ⑥ '초안 화 19:00 · 수 19:00'): a subtask's time pieces from today on (slotPiecesText).
   const subSlots=preview && props.parent_id ? slotPiecesText({id,do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null},store.getTimeBlocks?.()??[],localToday()) : null;
-  const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
-    onClick={()=>openProperty('day')}>{timeText}</button> : subSlots ? <span data-v4-sub-slots="">{subSlots}</span> : null;
+  // 핵심 줄 A (preview): the time is no longer above the title; it is the [언제] pill at the right end (RowWhen below).
+  const timeButton=!preview && !hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
+    onClick={()=>openProperty('day')}>{timeText}</button> : null;
   const tagged=!!tag && !!row && !props.parent_id;
   // 다음 묶음 C: a percent recorded without a goal (the record window, or an older task) shows small after the time ('· 40%').
   const pctSmall=preview ? smallPercent(row) : null;
   const pctNote=pctSmall!==null ? <span data-v4-line-pct="">{timeButton ? ' · ' : ''}{pctSmall}%</span> : null;
-  const status=preview && row ? rowEndStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
-  // v1.4 '오늘 마감' / '곧 마감 · N일 남음' (due-status dueSoonStatus): due today or within DUE_SOON_DAYS. v14Today is set
-  // only when due_date is a date.
-  const v14Today=V14_UI && preview && row?.status==='open' && isTuDate(props.due_date) ? localToday() : null;
-  const v14DueIn=v14Today ? Math.round(daysBetween(v14Today,props.due_date!)) : -1;
-  const v14Due=v14DueIn>=0 && v14DueIn<=DUE_SOON_DAYS ? <LineDueChip due={props.due_date!} today={v14Today!} /> : null;
-  // 오늘 화면 정리 2 — D4: a due date that passed reads '마감 12/2 · 2일 지남' until the task is done.
-  const v14Late=v14Today && v14DueIn<0 ? <span className={v4.late} data-v4-due-late="">{dueLateLabel(props.due_date,v14Today)}</span> : null;
+  // 핵심 줄 A: [반복·알림 icons][언제 pill] at the right end — the time, or the date where the list does not say it (a
+  // 하위 할 일's own day or time pieces too); 마감 in the pill (red) when nothing else is there or it is near; '달력 +' when empty.
+  // A 하위 할 일 whose one time piece ahead is on this list's day reads the time only ('14:00', not '수 14:00').
+  const subAhead=subSlots && listDay ? allTaskSlots({id,do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null},store.getTimeBlocks?.()??[]).filter(s=>s.day>=localToday()) : [];
+  const subOwn=subAhead.length===1 && subAhead[0].day===listDay ? minutesClock(subAhead[0].start) : subSlots;
+  const ownTime=props.parent_id ? subOwn ?? (props.do_unit!=='none' && props.do_time ? props.do_time.slice(0,5) : null) : timeText;
+  // A blank writing line (no row yet) shows only the time its place already holds (folder date sheet, a timed slot).
+  const blankTime=preview && !row && !props.parent_id && !hints.some(h=>h.sheet==='day') ? timeText : null;
+  const whenView=preview && (row || blankTime) ? rowWhen({do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,status:row?.status ?? 'open'},
+    listUnit===undefined && listDay===undefined ? null : {unit:listUnit,date:listDay},ownTime,localToday()) : null;
+  const timedOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
+  const rowIcons:RowIcon[]=ROW_ALARM_ICON && preview && row?.status==='open' && props.do_unit==='day' && props.do_time && !row.notify_off && timedOn ? ['alarm'] : [];
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
+  const rowEnd=preview && (row || blankTime) ? <RowWhen view={whenView} icons={rowIcons} disabled={store.readOnly}
+    onOpen={pastLine ? undefined : ()=>openProperty('day')} /> : null;
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
   const goalSet = !!row && !!(row.own_values as {goal?: unknown} | null)?.goal;
   const recordLine = preview && !!row && recordTask(row);
@@ -380,16 +386,16 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
         onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />;
   const writeTap = !row && !store.readOnly ? writeLineTap(field, () => document.activeElement) : undefined;
-  return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
+  return <div ref={shell} className={styles.line} data-tu-line={id} data-tu-sub={preview && props.parent_id ? '' : undefined} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton || tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
+    <div className={styles.main + (preview ? ' ' + v4.main5 + (tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}
       data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined} {...writeTap}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
       {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
-      {preview ? <div className={v4.titleCol + (timeButton || tagged || pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
-        {(timeButton || tagged || pctNote) && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}{pctNote}{tagged && <span data-v4-folder-tag="">{timeButton || pctNote ? ' · ' : ''}{tag}</span>}</div>}
+      {preview ? <div className={v4.titleCol + (tagged || pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
+        {(tagged || pctNote) && <div className={v4.timeAbove} data-v4-time-above="">{pctNote}{tagged && <span data-v4-folder-tag="">{pctNote ? ' · ' : ''}{tag}</span>}</div>}
         {titleField}
         {donePending && <div className={v4.donePending} data-tu-done-pending={donePending}><i className={v4.donePendingDot} aria-hidden="true" />{donePending === 'sending' ? '저장하는 중…' : '연결되면 저장돼요'}</div>}
       </div> : titleField}
@@ -400,9 +406,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           <span ref={chosenHost} className={styles.chosen} />
           {/* Preview (11/26): no right-side %/record badge; progress/record entry lives on the left ring and meta line. */}
           {/* 하는 중 모델 v2 (12/1): a 하는 중 on a past day is never 밀림; it reads 지난 계획 in grey. */}
-          {pastLine && row?.status==='open' ? (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
-              : v14Due ?? (hasBlockAhead(id, store.getTimeBlocks?.() ?? [], localToday()) ? null : <span className={v4.late} data-v4-late="">밀림</span>))
-            : v14Due ?? v14Late ?? (status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>)}
+          {pastLine && row?.status==='open' && (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
+              : hasBlockAhead(id, store.getTimeBlocks?.() ?? [], localToday()) ? null : <span className={v4.late} data-v4-late="">밀림</span>)}
+          {rowEnd}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>
         {row?.status==='open' && row.percent>0 && row.percent+'%'}

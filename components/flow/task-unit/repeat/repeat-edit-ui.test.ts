@@ -120,8 +120,9 @@ test('RepeatRowV4: 인라인 제목·메모 편집, 이번만 태그 표시/숨�
   }));
   assert.ok(plainHtml.includes('data-v4-repeat-title=""'), 'inline editable textarea');
   assert.ok(plainHtml.includes('>물 1.5리터 마시기</textarea>'));
-  assert.ok(plainHtml.includes('data-v4-repeat-badge=""'));
-  assert.ok(plainHtml.includes('>반복</span>'));
+  // 핵심 줄 A (12/9): 반복 is a grey line icon left of the [언제] pill; the pill holds the time only.
+  assert.ok(plainHtml.includes('data-v4-repeat-mark=""') && plainHtml.includes('aria-label="반복, 알림, 시간 19:00"'), plainHtml);
+  assert.ok(plainHtml.includes('data-tone="plain"') && plainHtml.includes('>19:00</button>'));
   assert.ok(!plainHtml.includes('data-v4-once-tag=""'), 'no 이번만 tag when untouched');
 
   // 2. Occurrence with this-only title & memo: shows "이번만" tag next to "반복" and inline memo textarea
@@ -134,7 +135,7 @@ test('RepeatRowV4: 인라인 제목·메모 편집, 이번만 태그 표시/숨�
     occurrence: editedOcc,
     today: TODAY,
   }));
-  assert.ok(editedHtml.includes('data-v4-repeat-badge="">반복</span><span data-v4-once-tag="">이번만</span>'), '이번만 tag right next to 반복');
+  assert.ok(editedHtml.includes('data-v4-once-tag=""') && editedHtml.includes('data-tone="once" aria-label="반복, 알림, 이번만 시간 19:00"'), "이번만 = the pill's amber face");
   assert.ok(editedHtml.includes('data-v4-repeat-memo=""'));
   assert.ok(editedHtml.includes('>오늘은 회의가 많음</textarea>'));
 
