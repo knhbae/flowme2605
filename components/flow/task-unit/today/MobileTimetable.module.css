@@ -144,6 +144,30 @@
 .act small { margin-left: 6px; color: var(--v4-ink3); }
 /* v5 r2: the block sheet's first row (끝내기 / 기록하기 / 끝냄 취소). */
 .actFirst { border-top: 0; font-weight: 700; }
+/* 다른 날로 v1.1 (timetable-move-mockup 장면 a): the 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히] as in the detail mockup. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.tile { min-height: 64px; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border: 1px solid var(--v4-cbb); border-radius: 12px; background: var(--v4-sheetfield); font: inherit; font-size: .8125rem; font-weight: 600;
+  color: var(--v4-ink); text-align: center; overflow-wrap: anywhere; }
+.tile i { font-style: normal; font-size: 1.125rem; line-height: 1; color: var(--v4-acc); }
+.tile:disabled { opacity: .45; }
+/* 다른 날로 sheet: the time kept, the quick days, this month's days (past dimmed and closed, today ringed, a dot on a day with a task). */
+.dayLab { margin: 0 0 4px; font-size: .8125rem; color: var(--v4-ink2); }
+.dayLab b { color: var(--v4-ink); }
+.chipSub { margin-left: 6px; font-size: .75rem; color: var(--v4-ink3); }
+.mhead { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 4px; }
+.mhead b { font-size: .9375rem; }
+.mhead button { min-width: 44px; min-height: 44px; border: 0; background: none; font: inherit; font-size: 1.25rem; color: var(--v4-ink2); }
+.mhead button:disabled { opacity: .3; }
+.mini { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 8px; text-align: center; }
+.wd { padding: 4px 0; font-size: .75rem; color: var(--v4-ink3); }
+.md { position: relative; min-height: 44px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: .9375rem; color: var(--v4-ink);
+  font-variant-numeric: tabular-nums; }
+.md:disabled { cursor: default; }
+.mdPast { color: var(--v4-ink3); opacity: .5; }
+.mdToday { font-weight: 700; color: var(--v4-acc); box-shadow: inset 0 0 0 1px var(--v4-acc); }
+.mdCur { background: var(--v4-accbg); font-weight: 700; }
+.mdDot::after { content: ''; position: absolute; left: 50%; bottom: 6px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--v4-ink3); }
 .gl { margin: 12px 0 0; padding: 0 2px 4px; font-size: .75rem; font-weight: 600; color: var(--v4-ink3); }
 /* decision #5: the 할 일 메뉴's first row '오늘 빈 시간에 놓기: 15:00 · 16:00 · 고르기'. */
 .placeRow { margin: 4px 0 8px; }

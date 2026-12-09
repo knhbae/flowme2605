@@ -47,11 +47,12 @@ test('폰 블록 창: 시간 더 잡기 · 이 칸만 다른 날로 · 이 칸 �
   const html = render([parent, sub], [tue, wed], TUE, { kind: 'block', key: 'blk|' + tue.id });
   assert.match(html, /<h3>초안<\/h3><p class="sub">19:00–21:00 · 1\/2 · ↳ 발표 자료 만들기 · 회사<\/p>/);
   assert.match(html, /data-v4-tt-act="extra"[^>]*>시간 더 잡기<small>다른 날이나 같은 날에 한 칸 더 놓아요<\/small><\/button>/);
-  assert.match(html, /data-v4-tt-act="date-block"[^>]*>이 칸만 다른 날로<small>시각은 그대로<\/small><\/button>/);
+  // 다른 날로 v1.1: the 동작 줄's 다른 날로 moves this block only (its day sheet says '이 칸만 옮겨요').
+  assert.match(html, /data-v4-tt-act="date" data-v4-tt-move="block"><i aria-hidden="true">→<\/i>다른 날로<\/button>/);
   assert.match(html, /data-v4-tt-act="unplace"[^>]*>이 칸 시간 해제<small>다른 칸과 목록에는 남아요<\/small><\/button>/);
-  assert.doesNotMatch(html, /data-v4-tt-act="date"/, 'a time block does not move the whole task');
+  assert.doesNotMatch(html, /data-v4-tt-move="task"/, 'a time block does not move the whole task');
   const at = (k: string) => html.indexOf(`data-v4-tt-act="${k}"`);
-  assert.ok(at('done') < at('extra') && at('extra') < at('date-block') && at('date-block') < at('unplace'), 'the mockup order');
+  assert.ok(at('done') < at('date') && at('date') < at('extra') && at('extra') < at('unplace'), 'the 동작 줄, then the rows');
   assert.ok(html.includes('이 할 일의 다른 시간'));
   assert.match(html, new RegExp(`data-v4-tt-other="blk\\|${wed.id}"[^>]*>2 · 12/9 \\(수\\) 19:00–20:00 ›</button>`));
   // The block itself: 1/2 and the band of the task above.
@@ -84,7 +85,7 @@ test('끝낸 할 일에 남은 칸 (다른 기기에서 놓음): faint, and 이 
   assert.ok(html.includes('data-v4-tt-faint="true"'));
   assert.ok(html.includes('끝냄 취소'));
   assert.match(html, /data-v4-tt-act="unplace"[^>]*>이 칸 시간 해제<small>할 일과 목록은 그대로예요<\/small><\/button>/);
-  assert.doesNotMatch(html, /data-v4-tt-act="extra"|data-v4-tt-act="date-block"/, 'nothing more for a finished task');
+  assert.doesNotMatch(html, /data-v4-tt-act="extra"|data-v4-tt-act="date"/, 'nothing more for a finished task');
 });
 
 const pc = (tasks: TuTask[], blocks: TuTimeBlock[], over: Record<string, unknown>, today = TUE) =>

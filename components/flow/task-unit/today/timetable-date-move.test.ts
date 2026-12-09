@@ -78,27 +78,57 @@ function sheet(tasks: TuTask[], repeats: TuRepeat[], key: string, provider = tru
     provider ? React.createElement(TaskActionsProvider, { store, children: tt }) : tt)).replace(/<!-- -->/g, '');
 }
 
-test('블록 시트: 다른 날로 옮기기 · 시각은 그대로, below 시간 더 잡기 (B 1단계 순서); a repeat block reads 이번만 다른 날로', () => {
+test('블록 시트 (다른 날로 v1.1): the 동작 줄 [끝내기 · 다른 날로 · 자세히] on top; a repeat block moves this time only', () => {
   const t = mkTask('t', '세탁기 돌리기', { do_time: '10:00:00', folder_id: 'f-work' });
   const html = sheet([t], [], 't');
-  assert.match(html, /data-v4-tt-act="date"[^>]*>다른 날로 옮기기<small>시각은 그대로<\/small><\/button>/);
-  const at = html.indexOf('data-v4-tt-act="date"'), extra = html.indexOf('data-v4-tt-act="extra"');
-  assert.ok(at > 0 && extra > 0 && extra < at, 'B 1단계 (mockup B ①): 시간 더 잡기 comes first');
-  assert.ok(html.indexOf('data-v4-tt-act="done"') < extra, '끝내기 stays first');
+  assert.match(html, /<div class="tiles" data-v4-tt-tiles="" role="group" aria-label="동작">/);
+  assert.match(html, /data-v4-tt-act="date" data-v4-tt-move="task"><i aria-hidden="true">→<\/i>다른 날로<\/button>/);
+  const at = (k: string) => html.indexOf(`data-v4-tt-act="${k}"`);
+  assert.ok(at('done') < at('date') && at('date') < at('detail') && at('detail') < html.indexOf('data-v4-tt-adjust') && at('detail') < at('extra'),
+    'mockup 장면 a: 끝내기 · 다른 날로 · 자세히, then the time chips and the rows');
+  assert.ok(!html.includes('다른 날로 옮기기<small>'), 'the old row is gone (the tile replaces it)');
   assert.doesNotMatch(sheet([{ ...t, status: 'done', done_on: DAY }], [], 't'), /data-v4-tt-act="date/, 'a done block: no move');
-  assert.doesNotMatch(sheet([t], [], 't', false), /data-v4-tt-act="date"/, 'no task actions (no list sheet to open): not offered');
+  // Without TaskActions there is no 자세히 to open, but 다른 날로 does not need the list's sheet any more.
+  const bare = sheet([t], [], 't', false);
+  assert.match(bare, /data-v4-tt-act="date"/);
+  assert.doesNotMatch(bare, /data-v4-tt-act="detail"/);
   const r = mkRepeat('r', '영양제 먹기', '07:00');
   const rh = sheet([], [r], 'rep|r|' + DAY);
-  assert.match(rh, /data-v4-tt-act="date-once"[^>]*>이번만 다른 날로<small>이번만 일반 할 일이 돼요 · 시각은 그대로<\/small><\/button>/);
-  assert.doesNotMatch(rh, /data-v4-tt-act="date"/);
-  // The row opens the list ⋯'s 날짜 고르기 sheet (MoveSheet with its calendar) through the same path, so the notice and 되돌리기
-  // are the list's; the repeat row opens the repeat row's 이번만 옮기기 sheet (D4Sheet + QuickDayList) and its notice.
+  assert.match(rh, /data-v4-tt-act="date" data-v4-tt-move="once"><i aria-hidden="true">→<\/i>다른 날로<\/button>/);
+  assert.match(rh, /data-v4-tt-act="detail"/, '반복 자세히 is the 자세히 tile');
+  // The pick runs the lifted block's other-day drop at the block's own time (one save path for the sheet and the drag).
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
-  assert.ok(src.includes("onClick={() => { close(); actions.moveWhen(item.task.id, 'pick'); }}"));
-  const ta = fs.readFileSync(path.join(__dirname, '../actions/TaskActions.tsx'), 'utf8');
-  assert.ok(ta.includes("if(quick==='pick'){start([task.id],'move');if(preview)setTransfer(old=>old?{...old,calendar:true}:old);return;}"));
-  assert.match(src, /<D4Sheet title="옮기기" label="이번만 옮기기" close=\{\(\) => setOnce\(null\)\}>\s*<p className=\{s\.sub\}>이번 회차만 일반 할 일로 떼어 옮깁니다\.<\/p>\s*<QuickDayList/);
+  assert.ok(src.includes("if (kind === 'once') return subject.kind === 'repeat' ? detachOnce(subject, toDay, item.startMin) : false;"));
+  assert.ok(src.includes('const res = ttMoveDay(store, subject, kind, day, toDay, item.startMin, today);'));
+  assert.ok(src.includes('text: ttMovedText(toDay, item.startMin)'));
   assert.match(src, /snack\(\{ text: res\.text, duration: 7000, undo: \{ firstOpId: res\.ops\[0\]\.opId \},\s*subLink: canDetail \? \{ prefix: DETACH_SUB_PREFIX, label: DETACH_SUB_LINK/);
+});
+
+test('다른 날로 시트 (mockup 장면 a moveNew): the time kept, 내일 · 모레 · 다음 주 같은 요일, this month (today on, past closed, a dot)', () => {
+  const t = mkTask('t', '보고서 초안 쓰기', { do_time: '14:00:00', folder_id: 'f-work' });
+  const other = mkTask('u', '장보기', { do_date: '2026-12-17' });
+  const store = fakeStore([t, other]);
+  const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true }, React.createElement(MobileTimetable, {
+    store, tasks: [t, other], repeats: [], occurrences: [], paused: new Set<string>(), today: DAY, day: DAY, setDay: () => {}, showLine: () => {},
+    nowMinutes: 9 * 60, initialSheet: { kind: 'day', key: 't' } }))).replace(/<!-- -->/g, '');
+  assert.match(html, /data-v4-tt-sheet="day"[^>]*aria-label="다른 날로"/);
+  assert.match(html, /<h3>다른 날로<\/h3><p class="sub">보고서 초안 쓰기 · 12\.5 토 14:00–14:30<\/p>/);
+  assert.match(html, /<b data-v4-tt-keep-time="">14:00 그대로<\/b> · 날짜를 누르면 바로 옮겨요/);
+  const chips = [...html.matchAll(/data-v4-tt-daychip="([^"]+)">([^<]+)<small class="chipSub">([^<]+)</g)].map(m => [m[1], m[2], m[3]]);
+  assert.deepEqual(chips, [['2026-12-06', '내일', '12.6 일'], ['2026-12-07', '모레', '12.7 월'], ['2026-12-12', '다음 주 토', '12.12']]);
+  assert.match(html, /data-v4-tt-month="2026-12-01">2026년 12월</);
+  assert.match(html, /aria-label="이전 달" disabled=""/, 'no month before this one');
+  const dayBtn = (d: string) => html.match(new RegExp(`<button[^>]*data-v4-tt-pickday="${d}"[^>]*>`))?.[0] ?? '';
+  assert.ok(dayBtn('2026-12-04').includes('disabled') && dayBtn('2026-12-04').includes('mdPast'), 'a past day is closed');
+  assert.ok(dayBtn('2026-12-05').includes('disabled') && dayBtn('2026-12-05').includes('mdCur'), 'the day it is on now');
+  assert.ok(!dayBtn('2026-12-17').includes('disabled') && dayBtn('2026-12-17').includes('mdDot'), 'a later day with a task: open, a dot');
+  assert.ok(dayBtn('2026-12-17').includes('aria-label="12월 17일 목요일"'));
+  // Looking at a later day, today stays open and is marked.
+  const later = renderToStaticMarkup(React.createElement(MobileTimetable, { store: fakeStore([{ ...t, do_date: LATER }]), tasks: [{ ...t, do_date: LATER }],
+    repeats: [], occurrences: [], paused: new Set<string>(), today: DAY, day: LATER, setDay: () => {}, showLine: () => {}, nowMinutes: 9 * 60,
+    initialSheet: { kind: 'day', key: 't' } })).replace(/<!-- -->/g, '');
+  const todayBtn = later.match(new RegExp(`<button[^>]*data-v4-tt-pickday="${DAY}"[^>]*>`))?.[0] ?? '';
+  assert.ok(todayBtn.includes('mdToday') && !todayBtn.includes('disabled') && todayBtn.includes(', 오늘'), 'today can be picked');
 });
 
 // ---- the moves on a real store ----
