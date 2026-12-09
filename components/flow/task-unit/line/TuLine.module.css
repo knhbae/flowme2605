@@ -27,7 +27,7 @@
 .tag { align-self: center; font-size: .75rem; color: var(--flowme-text-secondary); }
 /* 핵심 줄 A (preview): the status words and the [언제] end sit in one row at the right; a 하위 할 일 has a smaller circle. */
 .tag:has(> [data-row-when]) { display: inline-flex; align-items: center; gap: 6px; padding-inline-start: 6px; }
-.line[data-tu-sub] > .main > .mark > span { width: 19px; height: 19px; }
+.line[data-tu-sub] > .main > .mark > span { width: 17px; height: 17px; }
 .memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 16px; }
 @media (hover: hover) and (pointer: fine) {
   .menu { opacity: 0; }

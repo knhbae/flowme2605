@@ -23,6 +23,10 @@ import { RecordMeta } from './RecordMeta';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
+import { phoneScreen } from '../phone';
+
+/** 하위 할 일 levels shown open (시안 v3.3 5절): phone 2, PC 3. */
+function useSubLevels(){const [n,setN]=useState(2);useEffect(()=>{if(!phoneScreen())setN(3);},[]);return n;}
 
 // Preview-only today inline repeats & done fold live inside the shared lazy v4-parts chunk.
 const TodayInlineBlock = v4Part('TodayInlineBlock');
@@ -87,6 +91,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
+  const subLevels=useSubLevels();
   // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
   const preview=usePreview();
   const showDone=useShowDone();
@@ -266,25 +271,30 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
       if (!depth) roots.push(task.id);
-      else if (depth === 1 && task.parent_id) {
+      // 핵심 줄 A (시안 v3.3 5절, Codex FIX 2): every level is the same line; was the first level only.
+      else if (task.parent_id) {
         const siblings = childrenMap.get(task.parent_id);
         if (siblings) siblings.push(task.id); else childrenMap.set(task.parent_id,[task.id]);
       }
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
-      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => {
-        const childIds = childrenMap.get(id) ?? [];
-        const adding = menuBlock===instance && childOf===id;
-        const childPlace = {...base, parent_id:id};
-        return <>{notice(id)}
+      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
           {preview && !flat && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
-          {(childIds.length > 0 || adding) && <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
-            <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
-              onEditing={childId => editing(childId, childPlace)} renderAfter={notice} />
-          </div>}
-        </>;
-      }} />;
+          {kids(id, 1)}</>} />;
+    // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더', which opens that line's 자세히 (its 하위 할 일).
+    function kids(id: string, level: number): React.ReactNode {
+      const childIds = childrenMap.get(id) ?? [];
+      const adding = menuBlock===instance && childOf===id;
+      if (!childIds.length && !adding) return null;
+      if (preview && level > subLevels && !adding) return <button type="button" className={styles.moreBelow} data-tu-more-below={id}
+        disabled={!openTaskDetail} onClick={() => openTaskDetail?.(id)}>› 아래 {childIds.length}개 더</button>;
+      const childPlace = {...base, parent_id:id};
+      return <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
+        <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
+          onEditing={childId => editing(childId, childPlace)} renderAfter={cid => <>{notice(cid)}{kids(cid, level + 1)}</>} />
+      </div>;
+    }
   }
   function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank, lineTag?: string) {
     const base = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};

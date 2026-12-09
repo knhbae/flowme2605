@@ -22,10 +22,13 @@ import { revealLine } from '../today/reveal';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { openSaveStatus } from '../today/preview-context';
+import { RepeatRowV4 } from '../repeat/RepeatRowV4';
+import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
-import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { rowDayWord, rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
+import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
@@ -808,6 +811,18 @@ export function FolderV2Detail({
     () => tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id),
     [tasks, folder.id],
   );
+  // Live 하위 할 일 by the task above, in list order (subRows).
+  const subsOf = useMemo(() => {
+    const map = new Map<string, TuTask[]>();
+    for (const t of tasks) if (t.parent_id && !t.deleted_at && t.status !== 'skipped') {
+      const list = map.get(t.parent_id);
+      if (list) list.push(t); else map.set(t.parent_id, [t]);
+    }
+    for (const list of map.values()) list.sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : 0));
+    return map;
+  }, [tasks]);
+  const [subLevels, setSubLevels] = useState(2);
+  useEffect(() => { if (!phoneScreen()) setSubLevels(3); }, []);
   // Rule A (12/4): folder month calendar includes the folder's live subtasks (monthGrid keeps only own-dated ones).
   const folderCalendarTasks = useMemo(() => {
     const byId = new Map(tasks.map(t => [t.id, t]));
@@ -1401,28 +1416,32 @@ export function FolderV2Detail({
     );
   }
 
-  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; date?: string | null; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null } = {}) {
+  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; date?: string | null; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null; level?: number; time?: string | null } = {}) {
     // A task being written in the top line or the line under a row shows there, not as a row as well.
     if (task.id === write.id || below?.box.includes(task.id)) return null;
     const isFresh = freshMovedIds.has(task.id);
     const isDone = task.status === 'done', flag = milestoneFlag(task);
     const memoOpen = expandedPastMemos.has(task.id);
-    // 핵심 줄 A (12/9): an open row's day (and its own time) is the [언제] pill at the right end; no day: a faint '달력 +'.
-    // Both open 자세히, where 언제 is. Rows waiting for a date and the done list keep their words.
+    // 핵심 줄 A (12/9): an open row's day (and its own time) is the [언제] pill at the right end; no day: a faint '달력 +';
+    // a near 마감 red '~M/D' (Codex FIX 4, in place of the '곧 마감' words). Both open the 언제 창 (FIX 1; 자세히 where there is
+    // no TaskActions). Rows waiting for a date and the done list keep their words.
     const openDetail = onOpenTask ?? taskActions?.openDetail;
     const whenView = !isDone && !flag && !opts.waiting && opts.date !== undefined
       ? rowWhen({ do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
-        due_date: opts.dueLabel ? null : task.due_date, status: task.status }, { unit: 'none', date: null }, null, today) : null;
+        due_date: task.due_date, status: task.status }, { unit: 'none', date: null }, opts.time ?? null, today) : null;
     // 알림 icon only for an exception (rowAlarmIcon): a timed row muted on its own shows the bell with a slash.
     const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
     const alarmMark = whenView ? rowAlarmIcon({ open: task.status === 'open', muted: task.notify_off, accountOn: timedOn,
       timed: !!opts.date && opts.date === task.do_date && task.do_unit === 'day' && !!task.do_time }) : null;
     const rowIcons: RowIcon[] = alarmMark ? [alarmMark] : [];
     const dateText = whenView ? null : opts.dateLabel;
+    const level = opts.level ?? 0;
     return (
       <Fragment key={task.id}>
       <div
-        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '') + (whenView ? ' ' + s.rowHasWhen : '')}
+        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '') + (whenView ? ' ' + s.rowHasWhen : '')
+          + (level ? ' ' + (level > 1 ? s.rowSub2 : s.rowSub1) : '')}
+        data-v14-sub-level={level || undefined}
         data-v14-task={task.id}
       >
         <button
@@ -1442,7 +1461,7 @@ export function FolderV2Detail({
           onClick={() => (onOpenTask ?? taskActions?.openDetail)?.(task.id)}
         >
           <div className={s.rowTitle}>{task.title}</div>
-          {(dateText || (opts.late && whenView) || opts.waiting || opts.sectionLabel || opts.gapLabel || opts.dueLabel) && (
+          {(dateText || (opts.late && whenView) || opts.waiting || opts.sectionLabel || opts.gapLabel || (opts.dueLabel && !whenView)) && (
             <div className={s.rowMeta}>
               {opts.waiting ? (
                 <span>날짜 기다림</span>
@@ -1452,7 +1471,7 @@ export function FolderV2Detail({
                   {opts.late ? ' · 지난 날짜' : ''}
                 </span>
               ) : opts.late ? <span className={s.lateTxt}>지난 날짜</span> : null}
-              {opts.dueLabel && <span>{opts.dueLabel}</span>}
+              {opts.dueLabel && !whenView && <span>{opts.dueLabel}</span>}
               {opts.sectionLabel && <span>· {opts.sectionLabel}</span>}
               {opts.gapLabel && (
                 <span className={s.lk} data-v14-link-tag="">
@@ -1463,7 +1482,8 @@ export function FolderV2Detail({
             </div>
           )}
         </button>
-        {whenView && <span className={s.rowWhenEnd}><RowWhen view={whenView} icons={rowIcons} disabled={!openDetail} onOpen={openDetail ? () => openDetail(task.id) : undefined} /></span>}
+        {whenView && <span className={s.rowWhenEnd}><RowWhen view={whenView} icons={rowIcons} disabled={store.readOnly || (!taskActions && !openDetail)}
+          onOpen={taskActions ? part => taskActions.openWhen(task.id, part) : openDetail ? () => openDetail(task.id) : undefined} /></span>}
         {opts.doneNote && (
           <PastDoneMemo
             taskId={task.id}
@@ -1483,8 +1503,24 @@ export function FolderV2Detail({
         </button>
       </div>
       {below?.after === task.id && belowLine()}
+      {!isDone && subRows(task.id, level + 1)}
       </Fragment>
     );
+  }
+  // 핵심 줄 A (시안 v3.3 5절, Codex FIX 2): an open task's 하위 할 일 show under it as the same row (was the top level only);
+  // phone 2 levels, PC 3; deeper folds into '› 아래 N개 더' (opens that row's 자세히, which lists them).
+  function subRows(id: string, level: number): React.ReactNode {
+    const kids = subsOf.get(id);
+    if (!kids?.length) return null;
+    if (level > subLevels) return <button type="button" className={s.moreBelow} data-tu-more-below={id}
+      onClick={() => (onOpenTask ?? taskActions?.openDetail)?.(id)}>› 아래 {kids.length}개 더</button>;
+    // A 하위 할 일 with time pieces ahead (B 1단계) reads them: '오늘 14:00', or the pieces' days and times.
+    const blocks = store.getTimeBlocks?.() ?? [];
+    return kids.map(k => {
+      const ahead = allTaskSlots(k, blocks).filter(x => x.day >= today);
+      const time = ahead.length ? ahead.slice(0, 2).map(x => rowDayWord(x.day, today) + ' ' + minutesClock(x.start)).join(' · ') + (ahead.length > 2 ? ' 외' : '') : null;
+      return renderTaskRow(k, { date: time ? null : k.do_unit !== 'none' ? k.do_date : null, level, time });
+    });
   }
 
   const activeDateMs = dateSheetMsId ? milestones.find(m => m.milestone.id === dateSheetMsId) ?? null : null;
@@ -1760,6 +1796,12 @@ export function FolderV2Detail({
                 {group.label} <span>{group.items.length}</span>
               </div>
               {group.items.map(item => {
+                // 핵심 줄 A (Codex FIX 6): a round with a day is the same row as on 오늘 — its [언제] 알약 (시각, 이번만), icons
+                // and menu (both in the shared v4 chunk this page is in).
+                if (item.kind === 'repeat' && item.date) {
+                  return <div key={'rep:' + item.repeat.id} data-v14-repeat-row={item.repeat.id}>
+                    <RepeatRowV4 store={store} repeat={item.repeat} day={item.date} today={today} compactMark /></div>;
+                }
                 if (item.kind === 'repeat') {
                   const ivMeta = intervalRowMeta(item.repeat, occurrences);
                   return (

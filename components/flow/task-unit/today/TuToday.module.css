@@ -17,6 +17,9 @@
 .folder { border-inline-start: 2px solid var(--flowme-border); margin: 4px 0 7px 10px; padding-inline-start: 4px; }
 .folder h3 { margin-inline-start: 8px; font-size: 13px; line-height: 1.6; font-weight: 600; color: var(--flowme-text-secondary); }
 .children { margin-inline-start: 20px; /* 핵심 줄 A: 20px a level (시안 v3.3) */ }
+/* 시안 5절: the second level 16px more (36px), so its title keeps room; deeper levels on PC the same. */
+.children .children { margin-inline-start: 16px; }
+.moreBelow { display: block; min-height: 44px; padding: 0 2px 0 36px; border: 0; background: none; font: inherit; font-size: 13px; color: var(--v4-acc-ink, var(--v4-acc)); text-align: start; }
 .issues { display: flex; gap: 8px; margin-inline-start: 38px; }
 .issues button { text-decoration: underline; min-height: 44px; padding: 4px; font-size: 13px; }
 .failed::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-inline-end: 5px; background: #c15e14; border-radius: 50%; }

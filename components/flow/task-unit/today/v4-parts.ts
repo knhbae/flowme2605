@@ -5,6 +5,9 @@ export { FinishAskSetting } from './FinishBar';
 export { V4Days } from './V4Days';
 export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';
+// 핵심 줄 A (Codex FIX 1): the 언제 창 a row's [언제] 알약 opens.
+export { TaskWhenSheet } from '../line/WhenSheet';
+export { LineWhenEnd } from '../line/LineWhenEnd';
 export { RepeatDetail } from '../repeat/RepeatDetail';
 export { RepeatDetailHost } from '../repeat/RepeatDetailHost';
 export { RepeatRowV4 } from '../repeat/RepeatRowV4';

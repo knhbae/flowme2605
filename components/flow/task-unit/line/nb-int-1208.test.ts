@@ -15,7 +15,7 @@ const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 const { TuLine } = req('./TuLine') as typeof import('./TuLine');
-const { PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+const { PreviewContext, loadV4Parts } = req('../today/preview-context') as typeof import('../today/preview-context');
 const { ttFinish } = req('../today/timetable-actions') as typeof import('../today/timetable-actions');
 
 const STAMP = '2026-12-01T00:00:00Z';
@@ -41,7 +41,9 @@ const actionsFor = (t: TuTask) => ({
 const line = (store: TuStore, t: TuTask) => renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
   React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) }))).replace(/<!-- -->/g, '');
 
-test('하위 줄: ③ 시간 조각은 [언제] 알약, ② 작은 %는 제목 위 (핵심 줄 A)', () => {
+test('하위 줄: ③ 시간 조각은 [언제] 알약, ② 작은 %는 제목 위 (핵심 줄 A)', async () => {
+  // 핵심 줄 A (Codex FIX 8): the line's right end loads with the v4 parts; load them as the app does before reading it.
+  await loadV4Parts();
   const today = localToday(), tomorrow = addDays(today, 1);
   const parent = mkTask('task-parent', { title: '초안' });
   const sub = mkTask('task-sub', { parent_id: parent.id, title: '자료 모으기', percent: 40 });
@@ -52,9 +54,11 @@ test('하위 줄: ③ 시간 조각은 [언제] 알약, ② 작은 %는 제목 �
   // 핵심 줄 A (12/9): the time pieces are the [언제] pill at the right end; the small % stays above the title, without a dot.
   assert.ok(html.includes('data-tone="plain" aria-label="언제 ' + pieces + '">' + pieces + '</button>'), html);
   assert.ok(html.includes('<span data-v4-line-pct="">40%</span>') && html.indexOf('data-v4-line-pct') < html.indexOf('data-row-when'), html);
-  // 칸이 없으면 %만, 알약은 흐린 '달력 +' (언제 정하기).
+  // 칸이 없으면 %만. 이 줄은 오늘 날짜가 있으니 알약 자리는 비운다 (12/9 총괄 규칙, Codex FIX 5: '달력 +'는 날짜 없는 줄만).
   const bare = line(storeOf([parent, sub], []), sub);
-  assert.ok(bare.includes('data-tone="empty"') && bare.includes('<span data-v4-line-pct="">40%</span>'), bare);
+  assert.ok(!bare.includes('data-row-when') && bare.includes('<span data-v4-line-pct="">40%</span>'), bare);
+  const loose = line(storeOf([parent, { ...sub, do_unit: 'none', do_date: null }], []), { ...sub, do_unit: 'none', do_date: null });
+  assert.ok(loose.includes('data-tone="empty"'), 'no date of its own: the faint 달력 +');
   // 목표가 있으면 작은 % 대신 고리 (②), 칸 글씨는 그대로 (③).
   const goal = mkTask('task-sub', { parent_id: parent.id, percent: 40, own_values: { goal: { target: 100, unit: '%' } } });
   const ringed = line(storeOf([parent, goal], blocks), goal);

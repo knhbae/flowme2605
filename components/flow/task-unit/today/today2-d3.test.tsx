@@ -127,7 +127,7 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, shownParents: new Set(['move']) })), '');
   const html = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, openDetail: () => {} }));
   assert.match(html, />관리실에 전화하기<\/span>/);
-  assert.match(html.replace(/<[^>]+>/g, ''), /14:00 · ↳ 이사 준비 ›/, "Rule A: '14:00 · ↳ 이사 준비 ›'");
+  assert.match(html.replace(/<[^>]+>/g, ''), /↳ 이사 준비 ›14:00/, "Rule A: '↳ 이사 준비 ›' then its time in the [언제] 알약 (핵심 줄 A)");
   // 12/4 live feedback: '하위 · 이사 준비 ›' is its own button that opens the task above; the name opens the subtask.
   const opened: string[] = [];
   // Run the component once with hook stubs (as flow-hub-ui.test) so the click handlers can be called directly.

@@ -290,11 +290,12 @@ test('2. 시간 위치(미리보기, 핵심 줄 A): 제목 오른쪽 [언제] �
   assert.ok(!singleHtml.includes('data-v4-time-above=""'));
   assert.ok(singleHtml.indexOf('>12:30</button>') > singleHtml.indexOf('<textarea'));
 
-  // Untimed line uses the exact same data-v4-title-col wrapper (same left edge); its pill is the faint '달력 +'
+  // Untimed line uses the exact same data-v4-title-col wrapper (same left edge); dated today, its pill place stays empty
+  // (12/9 총괄 rule, Codex FIX 5: '달력 +' only on a row with no date).
   const untimedHtml = renderLine(untimed, true);
   assert.ok(untimedHtml.includes('data-v4-title-col=""'));
   assert.ok(!untimedHtml.includes('data-v4-time-above=""'));
-  assert.ok(untimedHtml.includes('data-tone="empty" aria-label="언제 정하기"'));
+  assert.ok(!untimedHtml.includes('data-row-when'));
 
   // Non-preview line is strictly unchanged: no titleCol/timeAbove, plain HH:MM after textarea, and 35% kept
   const nonPreviewRange = renderLine(timedRange, false);
