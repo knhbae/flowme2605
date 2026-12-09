@@ -51,7 +51,7 @@ test("fix2 P1-4 (reply70): a 하는 중 task's 하위 with a slot today shows in
   assert.ok(isOpenOngoing(parent), 'the task above is 하는 중');
   const html = todayList(tasks, blocks);
   assert.ok(html.includes('data-v4-subday-row="s"'), 'the row is there with the task above folded (its fold is not read here)');
-  assert.match(html, /19:00–20:00[^<]* · <button[^>]*data-v4-subday-parent="p"[^>]*>↳ 발표 자료 만들기 ›<\/button>/);
+  assert.match(html, /19:00–20:00[^<]*<\/button> · <button[^>]*data-v4-subday-parent="p"[^>]*>↳ 발표 자료 만들기 ›<\/button>/);
 });
 
 test('fix2 P1-4: a 하위 dated today under a 하는 중 task shows too; one not on today does not', () => {

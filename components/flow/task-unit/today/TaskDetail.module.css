@@ -39,6 +39,8 @@
 .subBody { flex: 1; min-width: 0; display: flex; flex-direction: column; padding-block: 4px; }
 .subBody > .subMain.subMain { flex: none; min-height: 28px; }
 .subParentLink.subParentLink { min-height: 28px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
+/* 12/9 P0-2: the time in '11:30 · ↳ 위' is a button (SubDayRows) that reads as the text it was. */
+.subTime.subTime { min-height: 28px; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 .subMeta { display: block; font-size: .75rem; line-height: 1rem; color: var(--v4-ink3); }
 .subDone { text-decoration: line-through; color: var(--v4-ink3); }
 /* 12/8 d5: the row's ⋯ (할 일 메뉴) shows on hover on PC, as a line's does. */

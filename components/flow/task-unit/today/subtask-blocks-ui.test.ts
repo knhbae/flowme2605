@@ -124,8 +124,8 @@ test("수요일 목록 (mockup B ③): the day's block puts '초안' on that day
   const html = list(new Set());
   assert.ok(html.includes('data-v4-subday-row="t"') && html.includes('data-v4-subday-row="s"'));
   assert.ok(html.indexOf('data-v4-subday-row="t"') < html.indexOf('data-v4-subday-row="s"'), 'by the block time');
-  assert.match(html, /19:00–20:00 · 2\/2 · <button[^>]*data-v4-subday-parent="p"[^>]*>↳ 발표 자료 만들기 ›<\/button>/);
-  assert.match(html, /<small class="subMeta">09:00–10:00 · 2\/2<\/small>/, 'a task without a task above: no link');
+  assert.match(html, /19:00–20:00 · 2\/2<\/button> · <button[^>]*data-v4-subday-parent="p"[^>]*>↳ 발표 자료 만들기 ›<\/button>/);
+  assert.match(html, /<small class="subMeta"><button[^>]*data-v4-subday-time="t"[^>]*>09:00–10:00 · 2\/2<\/button><\/small>/, 'a task without a task above: no link');
   assert.ok(!list(new Set(['p', 't'])).includes('data-v4-subday-row'), 'the list holds them already');
   assert.equal(list(new Set(), false), '', 'preview accounts only');
 });

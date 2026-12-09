@@ -154,6 +154,42 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.deepEqual(opened, ['move', 'call']);
 });
 
+test('12/9 P0-2: 다른 날 하위 줄의 시각은 제 버튼 — ⋯ 메뉴(시간 정하기)를 열고, 메뉴가 없으면 자세히; ↳ 위는 그대로 위를 연다', () => {
+  const store = fakeStore([move, call]);
+  const html = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, openDetail: () => {} }));
+  assert.match(html, /<button[^>]*data-v4-subday-time="call"[^>]*aria-label="시간 바꾸기 · 14:00"[^>]*>14:00<\/button> · <button[^>]*data-v4-subday-parent="move"/,
+    'the time is a button of its own, not bare text the list takes as a gap');
+  const internals = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const find = (n: unknown, pred: (p: Record<string, unknown>) => boolean): Record<string, unknown> | null => {
+    if (!n || typeof n !== 'object') return null;
+    if (Array.isArray(n)) { for (const c of n) { const r = find(c, pred); if (r) return r; } return null; }
+    const p = (n as { props?: Record<string, unknown> }).props;
+    if (!p) return null;
+    if (pred(p)) return p;
+    return find(p.children, pred);
+  };
+  const run = (actions: unknown) => {
+    const opened: string[] = [];
+    const prevH = internals?.H;
+    if (internals) internals.H = {
+      useSyncExternalStore: (_s: unknown, get: () => unknown) => get(),
+      // The TaskActions context (default null) gets `actions`; the preview context keeps its default.
+      useContext: (ctx: { _currentValue?: unknown }) => (ctx._currentValue === null ? actions : ctx._currentValue),
+    };
+    let el: React.ReactElement;
+    try { el = SubDayRows({ store, unit: 'day', date: TODAY, today: TODAY, openDetail: (id: string) => { opened.push('detail:' + id); } }) as React.ReactElement; }
+    finally { if (internals) internals.H = prevH; }
+    (find(el, p => p['data-v4-subday-time'] === 'call')?.onClick as () => void)();
+    (find(el, p => p['data-v4-subday-parent'] === 'move')?.onClick as () => void)();
+    return opened;
+  };
+  const menus: string[] = [];
+  assert.deepEqual(run({ openMenu: (id: string) => { menus.push(id); } }), ['detail:move'], 'with TaskActions: the time opens no 자세히…');
+  assert.deepEqual(menus, ['call'], "…but the subtask's ⋯ menu (옮기기 · 시간 정하기)");
+  assert.deepEqual(run(null), ['detail:call', 'detail:move'], 'without TaskActions: the time opens its 자세히');
+});
+
 test('중간 부모만 다른 날짜면 손자는 자기 날짜에 한 줄로 보인다', () => {
   const root = task('root', '윗일');
   const parent = task('parent', '중간 일', { parent_id: root.id, do_date: '2026-12-10' });

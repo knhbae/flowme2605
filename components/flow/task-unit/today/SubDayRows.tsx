@@ -87,7 +87,12 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
                 <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
               </button>
               <small className={dd.subMeta}>
-                {time ? time + (parent ? ' · ' : '') : ''}
+                {/* 12/9 P0-2: the time is its own button — the ⋯ menu's 시간 정하기 (its own day and time), 자세히 without that menu.
+                    As bare text a PC click fell to the list's write-anywhere gap (the new-line folder picker); the phone did nothing. */}
+                {time && <button type="button" className={dd.subTime} data-v4-subday-time={task.id} aria-label={'시간 바꾸기 · ' + time}
+                  disabled={store.readOnly || (!actions && !open)}
+                  onClick={() => { if (actions) actions.openMenu(task.id); else open?.(task.id); }}>{time}</button>}
+                {time && parent ? ' · ' : ''}
                 {parent && <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
                   aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>}
               </small>
