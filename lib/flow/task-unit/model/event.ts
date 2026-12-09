@@ -15,6 +15,8 @@ export * from './event-read';
 export const KIND_KIND = 'task.kind' as const;
 /** The longest 여러 날 일정, in days after its start (SQL: +366). */
 export const EVENT_SPAN_LIMIT = 366;
+/** A switch another device's 마감 or 끝냄 turned away (원칙 B); the screen then reads the row again. */
+export const KIND_STALE_TEXT = '다른 기기에서 바뀌었어요';
 
 function kindMarkOf(ext: TuJsonObject): TuMark | null {
   const m = ext.kind_mark as { s?: unknown; d?: unknown } | undefined;
@@ -33,6 +35,9 @@ function withEvent(ext: TuJsonObject, ev: TuEvent | null): TuJsonObject {
  *   An 이정표 is refused ('shape'). Status, dates, memo, records stay as they are.
  * - to 'task': ext.event goes; nothing else changes.
  * - another device changed the kind after base: kept-other. Same value: noop.
+ * - to 'event' when another device changed the 마감 or 끝냄 after base (Codex 3차 FIX 1, 원칙 B): rejected ('exists', the
+ *   reason a stale switch command gets whole, tu_apply_internal_v1 phase3_compound); the screen says KIND_STALE_TEXT and
+ *   reads the row again.
  */
 export function decideKind(row: TuTask | null | undefined, op: TuKindOp, mark: TuMark, stamp: string, ctx: TuDecisionContext): TuDecision {
   if (ctx.ongoingAllowed === false) return { result: 'rejected', reason: 'shape' };
@@ -53,6 +58,8 @@ export function decideKind(row: TuTask | null | undefined, op: TuKindOp, mark: T
   // key, so a groups.kind would stop sync on every device, old builds included.
   const kindMark = kindMarkOf(row.ext);
   if (kindMark && kindMark.d !== mark.d && kindMark.s > op.base) return { result: 'kept-other' };
+  const byOther = (m: TuMark | undefined) => !!m && m.d !== mark.d && m.s > op.base;
+  if (next && !cur && (byOther(row.groups.due) || byOther(row.groups.done))) return { result: 'rejected', reason: 'exists' };
   return { result: 'applied', row: { ...row, ext: { ...withEvent(row.ext, next), kind_mark: mark as unknown as TuJson }, seq: mark.s, updated_at: stamp } };
 }
 
@@ -63,14 +70,14 @@ export function kindOp(task: Pick<TuTask, 'id' | 'seq'>, to: 'event' | 'task', h
 }
 /**
  * The ops of one 할 일 → 일정 switch (DECISIONS 12/9 ②, memo §4): a done or skipped task opens (an 일정 has no 끝냄; a past
- * time then simply does not ring), a 마감 goes (an 일정 has none, and the morning summary would call it due); then the
- * marker. One command, so its 되돌리기 puts every field back. 일정 → 할 일 is the marker alone.
+ * time then simply does not ring), a 마감 goes (an 일정 has none, and the morning summary would call it due). The marker
+ * goes first (Codex 3차 FIX 1): it checks the 마감 and 끝냄 this screen saw before this command's own ops mark them; its
+ * 되돌리기 puts the marker back first (store/undo.ts), so the 마감 returns to a 할 일. 일정 → 할 일 is the marker alone.
  */
 export function toEventOps(task: TuTask, h: () => Head, end?: string): TuOp[] {
-  const ops: TuOp[] = [];
+  const ops: TuOp[] = [kindOp(task, 'event', h(), end)];
   if (task.status !== 'open') ops.push({ kind: 'task.set', id: task.id, ...h(), base: task.seq, group: 'done', value: { status: 'open', percent: 0, done_on: null } } as TuOp);
   if (task.due_date) ops.push({ kind: 'task.set', id: task.id, ...h(), base: task.seq, group: 'due', value: { due_date: null } } as TuOp);
-  ops.push(kindOp(task, 'event', h(), end));
   return ops;
 }
 export function toTaskOps(task: TuTask, h: () => Head): TuOp[] {

@@ -15,6 +15,7 @@ import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, ro
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { rowShow } from '../../../../lib/flow/task-unit/model/event-read';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { RenderBlock } from '../today/DayBlock';
 import { openOverdue, snack } from '../today/preview-context';
@@ -82,7 +83,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const grid = useMemo(() => monthGrid(day), [day]);
   const rowsByDay = useMemo(() => {
     const days = new Map<string, { status: string; late: boolean; repeat?: boolean }[]>();
-    for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today) })));
+    for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today), event: !rowShow(row).counts })));
     for (const row of projectRepeats(repeats, occurrences, grid[0], grid[grid.length - 1], today)) {
       if (row.status === 'open' && row.repeat.folder_id && hiddenFolders?.has(row.repeat.folder_id)) continue;
       if (row.unit !== 'day' || row.status === 'detached' || (scope && row.repeat.folder_id !== scope)) continue;
@@ -154,7 +155,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     return <button type="button" key={date} data-tu-calendar-date={date} data-other={other} data-past={!other && date < today}
       data-we={wd >= 6} data-weekday={wd} data-day-tone={tone} data-holiday={holiday ? 'true' : undefined}
       aria-current={date === today ? 'date' : undefined} aria-pressed={day === date} tabIndex={day === date ? 0 : -1}
-      aria-label={groupTitle('day', date) + (holiday ? ' · ' + holiday : '') + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.due ? ' · 마감' : '')}
+      aria-label={groupTitle('day', date) + (holiday ? ' · ' + holiday : '') + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.event ? ' · 일정' : '') + (mark.due ? ' · 마감' : '')}
       // Phone (5번): the press keeps focus on the line being written, so pick() saves it to its own day and says so.
       onPointerDown={phone ? event => event.preventDefault() : undefined}
       onClick={() => pick(date)} onKeyDown={event => key(event, date)}>
@@ -162,7 +163,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       {holiday && <span className={cal.holidayName} data-v12-holiday-name="" title={holiday}>{holiday}</span>}
       <span className={cal.marks} aria-hidden="true">{mark.kind === 'open' ? <>{Array.from({ length: mark.count }, (_, i) => <i key={i} className={cal.dot} data-late={mark.late}/>)}
         {mark.faint && <i className={cal.dot} data-faint="" data-v4-repeat-dot=""/>}</> :
-        mark.kind === 'done' ? <em className={cal.check}>✓</em> : null}</span>
+        mark.kind === 'done' ? <em className={cal.check}>✓</em> : null}{mark.event && <i className={cal.dot} data-event=""/>}</span>
       {mark.due && <i className={cal.corner} aria-hidden="true"/>}
     </button>;
   }

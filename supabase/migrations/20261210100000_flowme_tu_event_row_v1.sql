@@ -32,6 +32,10 @@
 --                                            끝냄 풀기·마감 비우기·종류, 그 되돌리기)은 통째로 되거나 통째로 거절된다.
 --                                            낡은 화면에서 바꿔 마감만 남거나 종류만 바뀌는 일이 없다 (Codex FIX 5).
 --                                            이 지문은 next15 줄 전체(fix1·repeat_stop 포함)가 적용됐다는 확인도 겸한다 (FIX 7).
+-- Codex 3차 (12/9 밤): 일정은 마감을 갖지 않는다 — 3의 같은 갈래에서 일정 행의 마감 정하기를 'shape'로 거절한다(빼기는
+-- 받는다). 2의 일정으로 바꾸기는 이 화면이 본 뒤(base) 다른 기기가 마감·끝냄을 바꿨으면 'exists'로 거절한다(원칙 A·B).
+-- 3차 로컬 리허설(12/9) 적용 지문: operation a61ae0bd8ba0d2d44e06d53396b07f4e, apply 6d4705165b9353664ad5d81115561b4a,
+-- kind_op c5db1c560d4d143248cf95c42505235c, valid 782d6b91b4fa590963d2aedfb2e78094, summary f6b4267d7dbc8be4979d80501abfcdc7.
 -- 반복 일정(tu_repeats_v1.ext.event, tu_dispatch_stage3의 repeat.kind)은 2b로 나눈다. 이 파일에는 없다.
 -- 다음 지문(표식 포함 본문의 md5, \r 제거)은 로컬 계산값이다. 리허설에서 같으면 FILL 자리에 넣는다:
 --   scratch D:\flowme-claude-scratch\event-line-20261209\next-md5.cjs 가 이 파일과 기준 본문으로 계산한다.
@@ -129,6 +133,14 @@ begin
   -- 거절해 동기화가 멈춘다(12/9 2a 로컬 화면 확인에서 찾음).
   by_other:=(task.ext#>>'{kind_mark,d}') is distinct from (mark->>'d')
     and coalesce((task.ext#>>'{kind_mark,s}')::bigint > (op->>'base')::bigint,false);
+  -- 일정으로 바꿀 때는 이 화면이 본 뒤(base) 다른 기기가 마감이나 끝냄을 바꿨는지도 본다(Codex 3차 FIX 1, 원칙 B).
+  -- 앱은 이 op를 전환 명령의 맨 앞에 두므로 같은 명령의 마감·끝냄 op보다 먼저 검사된다. 다르면 거절('exists'):
+  -- 여러 op 명령이면 phase3_compound가 명령 전체를 같은 이유로 거절한다. 같은 값으로 바꾸는 noop은 그대로 둔다.
+  if act='set' and op->>'to'='event' and cur is null and (
+      ((task.groups#>>'{due,d}') is distinct from (mark->>'d') and coalesce((task.groups#>>'{due,s}')::bigint > (op->>'base')::bigint,false))
+      or ((task.groups#>>'{done,d}') is distinct from (mark->>'d') and coalesce((task.groups#>>'{done,s}')::bigint > (op->>'base')::bigint,false))) then
+    raise exception using errcode='TU001',message='exists';
+  end if;
 
   if act='set' then
     if op->>'to'='event' then
@@ -185,6 +197,12 @@ begin
        'before',
        $add$ if op->>'kind'='task.kind' then
    return flowme_private.tu_task_kind_op_v1(op,mark);
+ end if;
+ -- 일정은 마감을 갖지 않는다(Codex 3차 FIX 2, 원칙 A). 마감 빼기(null)는 받는다.
+ if op->>'kind'='task.set' and op->>'group'='due' and pg_catalog.jsonb_typeof(op#>'{value,due_date}')='string'
+    and exists(select 1 from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target_id
+      and flowme_private.tu_event_valid_v1(t.ext->'event')) then
+   raise exception using errcode='TU001',message='shape';
  end if;
 $add$,
        'df04b02ca482f8f34a9e7a9aa4360e64','FILL-AT-REHEARSAL'),

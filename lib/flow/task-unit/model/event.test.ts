@@ -80,7 +80,7 @@ test('할 일 → 일정 opens a done task and drops its 마감 in the same comm
   const h = () => ({ opId: 'o' + ++n, at: 0 });
   const done = row({ id: 'd', status: 'done', percent: 100, done_on: '2026-12-20', due_date: '2026-12-25' });
   assert.deepEqual(toEventOps(done, h).map(o => o.kind + ':' + ((o as { group?: string }).group ?? (o as TuKindOp & { to: string }).to)),
-    ['task.set:done', 'task.set:due', 'task.kind:event']);
+    ['task.kind:event', 'task.set:done', 'task.set:due']);
   assert.deepEqual(toTaskOps(ev({ id: 'e' }), h).map(o => o.kind), ['task.kind']);
 });
 
@@ -195,4 +195,48 @@ test('FIX 12–13 (source): band and folder calendar open 언제 or the folder; 
   assert.match(sub, /ev \? <EventMark className=\{dd\.subCheck\}/);
   assert.match(sub, /rowWhen\(\{ \.\.\.\(slotText \? \{ \.\.\.task, do_unit: unit, do_date: date \} : task\), event: ev \}/);
   assert.match(src('../../../../components/flow/task-unit/line/TuLine.tsx'), /row && isHeading\(row\) \? <span className=\{styles\.mark\} aria-hidden="true" data-event-heading-mark="" \/>/);
+});
+
+// Codex 3차 (12/9 밤): 원칙 A, D, E, F.
+test('3차 원칙 D: rowShow is the one rule — folder from above, circle for a 할 일 only, an 일정 on every day and no count', async () => {
+  const { rowShow } = await import('./event-read');
+  const top = row({ id: 'p', folder_id: 'f-work' }), sub = ev({ id: 's', parent_id: 'p', folder_id: null, do_date: '2026-12-26' });
+  const get = (id: string) => [top, sub].find(t => t.id === id);
+  assert.equal(rowShow(sub, get).folderId, 'f-work', 'a 하위 일정 sits in its task\'s folder');
+  assert.deepEqual([rowShow(sub).check, rowShow(sub).counts], [false, false]);
+  assert.equal(rowShow(ev({ id: 'h', do_unit: 'none', do_date: null })).check, false, 'a 소제목 has no circle');
+  assert.deepEqual([rowShow(top).check, rowShow(top).counts], [true, true]);
+  assert.deepEqual(rowShow(ev({ id: 'trip', do_date: '2026-12-08' }, '2026-12-11')).days, ['2026-12-08', '2026-12-11']);
+  assert.deepEqual(rowShow(row({ id: 't', do_date: '2026-12-08' })).days, ['2026-12-08', '2026-12-08']);
+  // The band (FIX 4): a 하위 일정 on today opens its task's folder.
+  assert.equal(todayEventBand([top, ev({ id: 's2', parent_id: 'p', folder_id: null, do_date: T })], T)[0]?.folderId, 'f-work');
+  // Any day of the span has the band (FIX 6), not only today.
+  assert.deepEqual(todayEventBand([ev({ id: 'trip', do_date: '2026-12-08' }, '2026-12-11')], '2026-12-11').map(b => b.tail), ['4/4일째']);
+});
+
+test('3차 FIX 6: the calendar shows a 여러 날 일정 every day of its span and never counts it as 남은 일', async () => {
+  const { calendarIndex, openTodayCount } = await import('../compute/workspace');
+  const { dayMark, yearMonths } = await import('../compute/calendar-v12');
+  const trip = ev({ id: 'trip', folder_id: 'f-trip', do_date: '2026-12-08' }, '2026-12-11');
+  const index = calendarIndex([trip], '2026-12-08', 'f-trip');
+  assert.deepEqual([...index.days.keys()].sort(), ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+  assert.equal(openTodayCount(index, '2026-12-08'), 0, 'not 남은 일 on its first day');
+  const mark = dayMark([{ status: 'open', late: false, event: true }], false);
+  assert.deepEqual([mark.kind, mark.event], [null, true]);
+  const dec = yearMonths('2026', [trip], 'f-trip', '2026-12-08')[11];
+  assert.equal(dec.open, 0);
+  assert.deepEqual(dec.days.slice(7, 11), ['event', 'event', 'event', 'event']);
+});
+
+test('3차 source: [언제] for an 일정 has no 마감; folder circle, 더보기 count, rollback guard', () => {
+  const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  const when = src('../../../../components/flow/task-unit/line/WhenSheet.tsx');
+  assert.match(when, /due=\{ev \? undefined : \{/);
+  assert.match(when, /kind=\{ev \? \(sub \? '하위 일정' : '일정'\)/);
+  const folder = src('../../../../components/flow/task-unit/folders/FolderV2Detail.tsx');
+  assert.match(folder, /data-no-check=\{rowShow\(task\)\.check \? undefined : ''\}/);
+  assert.match(folder, /all\.push\(c\.id\); if \(c\.status !== 'done'\) walk\(c\.id\);/);
+  const rb = src('../../../../supabase/rollback/20261210100000_flowme_tu_event_row_v1.sql');
+  assert.match(rb, /\('tu_event_valid_v1\(jsonb\)',null,'[0-9a-f]{32}'\)/);
+  assert.match(rb, /calls a function this rollback drops/);
 });

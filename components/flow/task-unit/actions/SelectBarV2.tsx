@@ -6,7 +6,7 @@
 // 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 ("N개를 폴더로 옮기기 · 날짜는 그대로예요"), imported Flow folders left
 // out as before; a folder made there takes the chosen lines at once.
 import { useRef, useState, useSyncExternalStore } from 'react';
-import { transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
+import { deleteKeepingEvents, subEventRoots, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import {
   DELETE_SUB, deleteChosenOps, doneChosenOps, folderChosenOps, selectBar, selectSnackText,
 } from '../../../../lib/flow/task-unit/actions/move-v2-select';
@@ -21,6 +21,7 @@ import s from './move-v2.module.css';
 import { UnderSheet } from './UnderSheet';
 // 묶음 3 Codex r1 FIX 3: 폴더 (and 날짜, through TaskActions) show what changes first, like 하위로.
 import { MoveConfirmSheet } from './MoveConfirmSheet';
+import { EventDeleteSheet } from './EventDeleteSheet';
 import { chosenFolderPreview, type UnderPreview } from './under-pick';
 
 export function SelectBarV2({ store, selected, setSelected, order, cancel, moveDate }: {
@@ -28,6 +29,8 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
   cancel: () => void; moveDate: (ids: string[]) => void;
 }) {
   const [step, setStep] = useState<'bar' | 'folder' | 'sub'>('bar');
+  // 일정 줄 (Codex 3차 FIX 3, 원칙 C): 지우기 with 일정 under the chosen ones asks like one line's 지우기 (how many kept).
+  const [eventAsk, setEventAsk] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [confirm, setConfirm] = useState<{ preview: UnderPreview; go: () => Promise<void> } | null>(null);
   const allFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
@@ -53,6 +56,7 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     } catch { setError('저장하지 못했어요. 다시 해 주세요.'); } finally { busy.current = false; }
   }
 
+  const liveIds = () => ids.filter(id => { const r = store.getTask(id); return !!r && !r.deleted_at; });
   const allTop = ids.every(id => !store.getTask(id)?.parent_id);
   const n = bar.count;
 
@@ -80,11 +84,15 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
             onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
         </>}
       <button type="button" className={s.del} data-v2-act="delete" disabled={!bar.enabled.delete || store.readOnly}
-        onClick={() => void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB)}><span aria-hidden="true">✕</span>지우기</button>
+        onClick={() => { const kept = subEventRoots(store.getTasks(), liveIds()).length;
+          if (kept) setEventAsk(kept); else void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>
       <span className={s.hint}>Shift 범위 · Ctrl(Cmd) 추가</span>
     </div>}
     {error && <p role="alert" className={s.error}>{error}</p>}
+    {eventAsk !== null && <EventDeleteSheet title={titles(liveIds())[0] ?? ''} count={liveIds().length} events={eventAsk} escape close={() => setEventAsk(null)}
+      keep={() => { setEventAsk(null); void commit(() => deleteKeepingEvents(store, liveIds()), selectSnackText('delete', titles(liveIds())) + ' · 일정 ' + eventAsk + '개는 남겼어요', DELETE_SUB); }}
+      all={() => { setEventAsk(null); void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }} />}
     {step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}
     {confirm && <MoveConfirmSheet title={n + '개를 폴더로 옮기기'} preview={confirm.preview} go={confirm.go} close={() => setConfirm(null)} />}
     {step === 'folder' && <FolderFind folders={allFolders} tasks={tasks} title={n + '개를 폴더로 옮기기'} sub="날짜는 그대로예요." noSource allowNone={allTop}

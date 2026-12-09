@@ -1,5 +1,5 @@
 import { isOpenOngoing } from '../model/ongoing-read';
-import { isEventRow } from '../model/event-read';
+import { isEventRow, rowShow } from '../model/event-read';
 import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } from './dates';
 import { liveParentAndRoot, ownDatedSubtasks } from './subtask-own';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
@@ -73,13 +73,16 @@ export function isLate(task:TuTask, today:string) {
 }
 /** Today's remaining count from the calendar index (repeats are added by the caller); an open 하는 중 never counts. */
 export function openTodayCount(calendar:{days:ReadonlyMap<string,readonly TuTask[]>},today:string) {
-  return calendar.days.get(today)?.filter(row=>row.status==='open' && !!row.title.trim() && !isOpenOngoing(row)).length??0;
+  return calendar.days.get(today)?.filter(row=>row.status==='open' && !!row.title.trim() && !isOpenOngoing(row) && rowShow(row).counts).length??0;
 }
 export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:string|null) {
   const days=new Map<string,TuTask[]>(), due=new Set<string>();
   const addDay=(date:string,task:TuTask)=>{const list=days.get(date);if(list)list.push(task);else days.set(date,[task]);};
+  // 일정 줄 (Codex 3차 FIX 6, 원칙 D): an 일정 is on every day of its span (rowShow); it never counts as a 할 일 (callers).
+  const span=(task:TuTask)=>{const d=rowShow(task).days;if(!isEventRow(task) || !d)return false;
+    for(let day=d[0],n=0;day<=d[1] && n<=366;day=addDays(day,1),n++)addDay(day,task);return true;};
   for (const task of tasks) {
-    if (task.deleted_at || task.parent_id || (folderId && task.folder_id!==folderId)) continue;
+    if (task.deleted_at || task.parent_id || (folderId && task.folder_id!==folderId) || span(task)) continue;
     if (task.due_date && task.status==='open') due.add(task.due_date);
     // '하는 중' 1단계: an open 하는 중 keeps its deadline mark (due) but is not projected onto today's list or count.
     const date=task.do_unit==='day' ? task.do_date :
@@ -90,6 +93,7 @@ export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:stri
   for (const s of ownDatedSubtasks(tasks)) {
     const effFolder=s.root.folder_id ?? s.task.folder_id;
     if (folderId && effFolder!==folderId) continue;
+    if (span(s.task)) continue;
     if (s.task.due_date && s.task.status==='open') due.add(s.task.due_date);
     if (s.task.do_unit==='day' && s.task.do_date) addDay(s.task.do_date,s.task);
   }

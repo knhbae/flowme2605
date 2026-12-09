@@ -66,3 +66,60 @@ test('FIX 5: a stale 할 일 → 일정 switch is refused whole; a fresh one lan
   assert.equal(w.send(A, toTaskOps({ ...w.row() }, w.head)).result, 'applied');
   assert.equal((w.row().ext as Record<string, unknown>).event, undefined);
 });
+
+// Codex 3차 FIX 1 (원칙 B): the switch compares the 마감 and 끝냄 this screen saw (base) with the latest; another device's newer
+// change turns the whole command away, even when this press comes later (a newer at).
+test('3차 FIX 1: another device\'s 마감 or 끝냄 after this screen read the row turns the switch away, whatever the at', async () => {
+  const w = await start();
+  const seen = { ...w.row() };                       // A's screen: open, no 마감
+  assert.equal(w.setDue(B, '2026-12-20').result, 'applied');
+  const late = w.send(A, toEventOps(seen, w.head));  // A presses after B (newer at)
+  assert.equal(late.result, 'rejected');
+  assert.equal(w.row().due_date, '2026-12-20');
+  assert.equal((w.row().ext as Record<string, unknown>).event, undefined);
+
+  const seen2 = { ...w.row() };                      // A's screen: 마감 12/20
+  assert.equal(w.setDue(B, '2026-12-24').result, 'applied');
+  assert.equal(w.send(A, toEventOps(seen2, w.head)).result, 'rejected', 'B\'s new 마감 is not wiped');
+  assert.equal(w.row().due_date, '2026-12-24');
+
+  const seen3 = { ...w.row() };
+  assert.equal(w.send(B, [{ kind: 'task.set', id: w.id, ...w.head(), base: w.row().seq, group: 'done',
+    value: { status: 'done', percent: 100, done_on: TODAY } } as TuOp]).result, 'applied');
+  assert.equal(w.send(A, toEventOps(seen3, w.head)).result, 'rejected', 'nor is B\'s 끝냄');
+  assert.equal(w.row().status, 'done');
+  // A's own 마감 change before the switch is no stranger's: the switch still lands.
+  assert.equal(w.setDue(A, '2026-12-28').result, 'applied');
+  assert.equal(w.send(A, toEventOps({ ...w.row() }, w.head)).result, 'applied');
+});
+
+// Codex 3차 FIX 2 (원칙 A): an 일정 has no 마감 — the server refuses one; 마감 빼기 is fine.
+test('3차 FIX 2: a 마감 on an 일정 is refused; its 되돌리기 puts the kind back first', async () => {
+  const w = await start();
+  assert.equal(w.setDue(A, '2026-12-12').result, 'applied');
+  const before = { ...w.row() };
+  assert.equal(w.send(A, toEventOps(before, w.head)).result, 'applied');
+  const set = w.setDue(A, '2026-12-30');
+  assert.equal(set.result, 'rejected');
+  assert.equal(set.reason, 'shape');
+  assert.equal(w.row().due_date, null);
+  // The undo order store/undo.ts builds: 일정 → 할 일 first, then the 마감 comes back on a 할 일.
+  const back = w.send(A, [...toTaskOps({ ...w.row() }, w.head),
+    { kind: 'task.set', id: w.id, ...w.head(), base: w.row().seq, group: 'due', value: { due_date: '2026-12-12' } } as TuOp]);
+  assert.equal(back.result, 'applied');
+  assert.equal(w.row().due_date, '2026-12-12');
+});
+
+test('3차 FIX 1: the device\'s 되돌리기 of a switch takes the kind back before the 마감 and 끝냄', async () => {
+  const { emptySnapshot } = await import('../store/idb');
+  const { applyLocal } = await import('../store/undo');
+  const { value } = await import('../store/memory-store');
+  const s = emptySnapshot(); s.meta.deviceId = A;
+  const id = newTaskId();
+  applyLocal(s, [{ kind: 'task.put', id, at: now, opId: newOpId(), row: { title: '리허설', sort_key: 'K', do_unit: 'day', do_date: TODAY, due_date: '2026-12-12' } } as TuOp], now, false);
+  const row = value<TuTask>(s, 'task', id)!;
+  applyLocal(s, toEventOps(row, () => ({ opId: newOpId(), at: now + 1 })), now + 1, true);
+  const undo = s.meta.undo.at(-1)!.ops;
+  assert.deepEqual(undo.map(o => o.kind === 'task.kind' ? 'kind:' + (o as { to: string }).to : o.kind + ':' + (o as { group?: string }).group),
+    ['kind:task', 'task.set:due']);
+});

@@ -8,8 +8,10 @@ import sheet from '../today/TuToday.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import u from './UnderSheet.module.css';
 
-export function EventDeleteSheet({ title, events, keep, all, close, escape = false }: {
+export function EventDeleteSheet({ title, count = 1, events, keep, all, close, escape = false }: {
   title: string;
+  /** How many tasks go (고르기 지우기: 'N개 지우기'). */
+  count?: number;
   /** How many 일정 sit under the task (the topmost ones). */
   events: number;
   keep: () => void;
@@ -20,10 +22,10 @@ export function EventDeleteSheet({ title, events, keep, all, close, escape = fal
   const box = useRef<HTMLElement>(null), keepButton = useRef<HTMLButtonElement>(null);
   useSheetClose(close, box, { escape });
   useEffect(() => { keepButton.current?.focus(); }, []);
-  const name = title.trim() || '제목 없음';
+  const name = count > 1 ? '' : title.trim() || '제목 없음', head = count > 1 ? count + '개 지우기' : '‘' + name + '’ 지우기';
   return <div className={sheet.overlay} onClick={close}><section ref={box} className={sheet.sheet + ' ' + v4.menu + ' ' + u.sheet} role="dialog" aria-modal="true"
-    aria-label={'‘' + name + '’ 지우기'} data-v4-sheet="menu" data-v4-event-delete="" onClick={e => e.stopPropagation()}>
-    <div className={v4.menuTop}><SheetHead title={'‘' + name + '’ 지우기'} close={close} /></div>
+    aria-label={head} data-v4-sheet="menu" data-v4-event-delete="" onClick={e => e.stopPropagation()}>
+    <div className={v4.menuTop}><SheetHead title={head} close={close} /></div>
     <p className={u.lead}>아래에 일정 {events}개가 있어요. 일정은 남겨 둘 수 있어요.</p>
     <div className={u.foot}>
       <div className={u.pair}>

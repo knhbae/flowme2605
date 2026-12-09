@@ -148,7 +148,7 @@ test('Codex FIX: 정리 모드 and the other direct notices wait for the server 
   assert.ok(organize.includes("toast.undo && phase !== 'failed'") && organize.includes('onClick={openSaveStatus}'));
   const actions = src('../actions/TaskActions.tsx');
   assert.ok(actions.includes('const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);await store.commitOps(ops);'));
-  assert.ok(actions.includes('else setMessage({text:success,watch});'));
+  assert.ok(actions.includes('else setMessage({text:success,undo:{firstOpId:ops[0].opId},watch});'), 'the notice undoes its own command (Codex 3차 FIX 3)');
   assert.ok(actions.includes("setMessage({text:'폴더를 지웠습니다.',folderDelete,watch});"));
   const overdue = src('../daily/OverduePanel.tsx');
   assert.ok(overdue.includes('setNotice(message);setUndo(target);setNoticeWatch(watch);') && overdue.includes('{noticeText}'));

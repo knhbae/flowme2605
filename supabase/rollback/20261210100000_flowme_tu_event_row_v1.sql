@@ -9,10 +9,13 @@
 -- 0이 먼저 네 함수의 지금 지문을 본다(Codex FIX 6): 이 마이그레이션이 적용한 그대로이거나 이미 기준이어야 진행한다.
 -- 그 뒤 다른 마이그레이션이 아침 요약이나 디스패처를 고쳤으면 아무것도 바꾸지 않고 HOLD한다(그 마이그레이션부터 되돌린다).
 -- md5 of prosrc (\r removed): after (로컬 계산 12/9, 마이그레이션의 FILL 자리와 같아야 한다) → base
---   tu_operation_internal_v1(jsonb,jsonb)     78ca01d20e92d3b6d681de600662b191  →  df04b02ca482f8f34a9e7a9aa4360e64
+--   tu_operation_internal_v1(jsonb,jsonb)     a61ae0bd8ba0d2d44e06d53396b07f4e  →  df04b02ca482f8f34a9e7a9aa4360e64
 --   tu_apply_internal_v1(text,text,boolean)   6d4705165b9353664ad5d81115561b4a  →  fe00f0f1a61ec75f111b7f68f7830915
 --   tu_alarm_summary_v1(uuid,date)            f6b4267d7dbc8be4979d80501abfcdc7  →  dd58e0e53aad55cfc37f7ebf010d3b0f
---   tu_task_kind_op_v1(jsonb,jsonb)           d51e7b7c763f5543366682a96b2c8733  →  (없음)
+--   tu_task_kind_op_v1(jsonb,jsonb)           c5db1c560d4d143248cf95c42505235c  →  (없음)
+--   tu_event_valid_v1(jsonb)                  782d6b91b4fa590963d2aedfb2e78094  →  (없음)
+-- 지울 두 함수(kind_op, event_valid)는 적용 지문 그대로이거나 이미 없어야 하고, 위 넷 말고 그 둘을 부르는 함수가 있으면
+-- HOLD한다(Codex 3차 FIX 8, 원칙 F: 지운 뒤 그 호출이 깨지지 않게).
 --   리허설에서 적용 지문이 다르게 나오면 이 표와 아래 0을 같이 고친다.
 begin;
 set local search_path=pg_catalog;
@@ -23,10 +26,11 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64','78ca01d20e92d3b6d681de600662b191'),
+      ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64','a61ae0bd8ba0d2d44e06d53396b07f4e'),
       ('tu_apply_internal_v1(text,text,boolean)','fe00f0f1a61ec75f111b7f68f7830915','6d4705165b9353664ad5d81115561b4a'),
       ('tu_alarm_summary_v1(uuid,date)','dd58e0e53aad55cfc37f7ebf010d3b0f','f6b4267d7dbc8be4979d80501abfcdc7'),
-      ('tu_task_kind_op_v1(jsonb,jsonb)',null,'d51e7b7c763f5543366682a96b2c8733')
+      ('tu_task_kind_op_v1(jsonb,jsonb)',null,'c5db1c560d4d143248cf95c42505235c'),
+      ('tu_event_valid_v1(jsonb)',null,'782d6b91b4fa590963d2aedfb2e78094')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
     if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
@@ -34,6 +38,11 @@ begin
         r.signature,got,coalesce(r.base_md5,'absent'),r.applied_md5;
     end if;
   end loop;
+  select string_agg(n.nspname||'.'||p.proname,', ') into got from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where (p.prosrc like '%tu_event_valid_v1%' or p.prosrc like '%tu_task_kind_op_v1%')
+      and not (n.nspname='flowme_private' and p.proname in
+        ('tu_operation_internal_v1','tu_task_kind_op_v1','tu_alarm_summary_v1','tu_event_valid_v1'));
+  if got is not null then raise exception 'HOLD: % calls a function this rollback drops',got; end if;
 end;
 $guard$;
 

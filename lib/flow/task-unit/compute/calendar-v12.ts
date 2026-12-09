@@ -3,6 +3,7 @@ import { addDays, daysBetween, startOfWeek, weekday } from './dates';
 import { ownDatedSubtasks } from './subtask-own';
 import { isLate, todayPeriodLabel } from './workspace';
 import type { TuTask } from '../model/types';
+import { rowShow } from '../model/event-read';
 
 /** The folded row under a picked day: "이번 주 안에" / "다음 주 안에" / "11/30 ~ 6일 안에" and "11월 안에".
  * todayPeriodLabel already ends in " 안에" (11/22 QA found "이번 주 안에 안에"). */
@@ -14,23 +15,26 @@ export function periodLabels(day: string, today: string): { week: string; month:
  * finished, and a red corner for a due date. */
 export type DayMark = { kind: 'open' | 'done' | null; count: number; late: boolean; due: boolean;
   /** today-v4 D (11/23): an open repeat that is not late is one faint dot (repeats are not listed after today). */
-  faint: boolean };
-export function dayMark(rows: readonly { status: string; late: boolean; repeat?: boolean }[], due: boolean): DayMark {
+  faint: boolean;
+  /** 일정 줄 (Codex 3차 FIX 6): an 일정 on the day (its own purple dot; never a 할 일 left or done). */
+  event?: boolean };
+export function dayMark(all: readonly { status: string; late: boolean; repeat?: boolean; event?: boolean }[], due: boolean): DayMark {
+  const rows = all.filter(row => !row.event), event = rows.length < all.length;
   // A repeat's unfinished past occurrence is 'missed': still left, and late (Codex QA 3489f442 P3).
   const open = rows.filter(row => row.status === 'open' || row.status === 'missed');
   const quiet = open.filter(row => row.repeat && !row.late && row.status !== 'missed'), counted = open.filter(row => !quiet.includes(row));
-  if (open.length) return { kind: 'open', count: Math.min(3, counted.length), late: counted.some(row => row.late || row.status === 'missed'), due, faint: quiet.length > 0 };
-  return { kind: rows.length ? 'done' : null, count: 0, late: false, due, faint: false };
+  if (open.length) return { kind: 'open', count: Math.min(3, counted.length), late: counted.some(row => row.late || row.status === 'missed'), due, faint: quiet.length > 0, ...(event ? { event } : {}) };
+  return { kind: rows.length ? 'done' : null, count: 0, late: false, due, faint: false, ...(event ? { event } : {}) };
 }
 
-export type MonthCell = 'today' | 'late' | 'open' | 'done' | null;
+export type MonthCell = 'today' | 'late' | 'open' | 'done' | 'event' | null;
 export type YearMonth = { month: string; done: number; open: number; late: number; past: boolean; current: boolean;
   /** Monday-first: blanks before the 1st, then one entry per day. */ lead: number; days: MonthCell[] };
 
 /** Year view: per month the finished count (past months) or what is left, late work, and a bar per day. */
 export function yearMonths(year: string, tasks: readonly TuTask[], folderId: string | null, today: string,
   missed: readonly { day: string; folderId: string | null }[] = []): YearMonth[] {
-  const byDay = new Map<string, { open: number; done: number; late: number }>();
+  const byDay = new Map<string, { open: number; done: number; late: number; event?: boolean }>();
   const months = Array.from({ length: 12 }, (_, i) => {
     const month = year + '-' + String(i + 1).padStart(2, '0'), first = month + '-01';
     const length = Math.round(daysBetween(first, addDays(first, 32).slice(0, 7) + '-01'));
@@ -38,6 +42,13 @@ export function yearMonths(year: string, tasks: readonly TuTask[], folderId: str
       lead: weekday(first) - 1, days: [] as MonthCell[], length };
   });
   const record = (task: TuTask) => {
+    // 일정 줄 (Codex 3차 FIX 6, 원칙 D): an 일정 marks every day of its span and is no month count.
+    const show = rowShow(task);
+    if (!show.counts) {
+      for (let d = show.days?.[0], n = 0; show.days && d && d <= show.days[1] && n <= 366; d = addDays(d, 1), n++)
+        if (d.startsWith(year + '-')) byDay.set(d, { open: 0, done: 0, late: 0, ...byDay.get(d), event: true });
+      return;
+    }
     const m = months[Number(task.do_date!.slice(5, 7)) - 1];
     const late = task.status === 'open' && isLate(task, today);
     if (task.status === 'done') m.done++;
@@ -67,7 +78,8 @@ export function yearMonths(year: string, tasks: readonly TuTask[], folderId: str
   }
   return months.map(({ length, ...m }) => ({ ...m, days: Array.from({ length }, (_, i) => {
     const date = m.month + '-' + String(i + 1).padStart(2, '0'), d = byDay.get(date);
-    if (!d || !(d.open + d.done)) return null;
+    if (!d) return null;
+    if (!(d.open + d.done)) return d.event ? 'event' : null;
     if (date === today) return 'today';
     return d.late ? 'late' : d.open ? 'open' : 'done';
   }) }));

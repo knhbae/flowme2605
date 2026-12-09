@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, deleteKeepingEvents, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
@@ -61,7 +61,8 @@ type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** 묶음 3 Codex r1 FIX 3: from the [고르기] bar, so a picked day or folder first shows what changes. */
   confirm?:boolean};
 /** watch (저장 믿음 12/1, Codex FIX): the change on its way to the server; the toast says 보내는 중 until it has an answer. */
-type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null};
+// undo: the command the notice is about (Codex 3차 FIX 3): its 되돌리기 takes that one back, not a later edit.
+type Notice={text:string;folderDelete?:TuFolderUndoTarget;undo?:TuCommandUndoTarget;watch?:SendWatch|null};
 /** 'folder-row': opened from a folder page row (12/7), which is not a write line: '하위 할 일 추가' goes to 자세히 there. */
 type MenuFrom='folder-row';
 type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
@@ -104,7 +105,7 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
   useEffect(()=>{if(!current && phase!=='failed')dismiss();},[current,phase,dismiss]);
   return current||phase==='failed'?<Toast message={notice.watch?sendNoticeText(phase,notice.text):notice.text} dismiss={dismiss} hold={phase==='sending'}
     extra={trouble?{label:SAVE_STATUS_LABEL,run:openSaveStatus}:undefined}
-    undo={phase==='failed'?undefined:()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
+    undo={phase==='failed'?undefined:()=>{dismiss();void store.undo(target??notice.undo).catch(failed);}}/>:null;
 }
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
@@ -166,13 +167,13 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);setFlowSend(null);anchor.current=null;}
+  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);setEventAsk(null);setFlowSend(null);anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string},ops:readonly TuOp[])=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
     try{const ops=checkCommand(make());if(ops.length){const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);await store.commitOps(ops);
       // today-v4 D: the shared 5 s notice ("11월 30일로 옮겼어요 · 보기", 되돌리기) instead of the toast.
-      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,watch});}cancel();}
+      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,undo:{firstOpId:ops[0].opId},watch});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
@@ -525,7 +526,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           if(!row || row.deleted_at)return null;
           const id=eventAsk,count=subEventRoots(store.getTasks(),id).length;
           if(!count)return null;
-          return <kit.EventDeleteSheet title={row.title} events={count} close={()=>setEventAsk(null)}
+          return <kit.EventDeleteSheet title={row.title} events={count} close={()=>setEventAsk(null)} escape
             keep={()=>{setEventAsk(null);void deleteNow(id,true);}} all={()=>{setEventAsk(null);void deleteNow(id,false);}}/>;
         })()}
         {flowSend && flows && store.getTask(flowSend.id) && (()=>{

@@ -100,7 +100,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   const showDone=useShowDone();
   // 일정 줄 2a: today's all-day 일정 go to the purple band at the top; timed 일정 lead their folder, in time order.
   const rawUnit=rawBlock.unit ?? (rawBlock.date?'day':'none');
-  const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date===today ? todayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], today).filter(b=>scope===null || b.folderId===scope) : [];
+  const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date ? todayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], rawBlock.date).filter(b=>scope===null || b.folderId===scope) : [];
   const block=EVENT_ROW_READ && rawUnit==='day' ? todayBlockWithEvents(rawBlock, new Set(band.map(b=>b.id))) : rawBlock;
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
@@ -328,8 +328,8 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
 
   // 일정 줄 2a: the band goes first on today, on both paths (the inline today list draws `before` at its top). The lines it
   // shows are taken out of the block above, so it must draw wherever that block does.
-  const bandNode=band.length>0 ? <div className={styles.eventBand} role="group" aria-label="오늘 일정" data-tu-event-band="">
-    <span className={styles.eventBandHead}><EventCalendar /> 오늘 일정</span>
+  const bandNode=band.length>0 ? <div className={styles.eventBand} role="group" aria-label={rawBlock.date===today?'오늘 일정':'이날 일정'} data-tu-event-band="">
+    <span className={styles.eventBandHead}><EventCalendar /> {rawBlock.date===today?'오늘':'이날'} 일정</span>
     {band.map(b=><button key={b.id} type="button" className={styles.eventBandItem} data-tu-event-band-item={b.id} disabled={!openTaskDetail} onClick={e=>{
       // Codex FIX 12: an 일정 in a folder opens that folder; one without opens the 언제 창 (자세히 where no TaskActions takes it).
       if(b.folderId && openFolder){openFolder(b.folderId);return;}

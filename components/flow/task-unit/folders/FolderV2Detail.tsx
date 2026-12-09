@@ -3,7 +3,7 @@
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { checkless, eventEnd, isEventRow, isHeading, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, eventEnd, isEventRow, isHeading, rowMark, rowShow } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
@@ -1455,6 +1455,8 @@ export function FolderV2Detail({
           aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
           aria-pressed={rowMark(task) === 'event' ? undefined : isDone}
           data-milestone-mark={flag && rowMark(task) !== 'event' ? '' : undefined}
+          // Codex 3차 FIX 5 (원칙 D): the 끝냄 circle is a 할 일's only; an 일정 or 소제목 keeps just the place.
+          data-no-check={rowShow(task).check ? undefined : ''}
           disabled={store.readOnly || (flag && rowMark(task) !== 'event') || isHeading(task)}
           onClick={() => rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
         >
@@ -1517,9 +1519,10 @@ export function FolderV2Detail({
   function subRows(id: string, level: number): React.ReactNode {
     const kids = subsOf.get(id);
     if (!kids?.length) return null;
-    // '› 아래 N개 더' counts every line below and opens them in place (Codex 2차 FIX 1).
+    // '› 아래 N개 더' counts the lines it opens in place (Codex 2차 FIX 1): a done line shows none of its own (renderTaskRow),
+    // so the count stops there too (Codex 3차 FIX 7, 원칙 E).
     if (level > subLevels && !shownBelow.has(id)) {
-      const all: string[] = [], walk = (p: string) => { for (const c of subsOf.get(p) ?? []) { all.push(c.id); walk(c.id); } };
+      const all: string[] = [], walk = (p: string) => { for (const c of subsOf.get(p) ?? []) { all.push(c.id); if (c.status !== 'done') walk(c.id); } };
       walk(id);
       return <button type="button" className={s.moreBelow} data-tu-more-below={id}
         onClick={() => setShownBelow(old => new Set([...old, id, ...all]))}>› 아래 {all.length}개 더</button>;

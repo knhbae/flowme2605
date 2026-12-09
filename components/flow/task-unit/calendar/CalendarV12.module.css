@@ -23,6 +23,7 @@
 .keys li, .yearKeys li { display: inline-flex; align-items: center; gap: 4px; }
 .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--v4-acc); display: inline-block; flex: none; }
 .dot[data-late="true"] { background: var(--v4-late); }
+.dot[data-event], .mini i[data-c="event"] { background: #8b6cc9; }
 .check { font-style: normal; font-size: 12px; font-weight: 700; color: var(--v4-flow); }
 .corner { width: 0; height: 0; border-left: 8px solid transparent; border-top: 8px solid var(--v4-due); display: inline-block; }
 

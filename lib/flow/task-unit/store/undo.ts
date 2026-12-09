@@ -151,7 +151,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
   const created=new Set<string>();
   // 날짜 미정 일정 보관: series ops go back after the command's other ops have gone back (a put checks the projection then;
   // a series.delete still goes first on the wire, outbox enqueue).
-  const last:TuOp[]=[];
+  const last:TuOp[]=[],kindFirst:TuOp[]=[];
   for (const op of ops) {
     const row = value<TuTask>(s,'task',op.id);
     const madeHere=op.kind!=='task.put' && created.has(op.id);
@@ -169,7 +169,10 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     // that 이정표's date must name the series again, or the server refuses it whole (Codex r1 FIX 6).
     const keep=result.result!=='noop' || op.kind==='series.put' && back?.kind==='series.put';
     if (back && keep && result.result!=='rejected'){
-      if(isSeriesOp(back))last.unshift(back);else inverse.ops.unshift(back);
+      if(isSeriesOp(back))last.unshift(back);
+      // 일정 줄 (Codex 3차 FIX 1): 일정 → 할 일 goes back first, so a 마감 the same undo puts back lands on a 할 일.
+      else if(back.kind==='task.kind' && back.action==='set' && back.to==='task')kindFirst.unshift(back);
+      else inverse.ops.unshift(back);
       // fix3: which op each undo op takes back (outbox keepOthers, by op id).
       (inverse.sources??={})[op.opId]=back.opId;
     }
@@ -179,6 +182,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     if(op.kind==='conflict.resolve' && result.resolutionEffect)(inverse.resolutions??=[]).push({opId:op.opId,effect:result.resolutionEffect});
     if(op.kind==='task.ongoing' && result.ongoingEffect)(inverse.ongoing??=[]).push({opId:op.opId,id:op.id,effect:result.ongoingEffect});
   }
+  inverse.ops.unshift(...kindFirst);
   inverse.ops.push(...last);
   if (logUndo && inverse.ops.length && (!edit || s.meta.undo.at(-1)?.edit!==edit)) s.meta.undo=[...s.meta.undo,inverse].slice(-100);
 }

@@ -166,25 +166,50 @@ export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{
   ops.push({...head(row.id),kind:'task.delete',base:row.seq,deleteBatch:newCmdId()});
   return checkCommand(ops);
 }
-/** 일정 줄 2a (Codex FIX 10): the topmost 일정 under `id` (an 일정's own 하위 go with it). */
-export function subEventRoots(rows:readonly TuTask[],id:string):TuTask[]{
-  const out:TuTask[]=[];
-  const walk=(p:string)=>{for(const c of children(rows,p)){if(isEventStored(c))out.push(c);else walk(c.id);}};
-  walk(id);return out;
+/**
+ * 일정 줄 2a (Codex FIX 10; 3차 FIX 3, 원칙 C): the topmost 일정 under the tasks being deleted that are not chosen themselves
+ * (an 일정's own 하위 go with it). One id (a line's 지우기) or the chosen ones (고르기).
+ */
+export function subEventRoots(rows:readonly TuTask[],ids:string|readonly string[]):TuTask[]{
+  const chosen=new Set(typeof ids==='string'?[ids]:ids),out:TuTask[]=[],seen=new Set<string>();
+  const walk=(p:string)=>{for(const c of children(rows,p)){
+    if(seen.has(c.id) || chosen.has(c.id))continue;seen.add(c.id);
+    if(isEventStored(c))out.push(c);else walk(c.id);}};
+  for(const id of chosen)walk(id);
+  return out;
 }
 /**
- * 지우기 '일정은 남기기': the 일정 under the task move up to where it was (under its parent, right after it; or out to the top
- * like 떼어 내기), then the task goes with the rest. One command, so one 되돌리기 puts both back.
+ * 지우기 '일정은 남기기' (one line or the chosen ones): each kept 일정 moves up to where the highest task being deleted above it
+ * was — under that task's parent right after it, or out to the top of its folder — and keeps its own date and time (3차 FIX 3:
+ * no move, so a 소제목 stays without a date). Then the tasks go with the rest. One command, so one 되돌리기 puts all back.
  */
-export function deleteKeepingEvents(data:Data,id:string,today=localToday()):TuOp[]{
-  const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
-  const keep=subEventRoots(data.getTasks(),id),ops:TuOp[]=[];
-  if(row.parent_id){
-    const {keys,reorder}=between(data,children(data.getTasks(),row.parent_id),row,keep.length);
+export function deleteKeepingEvents(data:Data,ids:string|readonly string[],today=localToday()):TuOp[]{
+  const list=[...new Set(typeof ids==='string'?[ids]:ids)],chosen=new Set(list),rows=data.getTasks();
+  for(const id of list){const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');}
+  const groups=new Map<string,{parent:string|null;peers:TuTask[];after?:TuTask;events:TuTask[]}>();
+  for(const e of subEventRoots(rows,list)){
+    // The highest chosen task above it: everything below that one goes.
+    let top:TuTask|undefined,p=e.parent_id?data.getTask(e.parent_id):undefined;const seen=new Set<string>();
+    while(p && !seen.has(p.id)){seen.add(p.id);if(chosen.has(p.id))top=p;p=p.parent_id?data.getTask(p.parent_id):undefined;}
+    if(!top)continue;
+    const parent=top.parent_id,sameDay=top.do_unit===e.do_unit && top.do_date===e.do_date;
+    const peers=parent?children(rows,parent):rows.filter(r=>visible(r) && !r.parent_id && r.folder_id===top!.folder_id &&
+      r.do_unit===e.do_unit && r.do_date===e.do_date).sort(compareOrder);
+    const after=parent || sameDay?top:peers.at(-1);
+    const key=(parent??'~'+(top.folder_id??''))+'|'+e.do_unit+'|'+(e.do_date??'')+'|'+(after?.id??'');
+    const g=groups.get(key)??{parent,peers,after,events:[]};g.events.push(e);groups.set(key,g);
+  }
+  const ops:TuOp[]=[];
+  for(const g of groups.values()){
+    const {keys,reorder}=between(data,g.peers,g.after,g.events.length);
     ops.push(...reorder);
-    keep.forEach((e,i)=>ops.push({...head(e.id),kind:'task.set',base:e.seq,group:'parent',value:{parent_id:row.parent_id,sort_key:keys[i]}}));
-  } else for(const e of keep)ops.push(...detachTask(data,e,today));
-  return checkCommand([...ops,...batchTasks(data,[id],'delete',today)]);
+    g.events.forEach((e,i)=>{
+      ops.push({...head(e.id),kind:'task.set',base:e.seq,group:'parent',value:{parent_id:g.parent,sort_key:keys[i]}});
+      const folder=g.parent?data.getTask(g.parent)?.folder_id??e.folder_id:g.after?.folder_id??e.folder_id;
+      if(!g.parent && e.folder_id!==folder)ops.push({...head(e.id),kind:'task.set',base:e.seq,group:'folder',value:{folder_id:folder}});
+    });
+  }
+  return checkCommand([...ops,...batchTasks(data,list,'delete',today)]);
 }
 export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete',today=localToday()):TuOp[]{
   const deleteBatch=newCmdId();

@@ -340,6 +340,7 @@
 }
 .rowCk[data-milestone-mark] { cursor: default; }
 .rowCk[data-milestone-mark] i { border: 0; color: var(--v4-flow); font-size: 16px; }
+.rowCk[data-no-check] i { border: 0; }
 .rowCk[aria-pressed="true"] i {
   background: var(--v4-flow);
   border-color: var(--v4-flow);

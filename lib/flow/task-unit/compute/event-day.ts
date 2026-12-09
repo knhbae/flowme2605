@@ -3,7 +3,7 @@
 // - An all-day 일정 on today, with nothing under it, leaves the list for the purple band at the top of today; a 여러 날 일정
 //   running through today is in the band too ('2/4일째'), even though its row sits on its first day.
 // Pure; reads only the screen flag's marker (model/event-read), so with no 일정 stored every list is as before.
-import { eventDayOf, eventOnDay, isEvent } from '../model/event-read';
+import { eventDayOf, eventOnDay, isEvent, rowShow } from '../model/event-read';
 import type { TuTask } from '../model/types';
 import type { TuDayBlock, TuTaskLine } from './today-window';
 
@@ -23,16 +23,17 @@ export function eventsFirst(lines: readonly TuTaskLine[]): TuTaskLine[] {
 }
 export type TodayBandItem = { id: string; title: string; folderId: string | null; tail: string | null };
 /**
- * The band's 일정 for `today`: live all-day 일정 (no time) on today, or a 여러 날 일정 running through it. One with live lines
- * under it stays in the list instead (its 하위 줄 are shown with it), so the band never hides a line.
+ * The band's 일정 for a day (today, or a day the calendar shows): live all-day 일정 (no time) on it, or a 여러 날 일정 running
+ * through it (Codex 3차 FIX 6: every day of its span). One with live lines under it stays in the list instead (its 하위 줄 are
+ * shown with it), so the band never hides a line. folderId: rowShow's (a 하위 일정 sits in its task's folder, 3차 FIX 4).
  */
 export function todayEventBand(tasks: readonly TuTask[], today: string): TodayBandItem[] {
-  const hasKids = new Set<string>();
-  for (const t of tasks) if (!t.deleted_at && t.parent_id) hasKids.add(t.parent_id);
+  const hasKids = new Set<string>(), byId = new Map<string, TuTask>();
+  for (const t of tasks) { byId.set(t.id, t); if (!t.deleted_at && t.parent_id) hasKids.add(t.parent_id); }
   return tasks
     .filter(t => !t.deleted_at && !t.do_time && !hasKids.has(t.id) && eventOnDay(t, today))
     .sort((a, b) => String(a.do_date).localeCompare(String(b.do_date)) || a.sort_key.localeCompare(b.sort_key) || a.id.localeCompare(b.id))
-    .map(t => ({ id: t.id, title: t.title.trim() || '제목 없음', folderId: t.folder_id, tail: eventDayOf(t, today) }));
+    .map(t => ({ id: t.id, title: t.title.trim() || '제목 없음', folderId: rowShow(t, id => byId.get(id)).folderId, tail: eventDayOf(t, today) }));
 }
 /** Today's block without the lines the band shows, and with timed 일정 first in every group. */
 export function todayBlockWithEvents(block: TuDayBlock, bandIds: ReadonlySet<string>): TuDayBlock {

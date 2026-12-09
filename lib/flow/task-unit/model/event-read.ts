@@ -116,3 +116,17 @@ export function endsEvent(op: { kind: string; group?: string; value?: unknown; e
   if (!row || eventMarker(row.ext ?? null) === null) return false;
   return op.kind === 'record.put' ? op.end !== 'open' : op.kind === 'task.set' && op.group === 'done' && (op.value as { status?: unknown })?.status === 'done';
 }
+type ShowRow = Pick<TuTask, 'id' | 'parent_id' | 'folder_id' | 'status' | 'own_values' | 'ext' | 'deleted_at' | 'do_unit' | 'do_date'>;
+/**
+ * 일정 줄 (Codex 3차 원칙 D): how a row shows, one rule for every list and count. folderId: its task's folder for a 하위 줄
+ * (the top row above it, as the calendar reads it), else its own. check: the 끝냄 circle, a 할 일 only (an 일정, 소제목 or
+ * 이정표 has none). counts: a 할 일 counts as left / done / late; an 일정 never. days: the first and last day it shows on —
+ * an 일정 every day of its span, anything else its own day (null: not on a day).
+ */
+export function rowShow(row: ShowRow, above?: (id: string) => ShowRow | undefined) {
+  let top = row;
+  for (let n = 0, p = row.parent_id && above?.(row.parent_id); p && n < 64; n++, p = p.parent_id ? above!(p.parent_id) : undefined) top = p;
+  const event = isEvent(row), day = row.do_unit === 'day' && row.do_date ? row.do_date : null;
+  return { event, check: rowMark(row) === null, counts: !event, folderId: top.folder_id ?? row.folder_id,
+    days: day ? [day, (event && eventEnd(row)) || day] as const : null };
+}

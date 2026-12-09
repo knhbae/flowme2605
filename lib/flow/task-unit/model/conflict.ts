@@ -13,6 +13,7 @@ import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
 import { keepOngoingOpen, readOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing-read';
 import { laterDecide } from './op-registry';
+import { eventMarker } from './event-read';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
@@ -209,6 +210,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     return {result:'applied',row:remove(row),ancestors:members.map(remove)};
   }
   if (op.kind === 'task.restore' && row.deleted_at === null) return {result: 'noop'};
+  // 일정 줄 (Codex 3차 FIX 2, 원칙 A): an 일정 has no 마감 (SQL: the same refusal in tu_operation_internal_v1).
+  if (op.kind === 'task.set' && op.group === 'due' && op.value.due_date && eventMarker(row.ext)) return rejected('shape');
   if (op.kind === 'task.set' && op.group === 'parent') {
     const reason = checkParent(op.id, op.value.parent_id, ctx);
     if (reason) return rejected(reason);
