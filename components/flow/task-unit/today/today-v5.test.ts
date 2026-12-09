@@ -165,10 +165,15 @@ test('ux-eval 12/9 A-T2: with the phone + shown, the list and a day screen leave
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
   const fab = css.match(/\.root \.fab5 \{ position: fixed; right: 16px; bottom: max\(calc\((\d+)px \+ env\(safe-area-inset-bottom\)\)[^}]*height: (\d+)px;/);
   assert.ok(fab, 'the + keeps its place and size');
-  const room = css.match(/\.root:has\(\.fab5\) \.dhead5 ~ :global\(\[data-tu-scroll="days"\]\), \.root:has\(\.fab5\) \.dayScreen \{ padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\); \}/);
+  const room = css.match(/\.root:has\(\.fab5\) \.dhead5 ~ :global\(\[data-tu-scroll="days"\]\), \.root:has\(\.fab5\) \.dayScreen \{ padding-bottom: max\(calc\((\d+)px \+ env\(safe-area-inset-bottom\)\), calc\(var\(--v4-fab-bar-top, 0px\) \+ (\d+)px\)\); \}/);
   assert.ok(room, 'the room rule');
   assert.ok(Number(room![1]) >= Number(fab![1]) + Number(fab![2]) + 16, 'the last row clears the + even when the list runs to the screen bottom');
-  assert.ok(css.indexOf(room![0]) > css.indexOf('.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: 88px; }'), 'it wins over the plain 88px');
+  // QA 12/9 FIX 1: a finish bar lifts the + to --v4-fab-bar-top; the room follows it (56px + 16px over the lifted +).
+  assert.ok(Number(room![2]) >= Number(fab![2]) + 16, 'the last row clears the lifted + over a finish bar');
+  const plain = '.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(88px, calc(var(--v4-fab-bar-top, 0px) + 16px)); }';
+  assert.ok(css.includes(plain), 'without the +, the list still clears a bottom bar');
+  assert.ok(css.includes('.dayScreen { padding-bottom: max(96px, calc(var(--v4-fab-bar-top, 0px) + 16px)); }'));
+  assert.ok(css.indexOf(room![0]) > css.indexOf(plain), 'it wins over the plain rule');
 });
 
 test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks quiet by colour; dark settings fields; the summary row shrinks', () => {

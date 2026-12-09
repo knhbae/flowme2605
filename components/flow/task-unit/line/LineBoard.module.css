@@ -55,6 +55,9 @@
 .board:not(.inline) .cells { flex: 1 1 auto; min-width: 0; display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
 .board:not(.inline) .cells::-webkit-scrollbar { display: none; }
 .board:not(.inline) .cell { flex: 1 0 auto; min-width: 56px; }
+/* QA 12/9 FIX 2 (360, sub-task row: '위 할 일과 같이' widened 날짜 and pushed 더 보기 4.7px past the edge): a small value never
+   widens its cell; it takes the width the label and the shared space give, and ends in … when longer. */
+.board:not(.inline) .cell .value { width: 0; min-width: 100%; }
 .board:not(.inline) .done { flex: none; min-width: 64px; background: var(--v4-bg, var(--flowme-surface, #fff)); }
 .board:not(.inline) .chips { min-height: 46px; height: auto; box-sizing: border-box; overflow: hidden; }
 .board:not(.inline) .chips > button { flex: 0 1 auto; max-width: calc(50% - 3px); }

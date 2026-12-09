@@ -43,6 +43,8 @@ test('ux-eval 12/9 real phone: the cells scroll in their own strip; 완료 sits 
   assert.match(css, /\.board:not\(\.inline\) \.done \{ flex: none; min-width: 64px;/);
   assert.doesNotMatch(css, /position: sticky/, '완료 no longer floats over the cells');
   assert.match(css, /\.cells \{ display: contents; \}/, 'the inline board keeps its wrapping row');
+  // QA 12/9 FIX 2: a small value ('위 할 일과 같이') never widens its cell, so 더 보기 stays inside a 360px strip.
+  assert.match(css, /\.board:not\(\.inline\) \.cell \.value \{ width: 0; min-width: 100%; \}/);
 });
 
 test('physical keyboard (11/24 19:3x): the board under the line is one row with its keys; arrows move between cells', () => {
