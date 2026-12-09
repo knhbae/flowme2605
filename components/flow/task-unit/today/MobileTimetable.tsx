@@ -24,7 +24,6 @@ import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../.
 import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
-import { recordsInOngoing } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -46,7 +45,8 @@ import { placeMenuTop } from './TimetablePlaceRow';
 import { adrSummary, ongoingCandidates, periodCandidates, timetableBarCut, timetableScrollForClipped } from './timetable-v5';
 import { keyboardInset } from './reveal';
 import { TT_FOLDER_GONE, ttClearTime, ttDayMoveKind, ttDetachOnce, ttFinish, ttLength, ttMoveDay, ttOwnTime, ttSetTime, ttUncheck, ttWrite, type TtDropResult, type TtResult, type TtSubject } from './timetable-actions';
-import { ttDayAria, ttDayChips, ttDayPickable, ttDotDay, ttMonthTitle, ttMonthWeeks, ttMovedText } from './tt-day-move';
+import { TT_ONCE_TWICE, TT_PROGRESS_STEPS, ttDayAria, ttDayChips, ttDayPickable, ttDotDay, ttMonthTitle, ttMonthWeeks, ttMovedText, ttOnceText, ttOnceTwice,
+  ttProgressSavedText, ttRepeatProgressOp } from './tt-day-move';
 import { monthOf, shiftMonth } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoreTimeForm } from './MoreTimeForm';
 import { cancelDoneReveal, revealDoneRow } from './done-reveal';
@@ -58,7 +58,11 @@ export type TtSheet = { kind: 'pick'; at: number | null } | { kind: 'write'; at:
   /** B 1단계 '시간 더 잡기' for that block's task (MoreTimeForm). */
   | { kind: 'more'; key: string }
   /** 시간표 다른 날로 v1.1 (mockup 장면 a): that block's day sheet — a day picked moves it there at the same time, at once. */
-  | { kind: 'day'; key: string; month?: string };
+  | { kind: 'day'; key: string; month?: string }
+  /** 다른 날로 v1.3 (Codex 12/9 B-3): a repeat block's day picked — "이번만 옮길까요?" once before it is detached (v1.1 질문 1). */
+  | { kind: 'once'; key: string; to: string }
+  /** 다른 날로 v1.3: a repeat block's 기록하기 — the repeat row's 진행률 sheet (the seq seen when it opened, the percent chosen). */
+  | { kind: 'rprog'; key: string; base: number; value: number };
 export type MobileTimetableProps = {
   store: TuStore;
   tasks: readonly TuTask[];
@@ -581,6 +585,19 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       return false;
     }
   }
+  /** 반복 블록의 기록하기 (다른 날로 v1.3): the repeat row's 진행률 save, its notice and 되돌리기. */
+  async function saveRepeatProgress(item: Extract<TtTimed, { kind: 'repeat' }>, base: number, percent: number): Promise<boolean> {
+    if (store.readOnly) return false;
+    const op = ttRepeatProgressOp(item.repeat, day, item.occurrence, base, percent, today);
+    try {
+      await store.commitOps([op]);
+      snack({ text: ttProgressSavedText(percent), undo: { firstOpId: op.opId } });
+      return true;
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+      return false;
+    }
+  }
   function toggleDone(item: TtTimed) {
     if (store.readOnly) return;
     void commit(item.done ? ttUncheck(store, subjectOf(item), day, today) : ttFinish(store, subjectOf(item), today));
@@ -600,7 +617,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A block whose time was cleared elsewhere closes its sheet.
-  const shown = (sheet?.kind === 'block' || sheet?.kind === 'more' || sheet?.kind === 'day') && !model.timed.some(t => t.key === sheet.key) ? null : sheet;
+  const shown = (sheet?.kind === 'block' || sheet?.kind === 'more' || sheet?.kind === 'day' || sheet?.kind === 'once' || sheet?.kind === 'rprog') && !model.timed.some(t => t.key === sheet.key) ? null : sheet;
   const target = sheet?.kind === 'pick' ? sheet.at : sheet?.kind === 'write' ? sheet.at : null;
   const slots: number[] = [];
   for (let m = startHour * 60; m < DAY_MINUTES; m += 30) slots.push(m);
@@ -631,9 +648,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       ? ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분'], ['len', -5, '길이 −5분'], ['len', 5, '길이 +5분']] as const)
       : ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const);
     const ongoing = isOngoing(item);
-    // 기록하기 (다른 날로 v1.2, 12/9 Gemini 비평): every task block records through the list ⋯'s 기록하기 window (RecordSheetFor);
-    // a 하는 중 (or its 하위 할 일) records first. A repeat's 기록 is its row's 진행률 sheet: here it is under 자세히.
-    const recordFirst = item.kind === 'task' && !item.done && recordsInOngoing(item.task, id => store.getTask(id));
+    // 기록하기 (다른 날로 v1.2–v1.3): a task block records through the list ⋯'s 기록하기 window (RecordSheetFor); a repeat block
+    // through the repeat row's 진행률 sheet (a repeat with a goal records by its ring, so it has none, as in the row's menu).
     const fLabels = folderLabels(item.folderId);
     const slotTotal = item.kind === 'task' ? (item.slotTotal ?? 1) : 1;
     const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, slotTotal) : null;
@@ -652,7 +668,10 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const tile = (act: string, icon: string, label: string, onClick: () => void, disabled = false, extra?: Record<string, string>) =>
       <button key={act} type="button" className={s.tile} data-v4-tt-act={act} disabled={disabled} onClick={onClick} {...extra}>
         <i aria-hidden="true">{icon}</i>{label}</button>;
-    const recordTile = item.kind === 'task' ? tile('record', '✎', '기록하기', () => { close(); setRecord(item.task.id); }, ro) : null;
+    const recordTile = item.kind === 'task' ? tile('record', '✎', '기록하기', () => { close(); setRecord(item.task.id); }, ro)
+      : !item.repeat.goal ? tile('record', '✎', '기록하기', () => setSheet({ kind: 'rprog', key: item.key, base: seenSeq(item.occurrence),
+        value: item.occurrence?.percent ?? 0 }), ro)
+      : null;
     const others = item.kind === 'task' && slotTotal > 1 ? otherSlots(item.task, timeBlocks, { day, blockId: item.block?.id }) : [];
     return <>
       {/* r2: folder navigation at the top of the block sheet — full path + '폴더 열기 ›' (separate from editing). */}
@@ -673,14 +692,13 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {fLabels && !item.folderId ? ` · ${fLabels.path}` : ''}
       </p>
       {faint && <p className={s.faintNote} data-v4-tt-faint-note="">다른 날에 남아 있는 시간 조각이에요. 필요 없으면 아래에서 뺄 수 있어요.</p>}
-      {/* 다른 날로 v1.1 → v1.2: the 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히] — finishes (or reopens a done one), moves,
-        records (a 하는 중 first — it does not end there; fix1 P1-5: a 하위 할 일 of a 하는 중 still ends here) and opens 자세히. */}
+      {/* 다른 날로 v1.1 → v1.3: the 동작 줄, one order on every block [끝내기 · 다른 날로 · 기록하기 · 자세히] — finishes (or
+        reopens a done one; a 하는 중 has no 끝내기 here, it does not end), moves, records and opens 자세히. */}
       <div className={s.tiles} data-v4-tt-tiles="" role="group" aria-label="동작">
-        {recordFirst && recordTile}
         {!(ongoing && item.kind === 'task') &&
           tile('done', '✓', item.done ? '끝냄 취소' : '끝내기', () => { close(); toggleDone(item); }, ro || (item.kind === 'task' && milestoneFlag(item.task)))}
         {dayMove && tile('date', '→', '다른 날로', () => setSheet({ kind: 'day', key: item.key }), ro, { 'data-v4-tt-move': dayMove })}
-        {!recordFirst && recordTile}
+        {recordTile}
         {detail && tile('detail', '≡', '자세히', detail)}
       </div>
       {!item.done && slotTotal > 1 && !(ongoing && item.kind === 'task') && <p className={s.sub} data-v4-tt-done-note="">끝내면 할 일 하나라서 다른 칸도 함께 끝나요</p>}
@@ -738,13 +756,14 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const ro = store.readOnly;
     const end = Math.min(DAY_MINUTES, item.startMin + blockDurationMinutes(item.durationInfo));
     const shownMonth = month ?? monthOf(day < today ? today : day);
-    const pick = (to: string) => { close(); void moveToDay(item, to); };
+    // A repeat asks "이번만 옮길까요?" once (v1.1 질문 1); a task or a block moves at once.
+    const pick = (to: string) => { if (kind === 'once') { setSheet({ kind: 'once', key, to }); return; } close(); void moveToDay(item, to); };
     const what = kind === 'block' ? '이 칸만 옮겨요' : kind === 'once' ? '이번만 일반 할 일이 돼요' : null;
     const chips = ttDayChips(today, day);
     return <div data-v4-tt-daysheet={kind}>
       <h3>다른 날로</h3>
       <p className={s.sub}>{item.title} · {ttDotDay(day)} {hm(item.startMin)}–{hm(end)}{what ? ` · ${what}` : ''}</p>
-      <p className={s.dayLab}><b data-v4-tt-keep-time="">{hm(item.startMin)} 그대로</b> · 날짜를 누르면 바로 옮겨요</p>
+      <p className={s.dayLab}><b data-v4-tt-keep-time="">{hm(item.startMin)} 그대로</b> · {kind === 'once' ? '날짜를 누르면 이번만 옮길지 물어요' : '날짜를 누르면 바로 옮겨요'}</p>
       <div className={s.chips} data-v4-tt-daychips="">
         {chips.map(c => <button key={c.key} type="button" className={s.chip} data-v4-tt-daychip={c.date} disabled={ro}
           onClick={() => pick(c.date)}>{c.label}<small className={s.chipSub}>{c.sub}</small></button>)}
@@ -761,6 +780,55 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           <button key={d} type="button" className={[s.md, d < today ? s.mdPast : '', d === today ? s.mdToday : '', d === day ? s.mdCur : '', taskDays.has(d) ? s.mdDot : ''].filter(Boolean).join(' ')}
             data-v4-tt-pickday={d} disabled={ro || !ttDayPickable(d, today, day)} aria-label={ttDayAria(d) + (d === today ? ', 오늘' : '') + (d === day ? ', 지금 날' : '')}
             onClick={() => pick(d)}>{Number(d.slice(8))}</button>)}
+      </div>
+    </div>;
+  };
+
+  /**
+   * 다른 날로 v1.3 (Codex 12/9 B-3, TIMETABLE-MOVE v1.1 '반복 확인 문장'): "이번만 옮길까요?" — "12월 10일 (목) 10:00으로 이번만
+   * 옮겨요. 다음 주부터는 원래대로 수요일이에요."; the same repeat on that day is said first (그날 두 번 보여요). [이번만 옮기기]
+   * detaches this occurrence (ttDetachOnce, its notice and 되돌리기); 앞으로 모두 goes to 반복 고치기 › (반복 자세히).
+   */
+  const onceSheet = (key: string, to: string) => {
+    const item = model.timed.find(t => t.key === key);
+    if (!item || item.kind !== 'repeat' || ttDayMoveKind(item, day, today) !== 'once') return null;
+    const series = activeSeriesFor(item.repeat, store.getRepeats(), store.getOccurrences(), day) ?? item.repeat;
+    const twice = ttOnceTwice(series, to);
+    return <div data-v4-tt-oncesheet={to}>
+      <h3>이번만 옮길까요?</h3>
+      <p className={s.sub}>{item.title} ↻ · {ttDotDay(day)} {hm(item.startMin)}</p>
+      {twice && <p className={s.onceTwice} data-v4-tt-once-twice="">{TT_ONCE_TWICE}</p>}
+      <p className={s.onceText} data-v4-tt-once-text="">{ttOnceText(to, item.startMin, series.rule, day)}</p>
+      <div className={s.onceBtns}>
+        <button type="button" className={s.chip} data-v4-tt-once="back" onClick={() => setSheet({ kind: 'day', key })}>다른 날 고르기</button>
+        <button type="button" className={s.chip + ' ' + s.chipGo} data-v4-tt-once="go" disabled={store.readOnly}
+          onClick={() => { close(); void moveToDay(item, to); }}>이번만 옮기기</button>
+      </div>
+      {!isPastRule(series, day) && <div className={s.acts}>
+        <button type="button" className={s.act} data-v4-tt-once-edit="" onClick={() => { close(); openRepeatDetail({ repeatId: series.id, day }); }}>
+          반복 고치기 ›<small>앞으로 모두 바꾸려면</small></button>
+      </div>}
+    </div>;
+  };
+  /** 다른 날로 v1.3: a repeat block's 기록하기 — the repeat row's 진행률 (0 · 20 · … · 100%, or a number), saved with 되돌리기. */
+  const rprogSheet = (sh: Extract<TtSheet, { kind: 'rprog' }>) => {
+    const item = model.timed.find(t => t.key === sh.key);
+    if (!item || item.kind !== 'repeat' || item.repeat.goal) return null;
+    const ok = Number.isInteger(sh.value) && sh.value >= 0 && sh.value <= 100;
+    return <div data-v4-tt-rprog="">
+      <h3>기록하기</h3>
+      <p className={s.sub}>{item.title} ↻ · {ttDotDay(day)} · 진행률</p>
+      <div className={s.chips + ' ' + s.adjust} data-v4-tt-rprog-steps="">
+        {TT_PROGRESS_STEPS.map(v => <button key={v} type="button" className={s.chip} aria-pressed={sh.value === v} data-v4-tt-rprog-step={v}
+          onClick={() => setSheet({ ...sh, value: v })}>{v}%</button>)}
+      </div>
+      <label className={s.progRow}><span>진행률</span>
+        <input type="number" inputMode="numeric" min={0} max={100} step={1} value={Number.isNaN(sh.value) ? '' : sh.value}
+          onChange={e => setSheet({ ...sh, value: e.target.value === '' ? NaN : Number(e.target.value) })} /><span>%</span></label>
+      <div className={s.onceBtns}>
+        <button type="button" className={s.chip} onClick={() => setSheet({ kind: 'block', key: sh.key })}>취소</button>
+        <button type="button" className={s.chip + ' ' + s.chipGo} data-v4-tt-rprog-save="" disabled={store.readOnly || !ok}
+          onClick={() => { close(); void saveRepeatProgress(item, sh.base, sh.value); }}>저장</button>
       </div>
     </div>;
   };
@@ -983,11 +1051,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       {/* Parts rules v1.3 (2-1): the shared shell — ✕ at the top right and a swipe down (Esc is handled above). It rides on
         the keyboard itself (inset), so the shell's bundle does not lift it (still). */}
       <SheetSection close={dismiss} escape={false} still className={s.sheet} role="dialog" aria-modal="true" data-v4-tt-sheet={shown.kind} data-v4-sheet="tt"
-        aria-label={shown.kind === 'block' ? '블록' : shown.kind === 'more' ? '시간 더 잡기' : shown.kind === 'day' ? '다른 날로' : shown.kind === 'write' ? '새 할 일' : '할 일 고르기'} style={inset ? { bottom: inset } : undefined}>
+        aria-label={shown.kind === 'block' ? '블록' : shown.kind === 'more' ? '시간 더 잡기' : shown.kind === 'day' ? '다른 날로' : shown.kind === 'once' ? '이번만 옮기기' : shown.kind === 'rprog' ? '기록하기' : shown.kind === 'write' ? '새 할 일' : '할 일 고르기'} style={inset ? { bottom: inset } : undefined}>
         <div className={s.grab} aria-hidden="true" />
         <button type="button" className={s.x} aria-label="닫기" data-v4-sheet-x="" onClick={dismiss}>✕</button>
         {shown.kind === 'pick' ? pickSheet(shown.at) : shown.kind === 'write' ? writeSheet(shown.at, shown.back) : shown.kind === 'more' ? moreSheet(shown.key)
-          : shown.kind === 'day' ? daySheet(shown.key, shown.month) : blockSheet()}
+          : shown.kind === 'day' ? daySheet(shown.key, shown.month) : shown.kind === 'once' ? onceSheet(shown.key, shown.to)
+          : shown.kind === 'rprog' ? rprogSheet(shown) : blockSheet()}
       </SheetSection>
     </>}
     {record && <RecordSheetFor store={store} id={record} close={() => setRecord(null)} />}

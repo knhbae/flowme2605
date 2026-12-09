@@ -70,15 +70,15 @@ function fakeStore(tasks: TuTask[], repeats: TuRepeat[] = []): TuStore {
     getFolders: () => [work], getRepeats: () => repeats, getOccurrences: () => [], getDayRecords: () => [], getRecordNotes: () => [], getHeld: () => [],
     subscribe: () => () => {}, subscribeStatus: () => () => {}, peekUndo: () => null } as unknown as TuStore;
 }
-function sheet(tasks: TuTask[], repeats: TuRepeat[], key: string, provider = true) {
+function sheet(tasks: TuTask[], repeats: TuRepeat[], key: string, provider = true, init?: import('./MobileTimetable').TtSheet) {
   const store = fakeStore(tasks, repeats);
   const tt = React.createElement(MobileTimetable, { store, tasks, repeats, occurrences: [], paused: new Set<string>(), today: DAY, day: DAY,
-    setDay: () => {}, showLine: () => {}, nowMinutes: 9 * 60, initialSheet: { kind: 'block', key } });
+    setDay: () => {}, showLine: () => {}, nowMinutes: 9 * 60, initialSheet: init ?? { kind: 'block', key } });
   return renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
     provider ? React.createElement(TaskActionsProvider, { store, children: tt }) : tt)).replace(/<!-- -->/g, '');
 }
 
-test('블록 시트 (다른 날로 v1.2): the 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히] on top; a repeat block moves this time only', () => {
+test('블록 시트 (다른 날로 v1.3): one 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히] on every block; a repeat block moves this time only', () => {
   const t = mkTask('t', '세탁기 돌리기', { do_time: '10:00:00', folder_id: 'f-work' });
   const html = sheet([t], [], 't');
   assert.match(html, /<div class="tiles" data-v4-tt-tiles="" role="group" aria-label="동작">/);
@@ -97,7 +97,10 @@ test('블록 시트 (다른 날로 v1.2): the 동작 줄 [끝내기 · 다른 �
   const rh = sheet([], [r], 'rep|r|' + DAY);
   assert.match(rh, /data-v4-tt-act="date" data-v4-tt-move="once"><i aria-hidden="true">→<\/i>다른 날로<\/button>/);
   assert.match(rh, /data-v4-tt-act="detail"/, '반복 자세히 is the 자세히 tile');
-  assert.doesNotMatch(rh, /data-v4-tt-act="record"/, "a repeat's 기록 is its row's 진행률 sheet, under 자세히");
+  const rat = (k: string) => rh.indexOf(`data-v4-tt-act="${k}"`);
+  assert.ok(rat('done') < rat('date') && rat('date') < rat('record') && rat('record') < rat('detail'), 'a repeat block: the same order (Codex 12/9 B-2)');
+  assert.doesNotMatch(sheet([], [{ ...r, goal: { target: 8, unit: '잔' } } as TuRepeat], 'rep|r|' + DAY), /data-v4-tt-act="record"/,
+    'a repeat with a goal records by its ring (no 진행률, as in the row menu)');
   // The pick runs the lifted block's other-day drop at the block's own time (one save path for the sheet and the drag).
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
   assert.ok(src.includes("if (kind === 'once') return subject.kind === 'repeat' ? detachOnce(subject, toDay, item.startMin) : false;"));
@@ -109,6 +112,43 @@ test('블록 시트 (다른 날로 v1.2): the 동작 줄 [끝내기 · 다른 �
   const ta = fs.readFileSync(path.join(__dirname, '../actions/TaskActions.tsx'), 'utf8');
   assert.ok(ta.includes("if(action==='progress'){if(task && !store.readOnly){setMenu(null);setRecord(task.id);}return;}"));
   assert.match(src, /snack\(\{ text: res\.text, duration: 7000, undo: \{ firstOpId: res\.ops\[0\]\.opId \},\s*subLink: canDetail \? \{ prefix: DETACH_SUB_PREFIX, label: DETACH_SUB_LINK/);
+});
+
+test('반복 다른 날로 (Codex 12/9 B-3, v1.1 질문 1): a day picked asks "이번만 옮길까요?" once; the sentence, 그날 두 번, 반복 고치기 ›', () => {
+  const r = mkRepeat('r', '영양제 먹기', '10:20');
+  const key = 'rep|r|' + DAY;
+  const day = sheet([], [r], key, true, { kind: 'day', key });
+  assert.match(day, /data-v4-tt-daysheet="once"/);
+  assert.match(day, /10:20 그대로<\/b> · 날짜를 누르면 이번만 옮길지 물어요/, 'a repeat is not moved by the pick itself');
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes("const pick = (to: string) => { if (kind === 'once') { setSheet({ kind: 'once', key, to }); return; } close(); void moveToDay(item, to); };"));
+  const once = sheet([], [r], key, true, { kind: 'once', key, to: '2026-12-07' });
+  assert.match(once, /data-v4-tt-sheet="once"[^>]*aria-label="이번만 옮기기"/);
+  assert.match(once, /<h3>이번만 옮길까요\?<\/h3><p class="sub">영양제 먹기 ↻ · 12\.5 토 10:20<\/p>/);
+  // A daily repeat is on 12/7 too: that comes first; the sentence names the day and the time.
+  assert.match(once, /data-v4-tt-once-twice="">그날에도 이 반복이 있어서 그날은 두 번 보여요\.<\/p><p class="onceText" data-v4-tt-once-text="">12월 7일 \(월\) 10:20으로 이번만 옮겨요\. 다음 회차부터는 원래대로예요\.<\/p>/);
+  assert.match(once, /data-v4-tt-once="back">다른 날 고르기<\/button><button type="button" class="chip chipGo" data-v4-tt-once="go">이번만 옮기기<\/button>/);
+  assert.match(once, /data-v4-tt-once-edit="">반복 고치기 ›<small>앞으로 모두 바꾸려면<\/small>/);
+  assert.ok(src.includes("onClick={() => { close(); void moveToDay(item, to); }}>이번만 옮기기</button>"), '[이번만 옮기기] runs the same detach (ttDetachOnce)');
+  // A weekly one (Saturday) to Monday: not on that day, and next week it is back on Saturday.
+  const w = { ...r, rule: { freq: 'weekly', weekdays: [6] } } as TuRepeat;
+  const weekly = sheet([], [w], key, true, { kind: 'once', key, to: '2026-12-07' });
+  assert.ok(!weekly.includes('data-v4-tt-once-twice'));
+  assert.match(weekly, /12월 7일 \(월\) 10:20으로 이번만 옮겨요\. 다음 주부터는 원래대로 토요일이에요\./);
+});
+
+test('반복 블록의 기록하기 (v1.3): the repeat row’s 진행률 — 0 · 20 · … · 100% and a number, 저장 / 취소', () => {
+  const r = mkRepeat('r', '영양제 먹기', '10:20');
+  const key = 'rep|r|' + DAY;
+  const html = sheet([], [r], key, true, { kind: 'rprog', key, base: 0, value: 40 });
+  assert.match(html, /data-v4-tt-sheet="rprog"[^>]*aria-label="기록하기"/);
+  assert.match(html, /<h3>기록하기<\/h3><p class="sub">영양제 먹기 ↻ · 12\.5 토 · 진행률<\/p>/);
+  const steps = [...html.matchAll(/data-v4-tt-rprog-step="(\d+)"/g)].map(m => m[1]);
+  assert.deepEqual(steps, ['0', '20', '40', '60', '80', '100']);
+  assert.match(html, /aria-pressed="true" data-v4-tt-rprog-step="40"/);
+  assert.match(html, /<input type="number" inputMode="numeric" min="0" max="100" step="1" value="40"\/>/);
+  assert.match(html, /data-v4-tt-rprog-save="">저장<\/button>/);
+  assert.match(sheet([], [r], key, true, { kind: 'rprog', key, base: 0, value: 101 }), /disabled="" data-v4-tt-rprog-save=""|data-v4-tt-rprog-save="" disabled=""/, 'over 100 is not saved');
 });
 
 test('다른 날로 시트 (mockup 장면 a moveNew): the time kept, 내일 · 모레 · 다음 주 같은 요일, this month (today on, past closed, a dot)', () => {

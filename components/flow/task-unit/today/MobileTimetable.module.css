@@ -134,6 +134,14 @@
 /* 다른 날로 v1.2: 시작·길이 ±30분 in one row of four at 390 (no wrap; each ≥ 44px high). */
 .adjust { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .adjust .chip { justify-content: center; padding: 8px 2px; font-size: .8125rem; white-space: nowrap; }
+/* 다른 날로 v1.3: 반복 이번만 확인 · 반복 기록하기 (진행률). */
+.onceText { margin: 8px 0 4px; font-size: 1rem; line-height: 1.5rem; color: var(--v4-ink); }
+.onceTwice { margin: 8px 0 0; font-size: .875rem; line-height: 1.25rem; color: var(--v4-ink2); }
+.onceBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.onceBtns .chip { justify-content: center; }
+.chipGo { border-color: var(--v4-sel-line); background: var(--v4-accbg); font-weight: 600; }
+.progRow { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 4px 0; color: var(--v4-ink2); }
+.progRow input { width: 88px; min-height: 44px; padding: 0 10px; border: 1px solid var(--v4-cbb); border-radius: 10px; background: none; color: var(--v4-ink); font: inherit; }
 .chip[aria-pressed="true"] { border-color: var(--v4-sel-line); background: var(--v4-accbg); box-shadow: inset 0 0 0 0.5px var(--v4-sel-line); font-weight: 600; }
 .chip .dot { margin-right: 6px; }
 .one { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
