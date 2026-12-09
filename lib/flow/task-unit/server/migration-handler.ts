@@ -9,6 +9,7 @@ import { runMigration, type MigrationRepository } from './migration-service';
 import { legacyCloseActive } from '../legacy-close/gate';
 import { oldScreenClosed } from '../alpha-routes';
 import { timeBlocksGateOn } from './read-gate';
+import { streamedJson } from './streamed-json';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -69,8 +70,9 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
       // This single-owner recovery exception is opt-in on the server. Never expose its configured identifier.
       if(body.kind==='source' && reply.ok && reply.value && typeof reply.value==='object' &&
         uid.test(owner) && env.FLOWME_TU_MIGRATION_UNREAD_DEVICE_OWNER===owner)
-        return Response.json({ok:true,value:{...reply.value,canProceedWithUnreadDevice:true}},{headers});
-      return Response.json(reply,{headers,status:reply.ok?200:reply.reason==='unauthenticated'?401:reply.reason==='unavailable'||reply.reason==='signing-config'?503:409});
+        return streamedJson({ok:true,value:{...reply.value,canProceedWithUnreadDevice:true}},{headers});
+      // source, archive and changes carry the whole old-screen account, which can pass Vercel's 4.5 MB buffered limit.
+      return streamedJson(reply,{headers,status:reply.ok?200:reply.reason==='unauthenticated'?401:reply.reason==='unavailable'||reply.reason==='signing-config'?503:409});
     } catch {return bad('unavailable',503);}
   };
 }
