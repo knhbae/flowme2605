@@ -6,7 +6,9 @@
 --      ext를 안 본다) 일정이 할 일로 바뀌어 읽히지 않는다. end가 시작보다 앞이거나 같으면 읽을 때 하루 일정으로 본다.
 --      end의 범위(시작 뒤, 366일 안)는 쓸 때(task.kind)만 막는다.
 --   b. next15 SQL 줄(알림 00·01·02 → item 6 → fix1 → repeat_stop)이 먼저 적용돼 있어야 한다. 그 줄이
---      tu_alarm_summary_v1을 만들고 tu_operation_internal_v2(시리즈 op 말고는 v1으로 넘김)를 더한다. 없으면 HOLD.
+--      tu_operation_internal_v2(시리즈 op 말고는 v1으로 넘김)를 더한다. 없으면 HOLD. 아침 요약(tu_alarm_summary_v1, 알림 줄
+--      20261207120000이 만든다)은 없으면 건너뛴다(12/9 총괄 결정 '나': 일정 줄이 알림 승인에 묶이지 않게). 알림 줄이 나중에
+--      들어오면 이 파일을 한 번 더 돌린다. 다른 함수는 이미 적용 지문이라 그대로이고 요약만 바뀐다.
 --   c. 날짜 문자열은 pg_input_is_valid(text,'date')로 본다(PG 17, 운영 확인 12/9). '2026-02-30'에서 예외가 나지 않는다.
 --   d. 적용 전 막이에 ext.kind_mark 표식이 없는지도 본다.
 --
@@ -60,6 +62,8 @@ begin
       ('tu_task_ongoing_op_v1(jsonb,jsonb)','b6395a85f41e4d30080ce90fa4d802df','b6395a85f41e4d30080ce90fa4d802df')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
+    -- 아침 요약이 아직 없으면(알림 줄 전) 4절과 함께 건너뛴다.
+    if r.signature='tu_alarm_summary_v1(uuid,date)' and got is null then continue; end if;
     if r.applied_md5='FILL-AT-REHEARSAL' then
       if not rehearsal then raise exception 'DRAFT: fill the applied md5 at rehearsal first (%)',r.signature; end if;
       if got is distinct from r.base_md5 then raise exception 'REHEARSAL: start from the base (% got %)',r.signature,got; end if;
@@ -242,7 +246,11 @@ $patch$;
 -- 4. 아침 요약 (12/9 답 ①): 일정은 할 일 수에 넣지 않고 따로 말한다('일정 2개: 15:00 리허설 …'). 바뀌는 곳이 셋이라 표식
 -- 대신 본문을 통째로 바꾼다. 0이 기준 지문(dd58e0e…, 20261207120000 원문)이나 적용 뒤 지문인지 이미 봤다. 일정이 없는
 -- 날은 예전과 같은 값을 돌려준다. rollback은 20261207120000 원문 본문으로 되돌린다.
-create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
+do $summary_body$
+begin
+  -- 12/9 총괄 결정 '나': 아침 요약은 알림 줄(20261207120000)이 만든다. 없으면 건너뛴다(알림 줄이 들어온 뒤 다시 돌리면 이것만 바뀐다).
+  if pg_catalog.to_regprocedure('flowme_private.tu_alarm_summary_v1(uuid,date)') is null then return; end if;
+  execute $ddl$create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
 returns jsonb language sql stable security invoker set search_path = '' as $body$
   with live as materialized (
     -- 일정 판정은 앱 readEvent와 같은 규칙(tu_event_valid_v1): {"v":2} 같은 모르는 모양은 할 일이다 (Codex FIX 8).
@@ -309,13 +317,16 @@ returns jsonb language sql stable security invoker set search_path = '' as $body
   -- quietExtra 가운데 일정인 것(그 수만큼 문구가 '일정'으로 말한다). 없으면 키도 없다.
   || case when exists(select from carry where is_event and not already_counted) then jsonb_build_object('quietEvents',
     (select count(*) from carry where is_event and not already_counted)) else '{}'::jsonb end
-$body$;
+$body$$ddl$;
+end;
+$summary_body$;
 
 do $summary$
 declare got text; want text:='FILL-AT-REHEARSAL';
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p
     where p.oid=to_regprocedure('flowme_private.tu_alarm_summary_v1(uuid,date)');
+  if got is null then return; end if;  -- 요약이 없으면(알림 줄 전) 볼 것이 없다
   if want<>'FILL-AT-REHEARSAL' and got<>want then raise exception 'VERIFY tu_alarm_summary_v1 got %',got; end if;
 end;
 $summary$;

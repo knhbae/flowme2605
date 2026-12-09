@@ -5,6 +5,7 @@
 -- (readEvent가 꺼져 있으면 null). 다시 적용하면 그대로 일정으로 돌아온다. 표시를 지우려면 따로 승인받은 데이터 변경이다.
 --   tu_operation_internal_v1, tu_apply_internal_v1: 표식(FLOWME-EVENT-ROW-BEGIN … END) 사이를 지워 기준 지문으로.
 --   tu_alarm_summary_v1: 20261207120000 원문 본문으로 다시 만든다(기준 지문 확인). 일정 없는 날의 값은 전후 같다.
+--     알림 줄 전이라 이 함수가 없으면 건너뛴다(마이그레이션도 건너뛰었다).
 --   tu_task_kind_op_v1, tu_event_valid_v1: 지운다(다른 함수가 부르지 않는다: 위 셋이 먼저 빠지므로).
 -- 0이 먼저 네 함수의 지금 지문을 본다(Codex FIX 6): 이 마이그레이션이 적용한 그대로이거나 이미 기준이어야 진행한다.
 -- 그 뒤 다른 마이그레이션이 아침 요약이나 디스패처를 고쳤으면 아무것도 바꾸지 않고 HOLD한다(그 마이그레이션부터 되돌린다).
@@ -33,6 +34,7 @@ begin
       ('tu_event_valid_v1(jsonb)',null,'782d6b91b4fa590963d2aedfb2e78094')
     ) v(signature,base_md5,applied_md5) loop
     select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
+    if r.signature='tu_alarm_summary_v1(uuid,date)' and got is null then continue; end if;  -- 알림 줄 전: 없음
     if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
       raise exception 'HOLD: % is % (expected % or %): something changed it after 20261210100000',
         r.signature,got,coalesce(r.base_md5,'absent'),r.applied_md5;
@@ -77,7 +79,11 @@ begin
 end;
 $unpatch$;
 -- 아침 요약: 20261207120000의 본문 그대로(줄바꿈 하나까지). 아래에서 기준 지문을 확인한다.
-create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
+do $summary_body$
+begin
+  -- 12/9 총괄 결정 '나': 아침 요약은 알림 줄(20261207120000)이 만든다. 없으면 건너뛴다(알림 줄이 들어온 뒤 다시 돌리면 이것만 바뀐다).
+  if pg_catalog.to_regprocedure('flowme_private.tu_alarm_summary_v1(uuid,date)') is null then return; end if;
+  execute $ddl$create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
 returns jsonb language sql stable security invoker set search_path = '' as $body$
   with live as materialized (
     select t.*,p.title as parent_title
@@ -123,12 +129,15 @@ returns jsonb language sql stable security invoker set search_path = '' as $body
     'titleParents',coalesce((select jsonb_agg(parent_title order by do_time nulls last,sort_key,item_kind,id) from first_two),'[]'::jsonb),
     'quietCount',(select count(*) from carry),'quietExtra',(select count(*) from carry where not already_counted),
     'firstQuiet',(select title from carry order by already_counted,round_day,start_min,kind,item_key limit 1))
-$body$;
+$body$$ddl$;
+end;
+$summary_body$;
 do $summary$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p
     where p.oid=to_regprocedure('flowme_private.tu_alarm_summary_v1(uuid,date)');
+  if got is null then return; end if;  -- 알림 줄 전: 없음
   if got is distinct from 'dd58e0e53aad55cfc37f7ebf010d3b0f' then raise exception 'VERIFY tu_alarm_summary_v1 got %',got; end if;
 end;
 $summary$;
