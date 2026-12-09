@@ -15,7 +15,8 @@ import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dat
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
-import { MoveSheet } from '../today/MoveSheet';
+// Codex 4차 FIX 5 (G-02): the 옮기기·복사 sheet opens only after a choice in the menu, so it loads then, not with the first page.
+const MoveSheet = lazy(() => import('../today/MoveSheet').then(m => ({ default: m.MoveSheet })));
 import { SheetSection } from '../today/SheetShell';
 import { insertLineBelow } from '../line/TuLineList';
 import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
@@ -506,11 +507,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null} flowSend={flowSendCount(task.id)||null} inFolder={menuFrom.current==='folder-row'}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
-        {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
+        {current && transfer && !transfer.direct && <Suspense fallback={null}><MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})}
           choose={when=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{when}}):deliver(transfer,{when})}
-          chooseFolder={folderId=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{folderId}}):deliver(transfer,{folderId})}/>}
+          chooseFolder={folderId=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{folderId}}):deliver(transfer,{folderId})}/></Suspense>}
         {preview && kit && confirmMove && (()=>{
           const {t,d}=confirmMove;
           let shown;
