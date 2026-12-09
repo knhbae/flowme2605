@@ -135,14 +135,15 @@ export function dateValue(when: When, today: string): string {
 export type DateChoice = { key: 'today' | 'tomorrow' | 'next-week' | 'same' | 'time' | 'pick'; label: string;
   when?: { do_unit: 'day' | 'week'; do_date: string } };
 /**
- * The 날짜 panel: 오늘 · 내일 · 다음 주 · 시간 · 날짜·마감 정하기; a sub-task's starts with 위 할 일과 같이 and has no 시간.
+ * The 날짜 panel: 오늘 · 내일 · 다음 주 · 시간 · 날짜·마감 정하기; a sub-task's starts with 위 할 일과 같이.
  * 12/4 rule A: another day there gives the sub-task a date of its own and it stays under its task (LineV21 subDate);
- * 위 할 일과 같이 takes that date away. 시간 (11/24 19:5x, approved) opens the time and 알림 below the board.
+ * 위 할 일과 같이 takes that date away. 시간 (11/24 19:5x, approved) opens the time and 알림 below the board; G3 (12/8 d5
+ * "시간해제가 안되었음"): a sub-task's panel has it too, so its time is set and taken away where a task's is.
  */
 export function dateChoices(today: string, sub: boolean): DateChoice[] {
   const tomorrow: DateChoice = { key: 'tomorrow', label: '내일', when: { do_unit: 'day', do_date: addDays(today, 1) } };
   const nextWeek: DateChoice = { key: 'next-week', label: '다음 주', when: { do_unit: 'week', do_date: addDays(startOfWeek(today), 7) } };
-  if (sub) return [{ key: 'same', label: '위 할 일과 같이' }, tomorrow, nextWeek, { key: 'pick', label: '날짜 정하기' }];
+  if (sub) return [{ key: 'same', label: '위 할 일과 같이' }, tomorrow, nextWeek, { key: 'time', label: '시간' }, { key: 'pick', label: '날짜 정하기' }];
   return [{ key: 'today', label: '오늘', when: { do_unit: 'day', do_date: today } }, tomorrow, nextWeek, { key: 'time', label: '시간' },
     { key: 'pick', label: '날짜·마감 정하기' }];
 }

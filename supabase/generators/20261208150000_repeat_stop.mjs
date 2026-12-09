@@ -14,6 +14,8 @@
 // r6 (Codex r5 closure): rule A on every path that deletes a task through the one unseen statement, seen read from what
 // changed after the read (the op receipts too), not from who wrote a row last: a delete a user sends, a Flow plan's 빼기
 // (tu_flow_publish_v1/v2) and 휴지통 비우기, which brings back what an older server's delete trashed so.
+// P2 (Codex r6 closure): seen is the deleting tab's read: another batch of the same device counts (another tab), and a day row
+// the deleting batch took over keeps what it held before (a migrated row the device never received).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -99,7 +101,15 @@ const flowBatch = col => `(${FLOW_BATCHES.map(b => `${col} like '${b}%'`).join('
 // a row the deleting device took over later (a timer start on another device's minutes) still holds what it had not read.
 // Every path that deletes a task reads this one statement: a delete a user sends, a Flow plan's 빼기 (tu_flow_publish_v1/v2,
 // the request's read, every writer but the Flow) and 휴지통 비우기 (an older server's delete, read from its receipt).
-const unseen = (roots, read, device, pad) => `exists(with recursive tree(id) as (${roots}
+// P2 (Codex r6 closure): the read is the deleting tab's, not its device's. With the batch that sent the delete and a read
+// (base > 0; null for a Flow write, every writer but the Flow, and for a reopen, the resolve's read: the device's, as before;
+// base 0, an undo of a create, reads nothing and its device made the task), an op of the same device in another batch after
+// the read counts too (another tab of that device: one device id, one local database, its own read); the deleting batch's own
+// ops are the tab's own. And a day row
+// the deleting batch took over (its record.put; the receipt's effect: ver and dev of the row it found, later: the later days'
+// [day, amount, percent, version, record version]) holds what it held before: a version after the read by another writer, or
+// one no op of that batch wrote (a migrated row the device never received has no receipt), counts as not seen.
+const unseen = (roots, read, device, batch, pad) => `exists(with recursive tree(id) as (${roots}
 ${pad}    union select u.id from flowme_private.tu_tasks_v1 u join tree on u.parent_id=tree.id where u.owner_id=actor)
 ${pad}  select 1 from tree where exists(select 1 from flowme_private.tu_tasks_v1 w cross join lateral pg_catalog.jsonb_each(w.groups) g
 ${pad}      where w.owner_id=actor and w.id=tree.id and (g.value->>'s')::bigint>${read} and g.value->>'d' is distinct from ${device})
@@ -109,8 +119,13 @@ ${pad}    or exists(select 1 from flowme_private.tu_record_notes_v1 n where n.ow
 ${pad}      and n.seq>${read} and n.device_id is distinct from ${device})
 ${pad}    or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
 ${pad}      and k.seq>${read} and k.device_id is distinct from ${device})
-${pad}    or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>${read} and rc.device_id is distinct from ${device}
-${pad}      and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))`;
+${pad}    or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>${read}
+${pad}      and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+${pad}      and (rc.device_id is distinct from ${device} or ${batch} is not null and ${read}>0 and rc.batch_id is distinct from ${batch}
+${pad}        or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>${read} and rc.effect->>'dev' is distinct from ${device}
+${pad}          or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+${pad}            where (l.v->>3)::bigint>${read} and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+${pad}              and b.result in ('applied','conflict','revived') and b.device_id is not distinct from ${device} and (${batch} is null or ${read}=0 or b.batch_id=${batch})))))))`;
 // r5 rule B: the folder a task stands in, read from it or the first task above it with one (a sub-task has none of its own),
 // while that folder is live; else null. The app's liveFolderAbove (server/memory-backend.ts).
 const folderAbove = (id, pad) => `(select case when exists(select 1 from flowme_private.tu_folders_v1 f where f.owner_id=actor and f.id=top.folder_id and f.deleted_at is null) then top.folder_id end
@@ -170,7 +185,9 @@ const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op
                     or exists(select 1 from flowme_private.tu_ops_v1 d where d.owner_id=actor and d.result='applied'
                       and (d.kind in ('task.delete','folder.delete') and d.payload->>'deleteBatch'=t.delete_batch
                         or d.kind='conflict.resolve' and d.effect->>'undone_by'=t.delete_batch and d.effect->>'copyId'=t.id)
-                      and ${unseen('select t.id', `(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint`, 'd.device_id', '                      ')}))
+                      and ${unseen('select t.id', `(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint`, 'd.device_id',
+                        `(case when d.kind<>'conflict.resolve' then d.batch_id end)`,
+                        '                      ')}))
                 order by t.id collate pg_catalog."C" loop
               current_seq := current_seq + 1;
               update flowme_private.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,updated_at=pg_catalog.now(),
@@ -238,19 +255,19 @@ const OP_AFTER = `          -- 20261208150000 r2 (Codex FIX 9 P1-2): a repeat op
           if op->>'kind'='task.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','deleteBatch'])
                and flowme_private.tu_uint_internal_v1(op->'base') and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
                and exists(select 1 from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
-               and ${unseen(`select op->>'id'`, `(op->>'base')::bigint`, `batch->>'deviceId'`, '               ')}
+               and ${unseen(`select op->>'id'`, `(op->>'base')::bigint`, `batch->>'deviceId'`, `batch->>'batchId'`, '               ')}
              or op->>'kind'='folder.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','withTasks','deleteBatch'])
                and flowme_private.tu_uint_internal_v1(op->'base') and op->'withTasks'='true'::jsonb and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
                and exists(select 1 from flowme_private.tu_folders_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
                and ${unseen(`select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null`,
-                 `(op->>'base')::bigint`, `batch->>'deviceId'`, '               ')}
+                 `(op->>'base')::bigint`, `batch->>'deviceId'`, `batch->>'batchId'`, '               ')}
              or op->>'kind'='conflict.reopen' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
                and exists(select 1 from flowme_private.tu_ops_v1 p
                  join flowme_private.tu_tasks_v1 d on d.owner_id=actor and d.id=p.effect->>'copyId' and d.deleted_at is null
                  join flowme_private.tu_tasks_v1 e on e.owner_id=actor and e.id=p.effect#>>'{before,entity_id}'
                  where p.owner_id=actor and p.op_id=op->>'undoOf' and p.kind='conflict.resolve' and p.entity_id=op->>'id' and p.result='applied'
                    and p.device_id=batch->>'deviceId' and p.epoch=account.epoch and not (p.effect ? 'undone_by')
-                   and ${unseen(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`, `batch->>'deviceId'`, '                   ')}) then
+                   and ${unseen(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`, `batch->>'deviceId'`, 'null::text', '                   ')}) then
             outcome := '{"result":"kept-other"}'::jsonb;
           -- 20261208150000: an undo never takes a repeat to the trash while it holds a record: one its command made (Codex r1
           -- FIX 1, read by tu_operation_internal_v2 only until now, so v1 reads it here too) or brought back from the trash.
@@ -363,7 +380,7 @@ const PUBLISH_TASK_KEEP = ` -- 20261208150000 r3 (Codex r2 P0), r4 (Codex r3): o
      where x.v->>'deleted_at' is not null and ${flowBatch(`x.v->>'delete_batch'`)}
        and exists(select 1 from flowme_private.tu_tasks_v1 b where b.owner_id=actor and b.id=x.v->>'id' and b.deleted_at is null)
        and (${treeHolds(`x.v->>'id'`, '         ')}
-         or p->>'read' is not null and ${unseen(`select x.v->>'id'`, `(p->>'read')::bigint`, `'flow'`, '         ')})) held on true));
+         or p->>'read' is not null and ${unseen(`select x.v->>'id'`, `(p->>'read')::bigint`, `'flow'`, 'null::text', '         ')})) held on true));
  end if;
 `;
 const publish = ['tu_flow_publish_v1', 'tu_flow_publish_v2'].map(name => {
@@ -492,6 +509,13 @@ const migration = `-- 반복 지울지 멈출지 (12/8): the server decides a re
 --    15. tu_apply_internal_v1, 휴지통 비우기: a task a delete sent to the trash past what another device wrote in its tree
 --        after the delete's read (an older server's 할 일 지우기, '할 일도 같이 지우기' or 사본 되돌리기; read from its receipt)
 --        comes back live as in 9.
+-- P2 (Codex r6 closure): the read of 11, 13 and 15 is the deleting tab's, not its device's.
+--    16. With a read (base > 0), an op of the same device in another batch after it counts too (another tab: one device id,
+--        one local database, its own read); the deleting batch's own ops are the tab's own (15: the delete's batch). A
+--        delete with base 0 (an undo of a create), a reopen (the resolve's read) and 14 (every writer but the Flow) keep
+--        the device's. A day row the deleting batch's record.put took over holds what it held
+--        before (its receipt's ver, dev and later): a version after the read by another writer, or one no op of that batch
+--        wrote (a migrated row the device never received), counts.
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).

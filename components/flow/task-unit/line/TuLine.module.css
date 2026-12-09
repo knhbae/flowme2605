@@ -4,7 +4,7 @@
   field-sizing: content; box-sizing: border-box; display: block; width: 100%; min-width: 0;
   min-height: 44px; padding: 8px 0; border: 0; border-radius: 0; outline-offset: 1px;
   color: inherit; background: transparent; resize: none; overflow: hidden;
-  font: inherit; font-size: 16px; line-height: 26px; overflow-wrap: anywhere;
+  font: inherit; font-size: 1rem; line-height: 1.625rem; overflow-wrap: anywhere;
 }
 .title:focus, .memo:focus { outline: none; }
 /* 일정 줄 2a: a 일정 with no day is a 소제목 (small bold); a past 일정 is faint. */
@@ -32,7 +32,7 @@
 /* 핵심 줄 A (preview): the status words and the [언제] end sit in one row at the right; a 하위 할 일 has a smaller circle. */
 .tag:has(> [data-row-when]) { display: inline-flex; align-items: center; gap: 6px; padding-inline-start: 6px; }
 .line[data-tu-sub] > .main > .mark > span { width: 17px; height: 17px; }
-.memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 16px; }
+.memo { margin-inline-start: 38px; padding-inline: 8px; width: calc(100% - 48px); border-inline-start: 2px solid var(--flowme-border); color: var(--flowme-text-secondary); font-size: 1rem; }
 @media (hover: hover) and (pointer: fine) {
   .menu { opacity: 0; }
   .line:hover .menu, .line:focus-within .menu, .menu:focus-visible { opacity: 1; }

@@ -6,6 +6,8 @@ export const ALPHA_ENVIRONMENT_POLICY = Object.freeze({ version: 4,
   renderTrialHosting: 'render-trial-v1',
   cloudflareLaptopHosting: 'cloudflare-laptop-v1',
   cloudflareLaptopOrigin: 'https://alpha.wikiplans.com',
+  // Vercel Hobby (Tokyo) serving the same public origin as the laptop tunnel; the only hosting allowed on VERCEL_ENV=production.
+  vercelHosting: 'vercel-hnd1-v1',
   renderTrialCapacity: 'on-demand-v1',
 });
 const ENVIRONMENT_FIELDS = ['stage', 'projectRef', 'databaseUrl', 'authUrl', 'storageUrl', 'redirectUrl'];
@@ -17,7 +19,7 @@ function isRenderTrialOrigin(origin: string): boolean {
 export function validateAlphaDevelopmentEnvironment(value: unknown): boolean {
   try {
     const cloudflare = programShape(value, [...ENVIRONMENT_FIELDS, 'hosting', 'tunnelOrigin'])
-      && value.hosting === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting
+      && (value.hosting === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting || value.hosting === ALPHA_ENVIRONMENT_POLICY.vercelHosting)
       && value.tunnelOrigin === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopOrigin;
     if ((!cloudflare && !programShape(value, ENVIRONMENT_FIELDS) && !programShape(value, [...ENVIRONMENT_FIELDS, 'hosting']))
       || !['development', 'test', 'preview'].includes(value.stage as string)

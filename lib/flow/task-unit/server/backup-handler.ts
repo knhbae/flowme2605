@@ -4,6 +4,7 @@ import { localFixtureOrigin } from './tasks-handler';
 import { readTuJson } from './validate-batch';
 import { isBackupDocument } from './backup-format';
 import { readTuReadGate, seriesReadOpen, tuReadLevel } from './read-gate';
+import { streamedJson } from './streamed-json';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -53,7 +54,8 @@ export function createBackupHandler(env:Env,fetcher:typeof fetch=fetch,local?: (
         if(reply?.ok!==true||reply.subject!==owner)return failure(503,'unavailable');
         value=reply.value;
       }
-      return isBackupDocument(value,owner)?Response.json({ok:true,value},{headers}):failure(503,'unavailable');
+      // A whole-account file can pass Vercel's 4.5 MB buffered-response limit; a streamed body is exempt.
+      return isBackupDocument(value,owner)?streamedJson({ok:true,value},{headers}):failure(503,'unavailable');
     }catch{return failure(503,'unavailable');}
   };
 }

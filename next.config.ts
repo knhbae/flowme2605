@@ -4,6 +4,11 @@ const nextConfig: NextConfig = {
   experimental: {
     webpackMemoryOptimizations: true,
   },
+  // Vercel: the catalog pack is a server-only file read at runtime (never under public/).
+  outputFileTracingIncludes: {
+    '/api/alpha/catalog': ['./server-data/catalog-library-pack.v1.json'],
+    '/api/alpha/creator': ['./server-data/catalog-library-pack.v1.json'],
+  },
   typescript: {
     tsconfigPath: './tsconfig.next.json',
   },

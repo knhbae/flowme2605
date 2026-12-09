@@ -6,25 +6,25 @@
 }
 .nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
 /* Accessibility (Batch 6): >= 44x44 touch target on phone timetable controls. */
-.nav > button { flex: none; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 18px; color: var(--v4-ink2); }
-.nav > b { font-size: 16px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nav > button { flex: none; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 1.125rem; color: var(--v4-ink2); }
+.nav > b { font-size: 1rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* T3: '한 칸 더 놓기' banner above the grid. */
 .pickbar { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 4px 8px 4px 12px; min-height: 44px;
-  border-radius: 12px; background: var(--v4-accbg); color: var(--v4-accd); font-size: 14px; font-weight: 600; }
+  border-radius: 12px; background: var(--v4-accbg); color: var(--v4-accd); font-size: .875rem; font-weight: 600; }
 .pickbarTxt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pickbarBtn { flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: none;
-  font: inherit; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
+  font: inherit; font-size: .8125rem; font-weight: 700; color: var(--v4-accd); }
 /* v5 (mockup .adr): '시간 없음 N · 이번 주 안에 N ›' under the date head, the first titles in grey. */
 .adr { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 0 12px; min-height: 44px; border: 0; border-radius: 12px;
-  background: var(--v4-pill); font: inherit; font-size: 15px; color: var(--v4-ink); text-align: left; }
+  background: var(--v4-pill); font: inherit; font-size: .9375rem; color: var(--v4-ink); text-align: left; }
 .adr b { flex: 0 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.adrT { flex: 1 1 0; min-width: 0; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.adrGo { flex: none; font-size: 18px; color: var(--v4-ink3); }
+.adrT { flex: 1 1 0; min-width: 0; font-size: .8125rem; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adrGo { flex: none; font-size: 1.125rem; color: var(--v4-ink3); }
 /* 12/8 좌우 손짓: the page scrolls up and down; sideways belongs to the timetable (the day). pinch-zoom stays where it is known. */
 .body { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; padding: 10px 0 80px;
   touch-action: pan-y; touch-action: pan-y pinch-zoom; }
 .grid { position: relative; margin: 0 4px 0 44px; }
-.hour { position: absolute; left: -44px; width: 38px; text-align: right; font-size: 12px; color: var(--v4-ink3); transform: translateY(-7px);
+.hour { position: absolute; left: -44px; width: 38px; text-align: right; font-size: .75rem; color: var(--v4-ink3); transform: translateY(-.4375rem);
   font-variant-numeric: tabular-nums; pointer-events: none; }
 .slot { position: absolute; left: 0; right: 0; height: 40px; width: 100%; padding: 0; border: 0; border-top: 1px solid var(--v4-line); background: none; display: block; }
 .half { border-top-style: dashed; }
@@ -33,7 +33,7 @@
 /* 오늘 화면 정리 2 — D5 (mockup s5c): the cell under a line dragged from the list, with '13:00에 놓기 · 이번 회차만' (above blocks). */
 .slot[data-v4-tt-drop] { z-index: 5; border-radius: 8px; background: var(--v4-flow-bg); outline: 2px solid var(--v4-flow); outline-offset: -2px; }
 .slot[data-v4-tt-drop]::after { content: attr(data-v4-tt-drop); position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%);
-  font-size: 13px; font-weight: 700; color: var(--v4-flow-ink); white-space: nowrap; pointer-events: none; }
+  font-size: .8125rem; font-weight: 700; color: var(--v4-flow-ink); white-space: nowrap; pointer-events: none; }
 /* r2: continuous 1.5px now line above blocks (z-index 4, below lifted 6 & sheet 31), bg 1px outline, dot centered on grid left edge. */
 .now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }
 .now::before { content: ""; position: absolute; left: -3.5px; top: 50%; transform: translateY(-50%); width: 7px; height: 7px; border-radius: 50%; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); }
@@ -42,16 +42,16 @@
 .block { position: absolute; container-type: inline-size; z-index: 2; display: block; padding: 4px 8px 4px 10px; overflow: hidden; cursor: pointer;
   border-radius: 8px; background: var(--v4-pill); box-shadow: inset 3px 0 0 var(--fc);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-.t { display: block; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.t { display: block; font-size: min(.875rem, 21px); line-height: min(1.25rem, 30px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tRow { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
 .tRow .t { flex: 0 1 auto; min-width: 0; }
 /* next14c B: split part number (1/2) ranks above time and never drops in narrow @container rules. */
-.part { flex: none; font-size: 11px; line-height: 15px; font-weight: 700; color: var(--v4-ink2); font-variant-numeric: tabular-nums; }
+.part { flex: none; font-size: min(.6875rem, 16.5px); line-height: min(.9375rem, 22.5px); font-weight: 700; color: var(--v4-ink2); font-variant-numeric: tabular-nums; }
 /* Accessibility (Batch 6, 150% text): tall blocks clamp cleanly to 2 lines with ellipsis; sheet shows full title. */
 .tClamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .metaRow { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
-.fld { flex: 0 1 auto; min-width: 0; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--tt-fld-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tm { flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 16px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.fld { flex: 0 1 auto; min-width: 0; font-size: min(.6875rem, 16.5px); line-height: min(.9375rem, 22.5px); font-weight: 600; color: var(--tt-fld-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm { flex: 0 1 auto; min-width: 0; font-size: min(.75rem, 18px); line-height: min(1rem, 24px); color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-variant-numeric: tabular-nums; }
 .fld + .tm::before { content: "·"; margin-right: 4px; color: var(--v4-ink3); }
 /* Under 45 minutes: title and time share one line. */
@@ -83,22 +83,22 @@
 .done { padding-right: 22px; box-shadow: inset 3px 0 0 color-mix(in srgb, var(--fc, var(--v4-line)) 45%, transparent); }
 .done .t { text-decoration: line-through; text-decoration-color: var(--v4-ink2); color: var(--v4-ink2); font-weight: 400; }
 .done .tm { color: var(--v4-ink2); }
-.dck { position: absolute; right: 6px; top: 4px; font-size: 12px; line-height: 14px; font-weight: 700; color: var(--v4-flow); }
+.dck { position: absolute; right: 6px; top: 4px; font-size: min(.75rem, 18px); line-height: min(.875rem, 21px); font-weight: 700; color: var(--v4-flow); }
 .pressing { transform: scale(.98); transition: transform .4s ease; }
 .lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }
 .lifted::after { content: attr(data-time); position: absolute; right: 8px; top: 7px; padding: 1px 6px; border-radius: 8px; background: var(--v4-acc);
-  color: var(--v4-onacc); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  color: var(--v4-onacc); font-size: min(.75rem, 18px); font-weight: 700; font-variant-numeric: tabular-nums; }
 /* 12/8 끌던 블록을 옆 날로: the edge a lifted block's finger holds — the day it goes to, filling up over the 0.6 s hold. */
 .edgeHint { position: absolute; z-index: 7; width: 44px; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; }
 .edgePrev { left: 0; background: linear-gradient(to right, var(--v4-accbg), transparent); }
 .edgeNext { right: 0; background: linear-gradient(to left, var(--v4-accbg), transparent); }
 .edgeHint::before { content: ""; position: absolute; inset: 0; background: var(--v4-acc); opacity: .14; transform-origin: bottom; animation: ttEdgeFill .6s linear both; }
-.edgeHint > span { position: relative; font-size: 11px; line-height: 15px; font-weight: 700; color: var(--v4-accd); text-align: center; word-break: keep-all;
+.edgeHint > span { position: relative; font-size: min(.6875rem, 16.5px); line-height: min(.9375rem, 22.5px); font-weight: 700; color: var(--v4-accd); text-align: center; word-break: keep-all;
   font-variant-numeric: tabular-nums; }
 @keyframes ttEdgeFill { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 /* On another day: '12/9 (수)로' at the top of the grid. */
 .dayTo { position: absolute; left: 50%; z-index: 7; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: var(--v4-acc);
-  color: var(--v4-onacc); font-size: 13px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
+  color: var(--v4-onacc); font-size: .8125rem; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none;
   box-shadow: 0 4px 12px var(--v4-shadow); }
 @media (prefers-reduced-motion: reduce) {
   .edgeHint::before { animation: none; transform: none; }
@@ -106,31 +106,42 @@
 
 .scrim { position: fixed; inset: 0; z-index: 30; background: var(--v4-scrim); }
 .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-width: 560px; max-height: 70dvh; margin: 0 auto; overflow-y: auto;
-  padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: var(--v4-sheet); color: var(--v4-ink);
+  padding: 8px 16px calc(28px + env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: var(--v4-sheet); color: var(--v4-ink);
   box-shadow: 0 8px 24px var(--v4-shadow); overscroll-behavior: contain; }
 .grab { width: 36px; height: 4px; margin: 0 auto 12px; border-radius: 999px; background: var(--v4-cbb); touch-action: none; }
 .x { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px;
-  background: none; font: inherit; font-size: 18px; color: var(--v4-ink2); }
+  background: none; font: inherit; font-size: 1.125rem; color: var(--v4-ink2); }
 .sheetFolder { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -6px 40px 4px -4px; padding: 0 8px 0 4px;
-  border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--tt-fld-ink); max-width: calc(100% - 44px); }
+  border: 0; border-radius: 8px; background: none; font: inherit; font-size: .8125rem; font-weight: 600; color: var(--tt-fld-ink); max-width: calc(100% - 44px); }
 .sheetFolder > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sheetFolderGo { color: var(--v4-ink3); font-size: 15px; }
-.faintNote { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--v4-field); font-size: 12px; color: var(--v4-ink2); }
-.sheet h3 { margin: 0 0 4px; padding-inline-end: 40px; font-size: 18px; line-height: 26px; font-weight: 700; overflow-wrap: anywhere; }
-.sub { margin: 0 0 10px; font-size: 12px; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
-.back { min-width: 44px; min-height: 44px; margin: -8px 2px -8px -12px; padding: 0; border: 0; background: none; font-size: 18px; color: var(--v4-ink2); vertical-align: middle; }
+.sheetFolderGo { color: var(--v4-ink3); font-size: .9375rem; }
+.faintNote { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--v4-field); font-size: .75rem; color: var(--v4-ink2); }
+.sheet h3 { margin: 0 0 4px; padding-inline-end: 40px; font-size: 1.125rem; line-height: 1.625rem; font-weight: 700; overflow-wrap: anywhere; }
+.sub { margin: 0 0 10px; font-size: .75rem; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
+.back { min-width: 44px; min-height: 44px; margin: -8px 2px -8px -12px; padding: 0; border: 0; background: none; font-size: 1.125rem; color: var(--v4-ink2); vertical-align: middle; }
 .pick { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 12px 2px; border: 0; border-top: 1px solid var(--v4-line);
   background: none; font: inherit; color: var(--v4-ink); text-align: left; }
 .pick:disabled { opacity: .45; }
 .pickWrite { --fc: var(--v4-acc); color: var(--v4-acc); font-weight: 700; }
 .pickTitle { min-width: 0; overflow-wrap: anywhere; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fc); }
-.f { margin-left: auto; flex: none; font-size: 12px; color: var(--v4-ink3); }
-.empty { padding: 12px 2px; font-size: 13px; color: var(--v4-ink3); }
+.f { margin-left: auto; flex: none; font-size: .75rem; color: var(--v4-ink3); }
+.empty { padding: 12px 2px; font-size: .8125rem; color: var(--v4-ink3); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
 .chip { min-height: 44px; padding: 8px 12px; display: inline-flex; align-items: center; border: 1px solid var(--v4-cbb); border-radius: 999px;
-  background: var(--v4-sheetfield); font: inherit; font-size: 13px; color: var(--v4-ink); }
+  background: var(--v4-sheetfield); font: inherit; font-size: .8125rem; color: var(--v4-ink); }
 .chip:disabled { opacity: .45; }
+/* 다른 날로 v1.2: 시작·길이 ±30분 in one row of four at 390 (no wrap; each ≥ 44px high). */
+.adjust { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.adjust .chip { justify-content: center; padding: 8px 2px; font-size: .8125rem; white-space: nowrap; }
+/* 다른 날로 v1.3: 반복 이번만 확인 · 반복 기록하기 (진행률). */
+.onceText { margin: 8px 0 4px; font-size: 1rem; line-height: 1.5rem; color: var(--v4-ink); }
+.onceTwice { margin: 8px 0 0; font-size: .875rem; line-height: 1.25rem; color: var(--v4-ink2); }
+.onceBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+.onceBtns .chip { justify-content: center; }
+.chipGo { border-color: var(--v4-sel-line); background: var(--v4-accbg); font-weight: 600; }
+.progRow { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 4px 0; color: var(--v4-ink2); }
+.progRow input { width: 88px; min-height: 44px; padding: 0 10px; border: 1px solid var(--v4-cbb); border-radius: 10px; background: none; color: var(--v4-ink); font: inherit; }
 .chip[aria-pressed="true"] { border-color: var(--v4-sel-line); background: var(--v4-accbg); box-shadow: inset 0 0 0 0.5px var(--v4-sel-line); font-weight: 600; }
 .chip .dot { margin-right: 6px; }
 .one { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
@@ -144,14 +155,38 @@
 .act small { margin-left: 6px; color: var(--v4-ink3); }
 /* v5 r2: the block sheet's first row (끝내기 / 기록하기 / 끝냄 취소). */
 .actFirst { border-top: 0; font-weight: 700; }
-.gl { margin: 12px 0 0; padding: 0 2px 4px; font-size: 12px; font-weight: 600; color: var(--v4-ink3); }
+/* 다른 날로 v1.1 (timetable-move-mockup 장면 a): the 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히] as in the detail mockup. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.tile { min-height: 64px; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  border: 1px solid var(--v4-cbb); border-radius: 12px; background: var(--v4-sheetfield); font: inherit; font-size: .8125rem; font-weight: 600;
+  color: var(--v4-ink); text-align: center; overflow-wrap: anywhere; }
+.tile i { font-style: normal; font-size: 1.125rem; line-height: 1; color: var(--v4-acc); }
+.tile:disabled { opacity: .45; }
+/* 다른 날로 sheet: the time kept, the quick days, this month's days (past dimmed and closed, today ringed, a dot on a day with a task). */
+.dayLab { margin: 0 0 4px; font-size: .8125rem; color: var(--v4-ink2); }
+.dayLab b { color: var(--v4-ink); }
+.chipSub { margin-left: 6px; font-size: .75rem; color: var(--v4-ink3); }
+.mhead { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 4px; }
+.mhead b { font-size: .9375rem; }
+.mhead button { min-width: 44px; min-height: 44px; border: 0; background: none; font: inherit; font-size: 1.25rem; color: var(--v4-ink2); }
+.mhead button:disabled { opacity: .3; }
+.mini { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 8px; text-align: center; }
+.wd { padding: 4px 0; font-size: .75rem; color: var(--v4-ink3); }
+.md { position: relative; min-height: 44px; border: 0; border-radius: 10px; background: none; font: inherit; font-size: .9375rem; color: var(--v4-ink);
+  font-variant-numeric: tabular-nums; }
+.md:disabled { cursor: default; }
+.mdPast { color: var(--v4-ink3); opacity: .5; }
+.mdToday { font-weight: 700; color: var(--v4-acc); box-shadow: inset 0 0 0 1px var(--v4-acc); }
+.mdCur { background: var(--v4-accbg); font-weight: 700; }
+.mdDot::after { content: ''; position: absolute; left: 50%; bottom: 6px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--v4-ink3); }
+.gl { margin: 12px 0 0; padding: 0 2px 4px; font-size: .75rem; font-weight: 600; color: var(--v4-ink3); }
 /* decision #5: the 할 일 메뉴's first row '오늘 빈 시간에 놓기: 15:00 · 16:00 · 고르기'. */
 .placeRow { margin: 4px 0 8px; }
 .placeLine { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.placeLabel { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
-.placeNone { font-size: 13px; color: var(--v4-ink3); }
+.placeLabel { font-size: .8125rem; font-weight: 600; color: var(--v4-ink2); }
+.placeNone { font-size: .8125rem; color: var(--v4-ink3); }
 .placeChip { min-height: 44px; min-width: 44px; padding: 0 14px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); font: inherit;
-  font-size: 15px; color: var(--v4-ink); font-variant-numeric: tabular-nums; }
+  font-size: .9375rem; color: var(--v4-ink); font-variant-numeric: tabular-nums; }
 .placeChip[aria-expanded="true"] { border-color: var(--v4-sel-line); background: var(--v4-accbg); font-weight: 600; }
 .placeChip:disabled { opacity: .45; }
 .placeMore { display: flex; gap: 8px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
@@ -160,7 +195,7 @@
 .wrow { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; padding-left: 10px; border-left: 3px solid var(--fc); }
 /* 16px keeps iOS from zooming in on focus. */
 .win { flex: 1; min-width: 0; padding: 8px 0; border: 0; border-bottom: 2px solid var(--v4-acc); border-radius: 0; background: none; outline: none;
-  font: inherit; font-size: 16px; color: var(--v4-ink); }
+  font: inherit; font-size: 1rem; color: var(--v4-ink); }
 .wgo { flex: none; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit; font-weight: 700; }
 /* B 1단계 '이 할 일의 다른 시간' (mockup B ①). */
-.othersLab { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--v4-ink3); }
+.othersLab { margin: 6px 0 2px; font-size: .75rem; font-weight: 600; color: var(--v4-ink3); }

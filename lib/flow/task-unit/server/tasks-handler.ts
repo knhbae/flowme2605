@@ -6,6 +6,7 @@ import { knownTuReply,isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPul
 import { signTuBatch } from './proof';
 import { readTuReadGate, seriesReadOpen, tuGateRefusal, tuReadLevel } from './read-gate';
 import { readTuRequest } from './validate-batch';
+import { streamedJson } from './streamed-json';
 
 type Env = Record<string, string | undefined>;
 const headers = {'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff'};
@@ -91,7 +92,9 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
       // flowme_tu_start_v1: an account with an old-screen row keeps the move gate; to the app that is "not enabled".
       if (body.kind === 'start' && (reply as {ok?:unknown;reason?:unknown}|null)?.ok === false &&
           (reply as {reason?:unknown}).reason === 'has-legacy') reply = {ok:false, reason:'not-enabled'};
-      return validReply[body.kind](reply) ? Response.json(knownTuReply(reply), {headers}) : failure('unavailable',503);
+      // A 500-row sync page has no byte cap (a memo may hold 20,000 characters), so it streams past Vercel's 4.5 MB limit.
+      if (!validReply[body.kind](reply)) return failure('unavailable',503);
+      return body.kind === 'pull' ? streamedJson(knownTuReply(reply), {headers}) : Response.json(knownTuReply(reply), {headers});
     } catch {
       return failure('unavailable',503);
     }

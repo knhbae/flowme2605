@@ -1,16 +1,16 @@
 /* 묶음 5 (DETAIL-MOVE-v1 1번): the task-menu skeleton's own parts; tiles, chips and rows reuse TuTodayV4's menu classes. */
 .meta { display: flex; align-items: baseline; gap: 8px; }
 .meta > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.meta .detail { flex: none; min-height: 44px; padding: 0 0 0 8px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600;
+.meta .detail { flex: none; min-height: 44px; padding: 0 0 0 8px; border: 0; border-radius: 8px; background: none; font-size: .8125rem; font-weight: 600;
   color: var(--v4-accd); }
 .meta .detail:hover, .meta .detail:focus-visible { background: none; text-decoration: underline; }
-.badge { flex: none; padding: 0 8px; border-radius: 999px; background: var(--v4-field); font-size: 12px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
+.badge { flex: none; padding: 0 8px; border-radius: 999px; background: var(--v4-field); font-size: .75rem; line-height: 1.125rem; font-weight: 600; color: var(--v4-ink2); }
 .badge.flow { background: var(--v4-flow-bg); color: var(--v4-flow-ink); }
 .qnote { margin-inline-start: 8px; font-weight: 400; color: var(--v4-ink3); }
 .txt { flex: 1; display: grid; gap: 2px; min-width: 0; padding-block: 4px; }
 .lb { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.em { margin-inline-start: auto; font-style: normal; font-size: 13px; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rs { font-size: 13px; line-height: 18px; color: var(--v4-ink2); }
+.em { margin-inline-start: auto; font-style: normal; font-size: .8125rem; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs { font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink2); }
 /* 반복 그만두기 sits under the line but is not red (only 지우기 is). */
 .calm.calm.calm { color: var(--v4-ink); }
 .calm.calm.calm.calm > span:first-child { background: var(--v4-sheetfield); color: var(--v4-ink2); }
@@ -26,11 +26,11 @@
   color: var(--v4-ink); text-align: start;
 }
 .detailBig.detailBig:hover, .detailBig.detailBig:focus-visible { background: var(--v4-press); }
-.detailTitle { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--v4-ink); white-space: nowrap; }
-.detailSub { flex: 1; min-width: 0; margin-inline-start: auto; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--v4-ink2); text-align: end; overflow-wrap: anywhere; }
-.detailChev { flex: none; font-size: 18px; line-height: 1; color: var(--v4-ink2); }
+.detailTitle { flex: none; font-size: 1rem; line-height: 1.5rem; font-weight: 600; color: var(--v4-ink); white-space: nowrap; }
+.detailSub { flex: 1; min-width: 0; margin-inline-start: auto; font-size: .8125rem; line-height: 1.125rem; font-weight: 400; color: var(--v4-ink2); text-align: end; overflow-wrap: anywhere; }
+.detailChev { flex: none; font-size: 1.125rem; line-height: 1; color: var(--v4-ink2); }
 /* 오늘 화면 정리 2 — D5: a subtask's '시간 정하기 › 고르기' — every free half hour of the day in one sideways row. */
 .subMore { display: flex; gap: 8px; padding: 0 16px 12px; overflow-x: auto; scrollbar-width: none; }
 .subMore::-webkit-scrollbar { display: none; }
 .subMore > button { flex: none; min-width: 72px; min-height: 44px; padding: 4px 12px; border: 0; border-radius: 999px; background: var(--v4-sheetfield);
-  font-size: 13px; font-weight: 600; color: var(--v4-ink); }
+  font-size: .8125rem; font-weight: 600; color: var(--v4-ink); }

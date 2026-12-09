@@ -55,7 +55,7 @@ export function D4Sheet({ title, close, children, label }: { title: string; clos
     box.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
   }, []);
   return <div className={d4.scrim} data-v4-scrim="" onClick={close}>
-    <section ref={box} className={d4.sheet} role="dialog" aria-modal="true" aria-label={label ?? title} data-v4-sheet="" onClick={e => e.stopPropagation()}>
+    <section ref={box} className={d4.sheet} role="dialog" aria-modal="true" aria-label={label ?? title} data-v4-text-scale="" data-v4-sheet="" onClick={e => e.stopPropagation()}>
       <div className={d4.sheetHead}><SheetHead title={title} close={close} /></div>
       <div className={d4.sheetBody} data-v4-sheet-body="">{children}</div>
     </section></div>;

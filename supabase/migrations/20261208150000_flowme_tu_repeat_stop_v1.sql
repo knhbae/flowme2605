@@ -60,16 +60,23 @@
 --    15. tu_apply_internal_v1, 휴지통 비우기: a task a delete sent to the trash past what another device wrote in its tree
 --        after the delete's read (an older server's 할 일 지우기, '할 일도 같이 지우기' or 사본 되돌리기; read from its receipt)
 --        comes back live as in 9.
+-- P2 (Codex r6 closure): the read of 11, 13 and 15 is the deleting tab's, not its device's.
+--    16. With a read (base > 0), an op of the same device in another batch after it counts too (another tab: one device id,
+--        one local database, its own read); the deleting batch's own ops are the tab's own (15: the delete's batch). A
+--        delete with base 0 (an undo of a create), a reopen (the resolve's read) and 14 (every writer but the Flow) keep
+--        the device's. A day row the deleting batch's record.put took over holds what it held
+--        before (its receipt's ver, dev and later): a version after the read by another writer, or one no op of that batch
+--        wrote (a migrated row the device never received), counts.
 -- Order: after the fix (the guard expects the next15 final state below) and before the app that sends 반복 지우기 for 묶음
 -- 빼기 / 폴더 지우기 (an app from before this sends repeat.stop there itself; that still works). An app with this rule that
 -- meets a server without it trashes a repeat holding another device's record (as before item 6).
 -- Changes no other function: tu_dispatch_stage3 (alarm 02, in place), tu_operation_internal_v1/v2, the purge function and
 -- the triggers stay as they are (pinned below unchanged). Owners and ACLs of the replaced functions stay as they are.
 -- md5 of prosrc (\r removed): next15 state → after
---   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  fe00f0f1a61ec75f111b7f68f7830915  (20261208120000_flowme_tu_fix1_v1.sql)
+--   tu_apply_internal_v1(text,text,boolean)              f03faa0ea1cd96d8f33e956cabf15b2b  →  e49f4cdc0a20bc3184f728700140ed47  (20261208120000_flowme_tu_fix1_v1.sql)
 --   tu_anchor_series_op_v1(jsonb,jsonb)                  86a0d5956d8beb0a868250c433cd27d9  →  059e7b3f44f7f4619841100b44032ed9  (20261207130000_flowme_tu_anchor_series_v1.sql)
---   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  1056e27d4b643bbff96265a980f7869a  (20261205120000_flowme_tu_flow_link_v1.sql)
---   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  56ff67a4e2954fd32dc3fe3fceda222b  (20261207130000_flowme_tu_anchor_series_v1.sql)
+--   tu_flow_publish_v1(text,text)                        b822a4a8ecb0efac2f98649b5a0e68f6  →  3ff30182783a25cd7871af5281c7f3b3  (20261205120000_flowme_tu_flow_link_v1.sql)
+--   tu_flow_publish_v2(text,text)                        0b8732d60220da4d560e29013c425b5b  →  9e636b7fc170b40e10d5c9aa8953e521  (20261207130000_flowme_tu_anchor_series_v1.sql)
 --   tu_apply_v1(text,text)                               b19082f2afa4f844e96fc2b6c1755188  →  b19082f2afa4f844e96fc2b6c1755188
 --   tu_apply_v2(text,text)                               27af2be32d5309f39ffbf7857aa58ab0  →  27af2be32d5309f39ffbf7857aa58ab0
 --   tu_time_block_op_v1(jsonb,jsonb)                     0b63df1f43d6e8e0f8fbc67cdd440fda  →  0b63df1f43d6e8e0f8fbc67cdd440fda
@@ -86,10 +93,10 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','fe00f0f1a61ec75f111b7f68f7830915'),
+      ('tu_apply_internal_v1(text,text,boolean)','f03faa0ea1cd96d8f33e956cabf15b2b','e49f4cdc0a20bc3184f728700140ed47'),
       ('tu_anchor_series_op_v1(jsonb,jsonb)','86a0d5956d8beb0a868250c433cd27d9','059e7b3f44f7f4619841100b44032ed9'),
-      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','1056e27d4b643bbff96265a980f7869a'),
-      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','56ff67a4e2954fd32dc3fe3fceda222b'),
+      ('tu_flow_publish_v1(text,text)','b822a4a8ecb0efac2f98649b5a0e68f6','3ff30182783a25cd7871af5281c7f3b3'),
+      ('tu_flow_publish_v2(text,text)','0b8732d60220da4d560e29013c425b5b','9e636b7fc170b40e10d5c9aa8953e521'),
       ('tu_apply_v1(text,text)','b19082f2afa4f844e96fc2b6c1755188','b19082f2afa4f844e96fc2b6c1755188'),
       ('tu_apply_v2(text,text)','27af2be32d5309f39ffbf7857aa58ab0','27af2be32d5309f39ffbf7857aa58ab0'),
       ('tu_time_block_op_v1(jsonb,jsonb)','0b63df1f43d6e8e0f8fbc67cdd440fda','0b63df1f43d6e8e0f8fbc67cdd440fda'),
@@ -314,8 +321,13 @@ begin
                             and n.seq>(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint and n.device_id is distinct from d.device_id)
                           or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
                             and k.seq>(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint and k.device_id is distinct from d.device_id)
-                          or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint and rc.device_id is distinct from d.device_id
-                            and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))))
+                          or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint
+                            and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+                            and (rc.device_id is distinct from d.device_id or (case when d.kind<>'conflict.resolve' then d.batch_id end) is not null and (case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint>0 and rc.batch_id is distinct from (case when d.kind<>'conflict.resolve' then d.batch_id end)
+                              or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint and rc.effect->>'dev' is distinct from d.device_id
+                                or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+                                  where (l.v->>3)::bigint>(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+                                    and b.result in ('applied','conflict','revived') and b.device_id is not distinct from d.device_id and ((case when d.kind<>'conflict.resolve' then d.batch_id end) is null or (case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint=0 or b.batch_id=(case when d.kind<>'conflict.resolve' then d.batch_id end))))))))))
                 order by t.id collate pg_catalog."C" loop
               current_seq := current_seq + 1;
               update flowme_private.tu_tasks_v1 t set deleted_at=null,delete_batch=null,seq=current_seq,updated_at=pg_catalog.now(),
@@ -403,8 +415,13 @@ begin
                      and n.seq>(op->>'base')::bigint and n.device_id is distinct from batch->>'deviceId')
                    or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
                      and k.seq>(op->>'base')::bigint and k.device_id is distinct from batch->>'deviceId')
-                   or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(op->>'base')::bigint and rc.device_id is distinct from batch->>'deviceId'
-                     and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))
+                   or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(op->>'base')::bigint
+                     and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+                     and (rc.device_id is distinct from batch->>'deviceId' or batch->>'batchId' is not null and (op->>'base')::bigint>0 and rc.batch_id is distinct from batch->>'batchId'
+                       or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>(op->>'base')::bigint and rc.effect->>'dev' is distinct from batch->>'deviceId'
+                         or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+                           where (l.v->>3)::bigint>(op->>'base')::bigint and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+                             and b.result in ('applied','conflict','revived') and b.device_id is not distinct from batch->>'deviceId' and (batch->>'batchId' is null or (op->>'base')::bigint=0 or b.batch_id=batch->>'batchId')))))))
              or op->>'kind'='folder.delete' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','base','withTasks','deleteBatch'])
                and flowme_private.tu_uint_internal_v1(op->'base') and op->'withTasks'='true'::jsonb and flowme_private.tu_text_internal_v1(op->'deleteBatch',1,160)
                and exists(select 1 from flowme_private.tu_folders_v1 d where d.owner_id=actor and d.id=op->>'id' and d.deleted_at is null)
@@ -418,8 +435,13 @@ begin
                      and n.seq>(op->>'base')::bigint and n.device_id is distinct from batch->>'deviceId')
                    or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
                      and k.seq>(op->>'base')::bigint and k.device_id is distinct from batch->>'deviceId')
-                   or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(op->>'base')::bigint and rc.device_id is distinct from batch->>'deviceId'
-                     and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))
+                   or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(op->>'base')::bigint
+                     and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+                     and (rc.device_id is distinct from batch->>'deviceId' or batch->>'batchId' is not null and (op->>'base')::bigint>0 and rc.batch_id is distinct from batch->>'batchId'
+                       or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>(op->>'base')::bigint and rc.effect->>'dev' is distinct from batch->>'deviceId'
+                         or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+                           where (l.v->>3)::bigint>(op->>'base')::bigint and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+                             and b.result in ('applied','conflict','revived') and b.device_id is not distinct from batch->>'deviceId' and (batch->>'batchId' is null or (op->>'base')::bigint=0 or b.batch_id=batch->>'batchId')))))))
              or op->>'kind'='conflict.reopen' and flowme_private.tu_keys_internal_v1(op,array['opId','kind','id','at','undoOf'])
                and exists(select 1 from flowme_private.tu_ops_v1 p
                  join flowme_private.tu_tasks_v1 d on d.owner_id=actor and d.id=p.effect->>'copyId' and d.deleted_at is null
@@ -436,8 +458,13 @@ begin
                          and n.seq>(p.effect->>'s')::bigint and n.device_id is distinct from batch->>'deviceId')
                        or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
                          and k.seq>(p.effect->>'s')::bigint and k.device_id is distinct from batch->>'deviceId')
-                       or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(p.effect->>'s')::bigint and rc.device_id is distinct from batch->>'deviceId'
-                         and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)))) then
+                       or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(p.effect->>'s')::bigint
+                         and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+                         and (rc.device_id is distinct from batch->>'deviceId' or null::text is not null and (p.effect->>'s')::bigint>0 and rc.batch_id is distinct from null::text
+                           or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>(p.effect->>'s')::bigint and rc.effect->>'dev' is distinct from batch->>'deviceId'
+                             or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+                               where (l.v->>3)::bigint>(p.effect->>'s')::bigint and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+                                 and b.result in ('applied','conflict','revived') and b.device_id is not distinct from batch->>'deviceId' and (null::text is null or (p.effect->>'s')::bigint=0 or b.batch_id=null::text)))))))) then
             outcome := '{"result":"kept-other"}'::jsonb;
           -- 20261208150000: an undo never takes a repeat to the trash while it holds a record: one its command made (Codex r1
           -- FIX 1, read by tu_operation_internal_v2 only until now, so v1 reads it here too) or brought back from the trash.
@@ -771,8 +798,13 @@ begin
                and n.seq>(p->>'read')::bigint and n.device_id is distinct from 'flow')
              or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
                and k.seq>(p->>'read')::bigint and k.device_id is distinct from 'flow')
-             or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(p->>'read')::bigint and rc.device_id is distinct from 'flow'
-               and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id))))) held on true));
+             or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(p->>'read')::bigint
+               and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+               and (rc.device_id is distinct from 'flow' or null::text is not null and (p->>'read')::bigint>0 and rc.batch_id is distinct from null::text
+                 or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>(p->>'read')::bigint and rc.effect->>'dev' is distinct from 'flow'
+                   or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+                     where (l.v->>3)::bigint>(p->>'read')::bigint and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+                       and b.result in ('applied','conflict','revived') and b.device_id is not distinct from 'flow' and (null::text is null or (p->>'read')::bigint=0 or b.batch_id=null::text))))))))) held on true));
  end if;
  insert into flowme_private.tu_tasks_v1(owner_id,id,parent_id,folder_id,title,memo,status,percent,done_on,do_unit,do_date,do_time,due_date,wait_since,sort_key,first_date,postpone_count,moved_by_hand,notify_off,repeat_from,origin,own_values,ext,groups,seq,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.parent_id,r.folder_id,r.title,r.memo,r.status,r.percent,r.done_on,r.do_unit,r.do_date,r.do_time,r.due_date,r.wait_since,r.sort_key,r.first_date,r.postpone_count,r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
@@ -911,8 +943,13 @@ begin
                and n.seq>(p->>'read')::bigint and n.device_id is distinct from 'flow')
              or exists(select 1 from flowme_private.tu_time_blocks_v1 k where k.owner_id=actor and k.target_type='task' and k.target_id=tree.id and k.deleted_at is null
                and k.seq>(p->>'read')::bigint and k.device_id is distinct from 'flow')
-             or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(p->>'read')::bigint and rc.device_id is distinct from 'flow'
-               and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id))))) held on true));
+             or exists(select 1 from flowme_private.tu_ops_v1 rc where rc.owner_id=actor and rc.seq>(p->>'read')::bigint
+               and rc.result in ('applied','conflict','revived') and (rc.entity_id=tree.id or rc.kind='block.put' and rc.payload->>'targetId'=tree.id)
+               and (rc.device_id is distinct from 'flow' or null::text is not null and (p->>'read')::bigint>0 and rc.batch_id is distinct from null::text
+                 or rc.kind='record.put' and ((rc.effect->>'ver')::bigint>(p->>'read')::bigint and rc.effect->>'dev' is distinct from 'flow'
+                   or exists(select 1 from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(rc.effect->'later')='array' then rc.effect->'later' else '[]'::jsonb end) l(v)
+                     where (l.v->>3)::bigint>(p->>'read')::bigint and not exists(select 1 from flowme_private.tu_ops_v1 b where b.owner_id=actor and b.seq=(l.v->>3)::bigint
+                       and b.result in ('applied','conflict','revived') and b.device_id is not distinct from 'flow' and (null::text is null or (p->>'read')::bigint=0 or b.batch_id=null::text))))))))) held on true));
  end if;
  insert into flowme_private.tu_tasks_v1(owner_id,id,parent_id,folder_id,title,memo,status,percent,done_on,do_unit,do_date,do_time,due_date,wait_since,sort_key,first_date,postpone_count,moved_by_hand,notify_off,repeat_from,origin,own_values,ext,groups,seq,created_at,updated_at,deleted_at,delete_batch)
   select actor,r.id,r.parent_id,r.folder_id,r.title,r.memo,r.status,r.percent,r.done_on,r.do_unit,r.do_date,r.do_time,r.due_date,r.wait_since,r.sort_key,r.first_date,r.postpone_count,r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,r.created_at,r.updated_at,r.deleted_at,r.delete_batch
@@ -966,13 +1003,13 @@ do $after$
 declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_internal_v1(text,text,boolean)');
-  if got is distinct from 'fe00f0f1a61ec75f111b7f68f7830915' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
+  if got is distinct from 'e49f4cdc0a20bc3184f728700140ed47' then raise exception 'BODY_DRIFT tu_apply_internal_v1(text,text,boolean) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_anchor_series_op_v1(jsonb,jsonb)');
   if got is distinct from '059e7b3f44f7f4619841100b44032ed9' then raise exception 'BODY_DRIFT tu_anchor_series_op_v1(jsonb,jsonb) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v1(text,text)');
-  if got is distinct from '1056e27d4b643bbff96265a980f7869a' then raise exception 'BODY_DRIFT tu_flow_publish_v1(text,text) got %',got; end if;
+  if got is distinct from '3ff30182783a25cd7871af5281c7f3b3' then raise exception 'BODY_DRIFT tu_flow_publish_v1(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_publish_v2(text,text)');
-  if got is distinct from '56ff67a4e2954fd32dc3fe3fceda222b' then raise exception 'BODY_DRIFT tu_flow_publish_v2(text,text) got %',got; end if;
+  if got is distinct from '9e636b7fc170b40e10d5c9aa8953e521' then raise exception 'BODY_DRIFT tu_flow_publish_v2(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
   if got is distinct from 'b19082f2afa4f844e96fc2b6c1755188' then raise exception 'BODY_DRIFT tu_apply_v1(text,text) got %',got; end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v2(text,text)');

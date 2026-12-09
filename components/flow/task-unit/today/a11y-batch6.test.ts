@@ -350,7 +350,7 @@ test('6. Dark mode MoveSheet: raised sheet surface, dark time input token, and s
   assert.match(pbCss, /\.sheet input\s*\{[^}]*color-scheme:\s*inherit;/);
   assert.match(pbCss, /:where\(:global\(\[data-v4-sheet\]\),\s*:global\(\[data-board-sheet\]\)\) \.sheet button\s*\{[^}]*background:\s*var\(--v4-sheetfield/);
   assert.match(pbCss, /\.week > button\s*\{[^}]*white-space:\s*nowrap;[^}]*word-break:\s*keep-all;/);
-  assert.match(pbCss, /\.week > button\s*\{[^}]*font-size:\s*clamp\(/);
+  assert.match(pbCss, /\.week > button\s*\{[^}]*font-size:\s*min\(clamp\(/);
 });
 
 test('next14c #7: … 대비 >= 4.5:1 (라이트/다크 모든 바탕) 및 폰 오늘 시간 글자 44×44px 누름 영역(보이는 크기 유지)', () => {

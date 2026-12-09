@@ -1,19 +1,23 @@
 import { ALPHA_ENVIRONMENT_POLICY, validateAlphaDevelopmentEnvironment } from '../alpha-persistence/environment';
 
 export type AlphaAuthConfig = { stage: 'development' | 'test' | 'preview'; url: string; publishableKey: string; redirectUrl: string;
-  hosting?: typeof ALPHA_ENVIRONMENT_POLICY.renderTrialHosting | typeof ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting;
+  hosting?: typeof ALPHA_ENVIRONMENT_POLICY.renderTrialHosting | typeof ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting
+    | typeof ALPHA_ENVIRONMENT_POLICY.vercelHosting;
   tunnelOrigin?: string; capacity?: typeof ALPHA_ENVIRONMENT_POLICY.renderTrialCapacity };
 export const ALPHA_AUTH_STORAGE_KEY = 'flow:poc:personal-workspace:v1:alpha-auth:session';
 export const ALPHA_PRIVATE_BUCKET = 'flowme-alpha-private';
 
-/** No defaults and no network at module/build time. A public deployment is not authorized by this flag. */
+/** No defaults and no network at module/build time. A public deployment is not authorized by this flag:
+ * on VERCEL_ENV=production it needs the explicit Vercel hosting value as well (set only in the Vercel project). */
 export function readAlphaAuthConfig(env: Record<string, string | undefined>): AlphaAuthConfig | null {
-  if (env.FLOWME_ALPHA_ENABLED !== 'development-only' || env.VERCEL_ENV === 'production') return null;
+  if (env.FLOWME_ALPHA_ENABLED !== 'development-only'
+    || (env.VERCEL_ENV === 'production' && env.FLOWME_ALPHA_HOSTING !== ALPHA_ENVIRONMENT_POLICY.vercelHosting)) return null;
   const stage = env.FLOWME_ALPHA_STAGE, url = env.FLOWME_ALPHA_SUPABASE_URL;
   const publishableKey = env.FLOWME_ALPHA_PUBLISHABLE_KEY, redirectUrl = env.FLOWME_ALPHA_REDIRECT_URL, hosting = env.FLOWME_ALPHA_HOSTING;
   if (!publishableKey || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(publishableKey) || !url || !redirectUrl) return null;
   const tunnelOrigin = env.FLOWME_ALPHA_TUNNEL_ORIGIN;
-  const cloudflare = hosting === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting;
+  // The laptop tunnel and Vercel serve the same public origin, so they share the tunnel-origin rules.
+  const cloudflare = hosting === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting || hosting === ALPHA_ENVIRONMENT_POLICY.vercelHosting;
   if (hosting !== undefined && hosting !== ALPHA_ENVIRONMENT_POLICY.renderTrialHosting && !cloudflare) return null;
   if (!cloudflare && tunnelOrigin !== undefined) return null;
   // Hosted trial uses the deployed DEV writer and explicit on-demand backups.

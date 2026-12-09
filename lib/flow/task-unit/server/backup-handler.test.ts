@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import {ALPHA_ENVIRONMENT_POLICY} from '../../integrated-poc/alpha-persistence/environment';
 import {createProgramPrivateSpace} from '../../integrated-poc/program-data';
-import {newBatchId,newCmdId,newDeviceId,newMemoId,newOpId} from '../model/ids';
+import {newBatchId,newCmdId,newDeviceId,newMemoId,newOpId,newTaskId} from '../model/ids';
 import type {TuOp} from '../model/ops';
 import {previewSource,type MigrationSource} from '../migration/session';
 import {backupTableNames,isBackupDocument} from './backup-format';
@@ -111,4 +111,22 @@ test('native backup retains old sources, device review, operations, deleted note
   assert.equal(replacement.counts.tu_migrations_v1,2);assert.ok(replacement.epoch>returned.epoch);
   const retained=replacement.tables.tu_migrations_v1.find(f=>f.id===migrationId)!.discarded as {rows:{operations:unknown[];reviews:unknown[]}};
   assert.equal(retained.rows.operations.length,2);assert.ok(JSON.stringify(retained.rows.reviews).includes(deviceLines[0].raw));
+});
+
+test('a backup past Vercel 4.5 MB buffered-response limit goes out as a stream of parts and arrives whole',async()=>{
+  const db=new TuMemoryBackend([owner],()=>stamp);
+  send(db,owner,{kind:'task.put',id:newTaskId(),opId:newOpId(),at:stamp,row:{title:'합성 할 일',memo:'합성 메모 줄입니다. '.repeat(20),sort_key:'K',do_unit:'none'}});
+  const small=memoryBackup(owner,new MemoryMigration(db,new Map()),stamp),row=small.tables.tu_tasks_v1[0];
+  const rows=Array.from({length:3500},(_,i)=>({...row,id:newTaskId(),sort_key:'K'+String(i).padStart(5,'0')}));
+  const document={...small,counts:{...small.counts,tu_tasks_v1:rows.length},tables:{...small.tables,tu_tasks_v1:rows}};
+  assert.ok(isBackupDocument(document,owner));
+  const res=await createBackupHandler({...env,FLOWME_ALPHA_TU_BACKEND:'memory'},async()=>{throw Error('unexpected fixture request');},()=>document)(
+    request({kind:'backup'},'Bearer tu-local-fixture.'+owner));
+  assert.equal(res.status,200);assert.equal(res.headers.get('content-type'),'application/json');assert.equal(res.headers.get('cache-control'),'no-store');
+  assert.equal(res.headers.get('content-length'),null);
+  const reader=res.body!.getReader(),parts:Uint8Array[]=[];
+  for(;;){const {done,value}=await reader.read();if(done)break;parts.push(value);}
+  const bytes=parts.reduce((n,p)=>n+p.length,0);
+  assert.ok(bytes>4_500_000,'synthetic backup is '+bytes+' bytes');assert.ok(parts.length>1);assert.ok(parts.every(p=>p.length<=65_536));
+  assert.deepEqual(JSON.parse(Buffer.concat(parts).toString('utf8')),{ok:true,value:document});
 });

@@ -112,13 +112,16 @@ const FOLLOW:TuWhen={do_unit:'none',do_date:null,do_time:null};
  * 12/4 rule A: a 하위 할 일 put on a day keeps its task and its place under it and takes that day as its own date (its time
  * stays unless one was picked; the '따로 정하기' move, subtask-date ownDateOp). On the day (and time) its task will have
  * after this command, or on no date, it follows its task instead (keptUnder).
+ * E116 (12/9): a time taken away (시간 없음 · 시간 빼기, time null) on the day it already has as its own only takes the
+ * time — that day stays its own, as 자세히 does; only '위를 따르기' (no date) or a move onto its task's day lets it follow.
  */
 function ownDayMove(data:Data,row:TuTask,day:Omit<TuWhen,'do_time'>,time:string|null|undefined,moving:ReadonlySet<string>,today:string):TuOp[]{
   const root=effective(data,row);
   const rootTo:TuWhen=moving.has(root.id)?{do_unit:day.do_unit,do_date:day.do_date,
     do_time:day.do_unit!=='day'?null:time===undefined?root.do_time:time}:whenOf(root);
   const want:TuWhen={do_unit:day.do_unit,do_date:day.do_date,do_time:day.do_unit!=='day'?null:time===undefined?row.do_time:time};
-  const to=want.do_unit==='none' || !want.do_date?FOLLOW:keptUnder(want,rootTo)??FOLLOW;
+  const timeOff=time===null && ownDated(row) && want.do_unit===row.do_unit && want.do_date===row.do_date;
+  const to=want.do_unit==='none' || !want.do_date?FOLLOW:timeOff?want:keptUnder(want,rootTo)??FOLLOW;
   if(sameWhen(to,row))return [];
   return [{...head(row.id),kind:'task.move',base:row.seq,today,to,sort_key:row.sort_key}];
 }

@@ -90,7 +90,9 @@ test('자세히: the late hint sits under an own date; a 하위 line\'s 날짜 p
   assert.match(detail, /\{lateNote && <small className=\{dd\.cap\} data-v4-sub-late="">\{lateNote\}<\/small>\}/);
   const line = read('../line/LineV21.tsx');
   assert.ok(!line.includes('다른 날이라 할 일로 뺐어요'), 'no detaching from the 날짜 panel any more');
-  assert.match(line, /if \(fromSub\) \{ subDate\(when\); return; \}/);
+  // G3: the day chips and 날짜 정하기 of a 하위 line go through subDate (pickDate, subPick).
+  assert.match(line, /if \(kind\.k === 'sub'\) \{ setPanel\(null\); subDate\(\{ do_unit: choice\.when\.do_unit, do_date: choice\.when\.do_date \}\); return; \}/);
+  assert.match(line, /chooseWhen=\{\(w, timeChanged\) => sub \? subPick\(w, timeChanged\) : moveTo\(w\)\}/);
   assert.match(line, /ops = subLineDateOps\(store, now, when, localToday\(\)\);/);
   assert.match(line, /if \(kind\.k === 'sub' && ownRow\) \{ subDate\(null\); return; \}/);
   assert.match(line, /undo: \{ firstOpId: ops\[0\]\.opId \}/);

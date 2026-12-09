@@ -1,31 +1,31 @@
 /* 묶음 5 (mockup detail-move-v1.html ⑥): the '다른 할 일 아래로' pick sheet. Parts rules v1.3: chosen = light bg + outline + ✓,
    fill only for the one primary button. */
 .sheet { display: flex; flex-direction: column; max-height: 80dvh; }
-.lead { margin: 0 16px 8px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); }
-.block { margin: 4px 16px 16px; font-size: 16px; line-height: 24px; color: var(--v4-ink); }
+.lead { margin: 0 16px 8px; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); }
+.block { margin: 4px 16px 16px; font-size: 1rem; line-height: 1.5rem; color: var(--v4-ink); }
 .find { margin: 0 16px 8px; min-height: 44px; padding: 0 12px; border: 1px solid var(--v4-line); border-radius: 8px; background: var(--v4-field);
-  color: var(--v4-ink); font-size: 16px; }
-.gl { padding: 4px 16px 4px; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--v4-ink3); }
+  color: var(--v4-ink); font-size: 1rem; }
+.gl { padding: 4px 16px 4px; font-size: .75rem; line-height: 1rem; font-weight: 600; color: var(--v4-ink3); }
 .list { flex: 1 1 auto; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px; }
 .list .row { display: grid; gap: 2px; width: 100%; min-height: 52px; padding: 8px 8px; border: 0; border-radius: 8px; background: none; text-align: start; }
-.list .row b { font-size: 16px; line-height: 22px; font-weight: 600; color: var(--v4-ink); overflow-wrap: anywhere; }
-.list .row span { font-size: 13px; line-height: 18px; color: var(--v4-ink2); }
+.list .row b { font-size: 1rem; line-height: 1.375rem; font-weight: 600; color: var(--v4-ink); overflow-wrap: anywhere; }
+.list .row span { font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink2); }
 .list .row[aria-pressed='true'] { background: var(--v4-accbg); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .list .row[aria-pressed='true'] b::before { content: '✓ '; }
 .list .row:disabled { opacity: 1; cursor: default; }
 .list .row:disabled b { color: var(--v4-ink3); }
 .list .row:disabled span { color: var(--v4-ink3); }
-.empty { margin: 8px; font-size: 13px; color: var(--v4-ink3); }
+.empty { margin: 8px; font-size: .8125rem; color: var(--v4-ink3); }
 .foot { position: sticky; bottom: 0; display: grid; gap: 8px; padding: 8px 16px 0; background: var(--v4-sheet); border-block-start: 1px solid var(--v4-line); }
 .impact { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--v4-field); }
-.impact > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 13px; line-height: 20px; }
+.impact > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: .8125rem; line-height: 1.25rem; }
 .impact dt { color: var(--v4-ink2); }
 .impact dd { margin: 0; color: var(--v4-ink); font-weight: 600; overflow-wrap: anywhere; }
-.impact dd small { display: block; color: var(--v4-ink2); font-size: 12px; font-weight: 400; line-height: 18px; }
-.foot .primary { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 16px; font-weight: 700; text-align: center; }
+.impact dd small { display: block; color: var(--v4-ink2); font-size: .75rem; font-weight: 400; line-height: 1.125rem; }
+.foot .primary { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 1rem; font-weight: 700; text-align: center; }
 .foot .primary:hover, .foot .primary:focus-visible { background: var(--v4-acc); }
 .foot .primary:disabled { opacity: .5; }
 /* 12/4 rule A (mockup s7): 폴더로 만들기 asks with [취소] [폴더로 만들기] side by side; only the second is filled. */
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.foot .secondary { min-height: 48px; border: 1px solid var(--v4-line); border-radius: 12px; background: none; color: var(--v4-ink); font-size: 16px; font-weight: 600; text-align: center; }
-.error { margin: 8px 16px 0; font-size: 13px; color: var(--v4-red); }
+.foot .secondary { min-height: 48px; border: 1px solid var(--v4-line); border-radius: 12px; background: none; color: var(--v4-ink); font-size: 1rem; font-weight: 600; text-align: center; }
+.error { margin: 8px 16px 0; font-size: .8125rem; color: var(--v4-red); }

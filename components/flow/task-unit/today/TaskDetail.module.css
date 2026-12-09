@@ -1,28 +1,28 @@
 /* 자세히 한 뼈대 (묶음 5, 12/1 밤, style-mockup/detail-move-v1.html): group heads, grey row icons, badges, the '+' chips'
    photo icon, the memo place choice and the end group. Tokens come from TuTodayV4.module.css .root (parts rules v1.3). */
 .top { padding: 4px 6px 0; }
-.crumb { padding: 4px 12px 0 52px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); overflow-wrap: anywhere; }
+.crumb { padding: 4px 12px 0 52px; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); overflow-wrap: anywhere; }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 4px 52px; }
-.badge { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 8px; background: var(--v4-field);
-  color: var(--v4-ink2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badge { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 8px; border-radius: 8px; background: var(--v4-field);
+  color: var(--v4-ink2); font-size: .75rem; font-weight: 600; white-space: nowrap; }
 .badgeFlow { background: var(--v4-flow-bg); color: var(--v4-flow-ink); }
-.ghead { display: flex; align-items: baseline; gap: 8px; margin: 16px 14px -4px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
-.ghead small { font-size: 12px; font-weight: 400; color: var(--v4-ink3); }
+.ghead { display: flex; align-items: baseline; gap: 8px; margin: 16px 14px -4px; font-size: .75rem; line-height: 1.125rem; font-weight: 600; color: var(--v4-ink2); }
+.ghead small { font-size: .75rem; font-weight: 400; color: var(--v4-ink3); }
 .gnote { margin-inline-start: auto; font-weight: 400; color: var(--v4-ink3); }
 .lab.lab { display: inline-flex; align-items: center; gap: 6px; width: 104px; }
 .ic { flex: none; width: 16px; height: 16px; color: var(--v4-ink3); }
-.cap { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); }
+.cap { display: block; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink2); }
 .past { color: var(--v4-ink3); }
-.act.act { flex: none; min-height: 44px; padding: 0 8px; border-radius: 8px; background: none; color: var(--v4-accd); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.act.act { flex: none; min-height: 44px; padding: 0 8px; border-radius: 8px; background: none; color: var(--v4-accd); font-size: .8125rem; font-weight: 600; white-space: nowrap; }
 .act.act:disabled { opacity: .45; cursor: default; }
-.valBtn.valBtn { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font: inherit; font-size: 16px; text-align: start; }
+.valBtn.valBtn { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font: inherit; font-size: 1rem; text-align: start; }
 .photo { display: inline-flex; align-items: center; gap: 4px; }
 .photo .ic { color: var(--v4-accd); }
-.memoAsk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 8px 8px; padding: 8px 10px; border-radius: 8px; background: var(--v4-bg); font-size: 13px; color: var(--v4-ink2); }
-.memoAsk.memoAsk > button { min-height: 44px; padding: 0 12px; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box; color: var(--v4-ink); font-size: 13px; font-weight: 600; }
-.addMemo.addMemo { min-height: 44px; margin: 0 8px 8px; padding: 0 8px; background: none; color: var(--v4-accd); font-size: 13px; font-weight: 600; }
+.memoAsk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 8px 8px; padding: 8px 10px; border-radius: 8px; background: var(--v4-bg); font-size: .8125rem; color: var(--v4-ink2); }
+.memoAsk.memoAsk > button { min-height: 44px; padding: 0 12px; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box; color: var(--v4-ink); font-size: .8125rem; font-weight: 600; }
+.addMemo.addMemo { min-height: 44px; margin: 0 8px 8px; padding: 0 8px; background: none; color: var(--v4-accd); font-size: .8125rem; font-weight: 600; }
 .end { margin: 16px 6px 0; padding-top: 4px; border-top: 1px solid var(--v4-line); display: flex; flex-direction: column; }
-.endBtn.endBtn { display: flex; align-items: center; min-height: 48px; padding: 0 12px; background: none; color: var(--v4-ink); font-size: 16px; text-align: start; }
+.endBtn.endBtn { display: flex; align-items: center; min-height: 48px; padding: 0 12px; background: none; color: var(--v4-ink); font-size: 1rem; text-align: start; }
 .endRed.endRed { color: var(--v4-red); }
 /* Own-dated subtasks on a day list: '위 제목 › 하위 제목' (subtask-date.ts). */
 .subDay { display: flex; flex-direction: column; }
@@ -31,19 +31,19 @@
 :global([data-tu-selecting]) .subCheck > span { visibility: hidden; }
 .subCheck.subCheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; background: none; }
 .subCheck > span { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 50%;
-  border: 2px solid var(--v4-cbb); color: transparent; font-size: 12px; font-weight: 700; line-height: 1; }
+  border: 2px solid var(--v4-cbb); color: transparent; font-size: .75rem; font-weight: 700; line-height: 1; }
 .subCheck[aria-pressed="true"] > span { border-color: var(--v4-flow); background: var(--v4-flow); color: var(--v4-onacc); }
-.subMain.subMain { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font-size: 16px; text-align: start; }
+.subMain.subMain { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font-size: 1rem; text-align: start; }
 .subParent { color: var(--v4-ink2); }
 /* 12/4: name and '하위 · 위 할 일 ›' are two taps in one row. */
 /* Codex FIX 2·3 (12/9): name and '하위 · 위 ›' side by side, each a 44px tap; the time is the row's [언제] 알약. */
 .subBody { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
 .subBody > .subMain.subMain { flex: 0 1 auto; min-width: 0; min-height: 44px; }
-.subParentLink.subParentLink { flex: 0 1 auto; min-width: 44px; max-width: 50%; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
-.subMeta { display: block; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
+.subParentLink.subParentLink { flex: 0 1 auto; min-width: 44px; max-width: 50%; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
+.subMeta { display: block; font-size: .75rem; line-height: 1rem; color: var(--v4-ink3); }
 .subDone { text-decoration: line-through; color: var(--v4-ink3); }
 /* 12/8 d5: the row's ⋯ (할 일 메뉴) shows on hover on PC, as a line's does. */
 @media (hover: hover) and (pointer: fine) { .subRow:hover > [data-tu-handle], .subRow:focus-within > [data-tu-handle] { opacity: 1; } }
 /* 시각 알림 1단계 (12/7, mockup v2 3장): the 알림 line's second line and its '설정 ›' link. */
-.alarmSub { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--v4-ink3); }
+.alarmSub { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink3); }
 .alarmLink { min-height: 0; padding: 0; background: none; color: var(--v4-acc-ink, var(--v4-acc)); font: inherit; text-decoration: underline; }

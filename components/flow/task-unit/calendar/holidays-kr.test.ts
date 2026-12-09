@@ -298,9 +298,9 @@ test('CSS 크기 · 색 토큰 · 밝은/어두운 모드 4.5:1 이상 대비 �
   assert.match(calCss, /\.nav\s+\.today\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
   assert.match(tuCss, /\.monthNavBtn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/s);
 
-  // 칸 높이 58px · 공휴일 이름 11px 말줄임
-  assert.match(calCss, /\.cells\s+button\s*\{[^}]*height:\s*58px;/s);
-  assert.match(calCss, /\.holidayName\s*\{[^}]*font-size:\s*11px;[^}]*text-overflow:\s*ellipsis;/s);
+  // 칸 높이 58px · 공휴일 이름 11px 말줄임 (폰 글자 크기 2단계: 100%에서 58px, 글자를 따라 커짐)
+  assert.match(calCss, /\.cells\s+button\s*\{[^}]*height:\s*calc\(1\.6875rem \+ 31px\);/s);
+  assert.match(calCss, /\.holidayName\s*\{[^}]*font-size:\s*\.6875rem;[^}]*text-overflow:\s*ellipsis;/s);
   assert.match(tuCss, /\.monthGrid\s*>button\s*\{[^}]*min-height:\s*58px;/s);
   assert.match(tuCss, /\.holidayName\s*\{[^}]*font-size:\s*11px;[^}]*text-overflow:\s*ellipsis;/s);
 

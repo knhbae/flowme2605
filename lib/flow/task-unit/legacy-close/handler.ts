@@ -3,6 +3,7 @@ import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-orig
 import {localFixtureOrigin} from '../server/tasks-handler';
 import {readTuJson} from '../server/validate-batch';
 import {legacyCloseActive} from './gate';
+import { streamedJson } from '../server/streamed-json';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
@@ -45,7 +46,8 @@ export function createLegacyOriginalHandler(env:Env,fetcher:typeof fetch=fetch,f
       }
       if(raw===null)return deny('no-source',404);
       if(typeof raw!=='string'||JSON.parse(raw)?.ownerId!==owner)return deny('unavailable',503);
-      return Response.json({ok:true,value:{owner,raw}},{headers});
+      // The old-screen original is the whole account text, which can pass Vercel's 4.5 MB buffered limit.
+      return streamedJson({ok:true,value:{owner,raw}},{headers});
     }catch{return deny('unavailable',503);}
   };
 }

@@ -83,9 +83,10 @@ test('P1-5 하위 시간표 블록의 기록하기: shown when the task above is
   const phone = renderToStaticMarkup(React.createElement(MobileTimetable, { store, tasks: [parent, draft], repeats: [], occurrences: [],
     paused: new Set<string>(), today: WED, day: WED, setDay: () => {}, showLine: () => {}, nowMinutes: 9 * 60,
     initialSheet: { kind: 'block', key: 'blk|' + wed.id } })).replace(/<!-- -->/g, '');
-  assert.match(phone, /data-v4-tt-act="record"[^>]*>기록하기<small>/);
-  assert.match(phone, /data-v4-tt-act="done"[^>]*>끝내기/);
-  assert.ok(phone.indexOf('data-v4-tt-act="record"') < phone.indexOf('data-v4-tt-act="done"'));
+  assert.match(phone, /data-v4-tt-act="record"[^>]*><i aria-hidden="true">✎<\/i>기록하기</);
+  assert.match(phone, /data-v4-tt-act="done"[^>]*><i aria-hidden="true">✓<\/i>끝내기/);
+  // 다른 날로 v1.3 (Codex 12/9 B-2): one order on every block — 끝내기 · 다른 날로 · 기록하기 · 자세히.
+  assert.ok(phone.indexOf('data-v4-tt-act="done"') < phone.indexOf('data-v4-tt-act="record"'));
   const pc = renderToStaticMarkup(React.createElement(PcTimePanel, { store, tasks: [parent, draft], repeats: [], occurrences: [], paused: new Set<string>(),
     today: WED, monthCalendar: React.createElement('div', null), nowMinutes: 9 * 60, initialPref: { view: '3day', folded: false },
     onOpenTaskDetail: () => {}, initialPopoverTaskId: 'blk|' + wed.id })).replace(/<!-- -->/g, '');
