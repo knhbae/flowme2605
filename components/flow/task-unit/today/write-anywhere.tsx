@@ -98,7 +98,7 @@ function isNodeInsidePop(node: unknown, popBox: HTMLElement | null): boolean {
   return false;
 }
 /** A repeat row's parts below its title that are still the row (a tap there is no gap). */
-const REPEAT_ROW_PARTS = '[data-v4-record-meta], [data-v4-repeat-skip-meta], ul, textarea[data-v4-repeat-memo]';
+const REPEAT_ROW_PARTS = '[data-v4-record-meta], [data-v4-repeat-skip-meta], [data-v4-repeat-sub], [data-v4-done-note], ul, textarea[data-v4-repeat-memo]';
 /** The day's lines (tasks and repeat rows) and folder heads as the hit test wants them. */
 function measure(day: Element): WaLayout {
   const lines: WaLine[] = [];
