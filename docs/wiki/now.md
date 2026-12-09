@@ -2,14 +2,16 @@
 
 ## 한눈에 (12/9 밤)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) = next15c `c79d614e` + vercel 패치**. BUILD `ME871a-uaLrKs0kFKTdQ8`, 12/9 18:03 KST. alpha CNAME → `202de483e05c4729.vercel-dns-017.com`(DNS only). 패치 브랜치 `claude/vercel-hosting-20261209` `16cff5bd`는 아직 push 안 함. 다음 통합 후보에 넣어야 한다.
+- 운영: **Vercel `flowme-alpha`(hnd1) = next16b `c001d22f`** (next16 48943485 + vercel 패치 16cff5bd + E261 [전체 미루기] 고침). BUILD `ugS4QO7HrBojbs05GgAEk`, 12/9 23:0x KST, 배포 `dpl_FBTeR4Ykg1FJqDbuBTFBath7Na1n`. 되돌리기 = `vercel rollback` → ME871a(next15c, `flowme-alpha-czi873tsf`). alpha CNAME → `202de483e05c4729.vercel-dns-017.com`. 절차서 scratch `runbooks/vercel-deploy-next16b.md`.
 - 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
 - 운영 DB: next15b SQL 10단계 적용. 지문 11개 일치, 백업 `flowme_backup_20261209.fn_defs`. 기록: scratch `db-backups/20261209-next15b-sql/APPLIED.md`.
 - 아직 확인 안 함: 큰 계정 백업 내려받기·복원(Vercel 본문 한도 4.5MB), 공식 Flow 목록(카탈로그 팩).
 - 다음 판 후보: next16 `48943485`(Codex 통합 PASS). 배포는 이제 PC 런처가 아니라 Vercel로 한다.
-- 개발 중: 일정 줄(event-line) `claude/event-line-20261209` `6a6a8290`. 핵심 줄 A 수정 `60e80a46`을 합쳤다. Codex 3차 FIX 9건은 원칙 A–G로 한 번에 고치는 중이고, 4차는 고친 곳만 좁게 본다. 쓰기 스위치 off, SQL은 운영 DB에 적용하지 않았다.
+- 다음 판: next17 `claude/next17-int-20261209` f1c11701(백업 스트리밍 a8ae7571 + 시간표 '다른 날로' 시트 + 일정 줄, 쓰기 스위치 off) Codex 확인 중. 시간표 시트 40705b57·next16b c001d22f 다시 합칠 것. 일정 줄 DB 절차서 scratch `runbooks/event-line-db-apply.md`(적용 안 함). P3: 503 때 밀린 일 화면 닫힘(기기 보관), 미루기 알림이 폴더 삭제창 선택지 몇 초 가림.
 - 기획: 바깥 연결 경험 기획 v1.1(planning `EXTERNAL-JOURNEY-v1.md`, Gemini 비평 반영, 정할 것 5개는 사용자가 보는 중). 시간표 '다른 날로 옮기기', 폴더/Flow 빈 곳 정리.
 ## 운영 기록 (아래 12/2 단락은 옛것, 12/7 이후 줄이 최신)
+
+- **12/9 23:0x 운영 = next16b c001d22f on Vercel** (BUILD ugS4QO7HrBojbs05GgAEk; Codex 033fd86c FIX1 → 09896401 FIX1 → c001d22f FIX2 중 P3 2건, health 200·/alpha 200·/alpha/login 200·/alpha/old 307·/my 200, 함수 로그 5xx 0). 롤백 = ME871a.
 
 - 운영 앱: **`ad7c2f0a` / `ccJ183cQhv1z2Mein2OeE`**(`claude/int-20261202b`), release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-int-ad7c2f0a-review-r3-20261202/release`. 런처 env: `FLOWME_TU_MIN_READ=2`, `FLOWME_TU_FIELDS_WRITE=on`, `FLOWME_TU_TIME_BLOCKS_WRITE=on`, `FLOWME_ALPHA_OLD_SCREEN=closed`. 12/2 오후 DEPLOYED(Inspect 1,106초, 배포 1,225초, CPU UNDER_60). 3105·외부 /alpha 200 + BUILD, /alpha/old 307, /f 404, 503 read-level, 수준 2 + 가짜 토큰 401.
   - 담긴 것: 시간 조각 화면(Gemini 4 Neon이 5회차로 작성, Claude 리뷰 4회): 폰 꾹 눌러 옮기기·길이(조각만 5분), PC 끌어 놓기, 하루 4칸, 승격 때 '걸리는 시간' 자유 글 보존, 다른 기기 충돌 때 조각을 지우지 않게 두 명령으로 나눔. 현재 시각 줄 블록 위(1.5px), 블록 폴더 이름(높이 기준). PC 하는 중 날짜 머리 아래 한 줄 요약. 폰 달력 날짜 눌러도 키보드 안 뜸·쓰기 때 주간 띠. 접근성 묶음 6(대비 토큰, 44px, 150%, 키보드 ↑↓, 태블릿 '이번 달 안에'). G-02 1,016,149B.
