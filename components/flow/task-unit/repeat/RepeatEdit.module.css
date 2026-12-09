@@ -104,12 +104,9 @@
   caret-color: var(--v4-acc);
   -webkit-tap-highlight-color: transparent;
 }
-/* 12/9 R4: under its time the title reaches 12px up over the time row (padding up, the same margin back: nothing moves) to a
-   44px press target; .timeBtn is positioned so it stays on top. */
 .titleColTimed .titleInput {
-  padding: 12px 2px 8px 0;
-  margin-top: -12px;
-  min-height: 44px;
+  padding: 0 2px 8px 0;
+  min-height: 32px;
 }
 .titleInput:focus,
 .titleInput:focus-visible {
@@ -140,14 +137,13 @@
   white-space: nowrap;
 }
 .timeBtn {
-  position: relative;
   display: inline-flex;
   align-items: center;
   box-sizing: border-box;
   min-width: 44px;
-  min-height: 30px;
-  padding: 14px 14px 0 0;
-  margin: -14px -14px 0 0;
+  min-height: 44px;
+  padding: 14px 14px 14px 0;
+  margin: -14px -14px -14px 0;
   border: 0;
   background: none;
   color: var(--v4-ink2);

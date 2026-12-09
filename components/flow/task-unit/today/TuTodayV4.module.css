@@ -432,11 +432,8 @@
 .timeAbove { display: flex; align-items: center; min-height: 1rem; font-size: .75rem; line-height: 1rem; color: var(--v4-ink2); margin-bottom: 1px; }
 .root .timeAbove > button { display: inline-flex; align-items: center; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 14px 14px 14px 0; margin: -14px -14px -14px 0; background: none; border: 0; font-size: .75rem; line-height: 1rem;
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
-/* 12/9 R4: a title under its time was a 32px press target. It reaches 12px up over the time row (padding up, the same margin
-   back, so the text and the row stay put) to 44px; the time button, positioned, stays on top of it. */
-.root .timeAbove > button { position: relative; min-height: 30px; padding-bottom: 0; margin-bottom: 0; }
 .section :global([data-tu-line]) .titleColTimed textarea,
-.dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 12px 8px; margin-top: -12px; min-height: 44px; }
+.dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
 .mainTimed > button:first-child,
 .mainTimed :global([data-record-ring]) { margin-top: calc(1rem - 6px); }
 .section :global([data-v4-meta-row]),
@@ -779,7 +776,7 @@
 .futureRow { display: contents; }
 .root .futureSection :global([data-tu-line] textarea) { color: var(--v4-ink); padding-block: 8px; min-height: 42px; }
 .root .futureSection :global([data-tu-line]) .titleColTimed { padding-top: 8px; }
-.root .futureSection :global([data-tu-line]) .titleColTimed textarea { padding-block: 12px 8px; margin-top: -12px; min-height: 42px; }
+.root .futureSection :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 30px; }
 .root .futureSection :global([data-tu-line] textarea:focus) { color: var(--v4-ink); }
 .root .futureSection :global([data-tu-line] button[aria-pressed="true"] + textarea),
 .root .futureSection :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx, var(--v4-ink3)); }
@@ -911,7 +908,7 @@
 .root .inlineWriteSection { padding: 0; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); box-sizing: border-box; }
 .root .inlineWriteSection :global([data-tu-line]) > div:first-child { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); align-items: center; box-sizing: border-box; }
 .root .inlineWriteSection :global([data-tu-line] textarea) {
-  field-sizing: fixed; height: calc(1.375rem + 22px) !important; min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding-block: 12px; margin-top: 0; line-height: 1.375rem;
+  field-sizing: fixed; height: calc(1.375rem + 22px) !important; min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding-block: 12px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
 .root .inlineWriteSection :global([data-tu-line] button[aria-label="끝냄"]),
@@ -922,7 +919,7 @@
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); align-items: center; box-sizing: border-box; }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) textarea),
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within textarea) {
-  field-sizing: fixed; height: calc(1.375rem + 10px) !important; min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding-block: 4px; margin-top: 0; line-height: 1.375rem;
+  field-sizing: fixed; height: calc(1.375rem + 10px) !important; min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding-block: 4px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]),

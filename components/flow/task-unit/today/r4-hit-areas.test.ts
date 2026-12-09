@@ -28,28 +28,8 @@ test('R4 날짜 시트: ‹ › 누르는 곳이 44px — 안쪽으로 덮는 ::
   assert.match(rule(bar, '.month > button:last-child::before'), /right: 0/, 'the right arrow reaches left');
 });
 
-test('R4 시각 아래 제목: 위로 12px 넓혀 44px, 같은 만큼 margin으로 되돌려 줄 높이·글자 자리는 그대로; 시각 버튼이 위에 남는다', () => {
-  const v4 = css('TuTodayV4.module.css');
-  const today = rule(v4, '.section :global([data-tu-line]) .titleColTimed textarea,\n.dueg :global([data-tu-line]) .titleColTimed textarea'.replace(/\n/g, v4.includes('\r\n') ? '\r\n' : '\n'));
-  const later = rule(v4, '.root .futureSection :global([data-tu-line]) .titleColTimed textarea');
-  const rep = rule(css('../repeat/RepeatEdit.module.css'), '.titleColTimed .titleInput');
-  // [rule, the min-height it had before]: the press box is 44 (or the old height + 12), the flow height is the old one.
-  for (const [decl, before] of [[today, 32], [later, 30], [rep, 32]] as const) {
-    const top = decl.includes('padding-block') ? px(decl, 'padding-block')[0] : px(decl, 'padding')[0];
-    assert.equal(top, 12, 'padding reaches 12px up');
-    assert.equal(px(decl, 'margin-top')[0], -12, 'and the same margin gives it back');
-    assert.equal(px(decl, 'min-height')[0], before + 12, 'the box grows by exactly that');
-    assert.ok(px(decl, 'min-height')[0] >= 42);
-  }
-  assert.equal(px(today, 'min-height')[0], 44);
-  
-  assert.match(rule(css('../repeat/RepeatEdit.module.css'), '.timeBtn'), /position: relative;/);
-  // 12/9 QA FIX: the time's press box stops at its own row's bottom (14px up, none down), so the title's first line stays the title's.
-  assert.match(v4, /\.root \.timeAbove > button \{ position: relative; min-height: 30px; padding-bottom: 0; margin-bottom: 0; \}/);
-  assert.match(rule(css('../repeat/RepeatEdit.module.css'), '.timeBtn'), /min-height: 30px;\s+padding: 14px 14px 0 0;\s+margin: -14px -14px 0 0;/);
-  // The fixed-height write lines set their own padding; they take the margin back too (no 12px jump while writing).
-  assert.equal((v4.match(/padding-block: (?:12|4)px; margin-top: 0; line-height: 1\.375rem;/g) ?? []).length, 2);
-});
+// 12/9 QA: a title under its time stays as it was (32px). Stretching it up made a phone tap at its left edge land on '끝냄' (Chrome touch adjustment);
+// stage 2 moves the time into the row's [언제] pill, which removes the stack.
 
 test('R4 다른 날 하위 줄: 이름은 44px, 시각·↳ 위는 36px까지 — 겹침 없이 ::before로만', () => {
   const dd = css('TaskDetail.module.css');
