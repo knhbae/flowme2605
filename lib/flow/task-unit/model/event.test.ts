@@ -238,7 +238,8 @@ test('3차 FIX 6: the calendar shows a 여러 날 일정 every day of its span a
 test('3차 source: [언제] for an 일정 has no 마감; folder circle, 더보기 count, rollback guard', () => {
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
   const when = src('../../../../components/flow/task-unit/line/WhenSheet.tsx');
-  assert.match(when, /due=\{ev \? undefined : \{/);
+  // 기준 날 합치기 (Codex 14143f4d P2-3): a moved 기준 날 has no 마감 either.
+  assert.match(when, /due=\{ev \|\| !dueAllowed\(task\) \? undefined : \{/);
   assert.match(when, /kind=\{ev \? \(sub \? '하위 일정' : '일정'\)/);
   const folder = src('../../../../components/flow/task-unit/folders/FolderV2Detail.tsx');
   assert.match(folder, /data-no-check=\{rowShow\(task\)\.check \? undefined : ''\}/);
