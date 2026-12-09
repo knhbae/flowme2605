@@ -130,6 +130,11 @@ test('morning summary ①: 일정 are told apart from the 할 일 count', () => 
     { title: '오늘 할 일 2개 · 일정 1개', body: '오늘: a, b\n알리지 않는 시간에 있던 할 일 1개도 있어요' });
   // No 일정 (or a server before 20261210100000): as before.
   assert.deepEqual(morningText(day({ total: 2, titles: ['a', 'b'] })), { title: '오늘 할 일 2개', body: '오늘: a, b' });
+  // Codex FIX 8: a timed 일정 carried from 알리지 않는 시간 is said as 일정, not 할 일.
+  assert.deepEqual(morningText(day({ total: 2, titles: ['a', 'b'], quietExtra: 2, quietEvents: 1 })),
+    { title: '오늘 할 일 2개', body: '오늘: a, b\n알리지 않는 시간에 있던 할 일 1개·일정 1개도 있어요' });
+  assert.deepEqual(morningText(day({ quietExtra: 1, quietEvents: 1, firstQuiet: '심야 통화' })),
+    { title: '알리지 않는 시간에 있던 일정 1개', body: '심야 통화' });
 });
 
 test('today: no 일정 → the same block; a group with only repeat rounds (no lines) stays', () => {

@@ -3,15 +3,39 @@
 -- task.kind는 이 rollback 뒤 'shape'로 거절된다(저장 실패로 보임, 데이터는 그대로).
 -- 행은 고치지 않는다. 이미 쓰인 ext.event·ext.kind_mark는 남는다: 옛 앱과 스위치 꺼진 앱은 그 줄을 할 일로 읽는다
 -- (readEvent가 꺼져 있으면 null). 다시 적용하면 그대로 일정으로 돌아온다. 표시를 지우려면 따로 승인받은 데이터 변경이다.
---   tu_operation_internal_v1: 표식(FLOWME-EVENT-ROW-BEGIN … END) 사이를 지워 기준 지문으로.
+--   tu_operation_internal_v1, tu_apply_internal_v1: 표식(FLOWME-EVENT-ROW-BEGIN … END) 사이를 지워 기준 지문으로.
 --   tu_alarm_summary_v1: 20261207120000 원문 본문으로 다시 만든다(기준 지문 확인). 일정 없는 날의 값은 전후 같다.
---   tu_task_kind_op_v1, tu_event_valid_v1: 지운다(다른 함수가 부르지 않는다: 3이 먼저 빠지므로).
--- md5 of prosrc (\r removed): after → base
---   tu_operation_internal_v1(jsonb,jsonb)  FILL-AT-REHEARSAL  →  df04b02ca482f8f34a9e7a9aa4360e64
---   tu_alarm_summary_v1(uuid,date)         FILL-AT-REHEARSAL  →  dd58e0e53aad55cfc37f7ebf010d3b0f
+--   tu_task_kind_op_v1, tu_event_valid_v1: 지운다(다른 함수가 부르지 않는다: 위 셋이 먼저 빠지므로).
+-- 0이 먼저 네 함수의 지금 지문을 본다(Codex FIX 6): 이 마이그레이션이 적용한 그대로이거나 이미 기준이어야 진행한다.
+-- 그 뒤 다른 마이그레이션이 아침 요약이나 디스패처를 고쳤으면 아무것도 바꾸지 않고 HOLD한다(그 마이그레이션부터 되돌린다).
+-- md5 of prosrc (\r removed): after (로컬 계산 12/9, 마이그레이션의 FILL 자리와 같아야 한다) → base
+--   tu_operation_internal_v1(jsonb,jsonb)     78ca01d20e92d3b6d681de600662b191  →  df04b02ca482f8f34a9e7a9aa4360e64
+--   tu_apply_internal_v1(text,text,boolean)   6d4705165b9353664ad5d81115561b4a  →  fe00f0f1a61ec75f111b7f68f7830915
+--   tu_alarm_summary_v1(uuid,date)            f6b4267d7dbc8be4979d80501abfcdc7  →  dd58e0e53aad55cfc37f7ebf010d3b0f
+--   tu_task_kind_op_v1(jsonb,jsonb)           d51e7b7c763f5543366682a96b2c8733  →  (없음)
+--   리허설에서 적용 지문이 다르게 나오면 이 표와 아래 0을 같이 고친다.
 begin;
 set local search_path=pg_catalog;
 set local lock_timeout='2s';
+
+-- 0. 바꾸기 전에 지금 지문을 본다. 기준이거나 이 마이그레이션의 적용 지문이어야 한다(없는 함수는 이미 지워진 것).
+do $guard$
+declare r record; got text;
+begin
+  for r in select * from (values
+      ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64','78ca01d20e92d3b6d681de600662b191'),
+      ('tu_apply_internal_v1(text,text,boolean)','fe00f0f1a61ec75f111b7f68f7830915','6d4705165b9353664ad5d81115561b4a'),
+      ('tu_alarm_summary_v1(uuid,date)','dd58e0e53aad55cfc37f7ebf010d3b0f','f6b4267d7dbc8be4979d80501abfcdc7'),
+      ('tu_task_kind_op_v1(jsonb,jsonb)',null,'d51e7b7c763f5543366682a96b2c8733')
+    ) v(signature,base_md5,applied_md5) loop
+    select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.'||r.signature);
+    if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
+      raise exception 'HOLD: % is % (expected % or %): something changed it after 20261210100000',
+        r.signature,got,coalesce(r.base_md5,'absent'),r.applied_md5;
+    end if;
+  end loop;
+end;
+$guard$;
 
 do $unpatch$
 declare
@@ -19,7 +43,8 @@ declare
   marker_begin text:='/* FLOWME-EVENT-ROW-BEGIN */'; marker_end text:='/* FLOWME-EVENT-ROW-END */';
 begin
   for piece in select * from (values
-      ('tu_operation_internal_v1(jsonb,jsonb)','before','df04b02ca482f8f34a9e7a9aa4360e64')
+      ('tu_operation_internal_v1(jsonb,jsonb)','before','df04b02ca482f8f34a9e7a9aa4360e64'),
+      ('tu_apply_internal_v1(text,text,boolean)','before','fe00f0f1a61ec75f111b7f68f7830915')
     ) v(signature,place,base_md5) loop
     fn:=to_regprocedure('flowme_private.'||piece.signature);
     if fn is null then raise exception 'HOLD: % missing',piece.signature; end if;

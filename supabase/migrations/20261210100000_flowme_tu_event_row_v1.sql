@@ -24,7 +24,14 @@
 --   2. tu_task_kind_op_v1(jsonb,jsonb)       new  task.kind: set {to:'event'|'task', end?} / undo {undoOf}
 --   3. tu_operation_internal_v1(jsonb,jsonb) 표식 사이 한 갈래 (기준 df04b02ca482f8f34a9e7a9aa4360e64 = 운영 12/9 = next15)
 --   4. tu_alarm_summary_v1(uuid,date)        아침 요약: 일정은 할 일 수와 따로 'events'·'eventItems'로, 'overdue'에서 제외
---                                            (기준 dd58e0e53aad55cfc37f7ebf010d3b0f, 본문 통째 교체; 12/9 답 ①)
+--                                            (기준 dd58e0e53aad55cfc37f7ebf010d3b0f, 본문 통째 교체; 12/9 답 ①).
+--                                            일정 판정은 tu_event_valid_v1(앱 readEvent와 같은 규칙), 끝 날은 날짜로 비교,
+--                                            알리지 않는 시간에서 넘어온 일정은 'quietEvents'로 따로 (Codex FIX 8)
+--   5. tu_apply_internal_v1(text,text,boolean) 표식 사이 한 갈래 (기준 fe00f0f1a61ec75f111b7f68f7830915 = 운영 12/9,
+--                                            20261208150000 repeat_stop): task.kind가 든 여러 op 명령(할 일 → 일정 전환의
+--                                            끝냄 풀기·마감 비우기·종류, 그 되돌리기)은 통째로 되거나 통째로 거절된다.
+--                                            낡은 화면에서 바꿔 마감만 남거나 종류만 바뀌는 일이 없다 (Codex FIX 5).
+--                                            이 지문은 next15 줄 전체(fix1·repeat_stop 포함)가 적용됐다는 확인도 겸한다 (FIX 7).
 -- 반복 일정(tu_repeats_v1.ext.event, tu_dispatch_stage3의 repeat.kind)은 2b로 나눈다. 이 파일에는 없다.
 -- 다음 지문(표식 포함 본문의 md5, \r 제거)은 로컬 계산값이다. 리허설에서 같으면 FILL 자리에 넣는다:
 --   scratch D:\flowme-claude-scratch\event-line-20261209\next-md5.cjs 가 이 파일과 기준 본문으로 계산한다.
@@ -41,6 +48,9 @@ begin
       ('tu_task_kind_op_v1(jsonb,jsonb)',null::text,'FILL-AT-REHEARSAL'),
       ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64','FILL-AT-REHEARSAL'),
       ('tu_alarm_summary_v1(uuid,date)','dd58e0e53aad55cfc37f7ebf010d3b0f','FILL-AT-REHEARSAL'),
+      -- 운영 12/9 = next15b 10단계 끝(20261208150000 repeat_stop). 디스패처 지문만으로는 fix1·repeat_stop이 빠진 상태를
+      -- 가려낼 수 없어서 이 본문도 본다 (Codex FIX 7).
+      ('tu_apply_internal_v1(text,text,boolean)','fe00f0f1a61ec75f111b7f68f7830915','FILL-AT-REHEARSAL'),
       -- 읽기만: next15 줄이 끝난 상태여야 한다(v2가 시리즈 밖 op를 v1으로 넘긴다).
       ('tu_operation_internal_v2(jsonb,jsonb)','b4a3b6efce159b007ae2c66178e773f4','b4a3b6efce159b007ae2c66178e773f4'),
       ('tu_task_ongoing_op_v1(jsonb,jsonb)','b6395a85f41e4d30080ce90fa4d802df','b6395a85f41e4d30080ce90fa4d802df')
@@ -177,7 +187,14 @@ begin
    return flowme_private.tu_task_kind_op_v1(op,mark);
  end if;
 $add$,
-       'df04b02ca482f8f34a9e7a9aa4360e64','FILL-AT-REHEARSAL')
+       'df04b02ca482f8f34a9e7a9aa4360e64','FILL-AT-REHEARSAL'),
+      ('tu_apply_internal_v1(text,text,boolean)',
+       $anchor$or exists(select 1 from jsonb_array_elements(command->'ops') q where q ? 'undoOf' and q->>'kind'<>'task.move'));$anchor$,
+       'before',
+       $add$-- 20261210100000 (일정 줄 2a, Codex FIX 5): 할 일 ↔ 일정 전환(끝냄 풀기·마감 비우기·종류)과 그 되돌리기는 통째로.
+or exists(select 1 from jsonb_array_elements(command->'ops') q where q->>'kind'='task.kind')
+$add$,
+       'fe00f0f1a61ec75f111b7f68f7830915','FILL-AT-REHEARSAL')
     ) v(signature,anchor,place,addition,base_md5,next_md5) loop
     if piece.next_md5='FILL-AT-REHEARSAL' and not rehearsal then raise exception 'DRAFT: %',piece.signature; end if;
     fn:=to_regprocedure('flowme_private.'||piece.signature);
@@ -210,7 +227,8 @@ $patch$;
 create or replace function flowme_private.tu_alarm_summary_v1(actor uuid, today date)
 returns jsonb language sql stable security invoker set search_path = '' as $body$
   with live as materialized (
-    select t.*,p.title as parent_title,(t.ext ? 'event') as is_event
+    -- 일정 판정은 앱 readEvent와 같은 규칙(tu_event_valid_v1): {"v":2} 같은 모르는 모양은 할 일이다 (Codex FIX 8).
+    select t.*,p.title as parent_title,flowme_private.tu_event_valid_v1(t.ext->'event') as is_event
     from flowme_private.tu_tasks_v1 t
     left join flowme_private.tu_tasks_v1 p on p.owner_id=t.owner_id and p.id=t.parent_id
     where t.owner_id=actor and t.deleted_at is null and t.status='open'
@@ -229,9 +247,9 @@ returns jsonb language sql stable security invoker set search_path = '' as $body
     union all
     -- 일정 (event-row 2a): 오늘의 일정, 여러 날 일정은 오늘을 지나는 것까지. 할 일 수와 따로 센다('events').
     select 'task',id,title,do_unit,do_date,do_time,null::date,sort_key,parent_title,true from live
+    -- 끝 날은 날짜로 비교한다. is_event가 참이면 end는 있는 날짜다(tu_event_valid_v1이 pg_input_is_valid로 봤다).
     where is_event and do_unit='day' and do_date is not null and (do_date=today or (do_date<today
-      and coalesce(ext->'event'->>'end','') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-      and ext->'event'->>'end'>=pg_catalog.to_char(today,'YYYY-MM-DD')))
+      and case when ext->'event' ? 'end' then (ext->'event'->>'end')::date end>=today))
   ), tasks as materialized (select * from todays where not is_event
   ), events as materialized (select * from todays where is_event
   ), suppressed as (
@@ -239,7 +257,10 @@ returns jsonb language sql stable security invoker set search_path = '' as $body
     from flowme_private.tu_alarm_log_v1 l where l.owner_id=actor and l.carry_day=today and l.state='quiet'
   ), carry as materialized (
     select s.*, item.title, exists(select from todays t where t.item_kind=s.kind and t.id=s.item_key
-      and (s.kind='task' or t.do_date=s.round_day)) as already_counted
+      and (s.kind='task' or t.do_date=s.round_day)) as already_counted,
+      -- 알리지 않는 시간에 울릴 뻔한 시각 일정: 다음 아침에 할 일로 세지 않고 따로 센다 (Codex FIX 8).
+      s.kind='task' and exists(select from flowme_private.tu_tasks_v1 e where e.owner_id=actor and e.id=s.item_key
+        and flowme_private.tu_event_valid_v1(e.ext->'event')) as is_event
     from suppressed s
     cross join lateral flowme_private.tu_alarm_items_v1(actor,s.round_day,s.round_day,
       time '00:00'+s.start_min*interval '1 minute') item
@@ -267,6 +288,9 @@ returns jsonb language sql stable security invoker set search_path = '' as $body
   || case when exists(select from events) then jsonb_build_object('events',(select count(*) from events),
     'eventItems',(select jsonb_agg(jsonb_build_object('time',to_char(do_time,'HH24:MI'),'title',title)
       order by do_time nulls last,sort_key,id) from first_events)) else '{}'::jsonb end
+  -- quietExtra 가운데 일정인 것(그 수만큼 문구가 '일정'으로 말한다). 없으면 키도 없다.
+  || case when exists(select from carry where is_event and not already_counted) then jsonb_build_object('quietEvents',
+    (select count(*) from carry where is_event and not already_counted)) else '{}'::jsonb end
 $body$;
 
 do $summary$

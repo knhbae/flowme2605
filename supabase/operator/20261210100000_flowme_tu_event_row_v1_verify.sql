@@ -10,7 +10,7 @@ select p.proname, pg_get_function_identity_arguments(p.oid) as args, md5(replace
        has_function_privilege('anon',p.oid,'execute') as anon_exec
 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
 where n.nspname='flowme_private' and p.proname in
-  ('tu_event_valid_v1','tu_task_kind_op_v1','tu_operation_internal_v1','tu_operation_internal_v2','tu_alarm_summary_v1')
+  ('tu_event_valid_v1','tu_task_kind_op_v1','tu_operation_internal_v1','tu_operation_internal_v2','tu_alarm_summary_v1','tu_apply_internal_v1')
 order by 1,2;
 
 -- 2. 일정 표시·종류 표식이 붙은 행 (적용 직후 0이어야 한다: 마이그레이션은 행을 고치지 않는다)

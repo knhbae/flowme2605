@@ -37,6 +37,8 @@ export type MorningDay = {
   events?: number;
   /** The first two 일정, timed first by time ('15:00'), then all-day (time null). */
   eventItems?: { time: string | null; title: string }[];
+  /** Of quietExtra, the 일정 (a timed 일정 that would have rung in 알리지 않는 시간): told as 일정, not 할 일. Absent when 0. */
+  quietEvents?: number;
 };
 export type MorningText = { title: string; body: string };
 
@@ -57,21 +59,25 @@ export function morningText(day: MorningDay): MorningText | null {
   const events = Math.max(0, (day.events ?? 0) | 0);
   const total = Math.max(0, (day.total | 0) - events), due = Math.max(0, day.due | 0), overdue = Math.max(0, day.overdue | 0);
   const quiet = Math.max(0, (day.quietExtra ?? 0) | 0);
+  // Codex FIX 8: a carried 일정 is said as 일정 ('알리지 않는 시간에 있던 할 일 1개·일정 1개').
+  const quietEvents = Math.min(quiet, Math.max(0, (day.quietEvents ?? 0) | 0));
+  const quietWords = '알리지 않는 시간에 있던 ' + [quiet - quietEvents ? '할 일 ' + (quiet - quietEvents) + '개' : '',
+    quietEvents ? '일정 ' + quietEvents + '개' : ''].filter(Boolean).join('·');
   if (!total && !due && events) {
     // A day with only 일정 (approved 12/9 ①: 일정 are told apart from the 할 일 count).
-    const body = [eventNames(day, events), quiet ? '알리지 않는 시간에 있던 할 일 ' + quiet + '개도 있어요' : ''].filter(Boolean).join('\n');
+    const body = [eventNames(day, events), quiet ? quietWords + '도 있어요' : ''].filter(Boolean).join('\n');
     return { title: '오늘 일정 ' + events + '개', body };
   }
   if (!total && !due) {
     // Only work that was due to ring in 알리지 않는 시간 is left (approved 12/7: it joins the next morning summary).
     if (!quiet) return null;
     const first = typeof day.firstQuiet === 'string' ? short(day.firstQuiet) || '제목 없음' : '';
-    return { title: '알리지 않는 시간에 있던 할 일 ' + quiet + '개', body: first ? first + (quiet > 1 ? ' 외 ' + (quiet - 1) + '개' : '') : '' };
+    return { title: quietWords, body: first ? first + (quiet > 1 ? ' 외 ' + (quiet - 1) + '개' : '') : '' };
   }
   const text = dayText(total, due, overdue, day);
   const first = text.body.split('\n')[0];
   // Today's list and the quiet ones are counted apart: a quiet task already in total is not added again.
-  if (quiet) return { title: text.title + (events ? ' · 일정 ' + events + '개' : ''), body: (first ? first + '\n' : '') + '알리지 않는 시간에 있던 할 일 ' + quiet + '개도 있어요' };
+  if (quiet) return { title: text.title + (events ? ' · 일정 ' + events + '개' : ''), body: (first ? first + '\n' : '') + quietWords + '도 있어요' };
   // 일정 take the second line: '일정 2개: 15:00 리허설, 여행'.
   if (events) return { title: text.title, body: (first ? first + '\n' : '') + '일정 ' + events + '개: ' + eventNames(day, events) };
   return text;
