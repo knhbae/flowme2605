@@ -27,7 +27,7 @@ import { DayHistory, useOverdue } from './overdue-core';
 import { groupOverdueByFlow, type OverdueFlowGroup, type OverdueFlowInfo } from '../../../../lib/flow/task-unit/compute/overdue-flow';
 import { anchorIsFixed, planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { readAnchorName, suggestedAnchorName } from '../flow-public/anchor-name';
-import { FlowDelaySheet, josa } from '../flows/FlowDelaySheet';
+import { FlowDelaySheet, josa, v14Milestones } from '../flows/FlowDelaySheet';
 import d4 from '../today/TodayD4.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import styles from './Daily.module.css';
@@ -150,8 +150,10 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
     const own=flows?.state?.flows.find(f=>f.id===item.flowId)?.published?.planText;
     const planned=planAnchorName(item.flow.planText)??planAnchorName(own);
     const known=[typed,planned].filter((n):n is string=>!!n);
-    return {importId:item.id,title:folder.title,anchor:item.anchor??null,anchorName:typed??planned??suggested,
-      fixed:!known.length || known.some(anchorIsFixed)};
+    // E261: a v1.4 import's 기준일 is its first 이정표 task (the server keeps no anchor it moves); none on a day: one by one.
+    const anchor=item.v14?v14Milestones(item,store.getTasks())[0]?.do_date??null:item.anchor??null;
+    return {importId:item.id,title:folder.title,anchor,anchorName:typed??planned??suggested,
+      fixed:(!!item.v14 && !anchor) || !known.length || known.some(anchorIsFixed)};
   };
   if(preview)return <><OverdueD4 items={[...model.items,...model.older]} total={model.total} busy={busy} readOnly={store.readOnly}
     folderIdOf={folderIdOf} flowOf={flowOf} delay={setDelayFor} screen={screen}
@@ -176,7 +178,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
     today={today}/>
     {delayFor && delayFor.anchor && <FlowDelaySheet key={delayFor.folderId} store={store} today={today} folderId={delayFor.folderId} title={delayFor.title}
       anchorName={delayFor.anchorName} anchor={delayFor.anchor} firstLate={delayFor.firstLate} onClose={()=>setDelayFor(null)}
-      onDone={message=>{setDelayFor(null);snack({text:message});}}/>}</>;
+      onDone={(message,undo)=>{setDelayFor(null);snack(undo?{text:message,undo}:{text:message});}}/>}</>;
   return <section className={styles.overdue} aria-label="밀린 일"><h2>밀린 일 {model.total}개</h2>
     {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={moveAll}>밀린 일을 모두 오늘로</button>}
     {model.items.map(entry)}
