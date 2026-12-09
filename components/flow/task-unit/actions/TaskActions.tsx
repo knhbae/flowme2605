@@ -1,7 +1,7 @@
 'use client';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
+import { batchTasks, checkCommand, convertToFolder, deleteKeepingEvents, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -135,6 +135,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [under,setUnder]=useState<string[]|null>(null),[folderPick,setFolderPick]=useState<string|null>(null);
   // 12/4 rule A (mockup s7): the task 폴더로 만들기 asks about (the sheet comes with the preview parts).
   const [folderAsk,setFolderAsk]=useState<string|null>(null);
+  // 일정 줄 2a (Codex FIX 10): the task whose 지우기 asks what to do with the 일정 under it.
+  const [eventAsk,setEventAsk]=useState<string|null>(null);
   // F6 (mockup flow-task-send-v2): the task whose 하위 할 일 are being sent; ask = a task of a folder taken from a Flow (⑤).
   const [flowSend,setFlowSend]=useState<{id:string;ask:boolean}|null>(null);
   // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
@@ -254,8 +256,20 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
     if(action==='delete'){
       if(followersOf(tasks,id).length>0 && !window.confirm(deleteTaskConfirmText(tasks,id)))return;
-      void run(()=>batchTasks(store,[id],'delete'),deletedText(id));
+      askDelete(id);
     }
+  }
+  // 일정 줄 2a (Codex FIX 10): a task with 일정 under it asks first ([일정은 남기기] is the default; without the preview parts it
+  // simply keeps them). Either way one command, one 되돌리기.
+  function askDelete(id:string){
+    if(!subEventRoots(store.getTasks(),id).length){void deleteNow(id,false);return;}
+    if(preview && kit)setEventAsk(id);else void deleteNow(id,true);
+  }
+  function deleteNow(id:string,keepEvents:boolean){
+    const kept=keepEvents?subEventRoots(store.getTasks(),id).length:0;
+    const text=kept?(deletedText(id,kept)):deletedText(id);
+    return run(()=>kept?deleteKeepingEvents(store,id):batchTasks(store,[id],'delete'),text)
+      .then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});
   }
   // F6 (mockup flow-task-send-v2 ①, 기획 §4–5): offered for a top task with live 하위 할 일 (preview accounts, V14_UI, Flow
   // access); never for a 하위 할 일 or a task made from a repeat (반복 보내기 is hidden in the first version).
@@ -270,7 +284,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);setFlowSend({id,ask:!!folder?.source});
   }
   // 12/4 rule A (mockup s11): a task with 하위 할 일 takes them along — "이사 준비와 하위 3개를 지웠어요" (the same 되돌리기).
-  function deletedText(id:string){const row=store.getTask(id);return (row && deleteWithSubsText(row.title,liveSubCount(store.getTasks(),id)))??'지웠습니다.';}
+  function deletedText(id:string,keptEvents=0){const row=store.getTask(id);
+    // The kept 일정 take their own 하위 along, so neither is counted as gone.
+    if(row && keptEvents){const tasks=store.getTasks(),gone=liveSubCount(tasks,id)-subEventRoots(tasks,id).reduce((n,e)=>n+1+liveSubCount(tasks,e.id),0);
+      return (deleteWithSubsText(row.title,gone)??'지웠습니다.')+' · 일정 '+keptEvents+'개는 남겼어요';}
+    return (row && deleteWithSubsText(row.title,liveSubCount(store.getTasks(),id)))??'지웠습니다.';}
   // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
   function quickWhen(quick:QuickWhen){if(task)moveWhen(task.id,quick);}
   function moveWhen(id:string,quick:QuickWhen){
@@ -450,11 +468,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const closeWhen=()=>setWhenFor(null);
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,subAsk,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(whenFor||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||flowSend),
+    modal:!!(whenFor||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
-    remove:id=>{void run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
+    remove:id=>askDelete(id),
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
     moveWhen,openWhen:(id,part)=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setWhenFor({id,part});}},moveUnder,flowSendCount,sendFlow,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
     folderConvert:id=>{const t=store.getTask(id);if(!t || t.deleted_at || store.readOnly)return;setMenu(null);
@@ -501,6 +519,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           try{shown=kit.folderConvertPreview(store,row,localToday());}catch{return null;}
           return <kit.FolderConvertSheet preview={shown} close={()=>setFolderAsk(null)}
             go={()=>{const now=store.getTask(folderAsk);setFolderAsk(null);if(now && !now.deleted_at)void run(()=>convertToFolder(store,now),'폴더로 만들었습니다.');}}/>;
+        })()}
+        {preview && kit && eventAsk && (()=>{
+          const row=store.getTask(eventAsk);
+          if(!row || row.deleted_at)return null;
+          const id=eventAsk,count=subEventRoots(store.getTasks(),id).length;
+          if(!count)return null;
+          return <kit.EventDeleteSheet title={row.title} events={count} close={()=>setEventAsk(null)}
+            keep={()=>{setEventAsk(null);void deleteNow(id,true);}} all={()=>{setEventAsk(null);void deleteNow(id,false);}}/>;
         })()}
         {flowSend && flows && store.getTask(flowSend.id) && (()=>{
           const row=store.getTask(flowSend.id)!,folder=row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)??null:null;

@@ -4,7 +4,7 @@
 // for the screens (labels, groups, folding, plans the screens confirm before writing).
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from '../../../lib/flow/task-unit/compute/dates';
 import { linkedDateChanges, readLink, rowsById } from '../../../lib/flow/task-unit/compute/linked-dates';
-import { isEventRow } from '../../../lib/flow/task-unit/model/event-read';
+import { eventEnd, isEventRow } from '../../../lib/flow/task-unit/model/event-read';
 import { DUE_SOON_DAYS as COMPUTE_DUE_SOON_DAYS, overdueState } from '../../../lib/flow/task-unit/compute/overdue';
 import { liveParentAndRoot, ownDated } from '../../../lib/flow/task-unit/compute/subtask-own';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
@@ -254,7 +254,8 @@ export function classifyOverdueAndDueWaiting<
   for (const row of tasks) {
     if (row.deleted_at || row.status !== 'open') continue;
     if (row.parent_id && ((!ownDated(row) && !row.due_date) || !liveParentAndRoot(byId, row))) continue;
-    if (isTaskMilestone(row)) continue;
+    // 일정 줄 2a (Codex FIX 15): an 일정 is never 밀림 or 마감 (its own span shows on the row).
+    if (isTaskMilestone(row) || isEventRow(row)) continue;
     const state = overdueState(row, today);
     if (state === 'overdue') overdue.push(row);
     else if (state === 'due-pending') dueWaiting.push(row);
@@ -1279,13 +1280,18 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
     const res = resolveLinkedDate(folderTasks, t.id);
     const effDate = res.linked ? res.date : t.do_date;
     const due = resolveLinkedDueDate(folderTasks, t.id) ?? t.due_date;
-    const late = !!effDate && isTuDate(effDate) && effDate < today && (!due || due < today);
+    // 일정 줄 2a (Codex FIX 15): an 일정 is never 지난 날짜 (밀림). One running through today sits with today's; one that is
+    // over goes under '지난 일정', apart from late work. Its pill shows its span (rowWhen).
+    const ev = isEventRow(t), evEnd = ev ? eventEnd(t as unknown as Parameters<typeof eventEnd>[0]) ?? effDate : null;
+    const late = !ev && !!effDate && isTuDate(effDate) && effDate < today && (!due || due < today);
     const b = readTaskBase(t.own_values);
     const bNode = b ? byId.get(b.id) : undefined;
     const gapLabel = res.linked && b && bNode ? formatGapLabel(bNode.title, b.gap) : null;
     const sec = readTaskSection(t.own_values);
     const sectionLabel = sec ? sectionLabels?.get(sec) ?? sec : null;
-    const bucket = bucketForDate(effDate, res.waiting, late);
+    const bucket = ev && effDate && isTuDate(effDate) && effDate < today
+      ? (evEnd && evEnd >= today ? bucketForDate(today, false, false) : { key: '0-past-event', label: '지난 일정', late: false })
+      : bucketForDate(effDate, res.waiting, late);
     pushRow(
       bucket.key,
       bucket.label,

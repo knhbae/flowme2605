@@ -1,0 +1,35 @@
+'use client';
+// 일정 줄 2a (Codex FIX 10): 지우기 on a task with 일정 under it asks first — "‘이사 준비’를 지울까요? 아래 일정 2개는 어떻게 할까요?"
+// with [모두 지우기] [일정은 남기기] (the default, focused). Both are one command with one 되돌리기 (commands.ts deleteKeepingEvents).
+// The same shell as FolderConvertSheet; loaded with the preview parts (move-v2-drag's kit).
+import { useEffect, useRef } from 'react';
+import { SheetHead, useSheetClose } from '../today/SheetShell';
+import sheet from '../today/TuToday.module.css';
+import v4 from '../today/TuTodayV4.module.css';
+import u from './UnderSheet.module.css';
+
+export function EventDeleteSheet({ title, events, keep, all, close, escape = false }: {
+  title: string;
+  /** How many 일정 sit under the task (the topmost ones). */
+  events: number;
+  keep: () => void;
+  all: () => void;
+  close: () => void;
+  escape?: boolean;
+}) {
+  const box = useRef<HTMLElement>(null), keepButton = useRef<HTMLButtonElement>(null);
+  useSheetClose(close, box, { escape });
+  useEffect(() => { keepButton.current?.focus(); }, []);
+  const name = title.trim() || '제목 없음';
+  return <div className={sheet.overlay} onClick={close}><section ref={box} className={sheet.sheet + ' ' + v4.menu + ' ' + u.sheet} role="dialog" aria-modal="true"
+    aria-label={'‘' + name + '’ 지우기'} data-v4-sheet="menu" data-v4-event-delete="" onClick={e => e.stopPropagation()}>
+    <div className={v4.menuTop}><SheetHead title={'‘' + name + '’ 지우기'} close={close} /></div>
+    <p className={u.lead}>아래에 일정 {events}개가 있어요. 일정은 남겨 둘 수 있어요.</p>
+    <div className={u.foot}>
+      <div className={u.pair}>
+        <button type="button" className={u.secondary} data-v4-event-delete-all="" onClick={all}>모두 지우기</button>
+        <button ref={keepButton} type="button" className={u.primary} data-v4-event-delete-keep="" onClick={keep}>일정은 남기기</button>
+      </div>
+    </div>
+  </section></div>;
+}

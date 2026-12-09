@@ -3,7 +3,7 @@
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { checkless, eventEnd, isEventRow, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, eventEnd, isEventRow, isHeading, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventCalendar, eventSlotClass } from '../line/EventMark';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
@@ -1447,16 +1447,17 @@ export function FolderV2Detail({
         data-v14-sub-level={level || undefined}
         data-v14-task={task.id}
       >
+        {/* 일정 줄 2a (Codex FIX 12·13): the 일정 calendar opens the 언제 창 like the pill; a 소제목 (no day) has no mark. */}
         <button
           type="button"
           className={s.rowCk + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
-          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
-          aria-pressed={isDone}
-          data-milestone-mark={flag ? '' : undefined}
-          disabled={store.readOnly || flag}
-          onClick={() => void store.setDone(task.id, !isDone, today)}
+          aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
+          aria-pressed={rowMark(task) === 'event' ? undefined : isDone}
+          data-milestone-mark={flag && rowMark(task) !== 'event' ? '' : undefined}
+          disabled={store.readOnly || (flag && rowMark(task) !== 'event') || isHeading(task)}
+          onClick={() => rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
         >
-          <i aria-hidden="true">{rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : isDone ? '✓' : ''}</i>
+          <i aria-hidden="true">{isHeading(task) ? '' : rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : isDone ? '✓' : ''}</i>
         </button>
         <button
           type="button"

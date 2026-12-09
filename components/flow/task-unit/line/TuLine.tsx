@@ -354,7 +354,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // 일정 줄 2a: an 일정 shows the two-tone calendar; tapping it opens 언제 (it has no 끝냄).
   // 일정 줄 2a: the calendar mark opens the 언제 창 like the pill (LineWhenEnd askWhen: the same event, inline so the
   // first load does not carry LineWhenEnd); the old date sheet where no TaskActions takes it.
-  const mark = rowMark(row) === 'event' ? <EventMark className={styles.mark} disabled={store.readOnly} onOpen={pastLine ? undefined : () => {
+  // Codex FIX 13: a 소제목 (an 일정 with no day) draws no mark, only its place.
+  const mark = row && isHeading(row) ? <span className={styles.mark} aria-hidden="true" data-event-heading-mark="" />
+    : rowMark(row) === 'event' ? <EventMark className={styles.mark} disabled={store.readOnly} onOpen={pastLine ? undefined : () => {
       const from = shell.current;
       if (!from || from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id } }))) openProperty('day');
     }} />

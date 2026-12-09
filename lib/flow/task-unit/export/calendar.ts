@@ -1,5 +1,5 @@
 import { addDays, endOfMonth, isTuDate, startOfWeek } from '../compute/dates';
-import { isEventRow } from '../model/event-read';
+import { eventEnd, isEventRow } from '../model/event-read';
 import { inQuietHours, notificationDefaults, notificationPreferences, type NotificationPreferences } from '../compute/notification-plan';
 import type { TuOccurrence, TuRepeatEnd, TuRepeatRule, TuTask, TuUnit } from '../model/types';
 import { repeatHistory } from '../repeat/projection';
@@ -14,6 +14,8 @@ type Range = Extract<TuExportScope,{kind:'range'}>;
 type Item = {
   uid:string; dueUid:string; title:string; description:string; unit:TuUnit; day:string|null; time:string|null; due:string|null;
   folderId:string|null; folderTitle:string; seq:number; updated:string; notify:boolean; sort:string;
+  /** 일정 줄 2a (Codex FIX 16): the last day of a 여러 날 일정 (null otherwise). */
+  end?:string|null;
 };
 const textOrder=(a:string,b:string)=>a<b?-1:a>b?1:0;
 const overlaps=(start:string,end:string,range:Range|null)=>!range || (end>=range.from && start<=range.to);
@@ -49,13 +51,15 @@ function taskEvents(items:Item[],range:Range|null,opts:Options,prefs:Notificatio
       if(!item.due && !range)omittedUndated++;
       continue;
     }
-    const {first,last}=span(item.unit,item.day);
+    const {first,last:own}=span(item.unit,item.day);
+    // A 여러 날 일정 runs to its last day: an all-day span (DTEND = the day after), like the today band shows it.
+    const last=item.end && item.unit==='day' && item.end>own?item.end:own;
     if(!overlaps(first,last,range))continue;
     if(item.unit==='month' || item.unit==='week'){
       const key=groupUid(item,first),group=groups.get(key)??{first,last,items:[]};
       group.items.push(item);groups.set(key,group);
     }else{
-      const time=item.unit==='day'?item.time:null;
+      const time=item.unit==='day' && last===own?item.time:null;
       events.push({uid:item.uid,title:item.title,description:item.description,day:first,lastDay:last,time,updated:item.updated,seq:item.seq,
         alarm:timedAlarm(time,item.notify,prefs)});
     }
@@ -94,7 +98,8 @@ export function buildCalendar({rows,today,scope,notifications}:TuExportSource,op
     const childVersion=childVersions.get(t.id),version=childVersion && childVersion.seq>t.seq?childVersion:t;
     return {uid:'flowme-task-'+encodeURIComponent(t.id)+'@flowme',dueUid:'flowme-due-'+encodeURIComponent(t.id)+'@flowme',title:status(t),
       description:[t.memo,...sub.map(c=>'- '+status(c)),...readLinks(t.own_values).map(linkExportLine)].filter(Boolean).join('\n'),unit:t.do_unit,day:t.do_date,time:t.do_time,due:t.due_date,
-      folderId:t.folder_id,folderTitle:folders.get(t.folder_id??'')?.title??'폴더 없음',seq:version.seq,updated:version.updated_at,sort:t.sort_key,notify:!t.notify_off};
+      folderId:t.folder_id,folderTitle:folders.get(t.folder_id??'')?.title??'폴더 없음',seq:version.seq,updated:version.updated_at,sort:t.sort_key,notify:!t.notify_off,
+      end:isEventRow(t)?eventEnd(t):null};
   });
   const prefs=notifications??notificationPreferences(rows.preferences?.[0]?.settings.notifications);
   const result=taskEvents(items,range,options,prefs,(item,first)=>'flowme-span-'+

@@ -5,6 +5,7 @@
 // finishSub, fix1 P1-6) is in sub-finish-entry.ts.
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { allSubsDoneText, lastSubParent, PARENT_FINISH_LABEL } from '../../../../lib/flow/task-unit/actions/parent-done';
+import { noCheckStored } from '../../../../lib/flow/task-unit/model/event-read';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack, type Snack } from './preview-context';
 
@@ -24,7 +25,8 @@ export function subDoneSnack(store: Store, id: string, done: boolean, base: Snac
  */
 export async function finishParent(store: TuStore, parentId: string, today = localToday(), notify: (s: Snack) => void = snack): Promise<void> {
   const t = store.getTask(parentId);
-  if (!t || t.deleted_at || store.readOnly || t.status !== 'open') return;
+  // Codex FIX 9: checked again right before it runs (the row may have become an 일정 since the notice showed).
+  if (!t || t.deleted_at || store.readOnly || t.status !== 'open' || noCheckStored(t)) return;
   try {
     if ((t.own_values as { goal?: unknown } | null)?.goal) await (await import('./record/RecordSlots')).ringTask(store, t.id);
     else await store.setDone(t.id, true, today);

@@ -151,3 +151,48 @@ test('the band draws on both of DayBlock\'s paths (the inline today list too): t
   assert.match(src, /before=\{bandNode\|\|beforeRows\?<>\{bandNode\}\{beforeRows\}<\/>:undefined\}/);
   assert.match(src, /\{bandNode\}\s*\{beforeRows\}\{group\(/);
 });
+
+// Codex 2차 FIX 9–15 (12/9 evening).
+test('FIX 9: no [끝내기] offer for an 일정 above, when its last 하위 할 일 ends', async () => {
+  const { lastSubParent } = await import('../actions/parent-done');
+  const sub = row({ id: 's', parent_id: 'p', status: 'done' });
+  assert.equal(lastSubParent([row({ id: 'p' }), sub], 's')?.id, 'p', 'a plain task above is offered');
+  assert.equal(lastSubParent([ev({ id: 'p' }), sub], 's'), null, 'an 일정 above is not');
+});
+
+test('FIX 14: a timed 일정 leads its group by time, before a timed task between them', async () => {
+  const { planTodayGroups } = await import('../compute/today-repeat-done');
+  const line = (task: TuTask): TuTaskLine => ({ task, depth: 0 }) as unknown as TuTaskLine;
+  const plan = planTodayGroups({ unfiledLines: [line(row({ id: 'w', do_time: '09:30' })), line(ev({ id: 'e15', do_time: '15:00' })),
+    line(ev({ id: 'e9', do_time: '09:00' }))], folderGroups: [], openRepeats: [], folders: [] });
+  assert.deepEqual(plan.unfiled.items.map(i => i.key), ['e9', 'e15', 'w']);
+});
+
+test('FIX 15: an 일정 is never 밀림 in folders and calendars; a running one sits with today, an ended one apart', async () => {
+  const { classifyOverdueAndDueWaiting, buildFolderDateGroups } = await import('../../../../components/flow/task-unit/v14-view');
+  const { isLate } = await import('../compute/workspace');
+  const trip = ev({ id: 'trip', do_date: '2026-12-22' }, '2026-12-26'), old = ev({ id: 'old', do_date: '2026-12-10' }), late = row({ id: 'late', do_date: '2026-12-20' });
+  assert.deepEqual(classifyOverdueAndDueWaiting([trip, old, late], T).overdue.map(t => t.id), ['late']);
+  assert.equal(isLate(trip, T), false);
+  assert.equal(isLate(late, T), true);
+  const groups = buildFolderDateGroups([trip, old, late], [], [], T).groups;
+  const where = (id: string) => groups.find(g => g.items.some(i => i.kind === 'task' && i.task.id === id));
+  assert.equal(where('late')?.label, '지난 날짜');
+  assert.equal(where('trip')?.label, '이번 주');
+  assert.equal(where('trip')?.late, false);
+  assert.equal(where('old')?.label, '지난 일정');
+});
+
+test('FIX 12–13 (source): band and folder calendar open 언제 or the folder; 하위 일정 rows and 소제목 marks', () => {
+  const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  const day = src('../../../../components/flow/task-unit/today/DayBlock.tsx');
+  assert.match(day, /if\(b\.folderId && openFolder\)\{openFolder\(b\.folderId\);return;\}/);
+  assert.match(day, /dispatchEvent\(new CustomEvent\('tu-open-when'/);
+  const folder = src('../../../../components/flow/task-unit/folders/FolderV2Detail.tsx');
+  assert.match(folder, /rowMark\(task\) === 'event' \? \(taskActions\?\.openWhen \?\? openDetail\)\?\.\(task\.id\)/);
+  assert.match(folder, /isHeading\(task\) \? '' : rowMark\(task\) === 'event' \? <EventCalendar \/>/);
+  const sub = src('../../../../components/flow/task-unit/today/SubDayRows.tsx');
+  assert.match(sub, /ev \? <EventMark className=\{dd\.subCheck\}/);
+  assert.match(sub, /rowWhen\(\{ \.\.\.\(slotText \? \{ \.\.\.task, do_unit: unit, do_date: date \} : task\), event: ev \}/);
+  assert.match(src('../../../../components/flow/task-unit/line/TuLine.tsx'), /row && isHeading\(row\) \? <span className=\{styles\.mark\} aria-hidden="true" data-event-heading-mark="" \/>/);
+});

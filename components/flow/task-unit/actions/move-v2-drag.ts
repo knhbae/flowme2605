@@ -24,6 +24,7 @@ import { UnderSheet } from './UnderSheet';
 import { MoveConfirmSheet } from './MoveConfirmSheet';
 import { chosenDatePreview, chosenFolderPreview } from './under-pick';
 import { FolderConvertSheet } from './FolderConvertSheet';
+import { EventDeleteSheet } from './EventDeleteSheet';
 import { folderConvertPreview } from '../../../../lib/flow/task-unit/actions/folder-preview';
 import { FolderFind } from '../line/FolderPicker';
 
@@ -195,5 +196,7 @@ export const moveV2Kit = {
   // 12/4 rule A (mockup s7): 폴더로 만들기 asks first.
   FolderConvertSheet,
   folderConvertPreview,
+  // 일정 줄 2a (Codex FIX 10): 지우기 asks what to do with the 일정 under the task.
+  EventDeleteSheet,
 };
 export type MoveV2Kit = typeof moveV2Kit;

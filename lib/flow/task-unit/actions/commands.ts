@@ -2,7 +2,7 @@ import { localToday } from '../compute/dates';
 import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import { normalizedFolderTitle } from '../model/folders';
-import { noCheckStored } from '../model/event-read';
+import { isEventStored, noCheckStored } from '../model/event-read';
 import type { TuOp } from '../model/ops';
 import type { TuStore } from '../model/store-port';
 import { compareOrder, keyBetween } from '../model/sort-key';
@@ -165,6 +165,26 @@ export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{
   }
   ops.push({...head(row.id),kind:'task.delete',base:row.seq,deleteBatch:newCmdId()});
   return checkCommand(ops);
+}
+/** 일정 줄 2a (Codex FIX 10): the topmost 일정 under `id` (an 일정's own 하위 go with it). */
+export function subEventRoots(rows:readonly TuTask[],id:string):TuTask[]{
+  const out:TuTask[]=[];
+  const walk=(p:string)=>{for(const c of children(rows,p)){if(isEventStored(c))out.push(c);else walk(c.id);}};
+  walk(id);return out;
+}
+/**
+ * 지우기 '일정은 남기기': the 일정 under the task move up to where it was (under its parent, right after it; or out to the top
+ * like 떼어 내기), then the task goes with the rest. One command, so one 되돌리기 puts both back.
+ */
+export function deleteKeepingEvents(data:Data,id:string,today=localToday()):TuOp[]{
+  const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
+  const keep=subEventRoots(data.getTasks(),id),ops:TuOp[]=[];
+  if(row.parent_id){
+    const {keys,reorder}=between(data,children(data.getTasks(),row.parent_id),row,keep.length);
+    ops.push(...reorder);
+    keep.forEach((e,i)=>ops.push({...head(e.id),kind:'task.set',base:e.seq,group:'parent',value:{parent_id:row.parent_id,sort_key:keys[i]}}));
+  } else for(const e of keep)ops.push(...detachTask(data,e,today));
+  return checkCommand([...ops,...batchTasks(data,[id],'delete',today)]);
 }
 export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete',today=localToday()):TuOp[]{
   const deleteBatch=newCmdId();

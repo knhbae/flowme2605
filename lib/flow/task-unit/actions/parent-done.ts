@@ -2,7 +2,7 @@
 // asks first: the task ends, and the notice offers [같이 끝내기] for the 하위 할 일 still open — one command, so its own
 // 되돌리기 reopens just those. Deleting it takes its 하위 할 일 along (model/conflict task.delete), and the notice names them.
 import { compareOrder } from '../model/sort-key';
-import { isEventStored } from '../model/event-read';
+import { isEventStored, noCheckStored } from '../model/event-read';
 import type { TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 import { doneText, gwaWa } from '../compute/today-d4';
@@ -63,7 +63,8 @@ export function chosenDoneText(titles: readonly string[], open: number): string 
 export function lastSubParent(tasks: readonly TuTask[], subId: string): TuTask | null {
   const sub = tasks.find(t => t.id === subId);
   const parent = sub?.parent_id ? tasks.find(t => t.id === sub.parent_id && !t.deleted_at) : undefined;
-  if (!sub || sub.deleted_at || sub.status !== 'done' || !parent || parent.status !== 'open') return null;
+  // 일정 줄 2a (Codex FIX 9): an 일정 (or 이정표) above has no 끝냄, so it is never offered: the save path refuses it.
+  if (!sub || sub.deleted_at || sub.status !== 'done' || !parent || parent.status !== 'open' || noCheckStored(parent)) return null;
   return openSubIds(tasks, parent.id).length ? null : parent;
 }
 /** "하위를 모두 끝냈어요. 발표 자료 만들기도 끝낼까요?" */

@@ -301,7 +301,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
         }else{
           const unit=date?(past?'day':flowTaskUnit(step.when.unit)):'none';
-          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:stepDue(step,r.anchor),
+          // Codex FIX 11: an 일정 has no 마감 (the switch cleared it); a 기준 날 계산 never brings one back.
+          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:ev?null:stepDue(step,r.anchor),
             moved_by_hand:false,ext:{...task.ext,flow_today:past&&date===r.today?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
         }
       }else if(rep&&step.repeat&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){

@@ -66,7 +66,8 @@ export function groupTitle(unit:TuUnit, day:string|null) {
 }
 export function isLate(task:TuTask, today:string) {
   // '하는 중' 1단계: an open 하는 중 is never 밀림, not even past its deadline (the deadline stays on the row).
-  if (task.status!=='open' || isOpenOngoing(task)) return false;
+  // 일정 줄 2a (Codex FIX 15): an 일정 is never 밀림 (calendar month and year counts, folder lists).
+  if (task.status!=='open' || isOpenOngoing(task) || isEventRow(task)) return false;
   const end=periodEnd(task.do_unit,task.do_date);
   return !!((task.due_date && task.due_date<today) || (end && end<today));
 }

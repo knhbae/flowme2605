@@ -326,7 +326,10 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   // shows are taken out of the block above, so it must draw wherever that block does.
   const bandNode=band.length>0 ? <div className={styles.eventBand} role="group" aria-label="오늘 일정" data-tu-event-band="">
     <span className={styles.eventBandHead}><EventCalendar /> 오늘 일정</span>
-    {band.map(b=><button key={b.id} type="button" className={styles.eventBandItem} data-tu-event-band-item={b.id} disabled={!openTaskDetail} onClick={()=>openTaskDetail?.(b.id)}>{b.title}{b.tail?<span className={styles.eventBandTail}> · {b.tail}</span>:null}</button>)}
+    {band.map(b=><button key={b.id} type="button" className={styles.eventBandItem} data-tu-event-band-item={b.id} disabled={!openTaskDetail} onClick={e=>{
+      // Codex FIX 12: an 일정 in a folder opens that folder; one without opens the 언제 창 (자세히 where no TaskActions takes it).
+      if(b.folderId && openFolder){openFolder(b.folderId);return;}
+      if(e.currentTarget.dispatchEvent(new CustomEvent('tu-open-when',{bubbles:true,cancelable:true,detail:{id:b.id}})))openTaskDetail?.(b.id);}}>{b.title}{b.tail?<span className={styles.eventBandTail}> · {b.tail}</span>:null}</button>)}
   </div> : null;
   if (isTodayInline) {
     return (

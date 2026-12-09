@@ -6,7 +6,7 @@ import {randomUUID} from 'node:crypto';
 import {newBatchId,newCmdId,newDeviceId,newFolderId,newOpId} from '../model/ids';
 import type {TuOp} from '../model/ops';
 import type {FlowDraft,FlowStep} from '../flow/types';
-import {kindOp} from '../model/event';
+import {kindOp,toEventOps} from '../model/event';
 import {memoryFlow} from './flow-handler';
 import {TuMemoryBackend} from './memory-backend';
 
@@ -40,4 +40,27 @@ test('위험 2: a past 일정 keeps its day when the import gets its first date;
   assert.deepEqual([e6.do_date,e6.status],['2026-11-15','open'],'했어요 on an 일정 neither ends nor moves it');
   assert.deepEqual([t5.do_date,t5.status],['2026-11-16','done'],'a plain task taken as done: as before');
   assert.equal(byStep('step-0').do_date,'2026-11-21');
+});
+
+test('FIX 11: an 일정 keeps no 마감 when the 기준 날 is counted again',()=>{
+  const db=new TuMemoryBackend([a,b],()=>stamp),folderId=newFolderId();
+  const send=(owner:string,ops:TuOp[])=>{
+    const reply=db.handle(owner,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:0,batchId:newBatchId(),deviceId:newDeviceId(),commands:[{cmdId:newCmdId(),ops}]}});
+    assert.ok(reply.ok&&reply.value&&'results' in reply.value);return reply.value.results.map(r=>r.result);
+  };
+  send(a,[{kind:'folder.put',id:folderId,opId:newOpId(),at:stamp,row:{title:'폴더',sort_key:'A',memo:''}}]);
+  const due:FlowDraft={...draft,steps:[{...when(3),id:'step-due',dueOffset:5},when(0)]};
+  const run=(owner:string,body:Record<string,unknown>)=>memoryFlow(db,owner,{requestId:randomUUID(),epoch:1,...body},stamp);
+  const created=run(a,{kind:'draft.create',draft:due,folderId});
+  run(a,{kind:'flow.publish',flowId:created.flowId!,base:created.flows[0].seq,confirmed:true});
+  const res=run(b,{kind:'import.create',flowId:created.flowId!,versionId:created.versionId!,folderName:'가져온 폴더',today,
+    choice:{anchor:'2026-11-21',selected:due.steps.map(s=>s.id),past:{}}});
+  const row=()=>{const s=db.flowSnapshot(b);const item=s.imports[0].items.find(m=>m.stepId==='step-due'&&!m.parentId);return s.tasks.find(t=>t.id===item!.id)!;};
+  assert.ok(row().due_date,'the step comes with a 마감');
+  let n=0;const h=()=>({opId:newOpId(),at:stamp+(++n)});
+  assert.deepEqual(send(b,toEventOps(row(),h)),['applied','applied']);
+  assert.equal(row().due_date,null);
+  run(b,{kind:'import.anchor',importId:res.imports[0].id,base:db.flowSnapshot(b).imports[0].seq,anchor:'2026-11-25',today,all:true});
+  assert.equal(row().due_date,null,'no 마감 comes back');
+  assert.equal(row().do_date,'2026-11-28','the day still follows the plan');
 });
