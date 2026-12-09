@@ -11,7 +11,7 @@ import { otherDaySubtasksLabel, subtaskTail } from './subtask-own';
 import { ownDatedOn, ownDatedTimedOn, subCandidatesOn } from './subtask-date';
 import { overdueList, overdueMoveOps, splitOverdue } from './overdue';
 import { calendarIndex, foldDueTasks, getBlock, weekDueTasks } from './workspace';
-import { yearMonths } from './calendar-v12';
+import { yearMonths } from './calendar-year';
 import { yearCalendar } from './year-calendar';
 import { monthGrid } from './folder-screen';
 import { pastDoneCount, pastPage } from './today-v4';

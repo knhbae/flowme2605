@@ -2,13 +2,13 @@
 // today-v4 preview: the 캘린더 tab per calendar-v1 (11/22). One control row ([달|년], folder chip, i, 오늘, ‹ ›), day cells
 // with four marks, the picked day's lines (a past day keeps the past-day rules), the week's and month's period tasks in a
 // folded row under it, the grid folded to the picked week while writing on an empty day, and a year of month tiles.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { HOLIDAY_RANGE_LABEL, holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
 import {
   calendarDayEmpty, calendarDraftPending, calendarFolded, calendarSavedNotice, calendarWriteLabel, calendarWritePlaceholder, dayMark, periodLabels,
-  weekOf, yearMonthLabel, yearMonths, type YearMonth,
+  weekOf,
 } from '../../../../lib/flow/task-unit/compute/calendar-v12';
 import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, rootCount, shiftMonth, type TaskBlocks }
   from '../../../../lib/flow/task-unit/compute/workspace';
@@ -46,12 +46,8 @@ export function calendarDayTone(date: string): 'hol' | 'sun' | 'sat' | undefined
   return holidayName(date) ? 'hol' : wd === 7 ? 'sun' : wd === 6 ? 'sat' : undefined;
 }
 
-/** 년 보기 month tile's small calendar (next12 r1 FIX 1): one bar per day, edged in the month grid's day colour (no names, no
- * numbers: the bars are 5px tall). */
-export function YearMini({ m }: { m: YearMonth }) {
-  return <span className={cal.mini} aria-hidden="true">{Array.from({ length: m.lead }, (_, i) => <i key={'x' + i} data-c="x"/>)}
-    {m.days.map((c, i) => <i key={i} data-c={c ?? undefined} data-day-tone={calendarDayTone(m.month + '-' + String(i + 1).padStart(2, '0'))}/>)}</span>;
-}
+// Codex 4차 FIX 5 (G-02): the 년 보기 tiles (CalendarYear) load when 년 is first opened.
+const YearMonths = lazy(() => import('./CalendarYear').then(m => ({ default: m.YearMonths })));
 
 export function CalendarV12({ day, today, select, tasks, folders, blocks, render, repeats, occurrences, hiddenFolders, store, onLabel }: Props) {
   const [filter, setFilter] = useState('');
@@ -99,7 +95,6 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const missed = useMemo(() => annual ? missedRepeats(repeats, occurrences, today)
     .filter(r => !r.repeat.folder_id || !hiddenFolders?.has(r.repeat.folder_id)).map(row => ({ day: row.day, folderId: row.repeat.folder_id })) : [],
   [annual, repeats, occurrences, today, hiddenFolders]);
-  const months = useMemo(() => annual ? yearMonths(year, tasks, scope, today, missed) : [], [annual, year, tasks, scope, today, missed]);
 
   const dayBlock = getBlock(blocks, 'day', day, scope), dayIndexed = index.days.get(day) ?? [], dayEvents = events.get(day)?.length ?? 0,
     filled = rootCount(dayBlock) > 0 || dayIndexed.length > 0 || dayEvents > 0, past = day < today;
@@ -200,18 +195,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       {yearCount > 0 && <div className={cal.yearPeriod}>{render(yearBlock, { folderId: only, showBlank: false, v4: {
         head: <><span className={v4.lb}>{year}년 안에</span><span className={v4.meta}>{yearCount}개</span></>, headClass: v4.dh, onHead: () => {},
         foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</div>}
-      <div className={cal.months}>{months.map(m => {
-        const label = yearMonthLabel(m);
-        return <button type="button" key={m.month} data-current={m.current} data-past={m.past}
-          aria-label={Number(m.month.slice(5)) + '월' + (label ? ' · ' + label : '') + (m.late ? ' · 밀림 ' + m.late : '')}
-          onClick={() => { select(m.current ? today : m.month + '-01'); setAnnual(false); }}>
-          <strong>{Number(m.month.slice(5))}월</strong>
-          <small>{label}{m.late > 0 && <>{label ? ' · ' : ''}<i>밀림 {m.late}</i></>}</small>
-          <YearMini m={m} />
-        </button>;
-      })}</div>
-      <ul className={cal.yearKeys} aria-label="년 보기 표시의 뜻"><li><i style={{ background: 'var(--v4-acc)' }}/>남은 일</li>
-        <li><i style={{ background: '#b9c3c0' }}/>끝낸 날</li><li><i style={{ background: '#c2853a' }}/>밀린 일이 있는 날</li></ul>
+      <Suspense fallback={null}><YearMonths year={year} tasks={tasks} scope={scope} today={today} missed={missed}
+        pick={d => { select(d); setAnnual(false); }} /></Suspense>
     </section>;
   }
 

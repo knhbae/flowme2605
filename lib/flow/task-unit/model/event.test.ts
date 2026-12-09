@@ -217,7 +217,8 @@ test('3차 원칙 D: rowShow is the one rule — folder from above, circle for a
 
 test('3차 FIX 6: the calendar shows a 여러 날 일정 every day of its span and never counts it as 남은 일', async () => {
   const { calendarIndex, openTodayCount } = await import('../compute/workspace');
-  const { dayMark, yearMonths } = await import('../compute/calendar-v12');
+  const { dayMark } = await import('../compute/calendar-v12');
+  const { yearMonths } = await import('../compute/calendar-year');
   const trip = ev({ id: 'trip', folder_id: 'f-trip', do_date: '2026-12-08' }, '2026-12-11');
   const { eventsOn } = await import('../compute/event-day');
   const index = calendarIndex([trip], '2026-12-08', 'f-trip');
@@ -270,7 +271,7 @@ test('4차 FIX 3 재현: a 12/20 하위 일정 (its task on 12/9) shows once —
 });
 
 test('4차 FIX 4 재현: 12/31~1/2 shows in the 2027 year cells on 1/1 and 1/2, and is no count there', async () => {
-  const { yearMonths } = await import('../compute/calendar-v12');
+  const { yearMonths } = await import('../compute/calendar-year');
   const ny = ev({ id: 'ny', do_date: '2026-12-31' }, '2027-01-02');
   const jan = yearMonths('2027', [ny], null, '2026-12-09')[0];
   assert.deepEqual(jan.days.slice(0, 3), ['event', 'event', null]);

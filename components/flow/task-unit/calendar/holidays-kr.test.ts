@@ -339,8 +339,9 @@ test('CSS 크기 · 색 토큰 · 밝은/어두운 모드 4.5:1 이상 대비 �
 });
 
 test('next12 r1 FIX 1: 년 보기 작은 달력도 월간 달력과 같은 색 — 공휴일·일요일 빨강, 토요일 파랑, 이름 없음', () => {
-  const { YearMini, calendarDayTone } = req('./CalendarV12') as typeof import('./CalendarV12');
-  const { yearMonths } = req('../../../../lib/flow/task-unit/compute/calendar-v12') as typeof import('../../../../lib/flow/task-unit/compute/calendar-v12');
+  const { calendarDayTone } = req('./CalendarV12') as typeof import('./CalendarV12');
+  const { YearMini } = req('./CalendarYear') as typeof import('./CalendarYear');
+  const { yearMonths } = req('../../../../lib/flow/task-unit/compute/calendar-year') as typeof import('../../../../lib/flow/task-unit/compute/calendar-year');
   const tones = (year: string, month: number) => {
     const m = yearMonths(year, [], null, '2026-12-05')[month - 1];
     const html = renderToStaticMarkup(React.createElement(YearMini, { m }));
@@ -371,7 +372,7 @@ test('next12 r1 FIX 1: 년 보기 작은 달력도 월간 달력과 같은 색 �
   const calCss = fs.readFileSync(path.join(__dirname, 'CalendarV12.module.css'), 'utf8');
   assert.match(calCss, /\.mini i\[data-day-tone="sat"\] \{ box-shadow: inset 0 0 0 1px var\(--fc-indigo\); \}/);
   assert.match(calCss, /\.mini i\[data-day-tone="sun"\],\s*\.mini i\[data-day-tone="hol"\] \{ box-shadow: inset 0 0 0 1px var\(--v4-red\); \}/);
-  assert.match(fs.readFileSync(path.join(__dirname, 'CalendarV12.tsx'), 'utf8'), /<YearMini m=\{m\} \/>/, '년 보기 tiles use it');
+  assert.match(fs.readFileSync(path.join(__dirname, 'CalendarYear.tsx'), 'utf8'), /<YearMini m=\{m\} \/>/, '년 보기 tiles use it');
 });
 
 test('reset lunar converter for other test files in the same process', () => {
