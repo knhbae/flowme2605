@@ -13,7 +13,7 @@ let cached: { path: string; payload: Omit<CatalogLibrarySnapshot, 'schema' | 'im
 function sourcePath(): string {
   const configured = process.env.FLOWME_ALPHA_CATALOG_PACK_FILE;
   if (configured) return configured;
-  if (['render-trial-v1', 'cloudflare-laptop-v1'].includes(process.env.FLOWME_ALPHA_HOSTING ?? ''))
+  if (['render-trial-v1', 'cloudflare-laptop-v1', 'vercel-hnd1-v1'].includes(process.env.FLOWME_ALPHA_HOSTING ?? ''))
     throw Error('catalog-library-secret-file-required');
   return join(process.cwd(), 'lib', 'flow', 'integrated-poc', 'catalog-library-pack.v1.json');
 }

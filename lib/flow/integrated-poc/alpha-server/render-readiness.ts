@@ -14,7 +14,7 @@ export function isAlphaRenderTrialReady(env: Record<string, string | undefined>)
 export function isAlphaHostedTrialReady(env: Record<string, string | undefined>): boolean {
   if (isAlphaRenderTrialReady(env)) return true;
   const config = readAlphaAuthConfig(env);
-  return config?.hosting === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting
+  return (config?.hosting === ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting || config?.hosting === ALPHA_ENVIRONMENT_POLICY.vercelHosting)
     && config.stage === 'preview'
     && config.capacity === ALPHA_ENVIRONMENT_POLICY.renderTrialCapacity
     && /^[a-f0-9]{64}$/.test(env.FLOWME_ALPHA_M3_SIGNING_KEY ?? '');
