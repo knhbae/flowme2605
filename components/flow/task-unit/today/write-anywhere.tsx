@@ -97,6 +97,8 @@ function isNodeInsidePop(node: unknown, popBox: HTMLElement | null): boolean {
   if (typeof (node as Element).closest === 'function' && (node as Element).closest('[data-wa-pop]')) return true;
   return false;
 }
+/** A repeat row's parts below its title that are still the row (a tap there is no gap). */
+const REPEAT_ROW_PARTS = '[data-v4-record-meta], [data-v4-repeat-skip-meta], ul, textarea[data-v4-repeat-memo]';
 /** The day's lines (tasks and repeat rows) and folder heads as the hit test wants them. */
 function measure(day: Element): WaLayout {
   const lines: WaLine[] = [];
@@ -107,7 +109,8 @@ function measure(day: Element): WaLayout {
       if (!field) continue;
       const place = el.closest<HTMLElement>('[data-tu-place]'), g = repeatTitleBox(field);
       let contentBottom = g.bottom;
-      for (const part of el.querySelectorAll('[data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
+      // 12/9 P0-1: a skipped occurrence's '… · 이번은 안 함' line is the row's own text, not the gap under it.
+      for (const part of el.querySelectorAll(REPEAT_ROW_PARTS)) {
         const pr = part.getBoundingClientRect();
         if (pr.height) contentBottom = Math.max(contentBottom, pr.bottom);
       }
@@ -170,7 +173,7 @@ function rowsOf(day: Element): Row[] {
       if (!field) continue;
       const g = glyphBox(field), r = el.getBoundingClientRect();
       let inkTop = g.top, inkBottom = g.bottom;
-      for (const part of el.querySelectorAll('[data-v4-time-above], [data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
+      for (const part of el.querySelectorAll('[data-v4-time-above], ' + REPEAT_ROW_PARTS)) {
         const p = part.getBoundingClientRect();
         if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
       }
