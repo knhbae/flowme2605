@@ -2,11 +2,10 @@
 // One rule for every list: the pill holds only the time, or the date when the list does not already say it. Repeat and
 // alarm are separate icons beside it (not in it). A row with no date shows a faint '달력 +' that opens 언제; a row whose
 // date the list already says (오늘 화면의 날짜만 있는 줄) leaves the place empty (12/9 총괄 rule, Codex FIX 5).
-// 마감 (12/9 총괄 rule, Codex FIX 4): the pill shows the time; a near or late due goes left of it as red '~12/11'. With
-// nothing else to show, the due is the pill itself (red).
+// 마감 (12/9 총괄 rule, Codex FIX 4; 2차 FIX 2): the pill shows the time; the due, however far, goes left of it as red
+// '~12/11'. With nothing else to show, the due is the pill itself (red).
 // Pure, and small: the line on the first load (line/TuLine) reads it.
 import { addDays, daysBetween, isTuDate, startOfWeek } from './dates';
-import { DUE_SOON_DAYS } from './overdue';
 
 export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty' | 'event';
 export type RowWhenView = { label: string; tone: RowWhenTone; aria: string; due?: { label: string; aria: string } };
@@ -47,7 +46,7 @@ export function rowWhen(row: Row, list: RowWhenList | null, time: string | null,
     const late = due < today, left = Math.round(daysBetween(today, due));
     const aria = '마감 ' + slash(due) + (late ? ' · ' + -left + '일 지남' : left === 0 ? ' · 오늘' : ' · ' + left + '일 남음');
     if (!label) return { label: '~' + slash(due), tone: 'due', aria };
-    if (late || left <= DUE_SOON_DAYS) return { label, tone: 'plain', aria: '언제 ' + label, due: { label: '~' + slash(due), aria } };
+    return { label, tone: 'plain', aria: '언제 ' + label, due: { label: '~' + slash(due), aria } };
   }
   if (label) return { label, tone: 'plain', aria: '언제 ' + label };
   const dated = !!row.do_date && row.do_unit !== 'none';

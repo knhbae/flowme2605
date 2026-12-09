@@ -721,8 +721,8 @@ export function RepeatRowV4({
             view={view.time
               ? { label: view.time.slice(0, 5), tone: diff.hasAny ? 'once' : 'plain', aria: (diff.hasAny ? ONCE_TAG + ' ' : '') + '시간 ' + view.time.slice(0, 5) }
               // A round is on its day already (Codex FIX 5): no time shows nothing, unless the time was taken away this once —
-              // then the amber face keeps '달력 +' in it (FIX 6).
-              : view.unit === 'day' && view.status === 'open' && diff.hasAny ? { label: '', tone: 'once', aria: ONCE_TAG + ' 시간 없음' } : null}
+              // then the amber face says '시간 없음' ('달력 +' is only for a row with no date, 2차 FIX 3).
+              : view.unit === 'day' && view.status === 'open' && diff.hasAny ? { label: '시간 없음', tone: 'once', aria: ONCE_TAG + ' 시간 없음' } : null}
             icons={repeatIcons}
             disabled={disabled}
             // Codex FIX 1: the first tap opens the 언제 창 for this round (its scope said at the top).

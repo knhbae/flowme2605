@@ -94,7 +94,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
-  const subLevels=useSubLevels();
+  const subLevels=useSubLevels(),[shownBelow,setShownBelow]=useState<ReadonlySet<string>>(()=>new Set());
   // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
   const preview=usePreview();
   const showDone=useShowDone();
@@ -289,13 +289,17 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
           {preview && !flat && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
           {kids(id, 1)}</>} />;
-    // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더', which opens that line's 자세히 (its 하위 할 일).
+    // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더' (every line below), which opens there.
     function kids(id: string, level: number): React.ReactNode {
       const childIds = childrenMap.get(id) ?? [];
       const adding = menuBlock===instance && childOf===id;
       if (!childIds.length && !adding) return null;
-      if (preview && level > subLevels && !adding) return <button type="button" className={styles.moreBelow} data-tu-more-below={id}
-        disabled={!openTaskDetail} onClick={() => openTaskDetail?.(id)}>› 아래 {childIds.length}개 더</button>;
+      if (preview && level > subLevels && !adding && !shownBelow.has(id)) {
+        const all: string[] = [], walk = (p: string) => { for (const c of childrenMap.get(p) ?? []) { all.push(c); walk(c); } };
+        walk(id);
+        return <button type="button" className={styles.moreBelow} data-tu-more-below={id}
+          onClick={() => setShownBelow(old => new Set([...old, id, ...all]))}>› 아래 {all.length}개 더</button>;
+      }
       const childPlace = {...base, parent_id:id};
       return <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
         <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}

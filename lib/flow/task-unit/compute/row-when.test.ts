@@ -36,8 +36,8 @@ test('마감 is red: the pill itself when nothing else shows; beside the time pi
     { label: '15:30', tone: 'plain', aria: '언제 15:30', due: { label: '~12/11', aria: '마감 12/11 · 2일 남음' } });
   // A folder row with only a date: the pill says the day, the due goes beside it.
   assert.equal(rowWhen(day({ due_date: '2026-12-10' }), { unit: 'none', date: null }, null, T)?.due?.label, '~12/10');
-  // A far 마감 leaves the time pill alone.
-  assert.equal(rowWhen(day({ do_time: '15:30:00', due_date: '2027-01-30' }), list, '15:30', T)?.due, undefined);
+  // However far, the 마감 goes beside the time (Codex 2차 FIX 2).
+  assert.equal(rowWhen(day({ do_time: '15:30:00', due_date: '2027-01-30' }), list, '15:30', T)?.due?.label, '~1/30');
 });
 
 test('a done or skipped row keeps its time but never shows the empty pill or a 마감', () => {
