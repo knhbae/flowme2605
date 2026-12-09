@@ -1,6 +1,6 @@
 /* 끝낼 때 한 줄 v2 · 미니바 (style-mockup/finish-note-v2.html .mbar, next14c 2차 E 다크 완료 알림 색 표 적용).
    Same spot as the snackbar: above the tab bar on a phone; PC docks it to the list column's bottom-right at 440px. */
-.bar { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 18; margin: 0 auto; max-width: 520px;
+.bar { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 100; /* the notice layer (TodayD4 .snack) */ margin: 0 auto; max-width: 520px;
   overflow: hidden; padding: 6px 10px 10px 14px; border-radius: 12px; border: 1px solid var(--v4-toast-bd, #5e626e);
   background: var(--v4-toast, #1a1a1f); color: var(--v4-on-toast, #ffffff); box-shadow: 0 8px 24px var(--v4-shadow); animation: finishUp .18s ease; }
 .barError { background: var(--v4-toast-err-bg, #331c1e); border-color: var(--v4-toast-err-bd, #e06c75); color: var(--v4-toast-err-ink, #ffd6d9); }

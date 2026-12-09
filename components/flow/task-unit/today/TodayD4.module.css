@@ -1,7 +1,10 @@
 /* today-v4 preview, D layout (4th round, 11/23). Uses the v4 tokens (--v4-*) set on the preview root. */
 
 /* ---------- the notice after a change: 5 s, 되돌리기, 보기 ---------- */
-.snack { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 18; margin: 0 auto; max-width: 520px;
+/* One layer rule (next16b FIX 1): the notice that undoes what was just done (this, FinishBar's .bar) is z-index 100, above
+   every screen and sheet (밀린 일 screen 80, Flow 미루기 sheet 90), so 되돌리기 is always on top and can be pressed.
+   notice-layer.test.ts holds every other z-index in task-unit CSS below it. */
+.snack { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 100; margin: 0 auto; max-width: 520px;
   display: flex; align-items: center; gap: 8px; padding: 8px 8px 12px 16px; border-radius: 12px; overflow: hidden;
   background: var(--v4-toast); color: var(--v4-on-toast); border: 1px solid var(--v4-toast-bd, var(--v4-toast)); box-shadow: 0 8px 24px var(--v4-shadow); font-size: 16px; line-height: 1.4; }
 .snackErr { background: var(--v4-toast-err-bg, #331c1e); border-color: var(--v4-toast-err-bd, #e06c75); color: var(--v4-toast-err-ink, #ffd6d9); }
@@ -17,7 +20,7 @@
 .snackBar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--v4-toast-acc); transform-origin: left; animation: d4bar 5s linear forwards; }
 /* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
    pressed and covers nothing in the sheet (Codex 12/1 FIX 2). */
-:global(body:has([data-v4-tt-wrow])) .snack { z-index: 32; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
+:global(body:has([data-v4-tt-wrow])) .snack { z-index: 100; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 @keyframes d4bar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .snackBar { animation: none; opacity: .5; } }
 
