@@ -1,7 +1,7 @@
 'use client';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { batchTasks, checkCommand, convertToFolder, deleteKeepingEvents, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
+import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -138,6 +138,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [folderAsk,setFolderAsk]=useState<string|null>(null);
   // 일정 줄 2a (Codex FIX 10): the task whose 지우기 asks what to do with the 일정 under it.
   const [eventAsk,setEventAsk]=useState<string|null>(null);
+  // Codex 4차 FIX 5 (G-02): the sheet and its keep command load on first use, not with the first page.
+  const [eventKit,setEventKit]=useState<typeof import('./EventDeleteSheet')|null>(null);
+  const loadEventKit=()=>import('./EventDeleteSheet').then(m=>{setEventKit(m);return m;});
   // F6 (mockup flow-task-send-v2): the task whose 하위 할 일 are being sent; ask = a task of a folder taken from a Flow (⑤).
   const [flowSend,setFlowSend]=useState<{id:string;ask:boolean}|null>(null);
   // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
@@ -264,12 +267,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // simply keeps them). Either way one command, one 되돌리기.
   function askDelete(id:string){
     if(!subEventRoots(store.getTasks(),id).length){void deleteNow(id,false);return;}
-    if(preview && kit)setEventAsk(id);else void deleteNow(id,true);
+    if(preview)loadEventKit().then(()=>setEventAsk(id),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));else void deleteNow(id,true);
   }
-  function deleteNow(id:string,keepEvents:boolean){
+  async function deleteNow(id:string,keepEvents:boolean){
     const kept=keepEvents?subEventRoots(store.getTasks(),id).length:0;
     const text=kept?(deletedText(id,kept)):deletedText(id);
-    return run(()=>kept?deleteKeepingEvents(store,id):batchTasks(store,[id],'delete'),text)
+    let m:typeof eventKit=null;
+    if(kept)try{m=eventKit??await loadEventKit();}catch{setError('저장하지 못했습니다. 다시 시도해 주세요.');return;}
+    return run(()=>m?m.deleteKeepingEvents(store,id):batchTasks(store,[id],'delete'),text)
       .then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});
   }
   // F6 (mockup flow-task-send-v2 ①, 기획 §4–5): offered for a top task with live 하위 할 일 (preview accounts, V14_UI, Flow
@@ -521,12 +526,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           return <kit.FolderConvertSheet preview={shown} close={()=>setFolderAsk(null)}
             go={()=>{const now=store.getTask(folderAsk);setFolderAsk(null);if(now && !now.deleted_at)void run(()=>convertToFolder(store,now),'폴더로 만들었습니다.');}}/>;
         })()}
-        {preview && kit && eventAsk && (()=>{
+        {preview && eventKit && eventAsk && (()=>{
           const row=store.getTask(eventAsk);
           if(!row || row.deleted_at)return null;
           const id=eventAsk,count=subEventRoots(store.getTasks(),id).length;
           if(!count)return null;
-          return <kit.EventDeleteSheet title={row.title} events={count} close={()=>setEventAsk(null)} escape
+          return <eventKit.EventDeleteSheet title={row.title} events={count} close={()=>setEventAsk(null)} escape
             keep={()=>{setEventAsk(null);void deleteNow(id,true);}} all={()=>{setEventAsk(null);void deleteNow(id,false);}}/>;
         })()}
         {flowSend && flows && store.getTask(flowSend.id) && (()=>{

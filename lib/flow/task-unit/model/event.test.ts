@@ -14,7 +14,8 @@ import type { TuDecisionContext } from './conflict';
 import { openSubIds } from '../actions/parent-done';
 import { overdueList } from '../compute/overdue';
 import { rowWhen } from '../compute/row-when';
-import { eventsFirst, todayBlockWithEvents, todayEventBand } from '../compute/event-day';
+import { dayEventBand, eventsFirst, todayBlockWithEvents } from '../compute/event-day';
+const todayEventBand = (tasks: TuTask[], day: string) => dayEventBand(tasks, { date: day, unfiled: [], folders: [] } as unknown as TuDayBlock);
 import type { TuDayBlock, TuTaskLine } from '../compute/today-window';
 import { morningText, type MorningDay } from '../../../../supabase/functions/_shared/morning/summary';
 
@@ -111,10 +112,10 @@ test('today: all-day 일정 go to the band, timed 일정 lead their group in tim
     ev({ id: 'trip', title: '여행', do_date: '2026-12-22', sort_key: 'e' }, '2026-12-26'),
     ev({ id: 'kids', title: '행사', sort_key: 'f' }), row({ id: 'k1', parent_id: 'kids' }),
   ];
-  const band = todayEventBand(tasks, T);
-  assert.deepEqual(band.map(b => [b.id, b.tail]), [['trip', '3/5일째'], ['b1', null]], 'an all-day 일정 with lines under it stays in the list');
   const line = (task: TuTask, depth = 0) => ({ task, depth }) as unknown as TuTaskLine;
   const block = { date: T, unit: 'day', unfiled: [line(tasks[0]), line(tasks[1]), line(tasks[2]), line(tasks[3]), line(tasks[5]), line(tasks[6], 1)], folders: [] } as unknown as TuDayBlock;
+  const band = dayEventBand(tasks, block);
+  assert.deepEqual(band.map(b => [b.id, b.tail]), [['trip', '3/5일째'], ['b1', null]], 'an all-day 일정 with lines under it stays in the list');
   const shown = todayBlockWithEvents(block, new Set(band.map(b => b.id)));
   assert.deepEqual(shown.unfiled.map(l => l.task.id), ['e0', 'e1', 'a1', 'kids', 'k1']);
   assert.deepEqual(eventsFirst([line(tasks[0])]).map(l => l.task.id), ['a1'], 'no 일정: the same list');
@@ -218,8 +219,11 @@ test('3차 FIX 6: the calendar shows a 여러 날 일정 every day of its span a
   const { calendarIndex, openTodayCount } = await import('../compute/workspace');
   const { dayMark, yearMonths } = await import('../compute/calendar-v12');
   const trip = ev({ id: 'trip', folder_id: 'f-trip', do_date: '2026-12-08' }, '2026-12-11');
+  const { eventsOn } = await import('../compute/event-day');
   const index = calendarIndex([trip], '2026-12-08', 'f-trip');
-  assert.deepEqual([...index.days.keys()].sort(), ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+  assert.equal(calendarIndex([trip], '2026-12-08', 'f-trip', false).days.size, 0, '4차: V12 asks for 할 일 only');
+  assert.deepEqual([...eventsOn([trip], '2026-12-01', '2026-12-31', 'f-trip').keys()], ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11']);
+  assert.equal(eventsOn([trip], '2026-12-01', '2026-12-31', 'f-other').size, 0);
   assert.equal(openTodayCount(index, '2026-12-08'), 0, 'not 남은 일 on its first day');
   const mark = dayMark([{ status: 'open', late: false, event: true }], false);
   assert.deepEqual([mark.kind, mark.event], [null, true]);
@@ -239,4 +243,48 @@ test('3차 source: [언제] for an 일정 has no 마감; folder circle, 더보�
   const rb = src('../../../../supabase/rollback/20261210100000_flowme_tu_event_row_v1.sql');
   assert.match(rb, /\('tu_event_valid_v1\(jsonb\)',null,'[0-9a-f]{32}'\)/);
   assert.match(rb, /calls a function this rollback drops/);
+});
+
+// Codex 4차 FIX 2–4 (재현 셋): one rule for the 일정 of a day (eventsOn); the band, list, head, month and year cells read it.
+test('4차 FIX 3 재현: 12/13~16 일정 with a 하위 줄 is in the 12/16 band (not in that list); on 12/13 the list keeps it', async () => {
+  const { eventsOn } = await import('../compute/event-day');
+  const fair = ev({ id: 'fair', do_date: '2026-12-13', sort_key: 'a' }, '2026-12-16'), kid = row({ id: 'k', parent_id: 'fair', do_unit: 'none', do_date: null });
+  const tasks = [fair, kid];
+  assert.deepEqual(eventsOn(tasks, '2026-12-16').get('2026-12-16')?.map(t => t.id), ['fair']);
+  const block = (date: string, lines: TuTask[]) => ({ date, unit: 'day', unfiled: lines.map((task, i) => ({ task, depth: i ? 1 : 0 })), folders: [] }) as unknown as TuDayBlock;
+  assert.deepEqual(dayEventBand(tasks, block('2026-12-16', [])).map(b => [b.id, b.tail]), [['fair', '4/4일째']]);
+  assert.deepEqual(dayEventBand(tasks, block('2026-12-13', [fair, kid])), [], 'drawn with its 하위 줄 on its first day');
+});
+
+test('4차 FIX 3 재현: a 12/20 하위 일정 (its task on 12/9) shows once — in the band, and the 하위 rows leave it out', () => {
+  const p = row({ id: 'p', do_date: '2026-12-09' }), e = ev({ id: 'e', parent_id: 'p', do_date: '2026-12-20' });
+  const band = dayEventBand([p, e], { date: '2026-12-20', unit: 'day', unfiled: [], folders: [] } as unknown as TuDayBlock);
+  assert.deepEqual(band.map(b => b.id), ['e']);
+  const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
+  assert.match(src('../../../../components/flow/task-unit/today/DayBlock.tsx'), /folderId=\{scope\} hide=\{bandIds\}/);
+  assert.match(src('../../../../components/flow/task-unit/today/SubDayRows.tsx'), /&& !hide\?\.has\(s\.task\.id\)\);/);
+  // The list drops a band 일정 at any depth (it has no 하위 줄 drawn there).
+  const line = (task: TuTask, depth: number) => ({ task, depth }) as unknown as TuTaskLine;
+  const shown = todayBlockWithEvents({ date: '2026-12-20', unit: 'day', unfiled: [line(p, 0), line(e, 1)], folders: [] } as unknown as TuDayBlock, new Set(['e']));
+  assert.deepEqual(shown.unfiled.map(l => l.task.id), ['p']);
+});
+
+test('4차 FIX 4 재현: 12/31~1/2 shows in the 2027 year cells on 1/1 and 1/2, and is no count there', async () => {
+  const { yearMonths } = await import('../compute/calendar-v12');
+  const ny = ev({ id: 'ny', do_date: '2026-12-31' }, '2027-01-02');
+  const jan = yearMonths('2027', [ny], null, '2026-12-09')[0];
+  assert.deepEqual(jan.days.slice(0, 3), ['event', 'event', null]);
+  assert.equal(jan.open, 0);
+  assert.equal(yearMonths('2026', [ny], null, '2026-12-09')[11].days[30], 'event');
+});
+
+test('4차 FIX 2 (source): the day head counts 할 일 only and says 일정 N개 for a day of 일정 alone; cells read eventsOn', () => {
+  const cal = readFileSync(new URL('../../../../components/flow/task-unit/calendar/CalendarV12.tsx', import.meta.url), 'utf8');
+  assert.match(cal, /filter\(line => !line\.depth && rowShow\(line\.task\)\.counts\)/);
+  assert.match(cal, /!roots\.length && !daySubTasks\.length && dayEvents \? '일정 ' \+ dayEvents \+ '개'/);
+  assert.match(cal, /eventsOn\(tasks, grid\[0\], grid\[grid\.length - 1\], scope\)/);
+  // G-02 (4차 FIX 5): the 지우기 sheet and its keep command load on first use.
+  const actions = readFileSync(new URL('../../../../components/flow/task-unit/actions/TaskActions.tsx', import.meta.url), 'utf8');
+  assert.match(actions, /import\('\.\/EventDeleteSheet'\)/);
+  assert.doesNotMatch(actions, /deleteKeepingEvents[,}]/);
 });

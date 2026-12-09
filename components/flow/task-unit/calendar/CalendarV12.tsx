@@ -16,6 +16,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { rowShow } from '../../../../lib/flow/task-unit/model/event-read';
+import { eventsOn } from '../../../../lib/flow/task-unit/compute/event-day';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { RenderBlock } from '../today/DayBlock';
 import { openOverdue, snack } from '../today/preview-context';
@@ -79,11 +80,14 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   useEffect(() => { setPeriodOpen(false); }, [day, scope]);
 
   // Day marks: the same rows as before (tasks on the day, a deadline-only task on today, repeats), now four kinds.
-  const index = useMemo(() => calendarIndex(tasks, today, scope), [tasks, today, scope]);
+  const index = useMemo(() => calendarIndex(tasks, today, scope, false), [tasks, today, scope]);
   const grid = useMemo(() => monthGrid(day), [day]);
+  // Codex 4차 2–4: the 일정 of each shown day, by the one rule (eventsOn); calendarIndex holds 할 일 only.
+  const events = useMemo(() => eventsOn(tasks, grid[0], grid[grid.length - 1], scope), [tasks, grid, scope]);
   const rowsByDay = useMemo(() => {
     const days = new Map<string, { status: string; late: boolean; repeat?: boolean }[]>();
-    for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today), event: !rowShow(row).counts })));
+    for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today) })));
+    for (const [date, list] of events) days.set(date, [...days.get(date) ?? [], ...list.map(() => ({ status: 'open', late: false, event: true }))]);
     for (const row of projectRepeats(repeats, occurrences, grid[0], grid[grid.length - 1], today)) {
       if (row.status === 'open' && row.repeat.folder_id && hiddenFolders?.has(row.repeat.folder_id)) continue;
       if (row.unit !== 'day' || row.status === 'detached' || (scope && row.repeat.folder_id !== scope)) continue;
@@ -91,13 +95,14 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       rows.push({ status: row.status, late: row.status === 'open' && row.day < today, repeat: true }); days.set(row.day, rows);
     }
     return days;
-  }, [index, repeats, occurrences, grid, scope, today, hiddenFolders]);
+  }, [index, events, repeats, occurrences, grid, scope, today, hiddenFolders]);
   const missed = useMemo(() => annual ? missedRepeats(repeats, occurrences, today)
     .filter(r => !r.repeat.folder_id || !hiddenFolders?.has(r.repeat.folder_id)).map(row => ({ day: row.day, folderId: row.repeat.folder_id })) : [],
   [annual, repeats, occurrences, today, hiddenFolders]);
   const months = useMemo(() => annual ? yearMonths(year, tasks, scope, today, missed) : [], [annual, year, tasks, scope, today, missed]);
 
-  const dayBlock = getBlock(blocks, 'day', day, scope), dayIndexed = index.days.get(day) ?? [], filled = rootCount(dayBlock) > 0 || dayIndexed.length > 0, past = day < today;
+  const dayBlock = getBlock(blocks, 'day', day, scope), dayIndexed = index.days.get(day) ?? [], dayEvents = events.get(day)?.length ?? 0,
+    filled = rootCount(dayBlock) > 0 || dayIndexed.length > 0 || dayEvents > 0, past = day < today;
   // A day with only a repeat still opens its block (the repeat rows are drawn inside it).
   const marked = (rowsByDay.get(day)?.length ?? 0) > 0;
   const blankOf = (date: string) => editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="' + date + '"] textarea[data-tu-blank="true"]');
@@ -210,7 +215,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     </section>;
   }
 
-  const roots = [...dayBlock.unfiled, ...dayBlock.folders.flatMap(group => group.lines)].filter(line => !line.depth);
+  // Codex 4차 2: the head counts 할 일 only (rowShow); a day with 일정 and no 할 일 says '일정 N개'.
+  const roots = [...dayBlock.unfiled, ...dayBlock.folders.flatMap(group => group.lines)].filter(line => !line.depth && rowShow(line.task).counts);
   const daySubTasks = dayIndexed.filter(t => !!t.parent_id);
   const open = roots.filter(line => line.task.status === 'open').length + daySubTasks.filter(t => t.status === 'open').length;
   const weekBlock = getBlock(blocks, 'week', periodStart('week', day), scope), monthBlock = getBlock(blocks, 'month', periodStart('month', day), scope);
@@ -219,12 +225,12 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
   // 2번 + Rule A: a day with an own-dated subtask, a repeat, or a 이번 주·이번 달 task is not empty.
   const repeatsOn = (rowsByDay.get(day) ?? []).filter(row => row.repeat).length;
-  const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock) + daySubTasks.length, repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
+  const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock) + daySubTasks.length + dayEvents, repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
   const selectedHoliday = holidayName(day);
   const head = <><span className={v4.dn + (selectedHoliday ? ' ' + cal.holidayHead : '')}>{Number(day.slice(8))}</span><span className={v4.wd + (selectedHoliday ? ' ' + cal.holidayHead : '')} data-wd={weekday(day)}>{WD[weekday(day) - 1]}</span>
     {selectedHoliday && <span className={cal.holidayChip} data-v12-holiday-chip="">{selectedHoliday}</span>}
     {tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
-    {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : empty && <span className={v4.tmpn}>이 날은 비어 있습니다</span>}
+    {filled ? <span className={v4.meta}>{!roots.length && !daySubTasks.length && dayEvents ? '일정 ' + dayEvents + '개' : day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : empty && <span className={v4.tmpn}>이 날은 비어 있습니다</span>}
     {/* K3: with a folder filter, what is written here goes into that folder. */}
     {folder && writing === day && <span className={cal.into} data-v12-into="">{folder.title}</span>}</>;
   // Phone: the head is words only, with the '+' at its right; the write line says its date.

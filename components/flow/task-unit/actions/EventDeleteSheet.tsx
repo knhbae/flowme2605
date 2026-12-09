@@ -7,6 +7,8 @@ import { SheetHead, useSheetClose } from '../today/SheetShell';
 import sheet from '../today/TuToday.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import u from './UnderSheet.module.css';
+// Codex 4차 FIX 5 (G-02): the keep command comes with the sheet, both loaded when it first opens.
+export { deleteKeepingEvents } from '../../../../lib/flow/task-unit/actions/event-delete';
 
 export function EventDeleteSheet({ title, count = 1, events, keep, all, close, escape = false }: {
   title: string;

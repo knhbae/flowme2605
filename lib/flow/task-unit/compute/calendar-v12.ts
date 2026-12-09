@@ -4,6 +4,7 @@ import { ownDatedSubtasks } from './subtask-own';
 import { isLate, todayPeriodLabel } from './workspace';
 import type { TuTask } from '../model/types';
 import { rowShow } from '../model/event-read';
+import { eventsOn } from './event-day';
 
 /** The folded row under a picked day: "이번 주 안에" / "다음 주 안에" / "11/30 ~ 6일 안에" and "11월 안에".
  * todayPeriodLabel already ends in " 안에" (11/22 QA found "이번 주 안에 안에"). */
@@ -42,13 +43,8 @@ export function yearMonths(year: string, tasks: readonly TuTask[], folderId: str
       lead: weekday(first) - 1, days: [] as MonthCell[], length };
   });
   const record = (task: TuTask) => {
-    // 일정 줄 (Codex 3차 FIX 6, 원칙 D): an 일정 marks every day of its span and is no month count.
-    const show = rowShow(task);
-    if (!show.counts) {
-      for (let d = show.days?.[0], n = 0; show.days && d && d <= show.days[1] && n <= 366; d = addDays(d, 1), n++)
-        if (d.startsWith(year + '-')) byDay.set(d, { open: 0, done: 0, late: 0, ...byDay.get(d), event: true });
-      return;
-    }
+    // 일정 줄: an 일정 is no month count; its days come from eventsOn below (Codex 4차 4).
+    if (!rowShow(task).counts) return;
     const m = months[Number(task.do_date!.slice(5, 7)) - 1];
     const late = task.status === 'open' && isLate(task, today);
     if (task.status === 'done') m.done++;
@@ -71,6 +67,8 @@ export function yearMonths(year: string, tasks: readonly TuTask[], folderId: str
     if (task.do_unit !== 'day' && task.do_unit !== 'week' && task.do_unit !== 'month') continue;
     record(task);
   }
+  // Codex 4차 4: every 일정 whose span overlaps the year marks its days in it (12/31~1/2 shows on 1/1 and 1/2 too).
+  for (const d of eventsOn(tasks, year + '-01-01', year + '-12-31', folderId).keys()) byDay.set(d, { open: 0, done: 0, late: 0, ...byDay.get(d), event: true });
   for (const row of missed) {
     if (!row.day.startsWith(year + '-') || (folderId && row.folderId !== folderId)) continue;
     const m = months[Number(row.day.slice(5, 7)) - 1]; m.open++; m.late++;

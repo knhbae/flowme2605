@@ -15,11 +15,11 @@ import { blocksLeftByMove } from '../model/time-blocks';
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
   when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
 export type TransferMode = 'move'|'copy';
-type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'> & Partial<Pick<TuStore,'getTimeBlocks'>>;
-const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
+export type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'> & Partial<Pick<TuStore,'getTimeBlocks'>>;
+export const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
 const sameWhen=(a:TuWhen,b:TuWhen)=>a.do_unit===b.do_unit && a.do_date===b.do_date && a.do_time===b.do_time;
 const whenOf=(r:TuTask):TuWhen=>({do_unit:r.do_unit,do_date:r.do_date,do_time:r.do_time});
-const visible=(row:TuTask)=>!row.deleted_at;
+export const visible=(row:TuTask)=>!row.deleted_at;
 export function checkCommand(ops:TuOp[]):TuOp[] {
   if(ops.length>500)throw new RangeError('한 번에 처리할 수 있는 줄 수를 넘었습니다. 더 적은 줄을 골라 주세요.');
   // Include the enclosing single-command request, using the longest valid cursor and epoch.
@@ -177,39 +177,6 @@ export function subEventRoots(rows:readonly TuTask[],ids:string|readonly string[
     if(isEventStored(c))out.push(c);else walk(c.id);}};
   for(const id of chosen)walk(id);
   return out;
-}
-/**
- * 지우기 '일정은 남기기' (one line or the chosen ones): each kept 일정 moves up to where the highest task being deleted above it
- * was — under that task's parent right after it, or out to the top of its folder — and keeps its own date and time (3차 FIX 3:
- * no move, so a 소제목 stays without a date). Then the tasks go with the rest. One command, so one 되돌리기 puts all back.
- */
-export function deleteKeepingEvents(data:Data,ids:string|readonly string[],today=localToday()):TuOp[]{
-  const list=[...new Set(typeof ids==='string'?[ids]:ids)],chosen=new Set(list),rows=data.getTasks();
-  for(const id of list){const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');}
-  const groups=new Map<string,{parent:string|null;peers:TuTask[];after?:TuTask;events:TuTask[]}>();
-  for(const e of subEventRoots(rows,list)){
-    // The highest chosen task above it: everything below that one goes.
-    let top:TuTask|undefined,p=e.parent_id?data.getTask(e.parent_id):undefined;const seen=new Set<string>();
-    while(p && !seen.has(p.id)){seen.add(p.id);if(chosen.has(p.id))top=p;p=p.parent_id?data.getTask(p.parent_id):undefined;}
-    if(!top)continue;
-    const parent=top.parent_id,sameDay=top.do_unit===e.do_unit && top.do_date===e.do_date;
-    const peers=parent?children(rows,parent):rows.filter(r=>visible(r) && !r.parent_id && r.folder_id===top!.folder_id &&
-      r.do_unit===e.do_unit && r.do_date===e.do_date).sort(compareOrder);
-    const after=parent || sameDay?top:peers.at(-1);
-    const key=(parent??'~'+(top.folder_id??''))+'|'+e.do_unit+'|'+(e.do_date??'')+'|'+(after?.id??'');
-    const g=groups.get(key)??{parent,peers,after,events:[]};g.events.push(e);groups.set(key,g);
-  }
-  const ops:TuOp[]=[];
-  for(const g of groups.values()){
-    const {keys,reorder}=between(data,g.peers,g.after,g.events.length);
-    ops.push(...reorder);
-    g.events.forEach((e,i)=>{
-      ops.push({...head(e.id),kind:'task.set',base:e.seq,group:'parent',value:{parent_id:g.parent,sort_key:keys[i]}});
-      const folder=g.parent?data.getTask(g.parent)?.folder_id??e.folder_id:g.after?.folder_id??e.folder_id;
-      if(!g.parent && e.folder_id!==folder)ops.push({...head(e.id),kind:'task.set',base:e.seq,group:'folder',value:{folder_id:folder}});
-    });
-  }
-  return checkCommand([...ops,...batchTasks(data,list,'delete',today)]);
 }
 export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete',today=localToday()):TuOp[]{
   const deleteBatch=newCmdId();

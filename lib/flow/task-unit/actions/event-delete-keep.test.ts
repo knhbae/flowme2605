@@ -2,7 +2,8 @@
 // one command; one 되돌리기 puts the task, its 하위 할 일 and the 일정's place back. [모두 지우기] is the plain delete.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { batchTasks, deleteKeepingEvents, subEventRoots } from './commands';
+import { batchTasks, subEventRoots } from './commands';
+import { deleteKeepingEvents } from './event-delete';
 import { kindOp } from '../model/event';
 import { newBatchId, newCmdId, newOpId, newTaskId } from '../model/ids';
 import type { TuOpenValue } from '../model/wire';
@@ -43,7 +44,7 @@ async function start() {
   assert.equal(r.ok, true);
   await store.flush(); await store.flush();
   const live = (id: string) => { const row = server.inspectBackup(owner).rows.tasks.find(x => x.id === id)!; return row.deleted_at ? null : row; };
-  return { store, p, c, e, ec, h, q, qe, live };
+  return { store, server, p, c, e, ec, h, q, qe, live };
 }
 
 test('FIX 10: [일정은 남기기] keeps the 일정 (and its own 하위), deletes the rest, and one 되돌리기 puts all back', async () => {
@@ -110,5 +111,31 @@ test('3차 FIX 3: the notice 되돌리기 takes back the delete, not a title wri
     await w.store.flush(); await w.store.flush();
     assert.ok(w.live(w.p), 'the deleted task is back');
     assert.equal(w.live(w.q)?.title, '대청소', 'the later title stays');
+  } finally { w.store.close(); }
+});
+
+// Codex 4차 FIX 1 (재현): a 12/9 task in a folder with a 12/20 하위 일정, and no other top line on 12/20. [일정은 남기기]
+// kept the 일정 out of every folder (parent_id and folder_id both null). It takes the deleted task's folder.
+test('4차 FIX 1: a kept 일정 stays in the folder of the task that went, even with no line to sit after', async () => {
+  const w = await start();
+  try {
+    const { newFolderId } = await import('../model/ids');
+    const folder = newFolderId(), p = newTaskId(), e = newTaskId();
+    await w.store.commitOps([{ kind: 'folder.put', id: folder, opId: newOpId(), at: now, row: { title: '이사', sort_key: 'F' } } as never]);
+    await w.store.putTask(p, { do_unit: 'day', do_date: '2026-12-09', do_time: null, folder_id: folder, parent_id: null, sort_key: 'P', title: '계약' });
+    await w.store.putTask(e, { do_unit: 'none', do_date: null, do_time: null, folder_id: null, parent_id: p, sort_key: 'A', title: '잔금일' });
+    await w.store.commitOps([{ kind: 'task.move', id: e, opId: newOpId(), at: now, base: w.store.getTask(e)!.seq, today: TODAY,
+      to: { do_unit: 'day', do_date: '2026-12-20', do_time: null }, sort_key: 'A' } as never]);
+    await w.store.flush();
+    w.server.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, deviceId: 'device-00000000-0000-4000-8000-0000000000bb',
+      batchId: newBatchId(), commands: [{ cmdId: newCmdId(), ops: [kindOp(w.store.getTask(e)!, 'event', { opId: newOpId(), at: now })] }] } } as never);
+    await w.store.flush(); await w.store.flush();
+    await w.store.commitOps(deleteKeepingEvents(w.store, p, TODAY));
+    await w.store.flush();
+    const kept = w.live(e)!;
+    assert.equal(w.live(p), null);
+    assert.equal(kept.parent_id, null);
+    assert.equal(kept.folder_id, folder, 'the folder of the task that went');
+    assert.deepEqual([kept.do_unit, kept.do_date], ['day', '2026-12-20']);
   } finally { w.store.close(); }
 });

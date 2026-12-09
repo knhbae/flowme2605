@@ -75,12 +75,12 @@ export function isLate(task:TuTask, today:string) {
 export function openTodayCount(calendar:{days:ReadonlyMap<string,readonly TuTask[]>},today:string) {
   return calendar.days.get(today)?.filter(row=>row.status==='open' && !!row.title.trim() && !isOpenOngoing(row) && rowShow(row).counts).length??0;
 }
-export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:string|null) {
+export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:string|null,withEvents=true) {
   const days=new Map<string,TuTask[]>(), due=new Set<string>();
   const addDay=(date:string,task:TuTask)=>{const list=days.get(date);if(list)list.push(task);else days.set(date,[task]);};
-  // 일정 줄 (Codex 3차 FIX 6, 원칙 D): an 일정 is on every day of its span (rowShow); it never counts as a 할 일 (callers).
-  const span=(task:TuTask)=>{const d=rowShow(task).days;if(!isEventRow(task) || !d)return false;
-    for(let day=d[0],n=0;day<=d[1] && n<=366;day=addDays(day,1),n++)addDay(day,task);return true;};
+  // 일정 줄 (Codex 4차 2–4): the V12 calendar asks for 할 일 only (withEvents false) and reads its 일정 from compute/event-day
+  // eventsOn, the one rule for them; the older month view keeps an 일정 on its first day as before.
+  const span=(task:TuTask)=>!withEvents && isEventRow(task);
   for (const task of tasks) {
     if (task.deleted_at || task.parent_id || (folderId && task.folder_id!==folderId) || span(task)) continue;
     if (task.due_date && task.status==='open') due.add(task.due_date);

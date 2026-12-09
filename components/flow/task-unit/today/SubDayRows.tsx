@@ -27,12 +27,14 @@ import { EventMark } from '../line/EventMark';
 const name = (t: string) => t.trim() || '제목 없음';
 const NO_BLOCKS: readonly TuTimeBlock[] = [];
 
-export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null }: {
+export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null, hide }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
   /** Rows in this block's inline tree, including nested parents. */
   shownParents?: ReadonlySet<string>;
   /** Optional folder filter (e.g. calendar filtered by folder). */
   folderId?: string | null;
+  /** 일정 the day's band already shows (Codex 4차 3: an ID shows once). */
+  hide?: ReadonlySet<string>;
 }) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const actions = useOptionalTaskActions();
@@ -45,7 +47,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
   // fix2 (12/8 Codex closure, P1-4 OPEN; 다음 묶음 E 위험 '날짜 있는 하위는 접혀도 오늘·다가오는 일에 따로 나온다', rule A): a
   // 하위 할 일 with a date or a time slot on this day shows here even when the task above is 하는 중 — folded or not, as on any
   // other day (was: left to the 하는 중 list under today, D1, which shows it only while unfolded).
-  const subs = rows.filter(s => !folderId || (s.root.folder_id ?? s.task.folder_id) === folderId);
+  const subs = rows.filter(s => (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId) && !hide?.has(s.task.id));
   if (!subs.length) return null;
   const toggle = async (task: TuTask) => {
     const now = store.getTask(task.id);

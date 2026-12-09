@@ -23,7 +23,7 @@ import { RecordMeta } from './RecordMeta';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import { EVENT_ROW_READ } from '../../../../lib/flow/task-unit/model/event-read';
-import { todayBlockWithEvents, todayEventBand } from '../../../../lib/flow/task-unit/compute/event-day';
+import { dayEventBand, todayBlockWithEvents } from '../../../../lib/flow/task-unit/compute/event-day';
 import { EventCalendar } from '../line/EventMark';
 import styles from './TuToday.module.css';
 import { phoneScreen } from '../phone';
@@ -100,8 +100,10 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   const showDone=useShowDone();
   // 일정 줄 2a: today's all-day 일정 go to the purple band at the top; timed 일정 lead their folder, in time order.
   const rawUnit=rawBlock.unit ?? (rawBlock.date?'day':'none');
-  const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date ? todayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], rawBlock.date).filter(b=>scope===null || b.folderId===scope) : [];
-  const block=EVENT_ROW_READ && rawUnit==='day' ? todayBlockWithEvents(rawBlock, new Set(band.map(b=>b.id))) : rawBlock;
+  const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date ? dayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], rawBlock, scope) : [];
+  // Codex 4차 3: a 일정 in the band leaves the list and the 하위 rows below (one ID once).
+  const bandIds=new Set(band.map(b=>b.id));
+  const block=EVENT_ROW_READ && rawUnit==='day' ? todayBlockWithEvents(rawBlock, bandIds) : rawBlock;
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
@@ -321,7 +323,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   const hasSubRows=dayRows!==false && !flat && unit!=='none' && !!date && (preview || (typeof store.getTasks==='function' && ownDatedSubtasks(store.getTasks()).some(s =>
     s.task.do_unit === unit && s.task.do_date === date && !shownParents!.has(s.parent.id)
     && (!scope || (s.root.folder_id ?? s.task.folder_id) === scope))));
-  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope}/> : null;
+  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope} hide={bandIds}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
