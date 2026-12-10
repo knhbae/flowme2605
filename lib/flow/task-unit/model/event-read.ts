@@ -40,7 +40,7 @@ export const BASEDATE_WRITE: boolean = false;
  * and a 기준 날 moved moves the tasks set to it (the store's link rule). Off: no snap goes, a 기준 날 moves alone, a 기준 날
  * that goes away fixes nothing on another date; links already stored stay as they are (inert) and a hand move still drops one.
  */
-export const BASE_FOLLOW: boolean = true;
+export const BASE_FOLLOW: boolean = false; // next20: Codex 통합 확인 FIX 1(보류된 기준 날 이동 다시 시도가 손 날짜를 덮음)이 닫힐 때까지 끔
 export const baseDayWrite = (write = BASEDATE_WRITE, kind = EVENT_ROW_WRITE) => write && kind;
 /** The ext a newly made row starts with: a 기준 일정 줄's marker for an 이정표 when the switch is on, else nothing. */
 export function baseDayExt(milestone: boolean, write = baseDayWrite()): TuJsonObject {
