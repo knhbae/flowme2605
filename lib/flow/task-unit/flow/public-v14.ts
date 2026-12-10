@@ -11,7 +11,7 @@ import { isPublicKey } from '../server/flow-wire';
 import { gapWords, planTextOf, ruleWords } from './folder-to-flow';
 import { draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlacedStepV14 } from './place-v14';
 import { flowTaskUnit, offsetDate, weekSpan } from './projection';
-import { fitPositions, readPublicFit, writePublicFit } from './public-fit';
+import { fitPositions, publicFitVersion, readPublicFit, writePublicFit } from './public-fit';
 import type {
   FlowAnchorDef,
   FlowDraftV14,
@@ -498,21 +498,31 @@ export function publicV14FitHash(
 ): string {
   const draft = allowlistedDraftV14(raw);
   const pos = fitPositions(draft, off.steps, off.sections);
-  const date = publicV14DateHash(draft, anchorDates).slice(3) || null;
-  return writePublicFit({ date, off: pos.off, offSections: pos.offSections, count: extra.count ?? null, resume: !!extra.resume });
+  return writePublicFit({ dates: rootDates(draft, anchorDates), ver: publicFitVersion((raw as Partial<FlowPublicV14>).versionId),
+    off: pos.off, offSections: pos.offSections, count: extra.count ?? null, resume: !!extra.resume });
 }
 
-/** '#d=YYYY-MM-DD' for a Flow with exactly one 기준 날 that has a date put in, else ''. */
+/** The date put in for each independent 기준 날, in the draft's order (Codex 5f749037 FIX 2: two or three, not only one). */
+function rootDates(draft: FlowDraftV14, anchorDates: Readonly<Record<string, string | null>>): (string | null)[] {
+  const picked = buildV14Choice(draft, anchorDates).anchors ?? {};
+  return (draft.anchors ?? []).filter(a => !a.base).map(a => picked[a.key] ?? null);
+}
+
+/** '#d=…' for the 기준 날 put in (one per independent 기준 날, public-fit 'd'), else ''. */
 export function publicV14DateHash(raw: PublicV14Input, anchorDates: Readonly<Record<string, string | null>>): string {
-  const draft = allowlistedDraftV14(raw);
-  const roots = (draft.anchors ?? []).filter(a => !a.base);
-  const date = roots.length === 1 ? buildV14Choice(draft, anchorDates).anchors?.[roots[0].key] ?? null : null;
-  return date ? '#d=' + date : '';
+  return writePublicFit({ dates: rootDates(allowlistedDraftV14(raw), anchorDates), ver: null, off: [], offSections: [], count: null, resume: false });
+}
+
+/** Every 기준 날 a fit hash names, each with its key (independent 기준 날 in the draft's order). */
+export function publicV14HashDates(hash: string, raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string }[] {
+  const dates = readPublicFit(hash)?.dates ?? [];
+  const roots = (raw.anchors ?? []).filter(a => !a.base);
+  return roots.flatMap((a, i) => (dates[i] && isTuDate(dates[i]!) ? [{ key: String(a.key), date: dates[i]! }] : []));
 }
 
 /** The date a '#d=' hash names, for a Flow with exactly one 기준 날 (its key), else null. */
 export function publicV14HashDate(hash: string, raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string } | null {
-  const date = readPublicFit(hash)?.date ?? null;
+  const date = readPublicFit(hash)?.dates[0] ?? null;
   const roots = (raw.anchors ?? []).filter(a => !a.base);
   if (!date || roots.length !== 1 || !isTuDate(date)) return null;
   return { key: String(roots[0].key), date };
@@ -550,7 +560,7 @@ export function buildPublicV14Calendar(
   // The link carries the fit (기준 날, lines left out) and how many events this file holds, for the way back (F3).
   const fileCount = options.planUrl && draft.title ? buildPublicV14Calendar(raw, anchorDates, today, { off }).eventCount : 0;
   const planLines = options.planUrl && draft.title
-    ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, draft, anchorDates, off, fileCount || null)]
+    ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null)]
     : [];
 
   draft.steps.forEach((step, i) => {
@@ -578,7 +588,16 @@ export function buildPublicV14Calendar(
     }
     if (step.repeat) {
       const rep = calendarRepeatOf(step, p, anchorDate);
+      // Codex 5f749037 FIX 3: a repeat with no day left from today on (it ended before today) stays out like a past step.
+      if (rep && nextOccurrence({ rule: rep.rule, start_date: rep.start_date, ends: rep.ends, stopped_on: null, deleted_at: null }, today) === null) {
+        omittedPast++;
+        return;
+      }
       if (!rep) {
+        if (p.dueDate && p.dueDate < today) {
+          omittedPast++;
+          return;
+        }
         calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: p.dueDate, description: note, caution: step.caution, sourceUrl });
         if (p.dueDate) datedSteps++;
         return;

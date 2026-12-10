@@ -47,12 +47,17 @@ const render = (props: Record<string, unknown>) =>
   renderToStaticMarkup(React.createElement(PublicV14Page, { flow: move, today: TODAY, userAgent: PHONE, ...props })).replace(/<!-- -->/g, '');
 
 test('맞춘 내용은 주소 # 뒤 한 곳: d·off·c·i를 읽고 쓰며, 모르는 키나 잘못된 값이면 우리 해시가 아니다', () => {
-  assert.deepEqual(readPublicFit('#d=2027-02-27&off=3.7.9.s2'), { date: '2027-02-27', off: [3, 7, 9], offSections: [2], count: null, resume: false });
-  assert.deepEqual(readPublicFit('#off=s1.4.4&c=8&i=1'), { date: null, off: [4], offSections: [1], count: 8, resume: true });
-  for (const bad of ['', '#', '#d=2027-02-30', '#d=2027-03-14&x=1', '#off=', '#off=0', '#off=a', '#c=0', '#i=2', '#d=2027-03-14&d=2027-03-15', '#section-2', '#flowme/flow/x'])
+  assert.deepEqual(readPublicFit('#d=2027-02-27&off=3.7.9.s2'), { dates: ['2027-02-27'], ver: null, off: [3, 7, 9], offSections: [2], count: null, resume: false });
+  assert.deepEqual(readPublicFit('#off=s1.4.4&c=8&i=1&v=0a1b2c3d'), { dates: [], ver: '0a1b2c3d', off: [4], offSections: [1], count: 8, resume: true });
+  // Codex 5f749037 FIX 2: one date per independent 기준 날, '_' for one not picked
+  assert.deepEqual(readPublicFit('#d=_.2027-03-10')?.dates, [null, '2027-03-10']);
+  assert.equal(writePublicFit({ dates: ['2027-02-27', null, null], ver: null, off: [], offSections: [], count: null, resume: false }), '#d=2027-02-27');
+  assert.equal(writePublicFit({ dates: [null, '2027-03-10'], ver: 'abcdef01', off: [], offSections: [], count: null, resume: false }), '#d=_.2027-03-10&v=abcdef01');
+  assert.equal(writePublicFit({ dates: [], ver: 'abcdef01', off: [], offSections: [], count: null, resume: false }), '', 'v never goes alone');
+  for (const bad of ['', '#', '#d=2027-02-30', '#d=2027-03-14._', '#d=_', '#d=2027-01-01.2027-01-02.2027-01-03.2027-01-04', '#v=ABCDEF01', '#v=1234', '#d=2027-03-14&v=0a1b2c3d&v=0a1b2c3d', '#d=2027-03-14&x=1', '#off=', '#off=0', '#off=a', '#c=0', '#i=2', '#d=2027-03-14&d=2027-03-15', '#section-2', '#flowme/flow/x'])
     assert.equal(readPublicFit(bad), null, bad);
-  assert.equal(writePublicFit({ date: '2027-02-27', off: [9, 3], offSections: [2], count: 8, resume: true }), '#d=2027-02-27&off=3.9.s2&c=8&i=1');
-  assert.equal(writePublicFit({ date: null, off: [], offSections: [], count: null, resume: false }), '');
+  assert.equal(writePublicFit({ dates: ['2027-02-27'], ver: '0a1b2c3d', off: [9, 3], offSections: [2], count: 8, resume: true }), '#d=2027-02-27&off=3.9.s2&c=8&i=1&v=0a1b2c3d');
+  assert.equal(writePublicFit({ dates: [], ver: null, off: [], offSections: [], count: null, resume: false }), '');
   // The old one-date hash still reads, and a date with lines left out still fills the 기준 날.
   assert.deepEqual(publicV14HashDate('#d=2027-03-14', flow), { key: 'm1', date: '2027-03-14' });
   assert.deepEqual(publicV14HashDate('#d=2027-03-14&off=2', flow), { key: 'm1', date: '2027-03-14' });
@@ -74,7 +79,7 @@ test('수락 기준 1: 줄을 빼면 캘린더 파일·가져오기에서 빠지
   assert.equal(titles, 2);
   assert.ok(!cal.text.includes('박스 구하기') && !cal.text.includes('반려동물'));
   // Each memo's link carries the date, the lines left out and how many events the file holds.
-  for (const memo of descriptions(cal.text)) assert.equal(memo.split('\n')[1], PLAN_URL + '#d=2027-02-27&off=4.s1&c=2');
+  for (const memo of descriptions(cal.text)) assert.equal(memo.split('\n')[1], PLAN_URL + '#d=2027-02-27&off=4.s1&c=2&v=00000000');
   // Import takes only the lines still in.
   const handoff = buildV14ImportHandoff(move, dates, TODAY, undefined, off);
   assert.deepEqual(handoff.choice.selected, ['a-van', 'a-addr']);
@@ -189,8 +194,8 @@ test('F2: 로그인은 같은 탭에서, 돌아올 곳(/f 주소 + 맞춘 해시
   // Back on the page signed in, the login sheet turns into the import sheet (same date and lines from the hash).
   const src = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
   assert.match(src, /if \(owner && sheet === 'login'\) setSheet\('import'\);/);
-  // 부탁 링크: the ask mark (?ask=1) goes along, nothing else of the query.
-  assert.match(src, /rememberPublicReturnInTab\(window\.location\.pathname \+ \(askInfo \? '\?ask=1' : ''\) \+ fitHashWith\(\{ resume: true \}\)\);/);
+  // Codex 5f749037 FIX 1 + 부탁 링크: the way back keeps `?version=` and the ask mark, nothing else of the query.
+  assert.match(src, /rememberPublicReturnInTab\(window\.location\.pathname \+ publicPlaceQuery\(window\.location\.search, !!askInfo\) \+ fitHashWith\(\{ resume: true \}\)\);/);
 });
 
 test('주소 쓰기: 빼기·날짜가 바뀌면 # 뒤를 새로 쓰고(기록 추가 없음), 메모 링크의 c는 남긴다', () => {
@@ -200,7 +205,7 @@ test('주소 쓰기: 빼기·날짜가 바뀌면 # 뒤를 새로 쓰고(기록 �
     history: { state: null, replaceState: (_s: unknown, _u: string, url?: string | URL | null) => { calls.push(String(url)); } },
   });
   writeFitHash(move, { m1: '2027-02-27' }, { steps: new Set(['a-pet']), sections: new Set(['pack']) }, { count: 4 }, fake('#d=2027-02-27&c=4'));
-  assert.equal(calls.pop(), '/f/' + FLOW_ID + '#d=2027-02-27&off=4.s1&c=4');
+  assert.equal(calls.pop(), '/f/' + FLOW_ID + '#d=2027-02-27&off=4.s1&c=4&v=00000000');
   writeFitHash(move, { m1: null }, { steps: new Set(), sections: new Set() }, {}, fake('#d=2027-02-27&off=4'));
   assert.equal(calls.pop(), '/f/' + FLOW_ID);
   writeFitHash(move, { m1: null }, { steps: new Set(), sections: new Set() }, {}, fake('#section-2'));
