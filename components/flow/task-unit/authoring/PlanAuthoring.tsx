@@ -37,6 +37,8 @@ import { PUBLISH_CLOSED_LINE, publishBlock, publishModel, renamedAnchorText } fr
 import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
 import s from './authoring.module.css';
+import { AskSheet } from '../ask/AskSheet';
+import { SentAsksList } from '../ask/SentAsks';
 import { useSheet } from '../today/sheet-focus';
 import { closeTopLayer } from '../today/back-layers';
 
@@ -124,6 +126,8 @@ export type PlanAuthoringProps = {
   initialTab?: FlowHubTab;
   onOpenFolder?: (id: string) => void;
   onDraftsChange?: () => void;
+  /** 공유 입구 (SHARE-ENTRY v1.1 2절 ④ Flow): shared list words, opened as if pasted. */
+  initialText?: string;
   onClose: () => void;
 };
 
@@ -136,6 +140,7 @@ export default function PlanAuthoring({
   initialTab = 'examples',
   onOpenFolder,
   onDraftsChange,
+  initialText,
   onClose,
 }: PlanAuthoringProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -162,6 +167,8 @@ export default function PlanAuthoring({
   const afterPop = useRef<Toast | null>(null);
   const [drafts, setDrafts] = useState<PlanDraft[]>(() => box.list());
   const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  // 부탁 링크 (ASK-LINK v1.1): the make sheet, from + 만들기 or the 보낸 부탁 list.
+  const [askOpen, setAskOpen] = useState(false);
   const [editingServerFlow, setEditingServerFlow] = useState<{
     folder: Pick<TuFolder, 'id' | 'title'>;
     flowId?: string;
@@ -376,6 +383,23 @@ export default function PlanAuthoring({
     return true;
   };
 
+  // 공유 입구: the shared words open once, the v1.4 import preview when they read as a plan (the same reading as a paste,
+  // SHARE-ENTRY 수락 기준 5), otherwise a new draft holding them.
+  const sharedText = useRef(initialText);
+  useEffect(() => {
+    const text = sharedText.current;
+    sharedText.current = undefined;
+    if (!text || !text.trim()) return;
+    void takeV14Text(text).then((v14) => {
+      if (v14) return;
+      const now = Date.now();
+      setDraft({ id: newDraftId(), text, anchorDate: null, on: [], picks: {}, from: null, createdAt: now, updatedAt: now });
+      setSaveState('new');
+      push({ kind: 'edit' });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const doneFor = (key: string): DoneInfo | null => {
     const d = done.find((x) => x.key === key);
     if (!d) return null;
@@ -403,7 +427,8 @@ export default function PlanAuthoring({
 
   const myFlows = useMemo(
     () => mergeMyFlows({
-      owned: flows?.state?.flows,
+      // 부탁 링크 are listed apart (보낸 부탁), not as Flows I made.
+      owned: flows?.state?.flows?.filter(f => !f.ask),
       planDrafts: drafts,
       folders: liveFolders,
       today,
@@ -548,6 +573,8 @@ export default function PlanAuthoring({
       onOpenMyFlow={openMyFlow}
       onPublish={publishMyFlow}
       onCopyLink={(item) => { void copyLink(item.id); }}
+      onMakeAsk={flows?.links && !store.readOnly ? () => setAskOpen(true) : undefined}
+      sentAsks={flows?.links ? <SentAsksList flows={flows} today={today} readOnly={store.readOnly} onMake={() => setAskOpen(true)} /> : null}
     />;
   } else if (screen.kind === 'preview' || screen.kind === 'publish') {
     const item = serverItem(screen.flowId);
@@ -601,6 +628,7 @@ export default function PlanAuthoring({
 
   return createPortal(<div ref={rootRef} className={s.root} role="dialog" aria-modal="true" aria-label="Flow" data-plan-authoring="" data-flow-hub="">
     {content}
+    {askOpen && flows && <AskSheet store={store} flows={flows} today={today} onClose={() => setAskOpen(false)} />}
     {folderPickerOpen && (
       <FlowFolderPickerSheet
         folders={liveFolders}
@@ -709,6 +737,9 @@ export type FlowHubStartProps = {
   initialMakeOpen?: boolean;
   /** Tests: the ⋯ menu of this card key starts open. */
   initialMenuFor?: string | null;
+  /** 부탁 링크: + 만들기 → [부탁 링크 만들기], and the 보낸 부탁 list under 내 Flow. */
+  onMakeAsk?: () => void;
+  sentAsks?: ReactNode;
 };
 
 /**
@@ -739,6 +770,8 @@ export function FlowHubStart({
   onPublish,
   onCopyLink,
   initialMakeOpen = false,
+  onMakeAsk,
+  sentAsks,
   initialMenuFor = null,
 }: FlowHubStartProps) {
   const [making, setMaking] = useState(initialMakeOpen);
@@ -982,6 +1015,8 @@ export function FlowHubStart({
             </div>
           )}
 
+          {sentAsks}
+
           {undoneImportsCount > 0 && !readOnly && onOpenLibrary && (
             <button type="button" className={s.undoneLink} onClick={onOpenLibrary}>
               가져오기 취소한 Flow {undoneImportsCount}개 보기 ›
@@ -997,6 +1032,8 @@ export function FlowHubStart({
         <button type="button" className={s.makeRow} disabled={readOnly || !canUseFlows} data-flow-make-folder=""
           onClick={() => { setMaking(false); onMakeFromFolder(); }}>
           <b>내 폴더에서 만들기</b><small>이미 해 본 할 일을 단계로 묶어요</small></button>
+        {onMakeAsk && <button type="button" className={s.makeRow} data-flow-make-ask="" onClick={() => { setMaking(false); onMakeAsk(); }}>
+          <b>부탁 링크 만들기</b><small>할 일 하나를 보내면 받은 사람이 로그인 없이 캘린더에 넣어요</small></button>}
       </div>
     </Sheet>}
     {(() => {

@@ -27,6 +27,18 @@ export function alarmArrival(params: URLSearchParams): AlarmArrival | null {
     || !scope || !/^[0-9a-f]{8}$/.test(scope)) return null;
   return { from, kind, id, day, scope };
 }
+/**
+ * 공유 입구 (SHARE-ENTRY v1.1): the share list opens /alpha?from=share&s=<id> (public/alpha/sw.js kept it in IndexedDB),
+ * /alpha?from=share&s= (it could not be kept) or /alpha?from=share (the server fallback put it in this tab). Nothing else.
+ */
+export function shareArrival(params: URLSearchParams): { id: string | null } | null {
+  const keys = [...params.keys()];
+  if (keys.some(k => k !== 'from' && k !== 's')) return null;
+  const from = params.getAll('from'), s = params.getAll('s');
+  if (from.length !== 1 || from[0] !== 'share' || s.length > 1) return null;
+  if (!s.length) return { id: null };
+  return /^[A-Za-z0-9-]{0,64}$/.test(s[0]) ? { id: s[0] } : null;
+}
 const archiveKeys = new Set(['view', 'doc', 'line']);
 const authResponseKeys = new Set(['code', 'sb_flow_id', 'access_token', 'refresh_token', 'token_hash',
   'provider_token', 'provider_refresh_token', 'id_token', 'error', 'error_code', 'error_description']);
@@ -58,6 +70,7 @@ export function alphaWorkspaceRoute(pathname: string, params: URLSearchParams, e
   if (pathname !== '/alpha') return null;
   const pushed = alarmArrival(params)?.from;
   if (pushed === 'timed' || pushed === 'push-test') return { kind: 'rewrite', pathname: '/alpha/tu' };
+  if (shareArrival(params)) return { kind: 'rewrite', pathname: '/alpha/tu' };
   const migration = params.get('migration') === '1';
   const legacyQuery = [...params.keys()].some(key => !tuHomeKeys.has(key) && !morningArrival(key, params.getAll(key))
     && !(closed && oldClosedArrival(key, params.getAll(key))) && !(migration && archiveKeys.has(key)));

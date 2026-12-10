@@ -3,6 +3,8 @@ import type { FlowPublic, FlowPublicV14 } from '../../../../lib/flow/task-unit/f
 import { PUBLIC_FLOW_GENERIC_TITLE, PUBLIC_FLOW_OG_IMAGE, publicFlowOg, publicOgOrigin } from '../../../../lib/flow/task-unit/flow/public-og';
 import { NON_INDEXABLE_ROUTE_ROBOTS } from '../../../../lib/flow/route-indexing-policy';
 import { canonicalPublic } from './canonical';
+import { askPageState } from './ask-page';
+import { askCardWords, askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
 import type { TakeParams } from './route';
 
 type PublicReader = (flowId: string, request: Request, versionId?: string) => Promise<FlowPublic | FlowPublicV14 | null>;
@@ -15,7 +17,11 @@ type PublicReader = (flowId: string, request: Request, versionId?: string) => Pr
 export async function publicFlowMetadata(flowId: string, query: TakeParams, env: Record<string, string | undefined>,
   read: PublicReader): Promise<Metadata> {
   const resolved = await canonicalPublic(flowId, query, env, async () => new Headers(), read);
-  const words = publicFlowOg(resolved?.kind === 'page' ? resolved.flow as FlowPublicV14 : null);
+  // 부탁 링크 (ASK-LINK 5절): name, title, 마감 and why to tap; never the memo. Off or past: no title at all.
+  const shown = resolved?.kind === 'page' ? resolved.flow as FlowPublicV14 : null;
+  const ask = askPageState(query, shown);
+  if (ask === 'off') return { title: askCardWords(null).title, robots: NON_INDEXABLE_ROUTE_ROBOTS, referrer: 'no-referrer' };
+  const words = ask === 'live' && shown ? askCardWords(askOfFlow(shown)) : publicFlowOg(shown);
   const base: Metadata = { title: words.title, robots: NON_INDEXABLE_ROUTE_ROBOTS, referrer: 'no-referrer' };
   if (resolved?.kind !== 'page' || words.title === PUBLIC_FLOW_GENERIC_TITLE) return base;
   const origin = publicOgOrigin(env), image = PUBLIC_FLOW_OG_IMAGE;

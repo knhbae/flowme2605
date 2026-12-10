@@ -50,6 +50,10 @@ import { useFlowAccess } from './Access';
 import { ImportFolder } from './ImportFolder';
 import '../import/import-v14.css';
 import s from './public-v14.module.css';
+import { AskReceive, askStartDay } from './AskReceive';
+import { ASK_DONE_WRITE, askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
+import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
+import { useAskDone } from './ask-done-state';
 
 export type PublicV14Sheet = 'none' | 'import' | 'login' | 'elsewhere' | 'copy-fallback';
 
@@ -73,6 +77,11 @@ export type PublicV14PageProps = {
   onImport?: (choice: TakeChoiceV14, model: ImportPreviewModel) => void;
   /** Tests: the address hash read on arrival (undefined: window.location.hash after mount). */
   initialHash?: string;
+  /** 부탁 링크 (ASK-LINK v1.1 3절): the address had the ask mark (?ask=1) and the Flow has the ask's shape. */
+  ask?: boolean;
+  /** [했어요] 누른 수 세기: on with ASK_DONE_WRITE (tests and the local harness may turn it on, and give their own press). */
+  askDone?: boolean;
+  pressAsk?: (flowId: string, action: AskPressAction, undo: string | null) => Promise<AskPressReply>;
 };
 
 function toPreviewFlow(raw: PublicV14Input): FlowPublicV14 {
@@ -235,16 +244,26 @@ export function PublicV14Page({
   onImport,
   userAgent,
   initialHash,
+  ask = false,
+  askDone = ASK_DONE_WRITE,
+  pressAsk,
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
   const previewFlow = useMemo(() => toPreviewFlow(flow), [flow]);
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
   const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
+  const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
+  // Only a published ask link counts presses (a draft preview has no link yet).
+  const askDoneView = useAskDone(previewFlow.flowId, askDone && !!askInfo && hasPublishedRecord, pressAsk);
 
   // Device-local milestone dates ONLY: never written to storage or sent to any server.
   const [anchorDates, setAnchorDates] = useState<Record<string, string | null>>(() => {
-    return withArrivalDates(initialAnchorDates(previewFlow, initialDates), arrived?.dates ?? []);
+    const dates = withArrivalDates(initialAnchorDates(previewFlow, initialDates), arrived?.dates ?? []);
+    // 부탁: the day to do it starts on the 마감 (today when it is gone or there is none); '#d=' keeps a changed one.
+    const a = ask ? askOfFlow(previewFlow) : null;
+    return a && previewFlow.anchors?.[0] && !dates[previewFlow.anchors[0].key]
+      ? { ...dates, [previewFlow.anchors[0].key]: askStartDay(a.due, initialToday || localToday()) } : dates;
   });
   // 바깥 연결 v1.2 맞추기: lines and whole 단계 left out. Device memory and the address '#' only.
   const [off, setOff] = useState<PublicV14Off>(() => arrived?.off ?? NO_OFF);
@@ -301,7 +320,9 @@ export function PublicV14Page({
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
       setStatus(STALE_FIT_NOTE);
     }
-    if (got.dates.length) setAnchorDates(prev => withArrivalDates(prev, got.dates));
+    // 부탁: the day filled from the 마감 is only a default, so a day in '#d=' (picked here before) takes its place.
+    if (got.dates.length) setAnchorDates(prev => withArrivalDates(askInfo
+      ? Object.fromEntries(Object.entries(prev).filter(([k]) => !got.dates.some(h => h.key === k))) : prev, got.dates));
     if (got.off.steps.size || got.off.sections.size) setOff(got.off);
     if (got.returned) setReturned(got.returned);
     if (got.resume && !got.stale) {
@@ -309,13 +330,13 @@ export function PublicV14Page({
         + writePublicFit({ ...readPublicFit(hash)!, resume: false }));
     }
     if (got.resume) setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
-  }, [previewFlow, initialHash]);
+  }, [previewFlow, initialHash, askInfo]);
   // The plan link each event's memo starts with: this Flow's /f address on the site the visitor is on (a published Flow only).
   const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
   useEffect(() => {
-    // Codex 5f749037 FIX 1: opened on a version (`?version=`), the memo link opens that version again.
-    if (hasPublishedRecord) setPlanUrl(window.location.origin + '/f/' + previewFlow.flowId + publicPlaceQuery(window.location.search));
-  }, [hasPublishedRecord, previewFlow.flowId]);
+    // Codex 5f749037 FIX 1: opened on a version (`?version=`), the memo link opens that version again (and the ask, as an ask).
+    if (hasPublishedRecord) setPlanUrl(window.location.origin + '/f/' + previewFlow.flowId + publicPlaceQuery(window.location.search, !!askInfo));
+  }, [hasPublishedRecord, previewFlow.flowId, askInfo]);
 
   // Gemini 비평 12/10: in an in-app browser the "다른 브라우저로 열기" help is open from the start (UA string only).
   const [inApp, setInApp] = useState<InAppBrowser | null>(() => inAppBrowser(userAgent));
@@ -343,7 +364,7 @@ export function PublicV14Page({
 
   // F2: sign in in this tab and come back to this page with the same date and lines, the import sheet opening once.
   function rememberReturnHere() {
-    rememberPublicReturnInTab(window.location.pathname + publicPlaceQuery(window.location.search) + fitHashWith({ resume: true }));
+    rememberPublicReturnInTab(window.location.pathname + publicPlaceQuery(window.location.search, !!askInfo) + fitHashWith({ resume: true }));
   }
 
   function setOffAndHash(next: PublicV14Off) {
@@ -376,7 +397,9 @@ export function PublicV14Page({
   }
 
   const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off), [previewFlow, anchorDates, today, off]);
-  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today, { planUrl, off }), [previewFlow, anchorDates, today, planUrl, off]);
+  // 부탁: one event on the day picked; the sender's 마감 is on the card, not a second event.
+  const calendarFlow = useMemo(() => (askInfo ? { ...previewFlow, steps: previewFlow.steps.map(({ dueDate: _due, ...st }) => st) } : previewFlow), [askInfo, previewFlow]);
+  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off }), [calendarFlow, anchorDates, today, planUrl, off]);
   const planText = useMemo(() => buildPublicV14PlanText(previewFlow), [previewFlow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -438,7 +461,8 @@ export function PublicV14Page({
 
   // v1.2 버튼 순서: the calendar first; FlowMe first when the receiver asked for something only FlowMe does (F7), came
   // back through a memo link (F3), or is on a PC.
-  const flowFirst = writeAsked || returned !== null || pc;
+  // 부탁: the calendar leads even on a PC (ASK-LINK 3절); asking to write or coming back from sign-in still puts FlowMe first.
+  const flowFirst = writeAsked || returned !== null || (pc && !askInfo);
   const allOff = view.summary.stepCount > 0 && view.summary.offCount === view.summary.stepCount;
   const rootKey = rootMilestones.length === 1 ? rootMilestones[0].key : null;
   const rootDate = rootKey ? anchorDates[rootKey] ?? null : null;
@@ -483,6 +507,10 @@ export function PublicV14Page({
         </header>
 
         <main className={s.main}>
+          {askInfo && rootKey ? (
+            <AskReceive ask={askInfo} today={today} day={anchorDates[rootKey] ?? null} onDay={d => setMilestoneDate(rootKey, d)}
+              inApp={inApp !== null && !owner} onCopyAddress={() => void handleCopyAddress()} done={askDoneView} />
+          ) : (<>
           <header className={s.hero}>
             <h1 className={s.title}>{view.draft.title}</h1>
             {view.draft.summary && <p className={s.summary}>{view.draft.summary}</p>}
@@ -771,6 +799,7 @@ export function PublicV14Page({
               </button>
             </div>
           )}
+          </>)}
         </main>
 
         <footer className={s.bottom} data-v14-bottom="">

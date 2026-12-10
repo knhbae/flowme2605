@@ -77,7 +77,10 @@ export function isV14Draft(d:{anchors?:unknown;sections?:unknown;steps:readonly 
     return x.anchorKey!=null||x.sectionKey!=null||x.dueDate!=null||x.when?.unit==='fixed';});
 }
 export const V14_DRAFT_TEXT='이 초안은 새 보내기 화면에서 고칠 수 있어요';
-export type FlowPublicV14=FlowDraftV14 & {flowId:string;versionId:string;number:number;publishedAt:string};
+export type FlowPublicV14=FlowDraftV14 & {flowId:string;versionId:string;number:number;publishedAt:string;
+  /** 부탁 링크 (20261210130000): the public read names an ask's last day ('YYYY-MM-DD', or null for none kept) and gives
+   *  nothing for an ask past it. Absent on every other Flow, and on asks read before that change. */
+  ask?:{until:string|null}};
 /** v1.4 take: a date per root milestone (null = 나중에 정하기; chained ones are counted) and the 묶음 left out. `years`
  *  (Codex next1 r1 FIX 3): the year picked in the preview for a 박힌 날짜 (its step id → year), in place of rule '라'. */
 export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[];years?:Record<string,number>;

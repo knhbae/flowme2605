@@ -24,6 +24,12 @@ test('FIX 1: ?version=으로 연 페이지는 로그인 복귀·메모 링크가
   assert.equal(publicPlaceQuery(''), '');
   assert.equal(publicReturnPlace('/f/' + FLOW_ID + '?version=' + VERSION_ID + '#d=2027-03-14&i=1&v=00000000'), true);
   assert.equal(publicReturnPlace('/alpha/f/' + FLOW_ID + '?version=' + VERSION_ID), true);
+  // With 부탁 링크 merged: the ask mark rides after the version (the order publicPlaceQuery writes), or alone.
+  assert.equal(publicPlaceQuery('?ask=1&version=' + VERSION_ID + '&x=1', true), '?version=' + VERSION_ID + '&ask=1');
+  assert.equal(publicPlaceQuery('?ask=1', false), '', 'the ask mark comes from the page, not the address');
+  assert.equal(publicReturnPlace('/f/' + FLOW_ID + '?version=' + VERSION_ID + '&ask=1#d=2027-03-14&i=1'), true);
+  assert.equal(publicReturnPlace('/f/' + FLOW_ID + '?ask=1'), true);
+  assert.equal(publicReturnPlace('/f/' + FLOW_ID + '?ask=1&version=' + VERSION_ID), false);
   for (const bad of ['/f/' + FLOW_ID + '?version=fver-bad', '/f/' + FLOW_ID + '?other=1', '/f/' + FLOW_ID + '?version=' + VERSION_ID + '&x=1'])
     assert.equal(publicReturnPlace(bad), false, bad);
   // The hash names its version; a page on that version takes it all.

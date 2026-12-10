@@ -161,10 +161,15 @@ export function validDraftV14(x:unknown):x is FlowDraftV14{
   const sectionKeys=new Set((sections as FlowSectionDef[]|undefined)?.map(s=>s.key)??[]);
   return steps.every(s=>(s.anchorKey===undefined||anchorKeys.has(s.anchorKey))&&(s.sectionKey===undefined||sectionKeys.has(s.sectionKey)));
 }
+/** 부탁 링크 (20261210130000 projection): ask:{until} with until 'YYYY-MM-DD' (as text, as the database compares it) or null. */
+export function validAskKey(x:unknown):x is {until:string|null}{
+  return fields(x,'until')&&(x.until===null||typeof x.until==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(x.until));
+}
 export function validPublicV14(x:unknown):x is FlowPublicV14{
   if(!obj(x))return false;
-  const {flowId,versionId,number,publishedAt,...draft}=x;
-  return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))&&validDraftV14(draft);
+  const {flowId,versionId,number,publishedAt,ask,...draft}=x;
+  return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))
+    &&(ask===undefined||validAskKey(ask))&&validDraftV14(draft);
 }
 /**
  * Reading a published v1.4 Flow: as lenientPublic, and 묶음 are grouping only, so a bad 묶음 list costs the groups (the list and
@@ -173,6 +178,8 @@ export function validPublicV14(x:unknown):x is FlowPublicV14{
 export function lenientPublicV14(x:unknown):FlowPublicV14|null{
   if(!obj(x))return null;
   const out=lenientExtras(x);
+  // a bad ask key costs the key, never the Flow (the page then decides from the 마감, ask.ts askLive)
+  if(out.ask!==undefined&&!validAskKey(out.ask))delete out.ask;
   const anchorKeys=new Set(validAnchors(out.anchors)?out.anchors.map(a=>a.key):[]);
   if(out.sections!==undefined&&!validSections(out.sections,anchorKeys)){
     delete out.sections;
@@ -233,7 +240,9 @@ export function validFlowRequest(x:unknown,v14=false):x is FlowRequest{
     case 'flow.publish':return shape('flowId base confirmed')&&f&&x.confirmed===true;
     case 'flow.withdraw':case 'draft.discard':return shape('flowId base')&&f;
     // Flow 링크로 보내기 1단계 (12/5): the folder or task sent, and the draft the sheet built (F1/F6, v1.4 with the dates gate).
-    case 'link.create':return shape('sourceId draft')&&id(x.sourceId)&&draft(x.draft);
+    case 'link.create':return shape('sourceId draft','ask')&&id(x.sourceId)&&draft(x.draft)
+      // 부탁 링크: one step, nothing else to it.
+      &&(x.ask===undefined||x.ask===true&&Array.isArray((x.draft as {steps?:unknown}).steps)&&(x.draft as {steps:unknown[]}).steps.length===1);
     case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
     case 'import.again':return shape('importId base choice folderName today')&&i&&take();
     case 'import.pause':case 'import.undo':case 'import.restore':case 'import.resetPush':return shape('importId base')&&i;

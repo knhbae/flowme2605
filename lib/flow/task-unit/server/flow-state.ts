@@ -4,6 +4,7 @@ import type {TuDayMemo,TuDayRecord,TuFolder,TuOccurrence,TuRepeat,TuTask} from '
 import {lenientPublicV14,validPublic,validPublicV14} from './flow-wire';
 import {planAnchorName} from '../flow/anchor-fixed';
 import {placesAsProjection} from '../flow/place-v14';
+import {seoulDay} from '../flow/ask';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
@@ -14,7 +15,10 @@ export type Version={id:string;flow_id:string;number:number;status:'draft'|'publ
 export type VersionExt={planText?:string;page?:FlowPage;anchors?:FlowAnchorDef[];sections?:FlowSectionDef[];
   /** Flow 링크로 보내기 1단계 (12/5, 20261205120000): a version made by link.create. Never part of the draft (versionExt
    *  leaves it out) and never in the public projection (it names the four keys above). */
-  visibility?:'unlisted'};
+  visibility?:'unlisted';
+  /** 부탁 링크 (ASK-LINK v1.1): a link.create with `ask`. Its last day (Seoul): 7 days after the step's 마감, or 30 days from
+   *  the day it was made. Read by the [했어요] functions (20261210120000); never part of the draft, never in the projection. */
+  ask?:{until:string}};
 /** A head whose current version was sent as a link: its 판 is fixed. */
 export const linkVersion=(v:Pick<Version,'ext'>|undefined)=>v?.ext?.visibility==='unlisted';
 /** A Flow taken down (flow.withdraw). Only a link's stays down for good (fixedHeadRefusal); a public Flow taken down takes
@@ -87,6 +91,19 @@ export function publicVersion(v:Version|undefined):FlowPublic|null{
   if(!v||v.status!=='published'||!v.published_at)return null;
   return lenientPublicV14({...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at}) as FlowPublic|null;
 }
+/**
+ * The public read of a version, as flowme_private.tu_flow_project_v1 since 20261210130000: an ask version (ext.ask an object)
+ * also names ask:{until} ('YYYY-MM-DD' or null), and reads as gone once its until is before today in Seoul, or when until is
+ * not a 'YYYY-MM-DD' text (the rule of tu_ask_live_v1, compared as text). Any other version reads exactly as publicVersion.
+ */
+export function askProjected(v:Version|undefined,today=seoulDay(new Date().toISOString())):FlowPublic|null{
+  const flow=publicVersion(v),ask=(v?.ext as {ask?:unknown}|undefined)?.ask;
+  if(!flow||!ask||typeof ask!=='object'||Array.isArray(ask))return flow;
+  const raw=(ask as {until?:unknown}).until;
+  if(raw===undefined||raw===null)return {...flow,ask:{until:null}} as FlowPublic;
+  if(typeof raw!=='string'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(raw)||raw<today)return null;
+  return {...flow,ask:{until:raw}} as FlowPublic;
+}
 /** An import placed by the v1.4 rules (flow-import createImport): its 이정표 are tasks of the folder, so the anchor never moves
  *  through the import (import.anchor · import.resume · import.move refuse it); the folder's own edits move it. */
 export function importPlacedV14(flow:FlowPublic):boolean{return !placesAsProjection(flow as unknown as FlowDraftV14);}
@@ -94,7 +111,8 @@ export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
   const flows=s.heads.map(h=>{
     const v=s.versions.find(v=>v.flow_id===h.id&&v.status==='draft'),current=s.versions.find(v=>v.id===h.current_version_id);
     return {id:h.id,folderId:h.source_folder_id,seq:h.seq,archived:h.archived,published:publicVersion(current),
-      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null,...(linkVersion(current)?{link:true as const}:{})};
+      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null,...(linkVersion(current)?{link:true as const}:{}),
+      ...(linkVersion(current)&&typeof current?.ext?.ask?.until==='string'?{ask:{until:current.ext.ask.until}}:{})};
   }).filter(h=>h.draft||h.published);
   const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)||validPublicV14(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
     versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at,

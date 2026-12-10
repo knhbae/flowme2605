@@ -149,12 +149,18 @@ export const PUBLIC_RETURN_KEY = 'flowme-public-return/1';
 export const PUBLIC_RETURN_MS = 30 * 60_000;
 const PUBLIC_VERSION = 'fver-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 // Codex 5f749037 FIX 1: a page opened on one version (`?version=`) comes back to that version.
-const PUBLIC_PATH = new RegExp('^/(alpha/)?f/[A-Za-z0-9_-]{1,80}(\\?version=' + PUBLIC_VERSION + ')?$');
+// 부탁 링크: the ask mark (?ask=1) comes back too, so the sign-in return opens the ask again. Version first, then ask.
+const PUBLIC_PATH = new RegExp('^/(alpha/)?f/[A-Za-z0-9_-]{1,80}(\\?version=' + PUBLIC_VERSION + '(&ask=1)?|\\?ask=1)?$');
 
-/** What of this page's query the way back and the memo link keep: `?version=<id>` when the page was opened on one, else ''. */
-export function publicPlaceQuery(search: string): string {
+/**
+ * What of this page's query the way back and the memo link keep: `?version=<id>` when the page was opened on one, and the
+ * ask mark when the page is an open ask (`ask`, decided by the page, not read from the address). Nothing else of the query.
+ */
+export function publicPlaceQuery(search: string, ask = false): string {
   const version = new URLSearchParams(search).get('version');
-  return version && new RegExp('^' + PUBLIC_VERSION + '$').test(version) ? '?version=' + version : '';
+  const parts = version && new RegExp('^' + PUBLIC_VERSION + '$').test(version) ? ['version=' + version] : [];
+  if (ask) parts.push('ask=1');
+  return parts.length ? '?' + parts.join('&') : '';
 }
 
 export function publicReturnPlace(place: unknown): place is string {

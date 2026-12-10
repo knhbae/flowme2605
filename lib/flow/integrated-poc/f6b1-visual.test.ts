@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { alphaManifest } from './share-target/manifest';
 
 // F6-B1 (11/9, 방향 B 흐름 노트): tokens, the icon set, the tabs, the sign-in and the 1280 rail. Editor inside unchanged.
 const read = (path: string) => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -95,7 +96,7 @@ test('app icon: the teal 흐름 마크 on navy (the favicon and the four PNGs), 
     const png = readFileSync(new URL(`../../../public/alpha/${file}`, import.meta.url));
     assert.equal(png.readUInt32BE(16), size, file); assert.equal(png.readUInt32BE(20), size, file);
   }
-  const manifest = JSON.parse(read('public/alpha/manifest.webmanifest'));
+  const manifest = alphaManifest(false);
   assert.equal(manifest.background_color, '#1c2550'); assert.equal(manifest.theme_color, '#fbfaf7');
   assert(read('app/alpha/page.tsx').includes("export const viewport: Viewport = { themeColor: '#fbfaf7' };"));
 });

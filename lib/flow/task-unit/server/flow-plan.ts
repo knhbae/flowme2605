@@ -6,6 +6,9 @@ import {blankRows,demand,draftOf,linkVersion,nextExt,withdrawnHead,type FlowHead
 import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
 import {choiceFitsDraft,validDraft,validDraftV14} from './flow-wire';
+import {askUntil,seoulDay} from '../flow/ask';
+/** 부탁 링크: the one step's 마감 (a full day), when it has one. */
+const askDue=(d:FlowDraft|FlowDraftV14)=>{const due=(d.steps[0] as {dueDate?:unknown}|undefined)?.dueDate;return typeof due==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(due)?due:null;};
 
 /**
  * 묶음 v1.4 D4' (only reachable with the dates gate open: flow-wire validFlowRequest `v14`):
@@ -55,7 +58,8 @@ function planLink(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.create'}>,st
   demand(!s.heads.some(h=>h.source_folder_id===r.sourceId&&liveLink(s,h)),'link-exists');
   const d=r.draft,flowId='flow-'+randomUUID(),versionId='fver-'+randomUUID();
   p.rows.versions.push({id:versionId,flow_id:flowId,number:1,status:'published',title:d.title,summary:d.summary,anchor:d.anchor,
-    source:cleanSource(d.source),author_label:d.authorLabel,steps:d.steps,ext:{...nextExt(undefined,d),visibility:'unlisted'},
+    source:cleanSource(d.source),author_label:d.authorLabel,steps:d.steps,
+    ext:{...nextExt(undefined,d),visibility:'unlisted',...(r.ask?{ask:{until:askUntil(askDue(d),seoulDay(stamp))}}:{})},
     seq:++p.to,created_at:stamp,published_at:stamp});
   p.rows.heads.push({id:flowId,source_folder_id:r.sourceId,current_version_id:versionId,archived:false,derived_from:null,
     seq:++p.to,created_at:stamp,updated_at:stamp});
