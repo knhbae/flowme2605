@@ -56,6 +56,8 @@
 }
 .cardTop { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1rem; }
 .cardTop b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; color: var(--v4-ink); }
+/* 끝이 있는 폴더 §3: the next 기준 날's D-n on a card (app tokens only, never red). */
+.dn { flex: none; font-size: .75rem; line-height: 1rem; font-weight: 700; padding: 2px 6px; border-radius: var(--v4-r-pill, 999px); background: var(--v4-accbg); color: var(--v4-ink); white-space: nowrap; }
 .tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
 .dday {
   font-size: 0.75rem; font-weight: 700; color: var(--v4-accd); background: var(--v4-accbg);

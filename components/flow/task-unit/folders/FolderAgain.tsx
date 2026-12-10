@@ -16,15 +16,17 @@ export function againDraft(input: FolderToFlowInput) {
   return sent.shape === 'empty' ? null : sent.draft;
 }
 
-export default function FolderAgain({ input, store, today, close, onCreated }: {
+export default function FolderAgain({ input, store, today, close, onCreated, afterUndo }: {
   input: FolderToFlowInput;
   store: NewFolderStore;
   today: string;
   close: () => void;
   onCreated: (result: PutV14Result & { folderName: string }) => void;
+  /** 되돌리기 of the new folder: back to this folder's 끝난 화면. */
+  afterUndo?: () => void;
 }) {
   const draft = useMemo(() => { try { return againDraft(input); } catch { return null; } }, [input]);
   useEffect(() => { if (!draft) { snack({ text: '다시 할 일이 없어요.' }); close(); } }, [draft, close]);
   if (!draft) return null;
-  return <FlowSendNewFolder draft={draft} store={store} today={today} close={close} onCreated={onCreated} />;
+  return <FlowSendNewFolder draft={draft} store={store} today={today} close={close} onCreated={onCreated} afterUndo={afterUndo} />;
 }

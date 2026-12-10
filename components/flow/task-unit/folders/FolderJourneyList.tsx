@@ -20,6 +20,7 @@ import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyPart
 import { FolderDropSheet, useFolderDrag } from './FolderDrag';
 import { unfiledOpenCount } from './unfiled-plan';
 import { manualFolderOrder } from '../../../../lib/flow/task-unit/actions/move-v2-select';
+import { baseBadges } from '../../../../lib/flow/task-unit/compute/base-snap';
 import s from './FolderJourney.module.css';
 
 /** '내 폴더' shows this many rows before 'N개 더 보기'. */
@@ -156,6 +157,8 @@ export function FolderJourneyList({
     return manualFolderOrder(journey.active);
   }, [journey.active, sort]);
 
+  // 끝이 있는 폴더 §3: a folder with a 기준 날 shows its short D-n on the card.
+  const badges = useMemo(() => baseBadges(tasks, today), [tasks, today]);
   const runs = useMemo(() => new Map((imports ?? []).filter(r => !r.undone).map(r => [r.folderId, r])), [imports]);
   const undatedCount = useMemo(() => countOpenUndated(tasks, folders), [tasks, folders]);
   const unfiledCount = useMemo(() => unfiledOpenCount(tasks, folders), [tasks, folders]);
@@ -180,6 +183,7 @@ export function FolderJourneyList({
       >
         <div className={s.cardTop}>
           <b>{card.pinned ? '📌 ' : ''}{card.folder.title}</b>
+          {badges.get(card.folder.id) && <span className={s.dn} data-folder-card-dn={badges.get(card.folder.id)}>{badges.get(card.folder.id)}</span>}
           {card.warnTag && <span className={s.tags}><span className={s.warnt}>{card.warnTag}</span></span>}
         </div>
         {summary && <div className={s.tr}>{summary}</div>}
@@ -207,6 +211,7 @@ export function FolderJourneyList({
       >
         <div className={s.cardTop}>
           <b>{card.pinned ? '📌 ' : ''}{card.folder.title}</b>
+          {badges.get(card.folder.id) && <span className={s.dn} data-folder-card-dn={badges.get(card.folder.id)}>{badges.get(card.folder.id)}</span>}
           {(card.statusTag || card.warnTag) && (
             <span className={s.tags}>
               {card.statusTag && <StatusTagView tag={card.statusTag} />}

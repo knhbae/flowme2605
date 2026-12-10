@@ -104,6 +104,31 @@ export function baseHead(baseDays: readonly { id: string; title: string; date: s
     then: after ? { title: name(after.title), date: after.date! } : null };
 }
 
+/**
+ * 끝이 있는 폴더 §3: the short mark on a folder card — "D-24", "오늘" on the day, "3일 지남" after the last; none for a folder
+ * without a dated 기준 날. Never red (정한 것 10).
+ */
+export function baseBadge(baseDays: readonly { id: string; title: string; date: string | null }[], today: string): string | null {
+  const h = baseHead(baseDays, today);
+  if (!h || h.kind === 'undated') return null;
+  if (h.kind === 'past') return h.n + '일 지남';
+  return h.n === 0 ? '오늘' : 'D-' + h.n;
+}
+
+/** baseBadge for every folder at once (one pass over the tasks). */
+export function baseBadges(tasks: readonly Row[], today: string): Map<string, string> {
+  const byFolder = new Map<string, (Row & { date: string | null })[]>();
+  for (const t of tasks) {
+    if (t.deleted_at || t.parent_id || !t.folder_id || !isBaseDay(t)) continue;
+    const list = byFolder.get(t.folder_id) ?? [];
+    list.push({ ...t, date: t.do_unit === 'day' && isTuDate(t.do_date) ? t.do_date : null });
+    byFolder.set(t.folder_id, list);
+  }
+  const out = new Map<string, string>();
+  for (const [id, days] of byFolder) { const b = baseBadge(days, today); if (b) out.set(id, b); }
+  return out;
+}
+
 type GetRow = (id: string) => (Pick<TuTask, 'id' | 'title' | 'folder_id' | 'deleted_at' | 'own_values'>) | undefined;
 /**
  * The 기준 날 whose followers a command took off by the link rule (a hand move of a task set to one): one entry per task.

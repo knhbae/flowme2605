@@ -2473,7 +2473,8 @@ export function FolderV2Detail({
       {againOpen && (
         <Suspense fallback={null}>
           <LazyFolderAgain input={againInput} store={store} today={today} close={closeAgain}
-            onCreated={result => { setAgainOpen(false); onOpenFolder?.(result.folderId); }} />
+            onCreated={result => { setAgainOpen(false); onOpenFolder?.(result.folderId); }}
+            afterUndo={onOpenFolder ? () => { const back = folder.id; onOpenFolder(back); } : undefined} />
         </Suspense>
       )}
 

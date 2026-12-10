@@ -393,6 +393,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     }
     void store.undo(target).then(async () => {
       if (s.undoAlso) { try { await store.undo(s.undoAlso); } catch { /* the move was taken back elsewhere already */ } }
+      s.afterUndo?.();
       const redo = s.redoDone;
       present({ text: '되돌렸어요', pending: '되돌리는 중이에요', ...(s.watch ? { track: s.watch.ids } : {}),
         ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });

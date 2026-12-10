@@ -204,3 +204,16 @@ test('v1.2 수락 5 · 화면: 기준 날은 두 톤 달력 + 기준 (⚑ 없음
   assert.match(folder, /<b>계획 공유하기<\/b>/);
   assert.match(folder, /baseDayCount >= MAX_BASE_DAYS/);
 });
+
+test('§3 폴더 카드 D-n: 다음 기준 날 "D-5", 당일 "오늘", 다 지나면 "n일 지남", 날짜 없는 기준 날·영역 폴더는 없음', async () => {
+  const { baseBadge, baseBadges } = await import('./base-snap');
+  const days = folderBaseDays(moving(), 'f-move');
+  assert.equal(baseBadge(days, TODAY), 'D-5');
+  assert.equal(baseBadge(days, '2026-12-15'), '오늘');
+  assert.equal(baseBadge(days, '2027-01-06'), '3일 지남');
+  assert.equal(baseBadge([{ id: 'u', title: '이삿날', date: null }], TODAY), null);
+  const all = [...moving(), row('h1', { folder_id: 'f-area' }), row('gone', { folder_id: 'f-gone', own_values: MS, deleted_at: '2026-12-01T00:00:00Z' })];
+  assert.deepEqual([...baseBadges(all, TODAY)], [['f-move', 'D-5']]);
+  const card = readFileSync(join(__dirname, '../../../../components/flow/task-unit/folders/FolderJourneyList.tsx'), 'utf8');
+  assert.equal(card.match(/data-folder-card-dn=/g)?.length, 2, 'my folders and received folders both show it');
+});

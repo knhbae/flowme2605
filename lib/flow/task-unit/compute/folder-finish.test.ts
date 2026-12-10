@@ -91,3 +91,13 @@ test('§1 · §4 · ⚑ 화면: 끝 장면 두 버튼(강조 없음), 끝난 머
   }
   assert.match(read('import/FlowImportSheet.tsx'), /<BaseDayTag \/>/);
 });
+
+test('§4 다시 하기 되돌리기: 새 폴더를 되돌리면 원래 폴더(끝난 화면)로 돌아간다 — afterUndo는 되돌리기가 된 뒤에만', () => {
+  const read = (p: string) => readFileSync(join(__dirname, '../../../../components/flow/task-unit', p), 'utf8');
+  assert.match(read('folders/FolderV2Detail.tsx'), /afterUndo=\{onOpenFolder \? \(\) => \{ const back = folder\.id; onOpenFolder\(back\); \} : undefined\}/);
+  assert.match(read('folders/FolderAgain.tsx'), /afterUndo=\{afterUndo\} \/>/);
+  assert.match(read('flows/FlowSendNewFolder.tsx'), /undo: \{ firstOpId: result\.firstOpId \},\s*\.\.\.\(afterUndo \? \{ afterUndo \} : \{\}\)/);
+  const bar = read('today/D4Snackbar.tsx');
+  const ok = bar.indexOf('s.afterUndo?.();'), fail = bar.indexOf("() => present({ text: '되돌리지 못했어요' }));", ok);
+  assert.ok(ok > 0 && fail > ok && bar.slice(ok, fail).includes('present({ text: \'되돌렸어요\''), 'called in the success branch only');
+});

@@ -53,7 +53,7 @@ export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTask
     { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
-export function FlowSendNewFolder({ draft, store, today, close, onCreated, say = text => snack({ text }) }: {
+export function FlowSendNewFolder({ draft, store, today, close, onCreated, afterUndo, say = text => snack({ text }) }: {
   draft: FlowDraftV14;
   store: NewFolderStore;
   today: string;
@@ -61,6 +61,8 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, say =
   close: () => void;
   /** After the folder is in: the send sheet closes and opens it. */
   onCreated: (result: PutV14Result & { folderName: string }) => void;
+  /** After its 되돌리기 took the new folder away (끝이 있는 폴더 [다시 하기]: back to the folder it came from). */
+  afterUndo?: () => void;
   /** Where a refusal is said (the app's snack; the Flow screen, over which it would not show, passes its own toast). */
   say?: (text: string) => void;
 }) {
@@ -75,7 +77,8 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, say =
       await store.commitOps(ops);
       const folderName = final.folder.name.trim();
       onCreated({ ...result, folderName });
-      snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId } });
+      snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId },
+        ...(afterUndo ? { afterUndo } : {}) });
     } catch (e) {
       const reason = e && typeof e === 'object' && 'reason' in e ? String((e as { reason: unknown }).reason) : '';
       say(PUT_ERROR_TEXT[reason] ?? '새 폴더를 만들지 못했어요. 다시 해 주세요.');
