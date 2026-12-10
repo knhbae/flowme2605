@@ -7,7 +7,7 @@
 // (its subtasks are not on today's list: the parent lives here, not on a day).
 import { Fragment, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
-import { EventMark } from '../line/EventMark';
+import { EventMark, BaseDayMark } from '../line/EventMark';
 import { createPortal } from 'react-dom';
 import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-time';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -157,9 +157,7 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
     >
       {drag && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
       {rowMark(sub) === 'event' ? <EventMark className={og.subCheck} /> : milestone ? (
-        <span className={og.subCheck} role="img" aria-label="이정표" data-milestone-mark="">
-          <span aria-hidden="true">⚑</span>
-        </span>
+        <BaseDayMark className={og.subCheck} />
       ) : (
         <button
           type="button"

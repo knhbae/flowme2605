@@ -239,8 +239,8 @@ test('3차 source: [언제] for an 일정 has no 마감; folder circle, 더보�
   const src = (f: string) => readFileSync(new URL(f, import.meta.url), 'utf8');
   const when = src('../../../../components/flow/task-unit/line/WhenSheet.tsx');
   // 기준 날 합치기 (Codex 14143f4d P2-3): a moved 기준 날 has no 마감 either.
-  assert.match(when, /due=\{ev \|\| !dueAllowed\(task\) \? undefined : \{/);
-  assert.match(when, /kind=\{ev \? \(sub \? '하위 일정' : '일정'\)/);
+  assert.match(when, /due=\{ev \|\| (?:baseDay \|\| )?!dueAllowed\(task\) \? undefined : \{/);
+  assert.match(when, /kind=\{(?:baseDay \? '기준 날' : )?ev \? \(sub \? '하위 일정' : '일정'\)/);
   const folder = src('../../../../components/flow/task-unit/folders/FolderV2Detail.tsx');
   assert.match(folder, /data-no-check=\{rowShow\(task\)\.check \? undefined : ''\}/);
   assert.match(folder, /all\.push\(c\.id\); if \(c\.status !== 'done'\) walk\(c\.id\);/);

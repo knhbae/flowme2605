@@ -31,7 +31,7 @@ import { revealLine } from '../today/reveal';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { finishFreedText, hasBlockAhead, slotPiecesText } from '../../../../lib/flow/task-unit/model/time-blocks';
-import { EventMark } from './EventMark';
+import { BaseDayMark, EventMark } from './EventMark';
 import { eventEnd, isEvent, isHeading } from '../../../../lib/flow/task-unit/model/event-read';
 // 핵심 줄 A: the right end ([반복·알림][언제 알약]) is preview only, so it loads with the v4 parts (Codex FIX 8, G-02).
 const LineWhenEnd = v4Part('LineWhenEnd');
@@ -361,7 +361,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       const from = shell.current;
       if (!from || from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id } }))) openProperty('day');
     }} />
-    : checkless(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+    : checkless(row) ? <BaseDayMark className={styles.mark} />
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onPointerDown={ownPressDown} onClick={e => { if (!ownPress(e)) return; end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
           // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).

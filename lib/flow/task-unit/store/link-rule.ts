@@ -12,6 +12,12 @@ type LinkRule = (planned: readonly TuOp[], rows: readonly LinkRow[], today: stri
 type Row = Pick<LinkRow, 'id' | 'deleted_at' | 'own_values'>;
 let rule: LinkRule | null = null;
 let loading: Promise<LinkRule> | null = null;
+// 끝이 있는 폴더 v1.2 (Codex a5fab5b5 FIX 5, b73be1a8 FIX 3, G-02): the unlink notice and the snap check come in the same
+// chunk (store/link-kit): only a command on a link can need them.
+type LinkKit = typeof import('./link-kit');
+let kit: LinkKit | null = null;
+/** The snap check (store/snap-guard), loaded with the rule (null before). */
+export const snapGuardNow = (): LinkKit | null => kit;
 
 export const LINK_RULE_RETRY_TEXT = '바꾸지 못했어요. 잠시 뒤 다시 해 주세요.';
 
@@ -36,11 +42,13 @@ export const writesDateLink = (ops: readonly TuOp[]): boolean =>
 
 /** The rule once loaded, else null. */
 export const linkRuleNow = (): LinkRule | null => rule;
+/** The unlink notice (store/unlink-notice), loaded with the rule (null before). */
+export const linkNoticeNow = (): LinkKit | null => kit;
 
 /** Loads the rule once; a failed load (offline before the chunk was fetched) is tried again on the next call. */
 export function loadLinkRule(): Promise<LinkRule> {
-  return loading ??= import('../compute/linked-dates').then(
-    m => (rule = m.linkRuleOps),
+  return loading ??= import('./link-kit').then(
+    m => { kit = m; return (rule = m.linkRuleOps); },
     e => { loading = null; throw e; },
   );
 }

@@ -247,7 +247,7 @@ test('세 폴더 모양(이정표, 날짜만, 날짜 없음)과 빈 폴더에서
   // 1. 이정표 폴더
   const msHtml = renderSheet(moveFolder());
   assert.match(msHtml, /data-flow-send-shape="milestones"/);
-  assert.match(msHtml, /이정표 2/);
+  assert.match(msHtml, /기준 날 2/);
   assert.match(msHtml, /묶음 2/);
   assert.match(msHtml, /내가 쓰거나 고친 일 2/);
   assert.match(msHtml, /제목 고침/);
@@ -351,8 +351,8 @@ test('±30일 안 박힌 날짜 경고와 [이정표에 잇기] 동작', () => {
   const input = moveFolder();
   const mainHtml = renderSheet(input);
   assert.match(mainHtml, /data-flow-send-pinwarn=""/);
-  assert.match(mainHtml, /박힌 날짜 3개가 이정표 앞뒤 30일 안에 있어요/);
-  assert.match(mainHtml, /data-flow-send-open-link=""[^>]*>이정표에 잇기</);
+  assert.match(mainHtml, /고정한 날짜 3개가 기준 날 앞뒤 30일 안에 있어요/);
+  assert.match(mainHtml, /data-flow-send-open-link=""[^>]*>기준 날에 잇기</);
 
   // 잇기 시트 열었을 때: 잇기 추천 배지 + 이삿날에 잇기 버튼
   const linkSheetBefore = renderSheet(input, { initialSubSheet: 'link' });

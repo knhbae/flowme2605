@@ -85,7 +85,8 @@ test('G①·G③ 화면: 맨 위 입력줄 문구, 빈 폴더 첫 줄과 붙여 
   assert.match(full, /data-v14-folder-write=""/);
   assert.match(full, /placeholder="이사 준비에 할 일 쓰기"/);
   assert.doesNotMatch(full, /여러 줄을 붙여 넣으면/);
-  assert.ok(full.indexOf('data-v14-folder-write') < full.indexOf('견적 비교'), '목록 맨 위');
+  // 끝이 있는 폴더 §5: the head above may name the next task ('다음 할 일 · 견적 비교'); the write line leads the list.
+  assert.ok(full.indexOf('data-v14-folder-write') < full.indexOf('data-v14-task="t-a"'), '목록 맨 위');
   const reading = folderOf('독서');
   const empty = html([], reading);
   assert.match(empty, /placeholder="독서에 첫 할 일을 써 보세요"/);

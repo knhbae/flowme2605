@@ -12,7 +12,7 @@
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
 import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
-import { EventMark } from '../line/EventMark';
+import { EventMark, BaseDayMark } from '../line/EventMark';
 import { useFocusBack } from './focus-back';
 import { revealLine } from './reveal';
 import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
@@ -1757,7 +1757,7 @@ export function TaskDetail(props: TaskDetailProps) {
               onClick={() => void toggleRepeatDone()}><span aria-hidden="true">✓</span></button>
           ) : (
             rowMark(taskRow) === 'event' ? <EventMark className={v4.dcheck} />
-            : checkless(taskRow) ? <span className={v4.dcheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+            : checkless(taskRow) ? <BaseDayMark className={v4.dcheck} />
             : <button type="button" className={v4.dcheck} aria-pressed={checkDone}
               {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
               aria-label={checkDone ? '끝냄 취소' : '끝냄'}

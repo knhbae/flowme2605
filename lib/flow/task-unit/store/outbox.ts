@@ -15,6 +15,7 @@ import { sameSlot, type TuBlockSeen, type TuTimeBlock } from '../model/time-bloc
 import { reapplyPending } from './memory-store';
 import { rowKey, type Held, type Inverse, type Queued, type Snapshot } from './idb';
 import { forgetRejectedUndo } from './undo';
+import { loadLinkRule, snapGuardNow } from './link-rule';
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
@@ -426,8 +427,17 @@ export function nextBatch(
     if (waiting.after && [...s.outbox.values()].some(other => other.cmdId === waiting.after)) break;
     // Its task side was held (refused, never applied): the block side goes nowhere either.
     if (waiting.after && s.held.has(waiting.after)) { s.outbox.delete(waiting.key); continue; }
+    // 끝이 있는 폴더 (store/snap-guard): a snap whose task or 기준 날 moved on elsewhere does not go; it waits for the check.
+    const watched = s.meta.snapWatch?.length && waiting.ops.some(op => s.meta.snapWatch!.some(w => w.opId === op.opId));
+    const guard = watched ? snapGuardNow() : null;
+    if (watched && !guard) {
+      void loadLinkRule().catch(() => {});
+      for (const cell of [...waiting.ops.map(op => op.opId), ...orderCells(waiting.ops, undone)]) waitingCells.add(cell);
+      continue;
+    }
+    const checked = guard ? guard.snapsBeforeSend(s, waiting, keepOthers) : waiting;
     // fix1 P0-2: emptying a block someone else moved since does not go.
-    const q = settleBlockSide(s, waiting);
+    const q = checked && settleBlockSide(s, checked);
     if (q !== waiting) settled = true;
     if (!q) continue;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {

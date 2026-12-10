@@ -73,7 +73,8 @@ test('every screen that can finish a line asks checkless: milestoneFlag, or an �
   // 일정 줄 2a (model/event-read.ts): checkless is milestoneFlag first, then the 일정 marker.
   assert.match(readFileSync(new URL('./event-read.ts', import.meta.url), 'utf8'), /return milestoneFlag\(row\) \|\| /);
   assert.match(src('today/LineMenu.tsx'), /key:'done',[^\n]*disabled:flag\}/, 'the ⋯ menu 끝내기 tile is off for an 이정표');
-  assert.match(src('line/TuLine.tsx'), /checkless\(row\) \? <span className=\{styles\.mark\} role="img" aria-label="이정표" data-milestone-mark="">/);
+  // 끝이 있는 폴더 v1.2: a 기준 날 (이정표) draws the 일정 calendar with '기준' (BaseDayMark keeps data-milestone-mark), no ⚑.
+  assert.match(src('line/TuLine.tsx'), /checkless\(row\) \? <BaseDayMark className=\{styles\.mark\} \/>/);
   const t = { status: 'open', own_values: MS } as unknown as TuTask;
   assert.equal(milestoneFlag(t), true);
 });

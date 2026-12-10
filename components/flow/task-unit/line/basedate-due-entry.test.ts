@@ -33,7 +33,7 @@ test('기준 날 마감 입구: PropertyBar has no 마감일 without onDue (both
   const src = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
   assert.match(src('TuLine.tsx'), /onDue=\{dueAllowed\(row\)\?due_date=>changePlace\(\{\.\.\.place\(\),due_date\}\):undefined\}/);
   assert.match(src('LineV21.tsx'), /\{!sub && dueAllowed\(saved\) && <DateSheet due /);
-  assert.match(src('WhenSheet.tsx'), /due=\{ev \|\| !dueAllowed\(task\) \? undefined : \{/);
+  assert.match(src('WhenSheet.tsx'), /due=\{ev \|\| (?:baseDay \|\| )?!dueAllowed\(task\) \? undefined : \{/);
   assert.match(src('../today/TaskDetail.tsx'), /noDue: !dueOk,/);
   // every place that opens the 마감 date picker is one of those (a new one must take the same rule)
   const dir = path.join(__dirname, '..');

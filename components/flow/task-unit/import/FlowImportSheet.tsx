@@ -29,6 +29,7 @@ import {
   type ImportPreviewModel,
 } from './preview-model';
 import { ImportIcon } from './ImportIcons';
+import { BaseDayTag } from '../line/BaseDayTag';
 import { ImportSheetShell } from './ImportSheetShell';
 import { ExtraLinesSheet } from './ExtraLinesSheet';
 import { DropMilestoneSheet, LimitWarningBanner, SplitTwoSheet } from './LimitResolveSheet';
@@ -209,7 +210,7 @@ export function FlowImportSheet({
   return (
     <ImportSheetShell
       title={`'${model.sourceTitle}' 가져오기`}
-      sub="이정표 날짜만 정하면 이어진 일은 날짜가 같이 정해져요."
+      sub="기준 날 날짜만 정하면 따라오는 할 일은 날짜가 같이 정해져요."
       close={close}
       tall
       presentation={presentation}
@@ -224,7 +225,7 @@ export function FlowImportSheet({
 
       {model.milestones.length > 0 && (
         <>
-          <div className="tuImp14-lab">이정표 {model.milestones.length}</div>
+          <div className="tuImp14-lab">기준 날 {model.milestones.length}</div>
           <div className="tuImp14-box" data-imp14-milestones="">
             {model.milestones.map((ms) => {
               const isLater = ms.date === null;
@@ -232,7 +233,7 @@ export function FlowImportSheet({
               return (
                 <div key={ms.key} data-imp14-milestone={ms.key}>
                   <div className="tuImp14-ims">
-                    <ImportIcon name="flag" />
+                    <BaseDayTag />
                     <span className="tuImp14-ims-n">{ms.label}</span>
                     {open ? (
                       <input
@@ -276,7 +277,7 @@ export function FlowImportSheet({
                       )}
                       {isLater && (
                         <span className="tuImp14-nt">
-                          이어진 일 {ms.dependentCount}개는 날짜를 기다려요
+                          따라오는 할 일 {ms.dependentCount}개는 날짜를 기다려요
                         </span>
                       )}
                       {!isLater && (ms.pastCount ?? 0) > 0 && (

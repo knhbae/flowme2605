@@ -10,7 +10,8 @@ import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
-import { dueAllowed, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { dueAllowed, isBaseDay, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { followed, withBase } from '../../../../lib/flow/task-unit/compute/base-snap';
 import { snack } from '../today/preview-context';
 import { D4Sheet } from '../today/D4Parts';
 import w from './WhenSheet.module.css';
@@ -19,14 +20,16 @@ export type WhenChip = { key: string; label: string; on?: boolean; run: () => vo
 export const WHEN_TIMES = ['09:00', '11:00', '15:00'] as const;
 const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
 
-export function WhenSheet({ title, kind, scope, close, dates, dateNote, time, alarm, due, more, part }: {
+export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateAction, time, alarm, due, more, part }: {
   title: string; kind: string;
   /** A repeat round: what a change here touches, and 원래대로 when this round differs. */
   scope?: { text: string; restore?: () => void };
   close: () => void;
   dates: readonly WhenChip[];
-  /** Said under the date chips (a round follows its repeat). */
+  /** Said under the date chips (a round follows its repeat; a task follows its 기준 날). */
   dateNote?: string;
+  /** A link after the note ([날짜 고정]). */
+  dateAction?: { label: string; run: () => void };
   /** null: the row cannot take a time where it is (a week or month row); the line says why. */
   time: { value: string | null; choose: (t: string | null) => void } | { note: string };
   alarm?: { text: string; toggle?: { on: boolean; run: () => void } } | null;
@@ -60,7 +63,8 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, time, al
         {scope && <p className={w.scope} data-when-scope="">{scope.text}
           {scope.restore && <button type="button" className={w.link} data-when-restore="" onClick={scope.restore}>원래대로</button>}</p>}
         <div className={w.sec}><span className={w.head}>날짜</span><div className={w.chips}>{dates.map(chip)}</div>
-          {dateNote && <p className={w.note}>{dateNote}</p>}</div>
+          {dateNote && <p className={w.note} data-when-follow={dateAction ? '' : undefined}>{dateNote}
+            {dateAction && <button type="button" className={w.link} data-when-pin="" onClick={dateAction.run}>{dateAction.label}</button>}</p>}</div>
         <div className={w.sec}><span className={w.head}>시간</span>
           {timeLine ? <div className={w.chips}>
             {chip({ key: 'no-time', label: '시간 빼기', on: !timeLine.value, run: () => timeLine.choose(null) })}
@@ -103,7 +107,11 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
   const sub = !!task.parent_id;
   // 일정 줄 (Codex 3차 FIX 2, 원칙 A): an 일정 says so, and has no 마감 and no 며칠 계속 (the save path refuses a 마감 too).
   const ev = isEventRow(task);
+  // 끝이 있는 폴더 v1.2 (Codex FIX 1): a 기준 날 is changed here too; the tasks set to it follow it.
+  const baseDay = !sub && isBaseDay(task);
   const day = task.do_unit === 'day' ? task.do_date : null;
+  // 끝이 있는 폴더 v1.2 (A′): a task set to a 기준 날 says so ("이삿날 7일 전 · 따라가요"); [날짜 고정] takes the link off.
+  const follows = followed(tasks, task);
   const on = (unit: string, date: string) => task.do_unit === unit && task.do_date === date;
   const write = (op: TuOp, text: string) => {
     if (store.readOnly) return;
@@ -114,7 +122,10 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
   const timed = !!day && !!task.do_time;
   // A 하위 할 일 whose time is pieces on the timetable (B 1단계) keeps them there; the line says where they are.
   const pieces = sub ? allTaskSlots(task, store.getTimeBlocks?.() ?? []).filter(s => s.day >= today) : [];
-  return <WhenSheet title={task.title.trim() || '제목 없음'} kind={ev ? (sub ? '하위 일정' : '일정') : sub ? '하위 할 일' : '할 일'} close={close} part={ev ? undefined : part}
+  return <WhenSheet title={task.title.trim() || '제목 없음'} kind={baseDay ? '기준 날' : ev ? (sub ? '하위 일정' : '일정') : sub ? '하위 할 일' : '할 일'} close={close} part={ev ? undefined : part}
+    dateNote={follows ? follows.words + ' · 따라가요' : undefined}
+    dateAction={follows && !store.readOnly ? { label: '날짜 고정', run: () => write({ ...head(), kind: 'task.set', group: 'extra',
+      value: { own_values: withBase(task.own_values, null) } } as TuOp, '날짜를 고정했어요 · 기준 날이 움직여도 그대로예요') } : undefined}
     dates={[
       { key: 'today', label: '오늘', on: on('day', today), run: () => move({ do_unit: 'day', do_date: today }) },
       { key: 'tomorrow', label: '내일', on: on('day', addDays(today, 1)), run: () => move({ do_unit: 'day', do_date: addDays(today, 1) }) },
@@ -131,9 +142,9 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
       : { text: task.notify_off ? '이 할 일은 알리지 않아요' : task.do_time!.slice(0, 5) + '에 맞춰 알려요',
         toggle: { on: !task.notify_off, run: () => write({ ...head(), kind: 'task.set', group: 'notify', value: { notify_off: !task.notify_off } },
           task.notify_off ? '알림을 켰어요' : '이 일의 알림을 껐어요') } }}
-    due={ev || !dueAllowed(task) ? undefined : { value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
+    due={ev || baseDay || !dueAllowed(task) ? undefined : { value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
       d ? '마감을 ' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '로 정했어요' : '마감을 뺐어요') }}
-    more={sub ? [] : [
+    more={sub || baseDay ? [] : [
       { key: 'repeat', label: '+ 반복 ›', run: () => { close(); detail(); } },
       ...(ev ? [] : [{ key: 'ongoing', label: '+ 며칠 계속 ›', run: () => { close(); detail(); } }]),
     ]} />;

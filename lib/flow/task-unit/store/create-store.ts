@@ -1,6 +1,6 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
-import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
+import { LINK_RULE_RETRY_TEXT, linkNoticeNow, linkRuleNow, loadLinkRule, preloadLinkRule, snapGuardNow, touchesLinkRow, writesDateLink } from './link-rule';
 import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { folderRepeatOps } from '../repeat/stop-day';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
@@ -317,12 +317,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // at once: the rule would add nothing to it.
     const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
     let rule=linkRuleNow();
-    if(!rule && touchesLinkRow(asked,memory.getTasks())){
+    // 끝이 있는 폴더 (store/snap-guard): a snap (a link written next to a move) waits for it too: the snap check comes with it.
+    if(!rule && (touchesLinkRow(asked,memory.getTasks()) || writesDateLink(asked) && asked.some(op=>op.kind==='task.move'))){
       try{rule=await loadLinkRule();}
       catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
       if(!writable())throw new Error('read-only');
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
+    // 끝이 있는 폴더 v1.2: a hand move that took a task off its 기준 날 says so once saved (store/unlink-notice).
+    // Codex a5fab5b5 FIX 5 (G-02): it loads with the rule (store/link-rule); a command the rule added nothing to needs none.
+    const notice=linked.length?linkNoticeNow():null;
+    const unlinked=notice?notice.unlinkNotice(asked,linked,id=>memory.getTask(id)):null;
     // B 1단계: 끝내기 from any screen empties that task's time still ahead, in the same command (one undo brings it back).
     // fix1 P1-3: 끝내기 is endsTask's one rule (끝냄, or a record that ends it: the circle, a goal reached, 여기까지).
     const freed=(options.timeBlocksWrite??TIME_BLOCKS_WRITE)?finishFreedOps(asked,memory.getTimeBlocks?.() ?? [],now(),
@@ -387,7 +392,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           if(tracked)checkedCommand=tracked;
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           // A command holding a series op is never split (r4 rule 2, Codex r3 P0-03): it goes, is held or is dropped whole.
-          const split=chunk.some(isSeriesOp)?null:splitBlockSide(chunk);
+          // 끝이 있는 폴더 (store/snap-guard): a snap is watched; a first one goes after its move.
+          const snapSplit=rule && !chunk.some(isSeriesOp) ? snapGuardNow()?.prepareSnaps(s,chunk) : null;
+          const split=chunk.some(isSeriesOp)?null:snapSplit ?? splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
           else if(track){
             // 시각 알림 r3 규칙 4: its own receipt, kept with the command (sender.ts acknowledge), never merged into another.
@@ -403,6 +410,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       refreshStatus();
     }
     if(track && trackedId)track(trackedId);
+    if(unlinked && logUndo && notice)notice.announceUnlink(unlinked,asked[0].opId);
     syncAfterInput();
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});

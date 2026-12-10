@@ -11,3 +11,7 @@
 }
 .mark::after { content: none !important; }
 .cal { width: 16px; height: 16px; display: block; flex: none; }
+/* 끝이 있는 폴더 v1.2: a 기준 날 is an 일정 with a small '기준' under its calendar (no ⚑). */
+.baseMark { grid-auto-flow: row; align-content: center; gap: 1px; }
+.base { display: block; font-size: 9px; line-height: 1; font-weight: 700; letter-spacing: -.02em; color: #5b34a3; white-space: nowrap; }
+@media (prefers-color-scheme: dark) { .base { color: #c9b4f0; } }
