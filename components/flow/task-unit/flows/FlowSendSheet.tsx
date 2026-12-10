@@ -974,8 +974,8 @@ function FolderSendSheet({
   // Main sheet: phone bottom sheet + PC (>=1280px) 2-column live preview
   const dateSummaryFormula =
     result.counts.none > 0
-      ? `이어진 ${result.counts.linked} + 박힌 ${result.counts.fixed} + 날짜 없음 ${result.counts.none} = ${result.counts.steps}개`
-      : `이어진 ${result.counts.linked} + 박힌 ${result.counts.fixed} = ${result.counts.steps}개`;
+      ? `따라오는 ${result.counts.linked} + 고정 ${result.counts.fixed} + 날짜 없음 ${result.counts.none} = ${result.counts.steps}개`
+      : `따라오는 ${result.counts.linked} + 고정 ${result.counts.fixed} = ${result.counts.steps}개`;
 
   const memoOnCount = result.counts.memo.on;
   const extraOnCount = result.counts.extras.on;

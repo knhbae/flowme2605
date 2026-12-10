@@ -38,6 +38,9 @@ test('§4 끝 장면: 한 번짜리 할 일(하위 포함)이 모두 끝나면 �
   assert.deepEqual(f, { finished: true, open: 0, done: 4, since: '2026-11-26', lastDone: '2026-12-31' });
   assert.equal(finishWords(f), '11월 26일부터 5주 동안 할 일 4개를 끝냈어요.');
   assert.equal(finishWords({ done: 2, since: '2026-12-01', lastDone: '2026-12-05' }), '12월 1일부터 5일 동안 할 일 2개를 끝냈어요.');
+  assert.equal(finishWords({ done: 2, since: '2026-12-09', lastDone: '2026-12-09' }), '12월 9일에 할 일 2개를 끝냈어요.');
+  // a task ended on a day before the folder's tasks were made counts from that day
+  assert.equal(folderFinish([row('early', { created_at: '2026-12-09T03:00:00Z', ...done('2026-12-08') })], 'f-move')!.since, '2026-12-08');
   assert.equal(finishedHead(f), '다 끝냈어요 · 12월 31일');
   assert.equal(aheadWords([{ title: '이삿날', date: '2027-01-03' }], '2026-12-31'), '이삿날(1월 3일)까지 3일 남았어요. 일정은 그날까지 폴더에 남아요.');
   assert.equal(aheadWords([{ title: '이삿날', date: '2027-01-03' }], '2027-01-03'), null, 'on the day or after: nothing ahead');

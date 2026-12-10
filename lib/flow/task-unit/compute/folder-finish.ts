@@ -36,15 +36,18 @@ export function folderFinish(tasks: readonly Row[], folderId: string, dayOf: (is
   const days = (list: (string | null)[]) => list.filter((d): d is string => isTuDate(d)).sort();
   const made = days(rows.map(t => (t.created_at ? dayOf(t.created_at) : null)));
   const doneDays = days(doneRows.map(t => t.done_on));
-  return { finished: open === 0 && doneRows.length > 0, open, done: doneRows.length, since: made[0] ?? null, lastDone: doneDays.at(-1) ?? null };
+  // since: the first day the folder's work shows — made, or ended earlier than made (a task written for a past day)
+  const since = [made[0], doneDays[0]].filter((d): d is string => !!d).sort()[0] ?? null;
+  return { finished: open === 0 && doneRows.length > 0, open, done: doneRows.length, since, lastDone: doneDays.at(-1) ?? null };
 }
 
 const md = (d: string) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8, 10))}일`;
 
-/** "11월 26일부터 5주 동안 할 일 41개를 끝냈어요." (under two weeks: days). */
+/** "11월 26일부터 5주 동안 할 일 41개를 끝냈어요." (under two weeks: days; all on one day: "12월 9일에 …"). */
 export function finishWords(f: Pick<FolderFinish, 'done' | 'since' | 'lastDone'>): string {
   if (!f.since || !f.lastDone || f.lastDone < f.since) return `할 일 ${f.done}개를 끝냈어요.`;
   const span = daysBetween(f.since, f.lastDone) + 1;
+  if (span === 1) return `${md(f.since)}에 할 일 ${f.done}개를 끝냈어요.`;
   const long = span >= 14 ? `${Math.round(span / 7)}주` : `${span}일`;
   return `${md(f.since)}부터 ${long} 동안 할 일 ${f.done}개를 끝냈어요.`;
 }
