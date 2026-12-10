@@ -1371,7 +1371,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const alarmRow = (line: AlarmLine, key: string, name: string, disabled: boolean, flip: () => void) => (
     <div className={v4.drow} data-v4-detail-row={key} data-v4-alarm={line.toggle}>
       {label('알림', 'bell')}
-      <span className={v4.dval + (line.toggle === 'on' ? '' : ' ' + v4.dmute)}>
+      <span className={v4.dval + (line.toggle === 'on' && !line.link ? '' : ' ' + v4.dmute)}>
         {line.text}
         {line.link && <> · <button type="button" className={dd.alarmLink} data-v4-alarm-settings="" onClick={openNotifySettings}>설정 ›</button></>}
         {line.sub && <span className={dd.alarmSub}>{line.sub}</span>}

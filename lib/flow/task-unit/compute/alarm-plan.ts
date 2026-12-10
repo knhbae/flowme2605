@@ -83,12 +83,14 @@ function settledLine(x: AlarmLineInput): AlarmLine | null {
   if (x.finished) return { text: x.finished === 'skipped' ? '건너뛴 차례라 알리지 않아요' : '끝낸 일이라 알리지 않아요', toggle: 'disabled' };
   if (x.paused) return { text: '쉬는 중인 Flow라 알리지 않아요', toggle: 'disabled' };
   if (x.itemOff) return { text: '이 할 일은 알리지 않아요', toggle: 'off' };
-  if (!x.prefs.timed) return { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
-  if (x.device === 'off') return { text: '기기 알림이 꺼져 있어요', toggle: 'none', link: 'settings' };
+  // menu1 (Codex 3차 FIX): an account or device line that stops every ring still keeps the task's own switch, so a task can
+  // be muted ahead of turning notifications back on (the old line ⋯ 알리지 않기 could). 설정 › sits beside it.
+  if (!x.prefs.timed) return { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'on', link: 'settings' };
+  if (x.device === 'off') return { text: '기기 알림이 꺼져 있어요', toggle: 'on', link: 'settings' };
   // r3 (Codex r2 P1-8): before the switch the item's own switch still works (mute, unmute, mute again in place); only the
   // promise of a ring is held back.
   if (x.device === 'soon') return { text: '시작 전 알림은 준비 중이에요', toggle: 'on' };
-  if (x.device === 'timed-off') return { text: '이 기기에서는 시각 알림을 받지 않아요', toggle: 'none', link: 'settings' };
+  if (x.device === 'timed-off') return { text: '이 기기에서는 시각 알림을 받지 않아요', toggle: 'on', link: 'settings' };
   const fire = alarmFire(x.day, x.time, x.prefs.leadMinutes);
   if (inQuietHours(fire.time, x.prefs))
     return { text: '알리지 않는 시간이라 울리지 않아요', ...(morningReceives(x.prefs) ? { sub: '다음 아침 요약에 함께 알려 드려요' } : {}), toggle: 'disabled' };

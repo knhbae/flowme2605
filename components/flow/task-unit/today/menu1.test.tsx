@@ -108,3 +108,21 @@ test('바로 바꿀 말', () => {
   assert.match(src('components/flow/task-unit/today/TaskDetail.tsx'), />위 할 일 날짜 따르기<\/button>/);
   assert.match(src('components/flow/task-unit/repeat/RepeatRowV4.tsx'), /'다시 하기' : '이번은 안 함', glyph: menuIcons\.skip/);
 });
+
+test('Codex 3차 FIX: with notifications off the task own 알리지 않기 switch still shows and saves; 설정 › sits beside it', () => {
+  const { alarmLine } = req('../../../../lib/flow/task-unit/compute/alarm-plan') as typeof import('../../../../lib/flow/task-unit/compute/alarm-plan');
+  const { notificationDefaults } = req('../../../../lib/flow/task-unit/compute/notification-plan') as typeof import('../../../../lib/flow/task-unit/compute/notification-plan');
+  const prefs = { ...notificationDefaults };
+  const base = { day: TODAY, time: '14:00', itemOff: false, prefs, device: 'on' as const };
+  for (const x of [{ device: 'off' as const }, { device: 'timed-off' as const }, { prefs: { ...prefs, timed: false } }]) {
+    const line = alarmLine({ ...base, ...x })!;
+    assert.equal(line.toggle, 'on', 'a working switch, not a bare 설정 link');
+    assert.equal(line.link, 'settings');
+  }
+  // Muted ahead of time: the switch reads off and flips back on.
+  assert.equal(alarmLine({ ...base, device: 'off', itemOff: true })!.toggle, 'off');
+  const detail = src('components/flow/task-unit/today/TaskDetail.tsx');
+  assert.match(detail, /\{line\.toggle !== 'none' && \(/);
+  assert.match(detail, /setNotify\(taskAlarm\.toggle === 'on'\)/);
+  assert.match(src('components/flow/task-unit/today/TaskDetail.module.css'), /\.alarmLink \{[^}]*font-size: \.8125rem;/);
+});

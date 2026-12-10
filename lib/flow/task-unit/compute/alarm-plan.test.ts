@@ -67,9 +67,9 @@ test('자세히 알림 line: each state in the order the design table gives', ()
   // r5 원칙 6: the line is a task's; a repeat's 자세히 has only its series switch (no per-round line).
   assert.deepEqual(line({}), { text: '13:50에 알려 줘요 (10분 전)', toggle: 'on' });
   assert.deepEqual(line({ itemOff: true }), { text: '이 할 일은 알리지 않아요', toggle: 'off' });
-  assert.deepEqual(line({ prefs: { ...prefs, timed: false } }), { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'none', link: 'settings' });
-  assert.deepEqual(line({ device: 'off' }), { text: '기기 알림이 꺼져 있어요', toggle: 'none', link: 'settings' });
-  assert.deepEqual(line({ device: 'timed-off' }), { text: '이 기기에서는 시각 알림을 받지 않아요', toggle: 'none', link: 'settings' });
+  assert.deepEqual(line({ prefs: { ...prefs, timed: false } }), { text: '시각 있는 할 일 알림이 꺼져 있어요', toggle: 'on', link: 'settings' });
+  assert.deepEqual(line({ device: 'off' }), { text: '기기 알림이 꺼져 있어요', toggle: 'on', link: 'settings' });
+  assert.deepEqual(line({ device: 'timed-off' }), { text: '이 기기에서는 시각 알림을 받지 않아요', toggle: 'on', link: 'settings' });
   assert.deepEqual(line({ prefs: { ...prefs, leadMinutes: 60 } }), { text: '13:00에 알려 줘요 (1시간 전)', toggle: 'on' });
   // The item's own switch wins over the account and device lines (it is what the person can change here).
   assert.equal(line({ itemOff: true, device: 'off' })!.toggle, 'off');
