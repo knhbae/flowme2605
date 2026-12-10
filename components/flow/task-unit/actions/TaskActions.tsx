@@ -5,6 +5,7 @@ import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, t
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
+import { linkNoticeNow } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
@@ -192,7 +193,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       // 12/8: a 지우기 (only task.delete ops) tells the toast its ops, to read whether the server kept the task.
       const deletes=ops.every(op=>op.kind==='task.delete')?ops.map(op=>op.opId):undefined;
       if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,undo:{firstOpId:ops[0].opId},watch,...(deletes?{deletes}:{})});}cancel();}
-    catch(e){setError(e instanceof RangeError?(e.message==='linked-too-many'?'한 번에 같이 옮길 수 있는 일은 500개까지예요. 아무것도 옮기지 않았어요.':e.message):'저장하지 못했습니다. 다시 시도해 주세요.');}
+    catch(e){setError(e instanceof RangeError?(e.message==='linked-too-many'?linkNoticeNow()?.LINKED_TOO_MANY_TEXT??e.message:e.message):'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
   async function removeFolder(folderId:string,withTasks:boolean){
@@ -225,18 +226,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     // link as it is: a task set by [날짜 고정] stays 고정, one that follows keeps following (its gap still counts).
     const sameDay=!!row && row.do_unit==='day' && row.do_date===day;
     const folder=row?.folder_id??null;
-    if(row && day && !sameDay && t.mode==='move' && !t.direct && !row.parent_id && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
+    // A 기준 날 moved (Codex FIX 1): the notice says how many tasks set to it followed (the store's link rule moves them).
+    if(row && day && !sameDay && t.mode==='move' && !t.direct && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
       && folder && store.getTasks().some(x=>!x.deleted_at && !x.parent_id && x.folder_id===folder && isBaseDay(x))){
-      void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>{
-        const snap=m.snapFor(store.getTasks(),row,folder,day);
-        deliverNow(t,d,snap?{own:m.withBase(store.getTask(row.id)?.own_values,snap.base),words:snap.words+' · 따라가요'}:null);
-      },()=>deliverNow(t,d,null));
-      return;
-    }
-    // 기준 날 (Codex FIX 1): the open tasks set to it move with it (the store's link rule, same command and undo); the notice
-    // says how many (compute/base-snap followWords, loaded only then).
-    if(row && day && !sameDay && t.mode==='move' && isBaseDay(row)){
-      void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>{const words=m.followWords(store.getTasks(),row.id);deliverNow(t,d,words?{words}:null);},()=>deliverNow(t,d,null));
+      void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>deliverNow(t,d,m.movePlan(store.getTasks(),row,folder,day)),()=>deliverNow(t,d,null));
       return;
     }
     deliverNow(t,d,null);

@@ -2,7 +2,7 @@
 // only a command on a link's rows waits for the rule; if it cannot be loaded that command alone is refused, nothing changed,
 // with '잠시 뒤 다시 해 주세요', and the next try loads it again. A command away from the links goes on at once.
 // Synthetic rows only. Its own file: the rule's load state lives in the module (store/link-rule). The chunk failure is a
-// resolve hook on store/link-rule's import of compute/linked-dates (no test seam in the shipped code, G-02).
+// resolve hook on store/link-rule's import of store/link-kit (the chunk holding compute/linked-dates) (no test seam in the shipped code, G-02).
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import test from 'node:test';
@@ -26,7 +26,7 @@ test('FIX 3: the rule cannot load: a title away from the links saves at once; a 
   const said: string[] = [];
   let fetches = 0, reachable = false;
   const hook = registerHooks({ resolve(specifier, context, next) {
-    if (specifier === '../compute/linked-dates' && (context.parentURL ?? '').endsWith('/store/link-rule.ts')) {
+    if (specifier === './link-kit' && (context.parentURL ?? '').endsWith('/store/link-rule.ts')) {
       fetches++;
       if (!reachable) throw new Error('ChunkLoadError (synthetic)');
     }

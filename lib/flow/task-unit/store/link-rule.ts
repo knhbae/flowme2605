@@ -12,15 +12,12 @@ type LinkRule = (planned: readonly TuOp[], rows: readonly LinkRow[], today: stri
 type Row = Pick<LinkRow, 'id' | 'deleted_at' | 'own_values'>;
 let rule: LinkRule | null = null;
 let loading: Promise<LinkRule> | null = null;
-// 끝이 있는 폴더 v1.2 (Codex a5fab5b5 FIX 5, G-02): the unlink notice (store/unlink-notice → compute/base-snap) loads with the
-// rule: only a command the rule added something to can need it.
-type LinkNotice = typeof import('./unlink-notice');
-let notice: LinkNotice | null = null;
-// Codex b73be1a8 FIX 1·3: the snap check (store/snap-guard) comes with it too.
-type SnapGuard = typeof import('./snap-guard');
-let guard: SnapGuard | null = null;
-/** The snap check, loaded with the rule (null before). */
-export const snapGuardNow = (): SnapGuard | null => guard;
+// 끝이 있는 폴더 v1.2 (Codex a5fab5b5 FIX 5, b73be1a8 FIX 3, G-02): the unlink notice and the snap check come in the same
+// chunk (store/link-kit): only a command on a link can need them.
+type LinkKit = typeof import('./link-kit');
+let kit: LinkKit | null = null;
+/** The snap check (store/snap-guard), loaded with the rule (null before). */
+export const snapGuardNow = (): LinkKit | null => kit;
 
 export const LINK_RULE_RETRY_TEXT = '바꾸지 못했어요. 잠시 뒤 다시 해 주세요.';
 
@@ -45,13 +42,13 @@ export const writesDateLink = (ops: readonly TuOp[]): boolean =>
 
 /** The rule once loaded, else null. */
 export const linkRuleNow = (): LinkRule | null => rule;
-/** The unlink notice, loaded with the rule (null before). */
-export const linkNoticeNow = (): LinkNotice | null => notice;
+/** The unlink notice (store/unlink-notice), loaded with the rule (null before). */
+export const linkNoticeNow = (): LinkKit | null => kit;
 
 /** Loads the rule once; a failed load (offline before the chunk was fetched) is tried again on the next call. */
 export function loadLinkRule(): Promise<LinkRule> {
-  return loading ??= Promise.all([import('../compute/linked-dates'), import('./unlink-notice'), import('./snap-guard')]).then(
-    ([m, n, g]) => { notice = n; guard = g; return (rule = m.linkRuleOps); },
+  return loading ??= import('./link-kit').then(
+    m => { kit = m; return (rule = m.linkRuleOps); },
     e => { loading = null; throw e; },
   );
 }

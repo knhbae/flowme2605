@@ -11,8 +11,10 @@ import type { TuOp } from '../model/ops';
 import { hasDateLink, readBase } from '../model/task-base';
 import { isBaseDay } from '../model/event-read';
 import { readExtra } from '../model/task-extra';
-import { enqueue, keepOthers } from './outbox';
-import { reapplyPending } from './memory-store';
+// The outbox and memory-store calls come in as arguments: an import from here would split them out of the first-load
+// chunk's one concatenated module (G-02, Codex b73be1a8 FIX 3).
+import type { enqueue, keepOthers } from './outbox';
+import type { reapplyPending } from './memory-store';
 import { rowKey, type Queued, type SnapWatch, type Snapshot } from './idb';
 
 /** How long a saved snap is still checked against what other devices did (rows got in that time). */
@@ -34,11 +36,14 @@ export function snapsOf(ops: readonly TuOp[], get: (id: string) => Row | null | 
   });
 }
 
-/** Records the command's snaps (before it is queued); a first snap is split off to go after its move. */
+/**
+ * Records the command's snaps (before it is queued); a first snap is split off to go after its move. This device's own later
+ * snap of a watched task is the new premise: the older watch goes (its hand moves and folder moves drop the link by rule).
+ */
 export function prepareSnaps(s: Snapshot, ops: readonly TuOp[]): [lead: TuOp[], side: TuOp[]] | null {
   const watches = snapsOf(ops, id => localRow(s, id));
   if (!watches.length) return null;
-  s.meta.snapWatch = [...(s.meta.snapWatch ?? []), ...watches];
+  s.meta.snapWatch = [...(s.meta.snapWatch ?? []).filter(w => !watches.some(n => n.id === w.id)), ...watches];
   if (ops.some(op => op.kind === 'block.put' || op.kind === 'block.delete')) return null; // outbox splitBlockSide takes them
   const first = new Set(watches.filter(w => { const r = serverRow(s, w.id); return !(r && (hasDateLink(r.own_values) || isBaseDay(r))); }).map(w => w.opId));
   const lead = ops.filter(op => !first.has(op.opId)), side = ops.filter(op => first.has(op.opId));
@@ -63,14 +68,14 @@ function say(gone: readonly SnapWatch[]) {
 }
 
 /** Just before a command goes: its snaps whose task or 기준 날 moved on elsewhere are dropped (with their undo). */
-export function snapsBeforeSend(s: Snapshot, q: Queued): Queued | null {
+export function snapsBeforeSend(s: Snapshot, q: Queued, keep: typeof keepOthers): Queued | null {
   const watches = s.meta.snapWatch ?? [];
   const moved = new Set(q.ops.flatMap(op => op.kind === 'task.move' ? [op.id] : []));
   const gone = watches.filter(w => q.ops.some(op => op.opId === w.opId) && stale(s, w, !moved.has(w.id)));
   if (!gone.length) return q;
   const ids = new Set(gone.map(w => w.opId));
   s.meta.snapWatch = watches.filter(w => !ids.has(w.opId));
-  keepOthers(s, q.ops.filter(op => ids.has(op.opId)));
+  keep(s, q.ops.filter(op => ids.has(op.opId)));
   say(gone);
   const kept = q.ops.filter(op => !ids.has(op.opId));
   if (!kept.length) { s.outbox.delete(q.key); return null; }
@@ -84,7 +89,7 @@ export function snapsBeforeSend(s: Snapshot, q: Queued): Queued | null {
  * off again — one task.set 'extra' without the link, no undo entry. A snap that did not land (refused, lost) stops being
  * watched; one that holds is watched SNAP_WATCH_MS more. True when something was queued.
  */
-export function snapsAfterRows(s: Snapshot, now: number): boolean {
+export function snapsAfterRows(s: Snapshot, now: number, put: { enqueue: typeof enqueue; reapplyPending: typeof reapplyPending }): boolean {
   const watches = s.meta.snapWatch ?? [];
   if (!watches.length) return false;
   const queued = new Set([...s.outbox.values()].flatMap(q => q.ops.map(op => op.opId)));
@@ -96,7 +101,7 @@ export function snapsAfterRows(s: Snapshot, now: number): boolean {
     if (stale(s, w, true)) {
       const own = { ...readExtra(row.own_values) };
       delete own.base;
-      enqueue(s, [{ kind: 'task.set', group: 'extra', id: w.id, opId: newOpId(), at: now, base: row.seq,
+      put.enqueue(s, [{ kind: 'task.set', group: 'extra', id: w.id, opId: newOpId(), at: now, base: row.seq,
         value: { own_values: Object.keys(own).length ? own : null } } as TuOp], now, false);
       gone.push(w);
       continue;
@@ -105,7 +110,7 @@ export function snapsAfterRows(s: Snapshot, now: number): boolean {
     if (now - seen < SNAP_WATCH_MS) keep.push({ ...w, seen });
   }
   s.meta.snapWatch = keep.length ? keep : undefined;
-  if (gone.length) reapplyPending(s, now);
+  if (gone.length) put.reapplyPending(s, now);
   say(gone);
   return gone.length > 0;
 }

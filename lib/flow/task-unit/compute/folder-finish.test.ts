@@ -115,7 +115,8 @@ test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바
   const store = read('lib/flow/task-unit/store/create-store.ts');
   assert.doesNotMatch(store, /from '\.\/unlink-notice'/, 'not on the first load');
   assert.doesNotMatch(store, /compute\/base-snap/);
-  assert.match(read('lib/flow/task-unit/store/link-rule.ts'), /Promise\.all\(\[import\('\.\.\/compute\/linked-dates'\), import\('\.\/unlink-notice'\), import\('\.\/snap-guard'\)\]\)/);
+  assert.match(read('lib/flow/task-unit/store/link-rule.ts'), /import\('\.\/link-kit'\)/);
+  assert.match(read('lib/flow/task-unit/store/link-kit.ts'), /from '\.\/unlink-notice'[\s\S]*from '\.\/snap-guard'/, 'one chunk: the rule, the notice, the snap check');
   // Codex b73be1a8 FIX 3 (G-02): the snap check comes with the rule; the first-load store files never import it.
   for (const p of ['create-store.ts', 'outbox.ts', 'sender.ts']) assert.doesNotMatch(read('lib/flow/task-unit/store/' + p), /from '\.\/snap-guard'/, p);
   assert.doesNotMatch(read('components/flow/task-unit/folders/FolderJourneyList.tsx'), /compute\/base-snap/, 'the card D-n needs no base-snap');

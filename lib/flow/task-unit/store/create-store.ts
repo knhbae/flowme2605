@@ -393,8 +393,6 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           // A command holding a series op is never split (r4 rule 2, Codex r3 P0-03): it goes, is held or is dropped whole.
           // 끝이 있는 폴더 (store/snap-guard): a snap is watched; a first one goes after its move.
-          // This device's own later change on a watched task is the new premise: the older watch goes.
-          if(s.meta.snapWatch?.length)s.meta.snapWatch=s.meta.snapWatch.filter(w=>!chunk.some(op=>op.id===w.id));
           const snapSplit=rule && !chunk.some(isSeriesOp) ? snapGuardNow()?.prepareSnaps(s,chunk) : null;
           const split=chunk.some(isSeriesOp)?null:snapSplit ?? splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}

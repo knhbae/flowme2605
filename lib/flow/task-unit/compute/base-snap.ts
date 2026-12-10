@@ -83,6 +83,17 @@ export function followed(tasks: readonly Row[], task: Row): Snap | null {
   return { base: link, title: base.title, words: gapWords(base.title, link.gap) };
 }
 
+/**
+ * A task picked for a new day in a folder holding 기준 날 (TaskActions deliver): a 기준 날 says how many tasks set to it follow;
+ * another top-level task gets its snap (own: the link to write, words for the notice). Null: nothing to add.
+ */
+export function movePlan(tasks: readonly (Row & { status?: string })[], row: Row & { status?: string }, folderId: string, day: string): { own?: unknown; words: string } | null {
+  if (isBaseDay(row)) { const words = followWords(tasks, row.id); return words ? { words } : null; }
+  if (row.parent_id) return null;
+  const snap = snapFor(tasks, row, folderId, day);
+  return snap ? { own: withBase(row.own_values, snap.base), words: snap.words + ' · 따라가요' } : null;
+}
+
 /** A 기준 날 moved: "따라오는 할 일 3개도 같이 옮겼어요" (its open tasks set to it; null: none). */
 export function followWords(tasks: readonly (Row & { status?: string })[], id: string): string | null {
   const n = tasks.filter(t => !t.deleted_at && t.status === 'open' && t.id !== id && readBase(t.own_values)?.id === id).length;

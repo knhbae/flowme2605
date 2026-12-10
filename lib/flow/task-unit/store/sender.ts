@@ -5,11 +5,11 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import { snapGuardNow } from './link-rule';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
-import { rebuild, value } from './memory-store';
+import { reapplyPending, rebuild, value } from './memory-store';
 import { rowKey } from './idb';
 import type { TuRepeat } from '../model/stage3';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -234,7 +234,7 @@ export class Sender {
         }
         rebuild(s,rows,v.conflicts,this.p.now());
         // 끝이 있는 폴더 (store/snap-guard): a saved snap another device's change undid is taken off again.
-        if(s.meta.snapWatch?.length && snapGuardNow()?.snapsAfterRows(s,this.p.now()))this.requested=true;
+        if(s.meta.snapWatch?.length && snapGuardNow()?.snapsAfterRows(s,this.p.now(),{enqueue,reapplyPending}))this.requested=true;
         if(v.done)resolveQueuedRepeatBases(s,this.p.now());
         s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });

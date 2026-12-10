@@ -435,7 +435,7 @@ export function nextBatch(
       for (const cell of [...waiting.ops.map(op => op.opId), ...orderCells(waiting.ops, undone)]) waitingCells.add(cell);
       continue;
     }
-    const checked = guard ? guard.snapsBeforeSend(s, waiting) : waiting;
+    const checked = guard ? guard.snapsBeforeSend(s, waiting, keepOthers) : waiting;
     // fix1 P0-2: emptying a block someone else moved since does not go.
     const q = checked && settleBlockSide(s, checked);
     if (q !== waiting) settled = true;
