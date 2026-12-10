@@ -6,9 +6,9 @@
 - 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
 - 운영 DB: next15b SQL 10단계 적용. 지문 11개 일치, 백업 `flowme_backup_20261209.fn_defs`. 기록: scratch `db-backups/20261209-next15b-sql/APPLIED.md`.
 - 아직 확인 안 함: 큰 계정 백업 내려받기·복원(Vercel 본문 한도 4.5MB), 공식 Flow 목록(카탈로그 팩).
-- 다음 판 후보: next16 `48943485`(Codex 통합 PASS). 배포는 이제 PC 런처가 아니라 Vercel로 한다.
-- 다음 판: 기준 날 합치기 `claude/basedate-merge-20261210`(Codex FIX 5 → 일정 줄 세션이 고치는 중, next17 합침 포함). 일정 줄 DB 적용 + 기준 날 옮기기는 절차서 scratch `runbooks/event-line-db-apply.md` 9절, 운영 이정표 0개. P3(12/10 next18에서 정리): 날짜 테스트 시계 고정, 해 넘김 오류 = 청크 로드 실패(ChunkLoadError)로 재현 → 탭당 한 번 다시 열기, 알림이 시트 위로 비킴. 남은 것: 반복 제목 가장자리 터치가 [끝냄]으로 감(next17부터 있음, ca7c012c 재확인 중), 하위 시각은 시간표에서만 바꿈.
-- 기획: 바깥 연결 경험 기획 v1.1(planning `EXTERNAL-JOURNEY-v1.md`, Gemini 비평 반영, 정할 것 5개는 사용자가 보는 중). 시간표 '다른 날로 옮기기', 폴더/Flow 빈 곳 정리.
+- 다음 판 후보: 없음(12/10 next18 배포 뒤). 반복 제목 가장자리 고침 `ca7c012c`(Codex 터치 PASS)는 next18b로 배포 예정. 배포는 Vercel(git archive 사본 + `vercel deploy --prod`).
+- 다음 판: 기준 날 합치기 `claude/basedate-merge-20261210`(`a72a5b63` 코드 끝, Codex FIX 정리 완료, 운영 DB 미적용 = 사용자 고르기 Q4 대기). 일정 줄 DB 적용 + 기준 날 옮기기는 절차서 scratch `runbooks/event-line-db-apply.md` 9절, 운영 이정표 0개. P3(12/10 next18에서 정리): 날짜 테스트 시계 고정, 해 넘김 오류 = 청크 로드 실패(ChunkLoadError)로 재현 → 탭당 한 번 다시 열기, 알림이 시트 위로 비킴. 남은 것: 반복 제목 가장자리 터치가 [끝냄]으로 감(next17부터 있음, ca7c012c 재확인 중), 하위 시각은 시간표에서만 바꿈.
+- 기획: 바깥 연결 5개는 12/9 밤 "모두 추천대로" 확정, 1단계 일부(미리 보기 카드·.ics 계획 링크)는 `claude/ext-s1-og-ics-20261210`에 개발됨(고르기 Q2 뒤 합침). 끝이 있는 폴더 v1·부탁 링크 v1.1 시안은 사용자 고르기(Q1·Q5) 대기. 고르기 페이지 artifact Hs2W5rKF….
 ## 운영 기록 (아래 12/2 단락은 옛것, 12/7 이후 줄이 최신)
 
 - **12/10 오전 운영 = next18 34578bc5 on Vercel** (BUILD AU_9unQlvtl3QvSgKQ67E; Codex 9f7f8dd5 FIX 4 중 2건 설계대로·1건 기존(하위 시각)·1건 기존(반복 가장자리, 별도 고침 중), tsc 0·TU 0 실패·G-02 +201B; 청크 다시 열기 a6efbd3e 브라우저·쓰던 글 PASS, FIX 2(120초 타임아웃 반복)는 34578bc5에서 탭당 한 번으로 고치고 총괄 코드 검토; health 200·/alpha 200·라이브 HTML에 다시 열기 스크립트 확인). 롤백 = next17 dpl_GcjEtfBM….
