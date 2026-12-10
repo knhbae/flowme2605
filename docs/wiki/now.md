@@ -4,10 +4,10 @@
 
 - 운영: **Vercel `flowme-alpha`(hnd1) = next19 `3728938a`** (`claude/next19-20261210` = next18b ca7c012c + 기준 날 합치기 읽기 규칙 a72a5b63; 쓰기 스위치 BASEDATE_WRITE·EVENT_ROW_WRITE 둘 다 false). BUILD `7nnYTCzqifmwfYkvjKhBd`, 12/10 낮 KST, 배포 `dpl_5vySGgFfE8HUA4iwJcRKoAzZwFtP`. 되돌리기 = `vercel rollback https://flowme-alpha-9t81bm9fj-flowme.vercel.app --yes` → next18b(IGQpjeja…), 그다음 next18 `flowme-alpha-o35sm8asx`.
 - 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
-- 운영 DB: next15b SQL 10단계 적용. 지문 11개 일치, 백업 `flowme_backup_20261209.fn_defs`. 기록: scratch `db-backups/20261209-next15b-sql/APPLIED.md`.
+- 운영 DB: 12/10 13시대 일정 줄(20261210100000)과 기준 날 옮기기(20261210110000) 적용, 지문 확인(op_v1 a61ae0bd, apply_v1 6d470516, kind_op 48e995f7, event_valid 782d6b91), 행 변화 0(이정표 0줄). 쓰기 스위치는 아직 꺼짐. 기록: scratch `db-backups/20261210-event-line-basedate/APPLIED.md`. 그 전: next15b SQL 10단계(12/9, `db-backups/20261209-next15b-sql/APPLIED.md`).
 - 아직 확인 안 함: 큰 계정 백업 내려받기·복원(Vercel 본문 한도 4.5MB), 공식 Flow 목록(카탈로그 팩).
 - 다음 판 후보: 없음(12/10 낮 next19 배포 뒤). 배포는 Vercel(git archive 사본 + `vercel deploy --prod`), 배포 전 scratch `planning/20261117-talk/facts/check-facts.ps1 -Candidate <커밋>` PASS.
-- 기준 날 합치기 a72a5b63은 next19로 운영(읽기만). 운영 DB 변경은 12/10 사용자 "알아서 ㄱ"으로 총괄 판단. 일정 줄 DB 적용 + 기준 날 옮기기는 절차서 scratch `runbooks/event-line-db-apply.md` 9절, 운영 이정표 0개. P3(12/10 next18에서 정리): 날짜 테스트 시계 고정, 해 넘김 오류 = 청크 로드 실패(ChunkLoadError)로 재현 → 탭당 한 번 다시 열기, 알림이 시트 위로 비킴. 반복 제목 가장자리 터치는 next18b ca7c012c로 고침(운영). 남은 것: 하위 시각은 시간표에서만 바꿈. 다음: 일정 줄·기준 날 DB 적용(절차서 67-75줄) → 읽기 on 1주 뒤 스위치.
+- 기준 날 합치기 a72a5b63은 next19로 운영(읽기만). 운영 DB 변경은 12/10 사용자 "알아서 ㄱ"으로 총괄 판단. 일정 줄 DB 적용 + 기준 날 옮기기는 절차서 scratch `runbooks/event-line-db-apply.md` 9절, 운영 이정표 0개. P3(12/10 next18에서 정리): 날짜 테스트 시계 고정, 해 넘김 오류 = 청크 로드 실패(ChunkLoadError)로 재현 → 탭당 한 번 다시 열기, 알림이 시트 위로 비킴. 반복 제목 가장자리 터치는 next18b ca7c012c로 고침(운영). 남은 것: 하위 시각은 시간표에서만 바꿈. 일정 줄·기준 날 DB는 12/10 13시대 적용. 다음: 읽기 on 빌드 1주 운영 뒤 쓰기 스위치(절차서 7절·9-5).
 - 기획: 바깥 연결 5개는 12/9 밤 "모두 추천대로" 확정, 1단계 일부(미리 보기 카드·.ics 계획 링크)는 `claude/ext-s1-og-ics-20261210`에 개발됨(고르기 Q2 뒤 합침). 끝이 있는 폴더 v1·부탁 링크 v1.1 시안은 사용자 고르기(Q1·Q5) 대기. 고르기 페이지 artifact Hs2W5rKF….
 ## 운영 기록 (최신 3줄)
 
