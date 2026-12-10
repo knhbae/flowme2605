@@ -181,14 +181,17 @@ test('받는 화면: 로그인 없이 부탁 카드, 기본 날은 마감일, �
   assert.match(renderToStaticMarkup(<PublicV14Page flow={flow} today={TODAY} initialHash="" />), /data-v14-timeline/);
 });
 
-test('주소와 로그인 뒤 돌아오기: ?ask=1이 남고, 보낸 부탁 목록은 [했어요] 없이 보냄·꺼짐뿐', () => {
+test('주소와 로그인 뒤 돌아오기: ?ask=1이 남고, [했어요]는 스위치(ASK_DONE_WRITE) 뒤에서 꺼져 있다', () => {
   assert.equal(askPath('/f/flow-x'), '/f/flow-x?ask=1');
   assert.equal(publicReturnPlace('/f/flow-abc?ask=1#d=2026-12-12'), true);
   assert.equal(publicReturnPlace('/f/flow-abc?other=1'), false);
-  const code = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
-  const src = code('SentAsks.tsx') + code('../flow-public/AskReceive.tsx');
-  assert.doesNotMatch(src, /했어요 ✓|data-ask-done|>했어요<|'했어요'/);
+  // 누른 수 세기 (12/10): the box, the counts and the route exist but stay off until the DB is applied (ask-done.test.tsx).
   assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/flow/ask.ts'), 'utf8'), /export const ASK_DONE_WRITE = false;/);
+  const code = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8');
+  assert.match(code('SentAsks.tsx'), /doneOn = ASK_DONE_WRITE/);
+  assert.match(code('../flow-public/PublicV14Page.tsx'), /askDone = ASK_DONE_WRITE,/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/server/ask-done-handler.ts'), 'utf8'), /open=ASK_DONE_WRITE\)/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/server/flow-handler.ts'), 'utf8'), /askDoneOn=ASK_DONE_WRITE\)/);
 });
 
 test('공개 읽기 A (20261210130000): 부탁은 ask.until을 싣고, 지나면 없음; 부탁 아닌 판은 그대로; 앱은 ask 키를 받는다', () => {

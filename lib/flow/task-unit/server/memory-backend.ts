@@ -1,4 +1,6 @@
+import {createHash,randomBytes} from 'node:crypto';
 import {authoredImport,erasedSource} from './account-source';
+import {ASK_DONE_DAY_MAX,type AskDoneCount,type AskPressReply} from '../flow/ask-done';
 import {FlowError,askProjected,blankRows,fixedHeadRefusal,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
 import type {FlowOutcome} from '../flow/api';
 import { noteKey, occurrenceKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
@@ -394,6 +396,43 @@ export class TuMemoryBackend {
     const author=[...this.accounts.entries()].find(([,a])=>a.flowHeads?.some(h=>h.id===id))?.[0];
     if(!author||!this.publishedFlow(id))return null;
     return [...this.accounts.entries()].filter(([owner,a])=>owner!==author&&a.flowImports?.some(i=>i.flow_ref.flow?.flowId===id&&!i.flow_ref.undone)).length;
+  }
+  /** [했어요] presses (as flowme_private.tu_ask_done_v1, 20261210120000): per link, the time and the undo token's sha-256. */
+  private readonly askPresses=new Map<string,{at:string;hash:string}[]>();
+  /** As tu_ask_live_v1: the head is on, its current version is a published unlisted ask not past its last day. */
+  private askLive(id:string){
+    for(const a of this.accounts.values()){
+      const h=a.flowHeads?.find(h=>h.id===id&&!h.archived&&h.current_version_id);
+      const v=h&&a.flowVersions?.find(v=>v.flow_id===id&&v.id===h.current_version_id);
+      if(v)return v.ext?.visibility==='unlisted'&&(askProjected(v) as {ask?:unknown}|null)?.ask!==undefined;
+    }
+    return false;
+  }
+  /** As public.flowme_tu_ask_done_v1 for the local fixture route: 'done' adds one press and answers its undo token once;
+   *  'undo' removes the one press of that token. The day cap is kept; the request limits live in the database only. */
+  askPress(flowId:string,action:'done'|'undo',undo:string|null):AskPressReply{
+    if(!this.askLive(flowId))return {ok:false,reason:'not-found'};
+    const list=this.askPresses.get(flowId)??[];
+    const digest=(t:string)=>createHash('sha256').update(t,'utf8').digest('hex');
+    if(action==='undo'){
+      const kept=list.filter(p=>p.hash!==digest(undo??''));
+      this.askPresses.set(flowId,kept);
+      return {ok:true,undone:kept.length<list.length};
+    }
+    const now=new Date(this.now()).toISOString(),today=seoulDay(this.now());
+    if(list.filter(p=>seoulDay(Date.parse(p.at))===today).length>=ASK_DONE_DAY_MAX)return {ok:false,reason:'full'};
+    const token=randomBytes(32).toString('hex');
+    this.askPresses.set(flowId,[...list,{at:now,hash:digest(token)}]);
+    return {ok:true,undo:token,at:now};
+  }
+  /** As public.flowme_tu_ask_done_mine_v1: the owner's links that were pressed, how many and the last time. */
+  askDoneCounts(owner:string):Map<string,AskDoneCount>{
+    const out=new Map<string,AskDoneCount>();
+    for(const h of this.accounts.get(owner)?.flowHeads??[]){
+      const list=this.askPresses.get(h.id);
+      if(list?.length)out.set(h.id,{count:list.length,last:list.reduce((m,p)=>p.at>m?p.at:m,list[0].at)});
+    }
+    return out;
   }
   flowReceipt(owner:string,key:string){return this.accounts.get(owner)?.flowReceipts?.get(key)??null;}
   commitFlow(owner:string,p:Plan,id:string,hash:string,kind:string){

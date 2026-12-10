@@ -1,30 +1,35 @@
 'use client';
 import { useState } from 'react';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
-import { askCopyText, askDayLabel, askExpired, askOfFlow, askPath } from '../../../../lib/flow/task-unit/flow/ask';
+import { ASK_DONE_WRITE, askCopyText, askDayLabel, askExpired, askOfFlow, askPath } from '../../../../lib/flow/task-unit/flow/ask';
+import { ASK_DONE_COUNT_NOTE, askDoneLabel, type AskDoneCount } from '../../../../lib/flow/task-unit/flow/ask-done';
 import type { FlowPublicV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
 import { copyAskText } from './copy';
 import s from './ask.module.css';
 
 export type SentAskStatus = 'sent' | 'off';
-export type SentAsk = { flowId: string; title: string; due: string | null; name: string; memo: string; until: string; status: SentAskStatus; seq: number };
+export type SentAsk = { flowId: string; title: string; due: string | null; name: string; memo: string; until: string; status: SentAskStatus; seq: number;
+  /** [했어요] presses (누른 수 세기): how many and the last one; null when none (or the switch is off). */
+  done: AskDoneCount | null };
 
-/** The asks I sent (ASK-LINK 2절 5): links made with `ask`. 꺼짐: turned off, or past its last day; else 보냄 ([했어요] waits
- *  for ASK_DONE_WRITE). Newest first. */
+/** The asks I sent (ASK-LINK 2절 5): links made with `ask`. 꺼짐: turned off, or past its last day; else 보냄. With [했어요]
+ *  (ASK_DONE_WRITE) the list read carries the presses: "했어요 ✓ · 12/13" or "했어요 3명 · 12/14". Newest first. */
 export function sentAsks(flows: readonly OwnedFlow[] | undefined, today: string): SentAsk[] {
   const out: SentAsk[] = [];
   for (const f of flows ?? []) {
     if (!f.link || !f.ask || !f.published) continue;
     const ask = askOfFlow(f.published as unknown as FlowPublicV14);
     if (!ask) continue;
-    out.push({ flowId: f.id, title: ask.title, due: ask.due, name: ask.name, memo: ask.memo, until: f.ask.until, seq: f.seq,
+    out.push({ flowId: f.id, title: ask.title, due: ask.due, name: ask.name, memo: ask.memo, until: f.ask.until, seq: f.seq, done: f.ask.done ?? null,
       status: f.archived || askExpired(f.ask.until, today) ? 'off' : 'sent' });
   }
   return out.sort((a, b) => b.seq - a.seq);
 }
 
-export function SentAsksList({ flows, today, readOnly, onMake }: { flows: FlowAccess; today: string; readOnly: boolean; onMake?: () => void }) {
+export function SentAsksList({ flows, today, readOnly, onMake, doneOn = ASK_DONE_WRITE }: {
+  flows: FlowAccess; today: string; readOnly: boolean; onMake?: () => void; doneOn?: boolean;
+}) {
   const items = sentAsks(flows.state?.flows, today);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [say, setSay] = useState<string | null>(null);
@@ -58,11 +63,11 @@ export function SentAsksList({ flows, today, readOnly, onMake }: { flows: FlowAc
             <li key={item.flowId} className={s.sentItem} data-ask-sent-item={item.flowId} data-ask-status={item.status}>
               <div className={s.sentRow}>
                 <b>{item.title}</b>
-                <span className={item.status === 'off' ? s.badgeOff : s.badge}>{item.status === 'off' ? '꺼짐' : '보냄'}</span>
+                <span className={item.status === 'off' ? s.badgeOff : s.badge} data-ask-badge="">{item.status === 'off' ? '꺼짐' : (doneOn && askDoneLabel(item.done)) || '보냄'}</span>
               </div>
               <div className={s.sentMeta}>
                 {[item.due ? `${askDayLabel(item.due)}까지` : '마감 없음', item.name ? `${item.name} 이름으로` : '이름 없이',
-                  item.status === 'off' ? '' : `${askDayLabel(item.until)}까지 열려요`].filter(Boolean).join(' · ')}
+                  item.status === 'off' ? (doneOn && askDoneLabel(item.done)) || '' : `${askDayLabel(item.until)}까지 열려요`].filter(Boolean).join(' · ')}
               </div>
               {item.status === 'sent' && (
                 confirm === item.flowId ? (
@@ -82,6 +87,7 @@ export function SentAsksList({ flows, today, readOnly, onMake }: { flows: FlowAc
           ))}
         </ul>
       )}
+      {doneOn && items.length > 0 && <p className={s.fine} data-ask-done-note="">{ASK_DONE_COUNT_NOTE}</p>}
       {say && <p className={s.note} role="status">{say}</p>}
     </section>
   );

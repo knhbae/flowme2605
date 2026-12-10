@@ -23,3 +23,11 @@
 .offBrand { margin: 0; font-size: 14px; font-weight: 800; color: #0f766e; }
 .offTitle { margin: 0; font-size: 22px; font-weight: 800; }
 .offText { margin: 0; font-size: 15px; line-height: 23px; color: #55605c; }
+/* [했어요] 누른 수 세기 (ASK_DONE_WRITE) */
+.done { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; border-top: 1px solid var(--v4-line); }
+.doneBtn { min-height: 48px; padding: 0 20px; border: 1px solid var(--v4-flow-ink); border-radius: 12px; background: transparent; color: var(--v4-flow-ink); font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; align-self: flex-start; }
+.doneBtn:disabled, .textBtn:disabled { opacity: .5; cursor: default; }
+.doneRow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.doneOn { margin: 0; font-size: 15px; font-weight: 800; color: var(--v4-flow-ink); }
+.doneNote { margin: 0; font-size: 12px; line-height: 18px; color: var(--v4-ink3); }
+.doneSay { margin: 0; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }

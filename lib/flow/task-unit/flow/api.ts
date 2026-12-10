@@ -1,3 +1,4 @@
+import type {AskDoneCount} from './ask-done';
 import type {FlowDraft,FlowDraftV14,FlowPublic,PastChoice,TakeChoice} from './types';
 
 export type OwnedFlow={id:string;folderId:string;seq:number;archived:boolean;published:FlowPublic|null;
@@ -6,8 +7,9 @@ export type OwnedFlow={id:string;folderId:string;seq:number;archived:boolean;pub
    *  from. Its 판 is fixed (no new draft on it: 'link-fixed'); turning it off (flow.withdraw) is for good, a new link is a
    *  new Flow with a new address. */
   link?:true;
-  /** 부탁 링크: the link's last day (ext.ask.until, Seoul), for the 보낸 부탁 list. */
-  ask?:{until:string}};
+  /** 부탁 링크: the link's last day (ext.ask.until, Seoul), for the 보낸 부탁 list; done: its [했어요] presses (the list read
+   *  adds them while ASK_DONE_WRITE is on, flowme_tu_ask_done_mine_v1). */
+  ask?:{until:string;done?:AskDoneCount}};
 export type FlowItem={id:string;kind:'task'|'repeat';stepId:string;createdSeq:number;parentId?:string};
 export type FlowImport={id:string;folderId:string;flowId:string;versionId:string;anchor:string|null;pausedAt:string|null;
   pushChoice:'one'|'all'|null;seq:number;undone:boolean;canRepeat:boolean;flow:FlowPublic;items:FlowItem[];

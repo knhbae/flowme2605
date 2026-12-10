@@ -39,3 +39,4 @@
 .act:disabled { opacity: .5; cursor: default; }
 .danger { min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--a-red); color: #fff;
   font: inherit; font-size: .875rem; font-weight: 700; cursor: pointer; }
+.fine { margin: 0; font-size: .75rem; color: var(--a-ink3, var(--a-ink2)); }

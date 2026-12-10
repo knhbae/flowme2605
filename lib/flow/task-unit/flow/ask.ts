@@ -7,8 +7,9 @@ import type { FlowDraftV14, FlowPublicV14 } from './types';
  * switch are the Flow link's own. Only the words and the card differ.
  */
 
-/** [했어요] (ASK-LINK 3절 6, DB 20261210120000): stays off until that migration is applied in production. Off, the button is
- *  not shown and the sent list knows only '보냄' and '꺼짐'. */
+/** [했어요] 누른 수 세기 (ASK-LINK 3절 6 + 12/10 "숫자만 세기 추가", DB 20261210120000; ask-done.ts): stays off until that
+ *  migration is applied in production and FLOWME_ALPHA_ASK_CLIENT_KEY is set. Off, the button is not shown, the route
+ *  /api/alpha/ask-done is 404, and the sent list knows only '보냄' and '꺼짐'. */
 export const ASK_DONE_WRITE = false;
 
 /** The one 이정표 of an ask: the day to do it, picked by the person who gets it (`#d=`); the sender's 마감 is fixed (dueDate). */

@@ -50,7 +50,9 @@ import { ImportFolder } from './ImportFolder';
 import '../import/import-v14.css';
 import s from './public-v14.module.css';
 import { AskReceive, askStartDay } from './AskReceive';
-import { askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
+import { ASK_DONE_WRITE, askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
+import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
+import { useAskDone } from './ask-done-state';
 
 export type PublicV14Sheet = 'none' | 'import' | 'login' | 'elsewhere' | 'copy-fallback';
 
@@ -76,6 +78,9 @@ export type PublicV14PageProps = {
   initialHash?: string;
   /** 부탁 링크 (ASK-LINK v1.1 3절): the address had the ask mark (?ask=1) and the Flow has the ask's shape. */
   ask?: boolean;
+  /** [했어요] 누른 수 세기: on with ASK_DONE_WRITE (tests and the local harness may turn it on, and give their own press). */
+  askDone?: boolean;
+  pressAsk?: (flowId: string, action: AskPressAction, undo: string | null) => Promise<AskPressReply>;
 };
 
 function toPreviewFlow(raw: PublicV14Input): FlowPublicV14 {
@@ -239,6 +244,8 @@ export function PublicV14Page({
   userAgent,
   initialHash,
   ask = false,
+  askDone = ASK_DONE_WRITE,
+  pressAsk,
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
@@ -246,6 +253,8 @@ export function PublicV14Page({
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
   const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
   const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
+  // Only a published ask link counts presses (a draft preview has no link yet).
+  const askDoneView = useAskDone(previewFlow.flowId, askDone && !!askInfo && hasPublishedRecord, pressAsk);
 
   // Device-local milestone dates ONLY: never written to storage or sent to any server.
   const [anchorDates, setAnchorDates] = useState<Record<string, string | null>>(() => {
@@ -499,7 +508,7 @@ export function PublicV14Page({
         <main className={s.main}>
           {askInfo && rootKey ? (
             <AskReceive ask={askInfo} today={today} day={anchorDates[rootKey] ?? null} onDay={d => setMilestoneDate(rootKey, d)}
-              inApp={inApp !== null && !owner} onCopyAddress={() => void handleCopyAddress()} />
+              inApp={inApp !== null && !owner} onCopyAddress={() => void handleCopyAddress()} done={askDoneView} />
           ) : (<>
           <header className={s.hero}>
             <h1 className={s.title}>{view.draft.title}</h1>

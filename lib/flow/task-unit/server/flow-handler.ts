@@ -12,6 +12,8 @@ import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
 import {previewFromSettings} from '../compute/today-v4';
 import type {TuJsonObject} from '../model/types';
+import {ASK_DONE_WRITE} from '../flow/ask';
+import {readMineCounts,withAskDone} from './ask-done-handler';
 import {datesWriteOpen,flowCarriesV14,readTuReadGate,seriesReadOpen,seriesWriteOpen,tuReadLevel} from './read-gate';
 
 type Env=Record<string,string|undefined>;
@@ -71,7 +73,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
   repo.commitFlow(owner,p,request.requestId,digest,request.kind);
   return exportState(nextRows(s,p),p.outcome);
 }
-export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend){
+export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend,askDoneOn=ASK_DONE_WRITE){
   return async(request:Request)=>{
     if(env.FLOWME_ALPHA_TU!=='enabled')return notFound();
     // Draft-only mode: anything that is not a private draft request of a preview account answers as before (404).
@@ -96,7 +98,9 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
         if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();
-        return Response.json({ok:true,value:memoryFlow(repo,fixture[1],body,Date.now(),datesOpen,seriesOpen)},{headers});
+        const value=memoryFlow(repo,fixture[1],body,Date.now(),datesOpen,seriesOpen);
+        // 부탁 링크 [했어요]: the sent list reads how many pressed (as flowme_tu_ask_done_mine_v1), only with the switch on.
+        return Response.json({ok:true,value:askDoneOn&&body.kind==='list'?withAskDone(value,repo.askDoneCounts(fixture[1])):value},{headers});
       }
       if(!config)return failure('unavailable',503);
       const call=async(path:string,data?:object)=>{
@@ -121,7 +125,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
         source_flow:body.kind==='import.create'?body.flowId:null,source_version:body.kind==='import.create'?body.versionId:null});
       demand(data?.ok===true&&data.subject===user.id,data?.reason==='unauthenticated'?'unauthenticated':'unavailable');
       const s:Snapshot=data.snapshot;demand(s.state==='moved','not-enabled');
-      if(body.kind==='list')return Response.json({ok:true,value:exportState(s)},{headers});
+      if(body.kind==='list')return Response.json({ok:true,value:askDoneOn?withAskDone(exportState(s),await readMineCounts(call)):exportState(s)},{headers});
       demand(s.epoch===body.epoch,'epoch-mismatch');
       const digest=hash(body);
       if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}

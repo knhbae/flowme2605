@@ -2,6 +2,8 @@
 import { useState } from 'react';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { askDayLabel, type AskFields } from '../../../../lib/flow/task-unit/flow/ask';
+import { askDoneDay } from '../../../../lib/flow/task-unit/flow/ask-done';
+import type { AskDoneView } from './ask-done-state';
 import s from './ask-receive.module.css';
 
 /** The day an ask starts on for the person who got it: its 마감, or today when the 마감 is gone or there is none. */
@@ -21,10 +23,12 @@ const LINK_SPLIT = /(https?:\/\/[^\s<>"')\]]+)/g;
 /**
  * 부탁 받는 화면 (ASK-LINK v1.1 3절): no sign-in. The in-app browser note open at the top, the ask card, 언제 할지 고르기
  * (the 마감 by default; the pick lives in '#d=' only), then the page's own bottom buttons ([내 캘린더에 넣기] first).
- * [했어요] waits for ASK_DONE_WRITE.
+ * [했어요] (누른 수 세기) shows only with `done` (ASK_DONE_WRITE): this browser presses once, the sender sees a count, and
+ * [되돌리기] takes back this browser's one press.
  */
-export function AskReceive({ ask, today, day, onDay, inApp, onCopyAddress }: {
+export function AskReceive({ ask, today, day, onDay, inApp, onCopyAddress, done }: {
   ask: AskFields; today: string; day: string | null; onDay: (day: string) => void; inApp: boolean; onCopyAddress: () => void;
+  done?: AskDoneView | null;
 }) {
   const [picking, setPicking] = useState(false);
   const tomorrow = addDays(today, 1);
@@ -74,6 +78,22 @@ export function AskReceive({ ask, today, day, onDay, inApp, onCopyAddress }: {
           </a>
         )}
       </section>
+      {done && (
+        <section className={s.done} aria-label="했어요" data-ask-done-box="">
+          {done.mark ? (
+            <div className={s.doneRow}>
+              <p className={s.doneOn} data-ask-done-on="">했어요 ✓ · {askDoneDay(done.mark.at)}에 눌렀어요</p>
+              <button type="button" className={s.textBtn} disabled={done.busy} data-ask-undo="" onClick={done.undo}>되돌리기</button>
+            </div>
+          ) : (
+            <>
+              <button type="button" className={s.doneBtn} disabled={done.busy} data-ask-done="" onClick={done.press}>했어요</button>
+              <p className={s.doneNote}>다 했으면 눌러 주세요. 보낸 사람에게는 누른 수만 가고, 이름은 가지 않아요.</p>
+            </>
+          )}
+          {done.message && <p className={s.doneSay} role="status" data-ask-done-say="">{done.message}</p>}
+        </section>
+      )}
     </div>
   );
 }
