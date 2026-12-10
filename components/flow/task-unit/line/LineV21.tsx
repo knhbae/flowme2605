@@ -42,6 +42,9 @@ import { chunk, ChunkPart } from '../chunk-part';
 // G-02 (12/8 fix 1): the question for more than 10 lines is not in the first screen's code. fix2 (Codex closure P1): it is
 // asked for when a write line opens, and when it still cannot come the line says so with [다시] (chunk-part's one rule).
 const pasteAsk = chunk(() => import('./PasteAsk'));
+// 부탁 링크 주 입구 (ASK-LINK v1.1 2절 1, Codex 2차 FIX 3): an ask pasted into an empty line offers the ask draft; same rule.
+const askOffer = chunk(() => import('../ask/AskPasteOffer'));
+import { useFlows } from '../flows/FlowContext';
 import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
@@ -276,10 +279,19 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): several lines pasted here are one task each (a memo line pastes as before); up to
   // 10 go in at once with '… N개를 넣었어요 · 되돌리기', more wait for '할 일 N개를 넣을까요?'.
   const [ask, setAsk] = useState<{ list: PasteList; put: Parameters<ListPaste>[1]; done: ReturnType<typeof pasteNotice> } | null>(null);
+  const [offer, setOffer] = useState<{ text: string; put: Parameters<ListPaste>[1] } | null>(null);
+  const flows = useFlows();
   const takeList = useRef<ListPaste>(() => false);
   takeList.current = (list, put) => {
     const kind = currentKind();
     if (kind.k === 'memo') return false;
+    // 부탁 링크: one line that reads like an ask, on an empty top-level line where links can be made, asks first
+    // ("붙여 넣은 글을 할 일로 만들까요?"); anywhere else it pastes as before.
+    if (list.ask) {
+      if (kind.k !== 'task' || !flows?.links || field.current?.value) return false;
+      setOffer({ text: list.line, put });
+      return true;
+    }
     if (list.items.length < 2) { if (list.items.length) put(list.items[0]); return true; }
     const done = pasteNotice(store, id, pasteWords(kind.k === 'sub', slotNow().folder));
     if (pasteAsks(list)) setAsk({ list, put, done });
@@ -288,7 +300,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   };
   useEffect(() => (store.readOnly ? undefined : onListPaste(id, (list, put) => takeList.current(list, put))), [store, id]);
   // fix2: the question's part comes while the line opens, before a paste can need it (offline later: it is already here).
-  useEffect(() => { if (!store.readOnly) pasteAsk.preload(); }, [store]);
+  useEffect(() => { if (!store.readOnly) { pasteAsk.preload(); if (flows?.links) askOffer.preload(); } }, [store, flows?.links]);
   /** The answer: the line takes focus again (its edit begins anew) and the lines go where the paste was. */
   function answer(text: string, notice: boolean) {
     const now = ask, el = field.current;
@@ -298,8 +310,18 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (!now.put(text, notice ? now.done : undefined)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
   }
   // A question that cannot load keeps the paste (nothing goes in, the line keeps its text) and says so in the line's place.
+  /** [그대로 붙여 넣기], or the ask draft left without a task: the words go where the paste was, as before. */
+  function pasteOffer() {
+    const now = offer, el = field.current;
+    setOffer(null);
+    if (!now || !el) return;
+    el.focus({ preventScroll: true });
+    if (!now.put(now.text)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
+  }
   const asking = ask ? <ChunkPart chunk={pasteAsk} render={({ PasteAsk }) => <PasteAsk list={ask.list} close={() => setAsk(null)}
-    many={() => answer(ask.list.items.join('\n'), true)} one={() => answer(ask.list.line, false)} />} /> : null;
+    many={() => answer(ask.list.items.join('\n'), true)} one={() => answer(ask.list.line, false)} />} />
+    : offer && flows ? <ChunkPart chunk={askOffer} render={({ AskPasteOffer }) => <AskPasteOffer text={offer.text} store={store} flows={flows}
+      today={localToday()} paste={pasteOffer} close={() => setOffer(null)} />} /> : null;
 
   handle.current = {
     nextKind() { const k = currentKind(); return k.k === 'memo' ? { k: 'memo', parent: k.parent } : undefined; },

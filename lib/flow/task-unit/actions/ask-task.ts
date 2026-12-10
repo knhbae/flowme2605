@@ -5,7 +5,7 @@ import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuTask } from '../model/types';
 import { checkCommand } from './commands';
 import { writeTitle } from './mobile-timetable-commands';
-import { ASK_MEMO_MAX, type AskFields } from '../flow/ask';
+import { askMemo, type AskFields } from '../flow/ask';
 
 /**
  * 부탁 링크 (ASK-LINK 2절 4): the ask stays in my own list as a task, and the link is sent from it (link.create's sourceId).
@@ -15,7 +15,7 @@ export function askTaskOps(tasks: readonly TuTask[], deviceId: string, f: Pick<A
   const title = writeTitle(f.title);
   if (!title) return null;
   const due = f.due && isTuDate(f.due) ? f.due : null;
-  const memo = f.memo.replace(/\s+/g, ' ').trim().slice(0, ASK_MEMO_MAX);
+  const memo = askMemo(f.memo);
   const peers = tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === null && t.do_unit === 'none').sort(compareOrder);
   const sort_key = keyBetween(peers.at(-1)?.sort_key ?? null, null, deviceId.slice(-2));
   if (!sort_key) throw new RangeError('그 자리에 줄을 더 넣을 수 없습니다.');

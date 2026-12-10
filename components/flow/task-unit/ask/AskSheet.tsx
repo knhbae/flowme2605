@@ -2,7 +2,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { readIncoming } from '../../../../lib/flow/task-unit/flow/incoming';
 import {
-  ASK_MEMO_HINT, ASK_MEMO_MAX, ASK_NAME_MAX, ASK_TITLE_MAX, askCopyText, askDayLabel, askDraft, askPath, type AskFields,
+  ASK_MEMO_HINT, ASK_NAME_MAX, ASK_TITLE_MAX, askCopyText, askDayLabel, askDraft, askMemo, askPath, type AskFields,
 } from '../../../../lib/flow/task-unit/flow/ask';
 import { askTaskOps } from '../../../../lib/flow/task-unit/actions/ask-task';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -16,8 +16,10 @@ import s from './ask.module.css';
  * place), every field can be changed, 보낼 이름 starts on with the display name, and the words that will be copied show
  * before the link is made. [링크 만들기] keeps the ask as a task in my list and sends that task as a one-step link.
  */
-export function AskSheet({ store, flows, today, onClose, initialText = '' }: {
+export function AskSheet({ store, flows, today, onClose, initialText = '', onMade }: {
   store: TuStore; flows: FlowAccess; today: string; onClose: () => void; initialText?: string;
+  /** The ask went into my list as a task (even if its link then failed): the 할 일 칸 paste offer then leaves its line empty. */
+  onMade?: () => void;
 }) {
   const displayName = useMemo(() => {
     try { return (store.getSettings?.().displayName ?? '').trim(); } catch { return ''; }
@@ -59,6 +61,7 @@ export function AskSheet({ store, flows, today, onClose, initialText = '' }: {
         if (!task) { setError('할 일 이름을 적어 주세요.'); return; }
         await store.commitOps(task.ops);
         madeTask.current = task.id;
+        onMade?.();
       }
       const reply = await flows.links.create(madeTask.current, askDraft(fields), true);
       if (!reply.ok) { setError(reply.message); return; }
@@ -117,7 +120,7 @@ export function AskSheet({ store, flows, today, onClose, initialText = '' }: {
         </div>
         <label className={s.field}>
           <span>메모 (선택)</span>
-          <textarea rows={2} value={memo} maxLength={ASK_MEMO_MAX} data-ask-memo="" onChange={e => setMemo(e.target.value)} />
+          <textarea rows={2} value={memo} data-ask-memo="" onChange={e => setMemo(askMemo(e.target.value, true))} />
           <small className={s.hint}>{ASK_MEMO_HINT}</small>
         </label>
         <div className={s.field}>

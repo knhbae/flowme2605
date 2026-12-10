@@ -29,7 +29,7 @@ export type IncomingDraft = {
   original: string;
 };
 
-/** 메모 (ASK-LINK 5절): 100 characters at most. */
+/** 메모 (ASK-LINK 5절): 100 characters of words at most; links come whole on top (Codex 2차 FIX 2, ask.ts askMemo). */
 export const INCOMING_MEMO_MAX = 100;
 export const INCOMING_TITLE_MAX = 80;
 
@@ -129,12 +129,11 @@ export function readIncoming(input: Incoming, today: string): IncomingDraft {
   const read = readTaskLine(first, today);
   // Words first, then the links whole: when it runs long the words are shortened, never a link.
   const linkPart = links.join(' ');
-  const room = INCOMING_MEMO_MAX - (linkPart ? linkPart.length + 2 : 0);
   const words = [...read.memo, ...lines.slice(lines[0] ? 1 : 0, 4)].join(', ');
-  const memo = [room > 1 ? clip(words, room) : '', linkPart].filter(Boolean).join(', ');
+  const memo = [clip(words, INCOMING_MEMO_MAX), linkPart].filter(Boolean).join(', ');
   return {
     pick,
-    task: { title: read.title || clip(taskTitle(title), INCOMING_TITLE_MAX), due: read.due, memo: linkPart.length > INCOMING_MEMO_MAX ? linkPart : memo },
+    task: { title: read.title || clip(taskTitle(title), INCOMING_TITLE_MAX), due: read.due, memo },
     plan,
     links,
     original,

@@ -46,11 +46,17 @@ test('목록처럼 보이면 Flow가 기본이고, 읽은 계획이 같이 온�
   assert.equal(read('장보기\n우유, 계란').pick, 'task');
 });
 
-test('메모는 100자까지이고, 링크는 자르지 않는다', () => {
+test('메모는 링크를 뺀 글이 100자까지이고, 링크는 자르지 않는다 (Codex 2차 FIX 2)', () => {
   const long = '가'.repeat(150);
   const d = read('토요일까지 장보기 (' + long.slice(0, 90) + ')\n' + long + ' https://shop.example/p/9');
-  assert.ok(d.task.memo.length <= INCOMING_MEMO_MAX, String(d.task.memo.length));
+  assert.ok(d.task.memo.replace(/, https:\/\/\S+$/, '').length <= INCOMING_MEMO_MAX, String(d.task.memo.length));
   assert.ok(d.task.memo.endsWith('https://shop.example/p/9'));
+  // A 150-character link stays whole.
+  const url = 'https://shop.example/' + 'p'.repeat(129);
+  assert.equal(url.length, 150);
+  const e = read('토요일까지 장보기 ' + url);
+  assert.ok(e.task.memo.includes(url), e.task.memo);
+  assert.ok(e.links.includes(url));
 });
 
 test('공유로 들어온 {title, text, url}(parseSharePayload 모양)을 그대로 받는다: from 없이도, 있을 때와 같게', () => {

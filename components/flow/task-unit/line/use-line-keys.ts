@@ -2,7 +2,7 @@ import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEv
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { clipTuText, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
-import { pasteList, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-list';
+import { askPaste, pasteList, type PasteList } from '../../../../lib/flow/task-unit/actions/paste-list';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { fitText } from './auto-height';
 import { cleanInput } from './split-merge';
@@ -250,7 +250,8 @@ export function createLineInput(options: () => Options) {
       pendingBreak = false;
       const el = event.currentTarget;
       const raw = event.clipboardData.getData('text/plain');
-      const take = listPastes.get(id), list = take ? pasteList(raw) : null;
+      // A single line that reads like an ask goes to the taker too (ASK-LINK v1.1, Codex 2차 FIX 3); it may let it paste as before.
+      const take = listPastes.get(id), list = take ? pasteList(raw) ?? askPaste(raw) : null;
       if (take && list) {
         const at = { value: el.value, start: el.selectionStart, end: el.selectionEnd };
         const put = (text: string, done?: (ops: readonly TuOp[], before: string) => void) => {
