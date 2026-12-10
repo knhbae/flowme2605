@@ -14,6 +14,21 @@ import { resolveCanonicalFlowAlias } from '@/lib/flow/canonical-flow-registry';
 import { isP35Q3CopyEnabled } from '@/lib/flow/p35-round2-flags';
 import { notFound, redirect } from 'next/navigation';
 import type { Metadata } from 'next';
+import { cache } from 'react';
+import type { FlowPublic, FlowPublicV14 } from '@/lib/flow/task-unit/flow/types';
+
+// 바깥 연결 1단계 (STAGE1-v1 5절): the link preview and the page share one approved public read per request, so the
+// per-Flow preview adds no second RPC. Only the approved reader's fixed request goes through the cache; the local
+// fixture keeps its own request.
+const readApprovedPublic = cache(async (flowId: string, version: string | undefined) => {
+  const { readPublishedFlow } = await import('@/lib/flow/task-unit/server/flow-public');
+  return readPublishedFlow(flowId, new Request('https://public.invalid/f/' + flowId), version);
+});
+async function sharedPublicRead(flowId: string, request: Request, version?: string): Promise<FlowPublic | FlowPublicV14 | null> {
+  if (request.url === 'https://public.invalid/f/' + flowId) return readApprovedPublic(flowId, version);
+  const { readPublishedFlow } = await import('@/lib/flow/task-unit/server/flow-public');
+  return readPublishedFlow(flowId, request, version);
+}
 
 type PublicFlowSearchParams = Record<string, string | string[] | undefined>;
 
@@ -58,7 +73,10 @@ export async function generateMetadata({
   if (!bundle) {
     if(process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'){
       const {approvedPublicRoute,publicFlowId}=await import('@/components/flow/task-unit/flow-public/route');
-      if(publicFlowId.test(decodedSlug)&&approvedPublicRoute(process.env))return {title:'공개 Flow · FlowMe',robots:NON_INDEXABLE_ROUTE_ROBOTS,referrer:'no-referrer'};
+      if(publicFlowId.test(decodedSlug)&&approvedPublicRoute(process.env)){
+        const {publicFlowMetadata}=await import('@/components/flow/task-unit/flow-public/og-metadata');
+        return publicFlowMetadata(decodedSlug,searchParams?await searchParams:{},process.env,sharedPublicRead);
+      }
     }
     return {
       title: q3CopyEnabled ? '계획을 찾을 수 없습니다 | FlowMe' : 'Flow를 찾을 수 없습니다 | FlowMe',
@@ -84,8 +102,8 @@ export default async function P({ params, searchParams }: { params: Promise<{ sl
     if(decodedSlug.startsWith('flow-')&&process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled') {
       const {canonicalPublic}=await import('@/components/flow/task-unit/flow-public/canonical');
       const {headers}=await import('next/headers');
-      const {readFlowImporters,readPublishedFlow}=await import('@/lib/flow/task-unit/server/flow-public');
-      const query=await searchParams,resolved=await canonicalPublic(decodedSlug,query,process.env,headers,readPublishedFlow);
+      const {readFlowImporters}=await import('@/lib/flow/task-unit/server/flow-public');
+      const query=await searchParams,resolved=await canonicalPublic(decodedSlug,query,process.env,headers,sharedPublicRead);
       if(resolved?.kind==='redirect')redirect(resolved.path);
       if(resolved?.kind==='page'){
         const {PublicFlowPage}=await import('@/components/flow/task-unit/flow-public/PublicFlowPage');
