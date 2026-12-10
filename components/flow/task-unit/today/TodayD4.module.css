@@ -18,6 +18,10 @@
 /* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
    pressed and covers nothing in the sheet (Codex 12/1 FIX 2). */
 :global(body:has([data-v4-tt-wrow])) .snack { z-index: 32; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
+/* P3 (12/10): a notice never covers a sheet's buttons. While a sheet or dialog is open (every one says aria-modal="true")
+   the notice moves to the top of the screen; its layer stays 18 (c001d22f), so a sheet above it hides it under its scrim
+   and a lower one (폴더 지우기, 설정: z-index 15) keeps its buttons free. FinishBar .bar does the same. */
+:global(body:has([aria-modal="true"])) .snack { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 @keyframes d4bar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .snackBar { animation: none; opacity: .5; } }
 

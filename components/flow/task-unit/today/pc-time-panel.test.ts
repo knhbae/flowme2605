@@ -248,7 +248,9 @@ test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on p
   assert.ok(renderLine(tasks[2], false).includes('>20:00</button>'));
 });
 
-test('gate & non-preview render unchanged: PcTimePanel is behind v4Part lazy helper and non-preview TuToday stays clean', () => {
+test('gate & non-preview render unchanged: PcTimePanel is behind v4Part lazy helper and non-preview TuToday stays clean', (t) => {
+  // The rows are dated TODAY (11/25) and TuToday reads the clock: pin it, so the 09:00 row is still today after 12/10.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(TODAY + 'T12:00:00+09:00') });
   const tuTodaySrc = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
   assert.ok(tuTodaySrc.includes("PcTimePanel = v4Part('PcTimePanel')"), 'PcTimePanel must load lazily via v4Part');
   assert.ok(!tuTodaySrc.includes("from './PcTimePanel'"), 'TuToday must not eagerly import PcTimePanel');
