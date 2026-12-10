@@ -91,3 +91,75 @@ self.addEventListener('notificationclick', event => {
     return self.clients.openWindow(url);
   })());
 });
+
+// Android Web Share Target (behind flag: manifest does not declare share_target yet).
+// Handles only same-origin POST /alpha/share; every other request falls through untouched.
+const SHARE_DB = 'flowme-share', SHARE_STORE = 'inbox', SHARE_KEY = 'latest';
+function shareUrl(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  if (!s || s.length > 2000 || /[\s\u0000-\u001f\u007f]/.test(s)) return null;
+  try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:' ? s : null; } catch { return null; }
+}
+function trimShareUrl(raw) {
+  let s = raw;
+  while (s.length > 0 && /[.,;:!?'"\]}>]$/.test(s)) s = s.slice(0, -1);
+  while (s.endsWith(')') && (s.match(/\(/g) || []).length < (s.match(/\)/g) || []).length) s = s.slice(0, -1);
+  return s;
+}
+function normalizeShare(rawTitle, rawText, rawUrl) {
+  const title = (typeof rawTitle === 'string' ? rawTitle : '').replace(/\r\n?/g, '\n').trim().slice(0, 200);
+  let text = (typeof rawText === 'string' ? rawText : '').replace(/\r\n?/g, '\n').trim();
+  const urlIn = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  let url = shareUrl(urlIn);
+  if (!urlIn && text) {
+    const hits = [];
+    for (const m of text.matchAll(/https?:\/\/[^\s<>]+/gi)) {
+      const candidate = trimShareUrl(m[0]);
+      hits.push({ candidate, start: m.index, end: m.index + candidate.length, rawEnd: m.index + m[0].length });
+    }
+    const target = hits.length === 1 ? hits[0] : (hits.length > 1 && hits[hits.length - 1].rawEnd === text.length ? hits[hits.length - 1] : null);
+    const extracted = target ? shareUrl(target.candidate) : null;
+    if (target && extracted) {
+      url = extracted;
+      const before = text.slice(0, target.start), after = text.slice(target.end);
+      if (!after) text = before.trimEnd();
+      else if (!before) text = after.trimStart();
+      else if (/(?:^|\n)[ \t]*$/.test(before) && /^[ \t]*\n/.test(after)) text = (before.replace(/[ \t]+$/, '') + after.replace(/^[ \t]*\n/, '')).trim();
+      else if (/[^\s][ \t]+$/.test(before) && /^[ \t]+[^\s]/.test(after)) text = (before.replace(/[ \t]+$/, '') + ' ' + after.replace(/^[ \t]+/, '')).trim();
+      else text = (before.replace(/[ \t]+$/, '') + after.replace(/^[ \t]+/, '')).trim();
+    }
+  }
+  return { title, text: text.slice(0, 8000), url };
+}
+function saveShareInbox(record) {
+  if (typeof indexedDB === 'undefined') return Promise.resolve();
+  return new Promise(resolve => {
+    try {
+      const req = indexedDB.open(SHARE_DB, 1);
+      req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(SHARE_STORE)) req.result.createObjectStore(SHARE_STORE); };
+      req.onerror = () => resolve();
+      req.onsuccess = () => {
+        const db = req.result;
+        try {
+          const tx = db.transaction(SHARE_STORE, 'readwrite');
+          tx.objectStore(SHARE_STORE).put(record, SHARE_KEY);
+          tx.oncomplete = tx.onerror = tx.onabort = () => { db.close(); resolve(); };
+        } catch { db.close(); resolve(); }
+      };
+    } catch { resolve(); }
+  });
+}
+self.addEventListener('fetch', event => {
+  if (event.request.method !== 'POST') return;
+  let reqUrl;
+  try { reqUrl = new URL(event.request.url); } catch { return; }
+  if (reqUrl.origin !== self.location.origin || reqUrl.pathname !== '/alpha/share') return;
+  event.respondWith((async () => {
+    try {
+      const fd = await event.request.formData();
+      const get = k => { const v = fd.get(k); return typeof v === 'string' ? v : ''; };
+      await saveShareInbox({ ...normalizeShare(get('title'), get('text'), get('url')), savedAt: Date.now() });
+    } catch { /* keep redirect even if body or storage fails */ }
+    return Response.redirect('/alpha?from=share', 303);
+  })());
+});
