@@ -27,7 +27,7 @@ import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
 import { enqueue, freshOps, holdRejected, splitBlockSide, takesBackOf } from './outbox';
-import { freshRetryOps } from './held-retry';
+import { retryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
@@ -375,6 +375,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       await write('local',s=>{
         checkedCommand=null;trackedId='';
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
+        // What the link rule added, for a later 다시 시도 (store/snap-guard retryWithRule works it out again).
+        if(linked.length)s.meta.ruleOps=[...(s.meta.ruleOps??[]),...linked.map(op=>op.opId)].slice(-5000);
         // If that first transaction aborted, restore its create as part of this structural change.
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
           !ops.some(op=>op.id===journalCreate.id && op.kind==='task.put');
@@ -626,6 +628,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     },
     async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
+      // A held command on a link is worked out again with the link kit (held-retry retryOps), so it comes first.
+      await preloadLinkRule(memory.getTasks());
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
         if(!heldRetryable(old))throw new Error('series-held');
@@ -640,7 +644,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           s.outbox.set(q.key,{...q,originalRetry:true,...(old.trackReceipt?{trackReceipt:true,undoContext:old.undoContext}:{})});
           return;
         }
-        const ops=freshRetryOps(s,activeHeldOps(old),now());
+        const ops=retryOps(s,activeHeldOps(old),now());
         applyLocal(s,ops,now(),!old.undoContext && ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'));
         const q=enqueue(s,ops,now(),false);
         if(old.trackReceipt)s.outbox.set(q.key,{...q,trackReceipt:true,undoContext:old.undoContext});

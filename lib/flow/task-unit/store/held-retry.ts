@@ -10,6 +10,15 @@ import type { TuDayRecord, TuTask } from '../model/types';
 import type { Snapshot } from './idb';
 import { value } from './memory-store';
 import { freshOps } from './outbox';
+import { snapGuardNow } from './link-rule';
+
+/**
+ * The fresh retry of a held command. With the link kit loaded, what the link rule added and what a snap assumed are worked
+ * out again from the server's copy (store/snap-guard retryWithRule: a date picked by hand is never written over); without
+ * it, the rule's ops of the first try are left out (nothing is moved by an old count).
+ */
+export const retryOps = (s: Snapshot, ops: readonly TuOp[], now: number): TuOp[] =>
+  snapGuardNow()?.retryWithRule(s, ops, now, freshRetryOps) ?? freshRetryOps(s, ops.filter(op => !s.meta.ruleOps?.includes(op.opId)), now);
 
 /** The fresh retry: new opIds, bases and values as the device holds them now (the earlier 다시 시도 rule). */
 export function freshRetryOps(s: Snapshot, ops: readonly TuOp[], now: number): TuOp[] {

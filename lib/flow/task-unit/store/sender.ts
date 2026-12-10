@@ -3,7 +3,7 @@ import { recoverFolderCommands } from './folder-recovery';
 import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
-import { freshRetryOps } from './held-retry';
+import { retryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import { preloadLinkRule, snapGuardNow } from './link-rule';
@@ -61,7 +61,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     // It keeps its place in the queue (same key): what was queued after it still goes after it (Codex 11/30 r2).
     if(q.originalRetry && failed?.result==='rejected'){
       const {originalRetry:_retry,batchId:_batch,...rest}=q;
-      s.outbox.set(q.key,{...rest,cmdId:newCmdId(),ops:freshRetryOps(s,q.ops,now)});
+      s.outbox.set(q.key,{...rest,cmdId:newCmdId(),ops:retryOps(s,q.ops,now)});
       continue;
     }
     if(q.trackReceipt){
