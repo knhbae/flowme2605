@@ -279,17 +279,17 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): several lines pasted here are one task each (a memo line pastes as before); up to
   // 10 go in at once with '… N개를 넣었어요 · 되돌리기', more wait for '할 일 N개를 넣을까요?'.
   const [ask, setAsk] = useState<{ list: PasteList; put: Parameters<ListPaste>[1]; done: ReturnType<typeof pasteNotice> } | null>(null);
-  const [offer, setOffer] = useState<{ text: string; put: Parameters<ListPaste>[1] } | null>(null);
+  const [offer, setOffer] = useState<{ text: string } | null>(null);
   const flows = useFlows();
   const takeList = useRef<ListPaste>(() => false);
   takeList.current = (list, put) => {
     const kind = currentKind();
     if (kind.k === 'memo') return false;
-    // 부탁 링크: one line that reads like an ask, on an empty top-level line where links can be made, asks first
-    // ("붙여 넣은 글을 할 일로 만들까요?"); anywhere else it pastes as before.
+    // 부탁 링크 (Codex 3차 FIX): one line that reads like an ask goes into the line first, always; on an empty top-level line
+    // where links can be made a small strip ("부탁 글 같아요 · [부탁 초안으로]") shows under it without taking the focus.
     if (list.ask) {
       if (kind.k !== 'task' || !flows?.links || field.current?.value) return false;
-      setOffer({ text: list.line, put });
+      if (put(list.line)) setOffer({ text: list.line });
       return true;
     }
     if (list.items.length < 2) { if (list.items.length) put(list.items[0]); return true; }
@@ -311,18 +311,16 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (!now.put(text, notice ? now.done : undefined)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
   }
   // A question that cannot load keeps the paste (nothing goes in, the line keeps its text) and says so in the line's place.
-  /** [그대로 붙여 넣기], or the ask draft left without a task: the words go where the paste was, as before. */
-  function pasteOffer() {
-    const now = offer, el = field.current;
-    setOffer(null);
-    if (!now || !el) return;
-    el.focus({ preventScroll: true });
-    if (!now.put(now.text)) snack({ text: '줄이 그사이 바뀌어서 넣지 않았어요. 다시 붙여 넣어 주세요.' });
-  }
   const asking = ask ? <ChunkPart chunk={pasteAsk} render={({ PasteAsk }) => <PasteAsk list={ask.list} close={() => setAsk(null)}
     many={() => answer(ask.list.items.join('\n'), true)} one={() => answer(ask.list.line, false)} />} />
-    : offer && flows ? <ChunkPart chunk={askOffer} render={({ AskPasteOffer }) => <AskPasteOffer text={offer.text} store={store} flows={flows}
-      today={localToday()} paste={pasteOffer} close={() => setOffer(null)} />} /> : null;
+    : offer && flows ? <ChunkPart chunk={askOffer} render={({ AskPasteStrip, openAskPasteSheet }) => <AskPasteStrip text={offer.text}
+      today={localToday()} close={() => setOffer(null)} open={() => {
+        // The line ends first (its words are saved as this line's task), then the ② screen turns that task into the ask.
+        const text = offer.text;
+        setOffer(null);
+        field.current?.blur();
+        openAskPasteSheet({ text, store, flows, today: localToday(), intoTask: id });
+      }} />} /> : null;
 
   handle.current = {
     nextKind() { const k = currentKind(); return k.k === 'memo' ? { k: 'memo', parent: k.parent } : undefined; },
@@ -420,6 +418,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       return true;
     },
     afterEnd() {
+      setOffer(null);
       const kind = pendingKind(), made = madeFolder.current;
       madeFolder.current = null;
       // The folder made for this line goes again when no task is in it as the line ends (even when the line left it and

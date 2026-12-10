@@ -1,47 +1,44 @@
 'use client';
-// 부탁 링크 주 입구 (ASK-LINK v1.1 2절 1, Codex 2차 FIX 3): a line that reads like an ask, pasted into an empty 할 일 칸, asks
-// "붙여 넣은 글을 할 일로 만들까요?". [할 일로 만들기] opens the same ② screen as the 부탁 시트 (AskSheet, the one draft reading
-// readIncoming); [그대로 붙여 넣기] pastes it as before. Leaving the ② screen without a link puts the words in the line, so
-// nothing pasted is lost. LineV21 loads this on its first use (G-02: not in the first screen's code).
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+// 부탁 링크 주 입구 (ASK-LINK v1.1 2절 1; Codex 2차 FIX 3, 3차 FIX): a line that reads like an ask, pasted into an empty 할 일 칸,
+// goes into the line first, as any paste does. Below it a small strip says "부탁 글 같아요" and never takes the focus (the
+// line keeps being written). Only [부탁 초안으로] opens the ② screen (AskSheet, the one draft reading readIncoming); the line
+// closes with the words saved as its task, and [링크 만들기] turns that same task into the ask. The ② screen lives in its
+// own root, so the line closing never takes it away. LineV21 loads this on its first use (G-02: not in the first screen).
+import { createRoot } from 'react-dom/client';
 import { readIncoming } from '../../../../lib/flow/task-unit/flow/incoming';
 import { askDayLabel } from '../../../../lib/flow/task-unit/flow/ask';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { FlowAccess } from '../flows/FlowContext';
-import { SheetHead, SheetSection } from '../today/SheetShell';
 import { AskSheet } from './AskSheet';
-import styles from '../today/TuToday.module.css';
-import p from '../line/PasteAsk.module.css';
+import s from './ask.module.css';
 
-export const ASK_PASTE_TITLE = '붙여 넣은 글을 할 일로 만들까요?';
-/** What the one reading (readIncoming) made of the words: the title, "12/12 (토)까지", the memo — shown before anything goes in. */
+export const ASK_PASTE_STRIP = '부탁 글 같아요';
+/** What the one reading (readIncoming) made of the words: the title, "12/12 (토)까지", the memo. */
 export function askPasteWords(text: string, today: string): string[] {
   const draft = readIncoming({ text, from: 'paste' }, today).task;
   return [draft.title, draft.due ? askDayLabel(draft.due) + '까지' : '', draft.memo].filter(Boolean);
 }
 
-export function AskPasteOffer({ text, store, flows, today, paste, close }: {
-  text: string; store: TuStore; flows: FlowAccess; today: string; paste: () => void; close: () => void;
-}) {
-  const words = useMemo(() => askPasteWords(text, today), [text, today]);
-  const [sheet, setSheet] = useState(false);
-  const made = useRef(false);
-  const start = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => { if (!sheet) start.current?.focus({ preventScroll: true }); }, [sheet]);
-  if (sheet) {
-    return <AskSheet store={store} flows={flows} today={today} initialText={text} onMade={() => { made.current = true; }}
-      onClose={() => (made.current ? close() : paste())} />;
-  }
-  return createPortal(<div className={styles.overlay} data-v4-scrim="" onClick={paste}>
-    <SheetSection close={paste} className={styles.sheet + ' ' + p.sheet} role="dialog" aria-modal="true" aria-label={ASK_PASTE_TITLE}
-      data-ask-paste-offer="" onClick={e => e.stopPropagation()}>
-      <SheetHead title={ASK_PASTE_TITLE} close={paste} />
-      <ul className={p.list}>{words.map((w, i) => <li key={i}>{w}</li>)}</ul>
-      <div className={p.btns}>
-        <button type="button" data-ask-paste-as-is="" onClick={paste}>그대로 붙여 넣기</button>
-        <button type="button" ref={start} className={p.pri} data-sheet-start="" data-ask-paste-make="" onClick={() => setSheet(true)}>할 일로 만들기</button>
-      </div>
-    </SheetSection>
-  </div>, document.body);
+/** Pressing keeps the focus where it is (the line stays open and keeps its words). */
+const keep = (e: { preventDefault(): void }) => e.preventDefault();
+
+export function AskPasteStrip({ text, today, open, close }: { text: string; today: string; open: () => void; close: () => void }) {
+  const words = askPasteWords(text, today);
+  return <div className={s.note} role="status" data-ask-paste-strip="" onMouseDown={keep} onPointerDown={keep}>
+    {ASK_PASTE_STRIP}{words.length > 1 ? ' · ' + words.slice(0, 2).join(' · ') : ''}{' '}
+    <button type="button" className={s.textBtn} data-ask-paste-make="" onMouseDown={keep} onPointerDown={keep} onClick={open}>부탁 초안으로</button>{' '}
+    <button type="button" className={s.textBtn} aria-label="부탁 제안 닫기" data-ask-paste-dismiss="" onMouseDown={keep} onPointerDown={keep} onClick={close}>×</button>
+  </div>;
+}
+
+/** The ② screen with the pasted words, on its own root; intoTask: the task the line saved them as. */
+export function openAskPasteSheet({ text, store, flows, today, intoTask }: {
+  text: string; store: TuStore; flows: FlowAccess; today: string; intoTask: string;
+}): void {
+  const host = document.createElement('div');
+  host.setAttribute('data-ask-paste-sheet', '');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const close = () => { root.unmount(); host.remove(); };
+  root.render(<AskSheet store={store} flows={flows} today={today} initialText={text} intoTask={intoTask} onClose={close} />);
 }

@@ -4,7 +4,7 @@ import { readIncoming } from '../../../../lib/flow/task-unit/flow/incoming';
 import {
   ASK_MEMO_HINT, ASK_NAME_MAX, ASK_TITLE_MAX, askCopyText, askDayLabel, askDraft, askMemo, askPath, type AskFields,
 } from '../../../../lib/flow/task-unit/flow/ask';
-import { askTaskOps } from '../../../../lib/flow/task-unit/actions/ask-task';
+import { askIntoTaskOps, askTaskOps } from '../../../../lib/flow/task-unit/actions/ask-task';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
 import { Sheet } from '../authoring/Sheets';
@@ -16,10 +16,10 @@ import s from './ask.module.css';
  * place), every field can be changed, 보낼 이름 starts on with the display name, and the words that will be copied show
  * before the link is made. [링크 만들기] keeps the ask as a task in my list and sends that task as a one-step link.
  */
-export function AskSheet({ store, flows, today, onClose, initialText = '', onMade }: {
+export function AskSheet({ store, flows, today, onClose, initialText = '', intoTask }: {
   store: TuStore; flows: FlowAccess; today: string; onClose: () => void; initialText?: string;
-  /** The ask went into my list as a task (even if its link then failed): the 할 일 칸 paste offer then leaves its line empty. */
-  onMade?: () => void;
+  /** 할 일 칸 붙여 넣기: the task the pasted line already made; [링크 만들기] turns that task into the ask (else a new one). */
+  intoTask?: string;
 }) {
   const displayName = useMemo(() => {
     try { return (store.getSettings?.().displayName ?? '').trim(); } catch { return ''; }
@@ -56,12 +56,15 @@ export function AskSheet({ store, flows, today, onClose, initialText = '', onMad
     setBusy(true);
     setError(null);
     try {
-      if (!madeTask.current) {
+      const into = !madeTask.current && intoTask ? askIntoTaskOps(store.getTask(intoTask), fields) : null;
+      if (into) {
+        if (into.length) await store.commitOps(into);
+        madeTask.current = intoTask!;
+      } else if (!madeTask.current) {
         const task = askTaskOps(store.getTasks(), store.deviceId, fields);
         if (!task) { setError('할 일 이름을 적어 주세요.'); return; }
         await store.commitOps(task.ops);
         madeTask.current = task.id;
-        onMade?.();
       }
       const reply = await flows.links.create(madeTask.current, askDraft(fields), true);
       if (!reply.ok) { setError(reply.message); return; }
