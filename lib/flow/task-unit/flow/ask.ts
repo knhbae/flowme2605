@@ -102,14 +102,14 @@ export function askOfFlow(flow: Pick<FlowPublicV14, 'title' | 'authorLabel' | 's
 export const seoulDay = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 10);
 
 /**
- * The ask a public page may show, or null when it is past its last day: the one place that decides it. The public read names
- * the last day (ask.until, 20261210130000; null = none kept, open) and already gives nothing past it; a read without the key
- * (before that change) counts it from the 마감 or the day it was published, the rule the server keeps in ext.ask.until.
+ * The ask a public page may show, or null: the one place that decides it. Only a public read that carries ask
+ * (ask:{until}, DB 20261210130000) is an ask (next20 FIX, 12/11): a one-step Flow without it is an ordinary Flow, and so is an
+ * ask link read before that change. Null past its last day (until; null = none kept, open).
  */
 export function askLive(flow: Pick<FlowPublicV14, 'title' | 'authorLabel' | 'steps' | 'publishedAt' | 'ask'>, today: string): AskFields | null {
-  const a = askOfFlow(flow);
-  if (!a) return null;
-  const until = flow.ask ? flow.ask.until : askUntil(a.due, a.made);
+  const a = flow.ask ? askOfFlow(flow) : null;
+  if (!a || !flow.ask) return null;
+  const until = flow.ask.until;
   return until === null || !askExpired(until, today) ? a : null;
 }
 
