@@ -2,7 +2,7 @@
 // link counts presses; the sender sees "했어요 ✓ · 날짜" or "했어요 N명 · 마지막 날짜"; only the time and an undo token's hash
 // are kept; [되돌리기] takes back this browser's one press. All behind ASK_DONE_WRITE (off). Synthetic names and links only.
 import assert from 'node:assert/strict';
-import { createHmac, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import React from 'react';
@@ -18,7 +18,7 @@ import type { FlowState } from '../../../../lib/flow/task-unit/flow/api';
 import type { FlowPublicV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import { askClientKey, createAskDoneHandler, withAskDone } from '../../../../lib/flow/task-unit/server/ask-done-handler';
+import { createAskDoneHandler, withAskDone } from '../../../../lib/flow/task-unit/server/ask-done-handler';
 import { createFlowHandler } from '../../../../lib/flow/task-unit/server/flow-handler';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 
@@ -166,11 +166,11 @@ test('하루 300번 (로컬도 같음): 301번째는 full', async () => {
   assert.deepEqual(backend.askPress(flowId, 'done', null), { ok: false, reason: 'full' });
 });
 
-test('운영 길: 접속 주소는 비밀값으로 해시한 키만 가고, 비밀값이 없으면 404, DB 실패는 503', async () => {
-  const project = ALPHA_ENVIRONMENT_POLICY.developmentProject, secret = T('5');
+test('운영 길: 링크 id·동작·토큰만 간다 (접속 주소나 그 해시 없음, Codex 2차 FIX 5), 승인이 없으면 404, DB 실패는 503', async () => {
+  const project = ALPHA_ENVIRONMENT_POLICY.developmentProject;
   const env = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved', FLOWME_ALPHA_STAGE: 'development',
     FLOWME_ALPHA_ENABLED: 'development-only', FLOWME_ALPHA_PROJECT_REF: project, FLOWME_ALPHA_SUPABASE_URL: 'https://' + project + '.supabase.co',
-    FLOWME_ALPHA_PUBLISHABLE_KEY: 'sb_publishable_fixture', FLOWME_ALPHA_REDIRECT_URL: origin + '/auth/callback', FLOWME_ALPHA_ASK_CLIENT_KEY: secret };
+    FLOWME_ALPHA_PUBLISHABLE_KEY: 'sb_publishable_fixture', FLOWME_ALPHA_REDIRECT_URL: origin + '/auth/callback' };
   const sent: { path: string; body: Record<string, unknown>; auth: string | null }[] = [];
   let answer: unknown = { ok: true, undo: T('9'), at: '2026-12-10T01:00:00.000Z' };
   const fetcher: typeof fetch = async (input, init) => {
@@ -184,12 +184,11 @@ test('운영 길: 접속 주소는 비밀값으로 해시한 키만 가고, 비�
   assert.equal(r.status, 200);
   assert.deepEqual(await r.json(), answer);
   assert.equal(sent[0].path, '/rest/v1/rpc/flowme_tu_ask_done_v1');
-  assert.deepEqual(sent[0].body, { flow_id: FLOW, action: 'done', client: askClientKey(secret, '203.0.113.7'), undo: null });
-  assert.equal(sent[0].body.client, createHmac('sha256', Buffer.from(secret, 'hex')).update('flowme-ask-client/1\n203.0.113.7').digest('hex'));
+  assert.deepEqual(sent[0].body, { flow_id: FLOW, action: 'done', undo: null });
   assert.ok(!JSON.stringify(sent).includes('203.0.113.7'), 'the address never leaves the server');
   assert.equal(sent[0].auth, null, 'anon, no user token');
   await handler(request({ flowId: FLOW, action: 'undo', undo: T('9') }, { 'x-forwarded-for': '' }));
-  assert.deepEqual(sent[1].body, { flow_id: FLOW, action: 'undo', client: null, undo: T('9') });
+  assert.deepEqual(sent[1].body, { flow_id: FLOW, action: 'undo', undo: T('9') });
   answer = 'down';
   assert.equal((await handler(request({ flowId: FLOW, action: 'done' }))).status, 503);
   answer = { ok: false, reason: 'limited' };
@@ -197,7 +196,7 @@ test('운영 길: 접속 주소는 비밀값으로 해시한 키만 가고, 비�
   // Another site cannot press for the reader.
   assert.equal((await handler(request({ flowId: FLOW, action: 'done' }, { origin: 'https://evil.example' }))).status, 404);
   const before = sent.length;
-  for (const off of [{ ...env, FLOWME_ALPHA_ASK_CLIENT_KEY: '' }, { ...env, FLOWME_ALPHA_ASK_CLIENT_KEY: 'short' }, { ...env, FLOWME_ALPHA_TU_PUBLIC_APPROVAL: '' }])
+  for (const off of [{ ...env, FLOWME_ALPHA_TU_PUBLIC_APPROVAL: '' }, { ...env, FLOWME_ALPHA_PUBLISHABLE_KEY: '' }, { ...env, FLOWME_ALPHA_TU_PUBLIC: '' }])
     assert.equal((await createAskDoneHandler(off, fetcher, undefined, true)(request({ flowId: FLOW, action: 'done' }))).status, 404);
   assert.equal(sent.length, before);
 });

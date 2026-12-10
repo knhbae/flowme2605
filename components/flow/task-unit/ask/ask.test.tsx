@@ -10,8 +10,10 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
-  ASK_DONE_WRITE, askCardWords, askCopyText, askDraft, askLive, askOfFlow, askPath, askUntil, seoulDay,
+  ASK_DONE_WRITE, ASK_MEMO_MAX, askCardWords, askCopyText, askDraft, askLive, askMemo, askOfFlow, askPath, askUntil, seoulDay,
 } from '../../../../lib/flow/task-unit/flow/ask';
+import { askIntoTaskOps, askTaskOps } from '../../../../lib/flow/task-unit/actions/ask-task';
+import { askPaste } from '../../../../lib/flow/task-unit/actions/paste-list';
 import { readIncoming } from '../../../../lib/flow/task-unit/flow/incoming';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { askProjected, type Version } from '../../../../lib/flow/task-unit/server/flow-state';
@@ -33,7 +35,8 @@ const cssProxy: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key
 req.extensions['.css'] = m => { m.exports = cssProxy; };
 Object.assign(globalThis, { React });
 const { PublicV14Page } = req('../flow-public/PublicV14Page') as typeof import('../flow-public/PublicV14Page');
-const { sentAsks } = req('./SentAsks') as typeof import('./SentAsks');
+const { sentAsks, turnOnBlock } = req('./SentAsks') as typeof import('./SentAsks');
+const { ASK_PASTE_STRIP, AskPasteStrip, askPasteWords } = req('./AskPasteOffer') as typeof import('./AskPasteOffer');
 
 const TODAY = '2026-12-10';
 const owner = '00000000-0000-4000-8000-000000000001';
@@ -121,7 +124,10 @@ test('link.create(ask): 할 일 하나에서 링크, ext.ask.until은 마감+7�
   assert.deepEqual({ ...ask, made: undefined }, { title: '장보기', due: DUE, memo: '우유, 계란, 두부', name: '민지', made: undefined });
   assert.equal(askPageState({ ask: '1' }, opened, NOW), 'live');
   assert.equal(askPageState({ ask: '1' }, opened, AFTER), 'off');
-  assert.equal(askPageState({}, opened, NOW), 'none');
+  // Codex 2차 FIX 1: the answer's ask decides, the address mark does not.
+  assert.equal(askPageState({}, opened, NOW), 'live');
+  assert.equal(askPageState({}, opened, AFTER), 'off', 'an ended ask without ?ask=1 is still off');
+  assert.equal(askPageState({}, null, NOW), 'none', 'no answer and no mark: the usual not-found');
 
   // A link with no 마감 stays open 30 days from the day it was made (Seoul).
   const t2 = taskIn(backend, '우산 챙기기');
@@ -138,6 +144,66 @@ test('link.create(ask): 할 일 하나에서 링크, ext.ask.until은 마감+7�
     async () => null);
   assert.equal(meta.title, '끈 부탁이에요 · FlowMe');
   assert.ok(!JSON.stringify(meta).includes('장보기'));
+
+  // Codex 2차 FIX 4: [다시 켜기] sends the same ask from the same task as a new link (a link once off never reopens at its
+  // address); the 꺼짐 row gives its place to the new one.
+  const before = sentAsks(off.value.flows, NOW).find(a => a.flowId === flowId)!;
+  assert.deepEqual([before.source, before.archived, turnOnBlock(before, NOW)], [taskId, true, null]);
+  const again = await send({ kind: 'link.create', sourceId: before.source, draft: askDraft(before), ask: true });
+  assert.equal(again.status, 200, JSON.stringify(again.reply));
+  const rows = sentAsks(again.value.flows, NOW).filter(a => a.source === taskId);
+  assert.deepEqual(rows.map(a => [a.flowId === again.value.flowId, a.status, a.title, a.memo, a.due]), [[true, 'sent', '장보기', '우유, 계란, 두부', DUE]]);
+  assert.ok(await read(again.value.flowId!), 'the new address opens');
+  assert.equal(await read(flowId), null, 'the old one stays off');
+  // An ask whose 마감 is long past cannot come back as it was.
+  assert.match(turnOnBlock({ ...before, due: addDays(NOW, -8) }, NOW)!, /마감이 지나서/);
+  assert.equal(turnOnBlock({ ...before, due: null }, NOW), null);
+});
+
+test('메모 (Codex 2차 FIX 2): 링크는 통째로, 100자 제한은 링크를 뺀 글에만; 받는 쪽 초안과 내 할 일 메모가 같다', () => {
+  const url = 'https://shop.example/' + 'p'.repeat(129);
+  const words = '가'.repeat(130);
+  const kept = askMemo(words + ' ' + url);
+  assert.ok(kept.endsWith(url), kept);
+  assert.equal(kept.replace(url, '').trim().length, ASK_MEMO_MAX);
+  assert.equal(askDraft({ title: '장보기', due: null, memo: '우유 ' + url, name: '' }).steps[0].description, '우유 ' + url);
+  assert.equal(askMemo('a\n\n  b  ' + url), 'a b ' + url);
+  assert.equal(askMemo('a\n b', true), 'a\n b', 'typing keeps what is typed');
+  assert.equal(askMemo('x'.repeat(150), true).length, ASK_MEMO_MAX);
+  assert.equal(askMemo('https://a.example/' + 'q'.repeat(2100)), '', 'a link past 2000 characters is left out, never cut');
+  const ops = askTaskOps([], newDeviceId(), { title: '장보기', due: null, memo: '우유 ' + url })!.ops;
+  assert.equal((ops[0] as { row: { memo: string } }).row.memo, '우유 ' + url);
+});
+
+test('할 일 칸 붙여 넣기 (Codex 2차 FIX 3, 3차 FIX): 글은 먼저 줄에 남고, 포커스를 뺏지 않는 띠를 눌렀을 때만 그 할 일이 부탁 초안이 된다', () => {
+  const kakao = '아빠 토요일까지 장보기 좀 해줘 (우유, 계란, 두부)';
+  assert.deepEqual(askPaste(kakao), { items: [kakao], blank: 0, cut: 0, line: kakao, ask: true });
+  for (const plain of ['장보기', '우유 사기\n계란 사기', '', '  ', 'x'.repeat(301) + '부탁']) assert.equal(askPaste(plain), null, plain);
+  assert.ok(askPaste('내일까지 보고서 보내 주세요 부탁해요'));
+  // The strip: what the one reading (readIncoming) made of it, no focus taken (no autoFocus, presses keep the focus).
+  assert.deepEqual(askPasteWords(kakao, TODAY), ['장보기', '12/12 (토)까지', '우유, 계란, 두부']);
+  const html = renderToStaticMarkup(<AskPasteStrip text={kakao} today={TODAY} open={() => {}} close={() => {}} />);
+  assert.match(html, new RegExp('^<div[^>]*role="status"[^>]*>' + ASK_PASTE_STRIP + ' · 장보기 · 12/12 \\(토\\)까지'));
+  assert.match(html, /data-ask-paste-make="">부탁 초안으로</);
+  assert.ok(!/autofocus|dialog/i.test(html));
+  const offer = fs.readFileSync(path.join(__dirname, 'AskPasteOffer.tsx'), 'utf8');
+  assert.ok(!/\.focus\(|autoFocus|data-sheet-start/.test(offer), 'the strip never takes the focus');
+  // The words go into the line first, always; the strip only shows after they are in.
+  const keys = fs.readFileSync(path.join(__dirname, '../line/use-line-keys.ts'), 'utf8');
+  assert.match(keys, /pasteList\(raw\) \?\? askPaste\(raw\)/);
+  const line = fs.readFileSync(path.join(__dirname, '../line/LineV21.tsx'), 'utf8');
+  assert.match(line, /if \(put\(list\.line\)\) setOffer\(\{ text: list\.line \}\);/);
+  assert.match(line, /field\.current\?\.blur\(\);\s+openAskPasteSheet\(\{ text, store, flows, today: localToday\(\), intoTask: id \}\);/);
+  assert.match(line, /import\('\.\.\/ask\/AskPasteOffer'\)/, 'loaded on first use, not in the first screen');
+  // [링크 만들기] turns the line's own task into the ask: no second task, its place kept; gone → a new task as before.
+  const lineTask = { id: newTaskId(), seq: 4, title: kakao, memo: null, due_date: null, deleted_at: null, do_unit: 'day', do_date: TODAY } as never;
+  const ops = askIntoTaskOps(lineTask, { title: '장보기', due: '2026-12-12', memo: '우유, 계란, 두부' })!;
+  assert.deepEqual(ops.map(o => [o.kind, (o as { group: string }).group, (o as { value: unknown }).value, (o as { base: number }).base]), [
+    ['task.set', 'title', { title: '장보기' }, 4], ['task.set', 'memo', { memo: '우유, 계란, 두부' }, 4], ['task.set', 'due', { due_date: '2026-12-12' }, 4]]);
+  assert.deepEqual(askIntoTaskOps({ ...(lineTask as object), title: '장보기', memo: '우유, 계란, 두부', due_date: '2026-12-12' } as never,
+    { title: '장보기', due: '2026-12-12', memo: '우유, 계란, 두부' }), []);
+  assert.equal(askIntoTaskOps(undefined, { title: '장보기', due: null, memo: '' }), null);
+  assert.equal(askIntoTaskOps({ ...(lineTask as object), deleted_at: '2026-12-11T00:00:00Z' } as never, { title: '장보기', due: null, memo: '' }), null);
 });
 
 test('미리 보기 카드: 이름·제목·마감·눌러야 할 이유만 (메모 없음)', async () => {

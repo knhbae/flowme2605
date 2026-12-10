@@ -8,13 +8,15 @@ import type { FlowDraftV14, FlowPublicV14 } from './types';
  */
 
 /** [했어요] 누른 수 세기 (ASK-LINK 3절 6 + 12/10 "숫자만 세기 추가", DB 20261210120000; ask-done.ts): stays off until that
- *  migration is applied in production and FLOWME_ALPHA_ASK_CLIENT_KEY is set. Off, the button is not shown, the route
+ *  migration and 20261210130000 are applied in production (runbook ask-done-db-apply.md). Off, the button is not shown, the route
  *  /api/alpha/ask-done is 404, and the sent list knows only '보냄' and '꺼짐'. */
 export const ASK_DONE_WRITE = false;
 
 /** The one 이정표 of an ask: the day to do it, picked by the person who gets it (`#d=`); the sender's 마감 is fixed (dueDate). */
 export const ASK_ANCHOR = { key: 'm1', label: '할 날' } as const;
+/** The memo's limit counts its words only; a link in it is kept whole (Codex 2차 FIX 2). Links add at most ASK_MEMO_LINKS_MAX. */
 export const ASK_MEMO_MAX = 100;
+export const ASK_MEMO_LINKS_MAX = 2000;
 export const ASK_TITLE_MAX = 80;
 export const ASK_NAME_MAX = 20;
 /** 링크 기간 (ASK-LINK 5절, 7절 2): 7 days after the 마감, or 30 days from the day it was made when there is none. */
@@ -30,6 +32,25 @@ const oneLine = (s: string, max: number) => {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > max ? t.slice(0, max) : t;
 };
+
+/**
+ * The memo as kept and sent (Codex 2차 FIX 2): every link whole, the 100-character limit on the other words only. A link that
+ * would pass ASK_MEMO_LINKS_MAX is left out, never cut. `typing` keeps the spaces as typed (the memo box); otherwise spaces
+ * and line breaks become one space.
+ */
+export function askMemo(memo: string, typing = false): string {
+  const text = typing ? memo : memo.replace(/\s+/g, ' ').trim();
+  let words = ASK_MEMO_MAX, links = ASK_MEMO_LINKS_MAX, out = '', at = 0;
+  for (const m of text.matchAll(LINK_RE)) {
+    const before = text.slice(at, m.index);
+    out += before.slice(0, Math.max(0, words));
+    words -= before.length;
+    if (m[0].length <= links) { out += m[0]; links -= m[0].length; }
+    at = m.index + m[0].length;
+  }
+  out += text.slice(at).slice(0, Math.max(0, words));
+  return typing ? out : out.replace(/\s+/g, ' ').trim();
+}
 
 /** The link's last day: 7 days after the 마감, or 30 days from `made` (the day it was made, Seoul). */
 export function askUntil(due: string | null | undefined, made: string): string {
@@ -62,7 +83,7 @@ export function askDraft(f: AskFields): FlowDraftV14 {
     anchor: 'first',
     anchors: [{ ...ASK_ANCHOR }],
     steps: [{
-      id: 'step-1', title, description: oneLine(f.memo, ASK_MEMO_MAX), completion: '', sourceUrl: '', caution: '',
+      id: 'step-1', title, description: askMemo(f.memo), completion: '', sourceUrl: '', caution: '',
       when: { unit: 'day', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null,
       anchorKey: ASK_ANCHOR.key, ...(due ? { dueDate: due } : {}),
     }],

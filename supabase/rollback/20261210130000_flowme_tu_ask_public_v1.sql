@@ -2,7 +2,7 @@
 -- flowme_private.tu_flow_project_v1 back as it was before (md5 78b13227389f9fe434bac38c03062872, repo 20261204100000), text for text.
 -- Afterwards ask links read without ask:{until} and are no longer cut off at their last day by the database (the app's
 -- own check, ask.ts askLive, still shows '끈 부탁이에요' on the page and the card). No rows change.
--- HOLD (nothing changed) when the function was changed after the apply. Running it again after a rollback stops with
+-- HOLD (nothing changed) when the function was changed after the apply: its body, flags or grants (Codex 2차 FIX 7). Running it again after a rollback stops with
 -- NOTHING_TO_ROLL_BACK (nothing changed).
 begin;
 set local search_path=pg_catalog;
@@ -10,10 +10,14 @@ set local lock_timeout='2s';
 do $guard$
 declare got text;
 begin
- select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_project_v1(text,text)');
- if got='78b13227389f9fe434bac38c03062872' then raise exception 'NOTHING_TO_ROLL_BACK tu_flow_project_v1 is already the base body %',got; end if;
- if got is distinct from '2ee2e834c3e309d76babd4eba0082412' then
-  raise exception 'HOLD tu_flow_project_v1 changed after apply: expected 2ee2e834c3e309d76babd4eba0082412 got %',got;
+ got:=(select md5(replace(p.prosrc,E'\r',''))||'|'||p.prosecdef::text||'|'||p.provolatile::text||'|'||coalesce(p.proconfig::text,'')||'|'||
+   coalesce((select string_agg(y.x,',' order by y.x) from (select coalesce(r.rolname,'public')||':'||a.privilege_type as x
+     from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a left join pg_roles r on r.oid=a.grantee
+     where a.grantee=0 or r.rolname in ('anon','authenticated','service_role')) y),'')
+  from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_project_v1(text,text)'));
+ if split_part(got,'|',1)='78b13227389f9fe434bac38c03062872' then raise exception 'NOTHING_TO_ROLL_BACK tu_flow_project_v1 is already the base body %',got; end if;
+ if got is distinct from '2ee2e834c3e309d76babd4eba0082412|false|s|{"search_path=\"\""}|' then
+  raise exception 'HOLD tu_flow_project_v1 changed after apply (body|definer|volatility|settings|grants): expected 2ee2e834c3e309d76babd4eba0082412|false|s|{"search_path=\"\""}| got %',got;
  end if;
 end;
 $guard$;
@@ -83,12 +87,15 @@ $pub$;
 revoke all on function flowme_private.tu_flow_project_v1(text,text) from public,anon,authenticated,service_role;
 
 do $after$
-declare got text; p record;
+declare got text;
 begin
- select md5(replace(x.prosrc,E'\r','')) as fp, x.prosecdef as def, x.provolatile as vol, x.proconfig::text as cfg into p
-  from pg_proc x where x.oid=to_regprocedure('flowme_private.tu_flow_project_v1(text,text)');
- if p.fp is distinct from '78b13227389f9fe434bac38c03062872' or p.def or p.vol<>'s' or p.cfg is distinct from '{"search_path=\"\""}' then
-  raise exception 'ROLLBACK_MISMATCH tu_flow_project_v1 expected % (invoker, stable, search_path '''') got % def % vol % cfg %','78b13227389f9fe434bac38c03062872',p.fp,p.def,p.vol,p.cfg;
+ got:=(select md5(replace(p.prosrc,E'\r',''))||'|'||p.prosecdef::text||'|'||p.provolatile::text||'|'||coalesce(p.proconfig::text,'')||'|'||
+   coalesce((select string_agg(y.x,',' order by y.x) from (select coalesce(r.rolname,'public')||':'||a.privilege_type as x
+     from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a left join pg_roles r on r.oid=a.grantee
+     where a.grantee=0 or r.rolname in ('anon','authenticated','service_role')) y),'')
+  from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_project_v1(text,text)'));
+ if got is distinct from '78b13227389f9fe434bac38c03062872|false|s|{"search_path=\"\""}|' then
+  raise exception 'ROLLBACK_MISMATCH tu_flow_project_v1 (body|definer|volatility|settings|grants) expected 78b13227389f9fe434bac38c03062872|false|s|{"search_path=\"\""}| got %',got;
  end if;
  if has_function_privilege('anon','flowme_private.tu_flow_project_v1(text,text)','execute') or has_function_privilege('authenticated','flowme_private.tu_flow_project_v1(text,text)','execute')
   or not has_function_privilege('anon','public.flowme_tu_flow_public_v1(text,text)','execute') then
