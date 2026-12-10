@@ -603,3 +603,7 @@
 - 남은 것: 주 중간에 새로 만든 '매주 안에'의 첫 주 누락(개발-B), 계획 만들기 v7.8(개발-C)·줄 쓰기 v2.1(개발-B)·공개 Flow v4.2 + 계획 글 공개 마이그레이션(개발-A, 사용자 승인 11/24) 개발 중.
 - 아침 알림: 11/24 08:00 크론 정상 실행, 구독 0대라 발송 0건.
 - 운영 DB(11/24 09:58): 사용자 승인으로 `20261124100000_flowme_tu_flow_plan_text_v1` 적용. 공개 사영 함수 tu_flow_project_v1만 바뀜(버전 ext에 planText·page가 있을 때만 두 키 추가, 표·권한·행 변화 없음). 드라이런 DRYRUN_OK flows=3, 적용 뒤 권한 같음, 새 키 가진 행 0. 롤백 SQL·이전 md5는 D:\flowme-claude-scratch\db-backups\20261124-flow-plan-text.
+
+## now.md에서 옮긴 배포 기록
+
+- **12/10 00:34 운영 = next17 d2907129 on Vercel** (BUILD KV3nFpRZmRfgSkTX93Wik; Codex FIX 2는 설계 의도(하는 중 끝내기 없음, 목표 반복 기록하기 없음)로 판정, 백업·회귀·G-02 +618B PASS, health 200·/alpha 200·/alpha/login 200·/alpha/old 307·/my 200, 로그인 화면 저장됨·콘솔 오류 0). 롤백 = next16b dpl_FBTeR4….
