@@ -16,7 +16,8 @@ import type { TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 import { hasDateLink, readBase } from '../model/task-base';
 import { BASE_FOLLOW, isBaseDay } from '../model/event-read';
-import { countedDoDate, ownWithout, readLink } from '../compute/linked-dates';
+import { countedDoDate, linkRuleOps, ownWithout, readLink, type LinkRow } from '../compute/linked-dates';
+import { daysBetween, localToday } from '../compute/dates';
 // The outbox and memory-store calls come in as arguments: an import from here would split them out of the first-load
 // chunk's one concatenated module (G-02, Codex b73be1a8 FIX 3).
 import type { enqueue, keepOthers } from './outbox';
@@ -29,6 +30,26 @@ type Row = Pick<TuTask, 'id' | 'seq' | 'title' | 'status' | 'folder_id' | 'do_un
 const server = (r: StoredRow | undefined) => (r?.local ? r.local.server : r?.value) as Row | null | undefined;
 const serverRow = (s: Snapshot, id: string) => server(s.rows.get(rowKey('task', id)));
 const localRow = (s: Snapshot, id: string) => s.rows.get(rowKey('task', id))?.value as Row | null | undefined;
+
+/** The server's copy of every task here (what was last read), and the tasks this device is still changing. */
+function serverTasks(s: Snapshot) {
+  const rows = new Map<string, Row>(), pending = new Set<string>();
+  for (const r of s.rows.values()) {
+    if (r.kind !== 'task') continue;
+    const row = server(r);
+    if (row) rows.set(r.id, row);
+    if (r.local) pending.add(r.id);
+  }
+  return { rows, pending };
+}
+/** A task's link holds: it counts to the task's date (an open task, its 기준 날 dated), or is read as broken in place. */
+function holds(rows: ReadonlyMap<string, Row>, row: Row): boolean {
+  const read = readLink(rows, row);
+  return read.kind === 'linked' ? read.date === null || row.status !== 'open' || countedDoDate(row.do_unit, read.date) === row.do_date
+    : read.kind === 'none' || read.reason !== 'other-folder';
+}
+const unlinkOp = (row: Row, now: number) => ({ kind: 'task.set', group: 'extra', id: row.id, opId: newOpId(), at: now, base: row.seq,
+  value: { own_values: ownWithout(row.own_values, ['base']) } }) as TuOp;
 
 /** The snaps of a command and what each assumed (the task's day and folder, the 기준 날 and its date). */
 export function snapsOf(ops: readonly TuOp[], get: (id: string) => Row | null | undefined): SnapWatch[] {
@@ -114,29 +135,57 @@ export function linksBefore(s: Snapshot, tasks: readonly Row[], follow = BASE_FO
 export function linksAfter(s: Snapshot, done: boolean, now: number, put: { enqueue: typeof enqueue; reapplyPending: typeof reapplyPending }): boolean {
   const changed = new Set(s.meta.linkCheck);
   if (!done || !changed.size) return false;
-  const rows = new Map<string, Row>(), pending = new Set<string>();
-  for (const r of s.rows.values()) {
-    if (r.kind !== 'task') continue;
-    const row = server(r);
-    if (row) rows.set(r.id, row);
-    if (r.local) pending.add(r.id);
-  }
+  const { rows, pending } = serverTasks(s);
   const titles: string[] = [], later: string[] = [];
   for (const row of rows.values()) {
     const link = readBase(row.own_values);
     if (!link || row.deleted_at || !(changed.has(row.id) || changed.has(link.id))) continue;
     // A row this device is still changing is checked once that lands (its own changes follow the link rule).
     if (pending.has(row.id) || pending.has(link.id)) { later.push(row.id); continue; }
-    const read = readLink(rows, row);
-    const holds = read.kind === 'linked' ? read.date === null || row.status !== 'open' || countedDoDate(row.do_unit, read.date) === row.do_date
-      : read.kind === 'none' || read.reason !== 'other-folder';
-    if (holds) continue;
-    put.enqueue(s, [{ kind: 'task.set', group: 'extra', id: row.id, opId: newOpId(), at: now, base: row.seq,
-      value: { own_values: ownWithout(row.own_values, ['base']) } } as TuOp], now, false);
+    if (holds(rows, row)) continue;
+    put.enqueue(s, [unlinkOp(row, now)], now, false);
     titles.push(rows.get(link.id)?.title?.trim() || '기준 날');
   }
   s.meta.linkCheck = later.length ? later : undefined;
   if (titles.length) put.reapplyPending(s, now);
   say(titles);
   return titles.length > 0;
+}
+
+/**
+ * 다시 시도 of a held command (next20 int FIX 1, 12/11): what the link rule added and what a snap assumed are worked out again
+ * from the server's copy here at that moment; a date picked by hand is never written over.
+ * - The hand ops go again (fresh: new opIds, current bases); the rule's ops of the first try (meta.ruleOps) do not.
+ * - A snap is counted again from the 기준 날's date now (its own_values from the server's copy); a 기준 날 gone, undated or in
+ *   another folder: the snap is dropped and the task keeps the day picked.
+ * - The link rule runs again on the server's copy; a task it would move whose link no longer holds (moved by hand on a device
+ *   that never saw it) is not moved: its link is taken off instead. Either change is said once ("따라가기를 풀었어요").
+ * The new rule ops are recorded for a later 다시 시도. fresh: held-retry freshRetryOps (passed in, G-02).
+ */
+export function retryWithRule(s: Snapshot, ops: readonly TuOp[], now: number, fresh: (s: Snapshot, ops: readonly TuOp[], now: number) => TuOp[]): TuOp[] {
+  const ruleIds = new Set(s.meta.ruleOps);
+  const { rows } = serverTasks(s);
+  const titles: string[] = [];
+  const hand = fresh(s, ops.filter(op => !ruleIds.has(op.opId)), now);
+  const picked = new Map(hand.flatMap(op => op.kind === 'task.move' && op.to.do_unit === 'day' && op.to.do_date ? [[op.id, op.to.do_date] as const] : []));
+  const out = hand.flatMap((op): TuOp[] => {
+    const link = op.kind === 'task.set' && op.group === 'extra' ? readBase((op.value as { own_values?: unknown }).own_values) : null;
+    const day = link && picked.get(op.id), task = rows.get(op.id), base = link && rows.get(link.id);
+    if (!link || !day || !task) return [op];
+    if (!base || base.deleted_at || !isBaseDay(base) || !base.do_date || (base.folder_id ?? null) !== (task.folder_id ?? null)) {
+      titles.push(base?.title?.trim() || '기준 날');
+      return [];
+    }
+    return [{ ...op, base: task.seq, value: { own_values: { ...ownWithout(task.own_values, ['base']), base: { id: base.id, gap: { months: 0, days: daysBetween(base.do_date, day) } } } } } as TuOp];
+  });
+  const today = hand.find((op): op is Extract<TuOp, { kind: 'task.move' }> => op.kind === 'task.move')?.today ?? localToday(new Date(now));
+  const rule = linkRuleOps(out, [...rows.values()] as unknown as LinkRow[], today, now).flatMap(op => {
+    const row = rows.get(op.id);
+    if (op.kind !== 'task.move' || !row || holds(rows, row)) return [op];
+    titles.push(rows.get(readBase(row.own_values)?.id ?? '')?.title?.trim() || '기준 날');
+    return [unlinkOp(row, now)];
+  });
+  if (rule.length) s.meta.ruleOps = [...(s.meta.ruleOps ?? []), ...rule.map(op => op.opId)].slice(-5000);
+  say(titles);
+  return [...out, ...rule];
 }

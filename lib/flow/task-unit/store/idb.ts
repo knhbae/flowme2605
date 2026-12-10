@@ -47,6 +47,8 @@ export type Meta = {
   snapWatch?:SnapWatch[];
   /** store/snap-guard rule 1: tasks a pull changed, checked for an old link once it is complete. */
   linkCheck?:string[];
+  /** store/snap-guard retryWithRule: the opIds the link rule added to queued commands (a 다시 시도 works them out again). */
+  ruleOps?:string[];
   recordReceipts?:Record<string,CommandReceipt>;
   folderRedirects?:Record<string,string|null>;
 };

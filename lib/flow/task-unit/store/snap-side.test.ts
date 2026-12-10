@@ -285,3 +285,77 @@ test('BASE_FOLLOW off: a 기준 날 moved moves no task set to it; a 기준 날 
   const off = linkRuleOps([del], rows, TODAY, now, false);
   assert.deepEqual(off.map(op => [op.kind, op.id, op.kind === 'task.set' ? op.group : '']), [['task.set', 't', 'extra']], 'off: the link goes, the date stays');
 });
+
+// next20 int FIX 1 (12/11): 다시 시도 of a held command works out the link rule and the snap again from the server's copy;
+// a date picked by hand is never written over.
+const heldOf = (s: Store) => ((s as unknown as { getHeld: () => { cmdId: string }[] }).getHeld());
+async function retryAll(s: Store) {
+  for (let round = 0; round < 3 && heldOf(s).length; round++) {
+    for (const h of heldOf(s)) await s.retryHeld(h.cmdId);
+    for (let i = 0; i < 3; i++) await s.flush();
+  }
+}
+
+test('next20 int FIX 1: a held 기준 날 move tried again does not move a task set by hand elsewhere (12/12 stays)', async () => {
+  const { w, a, b, day, task } = await setup();
+  const c = await w.open();
+  try {
+    w.before.push({ when: k => k.includes('task.set:extra'), run: async () => { await c.flush(); } });
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    await a.flush();
+    await c.commitOps([move(c, task, '2026-12-12')]);
+    for (let i = 0; i < 3; i++) await c.flush();
+    // A has not read C's move: its 기준 날 move counts the task along and is refused whole, then held.
+    await a.commitOps([move(a, day, '2026-12-18')]);
+    for (let i = 0; i < 3; i++) await a.flush();
+    assert.equal(heldOf(a).length, 1, 'held');
+    const said = await notices(() => retryAll(a));
+    const rows = w.rows().tasks;
+    assert.equal(rows.find(r => r.id === day)!.do_date, '2026-12-18', 'the 기준 날 move went');
+    assert.equal(rows.find(r => r.id === task)!.do_date, '2026-12-12', 'the date set by hand is not written over');
+    assert.equal(a.getTask(task)!.do_date, '2026-12-12', 'this device shows it too');
+    assert.equal(heldOf(a).length, 0);
+    assert.ok(said.length <= 1, JSON.stringify(said));
+  } finally { a.close(); b.close(); c.close(); }
+});
+
+test('next20 int FIX 1: a held 기준 날 move tried again still moves a task whose link holds now (counted from the server copy)', async () => {
+  const { w, a, b, day, task } = await setup();
+  const d = await w.open();
+  try {
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    await a.flush(); await d.flush();
+    // D moves the 기준 날 first (the task follows to 12/13); A, not having read it, moves it to 12/18: held.
+    await d.commitOps([move(d, day, '2026-12-16')]);
+    for (let i = 0; i < 2; i++) await d.flush();
+    await a.commitOps([move(a, day, '2026-12-18')]);
+    for (let i = 0; i < 3; i++) await a.flush();
+    assert.equal(heldOf(a).length, 1, 'held');
+    await retryAll(a);
+    const rows = w.rows().tasks, row = rows.find(r => r.id === task)!;
+    assert.equal(rows.find(r => r.id === day)!.do_date, '2026-12-18');
+    assert.equal(row.do_date, '2026-12-15', 'it follows: −3 from 12/18');
+    assert.deepEqual(baseOf(row), { id: day, gap: { months: 0, days: -3 } });
+  } finally { a.close(); b.close(); d.close(); }
+});
+
+test('next20 int FIX 1: a held snap tried again is counted from the 기준 날\'s date now; the day picked stays', async () => {
+  const { w, a, b, day, task } = await setup();
+  try {
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    await a.flush();
+    await a.commitOps([move(a, day, '2026-12-16')]);
+    for (let i = 0; i < 2; i++) await a.flush();
+    // B has not read it: picks 12/09 counted from 12/14 (−5); refused whole (the task moved by the rule), held.
+    await b.commitOps([move(b, task, '2026-12-09'), link(b, task, day, -5)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    assert.equal(heldOf(b).length, 1, 'held');
+    await retryAll(b);
+    const row = w.rows().tasks.find(r => r.id === task)!;
+    assert.equal(row.do_date, '2026-12-09', 'the day picked');
+    assert.deepEqual(baseOf(row), { id: day, gap: { months: 0, days: -7 } }, 'counted from 12/16');
+  } finally { a.close(); b.close(); }
+});
