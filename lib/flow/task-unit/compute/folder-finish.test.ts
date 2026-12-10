@@ -101,3 +101,20 @@ test('§4 다시 하기 되돌리기: 새 폴더를 되돌리면 원래 폴더(�
   const ok = bar.indexOf('s.afterUndo?.();'), fail = bar.indexOf("() => present({ text: '되돌리지 못했어요' }));", ok);
   assert.ok(ok > 0 && fail > ok && bar.slice(ok, fail).includes('present({ text: \'되돌렸어요\''), 'called in the success branch only');
 });
+
+test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바꾸면 맞추지 않음, 풀림 알림은 규칙과 같이 늦게', () => {
+  const read = (p: string) => readFileSync(join(__dirname, '../../../..', p), 'utf8');
+  const detail = read('components/flow/task-unit/folders/FolderV2Detail.tsx');
+  assert.match(detail, /function openMilestoneDatePicker\(ms: V14MilestoneSummary<TuTask>\) \{\n    if \(store\.readOnly\) return;\n    if \(taskActions\) \{ taskActions\.openWhen\(ms\.milestone\.id\); return; \}/);
+  const when = read('components/flow/task-unit/line/WhenSheet.tsx');
+  assert.match(when, /kind=\{baseDay \? '기준 날' :/);
+  assert.match(when, /due=\{ev \|\| baseDay \|\|/);
+  const actions = read('components/flow/task-unit/actions/TaskActions.tsx');
+  assert.match(actions, /const sameDay=!!row && row\.do_unit==='day' && row\.do_date===day;/);
+  assert.match(actions, /if\(row && day && !sameDay && t\.mode==='move'/);
+  const store = read('lib/flow/task-unit/store/create-store.ts');
+  assert.doesNotMatch(store, /from '\.\/unlink-notice'/, 'not on the first load');
+  assert.doesNotMatch(store, /compute\/base-snap/);
+  assert.match(read('lib/flow/task-unit/store/link-rule.ts'), /Promise\.all\(\[import\('\.\.\/compute\/linked-dates'\), import\('\.\/unlink-notice'\)\]\)/);
+  assert.doesNotMatch(read('lib/flow/task-unit/store/outbox.ts'), /compute\/base-snap/);
+});

@@ -10,7 +10,7 @@ import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
-import { dueAllowed, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { dueAllowed, isBaseDay, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
 import { followed, withBase } from '../../../../lib/flow/task-unit/compute/base-snap';
 import { snack } from '../today/preview-context';
 import { D4Sheet } from '../today/D4Parts';
@@ -107,6 +107,8 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
   const sub = !!task.parent_id;
   // 일정 줄 (Codex 3차 FIX 2, 원칙 A): an 일정 says so, and has no 마감 and no 며칠 계속 (the save path refuses a 마감 too).
   const ev = isEventRow(task);
+  // 끝이 있는 폴더 v1.2 (Codex FIX 1): a 기준 날 is changed here too; the tasks set to it follow it.
+  const baseDay = !sub && isBaseDay(task);
   const day = task.do_unit === 'day' ? task.do_date : null;
   // 끝이 있는 폴더 v1.2 (A′): a task set to a 기준 날 says so ("이삿날 7일 전 · 따라가요"); [날짜 고정] takes the link off.
   const follows = followed(tasks, task);
@@ -120,7 +122,7 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
   const timed = !!day && !!task.do_time;
   // A 하위 할 일 whose time is pieces on the timetable (B 1단계) keeps them there; the line says where they are.
   const pieces = sub ? allTaskSlots(task, store.getTimeBlocks?.() ?? []).filter(s => s.day >= today) : [];
-  return <WhenSheet title={task.title.trim() || '제목 없음'} kind={ev ? (sub ? '하위 일정' : '일정') : sub ? '하위 할 일' : '할 일'} close={close} part={ev ? undefined : part}
+  return <WhenSheet title={task.title.trim() || '제목 없음'} kind={baseDay ? '기준 날' : ev ? (sub ? '하위 일정' : '일정') : sub ? '하위 할 일' : '할 일'} close={close} part={ev ? undefined : part}
     dateNote={follows ? follows.words + ' · 따라가요' : undefined}
     dateAction={follows && !store.readOnly ? { label: '날짜 고정', run: () => write({ ...head(), kind: 'task.set', group: 'extra',
       value: { own_values: withBase(task.own_values, null) } } as TuOp, '날짜를 고정했어요 · 기준 날이 움직여도 그대로예요') } : undefined}
@@ -140,9 +142,9 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
       : { text: task.notify_off ? '이 할 일은 알리지 않아요' : task.do_time!.slice(0, 5) + '에 맞춰 알려요',
         toggle: { on: !task.notify_off, run: () => write({ ...head(), kind: 'task.set', group: 'notify', value: { notify_off: !task.notify_off } },
           task.notify_off ? '알림을 켰어요' : '이 일의 알림을 껐어요') } }}
-    due={ev || !dueAllowed(task) ? undefined : { value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
+    due={ev || baseDay || !dueAllowed(task) ? undefined : { value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
       d ? '마감을 ' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '로 정했어요' : '마감을 뺐어요') }}
-    more={sub ? [] : [
+    more={sub || baseDay ? [] : [
       { key: 'repeat', label: '+ 반복 ›', run: () => { close(); detail(); } },
       ...(ev ? [] : [{ key: 'ongoing', label: '+ 며칠 계속 ›', run: () => { close(); detail(); } }]),
     ]} />;

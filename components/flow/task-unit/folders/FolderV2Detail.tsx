@@ -1114,8 +1114,11 @@ export function FolderV2Detail({
   if (write.folder !== folder.id) setWrite(freshWrite(folder.id));
   const folderEmpty = !folderTasks.some(t => t.id !== write.id) && folderRepeats.length === 0;
 
+  // Codex a5fab5b5 FIX 1 (v1.2 '이정표 날짜 창은 뺀다'): a 기준 날's day is changed in the 언제 창 like any 일정 line; its
+  // followers move in the same command (the store's link rule). The old sheet stays only where no TaskActions is around.
   function openMilestoneDatePicker(ms: V14MilestoneSummary<TuTask>) {
     if (store.readOnly) return;
+    if (taskActions) { taskActions.openWhen(ms.milestone.id); return; }
     setDateInput(ms.date ?? today);
     setMoveRefused(false);
     setDateSheetMsId(ms.milestone.id);

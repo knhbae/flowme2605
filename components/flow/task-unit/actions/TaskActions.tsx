@@ -5,6 +5,7 @@ import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, t
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
+import { readBase } from '../../../../lib/flow/task-unit/model/task-base';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
@@ -192,7 +193,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       // 12/8: a 지우기 (only task.delete ops) tells the toast its ops, to read whether the server kept the task.
       const deletes=ops.every(op=>op.kind==='task.delete')?ops.map(op=>op.opId):undefined;
       if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,undo:{firstOpId:ops[0].opId},watch,...(deletes?{deletes}:{})});}cancel();}
-    catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
+    catch(e){setError(e instanceof RangeError?(e.message==='linked-too-many'?'한 번에 같이 옮길 수 있는 일은 500개까지예요. 아무것도 옮기지 않았어요.':e.message):'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
   async function removeFolder(folderId:string,withTasks:boolean){
@@ -221,8 +222,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
    */
   function deliver(t:Transfer,d:Destination){
     const row=t.ids.length===1?store.getTask(t.ids[0]):undefined, day=d.when?.do_unit==='day'?d.when.do_date:null;
+    // Codex a5fab5b5 FIX 2: only a new day snaps. A pick on the day it already has (a time, the same day again) leaves the
+    // link as it is: a task set by [날짜 고정] stays 고정, one that follows keeps following (its gap still counts).
+    const sameDay=!!row && row.do_unit==='day' && row.do_date===day;
     const folder=row?.folder_id??null;
-    if(row && day && t.mode==='move' && !t.direct && !row.parent_id && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
+    if(row && day && !sameDay && t.mode==='move' && !t.direct && !row.parent_id && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
       && folder && store.getTasks().some(x=>!x.deleted_at && !x.parent_id && x.folder_id===folder && isBaseDay(x))){
       void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>{
         const snap=m.snapFor(store.getTasks(),row,folder,day);
@@ -255,6 +259,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const stays=t.mode==='move' && !d.parentId?staysNote(ownSubsLeft(store.getTasks(),t.ids,to?{do_unit:to.do_unit,do_date:to.do_date??null}:undefined)):null;
     // 12/4 rule A (mockup s4): one 하위 할 일 put on a day keeps its task — "견적 받기를 12/5 금요일로 옮겼어요".
     const lone=t.ids.length===1 && !!store.getTask(t.ids[0])?.parent_id && !d.parentId && !(d.rowId && store.getTask(d.rowId)?.parent_id);
+    // 기준 날 (Codex FIX 1): the open tasks set to it move with it (the store's link rule, same command and undo).
+    const movedBase=t.ids.length===1 && t.mode==='move' && !!d.when && d.when.do_date!==store.getTask(t.ids[0])?.do_date && isBaseDay(store.getTask(t.ids[0])!)
+      ?store.getTasks().filter(x=>!x.deleted_at && x.status==='open' && x.id!==t.ids[0] && readBase(x.own_values)?.id===t.ids[0]).length:0;
+    const followNote=movedBase?`따라오는 할 일 ${movedBase}개도 같이 옮겼어요`:null;
     void run(()=>{
       const ops=transferTasks(store,t.ids,d,t.mode),row=store.getTask(t.ids[0]);
       // The link rides after the move: a task.set 'extra' of the screen's decides that task's link (no rule drops it).
@@ -266,7 +274,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         const dropped=ops.filter(op=>op.kind==='block.delete').length;
         const droppedNote=dropped>0?`나눠 둔 시간 ${dropped}개는 뺐어요`:null;
         const onDay=lone?day ?? (to?.do_unit==='day' && t.mode==='move'?to.do_date??null:null):null;
-        const fullSub=[onDay?null:sub,snap?snap.words+' · 따라가요':null,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
+        const fullSub=[onDay?null:sub,snap?snap.words+' · 따라가요':null,followNote,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
         if(onDay)return {text:subMovedText(first,onDay),pending:movingText(onDay,1),sub:fullSub,view:onDay,undo:target};
         return day
           ? {text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub:fullSub,view:day,undo:target}

@@ -12,6 +12,10 @@ type LinkRule = (planned: readonly TuOp[], rows: readonly LinkRow[], today: stri
 type Row = Pick<LinkRow, 'id' | 'deleted_at' | 'own_values'>;
 let rule: LinkRule | null = null;
 let loading: Promise<LinkRule> | null = null;
+// 끝이 있는 폴더 v1.2 (Codex a5fab5b5 FIX 5, G-02): the unlink notice (store/unlink-notice → compute/base-snap) loads with the
+// rule: only a command the rule added something to can need it.
+type LinkNotice = typeof import('./unlink-notice');
+let notice: LinkNotice | null = null;
 
 export const LINK_RULE_RETRY_TEXT = '바꾸지 못했어요. 잠시 뒤 다시 해 주세요.';
 
@@ -36,11 +40,13 @@ export const writesDateLink = (ops: readonly TuOp[]): boolean =>
 
 /** The rule once loaded, else null. */
 export const linkRuleNow = (): LinkRule | null => rule;
+/** The unlink notice, loaded with the rule (null before). */
+export const linkNoticeNow = (): LinkNotice | null => notice;
 
 /** Loads the rule once; a failed load (offline before the chunk was fetched) is tried again on the next call. */
 export function loadLinkRule(): Promise<LinkRule> {
-  return loading ??= import('../compute/linked-dates').then(
-    m => (rule = m.linkRuleOps),
+  return loading ??= Promise.all([import('../compute/linked-dates'), import('./unlink-notice')]).then(
+    ([m, n]) => { notice = n; return (rule = m.linkRuleOps); },
     e => { loading = null; throw e; },
   );
 }
