@@ -20,7 +20,7 @@ import { ongoingReturnTo } from '../model/ongoing-wire';
 import type { TuMoveOp, TuOp, TuSetOp } from '../model/ops';
 import { applyGap, BASE_DEPTH_LIMIT, hasDateLink, readBase, readChecks, readDueBase, type TaskCheck, type TuTaskBase } from '../model/task-base';
 import { readExtra, type TuExtraValues } from '../model/task-extra';
-import { BASE_FOLLOW } from '../model/event-read';
+import { baseFollow } from '../model/event-read';
 import type { TuTask, TuWhen } from '../model/types';
 
 export type LinkRow = Pick<TuTask, 'id' | 'seq' | 'folder_id' | 'deleted_at' | 'status' | 'do_unit' | 'do_date' | 'do_time' |
@@ -192,7 +192,7 @@ function extraOp(row: LinkRow, own: TuExtraValues | null, at: number): TuSetOp {
  * '기준 날이 지워졌어요' in the '확인' place), so the 이정표 back from the trash on a day (or 날짜 정하기) dates it again.
  * `gone` are the ids leaving together (their followers among them are skipped).
  */
-export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now(), follow = BASE_FOLLOW): TuOp[] {
+export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now(), follow = baseFollow()): TuOp[] {
   const ops: TuOp[] = [];
   for (const row of rows.values()) {
     if (!live(row) || gone.has(row.id)) continue;
@@ -229,7 +229,7 @@ export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: stri
  * - a task whose date changed (by hand or by rule) moves its followers (linkedDateChanges), unless the command moves them too.
  * Returns [] when no row in the account holds a link (the common case: one scan, no ops).
  */
-export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at = Date.now(), follow = BASE_FOLLOW): TuOp[] {
+export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at = Date.now(), follow = baseFollow()): TuOp[] {
   if (!rows.some(r => !r.deleted_at && hasDateLink(r.own_values))) return [];
   const byId = rowsById(rows), getTask = (id: string) => byId.get(id);
   const ownSet = new Set<string>(), commandMoves = new Set<string>(), commandDue = new Set<string>();

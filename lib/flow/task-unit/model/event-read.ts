@@ -41,6 +41,11 @@ export const BASEDATE_WRITE: boolean = false;
  * that goes away fixes nothing on another date; links already stored stay as they are (inert) and a hand move still drops one.
  */
 export const BASE_FOLLOW: boolean = false; // next20: Codex 통합 확인 FIX 1(보류된 기준 날 이동 다시 시도가 손 날짜를 덮음)이 닫힐 때까지 끔
+let followForTest: boolean | null = null;
+/** Whether 따라가기 runs: BASE_FOLLOW, unless a test turned it on or off (setBaseFollowForTest). Read at each use. */
+export const baseFollow = (): boolean => followForTest ?? BASE_FOLLOW;
+/** Tests only: run the 따라가기 paths with the switch on (true) or off (false); null goes back to BASE_FOLLOW. */
+export function setBaseFollowForTest(on: boolean | null): void { followForTest = on; }
 export const baseDayWrite = (write = BASEDATE_WRITE, kind = EVENT_ROW_WRITE) => write && kind;
 /** The ext a newly made row starts with: a 기준 일정 줄's marker for an 이정표 when the switch is on, else nothing. */
 export function baseDayExt(milestone: boolean, write = baseDayWrite()): TuJsonObject {

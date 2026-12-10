@@ -19,6 +19,9 @@ import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { unlinkNotice } from '../store/unlink-notice';
 import { newFolderId, newOpId, newTaskId } from '../model/ids';
+import { setBaseFollowForTest } from '../model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const TODAY = '2026-12-10', CLOCK = Date.parse('2026-12-10T01:00:00Z');
 let n = 0;
@@ -195,9 +198,11 @@ test('v1.2 수락 5 · 화면: 기준 날은 두 톤 달력 + 기준 (⚑ 없음
   const when = read('line/WhenSheet.tsx');
   assert.match(when, /follows\.words \+ ' · 따라가요'/);
   assert.match(when, /label: '날짜 고정'/);
-  const actions = read('actions/TaskActions.tsx');
-  assert.match(actions, /import\('..\/..\/..\/..\/lib\/flow\/task-unit\/compute\/base-snap'\)/, 'the snap loads only for a folder with a 기준 날 (G-02)');
-  assert.match(actions, /!t\.direct/, 'a drag is a hand move, not a pick');
+  // next20 (G-02): the snap loads with actions/follow-deliver (it brings compute/base-snap), only while 따라가기 is on.
+  assert.match(read('actions/TaskActions.tsx'), /import\('\.\/follow-deliver'\)/);
+  const follow = read('actions/follow-deliver.ts');
+  assert.match(follow, /from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/flow\/task-unit\/compute\/base-snap'/);
+  assert.match(follow, /t\.direct/, 'a drag is a hand move, not a pick');
   const folder = read('folders/FolderV2Detail.tsx');
   assert.match(folder, /data-folder-base-head=\{head\.kind\}/);
   assert.match(folder, /그다음 \{head\.then\.title\}/);
@@ -214,4 +219,32 @@ test('§3 폴더 카드 D-n: 다음 기준 날 "D-5", 당일 "오늘", 다 지�
   assert.equal(cardBadges(moving() as never, '2027-01-06').get('f-move'), '3일 지남');
   const card = readFileSync(join(__dirname, '../../../../components/flow/task-unit/folders/FolderJourneyList.tsx'), 'utf8');
   assert.equal(card.match(/data-folder-card-dn=/g)?.length, 2, 'my folders and received folders both show it');
+});
+
+test('next20 actions/follow-deliver (loaded while 따라가기 is on): a pick snaps one task and puts its link after its move', async () => {
+  const { followSnap } = await import('../../../../components/flow/task-unit/actions/follow-deliver');
+  const tasks = moving();
+  const store = { getTasks: () => tasks, getTask: (id: string) => tasks.find(t => t.id === id) } as never;
+  const pick = (over: object = {}) => ({ ids: ['t1'], mode: 'move' as const, direct: false, ...over });
+  const when = (day: string) => ({ when: { do_unit: 'day' as const, do_date: day, do_time: null } });
+  const snap = followSnap(store, pick(), when('2026-12-22'))!;
+  assert.equal(snap.words, '잔금일 2일 전 · 따라가요');
+  const ops = [{ kind: 'task.move', id: 't1' }] as TuOp[];
+  snap.add!(ops);
+  assert.deepEqual(ops.slice(1).map(op => [op.kind, op.id, op.kind === 'task.set' ? op.group : '']), [['task.set', 't1', 'extra']]);
+  assert.deepEqual(((ops[1] as { value: { own_values: { base: unknown } } }).value.own_values).base, { id: 'b-balance', gap: { months: 0, days: -2 } });
+  const none: TuOp[] = [{ kind: 'task.set', id: 't1' } as TuOp];
+  snap.add!(none);
+  assert.equal(none.length, 1, 'no move in the command (it lost): no link');
+  // No snap: a drag (direct), a copy, the same day, a sub-task, another folder's destination, a folder without a 기준 날.
+  assert.equal(followSnap(store, pick({ direct: true }), when('2026-12-22')), null);
+  assert.equal(followSnap(store, pick({ mode: 'copy' }), when('2026-12-22')), null);
+  assert.equal(followSnap(store, pick(), when('2026-12-20')), null);
+  assert.equal(followSnap(store, pick({ ids: ['s1'] }), when('2026-12-22')), null);
+  assert.equal(followSnap(store, pick(), { ...when('2026-12-22'), folderId: 'f-other' }), null);
+  assert.equal(followSnap(store, pick({ ids: ['o1'] }), when('2026-12-22')), null);
+  // A 기준 날 moved: the words only (the store's link rule moves its tasks).
+  const withFollower = [...tasks.filter(t => t.id !== 't1'), { ...tasks.find(t => t.id === 't1')!, own_values: { base: { id: 'b-balance', gap: { months: 0, days: -2 } } } } as TuTask];
+  const s2 = { getTasks: () => withFollower, getTask: (id: string) => withFollower.find(t => t.id === id) } as never;
+  assert.deepEqual(followSnap(s2, pick({ ids: ['b-balance'] }), when('2026-12-27')), { words: '따라오는 할 일 1개도 같이 옮겼어요' });
 });

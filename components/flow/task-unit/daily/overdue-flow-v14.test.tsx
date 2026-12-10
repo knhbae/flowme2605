@@ -22,6 +22,9 @@ import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { loadLinkRule } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { FlowAccess } from '../flows/FlowContext';
+import { setBaseFollowForTest } from '../../../../lib/flow/task-unit/model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const req = createRequire(__filename); req.extensions['.css'] = (m) => { m.exports = {}; };
 (globalThis as { React?: typeof React }).React = React;

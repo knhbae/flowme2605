@@ -7,6 +7,9 @@ import { isTuOp } from '../model/wire';
 import {
   countedWhen, detachFromOps, isLinkedOp, linkedDateChanges, linkRuleOps, readLink, rowsById, type LinkRow,
 } from './linked-dates';
+import { setBaseFollowForTest } from '../model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 // 묶음 v1.4 이어진 날짜 (sim propagate / checkOpAsserts / checkInvariants, with §12). Synthetic rows only.
 const TODAY = '2026-12-03';

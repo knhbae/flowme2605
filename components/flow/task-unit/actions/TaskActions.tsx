@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import { BASE_FOLLOW, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
+import { baseFollow } from '../../../../lib/flow/task-unit/model/event-read';
 import { linkNoticeNow } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -57,6 +57,8 @@ const SelectBarV2 = v4Part('SelectBarV2');
 // idle after the first screen and keeps it, so a press draws the menu at once, with no Suspense step.
 import { useLineMenu } from '../today/line-menu-load';
 
+type FollowSnap=import('./follow-deliver').FollowSnap;
+let followKit:typeof import('./follow-deliver')|null=null;
 type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** today-v4 D: opened from the menu's 날짜 고르기, so the month is shown at once. */
   calendar?:boolean;
@@ -216,28 +218,18 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     finally{busy.current=false;}
   }
   /**
-   * 끝이 있는 폴더 v1.2 (A′): one task given a day by picking it (the 언제 창, 달력, 옮기기 — not a drag) in a folder holding a
-   * 기준 날 is set to the nearest 기준 날 on or after that day, in the same command (compute/base-snap, loaded only then).
-   * A received v1.4 folder snaps the same way (flows.move answers false for it). A folder received before v1.4 (server
-   * anchor, import.move) keeps flows.move first and does not snap: its dates follow the server's 기준일 rule, which v1.2
-   * does not change (memo, FOLDER-FINITE-v1 v1.2 follow-up).
+   * 끝이 있는 폴더 v1.2 (A′): a day picked for one task in a folder holding a 기준 날 snaps it to that 기준 날
+   * (actions/follow-deliver, loaded only while baseFollow() is on — next20: off, G-02). A received v1.4 folder snaps the same
+   * way (flows.move answers false for it). A folder received before v1.4 (server anchor, import.move) keeps flows.move first
+   * and does not snap: its dates follow the server's 기준일 rule, which v1.2 does not change (memo, FOLDER-FINITE-v1 v1.2).
    */
   function deliver(t:Transfer,d:Destination){
-    const row=t.ids.length===1?store.getTask(t.ids[0]):undefined, day=d.when?.do_unit==='day'?d.when.do_date:null;
-    // Codex a5fab5b5 FIX 2: only a new day snaps. A pick on the day it already has (a time, the same day again) leaves the
-    // link as it is: a task set by [날짜 고정] stays 고정, one that follows keeps following (its gap still counts).
-    const sameDay=!!row && row.do_unit==='day' && row.do_date===day;
-    const folder=row?.folder_id??null;
-    // A 기준 날 moved (Codex FIX 1): the notice says how many tasks set to it followed (the store's link rule moves them).
-    if(BASE_FOLLOW && row && day && !sameDay && t.mode==='move' && !t.direct && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
-      && folder && store.getTasks().some(x=>!x.deleted_at && !x.parent_id && x.folder_id===folder && isBaseDay(x))){
-      void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>deliverNow(t,d,m.movePlan(store.getTasks(),row,folder,day)),()=>deliverNow(t,d,null));
-      return;
-    }
-    deliverNow(t,d,null);
+    if(!baseFollow()){deliverNow(t,d,null);return;}
+    if(followKit){deliverNow(t,d,followKit.followSnap(store,t,d));return;}
+    void import('./follow-deliver').then(m=>{followKit=m;deliverNow(t,d,m.followSnap(store,t,d));},()=>deliverNow(t,d,null));
   }
-  /** snap: the link a snapped task gets (own) and the notice's words for the move (a snap, or a 기준 날's followers). */
-  function deliverNow(t:Transfer,d:Destination,snap:{own?:unknown;words:string}|null){
+  /** snap: the notice's words for the move (a snap, or a 기준 날's followers) and the snapped task's link (add). */
+  function deliverNow(t:Transfer,d:Destination,snap:FollowSnap|null){
     if(flows&&t.mode==='move'){
       const dest=d.rowId?store.getTask(d.rowId):undefined;
       const when=d.when??dest;
@@ -261,10 +253,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     // 12/4 rule A (mockup s4): one 하위 할 일 put on a day keeps its task — "견적 받기를 12/5 금요일로 옮겼어요".
     const lone=t.ids.length===1 && !!store.getTask(t.ids[0])?.parent_id && !d.parentId && !(d.rowId && store.getTask(d.rowId)?.parent_id);
     void run(()=>{
-      const ops=transferTasks(store,t.ids,d,t.mode),row=store.getTask(t.ids[0]);
-      // The link rides after the move: a task.set 'extra' of the screen's decides that task's link (no rule drops it).
-      if(snap?.own!==undefined && row && ops.some(op=>op.kind==='task.move' && op.id===row.id))
-        ops.push({kind:'task.set',id:row.id,opId:newOpId(),at:Date.now(),base:row.seq,group:'extra',value:{own_values:snap.own}} as TuOp);
+      const ops=transferTasks(store,t.ids,d,t.mode);
+      snap?.add?.(ops);
       return ops;
     },prefix+action,
       (target,ops)=>{

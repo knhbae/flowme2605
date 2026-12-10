@@ -15,6 +15,9 @@ import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-ba
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import type { TuTransport } from '../../../../lib/flow/task-unit/store/sender';
+import { setBaseFollowForTest } from '../../../../lib/flow/task-unit/model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const req = createRequire(__filename);
 const cssNames: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === 'default' ? cssNames : key === '__esModule' || typeof key !== 'string' ? undefined : key) });

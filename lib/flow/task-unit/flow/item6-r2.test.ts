@@ -19,6 +19,9 @@ import type { TuOccurrence } from '../model/stage3';
 import type { TuRows } from '../model/types';
 import { readBase } from '../model/task-base';
 import { anchorPickOps, seriesDone, seriesRecords, type SeriesRuleData } from '../compute/anchor-series-rule';
+import { setBaseFollowForTest } from '../model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const TODAY = '2026-12-06', CLOCK = Date.parse('2026-12-06T01:00:00Z'), STAMP = new Date(CLOCK).toISOString();
 const step = (id: string, title: string, extra: Partial<FlowStepV14> = {}): FlowStepV14 => ({ id, title, description: '', completion: '', sourceUrl: '', caution: '',

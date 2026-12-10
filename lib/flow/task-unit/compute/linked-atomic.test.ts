@@ -12,6 +12,9 @@ import { TU_COMMAND_OPS, touchesDateLink } from '../model/task-base';
 import type { TuTask } from '../model/types';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { linkedDateChanges, linkRuleOps, rowsById, type LinkRow } from './linked-dates';
+import { setBaseFollowForTest } from '../model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const TODAY = '2026-12-03';
 const AT = Date.parse(TODAY + 'T12:00:00+09:00');

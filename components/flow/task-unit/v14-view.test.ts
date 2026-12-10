@@ -41,6 +41,9 @@ import {
   summarizeMilestones,
   TODAY_FOLDER_FOLD_MIN,
 } from './v14-view';
+import { setBaseFollowForTest } from '../../../lib/flow/task-unit/model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const req = createRequire(__filename);
 const cssNames: Record<string, unknown> = new Proxy(

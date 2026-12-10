@@ -110,8 +110,13 @@ test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바
   assert.match(when, /kind=\{baseDay \? '기준 날' :/);
   assert.match(when, /due=\{ev \|\| baseDay \|\|/);
   const actions = read('components/flow/task-unit/actions/TaskActions.tsx');
-  assert.match(actions, /const sameDay=!!row && row\.do_unit==='day' && row\.do_date===day;/);
-  assert.match(actions, /if\(BASE_FOLLOW && row && day && !sameDay && t\.mode==='move'/);
+  // next20 (G-02): the snap and its gate load with actions/follow-deliver, only while 따라가기 is on.
+  assert.match(actions, /if\(!baseFollow\(\)\)\{deliverNow\(t,d,null\);return;\}/);
+  assert.match(actions, /import\('\.\/follow-deliver'\)/);
+  assert.doesNotMatch(actions, /compute\/base-snap|movePlan/);
+  const follow = read('components/flow/task-unit/actions/follow-deliver.ts');
+  assert.match(follow, /const sameDay = !!row && row\.do_unit === 'day' && row\.do_date === day;/);
+  assert.match(follow, /if \(!row \|\| !day \|\| sameDay \|\| t\.mode !== 'move' \|\| t\.direct/);
   const store = read('lib/flow/task-unit/store/create-store.ts');
   assert.doesNotMatch(store, /from '\.\/unlink-notice'/, 'not on the first load');
   assert.doesNotMatch(store, /compute\/base-snap/);

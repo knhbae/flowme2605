@@ -10,6 +10,9 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
 import { memoryDatabase } from './idb';
 import { linkRuleNow } from './link-rule';
+import { setBaseFollowForTest } from '../model/event-read';
+// 따라가기 is off in the app (BASE_FOLLOW, next20); these tests check it working, so they run with it on.
+setBaseFollowForTest(true);
 
 const owner = 'synthetic-link-rule';
 const now = Date.UTC(2026, 11, 3, 3);
