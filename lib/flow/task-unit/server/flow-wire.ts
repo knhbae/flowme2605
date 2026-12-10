@@ -233,7 +233,9 @@ export function validFlowRequest(x:unknown,v14=false):x is FlowRequest{
     case 'flow.publish':return shape('flowId base confirmed')&&f&&x.confirmed===true;
     case 'flow.withdraw':case 'draft.discard':return shape('flowId base')&&f;
     // Flow 링크로 보내기 1단계 (12/5): the folder or task sent, and the draft the sheet built (F1/F6, v1.4 with the dates gate).
-    case 'link.create':return shape('sourceId draft')&&id(x.sourceId)&&draft(x.draft);
+    case 'link.create':return shape('sourceId draft','ask')&&id(x.sourceId)&&draft(x.draft)
+      // 부탁 링크: one step, nothing else to it.
+      &&(x.ask===undefined||x.ask===true&&Array.isArray((x.draft as {steps?:unknown}).steps)&&(x.draft as {steps:unknown[]}).steps.length===1);
     case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
     case 'import.again':return shape('importId base choice folderName today')&&i&&take();
     case 'import.pause':case 'import.undo':case 'import.restore':case 'import.resetPush':return shape('importId base')&&i;

@@ -105,13 +105,17 @@ export default async function P({ params, searchParams }: { params: Promise<{ sl
       const {readFlowImporters}=await import('@/lib/flow/task-unit/server/flow-public');
       const query=await searchParams,resolved=await canonicalPublic(decodedSlug,query,process.env,headers,sharedPublicRead);
       if(resolved?.kind==='redirect')redirect(resolved.path);
+      // 부탁 링크: off, missing or past its last day shows "끈 부탁이에요" and nothing of it.
+      const {AskOffPage,askPageState}=await import('@/components/flow/task-unit/flow-public/AskOff');
+      const ask=askPageState(query,resolved?.kind==='page'?resolved.flow:null);
+      if(ask==='off')return <AskOffPage/>;
       if(resolved?.kind==='page'){
         const {PublicFlowPage}=await import('@/components/flow/task-unit/flow-public/PublicFlowPage');
         const {readAlphaAuthConfig}=await import('@/lib/flow/integrated-poc/alpha-auth/config');
         // 해 본 사람 (v4.2 page only): the approved public RPC, null below 3.
         const tried=resolved.flow.planText?await readFlowImporters(resolved.flow.flowId,new Request('https://public.invalid/f/'+resolved.flow.flowId)):null;
         return <PublicFlowPage key={resolved.flow.versionId} flow={resolved.flow} config={readAlphaAuthConfig(process.env)}
-          take={query.take==='1'} again={query.again==='1'} tried={tried}/>;
+          take={query.take==='1'} again={query.again==='1'} tried={tried} ask={ask==='live'}/>;
       }
     }
     notFound();

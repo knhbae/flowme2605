@@ -33,7 +33,7 @@ export type FlowLinks={
   /** Reads the list once (the sheet asks when it opens). */
   load:()=>void;
   /** link.create: only the sheet's draft (buildSendPayload) goes; a new Flow with a new address. */
-  create:(sourceId:string,draft:FlowDraft|FlowDraftV14)=>Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>;
+  create:(sourceId:string,draft:FlowDraft|FlowDraftV14,ask?:true)=>Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>;
   /** flow.withdraw of the link: the address stops opening, for good. */
   withdraw:(flowId:string)=>Promise<FlowResult>};
 export const FlowContext=createContext<FlowAccess|null>(null);

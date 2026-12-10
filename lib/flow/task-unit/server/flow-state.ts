@@ -14,7 +14,10 @@ export type Version={id:string;flow_id:string;number:number;status:'draft'|'publ
 export type VersionExt={planText?:string;page?:FlowPage;anchors?:FlowAnchorDef[];sections?:FlowSectionDef[];
   /** Flow 링크로 보내기 1단계 (12/5, 20261205120000): a version made by link.create. Never part of the draft (versionExt
    *  leaves it out) and never in the public projection (it names the four keys above). */
-  visibility?:'unlisted'};
+  visibility?:'unlisted';
+  /** 부탁 링크 (ASK-LINK v1.1): a link.create with `ask`. Its last day (Seoul): 7 days after the step's 마감, or 30 days from
+   *  the day it was made. Read by the [했어요] functions (20261210120000); never part of the draft, never in the projection. */
+  ask?:{until:string}};
 /** A head whose current version was sent as a link: its 판 is fixed. */
 export const linkVersion=(v:Pick<Version,'ext'>|undefined)=>v?.ext?.visibility==='unlisted';
 /** A Flow taken down (flow.withdraw). Only a link's stays down for good (fixedHeadRefusal); a public Flow taken down takes
@@ -94,7 +97,8 @@ export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
   const flows=s.heads.map(h=>{
     const v=s.versions.find(v=>v.flow_id===h.id&&v.status==='draft'),current=s.versions.find(v=>v.id===h.current_version_id);
     return {id:h.id,folderId:h.source_folder_id,seq:h.seq,archived:h.archived,published:publicVersion(current),
-      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null,...(linkVersion(current)?{link:true as const}:{})};
+      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null,...(linkVersion(current)?{link:true as const}:{}),
+      ...(linkVersion(current)&&typeof current?.ext?.ask?.until==='string'?{ask:{until:current.ext.ask.until}}:{})};
   }).filter(h=>h.draft||h.published);
   const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)||validPublicV14(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
     versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at,

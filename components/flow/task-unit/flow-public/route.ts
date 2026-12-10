@@ -27,6 +27,8 @@ export function publicRoute(flowId:string,params:TakeParams) {
   if(params.version)query.set('version',params.version);
   if(params.take==='1')query.set('take','1');
   if(params.again==='1')query.set('again','1');
+  // 부탁 링크 (ASK-LINK v1.1): the ask mark.
+  if(params.ask==='1')query.set('ask','1');
   return '/alpha/f/'+flowId+(query.size?'?'+query:'');
 }
 export function anonymousRequest(path:string,incoming:Pick<Headers,'get'>):Request|null{

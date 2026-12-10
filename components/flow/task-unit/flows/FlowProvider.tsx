@@ -202,12 +202,12 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       for(const f of value.flows){const l=f.folderId===sourceId?linkOf(f):null;if(l)return l;}
       return null;
     };
-    async function createLink(sourceId:string,draft:FlowDraft|FlowDraftV14):Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>{
+    async function createLink(sourceId:string,draft:FlowDraft|FlowDraftV14,ask?:true):Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>{
       if(!snapshot.current)await load();
       if(!snapshot.current)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
       const known=linkIn(snapshot.current,sourceId);
       if(known)return {ok:true,link:known};
-      const reply=await sendReply({kind:'link.create',sourceId,draft},true);
+      const reply=await sendReply({kind:'link.create',sourceId,draft,...(ask?{ask}:{})},true);
       if(!reply)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
       if(!reply.ok){
         // Another device made one first: show that one.

@@ -127,7 +127,8 @@ export function cleanPublicUrl(href: string): string {
  */
 export const PUBLIC_RETURN_KEY = 'flowme-public-return/1';
 export const PUBLIC_RETURN_MS = 30 * 60_000;
-const PUBLIC_PATH = /^\/(alpha\/)?f\/[A-Za-z0-9_-]{1,80}$/;
+// 부탁 링크: the ask mark (?ask=1) comes back too, so the sign-in return opens the ask again.
+const PUBLIC_PATH = /^\/(alpha\/)?f\/[A-Za-z0-9_-]{1,80}(\?ask=1)?$/;
 
 export function publicReturnPlace(place: unknown): place is string {
   if (typeof place !== 'string' || place.length > 2200) return false;

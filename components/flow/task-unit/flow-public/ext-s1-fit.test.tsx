@@ -139,7 +139,7 @@ test('버튼 순서: 처음 온 폰은 캘린더가 앞, PC는 FlowMe가 앞, �
   assert.match(phone, /data-v14-write="add"[^>]*>\+ 할 일 더하기/);
   assert.match(phone, /data-v14-write="edit"[^>]*>고쳐 쓰기·하루 개수/);
   const src = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
-  assert.match(src, /const flowFirst = writeAsked \|\| returned !== null \|\| pc;/);
+  assert.match(src, /const flowFirst = writeAsked \|\| returned !== null \|\| \(pc && !askInfo\);/);
   assert.match(src, /이건 FlowMe에서 돼요\. 지금까지 맞춘 건 그대로 가져가요\./);
   // v1.3: the note also offers the calendar as fitted now, writing later.
   assert.match(src, /지금 맞춘 대로 캘린더에 넣고, 고쳐 쓰기는 나중에 해도 돼요\./);
@@ -189,7 +189,8 @@ test('F2: 로그인은 같은 탭에서, 돌아올 곳(/f 주소 + 맞춘 해시
   // Back on the page signed in, the login sheet turns into the import sheet (same date and lines from the hash).
   const src = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
   assert.match(src, /if \(owner && sheet === 'login'\) setSheet\('import'\);/);
-  assert.match(src, /rememberPublicReturnInTab\(window\.location\.pathname \+ fitHashWith\(\{ resume: true \}\)\);/);
+  // 부탁 링크: the ask mark (?ask=1) goes along, nothing else of the query.
+  assert.match(src, /rememberPublicReturnInTab\(window\.location\.pathname \+ \(askInfo \? '\?ask=1' : ''\) \+ fitHashWith\(\{ resume: true \}\)\);/);
 });
 
 test('주소 쓰기: 빼기·날짜가 바뀌면 # 뒤를 새로 쓰고(기록 추가 없음), 메모 링크의 c는 남긴다', () => {

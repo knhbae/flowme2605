@@ -1,0 +1,25 @@
+/* 부탁 받는 화면 (ASK-LINK v1.1 3절), on the public page's look (--v4-* colors). */
+.wrap { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 0; }
+.inApp { padding: 10px 12px; border-radius: 10px; background: var(--v4-latebg); color: var(--v4-ink); font-size: 13px; line-height: 20px; }
+.inApp p { margin: 0 0 4px; }
+.textBtn { min-height: 36px; padding: 0 4px; border: 0; background: transparent; color: var(--v4-flow-ink); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: underline; }
+.card { padding: 18px 16px; border: 1px solid var(--v4-line); border-radius: 14px; background: var(--v4-flow-bg); display: flex; flex-direction: column; gap: 6px; }
+.who { margin: 0; font-size: 13px; font-weight: 700; color: var(--v4-flow-ink); }
+.title { margin: 0; font-size: 22px; line-height: 30px; font-weight: 800; color: var(--v4-ink); word-break: keep-all; }
+.due { margin: 0; font-size: 15px; font-weight: 700; color: var(--v4-ink); }
+.memo { margin: 4px 0 0; font-size: 14px; line-height: 21px; color: var(--v4-ink2); word-break: break-all; }
+.memo a { color: var(--v4-flow-ink); }
+.memoLabel { margin-right: 6px; font-weight: 700; color: var(--v4-ink3); }
+.when { display: flex; flex-direction: column; gap: 8px; }
+.whenHead { margin: 0; font-size: 14px; font-weight: 700; color: var(--v4-ink); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip, .chipOn { min-height: 40px; padding: 0 14px; border-radius: 999px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.chip { border: 1px solid var(--v4-line); background: transparent; color: var(--v4-ink); }
+.chipOn { border: 1px solid var(--v4-flow-ink); background: var(--v4-flow-ink); color: var(--v4-onacc); }
+.date { min-height: 44px; padding: 0 12px; border: 1px solid var(--v4-line); border-radius: 10px; font: inherit; font-size: 16px; align-self: flex-start; }
+.picked { margin: 0; font-size: 13px; color: var(--v4-ink2); }
+.google { align-self: flex-start; min-height: 36px; display: inline-flex; align-items: center; font-size: 13px; font-weight: 600; color: var(--v4-flow-ink); }
+.offPage { max-width: 480px; margin: 0 auto; padding: 64px 24px; display: flex; flex-direction: column; gap: 10px; font-family: system-ui, sans-serif; color: #1d2421; }
+.offBrand { margin: 0; font-size: 14px; font-weight: 800; color: #0f766e; }
+.offTitle { margin: 0; font-size: 22px; font-weight: 800; }
+.offText { margin: 0; font-size: 15px; line-height: 23px; color: #55605c; }

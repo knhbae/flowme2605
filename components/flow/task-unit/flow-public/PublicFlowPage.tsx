@@ -60,7 +60,9 @@ export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'
 }
 type Props={flow:FlowPublic|FlowPublicV14;config:AlphaAuthConfig|null;take?:boolean;again?:boolean;today?:string;
   /** 해 본 사람 (flowme_tu_flow_importers_v1: null below 3), read by the page's server route. */
-  tried?:number|null};
+  tried?:number|null;
+  /** 부탁 링크: the address had ?ask=1 (the page's server route checked the ask is still open). */
+  ask?:boolean};
 // 공개 Flow v4.2 (20261124100000): a Flow published with its plan text is shown through the plan engine; every other Flow
 // keeps this page as it was. Loaded only for such a Flow, so the page below does not carry the plan engine.
 const PublicPlanPage=lazy(()=>import('./PublicPlanPage').then(m=>({default:m.PublicPlanPage})));
@@ -69,7 +71,7 @@ export function PublicFlowPage(props:Props){
   const {flow,config}=props;
   const [today]=useState(seoulToday);
   const effectiveToday=props.today??today;
-  if(isV14Draft(flow))return <PublicV14Page flow={flow} config={config} today={effectiveToday}/>;
+  if(isV14Draft(flow))return <PublicV14Page flow={flow} config={config} today={effectiveToday} ask={props.ask===true}/>;
   const legacy=flow as FlowPublic;
   if(!legacy.planText)return <ClassicFlowPage {...props} flow={legacy}/>;
   const text=legacy.planText;

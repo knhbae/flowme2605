@@ -1,0 +1,41 @@
+/* 부탁 링크 (ASK-LINK v1.1): the make sheet and the 보낸 부탁 list, on the authoring look (--a-* colors). */
+.body { display: flex; flex-direction: column; gap: 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; font-size: .8125rem; font-weight: 700; color: var(--a-ink2); }
+.field input:not([type=checkbox]), .field textarea { font: inherit; font-size: 1rem; font-weight: 400; color: var(--a-ink); width: 100%;
+  border: 1px solid var(--a-line); border-radius: 10px; padding: 10px 12px; background: var(--a-bg); }
+.field input[type=date] { width: auto; }
+.paste { resize: vertical; }
+.hint { font-size: .75rem; font-weight: 400; color: var(--a-ink2); }
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dueWords { font-size: .875rem; font-weight: 600; color: var(--a-ink); }
+.check { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; font-size: .9375rem; color: var(--a-ink); cursor: pointer; }
+.check input { width: 20px; height: 20px; accent-color: var(--a-acc); }
+.copyBox { margin: 0; padding: 12px; border-radius: 10px; background: var(--a-field); color: var(--a-ink); font: inherit;
+  font-size: .875rem; font-weight: 400; line-height: 1.5; white-space: pre-wrap; word-break: break-all; }
+.primary { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 52px; border: 0; border-radius: 12px;
+  background: var(--a-acc); color: var(--a-onacc); font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer; }
+.primary:disabled { opacity: .5; cursor: default; }
+.secondary { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; border: 1px solid var(--a-line);
+  border-radius: 12px; background: transparent; color: var(--a-ink); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
+.textBtn { min-height: 40px; padding: 0 8px; border: 0; background: transparent; color: var(--a-acc); font: inherit; font-size: .875rem; font-weight: 700; cursor: pointer; }
+.textBtn:disabled { opacity: .5; cursor: default; }
+.note { margin: 0; font-size: .8125rem; color: var(--a-ink2); }
+.error { margin: 0; font-size: .875rem; font-weight: 600; color: var(--a-red); }
+
+.sent { display: flex; flex-direction: column; gap: 10px; margin-top: 24px; }
+.sentHead { display: flex; align-items: center; justify-content: space-between; font-size: .8125rem; font-weight: 700; color: var(--a-ink2); }
+.sentList { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.sentItem { border: 1px solid var(--a-line); border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.sentItem[data-ask-status=off] { opacity: .6; }
+.sentRow { display: flex; align-items: center; gap: 8px; }
+.sentRow b { flex: 1; min-width: 0; font-size: 1rem; color: var(--a-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge, .badgeOff { flex: none; font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.badge { background: var(--a-acc); color: var(--a-onacc); }
+.badgeOff { background: var(--a-line); color: var(--a-ink2); }
+.sentMeta { font-size: .8125rem; color: var(--a-ink2); }
+.sentActs { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.act { min-height: 40px; padding: 0 12px; border: 1px solid var(--a-line); border-radius: 10px; background: transparent; color: var(--a-ink);
+  font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer; }
+.act:disabled { opacity: .5; cursor: default; }
+.danger { min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--a-red); color: #fff;
+  font: inherit; font-size: .875rem; font-weight: 700; cursor: pointer; }

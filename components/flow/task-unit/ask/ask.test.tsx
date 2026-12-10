@@ -1,0 +1,187 @@
+// 부탁 링크 (ASK-LINK v1.1; 총괄 12/10): the draft and link.create with `ask` on the memory backend, the words copied and the
+// preview card (never the memo), the 보낸 부탁 list (보냄 / 꺼짐), the receiving page without sign-in, and [했어요] kept off
+// behind ASK_DONE_WRITE. Every name, task, shop and link here is made up.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  ASK_DONE_WRITE, askCardWords, askCopyText, askDraft, askLive, askOfFlow, askPath, askUntil, seoulDay,
+} from '../../../../lib/flow/task-unit/flow/ask';
+import { readIncoming } from '../../../../lib/flow/task-unit/flow/incoming';
+import { publicReturnPlace } from '../../../../lib/flow/task-unit/flow/public-fit';
+import type { FlowState } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowPublicV14 } from '../../../../lib/flow/task-unit/flow/types';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import { createFlowHandler } from '../../../../lib/flow/task-unit/server/flow-handler';
+import { createPublicFlowReader } from '../../../../lib/flow/task-unit/server/flow-public';
+import { validDraftV14 } from '../../../../lib/flow/task-unit/server/flow-wire';
+import { localTuBackend, type TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
+import { askPageState } from '../flow-public/ask-page';
+import { publicFlowMetadata } from '../flow-public/og-metadata';
+
+// CSS modules load as their class names (the ext-s1 fixture's way).
+const req = createRequire(__filename);
+const cssProxy: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === 'default' ? cssProxy : key === '__esModule' || typeof key !== 'string' ? undefined : key) });
+req.extensions['.css'] = m => { m.exports = cssProxy; };
+Object.assign(globalThis, { React });
+const { PublicV14Page } = req('../flow-public/PublicV14Page') as typeof import('../flow-public/PublicV14Page');
+const { sentAsks } = req('./SentAsks') as typeof import('./SentAsks');
+
+const TODAY = '2026-12-10';
+const owner = '00000000-0000-4000-8000-000000000001';
+const origin = 'http://localhost:3104';
+const noNetwork: typeof fetch = async () => { throw new Error('Unexpected external request'); };
+const ON = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_BACKEND: 'memory', FLOWME_ALPHA_STAGE: 'development', FLOWME_ALPHA_TU_PUBLIC: 'enabled',
+  FLOWME_TU_MIN_READ: '3', FLOWME_TU_DATES_WRITE: 'on' };
+const PASTED = '아빠 토요일까지 장보기 좀 해줘 (우유, 계란, 두부)';
+
+function taskIn(backend: TuMemoryBackend, title: string) {
+  const id = newTaskId();
+  const op = { kind: 'task.put', id, opId: newOpId(), at: Date.now(), row: { title, folder_id: null, do_unit: 'none', sort_key: 'A', memo: '우유, 계란, 두부' } } as TuOp;
+  const reply = backend.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: newDeviceId(),
+    commands: [{ cmdId: newCmdId(), ops: [op] }] } } as never);
+  assert.ok(reply.ok, JSON.stringify(reply));
+  return id;
+}
+function client(backend: TuMemoryBackend) {
+  const handler = createFlowHandler(ON, noNetwork, backend);
+  return async (body: Record<string, unknown>) => {
+    const r = await handler(new Request(origin + '/api/alpha/flows', { method: 'POST', body: JSON.stringify({ requestId: randomUUID(), epoch: 1, ...body }),
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tu-local-fixture.' + owner, 'x-flowme-tu-read': '3' } }));
+    const reply = r.status === 404 ? null : await r.json() as { ok: boolean; value: FlowState; reason?: string };
+    return { status: r.status, reply, value: reply?.value as FlowState };
+  };
+}
+const read = (flowId: string) => createPublicFlowReader(ON, noNetwork)(flowId, new Request(origin + '/alpha/f/' + flowId));
+
+test('붙여 넣은 부탁 → 초안: 한 단계, 할 날 이정표, 마감은 박힌 날, 메모는 설명, 이름은 작성자', () => {
+  const t = readIncoming({ text: PASTED, from: 'paste' }, TODAY).task;
+  const d = askDraft({ ...t, name: '민지' });
+  assert.equal(validDraftV14(d), true);
+  assert.equal(d.steps.length, 1);
+  assert.deepEqual({ title: d.title, author: d.authorLabel, anchors: d.anchors, step: { title: d.steps[0].title, memo: d.steps[0].description, due: d.steps[0].dueDate, anchorKey: d.steps[0].anchorKey } },
+    { title: '장보기', author: '민지', anchors: [{ key: 'm1', label: '할 날' }], step: { title: '장보기', memo: '우유, 계란, 두부', due: '2026-12-12', anchorKey: 'm1' } });
+  assert.equal(askDraft({ ...t, name: '' }).authorLabel, '', '이름을 끄면 작성자 없음');
+  assert.equal(askUntil('2026-12-12', TODAY), '2026-12-19');
+  assert.equal(askUntil(null, TODAY), '2027-01-09');
+});
+
+test('복사되는 글은 이득부터, 메모 링크는 복사 글에만, 미리 보기 카드에는 메모가 없다', () => {
+  const f = { title: '장보기', due: '2026-12-12', memo: '우유, 계란, 두부', name: '민지' };
+  assert.equal(askCopyText(f, 'https://alpha.example/f/x?ask=1', TODAY), '민지님의 부탁: 장보기 (토요일까지) — 눌러서 캘린더에 바로 넣기 ▸ https://alpha.example/f/x?ask=1');
+  assert.equal(askCopyText({ ...f, name: '' }, 'L', TODAY), '부탁: 장보기 (토요일까지) — 눌러서 캘린더에 바로 넣기 ▸ L');
+  const map = { title: '해오름식당 6명 예약', due: '2026-12-26', memo: '토요일 12시 https://map.example/abc', name: '민지' };
+  assert.equal(askCopyText(map, 'L', TODAY), '민지님의 부탁: 해오름식당 6명 예약 (12/26 (토)까지) — 눌러서 캘린더에 바로 넣기 ▸ L\nhttps://map.example/abc');
+  const card = askCardWords(map);
+  assert.deepEqual(card, { title: '민지님의 부탁 · 해오름식당 6명 예약 · 12/26 (토)까지', description: '한 번 눌러 내 캘린더에 넣어요' });
+  assert.ok(!JSON.stringify(card).includes('map.example') && !JSON.stringify(card).includes('12시'));
+  assert.equal(askCardWords({ ...map, name: '' }).title, '부탁받은 일 · 해오름식당 6명 예약 · 12/26 (토)까지');
+  assert.deepEqual(askCardWords(null), { title: '끈 부탁이에요 · FlowMe', description: '보낸 사람이 끈 링크예요.' });
+});
+
+test('link.create(ask): 할 일 하나에서 링크, ext.ask.until은 마감+7일, 보낸 부탁 목록 보냄 → 끄기 → 꺼짐, 받는 사람은 로그인 없이 읽음', async () => {
+  // The public reader reads the shared local fixture backend.
+  const backend = localTuBackend;
+  const send = client(backend);
+  const fields = { ...readIncoming({ text: PASTED, from: 'paste' }, TODAY).task, name: '민지' };
+  const taskId = taskIn(backend, fields.title);
+  // Two steps are not an ask.
+  const two = askDraft(fields);
+  const bad = await send({ kind: 'link.create', sourceId: taskId, draft: { ...two, steps: [two.steps[0], { ...two.steps[0], id: 'step-2' }] }, ask: true });
+  assert.equal(bad.status, 400);
+  const made = await send({ kind: 'link.create', sourceId: taskId, draft: askDraft(fields), ask: true });
+  assert.equal(made.status, 200, JSON.stringify(made.reply));
+  const flowId = made.value.flowId!;
+  const owned = made.value.flows.find(f => f.id === flowId)!;
+  assert.deepEqual(owned.ask, { until: '2026-12-19' });
+  assert.equal(owned.link, true);
+  const version = backend.flowSnapshot(owner).versions.find(v => v.flow_id === flowId)!;
+  assert.deepEqual(version.ext, { anchors: [{ key: 'm1', label: '할 날' }], visibility: 'unlisted', ask: { until: '2026-12-19' } });
+  // ASK-LINK 완료 기준 3: what is stored is the title, the 마감, the memo, the name and the last day; nothing of the receiver.
+  assert.deepEqual({ title: version.title, author: version.author_label, steps: version.steps.map(s => ({ t: s.title, d: s.description, due: (s as { dueDate?: string }).dueDate })) },
+    { title: '장보기', author: '민지', steps: [{ t: '장보기', d: '우유, 계란, 두부', due: '2026-12-12' }] });
+
+  assert.deepEqual(sentAsks(made.value.flows, TODAY).map(a => [a.title, a.status, a.until]), [['장보기', 'sent', '2026-12-19']]);
+  assert.equal(sentAsks(made.value.flows, '2026-12-20')[0].status, 'off', '지난 부탁은 꺼짐');
+
+  const opened = await read(flowId);
+  assert.ok(opened);
+  const ask = askOfFlow(opened as FlowPublicV14)!;
+  assert.deepEqual({ ...ask, made: undefined }, { title: '장보기', due: '2026-12-12', memo: '우유, 계란, 두부', name: '민지', made: undefined });
+  assert.equal(askPageState({ ask: '1' }, opened, TODAY), 'live');
+  assert.equal(askPageState({ ask: '1' }, opened, '2026-12-20'), 'off');
+  assert.equal(askPageState({}, opened, TODAY), 'none');
+
+  // A link with no 마감 stays open 30 days from the day it was made (Seoul).
+  const t2 = taskIn(backend, '우산 챙기기');
+  const plain = await send({ kind: 'link.create', sourceId: t2, draft: askDraft({ title: '우산 챙기기', due: null, memo: '', name: '' }), ask: true });
+  assert.deepEqual(plain.value.flows.find(f => f.id === plain.value.flowId)!.ask, { until: askUntil(null, seoulDay(new Date().toISOString())) });
+
+  // Off: the sent list says 꺼짐, the page and the card say "끈 부탁이에요" and nothing else.
+  const off = await send({ kind: 'flow.withdraw', flowId, base: owned.seq });
+  assert.equal(off.status, 200, JSON.stringify(off.reply));
+  assert.deepEqual(sentAsks(off.value.flows, TODAY).find(a => a.flowId === flowId)?.status, 'off');
+  assert.equal(await read(flowId), null);
+  assert.equal(askPageState({ ask: '1' }, null, TODAY), 'off');
+  const meta = await publicFlowMetadata(flowId, { ask: '1' }, { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved' },
+    async () => null);
+  assert.equal(meta.title, '끈 부탁이에요 · FlowMe');
+  assert.ok(!JSON.stringify(meta).includes('장보기'));
+});
+
+test('미리 보기 카드: 이름·제목·마감·눌러야 할 이유만 (메모 없음)', async () => {
+  const flow = { ...askDraft({ title: '장보기', due: '2026-12-12', memo: '우유 https://shop.example/p/1', name: '민지' }),
+    flowId: 'flow-' + randomUUID(), versionId: 'fver-' + randomUUID(), number: 1, publishedAt: '2026-12-10T01:00:00.000Z' } as FlowPublicV14;
+  const approved = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved', FLOWME_ALPHA_SITE_ORIGIN: 'https://alpha.example' };
+  const meta = await publicFlowMetadata(flow.flowId, { ask: '1' }, approved, async () => flow);
+  assert.equal(meta.title, '민지님의 부탁 · 장보기 · 12/12 (토)까지');
+  assert.equal(meta.description, '한 번 눌러 내 캘린더에 넣어요');
+  assert.ok(!JSON.stringify(meta).includes('shop.example') && !JSON.stringify(meta).includes('우유'));
+  assert.equal(askLive(flow, '2026-12-19') !== null, true);
+  assert.equal(askLive(flow, '2026-12-20'), null);
+});
+
+test('받는 화면: 로그인 없이 부탁 카드, 기본 날은 마감일, 캘린더 버튼이 앞 (일정 1개), 단계 목록·고쳐 쓰기 없음, [했어요] 없음', () => {
+  const flow = { ...askDraft({ title: '장보기', due: '2026-12-12', memo: '우유, 계란, 두부 https://shop.example/p/1', name: '민지' }),
+    flowId: 'flow-' + randomUUID(), versionId: 'fver-' + randomUUID(), number: 1, publishedAt: '2026-12-10T01:00:00.000Z' } as FlowPublicV14;
+  const html = renderToStaticMarkup(<PublicV14Page flow={flow} today={TODAY} ask initialHash="" userAgent="Mozilla/5.0 (Linux; Android 14) KAKAOTALK 10.0" />);
+  assert.match(html, /data-ask-who="">민지님이 부탁한 일</);
+  assert.match(html, /<h1[^>]*>장보기<\/h1>/);
+  assert.match(html, /data-ask-due="">12\/12 \(토\)까지</);
+  assert.match(html, /href="https:\/\/shop\.example\/p\/1"/);
+  assert.match(html, /aria-pressed="true" data-ask-day="due"/);
+  assert.match(html, /12\/12 \(토\)에 일정 하나로 넣어요/);
+  assert.match(html, /data-ask-inapp=""/, '앱 안 브라우저 안내가 맨 위에 펼쳐져 있다');
+  assert.match(html, /내 캘린더에 넣기 · 1개/);
+  assert.ok(html.indexOf('data-v14-ics-btn') < html.indexOf('data-v14-import-btn'), '캘린더가 첫 버튼');
+  assert.match(html, /data-ask-google=""/);
+  assert.doesNotMatch(html, /data-v14-timeline|data-v14-write-row|data-v14-milestones/);
+  assert.equal(ASK_DONE_WRITE, false);
+  assert.doesNotMatch(html, /했어요/, '[했어요] 버튼은 ASK_DONE_WRITE 뒤');
+  const nameless = renderToStaticMarkup(<PublicV14Page flow={{ ...flow, authorLabel: '' }} today={TODAY} ask initialHash="" />);
+  assert.match(nameless, /data-ask-who="">부탁받은 일</);
+  // '#d=' keeps a changed day; a day past the 마감 opens on today.
+  const moved = renderToStaticMarkup(<PublicV14Page flow={flow} today={TODAY} ask initialHash="#d=2026-12-11" />);
+  assert.match(moved, /aria-pressed="true" data-ask-day="tomorrow"/);
+  const late = renderToStaticMarkup(<PublicV14Page flow={flow} today="2026-12-14" ask initialHash="" />);
+  assert.match(late, /12\/12 \(토\)까지 · 지났어요/);
+  assert.match(late, /12\/14 \(월\)에 일정 하나로 넣어요/);
+  // Without the mark it is the ordinary one-step Flow page.
+  assert.match(renderToStaticMarkup(<PublicV14Page flow={flow} today={TODAY} initialHash="" />), /data-v14-timeline/);
+});
+
+test('주소와 로그인 뒤 돌아오기: ?ask=1이 남고, 보낸 부탁 목록은 [했어요] 없이 보냄·꺼짐뿐', () => {
+  assert.equal(askPath('/f/flow-x'), '/f/flow-x?ask=1');
+  assert.equal(publicReturnPlace('/f/flow-abc?ask=1#d=2026-12-12'), true);
+  assert.equal(publicReturnPlace('/f/flow-abc?other=1'), false);
+  const code = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  const src = code('SentAsks.tsx') + code('../flow-public/AskReceive.tsx');
+  assert.doesNotMatch(src, /했어요 ✓|data-ask-done|>했어요<|'했어요'/);
+  assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/flow/ask.ts'), 'utf8'), /export const ASK_DONE_WRITE = false;/);
+});
