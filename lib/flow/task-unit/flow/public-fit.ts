@@ -4,18 +4,24 @@
  * address. The browser never sends it to a server; another browser, a calendar memo link and the way back from
  * signing in all carry it as it is. Nothing here is stored.
  *
- * Shape: `#d=2027-02-27&off=3.7.s2&c=8&i=1`
- *   d   the one 기준 날 (yyyy-mm-dd)
+ * Shape: `#d=2027-02-27&off=3.7.s2&c=8&i=1&v=1a2b3c4d`
+ *   d   the 기준 날 (yyyy-mm-dd), one per independent 기준 날 in the draft's order, '.'-joined, '_' for one not picked
+ *       (trailing ones dropped): one 기준 날 reads as before, `d=2027-02-27`; two read `d=2027-02-27.2027-03-10` or `d=_.2027-03-10`
  *   off left-out lines: 1-based positions in the published draft's steps; `s<n>` a whole 단계 (1-based in sections).
- *       A published Flow version never changes, so the positions stay put.
+ *       A published Flow version never changes, so the positions stay put; `v` says which version they belong to.
  *   c   how many events the calendar file carried (only in the memo link: "N개 넣었던 계획")
  *   i   open "FlowMe로 가져오기" once on arrival (after the in-app browser hand-off or signing in); dropped on read
+ *   v   the version the fit was made on: the first 8 hex of its version id (Codex 5f749037 FIX 1). A page showing another
+ *       version drops the whole fit and says so, since `d` and `off` may point elsewhere there.
  * Any other key, a repeated key or a malformed value: the hash is not ours and is left alone.
  */
 import type { FlowDraftV14 } from './types';
 
 export type PublicFit = {
-  date: string | null;
+  /** The 기준 날 per independent 기준 날, in the draft's order (null: not picked). Empty when none. */
+  dates: (string | null)[];
+  /** The version tag (publicFitVersion) the fit was made on, or null (an older address: taken as it is). */
+  ver: string | null;
   /** 1-based step positions left out one by one (sorted, unique). */
   off: number[];
   /** 1-based 단계 positions left out whole (sorted, unique). */
@@ -26,7 +32,13 @@ export type PublicFit = {
   resume: boolean;
 };
 
-export const EMPTY_FIT: PublicFit = { date: null, off: [], offSections: [], count: null, resume: false };
+export const EMPTY_FIT: PublicFit = { dates: [], ver: null, off: [], offSections: [], count: null, resume: false };
+
+/** The short version tag a fit carries ('v'): the first 8 hex of a 'fver-…' id, or null. */
+export function publicFitVersion(versionId: unknown): string | null {
+  return typeof versionId === 'string' && /^fver-[0-9a-f]{8}-/.test(versionId) ? versionId.slice(5, 13) : null;
+}
+const MAX_DATES = 3;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_POS = 500;
@@ -43,7 +55,7 @@ const uniqSorted = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
 /** The fit an address hash names, or null when the hash is empty or not ours. */
 export function readPublicFit(hash: string): PublicFit | null {
   if (typeof hash !== 'string' || !hash.startsWith('#') || hash.length < 2 || hash.length > 2000) return null;
-  const fit: PublicFit = { ...EMPTY_FIT, off: [], offSections: [] };
+  const fit: PublicFit = { ...EMPTY_FIT, dates: [], off: [], offSections: [] };
   const seen = new Set<string>();
   for (const part of hash.slice(1).split('&')) {
     const eq = part.indexOf('=');
@@ -52,8 +64,12 @@ export function readPublicFit(hash: string): PublicFit | null {
     if (seen.has(key)) return null;
     seen.add(key);
     if (key === 'd') {
-      if (!realDate(value)) return null;
-      fit.date = value;
+      const days = value.split('.');
+      if (days.length > MAX_DATES || days[days.length - 1] === '_' || !days.every(d => d === '_' || realDate(d))) return null;
+      fit.dates = days.map(d => (d === '_' ? null : d));
+    } else if (key === 'v') {
+      if (!/^[0-9a-f]{8}$/.test(value)) return null;
+      fit.ver = value;
     } else if (key === 'off') {
       if (!value) return null;
       for (const tok of value.split('.')) {
@@ -77,11 +93,15 @@ export function readPublicFit(hash: string): PublicFit | null {
 /** The hash for a fit ('' when there is nothing to carry). */
 export function writePublicFit(fit: PublicFit): string {
   const parts: string[] = [];
-  if (fit.date && realDate(fit.date)) parts.push('d=' + fit.date);
+  const dates = fit.dates.slice(0, MAX_DATES).map(d => (d && realDate(d) ? d : null));
+  while (dates.length && dates[dates.length - 1] === null) dates.pop();
+  if (dates.length) parts.push('d=' + dates.map(d => d ?? '_').join('.'));
   const off = [...uniqSorted(fit.off).map(String), ...uniqSorted(fit.offSections).map(n => 's' + n)];
   if (off.length) parts.push('off=' + off.join('.'));
   if (fit.count && fit.count > 0) parts.push('c=' + Math.floor(fit.count));
   if (fit.resume) parts.push('i=1');
+  // the version goes with something to carry, never alone
+  if (parts.length && fit.ver && /^[0-9a-f]{8}$/.test(fit.ver)) parts.push('v=' + fit.ver);
   return parts.length ? '#' + parts.join('&') : '';
 }
 
@@ -127,7 +147,15 @@ export function cleanPublicUrl(href: string): string {
  */
 export const PUBLIC_RETURN_KEY = 'flowme-public-return/1';
 export const PUBLIC_RETURN_MS = 30 * 60_000;
-const PUBLIC_PATH = /^\/(alpha\/)?f\/[A-Za-z0-9_-]{1,80}$/;
+const PUBLIC_VERSION = 'fver-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+// Codex 5f749037 FIX 1: a page opened on one version (`?version=`) comes back to that version.
+const PUBLIC_PATH = new RegExp('^/(alpha/)?f/[A-Za-z0-9_-]{1,80}(\\?version=' + PUBLIC_VERSION + ')?$');
+
+/** What of this page's query the way back and the memo link keep: `?version=<id>` when the page was opened on one, else ''. */
+export function publicPlaceQuery(search: string): string {
+  const version = new URLSearchParams(search).get('version');
+  return version && new RegExp('^' + PUBLIC_VERSION + '$').test(version) ? '?version=' + version : '';
+}
 
 export function publicReturnPlace(place: unknown): place is string {
   if (typeof place !== 'string' || place.length > 2200) return false;

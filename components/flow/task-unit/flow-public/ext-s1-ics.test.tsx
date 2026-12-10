@@ -22,12 +22,13 @@ test('.ics memo starts with the plan link; the 기준 날 rides after # and the 
     const lines = memo.split('\n');
     assert.equal(lines[0], '돌잔치 준비 8주 · 계획 다시 보기');
     // v1.2 F3: the link also says how many events this file holds (c=), for the way back.
-    assert.equal(lines[1], PLAN_URL + '#d=2027-03-14&c=3');
+    assert.equal(lines[1], PLAN_URL + '#d=2027-03-14&c=3&v=00000000');
     assert.equal(lines.at(-1), 'https://example.com/original-video');
   }
   assert.equal(publicV14PlanLink(PLAN_URL + '#old', flow, { m1: null }), PLAN_URL);
+  // Codex 5f749037 FIX 2: two independent 기준 날 both ride along.
   assert.equal(publicV14PlanLink(PLAN_URL, { ...flow, anchors: [...flow.anchors!, { key: 'm2', label: '둘째 날' }] },
-    { m1: '2027-03-14', m2: '2027-04-01' }), PLAN_URL);
+    { m1: '2027-03-14', m2: '2027-04-01' }), PLAN_URL + '#d=2027-03-14.2027-04-01&v=00000000');
   // Without a plan address (a draft preview) the memo is as before.
   const plain = descriptions(buildPublicV14Calendar(flow, { m1: '2027-03-14' }, '2026-12-10').text);
   assert.ok(plain.every(memo => !memo.includes('계획 다시 보기')));

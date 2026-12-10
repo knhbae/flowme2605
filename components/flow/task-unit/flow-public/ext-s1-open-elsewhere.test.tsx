@@ -59,13 +59,15 @@ test('picking a date writes #d= into the address without a new history entry; cl
     history: { state: { tree: 'next-router' }, replaceState: (state: unknown, _u: string, url?: string | URL | null) => { calls.push([state, String(url)]); } },
   });
   writeDateHash(flow, { m1: '2027-03-14' }, fake(''));
-  assert.deepEqual(calls.pop(), [{ tree: 'next-router' }, '/f/' + FLOW_ID + '?version=' + VERSION_ID + '#d=2027-03-14']);
-  writeDateHash(flow, { m1: '2027-03-21' }, fake('#d=2027-03-14'));
-  assert.equal(calls.pop()?.[1], '/f/' + FLOW_ID + '?version=' + VERSION_ID + '#d=2027-03-21');
-  writeDateHash(flow, { m1: null }, fake('#d=2027-03-14'));
+  assert.deepEqual(calls.pop(), [{ tree: 'next-router' }, '/f/' + FLOW_ID + '?version=' + VERSION_ID + '#d=2027-03-14&v=00000000']);
+  writeDateHash(flow, { m1: '2027-03-21' }, fake('#d=2027-03-14&v=00000000'));
+  assert.equal(calls.pop()?.[1], '/f/' + FLOW_ID + '?version=' + VERSION_ID + '#d=2027-03-21&v=00000000');
+  writeDateHash(flow, { m1: null }, fake('#d=2027-03-14&v=00000000'));
   assert.equal(calls.pop()?.[1], '/f/' + FLOW_ID + '?version=' + VERSION_ID);
-  writeDateHash(flow, { m1: '2027-03-14' }, fake('#d=2027-03-14'));
+  writeDateHash(flow, { m1: '2027-03-14' }, fake('#d=2027-03-14&v=00000000'));
   writeDateHash(flow, { m1: null }, fake('#section-2'));
-  writeDateHash({ ...flow, anchors: [...flow.anchors!, { key: 'm2', label: '둘째 날' }] }, { m1: '2027-03-14', m2: null }, fake(''));
   assert.equal(calls.length, 0);
+  // Codex 5f749037 FIX 2: with two independent 기준 날, the one picked goes in its place.
+  writeDateHash({ ...flow, anchors: [...flow.anchors!, { key: 'm2', label: '둘째 날' }] }, { m1: null, m2: '2027-04-01' }, fake(''));
+  assert.equal(calls.pop()?.[1], '/f/' + FLOW_ID + '?version=' + VERSION_ID + '#d=_.2027-04-01&v=00000000');
 });

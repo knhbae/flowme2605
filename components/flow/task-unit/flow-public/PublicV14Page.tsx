@@ -23,7 +23,7 @@ import {
   initialAnchorDates,
   NO_OFF,
   publicV14FitHash,
-  publicV14HashDate,
+  publicV14HashDates,
   type PublicV14Input,
   type PublicV14Off,
 } from '../../../../lib/flow/task-unit/flow/public-v14';
@@ -31,6 +31,8 @@ import {
   cleanPublicUrl,
   fitOffSets,
   phoneUserAgent,
+  publicFitVersion,
+  publicPlaceQuery,
   readPublicFit,
   rememberPublicReturnInTab,
   writePublicFit,
@@ -197,19 +199,28 @@ export function writeFitHash(
   target.history.replaceState(target.history.state, '', target.location.pathname + target.location.search + hash);
 }
 
-/** What an arrival hash puts on the page: the 기준 날, the lines left out, and the memo link's "넣었던" note. */
+/** Codex 5f749037 FIX 1: the fit came from another version of this Flow; the page drops it and says so. */
+export const STALE_FIT_NOTE = '계획이 새 판으로 바뀌어서, 전에 맞춘 날짜와 뺀 줄은 지웠어요. 다시 맞춰 주세요.';
+
+/** What an arrival hash puts on the page: the 기준 날 (every independent one), the lines left out, and the memo link's
+ *  "넣었던" note. A fit made on another version (its 'v' differs) puts nothing there but the one-time sign-in mark. */
 function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined) {
   const fit = hash ? readPublicFit(hash) : null;
   if (!fit) return null;
-  const hit = publicV14HashDate(hash!, previewFlow);
+  const mine = publicFitVersion(previewFlow.versionId);
+  if (fit.ver && mine && fit.ver !== mine) return { dates: [], off: NO_OFF, returned: null, resume: fit.resume, stale: true };
+  const dates = publicV14HashDates(hash!, previewFlow);
   const sets = fitOffSets(previewFlow, fit);
   return {
-    date: hit,
+    dates,
     off: { steps: sets.steps, sections: sets.sections } as PublicV14Off,
-    returned: fit.count ? { date: hit?.date ?? null, count: fit.count } : null,
+    returned: fit.count ? { date: dates[0]?.date ?? null, count: fit.count } : null,
     resume: fit.resume,
+    stale: false,
   };
 }
+const withArrivalDates = (dates: Record<string, string | null>, hits: { key: string; date: string }[]) =>
+  hits.reduce((acc, h) => (acc[h.key] ? acc : { ...acc, [h.key]: h.date }), dates);
 
 export function PublicV14Page({
   flow,
@@ -232,9 +243,7 @@ export function PublicV14Page({
 
   // Device-local milestone dates ONLY: never written to storage or sent to any server.
   const [anchorDates, setAnchorDates] = useState<Record<string, string | null>>(() => {
-    const seeded = initialAnchorDates(previewFlow, initialDates);
-    const hit = arrived?.date;
-    return hit && !seeded[hit.key] ? { ...seeded, [hit.key]: hit.date } : seeded;
+    return withArrivalDates(initialAnchorDates(previewFlow, initialDates), arrived?.dates ?? []);
   });
   // 바깥 연결 v1.2 맞추기: lines and whole 단계 left out. Device memory and the address '#' only.
   const [off, setOff] = useState<PublicV14Off>(() => arrived?.off ?? NO_OFF);
@@ -247,7 +256,7 @@ export function PublicV14Page({
   const [editingAnchor, setEditingAnchor] = useState<string | null>(initialEditingAnchor);
   const [sheet, setSheet] = useState<PublicV14Sheet>(() =>
     initialSheet !== 'none' || !arrived?.resume ? initialSheet : inAppBrowser(userAgent) ? 'elsewhere' : 'login');
-  const [status, setStatus] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(() => (arrived?.stale ? STALE_FIT_NOTE : null));
   const [importModel, setImportModel] = useState<ImportPreviewModel | null>(() =>
     initialSheet === 'import'
       ? buildV14ImportHandoff(
@@ -286,20 +295,25 @@ export function PublicV14Page({
     const hash = window.location.hash;
     const got = arrivalOf(previewFlow, hash);
     if (!got) return;
-    const hit = got.date;
-    if (hit) setAnchorDates(prev => (prev[hit.key] ? prev : { ...prev, [hit.key]: hit.date }));
+    if (got.stale) {
+      // another version's fit: off the address, and said once
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+      setStatus(STALE_FIT_NOTE);
+    }
+    if (got.dates.length) setAnchorDates(prev => withArrivalDates(prev, got.dates));
     if (got.off.steps.size || got.off.sections.size) setOff(got.off);
     if (got.returned) setReturned(got.returned);
-    if (got.resume) {
+    if (got.resume && !got.stale) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search
         + writePublicFit({ ...readPublicFit(hash)!, resume: false }));
-      setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
     }
+    if (got.resume) setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
   }, [previewFlow, initialHash]);
   // The plan link each event's memo starts with: this Flow's /f address on the site the visitor is on (a published Flow only).
   const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
   useEffect(() => {
-    if (hasPublishedRecord) setPlanUrl(window.location.origin + '/f/' + previewFlow.flowId);
+    // Codex 5f749037 FIX 1: opened on a version (`?version=`), the memo link opens that version again.
+    if (hasPublishedRecord) setPlanUrl(window.location.origin + '/f/' + previewFlow.flowId + publicPlaceQuery(window.location.search));
   }, [hasPublishedRecord, previewFlow.flowId]);
 
   // Gemini 비평 12/10: in an in-app browser the "다른 브라우저로 열기" help is open from the start (UA string only).
@@ -328,7 +342,7 @@ export function PublicV14Page({
 
   // F2: sign in in this tab and come back to this page with the same date and lines, the import sheet opening once.
   function rememberReturnHere() {
-    rememberPublicReturnInTab(window.location.pathname + fitHashWith({ resume: true }));
+    rememberPublicReturnInTab(window.location.pathname + publicPlaceQuery(window.location.search) + fitHashWith({ resume: true }));
   }
 
   function setOffAndHash(next: PublicV14Off) {
