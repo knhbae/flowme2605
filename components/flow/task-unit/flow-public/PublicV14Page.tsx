@@ -12,6 +12,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { inAppBrowser, openElsewhereHint, type InAppBrowser } from '../../../../lib/flow/task-unit/flow/in-app-browser';
 import {
   allowlistedDraftV14,
   buildPublicV14Calendar,
@@ -19,6 +20,9 @@ import {
   buildPublicV14View,
   buildV14Choice,
   initialAnchorDates,
+  publicV14DateHash,
+  publicV14HashDate,
+  PUBLIC_V14_DATE_HASH,
   type PublicV14Input,
 } from '../../../../lib/flow/task-unit/flow/public-v14';
 import type { FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
@@ -42,6 +46,8 @@ export type PublicV14PageProps = {
   today?: string;
   /** Optional device-local seed milestone dates (for tests or initial state; never stored). */
   initialDates?: Readonly<Record<string, string | null>>;
+  /** Tests: the User-Agent to read instead of the browser's (undefined: navigator.userAgent after mount). */
+  userAgent?: string;
   /** Optional initial sheet state for deterministic SSR tests. */
   initialSheet?: PublicV14Sheet;
   /** Optional root milestone key whose date picker opens initially (for tests). */
@@ -111,6 +117,20 @@ function ActionIcon({ kind }: { kind: 'dl' | 'copy' }) {
   );
 }
 
+type HashWindow = { location: Pick<Location, 'hash' | 'pathname' | 'search'>; history: Pick<History, 'state' | 'replaceState'> };
+/**
+ * Gemini 비평 12/10: the date just picked goes after '#' in the address (history.replaceState, no new history entry), so
+ * opening the same address in another browser keeps it. It never reaches a server. Clearing the date drops a '#d=' hash;
+ * any other hash is left alone.
+ */
+export function writeDateHash(flow: PublicV14Input, dates: Readonly<Record<string, string | null>>, w?: HashWindow) {
+  const target = w ?? (typeof window === 'undefined' ? undefined : window);
+  if (!target) return;
+  const hash = publicV14DateHash(flow, dates), current = target.location.hash;
+  if (hash === current || (!hash && !PUBLIC_V14_DATE_HASH.test(current))) return;
+  target.history.replaceState(target.history.state, '', target.location.pathname + target.location.search + hash);
+}
+
 export function PublicV14Page({
   flow,
   config = null,
@@ -121,6 +141,7 @@ export function PublicV14Page({
   copyText = defaultCopyText,
   downloadIcs = downloadText,
   onImport,
+  userAgent,
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
@@ -163,8 +184,31 @@ export function PublicV14Page({
     if (owner && sheet === 'login') setSheet('import');
   }, [owner, sheet]);
 
+  // 바깥 연결 1단계 (STAGE1-v1 4절 7번): a calendar memo link brings the receiver back with '#d=YYYY-MM-DD'. The hash
+  // never reaches a server; it fills the one 기준 날 here, on this device only, unless a date is already in.
+  useEffect(() => {
+    const hit = publicV14HashDate(window.location.hash, previewFlow);
+    if (hit) setAnchorDates(prev => (prev[hit.key] ? prev : { ...prev, [hit.key]: hit.date }));
+  }, [previewFlow]);
+  // The plan link each event's memo starts with: this Flow's /f address on the site the visitor is on (a published Flow only).
+  const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (hasPublishedRecord) setPlanUrl(window.location.origin + '/f/' + previewFlow.flowId);
+  }, [hasPublishedRecord, previewFlow.flowId]);
+
+  // Gemini 비평 12/10: in an in-app browser the "다른 브라우저로 열기" help is open from the start (UA string only).
+  const [inApp, setInApp] = useState<InAppBrowser | null>(() => inAppBrowser(userAgent));
+  useEffect(() => {
+    if (userAgent === undefined) setInApp(inAppBrowser(window.navigator.userAgent));
+  }, [userAgent]);
+
+  async function handleCopyAddress() {
+    const ok = await copyText(window.location.href);
+    setStatus(ok ? '주소를 복사했어요. 다른 브라우저에 붙여 넣어 주세요.' : '주소를 복사하지 못했어요. 주소창을 길게 눌러 복사해 주세요.');
+  }
+
   const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today), [previewFlow, anchorDates, today]);
-  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today), [previewFlow, anchorDates, today]);
+  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today, { planUrl }), [previewFlow, anchorDates, today, planUrl]);
   const planText = useMemo(() => buildPublicV14PlanText(previewFlow), [previewFlow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -172,8 +216,10 @@ export function PublicV14Page({
   const anyDateSet = rootMilestones.some(m => m.date !== null);
 
   function setMilestoneDate(key: string, nextDate: string | null) {
-    setAnchorDates(prev => ({ ...prev, [key]: nextDate }));
+    const next = { ...anchorDates, [key]: nextDate };
+    setAnchorDates(next);
     setStatus(null);
+    writeDateHash(previewFlow, next);
   }
 
   function openImport() {
@@ -343,6 +389,11 @@ export function PublicV14Page({
             </section>
           )}
 
+          {calendar.pastNotice && (
+            <p className={s.omitNote} data-v14-ics-past="">
+              {calendar.pastNotice}
+            </p>
+          )}
           <section className={s.timeline} aria-label="단계 순서" data-v14-timeline="">
             {view.groups.length === 0 ? (
               <p className={s.empty}>할 일이 아직 없어요.</p>
@@ -469,6 +520,14 @@ export function PublicV14Page({
               {calendar.omittedNotice}
             </p>
           )}
+          <details className={s.omitNote} open={inApp !== null} data-v14-open-elsewhere={inApp ?? ''}>
+            <summary>캘린더가 열리지 않나요? 다른 브라우저로 열기</summary>
+            <p>{openElsewhereHint(inApp)}</p>
+            <button type="button" className={`${s.btn} ${s.btnS}`} data-v14-copy-address="" onClick={() => void handleCopyAddress()}>
+              <ActionIcon kind="copy" />
+              <span>주소 복사</span>
+            </button>
+          </details>
           {status && (
             <p className={s.statusLine} role="status" data-v14-status="">
               {status}

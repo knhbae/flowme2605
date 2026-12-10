@@ -443,7 +443,41 @@ function calendarRepeatOf(
 export type PublicV14CalendarResult = ReturnType<typeof buildPublicCalendar> & {
   datedSteps: number;
   omittedNotice: string | null;
+  /** Steps already past today (shown as '지남'): left out of the file. */
+  omittedPast: number;
+  pastNotice: string | null;
 };
+
+/** The hash that carries the receiver's 기준 날 back to this page: '#d=YYYY-MM-DD'. After '#', so it never reaches a server. */
+export const PUBLIC_V14_DATE_HASH = /^#d=(\d{4}-\d{2}-\d{2})$/;
+
+/**
+ * 바깥 연결 1단계 (STAGE1-v1 4절 7번): the plan link an event's memo starts with. With exactly one 기준 날 put in, its date
+ * rides after '#' (#d=YYYY-MM-DD) so coming back through the link fills it again; the date still never goes to a server.
+ */
+export function publicV14PlanLink(
+  planUrl: string,
+  raw: PublicV14Input,
+  anchorDates: Readonly<Record<string, string | null>>,
+): string {
+  return planUrl.split('#')[0] + publicV14DateHash(raw, anchorDates);
+}
+
+/** '#d=YYYY-MM-DD' for a Flow with exactly one 기준 날 that has a date put in, else ''. */
+export function publicV14DateHash(raw: PublicV14Input, anchorDates: Readonly<Record<string, string | null>>): string {
+  const draft = allowlistedDraftV14(raw);
+  const roots = (draft.anchors ?? []).filter(a => !a.base);
+  const date = roots.length === 1 ? buildV14Choice(draft, anchorDates).anchors?.[roots[0].key] ?? null : null;
+  return date ? '#d=' + date : '';
+}
+
+/** The date a '#d=' hash names, for a Flow with exactly one 기준 날 (its key), else null. */
+export function publicV14HashDate(hash: string, raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string } | null {
+  const m = PUBLIC_V14_DATE_HASH.exec(hash);
+  const roots = (raw.anchors ?? []).filter(a => !a.base);
+  if (!m || roots.length !== 1 || !isTuDate(m[1]) || Number.isNaN(Date.parse(m[1] + 'T00:00:00Z'))) return null;
+  return { key: String(roots[0].key), date: m[1] };
+}
 
 /**
  * Builds an .ics calendar file from a v1.4 draft/Flow using ONLY allowlisted fields and dated steps.
@@ -453,6 +487,7 @@ export function buildPublicV14Calendar(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
+  options: { planUrl?: string } = {},
 ): PublicV14CalendarResult {
   const draft = allowlistedDraftV14(raw);
   const choice = buildV14Choice(draft, anchorDates);
@@ -469,12 +504,18 @@ export function buildPublicV14Calendar(
 
   const calSteps: PublicCalendarStep[] = [];
   let datedSteps = 0;
+  let omittedPast = 0;
+  // Every event's memo starts with the plan: '<Flow 이름> · 계획 다시 보기' and its link (the 출처 lines stay below).
+  const planLines = options.planUrl && draft.title
+    ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, draft, anchorDates)]
+    : [];
 
   draft.steps.forEach((step, i) => {
     const p = placed[i];
     const anchorKey = step.anchorKey ?? firstKey;
     const anchorDate = dates[anchorKey] ?? null;
     const note = [
+      ...planLines,
       step.description,
       step.completion ? `완료 기준: ${step.completion}` : '',
       step.goal ? `목표: ${step.goal.target}${step.goal.unit}` : '',
@@ -514,6 +555,11 @@ export function buildPublicV14Calendar(
       calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: null, description: note, caution: step.caution, sourceUrl });
       return;
     }
+    // 4절 6번: a step already past (the page's '지남') stays out of the file; the page says how many.
+    if (p.past || (!p.date && !!p.dueDate && p.dueDate < today)) {
+      omittedPast++;
+      return;
+    }
     datedSteps++;
     const unit = !p.date
       ? 'none'
@@ -545,8 +591,10 @@ export function buildPublicV14Calendar(
   return {
     ...cal,
     datedSteps,
+    omittedPast,
+    pastNotice: omittedPast > 0 ? `이미 지난 ${omittedPast}개는 캘린더에 넣지 않아요` : null,
     omittedNotice:
-      draft.steps.length > 0 && cal.eventCount === 0
+      draft.steps.length > 0 && cal.eventCount === 0 && omittedPast === 0
         ? '날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요'
         : cal.omittedUndated > 0
           ? `${cal.omittedUndated}개는 날짜가 없어 빠져요`
