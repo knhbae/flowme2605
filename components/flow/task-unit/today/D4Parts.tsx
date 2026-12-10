@@ -3,7 +3,7 @@
 // 날짜 고르기, and a folder's N건 옮기기. Mockup: style-mockup/today-roomy-compare.html (D).
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
-import { EventMark } from '../line/EventMark';
+import { EventMark, BaseDayMark } from '../line/EventMark';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
@@ -138,7 +138,7 @@ export function SideDayList({ store, day, today, lines, repeats, folderTitle, op
   const open = lines.filter(l => l.task.status === 'open').length;
   const row = ({ task, parent }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
     {rowMark(task) === 'event' ? <EventMark className={d4.sideCheck} />
-      : checkless(task) ? <span className={d4.sideCheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+      : checkless(task) ? <BaseDayMark className={d4.sideCheck} />
       : <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
       onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>}
     <div style={{ flex: 1, minWidth: 0 }}>

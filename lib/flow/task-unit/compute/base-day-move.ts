@@ -19,6 +19,8 @@ import type { TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 
 /**
+ * 끝이 있는 폴더 v1.2 (12/10 사용자 확정 A′, ROLES-v1): a 기준 날 move moves only the tasks set to it (the link rule) — this
+ * switch stays off. The folder-wide move below is kept for [할 일은 그대로 두기] and history, not offered.
  * Screen switch: on with the 기준 날 sheet of the folder mockup (its [할 일은 그대로 두기] switch and the '열린 할 일 N개도
  * N일 뒤로 옮겨요' line). Off: a 기준 날 move moves the linked tasks only, as today.
  */

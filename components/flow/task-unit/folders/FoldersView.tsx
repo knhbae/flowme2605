@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
 import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -197,6 +198,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const [v14ViewMode,setV14ViewMode]=useState<FolderV14ViewMode>('date');
   const [v14RemoveSectionSignal,setV14RemoveSectionSignal]=useState(0);
   const [v14SendFlowSignal,setV14SendFlowSignal]=useState(0);
+  // 끝이 있는 폴더 v1.2: folder ⋯ '기준 날 정하기' (FolderV2Detail opens its sheet).
+  const [baseDaySignal,setBaseDaySignal]=useState(0);
   const taskActions=useOptionalTaskActions();
   const menuAsked=useRef(folderMenu);
   useEffect(()=>{if(folderMenu!==menuAsked.current){menuAsked.current=folderMenu;setMenu(true);}},[folderMenu]);
@@ -277,6 +280,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onChangeViewMode={setV14ViewMode}
           removeSectionSignal={v14RemoveSectionSignal}
           sendFlowSignal={v14SendFlowSignal}
+          addBaseDaySignal={baseDaySignal}
           onLegacyExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onReopen={V14_FOLDER_ARCHIVE && archived ? archiveFolder : undefined}
           onOpenFolder={open}
@@ -289,6 +293,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onRename={edit}
           onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
           onExportFlow={flows ? () => setV14SendFlowSignal(n => n + 1) : undefined}
+          onAddBaseDay={() => setBaseDaySignal(n => n + 1)}
+          baseDayCount={tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id && isBaseDay(t)).length}
           onRemoveSection={hasV14Bundles ? () => setV14RemoveSectionSignal(n => n + 1) : undefined}
           onArchive={V14_FOLDER_ARCHIVE ? archiveFolder : undefined}
           archived={archived}

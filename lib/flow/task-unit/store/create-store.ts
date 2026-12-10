@@ -1,6 +1,7 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
+import { announceUnlink, unlinkNotice } from './unlink-notice';
 import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { folderRepeatOps } from '../repeat/stop-day';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
@@ -323,6 +324,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!writable())throw new Error('read-only');
     } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
+    // 끝이 있는 폴더 v1.2: a hand move that took a task off its 기준 날 says so once saved (store/unlink-notice).
+    const unlinked=unlinkNotice(asked,linked,id=>memory.getTask(id));
     // B 1단계: 끝내기 from any screen empties that task's time still ahead, in the same command (one undo brings it back).
     // fix1 P1-3: 끝내기 is endsTask's one rule (끝냄, or a record that ends it: the circle, a goal reached, 여기까지).
     const freed=(options.timeBlocksWrite??TIME_BLOCKS_WRITE)?finishFreedOps(asked,memory.getTimeBlocks?.() ?? [],now(),
@@ -403,6 +406,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       refreshStatus();
     }
     if(track && trackedId)track(trackedId);
+    if(unlinked && logUndo)announceUnlink(unlinked,asked[0].opId);
     syncAfterInput();
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});

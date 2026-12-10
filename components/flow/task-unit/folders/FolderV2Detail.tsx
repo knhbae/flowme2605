@@ -4,11 +4,15 @@
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkless, eventEnd, isEventRow, isHeading, rowMark, rowShow } from '../../../../lib/flow/task-unit/model/event-read';
-import { EventCalendar, eventSlotClass } from '../line/EventMark';
+import { EventCalendar, eventSlotClass, BaseDayIcon, baseSlotClass } from '../line/EventMark';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps } from '../../../../lib/flow/task-unit/compute/base-day-move';
+import { baseDayPutOps, baseHead, folderBaseDays, MAX_BASE_DAYS } from '../../../../lib/flow/task-unit/compute/base-snap';
+import { baseDayWrite } from '../../../../lib/flow/task-unit/model/event-read';
+import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
+import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendPhase, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -24,7 +28,7 @@ import { addBelowTarget, TuLineList } from '../line/TuLineList';
 import { revealLine } from '../today/reveal';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
-import { openSaveStatus } from '../today/preview-context';
+import { openSaveStatus, snack } from '../today/preview-context';
 import { RepeatRowV4 } from '../repeat/RepeatRowV4';
 import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
@@ -125,6 +129,8 @@ export function FolderMenuV14Sheet({
   onToggleViewMode,
   onExportFlow,
   onRemoveSection,
+  onAddBaseDay,
+  baseDayCount = 0,
   onArchive,
   archived,
   onDelete,
@@ -138,6 +144,9 @@ export function FolderMenuV14Sheet({
   onToggleViewMode: () => void;
   onExportFlow?: () => void;
   onRemoveSection?: () => void;
+  /** 끝이 있는 폴더 v1.2: '기준 날 정하기' (at most MAX_BASE_DAYS in a folder; baseDayCount: how many it holds). */
+  onAddBaseDay?: () => void;
+  baseDayCount?: number;
   /** Shown only when given (FoldersView: V14_FOLDER_ARCHIVE): 폴더 보관, or 다시 열기 when `archived`. */
   onArchive?: () => void;
   archived?: boolean;
@@ -184,10 +193,19 @@ export function FolderMenuV14Sheet({
                 : '묶음이 없어 지금은 날짜별만 있어요'}
             </span>
           </button>
+          {onAddBaseDay && (
+            <button type="button" className={s.mi} disabled={readOnly || baseDayCount >= MAX_BASE_DAYS} data-v14-menu-base-day={baseDayCount}
+              onClick={act(onAddBaseDay)}>
+              <EventCalendar size={20} />
+              <b>기준 날 정하기</b>
+              <span>{baseDayCount >= MAX_BASE_DAYS ? '기준 날은 폴더마다 ' + MAX_BASE_DAYS + '개까지예요'
+                : '이삿날처럼 중요한 날을 두면, 날짜를 고른 할 일이 그날을 따라가요'}</span>
+            </button>
+          )}
           {onExportFlow && (
             <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-export-flow="" onClick={act(onExportFlow)}>
               <V14Icon name="share" />
-              <b>Flow로 내기</b>
+              <b>계획 공유하기</b>
               <span>개인 메모·기록을 빼고 링크나 글로 보내요</span>
             </button>
           )}
@@ -770,6 +788,7 @@ export function FolderV2Detail({
   onChangeViewMode,
   removeSectionSignal,
   sendFlowSignal,
+  addBaseDaySignal,
   onLegacyExportFlow,
   onOpenTask,
   onReopen,
@@ -790,6 +809,8 @@ export function FolderV2Detail({
   removeSectionSignal?: number;
   /** Incrementing signal from Folder ⋯ menu's 'Flow로 내기' to open FlowSendSheet lazily. */
   sendFlowSignal?: number;
+  /** 끝이 있는 폴더 v1.2: the folder ⋯ '기준 날 정하기' opens the new 기준 날 sheet. */
+  addBaseDaySignal?: number;
   /** Legacy 'Flow로 내기' handler (kept under [다른 방법] until F3 finishes). */
   onLegacyExportFlow?: () => void;
   onOpenTask?: (id: string) => void;
@@ -952,6 +973,41 @@ export function FolderV2Detail({
       else if (bundles.length > 1) setRemovePickOpen(true);
     }
   }, [removeSectionSignal, bundles]);
+
+  // 끝이 있는 폴더 v1.2: the folder head counts to the next 기준 날; '기준 날 정하기' adds one (at most MAX_BASE_DAYS).
+  const baseDays = useMemo(() => folderBaseDays(tasks, folder.id), [tasks, folder.id]);
+  const head = useMemo(() => baseHead(baseDays, today), [baseDays, today]);
+  // 남은 할 일: the open one-time tasks, 하위 할 일 too (12/9 s1); repeats, 일정 and 기준 날 are not counted (FOLDER §3).
+  const leftCount = useMemo(() => {
+    const top = new Set(folderTasks.map(t => t.id));
+    const counts = (t: TuTask) => t.status === 'open' && !t.repeat_from && !checkless(t) && !isEventRow(t);
+    return folderTasks.filter(counts).length + tasks.filter(t => !t.deleted_at && !!t.parent_id && top.has(t.parent_id) && counts(t)).length;
+  }, [folderTasks, tasks]);
+  const [addBase, setAddBase] = useState<{ title: string; date: string } | null>(null);
+  const addBaseSeen = useRef(addBaseDaySignal);
+  useEffect(() => {
+    if (addBaseDaySignal !== addBaseSeen.current) {
+      addBaseSeen.current = addBaseDaySignal;
+      if (baseDays.length < MAX_BASE_DAYS) setAddBase({ title: '', date: '' });
+    }
+  }, [addBaseDaySignal, baseDays.length]);
+  async function saveBaseDay() {
+    if (!addBase || store.readOnly || folderBaseDays(store.getTasks(), folder.id).length >= MAX_BASE_DAYS) return;
+    const title = addBase.title.trim() || folder.title.trim() + ' 기준 날';
+    const date = isTuDate(addBase.date) ? addBase.date : null;
+    const first = [...folderTasks].sort((a, b) => (a.sort_key < b.sort_key ? -1 : 1))[0]?.sort_key ?? null;
+    const key = keyBetween(null, first, store.deviceId.slice(-2)) ?? keyBetween(null, null, store.deviceId.slice(-2))!;
+    const at = Date.now();
+    const ops = baseDayPutOps(newTaskId(), folder.id, title.slice(0, 200), date, key, () => ({ opId: newOpId(), at }), baseDayWrite());
+    setAddBase(null);
+    try {
+      await store.commitOps(ops);
+      snack({ text: `'${title}'${eulReul(title)} 기준 날로 정했어요`, sub: date ? '날짜를 고른 할 일은 이 날을 따라가요' : '날짜는 나중에 정해도 돼요',
+        undo: { firstOpId: ops[0].opId } });
+    } catch {
+      snack({ text: '기준 날을 정하지 못했어요. 다시 해 주세요.' });
+    }
+  }
 
   // Respond to 'Flow로 내기' triggered from Folder ⋯ menu
   const sendSignalSeen = useRef(sendFlowSignal);
@@ -1333,8 +1389,8 @@ export function FolderV2Detail({
         }
         data-v14-milestone={ms.milestone.id}
       >
-        <span className={s.msFlag}>
-          <V14Icon name="flag" />
+        <span className={s.msFlag + ' ' + baseSlotClass} data-base-day-mark="">
+          <BaseDayIcon />
         </span>
         <div className={s.msHead}>
           <button
@@ -1369,7 +1425,7 @@ export function FolderV2Detail({
             data-v14-ms-chain={ch.milestone.id}
             onClick={() => setMsMenuId(ch.milestone.id)}
           >
-            <V14Icon name="flag" size={16} />
+            <EventCalendar />
             <span>
               {ch.milestone.title} · {ch.gapLabel}
               {ch.date ? (
@@ -1461,8 +1517,8 @@ export function FolderV2Detail({
         {/* 일정 줄 2a (Codex FIX 12·13): the 일정 calendar opens the 언제 창 like the pill; a 소제목 (no day) has no mark. */}
         <button
           type="button"
-          className={s.rowCk + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
-          aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
+          className={s.rowCk + (rowMark(task) === 'event' ? ' ' + eventSlotClass : flag ? ' ' + baseSlotClass : '')}
+          aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '기준 날' : isDone ? '끝냄 취소' : '끝냄'}
           aria-pressed={rowMark(task) === 'event' ? undefined : isDone}
           data-milestone-mark={flag && rowMark(task) !== 'event' ? '' : undefined}
           // Codex 3차 FIX 5 (원칙 D): the 끝냄 circle is a 할 일's only; an 일정 or 소제목 keeps just the place.
@@ -1470,7 +1526,7 @@ export function FolderV2Detail({
           disabled={store.readOnly || (flag && rowMark(task) !== 'event') || isHeading(task)}
           onClick={() => rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
         >
-          <i aria-hidden="true">{isHeading(task) ? '' : rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : isDone ? '✓' : ''}</i>
+          <i aria-hidden="true">{isHeading(task) ? '' : rowMark(task) === 'event' ? <EventCalendar /> : flag ? <BaseDayIcon /> : isDone ? '✓' : ''}</i>
         </button>
         <button
           type="button"
@@ -1578,6 +1634,19 @@ export function FolderV2Detail({
               </span>
             )}
           </div>
+        )}
+        {head && (
+          <button type="button" className={s.fheadBase} data-folder-base-head={head.kind}
+            aria-label={head.label + ' · 남은 할 일 ' + leftCount + ' · 날짜 바꾸기'}
+            onClick={() => { const m = milestones.find(x => x.milestone.id === head.id); if (m) openMilestoneDatePicker(m); }}>
+            <EventCalendar />
+            <span className={s.fheadBaseTx}>
+              <b>{head.label}</b>{head.kind !== 'undated' && <> · {formatV14Day(head.date)}</>}
+              {head.kind === 'next' && head.then && <small data-folder-base-then="">그다음 {head.then.title} {formatV14Day(head.then.date)}</small>}
+              <small data-folder-base-left={leftCount}>남은 할 일 {leftCount}</small>
+            </span>
+            <V14Icon name="go" size={16} />
+          </button>
         )}
         {typeof folder.ext.memo === 'string' && folder.ext.memo && (
           <p className={s.fheadMemo}>{folder.ext.memo}</p>
@@ -1877,10 +1946,10 @@ export function FolderV2Detail({
               <div className={s.calLegend}>
                 <span>
                   <span className={s.calMsChip}>
-                    <V14Icon name="flag" size={12} />
-                    이정표
+                    <EventCalendar size={12} />
+                    기준 날
                   </span>{' '}
-                  체크 원 없이 테두리와 깃발
+                  체크 원 없이 일정 달력과 '기준'
                 </span>
                 <span>
                   <V14Icon name="link" size={12} /> 이정표에 이어진 일
@@ -1895,6 +1964,28 @@ export function FolderV2Detail({
       )}
 
       {/* 이정표 날짜 고르기 시트 */}
+      {addBase && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setAddBase(null)}>
+          <SheetSection close={() => setAddBase(null)} className={s.sheet + ' ' + s.sheetHasFoot} role="dialog" aria-modal="true"
+            aria-label="기준 날 정하기" data-folder-base-sheet="" data-v4-sheet="" onClick={e => e.stopPropagation()}>
+            <SheetHead title="기준 날 정하기" close={() => setAddBase(null)} />
+            <div className={s.sbody}>
+              <p className={s.sheetSub}>이삿날·시험 날처럼 중요한 날이에요. 날짜를 고른 할 일은 그다음에 오는 기준 날에 맞춰 두고, 그 날이 움직이면 따라가요.
+                {baseDays.length > 0 && <> 이 폴더에는 {baseDays.length}개 있어요(최대 {MAX_BASE_DAYS}개).</>}</p>
+              <input className={s.dateInput} type="text" maxLength={200} placeholder={folder.title.trim() + ' 기준 날'} aria-label="기준 날 이름"
+                value={addBase.title} onChange={e => setAddBase({ ...addBase, title: e.target.value })} data-folder-base-name="" />
+              <input className={s.dateInput} type="date" aria-label="기준 날 날짜" value={addBase.date}
+                onChange={e => setAddBase({ ...addBase, date: e.target.value })} data-folder-base-date="" />
+            </div>
+            <div className={s.sfoot}>
+              <div className={s.bt2}>
+                <button type="button" className={s.btn + ' ' + s.btnS} onClick={() => setAddBase(null)}>취소</button>
+                <button type="button" className={s.btn + ' ' + s.btnP} disabled={store.readOnly} data-folder-base-save="" onClick={() => void saveBaseDay()}>정하기</button>
+              </div>
+            </div>
+          </SheetSection>
+        </div>
+      )}
       {activeDateMs && (
         <div className={s.scrim} data-v4-scrim="" onClick={() => setDateSheetMsId(null)}>
           <SheetSection
@@ -1910,14 +2001,14 @@ export function FolderV2Detail({
             <SheetHead title={`${activeDateMs.milestone.title} 날짜 바꾸기`} close={() => setDateSheetMsId(null)} />
             <div className={s.sbody}>
               <p className={s.sheetSub}>
-                날짜를 바꾸면 이어진 일 {activeDateMs.linkedCount + activeDateMs.waitingCount + (seriesCounts.bound.get(activeDateMs.milestone.id) ?? 0)}개가 같이 움직여요.
+                날짜를 바꾸면 맞춰 둔 할 일 {activeDateMs.linkedCount + activeDateMs.waitingCount + (seriesCounts.bound.get(activeDateMs.milestone.id) ?? 0)}개가 따라와요. 고정한 할 일은 그대로예요.
               </p>
               <input
                 type="date"
                 className={s.dateInput}
                 value={dateInput}
                 onChange={e => setDateInput(e.target.value)}
-                aria-label="이정표 날짜"
+                aria-label="기준 날 날짜"
                 data-v14-ms-date-input=""
               />
               {moveRefused && (

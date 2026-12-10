@@ -9,7 +9,7 @@
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
-import { EventCalendar, eventSlotClass } from '../line/EventMark';
+import { EventCalendar, eventSlotClass, BaseDayIcon } from '../line/EventMark';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import {
   BUSY_TODAY_BULK_TOAST_MS,
@@ -542,7 +542,7 @@ export function DueSoonPastRows({
               disabled={store.readOnly || checkless(t)}
               onClick={() => void store.setDone(t.id, true, today)}
             >
-              <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? '⚑' : null}</i>
+              <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? <BaseDayIcon /> : null}</i>
             </button>
             <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
               <div className={s.rowTitle}>{t.title}</div>
@@ -634,7 +634,7 @@ export function DueWaitingFold({
                 disabled={store.readOnly || checkless(t)}
                 onClick={() => void store.setDone(t.id, true, today)}
               >
-                <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? '⚑' : null}</i>
+                <i aria-hidden="true">{rowMark(t) === 'event' ? <EventCalendar /> : checkless(t) ? <BaseDayIcon /> : null}</i>
               </button>
               <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
                 <div className={s.rowTitle}>{t.title}</div>

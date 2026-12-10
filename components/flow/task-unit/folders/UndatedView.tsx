@@ -4,7 +4,7 @@
 // Loaded lazily inside the v4-parts chunk.
 import { useMemo, useState, type ReactNode } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
-import { EventCalendar, eventSlotClass } from '../line/EventMark';
+import { EventCalendar, eventSlotClass, BaseDayIcon } from '../line/EventMark';
 import { createPortal } from 'react-dom';
 import { batchTasks, checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { doneText, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -227,7 +227,7 @@ export function UndatedView({
           disabled={store.readOnly || flag}
           onClick={() => void finishTask(task)}
         >
-          <i aria-hidden="true">{rowMark(task) === 'event' ? <EventCalendar /> : flag ? '⚑' : null}</i>
+          <i aria-hidden="true">{rowMark(task) === 'event' ? <EventCalendar /> : flag ? <BaseDayIcon /> : null}</i>
         </button>
         <button
           type="button"

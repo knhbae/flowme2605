@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
@@ -211,7 +212,24 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     }
     finally{busy.current=false;}
   }
+  /**
+   * 끝이 있는 폴더 v1.2 (A′): one task given a day by picking it (the 언제 창, 달력, 옮기기 — not a drag) in a folder holding a
+   * 기준 날 is set to the nearest 기준 날 on or after that day, in the same command (compute/base-snap, loaded only then).
+   */
   function deliver(t:Transfer,d:Destination){
+    const row=t.ids.length===1?store.getTask(t.ids[0]):undefined, day=d.when?.do_unit==='day'?d.when.do_date:null;
+    const folder=row?.folder_id??null;
+    if(row && day && t.mode==='move' && !t.direct && !row.parent_id && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
+      && folder && store.getTasks().some(x=>!x.deleted_at && !x.parent_id && x.folder_id===folder && isBaseDay(x))){
+      void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>{
+        const snap=m.snapFor(store.getTasks(),row,folder,day);
+        deliverNow(t,d,snap?{own:m.withBase(store.getTask(row.id)?.own_values,snap.base),words:snap.words}:null);
+      },()=>deliverNow(t,d,null));
+      return;
+    }
+    deliverNow(t,d,null);
+  }
+  function deliverNow(t:Transfer,d:Destination,snap:{own:unknown;words:string}|null){
     if(flows&&t.mode==='move'){
       const dest=d.rowId?store.getTask(d.rowId):undefined;
       const when=d.when??dest;
@@ -234,12 +252,18 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const stays=t.mode==='move' && !d.parentId?staysNote(ownSubsLeft(store.getTasks(),t.ids,to?{do_unit:to.do_unit,do_date:to.do_date??null}:undefined)):null;
     // 12/4 rule A (mockup s4): one 하위 할 일 put on a day keeps its task — "견적 받기를 12/5 금요일로 옮겼어요".
     const lone=t.ids.length===1 && !!store.getTask(t.ids[0])?.parent_id && !d.parentId && !(d.rowId && store.getTask(d.rowId)?.parent_id);
-    void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
+    void run(()=>{
+      const ops=transferTasks(store,t.ids,d,t.mode),row=store.getTask(t.ids[0]);
+      // The link rides after the move: a task.set 'extra' of the screen's decides that task's link (no rule drops it).
+      if(snap && row && ops.some(op=>op.kind==='task.move' && op.id===row.id))
+        ops.push({kind:'task.set',id:row.id,opId:newOpId(),at:Date.now(),base:row.seq,group:'extra',value:{own_values:snap.own}} as TuOp);
+      return ops;
+    },prefix+action,
       (target,ops)=>{
         const dropped=ops.filter(op=>op.kind==='block.delete').length;
         const droppedNote=dropped>0?`나눠 둔 시간 ${dropped}개는 뺐어요`:null;
         const onDay=lone?day ?? (to?.do_unit==='day' && t.mode==='move'?to.do_date??null:null):null;
-        const fullSub=[onDay?null:sub,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
+        const fullSub=[onDay?null:sub,snap?snap.words+' · 따라가요':null,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
         if(onDay)return {text:subMovedText(first,onDay),pending:movingText(onDay,1),sub:fullSub,view:onDay,undo:target};
         return day
           ? {text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub:fullSub,view:day,undo:target}

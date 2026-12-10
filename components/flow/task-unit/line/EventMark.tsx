@@ -26,3 +26,17 @@ export function EventMark({ className, onOpen, disabled }: { className?: string;
 }
 /** The calendar's slot style, added to a row's own 끝냄 slot class when the row is an 일정. */
 export const eventSlotClass = s.mark;
+
+/**
+ * 끝이 있는 폴더 v1.2 (ROLES-v1 A′, 정한 것 1): a 기준 날 is drawn as an 일정 — the same two-tone calendar — with a small '기준'
+ * under it, in place of the old ⚑. It has no 끝냄 either. `icon` alone: the calendar and the word for a slot that draws its own.
+ */
+export function BaseDayIcon() {
+  return <><EventCalendar /><small className={s.base} aria-hidden="true">기준</small></>;
+}
+export function BaseDayMark({ className }: { className?: string }) {
+  const cls = className ? className + ' ' + s.mark + ' ' + s.baseMark : s.mark + ' ' + s.baseMark;
+  return <span className={cls} role="img" aria-label="기준 날" data-milestone-mark="" data-base-day-mark=""><BaseDayIcon /></span>;
+}
+/** The slot style for a 기준 날 (the calendar with its word under it). */
+export const baseSlotClass = s.mark + ' ' + s.baseMark;
