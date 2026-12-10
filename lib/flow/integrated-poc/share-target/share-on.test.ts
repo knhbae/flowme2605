@@ -9,6 +9,8 @@ import { SHARE_STASH_KEY, takeShare } from './share-payload';
 import { shareView, shortLink } from './share-view';
 import { SHARE_TARGET_ON } from './switch';
 import { readIncoming } from '../../task-unit/flow/incoming';
+import { setTitle } from '../../task-unit/authoring/plan-doc';
+import { buildPlanView } from '../../task-unit/authoring/plan-view';
 
 // 2026-12-10 is a Thursday. Every sentence, shop and link below is made up.
 const TODAY = '2026-12-10';
@@ -98,6 +100,12 @@ test('선택 시트 기본: 목록 3줄+이나 날짜 말 2줄+이면 Flow, 아�
   assert.equal(list.link, 'blog.example/move');
   assert.equal(list.linkOnly, false);
   assert.equal(list.listText, '- 박스 구하기 2주 전\n- 책 싸기 1주 전\n- 전입신고 1주 뒤');
+  assert.equal(list.title, '원룸 이사 체크리스트');
+  // The Flow choice: the title on the plan's title line, the list lines as they came (plan-doc setTitle).
+  const planText = setTitle(list.listText, list.title);
+  assert.equal(planText.split('\n')[0], '원룸 이사 체크리스트');
+  assert.equal(buildPlanView(planText, { today: TODAY, anchorDate: null, on: [], picks: {} }).title, '원룸 이사 체크리스트');
+  assert.equal(shareView({ title: 'https://blog.example/move', text: '- a\n- b\n- c', url: null }, TODAY).title, '');
   const ask = shareView({ title: '', text: '12/18(금)까지 송년회 회비 3만 원 입금 부탁드려요\n계좌는 공지 사진 참고', url: null }, TODAY);
   assert.equal(ask.draft.pick, 'task');
   assert.deepEqual(ask.draft.task, { title: '송년회 회비 3만 원 입금', due: '2026-12-18', memo: '계좌는 공지 사진 참고' });

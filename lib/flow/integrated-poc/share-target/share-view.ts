@@ -16,6 +16,8 @@ export type ShareView = {
   linkOnly: boolean;
   /** What the Flow choice reads: the shared words without the link (the reader would take a link line as a step). */
   listText: string;
+  /** The shared title (a blog post name): the plan name when the words become a Flow. Empty when none or only a link. */
+  title: string;
 };
 
 const LINK_RE = /https?:\/\/[^\s<>"')\]]+/gi;
@@ -39,5 +41,6 @@ export function shareView(payload: SharePayload, today: string): ShareView {
     link: link ? shortLink(link) : null,
     linkOnly: !!link && words.length === 0,
     listText: words.join('\n'),
+    title: /^https?:\/\//i.test(title) ? '' : title.slice(0, 100),
   };
 }

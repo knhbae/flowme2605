@@ -70,6 +70,18 @@ export async function takeShareArrival(href: string = location.href, now: number
 }
 
 /**
+ * One read per page load, shared by every mount: 오늘 can mount twice while it starts (the preview wrapper comes after
+ * the settings load), and the first mount already cleaned the address. Closing the sheet ends it for this page.
+ */
+let once: Promise<ShareTaken | null> | null = null, closed = false;
+export function shareArrivalOnce(): Promise<ShareTaken | null> | null {
+  if (closed) return null;
+  if (!once && /[?&]from=share(&|$)/.test(location.search)) once = takeShareArrival();
+  return once;
+}
+export function closeShareArrival(): void { closed = true; }
+
+/**
  * The installed app keeps the worker so the next share is caught on the device (README 순서 1). Only in standalone; the
  * same worker and scope the device notification switch registers, so it is one registration either way.
  */

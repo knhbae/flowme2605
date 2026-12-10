@@ -4,11 +4,12 @@ import { askTaskOps } from '../../../../lib/flow/task-unit/actions/ask-task';
 import { ASK_MEMO_MAX, ASK_TITLE_MAX, askDayLabel } from '../../../../lib/flow/task-unit/flow/ask';
 import type { SharePayload } from '../../../../lib/flow/integrated-poc/share-target/share-payload';
 import { shareView } from '../../../../lib/flow/integrated-poc/share-target/share-view';
+import { setTitle as setPlanTitle } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { Sheet } from '../authoring/Sheets';
 import { useFlows } from '../flows/FlowContext';
 import a from '../ask/ask.module.css';
-import { takeShareArrival } from './share-inbox';
+import { closeShareArrival, shareArrivalOnce } from './share-inbox';
 import s from './share.module.css';
 
 const AskSheet = lazy(() => import('../ask/AskSheet').then(m => ({ default: m.AskSheet })));
@@ -30,14 +31,16 @@ export default function ShareArrival({ store, today, onDone }: { store: TuStore;
   const [step, setStep] = useState<Step>({ kind: 'reading' });
   useEffect(() => {
     let live = true;
-    void takeShareArrival().then(taken => {
+    const pending = shareArrivalOnce();
+    if (!pending) { setStep({ kind: 'done' }); return; }
+    void pending.then(taken => {
       if (!live) return;
       if (!taken) setStep({ kind: 'done' });
       else setStep(taken.ok ? { kind: 'pick', payload: taken.payload } : { kind: 'failed' });
     }, () => { if (live) setStep({ kind: 'failed' }); });
     return () => { live = false; };
   }, []);
-  const close = () => { setStep({ kind: 'done' }); onDone?.(); };
+  const close = () => { closeShareArrival(); setStep({ kind: 'done' }); onDone?.(); };
 
   if (step.kind === 'reading' || step.kind === 'done') return null;
   if (step.kind === 'failed') {
@@ -137,6 +140,7 @@ function AskFromShare({ store, today, payload, onClose }: { store: TuStore; toda
 
 function FlowFromShare({ store, today, payload, onClose }: { store: TuStore; today: string; payload: SharePayload; onClose: () => void }) {
   const flows = useFlows();
-  const text = useMemo(() => shareView(payload, today).listText, [payload, today]);
+  // The shared title (a blog post name) becomes the plan name; the list lines stay as they came.
+  const text = useMemo(() => { const v = shareView(payload, today); return v.title ? setPlanTitle(v.listText, v.title) : v.listText; }, [payload, today]);
   return <PlanAuthoring store={store} today={today} flows={flows} initialText={text} onClose={onClose} />;
 }
