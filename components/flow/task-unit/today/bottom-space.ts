@@ -85,6 +85,7 @@ export function useFabBarLift(active: boolean): void {
     if (barHeight > 0) {
       host.style.setProperty('--v4-fab-bar-top', (barHeight + 12) + 'px');
       host.setAttribute('data-v4-fab-lifted', 'true');
+      holdListRoom(host, barHeight + 12);
     } else {
       host.style.removeProperty('--v4-fab-bar-top');
       host.removeAttribute('data-v4-fab-lifted');
@@ -94,4 +95,36 @@ export function useFabBarLift(active: boolean): void {
       host.removeAttribute('data-v4-fab-lifted');
     };
   }, [active, metrics.topFromBottom]);
+}
+
+/** Pixels of empty room that dropping `room` px of bottom padding would remove without pulling the list down. */
+export function listRoomFree(box: { scrollHeight: number; scrollTop: number; clientHeight: number }) {
+  return box.scrollHeight - box.scrollTop - box.clientHeight;
+}
+
+let roomHost: HTMLElement | null = null, roomPx = 0;
+/**
+ * QA 12/9 (stage-1 re-check): the list's room over a bottom bar (--v4-list-room) grows with the bar and is given back only
+ * when that moves nothing. The finish bar closes on the pointerdown of a tap on another row; dropping the room right then
+ * pulled a list scrolled to its end down by 166–214px under the finger, and the tap opened a different row (R4).
+ */
+export function holdListRoom(host: HTMLElement, px: number) {
+  if (roomHost && roomHost !== host) roomHost.style.removeProperty('--v4-list-room');
+  const first = roomHost !== host || roomPx === 0;
+  roomHost = host;
+  roomPx = Math.max(roomPx, px);
+  host.style.setProperty('--v4-list-room', roomPx + 'px');
+  if (!first || typeof document === 'undefined') return;
+  const release = (e: Event) => {
+    if (!roomHost || roomHost.hasAttribute('data-v4-fab-lifted')) return;
+    const t = e.target;
+    const box = t instanceof Element ? t : document.scrollingElement;
+    // The page, or a list that scrolls inside the workspace (a day screen scrolls its own box); never a sheet.
+    if (!box || (box !== document.scrollingElement && (!roomHost.contains(box) || box.closest('[role="dialog"]')))) return;
+    if (listRoomFree(box) < roomPx) return;
+    roomHost.style.removeProperty('--v4-list-room');
+    roomHost = null; roomPx = 0;
+    document.removeEventListener('scroll', release, true);
+  };
+  document.addEventListener('scroll', release, true);
 }

@@ -378,3 +378,33 @@ test('first load: the drag decisions and dwell words are in; free slots, the dro
     assert.equal(files.includes(lazy), false, lazy);
   assert.equal(/^import\s/m.test(read('../../../../lib/flow/task-unit/actions/move-v2.ts')), false, 'move-v2.ts imports nothing');
 });
+
+// PC repeat grip (Codex repro 12/9): an open repeat row carries the same ⋮⋮ grip as a task line, clear of 끝냄.
+test('PC repeat grip: an open repeat row renders the ⋮⋮ grip; a done row and a read-only store do not', async () => {
+  const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
+  const { buildOccurrenceEditOp } = await import('../../../../lib/flow/task-unit/repeat/edit-model');
+  const s = await realStore();
+  try {
+    const rid = newRepeatId();
+    await s.commitOps([{ id: rid, opId: newOpId(), at: now, kind: 'repeat.put', row: { title: '영양제 먹기', folder_id: null, time: '08:00', rule: { freq: 'daily' }, start_date: DAY, ends: { kind: 'none' } } } as TuOp]);
+    await s.flush();
+    const repeat = () => s.getRepeats().find(r => r.id === rid)!;
+    const html = (store: TuStore) => renderToStaticMarkup(React.createElement(RepeatRowV4, { store, repeat: repeat(), day: DAY, today: DAY }));
+    const grip = '<span data-tu-grip="" aria-hidden="true">⋮⋮</span>';
+    const open = html(s);
+    assert.ok(open.includes('data-tu-occ-status="open"') && open.includes('</button></div>' + grip), 'the grip follows the row');
+    assert.ok(!open.includes('data-v4-repeat-row="">' + grip), 'the row stays first: write-anywhere reads the circle there');
+    assert.equal(open.split(grip).length, 2, 'one grip');
+    const readOnly = new Proxy(s, { get: (t, k) => (k === 'readOnly' ? true : Reflect.get(t, k)) }) as TuStore;
+    assert.ok(!html(readOnly).includes('data-tu-grip'), 'read-only: no grip');
+    await s.commitOps([buildOccurrenceEditOp(repeat(), DAY, { status: 'done', percent: 100, done_on: DAY }, undefined)]);
+    await s.flush();
+    const done = html(s);
+    assert.ok(done.includes('data-tu-occ-status="done"') && !done.includes('data-tu-grip'), 'a done row has no grip');
+    const css = read('../actions/TaskActions.module.css');
+    assert.ok(css.includes(':global([data-tu-repeat] > [data-tu-grip]){display:none}')
+      && css.includes(':global([data-v4-grid-drop] [data-tu-repeat] > [data-tu-grip]){display:flex;inset-inline-start:-14px}')
+      && css.includes(':global([data-v4-grid-drop] [data-tu-repeat]:has(> [data-tu-grip])){position:relative;margin-inline-start:14px}'),
+      'shown only while the time panel takes drops, in the 14px strip a task line’s grip uses');
+  } finally { s.close(); }
+});

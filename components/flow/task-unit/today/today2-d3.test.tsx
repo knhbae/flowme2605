@@ -154,6 +154,42 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.deepEqual(opened, ['move', 'call']);
 });
 
+test('12/9 P0-2 (next17 핵심 줄 A): 다른 날 하위 줄의 시각은 줄 끝 [언제] 알약 — 줄의 일부이고, 누르면 그 할 일의 언제 창; ↳ 위는 그대로 위를 연다', () => {
+  const store = fakeStore([move, call]);
+  const html = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, openDetail: () => {} }));
+  // The time is in the row's [언제] end, which write-anywhere counts as the row (no gap there: not the new-line picker).
+  assert.match(html, /data-v4-subday-parent="move"[^]*?<span[^>]*data-row-when=""[^]*?>14:00</, 'the time sits in the row end');
+  assert.ok(readFileSync(join(__dirname, 'write-anywhere.tsx'), 'utf8').includes("'[data-v4-time-above], [data-row-when], ' + REPEAT_ROW_PARTS"),
+    'write-anywhere reads [data-row-when] as the row');
+  const internals = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const find = (n: unknown, pred: (p: Record<string, unknown>) => boolean): Record<string, unknown> | null => {
+    if (!n || typeof n !== 'object') return null;
+    if (Array.isArray(n)) { for (const c of n) { const r = find(c, pred); if (r) return r; } return null; }
+    const p = (n as { props?: Record<string, unknown> }).props;
+    if (!p) return null;
+    if (pred(p)) return p;
+    return find(p.children, pred);
+  };
+  const opened: string[] = [], whens: string[] = [];
+  const actions = { openMenu: () => {}, openWhen: (id: string, part?: string) => { whens.push(id + (part ? ':' + part : '')); } };
+  const prevH = internals?.H;
+  if (internals) internals.H = {
+    useSyncExternalStore: (_s: unknown, get: () => unknown) => get(),
+    // The TaskActions context (default null) gets `actions`; the preview context keeps its default.
+    useContext: (ctx: { _currentValue?: unknown }) => (ctx._currentValue === null ? actions : ctx._currentValue),
+  };
+  let el: React.ReactElement;
+  try { el = SubDayRows({ store, unit: 'day', date: TODAY, today: TODAY, openDetail: (id: string) => { opened.push('detail:' + id); } }) as React.ReactElement; }
+  finally { if (internals) internals.H = prevH; }
+  const when = find(el, p => typeof p.onOpen === 'function' && !!(p.view as { label?: string } | null)?.label?.includes('14:00'));
+  assert.ok(when, 'the 14:00 pill can be pressed');
+  (when!.onOpen as (part: undefined, from: null) => void)(undefined, null);
+  (find(el, p => p['data-v4-subday-parent'] === 'move')?.onClick as () => void)();
+  assert.deepEqual(whens, ['call'], "the time opens that subtask's 언제 window (its own day and time)");
+  assert.deepEqual(opened, ['detail:move'], '↳ 위 still opens the task above; the time opens no 자세히');
+});
+
 test('중간 부모만 다른 날짜면 손자는 자기 날짜에 한 줄로 보인다', () => {
   const root = task('root', '윗일');
   const parent = task('parent', '중간 일', { parent_id: root.id, do_date: '2026-12-10' });

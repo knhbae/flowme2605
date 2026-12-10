@@ -23,6 +23,12 @@
   font-size: min(clamp(.75rem, 3.6vw, .9375rem), 18px); line-height: 1.25; white-space: nowrap; word-break: keep-all; }
 .week small { display: block; font-size: 0.85em; color: var(--v4-ink2, inherit); }
 .month { justify-content: space-between; }
+/* 12/9 R4: the month arrows ‹ › were 20.8px across. A 44px press area reaches inward over the row's empty middle; the arrows,
+   the month title and the row do not move. */
+.month > button:first-child, .month > button:last-child { position: relative; }
+.month > button:first-child::before, .month > button:last-child::before { content: ""; position: absolute; top: 0; bottom: 0; width: max(100%, 44px); }
+.month > button:first-child::before { left: 0; }
+.month > button:last-child::before { right: 0; }
 @media (min-width: 700px) {
   .bar { inset: var(--tu-pane-top, 0) auto auto var(--tu-pane-left, 0); width: var(--tu-pane-width, 100%); box-sizing: border-box;
     border-block-start: 0; border-block-end: 1px solid var(--flowme-border); }

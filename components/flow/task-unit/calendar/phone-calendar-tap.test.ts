@@ -13,6 +13,7 @@ import {
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { BlockOptions } from '../today/DayBlock';
 
 const req = createRequire(__filename);
@@ -49,14 +50,14 @@ const task = (id: string, over: Partial<TuTask>): TuTask => ({
   origin: null, own_values: null, seq: 1, created_at: '', updated_at: '', deleted_at: null, ...over,
 });
 
-function renderCalendar(day: string, tasks: TuTask[], phone: boolean) {
+function renderCalendar(day: string, tasks: TuTask[], phone: boolean, repeats: TuRepeat[] = []) {
   const calls: BlockOptions[] = [];
   const g = globalThis as { window?: unknown };
   const before = g.window;
   g.window = phone ? { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) } : undefined;
   try {
     const html = renderToStaticMarkup(React.createElement(CalendarV12, {
-      day, today: TODAY, select: () => {}, tasks, folders: [], blocks: buildTaskBlocks(tasks, []), repeats: [], occurrences: [],
+      day, today: TODAY, select: () => {}, tasks, folders: [], blocks: buildTaskBlocks(tasks, []), repeats, occurrences: [],
       store: { getTask: () => undefined } as unknown as TuStore,
       render: (_block, options = {}) => {
         calls.push(options);
@@ -85,6 +86,22 @@ test('2번 phone: a day with only a 이번 주 task is not called empty', () => 
   const week = task('weekly', { do_unit: 'week', do_date: '2026-11-30' });
   const { html } = renderCalendar('2026-12-05', [week], true);
   assert.doesNotMatch(html, /이 날은 비어 있습니다/);
+});
+
+test("12/9 P0-3: a day showing only repeat rows is not called empty — PC and phone, one rule", () => {
+  const base = { folder_id: null, time: null, memo: null, rule: { freq: 'daily' as const }, start_date: TODAY, ends: { kind: 'none' as const },
+    stopped_on: null, prev_repeat_id: null, checklist: [], goal: null, notify_off: false, origin: null,
+    ext: {}, delete_batch: null, groups: {}, seq: 1, created_at: '', updated_at: '', deleted_at: null };
+  // 12/18 in the QA data: 산책 · 물 주기 · 체조, no task of its own.
+  const repeats = ['산책', '물 주기', '체조'].map((title, i) => ({ ...base, id: 'r' + i, title })) as unknown as TuRepeat[];
+  for (const phone of [false, true]) {
+    const { html, calls } = renderCalendar('2026-12-18', [], phone, repeats);
+    assert.equal(calls.length, 1, (phone ? 'phone' : 'PC') + ': the day is drawn (its repeat rows are inside it)');
+    assert.doesNotMatch(html, /이 날은 비어 있습니다/, (phone ? 'phone' : 'PC') + ': no empty notice over its repeats');
+  }
+  // A truly empty day keeps the notice on the phone (PC draws nothing until pressed, as before).
+  assert.match(renderCalendar('2026-12-18', [], true).html, /이 날은 비어 있습니다/);
+  assert.equal(renderCalendar('2026-12-18', [], false).calls.length, 0);
 });
 
 test('PC keeps its rules: no + at the head, no dated write line, an empty day waits for a press', () => {

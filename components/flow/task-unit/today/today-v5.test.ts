@@ -161,6 +161,21 @@ test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head w
   assert.match(css, /\.root:has\(textarea:focus, input:focus\) \.fab5 \{ display: none; \}/, '+ steps aside while the keyboard is up');
 });
 
+test('ux-eval 12/9 A-T2: with the phone + shown, the list and a day screen leave room under the last row (+ 72px up, 56px tall, 16px air)', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const fab = css.match(/\.root \.fab5 \{ position: fixed; right: 16px; bottom: max\(calc\((\d+)px \+ env\(safe-area-inset-bottom\)\)[^}]*height: (\d+)px;/);
+  assert.ok(fab, 'the + keeps its place and size');
+  const room = css.match(/\.root:has\(\.fab5\) \.dhead5 ~ :global\(\[data-tu-scroll="days"\]\), \.root:has\(\.fab5\) \.dayScreen \{ padding-bottom: max\(calc\((\d+)px \+ env\(safe-area-inset-bottom\)\), calc\(var\(--v4-list-room, 0px\) \+ (\d+)px\)\); \}/);
+  assert.ok(room, 'the room rule');
+  assert.ok(Number(room![1]) >= Number(fab![1]) + Number(fab![2]) + 16, 'the last row clears the + even when the list runs to the screen bottom');
+  // QA 12/9 FIX 1: a finish bar lifts the + to --v4-fab-bar-top; the room follows it (56px + 16px over the lifted +).
+  assert.ok(Number(room![2]) >= Number(fab![2]) + 16, 'the last row clears the lifted + over a finish bar');
+  const plain = '.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(88px, calc(var(--v4-list-room, 0px) + 16px)); }';
+  assert.ok(css.includes(plain), 'without the +, the list still clears a bottom bar');
+  assert.ok(css.includes('.dayScreen { padding-bottom: max(96px, calc(var(--v4-list-room, 0px) + 16px)); }'));
+  assert.ok(css.indexOf(room![0]) > css.indexOf(plain), 'it wins over the plain rule');
+});
+
 test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks quiet by colour; dark settings fields; the summary row shrinks', () => {
   const verbs = new Map<string, string | undefined>();
   const render: RenderBlock = (block, options = {}) => {
@@ -181,4 +196,14 @@ test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks q
   assert.match(rule(tt, '.adr b {'), /min-width: 0;[^}]*text-overflow: ellipsis/);
   const settings = fs.readFileSync(path.join(__dirname, '../settings/Settings.module.css'), 'utf8');
   assert.match(settings, /\.sheet select,\.sheet input\{background:var\(--v4-field,Field\);color:var\(--v4-ink,FieldText\)/);
+});
+
+test('QA 12/9 re-check: the list keeps its room over a closed finish bar until giving it back moves nothing', async () => {
+  const src = fs.readFileSync(path.join(__dirname, 'bottom-space.ts'), 'utf8');
+  const lift = src.slice(src.indexOf('export function useFabBarLift'), src.indexOf('export function listRoomFree'));
+  assert.ok(lift.includes('holdListRoom(host, barHeight + 12)'), 'the room grows with the bar');
+  assert.ok(!lift.includes("removeProperty('--v4-list-room')"), 'closing the bar (pointerdown on another row) does not drop the room');
+  const { listRoomFree } = await import('./bottom-space');
+  assert.equal(listRoomFree({ scrollHeight: 2000, scrollTop: 1100, clientHeight: 800 }), 100);
+  assert.equal(listRoomFree({ scrollHeight: 2000, scrollTop: 1200, clientHeight: 800 }), 0, 'at the end: keep the room');
 });

@@ -630,3 +630,20 @@ test('next14c #5: 받는 화면 달력 파일이 날짜 없는 반복만 있어 
   const planPageSrc = fs.readFileSync(path.join(__dirname, 'PublicPlanPage.tsx'), 'utf8');
   assert.match(planPageSrc, /!model\.calendarCount && <p[^>]*data-public-ics-empty="">날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요<\/p>/);
 });
+
+test('ux-eval 12/9 C-T21: 연도를 자판으로 치는 중(0002 → 0020 → 0202)에는 날짜가 정해지지 않고, 온전한 날짜만 바로 들어간다', () => {
+  const { committableMilestoneDate } = req('./PublicV14Page') as typeof import('./PublicV14Page');
+  for (const partial of ['', '0002-12-10', '0020-12-10', '0202-12-10', '1899-12-31', '2026-02-30', '2026-13-01', '202-12-10'])
+    assert.equal(committableMilestoneDate(partial), false, partial);
+  for (const whole of ['2026-12-10', '1900-01-01', '2028-02-29']) assert.equal(committableMilestoneDate(whole), true, whole);
+
+  const src = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
+  // The change handler keeps a partial year in the field and commits (and closes the picker) only for a whole date.
+  assert.match(src, /setDraft\(next\);\s*if \(committableMilestoneDate\(next\)\) commit\(next\);/);
+  assert.match(src, /onBlur=\{\(\) => \{\s*if \(!committableMilestoneDate\(draft\)\) setDraft\(value \?\? ''\);/);
+
+  const { draft } = buildSyntheticV14();
+  const rootKey = draft.anchors!.find(a => !a.base)!.key;
+  const html = renderV14({ flow: draft, today: TODAY, initialDates: { [rootKey]: '2026-12-10' }, initialEditingAnchor: rootKey });
+  assert.match(html, new RegExp(`data-v14-ms-input="${rootKey}" value="2026-12-10"`));
+});

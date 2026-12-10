@@ -998,6 +998,14 @@
   box-shadow: 0 6px 18px rgb(0 0 0 / 24%);
   transform: translate(12px, -50%);
 }
+/* A repeat over another day's column: the drop's refusal, before the release, under the title. */
+.dragRefusal {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: normal;
+}
 /* v5: a 하는 중 chip in today's all-day row. */
 .adSub {
   color: var(--v4-flow-ink, #2146c2);
