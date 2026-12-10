@@ -28,6 +28,8 @@ export type ChipInput = {
   subtasksShown: boolean;
   /** 마감 has a value or its picker is open (normal tasks only). */
   dueShown: boolean;
+  /** No 마감 on this row (an 일정 or a 기준 날, event-read dueAllowed): no '+ 마감'. */
+  noDue?: boolean;
   /** Made from a repeat (반복에서 만든 일): its 반복 row shows instead. */
   repeatFrom: boolean;
   /** The '목표 / 기록 종류' chip (a check task whose 기록 row and choices are folded). */
@@ -43,13 +45,19 @@ export type ChipInput = {
 };
 const EXTRA_LABEL: Record<string, string> = { place: '장소', cost: '비용', supplies: '준비물' };
 
+/**
+ * The 마감 picker shows only while the row can take a 마감 (Codex 2f29811f): when a sync gives the row the 일정 marker while
+ * the picker is open (a moved 기준 날), it closes on that render instead of offering a choice the save refuses.
+ */
+export const duePickerOpen = (open: boolean, allowed: boolean): boolean => open && allowed;
+
 /** '+' chips in the mockup order: 하위 할 일 · 마감 · 반복 · (목표 / 기록 종류) · 장소 · 비용 · 준비물 · (이어진 일) · 링크 · 사진·파일. */
 export function detailChips(i: ChipInput): Chip[] {
   if (i.readOnly) return [];
   const out: Chip[] = [];
   const root = i.kind !== 'sub';
   if (root && !i.subtasksShown) out.push({ key: 'sub', label: '하위 할 일' });
-  if ((i.kind === 'task' || i.kind === 'sub' || i.kind === 'ongoing') && !i.dueShown) out.push({ key: 'due', label: '마감' });
+  if ((i.kind === 'task' || i.kind === 'sub' || i.kind === 'ongoing') && !i.dueShown && !i.noDue) out.push({ key: 'due', label: '마감' });
   // 하는 중 has no '+ 반복' (mockup 3절); a subtask cannot repeat on its own.
   if (i.kind === 'task' && !i.repeatFrom) out.push({ key: 'repeat', label: '반복' });
   if (i.kindChip) out.push({ key: 'kind', label: '목표 / 기록 종류' });

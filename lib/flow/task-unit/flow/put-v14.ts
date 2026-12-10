@@ -16,6 +16,7 @@ import { SERIES_LIMIT, type TuAnchorSeries } from '../model/anchor-series';
 import { activeRuleCount } from '../model/anchor-series-ops';
 import { validDraftV14 } from '../server/flow-wire';
 import { checkCommand } from '../actions/commands';
+import { baseDayWrite } from '../model/event-read';
 import { PlanPutError, type PlanPutResult } from './plan-ops';
 import { takeOwnValues, takeSeriesDraft as seriesDraftOf, takeV14, TakeV14Error, type TakeV14 } from './take-v14';
 import type { FlowDraftV14, TakeChoiceV14 } from './types';
@@ -36,8 +37,11 @@ const rank = (n: number) => n.toString(36).padStart(8, '0');
  * The operations for one take of a v1.4 draft, checked as createImport checks an import (folder name, empty, size).
  * opts.series (날짜 미정 일정 보관; the caller passes the store's ANCHOR_SERIES_WRITE): a repeat counted from a named 이정표
  * goes in as a series (series.put), waiting while the 이정표 has no date, as server/flow-import does with the series gate open.
+ * opts.baseDay (기준 날 합치기, model/event-read BASEDATE_WRITE with EVENT_ROW_WRITE): each 이정표 also becomes an 일정 줄 —
+ * a task.kind set to 'event' right after its own_values, in the same command (the server takes it on an 이정표 since
+ * 20261210110000).
  */
-export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids = defaultIds, opts: { series?: boolean } = {}): { ops: TuOp[] } & PutV14Result {
+export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids = defaultIds, opts: { series?: boolean; baseDay?: boolean } = {}): { ops: TuOp[] } & PutV14Result {
   const name = r.folderName.trim();
   if (!validDraftV14(r.draft) || !isTuDate(r.today) || !name || name.length > 100 || /[\r\n]/.test(name)) throw new PlanPutError('invalid');
   if (current.folders.some(f => !f.deleted_at && !f.parent_id && normalizedFolderTitle(f.title) === normalizedFolderTitle(name))) throw new PlanPutError('folder-name');
@@ -83,6 +87,7 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
     try { own = takeOwnValues(row, idOf); }
     catch (e) { if (e instanceof TakeV14Error) throw new PlanPutError(e.reason); throw e; }
     if (own) ops.push({ ...head(id), kind: 'task.set', group: 'extra', base: 0, value: { own_values: own as TuTask['own_values'] } } as TuOp);
+    if (row.milestone && (opts.baseDay ?? baseDayWrite())) ops.push({ ...head(id), kind: 'task.kind', base: 0, action: 'set', to: 'event' } as TuOp);
     if (row.done) ops.push({ ...head(id), kind: 'task.set', group: 'done', base: 0, value: { status: 'done', percent: 100, done_on: row.done_on ?? r.today } });
   }
   // 규칙 12 (r3 rule 7, Codex r2 #17): the same active-rule count as the series op, the import and the SQL.

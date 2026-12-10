@@ -11,7 +11,7 @@
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
-import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventMark } from '../line/EventMark';
 import { useFocusBack } from './focus-back';
 import { revealLine } from './reveal';
@@ -88,7 +88,7 @@ import { gatherRecords, windowTarget } from './record/record-window';
 import v4 from './TuTodayV4.module.css';
 import dd from './TaskDetail.module.css';
 import { DIcon, EXTRA_ICON, type DetailIconName } from './detail-icons';
-import { detailChips, LINK_IN_MEMO_NOTICE, ongoingSinceText, PHOTO_FILE_NOTICE, type DetailKind } from './detail-layout';
+import { detailChips, duePickerOpen, LINK_IN_MEMO_NOTICE, ongoingSinceText, PHOTO_FILE_NOTICE, type DetailKind } from './detail-layout';
 // 묶음 5 2단계 (20261202100000): 링크 칸 · 이어진 일 · 하위 항목 메모.
 import { cleanItemMemo, ITEM_MEMO_WRITE, readItemMemos } from '../../../../lib/flow/task-unit/model/item-memo';
 import { hasLinksKey, LINK_LIMITS, LINKS_WRITE, readLinks, type TuLink } from '../../../../lib/flow/task-unit/model/task-links';
@@ -652,6 +652,8 @@ export function TaskDetail(props: TaskDetailProps) {
 
   // ---------- Normal-task derived values ----------
   const taskRow = !isRepeat ? row! : null;
+  // 저장 규칙이 거절하는 선택지는 내놓지 않는다: no 마감 on an 일정 or a 기준 날; an open picker closes when a sync adds the marker.
+  const dueOk = !!taskRow && dueAllowed(taskRow), dueShownOpen = duePickerOpen(dueOpen, dueOk);
   const place = taskRow ? { do_unit: taskRow.do_unit, do_date: taskRow.do_date, folder_id: taskRow.folder_id, parent_id: taskRow.parent_id } : null;
   const children = taskRow
     ? tasks.filter(t => t.parent_id === taskId && !t.deleted_at).sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : 0))
@@ -1335,7 +1337,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const afterChipShown = afterAllowed && !afterGroupShown && !store.readOnly;
   const chips = detailChips({
     kind: detailKind, readOnly: readOnlyAll, subtasksShown,
-    dueShown: !!taskRow?.due_date || dueOpen, repeatFrom: !!taskRow?.repeat_from,
+    dueShown: !!taskRow?.due_date || dueShownOpen, noDue: !dueOk, repeatFrom: !!taskRow?.repeat_from,
     kindChip: !showRecordRow && !kindBoxOpen && !kindDisabled,
     emptyExtras: chipExtra, extrasLocked: isRepeat && !repeatExtrasWrite,
     hasLink: LINKS_WRITE
@@ -1833,14 +1835,14 @@ export function TaskDetail(props: TaskDetailProps) {
                 when={subOwn ? { do_unit: taskRow!.do_unit, do_date: taskRow!.do_date, do_time: taskRow!.do_time } : undefined}
                 chooseWhen={when => { setSubDateOpen(false); setSubDate(when); }} />
             )}
-            {(taskRow!.due_date || dueOpen) && (
-              <button type="button" className={v4.drow} data-v4-detail-row="due" aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)}>
+            {(taskRow!.due_date || dueShownOpen) && (
+              <button type="button" className={v4.drow} data-v4-detail-row="due" aria-expanded={dueShownOpen} onClick={() => setDueOpen(!dueShownOpen)}>
                 {label('마감', 'due')}
                 <span className={v4.dval + (taskRow!.due_date ? '' : ' ' + v4.dmute)}>{taskRow!.due_date ? dayLabel(taskRow!.due_date) : '없음'}</span>
                 <span aria-hidden="true">›</span>
               </button>
             )}
-            {dueOpen && <DateSheet due value={taskRow!.due_date} choose={value => { setDueOpen(false); setDue(value); }} />}
+            {dueShownOpen && <DateSheet due value={taskRow!.due_date} choose={value => { setDueOpen(false); setDue(value); }} />}
             {taskRow!.repeat_from && (
               <button type="button" className={v4.drow} data-v4-detail-row="repeat" disabled={!root || store.readOnly} onClick={openConvertToRepeat}>
                 {label('반복', 'rule')}

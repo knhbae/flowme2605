@@ -13,12 +13,13 @@ import styles from './PropertyBar.module.css';
 export type PropertySheet='day'|'folder'|'due';
 export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolder, createFolder, onRepeat, close,initialSheet,maxDay,onAnchor,done}: {
   when:TuWhen; maxDay?:string|null;onAnchor?:()=>void;due:string|null; folderId: string | null; folders: readonly TuFolder[]; onDay: (when:TuWhen) => void;
-  onDue:(day:string|null)=>void;initialSheet?:PropertySheet|null; onRepeat:(button:HTMLButtonElement)=>void;
+  /** Absent: no 마감 on this line (an 일정 or a 기준 날, event-read dueAllowed) — no 마감일 button or sheet. */
+  onDue?:(day:string|null)=>void;initialSheet?:PropertySheet|null; onRepeat:(button:HTMLButtonElement)=>void;
   onFolder: (id: string | null) => void; createFolder: (title: string) => void; close: () => void;
   /** today-v4: 완료 ends writing (the keyboard closes). */
   done?: () => void;
 }) {
-  const [sheet, setSheet] = useState<PropertySheet|null>(initialSheet??null);
+  const [sheet, setSheet] = useState<PropertySheet|null>(initialSheet==='due'&&!onDue?null:initialSheet??null);
   const preview = usePreview();
   const calendarDay = useContext(CalendarWriteDay);
   const [extra, setExtra] = useState(initialSheet === 'folder' || initialSheet === 'due');
@@ -83,7 +84,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
   };
   const sheets = <>
     {sheet === 'day' && <DateSheet commitTimeOnly value={when.do_date} {...{maxDay,onAnchor}} when={when} chooseWhen={value => { onDay(value); setSheet(null); }} />}
-    {sheet === 'due' && <DateSheet due value={due} choose={value=>{onDue(value);setSheet(null);}}/>}
+    {sheet === 'due' && onDue && <DateSheet due value={due} choose={value=>{onDue(value);setSheet(null);}}/>}
     {sheet === 'folder' && <FolderSheet value={folderId} folders={folders}
       choose={value => { onFolder(value); setSheet(null); }} create={title => { createFolder(title); setSheet(null); }} />}</>;
   if (preview) {
@@ -111,7 +112,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
       <button type="button" className={v4.dok} onClick={done ?? close}>완료</button>
       {extra && <div className={v4.dextra}>
         <button type="button" aria-expanded={sheet === 'folder'} onClick={() => setSheet(sheet === 'folder' ? null : 'folder')}>폴더</button>
-        <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>
+        {onDue && <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>}
         <button type="button" onClick={event=>{setSheet(null);onRepeat(event.currentTarget);}}>반복</button></div>}
       {sheets}
     </div>;
@@ -120,7 +121,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
     onPointerDown={keepFocus} onMouseDown={keepFocus}>
     <button type="button" aria-expanded={sheet === 'folder'} onClick={() => setSheet(sheet === 'folder' ? null : 'folder')}>폴더</button>
     <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>하는 날</button>
-    <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>
+    {onDue && <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>}
     <button type="button" onClick={event=>{setSheet(null);onRepeat(event.currentTarget);}}>반복</button>
     <button type="button" className={styles.close} onClick={close}>닫기</button>
     {sheets}
