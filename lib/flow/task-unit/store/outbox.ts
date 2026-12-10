@@ -15,8 +15,7 @@ import { sameSlot, type TuBlockSeen, type TuTimeBlock } from '../model/time-bloc
 import { reapplyPending } from './memory-store';
 import { rowKey, type Held, type Inverse, type Queued, type Snapshot } from './idb';
 import { forgetRejectedUndo } from './undo';
-import { readBase } from '../model/task-base';
-import { isBaseDay } from '../model/event-read';
+import { loadLinkRule, snapGuardNow } from './link-rule';
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
@@ -45,20 +44,8 @@ function serverRepeat(s: Snapshot, id: string): TuRepeat | undefined {
  * another device's change would still delete the block. 끝내기 (task.set 'done') leads the same way (B 1단계: the time it
  * empties goes only once the finish applied). Null: nothing to split.
  */
-export function splitBlockSide(ops: readonly TuOp[], linkHeld?: (taskId: string) => boolean): [lead: TuOp[], blockSide: TuOp[]] | null {
+export function splitBlockSide(ops: readonly TuOp[]): [lead: TuOp[], blockSide: TuOp[]] | null {
   const moved = new Set(ops.flatMap(op => op.kind === 'task.move' ? [op.id] : []));
-  // 끝이 있는 폴더 v1.2 (Codex a5fab5b5 FIX 3): a snap — the link a moved task gets in the same change (task.set 'extra'
-  // with own_values.base) — on a task whose server row holds no link yet. The server makes such a command all or nothing
-  // only when a row it holds has a link or is a 기준 날 (tu_apply_v1 phase3_compound), so a first snap could land while its
-  // move lost (date 12/12, link counted for 12/11). It goes as the side: only once the move applied. A task that holds a
-  // link on the server already is all or nothing there, so it stays in one command.
-  const firstLink = (op: TuOp) => op.kind === 'task.set' && op.group === 'extra' && moved.has(op.id) &&
-    !!readBase((op.value as { own_values?: unknown }).own_values) && !linkHeld?.(op.id);
-  const blocks = ops.some(op => op.kind === 'block.put' || op.kind === 'block.delete');
-  if (!blocks && moved.size && ops.some(firstLink)) {
-    const lead = ops.filter(op => !firstLink(op)), side = ops.filter(firstLink);
-    return lead.length ? [lead, side] : null;
-  }
   // 끝내기 by a check or by a record that ends the task (fix1 P1-3: the circle, a goal reached); its emptying carries base.
   const finished = ops.some(op => op.kind === 'task.set' && op.group === 'done' || op.kind === 'record.put' || op.kind === 'block.delete' && !!op.base);
   if ((!moved.size && !finished) || !ops.some(op => op.kind === 'block.put' || op.kind === 'block.delete')) return null;
@@ -81,38 +68,6 @@ const basedDelete = (op: TuOp): op is Extract<TuOp, { kind: 'block.delete' }> & 
 function serverBlock(s: Snapshot, id: string): TuTimeBlock | null | undefined {
   const r = s.rows.get(rowKey('timeBlock', id));
   return (r?.local ? r.local.server : r?.value) as TuTimeBlock | null | undefined;
-}
-/**
- * 끝이 있는 폴더 v1.2 (Codex a5fab5b5 FIX 4): a link to a 기준 날 is kept only inside one folder. Another device may have
- * moved the task to another folder before this one's snap is sent (the server does not check the folder: tu_own_values_valid_v1
- * has no row access). Just before sending, a link whose task and 기준 날 are no longer in one folder (as the latest server copy
- * here says) does not go: it leaves quietly with its undo, like an emptying someone else moved (keepOthers).
- */
-function serverTask(s: Snapshot, id: string): { folder_id?: string | null; deleted_at?: string | null; own_values?: unknown } | null | undefined {
-  const r = s.rows.get(rowKey('task', id));
-  return (r?.local ? r.local.server : r?.value) as { folder_id?: string | null } | null | undefined;
-}
-function crossFolderLink(s: Snapshot, op: TuOp, ops: readonly TuOp[]): boolean {
-  if (op.kind !== 'task.set' || op.group !== 'extra') return false;
-  const link = readBase((op.value as { own_values?: unknown }).own_values);
-  if (!link) return false;
-  const task = serverTask(s, op.id), base = serverTask(s, link.id) ?? (s.rows.get(rowKey('task', link.id))?.value as typeof task);
-  if (!task || !base || !isBaseDay(base as never)) return false;
-  // A folder the same command gives either row counts (it lands with the link).
-  const folderOf = (id: string, row: { folder_id?: string | null }) => {
-    const set = ops.find(x => x.kind === 'task.set' && x.group === 'folder' && x.id === id);
-    return set ? (((set as { value?: { folder_id?: string | null } }).value?.folder_id) ?? null) : (row.folder_id ?? null);
-  };
-  return folderOf(op.id, task) !== folderOf(link.id, base);
-}
-export function settleLinkFolder(s: Snapshot, q: Queued): Queued | null {
-  if (!q.ops.some(op => crossFolderLink(s, op, q.ops))) return q;
-  const kept = q.ops.filter(op => !crossFolderLink(s, op, q.ops)), dropped = q.ops.filter(op => crossFolderLink(s, op, q.ops));
-  keepOthers(s, dropped);
-  if (!kept.length) { s.outbox.delete(q.key); return null; }
-  const next = { ...q, ops: kept };
-  s.outbox.set(q.key, next);
-  return next;
 }
 export function settleBlockSide(s: Snapshot, q: Queued): Queued | null {
   if (!q.ops.some(basedDelete)) return q;
@@ -472,9 +427,17 @@ export function nextBatch(
     if (waiting.after && [...s.outbox.values()].some(other => other.cmdId === waiting.after)) break;
     // Its task side was held (refused, never applied): the block side goes nowhere either.
     if (waiting.after && s.held.has(waiting.after)) { s.outbox.delete(waiting.key); continue; }
+    // 끝이 있는 폴더 (store/snap-guard): a snap whose task or 기준 날 moved on elsewhere does not go; it waits for the check.
+    const watched = s.meta.snapWatch?.length && waiting.ops.some(op => s.meta.snapWatch!.some(w => w.opId === op.opId));
+    const guard = watched ? snapGuardNow() : null;
+    if (watched && !guard) {
+      void loadLinkRule().catch(() => {});
+      for (const cell of [...waiting.ops.map(op => op.opId), ...orderCells(waiting.ops, undone)]) waitingCells.add(cell);
+      continue;
+    }
+    const checked = guard ? guard.snapsBeforeSend(s, waiting) : waiting;
     // fix1 P0-2: emptying a block someone else moved since does not go.
-    const linkOk = settleLinkFolder(s, waiting);
-    const q = linkOk && settleBlockSide(s, linkOk);
+    const q = checked && settleBlockSide(s, checked);
     if (q !== waiting) settled = true;
     if (!q) continue;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {

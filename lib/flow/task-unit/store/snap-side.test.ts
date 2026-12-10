@@ -10,7 +10,6 @@ import type { TuOp } from '../model/ops';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
 import { memoryDatabase } from './idb';
-import { splitBlockSide } from './outbox';
 
 const owner = 'synthetic-snap-side';
 const now = Date.UTC(2026, 11, 10, 3);
@@ -19,6 +18,8 @@ const TODAY = '2026-12-10';
 function world() {
   const backend = new TuMemoryBackend([owner], () => now);
   const sent: { ops: string[]; results: string[] }[] = [];
+  // Runs once just before the next apply request whose ops match (another device's change landing in between).
+  const before: { when: (kinds: string[]) => boolean; run: () => Promise<void> }[] = [];
   async function open() {
     const opened = backend.handle(owner, { kind: 'open' });
     assert(opened.ok);
@@ -27,6 +28,11 @@ function world() {
       open: opened.value as never, now: () => now,
       storage: { getItem: k => local.get(k) ?? null, setItem: (k, v) => { local.set(k, v); }, removeItem: k => { local.delete(k); } },
       transport: async request => {
+        if (request.kind === 'apply') {
+          const kinds = request.batch.commands.flatMap(c => c.ops.map(op => op.kind + (op.kind === 'task.set' ? ':' + op.group : '')));
+          const hook = before.findIndex(h => h.when(kinds));
+          if (hook >= 0) await before.splice(hook, 1)[0].run();
+        }
         const reply = backend.handle(owner, request);
         if (request.kind === 'apply' && reply.ok) {
           const results = (reply.value as { results: { result: string }[] }).results;
@@ -38,7 +44,7 @@ function world() {
     await store.flush();
     return store;
   }
-  return { backend, sent, open, rows: () => backend.inspectMigration(owner).rows };
+  return { backend, sent, before, open, rows: () => backend.inspectMigration(owner).rows };
 }
 
 type Store = Awaited<ReturnType<ReturnType<typeof world>['open']>>;
@@ -99,13 +105,21 @@ test('FIX 3: no race — the move applies, then the link goes and applies', asyn
   } finally { a.close(); b.close(); }
 });
 
-test('FIX 3: a task that already follows on the server stays one command (the server takes it whole)', () => {
-  const ops = [{ kind: 'task.move', id: 't', opId: 'o1' }, { kind: 'task.set', group: 'extra', id: 't', opId: 'o2', value: { own_values: { base: { id: 'm', gap: { months: 0, days: -1 } } } } }] as unknown as TuOp[];
-  assert.equal(splitBlockSide(ops, () => true), null);
-  assert.deepEqual(splitBlockSide(ops, () => false)?.map(side => side.map(op => op.opId)), [['o1'], ['o2']]);
-  // A link taken off (the rule's drop, [날짜 고정]) is not a snap: it stays with the move.
-  const drop = [ops[0], { ...ops[1], value: { own_values: null } }] as TuOp[];
-  assert.equal(splitBlockSide(drop, () => false), null);
+test('a second snap of the same task on this device: its own change is the new premise (no unlink of the first)', async () => {
+  const { w, a, b, day, task } = await setup();
+  try {
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    await b.flush(); await b.flush();
+    const start = w.sent.length;
+    await b.commitOps([move(b, task, '2026-12-07'), link(b, task, day, -7)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    const sent = w.sent.slice(start);
+    assert.deepEqual(sent.flatMap(c => c.ops), ['task.move', 'task.set:extra'], JSON.stringify(sent));
+    assert.ok(sent.every(c => c.results.every(r => r === 'applied')));
+    const row = w.rows().tasks.find(r => r.id === task)!;
+    assert.equal(row.do_date, '2026-12-07');
+    assert.deepEqual((row.own_values as { base?: unknown }).base, { id: day, gap: { months: 0, days: -7 } });
+  } finally { a.close(); b.close(); }
 });
 
 test('FIX 4: the task went to another folder on another device first → the link to the old folder\'s 기준 날 does not go', async () => {
@@ -122,3 +136,31 @@ test('FIX 4: the task went to another folder on another device first → the lin
     assert.deepEqual(w.sent.slice(start), [{ ops: ['task.move'], results: ['applied'] }], 'the move went; the link was settled away before sending');
   } finally { a.close(); b.close(); }
 });
+
+// Codex b73be1a8 FIX 1·2 (one rule): the snap carries what it assumed (day, folder, 기준 날). Another device's change that
+// lands between its move and its link — before the link is checked, or after — never leaves a link that does not hold.
+for (const [name, change] of [['day', 'move'], ['folder', 'folder']] as const) {
+  for (const when of ['before-check', 'after-check'] as const) {
+    test(`b73 FIX ${change === 'move' ? 1 : 2}: another device changes the ${name} ${when === 'before-check' ? 'before the link is checked' : 'right before the link is saved'} → no link that does not hold, said once`, async () => {
+      const { w, a, b, other, day, task } = await setup();
+      try {
+        const peer = async () => {
+          await a.flush();
+          const op = change === 'move' ? move(a, task, '2026-12-12')
+            : { kind: 'task.set', group: 'folder', id: task, opId: newOpId(), at: now, base: a.getTask(task)!.seq, value: { folder_id: other } } as TuOp;
+          await a.commitOps([op]);
+          await a.flush();
+        };
+        // before-check: right after B's move is answered (B reads it with that answer); after-check: as the link goes.
+        if (when === 'before-check') w.before.push({ when: k => k.includes('task.move'), run: async () => { w.before.push({ when: () => true, run: peer }); } });
+        else w.before.push({ when: k => k.includes('task.set:extra'), run: peer });
+        await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+        for (let i = 0; i < 4; i++) await b.flush();
+        const row = w.rows().tasks.find(r => r.id === task)!;
+        assert.equal((row.own_values as { base?: unknown } | null)?.base, undefined, JSON.stringify(row));
+        assert.equal((b.getTask(task)!.own_values as { base?: unknown } | null)?.base, undefined, 'this device shows it unlinked too');
+        assert.equal(change === 'move' ? row.do_date : row.folder_id, change === 'move' ? '2026-12-12' : other);
+      } finally { a.close(); b.close(); }
+    });
+  }
+}

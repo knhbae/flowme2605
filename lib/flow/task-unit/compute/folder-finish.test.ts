@@ -70,7 +70,7 @@ test('§1 · §4 · ⚑ 화면: 끝 장면 두 버튼(강조 없음), 끝난 머
   const read = (p: string) => readFileSync(join(__dirname, '../../../../components/flow/task-unit', p), 'utf8');
   const folder = read('folders/FolderV2Detail.tsx');
   const card = folder.slice(folder.indexOf('data-folder-finish-card'), folder.indexOf('{againDraft && ('));
-  assert.match(card, /data-folder-again=""[^\n]*>다시 하기<\/button>/);
+  assert.match(card, /data-folder-again=""[^\r\n]*>다시 하기<\/button>/);
   assert.match(card, />계획 공유하기<\/button>/);
   assert.ok(!card.includes('btnP'), 'neither button is the main one');
   assert.match(folder, /data-folder-finished=""/);
@@ -105,7 +105,7 @@ test('§4 다시 하기 되돌리기: 새 폴더를 되돌리면 원래 폴더(�
 test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바꾸면 맞추지 않음, 풀림 알림은 규칙과 같이 늦게', () => {
   const read = (p: string) => readFileSync(join(__dirname, '../../../..', p), 'utf8');
   const detail = read('components/flow/task-unit/folders/FolderV2Detail.tsx');
-  assert.match(detail, /function openMilestoneDatePicker\(ms: V14MilestoneSummary<TuTask>\) \{\n    if \(store\.readOnly\) return;\n    if \(taskActions\) \{ taskActions\.openWhen\(ms\.milestone\.id\); return; \}/);
+  assert.match(detail, /function openMilestoneDatePicker\(ms: V14MilestoneSummary<TuTask>\) \{\r?\n    if \(store\.readOnly\) return;\r?\n    if \(taskActions\) \{ taskActions\.openWhen\(ms\.milestone\.id\); return; \}/);
   const when = read('components/flow/task-unit/line/WhenSheet.tsx');
   assert.match(when, /kind=\{baseDay \? '기준 날' :/);
   assert.match(when, /due=\{ev \|\| baseDay \|\|/);
@@ -115,6 +115,10 @@ test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바
   const store = read('lib/flow/task-unit/store/create-store.ts');
   assert.doesNotMatch(store, /from '\.\/unlink-notice'/, 'not on the first load');
   assert.doesNotMatch(store, /compute\/base-snap/);
-  assert.match(read('lib/flow/task-unit/store/link-rule.ts'), /Promise\.all\(\[import\('\.\.\/compute\/linked-dates'\), import\('\.\/unlink-notice'\)\]\)/);
+  assert.match(read('lib/flow/task-unit/store/link-rule.ts'), /Promise\.all\(\[import\('\.\.\/compute\/linked-dates'\), import\('\.\/unlink-notice'\), import\('\.\/snap-guard'\)\]\)/);
+  // Codex b73be1a8 FIX 3 (G-02): the snap check comes with the rule; the first-load store files never import it.
+  for (const p of ['create-store.ts', 'outbox.ts', 'sender.ts']) assert.doesNotMatch(read('lib/flow/task-unit/store/' + p), /from '\.\/snap-guard'/, p);
+  assert.doesNotMatch(read('components/flow/task-unit/folders/FolderJourneyList.tsx'), /compute\/base-snap/, 'the card D-n needs no base-snap');
+  assert.doesNotMatch(read('components/flow/task-unit/actions/TaskActions.tsx'), /따라오는 할 일 \$\{/, 'the follower words load with base-snap');
   assert.doesNotMatch(read('lib/flow/task-unit/store/outbox.ts'), /compute\/base-snap/);
 });

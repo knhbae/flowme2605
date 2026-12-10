@@ -16,6 +16,11 @@ let loading: Promise<LinkRule> | null = null;
 // rule: only a command the rule added something to can need it.
 type LinkNotice = typeof import('./unlink-notice');
 let notice: LinkNotice | null = null;
+// Codex b73be1a8 FIX 1·3: the snap check (store/snap-guard) comes with it too.
+type SnapGuard = typeof import('./snap-guard');
+let guard: SnapGuard | null = null;
+/** The snap check, loaded with the rule (null before). */
+export const snapGuardNow = (): SnapGuard | null => guard;
 
 export const LINK_RULE_RETRY_TEXT = '바꾸지 못했어요. 잠시 뒤 다시 해 주세요.';
 
@@ -45,8 +50,8 @@ export const linkNoticeNow = (): LinkNotice | null => notice;
 
 /** Loads the rule once; a failed load (offline before the chunk was fetched) is tried again on the next call. */
 export function loadLinkRule(): Promise<LinkRule> {
-  return loading ??= Promise.all([import('../compute/linked-dates'), import('./unlink-notice')]).then(
-    ([m, n]) => { notice = n; return (rule = m.linkRuleOps); },
+  return loading ??= Promise.all([import('../compute/linked-dates'), import('./unlink-notice'), import('./snap-guard')]).then(
+    ([m, n, g]) => { notice = n; guard = g; return (rule = m.linkRuleOps); },
     e => { loading = null; throw e; },
   );
 }

@@ -36,12 +36,15 @@ export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; 
   ongoing?:{opId:string;id:string;effect:import('../model/ongoing-read').TuOngoingEffect}[];
   /** r5d: one change split into TU_COMMAND_OPS pieces: every piece's entry has the same group (a folder delete's 되돌리기 takes all). */
   group?:string};
+/** 끝이 있는 폴더 v1.2 (store/snap-guard): what a snap assumed — its task's day and folder, and the 기준 날 it counts from. */
+export type SnapWatch = { opId: string; id: string; date: string; folder: string | null; base: string; gap: { months: number; days: number }; title: string; seen?: number };
 export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
   unconfirmedBatches?: TuBatch[];
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
+  snapWatch?:SnapWatch[];
   recordReceipts?:Record<string,CommandReceipt>;
   folderRedirects?:Record<string,string|null>;
 };

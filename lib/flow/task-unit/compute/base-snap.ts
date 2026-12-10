@@ -83,6 +83,12 @@ export function followed(tasks: readonly Row[], task: Row): Snap | null {
   return { base: link, title: base.title, words: gapWords(base.title, link.gap) };
 }
 
+/** A 기준 날 moved: "따라오는 할 일 3개도 같이 옮겼어요" (its open tasks set to it; null: none). */
+export function followWords(tasks: readonly (Row & { status?: string })[], id: string): string | null {
+  const n = tasks.filter(t => !t.deleted_at && t.status === 'open' && t.id !== id && readBase(t.own_values)?.id === id).length;
+  return n ? `따라오는 할 일 ${n}개도 같이 옮겼어요` : null;
+}
+
 export type BaseHead =
   | { kind: 'next'; id: string; title: string; date: string; n: number; label: string; then: { title: string; date: string } | null }
   | { kind: 'past'; id: string; title: string; date: string; n: number; label: string }
@@ -102,31 +108,6 @@ export function baseHead(baseDays: readonly { id: string; title: string; date: s
   const next = dated[i], n = daysBetween(today, next.date!), after = dated.slice(i + 1).find(b => b.date! > next.date!) ?? null;
   return { kind: 'next', id: next.id, title: name(next.title), date: next.date!, n, label: n === 0 ? `오늘이 ${name(next.title)}` : `${name(next.title)} D-${n}`,
     then: after ? { title: name(after.title), date: after.date! } : null };
-}
-
-/**
- * 끝이 있는 폴더 §3: the short mark on a folder card — "D-24", "오늘" on the day, "3일 지남" after the last; none for a folder
- * without a dated 기준 날. Never red (정한 것 10).
- */
-export function baseBadge(baseDays: readonly { id: string; title: string; date: string | null }[], today: string): string | null {
-  const h = baseHead(baseDays, today);
-  if (!h || h.kind === 'undated') return null;
-  if (h.kind === 'past') return h.n + '일 지남';
-  return h.n === 0 ? '오늘' : 'D-' + h.n;
-}
-
-/** baseBadge for every folder at once (one pass over the tasks). */
-export function baseBadges(tasks: readonly Row[], today: string): Map<string, string> {
-  const byFolder = new Map<string, (Row & { date: string | null })[]>();
-  for (const t of tasks) {
-    if (t.deleted_at || t.parent_id || !t.folder_id || !isBaseDay(t)) continue;
-    const list = byFolder.get(t.folder_id) ?? [];
-    list.push({ ...t, date: t.do_unit === 'day' && isTuDate(t.do_date) ? t.do_date : null });
-    byFolder.set(t.folder_id, list);
-  }
-  const out = new Map<string, string>();
-  for (const [id, days] of byFolder) { const b = baseBadge(days, today); if (b) out.set(id, b); }
-  return out;
 }
 
 type GetRow = (id: string) => (Pick<TuTask, 'id' | 'title' | 'folder_id' | 'deleted_at' | 'own_values'>) | undefined;

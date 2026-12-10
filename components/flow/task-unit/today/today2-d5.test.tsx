@@ -334,7 +334,7 @@ test('완료 기준 1: holding a repeat row lifts it (no 끌기 잠금 path); th
 test('완료 기준 4 · 5: menus commit a subtask’s own time with 되돌리기; PC drag takes subtasks; a parent move says what stays', () => {
   const ta = read('../actions/TaskActions.tsx');
   assert.ok(ta.includes('store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}'));
-  assert.ok(ta.includes('staysNote(ownSubsLeft(') && ta.includes("[onDay?null:sub,snap?snap.words+' · 따라가요':null,followNote,droppedNote,stays]"));
+  assert.ok(ta.includes('staysNote(ownSubsLeft(') && ta.includes("[onDay?null:sub,snap?snap.words:null,droppedNote,stays]"));
   assert.ok(ta.includes('openRepeatDetail('), 'a held-still repeat opens its detail');
   const pc = read('./PcTimePanel.tsx');
   assert.ok(pc.includes('const commitOwnTime = useCallback(') && pc.includes('ttOwnTime(store, row, day, time, today)'));

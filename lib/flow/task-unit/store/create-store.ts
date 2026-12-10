@@ -1,9 +1,9 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
-import { LINK_RULE_RETRY_TEXT, linkNoticeNow, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
+import { LINK_RULE_RETRY_TEXT, linkNoticeNow, linkRuleNow, loadLinkRule, preloadLinkRule, snapGuardNow, touchesLinkRow, writesDateLink } from './link-rule';
 import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { folderRepeatOps } from '../repeat/stop-day';
-import { endsMilestone, hasDateLink, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
+import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { finishFreedOps, isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { isSeriesOp } from '../model/anchor-series';
@@ -28,8 +28,6 @@ import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
 import { enqueue, freshOps, holdRejected, splitBlockSide, takesBackOf } from './outbox';
 import { freshRetryOps } from './held-retry';
-/** The server row holds a date link or is a 기준 날: tu_apply_v1 takes a command on it all or nothing. */
-const hasLinkOrBase=(own:unknown)=>hasDateLink(own) || !!own && typeof own==='object' && (own as {milestone?:unknown}).milestone===true;
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
@@ -319,7 +317,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // at once: the rule would add nothing to it.
     const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
     let rule=linkRuleNow();
-    if(!rule && touchesLinkRow(asked,memory.getTasks())){
+    // 끝이 있는 폴더 (store/snap-guard): a snap (a link written next to a move) waits for it too: the snap check comes with it.
+    if(!rule && (touchesLinkRow(asked,memory.getTasks()) || writesDateLink(asked) && asked.some(op=>op.kind==='task.move'))){
       try{rule=await loadLinkRule();}
       catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
       if(!writable())throw new Error('read-only');
@@ -393,9 +392,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           if(tracked)checkedCommand=tracked;
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           // A command holding a series op is never split (r4 rule 2, Codex r3 P0-03): it goes, is held or is dropped whole.
-          // Codex a5fab5b5 FIX 3: a first snap goes after its move (linkHeld: the server row already holds a link or is a 기준 날).
-          const split=chunk.some(isSeriesOp)?null:splitBlockSide(chunk,id=>{const r=s.rows.get(rowKey('task',id)),row=(r?.local?r.local.server:r?.value) as TuTask|null|undefined;
-            return !!row && hasLinkOrBase(row.own_values);});
+          // 끝이 있는 폴더 (store/snap-guard): a snap is watched; a first one goes after its move.
+          // This device's own later change on a watched task is the new premise: the older watch goes.
+          if(s.meta.snapWatch?.length)s.meta.snapWatch=s.meta.snapWatch.filter(w=>!chunk.some(op=>op.id===w.id));
+          const snapSplit=rule && !chunk.some(isSeriesOp) ? snapGuardNow()?.prepareSnaps(s,chunk) : null;
+          const split=chunk.some(isSeriesOp)?null:snapSplit ?? splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
           else if(track){
             // 시각 알림 r3 규칙 4: its own receipt, kept with the command (sender.ts acknowledge), never merged into another.
