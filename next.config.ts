@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
     '/api/alpha/catalog': ['./server-data/catalog-library-pack.v1.json'],
     '/api/alpha/creator': ['./server-data/catalog-library-pack.v1.json'],
   },
+  // 바깥 연결 1단계: link-preview scrapers get the metadata in the first HTML instead of streamed later. Next's default
+  // list plus KakaoTalk's scraper and Telegram, so a shared /f/<id> link shows its own title and picture.
+  htmlLimitedBots: /[\w-]+-Google|Google-[\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight|kakaotalk-scrap|TelegramBot/i,
   typescript: {
     tsconfigPath: './tsconfig.next.json',
   },

@@ -691,3 +691,82 @@
   justify-content: center;
   text-decoration: none;
 }
+
+/* 바깥 연결 v1.3 맞추기: a check per line and on each 단계 title (all checked at first); an unchecked line stays, dimmed */
+.stepCheck {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
+}
+
+.fitCheck {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--v4-flow-ink);
+  cursor: pointer;
+}
+
+.secLabel .fitCheck {
+  margin-right: 6px;
+}
+
+.tlStepFit {
+  padding-right: 48px;
+}
+
+.tlStepOff > :not(.stepCheck) {
+  opacity: 0.45;
+}
+
+.fitCount {
+  margin: 8px 16px 0;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--v4-ink);
+}
+
+.writeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 10px 16px 4px;
+}
+
+.textBtn {
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--v4-flow-ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.noteBox {
+  margin: 8px 16px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--v4-flow-bg);
+  color: var(--v4-ink);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.noteBox p {
+  margin: 0;
+}
+
+.noteBox p + p,
+.noteBox p + button {
+  margin-top: 6px;
+}
