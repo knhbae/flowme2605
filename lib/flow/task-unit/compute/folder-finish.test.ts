@@ -111,7 +111,7 @@ test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바
   assert.match(when, /due=\{ev \|\| baseDay \|\|/);
   const actions = read('components/flow/task-unit/actions/TaskActions.tsx');
   assert.match(actions, /const sameDay=!!row && row\.do_unit==='day' && row\.do_date===day;/);
-  assert.match(actions, /if\(row && day && !sameDay && t\.mode==='move'/);
+  assert.match(actions, /if\(BASE_FOLLOW && row && day && !sameDay && t\.mode==='move'/);
   const store = read('lib/flow/task-unit/store/create-store.ts');
   assert.doesNotMatch(store, /from '\.\/unlink-notice'/, 'not on the first load');
   assert.doesNotMatch(store, /compute\/base-snap/);

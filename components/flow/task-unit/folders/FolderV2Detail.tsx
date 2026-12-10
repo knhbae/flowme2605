@@ -12,7 +12,7 @@ import { isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dat
 import { aheadWords, finishedHead, finishWords, FINISH_SEEN_KEY, folderFinish, folderOneTime, nextTask } from '../../../../lib/flow/task-unit/compute/folder-finish';
 import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps } from '../../../../lib/flow/task-unit/compute/base-day-move';
 import { baseDayPutOps, baseHead, folderBaseDays, MAX_BASE_DAYS } from '../../../../lib/flow/task-unit/compute/base-snap';
-import { baseDayWrite } from '../../../../lib/flow/task-unit/model/event-read';
+import { BASE_FOLLOW, baseDayWrite } from '../../../../lib/flow/task-unit/model/event-read';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
@@ -1209,7 +1209,7 @@ export function FolderV2Detail({
   }
 
   async function linkPinnedTaskToMilestone(task: TuTask, milestone: TuTask, moveContext?: V14MilestoneMovePlan<TuTask, TuRepeat>) {
-    if (store.readOnly || !task.do_date || !isTuDate(task.do_date)) return;
+    if (!BASE_FOLLOW || store.readOnly || !task.do_date || !isTuDate(task.do_date)) return;
     if (hasBaseCycle(folderTasks, task.id, milestone.id)) return;
     const msDate = moveContext ? moveContext.oldDate : resolveLinkedDate(folderTasks, milestone.id).date;
     if (!msDate || !isTuDate(msDate)) return;

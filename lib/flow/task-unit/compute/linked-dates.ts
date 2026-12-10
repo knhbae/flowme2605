@@ -20,6 +20,7 @@ import { ongoingReturnTo } from '../model/ongoing-wire';
 import type { TuMoveOp, TuOp, TuSetOp } from '../model/ops';
 import { applyGap, BASE_DEPTH_LIMIT, hasDateLink, readBase, readChecks, readDueBase, type TaskCheck, type TuTaskBase } from '../model/task-base';
 import { readExtra, type TuExtraValues } from '../model/task-extra';
+import { BASE_FOLLOW } from '../model/event-read';
 import type { TuTask, TuWhen } from '../model/types';
 
 export type LinkRow = Pick<TuTask, 'id' | 'seq' | 'folder_id' | 'deleted_at' | 'status' | 'do_unit' | 'do_date' | 'do_time' |
@@ -191,7 +192,7 @@ function extraOp(row: LinkRow, own: TuExtraValues | null, at: number): TuSetOp {
  * '기준 날이 지워졌어요' in the '확인' place), so the 이정표 back from the trash on a day (or 날짜 정하기) dates it again.
  * `gone` are the ids leaving together (their followers among them are skipped).
  */
-export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now()): TuOp[] {
+export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: string, at = Date.now(), follow = BASE_FOLLOW): TuOp[] {
   const ops: TuOp[] = [];
   for (const row of rows.values()) {
     if (!live(row) || gone.has(row.id)) continue;
@@ -211,6 +212,8 @@ export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: stri
     }
     if (drop.length || noBase && !readChecks(row.own_values).includes('no-base'))
       ops.push(extraOp(row, ownWithout(row.own_values, drop, noBase ? ['no-base'] : []), at));
+    // BASE_FOLLOW off: the links go, no date is counted again.
+    if (!follow) continue;
     if (date !== undefined) ops.push(...linkedChangeOps(rows, [{ id: row.id, field: 'do', date }], today, at));
     if (due !== undefined && due !== row.due_date) ops.push(...linkedChangeOps(rows, [{ id: row.id, field: 'due', date: due }], today, at));
   }
@@ -226,7 +229,7 @@ export function detachFromOps(rows: Rows, gone: ReadonlySet<string>, today: stri
  * - a task whose date changed (by hand or by rule) moves its followers (linkedDateChanges), unless the command moves them too.
  * Returns [] when no row in the account holds a link (the common case: one scan, no ops).
  */
-export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at = Date.now()): TuOp[] {
+export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], today: string, at = Date.now(), follow = BASE_FOLLOW): TuOp[] {
   if (!rows.some(r => !r.deleted_at && hasDateLink(r.own_values))) return [];
   const byId = rowsById(rows), getTask = (id: string) => byId.get(id);
   const ownSet = new Set<string>(), commandMoves = new Set<string>(), commandDue = new Set<string>();
@@ -284,10 +287,11 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
     out.push(extraOp(row, ownWithout(row.own_values, [...fields]), at));
   }
   if (gone.size) {
-    const detached = detachFromOps(byId, gone, today, at).filter(op => !ownSet.has(op.id) && !drops.has(op.id));
+    const detached = detachFromOps(byId, gone, today, at, follow).filter(op => !ownSet.has(op.id) && !drops.has(op.id));
     out.push(...detached.filter(op => !(op.kind === 'task.move' && commandMoves.has(op.id)) && !(op.kind === 'task.set' && op.group === 'due' && commandDue.has(op.id))));
   }
-  if (moved.size) {
+  // BASE_FOLLOW off: a date changing moves no task that counts from it.
+  if (moved.size && follow) {
     const changes = linkedDateChanges(byId, moved, revived).filter(c => !gone.has(c.id) && !ownSet.has(c.id) &&
       !(c.field === 'do' ? commandMoves.has(c.id) : commandDue.has(c.id)) && !(drops.get(c.id)?.has(c.field === 'do' ? 'base' : 'due_base')));
     out.push(...linkedChangeOps(byId, changes, today, at));

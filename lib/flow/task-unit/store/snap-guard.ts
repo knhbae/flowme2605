@@ -15,7 +15,7 @@ import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 import { hasDateLink, readBase } from '../model/task-base';
-import { isBaseDay } from '../model/event-read';
+import { BASE_FOLLOW, isBaseDay } from '../model/event-read';
 import { countedDoDate, ownWithout, readLink } from '../compute/linked-dates';
 // The outbox and memory-store calls come in as arguments: an import from here would split them out of the first-load
 // chunk's one concatenated module (G-02, Codex b73be1a8 FIX 3).
@@ -97,7 +97,8 @@ export function snapsBeforeSend(s: Snapshot, q: Queued, keep: typeof keepOthers)
 const shape = (r: Row | null | undefined) => r ? [r.deleted_at ? 1 : 0, r.folder_id ?? '', r.do_unit, r.do_date ?? '', JSON.stringify(readBase(r.own_values))].join('|') : '';
 
 /** Before a pull page is laid in: which of its tasks change in a way a link can notice. */
-export function linksBefore(s: Snapshot, tasks: readonly Row[]): void {
+export function linksBefore(s: Snapshot, tasks: readonly Row[], follow = BASE_FOLLOW): void {
+  if (!follow) return; // links are inert: nothing to check
   // Kept in meta across the pull's pages (and a reload) until the pull is complete.
   const changed = new Set(s.meta.linkCheck);
   // A task first seen here (a new device's first read) is not a change: what was there before is not ours to judge.

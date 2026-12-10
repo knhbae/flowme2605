@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
+import { BASE_FOLLOW, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
 import { linkNoticeNow } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -227,7 +227,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const sameDay=!!row && row.do_unit==='day' && row.do_date===day;
     const folder=row?.folder_id??null;
     // A 기준 날 moved (Codex FIX 1): the notice says how many tasks set to it followed (the store's link rule moves them).
-    if(row && day && !sameDay && t.mode==='move' && !t.direct && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
+    if(BASE_FOLLOW && row && day && !sameDay && t.mode==='move' && !t.direct && !d.parentId && !d.rowId && (d.folderId===undefined || d.folderId===folder)
       && folder && store.getTasks().some(x=>!x.deleted_at && !x.parent_id && x.folder_id===folder && isBaseDay(x))){
       void import('../../../../lib/flow/task-unit/compute/base-snap').then(m=>deliverNow(t,d,m.movePlan(store.getTasks(),row,folder,day)),()=>deliverNow(t,d,null));
       return;
