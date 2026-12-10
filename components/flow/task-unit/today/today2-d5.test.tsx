@@ -219,7 +219,7 @@ test('완료 기준 3: the 시간 sheet’s first row has the timetable’s own 
   assert.ok(old.includes('aria-label="빠른 시간"') && !old.includes('data-v4-tt-place-row'));
 });
 
-test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내일" and 시간 정하기 (빈 시각 chips, 내일, 고르기), not "날짜는 위를 따라요"', () => {
+test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내일" and one 언제 group (빈 시각 · 시간 고르기 · 시간 빼기 over the day chips), not "날짜는 위를 따라요"', () => {
   const parent = mkTask('p', '보고서 초안');
   const sub = mkTask('s', '1단계 범위 적기', { parent_id: 'p', do_unit: 'none', do_date: null });
   const store = fakeStore([...busy(), parent, sub]);
@@ -227,17 +227,31 @@ test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내�
   const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: sub, parentTitle: '보고서 초안', store, ownTime: () => {} }));
   assert.ok(html.includes('하위 할 일 · 보고서 초안 · 내일'), 'it says where it shows (its task’s day)');
   assert.ok(!html.includes('날짜는 위를 따라요'));
-  assert.ok(html.includes('data-v4-sub-time-group') && html.includes('시간 정하기'));
-  assert.ok(html.includes('이 하위만 12월 1일 그 시각으로 따로 정해져요'));
-  assert.deepEqual(at(html, 'data-v4-sub-time'), ['10:00', '12:00', 'tomorrow', 'pick'], 'the task’s day free hours (09:00 and 11:00 are taken), 내일, 고르기');
-  assert.ok(html.includes('>빈 10:00<') && html.includes('>내일<') && html.includes('>고르기<'));
-  // Done or skipped: no 시간 정하기; no store (older callers): none either.
+  // 메뉴 2차 (12/11): one '언제' group — the time line (빈 시각 전부 · 시간 고르기 · 시간 빼기) over the day line (오늘 · 내일 ·
+  // 다음 주 · 날짜 고르기 · 위 할 일 날짜 따르기); '내일' is there once, and there is no separate 옮기기 group.
+  assert.ok(html.includes('data-v4-sub-when') && html.includes('>언제<') && html.includes('이 하위만 따로 정해져요'));
+  assert.ok(!html.includes('시간 정하기') && !html.includes('>옮기기<'));
+  assert.equal(html.split('data-v4-menu-group="date"').length - 1, 1, 'one group');
+  assert.deepEqual(at(html, 'data-v4-sub-time'), ['10:00', '12:00', 'pick'], 'the task’s day free hours (09:00 and 11:00 are taken), 시간 고르기');
+  assert.deepEqual(at(html, 'data-v4-sub-day'), ['today', 'tomorrow', 'next-week', 'pick']);
+  assert.equal(html.split('>내일<').length - 1, 1, "'내일' once");
+  assert.ok(html.includes('>빈 10:00<') && html.includes('>시간 고르기<'));
+  assert.ok(html.indexOf('data-v4-sub-time-group') < html.indexOf('data-v4-sub-day-group'), 'times first, then days');
+  assert.ok(!html.includes('data-v4-sub-time="clear"'), 'no own time: no 시간 빼기');
+  // Done or skipped: no time line (the day chips stay); no store (older callers): none either.
   const done = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: { ...sub, status: 'done' }, parentTitle: '보고서 초안', store, ownTime: () => {} }));
-  assert.ok(!done.includes('data-v4-sub-time-group'));
-  // A subtask with its own day and time says that.
+  assert.ok(!done.includes('data-v4-sub-time-group') && done.includes('data-v4-sub-day-group'));
+  // A subtask with its own day and time says that, and gets 시간 빼기 (its time goes, its own day stays).
   const own = { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' };
   const ownHtml = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: own, parentTitle: '보고서 초안', store: fakeStore([parent, own]), ownTime: () => {} }));
   assert.ok(ownHtml.includes('하위 할 일 · 보고서 초안 · 오늘 14:00'));
+  assert.ok(ownHtml.includes('data-v4-sub-time="clear"') && ownHtml.includes('>시간 빼기<'));
+  assert.ok(ownHtml.includes('data-v4-sub-day="today" aria-pressed="true"'), 'its own day is pressed');
+  assert.ok(!html.includes('aria-pressed="true"'), 'a following one: no day pressed');
+  // 시간 빼기 gives it its own day without a time, through the same ownDateOp as a time chip.
+  const menuSrc = fs.readFileSync(__dirname + '/LineMenu.tsx', 'utf8');
+  assert.ok(menuSrc.includes("onClick={()=>put(task.do_date!,null,{text:'시간을 뺐어요'"));
+  assert.ok(menuSrc.includes("[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]"));
 });
 
 test('12/8 d5 해제 ("시간해제가 안되었음"): own day or time → 시간 정하기 has 위를 따르기; it follows its task again (↳ gone), 되돌리기', async () => {

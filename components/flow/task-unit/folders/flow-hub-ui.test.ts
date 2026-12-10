@@ -209,11 +209,11 @@ function renderTree<P>(Comp: (props: P) => React.ReactNode, props: P): React.Rea
   }
 }
 
-test('폴더 탭 첫 화면 v1: 큰 Flow 배너 대신 내 폴더 → 따라 하는 Flow(머리 Flow ›) → 내가 만든 Flow N · 만들기 ›(0개여도 보임)', () => {
+test('폴더 탭 첫 화면 v1 + 메뉴 2차 (G10): 큰 Flow 배너 없이 내 폴더 머리의 Flow 열기 › 하나 → 따라 하는 Flow', () => {
   const emptyStore = makeStore([], []);
 
   // 1. Empty state: 0 folders, 0 server drafts, 0 plan drafts -> the sections still show, 내가 만든 Flow 0.
-  let opened = 0;
+  const opened: (string | undefined)[] = [];
   const emptyProps = {
     store: emptyStore,
     folders: [],
@@ -226,23 +226,20 @@ test('폴더 탭 첫 화면 v1: 큰 Flow 배너 대신 내 폴더 → 따라 하
     setCompleted: () => {},
     open: () => {},
     myFlowCount: 0,
-    onOpenFlowHub: () => { opened += 1; },
+    onOpenFlowHub: (tab?: string) => { opened.push(tab); },
   };
   const emptyHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, emptyProps));
   assert.ok(!emptyHtml.includes('flowEntryIco') && !emptyHtml.includes('<b>Flow</b>'), 'no big Flow banner');
-  const followAt = emptyHtml.indexOf('따라 하는 Flow 0');
-  const order = [
-    emptyHtml.indexOf('내 폴더 0'),
-    followAt,
-    emptyHtml.indexOf('Flow ›', followAt),
-    emptyHtml.indexOf('내가 만든 Flow 0'),
-    emptyHtml.indexOf('만들기 ›'),
-  ];
+  const order = [emptyHtml.indexOf('내 폴더 0'), emptyHtml.indexOf('>Flow 열기 ›<'), emptyHtml.indexOf('따라 하는 Flow 0')];
   assert.ok(order.every(i => i >= 0), emptyHtml);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  // 12/4 user: the Flow way in sat below the fold once folders filled the screen, so the 내 폴더 head carries Flow › too.
+  // 12/4 user: the Flow way in sat below the fold once folders filled the screen, so it is on the 내 폴더 head. 메뉴 2차: it is
+  // the only one — the section's 'Flow ›' and '내가 만든 Flow N · 만들기 ›' opened the same screen.
   const topAt = emptyHtml.indexOf('data-flow-entry-top=""');
-  assert.ok(topAt > emptyHtml.indexOf('내 폴더 0') && topAt < emptyHtml.indexOf('따라 하는 Flow 0'), 'Flow › sits on the 내 폴더 head');
+  assert.ok(topAt > emptyHtml.indexOf('내 폴더 0') && topAt < emptyHtml.indexOf('따라 하는 Flow 0'), 'Flow 열기 sits on the 내 폴더 head');
+  assert.equal(emptyHtml.split('Flow ›').length - 1, 0, 'no other Flow ›');
+  assert.ok(!emptyHtml.includes('내가 만든 Flow') && !emptyHtml.includes('만들기 ›'));
+  assert.ok(emptyHtml.includes('aria-label="Flow 열기 · 예시 ') && emptyHtml.includes(' · 내 Flow 0 · 만들기"'), 'it says what it holds');
   assert.ok(!emptyHtml.includes('계획 만들기'), 'replaces 계획 만들기');
   assert.ok(!emptyHtml.includes('내가 낸 Flow'), 'replaces 내가 낸 Flow');
 
@@ -279,19 +276,22 @@ test('폴더 탭 첫 화면 v1: 큰 Flow 배너 대신 내 폴더 → 따라 하
       open: () => {},
       onOpenFlowHub: () => {},
     }));
-    assert.ok(htmlWith4.includes('내가 만든 Flow 4'));
+    assert.ok(htmlWith4.includes(' · 내 Flow 4 · 만들기"'));
     assert.ok(htmlWith4.includes('data-journey-my-flows="4"'));
   } finally {
     if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = prevWindow;
   }
 
-  // 3. Both 'Flow ›' links and '내가 만든 Flow … 만들기 ›' open the Flow screen.
-  const tree = renderTree(FolderJourneyList, emptyProps);
-  for (const btn of findAll(tree, el => el.type === 'button' && ('data-flow-entry' in el.props || 'data-flow-entry-top' in el.props || 'data-journey-my-flows' in el.props))) {
-    (btn.props.onClick as () => void)();
-  }
-  assert.equal(opened, 3);
+  // 3. The one button opens the Flow screen: on 예시 with no Flow of my own, on 내 Flow with one.
+  const press = (props: typeof emptyProps) => {
+    const btns = findAll(renderTree(FolderJourneyList, props), el => el.type === 'button' && ('data-flow-entry' in el.props || 'data-flow-entry-top' in el.props || 'data-journey-my-flows' in el.props));
+    assert.equal(btns.length, 1);
+    (btns[0].props.onClick as () => void)();
+  };
+  press(emptyProps);
+  press({ ...emptyProps, myFlowCount: 2 });
+  assert.deepEqual(opened, ['examples', 'mine']);
 });
 
 test('Flow 화면 예시 탭: N=0이면 공식 필터·섹션 숨김, official:true 항목이 있으면 공식 N 필터와 공식 배지·섹션 표시', () => {

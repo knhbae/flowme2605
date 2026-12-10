@@ -1204,8 +1204,9 @@ export function RepeatRuleSheet({
               <button type="button" className={styles.cancelBtn} disabled={busy} onClick={safeClose}>
                 취소
               </button>
+              {/* 메뉴 2차: from 반복 자세히 the sheet's button applies the rule from this round on (one save, 5 s 되돌리기). */}
               <button type="submit" className={styles.saveBtn} disabled={busy} data-v4-repeat-save="">
-                저장
+                {forwardEdit ? '적용 · 이번 회차부터' : '저장'}
               </button>
             </footer>
           </form>

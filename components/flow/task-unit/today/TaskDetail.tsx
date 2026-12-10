@@ -10,7 +10,7 @@
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
-import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode } from 'react';
 import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventMark, BaseDayMark } from '../line/EventMark';
 import { useFocusBack } from './focus-back';
@@ -49,7 +49,7 @@ import { intervalSchedule, lastDoneDay, nextOccurrence, occurrencesBetween, peri
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceCheckOp, buildOccurrenceEditOp, buildRepeatSplitOp,
   buildStopSeriesOp, detailApplyNote, isPastRule, isStalePromoteRepeat, PROMOTE_APPLIED_NOTICE,
-  PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE, watchPromoteSplit,
+  PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE, REPEAT_CHANGED_ELSEWHERE, REPEAT_FORWARD_NOTICE, REPEAT_SAVE_FAILED, watchPromoteSplit,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import { NO_RECORDS, repeatDeletedNow, repeatDeletedText, repeatEndLine, repeatRecords } from '../../../../lib/flow/task-unit/repeat/stop-day';
@@ -409,6 +409,15 @@ export function TaskDetail(props: TaskDetailProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [series?.id],
   );
+  // 메뉴 2차 (MENU-PLAN-v2 결정 2, 12/11): 반복 자세히 has no '저장'. Each change saves itself; the head says what really
+  // happened — 보내는 중 / 저장 대기 (this device holds it) / 저장됨, or 저장 못 함 with a band (a refused save, or a value the
+  // save rules turn down: never silent).
+  const [repSaveFail, setRepSaveFail] = useState<{ text: string; retry: boolean } | null>(null);
+  const repSendState = useSyncExternalStore(
+    store.subscribeStatus,
+    () => (isRepeat && series ? store.sendState?.([series.id, openedRef.current?.seriesId ?? series.id]) ?? 'sent' : 'sent'),
+    () => 'sent' as const,
+  );
 
   // Shared UI states
   const [dueOpen, setDueOpen] = useState(false);
@@ -500,6 +509,8 @@ export function TaskDetail(props: TaskDetailProps) {
   const extraComposingRef = useRef(false);
   const detailComposingRef = useRef(false);
   const [openSec, setOpenSec] = useState<'when' | 'folder' | null>(null);
+  /** 메뉴 2차: 날짜·시간 being picked; '적용 · 이번 회차부터' saves it once (a typed date changes on every key). */
+  const [whenDraft, setWhenDraft] = useState<{ start: string; time: string } | null>(null);
   const [ruleSheetOpen, setRuleSheetOpen] = useState(false);
   const [pauseSheetOpen, setPauseSheetOpen] = useState(false);
   /** The 찾기 창 of '폴더' (a task's: it moves the task; a repeat's: it sets the series' folder like the other fields). */
@@ -600,6 +611,17 @@ export function TaskDetail(props: TaskDetailProps) {
       repeatAutosave.flush('hide');
     };
   }, [isRepeat, repeatId, repeatDay, store, repeatAutosave]);
+
+  // 메뉴 2차: the series this screen last saved went away (its 5-second 되돌리기, or 보기·되돌리기 later): the screen shows the
+  // series that holds the day again, so the next save does not bring the undone change back.
+  useEffect(() => {
+    if (!isRepeat || !series || savingRepeatPromiseRef.current) return;
+    const opened = openedRef.current;
+    if (!opened || opened.seriesId === series.id) return;
+    const was = repeats.find(r => r.id === opened.seriesId);
+    if (was && !was.deleted_at) return;
+    resetRepeatDraft(series);
+  });
 
   useEffect(() => {
     if (!isRepeat) return;
@@ -959,14 +981,18 @@ export function TaskDetail(props: TaskDetailProps) {
 
   // ---------- Repeat forward-scoped handlers (repeat.split / repeat.stop / repeat.delete with base) ----------
   function changeRepeatGoal(nextMode: RecordMode, goal: Goal | null) {
+    const next = nextMode === 'check' ? null : nextMode === 'pct' ? { target: 100, unit: '%' } : goal;
     setRepGoalMode(nextMode);
-    if (nextMode === 'check') setRepGoal(null);
-    else if (nextMode === 'pct') setRepGoal({ target: 100, unit: '%' });
-    else setRepGoal(goal);
+    setRepGoal(next);
+    // 메뉴 2차: no '저장' — the goal saves once typing stops, as the title does.
+    repeatDraftRef.current = { ...repeatDraftRef.current, repGoalMode: nextMode, repGoal: next };
+    repeatAutosave.onInput('goal:' + nextMode + ':' + JSON.stringify(next), false);
   }
 
-  async function commitRepeatForward(opts: { closeAfter: boolean; silentValidation: boolean; flushStore: boolean }) {
-    const { closeAfter, silentValidation, flushStore } = opts;
+  async function commitRepeatForward(opts: { closeAfter: boolean; silentValidation: boolean; flushStore: boolean; notice?: string }) {
+    const { closeAfter, silentValidation, flushStore, notice } = opts;
+    // 메뉴 2차: a value the save rules turn down is said (the band and '저장 못 함'), also on a quiet autosave.
+    const refuse = (text: string) => { if (!silentValidation) setError(text); setRepSaveFail({ text, retry: false }); };
     if (store.readOnly || pastRule || !series) return;
     if (closeAfter && busy) return;
 
@@ -980,30 +1006,30 @@ export function TaskDetail(props: TaskDetailProps) {
 
     const snap = repeatDraftRef.current;
     const cleanTitle = snap.repTitle.replace(/[\r\n]+/g, ' ').trim();
-    if (!cleanTitle) { if (!silentValidation) setError('제목을 적어 주세요.'); return; }
+    if (!cleanTitle) { refuse('제목을 적어 주세요.'); return; }
     if (clipTuText(cleanTitle, TU_TITLE_LIMIT) !== cleanTitle) {
-      if (!silentValidation) setError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+      refuse('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
       return;
     }
     if (snap.repGoalMode === 'goal' && !snap.repGoal) {
-      if (!silentValidation) setError('목표 숫자와 단위를 적어 주세요.');
+      refuse('목표 숫자와 단위를 적어 주세요.');
       return;
     }
     if (!isTuDate(snap.start) || snap.start < effectiveDayRef.current) {
-      if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
+      refuse('시작할 날짜를 확인해 주세요.');
       return;
     }
     if (snap.ends.kind === 'until' && (!isTuDate(snap.ends.date) || snap.ends.date < snap.start)) {
-      if (!silentValidation) setError('마지막 날은 시작하는 날부터 고를 수 있습니다.');
+      refuse('마지막 날은 시작하는 날부터 고를 수 있습니다.');
       return;
     }
     if (snap.ends.kind === 'count' && (!Number.isSafeInteger(snap.ends.count) || snap.ends.count < 1)) {
-      if (!silentValidation) setError('반복 횟수를 확인해 주세요.');
+      refuse('반복 횟수를 확인해 주세요.');
       return;
     }
     const cleanMemo = snap.memo.replace(/\u0000/g, '') || null;
     if (cleanMemo && clipTuText(cleanMemo, TU_MEMO_LIMIT) !== cleanMemo) {
-      if (!silentValidation) setError('메모는 20,000자까지 적을 수 있습니다.');
+      refuse('메모는 20,000자까지 적을 수 있습니다.');
       return;
     }
 
@@ -1034,6 +1060,14 @@ export function TaskDetail(props: TaskDetailProps) {
           if (closeAfter) {
             closed = true;
             repeatClose();
+          } else {
+            // 메뉴 2차 (개발 전 체크 5): nothing is written over the other device's change, and the screen takes its values.
+            const now = latest && !latest.deleted_at ? activeSeriesFor(latest, store.getRepeats(), store.getOccurrences(), curEffectiveDay) : undefined;
+            if (now && !now.deleted_at) {
+              resetRepeatDraft(now);
+              snack({ text: REPEAT_CHANGED_ELSEWHERE, duration: 7000 });
+              return;
+            }
           }
           snack({
             text: PROMOTE_CONFLICT_NOTICE,
@@ -1085,14 +1119,14 @@ export function TaskDetail(props: TaskDetailProps) {
           ? curEffectiveDay
           : (nextOccurrence(targetSchedule, targetSeries.start_date) ?? targetSeries.start_date);
         if (nextDraft.start_date < cutDay) {
-          if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
+          refuse('시작할 날짜를 확인해 주세요.');
           return;
         }
 
         const effectiveStart = periodOnlyNextStart(nextDraft.rule, nextDraft.start_date);
         const splitDraft: TuRepeatDraft = effectiveStart === nextDraft.start_date ? nextDraft : { ...nextDraft, start_date: effectiveStart };
         if (splitDraft.ends.kind === 'until' && splitDraft.ends.date < splitDraft.start_date) {
-          if (!silentValidation) setError('마지막 날은 시작하는 날부터 고를 수 있습니다.');
+          refuse('마지막 날은 시작하는 날부터 고를 수 있습니다.');
           return;
         }
         const splitCut = periodOnlySplitDay(targetSeries, liveOccs, cutDay, nextDraft.start_date, effectiveStart);
@@ -1104,7 +1138,7 @@ export function TaskDetail(props: TaskDetailProps) {
           ? periodDeferredNotice(splitDraft.rule, effectiveStart, { goal: splitDraft.goal, droppedDays })
           : '';
 
-        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) return;
+        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) { setRepSaveFail(null); return; }
 
         const sig = normalizedRepeatDraftKey(splitDraft);
         if (closeAfter && autoSavedSigRef.current !== null && autoSavedSigRef.current === sig) {
@@ -1123,6 +1157,7 @@ export function TaskDetail(props: TaskDetailProps) {
         await commitPromise;
         clearStagedDetailOp(store, op.opId);
         stagedOpId = null;
+        setRepSaveFail(null);
         if (flushStore) flushStoreNow(store);
         const created = store.getRepeats().find(r => r.id === op.newId);
         const confirmedSeq = created && created.seq > 0 && created.groups.change?.d === store.deviceId ? created.seq : 0;
@@ -1144,8 +1179,9 @@ export function TaskDetail(props: TaskDetailProps) {
             }
             repeatOnRetargetRef.current?.({ repeatId: op.newId, day: firstOccDay });
           }
-          if (deferred) {
-            snack({ text: deferredNotice, undo: { firstOpId: op.opId } });
+          if (deferred || notice) {
+            // 메뉴 2차: 날짜·시간 · 반복 규칙 · 폴더 say it once, with 5 seconds of 되돌리기.
+            snack({ text: deferred ? deferredNotice : notice!, undo: { firstOpId: op.opId } });
           }
         } else {
           closed = true;
@@ -1162,6 +1198,7 @@ export function TaskDetail(props: TaskDetailProps) {
           else clearStagedDetailOp(store, stagedOpId);
         }
         if (!silentValidation) setError(err instanceof Error ? err.message : '반복을 저장하지 못했습니다.');
+        setRepSaveFail({ text: REPEAT_SAVE_FAILED, retry: true });
       } finally {
         runState.finished = true;
         if (closeAfter && !closed) setBusy(false);
@@ -1179,19 +1216,49 @@ export function TaskDetail(props: TaskDetailProps) {
   commitRepeatAutoRef.current = (reason: DetailAutosaveFlushReason) =>
     commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: reason === 'hide' });
 
-  async function saveRepeat(e?: FormEvent) {
-    e?.preventDefault();
-    if (repeatAutosave.isComposing() || extraComposingRef.current || detailComposingRef.current) return;
+  /** 메뉴 2차: the screen's values become `from`'s (after a 되돌리기, or another device's change), and the next save starts there. */
+  function resetRepeatDraft(from: TuRepeat) {
+    const day = effectiveDayRef.current < from.start_date ? from.start_date : effectiveDayRef.current;
+    const d = { ...getDraft(from, true), start_date: day, ends: remainingEnd(from, day) };
     repeatAutosave.cancel();
-    // 결정 #8: an unanswered first memo goes where a repeat memo always went (모든 회차); a pending 이번만 note is saved now.
-    if (firstMemoRef.current.trim()) {
-      repeatDraftRef.current.memo = firstMemoRef.current;
-      firstMemoRef.current = '';
-    }
-    firstMemoAutosave.cancel();
-    occMemoAutosave.flush('blur');
-    await commitRepeatForward({ closeAfter: true, silentValidation: false, flushStore: false });
+    repeatResaveRef.current = null;
+    const goalMode = goalModeFromRepeat(d.goal);
+    const nextItems = d.checklist ?? [];
+    const nextLinks = readLinks(d.own_values);
+    const nextExtras = resolveRepeatExtras(d);
+    setRepTitle(d.title); setRepGoalMode(goalMode); setRepGoal(d.goal ? { ...d.goal } : null); setRule(d.rule);
+    setStart(d.start_date); setTime(d.time?.slice(0, 5) ?? ''); setEnds(d.ends); setFolderId(d.folder_id ?? null);
+    setItems(nextItems); setMemo(d.memo ?? ''); setNotifyOff(d.notify_off ?? false);
+    setRepLinks(nextLinks); repLinksRef.current = nextLinks; setRepExtras(nextExtras); repExtrasRef.current = nextExtras;
+    repeatDraftRef.current = {
+      repTitle: d.title, repGoalMode: goalMode, repGoal: d.goal ? { ...d.goal } : null, rule: d.rule, start: d.start_date,
+      time: d.time?.slice(0, 5) ?? '', ends: d.ends, folderId: d.folder_id ?? null, items: nextItems, memo: d.memo ?? '', notifyOff: d.notify_off ?? false,
+    };
+    openedRef.current = { seriesId: from.id, baseSeq: from.seq, awaitingConfirm: from.seq === 0 };
+    autoSavedSigRef.current = null;
+    setRepSaveFail(null);
+    setOpenSec(null);
   }
+  /** 메뉴 2차: one change that goes forward from this round, saved now (notice: said with 5 seconds of 되돌리기). */
+  /** 메뉴 2차: '적용 · 이번 회차부터' of 날짜·시간 — checked here, then saved once (the box stays open on a refused date). */
+  const applyWhen = () => {
+    const w = whenDraft;
+    if (!w) return;
+    if (!isTuDate(w.start) || w.start < effectiveDayRef.current) { setError('시작할 날짜를 확인해 주세요.'); return; }
+    setError('');
+    setOpenSec(null);
+    setWhenDraft(null);
+    const nextTime = repeatUnit(repeatDraftRef.current.rule) === 'day' ? w.time : repeatDraftRef.current.time;
+    if (w.start === repeatDraftRef.current.start && nextTime === repeatDraftRef.current.time) return;
+    setStart(w.start);
+    setTime(nextTime);
+    repeatDraftRef.current = { ...repeatDraftRef.current, start: w.start, time: nextTime };
+    saveRepeatNow(REPEAT_FORWARD_NOTICE(nextTime !== time && w.start === start
+      ? (nextTime ? nextTime + '으로 바꿨어요' : '시간을 뺐어요') : '날짜·시간을 바꿨어요'));
+  };
+  const saveRepeatNow = (notice?: string) => {
+    void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: false, notice });
+  };
 
   // 12/8: what this device reads the repeat to hold words 그만두기 / 지우기 (the server decides the delete: repeat/stop-day).
   const dangerHeld = () => (series ? repeatRecords(series.id, store.getOccurrences(), store.getRecordNotes(), today, store.getTimeBlocks?.() ?? []) : NO_RECORDS);
@@ -1779,22 +1846,30 @@ export function TaskDetail(props: TaskDetailProps) {
         {isRepeat ? (
           <>
             <button type="button" className={v4.drow} data-v4-detail-row="when" aria-expanded={openSec === 'when'}
-              disabled={repeatDisabled} onClick={() => setOpenSec(openSec === 'when' ? null : 'when')}>
+              disabled={repeatDisabled} onClick={() => {
+                if (openSec === 'when') { setOpenSec(null); setWhenDraft(null); return; }
+                setWhenDraft({ start, time });
+                setOpenSec('when');
+              }}>
               {label('날짜·시간', 'cal')}
               <span className={v4.dval}>{repeatWhenSummary}</span>
               <span aria-hidden="true">›</span>
             </button>
-            {openSec === 'when' && (
+            {openSec === 'when' && whenDraft && (
               <div className={s.detailExpand} data-v4-rsec-when="">
-                <label className={s.fieldRow}>시작하는 날<input type="date" required value={start} min={effectiveDay} onChange={e => { const val = e.target.value; setStart(val); repeatDraftRef.current.start = val; }} /></label>
-                {periodStartLabel(rule, periodOnlyNextStart(rule, start), effectiveDay) && <small className={s.memoHint} data-tu-period-start="">{periodStartLabel(rule, periodOnlyNextStart(rule, start), effectiveDay)}</small>}
+                <label className={s.fieldRow}>시작하는 날<input type="date" required value={whenDraft.start} min={effectiveDay} onChange={e => { const val = e.target.value; setWhenDraft(w => w && { ...w, start: val }); }} /></label>
+                {periodStartLabel(rule, periodOnlyNextStart(rule, whenDraft.start), effectiveDay) && <small className={s.memoHint} data-tu-period-start="">{periodStartLabel(rule, periodOnlyNextStart(rule, whenDraft.start), effectiveDay)}</small>}
                 {repeatUnit(rule) === 'day' && (
                   <div className={s.fieldRow}>
                     <span>시간</span>
-                    <input type="time" aria-label="시간" value={time} onChange={e => setTime(e.target.value)} />
-                    {time && <button type="button" className={s.btnSecondary} onClick={() => setTime('')}>시간 없음</button>}
+                    <input type="time" aria-label="시간" value={whenDraft.time} onChange={e => { const val = e.target.value; setWhenDraft(w => w && { ...w, time: val }); }} />
+                    {whenDraft.time && <button type="button" className={s.btnSecondary} onClick={() => setWhenDraft(w => w && { ...w, time: '' })}>시간 없음</button>}
                   </div>
                 )}
+                <div className={dd.applyRow}>
+                  <button type="button" className={dd.applyBtn} data-v4-rsec-when-apply="" disabled={repeatDisabled} onClick={applyWhen}>적용 · 이번 회차부터</button>
+                  <button type="button" className={s.btnSecondary} data-v4-rsec-when-cancel="" onClick={() => { setOpenSec(null); setWhenDraft(null); }}>취소</button>
+                </div>
               </div>
             )}
 
@@ -1889,7 +1964,12 @@ export function TaskDetail(props: TaskDetailProps) {
                     }} />
                   {!repeatDisabled && (
                     <button type="button" className={s.subDel} aria-label={'하위 할 일 ' + (i + 1) + ' 삭제'}
-                      onClick={() => setItems(items.filter(v => v.id !== item.id))}>✕</button>
+                      onClick={() => {
+                        const nextItems = repeatDraftRef.current.items.filter(v => v.id !== item.id);
+                        setItems(nextItems);
+                        repeatDraftRef.current.items = nextItems;
+                        saveRepeatNow();
+                      }}>✕</button>
                   )}
                 </div>
                 {itemMemoRow(item)}
@@ -1923,7 +2003,14 @@ export function TaskDetail(props: TaskDetailProps) {
             </button>
             {folderFind && (isRepeat ? (
               <FolderChooser store={store} folders={folders} tasks={tasks} value={folderId} def={folderId} title="폴더 바꾸기" label="폴더"
-                choose={id => { setFolderFind(false); setFolderId(id); }} />
+                choose={id => {
+                  setFolderFind(false);
+                  if (id === repeatDraftRef.current.folderId) return;
+                  setFolderId(id);
+                  repeatDraftRef.current.folderId = id;
+                  const name = id ? liveFolders.find(f => f.id === id)?.title : null;
+                  saveRepeatNow(REPEAT_FORWARD_NOTICE(name ? '‘' + name + '’ 폴더로 바꿨어요' : '폴더를 뺐어요'));
+                }} />
             ) : taskRow && (
               <FolderChooser store={store} folders={folders} tasks={tasks} value={taskRow.folder_id} def={taskRow.folder_id} title="폴더 바꾸기" label="폴더"
                 choose={id => { setFolderFind(false); if (id !== taskRow.folder_id) actions?.toFolder(taskId, id); }} />
@@ -1951,7 +2038,12 @@ export function TaskDetail(props: TaskDetailProps) {
               {label('알림', 'bell')}
               <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '알리지 않아요' : '알려 줘요'}</span>
               <button type="button" role="switch" className={v4.dtg} aria-label="모든 차례 알림" aria-checked={!notifyOff}
-                disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
+                disabled={repeatDisabled} onClick={() => {
+                  const next = !repeatDraftRef.current.notifyOff;
+                  setNotifyOff(next);
+                  repeatDraftRef.current.notifyOff = next;
+                  saveRepeatNow();
+                }}><i /></button>
             </div>
           </>
         ) : taskAlarm && alarmRow(taskAlarm, 'notify', '이 할 일 알림', store.readOnly, () => setNotify(taskAlarm.toggle === 'on')))}
@@ -2061,7 +2153,9 @@ export function TaskDetail(props: TaskDetailProps) {
     </>
   );
 
-  const repeatSave = isRepeat && !pastRule;
+  // 메뉴 2차: no '저장' — the head says the save state, and a refused save gets a band with 다시 보내기.
+  const repeatSave = isRepeat && !pastRule && !store.readOnly;
+  const repSaveWord = repSaveFail ? '저장 못 함' : repSendState === 'sending' ? '보내는 중' : repSendState === 'waiting' ? '저장 대기' : '저장됨';
   return (
     <section ref={page} className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}
       data-v4-detail-kind={detailKind}>
@@ -2069,9 +2163,16 @@ export function TaskDetail(props: TaskDetailProps) {
         <header className={v4.dhead}>
           {back}
           {repeatSave && (
-            <button type="button" className={s.detailSaveBtn} data-v4-repeat-save="" disabled={repeatDisabled} onClick={() => void saveRepeat()}>저장</button>
+            <span className={dd.saveState + (repSaveFail ? ' ' + dd.saveBad : '')} data-v4-repeat-save-state={repSaveFail ? 'failed' : repSendState} role="status">{repSaveWord}</span>
           )}
         </header>
+      )}
+      {repeatSave && repSaveFail && (
+        <div className={dd.saveFail} role="alert" data-v4-repeat-save-fail="">
+          <span>{repSaveFail.text}</span>
+          {repSaveFail.retry && <button type="button" data-v4-repeat-save-retry="" disabled={repeatDisabled}
+            onClick={() => { setRepSaveFail(null); void commitRepeatForward({ closeAfter: false, silentValidation: false, flushStore: false }); }}>다시 보내기</button>}
+        </div>
       )}
       {props.kind === 'repeat' ? props.topSlot : null}
 
@@ -2079,7 +2180,7 @@ export function TaskDetail(props: TaskDetailProps) {
         ? <form className={v4.dbody}
             onCompositionStart={() => { detailComposingRef.current = true; }}
             onCompositionEnd={() => { detailComposingRef.current = false; }}
-            onSubmit={e => void saveRepeat(e)}>{body}</form>
+            onSubmit={e => { e.preventDefault(); repeatAutosave.flush('blur'); }}>{body}</form>
         : <div className={v4.dbody}>{body}</div>}
 
       {!isRepeat && repeatDraft && (
@@ -2142,7 +2243,7 @@ export function TaskDetail(props: TaskDetailProps) {
                 repGoalMode: nextGoalMode,
                 repGoal: nextGoal,
               };
-              await commitRepeatForward({ closeAfter: false, silentValidation: false, flushStore: false });
+              await commitRepeatForward({ closeAfter: false, silentValidation: false, flushStore: false, notice: REPEAT_FORWARD_NOTICE('반복 규칙을 바꿨어요') });
             }}
             close={() => setRuleSheetOpen(false)}
           />

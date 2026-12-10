@@ -99,7 +99,7 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
     onOpenFlowHub: () => {},
   }));
 
-  assert.ok(html.includes('내가 만든 Flow 2'));
+  assert.ok(html.includes(' · 내 Flow 2 · 만들기"'), '메뉴 2차: the one Flow 열기 says how many Flows are mine');
   assert.ok(!html.includes('내가 낸 Flow'));
   assert.ok(html.includes('내 폴더 2'));
   assert.ok(html.includes('📌 회사 일'));
@@ -146,7 +146,7 @@ test('목록 화면 v1: 가져온 Flow 폴더는 따라 하는 Flow 구역(한 �
   assert.ok(flowCard.includes('생일부터 세는 접종과 검진'));
   assert.ok(flowCard.includes('아기 생일 11/20 기준'));
   assert.ok(flowCard.includes('1차 접종'));
-  assert.ok(html.indexOf('내가 만든 Flow 0') > html.indexOf('data-journey-following="fl"'));
+  assert.ok(html.indexOf('>Flow 열기 ›<') < html.indexOf('data-journey-following="fl"'), '메뉴 2차: the one Flow button is on the 내 폴더 head');
 });
 
 test('폴더를 연 화면 v1: 반복 규칙 상자 → 하는 중 → 다음 할 일 날짜 묶음(오늘·이번 주만 펼침, 모두 펼치기) 순서', () => {

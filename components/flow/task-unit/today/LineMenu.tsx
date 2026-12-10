@@ -9,8 +9,6 @@ import v4 from './TuTodayV4.module.css';
 import m from './TaskMenu.module.css';
 import { originalLink } from '../migration/client';
 import { SheetHead, SheetSection, useSheetClose } from './SheetShell';
-import { UNDER_LABEL, UNDER_SUB } from '../actions/under-words';
-import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { hm } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import { followParentOp, followsParent, OWN_TIME_SUB, ownDateOp, ownTimeText, subPlaceOf, subRowWhenLabel, subWhenWords } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -185,29 +183,40 @@ export function subFollowOps(store:Pick<TuStore,'getTask'>,id:string,today:strin
   return cur && !cur.deleted_at && cur.parent_id && !followsParent(cur)?[followParentOp(cur,today)]:[];
 }
 /**
- * 오늘 화면 정리 2 — D5 (규칙 3, mockup today2-v3 s3menu): a subtask's ⋯ '시간 정하기' — the day's free whole hours as the
- * timetable shows them ('빈 14:00 · 빈 15:00'), 내일, and 고르기 (every free half hour). Each gives this subtask alone its own
- * day and time through '따로 정하기' (ownDateOp); the task above stays where it is. One with its own day or time also gets
- * '위를 따르기' here (12/8), the same release as 자세히: back under its task, its '↳' label gone.
+ * 메뉴 2차 (MENU-PLAN-v2 7·36·53행, 12/11): a subtask's ⋯ has one '언제' group in place of 옮기기 + 시간 정하기 ('내일' was there
+ * twice). First line: the day's free whole hours as the timetable shows them ('빈 14:00'), '시간 고르기' (every free half hour)
+ * and, when this subtask has its own time, '시간 빼기' (the time goes, its own day stays). Second line: 오늘 · 내일 · 다음 주 ·
+ * 날짜 고르기 (TaskActions gives it that day as its own) and, with its own day or time, '위 할 일 날짜 따르기' (back under its
+ * task). A time chip and 시간 빼기 go through '따로 정하기' (ownDateOp); the task above stays where it is.
  */
-function SubTimeGroup({store,task,today,commit}:{store:TuStore;task:TuTask;today:string;commit:OwnTimeCommit}){
+function SubWhenGroup({store,task,today,commit,chips,times}:{store:TuStore;task:TuTask;today:string;commit:OwnTimeCommit;
+  chips:MenuDateSpec['chips'];
+  /** false: no time line (a done or skipped one, or under the timetable's own '빈 시간에 놓기' row). */
+  times:boolean}){
   const at=subPlaceOf(task,id=>store.getTask(id)),day=at?.do_unit==='day' && at.do_date && at.do_date>=today?at.do_date:today;
-  const free=useFreeSlots(store,day,today,blockDurationMinutes(readTaskDuration(task.own_values)),task.id);
-  const [open,setOpen]=useState(false),qid=useId(),tomorrow=addDays(today,1),ro=store.readOnly;
-  const put=(d:string,time:string|null)=>commit(()=>{const cur=store.getTask(task.id);return cur && !cur.deleted_at?[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]:[];},
-    {text:ownTimeText(task.title,d,time,today),sub:OWN_TIME_SUB});
+  const free=useFreeSlots(store,times?day:null,today,blockDurationMinutes(readTaskDuration(task.own_values)),task.id);
+  const [open,setOpen]=useState(false),qid=useId(),ro=store.readOnly;
+  const put=(d:string,time:string|null,text?:{text:string;sub:string})=>commit(()=>{const cur=store.getTask(task.id);return cur && !cur.deleted_at?[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]:[];},
+    text??{text:ownTimeText(task.title,d,time,today),sub:OWN_TIME_SUB});
   const chip=(min:number)=><button type="button" key={min} data-v4-sub-time={hm(min)} disabled={ro} onClick={()=>put(day,hm(min))}>빈 {hm(min)}</button>;
-  return <div data-v4-menu-group="date" data-v4-sub-time-group="">
-    <div className={v4.qlabel} id={qid}>시간 정하기<span className={m.qnote}>이 하위만 {day===today?'그날':monthDay(day)} 그 시각으로 따로 정해져요</span></div>
-    <div className={v4.qd} role="group" aria-labelledby={qid}>
+  // 시간 빼기: only a subtask with its own day and time (one that follows its task has no time of its own).
+  const timed=!followsParent(task) && task.do_unit==='day' && !!task.do_date && !!task.do_time;
+  const quick=new Map(chips.map(c=>[c.key,c]));
+  return <div data-v4-menu-group="date" data-v4-sub-when="">
+    <div className={v4.qlabel} id={qid}>언제<span className={m.qnote}>이 하위만 따로 정해져요</span></div>
+    {times && (!!free?.slots.length || !!free?.more.length || timed) && <div className={v4.qd} role="group" aria-labelledby={qid} data-v4-sub-time-group="">
       {free?.slots.map(chip)}
-      <button type="button" data-v4-sub-time="tomorrow" aria-pressed={task.do_unit==='day' && task.do_date===tomorrow && !task.do_time} disabled={ro}
-        onClick={()=>put(tomorrow,null)}>내일</button>
-      {!!free?.more.length && <button type="button" data-v4-sub-time="pick" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>고르기</button>}
+      {!!free?.more.length && <button type="button" data-v4-sub-time="pick" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>시간 고르기</button>}
+      {timed && <button type="button" data-v4-sub-time="clear" disabled={ro}
+        onClick={()=>put(task.do_date!,null,{text:'시간을 뺐어요',sub:'“'+task.title+'” · 날짜는 그대로예요'})}>시간 빼기</button>}
+    </div>}
+    {times && open && free && <div className={m.subMore} role="group" aria-label="시간 고르기" data-v4-sub-time-more="">{free.more.map(chip)}</div>}
+    <div className={v4.qd} role="group" aria-labelledby={qid} data-v4-sub-day-group="">
+      {[...quick.values()].map(c=><button type="button" key={c.key} data-v4-sub-day={c.key} aria-pressed={c.key==='pick'?undefined:!!c.pressed} disabled={c.disabled}
+        className={c.key==='pick'?m.pick:undefined} onClick={c.onClick}>{c.label}</button>)}
       {!followsParent(task) && <button type="button" data-v4-sub-time="follow" disabled={ro}
         onClick={()=>commit(()=>subFollowOps(store,task.id,today),{text:'위 할 일의 날짜를 따라요',sub:'“'+task.title+'”'})}>위 할 일 날짜 따르기</button>}
     </div>
-    {open && free && <div className={m.subMore} role="group" aria-label="시간 고르기" data-v4-sub-time-more="">{free.more.map(chip)}</div>}
   </div>;
 }
 
@@ -266,32 +275,31 @@ export function LineMenuV4({task,choose,when,close,today,nextWeek,dayLabel,ancho
     {key:'progress',label:'기록하기',glyph:menuIcons.progress,onClick:go('progress'),disabled:flag},
     {key:'skip',label:skipped?'다시 하기':'안 함',glyph:menuIcons.skip,pressed:skipped,onClick:go('skip')},
     {key:'memo',label:'메모',glyph:menuIcons.memo,onClick:go('memo')}];
-  // 12/4 rule A (mockup subtask-rule-a-v2): a 하위 할 일 gets the same 옮기기 chips; through TaskActions (transferTasks) a chip
+  // 12/4 rule A (mockup subtask-rule-a-v2): a 하위 할 일 gets the same day chips; through TaskActions (transferTasks) a chip
   // gives it that date as its own and it stays under its task. A following one shows no chip pressed.
+  const own=root || !followsParent(task);
+  const chips=quickChips({today:own&&task.do_unit==='day'&&task.do_date===today,tomorrow:own&&task.do_unit==='day'&&task.do_date===tomorrowDay,
+    'next-week':own&&task.do_unit==='week'&&task.do_date===nextWeek},when);
+  // 메뉴 2차: a subtask's day and time are one '언제' group (SubWhenGroup); its time line not under the timetable's own
+  // '빈 시간에 놓기' row, nor for a done or skipped one.
+  const subWhen=!root && store && ownTime && !pastNote;
   const date:MenuDateSpec|React.ReactNode=pastNote
     ?<p className={v4.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={pastNote}>밀린 일 열기 ›</button></p>
-    :{label:'옮기기',chips:quickChips({today:task.do_unit==='day'&&task.do_date===today,tomorrow:task.do_unit==='day'&&task.do_date===tomorrowDay,
-      'next-week':task.do_unit==='week'&&task.do_date===nextWeek},when)};
-  // A subtask's '시간 정하기' (D5); not under the timetable's own '빈 시간에 놓기' row, nor for a done or skipped one.
-  const dateMore=!root && store && ownTime && !top && !done && !skipped && !pastNote?<SubTimeGroup store={store} task={task} today={today} commit={ownTime}/>:null;
-  const under:MenuRowSpec={key:'under',label:UNDER_LABEL,sub:UNDER_SUB,glyph:menuIcons.under,onClick:go('under')};
+    :subWhen?<SubWhenGroup store={store} task={task} today={today} commit={ownTime} chips={chips} times={!top && !done && !skipped}/>
+    :{label:root?'옮기기':'언제',chips};
   // calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out.
   const below:MenuRowSpec|null=pastNote?null:{key:'below',label:'아래에 할 일 추가',sub:'같은 단계에 새 줄이 생겨요',glyph:menuIcons.below,onClick:go('below')};
   // 다음 묶음 A①·G⑥ (12/8): '하위 할 일 추가' is the first row under the tiles; on a folder row '아래에 할 일 추가' right under it.
   const lead=root?menuList<MenuRowSpec>([{key:'child',label:'하위 할 일 추가',sub:'이 할 일 안에 작은 단계를 넣어요',glyph:menuIcons.child,onClick:go('child')},
     inFolder&&below]):[];
   // 메뉴 정리 1차: 폴더 바꾸기 and (outside a folder page) 아래에 할 일 추가 stay; '아래에 할 일 추가' waits for the phone check
-  // of the gap between lines before it goes too. A 하위 할 일's menu is the next round (its '언제' group); only the rows that moved
-  // for both kinds (이어 하기 · 여기까지 → 기록하기, 예전 글에서 보기 → 자세히) leave it now.
+  // of the gap between lines before it goes too (개발 전 체크 1), on a 하위 할 일's menu as well. 메뉴 2차: a 하위 할 일's
+  // '다른 할 일 아래로' and '따로 떼어 내기' are at the bottom of its 자세히 (already there), not here.
   const rows=root?menuList<MenuRowItem>([
     {key:'folder-pick',label:'폴더 바꾸기',em:folderName??'폴더 없음',glyph:menuIcons.move,onClick:go('folderPick')},
     !inFolder&&below,
-  ]):menuList<MenuRowItem>([
-    under,
-    {key:'detach',label:'따로 떼어 내기',sub:'위 할 일에서 빼서 같은 날 따로 둬요',glyph:menuIcons.detach,onClick:go('detach')},
-    below,
-  ]);
+  ]):menuList<MenuRowItem>([below]);
   return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} lead={lead} top={top?.render(close)}
-    tiles={tiles} date={date} dateMore={dateMore} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]}
+    tiles={tiles} date={date} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]}
     foot={root?<MovedBand/>:null} close={close} anchor={anchor}/>;
 }

@@ -53,3 +53,12 @@
   color: var(--v4-accd); font-size: .9375rem; font-weight: 600; text-decoration: none; }
 .endTxt.endTxt:disabled { color: var(--v4-ink3); }
 .endTxt.endTxt:active { background: var(--v4-press); }
+/* 메뉴 2차 (12/11): 반복 자세히 has no '저장' — the head says the save state; a refused save gets a band with 다시 보내기. */
+.saveState { margin-inline-start: auto; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink3); }
+.saveBad { color: var(--v4-red, #c0392b); font-weight: 600; }
+.saveFail { display: flex; align-items: center; gap: 8px; margin: 8px 12px 0; padding: 8px 12px; border-radius: 12px; background: var(--v4-press); font-size: .875rem; color: var(--v4-ink); }
+.saveFail > span { flex: 1; min-width: 0; }
+.saveFail > button { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--v4-accd); font: inherit; font-weight: 700; }
+.applyRow { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
+.applyBtn.applyBtn { min-height: 44px; padding: 0 16px; border: 0; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit; font-size: .875rem; font-weight: 700; }
+.applyBtn.applyBtn:disabled { opacity: .45; }

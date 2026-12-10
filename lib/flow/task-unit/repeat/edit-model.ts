@@ -20,6 +20,11 @@ export const DETACH_NOTICE = '반복에서 떼어 일반 할 일이 되었어요
 export const DETACH_SUB_PREFIX = '요일 · 날짜를 앞으로 바꾸려면 ';
 export const DETACH_SUB_LINK = '반복 자세히 ›';
 export const PROMOTE_CONFLICT_NOTICE = '다른 기기에서 이 반복이 바뀌었어요. 반복 자세히에서 확인해 주세요';
+/** 메뉴 2차 (MENU-PLAN-v2 결정 2): 반복 자세히 saves each change; these are its words. */
+export const REPEAT_CHANGED_ELSEWHERE = '다른 기기에서 이 반복이 바뀌었어요. 화면을 그쪽 값으로 돌려놓았어요.';
+export const REPEAT_SAVE_FAILED = '바꾼 것을 저장하지 못했어요. 바꾼 내용은 화면에 남아 있어요.';
+/** The 5-second notice after 날짜·시간, 반복 규칙 or 폴더 changed: "<what>. 이번 회차부터 앞으로 모두 바뀌어요." */
+export const REPEAT_FORWARD_NOTICE = (what: string) => what + '. 이번 회차부터 앞으로 모두 바뀌어요.';
 export const PROMOTE_CONFLICT_ACTION = '반복 자세히';
 export const PROMOTE_APPLIED_NOTICE = '앞으로 모두에 적용했어요';
 
@@ -87,7 +92,7 @@ export function detailApplyNote(day: string): string {
   const m = Number(day.slice(5, 7));
   const d = Number(day.slice(8));
   const wd = WEEKDAY[weekday(day) - 1];
-  return `제목·목표·언제·어디·메모는 이 회차(${m}월 ${d}일 ${wd})부터 앞으로 모두에 적용돼요`;
+  return `바꾼 것은 바로 저장되고 이 회차(${m}월 ${d}일 ${wd})부터 앞으로 모두에 적용돼요. 날짜·시간·반복 규칙은 ‘적용’을 누를 때 바뀌어요`;
 }
 
 export function promoteConfirmInfo(series: TuRepeat, day: string, occurrence: TuOccurrence): PromoteConfirmInfo {

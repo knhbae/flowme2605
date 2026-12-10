@@ -236,7 +236,7 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
   assert.ok(html.includes('data-v4-repeat-detail=""'));
   assert.ok(!html.includes('role="dialog"'), 'rendered in shared TaskDetail shell, not a separate dialog');
   assert.ok(html.includes('‹ 오늘'), 'phone container keeps same back button as TaskDetail');
-  assert.ok(html.includes('제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
+  assert.ok(html.includes('바꾼 것은 바로 저장되고 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요. 날짜·시간·반복 규칙은 ‘적용’을 누를 때 바뀌어요'));
 
   const paneHtml = renderToStaticMarkup(React.createElement(RepeatDetail, {
     store,
@@ -249,7 +249,7 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
   }));
   assert.ok(paneHtml.includes('data-v4-detail-page=""'));
   assert.ok(!paneHtml.includes('‹ 오늘'), 'PC/tablet right-pane omits back button just like TaskDetail');
-  assert.ok(paneHtml.includes('제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
+  assert.ok(paneHtml.includes('바꾼 것은 바로 저장되고 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요. 날짜·시간·반복 규칙은 ‘적용’을 누를 때 바뀌어요'));
 
   // Default Step B (REPEAT_EXTRAS_WRITE=true): editable extra rows & chips, no unsupported note.
   // 자세히 한 뼈대 (묶음 5): 체크+제목, 언제 (날짜·시간 · 반복 규칙 with 끝 · 걸리는 시간), 하위 할 일, 폴더, 메모 (모든 회차) · 알림,

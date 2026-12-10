@@ -169,6 +169,14 @@ function findElements(
   return out;
 }
 
+/** 메뉴 2차: a repeat's switch (알림) saves at once; wait for the save it starts. */
+async function clickSwitch(tree: React.ReactNode, label: string): Promise<void> {
+  const sw = findElements(tree, el => el.type === 'button' && el.props.role === 'switch' && el.props['aria-label'] === label)[0];
+  assert.ok(sw, label);
+  (sw.props.onClick as () => void)();
+  await new Promise(r => setTimeout(r, 20));
+}
+
 function renderTree<P>(Comp: (props: P) => React.ReactNode, props: P): React.ReactNode {
   const internals = (React as unknown as {
     __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
@@ -350,9 +358,9 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
   // Top repeat note & "이번 회차" badges on occurrence rows
   assert.equal(
     detailApplyNote(TODAY),
-    '제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요',
+    '바꾼 것은 바로 저장되고 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요. 날짜·시간·반복 규칙은 ‘적용’을 누를 때 바뀌어요',
   );
-  assert.ok(repeatHtml.includes('제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
+  assert.ok(repeatHtml.includes('바꾼 것은 바로 저장되고 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요. 날짜·시간·반복 규칙은 ‘적용’을 누를 때 바뀌어요'));
   const scopeMatches = repeatHtml.match(/data-v4-occ-scope="">이번 회차</g) ?? [];
   assert.equal(scopeMatches.length, 1, 'the 체크 + 제목 line carries the one 이번 회차 label on repeat');
   assert.ok(!normalHtml.includes('data-v4-occ-scope='), 'normal detail does not show 이번 회차 label');
@@ -443,7 +451,7 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
 
     // (D) Clicking UI buttons in unified TaskDetail(kind='repeat'):
     //     - 체크 button commits occ.put with observed base + undo snackbar (never repeat.split)
-    //     - 저장 button commits repeat.split with base + undo snackbar
+    //     - 메뉴 2차: no 저장 — the 알림 switch saves at once: repeat.split with base (the head says the state, no notice)
     const snacks: Array<{ text: string; undo?: { firstOpId: string } }> = [];
     const prevWin = (globalThis as { window?: unknown }).window;
     const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
@@ -490,15 +498,17 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
       );
       assert.ok(snacks.at(-1)?.undo?.firstOpId, 'occurrence check emits undo snackbar');
 
-      const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
-      assert.ok(saveBtn, 'unified repeat detail renders forward save button');
-      await (saveBtn.props.onClick as () => Promise<void>)();
+      assert.ok(!findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props).length, '메뉴 2차: no 저장 button');
+      assert.equal(findElements(tree, el => 'data-v4-repeat-save-state' in el.props)[0]?.props.children, '저장됨');
+      const snacksBefore = snacks.length;
+      await clickSwitch(tree, '모든 차례 알림');
       assert.equal(mockStore.committed.length, 2);
       const splitSent = mockStore.committed[1][0];
       assert.equal(splitSent.kind, 'repeat.split');
       assert.equal(splitSent.kind === 'repeat.split' ? splitSent.base : -1, nextSeries.seq);
       assert.deepEqual(splitSent.kind === 'repeat.split' ? splitSent.row.goal : null, { target: 8, unit: '잔' });
-      assert.ok(snacks.at(-1)?.undo?.firstOpId, 'forward save emits undo snackbar');
+      assert.equal(splitSent.kind === 'repeat.split' ? splitSent.row.notify_off : null, true);
+      assert.equal(snacks.length, snacksBefore, '알림 says nothing; it is not one of 날짜·시간 · 반복 규칙 · 폴더');
     } finally {
       if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
       else (globalThis as { window?: unknown }).window = prevWin;
@@ -619,9 +629,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
       close: () => {},
       repeatExtrasWrite: false,
     });
-    const disabledSaveBtn = findElements(disabledTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
-    assert.ok(disabledSaveBtn);
-    await (disabledSaveBtn.props.onClick as () => Promise<void>)();
+    await clickSwitch(disabledTree, '모든 차례 알림');
     assert.equal(store.committed.length, 1);
     const disabledSplit = store.committed[0][0];
     assert.equal(disabledSplit.kind, 'repeat.split');
@@ -637,9 +645,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
       backLabel: '오늘',
       close: () => {},
     });
-    const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
-    assert.ok(saveBtn);
-    await (saveBtn.props.onClick as () => Promise<void>)();
+    await clickSwitch(tree, '모든 차례 알림');
     assert.equal(store.committed.length, 2);
     const split = store.committed[1][0];
     assert.equal(split.kind, 'repeat.split');
@@ -676,9 +682,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
         backLabel: '오늘',
         close: () => {},
       });
-      const liveSave = findElements(liveTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
-      assert.ok(liveSave);
-      await (liveSave.props.onClick as () => Promise<void>)();
+      await clickSwitch(liveTree, '모든 차례 알림');
       await liveStore.flush();
 
       const splitRep = liveStore.getRepeats().find(r => r.prev_repeat_id === liveRep.id)!;
@@ -1636,7 +1640,7 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     assert.ok(split4 && split4.seq > split3.seq);
     assert.equal(sentSplits().at(-1)?.base, split3.seq, '4th save (memo) sends split3 confirmed seq');
 
-    // 5. Goal + When (time) + Where (folder) + manual Save — sends split4.seq (NEVER 0).
+    // 5. 메뉴 2차: Goal + When (time, '적용') — one save that sends split4.seq (NEVER 0); then Where (folder) saves on its own.
     // 자세히 정리: the 체크/진행률/목표 choices open from '+ 목표 / 기록 종류' (check) or 종류 ▾ (진행률·목표).
     treeA = harnessA.render(TaskDetail, propsA, false);
     const kindOpener = findElements(treeA, el => el.type === 'button' && (el.props['data-v4-add'] === 'kind' || 'data-v4-kind-toggle' in el.props))[0];
@@ -1650,28 +1654,37 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     treeA = harnessA.render(TaskDetail, propsA, false);
     const timeInput = findElements(treeA, el => el.type === 'input' && el.props['aria-label'] === '시간')[0];
     (timeInput.props.onChange as (e: unknown) => void)({ target: { value: '10:30' } });
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const applyBtn = findElements(treeA, el => el.type === 'button' && 'data-v4-rsec-when-apply' in el.props)[0];
+    assert.ok(applyBtn, "날짜·시간 has '적용 · 이번 회차부터'");
+    (applyBtn.props.onClick as () => void)();
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    const split5 = storeA.getRepeats().find(r => r.prev_repeat_id === split4.id)!;
+    assert.ok(split5 && split5.seq > split4.seq);
+    assert.equal(sentSplits().at(-1)?.base, split4.seq, '5th save (goal+when) sends split4 confirmed seq');
+    assert.deepEqual(split5.goal, { target: 8, unit: '잔' });
+    assert.equal(split5.time?.slice(0, 5), '10:30');
+    treeA = harnessA.render(TaskDetail, propsA, false);
     const folderBtn = findElements(treeA, el => el.type === 'button' && 'data-v4-rsec-folder-btn' in el.props)[0];
     (folderBtn.props.onClick as (e: unknown) => void)({ currentTarget: {} });
     treeA = harnessA.render(TaskDetail, propsA, false);
-    // 폴더 고르기 v1 (item 6): '폴더' opens the same chip step as the write line; picking sets the series' folder (saved with the rest).
+    // 폴더 고르기 v1 (item 6): '폴더' opens the same chip step as the write line; 메뉴 2차: picking saves the series' folder.
     const { FolderChooser } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
     const finder = findElements(treeA, el => el.type === FolderChooser)[0];
     assert.ok(finder, '폴더 opens the folder chips');
     (finder.props.choose as (id: string | null) => void)(folderId);
-    treeA = harnessA.render(TaskDetail, propsA, false);
-    const saveBtnA = findElements(treeA, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
-    await (saveBtnA.props.onClick as () => Promise<void>)();
+    await new Promise(r => setTimeout(r, 20));
     await storeA.flush();
-    const split5 = storeA.getRepeats().find(r => r.prev_repeat_id === split4.id)!;
-    assert.ok(split5 && split5.seq > split4.seq);
-    assert.equal(sentSplits().at(-1)?.base, split4.seq, '5th save (goal+when+where) sends split4 confirmed seq');
-    assert.deepEqual(split5.goal, { target: 8, unit: '잔' });
-    assert.equal(split5.time?.slice(0, 5), '10:30');
-    assert.equal(split5.folder_id, folderId);
+    const split6 = storeA.getRepeats().find(r => r.prev_repeat_id === split5.id)!;
+    assert.ok(split6 && split6.seq > split5.seq);
+    assert.equal(sentSplits().at(-1)?.base, split5.seq, '6th save (where) sends split5 confirmed seq');
+    assert.equal(split6.folder_id, folderId);
+    assert.equal(split6.time?.slice(0, 5), '10:30');
 
     // Every single split sent by Context A had confirmed base > 0 (never base=0)
     const allBases = sentSplits().map(o => o.base);
-    assert.deepEqual(allBases, [orig.seq, split1.seq, split2.seq, split3.seq, split4.seq]);
+    assert.deepEqual(allBases, [orig.seq, split1.seq, split2.seq, split3.seq, split4.seq, split5.seq]);
     assert.ok(allBases.every(b => b > 0), 'never sends base=0 for an existing series');
 
     // 6. Stale Context B (still holding orig.seq, not yet pulled) tries to save -> server rejects with 'exists', A's series stays intact
@@ -1683,7 +1696,7 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     assert.equal(storeB.getHeld()[0].reason, 'exists', 'stale context B rejected with exists');
     const serverRepeats = backend.flowSnapshot(OWNER).repeats;
     assert.equal(serverRepeats.some(r => r.title === '오래된 기기 B 제목'), false, 'stale context B created no server series');
-    assert.equal(serverRepeats.find(r => r.id === split5.id)?.title, '연속 분할 1-제목', 'context A latest series preserved');
+    assert.equal(serverRepeats.find(r => r.id === split6.id)?.title, '연속 분할 1-제목', 'context A latest series preserved');
 
     harnessA.cleanup();
     harnessB.cleanup();
@@ -1770,7 +1783,7 @@ test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열�
         onRetarget: (next: { repeatId: string; day: string }) => { retargets.push(next); },
       };
 
-      // Open on 2026-11-26, expand 날짜·시간, move start date to 2026-11-27, edit title -> autosave splits
+      // Open on 2026-11-26, expand 날짜·시간, move start date to 2026-11-27, 메뉴 2차: '적용' saves it once -> splits
       let tree = render(TaskDetail, props, true);
       const whenBtn = findElements(tree, el => el.type === 'button' && el.props['data-v4-detail-row'] === 'when')[0];
       (whenBtn.props.onClick as () => void)();
@@ -1779,8 +1792,9 @@ test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열�
       assert.ok(dateInput);
       (dateInput.props.onChange as (e: unknown) => void)({ target: { value: DAY2 } });
       tree = render(TaskDetail, props, false);
-      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
-      (titleInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: 'QA 시작 날짜 변경 및 제목 자동 저장' } });
+      assert.equal(store.getRepeats().filter(r => r.prev_repeat_id === orig.id).length, 0, 'a typed date is not saved before 적용');
+      const apply = findElements(tree, el => el.type === 'button' && 'data-v4-rsec-when-apply' in el.props)[0];
+      (apply.props.onClick as () => void)();
       await new Promise(r => setTimeout(r, 20));
       await store.flush();
 
@@ -1792,10 +1806,10 @@ test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열�
       // Re-render the STILL-OPEN detail with the original props -> must NOT lock!
       tree = render(TaskDetail, props, false);
       const titleAfter = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
-      const saveAfter = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+      const saveAfter = findElements(tree, el => 'data-v4-repeat-save-state' in el.props)[0];
       const noteAfter = findElements(tree, el => el.type === 'p' && 'data-v4-repeat-detail-note' in el.props)[0];
       assert.ok(titleAfter && !titleAfter.props.disabled, 'title input stays enabled after start-date shift');
-      assert.ok(saveAfter && !saveAfter.props.disabled, 'save button stays visible and enabled after start-date shift');
+      assert.ok(saveAfter, 'the save state stays shown after start-date shift');
       assert.equal(noteAfter.props.children, detailApplyNote(DAY2), 'apply note updates to the new first occurrence (11월 27일 금)');
 
       // Follow-up edit on the STILL-OPEN detail commits cleanly against split1 with confirmed seq (never base=0)

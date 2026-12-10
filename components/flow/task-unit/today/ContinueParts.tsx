@@ -49,17 +49,23 @@ export function ContinueSheet({ store, id, note, close, run }: {
     </section></div>;
 }
 
-/** 정리 v1: the folder tab's [보기] sheet (정리하기 · 정렬 · 끝난 폴더 보기). */
-export function FolderViewSheet({ readOnly, sort, completed, hasCompleted, onOrganize, onSort, onToggleCompleted, close }: {
+/** 정리 v1: the folder tab's [보기] sheet (정리하기 · 정렬 · 끝난 폴더 보기). 메뉴 2차 (G17, 12/11): it opens from the list's ⋯
+ * as 보기·되돌리기, with '최근 변경 되돌리기' first as on 오늘 (the top bar's 되돌리기 button is gone). */
+export function FolderViewSheet({ readOnly, sort, completed, hasCompleted, undoLabel = null, onUndo, onOrganize, onSort, onToggleCompleted, close }: {
   readOnly: boolean; sort: string; completed: boolean; hasCompleted: boolean;
+  /** What the last change was ('' when it has no name); null: nothing to undo. */
+  undoLabel?: string | null; onUndo?: () => void;
   onOrganize: () => void; onSort: (label: string) => void; onToggleCompleted: () => void; close: () => void;
 }) {
+  const canUndo = !readOnly && undoLabel !== null && !!onUndo;
   const box = useRef<HTMLElement>(null);
   useSheetClose(close, box);
   return <div className={sheet.overlay} data-v4-scrim="" onClick={close}><section ref={box} className={sheet.sheet + ' ' + v4.menu} role="dialog" aria-modal="true"
-    aria-label="폴더 보기" data-v4-folder-view="" data-v4-sheet="menu" onClick={e => e.stopPropagation()}>
-    <div className={v4.menuTop}><SheetHead title="폴더 보기" close={close} /></div>
+    aria-label="보기·되돌리기" data-v4-folder-view="" data-v4-sheet="menu" onClick={e => e.stopPropagation()}>
+    <div className={v4.menuTop}><SheetHead title="보기·되돌리기" close={close} /></div>
     <div className={v4.ls}>
+      {onUndo && <button type="button" disabled={!canUndo} data-v4-folder-undo="" onClick={onUndo}>최근 변경 되돌리기{undoLabel ? ' · ' + undoLabel : ''}
+        {!canUndo && <span className={v4.sub}> 변경 없음</span>}</button>}
       <button type="button" disabled={readOnly} data-v4-organize="" onClick={onOrganize}>정리하기<span className={v4.sub}> 합치기 · 다른 폴더로 · 하위로</span></button>
       {['순서', '이름', '최근 고침'].map(label => <button type="button" key={label} aria-pressed={sort === label} onClick={() => onSort(label)}>정렬: {label}</button>)}
       {hasCompleted && <button type="button" aria-pressed={completed} onClick={onToggleCompleted}>끝난 폴더 보기</button>}

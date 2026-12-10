@@ -5,6 +5,9 @@
 // '따라 하는 Flow' section (imported Flows: one-line summary, 기준일 and the next task) whose head 'Flow ›' opens the Flow
 // screen, and under it '내가 만든 Flow N · 만들기 ›' (always shown, even at 0). The big Flow banner is gone. A PC may put a
 // side column (밀린 일 by Flow) to the right.
+// 메뉴 2차 (MENU-PLAN-v2 89행 G10, 12/11): the three Flow buttons that all opened the same screen ('내 폴더'의 'Flow ›', the
+// section's 'Flow ›', '내가 만든 Flow N · 만들기 ›') are one 'Flow 열기 ›' on the 내 폴더 head — where the 12/4 user note put a
+// way in above the fold — saying what it holds; with a Flow of my own it opens on 내 Flow.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { draftBox } from '../../../../lib/flow/task-unit/authoring/drafts';
@@ -96,7 +99,8 @@ export function FolderJourneyList({
   exampleCount?: number;
   myFlowCount?: number;
   draftTick?: number;
-  onOpenFlowHub?: () => void;
+  /** 메뉴 2차: the one Flow button; 'mine' when there is a Flow of my own. */
+  onOpenFlowHub?: (tab?: 'examples' | 'mine') => void;
   onOpenUndated?: () => void;
   undatedSelected?: boolean;
   /** 오늘 폴더 머리 v2 (12/8): the '폴더 없음 N' row (open tasks in no folder) opens the '폴더 없음' page. */
@@ -227,7 +231,6 @@ export function FolderJourneyList({
     );
   }
 
-  void exampleCount;
   const list = (
     <div>
       {undatedCount > 0 && onOpenUndated && (
@@ -253,7 +256,9 @@ export function FolderJourneyList({
       <div className={s.sec}>
         <span>내 폴더 {mine.length}</span>
         {onOpenFlowHub && (
-          <button type="button" className={s.secLink} data-flow-entry-top="" onClick={() => onOpenFlowHub()}>Flow ›</button>
+          <button type="button" className={s.secLink} data-flow-entry-top="" data-journey-my-flows={computedMyFlowCount}
+            aria-label={'Flow 열기 · ' + flowEntrySubtitle(exampleCount, computedMyFlowCount)}
+            onClick={() => onOpenFlowHub(computedMyFlowCount > 0 ? 'mine' : 'examples')}>Flow 열기 ›</button>
         )}
       </div>
       {mine.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
@@ -279,14 +284,9 @@ export function FolderJourneyList({
 
       <div className={s.sec} data-journey-flow-section="">
         <span>따라 하는 Flow {following.length}</span>
-        <button type="button" className={s.secLink} data-flow-entry="" onClick={() => onOpenFlowHub?.()}>Flow ›</button>
       </div>
       {following.length === 0 && <p className={s.flowSecNote}>예시에서 가져온 Flow가 여기 모여요.</p>}
       {following.map(renderFlowCard)}
-      <button type="button" className={s.myFlows} data-journey-my-flows={computedMyFlowCount} onClick={() => onOpenFlowHub?.()}>
-        <span>내가 만든 Flow {computedMyFlowCount}</span>
-        <b>만들기 ›</b>
-      </button>
 
       {journey.recentlyEnded.map(card => (
         <button

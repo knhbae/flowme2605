@@ -736,11 +736,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {/* 폴더를 연 화면 v1 (묶음 3 r2): '‹ 폴더 · ⋯' — 되돌리기 is in the 5-second notice; + 할 일 is the round button (PC: here). */}
             {/* 오늘 폴더 머리 v2 (시안 ③): the '폴더 없음' page's 고르기 (phone, tablet) → the 고르기 bar's '폴더' moves them. */}
             {unfiledOpen && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-unfiled-select="" onClick={actions.beginSelect}>고르기</button>}
-            {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
             {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
-            {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). */}
-            {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
+            {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). 메뉴 2차 (G17): it is the list's ⋯, 되돌리기 its first row. */}
+            {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 목록 메뉴" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>⋯</button>}
             {(tab!=='folders' || (wide && !noDate && !unfiled)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
               {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
@@ -823,7 +822,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
         unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
