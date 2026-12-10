@@ -21,6 +21,15 @@ type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Sna
   wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
   writeExtras?:boolean; writeNotes?:boolean; writeOngoing?:boolean};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
+/**
+ * 끝이 있는 폴더 (store/snap-guard): every way rows come in (a pull page, an apply's changed rows) lays them in through here,
+ * the one received-rows link check: it sees each task before and after, and a link that no longer holds what it assumed is
+ * taken off. True when that queued something. The link kit is loaded first (preloadLinkRule) when the rows hold a link.
+ */
+function received(s:Snapshot,rows:TuRows,done:boolean,now:number,lay:()=>void){
+  const kit=snapGuardNow();kit?.linksBefore(s,rows.tasks);lay();
+  return !!kit?.linksAfter(s,done,now,{enqueue,reapplyPending});
+}
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
 /** The repeats this batch's repeat.delete ops show in the trash on this device (read before the answer's rows are applied). */
@@ -221,14 +230,12 @@ export class Sender {
         repeats:pages.flatMap(p=>p.repeats??[]),occurrences:pages.flatMap(p=>p.occurrences??[]),
         recordNotes:pages.flatMap(p=>p.recordNotes??[]),timeBlocks:pages.flatMap(p=>p.timeBlocks??[]),anchorSeries:pages.flatMap(p=>p.anchorSeries??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
       }:v.rows;
-      // 끝이 있는 폴더 (store/snap-guard rule 1): rows holding a link are checked with the kit, so it comes first.
       await preloadLinkRule(rows.tasks);
-      const kit=snapGuardNow();
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{
         if(s.meta.state==='returned')return;
         if(s.meta.epoch!==epoch || s.meta.cursor!==cursor || (s.meta.purgeFloor??0)>v.purgeFloor){retry=true;return;}
-        kit?.linksBefore(s,rows.tasks);
+        if(received(s,rows,v.done,this.p.now(),()=>{
         if(pages)s.rows.clear();
         if(v.done){
           const ackId=ack?.batch.batchId;
@@ -237,7 +244,7 @@ export class Sender {
           else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
         rebuild(s,rows,v.conflicts,this.p.now());
-        if(kit?.linksAfter(s,v.done,this.p.now(),{enqueue,reapplyPending}))this.requested=true;
+        }))this.requested=true;
         if(v.done)resolveQueuedRepeatBases(s,this.p.now());
         s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });
@@ -344,13 +351,15 @@ export class Sender {
         if(v.results.some(r=>r.result==='rejected'))await seriesFirst(true);
         if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
         if(v.changed===null){await this.pull({batch,results:v.results});}
-        else await this.p.write('ack',s=>{
+        else{const rows=v.changed ?? EMPTY;await preloadLinkRule(rows.tasks);await this.p.write('ack',s=>{
           if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
+          if(received(s,rows,true,this.p.now(),()=>{
           acknowledge(s,batch,v.results,this.p.now(),v.changed ?? undefined);
-          rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
+          rebuild(s,rows,v.conflicts,this.p.now());
+          }))this.requested=true;
           resolveQueuedRepeatBases(s,this.p.now());
           s.meta.cursor=Math.max(s.meta.cursor,v.seq);
-        });
+        });}
       }
       needPull=false;
       this.p.network('ready');

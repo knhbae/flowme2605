@@ -35,6 +35,12 @@ export function isBaseDay(row: { own_values?: unknown } | null | undefined): boo
  * server writes it on the row, the device's 받기 (flow/put-v14) adds a task.kind op to the same command.
  */
 export const BASEDATE_WRITE: boolean = false;
+/**
+ * 끝이 있는 폴더 v1.2 따라가기 switch (12/11). On: a task picked for a day in a folder with a 기준 날 is set to it (the snap),
+ * and a 기준 날 moved moves the tasks set to it (the store's link rule). Off: no snap goes, a 기준 날 moves alone, a 기준 날
+ * that goes away fixes nothing on another date; links already stored stay as they are (inert) and a hand move still drops one.
+ */
+export const BASE_FOLLOW: boolean = true;
 export const baseDayWrite = (write = BASEDATE_WRITE, kind = EVENT_ROW_WRITE) => write && kind;
 /** The ext a newly made row starts with: a 기준 일정 줄's marker for an 이정표 when the switch is on, else nothing. */
 export function baseDayExt(milestone: boolean, write = baseDayWrite()): TuJsonObject {

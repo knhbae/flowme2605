@@ -35,7 +35,8 @@ function world() {
         }
         const reply = backend.handle(owner, request);
         if (request.kind === 'apply' && reply.ok) {
-          const results = (reply.value as { results: { result: string }[] }).results;
+          // A copy: the device reads the reply's own results (and its changed rows), as a real answer gives them (Codex next20c).
+          const results = [...(reply.value as { results: { result: string }[] }).results];
           for (const command of request.batch.commands) sent.push({ ops: command.ops.map(op => op.kind + (op.kind === 'task.set' ? ':' + op.group : '')), results: results.splice(0, command.ops.length).map(r => r.result) });
         }
         return reply;
@@ -244,4 +245,43 @@ test('rule 1 never takes off a link that holds: a 기준 날 moved where the lin
     assert.deepEqual(baseOf(b.getTask(task)), { id: day, gap: { months: 0, days: -3 } });
     assert.deepEqual(said, []);
   } finally { a.close(); b.close(); }
+});
+
+// next20c (12/11): rows come in by a pull or in an apply's answer; both go through one received-rows link check (sender
+// received). The fixture keeps the answer's results and changed rows as a real answer does.
+test('next20c FIX 2: the device of the 기준 날 reads the hand move in its own title save\'s answer → no old link; moving the 기준 날 then leaves the hand date', async () => {
+  const { w, a, b, day, task } = await setup();
+  const c = await w.open();
+  try {
+    w.before.push({ when: k => k.includes('task.set:extra'), run: async () => { await c.flush(); } });
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    await a.flush();
+    assert.deepEqual(baseOf(a.getTask(task)), { id: day, gap: { months: 0, days: -3 } });
+    // C moves it by hand; C's own answer carries the row with the link it never saw.
+    await c.commitOps([move(c, task, '2026-12-12')]);
+    await c.flush(); await c.flush();
+    // A saves a title elsewhere: the answer brings the task's row.
+    await a.commitOps([{ kind: 'task.set', group: 'title', id: day, opId: newOpId(), at: now, base: a.getTask(day)!.seq, value: { title: '이삿날 (확정)' } } as TuOp]);
+    await a.flush();
+    assert.equal(baseOf(a.getTask(task)), undefined, 'A reads no old link');
+    await a.commitOps([move(a, day, '2026-12-18')]);
+    await a.flush(); await a.flush();
+    const row = w.rows().tasks.find(r => r.id === task)!;
+    assert.equal(row.do_date, '2026-12-12', 'the date set by hand is not overwritten');
+    assert.equal(baseOf(row), undefined);
+    assert.equal(w.rows().tasks.find(r => r.id === day)!.do_date, '2026-12-18');
+  } finally { a.close(); b.close(); c.close(); }
+});
+
+test('BASE_FOLLOW off: a 기준 날 moved moves no task set to it; a 기준 날 deleted fixes no date', async () => {
+  const { linkRuleOps } = await import('../compute/linked-dates');
+  const row = (id: string, date: string, own: unknown) => ({ id, seq: 1, folder_id: 'f', deleted_at: null, status: 'open', do_unit: 'day', do_date: date, do_time: null, due_date: null, sort_key: 'k' + id, own_values: own }) as never;
+  const rows = [row('day', '2026-12-14', { milestone: true }), row('t', '2026-12-11', { base: { id: 'day', gap: { months: 0, days: -3 } } })];
+  const moveDay = { kind: 'task.move', id: 'day', opId: newOpId(), at: now, base: 1, today: TODAY, to: { do_unit: 'day', do_date: '2026-12-16', do_time: null }, sort_key: 'kday' } as TuOp;
+  assert.deepEqual(linkRuleOps([moveDay], rows, TODAY, now, true).map(op => [op.kind, op.id]), [['task.move', 't']], 'on: it follows');
+  assert.deepEqual(linkRuleOps([moveDay], rows, TODAY, now, false), [], 'off: nothing follows');
+  const del = { kind: 'task.delete', id: 'day', opId: newOpId(), at: now, base: 1 } as TuOp;
+  const off = linkRuleOps([del], rows, TODAY, now, false);
+  assert.deepEqual(off.map(op => [op.kind, op.id, op.kind === 'task.set' ? op.group : '']), [['task.set', 't', 'extra']], 'off: the link goes, the date stays');
 });

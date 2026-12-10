@@ -4,7 +4,7 @@
 // for the screens (labels, groups, folding, plans the screens confirm before writing).
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from '../../../lib/flow/task-unit/compute/dates';
 import { linkedDateChanges, readLink, rowsById } from '../../../lib/flow/task-unit/compute/linked-dates';
-import { eventEnd, isEventRow } from '../../../lib/flow/task-unit/model/event-read';
+import { BASE_FOLLOW, eventEnd, isEventRow } from '../../../lib/flow/task-unit/model/event-read';
 import { DUE_SOON_DAYS as COMPUTE_DUE_SOON_DAYS, overdueState } from '../../../lib/flow/task-unit/compute/overdue';
 import { liveParentAndRoot, ownDated } from '../../../lib/flow/task-unit/compute/subtask-own';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
@@ -744,7 +744,7 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
 
   const { tasks: followers, childMilestones } = directFollowersOf(live, milestoneId, true);
   // compute/linked-dates linkedDateChanges: exactly what the store's link rule writes for this move.
-  const changes = linkedDateChanges(rowsById(simulated), new Map([[milestoneId, newDate]]));
+  const changes = BASE_FOLLOW ? linkedDateChanges(rowsById(simulated), new Map([[milestoneId, newDate]])) : [];
   const newDo = new Map(changes.filter(c => c.field === 'do').map(c => [c.id, c.date]));
   const newDueOf = new Map(changes.filter(c => c.field === 'due').map(c => [c.id, c.date]));
   const afterOf = (t: T) => (newDo.has(t.id) ? newDo.get(t.id)! : resolveLinkedDate(live, t.id).date);
