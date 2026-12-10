@@ -256,18 +256,14 @@ test('꼬리 (시안 ①⑥): under a list row through DayBlock, and a timetable
 });
 
 // 다음 묶음 A① (12/8) changed this on purpose: the row is '끝난 뒤 할 일 잇기' in the last group '잇기' (above 지우기), not under 자세히.
-test('줄 ⋯ 메뉴 (시안 ②, 다음 묶음 A①): "끝난 뒤 할 일 잇기" in the last 잇기 group, for an open top-level task only', () => {
+// 메뉴 정리 1차 (12/10) changed this on purpose: '끝난 뒤 할 일 잇기' left the line ⋯; 자세히's '+ 이어진 일' opens it.
+test('줄 ⋯ 메뉴: no 잇기 group any more (자세히 + 이어진 일 has it)', () => {
   const { LineMenuV4 } = req('../LineMenu') as typeof import('../LineMenu');
   const noop = () => {};
   const menu = (t: TuTask, store = makeStore([t])) => renderToStaticMarkup(React.createElement(LineMenuV4, {
     task: t, store, choose: noop, when: noop, close: noop, today: DAY, nextWeek: '2026-12-07', dayLabel: '오늘' }));
-  const html = menu(task('o', { title: '데려다주기' }));
-  const tiles = html.indexOf('data-v4-menu-group="tiles"'), link = html.indexOf('data-v4-menu-group="link"'), danger = html.indexOf('data-v4-menu-group="danger"');
-  assert.ok(tiles >= 0 && link > tiles && danger > link, 'the rest → 잇기 → 지우기');
-  assert.match(html, /data-v4-menu-row="next-task" data-v4-menu-next=""><span[^>]*><span aria-hidden="true">→<\/span><\/span><span[^>]*><span[^>]*>끝난 뒤 할 일 잇기</);
-  assert.doesNotMatch(menu(task('d', { status: 'done' })), /data-v4-menu-next/, 'a done task: the finish bar, 자세히 and the done fold offer it');
-  assert.doesNotMatch(menu(task('s', { parent_id: 'o' })), /data-v4-menu-next/, '하위 할 일: no');
-  assert.doesNotMatch(menu(task('r'), makeStore([task('r')], { readOnly: true })), /data-v4-menu-next/);
+  for (const t of [task('o', { title: '데려다주기' }), task('d', { status: 'done' }), task('s', { parent_id: 'o' })])
+    assert.doesNotMatch(menu(t), /data-v4-menu-next|data-v4-menu-group="link"|끝난 뒤 할 일 잇기/);
 });
 
 test('wiring: the sheet lives in D4Snackbar\'s lazy chunk; the event file has no imports; tails and the menu row stay lazy', () => {

@@ -2269,7 +2269,8 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
   assert.equal(findElements(tree, el => el.type === 'button' && el.props['aria-label'] === '복사·지우기').length, 0);
   const endGroup = findElements(tree, el => el.props?.['data-v4-detail-end'] === '')[0];
   assert.ok(endGroup);
-  assert.deepEqual(findElements(endGroup, el => el.type === 'button').map(buttonText), ['복사', '지우기']);
+  // 메뉴 정리 1차 (12/10): the rare rows of the line ⋯ joined 복사 here; without TaskActions only 다른 할 일 아래로 shows.
+  assert.deepEqual(findElements(endGroup, el => el.type === 'button').map(buttonText), ['다른 할 일 아래로', '복사', '지우기']);
 
   // '+ 마감' opens the 마감 row with its picker; '+ 목표 / 기록 종류' opens the 체크/진행률/목표 choices.
   (findElements(tree, el => el.type === 'button' && el.props['data-v4-add'] === 'due')[0].props.onClick as () => void)();

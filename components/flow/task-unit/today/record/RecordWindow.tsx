@@ -7,7 +7,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react';
 import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
-import { hasTimer, periodWord, stepOf } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { amountText, canEndHere, hasTimer, periodWord, stepOf } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { continueNote } from '../../../../../lib/flow/task-unit/compute/task-detail';
 import { doneText, slashDay } from '../../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand } from '../../../../../lib/flow/task-unit/actions/commands';
 import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
@@ -229,6 +230,14 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
     void work.then(() => snack({ text: doneText(t.title, false), undo: 'last' }), () => snack({ text: SAVE_FAILED }));
   };
   const title = root.title.trim() || '제목 없음';
+  // 메뉴 정리 1차 (MENU-PLAN-v2, 12/10): the two record actions that sat in the line ⋯. 다른 날 이어 하기 for the task (a dated
+  // one with a record, compute/task-detail continueNote); 여기까지 하고 끝내기 for the chosen step, on the number it holds once
+  // this window has saved (its +/− included).
+  const continueText = !retro && actions?.continueTask ? continueNote(root, store.getDayRecords(rootId), today) : null;
+  const stepTask = retro ? undefined : store.getTask(step);
+  const stepView = stepTask ? sheetTaskView(stepTask, store.getDayRecords(step), today) : null;
+  const endable = !ro && !!stepTask && stepTask.status === 'open' && !!stepView && stepView.mode !== 'check'
+    && canEndHere(stepView, draft?.amount ?? stepView.amount);
 
   return <section className={s.sheet + ' ' + w.window} role="dialog" aria-modal="true" aria-label={title + ' 기록'} data-record-sheet="" data-record-window="">
     <header className={w.head} data-v4-sheet-head="">
@@ -323,5 +332,11 @@ export function RecordWindow({ store, target, close, finishRef, writeNotes, toda
         </>}
       {actions && <button type="button" data-record-detail="" onClick={detail(rootId)}>자세히 ›</button>}
     </footer>
+    {(endable || continueText) && <div className={w.more} data-record-more="">
+      {endable && stepView && <button type="button" data-record-part-menu="" onClick={() => finish(() => { void import('./RecordSlots').then(m => m.endHere(store, step)); })}>
+        <span>여기까지 하고 끝내기</span><small>{amountText({ ...stepView, amount: draft?.amount ?? stepView.amount })}</small></button>}
+      {continueText && <button type="button" data-v4-continue="" disabled={ro} onClick={() => finish(() => actions?.continueTask?.(rootId))}>
+        <span>다른 날 이어 하기</span><small>{continueText}</small></button>}
+    </div>}
   </section>;
 }

@@ -400,7 +400,7 @@ export function RepeatRowV4({
   const menuTiles: MenuTileSpec[] = [
     { key: 'done', label: view.status === 'done' ? '끝내기 취소' : '끝내기', glyph: menuIcons.done, pressed: view.status === 'done', disabled, onClick: menuDone },
     { key: 'progress', label: '기록하기', glyph: menuIcons.progress, disabled: disabled || !has('progress'), onClick: () => handleMenuAction('progress') },
-    { key: 'skip', label: view.status === 'skipped' ? '다시 하기' : '안 하기', glyph: menuIcons.skip, pressed: view.status === 'skipped', disabled,
+    { key: 'skip', label: view.status === 'skipped' ? '다시 하기' : '이번은 안 함', glyph: menuIcons.skip, pressed: view.status === 'skipped', disabled,
       onClick: () => handleMenuAction('skip') },
     { key: 'memo', label: '메모', glyph: menuIcons.memo, disabled,
       onClick: () => { setModal(null); setMemoOpen(true); requestAnimationFrame(() => memoRef.current?.focus()); } },

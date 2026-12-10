@@ -74,7 +74,7 @@ export function TopMenu({ store, close, pc, titleOf, rows }: {
   // Review 11/23: the menu is 보기; 되돌리기 is its first row (still findable after the 5 s notice is gone).
   const undoRow = <button type="button" className={d4.item} disabled={!can} data-v4-undo-last="" onClick={() => { close(); void store.undo(); }}>
     <span>최근 변경 되돌리기{last ? ' · ' + last : ''}</span>{can ? pc && <span className={d4.meta}>Ctrl+Z</span> : <span className={d4.meta}>변경 없음</span>}</button>;
-  return <D4Sheet title="보기" close={close}>{undoRow}
+  return <D4Sheet title="보기·되돌리기" close={close}>{undoRow}
     {rows?.map(row => row.pressed === undefined
       ? <button type="button" key={row.key} className={d4.item} data-v4-top-row={row.key} onClick={() => { close(); row.onClick(); }}><span>{row.label}</span></button>
       : <button type="button" key={row.key} className={d4.item} role="switch" aria-checked={row.pressed} data-v4-top-row={row.key} onClick={row.onClick}>

@@ -183,12 +183,13 @@ test('RepeatRowV4 회차 메뉴 순서·조건부 앞으로 모두에 적용 및
   // then 그만두기 · 지우기 under the line.
   const menu = editedMenu.slice(editedMenu.indexOf('data-v4-menu-kind="repeat"'));
   assert.ok(menu.includes('>물 1.5리터 마시기</h2>') && menu.includes('data-v4-repeat-menu="">매일<'));
-  assert.ok(!menu.includes('더 보기') && !menu.includes('이번은 안 함') && !menu.includes('진행률'), 'words: 안 하기 · 기록하기');
+  // 메뉴 정리 1차 (12/10) changed this on purpose: a repeat round's tile says '이번은 안 함' (MENU-PLAN-v2 말 규칙).
+  assert.ok(!menu.includes('더 보기') && menu.includes('>이번은 안 함<') && !menu.includes('안 하기') && !menu.includes('진행률'), 'words: 이번은 안 함 · 기록하기');
   const order = [
     '자세히 ›',
     'data-v4-menu-tile="done"', '>끝내기<',
     'data-v4-menu-tile="progress"', '>기록하기<',
-    'data-v4-menu-tile="skip"', '>안 하기<',
+    'data-v4-menu-tile="skip"', '>이번은 안 함<',
     'data-v4-menu-tile="memo"',
     '이번만 옮기기',
     '앞으로 모두에 적용',

@@ -149,7 +149,8 @@ test('폴더 보내기 (option A): 끝낸 일에 끝냄 꼬리표와 줄 스위�
   assert.ok(done.includes('끝낸 일 1<span>안 끝낸 상태로 들어가요 · 줄마다 끄기</span>') && done.includes('data-flow-send-row="t1"'), done);
 });
 
-test('⋯ 메뉴 (mockup ①): 하위 있는 할 일에만 폴더로 만들기 바로 아래 Flow로 보내기', () => {
+// 메뉴 정리 1차 (MENU-PLAN-v2, 12/10) changed this on purpose: 'Flow로 보내기' left the line ⋯ for 자세히's text-button row.
+test('⋯ 메뉴: Flow로 보내기는 자세히 맨 아래로 옮겨서 줄 ⋯에는 없다', () => {
   const TODAY = '2026-12-04';
   const t = { id: 'task-move', parent_id: null, folder_id: 'f', title: '이사 준비', sort_key: 'a', groups: {}, ext: {}, delete_batch: null,
     do_unit: 'week', do_date: '2026-11-30', do_time: null, memo: null, status: 'open', percent: 0, done_on: null, due_date: '2026-12-20',
@@ -157,14 +158,9 @@ test('⋯ 메뉴 (mockup ①): 하위 있는 할 일에만 폴더로 만들기 �
     own_values: null, seq: 1, created_at: '', updated_at: '', deleted_at: null } as unknown as TuTask;
   const base = { task: t, choose: () => {}, when: () => {}, close: () => {}, today: TODAY, nextWeek: '2026-12-07', dayLabel: '이번 주' };
   const rows = (html: string) => [...html.matchAll(/data-v4-menu-row="([^"]+)"/g)].map(m => m[1]);
-  const withRow = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, flowSend: 4 }));
-  const keys = rows(withRow);
-  assert.equal(keys[keys.indexOf('folder') + 1], 'flow-send', keys.join());
-  assert.ok(withRow.includes('Flow로 보내기') && withRow.includes('하위 할 일 4개를 단계로 묶어 보내요'));
-  assert.equal(rows(renderToStaticMarkup(React.createElement(LineMenuV4, base))).includes('flow-send'), false, 'hidden without 하위 할 일');
-  assert.equal(rows(renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, flowSend: 0 }))).includes('flow-send'), false);
-  // an imported Flow's task has no 폴더로 만들기 but still sends
-  assert.ok(rows(renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, imported: true, flowSend: 2 }))).includes('flow-send'));
+  const html = renderToStaticMarkup(React.createElement(LineMenuV4, base));
+  assert.equal(rows(html).includes('flow-send'), false, rows(html).join());
+  assert.ok(!html.includes('Flow로 보내기'));
 });
 
 test('입구와 게이트 (source): preview · V14_UI · Flow 연결 · 하위 있는 위 할 일만, 시트는 열 때만 불러옴', () => {
@@ -173,7 +169,7 @@ test('입구와 게이트 (source): preview · V14_UI · Flow 연결 · 하위 �
   assert.match(actions, /const LazyFlowSendSheet = lazy\(\(\) => import\('\.\.\/flows\/FlowSendSheet'\)\);/);
   assert.ok(actions.includes("if(!preview || !V14_UI || !flows || store.readOnly)return 0;"), 'preview accounts with V14_UI and Flow access only');
   assert.ok(actions.includes('row.parent_id || row.repeat_from)return 0;'), 'never a 하위 할 일 or a repeat task');
-  assert.ok(actions.includes('flowSend={flowSendCount(task.id)||null}'), 'the ⋯ menu row');
+  assert.ok(!actions.includes('flowSend={flowSendCount'), 'not on the line ⋯ any more (메뉴 정리 1차)');
   assert.ok(actions.includes('setFlowSend({id,ask:!!folder?.source})'), 'a task of a Flow folder asks first');
   assert.doesNotMatch(actions, /from\s+['"][^'"]*(task-to-flow|folder-to-flow|FlowSendSheet)['"]/, 'nothing of the send on the first load');
   const detail = fs.readFileSync(path.join(root, 'components/flow/task-unit/today/TaskDetail.tsx'), 'utf8');

@@ -36,3 +36,8 @@
 .error { margin: 0; color: var(--v4-late, #9b2c1d); font-size: .8125rem; }
 .window .foot { display: flex; flex-wrap: wrap; gap: 8px; }
 .window .foot button { flex: 1 1 auto; word-break: keep-all; }
+/* 메뉴 정리 1차 (12/10): 여기까지 하고 끝내기 · 다른 날 이어 하기, moved here from the line ⋯ (rows under the buttons). */
+.window .more { display: flex; flex-direction: column; margin-top: 4px; border-top: 1px solid var(--v4-line, #e4e4e8); }
+.window .more button { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 4px;
+  border: 0; background: none; font: inherit; color: var(--v4-ink, #17171c); text-align: start; }
+.window .more small { color: var(--v4-ink3, #666770); font-size: .8125rem; }
