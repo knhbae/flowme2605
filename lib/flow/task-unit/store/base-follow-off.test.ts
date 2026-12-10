@@ -1,6 +1,5 @@
-// next20 (12/11): 따라가기 is off in the app (BASE_FOLLOW false) until Codex 통합 확인 FIX 1 closes. Other test files turn it
-// on with setBaseFollowForTest(true) to check it working; this one runs with the app's value and checks that nothing follows
-// and no 맞춤 (snap) goes. Two parts: the switch itself, and a device on the memory server (synthetic rows only).
+// next20 (12/11) turned 따라가기 off (BASE_FOLLOW false); next21 turns it on again with the held-retry fix. This file checks the
+// switch, and with it turned off (setBaseFollowForTest(false)) that nothing follows and no 맞춤 (snap) goes. Two parts: the switch itself, and a device on the memory server (synthetic rows only).
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,12 +17,12 @@ const TODAY = '2026-12-11';
 const root = path.resolve(__dirname, '../../../..');
 const src = (f: string) => fs.readFileSync(path.join(root, f), 'utf8').replace(/\r\n/g, '\n');
 
-test('the switch: off in the app; a test can turn it on and back', () => {
-  assert.equal(BASE_FOLLOW, false);
-  assert.equal(baseFollow(), false);
-  setBaseFollowForTest(true);
-  try { assert.equal(baseFollow(), true); } finally { setBaseFollowForTest(null); }
-  assert.equal(baseFollow(), false);
+test('the switch: on in the app (next21); a test can turn it off and back', () => {
+  assert.equal(BASE_FOLLOW, true);
+  assert.equal(baseFollow(), true);
+  setBaseFollowForTest(false);
+  try { assert.equal(baseFollow(), false); } finally { setBaseFollowForTest(null); }
+  assert.equal(baseFollow(), true);
   // Every place that follows or snaps asks baseFollow() when it runs (not a value read once at load).
   assert.match(src('components/flow/task-unit/actions/TaskActions.tsx'), /if\(!baseFollow\(\)\)\{deliverNow\(t,d,null\);return;\}/);
   assert.match(src('components/flow/task-unit/folders/FolderV2Detail.tsx'), /if \(!baseFollow\(\) \|\| store\.readOnly/);
@@ -33,6 +32,7 @@ test('the switch: off in the app; a test can turn it on and back', () => {
 });
 
 test('off, on a device: a 기준 날 moved and then deleted moves no task set to it, and no 맞춤 or follower op is sent', async () => {
+  setBaseFollowForTest(false);
   const backend = new TuMemoryBackend([owner], () => now);
   const sent: string[][] = [];
   const opened = backend.handle(owner, { kind: 'open' });
@@ -83,5 +83,5 @@ test('off, on a device: a 기준 날 moved and then deleted moves no task set to
     await store.flush(); await store.flush();
     assert.equal(rows().find(r => r.id === task)!.do_date, '2026-12-11');
     assert.ok(sent.flat().every(op => !op.startsWith('task.move:' + task)), 'the task set to it was never moved');
-  } finally { store.close(); }
+  } finally { store.close(); setBaseFollowForTest(null); }
 });

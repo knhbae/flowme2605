@@ -40,7 +40,7 @@ export const BASEDATE_WRITE: boolean = false;
  * and a 기준 날 moved moves the tasks set to it (the store's link rule). Off: no snap goes, a 기준 날 moves alone, a 기준 날
  * that goes away fixes nothing on another date; links already stored stay as they are (inert) and a hand move still drops one.
  */
-export const BASE_FOLLOW: boolean = false; // next20: Codex 통합 확인 FIX 1(보류된 기준 날 이동 다시 시도가 손 날짜를 덮음)이 닫힐 때까지 끔
+export const BASE_FOLLOW: boolean = true; // next21: 통합 확인 FIX 1 고침(보류된 다시 시도는 서버 사본으로 다시 계산, 6e0685c6)과 함께 다시 켬
 let followForTest: boolean | null = null;
 /** Whether 따라가기 runs: BASE_FOLLOW, unless a test turned it on or off (setBaseFollowForTest). Read at each use. */
 export const baseFollow = (): boolean => followForTest ?? BASE_FOLLOW;
