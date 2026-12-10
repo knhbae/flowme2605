@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import { alphaWorkspaceRoute, shareArrival } from '../../task-unit/alpha-routes';
 import { alphaRouteDecision } from '../alpha-route-guard';
-import { SHARE_ARRIVAL, SHARE_FAILED, SHARE_FALLBACK_HEADERS, shareFallbackPage, shareStashValue } from './fallback';
+import { SHARE_ARRIVAL, SHARE_FAILED, shareFallbackHeaders, shareFallbackPage, shareFallbackScript, shareStashValue } from './fallback';
 import { ALPHA_MANIFEST_PATH, alphaManifest, SHARE_ACTION } from './manifest';
-import { SHARE_STASH_KEY, takeShare } from './share-payload';
+import { isEmptyShare, SHARE_STASH_KEY, takeShare } from './share-payload';
 import { shareView, shortLink } from './share-view';
 import { SHARE_TARGET_ON } from './switch';
 import { readIncoming } from '../../task-unit/flow/incoming';
@@ -48,7 +49,27 @@ test('서버 폴백 /alpha/share: 꺼지면 404, POST만, 본문을 기록하지
   assert.match(route, /if \(!SHARE_TARGET_ON\) return notFound\(\);/);
   assert.match(route, /export function GET\(\): Response \{\s*return notFound\(\);/);
   assert.doesNotMatch(route + read('./fallback.ts'), /console\.|logger|insert|upsert|fetch\(/, 'nothing written, logged or fetched');
-  assert.equal(SHARE_FALLBACK_HEADERS['Cache-Control'], 'no-store');
+});
+
+test('서버 폴백 응답 헤더: no-store, no-referrer, 그 페이지의 스크립트 한 줄만 허용하는 CSP', () => {
+  const route = read('../../../../app/alpha/share/route.ts');
+  assert.match(route, /headers: shareFallbackHeaders\(stash\)/, 'the page and its headers come from the same stash');
+  for (const stash of [shareStashValue({ text: '우유\n계란\n두부' }), shareStashValue(null)]) {
+    const h = shareFallbackHeaders(stash);
+    assert.equal(h['Cache-Control'], 'no-store');
+    assert.equal(h['Referrer-Policy'], 'no-referrer');
+    assert.equal(h['X-Robots-Tag'], 'noindex');
+    assert.equal(h['X-Content-Type-Options'], 'nosniff');
+    assert.equal(h['Content-Type'], 'text/html; charset=utf-8');
+    const csp = h['Content-Security-Policy'];
+    const page = shareFallbackPage(stash);
+    const script = page.slice(page.indexOf('<script>') + 8, page.indexOf('</script>'));
+    assert.equal(script, shareFallbackScript(stash));
+    const hash = createHash('sha256').update(script, 'utf8').digest('base64');
+    assert.equal(csp, `default-src 'none'; script-src 'sha256-${hash}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval|nonce-|https?:|\*/, 'nothing but that one script');
+    assert.equal(page.split('<script').length, 2, 'one script element');
+  }
 });
 
 test('서버 폴백 페이지: 정리한 공유를 이 탭 sessionStorage에 넣고 /alpha?from=share로, takeShare가 한 번 읽는다', () => {
@@ -68,15 +89,41 @@ test('서버 폴백 페이지: 정리한 공유를 이 탭 sessionStorage에 넣
   assert.equal(takeShare(storage, now + 2000), null, 'read once');
 });
 
-test('서버 폴백 페이지: 글 속 </script>가 스크립트를 끊지 못하고, 폼을 못 읽으면 s= 로 간다', () => {
-  const page = shareFallbackPage(shareStashValue({ text: '</script><script>alert(1)</script>' }));
+test('서버 폴백 페이지: 글 속 </script>가 스크립트를 끊지 못하고 글자 그대로 돌아오며, 폼을 못 읽으면 s= 로 간다', () => {
+  const now = Date.parse('2026-12-10T03:00:00Z');
+  const nasty = '</script><script>alert(1)</script>\n<!-- 주석 -->\n</SCRIPT >\n"따옴표" & \\ 역슬래시\u2028줄\u2029단락 ${x}';
+  const page = shareFallbackPage(shareStashValue({ title: '</script>제목', text: nasty }, now));
   assert.equal(page.split('</script>').length, 2, 'only the page own closing tag');
-  const failed = shareFallbackPage(shareStashValue(null));
-  const script = failed.slice(failed.indexOf('<script>') + 8, failed.indexOf('</script>'));
+  assert.equal(page.toLowerCase().split('</script').length, 2, 'no other closing tag in any case');
+  assert.doesNotMatch(page, /<!--|\u2028|\u2029/);
+  const script = page.slice(page.indexOf('<script>') + 8, page.indexOf('</script>'));
+  const storage = memory();
   let went = '';
-  new Function('sessionStorage', 'location', script)(null, { replace: (u: string) => { went = u; } });
-  assert.equal(went, SHARE_FAILED);
+  new Function('sessionStorage', 'location', script)(storage, { replace: (u: string) => { went = u; } });
+  assert.equal(went, SHARE_ARRIVAL);
+  assert.deepEqual(takeShare(storage, now + 1000), { title: '</script>제목', text: nasty, url: null }, 'the words come back as they were');
+
+  const failed = shareFallbackPage(shareStashValue(null));
+  const failScript = failed.slice(failed.indexOf('<script>') + 8, failed.indexOf('</script>'));
+  let failWent = '';
+  new Function('sessionStorage', 'location', failScript)(null, { replace: (u: string) => { failWent = u; } });
+  assert.equal(failWent, SHARE_FAILED);
   assert.ok(!failed.includes('sessionStorage'));
+});
+
+test('세 칸이 모두 빈 공유: 빈 시트 대신 실패 주소로 (폴백), 받는 쪽도 실패로 본다', () => {
+  for (const form of [{}, { title: '', text: '', url: '' }, { title: '  ', text: '\n \n', url: '  ' }, { url: 'javascript:alert(1)' }]) {
+    assert.equal(shareStashValue(form), null, JSON.stringify(form));
+    const page = shareFallbackPage(shareStashValue(form));
+    const script = page.slice(page.indexOf('<script>') + 8, page.indexOf('</script>'));
+    let went = '';
+    new Function('sessionStorage', 'location', script)(null, { replace: (u: string) => { went = u; } });
+    assert.equal(went, SHARE_FAILED);
+  }
+  assert.equal(isEmptyShare({ title: '', text: '', url: null }), true);
+  assert.equal(isEmptyShare({ title: '', text: '', url: 'https://a.example/' }), false, 'a link alone is a share');
+  assert.equal(isEmptyShare({ title: '제목', text: '', url: null }), false);
+  assert.match(read('../../../../components/flow/task-unit/share/share-inbox.ts'), /payload && !isEmptyShare\(payload\) \? \{ ok: true, payload \} : \{ ok: false \}/);
 });
 
 test('alpha-routes: from=share 세 모양만 새 화면으로, 다른 키나 이상한 s는 예전 경로', () => {

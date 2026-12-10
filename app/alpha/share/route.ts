@@ -1,4 +1,4 @@
-import { readShareForm, SHARE_FALLBACK_HEADERS, shareFallbackPage, shareStashValue } from '@/lib/flow/integrated-poc/share-target/fallback';
+import { readShareForm, shareFallbackHeaders, shareFallbackPage, shareStashValue } from '@/lib/flow/integrated-poc/share-target/fallback';
 import { SHARE_TARGET_ON } from '@/lib/flow/integrated-poc/share-target/switch';
 
 // 공유 입구 서버 폴백: the shared words are read, tidied and handed back to this tab only. Never stored, never logged.
@@ -10,7 +10,8 @@ const notFound = () => new Response('Not Found', { status: 404,
 export async function POST(request: Request): Promise<Response> {
   if (!SHARE_TARGET_ON) return notFound();
   const form = await readShareForm(request);
-  return new Response(shareFallbackPage(shareStashValue(form)), { status: 200, headers: SHARE_FALLBACK_HEADERS });
+  const stash = shareStashValue(form);
+  return new Response(shareFallbackPage(stash), { status: 200, headers: shareFallbackHeaders(stash) });
 }
 
 export function GET(): Response {

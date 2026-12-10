@@ -159,3 +159,44 @@ test('tapping with FlowMe open: the window is asked to go there itself (its answ
   await quiet.fire('notificationclick', { notification: { close: () => {}, data: { url: timedUrl } } });
   assert.deepEqual([quiet.navigated, quiet.opened.length, asked], [[], 1, ['second']], 'the second window answered and went there itself');
 });
+
+// 공유 입구: the worker keeps a share in IndexedDB and redirects to /alpha?from=share&s=<id>; a share with nothing in it
+// (title, text and url all empty) is not kept and goes to s= — the app then shows '공유를 받지 못했어요'.
+test('share POST: words are kept and named in the address; an all-empty share keeps nothing and goes to s=', async () => {
+  const puts: { id: string; record: Record<string, unknown> }[] = [];
+  let opens = 0;
+  const indexedDB = {
+    open: () => {
+      opens++;
+      const req: Record<string, unknown> = {};
+      const store = { put: (record: Record<string, unknown>, id: string) => { puts.push({ id, record }); queueMicrotask(() => (tx.oncomplete as () => void)()); } };
+      const tx: Record<string, unknown> = { objectStore: () => store };
+      const db = { objectStoreNames: { contains: () => true }, transaction: () => tx, close: () => undefined };
+      queueMicrotask(() => { req.result = db; (req.onsuccess as () => void)(); });
+      return req;
+    },
+  };
+  const Response = { redirect: (url: string, status: number) => ({ url, status }) };
+  const w = worker({ indexedDB, Response, setTimeout, clearTimeout, queueMicrotask });
+  const post = async (fields: Record<string, string>) => {
+    let answer: Promise<{ url: string; status: number }> | null = null;
+    w.listeners.get('fetch')!({
+      request: { method: 'POST', url: 'https://alpha.example/alpha/share', formData: async () => ({ get: (k: string) => fields[k] ?? null }) },
+      respondWith: (p: Promise<{ url: string; status: number }>) => { answer = p; },
+    });
+    assert.ok(answer, 'the share POST is answered');
+    return answer!;
+  };
+  const kept = await post({ title: '장보기', text: '우유\n계란', url: '' });
+  assert.equal(kept.status, 303);
+  assert.match(kept.url, /^\/alpha\?from=share&s=[A-Za-z0-9-]+$/);
+  assert.equal(puts.length, 1);
+  assert.equal(kept.url, '/alpha?from=share&s=' + puts[0].id);
+  assert.equal(puts[0].record.text, '우유\n계란');
+  for (const fields of [{}, { title: '', text: '', url: '' }, { title: '  ', text: '\n \n', url: ' ' }, { url: 'javascript:alert(1)' }]) {
+    const empty = await post(fields);
+    assert.deepEqual({ ...empty }, { url: '/alpha?from=share&s=', status: 303 }, JSON.stringify(fields));
+  }
+  assert.equal(opens, 1, 'an empty share never opens the store');
+  assert.equal(puts.length, 1);
+});

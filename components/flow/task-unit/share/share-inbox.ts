@@ -1,6 +1,6 @@
 import { shareArrival } from '../../../../lib/flow/task-unit/alpha-routes';
 import {
-  consumeShareInbox, SHARE_INBOX_DB, SHARE_INBOX_STORE, takeShare, type SharePayload,
+  consumeShareInbox, isEmptyShare, SHARE_INBOX_DB, SHARE_INBOX_STORE, takeShare, type SharePayload,
 } from '../../../../lib/flow/integrated-poc/share-target/share-payload';
 import { PUSH_SCOPE } from '../settings/push-client';
 import { PUSH_WORKER } from '../settings/push-switch';
@@ -66,7 +66,7 @@ export async function takeShareArrival(href: string = location.href, now: number
   } else if (arrival.id) {
     payload = await readInbox(arrival.id, now);
   }
-  return payload ? { ok: true, payload } : { ok: false };
+  return payload && !isEmptyShare(payload) ? { ok: true, payload } : { ok: false };
 }
 
 /**

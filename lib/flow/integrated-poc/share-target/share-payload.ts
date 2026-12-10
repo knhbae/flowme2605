@@ -139,6 +139,11 @@ export function parseSharePayload(form: ShareFormInput | null | undefined): Shar
   }
 }
 
+/** Nothing arrived: no title, no words, no link. Opens '공유를 받지 못했어요', never an empty sheet. */
+export function isEmptyShare(payload: SharePayload): boolean {
+  return !payload.title.trim() && !payload.text.trim() && !payload.url;
+}
+
 export function stashShare(payload: SharePayload, storage: ShareStashStorage, now: number = Date.now()): void {
   try {
     const validated = validateSharePayload(payload);

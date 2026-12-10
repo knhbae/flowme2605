@@ -188,8 +188,12 @@ self.addEventListener('fetch', event => {
       const fd = await event.request.formData();
       const get = k => { const v = fd.get(k); return typeof v === 'string' ? v : ''; };
       const id = newShareId();
-      const saved = await saveShareInbox(id, { ...normalizeShare(get('title'), get('text'), get('url')), savedAt: Date.now() });
-      if (saved) savedId = id;
+      const share = normalizeShare(get('title'), get('text'), get('url'));
+      // Nothing arrived (all three empty): keep nothing, the app shows '공유를 받지 못했어요'.
+      if (share.title || share.text || share.url) {
+        const saved = await saveShareInbox(id, { ...share, savedAt: Date.now() });
+        if (saved) savedId = id;
+      }
     } catch { /* keep redirect even if body or storage fails */ }
     return Response.redirect('/alpha?from=share&s=' + encodeURIComponent(savedId), 303);
   })());
