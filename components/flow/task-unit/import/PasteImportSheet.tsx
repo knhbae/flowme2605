@@ -31,6 +31,7 @@ import {
   type PreviewLine,
 } from './preview-model';
 import { ImportIcon } from './ImportIcons';
+import { BaseDayTag } from '../line/BaseDayTag';
 import { ImportSheetShell } from './ImportSheetShell';
 import { ExtraLinesSheet } from './ExtraLinesSheet';
 import { DropMilestoneSheet, LimitWarningBanner, SplitTwoSheet } from './LimitResolveSheet';
@@ -222,7 +223,7 @@ export function PasteImportSheet({
   return (
     <ImportSheetShell
       title={`${model.rawLineCount}줄을 붙였어요`}
-      sub={isFlowShape ? 'Flow 모양이라 이정표와 묶음으로 읽었어요.' : undefined}
+      sub={isFlowShape ? 'Flow 모양이라 기준 날과 묶음으로 읽었어요.' : undefined}
       close={close}
       tall
       presentation={presentation}
@@ -278,13 +279,13 @@ export function PasteImportSheet({
         <>
           {model.milestones.length > 0 && (
             <>
-              <div className="tuImp14-lab">이정표 {model.milestones.length}</div>
+              <div className="tuImp14-lab">기준 날 {model.milestones.length}</div>
               <div className="tuImp14-box" data-imp14-milestones="">
                 {model.milestones.map((ms) => {
                   const open = editingMs === ms.key;
                   return (
                     <div key={ms.key} className="tuImp14-ims" data-imp14-milestone={ms.key}>
-                      <ImportIcon name="flag" />
+                      <BaseDayTag />
                       <span className="tuImp14-ims-n">{ms.label}</span>
                       {open ? (
                         <input

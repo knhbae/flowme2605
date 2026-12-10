@@ -222,7 +222,7 @@ export function UndatedView({
         <button
           type="button"
           className={u.ck + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
-          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '이정표' : '끝냄'}
+          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '기준 날' : '끝냄'}
           aria-pressed="false"
           disabled={store.readOnly || flag}
           onClick={() => void finishTask(task)}

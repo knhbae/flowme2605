@@ -14,6 +14,7 @@ import {
   type ImportPreviewModel,
 } from './preview-model';
 import { ImportIcon } from './ImportIcons';
+import { BaseDayTag } from '../line/BaseDayTag';
 import { ImportSheetShell } from './ImportSheetShell';
 
 export function LimitWarningBanner({
@@ -28,9 +29,9 @@ export function LimitWarningBanner({
   if (model.limit.blocking === 'milestones') {
     return (
       <div className="tuImp14-warn" role="alert" data-imp14-limit-warn="milestones">
-        <b>이정표가 {model.limit.milestoneCount}개예요</b>
+        <b>기준 날이 {model.limit.milestoneCount}개예요</b>
         <p>
-          한 폴더에 이정표는 {IMPORT_LIMITS.MAX_MILESTONES}개까지예요. 하나를 빼거나 둘로 나눠야 넣을 수 있어요.
+          한 폴더에 기준 날은 {IMPORT_LIMITS.MAX_MILESTONES}개까지예요. 하나를 빼거나 둘로 나눠야 넣을 수 있어요.
         </p>
         <div className="tuImp14-bt2">
           <button
@@ -114,8 +115,8 @@ export function DropMilestoneSheet({
 
   return (
     <ImportSheetShell
-      title="뺄 이정표 고르기"
-      sub={`한 폴더에 이정표는 ${IMPORT_LIMITS.MAX_MILESTONES}개까지예요.`}
+      title="뺄 기준 날 고르기"
+      sub={`한 폴더에 기준 날은 ${IMPORT_LIMITS.MAX_MILESTONES}개까지예요.`}
       close={close}
       presentation={presentation}
       sheetKind="import-drop-milestone"
@@ -138,7 +139,7 @@ export function DropMilestoneSheet({
         </>
       }
     >
-      <div className="tuImp14-rdos" role="radiogroup" aria-label="뺄 이정표">
+      <div className="tuImp14-rdos" role="radiogroup" aria-label="뺄 기준 날">
         {model.milestones.map((ms) => {
           const active = chosen?.key === ms.key;
           return (
@@ -190,7 +191,7 @@ export function SplitTwoSheet({
   const totalCount = plan.folders[0].lineCount + plan.folders[1].lineCount;
   const sub =
     plan.reason === 'milestones'
-      ? `이정표 ${IMPORT_LIMITS.MAX_MILESTONES}개마다 한 폴더예요.`
+      ? `기준 날 ${IMPORT_LIMITS.MAX_MILESTONES}개마다 한 폴더예요.`
       : `${IMPORT_LIMITS.MAX_LINES}줄이 넘지 않게 묶음 사이에서 나눴어요.`;
   const buttonLabel =
     plan.reason === 'milestones'
@@ -223,7 +224,7 @@ export function SplitTwoSheet({
           <div className="tuImp14-box">
             {card.milestones.map((ms) => (
               <div key={ms.key} className="tuImp14-ims">
-                <ImportIcon name="flag" />
+                <BaseDayTag />
                 <span className="tuImp14-ims-n">{ms.label}</span>
                 <span className={'tuImp14-fld' + (ms.date ? '' : ' tuImp14-fld-off')}>
                   {ms.date ? formatShortDateKo(ms.date) : '나중에 정하기'}

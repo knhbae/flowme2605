@@ -3,7 +3,11 @@ import { PreviewContext } from '../today/preview-context';
 import { SheetHead, useSheetClose } from '../today/SheetShell';
 import { phoneScreen } from '../phone';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
-import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
+import { newFolderId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { baseDayPutOps } from '../../../../lib/flow/task-unit/compute/base-snap';
+import { baseDayWrite } from '../../../../lib/flow/task-unit/model/event-read';
+import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
@@ -15,6 +19,9 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
   const [name,setName]=useState(folder?.title??''), [color,setColor]=useState(folder?.color??'indigo'), [icon,setIcon]=useState(folder?.icon??'folder');
   const [end,setEnd]=useState(folder?.end_date??''), [pinned,setPinned]=useState(folder?.pinned??false);
   const [failed,setFailed]=useState(false), [saving,setSaving]=useState(false);
+  // 끝이 있는 폴더 §1: a new folder asks once for its important day (없어도 돼요). With a day it is made with a 기준 날 in the
+  // same command; without one it is an 영역 폴더. Asked only here (not on 폴더로 만들기, 붙여 넣기, or a received Flow).
+  const [baseDate,setBaseDate]=useState(''), [baseName,setBaseName]=useState('');
   const composing=useRef(false);
   // Parts rules v1.3 (2-1): the shared head and swipe down in the preview (Esc is handled on the form, with the IME guard).
   const preview=useContext(PreviewContext),box=useRef<HTMLFormElement>(null);
@@ -37,7 +44,13 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
         const last=store.getFolders().filter(row=>!row.deleted_at).reduce<string|null>((max,row)=>max===null || row.sort_key>max?row.sort_key:max,null);
         const key=keyBetween(last,null,store.deviceId.slice(-2));
         if (!key) throw Error('folder-order');
-        await store.putFolder(id,title,key,properties);
+        if (isTuDate(baseDate)) {
+          const at=Date.now(), head=()=>({opId:newOpId(),at});
+          const dayName=baseName.normalize('NFC').trim().replace(/\s+/g,' ').slice(0,200)||title+' 기준 날';
+          const taskKey=keyBetween(null,null,store.deviceId.slice(-2))!;
+          await store.commitOps([{...head(),id,kind:'folder.put',row:{...properties,title,sort_key:key}} as TuOp,
+            ...baseDayPutOps(newTaskId(),id,dayName,baseDate,taskKey,head,baseDayWrite())]);
+        } else await store.putFolder(id,title,key,properties);
       }
       close(); open(id);
     } catch { setFailed(true); setSaving(false); }
@@ -60,7 +73,15 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
       <button key={key} type="button" aria-label={label} aria-pressed={color===key} onClick={()=>setColor(key)}><i style={{backgroundColor:tint}}/></button>)}</fieldset>
     <fieldset className={styles.swatches}><legend>아이콘</legend>{folderIcons.map(({key,name})=>
       <button type="button" key={key} aria-label={name} aria-pressed={icon===key} onClick={()=>setIcon(key)}><FolderIcon icon={key} color={color}/></button>)}</fieldset>
-    <label className={styles.field}>{folder?.source?'기준일':'끝나는 날'}<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label>
+    {folder?<label className={styles.field}>{folder.source?'기준일':'끝나는 날'}<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label>
+      :<div data-folder-form-base="">
+        <label className={styles.field}>중요한 날이 있나요? (없어도 돼요)<input type="date" value={baseDate} aria-label="중요한 날" data-folder-form-base-date=""
+          onChange={e=>setBaseDate(e.target.value)}/></label>
+        {isTuDate(baseDate)&&<label className={styles.field}>그날 이름<input maxLength={200} value={baseName} placeholder={'예: 이삿날, 시험 날'} data-folder-form-base-name=""
+          onCompositionStart={()=>{ composing.current = true; }}
+          onCompositionEnd={e=>{ composing.current = false; setBaseName(e.currentTarget.value); }}
+          onChange={e=>setBaseName(e.target.value)}/></label>}
+      </div>}
     <label className={styles.field}><span><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 폴더 고정</span></label>
     {failed && <p role="alert">폴더를 저장하지 못했습니다.</p>}
     <button type="submit" disabled={!title || !!duplicate || saving || store.readOnly}

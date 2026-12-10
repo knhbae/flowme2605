@@ -536,7 +536,7 @@ export function DueSoonPastRows({
             <button
               type="button"
               className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
-              aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '이정표' : '끝냄'}
+              aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '기준 날' : '끝냄'}
               aria-pressed="false"
               data-milestone-mark={checkless(t) ? '' : undefined}
               disabled={store.readOnly || checkless(t)}
@@ -628,7 +628,7 @@ export function DueWaitingFold({
               <button
                 type="button"
                 className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
-                aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '이정표' : '끝냄'}
+                aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '기준 날' : '끝냄'}
                 aria-pressed="false"
                 data-milestone-mark={checkless(t) ? '' : undefined}
                 disabled={store.readOnly || checkless(t)}

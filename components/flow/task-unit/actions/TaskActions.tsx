@@ -215,6 +215,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   /**
    * 끝이 있는 폴더 v1.2 (A′): one task given a day by picking it (the 언제 창, 달력, 옮기기 — not a drag) in a folder holding a
    * 기준 날 is set to the nearest 기준 날 on or after that day, in the same command (compute/base-snap, loaded only then).
+   * A received v1.4 folder snaps the same way (flows.move answers false for it). A folder received before v1.4 (server
+   * anchor, import.move) keeps flows.move first and does not snap: its dates follow the server's 기준일 rule, which v1.2
+   * does not change (memo, FOLDER-FINITE-v1 v1.2 follow-up).
    */
   function deliver(t:Transfer,d:Destination){
     const row=t.ids.length===1?store.getTask(t.ids[0]):undefined, day=d.when?.do_unit==='day'?d.when.do_date:null;

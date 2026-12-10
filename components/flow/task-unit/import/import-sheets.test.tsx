@@ -70,7 +70,7 @@ test('M3 ① FlowImportSheet renders milestones, past fold note, 나중에 정�
 
   for (const expected of [
     "'이사' 가져오기",
-    '이정표 2',
+    '기준 날 2',
     '이삿날',
     '12/24 목',
     '지난 날짜 2개 · 오늘로 넣어요',
@@ -82,7 +82,7 @@ test('M3 ① FlowImportSheet renders milestones, past fold note, 나중에 정�
     '빼고 넣기',
     '잔금일',
     '나중에 정하기',
-    '이어진 일 6개는 날짜를 기다려요',
+    '따라오는 할 일 6개는 날짜를 기다려요',
     '날짜가 박힌 일 2',
     '5/31 종합소득세',
     '2027',
@@ -247,7 +247,7 @@ test('M3 ⑧ & v1.4 C ⑦·⑧·⑨·⑩ Limit sheets render warning, drop-miles
     React.createElement(PasteImportSheet, { model: fourMsModel, onChange: noop, onSubmit: noop, close: noop }),
   );
   for (const expected of [
-    '이정표가 4개예요',
+    '기준 날이 4개예요',
     '하나 빼기',
     '둘로 나누기',
     "묶음이 9개예요. '기말 대비'는 머리줄로 넣어요.",
@@ -260,7 +260,7 @@ test('M3 ⑧ & v1.4 C ⑦·⑧·⑨·⑩ Limit sheets render warning, drop-miles
   const dropHtml = render(
     React.createElement(DropMilestoneSheet, { model: fourMsModel, onConfirmDrop: noop, close: noop }),
   );
-  for (const expected of ['뺄 이정표 고르기', '기대는 줄 7', '지금 센 날짜로 박아 넣어요']) {
+  for (const expected of ['뺄 기준 날 고르기', '기대는 줄 7', '지금 센 날짜로 박아 넣어요']) {
     assert.ok(dropHtml.includes(expected), `expected "${expected}" in DropMilestoneSheet`);
   }
 

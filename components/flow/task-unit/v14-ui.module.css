@@ -93,6 +93,12 @@
   background: var(--v4-field, #f4f1fb); color: var(--v4-ink); font: inherit; text-align: start; cursor: pointer; }
 .fheadBaseTx { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; font-size: .9375rem; line-height: 1.25rem; }
 .fheadBaseTx small { font-size: .8125rem; color: var(--v4-ink2); }
+/* §4 끝 장면 after the card: "다 끝냈어요 · 날짜" and two plain buttons; §5 영역 폴더: the next task. */
+.fheadDone { margin-top: 6px; padding: 8px; border-radius: 10px; background: var(--v4-field, #f4f1fb); }
+.fheadDone .fheadBaseTx { margin: 0; }
+.fheadBtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.fheadNext { margin: 6px 0 0; font-size: .875rem; line-height: 1.25rem; color: var(--v4-ink2); overflow-wrap: anywhere; }
+.fheadNext b { color: var(--v4-ink); font-weight: 600; }
 .fheadMemo { margin: 6px 0 0; font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .segw { padding: 8px 16px 4px; }

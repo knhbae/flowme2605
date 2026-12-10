@@ -425,7 +425,7 @@ export function InlineCheckResolver({
       {open && check.code === 'no-base' && (
         <div className="tuImp14-simin" data-imp14-inline-panel="no-base">
           <div>
-            <b>기준을 못 찾았어요.</b> 이 폴더에는 이정표가 없어서{' '}
+            <b>기준을 못 찾았어요.</b> 이 폴더에는 기준 날이 없어서{' '}
             {check.rawExpr ? `'${check.rawExpr}'을 ` : ''}어느 날에서 셀지 몰라요.
           </div>
           <div className="tuImp14-simin-bt">

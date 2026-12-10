@@ -35,6 +35,7 @@ import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/f
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { snack } from '../today/preview-context';
 import { V14Icon } from '../v14-icons';
+import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
@@ -88,7 +89,7 @@ const VALUE_KIND_LABEL: Record<FlowSendValueKind, string> = {
 };
 
 const ISSUE_NOTICE: Partial<Record<FlowSendIssueWhy, string>> = {
-  'milestone-limit': '이정표가 4개 이상이라 4번째부터는 보통 할 일로 나가요.',
+  'milestone-limit': '기준 날이 4개 이상이라 4번째부터는 보통 할 일로 나가요.',
   'section-limit': '묶음이 9개 이상이라 9번째부터는 묶음 없이 나가요.',
   'step-limit': '할 일과 하위 할 일이 500개를 넘어 줄을 꺼야 보낼 수 있어요.',
   'text-too-long': '계획 글이 20,000자를 넘어 일부 줄이나 메모를 꺼야 보낼 수 있어요.',
@@ -215,7 +216,7 @@ function ReceiverPreview({
       <div className={s.pvHead}>
         <p className={s.pvTitle}>{draft.title}</p>
         <p className={s.pvMeta}>
-          {anchors.length > 0 ? `이정표 ${anchors.length} · ` : ''}
+          {anchors.length > 0 ? `기준 날 ${anchors.length} · ` : ''}
           {sections.length > 0 ? `묶음 ${sections.length} · ` : ''}
           {unit} <b>{draft.steps.length}개</b>
         </p>
@@ -232,7 +233,7 @@ function ReceiverPreview({
             return (
               <div key={a.key} className={s.pvMsRow}>
                 <span className={s.pvMsName}>
-                  <V14Icon name="flag" size={16} />
+                  <BaseDayTag size={16} />
                   {a.label}
                 </span>
                 <span className={s.pvMsHint}>{hint}</span>
@@ -882,7 +883,7 @@ function FolderSendSheet({
 
   // Sub-sheet 1: 박힌 날짜 → 이정표에 잇기
   if (subSheet === 'link') {
-    const defaultAnchorLabel = result.anchors[0]?.label ?? '이정표';
+    const defaultAnchorLabel = result.anchors[0]?.label ?? '기준 날';
     return (
       <div className={s.scrim} data-v4-scrim="" onClick={() => setSubSheet('none')}>
         <SheetSection
@@ -890,21 +891,21 @@ function FolderSendSheet({
           className={s.subSheet}
           role="dialog"
           aria-modal="true"
-          aria-label="박힌 날짜 이정표에 잇기"
+          aria-label="고정한 날짜 기준 날에 잇기"
           data-flow-send-link-sheet=""
           data-v4-sheet="flow-send-link"
           onClick={e => e.stopPropagation()}
         >
-          <SheetHead title={`박힌 날짜 ${linkableRows.length}개`} close={() => setSubSheet('none')} />
-          <p className={s.sub}>이정표에 이으면 받는 사람의 이정표에 맞춰 날짜가 정해져요.</p>
+          <SheetHead title={`고정한 날짜 ${linkableRows.length}개`} close={() => setSubSheet('none')} />
+          <p className={s.sub}>기준 날에 이으면 받는 사람의 기준 날에 맞춰 날짜가 정해져요.</p>
           <div className={s.sbody}>
             {nearFixedRows.length > 0 && (
               <div className={s.pinwarn} style={{ marginTop: 0, marginBottom: 10 }}>
                 <div className={s.pinwarnTop}>
                   <SendSvg kind="alert" />
                   <span>
-                    이정표 앞뒤 30일 안의 날짜예요
-                    <small>그대로 보내면 실제 시기가 드러날 수 있어 이정표에 잇기를 추천해요.</small>
+                    기준 날 앞뒤 30일 안의 날짜예요
+                    <small>그대로 보내면 실제 시기가 드러날 수 있어 기준 날에 잇기를 추천해요.</small>
                   </span>
                 </div>
               </div>
@@ -1016,8 +1017,8 @@ function FolderSendSheet({
           >
             <p className={s.folderName}>{result.draft.title}</p>
             <p className={s.folderMeta}>
-              {result.shape === 'milestones' && `이정표 ${result.counts.anchors} · `}
-              {result.shape === 'dates' && '이정표 없는 내 폴더 · '}
+              {result.shape === 'milestones' && `기준 날 ${result.counts.anchors} · `}
+              {result.shape === 'dates' && '기준 날 없는 내 폴더 · '}
               {result.shape === 'undated' && '날짜 없는 폴더 · '}
               {result.counts.sections > 0 && `묶음 ${result.counts.sections} · `}
               보낼 할 일 <b data-flow-send-total="">{result.counts.steps}개</b>
@@ -1229,8 +1230,8 @@ function FolderSendSheet({
                       <div className={s.dln}>
                         <V14Icon name="link" size={18} />
                         <span className={s.dlnTx}>
-                          이어진 일 {result.counts.linked}개는 D-N으로 나가요
-                          <small>받는 사람의 이정표에서 세요</small>
+                          따라오는 할 일 {result.counts.linked}개는 D-N으로 나가요
+                          <small>받는 사람의 기준 날에서 세요</small>
                         </span>
                       </div>
                     )}
@@ -1238,7 +1239,7 @@ function FolderSendSheet({
                       <div className={s.dln}>
                         <V14Icon name="cal" size={18} />
                         <span className={s.dlnTx}>
-                          박힌 날짜 {result.counts.fixed}개
+                          고정한 날짜 {result.counts.fixed}개
                           {fixedPreviewSummary && <small>{fixedPreviewSummary}</small>}
                         </span>
                         {linkableRows.length > 0 && result.counts.near === 0 && (
@@ -1248,7 +1249,7 @@ function FolderSendSheet({
                             data-flow-send-open-link=""
                             onClick={() => setSubSheet('link')}
                           >
-                            이정표에 잇기
+                            기준 날에 잇기
                           </button>
                         )}
                       </div>
@@ -1257,7 +1258,7 @@ function FolderSendSheet({
                       <div className={s.dln}>
                         <V14Icon name="link" size={18} />
                         <span className={s.dlnTx}>
-                          박힌 날짜 {linkedFixedCount}개를 이정표에 이었어요
+                          고정한 날짜 {linkedFixedCount}개를 기준 날에 이었어요
                           <small>내 폴더 날짜는 그대로예요</small>
                         </span>
                         <button
@@ -1286,7 +1287,7 @@ function FolderSendSheet({
                       <div className={s.pinwarnTop}>
                         <SendSvg kind="alert" />
                         <span>
-                          박힌 날짜 {result.counts.near}개가 이정표 앞뒤 30일 안에 있어요
+                          고정한 날짜 {result.counts.near}개가 기준 날 앞뒤 30일 안에 있어요
                           <small>
                             {nearFixedRows.map(r => r.whenText).join(' · ')}가 그대로 나가면 실제 시기가 드러날 수 있어요.
                           </small>
@@ -1298,7 +1299,7 @@ function FolderSendSheet({
                         data-flow-send-open-link=""
                         onClick={() => setSubSheet('link')}
                       >
-                        이정표에 잇기
+                        기준 날에 잇기
                       </button>
                     </div>
                   )}

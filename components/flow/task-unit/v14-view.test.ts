@@ -596,7 +596,7 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
   );
   assert.ok(hasShell(delSheet) && noCloseText(delSheet));
   assert.match(delSheet, /날짜만 빼기/);
-  assert.match(delSheet, /이어진 일 14개는 지금 날짜로 남아요/);
+  assert.match(delSheet, /따라오는 할 일 14개는 지금 날짜로 남아요/);
 
   const removeSheet = renderToStaticMarkup(
     React.createElement(SectionRemoveSheet, {
@@ -671,7 +671,7 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
   );
   assert.match(folderHtml, /날짜별/);
   assert.match(folderHtml, /묶음별/);
-  assert.match(folderHtml, /이어진 일/);
+  assert.match(folderHtml, /따라오는 할 일/);
   assert.match(folderHtml, /기말고사 2주 전/);
 
   // Today V14 parts SSR

@@ -2,12 +2,14 @@
 // v1.4 Folder Screen v2 (M1), Change Toast & Detail Sheet (M2), Section Removal Modal (e6 / adds C ⑥),
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkless, eventEnd, isEventRow, isHeading, rowMark, rowShow } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventCalendar, eventSlotClass, BaseDayIcon, baseSlotClass } from '../line/EventMark';
+import { BaseDayTag } from '../line/BaseDayTag';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { aheadWords, finishedHead, finishWords, FINISH_SEEN_KEY, folderFinish, folderOneTime, nextTask } from '../../../../lib/flow/task-unit/compute/folder-finish';
 import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps } from '../../../../lib/flow/task-unit/compute/base-day-move';
 import { baseDayPutOps, baseHead, folderBaseDays, MAX_BASE_DAYS } from '../../../../lib/flow/task-unit/compute/base-snap';
 import { baseDayWrite } from '../../../../lib/flow/task-unit/model/event-read';
@@ -84,6 +86,8 @@ import { FolderFootprintBox } from '../reward/FolderFootprint';
 
 // Flow 보내기 F2 (G-02): load the send sheet and folder-to-flow only when opened, never on the first load.
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
+// 끝이 있는 폴더 §4 [다시 하기]: this folder sent to myself and taken again (the '이 Flow로 새 폴더 만들기' sheet).
+const LazyFolderAgain = lazy(() => import('./FolderAgain'));
 // 날짜 미정 일정 보관: the rows of repeats waiting for their 기준 날, loaded only for a folder holding one.
 const LazySeriesRows = lazy(() => import('./SeriesRows'));
 
@@ -308,9 +312,9 @@ export function SectionRemoveSheet({
           )}
           {plan.bundleMilestone && (
             <div className={s.cfl + (userTasks.length === 0 ? ' ' + s.cflNb : '')}>
-              <V14Icon name="flag" />
+              <BaseDayTag />
               <span className={s.cflTx}>
-                이정표 &apos;{plan.bundleMilestone.title}&apos;
+                기준 날 &apos;{plan.bundleMilestone.title}&apos;
                 {plan.bundleMilestoneDate ? `(${formatV14ShortDay(plan.bundleMilestoneDate)})` : ''}도 같이 빠져요
                 <small>{formatDependentPinNote(plan.outsideDependents)}</small>
               </span>
@@ -407,12 +411,12 @@ export function MilestoneDeleteSheet({
         className={s.sheet + ' ' + s.sheetHasFoot}
         role="dialog"
         aria-modal="true"
-        aria-label={`'${milestone.title}' 이정표 지우기`}
+        aria-label={`'${milestone.title}' 기준 날 지우기`}
         data-v14-ms-delete=""
         data-v4-sheet=""
         onClick={e => e.stopPropagation()}
       >
-        <SheetHead title={`'${milestone.title}' 이정표를 지울까요?`} close={close} />
+        <SheetHead title={`'${milestone.title}' 기준 날을 지울까요?`} close={close} />
         <div className={s.sbody}>
           {seriesCount > 0 && (
             <div className={s.cfl} data-v14-ms-delete-series={seriesCount}>
@@ -427,8 +431,8 @@ export function MilestoneDeleteSheet({
             <V14Icon name="link" />
             <span className={s.cflTx}>
               {hadDate
-                ? `이정표를 지우면 이어진 일 ${linkedCount}개는 지금 날짜로 남아요`
-                : `이정표를 지우면 이어진 일 ${linkedCount}개는 날짜 없이 '확인'이 붙어 남아요`}
+                ? `기준 날을 지우면 따라오는 할 일 ${linkedCount}개는 지금 날짜로 남아요`
+                : `기준 날을 지우면 따라오는 할 일 ${linkedCount}개는 날짜 없이 '확인'이 붙어 남아요`}
               <small>
                 그 뒤로는 {milestone.title}
                 {eulReul(milestone.title)} 따라 움직이지 않아요
@@ -439,10 +443,10 @@ export function MilestoneDeleteSheet({
             <V14Icon name="cal" />
             <span className={s.cflTx}>
               날짜를 아직 모른다면 날짜만 빼 두세요
-              <small>이정표는 남고, 이어진 일 {linkedCount}개는 날짜가 정해질 때까지 기다려요</small>
+              <small>기준 날은 남고, 따라오는 할 일 {linkedCount}개는 날짜가 정해질 때까지 기다려요</small>
             </span>
           </div>
-          <p className={s.note}>지운 이정표는 휴지통에 있어요.</p>
+          <p className={s.note}>지운 기준 날은 휴지통에 있어요.</p>
         </div>
         <div className={s.sfoot}>
           <div className={s.bt2}>
@@ -655,7 +659,7 @@ export function ChangeViewSheet({
                     <div key={t.id} className={s.ln + ' ' + s.lnTwo}>
                       <span className={s.lnName}>
                         {t.title}
-                        <small>날짜 박힘{t.do_date ? ` · ${formatV14Day(t.do_date)}` : ''}</small>
+                        <small>날짜 고정{t.do_date ? ` · ${formatV14Day(t.do_date)}` : ''}</small>
                       </span>
                       {plan.newDate && (
                         <button
@@ -978,11 +982,35 @@ export function FolderV2Detail({
   const baseDays = useMemo(() => folderBaseDays(tasks, folder.id), [tasks, folder.id]);
   const head = useMemo(() => baseHead(baseDays, today), [baseDays, today]);
   // 남은 할 일: the open one-time tasks, 하위 할 일 too (12/9 s1); repeats, 일정 and 기준 날 are not counted (FOLDER §3).
-  const leftCount = useMemo(() => {
-    const top = new Set(folderTasks.map(t => t.id));
-    const counts = (t: TuTask) => t.status === 'open' && !t.repeat_from && !checkless(t) && !isEventRow(t);
-    return folderTasks.filter(counts).length + tasks.filter(t => !t.deleted_at && !!t.parent_id && top.has(t.parent_id) && counts(t)).length;
-  }, [folderTasks, tasks]);
+  const leftCount = useMemo(() => folderOneTime(tasks, folder.id).filter(t => t.status === 'open').length, [tasks, folder.id]);
+  // §4 끝 장면: a folder with a 기준 날 whose one-time tasks are all ended. The card shows once each time it becomes so, on
+  // this device (FINISH_SEEN_KEY, cleared while it is not finished); after it the head says "다 끝냈어요 · 날짜".
+  const finish = useMemo(
+    () => (baseDays.length ? folderFinish(tasks, folder.id, iso => { const d = new Date(iso); return Number.isNaN(+d) ? iso.slice(0, 10) : localToday(d); }) : null),
+    [baseDays.length, tasks, folder.id],
+  );
+  const finished = !!finish?.finished;
+  const [finishOpen, setFinishOpen] = useState(false);
+  useEffect(() => {
+    if (!finish) return;
+    const key = FINISH_SEEN_KEY(folder.id);
+    try {
+      if (!finished) { window.localStorage.removeItem(key); return; }
+      if (window.localStorage.getItem(key)) return;
+      window.localStorage.setItem(key, '1');
+    } catch { if (!finished) return; }
+    setFinishOpen(true);
+  }, [finish, finished, folder.id]);
+  // §5 영역 폴더: the head says the next task (no D-n line, no end card).
+  const next = useMemo(() => (baseDays.length ? null : nextTask(tasks, folder.id)), [baseDays.length, tasks, folder.id]);
+  const [againOpen, setAgainOpen] = useState(false);
+  const againInput = useMemo(() => ({ folder, tasks, repeats, imports: flows?.imports, sections: sectionDefs, series: folderSeries }),
+    [folder, tasks, repeats, flows?.imports, sectionDefs, folderSeries]);
+  const closeAgain = useCallback(() => setAgainOpen(false), []);
+  function startAgain() {
+    setFinishOpen(false);
+    setAgainOpen(true);
+  }
   const [addBase, setAddBase] = useState<{ title: string; date: string } | null>(null);
   const addBaseSeen = useRef(addBaseDaySignal);
   useEffect(() => {
@@ -1453,10 +1481,10 @@ export function FolderV2Detail({
             }}
           >
             <span>
-              이어진 일 <b>{ms.linkedCount}</b>
+              따라오는 할 일 <b>{ms.linkedCount}</b>
               {ms.pinnedCount > 0 && (
                 <>
-                  {' · '}날짜 박힘 <b>{ms.pinnedCount}</b>
+                  {' · '}날짜 고정 <b>{ms.pinnedCount}</b>
                 </>
               )}
               {ms.linkedCount === 0 && ms.pinnedCount === 0 && ms.doneCount > 0 && (
@@ -1635,7 +1663,15 @@ export function FolderV2Detail({
             )}
           </div>
         )}
-        {head && (
+        {finished && finish ? (
+          <div className={s.fheadDone} data-folder-finished="">
+            <p className={s.fheadBaseTx}><b>{finishedHead(finish)}</b><small>{finishWords(finish)}</small></p>
+            <div className={s.fheadBtns}>
+              <button type="button" className={s.btn + ' ' + s.btnS} disabled={store.readOnly} data-folder-again="" onClick={startAgain}>다시 하기</button>
+              <button type="button" className={s.btn + ' ' + s.btnS} data-folder-share="" onClick={() => setSendFlowOpen(true)}>계획 공유하기</button>
+            </div>
+          </div>
+        ) : head && (
           <button type="button" className={s.fheadBase} data-folder-base-head={head.kind}
             aria-label={head.label + ' · 남은 할 일 ' + leftCount + ' · 날짜 바꾸기'}
             onClick={() => { const m = milestones.find(x => x.milestone.id === head.id); if (m) openMilestoneDatePicker(m); }}>
@@ -1647,6 +1683,11 @@ export function FolderV2Detail({
             </span>
             <V14Icon name="go" size={16} />
           </button>
+        )}
+        {!head && (
+          <p className={s.fheadNext} data-folder-next-task={next ? next.id : ''}>
+            {next ? <>다음 할 일 · <b>{next.title}</b>{next.do_date ? ` · ${formatV14Day(next.do_date)}` : ''}</> : '다음 할 일이 없어요'}
+          </p>
         )}
         {typeof folder.ext.memo === 'string' && folder.ext.memo && (
           <p className={s.fheadMemo}>{folder.ext.memo}</p>
@@ -1952,9 +1993,9 @@ export function FolderV2Detail({
                   체크 원 없이 일정 달력과 '기준'
                 </span>
                 <span>
-                  <V14Icon name="link" size={12} /> 이정표에 이어진 일
+                  <V14Icon name="link" size={12} /> 기준 날을 따라오는 할 일
                 </span>
-                <span>꼬리표 없는 줄은 날짜 박힘</span>
+                <span>꼬리표 없는 줄은 날짜 고정</span>
               </div>
             )}
           </aside>
@@ -2062,7 +2103,7 @@ export function FolderV2Detail({
             />
             <div className={s.sbody}>
               <div className={s.lab}>
-                이어진 일 {activeLinkedMs.linkedCount}
+                따라오는 할 일 {activeLinkedMs.linkedCount}
                 <span>
                   {activeLinkedMs.milestone.title}
                   {iGa(activeLinkedMs.milestone.title)} 움직이면 같이 움직여요
@@ -2082,7 +2123,7 @@ export function FolderV2Detail({
               {activeLinkedMs.pinnedCount > 0 && (
                 <>
                   <div className={s.lab}>
-                    날짜 박힘 {activeLinkedMs.pinnedCount}
+                    날짜 고정 {activeLinkedMs.pinnedCount}
                     <span>
                       {activeLinkedMs.milestone.title}
                       {iGa(activeLinkedMs.milestone.title)} 움직여도 그대로예요
@@ -2226,8 +2267,8 @@ export function FolderV2Detail({
               >
                 <V14Icon name="view" />
                 <b>
-                  이어진 일 {activeMenuMs.linkedCount}
-                  {activeMenuMs.pinnedCount > 0 ? ` · 날짜 박힘 ${activeMenuMs.pinnedCount}` : ''} 보기
+                  따라오는 할 일 {activeMenuMs.linkedCount}
+                  {activeMenuMs.pinnedCount > 0 ? ` · 날짜 고정 ${activeMenuMs.pinnedCount}` : ''} 보기
                 </b>
               </button>
               <button
@@ -2255,8 +2296,8 @@ export function FolderV2Detail({
                 }}
               >
                 <V14Icon name="trash" />
-                <b>이정표 지우기</b>
-                <span>이어진 일은 지금 날짜로 남아요</span>
+                <b>기준 날 지우기</b>
+                <span>따라오는 할 일은 지금 날짜로 남아요</span>
               </button>
             </div>
           </SheetSection>
@@ -2271,11 +2312,11 @@ export function FolderV2Detail({
             className={s.sheet + ' ' + s.sheetHasFoot}
             role="dialog"
             aria-modal="true"
-            aria-label="이정표 이름 바꾸기"
+            aria-label="기준 날 이름 바꾸기"
             data-v4-sheet=""
             onClick={e => e.stopPropagation()}
           >
-            <SheetHead title="이정표 이름 바꾸기" close={() => setMsRenameId(null)} />
+            <SheetHead title="기준 날 이름 바꾸기" close={() => setMsRenameId(null)} />
             <div className={s.sbody}>
               <input
                 type="text"
@@ -2283,7 +2324,7 @@ export function FolderV2Detail({
                 value={renameText}
                 data-back-original={store.getTask(msRenameId)?.title ?? ''}
                 onChange={e => setRenameText(e.target.value)}
-                aria-label="이정표 이름"
+                aria-label="기준 날 이름"
               />
             </div>
             <div className={s.sfoot}>
@@ -2408,6 +2449,32 @@ export function FolderV2Detail({
           readOnly={store.readOnly}
           close={() => setChangeViewOpen(false)}
         />
+      )}
+
+      {finishOpen && finished && finish && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setFinishOpen(false)}>
+          <SheetSection close={() => setFinishOpen(false)} className={s.sheet + ' ' + s.sheetHasFoot} role="dialog" aria-modal="true"
+            aria-label="다 끝냈어요" data-folder-finish-card="" data-v4-sheet="" onClick={e => e.stopPropagation()}>
+            <SheetHead title={`${folder.title.trim()}${eulReul(folder.title.trim())} 다 끝냈어요`} close={() => setFinishOpen(false)} />
+            <div className={s.sbody}>
+              <p className={s.sheetSub} data-folder-finish-count={finish.done}>{finishWords(finish)}</p>
+              {aheadWords(baseDays, today) && <p className={s.sheetSub} data-folder-finish-ahead="">{aheadWords(baseDays, today)}</p>}
+              {folderRepeats.length > 0 && <p className={s.sheetSub} data-folder-finish-repeats={folderRepeats.length}>반복 {folderRepeats.length}개는 이 폴더에서 계속 돌아요.</p>}
+            </div>
+            <div className={s.sfoot}>
+              <div className={s.bt2}>
+                <button type="button" className={s.btn + ' ' + s.btnS} disabled={store.readOnly} data-folder-again="" onClick={startAgain}>다시 하기</button>
+                <button type="button" className={s.btn + ' ' + s.btnS} data-folder-share="" onClick={() => { setFinishOpen(false); setSendFlowOpen(true); }}>계획 공유하기</button>
+              </div>
+            </div>
+          </SheetSection>
+        </div>
+      )}
+      {againOpen && (
+        <Suspense fallback={null}>
+          <LazyFolderAgain input={againInput} store={store} today={today} close={closeAgain}
+            onCreated={result => { setAgainOpen(false); onOpenFolder?.(result.folderId); }} />
+        </Suspense>
       )}
 
       {/* Flow 보내기 F2: lazy-loaded send preview sheet */}

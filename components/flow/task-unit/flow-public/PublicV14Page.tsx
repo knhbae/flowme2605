@@ -29,6 +29,7 @@ import { fromFlowPublic, rereadFlowPreview, type ImportPreviewModel } from '../i
 import { downloadText } from '../migration/client';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { V14Icon } from '../v14-icons';
+import { BaseDayTag } from '../line/BaseDayTag';
 import { useFlowAccess } from './Access';
 import { ImportFolder } from './ImportFolder';
 import '../import/import-v14.css';
@@ -248,7 +249,7 @@ export function PublicV14Page({
   const metaParts: string[] = [];
   if (view.draft.authorLabel) metaParts.push(view.draft.authorLabel);
   if (view.summary.anchorCount === 1) metaParts.push(`${view.milestones[0].label} 기준`);
-  else if (view.summary.anchorCount > 1) metaParts.push(`이정표 ${view.summary.anchorCount}`);
+  else if (view.summary.anchorCount > 1) metaParts.push(`기준 날 ${view.summary.anchorCount}`);
   if (view.summary.sectionCount > 0) metaParts.push(`묶음 ${view.summary.sectionCount}`);
   metaParts.push(`할 일 ${view.summary.stepCount}개`);
 
@@ -287,7 +288,7 @@ export function PublicV14Page({
           </header>
 
           {view.milestones.length > 0 && (
-            <section className={s.msCard} aria-label="이정표" data-v14-milestones="">
+            <section className={s.msCard} aria-label="기준 날" data-v14-milestones="">
               {rootMilestones.map(ms => {
                 const open = editingAnchor === ms.key;
                 const children = chainedMilestones.filter(c => c.parentKey === ms.key);
@@ -295,7 +296,7 @@ export function PublicV14Page({
                   <div key={ms.key} className={s.msBlock} data-v14-milestone={ms.key}>
                     <div className={s.msRow}>
                       <span className={s.msFlag}>
-                        <V14Icon name="flag" size={18} />
+                        <BaseDayTag size={18} />
                       </span>
                       <span className={s.msLabelWrap}>
                         <span className={s.msName}>{ms.label}</span>
@@ -346,7 +347,7 @@ export function PublicV14Page({
 
                     {children.map(child => (
                       <div key={child.key} className={s.msSubRow} data-v14-milestone-chained={child.key}>
-                        <V14Icon name="flag" size={15} />
+                        <BaseDayTag size={15} />
                         <span>
                           {child.label}
                           {child.parentLabel && child.gapText ? ` · ${child.parentLabel} ${child.gapText}` : ''}
@@ -362,7 +363,7 @@ export function PublicV14Page({
                 .filter(c => !rootMilestones.some(r => r.key === c.parentKey))
                 .map(child => (
                   <div key={child.key} className={s.msSubRow} data-v14-milestone-chained={child.key}>
-                    <V14Icon name="flag" size={15} />
+                    <BaseDayTag size={15} />
                     <span>
                       {child.label}
                       {child.parentLabel && child.gapText ? ` · ${child.parentLabel} ${child.gapText}` : ''}
@@ -409,7 +410,7 @@ export function PublicV14Page({
                             <>
                               <span className={s.tlDate}>{item.dateLabel}</span>
                               {item.fixed ? (
-                                <span className={s.tlTag} data-v14-fixed-tag="">날짜 박힘</span>
+                                <span className={s.tlTag} data-v14-fixed-tag="">날짜 고정</span>
                               ) : item.relativeLabel ? (
                                 <span>· {item.relativeLabel}</span>
                               ) : null}
