@@ -208,8 +208,9 @@ test('할 일 칸 붙여 넣기 (Codex 2차 FIX 3, 3차 FIX): 글은 먼저 줄�
 
 test('미리 보기 카드: 이름·제목·마감·눌러야 할 이유만 (메모 없음)', async () => {
   const flow = { ...askDraft({ title: '장보기', due: '2026-12-12', memo: '우유 https://shop.example/p/1', name: '민지' }),
-    flowId: 'flow-' + randomUUID(), versionId: 'fver-' + randomUUID(), number: 1, publishedAt: '2026-12-10T01:00:00.000Z' } as FlowPublicV14;
-  const approved = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved', FLOWME_ALPHA_SITE_ORIGIN: 'https://alpha.example' };
+    flowId: 'flow-' + randomUUID(), versionId: 'fver-' + randomUUID(), number: 1, publishedAt: '2026-12-10T01:00:00.000Z',
+    ask: { until: '2026-12-19' } } as FlowPublicV14;
+  const approved ={ FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved', FLOWME_ALPHA_SITE_ORIGIN: 'https://alpha.example' };
   const meta = await publicFlowMetadata(flow.flowId, { ask: '1' }, approved, async () => flow);
   assert.equal(meta.title, '민지님의 부탁 · 장보기 · 12/12 (토)까지');
   assert.equal(meta.description, '한 번 눌러 내 캘린더에 넣어요');
@@ -281,9 +282,42 @@ test('공개 읽기 A (20261210130000): 부탁은 ask.until을 싣고, 지나면
   assert.equal(validPublicV14({ ...pub, ask: { until: 'soon' } }), false);
   assert.equal(validPublicV14({ ...pub, ask: { until: '2026-12-19', extra: 1 } }), false);
   assert.deepEqual(lenientPublicV14({ ...pub, ask: { until: 7 } })?.ask, undefined, '이상한 ask 키는 키만 버림');
-  // One decision (askLive): the read's until when it has one, else from the 마감.
+  // One decision (askLive): only a read that carries ask is an ask; its until decides (next20 FIX: no key = not an ask).
   const withUntil = { ...pub, ask: { until: '2026-12-15' } } as FlowPublicV14;
   assert.ok(askLive(withUntil, '2026-12-15') && !askLive(withUntil, '2026-12-16'));
   assert.ok(askLive({ ...pub, ask: { until: null } } as FlowPublicV14, '2031-01-01'));
-  assert.ok(askLive(pub as FlowPublicV14, '2026-12-19') && !askLive(pub as FlowPublicV14, '2026-12-20'));
+  assert.equal(askLive(pub as FlowPublicV14, '2026-12-11'), null);
+});
+
+test('next20 FIX (12/11): 부탁 화면은 공개 응답에 ask가 있을 때만; 없으면 언제나 일반 Flow (일반/부탁 Flow × ask 있음/없음)', async () => {
+  const head = (n: string) => ({ flowId: 'flow-' + n.repeat(8) + '-' + n.repeat(4) + '-4' + n.repeat(3) + '-8' + n.repeat(3) + '-' + n.repeat(12),
+    versionId: 'fver-' + randomUUID(), number: 1, publishedAt: '2026-12-10T01:00:00.000Z' });
+  const askFlow = { ...askDraft({ title: '장보기', due: '2026-12-12', memo: '우유', name: '민지' }), ...head('a') };
+  // An ordinary one-step Flow (the next20 case) and an ordinary Flow of two steps.
+  const one = { ...askDraft({ title: '대청소 하기', due: null, memo: '', name: '합성 작성자' }), ...head('b'), title: '우리집 대청소' };
+  const two = { ...one, ...head('c'), steps: [one.steps[0], { ...one.steps[0], id: 'step-2', title: '창문 닦기' }] };
+  const approved = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved', FLOWME_ALPHA_SITE_ORIGIN: 'https://alpha.example' };
+  const meta = (f: FlowPublicV14, q: Record<string, string>) => publicFlowMetadata(f.flowId, q, approved, async () => f);
+  for (const q of [{}, { ask: '1' }]) {
+    // No ask in the answer: always the ordinary Flow, its public title kept (an ask link before DB 130000 too).
+    for (const f of [one, two, askFlow] as FlowPublicV14[]) {
+      assert.equal(askPageState(q, f, TODAY), 'none', f.title + JSON.stringify(q));
+      assert.equal(askLive(f, TODAY), null);
+      const m = await meta(f, q);
+      assert.ok(String(m.title).includes(f.title), String(m.title));
+      assert.ok(!String(m.title).includes('부탁'), String(m.title));
+    }
+    // ask in the answer: the ask screen while open, '끈 부탁이에요' past its last day.
+    const live = { ...askFlow, ask: { until: '2026-12-19' } } as FlowPublicV14;
+    assert.equal(askPageState(q, live, TODAY), 'live');
+    assert.equal(askPageState(q, live, '2026-12-20'), 'off');
+    assert.equal(askPageState(q, { ...askFlow, ask: { until: null } } as FlowPublicV14, '2031-01-01'), 'live');
+    assert.equal((await meta(live, q)).title, '민지님의 부탁 · 장보기 · 12/12 (토)까지');
+    // An ordinary Flow of several steps never becomes an ask, even with the key.
+    assert.equal(askPageState(q, { ...two, ask: { until: '2026-12-19' } } as FlowPublicV14, TODAY), 'none');
+  }
+  // The page passes the ask screen only for 'live' (app/alpha/f and app/f use askPageState the same way).
+  for (const page of ['../../../../app/alpha/f/[flowId]/page.tsx', '../../../../app/f/[slug]/page.tsx']) {
+    assert.match(fs.readFileSync(path.join(__dirname, page), 'utf8'), /ask=\{ask==='live'\}/);
+  }
 });
