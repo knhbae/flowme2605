@@ -94,11 +94,14 @@ self.addEventListener('notificationclick', event => {
 
 // Android Web Share Target (behind flag: manifest does not declare share_target yet).
 // Handles only same-origin POST /alpha/share; every other request falls through untouched.
-const SHARE_DB = 'flowme-share', SHARE_STORE = 'inbox', SHARE_KEY = 'latest';
+const SHARE_DB = 'flowme-share', SHARE_STORE = 'inbox', SHARE_SAVE_TIMEOUT_MS = 1500;
 function shareUrl(raw) {
   const s = typeof raw === 'string' ? raw.trim() : '';
-  if (!s || s.length > 2000 || /[\s\u0000-\u001f\u007f]/.test(s)) return null;
-  try { const u = new URL(s); return u.protocol === 'http:' || u.protocol === 'https:' ? s : null; } catch { return null; }
+  if (!s || s.length > 2000 || /[\s\u0000-\u001f\u007f]/.test(s) || !/^https?:\/\//i.test(s)) return null;
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && u.host && u.href.length <= 2000 ? u.href : null;
+  } catch { return null; }
 }
 function trimShareUrl(raw) {
   let s = raw;
@@ -131,22 +134,47 @@ function normalizeShare(rawTitle, rawText, rawUrl) {
   }
   return { title, text: text.slice(0, 8000), url };
 }
-function saveShareInbox(record) {
-  if (typeof indexedDB === 'undefined') return Promise.resolve();
+function newShareId() {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      crypto.getRandomValues(bytes);
+      return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+    }
+  }
+  return Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+}
+function saveShareInbox(id, record) {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(false);
   return new Promise(resolve => {
+    let settled = false, db = null, tx = null;
+    const finish = ok => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (!ok && tx) { try { tx.abort(); } catch { /* already finished */ } }
+      if (db) { try { db.close(); } catch { /* closed */ } }
+      resolve(ok);
+    };
+    const timer = setTimeout(() => finish(false), SHARE_SAVE_TIMEOUT_MS);
     try {
       const req = indexedDB.open(SHARE_DB, 1);
       req.onupgradeneeded = () => { if (!req.result.objectStoreNames.contains(SHARE_STORE)) req.result.createObjectStore(SHARE_STORE); };
-      req.onerror = () => resolve();
+      req.onerror = () => finish(false);
+      req.onblocked = () => finish(false);
       req.onsuccess = () => {
-        const db = req.result;
+        if (settled) { try { req.result.close(); } catch { /* closed */ } return; }
+        db = req.result;
+        db.onversionchange = () => { try { db.close(); } catch { /* closed */ } };
         try {
-          const tx = db.transaction(SHARE_STORE, 'readwrite');
-          tx.objectStore(SHARE_STORE).put(record, SHARE_KEY);
-          tx.oncomplete = tx.onerror = tx.onabort = () => { db.close(); resolve(); };
-        } catch { db.close(); resolve(); }
+          tx = db.transaction(SHARE_STORE, 'readwrite');
+          tx.oncomplete = () => finish(true);
+          tx.onerror = tx.onabort = () => finish(false);
+          tx.objectStore(SHARE_STORE).put(record, id);
+        } catch { finish(false); }
       };
-    } catch { resolve(); }
+    } catch { finish(false); }
   });
 }
 self.addEventListener('fetch', event => {
@@ -155,11 +183,14 @@ self.addEventListener('fetch', event => {
   try { reqUrl = new URL(event.request.url); } catch { return; }
   if (reqUrl.origin !== self.location.origin || reqUrl.pathname !== '/alpha/share') return;
   event.respondWith((async () => {
+    let savedId = '';
     try {
       const fd = await event.request.formData();
       const get = k => { const v = fd.get(k); return typeof v === 'string' ? v : ''; };
-      await saveShareInbox({ ...normalizeShare(get('title'), get('text'), get('url')), savedAt: Date.now() });
+      const id = newShareId();
+      const saved = await saveShareInbox(id, { ...normalizeShare(get('title'), get('text'), get('url')), savedAt: Date.now() });
+      if (saved) savedId = id;
     } catch { /* keep redirect even if body or storage fails */ }
-    return Response.redirect('/alpha?from=share', 303);
+    return Response.redirect('/alpha?from=share&s=' + encodeURIComponent(savedId), 303);
   })());
 });

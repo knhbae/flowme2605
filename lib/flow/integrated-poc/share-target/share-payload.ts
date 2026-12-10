@@ -18,11 +18,22 @@ export interface ShareStashStorage {
   removeItem(key: string): void;
 }
 
+export const SHARE_INBOX_DB = 'flowme-share';
+export const SHARE_INBOX_STORE = 'inbox';
 export const SHARE_STASH_KEY = 'flowme:share:pending';
 export const SHARE_STASH_TTL_MS = 10 * 60 * 1000;
 export const SHARE_TITLE_MAX = 200;
 export const SHARE_TEXT_MAX = 8000;
 export const SHARE_URL_MAX = 2000;
+
+export interface ShareInboxRecord extends SharePayload {
+  savedAt: number;
+}
+
+export interface ShareInboxConsumeResult {
+  payload: SharePayload | null;
+  deleteKeys: string[];
+}
 
 interface StashedShareRecord {
   payload: SharePayload;
@@ -35,13 +46,41 @@ function asString(value: unknown): string {
 
 function normalizeUrl(raw: unknown): string | null {
   const trimmed = asString(raw).trim();
-  if (!trimmed || trimmed.length > SHARE_URL_MAX || /[\s\u0000-\u001f\u007f]/.test(trimmed)) return null;
+  if (
+    !trimmed ||
+    trimmed.length > SHARE_URL_MAX ||
+    /[\s\u0000-\u001f\u007f]/.test(trimmed) ||
+    !/^https?:\/\//i.test(trimmed)
+  ) {
+    return null;
+  }
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? trimmed : null;
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      !parsed.host ||
+      parsed.href.length > SHARE_URL_MAX
+    ) {
+      return null;
+    }
+    return parsed.href;
   } catch {
     return null;
   }
+}
+
+function validateSharePayload(raw: unknown): SharePayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Record<string, unknown>;
+  if (typeof candidate.title !== 'string' || typeof candidate.text !== 'string') return null;
+  if (candidate.url !== null && typeof candidate.url !== 'string') return null;
+  const url = candidate.url === null ? null : normalizeUrl(candidate.url);
+  if (candidate.url !== null && url === null) return null;
+  return {
+    title: candidate.title.slice(0, SHARE_TITLE_MAX),
+    text: candidate.text.slice(0, SHARE_TEXT_MAX),
+    url,
+  };
 }
 
 function trimUrlToken(raw: string): string {
@@ -102,8 +141,10 @@ export function parseSharePayload(form: ShareFormInput | null | undefined): Shar
 
 export function stashShare(payload: SharePayload, storage: ShareStashStorage, now: number = Date.now()): void {
   try {
+    const validated = validateSharePayload(payload);
+    if (!validated) return;
     const record: StashedShareRecord = {
-      payload: parseSharePayload(payload),
+      payload: validated,
       savedAt: Number.isFinite(now) ? now : Date.now(),
     };
     storage.setItem(SHARE_STASH_KEY, JSON.stringify(record));
@@ -113,6 +154,7 @@ export function stashShare(payload: SharePayload, storage: ShareStashStorage, no
 }
 
 export function takeShare(storage: ShareStashStorage, now: number = Date.now()): SharePayload | null {
+  const currentNow = Number.isFinite(now) ? now : Date.now();
   let raw: string | null = null;
   try {
     raw = storage.getItem(SHARE_STASH_KEY);
@@ -129,10 +171,44 @@ export function takeShare(storage: ShareStashStorage, now: number = Date.now()):
     const parsed = JSON.parse(raw) as Partial<StashedShareRecord> | null;
     if (!parsed || typeof parsed !== 'object') return null;
     if (typeof parsed.savedAt !== 'number' || !Number.isFinite(parsed.savedAt)) return null;
-    if (now - parsed.savedAt > SHARE_STASH_TTL_MS) return null;
-    if (!parsed.payload || typeof parsed.payload !== 'object') return null;
-    return parseSharePayload(parsed.payload);
+    if (currentNow - parsed.savedAt > SHARE_STASH_TTL_MS) return null;
+    return validateSharePayload(parsed.payload);
   } catch {
     return null;
   }
+}
+
+export function isShareRecordExpired(raw: unknown, now: number = Date.now()): boolean {
+  const currentNow = Number.isFinite(now) ? now : Date.now();
+  if (!raw || typeof raw !== 'object') return true;
+  const savedAt = (raw as Record<string, unknown>).savedAt;
+  if (typeof savedAt !== 'number' || !Number.isFinite(savedAt)) return true;
+  return currentNow - savedAt > SHARE_STASH_TTL_MS;
+}
+
+export function readShareInboxRecord(raw: unknown, now: number = Date.now()): SharePayload | null {
+  if (isShareRecordExpired(raw, now)) return null;
+  return validateSharePayload(raw);
+}
+
+export function consumeShareInbox(
+  id: string | null | undefined,
+  entries: Iterable<[string, unknown]>,
+  now: number = Date.now(),
+): ShareInboxConsumeResult {
+  const currentNow = Number.isFinite(now) ? now : Date.now();
+  const targetId = typeof id === 'string' && id.length > 0 ? id : null;
+  let payload: SharePayload | null = null;
+  const deleteKeys: string[] = [];
+
+  for (const [key, value] of entries) {
+    if (targetId !== null && key === targetId) {
+      payload = readShareInboxRecord(value, currentNow);
+      deleteKeys.push(key);
+    } else if (isShareRecordExpired(value, currentNow)) {
+      deleteKeys.push(key);
+    }
+  }
+
+  return { payload, deleteKeys };
 }
