@@ -1,5 +1,6 @@
 'use client';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ownPress, ownPressDown } from './own-press';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -362,7 +363,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     }} />
     : checkless(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
-    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
+    className={styles.mark} disabled={!row || store.readOnly} onPointerDown={ownPressDown} onClick={e => { if (!ownPress(e)) return; end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
           // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).
           const freed = done && preview ? finishFreedText(id, store) : null;
           // fix1 P1-6: a 하위 할 일 always gets its 끝내기 막대 (sub-finish-entry subFinish's rule), freed time or not.
