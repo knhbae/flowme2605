@@ -21,7 +21,8 @@ test('.ics memo starts with the plan link; the 기준 날 rides after # and the 
   for (const memo of memos) {
     const lines = memo.split('\n');
     assert.equal(lines[0], '돌잔치 준비 8주 · 계획 다시 보기');
-    assert.equal(lines[1], PLAN_URL + '#d=2027-03-14');
+    // v1.2 F3: the link also says how many events this file holds (c=), for the way back.
+    assert.equal(lines[1], PLAN_URL + '#d=2027-03-14&c=3');
     assert.equal(lines.at(-1), 'https://example.com/original-video');
   }
   assert.equal(publicV14PlanLink(PLAN_URL + '#old', flow, { m1: null }), PLAN_URL);

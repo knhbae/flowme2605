@@ -19,7 +19,8 @@ import type { AlphaAuthenticatedWritingPorts } from '@/lib/flow/integrated-poc/a
 import { AlphaPrivacyNotice } from './AlphaPrivacyNotice';
 import { ProgramFlowMark, ProgramIcon } from './icons';
 import { readPrivacyContact } from '@/lib/flow/integrated-poc/privacy-notice';
-import { forgetProgramReturn, rememberProgramReturn, takeProgramReturn } from '@/lib/flow/integrated-poc/program-share-link';/** This tab's storage, which survives the sign-in redirect; null where the browser refuses it. */
+import { forgetProgramReturn, rememberProgramReturn, takeProgramReturn } from '@/lib/flow/integrated-poc/program-share-link';
+import { readPublicReturn } from '@/lib/flow/task-unit/flow/public-fit';/** This tab's storage, which survives the sign-in redirect; null where the browser refuses it. */
 const tabStorage = () => { try { return window.sessionStorage; } catch { return null; } };
 const AccountWriting = React.lazy(() => import('./AlphaAppWritingWorkspace'));
 
@@ -81,6 +82,9 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
     }
     if (!config) {if(callback)window.history.replaceState(null,'','/auth/callback');return;}
     mounted.current = true;
+    // 바깥 연결 F2: a public Flow page sent this tab here to sign in; land back on it (its fit hash) instead of /alpha.
+    // Peek only: the Google redirect comes back through /auth/callback, which takes it.
+    if(loginOnly&&!callback){const back=readPublicReturn(tabStorage(),Date.now(),false);if(back)landing.current=back;}
     let disposed = false, unsubscribe = () => {};
     const connection = createAlphaSessionBoundary(next => { if (!disposed) {
       setView(next);
@@ -162,6 +166,8 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
           if (outcome) {
             const place=takeProgramReturn(tabStorage(), Date.now());
             if(loginOnly&&place&&!outcome.recovery)landing.current='/alpha/old'+place;
+            const publicBack=readPublicReturn(tabStorage(),Date.now(),true);
+            if(loginOnly&&!place&&publicBack&&!outcome.recovery)landing.current=publicBack;
             // PASSWORD_RECOVERY is emitted before exchange resolves. Replay the
             // verified result explicitly, including across StrictMode replay.
             accept(outcome.session, outcome.recovery);

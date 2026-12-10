@@ -27,6 +27,6 @@ export function inAppBrowser(userAgent: string | null | undefined): InAppBrowser
 
 /** How to leave the in-app browser, in the words of that app's menu where we know them. */
 export function openElsewhereHint(app: InAppBrowser | null): string {
-  if (app === 'kakaotalk') return '오른쪽 위 ⋯ → 다른 브라우저로 열기를 누른 뒤, 다시 [달력 파일]을 눌러 주세요. 넣은 날짜는 주소에 함께 남아요.';
+  if (app === 'kakaotalk') return '오른쪽 위 ⋯ → 다른 브라우저로 열기를 누른 뒤, 다시 [내 캘린더에 넣기]를 눌러 주세요. 넣은 날짜는 주소에 함께 남아요.';
   return '메뉴(⋯ 또는 ⋮)에서 \'브라우저로 열기\'를 누르거나, 아래 [주소 복사]로 주소를 복사해 Chrome·Safari에 붙여 넣어 주세요. 넣은 날짜도 주소에 함께 남아요.';
 }

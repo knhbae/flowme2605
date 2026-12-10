@@ -1,0 +1,175 @@
+/**
+ * 바깥 연결 1단계 v1.2 (SCENARIOS-v1 2절, 12/10 사용자 "추천대로 ㄱ"): what the receiver fits to their own case without
+ * signing in — the 기준 날 and the lines (or whole 단계) they leave out — lives in one place only: after '#' in the
+ * address. The browser never sends it to a server; another browser, a calendar memo link and the way back from
+ * signing in all carry it as it is. Nothing here is stored.
+ *
+ * Shape: `#d=2027-02-27&off=3.7.s2&c=8&i=1`
+ *   d   the one 기준 날 (yyyy-mm-dd)
+ *   off left-out lines: 1-based positions in the published draft's steps; `s<n>` a whole 단계 (1-based in sections).
+ *       A published Flow version never changes, so the positions stay put.
+ *   c   how many events the calendar file carried (only in the memo link: "N개 넣었던 계획")
+ *   i   open "FlowMe로 가져오기" once on arrival (after the in-app browser hand-off or signing in); dropped on read
+ * Any other key, a repeated key or a malformed value: the hash is not ours and is left alone.
+ */
+import type { FlowDraftV14 } from './types';
+
+export type PublicFit = {
+  date: string | null;
+  /** 1-based step positions left out one by one (sorted, unique). */
+  off: number[];
+  /** 1-based 단계 positions left out whole (sorted, unique). */
+  offSections: number[];
+  /** Events the calendar file carried when this address went into its memo. */
+  count: number | null;
+  /** Continue into "FlowMe로 가져오기" once. */
+  resume: boolean;
+};
+
+export const EMPTY_FIT: PublicFit = { date: null, off: [], offSections: [], count: null, resume: false };
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const MAX_POS = 500;
+
+function realDate(v: string): boolean {
+  if (!DATE.test(v)) return false;
+  const [y, m, d] = v.split('-').map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return y >= 1900 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
+const uniqSorted = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
+
+/** The fit an address hash names, or null when the hash is empty or not ours. */
+export function readPublicFit(hash: string): PublicFit | null {
+  if (typeof hash !== 'string' || !hash.startsWith('#') || hash.length < 2 || hash.length > 2000) return null;
+  const fit: PublicFit = { ...EMPTY_FIT, off: [], offSections: [] };
+  const seen = new Set<string>();
+  for (const part of hash.slice(1).split('&')) {
+    const eq = part.indexOf('=');
+    if (eq < 1) return null;
+    const key = part.slice(0, eq), value = part.slice(eq + 1);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    if (key === 'd') {
+      if (!realDate(value)) return null;
+      fit.date = value;
+    } else if (key === 'off') {
+      if (!value) return null;
+      for (const tok of value.split('.')) {
+        const m = /^(s?)([1-9]\d{0,2})$/.exec(tok);
+        if (!m || Number(m[2]) > MAX_POS) return null;
+        (m[1] ? fit.offSections : fit.off).push(Number(m[2]));
+      }
+    } else if (key === 'c') {
+      if (!/^[1-9]\d{0,3}$/.test(value)) return null;
+      fit.count = Number(value);
+    } else if (key === 'i') {
+      if (value !== '1') return null;
+      fit.resume = true;
+    } else return null;
+  }
+  fit.off = uniqSorted(fit.off);
+  fit.offSections = uniqSorted(fit.offSections);
+  return fit;
+}
+
+/** The hash for a fit ('' when there is nothing to carry). */
+export function writePublicFit(fit: PublicFit): string {
+  const parts: string[] = [];
+  if (fit.date && realDate(fit.date)) parts.push('d=' + fit.date);
+  const off = [...uniqSorted(fit.off).map(String), ...uniqSorted(fit.offSections).map(n => 's' + n)];
+  if (off.length) parts.push('off=' + off.join('.'));
+  if (fit.count && fit.count > 0) parts.push('c=' + Math.floor(fit.count));
+  if (fit.resume) parts.push('i=1');
+  return parts.length ? '#' + parts.join('&') : '';
+}
+
+/** Step ids and 단계 keys a fit leaves out of this draft (positions past the end are ignored). */
+export function fitOffSets(draft: Pick<FlowDraftV14, 'steps' | 'sections'>, fit: Pick<PublicFit, 'off' | 'offSections'>): {
+  steps: Set<string>; sections: Set<string>;
+} {
+  const sections = new Set<string>();
+  for (const n of fit.offSections) {
+    const sec = draft.sections?.[n - 1];
+    if (sec) sections.add(sec.key);
+  }
+  const steps = new Set<string>();
+  draft.steps.forEach((s, i) => {
+    if (fit.off.includes(i + 1) || (s.sectionKey && sections.has(s.sectionKey))) steps.add(s.id);
+  });
+  return { steps, sections };
+}
+
+/** Back from ids to the positions the address carries. Steps of a 단계 left out whole are not listed one by one. */
+export function fitPositions(draft: Pick<FlowDraftV14, 'steps' | 'sections'>, offSteps: ReadonlySet<string>, offSections: ReadonlySet<string>): {
+  off: number[]; offSections: number[];
+} {
+  const secPos: number[] = [];
+  (draft.sections ?? []).forEach((sec, i) => { if (offSections.has(sec.key)) secPos.push(i + 1); });
+  const off: number[] = [];
+  draft.steps.forEach((s, i) => {
+    if (offSteps.has(s.id) && !(s.sectionKey && offSections.has(s.sectionKey))) off.push(i + 1);
+  });
+  return { off, offSections: secPos };
+}
+
+/** The address to share with someone else: no fit, no other hash. */
+export function cleanPublicUrl(href: string): string {
+  const i = href.indexOf('#');
+  return i < 0 ? href : href.slice(0, i);
+}
+
+/**
+ * F2: the way back from signing in. Before the public page sends the tab to /alpha/login it keeps its own address
+ * (the /f path and the fit hash) in this tab's session storage; the sign-in lands there instead of /alpha, once and
+ * within half an hour. Only a /f path with a fit hash we read back is kept: never anything private.
+ */
+export const PUBLIC_RETURN_KEY = 'flowme-public-return/1';
+export const PUBLIC_RETURN_MS = 30 * 60_000;
+const PUBLIC_PATH = /^\/(alpha\/)?f\/[A-Za-z0-9_-]{1,80}$/;
+
+export function publicReturnPlace(place: unknown): place is string {
+  if (typeof place !== 'string' || place.length > 2200) return false;
+  const i = place.indexOf('#');
+  const path = i < 0 ? place : place.slice(0, i), hash = i < 0 ? '' : place.slice(i);
+  if (!PUBLIC_PATH.test(path)) return false;
+  if (!hash) return true;
+  const fit = readPublicFit(hash);
+  return !!fit && writePublicFit(fit) === hash;
+}
+
+export function rememberPublicReturn(storage: Pick<Storage, 'setItem' | 'removeItem'> | null, place: string, now: number): boolean {
+  if (!storage) return false;
+  try {
+    storage.removeItem(PUBLIC_RETURN_KEY);
+    if (!publicReturnPlace(place)) return false;
+    storage.setItem(PUBLIC_RETURN_KEY, JSON.stringify({ place, at: now }));
+    return true;
+  } catch { return false; }
+}
+
+/** The kept place; `take` removes it (the sign-in's landing), a peek leaves it for the redirect. */
+export function readPublicReturn(storage: Pick<Storage, 'getItem' | 'removeItem'> | null, now: number, take: boolean): string | null {
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(PUBLIC_RETURN_KEY);
+    if (take) storage.removeItem(PUBLIC_RETURN_KEY);
+    const value: unknown = raw ? JSON.parse(raw) : null;
+    if (!value || typeof value !== 'object') return null;
+    const { place, at } = value as { place?: unknown; at?: unknown };
+    return typeof at === 'number' && at <= now && now - at <= PUBLIC_RETURN_MS && publicReturnPlace(place) ? place : null;
+  } catch { return null; }
+}
+
+/** A phone or tablet browser (or an in-app one); anything else counts as a PC, where FlowMe comes first. */
+export function phoneUserAgent(ua: string | null | undefined): boolean {
+  return !!ua && /Android|iPhone|iPad|iPod|Mobile|KAKAOTALK/i.test(ua);
+}
+
+/** F2 from the public page: keep its address in this tab's session storage just before going to sign in. */
+export function rememberPublicReturnInTab(place: string): boolean {
+  let storage: Storage | null = null;
+  try { storage = window.sessionStorage; } catch { storage = null; }
+  return rememberPublicReturn(storage, place, Date.now());
+}

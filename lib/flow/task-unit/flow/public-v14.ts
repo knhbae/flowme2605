@@ -11,6 +11,7 @@ import { isPublicKey } from '../server/flow-wire';
 import { gapWords, planTextOf, ruleWords } from './folder-to-flow';
 import { draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlacedStepV14 } from './place-v14';
 import { flowTaskUnit, offsetDate, weekSpan } from './projection';
+import { fitPositions, readPublicFit, writePublicFit } from './public-fit';
 import type {
   FlowAnchorDef,
   FlowDraftV14,
@@ -26,6 +27,13 @@ import type {
 } from './types';
 
 export type PublicV14Input = FlowDraftV14 | FlowPublicV14;
+
+/** 바깥 연결 v1.2 맞추기: the lines (step ids) and whole 단계 (section keys) the receiver left out. Device memory only. */
+export type PublicV14Off = { steps: ReadonlySet<string>; sections: ReadonlySet<string> };
+export const NO_OFF: PublicV14Off = { steps: new Set(), sections: new Set() };
+/** A line is out when it was left out itself or its 단계 was left out whole. */
+export const isOffStep = (off: PublicV14Off, step: Pick<FlowStepV14, 'id' | 'sectionKey'>): boolean =>
+  off.steps.has(step.id) || (!!step.sectionKey && off.sections.has(step.sectionKey));
 
 const WEEKDAYS_KO = ['월', '화', '수', '목', '금', '토', '일'] as const;
 
@@ -163,6 +171,7 @@ export function initialAnchorDates(
 export function buildV14Choice(
   draft: FlowDraftV14,
   anchorDates: Readonly<Record<string, string | null>>,
+  off: PublicV14Off = NO_OFF,
 ): TakeChoiceV14 {
   const roots = (draft.anchors ?? []).filter(a => !a.base);
   const anchorsMap: Record<string, string | null> = {};
@@ -173,7 +182,7 @@ export function buildV14Choice(
   const firstAnchor = roots.length ? anchorsMap[roots[0].key] ?? null : null;
   return {
     anchor: firstAnchor,
-    selected: draft.steps.map(s => s.id),
+    selected: draft.steps.filter(s => !isOffStep(off, s)).map(s => s.id),
     past: {},
     ...(roots.length ? { anchors: anchorsMap } : {}),
   };
@@ -275,10 +284,14 @@ export type PublicV14StepItem = {
   waiting: boolean;
   past: boolean;
   hasDate: boolean;
+  /** Left out by the receiver (one by one, or with its 단계). */
+  off: boolean;
 };
 
 export type PublicV14Group = {
   key: string | null;
+  /** The whole 단계 is left out. */
+  off: boolean;
   label: string | null;
   anchorKey: string | null;
   anchorLabel: string | null;
@@ -296,6 +309,7 @@ export type PublicV14ViewModel = {
     stepCount: number;
     datedCount: number;
     undatedCount: number;
+    offCount: number;
   };
 };
 
@@ -303,9 +317,10 @@ export function buildPublicV14View(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
+  off: PublicV14Off = NO_OFF,
 ): PublicV14ViewModel {
   const draft = allowlistedDraftV14(raw);
-  const choice = buildV14Choice(draft, anchorDates);
+  const choice = buildV14Choice(draft, anchorDates, off);
   const firstKey = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
   const placed = placeDraftV14(draft, choice, today);
@@ -353,6 +368,7 @@ export function buildPublicV14View(
       waiting: p.waiting,
       past: p.past,
       hasDate,
+      off: isOffStep(off, step),
     };
   });
 
@@ -376,6 +392,7 @@ export function buildPublicV14View(
   let stepNum = 0;
   const groups: PublicV14Group[] = rawGroups.map(g => ({
     key: g.key,
+    off: g.key !== null && off.sections.has(g.key),
     label: g.label,
     anchorKey: g.anchorKey,
     anchorLabel: g.anchorLabel,
@@ -392,6 +409,7 @@ export function buildPublicV14View(
       waiting: item.waiting,
       past: item.past,
       hasDate: item.hasDate,
+      off: item.off,
     })),
   }));
 
@@ -409,6 +427,7 @@ export function buildPublicV14View(
       stepCount: draft.steps.length,
       datedCount,
       undatedCount,
+      offCount: stepEntries.filter(e => e.off).length,
     },
   };
 }
@@ -446,6 +465,8 @@ export type PublicV14CalendarResult = ReturnType<typeof buildPublicCalendar> & {
   /** Steps already past today (shown as '지남'): left out of the file. */
   omittedPast: number;
   pastNotice: string | null;
+  /** Steps the receiver left out (맞추기): not in the file. */
+  omittedOff: number;
 };
 
 /** The hash that carries the receiver's 기준 날 back to this page: '#d=YYYY-MM-DD'. After '#', so it never reaches a server. */
@@ -459,8 +480,26 @@ export function publicV14PlanLink(
   planUrl: string,
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
+  off: PublicV14Off = NO_OFF,
+  count: number | null = null,
 ): string {
-  return planUrl.split('#')[0] + publicV14DateHash(raw, anchorDates);
+  return planUrl.split('#')[0] + publicV14FitHash(raw, anchorDates, off, { count });
+}
+
+/**
+ * 바깥 연결 v1.2: the whole fit after '#' — the one 기준 날 (as '#d='), the lines and 단계 left out, and optionally the
+ * event count (memo links) and the one-time "continue to FlowMe" mark. '' when there is nothing to carry.
+ */
+export function publicV14FitHash(
+  raw: PublicV14Input,
+  anchorDates: Readonly<Record<string, string | null>>,
+  off: PublicV14Off = NO_OFF,
+  extra: { count?: number | null; resume?: boolean } = {},
+): string {
+  const draft = allowlistedDraftV14(raw);
+  const pos = fitPositions(draft, off.steps, off.sections);
+  const date = publicV14DateHash(draft, anchorDates).slice(3) || null;
+  return writePublicFit({ date, off: pos.off, offSections: pos.offSections, count: extra.count ?? null, resume: !!extra.resume });
 }
 
 /** '#d=YYYY-MM-DD' for a Flow with exactly one 기준 날 that has a date put in, else ''. */
@@ -473,10 +512,10 @@ export function publicV14DateHash(raw: PublicV14Input, anchorDates: Readonly<Rec
 
 /** The date a '#d=' hash names, for a Flow with exactly one 기준 날 (its key), else null. */
 export function publicV14HashDate(hash: string, raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string } | null {
-  const m = PUBLIC_V14_DATE_HASH.exec(hash);
+  const date = readPublicFit(hash)?.date ?? null;
   const roots = (raw.anchors ?? []).filter(a => !a.base);
-  if (!m || roots.length !== 1 || !isTuDate(m[1]) || Number.isNaN(Date.parse(m[1] + 'T00:00:00Z'))) return null;
-  return { key: String(roots[0].key), date: m[1] };
+  if (!date || roots.length !== 1 || !isTuDate(date)) return null;
+  return { key: String(roots[0].key), date };
 }
 
 /**
@@ -487,10 +526,11 @@ export function buildPublicV14Calendar(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
-  options: { planUrl?: string } = {},
+  options: { planUrl?: string; off?: PublicV14Off } = {},
 ): PublicV14CalendarResult {
   const draft = allowlistedDraftV14(raw);
-  const choice = buildV14Choice(draft, anchorDates);
+  const off = options.off ?? NO_OFF;
+  const choice = buildV14Choice(draft, anchorDates, off);
   const firstKey = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
   const placed = placeDraftV14(draft, choice, today);
@@ -505,13 +545,20 @@ export function buildPublicV14Calendar(
   const calSteps: PublicCalendarStep[] = [];
   let datedSteps = 0;
   let omittedPast = 0;
+  let omittedOff = 0;
   // Every event's memo starts with the plan: '<Flow 이름> · 계획 다시 보기' and its link (the 출처 lines stay below).
+  // The link carries the fit (기준 날, lines left out) and how many events this file holds, for the way back (F3).
+  const fileCount = options.planUrl && draft.title ? buildPublicV14Calendar(raw, anchorDates, today, { off }).eventCount : 0;
   const planLines = options.planUrl && draft.title
-    ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, draft, anchorDates)]
+    ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, draft, anchorDates, off, fileCount || null)]
     : [];
 
   draft.steps.forEach((step, i) => {
     const p = placed[i];
+    if (isOffStep(off, step)) {
+      omittedOff++;
+      return;
+    }
     const anchorKey = step.anchorKey ?? firstKey;
     const anchorDate = dates[anchorKey] ?? null;
     const note = [
@@ -592,9 +639,10 @@ export function buildPublicV14Calendar(
     ...cal,
     datedSteps,
     omittedPast,
+    omittedOff,
     pastNotice: omittedPast > 0 ? `이미 지난 ${omittedPast}개는 캘린더에 넣지 않아요` : null,
     omittedNotice:
-      draft.steps.length > 0 && cal.eventCount === 0 && omittedPast === 0
+      draft.steps.length > 0 && cal.eventCount === 0 && omittedPast === 0 && omittedOff === 0
         ? '날짜가 정해진 일이 없어서 달력에 넣을 일정이 없어요'
         : cal.omittedUndated > 0
           ? `${cal.omittedUndated}개는 날짜가 없어 빠져요`

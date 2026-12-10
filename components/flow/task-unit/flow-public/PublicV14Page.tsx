@@ -19,12 +19,22 @@ import {
   buildPublicV14PlanText,
   buildPublicV14View,
   buildV14Choice,
+  formatV14ShortDate,
   initialAnchorDates,
-  publicV14DateHash,
+  NO_OFF,
+  publicV14FitHash,
   publicV14HashDate,
-  PUBLIC_V14_DATE_HASH,
   type PublicV14Input,
+  type PublicV14Off,
 } from '../../../../lib/flow/task-unit/flow/public-v14';
+import {
+  cleanPublicUrl,
+  fitOffSets,
+  phoneUserAgent,
+  readPublicFit,
+  rememberPublicReturnInTab,
+  writePublicFit,
+} from '../../../../lib/flow/task-unit/flow/public-fit';
 import type { FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { isPublicKey, isVersionKey } from '../../../../lib/flow/task-unit/server/flow-wire';
 import { PlanCopyFallback, defaultCopyText } from '../flows/PlanCopyFallback';
@@ -38,7 +48,7 @@ import { ImportFolder } from './ImportFolder';
 import '../import/import-v14.css';
 import s from './public-v14.module.css';
 
-export type PublicV14Sheet = 'none' | 'import' | 'login' | 'copy-fallback';
+export type PublicV14Sheet = 'none' | 'import' | 'login' | 'elsewhere' | 'copy-fallback';
 
 export type PublicV14PageProps = {
   flow: PublicV14Input;
@@ -58,6 +68,8 @@ export type PublicV14PageProps = {
   downloadIcs?: (filename: string, content: string, mime: string) => void;
   /** Optional callback when user confirms import in FlowImportSheet (for drafts / tests). */
   onImport?: (choice: TakeChoiceV14, model: ImportPreviewModel) => void;
+  /** Tests: the address hash read on arrival (undefined: window.location.hash after mount). */
+  initialHash?: string;
 };
 
 function toPreviewFlow(raw: PublicV14Input): FlowPublicV14 {
@@ -81,9 +93,10 @@ export function buildV14ImportHandoff(
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
   folderName?: string,
+  off: PublicV14Off = NO_OFF,
 ): { flow: FlowPublicV14; choice: TakeChoiceV14; model: ImportPreviewModel } {
   const flow = toPreviewFlow(raw);
-  const choice = buildV14Choice(flow, anchorDates);
+  const choice = buildV14Choice(flow, anchorDates, off);
   const opened = fromFlowPublic(flow, choice, today, { folderName: folderName ?? flow.title });
   const read = rereadFlowPreview(flow, opened, today, {}, choice);
   return { flow, choice: read.choice, model: read.model };
@@ -163,11 +176,39 @@ type HashWindow = { location: Pick<Location, 'hash' | 'pathname' | 'search'>; hi
  * any other hash is left alone.
  */
 export function writeDateHash(flow: PublicV14Input, dates: Readonly<Record<string, string | null>>, w?: HashWindow) {
+  writeFitHash(flow, dates, NO_OFF, {}, w);
+}
+
+/**
+ * 바깥 연결 v1.2: the whole fit (기준 날, lines and 단계 left out, the memo's event count) goes after '#' the same way.
+ * A hash that is not ours is left alone unless there is a fit to write.
+ */
+export function writeFitHash(
+  flow: PublicV14Input,
+  dates: Readonly<Record<string, string | null>>,
+  off: PublicV14Off,
+  extra: { count?: number | null; resume?: boolean },
+  w?: HashWindow,
+) {
   const target = w ?? (typeof window === 'undefined' ? undefined : window);
   if (!target) return;
-  const hash = publicV14DateHash(flow, dates), current = target.location.hash;
-  if (hash === current || (!hash && !PUBLIC_V14_DATE_HASH.test(current))) return;
+  const hash = publicV14FitHash(flow, dates, off, extra), current = target.location.hash;
+  if (hash === current || (!hash && readPublicFit(current) === null)) return;
   target.history.replaceState(target.history.state, '', target.location.pathname + target.location.search + hash);
+}
+
+/** What an arrival hash puts on the page: the 기준 날, the lines left out, and the memo link's "넣었던" note. */
+function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined) {
+  const fit = hash ? readPublicFit(hash) : null;
+  if (!fit) return null;
+  const hit = publicV14HashDate(hash!, previewFlow);
+  const sets = fitOffSets(previewFlow, fit);
+  return {
+    date: hit,
+    off: { steps: sets.steps, sections: sets.sections } as PublicV14Off,
+    returned: fit.count ? { date: hit?.date ?? null, count: fit.count } : null,
+    resume: fit.resume,
+  };
 }
 
 export function PublicV14Page({
@@ -181,18 +222,31 @@ export function PublicV14Page({
   downloadIcs = downloadText,
   onImport,
   userAgent,
+  initialHash,
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
   const previewFlow = useMemo(() => toPreviewFlow(flow), [flow]);
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
+  const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
 
   // Device-local milestone dates ONLY: never written to storage or sent to any server.
-  const [anchorDates, setAnchorDates] = useState<Record<string, string | null>>(() =>
-    initialAnchorDates(previewFlow, initialDates),
-  );
+  const [anchorDates, setAnchorDates] = useState<Record<string, string | null>>(() => {
+    const seeded = initialAnchorDates(previewFlow, initialDates);
+    const hit = arrived?.date;
+    return hit && !seeded[hit.key] ? { ...seeded, [hit.key]: hit.date } : seeded;
+  });
+  // 바깥 연결 v1.2 맞추기: lines and whole 단계 left out. Device memory and the address '#' only.
+  const [off, setOff] = useState<PublicV14Off>(() => arrived?.off ?? NO_OFF);
+  // F3: arrived through a calendar memo link ('c=' in the hash): the date and count that went into the calendar.
+  const [returned, setReturned] = useState<{ date: string | null; count: number } | null>(() => arrived?.returned ?? null);
+  // F7: the receiver asked for something only FlowMe does (더하기, 고쳐 쓰기, 하루 개수).
+  const [writeAsked, setWriteAsked] = useState(false);
+  // v1.1: on a PC FlowMe comes first (sign-in works there).
+  const [pc, setPc] = useState(() => userAgent !== undefined && !phoneUserAgent(userAgent));
   const [editingAnchor, setEditingAnchor] = useState<string | null>(initialEditingAnchor);
-  const [sheet, setSheet] = useState<PublicV14Sheet>(initialSheet);
+  const [sheet, setSheet] = useState<PublicV14Sheet>(() =>
+    initialSheet !== 'none' || !arrived?.resume ? initialSheet : inAppBrowser(userAgent) ? 'elsewhere' : 'login');
   const [status, setStatus] = useState<string | null>(null);
   const [importModel, setImportModel] = useState<ImportPreviewModel | null>(() =>
     initialSheet === 'import'
@@ -225,10 +279,23 @@ export function PublicV14Page({
 
   // 바깥 연결 1단계 (STAGE1-v1 4절 7번): a calendar memo link brings the receiver back with '#d=YYYY-MM-DD'. The hash
   // never reaches a server; it fills the one 기준 날 here, on this device only, unless a date is already in.
+  // v1.2: the same hash carries the lines left out, the memo link's count (F3) and the one-time "continue to FlowMe"
+  // mark (F1 hand-off, F2 sign-in return), which is dropped from the address as soon as it is read.
   useEffect(() => {
-    const hit = publicV14HashDate(window.location.hash, previewFlow);
+    if (initialHash !== undefined) return;
+    const hash = window.location.hash;
+    const got = arrivalOf(previewFlow, hash);
+    if (!got) return;
+    const hit = got.date;
     if (hit) setAnchorDates(prev => (prev[hit.key] ? prev : { ...prev, [hit.key]: hit.date }));
-  }, [previewFlow]);
+    if (got.off.steps.size || got.off.sections.size) setOff(got.off);
+    if (got.returned) setReturned(got.returned);
+    if (got.resume) {
+      window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search
+        + writePublicFit({ ...readPublicFit(hash)!, resume: false }));
+      setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
+    }
+  }, [previewFlow, initialHash]);
   // The plan link each event's memo starts with: this Flow's /f address on the site the visitor is on (a published Flow only).
   const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
   useEffect(() => {
@@ -238,16 +305,57 @@ export function PublicV14Page({
   // Gemini 비평 12/10: in an in-app browser the "다른 브라우저로 열기" help is open from the start (UA string only).
   const [inApp, setInApp] = useState<InAppBrowser | null>(() => inAppBrowser(userAgent));
   useEffect(() => {
-    if (userAgent === undefined) setInApp(inAppBrowser(window.navigator.userAgent));
+    if (userAgent !== undefined) return;
+    setInApp(inAppBrowser(window.navigator.userAgent));
+    setPc(!phoneUserAgent(window.navigator.userAgent));
   }, [userAgent]);
 
+  // The address with the fit, to move to another browser (not for sharing: [링크 복사] copies the clean one).
   async function handleCopyAddress() {
     const ok = await copyText(window.location.href);
     setStatus(ok ? '주소를 복사했어요. 다른 브라우저에 붙여 넣어 주세요.' : '주소를 복사하지 못했어요. 주소창을 길게 눌러 복사해 주세요.');
   }
 
-  const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today), [previewFlow, anchorDates, today]);
-  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today, { planUrl }), [previewFlow, anchorDates, today, planUrl]);
+  // v1.2: the link for someone else never carries what I fitted (no '#').
+  async function handleCopyLink() {
+    const ok = await copyText(cleanPublicUrl(window.location.href));
+    setStatus(ok ? '링크를 복사했어요. 내가 고른 날짜와 뺀 줄은 들어가지 않아요.' : '링크를 복사하지 못했어요. 주소창을 길게 눌러 복사해 주세요.');
+  }
+
+  function fitHashWith(extra: { resume?: boolean } = {}, dates = anchorDates, nextOff = off) {
+    return publicV14FitHash(previewFlow, dates, nextOff, { count: returned?.count ?? null, ...extra });
+  }
+
+  // F2: sign in in this tab and come back to this page with the same date and lines, the import sheet opening once.
+  function rememberReturnHere() {
+    rememberPublicReturnInTab(window.location.pathname + fitHashWith({ resume: true }));
+  }
+
+  function setOffAndHash(next: PublicV14Off) {
+    setOff(next);
+    setStatus(null);
+    writeFitHash(previewFlow, anchorDates, next, { count: returned?.count ?? null });
+  }
+  function toggleStep(id: string) {
+    const steps = new Set(off.steps);
+    if (steps.has(id)) steps.delete(id); else steps.add(id);
+    setOffAndHash({ steps, sections: off.sections });
+  }
+  function toggleSection(key: string) {
+    const sections = new Set(off.sections), steps = new Set(off.steps);
+    const inSection = previewFlow.steps.filter(st => st.sectionKey === key).map(st => st.id);
+    if (sections.has(key)) {
+      sections.delete(key);
+      for (const id of inSection) steps.delete(id);
+    } else {
+      sections.add(key);
+      for (const id of inSection) steps.add(id);
+    }
+    setOffAndHash({ steps, sections });
+  }
+
+  const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off), [previewFlow, anchorDates, today, off]);
+  const calendar = useMemo(() => buildPublicV14Calendar(previewFlow, anchorDates, today, { planUrl, off }), [previewFlow, anchorDates, today, planUrl, off]);
   const planText = useMemo(() => buildPublicV14PlanText(previewFlow), [previewFlow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -258,11 +366,18 @@ export function PublicV14Page({
     const next = { ...anchorDates, [key]: nextDate };
     setAnchorDates(next);
     setStatus(null);
-    writeDateHash(previewFlow, next);
+    writeFitHash(previewFlow, next, off, { count: returned?.count ?? null });
   }
 
   function openImport() {
-    const handoff = buildV14ImportHandoff(previewFlow, anchorDates, today);
+    // F1: in an in-app browser Google sign-in is blocked, so say so at once and hand off to another browser. The
+    // address then carries 'i=1' so the other browser continues straight into FlowMe.
+    if (!owner && inApp) {
+      writeFitHash(previewFlow, anchorDates, off, { count: returned?.count ?? null, resume: true });
+      setSheet('elsewhere');
+      return;
+    }
+    const handoff = buildV14ImportHandoff(previewFlow, anchorDates, today, undefined, off);
     setImportModel(handoff.model);
     setPendingChoice(handoff.choice);
     setSheet('import');
@@ -300,6 +415,40 @@ export function PublicV14Page({
 
   const activeChoice = pendingChoice ?? view.choice;
 
+  // v1.2 버튼 순서: the calendar first; FlowMe first when the receiver asked for something only FlowMe does (F7), came
+  // back through a memo link (F3), or is on a PC.
+  const flowFirst = writeAsked || returned !== null || pc;
+  const allOff = view.summary.stepCount > 0 && view.summary.offCount === view.summary.stepCount;
+  const rootKey = rootMilestones.length === 1 ? rootMilestones[0].key : null;
+  const rootDate = rootKey ? anchorDates[rootKey] ?? null : null;
+  const fitLine = view.summary.offCount > 0
+    ? [`할 일 ${view.summary.stepCount}개 중 ${anyDateSet || rootMilestones.length === 0 ? calendar.eventCount : view.summary.stepCount - view.summary.offCount}개를 넣어요`, `${view.summary.offCount}개 뺌`,
+      ...(calendar.omittedPast ? [`지난 ${calendar.omittedPast}개 뺌`] : [])].join(' · ')
+    : null;
+  const importButton = (
+    <button
+      type="button"
+      className={`${s.btn} ${flowFirst ? s.btnP : s.btnS} ${s.btnW}`}
+      disabled={view.draft.steps.length === 0 || allOff}
+      data-v14-import-btn=""
+      onClick={openImport}
+    >
+      FlowMe로 가져오기
+    </button>
+  );
+  const calendarButton = (
+    <button
+      type="button"
+      className={`${s.btn} ${flowFirst ? s.btnS : s.btnP} ${s.btnW}`}
+      disabled={calendar.eventCount === 0}
+      data-v14-ics-btn=""
+      onClick={handleDownloadIcs}
+    >
+      <ActionIcon kind="dl" />
+      <span>{calendar.eventCount > 0 ? `내 캘린더에 넣기 · ${calendar.eventCount}개` : '내 캘린더에 넣기'}</span>
+    </button>
+  );
+
   return (
     <div className={s.root} data-public-v14="">
       <div className={s.app}>
@@ -331,6 +480,26 @@ export function PublicV14Page({
               <p className={s.meta}>{view.draft.source.label}</p>
             ) : null}
           </header>
+
+          {returned && (
+            <div className={s.noteBox} data-v14-returned="">
+              <p>
+                {returned.date ? `${formatV14ShortDate(returned.date)} 기준, ` : ''}
+                {view.summary.offCount > 0 ? `${view.summary.offCount}개 빼고 ` : ''}
+                {`일정 ${returned.count}개를 넣었던 계획이에요.`}
+              </p>
+              {returned.date && rootDate && rootDate !== returned.date && (
+                <p data-v14-returned-moved="">
+                  {`캘린더에 있는 ${formatV14ShortDate(returned.date)} 기준 일정 ${returned.count}개는 그대로 있어요. 캘린더로 다시 넣으려면 먼저 지워 주세요. FlowMe로 가져오면 날짜 하나만 고치면 돼요.`}
+                </p>
+              )}
+              {rootKey && (
+                <button type="button" className={s.textBtn} data-v14-returned-date="" onClick={() => setEditingAnchor(rootKey)}>
+                  날짜 바꾸기
+                </button>
+              )}
+            </div>
+          )}
 
           {view.milestones.length > 0 && (
             <section className={s.msCard} aria-label="이정표" data-v14-milestones="">
@@ -425,7 +594,11 @@ export function PublicV14Page({
             </section>
           )}
 
-          {calendar.pastNotice && (
+          {fitLine ? (
+            <p className={s.fitCount} data-v14-fit-count="">
+              {fitLine}
+            </p>
+          ) : calendar.pastNotice && (
             <p className={s.omitNote} data-v14-ics-past="">
               {calendar.pastNotice}
             </p>
@@ -437,24 +610,43 @@ export function PublicV14Page({
               view.groups.map(group => (
                 <div key={group.key ?? '__unsectioned'} data-v14-section={group.key ?? ''}>
                   {group.label && (
-                    <div className={s.secHead}>
+                    <div className={s.secHead} data-v14-section-off={group.off ? '1' : undefined}>
                       <span className={s.secLabel}>
                         <span>{group.label}</span>
                         {group.anchorLabel && <span className={s.secAnchor}>{group.anchorLabel}</span>}
                       </span>
-                      <span className={s.secCount}>{group.steps.length}개</span>
+                      {group.off ? (
+                        <span className={s.offLine}>
+                          뺐어요
+                          <button type="button" className={s.restoreBtn} data-v14-section-restore={group.key ?? ''}
+                            onClick={() => group.key && toggleSection(group.key)}>되살리기</button>
+                        </span>
+                      ) : (
+                        <>
+                          <span className={s.secCount}>{group.steps.length}개</span>
+                          {group.key && (
+                            <button type="button" className={s.secOffBtn} aria-label={`${group.label} 단계 통째로 빼기`}
+                              data-v14-section-x={group.key} onClick={() => toggleSection(group.key!)}>✕ 빼기</button>
+                          )}
+                        </>
+                      )}
                     </div>
                   )}
                   <ol className={s.tlList}>
                     {group.steps.map(item => (
                       <li
                         key={item.step.id}
-                        className={s.tlStep}
+                        className={item.off ? `${s.tlStep} ${s.tlStepOff}` : s.tlStep}
+                        data-v14-step-off={item.off ? '1' : undefined}
                         data-v14-step={item.step.id}
                         data-v14-step-date={item.date ?? ''}
                         data-v14-step-kind={item.placed.kind}
                       >
                         <span className={s.tlNum} aria-hidden="true">{item.index}</span>
+                        {!item.off && (
+                          <button type="button" className={s.offBtn} aria-label={`${item.step.title} 빼기`}
+                            data-v14-step-x={item.step.id} onClick={() => toggleStep(item.step.id)}>✕</button>
+                        )}
                         <p className={s.tlWhen}>
                           {item.dateLabel ? (
                             <>
@@ -510,6 +702,13 @@ export function PublicV14Page({
                             단계 원문 ↗
                           </a>
                         )}
+                        {item.off && !group.off && (
+                          <p className={s.offLine}>
+                            뺐어요 ·
+                            <button type="button" className={s.restoreBtn} data-v14-step-restore={item.step.id}
+                              onClick={() => toggleStep(item.step.id)}>되살리기</button>
+                          </p>
+                        )}
                       </li>
                     ))}
                   </ol>
@@ -517,29 +716,32 @@ export function PublicV14Page({
               ))
             )}
           </section>
+
+          {/* F7: writing (더하기, 고쳐 쓰기, 하루 개수) is FlowMe's; these say so and bring FlowMe first. */}
+          {view.draft.steps.length > 0 && (
+            <div className={s.writeRow} data-v14-write-row="">
+              <button type="button" className={s.textBtn} data-v14-write="add" onClick={() => setWriteAsked(true)}>
+                + 할 일 더하기
+              </button>
+              <button type="button" className={s.textBtn} data-v14-write="edit" onClick={() => setWriteAsked(true)}>
+                고쳐 쓰기·하루 개수
+              </button>
+            </div>
+          )}
+          {writeAsked && (
+            <div className={s.noteBox} data-v14-write-note="">
+              <p>이건 FlowMe에서 돼요. 지금까지 맞춘 건 그대로 가져가요.</p>
+              {inApp && !owner && (
+                <p>여기선 구글 로그인이 안 돼요. 메뉴(⋯)에서 다른 브라우저로 열면 로그인할 수 있어요. 맞춘 날짜와 뺀 줄도 주소에 함께 가요.</p>
+              )}
+            </div>
+          )}
         </main>
 
         <footer className={s.bottom} data-v14-bottom="">
-          <button
-            type="button"
-            className={`${s.btn} ${s.btnP} ${s.btnW}`}
-            disabled={view.draft.steps.length === 0}
-            data-v14-import-btn=""
-            onClick={openImport}
-          >
-            FlowMe로 가져오기
-          </button>
+          {flowFirst ? importButton : calendarButton}
+          {flowFirst ? calendarButton : importButton}
           <div className={s.btnRow}>
-            <button
-              type="button"
-              className={`${s.btn} ${s.btnS}`}
-              disabled={calendar.eventCount === 0}
-              data-v14-ics-btn=""
-              onClick={handleDownloadIcs}
-            >
-              <ActionIcon kind="dl" />
-              <span>달력 파일(.ics)</span>
-            </button>
             <button
               type="button"
               className={`${s.btn} ${s.btnS}`}
@@ -550,6 +752,12 @@ export function PublicV14Page({
               <ActionIcon kind="copy" />
               <span>계획 글 복사</span>
             </button>
+            {hasPublishedRecord && (
+              <button type="button" className={`${s.btn} ${s.btnS}`} data-v14-copy-link="" onClick={() => void handleCopyLink()}>
+                <ActionIcon kind="copy" />
+                <span>링크 복사</span>
+              </button>
+            )}
           </div>
           {calendar.omittedNotice && (
             <p className={s.omitNote} data-v14-ics-omitted="">
@@ -633,6 +841,48 @@ export function PublicV14Page({
         />
       )}
 
+      {sheet === 'elsewhere' && (
+        <div className={s.modalScrim} data-v4-scrim="" onClick={() => setSheet('none')}>
+          <SheetSection
+            close={() => setSheet('none')}
+            className={s.modalSheet}
+            role="dialog"
+            aria-modal="true"
+            aria-label="여기선 로그인이 안 돼요"
+            data-v14-elsewhere-sheet={inApp ?? ''}
+            onClick={e => e.stopPropagation()}
+          >
+            <SheetHead title="여기선 로그인이 안 돼요" close={() => setSheet('none')} />
+            <div className={s.modalBody}>
+              <p className={s.modalText}>
+                이 앱 안 화면에서는 구글 로그인이 막혀요. 다른 브라우저로 열면 맞춘 날짜와 뺀 줄 그대로 FlowMe로 이어져요.
+              </p>
+              <p className={s.modalText}>
+                {inApp === 'kakaotalk'
+                  ? '오른쪽 위 ⋯ → 다른 브라우저로 열기를 눌러 주세요.'
+                  : '메뉴(⋯ 또는 ⋮)에서 \'브라우저로 열기\'를 누르거나, 주소를 복사해 Chrome·Safari에 붙여 넣어 주세요.'}
+              </p>
+              <button
+                type="button"
+                className={`${s.btn} ${s.btnP} ${s.btnW}`}
+                data-v14-elsewhere-copy=""
+                onClick={() => void handleCopyAddress()}
+              >
+                주소 복사
+              </button>
+              <button
+                type="button"
+                className={`${s.btn} ${s.btnS} ${s.btnW}`}
+                onClick={() => setSheet('none')}
+              >
+                돌아가기
+              </button>
+              {status && <p className={s.statusLine} role="status">{status}</p>}
+            </div>
+          </SheetSection>
+        </div>
+      )}
+
       {sheet === 'login' && (
         <div className={s.modalScrim} data-v4-scrim="" onClick={() => setSheet('none')}>
           <SheetSection
@@ -647,15 +897,15 @@ export function PublicV14Page({
             <SheetHead title="로그인하고 넣어요" close={() => setSheet('none')} />
             <div className={s.modalBody}>
               <p className={s.modalText}>
-                로그인하면 고른 날짜와 묶음 그대로 내 FlowMe 폴더에 들어갑니다.
+                로그인하면 이 화면으로 돌아와, 고른 날짜와 뺀 줄 그대로 내 FlowMe 폴더에 넣어요.
               </p>
               <a
                 className={s.loginLink}
                 href="/alpha/login"
-                target="_blank"
-                rel="noopener noreferrer"
+                data-v14-login-link=""
+                onClick={rememberReturnHere}
               >
-                로그인 · 가입하기 (새 탭)
+                로그인 · 가입하기
               </a>
               <button
                 type="button"

@@ -217,14 +217,14 @@ test('v1.4 draft 세로 타임라인: 이정표·묶음·박힌 날짜·반복·
     '전입신고',
     '새집 인테리어 아이디어',
     'FlowMe로 가져오기',
-    '달력 파일(.ics)',
+    '내 캘린더에 넣기',
     '계획 글 복사',
   ]) {
     assert.ok(html.includes(text), `missing expected text: ${text}`);
   }
-  // 2-tier bottom buttons order: FlowMe로 가져오기 first, then .ics & 계획 글 복사
-  assert.ok(html.indexOf('data-v14-import-btn') < html.indexOf('data-v14-ics-btn'));
-  assert.ok(html.indexOf('data-v14-ics-btn') < html.indexOf('data-v14-copy-btn'));
+  // 바깥 연결 v1.2 버튼 순서 (phone, first visit): 내 캘린더에 넣기 first, then FlowMe로 가져오기, then 계획 글 복사
+  assert.ok(html.indexOf('data-v14-ics-btn') < html.indexOf('data-v14-import-btn'));
+  assert.ok(html.indexOf('data-v14-import-btn') < html.indexOf('data-v14-copy-btn'));
 });
 
 test('이정표에 날짜를 넣으면 이어진 단계·사슬 이정표 날짜가 맞게 계산되고, 비우면 나중에 정하기가 나온다', () => {
