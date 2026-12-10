@@ -300,7 +300,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   };
   useEffect(() => (store.readOnly ? undefined : onListPaste(id, (list, put) => takeList.current(list, put))), [store, id]);
   // fix2: the question's part comes while the line opens, before a paste can need it (offline later: it is already here).
-  useEffect(() => { if (!store.readOnly) { pasteAsk.preload(); if (flows?.links) askOffer.preload(); } }, [store, flows?.links]);
+  useEffect(() => { if (!store.readOnly) pasteAsk.preload(); }, [store]);
+  useEffect(() => { if (!store.readOnly && flows?.links) askOffer.preload(); }, [store, flows?.links]);
   /** The answer: the line takes focus again (its edit begins anew) and the lines go where the paste was. */
   function answer(text: string, notice: boolean) {
     const now = ask, el = field.current;
