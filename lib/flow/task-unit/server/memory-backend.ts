@@ -1,5 +1,5 @@
 import {authoredImport,erasedSource} from './account-source';
-import {FlowError,blankRows,fixedHeadRefusal,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
+import {FlowError,askProjected,blankRows,fixedHeadRefusal,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
 import type {FlowOutcome} from '../flow/api';
 import { noteKey, occurrenceKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
@@ -380,10 +380,11 @@ export class TuMemoryBackend {
     return {...blankRows(),state:head.state,epoch:head.epoch,cursor:head.seq,repeatableFlows,dayMemos:r?.dayMemos??[],dayRecords:r?.dayRecords??[],tasks:r?.tasks??[],folders:r?.folders??[],repeats:r?.repeats??[],
       occurrences:r?.occurrences??[],heads:a?.flowHeads??[],versions:a?.flowVersions??[],imports:a?.flowImports??[],anchorSeries:r?.anchorSeries??[],recordHolders:holders};
   }
+  /** As flowme_private.tu_flow_public_v1 → tu_flow_project_v1 (20261210130000 included): an ask past its last day reads as gone. */
   publishedFlow(id:string,version?:string|null){
     for(const a of this.accounts.values()){
       const h=a.flowHeads?.find(h=>h.id===id&&!h.archived&&h.current_version_id);
-      if(h&&(version==null||version===h.current_version_id))return publicVersion(a.flowVersions?.find(v=>v.flow_id===id&&v.id===h.current_version_id));
+      if(h&&(version==null||version===h.current_version_id))return askProjected(a.flowVersions?.find(v=>v.flow_id===id&&v.id===h.current_version_id));
     }
     return null;
   }

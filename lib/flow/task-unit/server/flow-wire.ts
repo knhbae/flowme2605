@@ -161,10 +161,15 @@ export function validDraftV14(x:unknown):x is FlowDraftV14{
   const sectionKeys=new Set((sections as FlowSectionDef[]|undefined)?.map(s=>s.key)??[]);
   return steps.every(s=>(s.anchorKey===undefined||anchorKeys.has(s.anchorKey))&&(s.sectionKey===undefined||sectionKeys.has(s.sectionKey)));
 }
+/** 부탁 링크 (20261210130000 projection): ask:{until} with until 'YYYY-MM-DD' (as text, as the database compares it) or null. */
+export function validAskKey(x:unknown):x is {until:string|null}{
+  return fields(x,'until')&&(x.until===null||typeof x.until==='string'&&/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(x.until));
+}
 export function validPublicV14(x:unknown):x is FlowPublicV14{
   if(!obj(x))return false;
-  const {flowId,versionId,number,publishedAt,...draft}=x;
-  return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))&&validDraftV14(draft);
+  const {flowId,versionId,number,publishedAt,ask,...draft}=x;
+  return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))
+    &&(ask===undefined||validAskKey(ask))&&validDraftV14(draft);
 }
 /**
  * Reading a published v1.4 Flow: as lenientPublic, and 묶음 are grouping only, so a bad 묶음 list costs the groups (the list and
@@ -173,6 +178,8 @@ export function validPublicV14(x:unknown):x is FlowPublicV14{
 export function lenientPublicV14(x:unknown):FlowPublicV14|null{
   if(!obj(x))return null;
   const out=lenientExtras(x);
+  // a bad ask key costs the key, never the Flow (the page then decides from the 마감, ask.ts askLive)
+  if(out.ask!==undefined&&!validAskKey(out.ask))delete out.ask;
   const anchorKeys=new Set(validAnchors(out.anchors)?out.anchors.map(a=>a.key):[]);
   if(out.sections!==undefined&&!validSections(out.sections,anchorKeys)){
     delete out.sections;

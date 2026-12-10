@@ -80,12 +80,15 @@ export function askOfFlow(flow: Pick<FlowPublicV14, 'title' | 'authorLabel' | 's
 export const seoulDay = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 10);
 
 /**
- * The ask a public page may show, or null when it is past its last day. The last day comes from what the public read gives
- * (the 마감, or the day it was published): the same rule the server keeps in ext.ask.until.
+ * The ask a public page may show, or null when it is past its last day: the one place that decides it. The public read names
+ * the last day (ask.until, 20261210130000; null = none kept, open) and already gives nothing past it; a read without the key
+ * (before that change) counts it from the 마감 or the day it was published, the rule the server keeps in ext.ask.until.
  */
-export function askLive(flow: Pick<FlowPublicV14, 'title' | 'authorLabel' | 'steps' | 'publishedAt'>, today: string): AskFields | null {
+export function askLive(flow: Pick<FlowPublicV14, 'title' | 'authorLabel' | 'steps' | 'publishedAt' | 'ask'>, today: string): AskFields | null {
   const a = askOfFlow(flow);
-  return a && !askExpired(askUntil(a.due, a.made), today) ? a : null;
+  if (!a) return null;
+  const until = flow.ask ? flow.ask.until : askUntil(a.due, a.made);
+  return until === null || !askExpired(until, today) ? a : null;
 }
 
 const LINK_RE = /https?:\/\/[^\s<>"')\]]+/gi;

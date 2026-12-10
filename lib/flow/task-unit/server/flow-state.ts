@@ -4,6 +4,7 @@ import type {TuDayMemo,TuDayRecord,TuFolder,TuOccurrence,TuRepeat,TuTask} from '
 import {lenientPublicV14,validPublic,validPublicV14} from './flow-wire';
 import {planAnchorName} from '../flow/anchor-fixed';
 import {placesAsProjection} from '../flow/place-v14';
+import {seoulDay} from '../flow/ask';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
@@ -89,6 +90,19 @@ export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.sum
 export function publicVersion(v:Version|undefined):FlowPublic|null{
   if(!v||v.status!=='published'||!v.published_at)return null;
   return lenientPublicV14({...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at}) as FlowPublic|null;
+}
+/**
+ * The public read of a version, as flowme_private.tu_flow_project_v1 since 20261210130000: an ask version (ext.ask an object)
+ * also names ask:{until} ('YYYY-MM-DD' or null), and reads as gone once its until is before today in Seoul, or when until is
+ * not a 'YYYY-MM-DD' text (the rule of tu_ask_live_v1, compared as text). Any other version reads exactly as publicVersion.
+ */
+export function askProjected(v:Version|undefined,today=seoulDay(new Date().toISOString())):FlowPublic|null{
+  const flow=publicVersion(v),ask=(v?.ext as {ask?:unknown}|undefined)?.ask;
+  if(!flow||!ask||typeof ask!=='object'||Array.isArray(ask))return flow;
+  const raw=(ask as {until?:unknown}).until;
+  if(raw===undefined||raw===null)return {...flow,ask:{until:null}} as FlowPublic;
+  if(typeof raw!=='string'||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(raw)||raw<today)return null;
+  return {...flow,ask:{until:raw}} as FlowPublic;
 }
 /** An import placed by the v1.4 rules (flow-import createImport): its 이정표 are tasks of the folder, so the anchor never moves
  *  through the import (import.anchor · import.resume · import.move refuse it); the folder's own edits move it. */

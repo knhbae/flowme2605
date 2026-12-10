@@ -13,6 +13,8 @@ import {
   ASK_DONE_WRITE, askCardWords, askCopyText, askDraft, askLive, askOfFlow, askPath, askUntil, seoulDay,
 } from '../../../../lib/flow/task-unit/flow/ask';
 import { readIncoming } from '../../../../lib/flow/task-unit/flow/incoming';
+import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
+import { askProjected, type Version } from '../../../../lib/flow/task-unit/server/flow-state';
 import { publicReturnPlace } from '../../../../lib/flow/task-unit/flow/public-fit';
 import type { FlowState } from '../../../../lib/flow/task-unit/flow/api';
 import type { FlowPublicV14 } from '../../../../lib/flow/task-unit/flow/types';
@@ -20,7 +22,7 @@ import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../../../
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { createFlowHandler } from '../../../../lib/flow/task-unit/server/flow-handler';
 import { createPublicFlowReader } from '../../../../lib/flow/task-unit/server/flow-public';
-import { validDraftV14 } from '../../../../lib/flow/task-unit/server/flow-wire';
+import { lenientPublicV14, validDraftV14, validPublicV14 } from '../../../../lib/flow/task-unit/server/flow-wire';
 import { localTuBackend, type TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { askPageState } from '../flow-public/ask-page';
 import { publicFlowMetadata } from '../flow-public/og-metadata';
@@ -89,7 +91,9 @@ test('link.create(ask): 할 일 하나에서 링크, ext.ask.until은 마감+7�
   // The public reader reads the shared local fixture backend.
   const backend = localTuBackend;
   const send = client(backend);
-  const fields = { ...readIncoming({ text: PASTED, from: 'paste' }, TODAY).task, name: '민지' };
+  // Dates from the real Seoul day: the local public read hides an ask past its last day, as the database does (20261210130000).
+  const NOW = seoulDay(new Date().toISOString()), DUE = addDays(NOW, 2), UNTIL = addDays(NOW, 9), AFTER = addDays(NOW, 10);
+  const fields = { title: '장보기', due: DUE, memo: '우유, 계란, 두부', name: '민지' };
   const taskId = taskIn(backend, fields.title);
   // Two steps are not an ask.
   const two = askDraft(fields);
@@ -99,24 +103,25 @@ test('link.create(ask): 할 일 하나에서 링크, ext.ask.until은 마감+7�
   assert.equal(made.status, 200, JSON.stringify(made.reply));
   const flowId = made.value.flowId!;
   const owned = made.value.flows.find(f => f.id === flowId)!;
-  assert.deepEqual(owned.ask, { until: '2026-12-19' });
+  assert.deepEqual(owned.ask, { until: UNTIL });
   assert.equal(owned.link, true);
   const version = backend.flowSnapshot(owner).versions.find(v => v.flow_id === flowId)!;
-  assert.deepEqual(version.ext, { anchors: [{ key: 'm1', label: '할 날' }], visibility: 'unlisted', ask: { until: '2026-12-19' } });
+  assert.deepEqual(version.ext, { anchors: [{ key: 'm1', label: '할 날' }], visibility: 'unlisted', ask: { until: UNTIL } });
   // ASK-LINK 완료 기준 3: what is stored is the title, the 마감, the memo, the name and the last day; nothing of the receiver.
   assert.deepEqual({ title: version.title, author: version.author_label, steps: version.steps.map(s => ({ t: s.title, d: s.description, due: (s as { dueDate?: string }).dueDate })) },
-    { title: '장보기', author: '민지', steps: [{ t: '장보기', d: '우유, 계란, 두부', due: '2026-12-12' }] });
+    { title: '장보기', author: '민지', steps: [{ t: '장보기', d: '우유, 계란, 두부', due: DUE }] });
 
-  assert.deepEqual(sentAsks(made.value.flows, TODAY).map(a => [a.title, a.status, a.until]), [['장보기', 'sent', '2026-12-19']]);
-  assert.equal(sentAsks(made.value.flows, '2026-12-20')[0].status, 'off', '지난 부탁은 꺼짐');
+  assert.deepEqual(sentAsks(made.value.flows, NOW).map(a => [a.title, a.status, a.until]), [['장보기', 'sent', UNTIL]]);
+  assert.equal(sentAsks(made.value.flows, AFTER)[0].status, 'off', '지난 부탁은 꺼짐');
 
   const opened = await read(flowId);
   assert.ok(opened);
+  assert.deepEqual((opened as FlowPublicV14).ask, { until: UNTIL }, 'the public read names the last day (20261210130000)');
   const ask = askOfFlow(opened as FlowPublicV14)!;
-  assert.deepEqual({ ...ask, made: undefined }, { title: '장보기', due: '2026-12-12', memo: '우유, 계란, 두부', name: '민지', made: undefined });
-  assert.equal(askPageState({ ask: '1' }, opened, TODAY), 'live');
-  assert.equal(askPageState({ ask: '1' }, opened, '2026-12-20'), 'off');
-  assert.equal(askPageState({}, opened, TODAY), 'none');
+  assert.deepEqual({ ...ask, made: undefined }, { title: '장보기', due: DUE, memo: '우유, 계란, 두부', name: '민지', made: undefined });
+  assert.equal(askPageState({ ask: '1' }, opened, NOW), 'live');
+  assert.equal(askPageState({ ask: '1' }, opened, AFTER), 'off');
+  assert.equal(askPageState({}, opened, NOW), 'none');
 
   // A link with no 마감 stays open 30 days from the day it was made (Seoul).
   const t2 = taskIn(backend, '우산 챙기기');
@@ -126,9 +131,9 @@ test('link.create(ask): 할 일 하나에서 링크, ext.ask.until은 마감+7�
   // Off: the sent list says 꺼짐, the page and the card say "끈 부탁이에요" and nothing else.
   const off = await send({ kind: 'flow.withdraw', flowId, base: owned.seq });
   assert.equal(off.status, 200, JSON.stringify(off.reply));
-  assert.deepEqual(sentAsks(off.value.flows, TODAY).find(a => a.flowId === flowId)?.status, 'off');
+  assert.deepEqual(sentAsks(off.value.flows, NOW).find(a => a.flowId === flowId)?.status, 'off');
   assert.equal(await read(flowId), null);
-  assert.equal(askPageState({ ask: '1' }, null, TODAY), 'off');
+  assert.equal(askPageState({ ask: '1' }, null, NOW), 'off');
   const meta = await publicFlowMetadata(flowId, { ask: '1' }, { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved' },
     async () => null);
   assert.equal(meta.title, '끈 부탁이에요 · FlowMe');
@@ -184,4 +189,32 @@ test('주소와 로그인 뒤 돌아오기: ?ask=1이 남고, 보낸 부탁 목�
   const src = code('SentAsks.tsx') + code('../flow-public/AskReceive.tsx');
   assert.doesNotMatch(src, /했어요 ✓|data-ask-done|>했어요<|'했어요'/);
   assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/flow/ask.ts'), 'utf8'), /export const ASK_DONE_WRITE = false;/);
+});
+
+test('공개 읽기 A (20261210130000): 부탁은 ask.until을 싣고, 지나면 없음; 부탁 아닌 판은 그대로; 앱은 ask 키를 받는다', () => {
+  const draft = askDraft({ title: '장보기', due: '2026-12-12', memo: '우유', name: '민지' });
+  const version = (ext: Record<string, unknown>) => ({ owner_id: owner, flow_id: 'flow-11111111-1111-4111-8111-111111111111', id: 'fver-11111111-1111-4111-8111-111111111111',
+    number: 1, status: 'published', title: draft.title, summary: draft.summary, anchor: draft.anchor, steps: draft.steps, source: draft.source, author_label: draft.authorLabel,
+    ext: { anchors: draft.anchors, ...ext }, seq: 1, created_at: '2026-12-10T01:00:00.000Z', published_at: '2026-12-10T01:00:00.000Z' }) as unknown as Version;
+  const on = (ext: Record<string, unknown>, today: string) => askProjected(version(ext), today) as FlowPublicV14 | null;
+  assert.deepEqual(on({ visibility: 'unlisted', ask: { until: '2026-12-19' } }, '2026-12-19')?.ask, { until: '2026-12-19' }, '마지막 날까지 보임');
+  assert.equal(on({ visibility: 'unlisted', ask: { until: '2026-12-19' } }, '2026-12-20'), null, '지나면 없음');
+  assert.deepEqual(on({ visibility: 'unlisted', ask: {} }, '2030-01-01')?.ask, { until: null }, 'until 없음 = 열림');
+  assert.equal(on({ visibility: 'unlisted', ask: { until: 'soon' } }, TODAY), null, '이상한 until = 없음');
+  assert.deepEqual(on({ visibility: 'unlisted', ask: { until: '2027-02-30', extra: 1 } }, TODAY)?.ask, { until: '2027-02-30' }, '글자로 비교, 다른 키는 안 나감');
+  // Not an ask (no ext.ask, or ext.ask not an object): exactly as before, with no ask key.
+  const plain = on({ visibility: 'unlisted' }, TODAY), notObj = on({ visibility: 'unlisted', ask: true }, TODAY);
+  assert.ok(plain && !('ask' in plain) && notObj && !('ask' in notObj));
+  // The app takes what the database now sends: ask:{until} with a 'YYYY-MM-DD' text or null; anything else costs the key only.
+  const pub = { ...draft, flowId: 'flow-11111111-1111-4111-8111-111111111111', versionId: 'fver-11111111-1111-4111-8111-111111111111', number: 1, publishedAt: '2026-12-10T01:00:00.000Z' };
+  assert.equal(validPublicV14({ ...pub, ask: { until: '2026-12-19' } }), true);
+  assert.equal(validPublicV14({ ...pub, ask: { until: null } }), true);
+  assert.equal(validPublicV14({ ...pub, ask: { until: 'soon' } }), false);
+  assert.equal(validPublicV14({ ...pub, ask: { until: '2026-12-19', extra: 1 } }), false);
+  assert.deepEqual(lenientPublicV14({ ...pub, ask: { until: 7 } })?.ask, undefined, '이상한 ask 키는 키만 버림');
+  // One decision (askLive): the read's until when it has one, else from the 마감.
+  const withUntil = { ...pub, ask: { until: '2026-12-15' } } as FlowPublicV14;
+  assert.ok(askLive(withUntil, '2026-12-15') && !askLive(withUntil, '2026-12-16'));
+  assert.ok(askLive({ ...pub, ask: { until: null } } as FlowPublicV14, '2031-01-01'));
+  assert.ok(askLive(pub as FlowPublicV14, '2026-12-19') && !askLive(pub as FlowPublicV14, '2026-12-20'));
 });
