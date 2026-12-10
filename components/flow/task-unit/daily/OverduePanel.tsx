@@ -130,7 +130,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
             return [{...head,kind:'occ.put',day:item.date,base:occurrence?.seq??0,value:{status:'skipped'}}];
           }
           const row=store.getTask(item.id);return row?[{...head,kind:'task.set',group:'done',base:row.seq,value:{status:'skipped',percent:0,done_on:null}}]:[];
-        },'안 하기로 했습니다.')}>안 하기</button></div>}
+        },'안 하기로 했습니다.')}>{item.kind==='repeat'?'이번은 안 함':'안 함'}</button></div>}
       {menu===id && picker===id && <DateSheet maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} value={item.date} when={{do_unit:item.unit,do_date:item.date,do_time:timeOf(item)}}
         chooseWhen={move}/>}
     </div>;

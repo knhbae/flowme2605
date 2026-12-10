@@ -164,8 +164,7 @@ export function FolderMenuV14Sheet({
         <div className={s.sbody}>
           <button type="button" className={s.mi} disabled={readOnly} onClick={act(onRename)}>
             <V14Icon name="edit" />
-            <b>이름 바꾸기</b>
-            <span>색도 여기서 바꿔요</span>
+            <b>이름·색·고정</b>
           </button>
           <button
             type="button"
@@ -187,7 +186,7 @@ export function FolderMenuV14Sheet({
           {onExportFlow && (
             <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-export-flow="" onClick={act(onExportFlow)}>
               <V14Icon name="share" />
-              <b>Flow로 내기</b>
+              <b>Flow로 보내기</b>
               <span>개인 메모·기록을 빼고 링크나 글로 보내요</span>
             </button>
           )}
@@ -209,7 +208,7 @@ export function FolderMenuV14Sheet({
           <button type="button" className={s.mi + ' ' + s.miDg} disabled={readOnly} data-v14-menu-delete="" onClick={act(onDelete)}>
             <V14Icon name="trash" />
             <b>폴더 지우기</b>
-            <span>할 일은 휴지통으로 가요</span>
+            <span>할 일을 남길지 같이 지울지 골라요</span>
           </button>
         </div>
       </SheetSection>

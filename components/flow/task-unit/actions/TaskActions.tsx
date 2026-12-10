@@ -13,7 +13,7 @@ import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, useP
 import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
-import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { isOpenOngoing, ONGOING_WRITE } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 // Codex 4차 FIX 5 (G-02): the 옮기기·복사 sheet opens only after a choice in the menu, so it loads then, not with the first page.
 const MoveSheet = lazy(() => import('../today/MoveSheet').then(m => ({ default: m.MoveSheet })));
@@ -22,7 +22,6 @@ import { insertLineBelow } from '../line/TuLineList';
 import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
 // 기록 종류 v3 (preview accounts): the record sheet and the menu's 여기까지 row load only for them.
 const RecordSheetFor = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordSheetFor })));
-const RecordMenuRow = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordMenuRow })));
 import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { V14_UI } from '../v14-flag';
@@ -91,6 +90,9 @@ type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;mem
   /** F6 할 일에서 Flow 보내기: the 하위 할 일 that would become steps (0: not offered — no 하위 할 일, a 하위 할 일 itself, a
    *  repeat's task, not a preview account), and the send sheet over 자세히 or the menu. */
   flowSendCount?:(id:string)=>number;sendFlow?:(id:string)=>void;
+  /** 메뉴 정리 1차 (12/10): 자세히's '하는 중으로' (only while ONGOING_WRITE is on) and the 기록하기 window's '다른 날 이어 하기'
+   *  (preview accounts), the paths the line ⋯ used before. */
+  toOngoing?:(id:string)=>void;continueTask?:(id:string)=>void;
   /** 오늘 화면 정리 2 — D5: the line (or repeat row, drag-timetable repeatDragId) being dragged; the phone shows its bottom
    *  band '여기 잠깐 두면 시간표로' while it is up. */
   lifted:string|null};
@@ -326,25 +328,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       return;
     }
     if(action==='folderPick'){if(task && !store.readOnly){setMenu(null);setFolderPick(task.id);}return;}
-    // '하는 중' 모델 v2 (12/1): the date and time stay; the task moves to the 하는 중 row and is never 밀림. 되돌리기 undoes it.
-    if(action==='ongoing'){
-      if(!task || store.readOnly)return;
-      const t=task,day=localToday(),start=slashDay(t.first_date??t.do_date??day);
-      // The command module loads here, off the initial path (G-02).
-      void import('../../../../lib/flow/task-unit/model/ongoing').then(m=>run(()=>[m.startOngoingOp(t,{opId:newOpId(),at:Date.now(),today:day})],'하는 중으로 옮겼어요.',
-        target=>({text:'하는 중으로 옮겼어요',sub:'“'+t.title+'” · 시작 '+start,undo:target})),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
-      return;
-    }
     if(action==='detail'){if(task){setMenu(null);setDetail(task.id);}return;}
-    if(action==='flowSend'){if(task)sendFlow(task.id);return;}
-    if(action==='continue'){if(task){setMenu(null);setContinuing(task.id);}return;}
     // 기록하기 (다음 묶음 C②): the record window for any task — a check task writes a percent or a line there too; a 하위 할 일
     // opens the window of the task above with it chosen (RecordSheetFor).
     if(action==='progress'){if(task && !store.readOnly){setMenu(null);setRecord(task.id);}return;}
-    if(action==='notify' && task && !(task.do_time && !task.parent_id)){
-      const id=task.id;setMenu(null);
-      setHint({text:'시간을 정한 일만 알림을 받을 수 있어요',label:'시간 정하기',run:()=>{setHint(null);start([id],'move');}});return;
-    }
     if(action!=='done'){choose(action);return;}
     if(!task || store.readOnly)return;
     const done=task.status!=='done';setMenu(null);
@@ -356,6 +343,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     void store.setDone(task.id,done,day).then(()=>preview?snack(subDoneSnack(store,id,done,parentDoneSnack(store,id,title,done,{text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
       ...(done?{finish:{taskId:id,day}}:{})}))):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.',watch:startSendWatch(store,[id])}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
+  }
+  // '하는 중' 모델 v2 (12/1): the date and time stay; the task moves to the 하는 중 row and is never 밀림. 되돌리기 undoes it.
+  // 메뉴 정리 1차 (12/10): asked from 자세히 (the line ⋯ no longer has it).
+  function toOngoing(id:string){
+    const t=store.getTask(id);
+    if(!t || t.deleted_at || store.readOnly)return;
+    const day=localToday(),start=slashDay(t.first_date??t.do_date??day);
+    // The command module loads here, off the initial path (G-02).
+    void import('../../../../lib/flow/task-unit/model/ongoing').then(m=>run(()=>{const now=store.getTask(id);return now && !now.deleted_at?[m.startOngoingOp(now,{opId:newOpId(),at:Date.now(),today:day})]:[];},'하는 중으로 옮겼어요.',
+      target=>({text:'하는 중으로 옮겼어요',sub:'“'+t.title+'” · 시작 '+start,undo:target})),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
   // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so
   // the phone keyboard opens. No keystroke is sent and the task itself is never written (title or deleted state).
@@ -487,7 +484,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>askDelete(id),
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
-    moveWhen,openWhen:(id,part)=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setWhenFor({id,part});}},moveUnder,flowSendCount,sendFlow,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
+    moveWhen,openWhen:(id,part)=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setWhenFor({id,part});}},moveUnder,flowSendCount,sendFlow,
+    ...(ONGOING_WRITE?{toOngoing}:{}),...(preview?{continueTask:(id:string)=>{if(store.getTask(id) && !store.readOnly){setMenu(null);setContinuing(id);}}}:{}),pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
     folderConvert:id=>{const t=store.getTask(id);if(!t || t.deleted_at || store.readOnly)return;setMenu(null);
       if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,t),'폴더로 만들었습니다.');}}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
@@ -506,12 +504,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && menus && (preview?<menus.LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && menus && (preview?<menus.LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
-          continueNote={noteOf(task.id)} folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
+          folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
           store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}
-          ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null} flowSend={flowSendCount(task.id)||null} inFolder={menuFrom.current==='folder-row'}
-          recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
+          inFolder={menuFrom.current==='folder-row'}/>:
           <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <Suspense fallback={null}><MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}

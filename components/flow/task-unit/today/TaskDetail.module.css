@@ -47,3 +47,9 @@
 /* 시각 알림 1단계 (12/7, mockup v2 3장): the 알림 line's second line and its '설정 ›' link. */
 .alarmSub { display: block; margin-top: 2px; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink3); }
 .alarmLink { min-height: 0; padding: 0; background: none; color: var(--v4-acc-ink, var(--v4-acc)); font: inherit; text-decoration: underline; }
+/* 메뉴 정리 1차 (12/10): the rare actions as one wrapping row of text buttons, above 지우기. */
+.endRow { display: flex; flex-wrap: wrap; gap: 0 4px; padding: 4px 0; }
+.endTxt.endTxt { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none;
+  color: var(--v4-accd); font-size: .9375rem; font-weight: 600; text-decoration: none; }
+.endTxt.endTxt:disabled { color: var(--v4-ink3); }
+.endTxt.endTxt:active { background: var(--v4-press); }

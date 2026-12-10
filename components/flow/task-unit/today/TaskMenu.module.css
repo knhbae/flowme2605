@@ -34,3 +34,8 @@
 .subMore::-webkit-scrollbar { display: none; }
 .subMore > button { flex: none; min-width: 72px; min-height: 44px; padding: 4px 12px; border: 0; border-radius: 999px; background: var(--v4-sheetfield);
   font-size: .8125rem; font-weight: 600; color: var(--v4-ink); }
+/* 메뉴 정리 1차 (12/10): the closable one-line band at the bottom of a task's ⋯ ('드문 일은 자세히 맨 아래로 옮겼어요'). */
+.band { display: flex; align-items: center; gap: 8px; margin: 8px 16px 4px; padding: 2px 4px 2px 12px; border-radius: 10px; background: var(--v4-sheetfield);
+  font-size: .8125rem; line-height: 1.25rem; color: var(--v4-ink2); }
+.band > span { flex: 1; min-width: 0; }
+.band > button { flex: none; min-width: 44px; min-height: 44px; border: 0; background: none; font-size: 1rem; color: var(--v4-ink2); }

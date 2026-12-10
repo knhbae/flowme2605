@@ -177,19 +177,19 @@ function LineSuggest({ store, task, onDone }: LineSlot & { task: TuTask }) {
 }
 
 /** The ⋯ menu's row for a goal or 진행률 task not ended yet: "여기까지 하고 끝내기 (3/8잔)". */
-export function RecordMenuRow({ store, id, close, className, subClass }: { store: TuStore; id: string; close: () => void; className?: string; subClass?: string }) {
+/**
+ * 여기까지 하고 끝내기: a goal or 진행률 task ends at the number it holds now. Only the end goes (the number stays as stored, so a
+ * +1 not yet seen here is not overwritten). 메뉴 정리 1차 (12/10): the 기록하기 window asks it after its own save.
+ */
+export function endHere(store: TuStore, id: string): Promise<void> {
   const task = store.getTask(id);
-  if (!task || store.readOnly) return null;
+  if (!task || store.readOnly) return Promise.resolve();
   const view = viewOf(store, task);
-  if (view.mode === 'check' || !canEndHere(view)) return null;
-  return <button type="button" className={className} data-record-part-menu="" onClick={() => {
-    close();
-    const result = setAmount(view, view.amount, { part: true });
-    // Only the end goes (the number shown stays as stored, so a +1 not yet seen here is not overwritten).
-    const today = localToday();
-    const todayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === today);
-    writeTask(store, id, { kind: 'set', result, from: view.amount, base: Math.max(task.seq, todayRec?.seq ?? 0) }, result.notice);
-  }}><span>여기까지 하고 끝내기</span><span className={subClass}>{amountText(view)}</span></button>;
+  if (view.mode === 'check' || !canEndHere(view)) return Promise.resolve();
+  const result = setAmount(view, view.amount, { part: true });
+  const today = localToday();
+  const todayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === today);
+  return writeTask(store, id, { kind: 'set', result, from: view.amount, base: Math.max(task.seq, todayRec?.seq ?? 0) }, result.notice);
 }
 
 /** 자세히: [체크 | 진행률 | 목표], the goal's number and unit, the period note, 오늘 기록 and 기록 바꾸기. */

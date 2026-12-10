@@ -250,7 +250,7 @@ test('12/8 d5 해제 ("시간해제가 안되었음"): own day or time → 시�
   for (const own of [{ ...sub, do_unit: 'day' as const, do_date: NEXT }, { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' }]) {
     const html = menu(own);
     assert.equal(at(html, 'data-v4-sub-time').at(-1), 'follow', 'the last chip of 시간 정하기');
-    assert.ok(html.includes('>위를 따르기<'));
+    assert.ok(html.includes('>위 할 일 날짜 따르기<'), '메뉴 정리 1차 바로 바꿀 말');
   }
   const s = await realStore();
   try {

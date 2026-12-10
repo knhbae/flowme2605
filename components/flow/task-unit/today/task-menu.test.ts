@@ -46,28 +46,27 @@ function skeleton(html: string) {
     .map(m => html.indexOf(m)).filter(i => i >= 0);
   assert.deepEqual([...at].sort((a, b) => a - b), at, 'head → tiles → 옮기기 → 바꾸기 → danger');
   assert.ok(!html.includes('더 보기') && !html.includes('data-tu-menu-level'), 'no second level');
-  assert.ok(!/끝냄|기록 바꾸기|이번은 안 함|잠시 멈춤<|진행률/.test(html.replace(/data-[a-z0-9-]+="[^"]*"/g, '')), 'one set of words');
+  // 메뉴 정리 1차 (12/10): '안 함' on a task, '이번은 안 함' only on a repeat round (MENU-PLAN-v2 말 규칙).
+  const words = html.replace(/data-[a-z0-9-]+="[^"]*"/g, '');
+  assert.ok(!/끝냄|기록 바꾸기|잠시 멈춤<|진행률|안 하기/.test(words), 'one set of words');
+  if (!html.includes('data-v4-menu-kind="repeat"')) assert.ok(!words.includes('이번은 안 함'), '이번은 안 함 is a repeat round\'s word');
 }
 
-test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 기록하기 · 안 하기 · 메모, 옮기기 chips, 폴더 바꾸기 first, then 다른 할 일 아래로', () => {
+test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 기록하기 · 안 함 · 메모, 옮기기 chips, 폴더 바꾸기 · 아래에 할 일 추가', () => {
   const t = task('t', '업체 견적 받기');
-  const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: t, folderName: '이사 준비', ongoing: '날짜·시각은 그대로 두고, 지나도 밀리지 않아요', continueNote: '40%까지' }));
+  const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: t, folderName: '이사 준비' }));
   skeleton(html);
   assert.match(html, /data-v4-menu-kind="normal"/);
   assert.match(html, /<h2[^>]*>업체 견적 받기<\/h2>/);
   assert.match(html, /data-v4-menu-meta=""><span>12월 1일 화요일 10:00 · 이사 준비<\/span><button[^>]*data-v4-detail="">자세히 ›<\/button>/);
   assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
-  for (const w of ['끝내기', '기록하기', '안 하기', '메모']) assert.ok(group(html, 'tiles').includes('>' + w + '<'), w);
+  for (const w of ['끝내기', '기록하기', '안 함', '메모']) assert.ok(group(html, 'tiles').includes('>' + w + '<'), w);
   const date = group(html, 'date');
   assert.ok(date.includes('>옮기기<') && ['오늘', '내일', '다음 주', '날짜 고르기'].every(w => date.includes('>' + w + '<')));
-  // 다음 묶음 A① (12/8) changed this on purpose: '하위 할 일 추가' moved to the row under the tiles (lead), '아래에 할 일 추가'
-  // below 하는 중으로, the notes are the short ones (menu-ag-1208.test.ts).
+  // 메뉴 정리 1차 (MENU-PLAN-v2, 12/10) changed this on purpose: the rare rows went to 자세히's text-button row (menu1.test.tsx).
   assert.deepEqual(keys(group(html, 'lead'), 'data-v4-menu-row'), ['child']);
-  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'),
-    ['folder-pick', 'ongoing', 'below', 'under', 'continue', 'notify', 'copy', 'folder']);
+  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['folder-pick', 'below']);
   assert.match(group(html, 'change'), /폴더 바꾸기<em[^>]*>이사 준비<\/em>/);
-  assert.ok(group(html, 'change').includes('다른 할 일 아래로') && group(html, 'change').includes('다른 할 일 안으로 옮겨요'));
-  assert.ok(group(html, 'change').includes('하는 중으로 바꾸기'));
   assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
   assert.ok(group(html, 'danger').includes('>지우기<'));
   // Done and skipped tasks say what the tile does now.
@@ -132,7 +131,7 @@ test('하는 중: 하는 중 badge, 하위 목록 + 쓰기 줄, 끝내기 · 기
   assert.equal(group(bare, 'danger'), '');
 });
 
-test('반복 회차: rule badge, 끝내기 · 기록하기 · 안 하기 · 메모, 이번만 옮기기, 반복 고치기, 반복 그만두기 · 반복 지우기 under the line', () => {
+test('반복 회차: rule badge, 끝내기 · 기록하기 · 이번은 안 함 · 메모, 이번만 옮기기, 반복 고치기, 반복 그만두기 · 반복 지우기 under the line', () => {
   const repeat = { id: 'r', title: '물 마시기', memo: null, folder_id: 'f', time: null, checklist: [], rule: { freq: 'daily' }, start_date: '2026-11-01',
     ends: { kind: 'none' }, notify_off: false, stopped_on: null, prev_repeat_id: null, seq: 1, created_at: '', updated_at: '', deleted_at: null,
     delete_batch: null, origin: null, ext: {}, groups: {} } as unknown as TuRepeat;
@@ -141,7 +140,8 @@ test('반복 회차: rule badge, 끝내기 · 기록하기 · 안 하기 · 메�
   skeleton(menu);
   assert.ok(menu.includes('>매일</span>') && menu.includes('12월 1일 화요일 · 이사 준비') && menu.includes('자세히 ›'));
   assert.deepEqual(keys(group(menu, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
-  assert.ok(group(menu, 'tiles').includes('>안 하기<'), '안 하기 without 이번만');
+  // 메뉴 정리 1차 (12/10) changed this on purpose: a repeat round's word is '이번은 안 함' (an ordinary task's is '안 함').
+  assert.ok(group(menu, 'tiles').includes('>이번은 안 함<'));
   assert.ok(group(menu, 'date').includes('이번만 옮기기') && group(menu, 'date').includes('이번만 일반 할 일이 돼요'));
   assert.match(group(menu, 'date'), /aria-pressed="true" disabled=""[^>]*>오늘</);
   assert.deepEqual(keys(group(menu, 'change'), 'data-v4-menu-row'), ['rule']);

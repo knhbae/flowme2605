@@ -120,7 +120,7 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
       { key: 'tomorrow', label: '내일', on: on('day', addDays(today, 1)), run: () => move({ do_unit: 'day', do_date: addDays(today, 1) }) },
       { key: 'next-week', label: '다음 주', on: on('week', nextWeek), run: () => move({ do_unit: 'week', do_date: nextWeek }) },
       { key: 'pick', label: '달력 ›', run: () => { close(); pick(); } },
-      { key: 'none', label: sub ? '위를 따르기' : '날짜 빼기', on: task.do_unit === 'none', run: () => move({ do_unit: 'none', do_date: null }) },
+      { key: 'none', label: sub ? '위 할 일 날짜 따르기' : '날짜 빼기', on: task.do_unit === 'none', run: () => move({ do_unit: 'none', do_date: null }) },
     ]}
     time={pieces.length ? { note: '시간표에 잡아 둔 시간 ' + pieces.map(s => minutesClock(s.start)).join(' · ') + ' · 시간표에서 바꿔요' }
       : task.do_unit === 'day' || task.do_unit === 'none'

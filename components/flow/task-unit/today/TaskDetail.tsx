@@ -19,7 +19,8 @@ import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
 import { followParentOp, followsParent, ownDated, ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-date';
-import { ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { ongoingMenuNote, ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { originalLink } from '../migration/client';
 
 import { deleteTaskConfirmText } from '../../../../lib/flow/task-unit/model/task-after';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -1663,7 +1664,7 @@ export function TaskDetail(props: TaskDetailProps) {
         {/* 12/4 rule A (mockup s11 가): after the task's deadline — a hint only, saving is not blocked. */}
         {lateNote && <small className={dd.cap} data-v4-sub-late="">{lateNote}</small>}</button>
       <button type="button" className={dd.act} data-v4-sub-follow="" disabled={store.readOnly}
-        onClick={() => setSubDate({ do_unit: 'none', do_date: null, do_time: null })}>위를 따르기</button>
+        onClick={() => setSubDate({ do_unit: 'none', do_date: null, do_time: null })}>위 할 일 날짜 따르기</button>
     </div>
   ) : (
     <div className={v4.drow} data-v4-detail-row="when" data-v4-sub-date="follow">
@@ -2004,7 +2005,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
       {error && <p role="alert" className={v4.derr}>{error}</p>}
 
-      {/* 8. 선 아래: 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right. */}
+      {/* 8. 선 아래: 글자 버튼 한 줄 + 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right. */}
       {isRepeat ? (
         <div className={dd.end} data-v4-detail-end="">
           {!pastRule && !confirmDanger && (
@@ -2028,23 +2029,31 @@ export function TaskDetail(props: TaskDetailProps) {
         </div>
       ) : (
         <div className={dd.end} data-v4-detail-end="">
-          {root && (
-            <button type="button" className={dd.endBtn} data-v4-detail-copy="" disabled={store.readOnly}
-              onClick={() => actions?.transfer(taskId, 'copy')}>복사</button>
-          )}
-          {/* F6 (mockup flow-task-send-v2, 기획 §6): a task with 하위 할 일 — Flow로 보내기 (the menu's same sheet, over a closed 자세히). */}
-          {root && !!actions?.flowSendCount?.(taskId) && (
-            <button type="button" className={dd.endBtn} data-v4-detail-flow-send="" disabled={store.readOnly}
-              onClick={() => { actions.closeDetail(); actions.sendFlow?.(taskId); }}>Flow로 보내기</button>
-          )}
-          {/* 하위 (mockup 5절): 다른 할 일 아래로 (the menu's pick sheet, over a closed 자세히) · 따로 떼어 내기 · 지우기. */}
-          {isSub && (
-            <>
-              <button type="button" className={dd.endBtn} data-v4-detail-under="" disabled={store.readOnly || !actions?.moveUnder}
-                onClick={() => { actions?.closeDetail(); actions?.moveUnder(taskId); }}>다른 할 일 아래로</button>
-              <button type="button" className={dd.endBtn} data-v4-detail-detach="" disabled={store.readOnly} onClick={() => void detachSub()}>따로 떼어 내기</button>
-            </>
-          )}
+          {/* 메뉴 정리 1차 (MENU-PLAN-v2, 12/10): the line ⋯'s rare actions as one row of text buttons (it wraps). 하위: 다른 할 일
+              아래로 · 따로 떼어 내기. '알리지 않기' is the 알림 switch above, '끝난 뒤 할 일 잇기' the '+ 이어진 일' chip. */}
+          <div className={dd.endRow} role="group" aria-label="이 할 일로 더 하기" data-v4-detail-more="">
+            {root && taskRow && actions?.toOngoing && ongoingMenuNote(taskRow, today) !== null && (
+              <button type="button" className={dd.endTxt} data-v4-detail-ongoing="" disabled={store.readOnly}
+                onClick={() => { actions.closeDetail(); actions.toOngoing?.(taskId); }}>하는 중으로</button>
+            )}
+            <button type="button" className={dd.endTxt} data-v4-detail-under="" disabled={store.readOnly || !actions?.moveUnder}
+              onClick={() => { actions?.closeDetail(); actions?.moveUnder(taskId); }}>다른 할 일 아래로</button>
+            {root && taskRow && !taskRow.origin && !taskFolder?.source && actions?.folderConvert && (
+              <button type="button" className={dd.endTxt} data-v4-detail-folder="" disabled={store.readOnly}
+                onClick={() => { actions.closeDetail(); actions.folderConvert?.(taskId); }}>폴더로 만들기</button>
+            )}
+            {root && (
+              <button type="button" className={dd.endTxt} data-v4-detail-copy="" disabled={store.readOnly}
+                onClick={() => actions?.transfer(taskId, 'copy')}>복사</button>
+            )}
+            {/* F6 (mockup flow-task-send-v2, 기획 §6): a task with 하위 할 일 — Flow로 보내기 (the menu's same sheet, over a closed 자세히). */}
+            {root && !!actions?.flowSendCount?.(taskId) && (
+              <button type="button" className={dd.endTxt} data-v4-detail-flow-send="" disabled={store.readOnly}
+                onClick={() => { actions.closeDetail(); actions.sendFlow?.(taskId); }}>Flow로 보내기</button>
+            )}
+            {isSub && <button type="button" className={dd.endTxt} data-v4-detail-detach="" disabled={store.readOnly} onClick={() => void detachSub()}>따로 떼어 내기</button>}
+            {taskRow && originalLink(taskRow.origin) && <a className={dd.endTxt} href={originalLink(taskRow.origin)!} data-v4-detail-original="">예전 글에서 보기</a>}
+          </div>
           <button type="button" className={dd.endBtn + ' ' + dd.endRed} data-v4-detail-delete="" disabled={store.readOnly}
             onClick={() => { if (window.confirm(deleteTaskConfirmText(tasks, taskId))) actions?.remove(taskId); }}>지우기</button>
         </div>

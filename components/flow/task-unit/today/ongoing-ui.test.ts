@@ -153,9 +153,9 @@ test('… menu: 하는 중으로 only for an open top-level task not yet 하는 
   assert.equal(ongoingMenuNote({ ...t, parent_id: 'p' }, TODAY), null);
   assert.equal(ongoingMenuNote({ ...t, status: 'done' }, TODAY), null);
   assert.equal(ongoingMenuNote({ ...t, ext: ongoing('active') }, TODAY), null);
+  // 메뉴 정리 1차 (12/10): the row left the line ⋯ for 자세히 (data-v4-detail-ongoing, the same note as its gate).
   const props = { task: t, choose: () => {}, when: () => {}, close: () => {}, today: TODAY, nextWeek: '2026-12-07', dayLabel: '12월 2일' };
-  assert.match(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: ongoingMenuNote(t, TODAY) })), /data-v4-to-ongoing=""[^]*하는 중으로/);
-  assert.doesNotMatch(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: null })), /하는 중으로/);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(LineMenuV4, props)), /하는 중으로/);
 });
 test('하는 중 row (모델 v2): its date first — 오늘 20:00, a past one grey 지난 계획 12/1 (never 밀림), none without a date', () => {
   const a = task('a', '책 읽기', { do_time: '20:00:00', ext: ongoing('active') });
