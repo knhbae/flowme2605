@@ -37,7 +37,7 @@ export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; 
   /** r5d: one change split into TU_COMMAND_OPS pieces: every piece's entry has the same group (a folder delete's 되돌리기 takes all). */
   group?:string};
 /** 끝이 있는 폴더 v1.2 (store/snap-guard): what a snap assumed — its task's day and folder, and the 기준 날 it counts from. */
-export type SnapWatch = { opId: string; id: string; date: string; folder: string | null; base: string; gap: { months: number; days: number }; title: string; seen?: number };
+export type SnapWatch = { opId: string; id: string; date: string; folder: string | null; base: string; baseDate: string | null; title: string };
 export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
@@ -45,6 +45,8 @@ export type Meta = {
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
   snapWatch?:SnapWatch[];
+  /** store/snap-guard rule 1: tasks a pull changed, checked for an old link once it is complete. */
+  linkCheck?:string[];
   recordReceipts?:Record<string,CommandReceipt>;
   folderRedirects?:Record<string,string|null>;
 };
