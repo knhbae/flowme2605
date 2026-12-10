@@ -54,6 +54,6 @@ export function loadLinkRule(): Promise<LinkRule> {
 }
 
 /** Starts loading when `rows` need the rule; never throws. */
-export function preloadLinkRule(rows: readonly Row[]): void {
-  if (!rule && hasLinkedRow(rows)) loadLinkRule().catch(() => {});
+export function preloadLinkRule(rows: readonly Row[]): Promise<unknown> | void {
+  if (!rule && hasLinkedRow(rows)) return loadLinkRule().catch(() => {});
 }

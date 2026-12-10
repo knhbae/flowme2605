@@ -164,3 +164,84 @@ for (const [name, change] of [['day', 'move'], ['folder', 'folder']] as const) {
     });
   }
 }
+
+// next20 FIX 1·2 (12/11), two rules. A snap carries the 기준 날's date it counted from too (rule 2), and a date set by hand on a
+// device that never saw the link leaves no old link (rule 1: the devices that read the row take it off, from the server's copy).
+const baseOf = (row: { own_values?: unknown } | undefined) => (row?.own_values as { base?: unknown } | null)?.base;
+async function notices(run: () => Promise<void>): Promise<string[]> {
+  const said: string[] = [];
+  const had = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = { dispatchEvent: (e: CustomEvent) => { said.push(e.detail.text); return true; } };
+  try { await run(); await new Promise(r => setTimeout(r, 120)); } finally { (globalThis as { window?: unknown }).window = had; }
+  return said;
+}
+
+for (const when of ['before-send', 'after-save'] as const) {
+  test(`next20 FIX 1: the 기준 날 moves 12/14 → 12/16 ${when === 'before-send' ? 'before the first snap goes' : 'right before it is saved'} → no −3 link on 12/11, said once`, async () => {
+    const { w, a, b, day, task } = await setup();
+    try {
+      const peer = async () => { await a.flush(); await a.commitOps([move(a, day, '2026-12-16')]); await a.flush(); };
+      if (when === 'before-send') w.before.push({ when: k => k.includes('task.move'), run: async () => { w.before.push({ when: () => true, run: peer }); } });
+      else w.before.push({ when: k => k.includes('task.set:extra'), run: peer });
+      const said = await notices(async () => {
+        await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+        for (let i = 0; i < 4; i++) await b.flush();
+      });
+      const rows = w.rows().tasks, row = rows.find(r => r.id === task)!;
+      assert.equal(rows.find(r => r.id === day)!.do_date, '2026-12-16');
+      assert.equal(row.do_date, '2026-12-11', 'the date picked stays');
+      assert.equal(baseOf(row), undefined, JSON.stringify(row));
+      assert.equal(baseOf(b.getTask(task)), undefined, 'this device shows it unlinked too');
+      assert.deepEqual(said, ['이삿날 따라가기를 풀었어요'], 'said once');
+      // A later move of the 기준 날 leaves the task where it was picked.
+      await a.flush(); await a.commitOps([move(a, day, '2026-12-18')]); await a.flush();
+      assert.equal(w.rows().tasks.find(r => r.id === task)!.do_date, '2026-12-11');
+    } finally { a.close(); b.close(); }
+  });
+}
+
+test('next20 FIX 2: past any time limit, a device that never saw the link moves the task by hand → the old link goes; the 기준 날 moving later leaves the hand date', async () => {
+  const { w, a, b, day, task } = await setup();
+  const c = await w.open();
+  try {
+    // C reads the move but not the link that follows it (a first snap: move, then link).
+    w.before.push({ when: k => k.includes('task.set:extra'), run: async () => { await c.flush(); } });
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    assert.deepEqual(baseOf(w.rows().tasks.find(r => r.id === task)), { id: day, gap: { months: 0, days: -3 } });
+    assert.equal(baseOf(c.getTask(task)), undefined, 'C never saw the link');
+    const said = await notices(async () => {
+      await c.commitOps([move(c, task, '2026-12-12')]);
+      for (let i = 0; i < 3; i++) await c.flush();
+    });
+    const row = w.rows().tasks.find(r => r.id === task)!;
+    assert.equal(row.do_date, '2026-12-12');
+    assert.equal(baseOf(row), undefined, JSON.stringify(row));
+    assert.deepEqual(said, ['이삿날 따라가기를 풀었어요']);
+    await a.flush(); await a.commitOps([move(a, day, '2026-12-18')]); await a.flush();
+    assert.equal(w.rows().tasks.find(r => r.id === task)!.do_date, '2026-12-12', 'the date set by hand is not overwritten');
+    // B reads it all and takes nothing more off (the link is gone, nothing queued twice).
+    const start = w.sent.length;
+    await b.flush(); await b.flush();
+    assert.equal(w.sent.slice(start).length, 0);
+  } finally { a.close(); b.close(); c.close(); }
+});
+
+test('rule 1 never takes off a link that holds: a 기준 날 moved where the link was seen moves its task, the link stays everywhere', async () => {
+  const { w, a, b, day, task } = await setup();
+  try {
+    await b.commitOps([move(b, task, '2026-12-11'), link(b, task, day, -3)]);
+    for (let i = 0; i < 3; i++) await b.flush();
+    await a.flush();
+    const said = await notices(async () => {
+      await a.commitOps([move(a, day, '2026-12-16')]);
+      await a.flush(); await a.flush();
+      for (let i = 0; i < 2; i++) await b.flush();
+    });
+    const row = w.rows().tasks.find(r => r.id === task)!;
+    assert.equal(row.do_date, '2026-12-13');
+    assert.deepEqual(baseOf(row), { id: day, gap: { months: 0, days: -3 } });
+    assert.deepEqual(baseOf(b.getTask(task)), { id: day, gap: { months: 0, days: -3 } });
+    assert.deepEqual(said, []);
+  } finally { a.close(); b.close(); }
+});

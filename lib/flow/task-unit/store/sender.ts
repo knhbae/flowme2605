@@ -6,7 +6,7 @@ import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
 import { canReplayBatch, completeReceipt, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
-import { snapGuardNow } from './link-rule';
+import { preloadLinkRule, snapGuardNow } from './link-rule';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
 import { reapplyPending, rebuild, value } from './memory-store';
@@ -221,10 +221,14 @@ export class Sender {
         repeats:pages.flatMap(p=>p.repeats??[]),occurrences:pages.flatMap(p=>p.occurrences??[]),
         recordNotes:pages.flatMap(p=>p.recordNotes??[]),timeBlocks:pages.flatMap(p=>p.timeBlocks??[]),anchorSeries:pages.flatMap(p=>p.anchorSeries??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
       }:v.rows;
+      // 끝이 있는 폴더 (store/snap-guard rule 1): rows holding a link are checked with the kit, so it comes first.
+      await preloadLinkRule(rows.tasks);
+      const kit=snapGuardNow();
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{
         if(s.meta.state==='returned')return;
         if(s.meta.epoch!==epoch || s.meta.cursor!==cursor || (s.meta.purgeFloor??0)>v.purgeFloor){retry=true;return;}
+        kit?.linksBefore(s,rows.tasks);
         if(pages)s.rows.clear();
         if(v.done){
           const ackId=ack?.batch.batchId;
@@ -233,8 +237,7 @@ export class Sender {
           else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
         rebuild(s,rows,v.conflicts,this.p.now());
-        // 끝이 있는 폴더 (store/snap-guard): a saved snap another device's change undid is taken off again.
-        if(s.meta.snapWatch?.length && snapGuardNow()?.snapsAfterRows(s,this.p.now(),{enqueue,reapplyPending}))this.requested=true;
+        if(kit?.linksAfter(s,v.done,this.p.now(),{enqueue,reapplyPending}))this.requested=true;
         if(v.done)resolveQueuedRepeatBases(s,this.p.now());
         s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });
