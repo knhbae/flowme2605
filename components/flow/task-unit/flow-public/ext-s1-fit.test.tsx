@@ -86,12 +86,17 @@ test('수락 기준 1: 줄을 빼면 캘린더 파일·가져오기에서 빠지
   assert.ok(html.includes('할 일 5개 중 2개를 넣어요 · 3개 뺌'), 'count line');
   assert.ok(html.includes('내 캘린더에 넣기 · 2개'), 'button count');
   assert.match(html, /data-v14-section-off="1"/);
-  assert.match(html, /data-v14-step-restore="a-pet"/);
-  assert.match(html, /data-v14-section-restore="pack"/);
-  assert.match(html, /data-v14-step-x="a-van"/);
-  assert.match(html, /data-v14-section-x="after"/);
-  // A 단계 left out whole shows its lines dimmed without their own 되살리기.
-  assert.doesNotMatch(html, /data-v14-step-restore="a-box"/);
+  // v1.3: a check per line and per 단계 title, all checked at first; unchecked lines stay on the page, dimmed.
+  const box = (attr: string) => (html.match(new RegExp(`<input[^>]*${attr}[^>]*>`)) ?? [''])[0];
+  assert.ok(box('data-v14-step-check="a-pet"') && !box('data-v14-step-check="a-pet"').includes('checked'));
+  assert.ok(box('data-v14-section-check="pack"') && !box('data-v14-section-check="pack"').includes('checked'));
+  assert.ok(!box('data-v14-step-check="a-box"').includes('checked'), 'a line inside an unchecked 단계 is unchecked');
+  assert.ok(box('data-v14-step-check="a-van"').includes('checked=""'));
+  assert.ok(box('data-v14-section-check="after"').includes('checked=""'));
+  assert.match(html, /data-v14-step-off="1"[^>]*data-v14-step="a-pet"/);
+  assert.match(html, /data-v14-step-off="1"[^>]*data-v14-step="a-box"/);
+  // No ✕, no 통째로 빼기, no 되살리기 links any more.
+  assert.doesNotMatch(html, /data-v14-(step|section)-(x|restore)=|단계 통째로 빼기|되살리기/);
   // Past lines count too: on 2/1 the 업체 line (1/28) is past.
   const later = render({ initialHash: '#d=2027-02-27&off=4.s1', today: '2027-02-01' });
   assert.ok(later.includes('할 일 5개 중 1개를 넣어요 · 3개 뺌 · 지난 1개 뺌'));
@@ -136,6 +141,11 @@ test('버튼 순서: 처음 온 폰은 캘린더가 앞, PC는 FlowMe가 앞, �
   const src = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
   assert.match(src, /const flowFirst = writeAsked \|\| returned !== null \|\| pc;/);
   assert.match(src, /이건 FlowMe에서 돼요\. 지금까지 맞춘 건 그대로 가져가요\./);
+  // v1.3: the note also offers the calendar as fitted now, writing later.
+  assert.match(src, /지금 맞춘 대로 캘린더에 넣고, 고쳐 쓰기는 나중에 해도 돼요\./);
+  assert.match(src, /data-v14-write-calendar=""\s*onClick=\{handleDownloadIcs\}/);
+  // Checking one line back inside an unchecked 단계 opens the 단계 and keeps its other lines out.
+  assert.match(src, /if \(key && sections\.has\(key\)\) \{[\s\S]{0,200}sections\.delete\(key\);\s*for \(const st of previewFlow\.steps\) if \(st\.sectionKey === key\) steps\.add\(st\.id\);\s*steps\.delete\(id\);/);
 });
 
 test('F1: 앱 안 브라우저에서 [FlowMe로 가져오기]는 로그인 시트 대신 "여기선 로그인이 안 돼요"와 다른 브라우저로 열기', () => {

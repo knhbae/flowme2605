@@ -692,66 +692,37 @@
   text-decoration: none;
 }
 
-/* 바깥 연결 v1.2 맞추기: ✕ on a line or a 단계 head, the line left out, the count above the list, FlowMe notes */
-.offBtn {
+/* 바깥 연결 v1.3 맞추기: a check per line and on each 단계 title (all checked at first); an unchecked line stays, dimmed */
+.stepCheck {
   position: absolute;
-  right: 8px;
-  top: 8px;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--v4-ink3);
-  font: inherit;
-  font-size: 16px;
-  line-height: 32px;
-  cursor: pointer;
-}
-
-.secOffBtn {
-  flex: none;
-  min-height: 32px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--v4-ink3);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.tlStepOff {
-  opacity: 0.5;
-}
-
-.tlStepOff .tlTitle {
-  text-decoration: line-through;
-}
-
-.offLine {
+  right: 4px;
+  top: 4px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--v4-ink2);
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  cursor: pointer;
 }
 
-.restoreBtn {
-  min-height: 32px;
-  padding: 0 6px;
-  border: 0;
-  background: transparent;
-  color: var(--v4-flow-ink);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  text-decoration: underline;
+.fitCheck {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--v4-flow-ink);
   cursor: pointer;
+}
+
+.secLabel .fitCheck {
+  margin-right: 6px;
+}
+
+.tlStepFit {
+  padding-right: 48px;
+}
+
+.tlStepOff > :not(.stepCheck) {
+  opacity: 0.45;
 }
 
 .fitCount {

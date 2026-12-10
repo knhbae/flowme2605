@@ -337,9 +337,15 @@ export function PublicV14Page({
     writeFitHash(previewFlow, anchorDates, next, { count: returned?.count ?? null });
   }
   function toggleStep(id: string) {
-    const steps = new Set(off.steps);
-    if (steps.has(id)) steps.delete(id); else steps.add(id);
-    setOffAndHash({ steps, sections: off.sections });
+    const steps = new Set(off.steps), sections = new Set(off.sections);
+    const key = previewFlow.steps.find(st => st.id === id)?.sectionKey;
+    if (key && sections.has(key)) {
+      // Checking one line back inside an unchecked 단계: the 단계 opens, its other lines stay out.
+      sections.delete(key);
+      for (const st of previewFlow.steps) if (st.sectionKey === key) steps.add(st.id);
+      steps.delete(id);
+    } else if (steps.has(id)) steps.delete(id); else steps.add(id);
+    setOffAndHash({ steps, sections });
   }
   function toggleSection(key: string) {
     const sections = new Set(off.sections), steps = new Set(off.steps);
@@ -611,42 +617,51 @@ export function PublicV14Page({
                 <div key={group.key ?? '__unsectioned'} data-v14-section={group.key ?? ''}>
                   {group.label && (
                     <div className={s.secHead} data-v14-section-off={group.off ? '1' : undefined}>
-                      <span className={s.secLabel}>
+                      {/* v1.3: one check on the 단계 title; unchecking leaves out every line in it, checking brings them back. */}
+                      <label className={s.secLabel}>
+                        {group.key && (
+                          <input
+                            type="checkbox"
+                            className={s.fitCheck}
+                            checked={!group.off}
+                            ref={el => { if (el) el.indeterminate = !group.off && group.steps.some(st => st.off); }}
+                            aria-label={`${group.label} 단계 넣기`}
+                            data-v14-section-check={group.key}
+                            onChange={() => toggleSection(group.key!)}
+                          />
+                        )}
                         <span>{group.label}</span>
                         {group.anchorLabel && <span className={s.secAnchor}>{group.anchorLabel}</span>}
+                      </label>
+                      <span className={s.secCount}>
+                        {group.steps.some(st => st.off)
+                          ? `${group.steps.filter(st => !st.off).length}/${group.steps.length}개`
+                          : `${group.steps.length}개`}
                       </span>
-                      {group.off ? (
-                        <span className={s.offLine}>
-                          뺐어요
-                          <button type="button" className={s.restoreBtn} data-v14-section-restore={group.key ?? ''}
-                            onClick={() => group.key && toggleSection(group.key)}>되살리기</button>
-                        </span>
-                      ) : (
-                        <>
-                          <span className={s.secCount}>{group.steps.length}개</span>
-                          {group.key && (
-                            <button type="button" className={s.secOffBtn} aria-label={`${group.label} 단계 통째로 빼기`}
-                              data-v14-section-x={group.key} onClick={() => toggleSection(group.key!)}>✕ 빼기</button>
-                          )}
-                        </>
-                      )}
                     </div>
                   )}
                   <ol className={s.tlList}>
                     {group.steps.map(item => (
                       <li
                         key={item.step.id}
-                        className={item.off ? `${s.tlStep} ${s.tlStepOff}` : s.tlStep}
+                        className={item.off ? `${s.tlStep} ${s.tlStepFit} ${s.tlStepOff}` : `${s.tlStep} ${s.tlStepFit}`}
                         data-v14-step-off={item.off ? '1' : undefined}
                         data-v14-step={item.step.id}
                         data-v14-step-date={item.date ?? ''}
                         data-v14-step-kind={item.placed.kind}
                       >
                         <span className={s.tlNum} aria-hidden="true">{item.index}</span>
-                        {!item.off && (
-                          <button type="button" className={s.offBtn} aria-label={`${item.step.title} 빼기`}
-                            data-v14-step-x={item.step.id} onClick={() => toggleStep(item.step.id)}>✕</button>
-                        )}
+                        {/* v1.3: a check per line, all checked at first; an unchecked line stays here dimmed. */}
+                        <label className={s.stepCheck}>
+                          <input
+                            type="checkbox"
+                            className={s.fitCheck}
+                            checked={!item.off}
+                            aria-label={`${item.step.title} 넣기`}
+                            data-v14-step-check={item.step.id}
+                            onChange={() => toggleStep(item.step.id)}
+                          />
+                        </label>
                         <p className={s.tlWhen}>
                           {item.dateLabel ? (
                             <>
@@ -702,13 +717,6 @@ export function PublicV14Page({
                             단계 원문 ↗
                           </a>
                         )}
-                        {item.off && !group.off && (
-                          <p className={s.offLine}>
-                            뺐어요 ·
-                            <button type="button" className={s.restoreBtn} data-v14-step-restore={item.step.id}
-                              onClick={() => toggleStep(item.step.id)}>되살리기</button>
-                          </p>
-                        )}
                       </li>
                     ))}
                   </ol>
@@ -734,6 +742,18 @@ export function PublicV14Page({
               {inApp && !owner && (
                 <p>여기선 구글 로그인이 안 돼요. 메뉴(⋯)에서 다른 브라우저로 열면 로그인할 수 있어요. 맞춘 날짜와 뺀 줄도 주소에 함께 가요.</p>
               )}
+              {/* v1.3: the other way — put it in the calendar as fitted now, write later. */}
+              <p>지금 맞춘 대로 캘린더에 넣고, 고쳐 쓰기는 나중에 해도 돼요.</p>
+              <button
+                type="button"
+                className={`${s.btn} ${s.btnS} ${s.btnW}`}
+                disabled={calendar.eventCount === 0}
+                data-v14-write-calendar=""
+                onClick={handleDownloadIcs}
+              >
+                <ActionIcon kind="dl" />
+                <span>{calendar.eventCount > 0 ? `지금 맞춘 대로 캘린더에 넣기 · ${calendar.eventCount}개` : '날짜를 넣으면 캘린더에 넣을 수 있어요'}</span>
+              </button>
             </div>
           )}
         </main>
