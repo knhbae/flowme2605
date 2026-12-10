@@ -1,6 +1,7 @@
 // Chunk reload (12/10, Codex repro yearcross d2907129): a ChunkLoadError drew Next's bare "Application error". The inline
-// script (lib/flow/integrated-poc/chunk-reload, run here as the browser runs it) reloads once, then within 60 s in the
-// same tab shows "새 버전을 불러오지 못했어요. [다시 열기]"; other errors are left alone. app/alpha/error.tsx asks it too.
+// script (lib/flow/integrated-poc/chunk-reload, run here as the browser runs it) reloads by itself once per tab, then shows
+// "새 버전을 불러오지 못했어요. [다시 열기]"; other errors are left alone. app/alpha/error.tsx asks it too.
+// Codex a6efbd3e FIX 2: with a 60 s window, webpack's 120 s chunk timeout let a chunk that kept failing reload every 2 min.
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -38,7 +39,7 @@ function page(session: Map<string, string>, now: number, storageBroken = false) 
 const chunkError = () => Object.assign(new Error('Loading chunk 5448 failed.\n(error: http://localhost:3000/_next/static/chunks/5448-8cafde3ae1600108.js)'), { name: 'ChunkLoadError' });
 const T0 = Date.UTC(2026, 11, 10, 3);
 
-test('청크 로드 실패: 한 번 다시 불러오고, 같은 탭 60초 안 두 번째는 한 줄 안내, 60초 뒤면 다시 불러온다', () => {
+test('청크 로드 실패: 탭당 한 번만 저절로 다시 불러오고, 그다음 실패는 시간이 지나도 늘 한 줄 안내 ([다시 열기]는 세지 않음)', () => {
   const session = new Map<string, string>();
   const first = page(session, T0);
   first.fire('error', { error: chunkError(), message: 'Uncaught ChunkLoadError: Loading chunk 5448 failed.' });
@@ -52,7 +53,7 @@ test('청크 로드 실패: 한 번 다시 불러오고, 같은 탭 60초 안 �
 
   const second = page(session, T0 + 20_000);
   second.fire('unhandledrejection', { reason: chunkError() });
-  assert.deepEqual(second.reloads, [], 'no second reload within 60 s');
+  assert.deepEqual(second.reloads, [], 'no second reload by itself');
   const box = second.notice();
   assert.ok(box, 'one line instead of the bare error screen');
   assert.equal(box!.attrs.role, 'alert');
@@ -63,9 +64,19 @@ test('청크 로드 실패: 한 번 다시 불러오고, 같은 탭 60초 안 �
   second.fire('error', { error: chunkError() });
   assert.equal(second.w.document.body.children.length, 1, 'one notice');
 
-  const later = page(session, T0 + 61_000);
-  later.fire('error', { message: 'Loading CSS chunk 812 failed.' });
-  assert.deepEqual(later.reloads, [T0 + 61_000], 'after 60 s it reloads again (a CSS chunk too)');
+  // The repro: webpack gives up on a chunk after 120 s, so failures come 2 minutes apart; still no reload by itself, and
+  // the [다시 열기] pressed above changed nothing.
+  for (const at of [T0 + 140_000, T0 + 260_000, T0 + 3_600_000]) {
+    const later = page(session, at);
+    later.fire('error', { message: 'Loading CSS chunk 812 failed.' });
+    assert.deepEqual(later.reloads, [], 'no reload by itself at +' + (at - T0) / 1000 + ' s');
+    assert.ok(later.notice(), 'the one line instead');
+  }
+  assert.equal(session.get(CHUNK_RELOAD_KEY), String(T0), 'the tab keeps its one reload');
+  // A new tab (its own sessionStorage) gets its one reload, a CSS chunk too.
+  const other = page(new Map(), T0 + 3_600_000);
+  other.fire('error', { message: 'Loading CSS chunk 812 failed.' });
+  assert.deepEqual(other.reloads, [T0 + 3_600_000]);
 });
 
 test('청크가 아닌 오류는 그대로 둔다; sessionStorage를 못 쓰면 되풀이 대신 안내', () => {

@@ -2,8 +2,8 @@
 import { CHUNK_RELOAD_BUTTON, CHUNK_RELOAD_TEXT, type ChunkFailed } from '@/lib/flow/integrated-poc/chunk-reload';
 
 /**
- * Chunk reload (12/10): a screen whose code failed to load (a lazy part after a deploy) reloads the page once; a second
- * failure within 60 s shows one line. Any other error goes on to Next's own handling, as before this boundary existed.
+ * Chunk reload (12/10): a screen whose code failed to load (a lazy part after a deploy) reloads the page by itself once per
+ * tab; any later failure in that tab shows one line. Any other error goes on to Next's own handling, as before this boundary existed.
  */
 export default function AlphaError({ error }: { error: Error & { digest?: string } }) {
   const failed = typeof window === 'undefined' ? undefined : (window as { __flowmeChunkFailed?: ChunkFailed }).__flowmeChunkFailed;
