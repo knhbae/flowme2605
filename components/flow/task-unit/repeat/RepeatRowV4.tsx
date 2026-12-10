@@ -6,6 +6,7 @@
 // - Promote to all future (notice + menu confirm with memo checkbox defaulting to off) -> single repeat.split with base
 // - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
 import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { ownPress, ownPressDown } from '../line/own-press';
 import { pendingDonePhaseForRow, pendingDoneStatusText } from '../../../../lib/flow/task-unit/compute/confirmed-done';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -454,7 +455,10 @@ export function RepeatRowV4({
       aria-label={isSkipped ? `${view.title} 이번은 안 함 · 누르면 취소` : view.status === 'done' ? '끝냄 취소' : '끝냄'}
       aria-pressed={view.status === 'done'}
       disabled={disabled}
-      onClick={() => {
+      onPointerDown={ownPressDown}
+      onClick={(e) => {
+        // next18 FIX 2: a tap moved here from the title (touch adjustment) is not a check (line/own-press).
+        if (!ownPress(e)) return;
         // next14c 2차 D: 점선 원('이번은 안 함') 누름 = 안 함 취소 -> '오늘 다시 하기로 했어요.' + [되돌리기].
         // 취소 뒤 빈 원 누름 = 완료.
         if (view.status === 'skipped') {
@@ -747,6 +751,10 @@ export function RepeatRowV4({
           …
         </button>
       </div>
+      {/* PC with a mouse: the ⋮⋮ grip at the row's left edge drags this occurrence onto the time panel, as a task line's grip
+          does (PcTimePanel listRepeatPress); hidden on touch screens and without a time panel (TaskActions.module.css). It
+          comes after the row so the row stays the first child (write-anywhere rowColumns reads the circle there). */}
+      {view.status === 'open' && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
       {isSkipped ? (
         <p className={s.skipMeta} data-v4-repeat-skip-meta="">
           {[intervalSub?.full ?? ruleLabel(liveRepeat.rule), '이번은 안 함'].filter(Boolean).join(' · ')}

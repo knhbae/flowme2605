@@ -4,6 +4,7 @@
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { dueAllowed } from '../../../../lib/flow/task-unit/model/event-read';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -566,7 +567,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       <DateSheet commitTimeOnly value={sub ? ownRow?.do_date ?? null : p.do_date}
         when={sub ? ownRow ? { do_unit: ownRow.do_unit, do_date: ownRow.do_date, do_time: ownRow.do_time } : undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
         maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={(w, timeChanged) => sub ? subPick(w, timeChanged) : moveTo(w)} />
-      {!sub && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
+      {/* 저장 규칙이 거절하는 선택지는 내놓지 않는다: 일정·기준 날에는 마감이 없다 (event-read dueAllowed). */}
+      {!sub && dueAllowed(saved) && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
     const folders = store.getFolders(), current = p.folder_id ?? null;
     const order = folderRow.current ??= chipsFor(folders, store.getTasks(), current);

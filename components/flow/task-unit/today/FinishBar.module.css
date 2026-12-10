@@ -6,6 +6,8 @@
 .barError { background: var(--v4-toast-err-bg, #331c1e); border-color: var(--v4-toast-err-bd, #e06c75); color: var(--v4-toast-err-ink, #ffd6d9); }
 .write { padding-bottom: 10px; }
 :global([data-v4-layout="tablet"]) .bar { bottom: max(16px, env(safe-area-inset-bottom)); }
+/* P3 (12/10): with a sheet or dialog open the mini bar moves to the top, off the sheet's buttons (TodayD4 .snack's rule). */
+:global(body:has([aria-modal="true"])) .bar { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 @keyframes finishUp { from { transform: translateY(160%); } to { transform: none; } }
 .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; font-size: 0.84375rem; color: var(--v4-on-toast, #ffffff); }
 .barError .head { color: var(--v4-toast-err-ink, #ffd6d9); }

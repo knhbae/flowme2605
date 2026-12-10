@@ -89,6 +89,45 @@ export function buildV14ImportHandoff(
   return { flow, choice: read.choice, model: read.model };
 }
 
+/**
+ * A date the picker may commit: a whole yyyy-mm-dd day with a year from 1900. Typing the year on a PC keyboard passes
+ * through 0002 → 0020 → 0202 → 2026, and the input fires change at each step (ux-eval 12/9 C-T21: 0002-12-10 was kept).
+ */
+export function committableMilestoneDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m || Number(m[1]) < 1900) return false;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+}
+
+/**
+ * The milestone's date field. A picker choice (a whole day) applies at once; a year still being typed stays in the field
+ * (no commit, no close) until it is whole. Leaving the field with an unfinished date puts the saved one back.
+ */
+function MilestoneDateInput({ label, inputKey, value, commit }: {
+  label: string; inputKey: string; value: string | null; commit: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState(value ?? '');
+  useEffect(() => { setDraft(value ?? ''); }, [value]);
+  return (
+    <input
+      type="date"
+      className={s.msDateInput}
+      aria-label={`${label} 날짜`}
+      value={draft}
+      data-v14-ms-input={inputKey}
+      onChange={e => {
+        const next = e.target.value;
+        setDraft(next);
+        if (committableMilestoneDate(next)) commit(next);
+      }}
+      onBlur={() => {
+        if (!committableMilestoneDate(draft)) setDraft(value ?? '');
+      }}
+    />
+  );
+}
+
 function ActionIcon({ kind }: { kind: 'dl' | 'copy' }) {
   return (
     <svg
@@ -327,14 +366,11 @@ export function PublicV14Page({
 
                     {open && (
                       <div className={s.msPicker} data-v14-ms-picker={ms.key}>
-                        <input
-                          type="date"
-                          className={s.msDateInput}
-                          aria-label={`${ms.label} 날짜`}
-                          value={ms.date ?? ''}
-                          data-v14-ms-input={ms.key}
-                          onChange={e => {
-                            const val = e.target.value || null;
+                        <MilestoneDateInput
+                          label={ms.label}
+                          inputKey={ms.key}
+                          value={ms.date}
+                          commit={val => {
                             setMilestoneDate(ms.key, val);
                             setEditingAnchor(null);
                           }}

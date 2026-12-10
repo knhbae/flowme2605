@@ -32,8 +32,10 @@ function withEvent(ext: TuJsonObject, ev: TuEvent | null): TuJsonObject {
 /**
  * task.kind set, decided the same way on the device (optimistic), in the memory backend and in SQL:
  * - to 'event': the row gets ext.event ({v:1}, with end for a 여러 날 일정: a day row, end after its day, at most 366 days on).
- *   An 이정표 is refused ('shape'). Status, dates, memo, records stay as they are.
- * - to 'task': ext.event goes; nothing else changes.
+ *   Status, dates, memo, records stay as they are. 기준 날 (SQL 20261210110000): an 이정표 takes it too, without end only
+ *   (a 기준 날 is one day; with end 'shape').
+ * - to 'task': ext.event goes; nothing else changes. A row with the '기준' mark (own_values.milestone) is refused ('shape'):
+ *   its linked dates and series hang on it.
  * - another device changed the kind after base: kept-other. Same value: noop.
  * - to 'event' when another device changed the 마감 or 끝냄 after base (Codex 3차 FIX 1, 원칙 B): rejected ('exists', the
  *   reason a stale switch command gets whole, tu_apply_internal_v1 phase3_compound); the screen says KIND_STALE_TEXT and
@@ -46,13 +48,14 @@ export function decideKind(row: TuTask | null | undefined, op: TuKindOp, mark: T
   const cur = eventMarker(row.ext);
   let next: TuEvent | null = null;
   if (op.to === 'event') {
-    if (isMilestone(row.own_values)) return { result: 'rejected', reason: 'shape' };
+    if (isMilestone(row.own_values) && op.end !== undefined) return { result: 'rejected', reason: 'shape' };
     if (op.end !== undefined) {
       if (!isTuDate(op.end) || row.do_unit !== 'day' || !row.do_date || op.end <= row.do_date || op.end > addDays(row.do_date, EVENT_SPAN_LIMIT))
         return { result: 'rejected', reason: 'date' };
       next = { v: 1, end: op.end };
     } else next = { v: 1 };
   }
+  if (op.to === 'task' && isMilestone(row.own_values)) return { result: 'rejected', reason: 'shape' };
   if (same(cur, next)) return { result: 'noop' };
   // The kind's own mark lives in ext.kind_mark, never in groups: every app's row check (wire.ts) refuses an unknown group
   // key, so a groups.kind would stop sync on every device, old builds included.

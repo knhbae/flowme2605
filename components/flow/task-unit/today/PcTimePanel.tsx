@@ -12,7 +12,7 @@ import {
   GRID_START_HOUR, gridDays, gridRangeLabel, INITIAL_SCROLL_TOP_MARGIN_PX, initialGridScrollTop, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
-  recordRecentDuration, REPEAT_DRAG_TIP, REPEAT_DRAG_TIP_NO_RESIZE, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
+  recordRecentDuration, REPEAT_CROSS_DAY_TIP, REPEAT_DRAG_TIP, REPEAT_DRAG_TIP_NO_RESIZE, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
   stepDurationMinutes, timeToPx, writePcPanelPref,
   type DurationInfo, type PcPanelPref, type PcSideView,
 } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -178,6 +178,25 @@ export function listDropTarget(el: Pick<Element, 'closest'>): { day: string; el:
   const area = el.closest<HTMLElement>(TODAY_DROP);
   const day = area?.dataset.v4DropDay;
   return area && day && !el.closest(NOT_TODAY_DROP) ? { day, el: area } : null;
+}
+
+/**
+ * A press in the list that drags a repeat occurrence onto the grid: an open row, from its ⋮⋮ grip (like a task line's
+ * grip) or its body, not from its buttons or a title being written.
+ */
+export function listRepeatPress(target: Element, active: Element | null): { row: HTMLElement; repeatId: string; day: string; fromHandle: boolean } | null {
+  const row = target.closest<HTMLElement>('[data-tu-repeat][data-tu-occ-day]');
+  if (!row || row.dataset.tuOccStatus !== 'open') return null;
+  const fromHandle = !!target.closest('[data-tu-grip]');
+  if (!fromHandle && target.closest('button, input, a')) return null;
+  if (target === active && target.tagName === 'TEXTAREA') return null;
+  return { row, repeatId: row.dataset.tuRepeat!, day: row.dataset.tuOccDay!, fromHandle };
+}
+
+/** A repeat dragged over another day's column: the refusal the drop would give, shown before the release (the rule stays). */
+export function dragRefusal(drag: Pick<DragState, 'taskId' | 'dayLocked' | 'originDay' | 'hover'> | null): string | null {
+  return drag && drag.dayLocked && drag.taskId.startsWith('rep|') && drag.hover && drag.hover.day !== drag.originDay
+    ? REPEAT_CROSS_DAY_TIP : null;
 }
 
 type DragState = {
@@ -1459,11 +1478,9 @@ export function PcTimePanel({
       const lineId = line?.dataset.tuLine ?? line?.dataset.tuDrag;
       if (!line || !lineId) {
         // A repeat row (data-tu-repeat + data-tu-occ-day): dragging it onto the grid sets this occurrence's time only.
-        const repRow = e.target.closest<HTMLElement>('[data-tu-repeat][data-tu-occ-day]');
-        if (!repRow || repRow.dataset.tuOccStatus !== 'open') return;
-        if (e.target.closest('button, input, a')) return;
-        if (e.target instanceof HTMLTextAreaElement && e.target === document.activeElement) return;
-        const repeatId = repRow.dataset.tuRepeat!, day = repRow.dataset.tuOccDay!;
+        const press = listRepeatPress(e.target, document.activeElement);
+        if (!press) return;
+        const { row: repRow, repeatId, day, fromHandle: repFromHandle } = press;
         const entry = projectRepeats(store.getRepeats(), store.getOccurrences(), day, day, today)
           .find(o => o.unit === 'day' && o.day === day && o.status === 'open' && (o.repeat.id === repeatId || o.occurrence?.repeat_id === repeatId));
         if (!entry) return;
@@ -1473,7 +1490,7 @@ export function PcTimePanel({
           startX: e.clientX,
           startY: e.clientY,
           grabOffsetY: 14,
-          fromHandle: false,
+          fromHandle: repFromHandle,
           sourceEl: repRow,
         });
         return;
@@ -1496,7 +1513,10 @@ export function PcTimePanel({
       });
     };
     document.addEventListener('pointerdown', onDown, true);
-    return () => document.removeEventListener('pointerdown', onDown, true);
+    // While this listener is on, repeat rows show their ⋮⋮ grip (TaskActions.module.css); with no grid to drop on it hides.
+    const list = document.querySelector('[data-tu-scroll="days"]');
+    list?.setAttribute('data-v4-grid-drop', '');
+    return () => { document.removeEventListener('pointerdown', onDown, true); list?.removeAttribute('data-v4-grid-drop'); };
   }, [pref.folded, pref.view, store, startPointerDrag, today]);
 
   // Folded state: narrow vertical handle on the right edge (mockup §3).
@@ -2537,12 +2557,14 @@ export function PcTimePanel({
 
     {recordId && <RecordSheetFor store={store} id={recordId} close={() => setRecordId(null)} />}
 
-    {drag && (
-      <div className={s.dragPill} style={{ left: drag.x, top: drag.y }} aria-hidden="true">
+    {drag && (() => {
+      const refusal = dragRefusal(drag);
+      return <div className={s.dragPill} style={{ left: drag.x, top: drag.y }} aria-hidden="true" data-v4-drag-refused={refusal ? '' : undefined}>
         {drag.title}
         {drag.hover?.kind === 'grid' && !drag.hover.blocked && !(drag.dayLocked && drag.originDay !== drag.hover.day)
           ? ` · ${formatTimeMinutes(drag.hover.startMin)}` : ''}
-      </div>
-    )}
+        {refusal && <span className={s.dragRefusal}>{refusal}</span>}
+      </div>;
+    })()}
   </div>;
 }

@@ -780,3 +780,33 @@ test('새 줄 자리 (12/8): 쓰는 줄은 동그라미 열에 빈 점선 원을
   const folderPage = readFileSync(path.resolve(__dirname, '../folders/FolderWrite.module.css'), 'utf8');
   assert.match(folderPage, /\.write :global\(\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span\) \{ border-style: dashed; \}/);
 });
+
+test('12/9 P0-1: 건너뛴 반복 회차의 \'… · 이번은 안 함\' 줄을 눌러도 \'+ 새 할 일\'이 뜨지 않고, 그 아래 빈 곳은 그대로 연다', () => {
+  withWriteAnywhereEnv(({ rootEl, FakeElement: E, FakeTextArea: T, dispatchWin, dispatchRoot, mountWriteAnywhere }) => {
+    const mounted = mountWriteAnywhere();
+    try {
+      // A skipped repeat row as RepeatRowV4 draws it: [mark | title col > title], then the '매일 · 이번은 안 함' line under it.
+      const title = new T({ attrs: { 'data-v4-repeat-title': '' }, rect: { top: 100, bottom: 130, left: 44, right: 344 } });
+      const col = new E({ attrs: { 'data-v4-title-col': '' }, rect: { top: 100, bottom: 130, left: 44, right: 344 }, children: [title] });
+      const mark = new E({ tagName: 'BUTTON', rect: { top: 100, bottom: 130, left: 0, right: 44 } });
+      const skipMeta = new E({ tagName: 'P', attrs: { 'data-v4-repeat-skip-meta': '' }, rect: { top: 132, bottom: 150, left: 44, right: 300 } });
+      const rep = new E({ attrs: { 'data-v4-repeat-row': '', 'data-tu-repeat': 'r1', 'data-tu-occ-day': '2026-12-09' }, rect: { top: 100, bottom: 156 },
+        children: [new E({ rect: { top: 100, bottom: 130 }, children: [mark, col] }), skipMeta] });
+      const place = new E({ attrs: { 'data-tu-place': '', 'data-tu-folder-id': '' }, rect: { top: 100, bottom: 156 }, children: [rep] });
+      const dayEl = new E({ tagName: 'SECTION', attrs: { 'data-tu-day': '2026-12-09' }, rect: { top: 40, bottom: 400 },
+        children: [new E({ tagName: 'H2', rect: { top: 40, bottom: 80 } }), place] });
+      (rootEl as unknown as { children: unknown[] }).children.push(dayEl);
+      (dayEl as unknown as { parent: unknown }).parent = rootEl;
+      const tap = (target: unknown, y: number, at: number) => {
+        dispatchWin('pointerdown', { target, clientY: y, timeStamp: at });
+        dispatchRoot('click', { target, clientY: y, timeStamp: at + 10 });
+        return mounted.render();
+      };
+      assert.equal(tap(skipMeta, 141, 100), null, "the centre of '이번은 안 함' opens no write line");
+      assert.equal(tap(rep, 141, 200), null, 'the row beside that line is not a gap either');
+      assert.ok(tap(dayEl, 200, 300) !== null, 'a real gap under the row still opens the write line');
+    } finally {
+      mounted.unmount();
+    }
+  });
+});

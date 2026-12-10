@@ -15,7 +15,7 @@ import {activeRuleCount} from '../model/anchor-series-ops';
 import {holdsRecord,seoulDay,stopFrom,taskTree,type RecordTarget} from '../repeat/stop-day';
 import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 import {unseenRecord} from './unseen-record';
-import {isEventStored} from '../model/event-read';
+import {baseDayExt,baseDayWrite,isEventStored} from '../model/event-read';
 
 /** FLOW-A2-SPEC 2-1 규칙 12 (r3 rule 7, Codex r2 #17): the account's active rules once the plan is written, counted as the
  *  series op and the SQL count them (deleted rows left out); past SERIES_LIMIT the import or restore is refused. */
@@ -103,7 +103,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
  * ones a legacy import writes (an import row with its items, the folder's source, origin on each task and repeat), so
  * 다시 살리기 / 멈춤 work as they do (no 가져오기 되돌리기 since r5 rule 4); the anchor moves with the 이정표 task, not through the import.
  */
-function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false){
+function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false,baseDay=baseDayWrite()){
   let take:TakeV14;
   try{
     take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true});
@@ -143,7 +143,8 @@ function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:strin
     catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
     p.rows.tasks.push({id:rowId,folder_id:parent?null:folderId,parent_id:parent,title:row.title,memo:row.memo,status:row.done?'done':'open',percent:row.done?100:0,
       done_on:row.done_on,do_unit:row.do_unit,do_date:row.do_date,do_time:row.do_time,due_date:row.due_date,wait_since:null,sort_key:rank(row.sort),first_date:row.do_date,
-      postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:own,ext:{},groups:parent?{}:{when:mark(seq,stamp)},
+      // 기준 날 합치기 (model/event-read BASEDATE_WRITE): with the switch on an 이정표 lands as a 기준 일정 줄.
+      postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:own,ext:baseDayExt(row.milestone,baseDay),groups:parent?{}:{when:mark(seq,stamp)},
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
     items.push({id:rowId,kind:'task',stepId,createdSeq:seq,...(parent?{parentId:parent}:{})});
   }

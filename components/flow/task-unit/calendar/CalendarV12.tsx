@@ -210,7 +210,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
   // 2번 + Rule A: a day with an own-dated subtask, a repeat, or a 이번 주·이번 달 task is not empty.
   const repeatsOn = (rowsByDay.get(day) ?? []).filter(row => row.repeat).length;
-  const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock) + daySubTasks.length + dayEvents, repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
+  // 12/9 P0-3: one rule on phone and PC — PC said '이 날은 비어 있습니다' over a day showing its repeat rows (it read !filled).
+  // The day's 일정 count too (일정 줄 읽기).
+  const empty = calendarDayEmpty({ tasks: rootCount(dayBlock) + daySubTasks.length + dayEvents, repeats: repeatsOn, periods: weekCount + monthCount });
   const selectedHoliday = holidayName(day);
   const head = <><span className={v4.dn + (selectedHoliday ? ' ' + cal.holidayHead : '')}>{Number(day.slice(8))}</span><span className={v4.wd + (selectedHoliday ? ' ' + cal.holidayHead : '')} data-wd={weekday(day)}>{WD[weekday(day) - 1]}</span>
     {selectedHoliday && <span className={cal.holidayChip} data-v12-holiday-chip="">{selectedHoliday}</span>}

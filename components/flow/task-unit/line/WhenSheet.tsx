@@ -10,7 +10,7 @@ import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
-import { isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { dueAllowed, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
 import { snack } from '../today/preview-context';
 import { D4Sheet } from '../today/D4Parts';
 import w from './WhenSheet.module.css';
@@ -131,7 +131,7 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
       : { text: task.notify_off ? '이 할 일은 알리지 않아요' : task.do_time!.slice(0, 5) + '에 맞춰 알려요',
         toggle: { on: !task.notify_off, run: () => write({ ...head(), kind: 'task.set', group: 'notify', value: { notify_off: !task.notify_off } },
           task.notify_off ? '알림을 켰어요' : '이 일의 알림을 껐어요') } }}
-    due={ev ? undefined : { value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
+    due={ev || !dueAllowed(task) ? undefined : { value: task.due_date ?? null, set: d => write({ ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
       d ? '마감을 ' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '로 정했어요' : '마감을 뺐어요') }}
     more={sub ? [] : [
       { key: 'repeat', label: '+ 반복 ›', run: () => { close(); detail(); } },

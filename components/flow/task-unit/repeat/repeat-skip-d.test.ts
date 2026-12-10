@@ -125,6 +125,9 @@ async function makeRealStore() {
   return { store, id };
 }
 
+// next18 FIX 2: the circle acts on a press that began on it, or a keyboard click (detail 0), as here.
+const KEY_CLICK = { detail: 0, currentTarget: {}, timeStamp: 0 };
+
 test('D 시각·CSS: 점선 원 + – 아이콘, 제목 중립 회색(취소선 없음), 보조 줄 "매일 · 이번은 안 함"', async () => {
   const { store, id } = await makeRealStore();
   try {
@@ -187,7 +190,7 @@ test('D 동작: 점선 원 누름 = 안 함 취소("오늘 다시 하기로 했�
     );
     const circle1 = walk(tree1, el => el.props?.['data-v4-repeat-circle'] === 'skipped')[0];
     assert.ok(circle1, 'skipped circle button rendered');
-    (circle1.props.onClick as () => void)();
+    (circle1.props.onClick as (e: unknown) => void)(KEY_CLICK);
     await new Promise(r => setTimeout(r, 20));
 
     assert.equal(occ()?.status, 'open', 'clicking dashed circle cancels skip to open (not done)');
@@ -205,7 +208,7 @@ test('D 동작: 점선 원 누름 = 안 함 취소("오늘 다시 하기로 했�
       { store, repeat: repeat(), day: TODAY, occurrence: occ(), today: TODAY },
     );
     const circle2 = walk(tree2, el => el.props?.['data-v4-repeat-circle'] === 'skipped')[0];
-    (circle2.props.onClick as () => void)();
+    (circle2.props.onClick as (e: unknown) => void)(KEY_CLICK);
     await new Promise(r => setTimeout(r, 20));
     assert.equal(occ()?.status, 'open');
 
@@ -215,7 +218,7 @@ test('D 동작: 점선 원 누름 = 안 함 취소("오늘 다시 하기로 했�
     );
     const openCircle = walk(tree3, el => el.props?.['data-v4-repeat-circle'] === 'open')[0];
     assert.ok(openCircle, 'open circle button rendered after cancelling skip');
-    (openCircle.props.onClick as () => void)();
+    (openCircle.props.onClick as (e: unknown) => void)(KEY_CLICK);
     await new Promise(r => setTimeout(r, 20));
 
     assert.equal(occ()?.status, 'done', 'clicking open circle after cancel completes the repeat');

@@ -1,6 +1,7 @@
 'use client';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { ownPress, ownPressDown } from './own-press';
+import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -362,7 +363,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     }} />
     : checkless(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
     : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
-    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
+    className={styles.mark} disabled={!row || store.readOnly} onPointerDown={ownPressDown} onClick={e => { if (!ownPress(e)) return; end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
           // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).
           const freed = done && preview ? finishFreedText(id, store) : null;
           // fix1 P1-6: a 하위 할 일 always gets its 끝내기 막대 (sub-finish-entry subFinish's rule), freed time or not.
@@ -444,7 +445,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     {v21Context && <Suspense fallback={null}><LineV21 handle={v21} ctx={v21Context} /></Suspense>}
     {!preview && showBar && !props.parent_id && !pastLine && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
-      onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
+      onDay={when=>changePlace({...place(),...when})} onDue={dueAllowed(row)?due_date=>changePlace({...place(),due_date}):undefined}
       onRepeat={openRuleEditor}
       onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={createFolder}
       close={() => { restoreFocus(); setShowBar(false); }} done={() => field.current?.blur()} />}
