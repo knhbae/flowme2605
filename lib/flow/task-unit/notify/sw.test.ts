@@ -29,9 +29,18 @@ function worker(extra: Record<string, unknown> = {}) {
   return { listeners, shown, opened, navigated, clients, fire };
 }
 
-test('the worker shows the pushed two-line summary and caches nothing', async () => {
+test('the worker shows the pushed two-line summary, caches nothing, and answers only the share POST', async () => {
   const w = worker();
-  assert.deepEqual([...w.listeners.keys()].sort(), ['activate', 'install', 'notificationclick', 'push'], 'no fetch handler');
+  // 공유 입구 (share-target): the one fetch handler answers only a same-origin POST /alpha/share; every other request
+  // goes to the network untouched (nothing is cached or served from the worker).
+  assert.deepEqual([...w.listeners.keys()].sort(), ['activate', 'fetch', 'install', 'notificationclick', 'push']);
+  const fetchFn = w.listeners.get('fetch')!;
+  for (const [method, url] of [['GET', 'https://alpha.example/alpha'], ['GET', 'https://alpha.example/alpha/share'], ['POST', 'https://alpha.example/api/alpha/tasks'], ['POST', 'https://other.example/alpha/share']]) {
+    let answered = false;
+    fetchFn({ request: { method, url }, respondWith: () => { answered = true; } });
+    assert.equal(answered, false, method + ' ' + url);
+  }
+  assert.doesNotMatch(readFileSync(join(process.cwd(), 'public/alpha/sw.js'), 'utf8'), /\bcaches\.(?:open|match|keys|delete)\b|\bcache\.put\b/);
   await w.fire('push', { data: { json: () => ({ title: '오늘 마감 1개', body: '마감: 서류', url: '/alpha?from=morning', tag: 'morning' }) } });
   assert.equal(w.shown[0].title, '오늘 마감 1개');
   assert.equal(w.shown[0].options.body, '마감: 서류');

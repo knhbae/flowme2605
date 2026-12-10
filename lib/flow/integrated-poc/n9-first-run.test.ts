@@ -4,6 +4,7 @@ import test from 'node:test';
 import { alphaRouteDecision } from './alpha-route-guard';
 import { programLineDateChips } from './task-date-move';
 import { textEditorRows, textWorkspaceModel as M, type TextWorkspaceState } from './text-workspace';
+import { alphaManifest } from './share-target/manifest';
 
 // N9 (11/4): first-run polish U46~U52 (U49 stays), a subcheck's tap completes it, date chips in the line menu,
 // the 복구함's way to 보관함, and home screen icons. The saved format does not change.
@@ -92,7 +93,7 @@ test('복구함: empty, it points to the archived documents', () => {
 });
 
 test('home screen: a manifest and icons under /alpha/, no service worker', () => {
-  const manifest = JSON.parse(read('../../../public/alpha/manifest.webmanifest'));
+  const manifest = alphaManifest(false);
   assert.equal(manifest.start_url, '/alpha'); assert.equal(manifest.display, 'standalone');
   const size = (file: string) => { const png = readFileSync(new URL(`../../../public/alpha/${file}`, import.meta.url)); return [png.readUInt32BE(16), png.readUInt32BE(20)]; };
   for (const icon of manifest.icons) {

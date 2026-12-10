@@ -126,6 +126,8 @@ export type PlanAuthoringProps = {
   initialTab?: FlowHubTab;
   onOpenFolder?: (id: string) => void;
   onDraftsChange?: () => void;
+  /** 공유 입구 (SHARE-ENTRY v1.1 2절 ④ Flow): shared list words, opened as if pasted. */
+  initialText?: string;
   onClose: () => void;
 };
 
@@ -138,6 +140,7 @@ export default function PlanAuthoring({
   initialTab = 'examples',
   onOpenFolder,
   onDraftsChange,
+  initialText,
   onClose,
 }: PlanAuthoringProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -379,6 +382,23 @@ export default function PlanAuthoring({
     else setV14Take(read);
     return true;
   };
+
+  // 공유 입구: the shared words open once, the v1.4 import preview when they read as a plan (the same reading as a paste,
+  // SHARE-ENTRY 수락 기준 5), otherwise a new draft holding them.
+  const sharedText = useRef(initialText);
+  useEffect(() => {
+    const text = sharedText.current;
+    sharedText.current = undefined;
+    if (!text || !text.trim()) return;
+    void takeV14Text(text).then((v14) => {
+      if (v14) return;
+      const now = Date.now();
+      setDraft({ id: newDraftId(), text, anchorDate: null, on: [], picks: {}, from: null, createdAt: now, updatedAt: now });
+      setSaveState('new');
+      push({ kind: 'edit' });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const doneFor = (key: string): DoneInfo | null => {
     const d = done.find((x) => x.key === key);

@@ -3,7 +3,7 @@ import { useMorningArrival } from '../settings/morning-arrival';
 import type { PushCall } from '../settings/push-client';
 import type { AlarmHost } from '../settings/alarm-arrival';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
@@ -50,6 +50,7 @@ import { SheetHead, SheetSection } from './SheetShell';
 import { DoneCount, markDonePop, readDoneCountOn, writeDoneCountOn } from './done-count';
 import v4 from './TuTodayV4.module.css';
 import { V14_UI } from '../v14-flag';
+import { SHARE_TARGET_ON } from '../../../../lib/flow/integrated-poc/share-target/switch';
 import { REWARD_V1 } from '../reward-flag';
 
 // Non-initial workspace tab & sheets share the existing v4-parts lazy chunk (no extra webpack runtime entries).
@@ -86,8 +87,10 @@ const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴�
 type MigrationLink={href:string;count:number};
 type WorkspaceProps={preview?:boolean;erasure?:ErasureAccess;backup?:RequestBackup;push?:PushCall;migrationEntry?:(settings:boolean,onLink?:(link:MigrationLink|null)=>void)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
 type Sheet='search'|'completed'|'trash'|'account'|'erase'|'notifications'|'export';
+// 공유 입구 (SHARE-ENTRY v1.1): only while the share switch is on, and then only its small entry loads with 오늘.
+const ShareEntry=SHARE_TARGET_ON?lazy(()=>import('../share/ShareEntry')):null;
 export function TuToday(props:WorkspaceProps) {
-  const tree=<TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
+  const tree=<TaskActionsProvider store={props.store}><Workspace {...props}/>{ShareEntry&&<Suspense fallback={null}><ShareEntry store={props.store}/></Suspense>}</TaskActionsProvider>;
   // today-v4 is a test-account preview. Without the account flag the tree is exactly the default screen.
   return props.preview?<PreviewContext.Provider value={true}><div className={v4.root} data-tu-preview="today-v4">{tree}</div></PreviewContext.Provider>:tree;
 }

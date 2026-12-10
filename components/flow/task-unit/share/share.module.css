@@ -1,0 +1,25 @@
+/* 공유 입구 선택 시트: the authoring look (--a-* colors, authoring.module.css .root) without its full-screen box. */
+.vars {
+  --a-bg: #fff; --a-ink: #161a18; --a-ink2: #55605c; --a-ink3: #6b7671;
+  --a-acc: #0f766e; --a-accd: #0a5851; --a-accbg: #e6f4f0; --a-onacc: #fff; --a-warnbg: #fdf2e8; --a-line: #e5e9e7; --a-field: #f6f7f5; --a-red: #c43d2f; --a-scrim: rgb(16 20 19 / 32%);
+  color: var(--a-ink); font: 400 1rem/1.5 system-ui, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  word-break: keep-all; overflow-wrap: anywhere; color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  .vars {
+    --a-bg: #151918; --a-ink: #eaf0ee; --a-ink2: #a8b3af; --a-ink3: #87938e;
+    --a-acc: #3bb3a4; --a-accd: #82dad0; --a-accbg: #163833; --a-onacc: #081513; --a-warnbg: #362516; --a-line: #272f2c; --a-field: #1c2220; --a-red: #f0776a; --a-scrim: rgb(0 0 0 / 55%);
+    color-scheme: dark;
+  }
+}
+.came { margin: 0; padding: 12px; border-radius: 10px; background: var(--a-field); display: flex; flex-direction: column; gap: 2px; }
+.came span { font-size: .9375rem; color: var(--a-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.came small { font-size: .8125rem; color: var(--a-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picks { display: flex; flex-direction: column; gap: 8px; }
+.pick { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; border: 1px solid var(--a-line);
+  border-radius: 12px; background: transparent; color: var(--a-ink); font: inherit; font-size: 1rem; font-weight: 600; cursor: pointer; }
+.pick[data-default] { border-color: var(--a-acc); background: var(--a-acc); color: var(--a-onacc); font-weight: 700; }
+.pick:disabled { opacity: .5; cursor: default; }
+.linkOnly { margin: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--a-line); display: flex; flex-direction: column; gap: 6px;
+  font-size: .875rem; color: var(--a-ink2); }
+.linkOnly a { color: var(--a-acc); font-weight: 700; text-decoration: none; min-height: 40px; display: inline-flex; align-items: center; }
