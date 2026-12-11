@@ -405,8 +405,30 @@ export function TaskDetail(props: TaskDetailProps) {
     }
   };
   if (isRepeat) syncConfirmedBase();
+  // next22 FIX 1 (Codex QA): the commands this screen sent (a split goes under the series it cuts: op.id).
+  const repSentOpsRef = useRef<string[]>([]);
+  const repSentRowsRef = useRef<string[]>([]);
+  /** next22 FIX 1b: the newest change to this series the server turned down that can go again (held, not a series refusal). */
+  const heldSplitFor = (id: string) => {
+    for (const h of [...store.getHeld()].reverse()) {
+      if (h.previousEpoch || !heldRetryable(h)) continue;
+      const op = h.ops.find(o => o.kind === 'repeat.split' && o.id === id);
+      if (op && op.kind === 'repeat.split') return op;
+    }
+    return undefined;
+  };
   const initialDraft = useMemo(
-    () => (series ? { ...getDraft(series, true), start_date: effectiveDay, ends: remainingEnd(series, effectiveDay) } : null),
+    () => {
+      if (!series) return null;
+      // next22 FIX 1b: a change from 자세히 the server turned down opens again as it was typed, with the band; the next change
+      // or 다시 보내기 carries it (the save-status sheet's 다시 시도 sends the same command).
+      const held = isRepeat ? heldSplitFor(series.id) : undefined;
+      if (held) {
+        if (!repSentOpsRef.current.includes(held.opId)) repSentOpsRef.current = [...repSentOpsRef.current, held.opId];
+        return { ...held.row };
+      }
+      return { ...getDraft(series, true), start_date: effectiveDay, ends: remainingEnd(series, effectiveDay) };
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [series?.id],
   );
@@ -415,9 +437,8 @@ export function TaskDetail(props: TaskDetailProps) {
   // save rules turn down: never silent).
   const [repSaveFail, setRepSaveFail] = useState<{ text: string; retry: boolean } | null>(null);
   // next22 FIX 1 (Codex QA): the head follows what became of the commands this screen sent. A split goes under the series it
-  // cuts (op.id), so those rows are read too; one the server turned down (held) is 저장 못 함, never 저장됨.
-  const repSentOpsRef = useRef<string[]>([]);
-  const repSentRowsRef = useRef<string[]>([]);
+  // cuts (op.id), so those rows are read too — and the series this one was cut from, for changes still on their way after a
+  // reopen; one the server turned down (held) is 저장 못 함, never 저장됨.
   const repHeld = (): TuHeldCommand | undefined => {
     const sent = new Set(repSentOpsRef.current);
     return sent.size ? store.getHeld().find(h => !h.previousEpoch && h.ops.some(op => sent.has(op.opId))) : undefined;
@@ -427,8 +448,14 @@ export function TaskDetail(props: TaskDetailProps) {
     (): TuSendState | 'rejected' => {
       if (!isRepeat || !series) return 'sent';
       if (repHeld()) return 'rejected';
-      const ids = [...new Set([series.id, openedRef.current?.seriesId ?? series.id, ...repSentRowsRef.current])];
-      return store.sendState?.(ids) ?? 'sent';
+      const ids = [series.id, openedRef.current?.seriesId ?? series.id, ...repSentRowsRef.current];
+      const all = store.getRepeats();
+      for (let r: TuRepeat | undefined = series, i = 0; r?.prev_repeat_id && i < 20; i++) {
+        ids.push(r.prev_repeat_id);
+        const prevId = r.prev_repeat_id;
+        r = all.find(x => x.id === prevId);
+      }
+      return store.sendState?.([...new Set(ids)]) ?? 'sent';
     },
     () => 'sent' as const,
   );
@@ -1059,19 +1086,28 @@ export function TaskDetail(props: TaskDetailProps) {
     run = (async () => {
       let stagedOpId: string | null = null;
       try {
-        // next22 FIX 1: while a change from this screen is turned down, nothing more is sent over it: 다시 보내기 sends that
-        // command again. One that cannot go again (a series refusal) is left to the save-status sheet, and the next change
-        // starts again from the series this device still holds.
+        // next22 FIX 1b (data loss): a change made while an earlier one is turned down is never left only on the screen. The
+        // screen holds everything typed, so the next command — cut again from the series this device holds — carries all of
+        // it and takes the refused one's place in the save-status list (it is let go only once the new one is on this
+        // device). Closing, going back or leaving the app sends it the same way (flush 'hide'). A series refusal is left to
+        // the save-status sheet; the next change starts again from that series too.
         const refused = repHeld();
+        let replaces: string | null = null;
         if (refused) {
-          if (heldRetryable(refused)) return;
-          const from = store.getRepeats().find(r => r.id === refused.ops[0]?.id && !r.deleted_at);
+          const cutId = refused.ops.find(o => o.kind === 'repeat.split')?.id ?? refused.ops[0]?.id;
+          const from = store.getRepeats().find(r => r.id === cutId && !r.deleted_at);
           if (!from) return;
           openedRef.current = { seriesId: from.id, baseSeq: from.seq, awaitingConfirm: from.seq === 0 };
-          repSentOpsRef.current = [];
-          repSentRowsRef.current = [];
           autoSavedSigRef.current = null;
+          if (heldRetryable(refused)) replaces = refused.cmdId;
+          else { repSentOpsRef.current = []; repSentRowsRef.current = []; }
         }
+        const letGo = async () => {
+          if (!replaces) return;
+          const cmdId = replaces;
+          replaces = null;
+          try { await store.discardHeld(cmdId); } catch { /* it stays in the save-status list; the band keeps reading it */ }
+        };
         syncConfirmedBase();
         let opened = openedRef.current ?? { seriesId: series.id, baseSeq: series.seq, awaitingConfirm: series.seq === 0 };
         let latest = store.getRepeats().find(r => r.id === opened.seriesId);
@@ -1167,7 +1203,12 @@ export function TaskDetail(props: TaskDetailProps) {
           ? periodDeferredNotice(splitDraft.rule, effectiveStart, { goal: splitDraft.goal, droppedDays })
           : '';
 
-        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) { setRepSaveFail(null); return; }
+        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) {
+          // The screen is back to what the server holds: the refused change is no longer wanted.
+          if (replaces) { repSentOpsRef.current = []; repSentRowsRef.current = []; await letGo(); }
+          setRepSaveFail(null);
+          return;
+        }
 
         const sig = normalizedRepeatDraftKey(splitDraft);
         if (closeAfter && autoSavedSigRef.current !== null && autoSavedSigRef.current === sig) {
@@ -1186,8 +1227,10 @@ export function TaskDetail(props: TaskDetailProps) {
         await commitPromise;
         clearStagedDetailOp(store, op.opId);
         stagedOpId = null;
+        if (replaces) { repSentOpsRef.current = []; repSentRowsRef.current = []; }
         repSentOpsRef.current = [...repSentOpsRef.current, op.opId].slice(-20);
         repSentRowsRef.current = [...new Set([...repSentRowsRef.current, targetSeries.id])].slice(-20);
+        await letGo();
         setRepSaveFail(null);
         if (flushStore) flushStoreNow(store);
         const created = store.getRepeats().find(r => r.id === op.newId);
@@ -2203,7 +2246,6 @@ export function TaskDetail(props: TaskDetailProps) {
       if (repHeldNow) await store.retryHeld(repHeldNow.cmdId);
       else await store.retrySync();
     } catch { /* the band stays: the head reads the store again */ }
-    if (repHeldNow) saveRepeatNow();
   };
   return (
     <section ref={page} className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}
