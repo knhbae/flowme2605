@@ -6,7 +6,8 @@
 // done carried beside it. A blank date cell takes the row above's (Excel merged cells); other blank cells stay blank.
 // Not done: a cell broken over lines by Excel's quotes ("…") — a row with an open quote is not a row, so the table ends there.
 
-export type TableRow = { text: string; memo: string[]; minutes: number | null; done: boolean };
+/** `dateText`: the row's date-column words ('2027.01.04', '1주차 화요일'), '' when none. */
+export type TableRow = { text: string; memo: string[]; minutes: number | null; done: boolean; dateText: string };
 /** `skipped`: a total row ('합계', '소계') or a cancelled one ('취소' in the status column): not a task (G, 12/12). */
 export type TableRead = { header: Set<number>; separator: Set<number>; skipped: Set<number>; rows: Map<number, TableRow> };
 
@@ -141,6 +142,6 @@ function readOne(idx: number[], raws: readonly string[], out: TableRead) {
     // the clock goes right after the date words, where the shared reader takes it as the time ('12/24 09:00 장보기')
     const text = [...parts.date, ...parts.clock, ...parts.prefix, ...parts.title].join(' ').trim();
     if (!text && !parts.memo.length) return;
-    out.rows.set(dataLines[r], { text: text || parts.memo.shift()!, memo: parts.memo, minutes, done });
+    out.rows.set(dataLines[r], { text: text || parts.memo.shift()!, memo: parts.memo, minutes, done, dateText: parts.date.join(' ') });
   });
 }

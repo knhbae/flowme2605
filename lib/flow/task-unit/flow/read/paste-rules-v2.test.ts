@@ -14,6 +14,7 @@ import { NO_SPLIT_REQUEST, noSplitRequestText } from './no-split';
 import { offFingerprints } from './paste-corpus/off-fingerprint';
 import { readOff, readOn, scoreCorpus } from './paste-corpus/score';
 import { capPastedText, cutNotice } from './line-cap';
+import type { ReadStep } from './types';
 import { pastedV14Draft, pastedV14Read } from '../paste-v14';
 import { readIncoming } from '../incoming';
 import { fromPastedText } from '../../../../../components/flow/task-unit/import/preview-model';
@@ -323,6 +324,37 @@ test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 we
   p = on('시험 준비\n\n12월 20일 (일)\n1. 기출 풀기\n2. 오답 정리\n\n12월 22일\n1. 실전');
   assert.deepEqual(p.steps.map(s => [s.title, s.when.kind === 'fixed' && s.when.day.day, s.phase]),
     [['기출 풀기', 20, '12월 20일'], ['오답 정리', 20, '12월 20일'], ['실전', 22, '12월 22일']]);
+});
+
+test('holdout 2 (F 12/12): no date unless sure — bare 요일 and N/M only in a date\'s place, a named 돌, table dates, word edges', () => {
+  const T = (t: string) => readPlanText(t, { milestones: [] }, { rulesV2: true, today: '2026-12-14' });
+  const w = (s: ReadStep) => s.when.kind === 'fixed' ? `${s.when.day.year ?? ''}/${s.when.day.month}/${s.when.day.day}`
+    : s.when.kind === 'repeat' ? 'repeat' : s.when.kind === 'relative' ? `${s.when.ref.gap.months}m${s.when.ref.gap.days}d` : s.when.kind;
+  // 1. a 요일 without '매주' is a day only at the head of a line
+  const days = T('메모\n\n송년회 사회는 금요일 같은 사람 지훈에게 부탁\n불타는 금요일 영화 보기\n금요일 치팅데이\n오후 7시 월수금 수영');
+  assert.deepEqual(days.steps.map(s => [s.title, w(s)]), [
+    ['송년회 사회는 금요일 같은 사람 지훈에게 부탁', 'none'], ['불타는 금요일 영화 보기', 'none'], ['치팅데이', 'repeat'], ['수영', 'repeat']]);
+  // 2. N/M is a day at the head or end of a line, with its 요일, or in a span; in the middle it is an amount
+  const parts = T('메모\n\n점심은 밥 2/3 공기만\n케이크 1/4 남기기\n숙제 2/3쯤 끝내기\n관리비 10/12월분 영수증 모으기\n12/3 장보기\n케이크 찾아오기 12/18\n상담 12/9(수) 오후\n신청 11/20 ~ 12/19');
+  assert.deepEqual(parts.steps.map(w), ['none', 'none', 'none', 'none', '/12/3', '/12/18', '/12/9', '/11/20']);
+  assert.equal(parts.steps[0].title, '점심은 밥 2/3 공기만');
+  // 3. '돌' named as the text's 기준 날 adds no '생후 12개월'; an aside in brackets makes no 기준 날
+  const party = T('돌잔치 준비 기록\n\n돌 3개월 전: 홀 예약 (연말은 5개월 전에 차기도 함)\n돌 6주 전: 돌상 업체 비교\n돌 열흘 전: 영상 편집\n돌 전날: 한복 다림질');
+  assert.deepEqual([party.milestones.map(m => m.name), party.steps.map(w)], [['돌'], ['-3m0d', '0m-42d', '0m-10d', '0m-1d']]);
+  const born = T('이정표: 출생일\n돌 1주 전 돌잔치 예약');
+  assert.equal(w(born.steps[0]), '12m-7d'); // with the birth day named, the old grammar stays
+  // 4. a table date column is never read with less date than off: '2027.01.04', '2027-01-04'
+  const sheet = T('2027.01.04\t시무식 준비\t강당\n2027-01-11\t계획서 제출\t팀당 1/4쪽\n2027.01.15\t온보딩\t');
+  assert.deepEqual(sheet.steps.map(s => [s.title, w(s)]), [['시무식 준비', '2027/1/4'], ['계획서 제출', '2027/1/11'], ['온보딩', '2027/1/15']]);
+  // 5. fixes and lengths only at word edges: '상담 주간' stays, '3분할' is no length, '[1~2주차]' leaves no '[ ]'
+  assert.equal(T('학기 일정\n\n학생 상담 주간 3월 16일 ~ 3월 20일').steps[0].title, '학생 상담 주간');
+  const gym = T('헬린이 3분할 6주 루틴\n주 3회, 하루 1시간이면 끝\n\n[1~2주차] 자세 익히기\n[3~4주차] 무게 늘리기');
+  assert.deepEqual(gym.steps.map(s => [s.title, s.minutes]), [['자세 익히기', 60], ['무게 늘리기', 60]]);
+  // a 주차 plan's head repeat stays on its 주차 lines: a closing line with no date gets none
+  const course = T('수학 특강 2주\n매주 화·목 오후 2시\n\n1주차: 수열\n2주차: 극한\n\n수강료 문의는 원장실 내선 204번');
+  assert.deepEqual(course.steps.map(s => s.when.kind), ['repeat', 'repeat', 'none']);
+  // off reads all of these as before
+  assert.deepEqual(readPlanText('점심은 밥 2/3 공기만').steps[0].when.kind, 'fixed');
 });
 
 test('12/12: a paste past 2,000 lines reads its first lines and says so; cooking with a word between; a folder paste keeps 내일', () => {

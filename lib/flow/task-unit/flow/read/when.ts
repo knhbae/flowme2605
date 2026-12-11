@@ -76,6 +76,8 @@ type Rel = {
   daily?: { from: ReadGap; to: ReadGap };
   /** Rules v2: the (last) week number a 주차 phrase names. */
   weekNo?: number;
+  /** The part of `gap` the old 생후·백일·돌 grammar adds ('돌' = 12개월): left out when the text names that word as its 기준 날. */
+  birthGap?: ReadGap;
 };
 type Hit = { start: number; end: number; prio: number; phrase: string } & ({ type: 'fixed'; day: ReadDay } | { type: 'rel'; rel: Rel } | { type: 'bad'; phrase: string });
 
@@ -112,8 +114,12 @@ function relatives(t: string, v2?: WhenV2): Rel[] {
   // 생후 · 백일 · 돌 (§10): 생후 N일 = +N일, 백일 = +99일, 돌 = +12개월, then one more gap may follow ('돌 2주 전' = {12, −14})
   const birth = (start: number, phrase: string, g: ReadGap, form: string) => {
     const rest = t.slice(start + phrase.length), lead = /^\s*/.exec(rest)![0].length, extra = firstGapAt(rest);
-    if (extra && extra.index === lead) push({ start, end: start + phrase.length + lead + extra.len, gap: addGap(g, extra.gap), anchor: 'birth', form, phrase: phrase + rest.slice(0, lead + extra.len) });
-    else push({ start, end: start + phrase.length, gap: g, anchor: 'birth', form, phrase });
+    // (rules v2, F 12/12) '돌 열흘 전', '돌 전날', '돌 당일' take their tail too
+    const word = v2 && !(extra && extra.index === lead) ? /^(?:열흘\s*(전|뒤|후)|전날(?!짜)|다음\s*날(?!짜)|당일)/.exec(rest.slice(lead)) : null;
+    const wordGap = word ? gap(0, word[1] ? (word[1] === '전' ? -10 : 10) : /전날/.test(word[0]) ? -1 : /다음/.test(word[0]) ? 1 : 0) : null;
+    if (extra && extra.index === lead) push({ start, end: start + phrase.length + lead + extra.len, gap: addGap(g, extra.gap), anchor: 'birth', form, phrase: phrase + rest.slice(0, lead + extra.len), birthGap: g });
+    else if (word && wordGap) push({ start, end: start + phrase.length + lead + word[0].length, gap: addGap(g, wordGap), anchor: 'birth', form, phrase: phrase + rest.slice(0, lead + word[0].length), birthGap: g });
+    else push({ start, end: start + phrase.length, gap: g, anchor: 'birth', form, phrase, birthGap: g });
   };
   for (const x of t.matchAll(new RegExp(`생후\\s*${NUM}\\s*(일|주|개월|달|년)`, 'g'))) {
     const [mo, d] = UNIT[x[2]], n = toInt(x[1]);
@@ -226,7 +232,16 @@ function dateHits(text: string, v2?: WhenV2): Hit[] {
   // rules v2 (F 12/12): '평점 7/10', '2/3 이상 찬성', '모의고사 7/10 이상' are scores and shares, not days
   const notADay = (x: RegExpMatchArray) => !!v2 && (/(?:[A-Za-z]|평점|별점|점수|만점|버전|ver|version)\s{0,2}$/i.test(work.slice(0, x.index))
     || /^\s*(?:이상|이하|미만|초과|만점|단원|지점|가격|페이지|쪽|점|장|절|p)(?![가-힣A-Za-z])/i.test(work.slice(x.index! + x[0].length)));
-  fixed(FIXED_SLASH_RE, 3, x => notADay(x) ? { year: null, month: 0, day: 0 } : { year: null, month: +x[1], day: +x[2], wd: x[3] });
+  // rules v2 (F 12/12 holdout 2, 확신이 없으면 날짜를 만들지 않는다): 'N/M' is a day only in a date's own place — at the head or
+  // the end of the line ('12/3 장보기', '케이크 찾아오기 12/18'), with its 요일 or '일' ('12/3(화)'), or in a span ('11/20 ~ 12/19', '12/19까지').
+  // In the middle of a line it is a share or an amount ('밥 2/3 공기만', '후드 1/2만', '10/12월분') and stays in the title.
+  const notInPlace = (x: RegExpMatchArray) => {
+    if (!v2) return false;
+    const before = work.slice(0, x.index), rest = work.slice(x.index! + x[0].length);
+    if (/^\s*(?:월분|공기|만(?![가-힣])|쯤|정도|가량|씩|분량|남짓)/.test(rest)) return true;
+    return !(HEAD_BEFORE_RE.test(before) || /^[\s)\]]*$/.test(rest) || x[3] || /일$/.test(x[0]) || /^\s*(?:[~∼〜～]|까지|부터)/.test(rest) || /[~∼〜～]\s*$/.test(before));
+  };
+  fixed(FIXED_SLASH_RE, 3, x => notADay(x) || notInPlace(x) ? { year: null, month: 0, day: 0 } : { year: null, month: +x[1], day: +x[2], wd: x[3] });
   const rels = relatives(work, v2);
   if (v2?.weeks) for (const w of weekHits(work, v2.lastWeek)) if (!rels.some(o => w.start < o.end && w.end > o.start)) rels.push(w);
   for (const r of rels) hits.push({ start: r.start, end: r.end, prio: 4, phrase: r.phrase, type: 'rel', rel: r });
@@ -312,6 +327,11 @@ export const LOOK_BACK_AFTER_RE = /^\s*(?:(?:에|쯤|에는|쯤에)?\s*[가-힣]
 const TODAY_WEEK_BEFORE = /(?:(?:다다음|다음|이번|지난|저번|오는|돌아오는)\s*(?:주\s*)?|(?:담주|차주|금주|내주|전주)\s*)$/;
 /** Words after 요일 that say when a place is open or closed, or a clock range right after them. */
 const OPEN_HOURS_AFTER = /^\s*(?:요일)?\s*(?:에|엔|은|는|만)?\s*(?:\d{1,2}(?::\d{2})?\s*시?\s*[-~–∼]|휴무|휴진|휴관|휴업|휴일|운영|영업|여는|문\s*여는|근무|쉬는|정기\s*휴|오픈|진료)/;
+/**
+ * Rules v2 (F 12/12 holdout 2): what may come before a word for it to be at the head of its line: nothing, an opening
+ * bracket, a clock ('오후 7시 월수금 수영'), or date words already read (masked to spaces).
+ */
+const HEAD_BEFORE_RE = /^[\s(\[]*(?:(?:오전|오후|아침|저녁|밤|새벽|낮)?\s*\d{1,2}(?::\d{2}|\s*시(?:\s*\d{1,2}\s*분|\s*반)?)[\s,]*)?[\s(\[]*$/;
 /** A line that names a one-time thing: a bare 요일 on it is that day, not every week (G). */
 const ONCE_WORDS_RE = /결혼식|예약|마감|제출|시험|면접|출발|방문|병원|치과/;
 /**
@@ -472,6 +492,10 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
       const mod = /(?:^|\s)(\S+)\s*$/.exec(text.slice(0, h.start));
       if (mod && NAME_MODIFIERS.test(mod[1])) nameCut.set(h, h.start - mod[0].trimStart().length);
     }
+    // (rules v2, F 12/12) the 기준 날 is named by the text itself ('돌 3개월 전' with the 기준 날 '돌'): the old grammar's
+    // '돌 = 생후 12개월' is not added on top of the day the maker gives for '돌'
+    const bg = ctx.v2 && h.rel.birthGap && gapOf === h.rel.gap && (res.via === 'name' || res.via === 'name-near') ? h.rel.birthGap : null;
+    if (bg) gapOf = gap(gapOf.months - bg.months, gapOf.days - bg.days);
     const ref: ReadAnchorRef = { milestoneKey: res.key, gap: gapOf, via: res.via, phrase: h.rel.phrase };
     if (h.rel.weekday !== undefined && gapOf === h.rel.gap) ref.weekday = h.rel.weekday;
     return { kind: 'relative', ref };
@@ -518,6 +542,9 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
       // (F 12/12) not a repeat: a day counted from today ('다음 주 화요일', '오는 금요일' with no paste day), or the days a place
       // is open or closed ('월~금 9시-18시 여는 주민센터', '화/목 휴무')
       if (bd && (TODAY_WEEK_BEFORE.test(masked.slice(0, bd.index)) || OPEN_HOURS_AFTER.test(masked.slice(bd.index + bd.match.length)))) bd = null;
+      // (F 12/12 holdout 2, 확신이 없으면 날짜를 만들지 않는다) a 요일 written without '매주' is a day only at the head of the line
+      // ('금요일 치팅데이', '화·목 수학'); in the middle of a sentence it stays in the title ('금요일 같은 사람에게 부탁')
+      if (bd && !HEAD_BEFORE_RE.test(masked.slice(0, bd.index))) bd = null;
       const once = ONCE_WORDS_RE.test(text);
       if (bd && !once && (!bd.lone || (!rep && !hits.length))) {
         if (rep) cut.push([rep.index, rep.index + rep.match.length]);
@@ -526,7 +553,8 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
         askRepeat = true;
       }
       // (G 12/12) a bare '평일' is 월~금, asked like a lone 요일 ('평일 스트레칭' → '매주로 넣을까요?')
-      const weekday = !rep && !hits.length && !once ? /(?<![가-힣])평일(?:에|엔|에는)?(?![가-힣])/.exec(masked) : null;
+      let weekday = !rep && !hits.length && !once ? /(?<![가-힣])평일(?:에|엔|에는)?(?![가-힣])/.exec(masked) : null;
+      if (weekday && !HEAD_BEFORE_RE.test(masked.slice(0, weekday.index))) weekday = null;
       if (weekday) { rep = { index: weekday.index, match: weekday[0], rule: { type: 'weekly', days: [1, 2, 3, 4, 5] } }; askRepeat = true; }
     }
   }
@@ -643,6 +671,7 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
   title = tidy(title) || tidy(text) || text;
   if (ctx.v2) {
     // R4 제목 다듬기: what is left wholly in brackets loses them ('명절 3주 전 (미리 사 둘 것)' → 미리 사 둘 것)
+    title = tidy(title.replace(/\[\s*\]/g, ' ')) || title; // '[1~2주차] 자세' → 자세, not '[ ] 자세'
     const inner = title !== tidy(text) ? /^\(([^()]+)\)$/.exec(title) : null;
     if (inner) title = inner[1].trim();
     // R4 제목 다듬기: a time left at the front once the date words are gone is the step's time, not its title
@@ -667,13 +696,17 @@ const DUR_RE = new RegExp(`(?<![\\d:.])${DUR_SRC}(?:\\s*[~∼〜～\\-]\\s*${DUR
 const DUR_BEFORE_BAD = /(?:도보|차로|차\s*타고|걸어서|자전거로|총|무료|선착순|\d\s*시)\s*$/;
 // (cooking or waiting may have a word between: '3분 더 볶기', '10분 정도 끓이기', '5분간 뜸 들이기', h05 12/12)
 const DUR_AFTER_BAD = /^\s*(?:일찍|먼저|늦게|전|뒤|후|간격|마다|씩|이내|안에|내에|단위|운영|거리|무료|대기|정도\s*(?:전|뒤|후)|의|[xX×*]|\d+\s*초|(?:(?:좀\s*)?더|정도|쯤|가량|간|동안|만)?\s*(?:끓|볶|굽|구워|삶|재우|재워|불리|불려|식히|식혀|기다리|기다려|유지|두기|둔다|둬|저어|젓|익히|익혀|데치|데쳐|졸이|졸여|뜸|튀기|튀겨|쪄|발효|숙성))/;
+/** Particles and length words that may be glued on after a length ('30분간', '1시간씩', '20분이면'). */
+const DUR_GLUE_OK = /^(?:간|동안|정도|쯤|가량|이상|이내|내외|남짓|짜리|씩|만|을|를|은|는|이면|이|가|에|의|도|과|와|으로|로|부터|까지|안에|내)(?![가-힣])|^(?:간|동안|정도|쯤|씩|이면)/;
 const durMinutes = (h?: string, half?: string, hm?: string, m?: string) => (h ? +h * 60 + (half === '반' ? 30 : hm ? +hm : 0) : +(m ?? 0));
 export function readMinutes(text: string): number | null {
   if (!text || /(?:다|요)\.\s*$/.test(text.trim())) return null;
   const found: number[] = [];
   for (const x of text.matchAll(DUR_RE)) {
     const i = x.index!, end = i + x[0].length;
-    if (DUR_BEFORE_BAD.test(text.slice(0, i)) || DUR_AFTER_BAD.test(text.slice(end))) { found.push(-1); continue; }
+    // (F 12/12 holdout 2) a word glued on after the unit makes it another word ('3분할', '10분기'), not a length
+    const glued = /^[가-힣]/.test(text.slice(end)) && !DUR_GLUE_OK.test(text.slice(end));
+    if (glued || DUR_BEFORE_BAD.test(text.slice(0, i)) || DUR_AFTER_BAD.test(text.slice(end))) { found.push(-1); continue; }
     const a = durMinutes(x[1], x[2], x[3], x[4]), b = x[5] || x[8] ? durMinutes(x[5], x[6], x[7], x[8]) : 0;
     found.push(Math.max(a, b));
   }

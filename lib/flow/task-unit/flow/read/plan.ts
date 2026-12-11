@@ -3,7 +3,7 @@
 // Lines: '이정표: 이름 [· 다른 이정표 N일 뒤 / 같은 날]' (max 3, chains, loops broken), '묶음: 이름 [· 이정표 X]' (max 8, the 9th
 // onward becomes a heading, e3), '● 이름' / '## 이름' headings ('##' only with a space, §10), '>' / '메모:' memos, '※'·'참고'
 // notes and link lines (memo of the task above, no date read, §11·§12), noise (dropped, counted), and steps.
-import { cleanLine, isChapterList, sectionNumberLines, TIMESTAMP_LEAD_RE, type CleanLine } from './clean-line';
+import { cleanLine, isChapterList, normalizeDates, sectionNumberLines, TIMESTAMP_LEAD_RE, type CleanLine } from './clean-line';
 import { nearMilestone } from './near-name';
 import { approxDays, headRepeatOf, LOOK_BACK_AFTER_RE, maxWeekOf, readMinutes, readWhen, type WhenResult, type WhenV2 } from './when';
 import { findBases, readShape, type Shape } from './shape';
@@ -59,6 +59,24 @@ function chapterWordsList(raws: readonly string[]): boolean {
   const clocks = raws.map(r => TIMESTAMP_LEAD_RE.exec(r)).filter(Boolean) as RegExpExecArray[];
   // ('타임라인' is not one of the words: a wedding or event 타임라인 is a day's times, G 12/12)
   return clocks.length >= 2 && (Number(clocks[0][1]) === 0 || raws.some(r => /챕터|목차|chapters/i.test(r)));
+}
+
+const NO_BASE_V2 = { milestones: [], sectionMilestoneKey: null, firstMilestoneKey: null, v2: { startKey: null, weeks: true } };
+const NO_BASE_OFF = { milestones: [], sectionMilestoneKey: null, firstMilestoneKey: null };
+/**
+ * Rules v2 R6 (F 12/12 holdout 2): a table row's words, its dates spelled as any other line's ('2027.01.04' → 2027년 1월 4일).
+ * A date column is never read with less date than the rules off read it: when the off reading of the row's date cell finds a
+ * calendar day and the row finds none, that day goes in front of the row. (Other cells are not asked: '두부⇥1/2' is an amount.)
+ */
+function tableRowText(text: string, dateText: string): string {
+  const on = normalizeDates(text, true);
+  if (!dateText) return on;
+  const offW = readWhen(cleanLine(dateText).text, NO_BASE_OFF).when;
+  if (offW.kind !== 'fixed') return on;
+  const onR = readWhen(on, NO_BASE_V2);
+  if (onR.when.kind !== 'none' && onR.when.kind !== 'unreadable' || onR.due) return on;
+  const d = offW.day;
+  return `${d.year ? `${d.year}년 ` : ''}${d.month}월 ${d.day}일 ${on}`;
 }
 
 function chainOf(rest: string): { parentName: string; gap: ReadGap } | null {
@@ -140,7 +158,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     if (tables.header.has(i)) Object.assign(c, plain, { drop: 'table-header', checkmark: false });
     else if (tables.separator.has(i)) Object.assign(c, plain, { drop: 'table-separator', checkmark: false });
     else if (tables.skipped.has(i)) Object.assign(c, plain, { drop: 'table-skip', checkmark: false });
-    else if (tables.rows.has(i)) Object.assign(c, plain, { text: tables.rows.get(i)!.text, drop: null, checkmark: tables.rows.get(i)!.done });
+    else if (tables.rows.has(i)) Object.assign(c, plain, { text: tableRowText(tables.rows.get(i)!.text, tables.rows.get(i)!.dateText), drop: null, checkmark: tables.rows.get(i)!.done });
   });
   const plan: ReadPlan = { milestones: [], sections: [], headings: [], steps: [], lines: [], demotedSections: [], asks: [], brokenChains: [] };
   const line = (l: ReadLine) => { plan.lines[l.lineNo - 1] = l; };
@@ -344,7 +362,8 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       && r.title.slice(lead[0].trim().length).replace(/^[\s:,·\-–—]+/, '').trim() || r.title;
     if (v2) {
       // R10: 'ㅋㅋ', 'ㅠ' (only 자모) leave the title; so does the '!!' left after the date words were cut ('보험 갱신 12/28까지!!')
-      const tidy = title.replace(/(^|\s)[ㄱ-ㅎㅏ-ㅣ]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+      // (a bracket ends a word too: '(2번째임 ㅡㅡ)' → '(2번째임)')
+      const tidy = title.replace(/(^|\s)[ㄱ-ㅎㅏ-ㅣ]+(?=\s|$|\))/g, '$1').replace(/\s+\)/g, ')').replace(/\s+/g, ' ').trim();
       title = (tidy && (r.when.kind !== 'none' || r.due) && tidy !== readText ? tidy.replace(/\s*[!！~]{2,}$/, '') : tidy) || title;
     }
     const step: ReadStep = {
@@ -385,12 +404,15 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     // with no date at all; the preview shows it and the maker turns it off where it does not fit ('10km 완주!')
     const rule = [shape.titleText ?? '', ...plan.preface].map(headRepeatOf).find(Boolean) ?? null;
     plan.headRepeat = rule;
+    // (F 12/12 holdout 2, 확신이 없으면 날짜를 만들지 않는다) in a 주차 plan the rhythm is the 주차 lines'; a line with no date there
+    // ('수강료 문의는 원장실 내선 204번') is not part of it
+    const weekPlan = plan.steps.some(s => s.when.kind === 'relative' && s.when.ref.via === 'start');
     if (rule) for (const st of plan.steps) {
       const w = st.when;
       if (w.kind === 'relative' && w.ref.via === 'start' && w.ref.weekday === undefined && st.due?.kind === 'relative') {
         st.when = { kind: 'repeat', rule, start: { kind: 'relative', ref: w.ref }, end: { point: st.due } };
         st.due = null; st.headRepeat = true;
-      } else if (w.kind === 'none' && !w.noBase && !st.due && !st.done) {
+      } else if (w.kind === 'none' && !w.noBase && !st.due && !st.done && !weekPlan) {
         st.when = { kind: 'repeat', rule, start: null, end: null };
         st.headRepeat = true;
       }

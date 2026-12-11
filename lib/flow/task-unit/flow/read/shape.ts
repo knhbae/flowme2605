@@ -37,6 +37,8 @@ const PLAN_WORD_RE = /계획|준비|체크\s*리스트|루틴|플랜|챌린지|�
 const MATERIAL_HEAD_RE = /^(?:재료|준비물|필요한\s*것|준비할\s*것|챙길\s*것|짐|양념|소스)(?:\s*\([^)]*\))?\s*(?:[:：].*)?$/;
 /** Words that make a line a past story, never a 기준 날 ('2주 전 영상에서 말씀드린', '전날 밤 잠을 설쳤다'). */
 const PAST_RE = /했다|했어요|했었|였다|었다|았다|드린|드렸|말씀|봤어요|갔어요|설쳤/;
+/** Words for the birth day (or the due day) the old 생후·백일·돌 grammar counts from. */
+const BIRTH_DAY_RE = /출생|태어|출산/;
 const NOT_A_NAME_RE = /^(?:오늘|내일|모레|어제|그|이|저|그날|이날|당일|전날|하루|이틀|매일|매주|날|일|주|전|후|뒤|및|또는|그리고|시작|최소|최대|약|늦어도|적어도|딱|보통|날짜|기간|작성일|업데이트|수정|마감)$/;
 
 const listKind = (l: Line): 'bullet' | 'number' | null => {
@@ -204,11 +206,20 @@ export function findBases(lines: readonly Line[], titleText: string | null, pref
   }
   let unnamed = 0, unnamedD = 0, startLine = 0;
   const weekAt: number[] = [];
+  // (F 12/12 holdout 2) '돌 3개월 전' in a text that says nothing of the birth day: '돌' is the 기준 날's own name (when.ts then
+  // leaves out the old grammar's '돌 = 생후 12개월'); with 출생·출산 in the text or the folder the old grammar stays
+  const birthNamed = BIRTH_DAY_RE.test([titleText ?? '', ...preface, ...lines.map(l => l.text ?? '')].join('\n')) || folder.some(m => BIRTH_DAY_RE.test(m.name));
+  const inBracket = (s: string, at: number) => s.lastIndexOf('(', at) > s.lastIndexOf(')', at);
   for (const l of lines) {
     if (!l.text || l.note || l.drop || PAST_RE.test(l.text)) continue;
     const at = firstWeekWordAt(l.text);
     if (at >= 0) { weekAt.push(at); if (!startLine) startLine = l.lineNo; }
-    for (const r of relativePhrases(l.text)) {
+    const rels = relativePhrases(l.text);
+    // a date phrase in brackets beside one outside them is an aside ('돌 3개월 전: 장소 예약 (주말은 7개월 전에 마감)'): no 기준 날
+    const outside = rels.some(r => !inBracket(l.text, r.start));
+    for (const r of rels) {
+      if (outside && inBracket(l.text, r.start)) continue;
+      if ((r.form === '백일' || r.form === '돌') && !birthNamed && r.phrase.length > r.form.length) { add(r.form, l.lineNo); continue; }
       if (r.form === 'hours' || ['생후', '백일', '돌'].includes(r.form)) continue;
       if (LOOK_BACK_AFTER_RE.test(l.text.slice(r.end))) continue; // '2주 전에 빌린 책' is a look back (F 12/12)
       if (r.form === 'D') { unnamedD++; continue; }

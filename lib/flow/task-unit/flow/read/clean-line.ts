@@ -34,10 +34,17 @@ const TYPO_FIXES: [RegExp, string, string][] = [
   [/(\d{1,2})시(?=이후|이전|전|후|까지|부터)/g, '$1시 ', '시간 붙여쓰기'],
 ];
 
-export function fixTypos(s: string): { text: string; fixes: string[] } {
+/**
+ * Rules v2 (F 12/12 holdout 2): a fix only where its word starts ('담주', '담 날'), never inside another word ('상담 주간',
+ * '상담 주 1회' are not '상다음 주').
+ */
+const TYPO_FIXES_V2: [RegExp, string, string][] = TYPO_FIXES.map(([re, to, label]) =>
+  [/^담/.test(re.source) ? new RegExp(`(?<![가-힣])${re.source}`, re.flags) : re, to, label]);
+
+export function fixTypos(s: string, v2 = false): { text: string; fixes: string[] } {
   const fixes: string[] = [];
   let out = s;
-  for (const [re, to, label] of TYPO_FIXES) {
+  for (const [re, to, label] of v2 ? TYPO_FIXES_V2 : TYPO_FIXES) {
     const next = out.replace(re, to);
     if (next !== out) { fixes.push(label); out = next; }
   }
@@ -119,7 +126,7 @@ export function cleanLine(raw: string, { chapterList = false, sectionNumber = fa
   } while (s !== prev);
   if (MEMO_RE.test(s)) { out.note = 'memo'; s = s.replace(MEMO_RE, ''); }
   else if (NOTE_RE.test(s)) out.note = 'note';
-  const typo = fixTypos(s);
+  const typo = fixTypos(s, v2);
   out.fixes = typo.fixes;
   out.text = normalizeDates(typo.text, v2).replace(/\s+/g, ' ').trim();
   return out;
