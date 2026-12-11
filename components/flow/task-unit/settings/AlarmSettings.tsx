@@ -219,7 +219,6 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
         <p className={a.cap}>선택한 시간 · {hourLabel(draft.from)}~{hourLabel(draft.to)}</p>
         <button type="button" className={a.apply} disabled={draft.from === draft.to || quietUnchanged} onClick={applyQuiet}>적용</button>
       </div>}
-      <div className={a.row + ' ' + a.later} data-alarm-row="evening"><span className={a.name}>저녁 알림 · 준비 중</span></div>
     </fieldset>
     <button type="button" className={a.test} disabled={busy || !on} onClick={() => void test()} data-alarm-test="">
       {kind === 'pc' ? '이 기기로 시험 알림 보내기' : '내 폰으로 시험 알림 보내기'}</button>

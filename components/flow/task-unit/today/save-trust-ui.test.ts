@@ -114,14 +114,15 @@ test('감사 6절 1·2·14: 알림 has one device switch (the morning push) and 
   assert.ok(!settings.includes('localStorage') && !settings.includes('deviceKey'));
 });
 
-test('시각 알림 1단계: 나 → 알림 in the preview (device switch, three kinds, 저녁 준비 중, test, privacy; saved at once)', () => {
+test('시각 알림 1단계: 나 → 알림 in the preview (device switch, three kinds, test, privacy; saved at once; 메뉴 3차: no 저녁 준비 중 row)', () => {
   const props = { store: fakeStore(), owner: 'o', day: '2026-12-07', rows: [], overdue: 0, close: () => {}, open: () => {},
     push: (async () => ({ ok: false as const, reason: 'not-ready' })) as never };
   const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true }, React.createElement(NotificationSettings, props)));
   // Defaults (12/7 승인): 8:00 · 10분 · 밤 10시~아침 7시.
-  for (const text of ['이 기기 알림', '아침 요약 · 오전 8:00', '시각 있는 할 일 · 10분 전', '알리지 않는 시간 · 밤 10시~아침 7시', '저녁 알림 · 준비 중',
+  for (const text of ['이 기기 알림', '아침 요약 · 오전 8:00', '시각 있는 할 일 · 10분 전', '알리지 않는 시간 · 밤 10시~아침 7시',
     '바꾸기 ›', ALARM_MORNING_SUB, ALARM_QUIET_SUB, ALARM_PRIVACY, '이 기기로 시험 알림 보내기'])
     assert.ok(html.includes(text), text);
+  assert.ok(!html.includes('저녁 알림'), '메뉴 3차 E275: 저녁 알림 · 준비 중 줄 없음');
   assert.deepEqual([...html.matchAll(/aria-label="몇 분 전에 알릴지"[\s\S]*?<\/div>/g)][0][0].match(/>[^<]+<\/button>/g),
     ['>5분 전</button>', '>10분 전</button>', '>30분 전</button>', '>1시간 전</button>']);
   assert.equal(html.split('role="switch"').length - 1, 4, 'device, 아침 요약, 시각 있는 할 일, 알리지 않는 시간');
@@ -153,7 +154,8 @@ test('Codex FIX: 정리 모드 and the other direct notices wait for the server 
   const overdue = src('../daily/OverduePanel.tsx');
   assert.ok(overdue.includes('setNotice(message);setUndo(target);setNoticeWatch(watch);') && overdue.includes('{noticeText}'));
   const daily = src('../daily/DailyScreens.tsx');
-  assert.ok(daily.includes(":'되살렸습니다.');setWatch(next);") && daily.includes("const next=saveName?null:startSendWatch(store,['account']);"));
+  // 메뉴 3차 O1: 계정 has no 표시 이름 editor any more.
+  assert.ok(daily.includes(":'되살렸습니다.');setWatch(next);") && !daily.includes('<label>표시 이름') && !daily.includes('이름 저장'));
   assert.ok(src('../line/LineV21.tsx').includes("const track = store.commandIds?.('last');"));
   assert.ok(!src('TuToday.tsx').includes('어제 날짜로 저장했어요'));
 });

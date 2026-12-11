@@ -384,7 +384,7 @@ test('묶음 통째로 끄기: 묶음을 꺼도 스위치가 남아 다시 켤 �
   assert.ok(!preview.includes('전입신고'));
 });
 
-test('공개 Flow는 보이지 않고, [다른 방법]에는 3개 선택지 + 예전 방식 작은 링크만 있다', () => {
+test('공개 Flow는 보이지 않고, [다른 방법]에는 3개 선택지만 있다 (메뉴 3차 O2: 예전 방식으로 만들기 없음)', () => {
   const input = moveFolder();
   const mainHtml = renderSheet(input, { onLegacyExport: () => {} });
   assert.doesNotMatch(mainHtml, /공개 Flow/);
@@ -399,7 +399,7 @@ test('공개 Flow는 보이지 않고, [다른 방법]에는 3개 선택지 + �
   assert.ok(tag(moreHtml, 'data-flow-send-method="link"').includes('disabled'), '링크로 보내기는 곧 열려요로 막힘');
   assert.ok(!tag(moreHtml, 'data-flow-send-method="copy"').includes('disabled'), '계획 글 복사는 지금 동작');
   assert.ok(tag(moreHtml, 'data-flow-send-method="new-folder"').includes('disabled'), '저장소(store)와 오늘 날짜 없이는 새 폴더 만들기가 막힘');
-  assert.match(moreHtml, /data-flow-send-legacy=""[^>]*>예전 방식으로 만들기</);
+  assert.ok(!moreHtml.includes('data-flow-send-legacy') && !moreHtml.includes('예전 방식으로 만들기'));
 
   // F3: 내 저장소가 있으면 '이 Flow로 새 폴더 만들기'가 열린다. 링크는 계속 막힘, 비공개 초안 저장 버튼은 없음.
   const store = syntheticStore();

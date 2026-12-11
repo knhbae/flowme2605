@@ -393,7 +393,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.total}개 중 {summary.done}개 끝냄</p>}
       {!!folder.source && <p>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
       {flows&&imported&&<p><button disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'} onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<button onClick={()=>flows.openRun(folder.id,'copy')}>출처 보기</button>}</p>}
-      <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 내기</button>
+      <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 보내기</button>
       {imported&&<button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id)}>가져온 Flow 옵션</button>}</>}<button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
       <button type="button" disabled={store.readOnly} onClick={()=>setDatePicker(!datePicker)}>＋ 날짜</button>
       {exportFolder&&<button type="button" onClick={()=>exportFolder(folder.id)}>이 폴더 내보내기</button>}

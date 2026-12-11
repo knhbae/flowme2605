@@ -647,21 +647,7 @@ function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, 
               <b>이 Flow로 새 폴더 만들기</b>
               <span>내 계정에 새 폴더로 다시 써요</span>
             </button>
-            {onLegacyExport && (
-              <div className={s.legacyWrap}>
-                <button
-                  type="button"
-                  className={s.legacyBtn}
-                  data-flow-send-legacy=""
-                  onClick={() => {
-                    close();
-                    onLegacyExport();
-                  }}
-                >
-                  예전 방식으로 만들기
-                </button>
-              </div>
-            )}
+            {/* 메뉴 3차 O2: '예전 방식으로 만들기' is gone — the same job as 새 링크 보내기, by the old draft. */}
           </div>
         </SheetSection>
       </div>

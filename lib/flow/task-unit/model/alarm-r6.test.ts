@@ -176,7 +176,8 @@ test('r6 원칙 2 (Codex r5 2): every settings editor passes the version it show
   assert.equal(alarm.split(', shown))}').length + alarm.split(', shown); }}>').length - 2, 4, 'three switches and the lead chips');
   assert.ok(alarm.includes('const seen = { from: prefs.quietFrom, to: prefs.quietTo, base: shown };') && alarm.includes('seen.base);'));
   const account = src('components/flow/task-unit/daily/DailyScreens.tsx');
-  assert.ok(account.includes('if(draft===null)nameBase.current=store.settingsBase?.()??0;') && account.includes('store.updateSettings({displayName:name},nameBase.current)'));
+  // 메뉴 3차 O1 (12/11): 계정's 표시 이름 editor is gone, so it sends no settings change at all.
+  assert.ok(!account.includes('updateSettings(') && !account.includes('displayName'));
 });
 
 test('r6 (Codex r5 3): a settings undo in the old form saved before the update is dropped on open; the new form stays', async () => {

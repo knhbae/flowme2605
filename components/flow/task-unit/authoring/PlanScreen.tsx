@@ -589,10 +589,8 @@ export function PlanScreen(p: Props) {
           <button type="button" className={s.doneUndo} onClick={p.done.undo} data-plan-done-undo="">되돌리기</button></div>
         {(p.done.folderTitle || p.done.start) && <p className={s.doneSub} data-plan-done-where="">
           {[p.done.folderTitle ? '폴더 ‘' + p.done.folderTitle + '’' : null, p.done.start ? p.done.start + '부터 시작해요' : null].filter(Boolean).join(' · ')}</p>}
-        <div className={s.two}>
-          <button type="button" className={s.primary} disabled={!p.done.openFolder} onClick={() => p.done?.openFolder?.()} data-plan-done-folder="">폴더 보기</button>
-          <button type="button" className={s.secBtn} disabled={!p.done.toDraft} onClick={() => p.done?.toDraft?.()} data-plan-done-draft="">공개 초안으로</button>
-        </div>
+        {/* 메뉴 3차 O4: [공개 초안으로] is gone (공개가 닫혀 있음); 폴더 보기 alone. */}
+        <button type="button" className={s.primary} disabled={!p.done.openFolder} onClick={() => p.done?.openFolder?.()} data-plan-done-folder="">폴더 보기</button>
       </div> : <>
       <button type="button" className={s.primary} disabled={!n || p.inserting} onClick={insert} data-plan-insert={n}>
         {p.inserting ? '넣는 중…' : n > 0 ? '할 일 ' + n + '개 넣기' : '할 일 넣기'}</button>

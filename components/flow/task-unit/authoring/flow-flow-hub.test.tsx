@@ -45,26 +45,24 @@ const hub = (over: Partial<Parameters<typeof FlowHubStart>[0]> = {}) => renderTo
   onOpenMyFlow: () => {}, onPublish: () => {}, onCopyLink: () => {}, ...over,
 }));
 
-test('내 Flow 카드: 비공개면 [공개하기], 공개 중이면 [링크 복사], 늘 [고치기]와 ⋯; 위쪽 새로 만들기 카드는 없다', () => {
+test('내 Flow 카드: [고치기]와 ⋯만 (메뉴 3차: E249 공개하기 · O5 링크 복사 없음); 위쪽 새로 만들기 카드는 없다', () => {
   const html = hub();
   assert.ok(!html.includes('새로 만들기') && !html.includes('data-flow-make-blank'), 'the two big cards are gone; 만들기 is in the sheet');
   assert.match(html, /data-flow-hub-add="">\+ 만들기</);
   assert.match(html, /data-flow-status="private">비공개</);
   assert.match(html, /data-flow-status="published">공개 중</);
-  assert.match(html, /data-flow-my-publish="server:flow-a"[^>]*>\s*공개하기/);
-  assert.match(html, /data-flow-my-link="server:flow-b"[^>]*>\s*링크 복사/);
+  assert.ok(!/data-flow-my-publish|data-flow-my-link|data-flow-publish-closed/.test(html) && !html.includes('공개하기') && !html.includes('링크 복사'));
   assert.equal((html.match(/data-flow-my-edit=/g) ?? []).length, 2);
   assert.equal((html.match(/data-flow-my-more=/g) ?? []).length, 2);
   assert.ok(html.includes('내가 만든 Flow 2'));
   assert.ok(html.includes('11/28 공개 · 5단계'), 'a published-only Flow says when it went public');
 });
 
-test("'+ 만들기' 시트: 빈 계획에서 / 내 폴더에서 두 줄, 읽기 전용이면 폴더 줄이 꺼진다", () => {
+test("'+ 만들기' 시트: 빈 계획에서 (메뉴 3차 O3·E247: 내 폴더에서 만들기 없음)", () => {
   const html = hub({ initialMakeOpen: true });
   assert.match(html, /data-flow-make-sheet=""/);
   assert.ok(html.includes('빈 계획에서 만들기') && html.includes('처음부터 쓰거나 글을 붙여 넣어요'));
-  assert.ok(html.includes('내 폴더에서 만들기') && html.includes('이미 해 본 할 일을 단계로 묶어요'));
-  assert.match(hub({ initialMakeOpen: true, readOnly: true }), /disabled=""[^>]*data-flow-make-folder=""/);
+  assert.ok(!html.includes('내 폴더에서 만들기') && !html.includes('data-flow-make-folder'));
 });
 
 test('⋯ 메뉴: 새 폴더로 쓰기, 공개 중인데 고친 초안이 있으면 고친 내용 공개하기', () => {
@@ -74,7 +72,6 @@ test('⋯ 메뉴: 새 폴더로 쓰기, 공개 중인데 고친 초안이 있으
   assert.ok(a.includes('새 폴더로 쓰기') && !a.includes('고친 내용 공개하기'), a);
   const c = hub({ myFlows: items, initialMenuFor: 'server:flow-c' });
   assert.ok(c.includes('새 폴더로 쓰기') && c.includes('고친 내용 공개하기'));
-  assert.match(c, /data-flow-my-link="server:flow-c"/);
   assert.match(hub({ myFlows: items, readOnly: true }), /disabled=""[^>]*data-flow-my-more="server:flow-a"/);
 });
 
@@ -131,19 +128,16 @@ test('미리보기 화면: 공개 중이면 [링크 복사], 아니면 [공개�
   assert.ok(!view(false).includes('펼치기'), 'the preview screen shows every step');
 });
 
-test('공개가 닫혀 있으면 (초안 전용 · LISTING 꺼짐) 카드와 미리보기의 [공개하기]는 꺼진 버튼, 안내 한 줄이 늘 보인다 (Codex next8 r1 FIX 7)', () => {
+test('공개가 닫혀 있으면 (초안 전용 · LISTING 꺼짐) 미리보기의 [공개하기]는 꺼진 버튼과 안내 한 줄; 카드에는 공개 버튼도 안내도 없다 (메뉴 3차)', () => {
   const LINE = '공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
   const both: OwnedFlow = { ...owned('flow-c', race, true) };
   const items = mergeMyFlows({ owned: [owned('flow-a', race), both], today: TODAY, nowMs: NOW });
   const closed = hub({ myFlows: items, publishing: false });
-  assert.match(closed, /<button[^>]*disabled=""[^>]*aria-describedby="flow-my-closed-server:flow-a"[^>]*data-flow-my-publish="server:flow-a"/);
-  assert.match(closed, new RegExp('id="flow-my-closed-server:flow-a"[^>]*data-flow-publish-closed="">' + LINE + '<'));
-  assert.equal((closed.match(/data-flow-publish-closed=""/g) ?? []).length, 1, 'the published card keeps [링크 복사], no line');
+  assert.ok(!closed.includes('data-flow-my-publish') && !closed.includes('data-flow-publish-closed') && !closed.includes(LINE));
   assert.ok(!hub({ myFlows: items, publishing: false, initialMenuFor: 'server:flow-c' }).includes('고친 내용 공개하기'), 'no 공개 in the ⋯ menu either');
   // open: as before
   const open = hub({ myFlows: items });
   assert.ok(!open.includes('data-flow-publish-closed') && !open.includes(LINE));
-  assert.doesNotMatch(open, /disabled=""[^>]*data-flow-my-publish="server:flow-a"/);
   // the preview: the same disabled button and line, not a toast after a click
   const view = (closedLine: string | null) => renderToStaticMarkup(React.createElement(FlowPreviewScreen, { model: publishModel(race, TODAY), onBack: () => {},
     actions: { published: false, publishBlocked: closedLine, onPublish: () => {}, onCopyLink: () => {}, onEdit: () => {}, editDisabled: false, closedLine } }));

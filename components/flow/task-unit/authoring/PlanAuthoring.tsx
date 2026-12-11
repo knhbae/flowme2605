@@ -760,7 +760,6 @@ export function FlowHubStart({
   onOpenLibrary,
   onClose,
   onNewBlank,
-  onMakeFromFolder,
   onExample,
   onEditMyFlow,
   onReuseMyFlow,
@@ -768,7 +767,6 @@ export function FlowHubStart({
   publishing = true,
   onOpenMyFlow,
   onPublish,
-  onCopyLink,
   initialMakeOpen = false,
   onMakeAsk,
   sentAsks,
@@ -958,7 +956,6 @@ export function FlowHubStart({
             <div className={s.myList} data-flow-my-list="">
               {myFlows.map((item) => {
                 const editDisabled = item.kind === 'server' && (readOnly || !canUseFlows);
-                const writeDisabled = readOnly || !canUseFlows;
                 const status = item.published ? 'published' : 'private';
                 return (
                   <article
@@ -983,19 +980,9 @@ export function FlowHubStart({
                       </div>
                       <div className={s.myMeta}>{item.metaLine}</div>
                     </button>
+                    {/* 메뉴 3차 (MENU-PLAN-v2 지우는 입구, 12/11): E249 [공개하기] (공개가 닫혀 꺼진 버튼과 안내만 보였음) and O5
+                        [링크 복사] (옛 /f/<id> 주소라 운영에서 열리지 않음) are gone; 공개는 미리보기에서, 보내기는 폴더 ⋯ 'Flow로 보내기'. */}
                     <div className={s.myActs}>
-                      {item.published ? (
-                        <button type="button" className={s.myAct} disabled={!onCopyLink} data-flow-my-link={item.key} onClick={() => onCopyLink?.(item)}>
-                          링크 복사
-                        </button>
-                      ) : (
-                        // Codex next8 r1 FIX 7: closed (draft-only, or LISTING off) is a disabled [공개하기] with the line below.
-                        <button type="button" className={s.myAct} disabled={!publishing || !onPublish || (item.kind === 'server' && writeDisabled)}
-                          aria-describedby={publishing ? undefined : 'flow-my-closed-' + item.key}
-                          data-flow-my-publish={item.key} onClick={() => onPublish?.(item)}>
-                          공개하기
-                        </button>
-                      )}
                       <button
                         type="button"
                         className={s.myAct}
@@ -1008,7 +995,6 @@ export function FlowHubStart({
                       <button type="button" className={s.myMore} aria-label={item.title + ' 더 보기'} aria-haspopup="dialog"
                         aria-expanded={menuFor === item.key} disabled={menuItems(item).length === 0} data-flow-my-more={item.key} onClick={() => setMenuFor(item.key)}>⋯</button>
                     </div>
-                    {!publishing && !item.published && <p id={'flow-my-closed-' + item.key} className={s.myClosed} data-flow-publish-closed="">{PUBLISH_CLOSED_LINE}</p>}
                   </article>
                 );
               })}
@@ -1029,9 +1015,7 @@ export function FlowHubStart({
       <div className={s.makeRows} data-flow-make-sheet="">
         <button type="button" className={s.makeRow} data-plan-new="" data-flow-make-blank="" onClick={() => { setMaking(false); onNewBlank(); }}>
           <b>빈 계획에서 만들기</b><small>처음부터 쓰거나 글을 붙여 넣어요</small></button>
-        <button type="button" className={s.makeRow} disabled={readOnly || !canUseFlows} data-flow-make-folder=""
-          onClick={() => { setMaking(false); onMakeFromFolder(); }}>
-          <b>내 폴더에서 만들기</b><small>이미 해 본 할 일을 단계로 묶어요</small></button>
+        {/* 메뉴 3차 O3·E247: '내 폴더에서 만들기' is gone — 폴더 ⋯ 'Flow로 보내기' is the one way from a folder. */}
         {onMakeAsk && <button type="button" className={s.makeRow} data-flow-make-ask="" onClick={() => { setMaking(false); onMakeAsk(); }}>
           <b>부탁 링크 만들기</b><small>할 일 하나를 보내면 받은 사람이 로그인 없이 캘린더에 넣어요</small></button>}
       </div>

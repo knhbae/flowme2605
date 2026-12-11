@@ -416,7 +416,7 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
   assert.ok(html.includes('내 Flow <em'));
   assert.ok(html.includes('data-flow-my-count="2"'));
   assert.ok(html.includes('빈 계획에서 만들기'));
-  assert.ok(html.includes('내 폴더에서 만들기'));
+  assert.ok(!html.includes('내 폴더에서 만들기'), '메뉴 3차 O3·E247');
   assert.ok(html.includes('내가 만든 Flow'));
   assert.ok(html.includes('최근 고친 순'));
   assert.ok(html.indexOf('회사 주간 업무') < html.indexOf('제주 3박4일 준비'), 'server draft (11/26) before plan draft (11/25)');
@@ -455,7 +455,7 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
     findAll(tree, (el) => el.type === 'button' && (val === undefined ? attr in el.props : el.props[attr] === val))[0];
 
   (byAttr('data-flow-make-blank').props.onClick as () => void)();
-  (byAttr('data-flow-make-folder').props.onClick as () => void)();
+  assert.equal(byAttr('data-flow-make-folder'), undefined);
   (byAttr('data-flow-my-edit', 'server:flow-1').props.onClick as () => void)();
   reuseIn(renderTree(FlowHubStart, menuProps('server:flow-1')))!.run();
   (byAttr('data-flow-my-edit', 'plan:plan-1').props.onClick as () => void)();
@@ -463,7 +463,6 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
 
   assert.deepEqual(calls, [
     'new-blank',
-    'make-folder',
     'edit:server:flow-1',
     'reuse:server:flow-1',
     'edit:plan:plan-1',
@@ -511,7 +510,6 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
   });
   const roByAttr = (attr: string, val?: string) =>
     findAll(roTree, (el) => el.type === 'button' && (val === undefined ? attr in el.props : el.props[attr] === val))[0];
-  assert.equal(roByAttr('data-flow-make-folder').props.disabled, true);
   assert.equal(roByAttr('data-flow-my-edit', 'server:flow-1').props.disabled, true);
   assert.equal(roByAttr('data-flow-my-more', 'server:flow-1').props.disabled, true, 'read-only: ⋯ has nothing to offer');
   assert.equal(roByAttr('data-flow-my-more', 'plan:plan-1').props.disabled, true);
@@ -614,7 +612,7 @@ test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · �
     ),
   );
   assert.ok(detailHtml.includes('‹ 내 폴더'));
-  assert.ok(detailHtml.includes('Flow로 내기'));
+  assert.ok(detailHtml.includes('Flow로 보내기') && !detailHtml.includes('Flow로 내기'), '메뉴 3차: 바로 바꿀 말');
   assert.ok(!detailHtml.includes('data-journey-flow-make=""'));
   assert.ok(!detailHtml.includes('data-journey-open='));
 });
