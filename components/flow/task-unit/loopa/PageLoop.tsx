@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {
-  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, FOLDED_NOTE, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
+  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, CREATOR_WARN_MAX, FOLDED_NOTE, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
   creatorLine, foldsAtOnce, reportReasonsFor, noteMonth, ownerLine, peopleLine, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
   type OwnerStats, type PublicNotes, type ReportReason,
 } from '../../../../lib/flow/task-unit/flow/loopa';
@@ -23,7 +23,8 @@ import s from './loopa.module.css';
 
 export function CreatorHead({ draft }: { draft: { authorLabel?: string; source?: { kind?: string; url?: string }; page?: { warn?: string } | null } }) {
   const line = creatorLine(draft);
-  const warn = (draft.page?.warn ?? '').trim();
+  // Cut when drawn too (Fable P2-7): the server keeps up to 1000, and an older Flow may hold a longer page.warn.
+  const warn = Array.from((draft.page?.warn ?? '').trim()).slice(0, CREATOR_WARN_MAX).join('').trim();
   return <>
     {line && (
       <p className={s.creator} data-loopa-creator="">

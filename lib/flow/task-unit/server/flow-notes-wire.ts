@@ -24,13 +24,26 @@ export const WRITE_NOTE_KINDS: ReadonlySet<string> = new Set(['put', 'unpublish'
 
 const FLOW_ID = /^flow-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-// The same characters tu_flow_note_v1 and tu_flow_report_v1 refuse.
-const BAD_CHARS = /[\u0000-\u001f\u007f-\u009f­ᅟᅠ​-‏‪-‮⁠⁦-⁩ㅤ﻿]/;
+// The same characters tu_flow_note_v1 and tu_flow_report_v1 refuse, written as escapes so an editor cannot drop them
+// (Fable P2-11). U+2028·U+2029 too: the database's [[:cntrl:]] may count them (Fable 4절).
+const BAD_CHARS = /[\u0000-\u001f\u007f-\u009f\u00ad\u115f\u1160\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\u3164\ufeff]/;
+const BAD_CHARS_ALL = new RegExp(BAD_CHARS.source, 'g');
+/** Length as the database counts it (characters, not UTF-16 halves). */
+const charCount = (t: string) => Array.from(t).length;
 export const cleanNoteText = (text: string, max: number) => {
   const t = text.trim();
-  return t.length >= 1 && t.length <= max && !BAD_CHARS.test(t) ? t : null;
+  return charCount(t) >= 1 && charCount(t) <= max && !BAD_CHARS.test(t) ? t : null;
 };
-
+/**
+ * What a Flow line can carry (Fable P1-2): the refused characters taken out (a joined emoji such as 🏃‍♀️ loses its
+ * joiner and shows as two) and cut to max characters. null only when nothing is left.
+ */
+export function flowLineText(text: string, max: number): { body: string; cut: boolean } | null {
+  const plain = text.replace(BAD_CHARS_ALL, '').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(plain);
+  const body = chars.slice(0, max).join('').trim();
+  return body ? { body, cut: chars.length > max } : null;
+}
 const keysAre = (o: Record<string, unknown>, keys: string[]) => {
   const got = Object.keys(o).sort();
   return got.length === keys.length && [...keys].sort().every((k, i) => k === got[i]);

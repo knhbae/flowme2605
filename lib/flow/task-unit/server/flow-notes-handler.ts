@@ -1,7 +1,7 @@
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
-import {FLOW_NOTES_WRITE,notesPublicOn} from '../flow/loopa';
-import {ANON_NOTE_KINDS,WRITE_NOTE_KINDS,notesRpc,readNotesReply,validNotesRequest} from './flow-notes-wire';
+import {FLOW_FOLLOW_COUNT,FLOW_NOTES_WRITE,notesPublicOn} from '../flow/loopa';
+import {type FlowNotesRequest,ANON_NOTE_KINDS,WRITE_NOTE_KINDS,notesRpc,readNotesReply,validNotesRequest} from './flow-notes-wire';
 import type {FlowNotesMemory} from './flow-notes-memory';
 import type {TuMemoryBackend} from './memory-backend';
 import {localFixtureOrigin} from './tasks-handler';
@@ -20,7 +20,7 @@ const MAX_BODY=1024;
  * the fixture account that acts as the operator there (no such setting reaches the database path).
  */
 export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?:{repo:TuMemoryBackend;notes:FlowNotesMemory},
-  open:{write:boolean;public:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn()}){
+  open:{write:boolean;public:boolean;follow?:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn(),follow:FLOW_FOLLOW_COUNT}){
   return async(request:Request)=>{
     if(!open.write||env.FLOWME_ALPHA_TU!=='enabled'||env.FLOWME_ALPHA_TU_PUBLIC!=='enabled')return notFound();
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
@@ -34,7 +34,11 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
     if(!validNotesRequest(body))return Response.json({ok:false,reason:'invalid'},{status:400,headers});
     // (d)·(e) and the public reads open only together with the public switch.
     if(!WRITE_NOTE_KINDS.has(body.kind)&&!open.public)return notFound();
-    const anon=ANON_NOTE_KINDS.has(body.kind);
+    // ★9 counting has its own switch (Fable P1-1): no follower row is written while it is off.
+    if(body.kind==='follow'&&!(open.follow??FLOW_FOLLOW_COUNT))return notFound();
+    // A line is public only while the public switch is on, whatever the request says (Fable P2-1).
+    const req:FlowNotesRequest=body.kind==='put'&&body.public&&!open.public?{...body,public:false}:body;
+    const anon=ANON_NOTE_KINDS.has(req.kind);
     const bearer=request.headers.get('authorization')??'';
     if(memory){
       const fixture=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(bearer);
@@ -43,12 +47,12 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
       const notes=local?.notes??(await import('./flow-notes-memory')).localFlowNotes;
       const owner=anon?null:fixture![1];
       if(owner&&env.FLOWME_TU_LOCAL_OPERATOR===owner)notes.operators.add(owner);
-      return Response.json(notes.handle(repo,owner,body),{headers});
+      return Response.json(notes.handle(repo,owner,req),{headers});
     }
     if(!anon&&(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(bearer)||bearer.startsWith('Bearer tu-local-fixture.')))
       return Response.json({ok:false,reason:'unauthenticated'},{status:401,headers});
     const endpoint=auth!.url,key=auth!.publishableKey;
-    const {fn,args}=notesRpc(body);
+    const {fn,args}=notesRpc(req);
     try{
       const res=await fetcher(endpoint+'/rest/v1/rpc/'+fn,{method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000),
         headers:{apikey:key,'Content-Type':'application/json',...(anon?{}:{Authorization:bearer})},body:JSON.stringify(args)});

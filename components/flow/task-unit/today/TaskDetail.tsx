@@ -86,6 +86,7 @@ import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';
 import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/RecordSlots';
+import { FlowLineRow } from '../loopa/MyFlowLine';
 import { gatherRecords, windowTarget } from './record/record-window';
 import v4 from './TuTodayV4.module.css';
 import dd from './TaskDetail.module.css';
@@ -2016,6 +2017,8 @@ export function TaskDetail(props: TaskDetailProps) {
 
       {/* 2. 기록 (하는 중: 기록 카드가 맨 위; 하위 할 일은 '이 단계 기록'을 언제 아래에) */}
       {!isSub && recordSection}
+      {/* 따라 하기 고리 A (c), Fable P0-1: this task's Flow line, [공개 끄기]·[지우기]. Nothing while the switches are off. */}
+      {!isSub && !isRepeat && taskId && <FlowLineRow taskId={taskId} readOnly={store.readOnly} />}
 
       {/* 3. 언제: 날짜·시간 (반복: 반복 규칙과 끝), 마감, 걸리는 시간 */}
       {head('언제', 'when')}

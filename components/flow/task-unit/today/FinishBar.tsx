@@ -32,12 +32,12 @@ import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/rewa
 import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 import {
-  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, LOOPA_ASSUME, flowBarSub, flowStepOf,
+  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, LOOPA_ASSUME, flowBarSub, flowStepOf,
   hasPii, notesPublicOn, PII_WARNING, stripPii, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
-import { cleanNoteText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
+import { flowLineText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { useFlows } from '../flows/FlowContext';
-import { rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
+import { changeFlowLine, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
 
 export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast;
@@ -402,15 +402,27 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     // (c) The same line goes to the Flow step too (flowme_tu_flow_note_v1), public only when the switch was turned on.
     if (origin && notesCall) void sendFlowLine(notesCall, text, pubOn && pub);
   }
-  async function sendFlowLine(call: FlowNotesCall, text: string, makePublic: boolean) {
-    const body = cleanNoteText(text, FLOW_NOTE_MAX);
-    if (!body) return;
-    const reply = await call({ kind: 'put', task: taskId, body, public: makePublic }).catch(() => null);
+  async function sendFlowLine(call: FlowNotesCall, text: string, makePublic: boolean, again = false) {
+    // Fable P1-2: refused characters out and cut to 80 rather than nothing sent; the writer is told when it was cut.
+    const line = flowLineText(text, FLOW_NOTE_MAX);
+    if (!line) { if (makePublic) notice({ text: FLOW_LINE_COPY.unsendable }); return; }
+    const reply = await call({ kind: 'put', task: taskId, body: line.body, public: makePublic }).catch(() => null);
     if (reply?.ok === true && typeof reply.id === 'string') {
       const id = reply.id;
       rememberFlowNote(store.owner, taskId, id);
-      if (reply.public === true) notice({ text: '저장했어요 · Flow 페이지에 보여요', action: { label: '공개 끄기', run: () => { void call({ kind: 'unpublish', id }); } } });
-    } else if (makePublic) notice({ text: '한 줄은 내 기록에 남았어요. Flow 페이지에는 아직 못 보냈어요.' });
+      myFlowLinesChanged(call);
+      // Fable P1-3: a line the operator hid stays hidden when written again; say so instead of '보여요'.
+      if (reply.hidden === true) notice({ text: FLOW_LINE_COPY.hidden });
+      else if (reply.public === true) notice({ text: line.cut ? FLOW_LINE_COPY.shownCut : FLOW_LINE_COPY.shown, action: { label: '공개 끄기', run: () => {
+        void changeFlowLine(call, 'unpublish', id).then(ok => { if (!ok) notice({ text: FLOW_LINE_COPY.offFailed }); });
+      } } });
+      return;
+    }
+    // Fable P1-3: not sent (offline, slow, too many, the check not on the server yet): one [다시 보내기], and the line
+    // stays in 내 기록. A private line that did not go says so too, since 자세히 would not show it.
+    if (again) { notice({ text: FLOW_LINE_COPY.failedAgain }); return; }
+    notice({ text: makePublic ? FLOW_LINE_COPY.failedPublic : FLOW_LINE_COPY.failedPrivate,
+      action: { label: '다시 보내기', run: () => { void sendFlowLine(call, text, makePublic, true); } } });
   }
   /** + 다음 할 일 (next-task-link-v1 ⑤, 12/5): the 다음 할 일 sheet opens at once (date and time are chosen in it). */
   function openNext() {
@@ -459,8 +471,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     ended.current = false;
     // (c) v1.2: a Flow step's bar stays until it is closed (✕, a tap elsewhere, another check).
     if (!origin) startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
-    if (origin && notesCall) {
-      // ★9: counted by default once a step is done; '끝까지' when every step of that received folder is done.
+    if (origin && notesCall && FLOW_FOLLOW_COUNT) {
+      // ★9 (own switch, Fable P1-1): counted by default once a step is done; '끝까지' when every step of that folder is done.
       const run = flowImports?.find(r => !r.undone && r.flow.flowId === origin.flowId);
       const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
       void notesCall({ kind: 'follow', flowId: origin.flowId, counted: LOOPA_ASSUME.followCountedByDefault,

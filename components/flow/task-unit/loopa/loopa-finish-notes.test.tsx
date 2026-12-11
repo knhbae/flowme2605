@@ -11,7 +11,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { ALPHA_ENVIRONMENT_POLICY } from '../../../../lib/flow/integrated-poc/alpha-persistence/environment';
 import { createFlowNotesHandler } from '../../../../lib/flow/task-unit/server/flow-notes-handler';
-import { notesRpc, validNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
+import { cleanNoteText, flowLineText, notesRpc, validNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import type { Snack } from '../today/preview-context';
 
 const req = createRequire(__filename);
@@ -19,7 +19,8 @@ req.extensions['.css'] = m => { m.exports = new Proxy({}, { get: (_t, k) => (k =
 Object.assign(globalThis, { React });
 const { FinishBar, planFinishBar } = req('../today/FinishBar') as typeof import('../today/FinishBar');
 const { FlowContext } = req('../flows/FlowContext') as typeof import('../flows/FlowContext');
-const { FlowNotesContext } = req('./notes-client') as typeof import('./notes-client');
+const { FlowNotesContext, readMyLines } = req('./notes-client') as typeof import('./notes-client');
+const { FlowLineRow, undoneWithPublicLine, MY_LINE_COPY } = req('./MyFlowLine') as typeof import('./MyFlowLine');
 
 const DAY = '2026-12-12';
 const task = (id: string, over: Partial<TuTask> = {}): TuTask => ({
@@ -130,4 +131,49 @@ test('the wire: exact keys only, reasons from the list, the RPC names and argume
   assert.equal(validNotesRequest({ kind: 'op.act', action: 'delete', note: '00000000-0000-4000-8000-00000000a001' }), false, 'only hide/unhide/keep');
   assert.deepEqual(notesRpc({ kind: 'public', flowId: FLOW }), { fn: 'flowme_tu_flow_notes_public_v1', args: { flow_id: FLOW } });
   assert.equal(notesRpc({ kind: 'operator' }).fn, 'flowme_tu_am_operator_v1');
+});
+
+test('Fable P2-1·P1-1: a put asks public while the public switch is off → sent private; follow is 404 behind its own switch', async () => {
+  const seen: unknown[] = [];
+  const fetcher = (async (_url: string, init: RequestInit) => { seen.push(JSON.parse(String(init.body))); return Response.json({ ok: true, id: '00000000-0000-4000-8000-00000000a001', public: false }); }) as unknown as typeof fetch;
+  const bearer = 'Bearer ' + 'd'.repeat(40);
+  const writeOnly = createFlowNotesHandler(ENV, fetcher, undefined, { write: true, public: false });
+  assert.equal((await writeOnly(post({ kind: 'put', task: 't1', body: '3일째 막힘', public: true }, bearer))).status, 200);
+  assert.deepEqual(seen[0], { op: { action: 'put', task: 't1', body: '3일째 막힘', public: false } });
+  assert.equal((await writeOnly(post({ kind: 'follow', flowId: FLOW, counted: true, finished: null }, bearer))).status, 404, 'the default: FLOW_FOLLOW_COUNT off');
+  const counting = createFlowNotesHandler(ENV, fetcher, undefined, { write: true, public: false, follow: true });
+  assert.equal((await counting(post({ kind: 'follow', flowId: FLOW, counted: true, finished: null }, bearer))).status, 200);
+  assert.equal(seen.length, 2);
+});
+
+test('Fable P1-2: a Flow line loses refused characters and is cut to 80 characters (as the database counts) instead of not going', () => {
+  assert.deepEqual(flowLineText('달리기 🏃\u200d♀️ 3km', 80), { body: '달리기 🏃♀️ 3km', cut: false }, 'the joiner goes, the rest stays');
+  assert.deepEqual(flowLineText('가'.repeat(85), 80), { body: '가'.repeat(80), cut: true });
+  assert.equal(flowLineText('😀'.repeat(80), 80)?.cut, false, '80 emoji are 80 characters, not 160');
+  assert.equal(cleanNoteText('😀'.repeat(80), 80), '😀'.repeat(80));
+  assert.equal(flowLineText('\u200b\u200d', 80), null);
+  assert.equal(cleanNoteText('줄\u2028바꿈', 80), null, 'U+2028 refused like the database');
+});
+
+test('Fable P0-1: 할 일 자세히 shows my Flow line with 공개 끄기·지우기; nothing without the notes call or a line', () => {
+  const line = { id: '00000000-0000-4000-8000-00000000a001', task: 't1', flowId: FLOW, body: '평일 저녁이 비어 있었어요', public: true, hidden: false };
+  assert.equal(renderToStaticMarkup(<FlowLineRow taskId="t1" initial={line} />), '', 'switch off (no FlowNotesContext): nothing');
+  const call = async () => ({ ok: true, notes: [] });
+  const on = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" initial={line} /></FlowNotesContext.Provider>);
+  assert.match(on, new RegExp(MY_LINE_COPY.shown));
+  assert.match(on, /data-loopa-my-line-off=""/);
+  assert.match(on, /data-loopa-my-line-delete=""/);
+  const hidden = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" initial={{ ...line, hidden: true }} /></FlowNotesContext.Provider>);
+  assert.match(hidden, new RegExp(MY_LINE_COPY.hidden));
+  assert.doesNotMatch(hidden, /data-loopa-my-line-off/, 'a hidden line has nothing to turn off; 지우기 stays');
+  const ro = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" readOnly initial={line} /></FlowNotesContext.Provider>);
+  assert.doesNotMatch(ro, /data-loopa-my-line-off|data-loopa-my-line-delete/);
+  assert.deepEqual(readMyLines({ ok: true, notes: [{ id: line.id, task: 't1', flowId: FLOW, body: 'x', public: 1, hidden: false }, { id: 3 }] }),
+    [{ id: line.id, task: 't1', flowId: FLOW, body: 'x', public: false, hidden: false }]);
+  assert.deepEqual(readMyLines({ ok: false, notes: [] }), []);
+});
+
+test('Fable P0-2: the guard finds every public line whose task is no longer done (unchecked, deleted, gone)', () => {
+  const s = store([task('t1'), task('t2', { status: 'todo', done_on: null }), task('t3', { deleted_at: '2026-12-12T00:00:00Z' })]);
+  assert.deepEqual(undoneWithPublicLine(s, ['t1', 't2', 't3', 't4']), ['t2', 't3', 't4']);
 });

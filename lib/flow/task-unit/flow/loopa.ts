@@ -11,6 +11,12 @@
 export const LOOPA_CREATOR: boolean = false;
 export const FLOW_NOTES_WRITE: boolean = false;
 export const FLOW_NOTES_PUBLIC: boolean = false;
+/**
+ * ★9 따라 하는 사람 수 (Fable P1-1): its own switch, apart from FLOW_NOTES_WRITE. While off the bar sends no 'follow' and the
+ * server refuses it, so turning the line writing on counts nobody. Turn on only with ★9 answered and a way to turn it off
+ * on screen (UX-GAPS G3). When on, the bar sends it once a step is done (the DB counts from one finished step).
+ */
+export const FLOW_FOLLOW_COUNT: boolean = false;
 
 /** (d)·(e) and the bar's public switch: never on without the write switch. */
 export const notesPublicOn = (write = FLOW_NOTES_WRITE, pub = FLOW_NOTES_PUBLIC): boolean => write && pub;
@@ -20,7 +26,7 @@ export const notesPublicOn = (write = FLOW_NOTES_WRITE, pub = FLOW_NOTES_PUBLIC)
  * answer is one edit. The DB bundle (runbooks/mvp-stage3-db-draft README 2절) takes the same assumptions.
  */
 export const LOOPA_ASSUME = {
-  /** ★9 따라 하는 사람 수: counted by default (the import sheet's check starts on), and it can be turned off. */
+  /** ★9 따라 하는 사람 수: counted by default (the import sheet's check starts on), and it can be turned off. Sent only while FLOW_FOLLOW_COUNT is on. */
   followCountedByDefault: true,
   /** ★10 바깥 AI: not used (paste rules only; (b) is another session's work). */
   outsideAi: false,
@@ -172,6 +178,17 @@ export const FLOW_NOTE_PUBLIC_LABEL = '이름 없이 Flow 페이지에 보이기
 /** Always under the switch (Gemini 12/12): '이름 없이' alone did not say how wide. */
 export const FLOW_NOTE_PUBLIC_WIDE = '링크가 있으면 로그인 없이 누구나 봐요';
 export const WHAT_IS_PUBLIC_TITLE = '무엇이 공개되나요?';
+/** What the bar says after sending a Flow line (Fable P1-2·P1-3). */
+export const FLOW_LINE_COPY = {
+  shown: '저장했어요 · Flow 페이지에 보여요',
+  shownCut: '저장했어요 · Flow 페이지에는 앞 80자만 보여요',
+  hidden: '저장했어요 · 운영자가 숨긴 한 줄이라 Flow 페이지에는 안 보여요',
+  unsendable: '한 줄은 내 기록에 남았어요. 쓸 수 없는 글자뿐이라 Flow 페이지에는 못 올렸어요.',
+  failedPublic: '한 줄은 내 기록에 남았어요. Flow 페이지에는 못 보냈어요.',
+  failedPrivate: '한 줄은 내 기록에 남았어요. Flow 단계에는 못 보냈어요.',
+  failedAgain: '이번에도 못 보냈어요. 한 줄은 내 기록에 남아 있어요.',
+  offFailed: '공개를 끄지 못했어요. 할 일 자세히에서 다시 꺼 주세요.',
+} as const;
 export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepIndex}단계`;
 
 
@@ -270,8 +287,8 @@ export function rememberReport(storage: Pick<Storage, 'setItem'> | null, flowId:
 export const WHAT_IS_PUBLIC = {
   shown: ['만든 사람의 별명·채널·주의할 점', '공개를 켠 한 줄과 그 단계', '한 줄을 쓴 달'],
   hidden: ['쓴 사람 이름', '내 다른 할 일', '실제 날짜와 시각', '메모', '캘린더로 받아 간 사람'],
-  // Only what the screens offer today: [공개 끄기] right after saving, and unchecking. A later on/off place is a follow-up.
-  anytime: ['저장한 바로 뒤 [공개 끄기]로 내리기', '체크를 되돌리면 그 한 줄도 같이 내려가요', '신고'],
+  // Only what the screens offer: 할 일 자세히 (Fable P0-1) and the saved notice, and unchecking (Fable P0-2).
+  anytime: ['할 일 자세히에서 공개 끄기·지우기', '체크를 되돌리면 그 한 줄도 같이 내려가요', '신고'],
   guess: '아는 사람끼리 나눈 Flow라면 내용과 시기로 누가 썼는지 짐작될 수 있어요.',
   handling: ['신고는 운영자가 보고 숨기거나 그대로 둬요.', '개인정보·욕설로 신고된 한 줄은 운영자가 볼 때까지 가려요.', '숨겨진 한 줄은 쓴 사람의 기록에는 그대로 남아요.'],
   maker: '만든 사람에게는 따라 하는 사람 수만 보여요(이름은 안 보여요).',

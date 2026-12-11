@@ -54,3 +54,11 @@
 .report p + p { margin-top: 4px; }
 .reportRow { display: flex; gap: 8px; margin-top: 8px; }
 .reportRow button { flex: 1; }
+
+/* (c) 할 일 자세히: my Flow line (Fable P0-1). */
+.myLine { margin: 8px 0 0; padding: 12px 14px; border-radius: 12px; background: var(--v4-surface-2, rgba(127,127,127,.08)); }
+.myLine[data-public] { box-shadow: inset 3px 0 0 var(--v4-accent, #3b6fe0); }
+.myLineHead { margin: 0; font-size: 0.875rem; }
+.myLineBody { margin: 6px 0 0; font-size: 0.9375rem; overflow-wrap: anywhere; }
+.myLineAct { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; }
+.myLineAct .text { flex-basis: 100%; margin: 0; }

@@ -29,18 +29,56 @@ export function rememberFlowNote(owner: string, taskId: string, id: string | nul
 export function flowNoteOf(owner: string, taskId: string): string | null {
   try { return window.localStorage.getItem(noteKey(owner, taskId)); } catch { return null; }
 }
+/** One of my Flow lines, as flowme_tu_flow_notes_mine_v1 sends it (for 할 일 자세히 and the undo guard). */
+export type MyFlowLine = { id: string; task: string | null; flowId: string; body: string; public: boolean; hidden: boolean };
+export function readMyLines(raw: unknown): MyFlowLine[] {
+  const notes = raw && typeof raw === 'object' && (raw as { ok?: unknown }).ok === true ? (raw as { notes?: unknown }).notes : null;
+  if (!Array.isArray(notes)) return [];
+  return notes.flatMap(n => {
+    const r = n && typeof n === 'object' ? n as Record<string, unknown> : null;
+    if (!r || typeof r.id !== 'string' || typeof r.flowId !== 'string' || typeof r.body !== 'string') return [];
+    return [{ id: r.id, task: typeof r.task === 'string' ? r.task : null, flowId: r.flowId, body: r.body, public: r.public === true, hidden: r.hidden === true }];
+  });
+}
 /**
- * The check went back: the line of that step goes off the page for good (put again to show it again). The database already
- * hides it while unchecked; this keeps a later check from showing an old line again. When this device does not know the
- * line, the account's own list is read.
+ * The account's lines, read once per sign-in and shared (Fable P1-4: not 500 rows on every bar). Every write here
+ * (put, unpublish, delete) reads it again, and the listeners (할 일 자세히, the guard) redraw.
+ */
+const mineRead = new WeakMap<FlowNotesCall, Promise<MyFlowLine[]>>();
+const mineListeners = new Set<() => void>();
+export function myFlowLines(call: FlowNotesCall, fresh = false): Promise<MyFlowLine[]> {
+  let p = fresh ? undefined : mineRead.get(call);
+  if (!p) {
+    // A failed read is not kept: the next look asks again.
+    const read: Promise<MyFlowLine[]> = call({ kind: 'mine' }).then(r => (r.ok === true ? readMyLines(r) : Promise.reject(r)))
+      .catch(() => { if (mineRead.get(call) === read) mineRead.delete(call); return []; });
+    p = read;
+    mineRead.set(call, p);
+  }
+  return p;
+}
+export function onMyFlowLines(listener: () => void): () => void {
+  mineListeners.add(listener);
+  return () => { mineListeners.delete(listener); };
+}
+export function myFlowLinesChanged(call: FlowNotesCall) {
+  void myFlowLines(call, true).then(() => { for (const l of [...mineListeners]) l(); });
+}
+/** Take a line off the Flow page or delete it (할 일 자세히, the saved notice); the shared list is read again after. */
+export async function changeFlowLine(call: FlowNotesCall, kind: 'unpublish' | 'delete', id: string): Promise<boolean> {
+  const reply = await call({ kind, id }).catch(() => null);
+  myFlowLinesChanged(call);
+  return reply?.ok === true;
+}
+
+/**
+ * The check went back: the line of that step goes off the page for good (put again to show it again). The database
+ * hides it while unchecked, but a later check would show it again; this is called from every way a check goes back on
+ * this device (the bar, and FlowLineUndoGuard for the list, 자세히, 일괄 되돌리기 and another device's change arriving
+ * here). When this device does not know the line, the account's own list is read.
  */
 export async function unpublishAfterUndo(call: FlowNotesCall, owner: string, taskId: string): Promise<void> {
   let id = flowNoteOf(owner, taskId);
-  if (!id) {
-    const mine = await call({ kind: 'mine' }).catch(() => null);
-    const list = Array.isArray(mine?.notes) ? mine!.notes as { id?: unknown; task?: unknown; public?: unknown }[] : [];
-    const hit = list.find(n => n.task === taskId && n.public === true);
-    id = typeof hit?.id === 'string' ? hit.id : null;
-  }
-  if (id) await call({ kind: 'unpublish', id }).catch(() => null);
+  if (!id) id = (await myFlowLines(call)).find(n => n.task === taskId && n.public)?.id ?? null;
+  if (id) await changeFlowLine(call, 'unpublish', id);
 }
