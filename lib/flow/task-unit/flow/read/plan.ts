@@ -10,6 +10,7 @@ import { findBases, readShape, type Shape } from './shape';
 import { readTables } from './table';
 import { readTodayWord } from './today-words';
 import { noSplitOf } from './no-split';
+import { capPastedText } from './line-cap';
 import {
   READ_LIMITS, type ReadDropWhy, type ReadGap, type ReadHeading, type ReadLine, type ReadMilestone, type ReadPlan,
   type ReadSection, type ReadStep,
@@ -103,7 +104,9 @@ function unmarkBulletLists(plan: ReadPlan, cleaned: readonly CleanLine[]) {
  */
 export function readPlanText(text: string, folder: ReadFolder = { milestones: [] }, opts: ReadOptions = {}): ReadPlan {
   const v2 = !!opts.rulesV2;
-  const raws = String(text ?? '').split(/\r?\n/);
+  // (12/12) on, a text past READ_LINE_CAP lines is read from its first lines only (plan.cut); off reads it whole, as before
+  const capped = v2 ? capPastedText(String(text ?? '')) : null;
+  const raws = String(capped ? capped.text : text ?? '').split(/\r?\n/);
   const chapterList = isChapterList(raws);
   const sections = sectionNumberLines(raws);
   const cleaned: (CleanLine & { lineNo: number; raw: string })[] = raws.map((raw, i) => ({ lineNo: i + 1, raw, ...cleanLine(raw, { chapterList, sectionNumber: sections.has(i), v2 }) }));
@@ -430,5 +433,6 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       })));
     if (why) plan.noSplit = { why };
   }
+  if (capped?.cut) plan.cut = capped.cut;
   return plan;
 }

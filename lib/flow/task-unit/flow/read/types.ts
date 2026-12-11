@@ -126,4 +126,6 @@ export type ReadPlan = {
    * with no list or date marks; 'prose': sentences, not a list; 'one-vague-step': one long step with no date, repeat or time.
    */
   noSplit?: { why: 'chapters' | 'one-line' | 'prose' | 'one-vague-step' };
+  /** (12/12) The text ran past READ_LINE_CAP lines and only its first lines were read: the screen says so (line-cap cutNotice). */
+  cut?: { read: number; total: number };
 };

@@ -1052,11 +1052,16 @@ export function fromPastedText(
     milestoneDates?: Record<string, string | null>;
     /** '끝낸 걸로 넣기' (기본 끔). */
     asDone?: boolean;
+    /**
+     * 붙여 넣기 규칙 v2 (기본 끔, 끄면 예전과 같다). 켜면 today로 '내일'·'다음 주 화요일'을 날짜로 읽고, 자기 폴더에 넣는 글이라
+     * 그 날짜를 그대로 둔다(buildPreview는 Flow 초안의 keepTodayDates처럼 빼지 않는다).
+     */
+    rulesV2?: boolean;
   },
 ): ImportPreviewModel {
   const folderMs = options.folderMilestones ?? [];
   const named = folderMs.map((m) => ({ key: m.key, name: m.label }));
-  const plan = readPlanText(text, { milestones: named });
+  const plan = readPlanText(text, { milestones: named }, options.rulesV2 ? { rulesV2: true, today: options.today } : {});
   const given: Record<string, string | null> = {
     ...Object.fromEntries(folderMs.map((m) => [m.key, m.date])),
     ...(options.milestoneDates ?? {}),

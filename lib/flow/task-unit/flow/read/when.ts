@@ -665,7 +665,8 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
 const DUR_SRC = '(?:(\\d{1,3})\\s*시간(?:\\s*(반|(\\d{1,2})\\s*분))?|(\\d{1,3})\\s*분)';
 const DUR_RE = new RegExp(`(?<![\\d:.])${DUR_SRC}(?:\\s*[~∼〜～\\-]\\s*${DUR_SRC})?`, 'g');
 const DUR_BEFORE_BAD = /(?:도보|차로|차\s*타고|걸어서|자전거로|총|무료|선착순|\d\s*시)\s*$/;
-const DUR_AFTER_BAD = /^\s*(?:일찍|먼저|늦게|전|뒤|후|간격|마다|씩|이내|안에|내에|단위|운영|거리|무료|대기|정도\s*(?:전|뒤|후)|의|[xX×*]|\d+\s*초|끓|볶|굽|구워|삶|재우|재워|불리|불려|식히|식혀|기다리|기다려|유지|두기|둔다|둬)/;
+// (cooking or waiting may have a word between: '3분 더 볶기', '10분 정도 끓이기', '5분간 뜸 들이기', h05 12/12)
+const DUR_AFTER_BAD = /^\s*(?:일찍|먼저|늦게|전|뒤|후|간격|마다|씩|이내|안에|내에|단위|운영|거리|무료|대기|정도\s*(?:전|뒤|후)|의|[xX×*]|\d+\s*초|(?:(?:좀\s*)?더|정도|쯤|가량|간|동안|만)?\s*(?:끓|볶|굽|구워|삶|재우|재워|불리|불려|식히|식혀|기다리|기다려|유지|두기|둔다|둬|저어|젓|익히|익혀|데치|데쳐|졸이|졸여|뜸|튀기|튀겨|쪄|발효|숙성))/;
 const durMinutes = (h?: string, half?: string, hm?: string, m?: string) => (h ? +h * 60 + (half === '반' ? 30 : hm ? +hm : 0) : +(m ?? 0));
 export function readMinutes(text: string): number | null {
   if (!text || /(?:다|요)\.\s*$/.test(text.trim())) return null;

@@ -13,6 +13,10 @@ import { readTables } from './table';
 import { NO_SPLIT_REQUEST, noSplitRequestText } from './no-split';
 import { offFingerprints } from './paste-corpus/off-fingerprint';
 import { readOff, readOn, scoreCorpus } from './paste-corpus/score';
+import { capPastedText, cutNotice } from './line-cap';
+import { pastedV14Draft, pastedV14Read } from '../paste-v14';
+import { readIncoming } from '../incoming';
+import { fromPastedText } from '../../../../../components/flow/task-unit/import/preview-model';
 
 const on = (text: string) => readPlanText(text, { milestones: [] }, { rulesV2: true });
 const ctxV2 = { milestones: [], sectionMilestoneKey: null, firstMilestoneKey: null, v2: { startKey: 's', weeks: true } };
@@ -319,4 +323,38 @@ test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 we
   p = on('시험 준비\n\n12월 20일 (일)\n1. 기출 풀기\n2. 오답 정리\n\n12월 22일\n1. 실전');
   assert.deepEqual(p.steps.map(s => [s.title, s.when.kind === 'fixed' && s.when.day.day, s.phase]),
     [['기출 풀기', 20, '12월 20일'], ['오답 정리', 20, '12월 20일'], ['실전', 22, '12월 22일']]);
+});
+
+test('12/12: a paste past 2,000 lines reads its first lines and says so; cooking with a word between; a folder paste keeps 내일', () => {
+  // line cap: on, and at the paste entries (off readPlanText reads it whole, as before)
+  const many = (n: number, nl = '\n') => Array.from({ length: n }, (_, i) => `할 일 ${i + 1}`).join(nl);
+  assert.deepEqual(capPastedText(many(2000)).cut, null);
+  assert.deepEqual(capPastedText(many(2001)).cut, { read: 2000, total: 2001 });
+  const crlf = capPastedText(many(2500, '\r\n'));
+  assert.deepEqual([crlf.text.split('\n').length, crlf.text.endsWith('할 일 2000'), crlf.cut], [2000, true, { read: 2000, total: 2500 }]);
+  assert.equal(cutNotice({ read: 2000, total: 2500 }), '글이 길어 앞 2,000줄만 읽었어요.');
+  const big = readPlanText(many(2500), { milestones: [] }, { rulesV2: true });
+  assert.deepEqual([big.cut, big.lines.length], [{ read: 2000, total: 2500 }, 2000]);
+  assert.equal(readPlanText(many(2500)).cut, undefined);
+  assert.equal(readPlanText(many(2500)).lines.length, 2500);
+  const t0 = Date.now();
+  readPlanText(many(150000), { milestones: [] }, { rulesV2: true });
+  assert.ok(Date.now() - t0 < 10000);
+  // 400 steps with five memo lines each: the first 2,000 lines hold 333 of them (a Flow takes 500)
+  const v14 = `● 이사\n묶음: 짐\n${Array.from({ length: 480 }, (_, i) => `짐 ${i + 1}\n> 가\n> 나\n> 다\n> 라`).join('\n')}`;
+  const read = pastedV14Read(v14);
+  assert.deepEqual([read.cut, read.draft!.steps.length], [{ read: 2000, total: 2402 }, 400]);
+  assert.deepEqual(pastedV14Read('● 이사\n묶음: 짐\n짐 싸기').cut, null);
+  assert.equal(pastedV14Read('그냥 메모\n'.repeat(3000)).cut, null); // not plan text: no note, the text keeps its path
+  assert.equal(readIncoming({ text: Array.from({ length: 2100 }, (_, i) => `- 할 일 ${i}`).join('\n'), from: 'paste' }, '2026-12-14').plan!.cut?.read, 2000);
+  // h05: '3분 더 볶기' is cooking, not a 3-minute step
+  assert.deepEqual(['3분 더 볶기', '10분 정도 끓이기', '5분간 뜸 들이기', '1분 더 익히기', '30분 더 달리기', '30분 걷기'].map(readMinutes), [null, null, null, null, 30, 30]);
+  // keepTodayDates at the paste entries: a paste into one's own folder keeps '내일'; off reads as before
+  const tomorrow = '● 장보기\n묶음: 마트\n내일 우유 사기';
+  assert.deepEqual(pastedV14Draft(tomorrow, { rulesV2: true, today: '2026-12-14' })!.steps[0].when, { unit: 'fixed', offset: 0, date: '2026-12-15' });
+  assert.deepEqual(pastedV14Draft(tomorrow, {}), pastedV14Draft(tomorrow));
+  const folder = { id: null, name: '장보기' };
+  const memo = fromPastedText('우유 사기\n내일 세탁소', { today: '2026-12-14', folder, rulesV2: true });
+  assert.equal(memo.lines.find(l => l.title === '세탁소')?.date, '2026-12-15');
+  assert.deepEqual(fromPastedText('우유 사기\n내일 세탁소', { today: '2026-12-14', folder, rulesV2: false }), fromPastedText('우유 사기\n내일 세탁소', { today: '2026-12-14', folder }));
 });
