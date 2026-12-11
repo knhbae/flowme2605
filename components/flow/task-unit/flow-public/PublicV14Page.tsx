@@ -54,6 +54,11 @@ import { AskReceive, askStartDay } from './AskReceive';
 import { ASK_DONE_WRITE, askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
 import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
 import { useAskDone } from './ask-done-state';
+import { LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
+import type { FlowNotesCall } from '../loopa/notes-client';
+import {
+  CreatorHead, LoopFoot, OperatorReportsSheet, OwnerLine, PeopleAndChip, ReportSheet, StepNotes, WhatIsPublicSheet, usePageLoop, usePageNotesCall,
+} from '../loopa/PageLoop';
 
 export type PublicV14Sheet = 'none' | 'import' | 'login' | 'elsewhere' | 'copy-fallback';
 
@@ -82,6 +87,9 @@ export type PublicV14PageProps = {
   /** [했어요] 누른 수 세기: on with ASK_DONE_WRITE (tests and the local harness may turn it on, and give their own press). */
   askDone?: boolean;
   pressAsk?: (flowId: string, action: AskPressAction, undo: string | null) => Promise<AskPressReply>;
+  /** 따라 하기 고리 A: (a) LOOPA_CREATOR, (d)+(e) FLOW_NOTES_PUBLIC (both off by default; tests and the local harness turn them
+   *  on and may give the first read and their own calls). */
+  loopa?: { creator?: boolean; notes?: boolean; initialNotes?: PublicNotes | null; anon?: FlowNotesCall; signed?: FlowNotesCall | null };
 };
 
 function toPreviewFlow(raw: PublicV14Input): FlowPublicV14 {
@@ -247,6 +255,7 @@ export function PublicV14Page({
   ask = false,
   askDone = ASK_DONE_WRITE,
   pressAsk,
+  loopa,
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
@@ -254,6 +263,13 @@ export function PublicV14Page({
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
   const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
   const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
+  // 따라 하기 고리 A: (a) the maker's line, (d)+(e) the lines, people and 신고 — only on a published Flow that is not an ask.
+  const creatorOn = loopa?.creator ?? LOOPA_CREATOR;
+  const notesOn = (loopa?.notes ?? notesPublicOn()) && hasPublishedRecord && !askInfo;
+  const pageSigned = usePageNotesCall(notesOn ? config : null, owner);
+  const loop = usePageLoop({ on: notesOn, flowId: previewFlow.flowId, signed: loopa?.signed !== undefined ? loopa.signed : pageSigned,
+    ...(loopa?.anon ? { anon: loopa.anon } : {}), initial: loopa?.initialNotes ?? null });
+  const [loopSheet, setLoopSheet] = useState<{ kind: 'report'; noteId: string | null } | { kind: 'what' } | { kind: 'op' } | null>(null);
   // Only a published ask link counts presses (a draft preview has no link yet).
   const askDoneView = useAskDone(previewFlow.flowId, askDone && !!askInfo && hasPublishedRecord, pressAsk);
 
@@ -451,7 +467,8 @@ export function PublicV14Page({
   }
 
   const metaParts: string[] = [];
-  if (view.draft.authorLabel) metaParts.push(view.draft.authorLabel);
+  // (a) on: the maker's name moves to its own line under the title.
+  if (view.draft.authorLabel && !creatorOn) metaParts.push(view.draft.authorLabel);
   if (view.summary.anchorCount === 1) metaParts.push(`${view.milestones[0].label} 기준`);
   else if (view.summary.anchorCount > 1) metaParts.push(`기준 날 ${view.summary.anchorCount}`);
   if (view.summary.sectionCount > 0) metaParts.push(`묶음 ${view.summary.sectionCount}`);
@@ -511,11 +528,14 @@ export function PublicV14Page({
             <AskReceive ask={askInfo} today={today} day={anchorDates[rootKey] ?? null} onDay={d => setMilestoneDate(rootKey, d)}
               inApp={inApp !== null && !owner} onCopyAddress={() => void handleCopyAddress()} done={askDoneView} />
           ) : (<>
+          <OwnerLine loop={loop} />
           <header className={s.hero}>
             <h1 className={s.title}>{view.draft.title}</h1>
+            {creatorOn && <CreatorHead draft={previewFlow} />}
             {view.draft.summary && <p className={s.summary}>{view.draft.summary}</p>}
             <p className={s.meta} data-v14-summary="">{metaParts.join(' · ')}</p>
-            {view.draft.source.url ? (
+            <PeopleAndChip loop={loop} />
+            {creatorOn && view.draft.source.kind === 'mine' && view.draft.source.url ? null : view.draft.source.url ? (
               <a
                 className={s.sourceLink}
                 href={view.draft.source.url}
@@ -760,6 +780,7 @@ export function PublicV14Page({
                             단계 원문 ↗
                           </a>
                         )}
+                        <StepNotes loop={loop} stepId={item.step.id} onReport={noteId => setLoopSheet({ kind: 'report', noteId })} />
                       </li>
                     ))}
                   </ol>
@@ -799,6 +820,8 @@ export function PublicV14Page({
               </button>
             </div>
           )}
+          <LoopFoot loop={loop} onWhat={() => setLoopSheet({ kind: 'what' })} onReportFlow={() => setLoopSheet({ kind: 'report', noteId: null })}
+            onReports={() => setLoopSheet({ kind: 'op' })} />
           </>)}
         </main>
 
@@ -843,6 +866,12 @@ export function PublicV14Page({
           )}
         </footer>
       </div>
+
+      {loop.on && loopSheet?.kind === 'report' && (
+        <ReportSheet key={loopSheet.noteId ?? 'flow'} loop={loop} flowId={previewFlow.flowId} noteId={loopSheet.noteId} close={() => setLoopSheet(null)} />
+      )}
+      {loop.on && loopSheet?.kind === 'what' && <WhatIsPublicSheet close={() => setLoopSheet(null)} />}
+      {loop.on && loop.operator && loopSheet?.kind === 'op' && <OperatorReportsSheet loop={loop} close={() => setLoopSheet(null)} />}
 
       {sheet === 'copy-fallback' && (
         <PlanCopyFallback

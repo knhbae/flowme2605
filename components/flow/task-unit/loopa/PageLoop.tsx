@@ -1,0 +1,276 @@
+'use client';
+/**
+ * 따라 하기 고리 A on the receiving page (PublicV14Page): (a) the maker's line and caution, (d) the lines under the steps,
+ * the people line and the maker's own line, (e) 신고, the operator's 숨기기 and 신고 목록, '무엇이 공개되나'.
+ * (d) and (e) come together behind one switch (FLOW_NOTES_PUBLIC): a line by someone else never shows without 신고 beside it.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
+import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
+import {
+  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, FOLDED_NOTE, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, STEP_NOTES_SHOWN,
+  creatorLine, foldsAtOnce, noteMonth, ownerLine, peopleLine, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
+  type OwnerStats, type PublicNotes, type ReportReason,
+} from '../../../../lib/flow/task-unit/flow/loopa';
+import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
+import { SheetHead, SheetSection } from '../today/SheetShell';
+import { createTuEndpointTransport } from '../tu-transport';
+import { anonNotesCall, type FlowNotesCall } from './notes-client';
+import { WhatIsPublicSheet } from './WhatIsPublic';
+import s from './loopa.module.css';
+
+// ───────── (a) ─────────
+
+export function CreatorHead({ draft }: { draft: { authorLabel?: string; source?: { kind?: string; url?: string }; page?: { warn?: string } | null } }) {
+  const line = creatorLine(draft);
+  const warn = (draft.page?.warn ?? '').trim();
+  return <>
+    {line && (
+      <p className={s.creator} data-loopa-creator="">
+        {line.name ? <>만든 사람 <b>{line.name}</b></> : null}
+        {line.channel && (<>
+          {line.name ? ' · ' : ''}
+          <a href={line.channel.url} target="_blank" rel={CREATOR_CHANNEL_REL} referrerPolicy="no-referrer" data-loopa-channel="">
+            {line.name ? line.channel.place : '만든 사람의 채널'} ↗
+          </a>
+        </>)}
+      </p>
+    )}
+    {warn && <p className={s.creatorWarn} data-loopa-warn="">{CREATOR_WARN_LEAD}{warn}</p>}
+  </>;
+}
+
+// ───────── (d)·(e) state ─────────
+
+/** The signed-in call on the receiving page (the maker's line, the operator). Null while nobody is signed in. */
+export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string | null): FlowNotesCall | null {
+  return useMemo(() => {
+    if (!config || !owner) return null;
+    return async (request: FlowNotesRequest) => {
+      const reply = await createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes', getAlphaBrowserClient(config).auth, owner,
+        new AbortController().signal, () => true)(request);
+      return reply && typeof reply === 'object' && typeof (reply as { ok?: unknown }).ok === 'boolean' ? reply as Record<string, unknown> : { ok: false, reason: 'unavailable' };
+    };
+  }, [config, owner]);
+}
+
+export type PageLoopState = {
+  on: boolean;
+  data: PublicNotes | null;
+  stats: OwnerStats | null;
+  operator: boolean;
+  /** A line reported here for 개인정보·욕설 folds on this page at once (the server folds it for everyone). */
+  fold: (noteId: string) => void;
+  hide: (noteId: string) => Promise<boolean>;
+  anon: FlowNotesCall;
+  signed: FlowNotesCall | null;
+};
+
+export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null }: {
+  on: boolean; flowId: string; signed: FlowNotesCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null;
+}): PageLoopState {
+  const [data, setData] = useState<PublicNotes | null>(on ? initial : null);
+  const [stats, setStats] = useState<OwnerStats | null>(null);
+  const [operator, setOperator] = useState(false);
+  useEffect(() => {
+    if (!on || !flowId) return;
+    let live = true;
+    void anon({ kind: 'public', flowId }).then(r => { if (live) setData(readPublicNotes(r)); });
+    return () => { live = false; };
+  }, [on, flowId, anon]);
+  useEffect(() => {
+    if (!on || !flowId || !signed) { setStats(null); setOperator(false); return; }
+    let live = true;
+    void signed({ kind: 'stats', flowId }).then(r => { if (live) setStats(readOwnerStats(r)); }).catch(() => null);
+    void signed({ kind: 'operator' }).then(r => { if (live) setOperator(r.ok === true && r.operator === true); }).catch(() => null);
+    return () => { live = false; };
+  }, [on, flowId, signed]);
+  const fold = useCallback((noteId: string) => setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st,
+    notes: st.notes.map(n => (n.id === noteId ? { id: n.id, month: n.month, folded: true as const } : n)) })) })), []);
+  const hide = useCallback(async (noteId: string) => {
+    if (!signed) return false;
+    const r = await signed({ kind: 'op.act', action: 'hide', note: noteId }).catch(() => null);
+    if (r?.ok !== true) return false;
+    setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st, total: Math.max(0, st.total - (st.notes.some(n => n.id === noteId) ? 1 : 0)),
+      notes: st.notes.filter(n => n.id !== noteId) })).filter(st => st.notes.length) }));
+    return true;
+  }, [signed]);
+  return { on, data, stats, operator, fold, hide, anon, signed };
+}
+
+// ───────── (d) pieces ─────────
+
+/** The maker's own line (나만 보여요) at the top of the page, with the 판 note (REQ v1.2.1). */
+export function OwnerLine({ loop }: { loop: PageLoopState }) {
+  if (!loop.on || !loop.stats) return null;
+  return <div className={s.owner} data-loopa-owner="">
+    <p>{ownerLine(loop.stats)}</p>
+    <p>고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.</p>
+  </div>;
+}
+
+/** The people line (6명부터) and, over 3 lines, the chip that goes to the first step with a line. */
+export function PeopleAndChip({ loop }: { loop: PageLoopState }) {
+  if (!loop.on || !loop.data) return null;
+  const line = peopleLine(loop.data.people);
+  const first = loop.data.steps[0]?.id;
+  return <>
+    {line && <p className={s.people} data-loopa-people="">{line}</p>}
+    {loop.data.notes >= NOTES_CHIP_FROM && first && (
+      <button type="button" className={s.notesChip} data-loopa-notes-chip=""
+        onClick={() => document.querySelector(`[data-loopa-step-notes="${CSS.escape(first)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>
+        막힌 곳·바꾼 점 {loop.data.notes}개 보기
+      </button>
+    )}
+  </>;
+}
+
+/** The lines under one step: the newest open; "한 줄 N개 모두 보기" shows up to 3, then "더 보기" the rest. Each with 신고. */
+export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; stepId: string; onReport: (noteId: string) => void }) {
+  const [shown, setShown] = useState(1);
+  const step = loop.on ? loop.data?.steps.find(st => st.id === stepId) : undefined;
+  if (!step || !step.notes.length) return null;
+  const list = step.notes.slice(0, shown);
+  return <div data-loopa-step-notes={stepId}>
+    <ul className={s.notes}>
+      {list.map(n => (
+        <li key={n.id} className={s.note} data-loopa-note={n.id}>
+          <span className={s.noteText}>
+            {n.folded ? <span className={s.noteFolded}>{FOLDED_NOTE}</span> : n.body}
+            <small>{noteMonth(n.month)}</small>
+          </span>
+          {loop.operator && !n.folded && (
+            <button type="button" className={s.opHide} data-loopa-op-hide={n.id} onClick={() => void loop.hide(n.id)}>숨기기</button>
+          )}
+          {!n.folded && (
+            <button type="button" className={s.more} aria-label="이 한 줄 신고하기" data-loopa-report={n.id} onClick={() => onReport(n.id)}>⋯</button>
+          )}
+        </li>
+      ))}
+    </ul>
+    {step.notes.length > shown && (
+      <button type="button" className={s.link} data-loopa-more={stepId}
+        onClick={() => setShown(shown === 1 ? STEP_NOTES_SHOWN : step.notes.length)}>
+        {shown === 1 ? `한 줄 ${step.total}개 모두 보기` : '더 보기'}
+      </button>
+    )}
+  </div>;
+}
+
+/** The foot row: '무엇이 공개되나', 이 Flow 신고, and the operator's 신고 목록. */
+export function LoopFoot({ loop, onWhat, onReportFlow, onReports }: { loop: PageLoopState; onWhat: () => void; onReportFlow: () => void; onReports: () => void }) {
+  if (!loop.on) return null;
+  return <div className={s.foot} data-loopa-foot="">
+    <button type="button" className={s.link} data-loopa-what="" onClick={onWhat}>무엇이 공개되나</button>
+    <button type="button" className={s.link} data-loopa-report-flow="" onClick={onReportFlow}>이 Flow 신고</button>
+    {loop.operator && <button type="button" className={s.link} data-loopa-op-list="" onClick={onReports}>신고 목록</button>}
+  </div>;
+}
+
+// ───────── (e) sheets ─────────
+
+export function ReportSheet({ loop, flowId, noteId, close, storage }: {
+  loop: PageLoopState; flowId: string; noteId: string | null; close: () => void; storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+}) {
+  const store = storage === undefined ? (typeof window === 'undefined' ? null : safeStorage()) : storage;
+  const [reason, setReason] = useState<ReportReason | null>(null);
+  const [words, setWords] = useState('');
+  const [state, setState] = useState<'idle' | 'busy' | 'sent' | 'failed'>(() => (reportedHere(store, flowId, noteId) ? 'sent' : 'idle'));
+  async function send() {
+    if (!reason || state === 'busy') return;
+    setState('busy');
+    const body = words.trim().slice(0, REPORT_BODY_MAX) || null;
+    const r = await loop.anon({ kind: 'report', flowId, noteId, reason, body });
+    if (r.ok === true) {
+      rememberReport(store, flowId, noteId);
+      if (noteId && foldsAtOnce(reason)) loop.fold(noteId);
+      setState('sent');
+    } else setState('failed');
+  }
+  const title = noteId ? '이 한 줄 신고' : '이 Flow 신고';
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection close={close} className={s.sheet} role="dialog" aria-modal="true" aria-label={title} data-loopa-report-sheet={noteId ?? 'flow'}
+        onClick={e => e.stopPropagation()}>
+        <SheetHead title={title} close={close} />
+        <div className={s.body}>
+          {state === 'sent' ? (<>
+            <p className={s.status} role="status" data-loopa-report-sent="">{REPORT_SENT}</p>
+            <button type="button" className={s.secondary} onClick={close}>닫기</button>
+          </>) : (<>
+            <div className={s.chips} role="group" aria-label="이유">
+              {REPORT_REASONS.map(r => (
+                <button key={r.key} type="button" className={s.chip} aria-pressed={reason === r.key} data-loopa-reason={r.key} onClick={() => setReason(r.key)}>{r.label}</button>
+              ))}
+            </div>
+            <input className={s.field} value={words} maxLength={REPORT_BODY_MAX} placeholder="더 알려 줄 것 (선택)" aria-label="더 알려 줄 것"
+              onChange={e => setWords(e.currentTarget.value)} />
+            <p className={s.text}>신고한 사람의 이름·기기·주소는 남기지 않아요. 신고 시각과 이유만 운영자에게 가요.</p>
+            {state === 'failed' && <p className={s.status} role="alert">보내지 못했어요. 잠시 뒤 다시 눌러 주세요.</p>}
+            <button type="button" className={s.primary} disabled={!reason || state === 'busy'} data-loopa-report-send="" onClick={() => void send()}>
+              {state === 'busy' ? '보내는 중…' : '신고 보내기'}
+            </button>
+          </>)}
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+type OpReport = { id: string; reason: string; body: string | null; kind: 'flow' | 'note'; title: string | null; hits: number;
+  note: { id: string; body: string; hidden: boolean } | null };
+function readReports(raw: Record<string, unknown>): OpReport[] | null {
+  if (raw.ok !== true || !Array.isArray(raw.reports)) return null;
+  return (raw.reports as Record<string, unknown>[]).flatMap(r => typeof r?.id === 'string' && typeof r.reason === 'string' ? [{
+    id: r.id, reason: r.reason, body: typeof r.body === 'string' ? r.body : null, kind: r.kind === 'flow' ? 'flow' as const : 'note' as const,
+    title: typeof r.title === 'string' ? r.title : null, hits: typeof r.hits === 'number' ? r.hits : 1,
+    note: r.note && typeof r.note === 'object' && typeof (r.note as { id?: unknown }).id === 'string'
+      ? { id: (r.note as { id: string }).id, body: String((r.note as { body?: unknown }).body ?? ''), hidden: (r.note as { hidden?: unknown }).hidden === true } : null,
+  }] : []);
+}
+const reasonLabel = (key: string) => (key === 'auto' ? '자동 경고(전화번호·주소 모양)' : REPORT_REASONS.find(r => r.key === key)?.label ?? key);
+
+/** The operator's 신고 목록, the smallest form: recent open reports, the line, [숨기기] [그대로 두기]. The database checks the operator. */
+export function OperatorReportsSheet({ loop, close }: { loop: PageLoopState; close: () => void }) {
+  const [list, setList] = useState<OpReport[] | null>(null);
+  const [error, setError] = useState(false);
+  const load = useCallback(async () => {
+    if (!loop.signed) return;
+    const r = await loop.signed({ kind: 'op.reports', before: null }).catch(() => null);
+    const read = r ? readReports(r) : null;
+    setError(!read); setList(read ?? []);
+  }, [loop]);
+  useEffect(() => { void load(); }, [load]);
+  async function act(action: 'hide' | 'keep', note: string) {
+    if (!loop.signed) return;
+    const r = await loop.signed({ kind: 'op.act', action, note }).catch(() => null);
+    if (r?.ok === true) { if (action === 'hide') void loop.hide(note); void load(); } else setError(true);
+  }
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection close={close} className={s.sheet} role="dialog" aria-modal="true" aria-label="신고 목록" data-loopa-op-sheet="" onClick={e => e.stopPropagation()}>
+        <SheetHead title="신고 목록" close={close} />
+        <div className={s.body}>
+          {error && <p className={s.status} role="alert">신고 목록을 읽지 못했어요.</p>}
+          {list === null ? <p className={s.text}>읽는 중…</p> : list.length === 0 ? <p className={s.text}>열린 신고가 없어요.</p> : list.map(r => (
+            <div key={r.id} className={s.report} data-loopa-op-report={r.id}>
+              <p><b>{reasonLabel(r.reason)}</b>{r.hits > 1 ? ` · ${r.hits}번` : ''} · {r.kind === 'flow' ? 'Flow' : '한 줄'}{r.title ? ` · ${r.title}` : ''}</p>
+              {r.note && <p>“{r.note.body}”{r.note.hidden ? ' (숨김)' : ''}</p>}
+              {r.body && <p className={s.text}>{r.body}</p>}
+              {r.note && !r.note.hidden && <div className={s.reportRow}>
+                <button type="button" className={s.secondary} data-loopa-op-act="hide" onClick={() => void act('hide', r.note!.id)}>숨기기</button>
+                <button type="button" className={s.secondary} data-loopa-op-act="keep" onClick={() => void act('keep', r.note!.id)}>그대로 두기</button>
+              </div>}
+            </div>
+          ))}
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+export { WhatIsPublicSheet };
+
+function safeStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
