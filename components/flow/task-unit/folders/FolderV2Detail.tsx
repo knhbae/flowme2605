@@ -36,6 +36,7 @@ import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import line from '../line/TuLine.module.css';
 import { rowDayWord, rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
@@ -1536,6 +1537,11 @@ export function FolderV2Detail({
     const rowIcons: RowIcon[] = alarmMark ? [alarmMark] : [];
     const dateText = whenView ? null : opts.dateLabel;
     const level = opts.level ?? 0;
+    // 메뉴 4차 4b-1 (MENU-R4-v1 8절, Codex QA loopa-p0 4번): inside the today screen's TaskActions a row is a line, as a
+    // SubDayRows row is: [data-tu-line] for 고르기 (a tap while choosing, Ctrl/Shift click), a drop place and its marks;
+    // [data-tu-drag] so a phone long press lifts it over its buttons (no swipes); the ⋮⋮ grip drags it on PC. A drop
+    // goes through the same deliver → transferTasks (rowId) as a today line: after that row, its sort_key.
+    const asLine = !!taskActions, movable = asLine && !store.readOnly;
     return (
       <Fragment key={task.id}>
       <div
@@ -1543,7 +1549,12 @@ export function FolderV2Detail({
           + (level ? ' ' + (level > 2 ? s.rowSub3 : level > 1 ? s.rowSub2 : s.rowSub1) : '')}
         data-v14-sub-level={level || undefined}
         data-v14-task={task.id}
+        data-tu-line={asLine ? task.id : undefined}
+        data-tu-drag={movable ? task.id : undefined}
       >
+        {/* Not a direct child: TaskActions.module.css's :has(> [data-tu-grip]) padding is for a write line, and here
+            the row's left padding holds the circle. The grip still sits at the row's left edge (display: contents). */}
+        {movable && <span className={s.rowGrip}><span data-tu-grip="" aria-hidden="true">⋮⋮</span></span>}
         {/* 일정 줄 2a (Codex FIX 12·13): the 일정 calendar opens the 언제 창 like the pill; a 소제목 (no day) has no mark. */}
         <button
           type="button"
@@ -1554,7 +1565,8 @@ export function FolderV2Detail({
           // Codex 3차 FIX 5 (원칙 D): the 끝냄 circle is a 할 일's only; an 일정 or 소제목 keeps just the place.
           data-no-check={rowShow(task).check ? undefined : ''}
           disabled={store.readOnly || (flag && rowMark(task) !== 'event') || isHeading(task)}
-          onClick={() => rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
+          // While choosing, a press here is 고르기 (TaskActions takes it first); the circle never ends the task then.
+          onClick={() => taskActions?.selecting ? undefined : rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
         >
           <i aria-hidden="true">{isHeading(task) ? '' : rowMark(task) === 'event' ? <EventCalendar /> : flag ? <BaseDayIcon /> : isDone ? '✓' : ''}</i>
         </button>
@@ -1604,6 +1616,8 @@ export function FolderV2Detail({
         >
           <V14Icon name="more" />
         </button>
+        {/* 고르기: the shared choose mark over the whole row (TaskActions sets aria-pressed; a direct child for :has()). */}
+        {asLine && <button type="button" className={line.selectLine} data-tu-select-line="" aria-label={task.title + ' 선택'} aria-pressed="false">✓</button>}
       </div>
       {below?.after === task.id && belowLine()}
       {!isDone && subRows(task.id, level + 1)}

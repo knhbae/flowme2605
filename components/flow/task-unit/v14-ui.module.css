@@ -336,6 +336,10 @@
 .rowSub3 { padding-left: 100px; }
 .rowSub3 .rowCk { left: 64px; }
 .rowSub1 .rowCk i, .rowSub2 .rowCk i, .rowSub3 .rowCk i { width: 17px; height: 17px; }
+/* 메뉴 4차 4b-1: the ⋮⋮ grip's holder adds no box (the grip sits at the row's left edge); while choosing, the choose mark
+   takes the circle's place (일정·기준 날·소제목 marks too), so choosing never looks like finishing. */
+.rowGrip { display: contents; }
+:global([data-tu-selecting]) .rowCk { visibility: hidden; }
 .moreBelow { display: block; width: 100%; min-height: 44px; padding: 0 12px 0 84px; border: 0; background: none; font: inherit; font-size: .8125rem; color: var(--v4-acc-ink, var(--v4-acc)); text-align: left; }
 .rowCk i {
   width: 22px;
