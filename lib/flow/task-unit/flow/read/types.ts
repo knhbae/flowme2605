@@ -73,6 +73,11 @@ export type ReadStep = {
   headRepeat?: true;
   /** Rules v2 (R3): a lone 요일 read as every week ('금요일 치팅데이'): the preview asks '매주로 넣을까요?'. */
   askRepeat?: true;
+  /**
+   * Rules v2 (R11): the date came from a word counting from the paste day ('다음 주 화요일'). A folder memo paste keeps the
+   * date; 1분 만들기 (a Flow for others) leaves it out with the note '오늘 기준 말이라 빼요'.
+   */
+  fromToday?: string;
   /** Rules v2 (R7): about how long it takes ('30분 이어 달리기', or the preface's '한 번에 20분' on a 주차 step); no data column, to-draft writes '약 N분'. */
   minutes?: number;
 };

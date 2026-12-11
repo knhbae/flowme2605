@@ -30,16 +30,16 @@ test('off: explicit { rulesV2: false } is the default reading', () => {
   }
 });
 
-test('corpus: off 1 text right, on 24 (R6 tables, R7 minutes, R8 chapters); dated steps 11 → 115 of 116', () => {
+test('corpus: off 1 text right, on 25 (R6 tables, R7 minutes, R8 chapters, R10·R11); dated steps 11 → 116 of 116', () => {
   const off = scoreCorpus(readOff), v2 = scoreCorpus(readOn);
   assert.deepEqual([off.allRight, off.datedRight, off.titleRight, off.stepTotal, off.datedTotal], [1, 11, 40, 140, 116]);
-  assert.ok(v2.allRight >= 24, `all right ${v2.allRight}`);
-  assert.ok(v2.datedRight >= 115, `dated ${v2.datedRight}`);
-  assert.ok(v2.titleRight >= 137, `titles ${v2.titleRight}`);
+  assert.ok(v2.allRight >= 25, `all right ${v2.allRight}`);
+  assert.ok(v2.datedRight >= 116, `dated ${v2.datedRight}`);
+  assert.ok(v2.titleRight >= 140, `titles ${v2.titleRight}`);
   // the Flow grammar regression text stays right with the rules on
   assert.ok(v2.items.find(i => i.id === '26-flow-grammar-regression')!.allRight);
   const right = v2.items.filter(i => i.allRight).map(i => i.id.slice(0, 2));
-  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '15', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27']) assert.ok(right.includes(id), id);
+  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '15', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27']) assert.ok(right.includes(id), id);
 });
 
 test('R1: 주차·Day from the 시작 날, never pulled back to Monday; 주차(駐車) and 30 Day are not dates', () => {
@@ -173,6 +173,24 @@ test('R8: a video chapter is a step with its clock as a memo; greetings out; a r
   assert.deepEqual([p.steps.length, p.noSplit], [0, { why: 'chapters' }]);
   // off: chapter lines are dropped as before
   assert.deepEqual(readPlanText('00:00 인트로\n00:45 텐트 고르기\n03:10 타프').steps.length, 0);
+});
+
+test('R10·R11: day-of-paste words become dates only when the paste day is given; 자모 and blog sign-offs leave', () => {
+  const today = (t: string) => readPlanText(t, { milestones: [] }, { rulesV2: true, today: '2026-12-14' }); // a Monday
+  const p = today('메모\n\n담주 화욜 치과 예약 전화\n내일 은행\n내일모레 택배\n이번 주말 대청소\n오는 월요일 미용실\n다다음 주 금요일 발표\n오늘의 할 일 정리');
+  assert.deepEqual(p.steps.map(s => [s.title, s.when.kind === 'fixed' && `${s.when.day.year}-${s.when.day.month}-${s.when.day.day}`, s.fromToday ?? null]), [
+    ['치과 예약 전화', '2026-12-22', '다음 주 화요일'], ['은행', '2026-12-15', '내일'], ['택배', '2026-12-16', '내일모레'],
+    ['대청소', '2026-12-19', '이번 주말'], ['미용실', '2026-12-21', '오는 월요일'], ['발표', '2027-1-1', '다다음 주 금요일'], ['오늘의 할 일 정리', false, null],
+  ]);
+  // no paste day: not read (1분 만들기 may leave it out); a line with its own date keeps it
+  assert.equal(on('메모\n\n내일 은행').steps[0].when.kind, 'none');
+  assert.ok(today('메모\n\n내일 12/28 마감 서류').steps[0].fromToday === undefined);
+  // R10
+  const q = today('메모\n\nㅋㅋ 어제 그거\n선물 ㅠ 뭐하지\n보험 갱신 12/28까지!!\n완주!\n공감 ♥ 눌러 주시면 힘이 돼요\n이웃 추가 환영');
+  assert.deepEqual(q.steps.map(s => s.title), ['어제 그거', '선물 뭐하지', '보험 갱신', '완주!']);
+  assert.deepEqual(q.lines.filter(l => l?.kind === 'dropped').map(l => l.why), ['promo', 'promo']);
+  // a title line with 'no ad' words stays the title
+  assert.equal(today('캠핑 장비 (협찬 없음)\n\n- 텐트\n- 의자').title, '캠핑 장비 (협찬 없음)');
 });
 
 test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {

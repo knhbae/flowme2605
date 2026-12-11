@@ -85,7 +85,8 @@ export function scoreCorpus(read: (text: string) => ReadPlan): Score {
 }
 
 export const readOff = (text: string) => readPlanText(text);
-export const readOn = (text: string) => readPlanText(text, { milestones: [] }, { rulesV2: true });
+/** Every corpus text was pasted on 2026-12-14 (its `today`). */
+export const readOn = (text: string) => readPlanText(text, { milestones: [] }, { rulesV2: true, today: '2026-12-14' });
 
 if (require.main === module) {
   const on = !process.argv.includes('--off');

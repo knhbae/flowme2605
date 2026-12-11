@@ -8,6 +8,7 @@ import { nearMilestone } from './near-name';
 import { approxDays, headRepeatOf, maxWeekOf, readMinutes, readWhen, type WhenResult, type WhenV2 } from './when';
 import { findBases, readShape, type Shape } from './shape';
 import { readTables } from './table';
+import { readTodayWord } from './today-words';
 import {
   READ_LIMITS, type ReadDropWhy, type ReadGap, type ReadHeading, type ReadLine, type ReadMilestone, type ReadPlan,
   type ReadSection, type ReadStep,
@@ -21,12 +22,18 @@ export type ReadFolder = { milestones: readonly { key: string; name: string }[] 
  * list as one step with small checks, 재료·준비물 lists as one step, 기준 날 names found in the text (or '시작 날' for 주차·Day,
  * or a name from the title for a bare 'D-7'), 주차·Day dates, and the title's or preface's repeat on every 주차 step.
  */
-export type ReadOptions = { rulesV2?: boolean };
+export type ReadOptions = {
+  rulesV2?: boolean;
+  /** Rules v2 R11: the paste day ('YYYY-MM-DD'), so '내일', '다음 주 화요일' become dates (`ReadStep.fromToday`). Not given: not read. */
+  today?: string;
+};
 
 const SEP = /\s*[·・･]\s*/;
 const MS_LINE = /^이정표\s*[:：]\s*(.+)$/;
 const SECTION_LINE = /^묶음\s*[:：]\s*(.+)$/;
 const HEADING_LINE = /^(?:●\s*|#{2,}\s+)(.+)$/;
+/** Rules v2 R10: blog sign-offs and 'no ad' lines. */
+const BLOG_TAIL_RE = /공감.*눌러|이웃\s*추가|서로\s*이웃|댓글.*남겨|저장.*두고|구독.*좋아요|좋아요.*구독|협찬\s*(?:없음|아님|X)|광고\s*아님|유료\s*광고를?\s*포함하지/;
 /** Rules v2 R8: a chapter that is only a greeting or a sign-off. */
 const CHAPTER_NOISE_RE = /^(?:(?:인트로|인사|오프닝|시작|마무리|아웃트로|엔딩|구독|좋아요|알림\s*설정|intro|outro|opening|ending)\s*(?:[&/,+]|및|와|과|하기)?\s*)+[.!]*$/i;
 /** Rules v2 R8 (G): 2+ lines start with a clock, and the first clock's hour is 0 ('00:15', not '05:30') or the text says 타임라인·챕터·목차. */
@@ -203,6 +210,8 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     if (role === 'title' || role === 'preface') { line({ lineNo: c.lineNo, raw: c.raw, kind: role }); continue; }
     if (c.drop) { drop(c.drop); continue; }
     if (role === 'prose') { drop('trailing-prose'); continue; }
+    // R10: a short blog sign-off ('공감 ♥ 눌러 주시면', '이웃 추가', '댓글 남겨 주세요') is left out like an ad line (a title stays)
+    if (v2 && c.text.length <= 40 && BLOG_TAIL_RE.test(c.text)) { drop('promo'); continue; }
     if (role === 'subtask' && !c.note) {
       const head = headSteps.get(shape!.headOf.get(c.lineNo - 1)!);
       if (head) {
@@ -264,7 +273,15 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     }
     const ctx = phaseCtx();
     const readText = headStep ? shape!.headText.get(c.lineNo - 1) ?? c.text : c.text;
-    const r = readText ? readWhen(readText, ctx) : null;
+    let r = readText ? readWhen(readText, ctx) : null;
+    // R11: '다음 주 화요일 치과' counts from the paste day, when the screen gives it; the step says so (fromToday)
+    // (its 요일 is not a weekly repeat, and a line with its own date keeps that date)
+    let tw = v2 && opts.today && readText ? readTodayWord(readText, opts.today) : null;
+    if (tw) {
+      const r2 = readWhen(tw.rest, ctx);
+      if ((r2.when.kind === 'none' || r2.when.kind === 'unreadable') && !r2.due) r = { ...r2, when: { kind: 'fixed', day: tw.day, side: 'none', refKey: null } };
+      else tw = null;
+    }
     // a link line (§12): a URL with no date word outside it, or a promoted link ('▶ …'), is a memo of the task above
     if (c.urls.length && (!r || c.arrowLead || ['none', 'unreadable'].includes(r.when.kind) && !r.due)) {
       if (lastStep) {
@@ -276,8 +293,13 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     if (!r) { drop('emoji'); continue; }
     // a clock at the start is the step's time ('05:30 기상, 물 한 잔' → 기상, 물 한 잔 at 05:30): it moves to the time, not the title
     const lead = r.time && TIMESTAMP_LEAD_RE.exec(c.text);
-    const title = lead && !lead[3] && `${lead[1]}:${lead[2]}` === r.time!.raw && r.title.startsWith(lead[0].trim())
+    let title = lead && !lead[3] && `${lead[1]}:${lead[2]}` === r.time!.raw && r.title.startsWith(lead[0].trim())
       && r.title.slice(lead[0].trim().length).replace(/^[\s:,·\-–—]+/, '').trim() || r.title;
+    if (v2) {
+      // R10: 'ㅋㅋ', 'ㅠ' (only 자모) leave the title; so does the '!!' left after the date words were cut ('보험 갱신 12/28까지!!')
+      const tidy = title.replace(/(^|\s)[ㄱ-ㅎㅏ-ㅣ]+(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+      title = (tidy && (r.when.kind !== 'none' || r.due) && tidy !== readText ? tidy.replace(/\s*[!！~]{2,}$/, '') : tidy) || title;
+    }
     const step: ReadStep = {
       key: `p${plan.steps.length + 1}`, lineNo: c.lineNo, text: c.text, title, sectionKey: section?.key ?? null, phase,
       when: r.when, due: r.due, time: r.time, checks: [...r.checks], memo: c.urls.length ? [c.urls.join(' ')] : [], done: c.checkmark, fixes: c.fixes,
@@ -288,6 +310,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     if (seenText.has(dupKey)) step.checks.push('duplicate'); else seenText.set(dupKey, c.lineNo);
     step.checks = [...new Set(step.checks)];
     if (r.askRepeat) step.askRepeat = true;
+    if (tw && r.when.kind === 'fixed') step.fromToday = tw.phrase;
     if (v2) {
       const row = tables?.rows.get(c.lineNo - 1);
       const mins = row ? row.minutes : readMinutes(readText);
