@@ -7,6 +7,7 @@ import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { repeatStopDay } from '../../../../lib/flow/task-unit/repeat/stop-day';
+import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import { DateSheet } from '../line/DateSheet';
 import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
@@ -436,7 +437,7 @@ export function FoldersView(props:Props) {
       const {date,name}=folderTiming(item,runs.get(item.id));
       return {item,endName:name,summary:folderSummary(date===item.end_date?item:{...item,end_date:date},byId.get(item.id)??[],day)};
     }).sort((a,b)=>
-      Number(b.item.pinned)-Number(a.item.pinned) || (sort==='이름'?a.item.title.localeCompare(b.item.title,'ko'):sort==='최근 고침'?b.item.updated_at.localeCompare(a.item.updated_at):a.item.sort_key.localeCompare(b.item.sort_key)));
+      Number(b.item.pinned)-Number(a.item.pinned) || (sort==='이름'?a.item.title.localeCompare(b.item.title,'ko'):sort==='최근 고침'?b.item.updated_at.localeCompare(a.item.updated_at):compareOrder(a.item,b.item)));
   },[folders,tasks,day,sort,imports]);
   useEffect(()=>{if(selected && !folder)open(null);},[selected,folder,open]);
   // Only a press after this view mounted opens the form (the count survives tab switches).

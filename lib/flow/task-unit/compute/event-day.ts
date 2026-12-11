@@ -4,6 +4,7 @@
 //   running through today is in the band too ('2/4일째'), even though its row sits on its first day.
 // Pure; reads only the screen flag's marker (model/event-read), so with no 일정 stored every list is as before.
 import { eventDayOf, isEvent, rowShow } from '../model/event-read';
+import { compareOrder } from '../model/sort-key';
 import type { TuTask } from '../model/types';
 import type { TuDayBlock, TuTaskLine } from './today-window';
 import { addDays } from './dates';
@@ -25,7 +26,8 @@ export function eventsOn(tasks: readonly TuTask[], from: string, to = from, fold
       if (list) list.push(t); else out.set(d, [t]);
     }
   }
-  for (const list of out.values()) list.sort((a, b) => String(a.do_date).localeCompare(String(b.do_date)) || a.sort_key.localeCompare(b.sort_key) || a.id.localeCompare(b.id));
+  // sort_key in code point order (compareOrder), as the folder: localeCompare reorders printable-ASCII keys (sim-loopa P0 1).
+  for (const list of out.values()) list.sort((a, b) => String(a.do_date).localeCompare(String(b.do_date)) || compareOrder(a, b));
   return out;
 }
 

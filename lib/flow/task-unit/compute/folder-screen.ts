@@ -5,6 +5,7 @@ import { addDays, isTuDate, weekday } from './dates';
 import { ownDatedSubtasks } from './subtask-own';
 import { eventsOn } from './event-day';
 import { isEventRow } from '../model/event-read';
+import { compareOrder } from '../model/sort-key';
 import { slashDay } from './today-d4';
 import { nextOpenRepeatDay, recent7Window } from './folder-journey';
 import type { OpenNextItem } from './folder-journey-open';
@@ -201,7 +202,8 @@ export function monthGrid(month: string, tasks: readonly TuTask[]): MonthCell[] 
   for (const [d, list] of eventsOn(tasks, start, end)) { const at = byDay.get(d); if (at) at.push(...list); else byDay.set(d, [...list]); }
   const cells: MonthCell[] = [];
   for (let d = start; d <= end; d = addDays(d, 1)) {
-    const list = (byDay.get(d) ?? []).sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || a.sort_key.localeCompare(b.sort_key));
+    // sort_key in code point order (compareOrder), never localeCompare (sim-loopa P0 1).
+    const list = (byDay.get(d) ?? []).sort((a, b) => Number(a.status !== 'open') - Number(b.status !== 'open') || compareOrder(a, b));
     cells.push({ date: d, inMonth: d.slice(0, 7) === month, tasks: list });
   }
   return cells;
