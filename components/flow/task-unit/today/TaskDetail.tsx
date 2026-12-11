@@ -410,7 +410,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const repSentRowsRef = useRef<string[]>([]);
   /** next22 FIX 1b: the newest change to this series the server turned down that can go again (held, not a series refusal). */
   const heldSplitFor = (id: string) => {
-    for (const h of [...store.getHeld()].reverse()) {
+    for (const h of [...(store.getHeld?.() ?? [])].reverse()) {
       if (h.previousEpoch || !heldRetryable(h)) continue;
       const op = h.ops.find(o => o.kind === 'repeat.split' && o.id === id);
       if (op && op.kind === 'repeat.split') return op;
@@ -441,7 +441,7 @@ export function TaskDetail(props: TaskDetailProps) {
   // reopen; one the server turned down (held) is 저장 못 함, never 저장됨.
   const repHeld = (): TuHeldCommand | undefined => {
     const sent = new Set(repSentOpsRef.current);
-    return sent.size ? store.getHeld().find(h => !h.previousEpoch && h.ops.some(op => sent.has(op.opId))) : undefined;
+    return sent.size ? (store.getHeld?.() ?? []).find(h => !h.previousEpoch && h.ops.some(op => sent.has(op.opId))) : undefined;
   };
   const repSendState = useSyncExternalStore(
     store.subscribeStatus,
@@ -452,7 +452,7 @@ export function TaskDetail(props: TaskDetailProps) {
       const all = store.getRepeats();
       for (let r: TuRepeat | undefined = series, i = 0; r?.prev_repeat_id && i < 20; i++) {
         ids.push(r.prev_repeat_id);
-        const prevId = r.prev_repeat_id;
+        const prevId: string = r.prev_repeat_id;
         r = all.find(x => x.id === prevId);
       }
       return store.sendState?.([...new Set(ids)]) ?? 'sent';
