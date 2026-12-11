@@ -893,6 +893,7 @@ const DROP_REASONS: Record<ReadDropWhy, string> = {
   'table-separator': '표 구분선',
   'closing-note': '끝의 ※ 안내',
   'no-task-above': '위에 할 일이 없는 줄',
+  'trailing-prose': '끝의 안내 문장',
 };
 
 const checkOf = (code: CheckCode, reason?: string): PreviewCheck => ({ code, reason: reason ?? CHECK_REASONS[code] });

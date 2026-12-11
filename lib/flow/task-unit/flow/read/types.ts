@@ -20,8 +20,12 @@ export type ReadOwnValues = TuV14Values;
 export const READ_LIMITS = { milestones: 3, sections: 8, steps: 500 } as const;
 
 /** How a relative date found its base (P6): the line's own name, a near name (+ '확인'), the 묶음 milestone, the folder's first. */
-export type ReadVia = 'name' | 'name-near' | 'section' | 'folder' | 'birth' | 'birth-due';
-export type ReadAnchorRef = { milestoneKey: string; gap: ReadGap; via: ReadVia; phrase: string };
+export type ReadVia = 'name' | 'name-near' | 'section' | 'folder' | 'birth' | 'birth-due' | 'start';
+export type ReadAnchorRef = {
+  milestoneKey: string; gap: ReadGap; via: ReadVia; phrase: string;
+  /** Rules v2 'N주차 X요일' (PASTE-RULES 3절): the first such 요일 (0 = Sunday) on or after milestone + gap. */
+  weekday?: number;
+};
 /** A calendar day as written. `weekday` is the 요일 written next to it, 0 = Sunday, or null. */
 export type ReadDay = { year: number | null; month: number; day: number; weekday: number | null };
 export type ReadPoint = { kind: 'relative'; ref: ReadAnchorRef } | { kind: 'fixed'; day: ReadDay };
@@ -62,14 +66,31 @@ export type ReadStep = {
   done: boolean;
   /** Phone typos fixed before reading ('젼' → '전', …); non-empty adds 'typo'. */
   fixes: string[];
+  /** Rules v2 (R4·R5): the list under a heading, or the 재료·준비물 lines, as the step's small checks (FlowStep.subchecks). */
+  subtasks?: string[];
+  /** Rules v2 (R3): the repeat came from the text's head ('매주 월수금' above the 주차 steps); the preview can turn it off. */
+  headRepeat?: true;
+  /** Rules v2 (R3): a lone 요일 read as every week ('금요일 치팅데이'): the preview asks '매주로 넣을까요?'. */
+  askRepeat?: true;
 };
-export type ReadMilestone = { key: string; name: string; lineNo: number; chain: { parentKey: string; gap: ReadGap } | null };
+export type ReadMilestone = {
+  key: string; name: string; lineNo: number; chain: { parentKey: string; gap: ReadGap } | null;
+  /**
+   * Rules v2 (R1·R2, 결정 b): not declared with '이정표:' but found in the text ('출발 2주 전' → 출발, '1주차' → 시작 날, a bare
+   * 'D-7' → a name from the title or 'D-day'). The preview asks its date by this name. `example`: a date written next to the
+   * name in the title ('시험일: 2027년 1월 8일'), only a preview example for the maker, never put in the Flow.
+   */
+  found?: { role: 'start' | 'event'; example: ReadDay | null };
+};
 export type ReadSection = { key: string; name: string; lineNo: number; milestoneKey: string | null };
 export type ReadHeading = { name: string; lineNo: number; demoted: boolean };
 
 /** Why a line was not put in (preview '안 넣은 줄 N'; each can be put back). */
-export type ReadDropWhy = 'emoji' | 'hashtag' | 'timestamp' | 'promo' | 'table-separator' | 'closing-note' | 'no-task-above';
-export type ReadLineKind = 'blank' | 'milestone' | 'section' | 'heading' | 'step' | 'memo' | 'dropped';
+export type ReadDropWhy = 'emoji' | 'hashtag' | 'timestamp' | 'promo' | 'table-separator' | 'closing-note' | 'no-task-above'
+  /** Rules v2 (R4): sentences after the last blank line ('운동 전후 스트레칭 꼭 하세요!'), not tasks. */
+  | 'trailing-prose';
+/** 'title' / 'preface' / 'subtask' come only from rules v2 (the text's title line, the lines under it, a heading's list). */
+export type ReadLineKind = 'blank' | 'milestone' | 'section' | 'heading' | 'step' | 'memo' | 'dropped' | 'title' | 'preface' | 'subtask';
 export type ReadLine = { lineNo: number; raw: string; kind: ReadLineKind; why?: ReadDropWhy; stepKey?: string; memoKind?: 'note' | 'link' | 'memo' };
 export type ReadAsk = { kind: 'milestone-limit'; count: number } | { kind: 'step-limit'; count: number };
 
@@ -81,4 +102,10 @@ export type ReadPlan = {
   asks: ReadAsk[];
   /** A milestone chain that closed a loop is read as a standalone milestone (the later line). */
   brokenChains: { key: string; lineNo: number }[];
+  /** Rules v2 (R4): the text's first line read as the Flow's title (its 기준 날 example taken out), or null. */
+  title?: string | null;
+  /** Rules v2 (R4): the lines between the title and the first blank line (their repeat words cover the whole text, R3). */
+  preface?: string[];
+  /** Rules v2 (R3, 결정 c): the repeat written in the title or preface, put on every 주차 step and every undated step. */
+  headRepeat?: ReadRepeatRule | null;
 };

@@ -5,7 +5,8 @@
 // notes and link lines (memo of the task above, no date read, §11·§12), noise (dropped, counted), and steps.
 import { cleanLine, isChapterList, sectionNumberLines, TIMESTAMP_LEAD_RE, type CleanLine } from './clean-line';
 import { nearMilestone } from './near-name';
-import { approxDays, readWhen } from './when';
+import { approxDays, headRepeatOf, readWhen, type WhenV2 } from './when';
+import { findBases, readShape, type Shape } from './shape';
 import {
   READ_LIMITS, type ReadDropWhy, type ReadGap, type ReadHeading, type ReadLine, type ReadMilestone, type ReadPlan,
   type ReadSection, type ReadStep,
@@ -13,6 +14,13 @@ import {
 
 /** Milestones the text may lean on without declaring them: the folder a paste goes into (its own keys, e.g. task ids). */
 export type ReadFolder = { milestones: readonly { key: string; name: string }[] };
+/**
+ * `rulesV2` (PASTE-RULES v1 R1·R2·R3·R5 with the R4 shape they stand on, 12/11): off by default, and off reads exactly as
+ * before. On, a pasted text also gets: its first line as the title and the lines under it as a preface, a heading with its
+ * list as one step with small checks, 재료·준비물 lists as one step, 기준 날 names found in the text (or '시작 날' for 주차·Day,
+ * or a name from the title for a bare 'D-7'), 주차·Day dates, and the title's or preface's repeat on every 주차 step.
+ */
+export type ReadOptions = { rulesV2?: boolean };
 
 const SEP = /\s*[·・･]\s*/;
 const MS_LINE = /^이정표\s*[:：]\s*(.+)$/;
@@ -60,7 +68,8 @@ function unmarkBulletLists(plan: ReadPlan, cleaned: readonly CleanLine[]) {
  * Read a Flow plan or a pasted text. Pure: no dates are placed here (the preview places them with the milestone dates and
  * the import day); every step keeps what its date leans on.
  */
-export function readPlanText(text: string, folder: ReadFolder = { milestones: [] }): ReadPlan {
+export function readPlanText(text: string, folder: ReadFolder = { milestones: [] }, opts: ReadOptions = {}): ReadPlan {
+  const v2 = !!opts.rulesV2;
   const raws = String(text ?? '').split(/\r?\n/);
   const chapterList = isChapterList(raws);
   const sections = sectionNumberLines(raws);
@@ -80,6 +89,27 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     declared.push({ key: `m${declared.length + 1}`, name: parts[0].trim(), lineNo: c.lineNo, chain: null, parent: ch ? { name: ch.parentName, gap: ch.gap } : null });
     line({ lineNo: c.lineNo, raw: c.raw, kind: 'milestone' });
   }
+  // rules v2: the text's shape (title, preface, headings and their lists) and the 기준 날 it leans on without declaring them
+  let shape: Shape | null = null, whenV2: WhenV2 | undefined, defaultKey: string | null = null;
+  const found = new Map<string, NonNullable<ReadMilestone['found']>>();
+  if (v2) {
+    const grammar = declared.length > 0 || cleaned.some(c => !c.note && SECTION_LINE.test(c.text));
+    shape = readShape(raws, cleaned, { grammar });
+    let startKey: string | null = null;
+    if (!declared.length) {
+      const bases = findBases(cleaned.filter((c, i) => !shape!.role.has(i) || shape!.role.get(i) !== 'title' && shape!.role.get(i) !== 'preface'),
+        shape.titleText, shape.preface.map(i => cleaned[i].text), folder.milestones);
+      for (const b of bases.list) {
+        const key = `m${declared.length + 1}`;
+        declared.push({ key, name: b.name, lineNo: b.lineNo, chain: null, parent: b.parent });
+        found.set(key, { role: b.role, example: b.example });
+        if (b.role === 'start') startKey = key;
+        if (b.name === bases.defaultName) defaultKey = key;
+      }
+      if (shape.titleText !== null) shape.titleText = bases.title ?? shape.titleText;
+    }
+    whenV2 = { startKey, weeks: true };
+  }
   const all = [...folder.milestones.map(m => ({ key: m.key, name: m.name })), ...declared.map(m => ({ key: m.key, name: m.name }))];
   for (const ms of declared) {
     if (!ms.parent) continue;
@@ -97,7 +127,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       cur = declared.find(o => o.key === cur!.chain!.parentKey);
     }
   }
-  plan.milestones = declared.map(({ key, name, lineNo, chain }) => ({ key, name, lineNo, chain }));
+  plan.milestones = declared.map(({ key, name, lineNo, chain }) => ({ key, name, lineNo, chain, ...(found.has(key) ? { found: found.get(key)! } : {}) }));
   if (all.length > READ_LIMITS.milestones) plan.asks.push({ kind: 'milestone-limit', count: all.length });
 
   // where the closing '※' block starts: '※' lines after a blank line at the very end are not put in (§12)
@@ -113,11 +143,31 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   // pass 2: sections, headings, steps, memos, noise
   let section: ReadSection | null = null, phase: string | null = null, lastStep: ReadStep | null = null;
   const seenText = new Map<string, number>();
+  /** rules v2: the step a heading line made (its list lines become its subtasks). */
+  const headSteps = new Map<number, ReadStep>();
   for (const c of cleaned) {
     if (plan.lines[c.lineNo - 1]) continue;
     const drop = (why: ReadDropWhy) => line({ lineNo: c.lineNo, raw: c.raw, kind: 'dropped', why });
     if (!c.raw.trim()) { line({ lineNo: c.lineNo, raw: c.raw, kind: 'blank' }); continue; }
+    const role = shape?.role.get(c.lineNo - 1);
+    if (role === 'title' || role === 'preface') { line({ lineNo: c.lineNo, raw: c.raw, kind: role }); continue; }
     if (c.drop) { drop(c.drop); continue; }
+    if (role === 'prose') { drop('trailing-prose'); continue; }
+    if (role === 'subtask' && !c.note) {
+      const head = headSteps.get(shape!.headOf.get(c.lineNo - 1)!);
+      if (head) {
+        const sub = c.text || c.raw.trim();
+        (head.subtasks ??= []).push(sub);
+        line({ lineNo: c.lineNo, raw: c.raw, kind: 'subtask', stepKey: head.key });
+        continue;
+      }
+    }
+    if (role === 'phase-head') {
+      phase = shape!.headText.get(c.lineNo - 1) ?? c.text; lastStep = null;
+      plan.headings.push({ name: phase, lineNo: c.lineNo, demoted: false });
+      line({ lineNo: c.lineNo, raw: c.raw, kind: 'heading' });
+      continue;
+    }
     if (c.note) {
       if (c.lineNo >= closingFrom) { drop('closing-note'); continue; }
       if (!lastStep) { drop('no-task-above'); continue; }
@@ -126,7 +176,8 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       continue;
     }
     let x: RegExpExecArray | null;
-    if ((x = SECTION_LINE.exec(c.text))) {
+    const headStep = role === 'head-step';
+    if (!headStep && (x = SECTION_LINE.exec(c.text))) {
       // §10 parser bug 1: the 묶음 milestone is what follows the word '이정표' (or a last part that is a known milestone name),
       // so a '·' inside the name stays ('서류·지원금 · 이정표 출생일' → '서류·지원금')
       let name = x[1].trim(), ref = '';
@@ -151,14 +202,20 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       line({ lineNo: c.lineNo, raw: c.raw, kind: 'section' });
       continue;
     }
-    if ((x = HEADING_LINE.exec(c.text))) {
+    if (!headStep && (x = HEADING_LINE.exec(c.text))) {
       phase = x[1].trim(); lastStep = null;
       plan.headings.push({ name: phase, lineNo: c.lineNo, demoted: false });
       line({ lineNo: c.lineNo, raw: c.raw, kind: 'heading' });
       continue;
     }
-    const ctx = { milestones: all, sectionMilestoneKey: section?.milestoneKey ?? null, firstMilestoneKey: all[0]?.key ?? null };
-    const r = c.text ? readWhen(c.text, ctx) : null;
+    const ctx = {
+      milestones: all, sectionMilestoneKey: section?.milestoneKey ?? null,
+      // rules v2: a nameless 'D-7' leans on the found 기준 날 (not on 시작 날, which only 주차·Day words use)
+      firstMilestoneKey: found.size && !folder.milestones.length ? defaultKey : all[0]?.key ?? null,
+      ...(whenV2 ? { v2: whenV2 } : {}),
+    };
+    const readText = headStep ? shape!.headText.get(c.lineNo - 1) ?? c.text : c.text;
+    const r = readText ? readWhen(readText, ctx) : null;
     // a link line (§12): a URL with no date word outside it, or a promoted link ('▶ …'), is a memo of the task above
     if (c.urls.length && (!r || c.arrowLead || ['none', 'unreadable'].includes(r.when.kind) && !r.due)) {
       if (lastStep) {
@@ -181,11 +238,33 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     const dupKey = c.text.replace(/\s+/g, '');
     if (seenText.has(dupKey)) step.checks.push('duplicate'); else seenText.set(dupKey, c.lineNo);
     step.checks = [...new Set(step.checks)];
+    if (r.askRepeat) step.askRepeat = true;
+    const commas = shape?.commaSubs.get(c.lineNo - 1);
+    if (commas) step.subtasks = [...commas];
     plan.steps.push(step);
     lastStep = step;
+    if (headStep) headSteps.set(c.lineNo - 1, step);
     line({ lineNo: c.lineNo, raw: c.raw, kind: 'step', stepKey: step.key });
   }
   unmarkBulletLists(plan, cleaned);
+  if (shape) {
+    plan.title = shape.titleText;
+    plan.preface = shape.preface.map(i => cleaned[i].text).filter(Boolean);
+    // R3 (결정 c): the title's or preface's repeat goes on every 주차 step (its week as the repeat's span) and every step
+    // with no date at all; the preview shows it and the maker turns it off where it does not fit ('10km 완주!')
+    const rule = [shape.titleText ?? '', ...plan.preface].map(headRepeatOf).find(Boolean) ?? null;
+    plan.headRepeat = rule;
+    if (rule) for (const st of plan.steps) {
+      const w = st.when;
+      if (w.kind === 'relative' && w.ref.via === 'start' && w.ref.weekday === undefined && st.due?.kind === 'relative') {
+        st.when = { kind: 'repeat', rule, start: { kind: 'relative', ref: w.ref }, end: { point: st.due } };
+        st.due = null; st.headRepeat = true;
+      } else if (w.kind === 'none' && !w.noBase && !st.due && !st.done) {
+        st.when = { kind: 'repeat', rule, start: null, end: null };
+        st.headRepeat = true;
+      }
+    }
+  }
   if (plan.steps.length > READ_LIMITS.steps) plan.asks.push({ kind: 'step-limit', count: plan.steps.length });
 
   // pass 3: rule '라' (§10, §11) — a year-less date leans on its 묶음 milestone (else the folder's first); the nearest linked

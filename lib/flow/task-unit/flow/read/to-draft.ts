@@ -75,7 +75,8 @@ function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueW
   let goal: FlowStepV14['goal'] = null;
   const w = st.when;
   if (w.kind === 'relative') {
-    const fw = whenOf(w.ref.gap);
+    // rules v2 'N주차 X요일': a Flow step holds days only, so the 요일 is put in as days from a Monday 시작 날 (PASTE-RULES 3절)
+    const fw = whenOf(w.ref.weekday !== undefined ? { months: w.ref.gap.months, days: w.ref.gap.days + (w.ref.weekday + 6) % 7 } : w.ref.gap);
     if (!fw) { issue('months-and-days'); lost(); } else if (claim(w.ref.milestoneKey)) when = fw; else lost();
   } else if (w.kind === 'fixed') when = { unit: 'fixed', offset: 0, date: fixedDate(w.day) };
   else if (w.kind === 'repeat') {
@@ -114,7 +115,9 @@ function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueW
   }
   return {
     id: st.key, title: title.slice(0, 2000), description: st.memo.join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution: '',
-    when, time, dueOffset, subchecks: [], repeat, ...(goal ? { goal } : {}),
+    // rules v2 (R4·R5): a heading's list / 재료 lines are the step's small checks (as paste-v14 does with '> - ' lines)
+    when, time, dueOffset, subchecks: (st.subtasks ?? []).map((title, i) => ({ id: `check-${st.key}-${i + 1}`, title: title.slice(0, 2000) })),
+    repeat, ...(goal ? { goal } : {}),
     ...(anchorKey !== undefined ? { anchorKey } : {}), ...(st.sectionKey ? { sectionKey: st.sectionKey } : {}), ...(dueDate ? { dueDate } : {}),
   };
 }

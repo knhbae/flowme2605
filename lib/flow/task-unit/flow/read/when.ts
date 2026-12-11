@@ -4,9 +4,22 @@
 import { nameToken, nearMilestone } from './near-name';
 import type { ReadAnchorRef, ReadCheck, ReadDay, ReadGap, ReadPoint, ReadRepeatRule, ReadTime, ReadVia, ReadWhen } from './types';
 
+/**
+ * Paste rules v2 (PASTE-RULES v1 R1·R2·R3, 12/11), off unless given. `startKey`: the '시작 날' milestone that 주차·Day words
+ * count from (null: they read as no base). `weeks`: read 주차·Day words at all (off for a heading's list lines, where
+ * '1주차 동작 다시 해 보고' points back, not at a date).
+ */
+export type WhenV2 = { startKey: string | null; weeks: boolean };
 /** What the line's base search can see (P6): the milestones in reach, the 묶음 milestone, the folder's first milestone. */
-export type WhenContext = { milestones: readonly { key: string; name: string }[]; sectionMilestoneKey: string | null; firstMilestoneKey: string | null };
-export type WhenResult = { when: ReadWhen; due: ReadPoint | null; title: string; time: ReadTime | null; checks: ReadCheck[] };
+export type WhenContext = {
+  milestones: readonly { key: string; name: string }[]; sectionMilestoneKey: string | null; firstMilestoneKey: string | null;
+  v2?: WhenV2;
+};
+export type WhenResult = {
+  when: ReadWhen; due: ReadPoint | null; title: string; time: ReadTime | null; checks: ReadCheck[];
+  /** Rules v2: a lone 요일 read as every week ('금요일 치팅데이'). */
+  askRepeat?: true;
+};
 
 const DOW: Record<string, number> = { 일: 0, 월: 1, 화: 2, 수: 3, 목: 4, 금: 5, 토: 6 };
 const NUM = '(\\d{1,3}|한|두|세|석|네|넉|다섯|여섯|일곱|여덟|아홉|열)';
@@ -53,7 +66,15 @@ const gapFromWords = (n: number, unitWord: string, dirWord: string): ReadGap => 
 /** Days, roughly (only the sign and size matter: rule '라' and the one-line '전/뒤'). */
 export const approxDays = (g: ReadGap) => g.months * 30 + g.days;
 
-type Rel = { start: number; end: number; gap: ReadGap; anchor: 'auto' | 'birth'; form: string; phrase: string };
+type Rel = {
+  start: number; end: number; gap: ReadGap; anchor: 'auto' | 'birth' | 'start'; form: string; phrase: string;
+  /** Rules v2: the 마감 the same phrase gives ('2주차' = its week's last day, '입주 후 2주 안에' = 14 days on). */
+  dueGap?: ReadGap;
+  /** Rules v2 'N주차 X요일'. */
+  weekday?: number;
+  /** Rules v2 'Day A-B': every day from A to B. */
+  daily?: { from: ReadGap; to: ReadGap };
+};
 type Hit = { start: number; end: number; prio: number; phrase: string } & ({ type: 'fixed'; day: ReadDay } | { type: 'rel'; rel: Rel } | { type: 'bad'; phrase: string });
 
 const mask = (s: string, a: number, b: number) => s.slice(0, a) + ' '.repeat(b - a) + s.slice(b);
@@ -70,7 +91,7 @@ function firstGapAt(text: string): { index: number; len: number; gap: ReadGap } 
 }
 
 /** Relative date words with their place in `t` (sim detectRelatives + 'N시간 M분 전'). */
-function relatives(t: string): Rel[] {
+function relatives(t: string, v2?: WhenV2): Rel[] {
   const out: Rel[] = [];
   const push = (r: Rel) => { if (!out.some(o => r.start < o.end && r.end > o.start)) out.push(r); };
   const at = (x: RegExpExecArray | RegExpMatchArray, g: ReadGap, anchor: 'auto' | 'birth', form: string): Rel =>
@@ -78,6 +99,14 @@ function relatives(t: string): Rel[] {
   let m: RegExpExecArray | null;
   if ((m = /(?<![A-Za-z])D\s*[-−–]?\s*day(?![A-Za-z])|디데이/i.exec(t))) push(at(m, gap(0, 0), 'auto', 'D'));
   for (const x of t.matchAll(/(?<![A-Za-z])D\s*([-+−–])\s*(\d{1,4})(?!\d)(?:\s*일(?![가-힣]))?/gi)) push(at(x, gap(0, (x[1] === '+' ? 1 : -1) * +x[2]), 'auto', 'D'));
+  if (v2) {
+    // R2 (G): '전전날' = −2, '다다음 날' = +2 (before '전날'/'다음 날' take their tails); 'X 후 N주 안에' = X's day, 마감 N주 on
+    for (const x of t.matchAll(/전전날(?!짜)|다다음\s*날(?!짜)/g)) push(at(x, gap(0, /전전/.test(x[0]) ? -2 : 2), 'auto', 'dayword'));
+    for (const x of t.matchAll(new RegExp(`후\\s*${NUM}\\s*(일|주|개월|달)\\s*(?:안에|안으로|이내|내에|내로)`, 'g'))) {
+      const [mo, d] = UNIT[x[2]], n = toInt(x[1]);
+      push({ ...at(x, gap(0, 0), 'auto', 'within'), dueGap: gap(n * mo, n * d) });
+    }
+  }
   // 생후 · 백일 · 돌 (§10): 생후 N일 = +N일, 백일 = +99일, 돌 = +12개월, then one more gap may follow ('돌 2주 전' = {12, −14})
   const birth = (start: number, phrase: string, g: ReadGap, form: string) => {
     const rest = t.slice(start + phrase.length), lead = /^\s*/.exec(rest)![0].length, extra = firstGapAt(rest);
@@ -128,8 +157,48 @@ function relatives(t: string): Rel[] {
   return out.sort((a, b) => a.start - b.start);
 }
 
+/**
+ * Rules v2 R1: 주차·일차 words, counted from the '시작 날' (anchor 'start'), never pulled back to a Monday (G). 'N주차' = its
+ * first day, 마감 its last; 'N주차 X요일' = the first X on or after its first day; 'Day N' / 'N일차' = day N; 'Day A-B' =
+ * every day A..B; 'A~B주차' / 'Week A-B' = A's first day to B's last; 'N개월 차' = N−1 months on.
+ * Not read (G): '주차장', '1주차 무료', '지하 1주차', '30 Day' (number first), '1차 면접', 'D1'.
+ */
+const WEEK_NOT_AFTER = '(?!(?:장|권|비|료|칸|면)|\\s*(?:구역|타워|공간|가능|불가|지원|할인|등록|무료|차량|차이))';
+const WEEK_PREFIX_BAD = /(?:지하|지상|제|야외|실내|무료|유료)\s*$/;
+const WEEK_WD_RE = /^\s*\(?\s*([월화수목금토일])(?:요일)?\s*\)?(?![가-힣])/;
+const ORD_WEEK: Record<string, number> = { 첫째: 1, 첫: 1, 둘째: 2, 셋째: 3, 넷째: 4, 다섯째: 5, 여섯째: 6, 일곱째: 7, 여덟째: 8 };
+function weekHits(t: string): Rel[] {
+  const out: Rel[] = [];
+  const push = (r: Rel) => { if (!out.some(o => r.start < o.end && r.end > o.start)) out.push(r); };
+  const week = (start: number, end: number, a: number, b: number, phrase: string) => {
+    if (a < 1 || b < a) return;
+    const wd = a === b ? WEEK_WD_RE.exec(t.slice(end)) : null;
+    if (wd) push({ start, end: end + wd[0].length, gap: gap(0, 7 * (a - 1)), anchor: 'start', form: 'week', phrase: phrase + wd[0], weekday: DOW[wd[1]] });
+    else push({ start, end, gap: gap(0, 7 * (a - 1)), anchor: 'start', form: 'week', phrase, dueGap: gap(0, 7 * b - 1) });
+  };
+  for (const x of t.matchAll(new RegExp(`(?<![\\d.])(\\d{1,2})\\s*[~∼〜～\\-–]\\s*(\\d{1,2})\\s*주\\s*(?:차|째)${WEEK_NOT_AFTER}`, 'g')))
+    if (!WEEK_PREFIX_BAD.test(t.slice(0, x.index))) week(x.index!, x.index! + x[0].length, +x[1], +x[2], x[0]);
+  for (const x of t.matchAll(new RegExp(`(?<![\\d.])(\\d{1,2})\\s*주\\s*(?:차|째)${WEEK_NOT_AFTER}`, 'g')))
+    if (!WEEK_PREFIX_BAD.test(t.slice(0, x.index))) week(x.index!, x.index! + x[0].length, +x[1], +x[1], x[0]);
+  for (const x of t.matchAll(/(?<![가-힣])(첫째|첫|둘째|셋째|넷째|다섯째|여섯째|일곱째|여덟째)\s*주(?![가-힣])/g))
+    week(x.index!, x.index! + x[0].length, ORD_WEEK[x[1]], ORD_WEEK[x[1]], x[0]);
+  for (const x of t.matchAll(/(?<![A-Za-z\d])Week\s*(\d{1,2})(?:\s*[-–~]\s*(\d{1,2}))?(?!\d)/gi))
+    week(x.index!, x.index! + x[0].length, +x[1], x[2] ? +x[2] : +x[1], x[0]);
+  for (const x of t.matchAll(/(?<![A-Za-z\d\-]|\d\s{1,2})Day\s*(\d{1,3})(?:\s*[-–~]\s*(\d{1,3}))?(?!\d)/gi)) {
+    const a = +x[1], b = x[2] ? +x[2] : a;
+    if (a < 1 || b < a) continue;
+    const r: Rel = { start: x.index!, end: x.index! + x[0].length, gap: gap(0, a - 1), anchor: 'start', form: 'day', phrase: x[0] };
+    push(b > a ? { ...r, daily: { from: gap(0, a - 1), to: gap(0, b - 1) } } : r);
+  }
+  for (const x of t.matchAll(/(?<![\d.])(\d{1,3})\s*일\s*(?:차|째)/g))
+    if (+x[1] >= 1) push({ start: x.index!, end: x.index! + x[0].length, gap: gap(0, +x[1] - 1), anchor: 'start', form: 'day', phrase: x[0] });
+  for (const x of t.matchAll(/(?<![\d.])(\d{1,2})\s*개월\s*(?:차|째)/g))
+    if (+x[1] >= 1) push({ start: x.index!, end: x.index! + x[0].length, gap: gap(+x[1] - 1, 0), anchor: 'start', form: 'month', phrase: x[0] });
+  return out;
+}
+
 /** Calendar dates and relative dates in reading order, without overlaps. A month/day that cannot exist is a 'bad' hit. */
-function dateHits(text: string): Hit[] {
+function dateHits(text: string, v2?: WhenV2): Hit[] {
   const hits: Hit[] = [];
   let work = text;
   const fixed = (re: RegExp, prio: number, read: (x: RegExpMatchArray) => { year: number | null; month: number; day: number; wd?: string }) => {
@@ -144,8 +213,20 @@ function dateHits(text: string): Hit[] {
   fixed(EXPLICIT_RE, 2, x => ({ year: +x[1], month: +x[2], day: +x[3], wd: x[4] }));
   fixed(FIXED_KO_RE, 3, x => ({ year: null, month: +x[1], day: +x[2], wd: x[3] }));
   fixed(FIXED_SLASH_RE, 3, x => ({ year: null, month: +x[1], day: +x[2], wd: x[3] }));
-  for (const r of relatives(work)) hits.push({ start: r.start, end: r.end, prio: 4, phrase: r.phrase, type: 'rel', rel: r });
+  const rels = relatives(work, v2);
+  if (v2?.weeks) for (const w of weekHits(work)) if (!rels.some(o => w.start < o.end && w.end > o.start)) rels.push(w);
+  for (const r of rels) hits.push({ start: r.start, end: r.end, prio: 4, phrase: r.phrase, type: 'rel', rel: r });
   return hits.sort((a, b) => a.start - b.start);
+}
+
+/** Rules v2: whether a line has 주차·Day words (the text then gets a '시작 날'). */
+export function hasWeekWords(text: string): boolean {
+  return weekHits(text).length > 0;
+}
+
+/** Rules v2 (R2 base search): the relative date phrases of a line, after calendar dates, with what kind each is. */
+export function relativePhrases(text: string): { start: number; end: number; form: string; phrase: string }[] {
+  return dateHits(text, { startKey: null, weeks: false }).flatMap(h => h.type === 'rel' ? [{ start: h.start, end: h.end, form: h.rel.form, phrase: h.phrase }] : []);
 }
 
 function parseWeeklyDays(after: string): { days: number[]; used: string } {
@@ -183,9 +264,89 @@ function detectRepeat(t: string): { index: number; match: string; rule: ReadRepe
 }
 const REPEAT_COUNT_RE = /\(\s*(\d{1,3})\s*번\s*\)|(\d{1,3})\s*번\s*(?:까지|만)/;
 
+/** Rules v2 R3: more repeat words — '일주일에 3번', '주 2~3회', '격일', '이틀에 한 번', '아침마다'. */
+function detectRepeatV2(t: string): { index: number; match: string; rule: ReadRepeatRule } | null {
+  let m: RegExpExecArray | null;
+  if ((m = /일주일에\s*(\d{1,2})\s*(?:번|회)/.exec(t))) return { index: m.index, match: m[0], rule: { type: 'perWeek', count: +m[1] } };
+  if ((m = /주\s*(\d{1,2})\s*[~∼〜～\-–]\s*\d{1,2}\s*(?:번|회)/.exec(t))) return { index: m.index, match: m[0], rule: { type: 'perWeek', count: +m[1] } };
+  if ((m = /격일|이틀에\s*한\s*번/.exec(t))) return { index: m.index, match: m[0], rule: { type: 'interval', months: 0, days: 2, from: 'done' } };
+  if ((m = /(?:아침|저녁|밤)\s*마다/.exec(t))) return { index: m.index, match: m[0], rule: { type: 'daily' } };
+  return null;
+}
+/** A line that names a one-time thing: a bare 요일 on it is that day, not every week (G). */
+const ONCE_WORDS_RE = /결혼식|예약|마감|제출|시험|면접|출발|방문|병원|치과/;
+/**
+ * Rules v2 R3: 요일 written without '매주'. Read: 3+ glued ('월수금'), 2+ split by '·' ',' '/' ('화·목', '(월,수,금)'), 2 glued
+ * with 요일 ('화목요일'), a range ('월~금'), or (lone, last) one 'X요일'. A 요일 inside a word is not ('수금하기', '월화드라마',
+ * '화목한', '수목원': two glued without 요일, or a run with a non-요일 syllable next to it).
+ */
+function bareDays(t: string): { index: number; match: string; days: number[]; lone: boolean } | null {
+  const D = '[월화수목금토일]', END = '(?=$|[^가-힣]|(?:에|마다|은|는|엔)(?![가-힣]))';
+  const span = (a: number, b: number) => { const out: number[] = []; for (let d = a; ; d = (d + 1) % 7) { out.push(d); if (d === b || out.length > 7) break; } return out; };
+  const days = (s: string) => [...new Set([...s.replace(/요일/g, '')].filter(ch => ch in DOW).map(ch => DOW[ch]))];
+  const found: { index: number; match: string; days: number[]; lone: boolean }[] = [];
+  let m: RegExpExecArray | null;
+  if ((m = new RegExp(`(?<![가-힣])(${D})(?:요일)?\\s*[~∼〜～\\-–]\\s*(${D})(?:요일)?${END}`).exec(t)))
+    found.push({ index: m.index, match: m[0], days: span(DOW[m[1]], DOW[m[2]]), lone: false });
+  if ((m = new RegExp(`(?<![가-힣])${D}(?:요일)?(?:\\s*[·,/、]\\s*${D}(?:요일)?)+${END}`).exec(t)))
+    found.push({ index: m.index, match: m[0], days: days(m[0]), lone: false });
+  if ((m = new RegExp(`(?<![가-힣])(?:${D}{3,7}(?:요일)?|${D}{2}요일)${END}`).exec(t)))
+    found.push({ index: m.index, match: m[0], days: days(m[0]), lone: false });
+  const many = found.filter(f => f.days.length >= 2).sort((a, b) => a.index - b.index)[0];
+  if (many) return many;
+  if ((m = new RegExp(`(?<![가-힣])(${D})요일(?:마다|에는|에|은|는|엔)?(?![가-힣])`).exec(t)))
+    return { index: m.index, match: m[0], days: [DOW[m[1]]], lone: true };
+  return null;
+}
+
+/** Rules v2 (R2): words before a date phrase that are not its name ('최소 2주 전', '약 3일 전'). */
+export const NAME_MODIFIERS = /^(?:최소|최대|약|대략|딱|적어도|늦어도|무려|보통|항상|늦게|일찍|미리|꼭)$/;
+/** Rules v2 (R2, G): names that mean the same day, read as one milestone. */
+const SAME_DAY_GROUPS: readonly (readonly string[])[] = [
+  ['출발', '출국', '여행', '출발일', '출국일', '출발 날'],
+  ['이사', '입주', '이삿날', '이사일', '입주일', '이사 날'],
+  ['결혼', '예식', '결혼식', '예식일', '예식 날', '결혼식 날'],
+  ['귀국', '입국', '복귀', '귀국일', '귀국 날'],
+  ['시험', '시험일', '시험 날', '시험날'],
+];
+/**
+ * Rules v2 (R2): the name written before a date phrase at `at`, and where it starts. Inside brackets it is all of what the
+ * bracket holds before the phrase ('(입사 목표일 12주 전)' → 입사 목표일); otherwise the last word, past a modifier, without a
+ * particle or '-하기'. Null when there is none ('(8주 전)', 'D-7').
+ */
+export function nameBefore(text: string, at: number): { name: string; start: number } | null {
+  const before = text.slice(0, at).replace(/\s+$/, '');
+  const open = Math.max(before.lastIndexOf('('), before.lastIndexOf('['));
+  if (open >= 0 && !/[)\]]/.test(before.slice(open))) {
+    const inner = before.slice(open + 1).trim();
+    const words = inner.split(/\s+/).filter(w => !NAME_MODIFIERS.test(w));
+    if (words.length >= 1 && words.length <= 3 && words.every(w => /^[가-힣A-Za-z]+$/.test(w))) {
+      const name = words.join(' ').replace(/(의|에서|부터|에|은|는|이|가|을|를)$/, '').replace(/(?:하기|하고|할)$/, '');
+      if (name) return { name, start: open + 1 + (before.slice(open + 1).length - before.slice(open + 1).trimStart().length) };
+    }
+    if (!inner) return null;
+  }
+  const toks = before.split(/\s+/);
+  let i = toks.length - 1;
+  while (i > 0 && NAME_MODIFIERS.test(toks[i])) i--;
+  const raw = toks[i] || '';
+  const name = nameToken(raw).replace(/[:：,.]+$/, '').replace(/(?:하기|하고|할)$/, '');
+  if (!/^[가-힣A-Za-z]{1,10}$/.test(name)) return null;
+  const lead = raw.length - raw.replace(/^[(\[{'"“‘]+/, '').length;
+  const start = before.length - toks.slice(i).join(' ').length + lead;
+  return { name, start };
+}
+
+export function sameDayGroup(name: string): number | null {
+  const n = (name || '').replace(/\s+/g, '');
+  const i = SAME_DAY_GROUPS.findIndex(g => g.some(x => x.replace(/\s+/g, '') === n));
+  return i < 0 ? null : i;
+}
+
 /** P6 (v1.4): the line's own name (near names + 'near-name') → 묶음 milestone → folder's first → none (e1: never today, never the line above). */
-export function resolveBase(rel: { start: number; anchor: 'auto' | 'birth' }, text: string, ctx: WhenContext): { key: string | null; via: ReadVia | 'none'; nameStart?: number } {
+export function resolveBase(rel: { start: number; anchor: 'auto' | 'birth' | 'start' }, text: string, ctx: WhenContext): { key: string | null; via: ReadVia | 'none'; nameStart?: number } {
   const ms = ctx.milestones;
+  if (rel.anchor === 'start') return ctx.v2?.startKey ? { key: ctx.v2.startKey, via: 'start' } : { key: null, via: 'none' };
   if (rel.anchor === 'birth') {
     const births = ms.filter(m => /출생|태어/.test(m.name));
     if (births.length) return { key: births[0].key, via: 'birth' };
@@ -210,6 +371,16 @@ export function resolveBase(rel: { start: number; anchor: 'auto' | 'birth' }, te
   if (near) {
     const lead = rawTok.length - rawTok.replace(/^[(\[{'"“‘]+/, '').length;
     return { key: near.m.key, via: near.how === 'space' ? 'name' : 'name-near', nameStart: before.length - rawTok.length + lead };
+  }
+  if (ctx.v2) {
+    // R2 (G): '최소 2주 전' / '출발하기 2주 전' → the word past a modifier, without '-하기'; '출국 2주 전' with the milestone
+    // '출발' → a word of the same-day group
+    const v = nameBefore(text, rel.start);
+    if (v) {
+      const hit = ms.find(m => m.name === v.name) ?? nearMilestone(v.name, ms)?.m
+        ?? (sameDayGroup(v.name) !== null ? ms.find(m => sameDayGroup(m.name) === sameDayGroup(v.name)) : undefined);
+      if (hit) return { key: hit.key, via: hit.name === v.name ? 'name' : 'name-near', nameStart: v.start };
+    }
   }
   if (ctx.sectionMilestoneKey) return { key: ctx.sectionMilestoneKey, via: 'section' };
   if (ctx.firstMilestoneKey) return { key: ctx.firstMilestoneKey, via: 'folder' };
@@ -250,15 +421,25 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
   /** A milestone name written right before its date phrase is part of that phrase ('(시험일 전날까지)' → title without it). */
   const nameCut = new Map<Hit, number>();
 
-  const pointOf = (h: Hit): ReadPoint | null => {
+  const pointOf = (h: Hit, gapOf: ReadGap = h.type === 'rel' ? h.rel.gap : gap(0, 0)): ReadPoint | null => {
     if (h.type === 'fixed') return { kind: 'fixed', day: h.day };
     if (h.type !== 'rel') return null;
     const res = resolveBase(h.rel, text, ctx);
     if (!res.key || res.via === 'none') { checks.push('no-base'); return null; }
     if (res.via === 'name-near') checks.push('near-name');
     if (res.nameStart !== undefined) nameCut.set(h, res.nameStart);
-    return { kind: 'relative', ref: { milestoneKey: res.key, gap: h.rel.gap, via: res.via, phrase: h.rel.phrase } };
+    else if (ctx.v2) {
+      // R2 (G): '최소 2주 전 숙소 예약' → 숙소 예약 (the modifier goes with the date words)
+      const mod = /(?:^|\s)(\S+)\s*$/.exec(text.slice(0, h.start));
+      if (mod && NAME_MODIFIERS.test(mod[1])) nameCut.set(h, h.start - mod[0].trimStart().length);
+    }
+    const ref: ReadAnchorRef = { milestoneKey: res.key, gap: gapOf, via: res.via, phrase: h.rel.phrase };
+    if (h.rel.weekday !== undefined && gapOf === h.rel.gap) ref.weekday = h.rel.weekday;
+    return { kind: 'relative', ref };
   };
+  /** Rules v2: the 마감 a phrase carries itself ('2주차' → its week's last day), on the same base. */
+  const ownDue = (h: Hit): ReadPoint | null => (h.type === 'rel' && h.rel.dueGap ? pointOf(h, h.rel.dueGap) : null);
+  let askRepeat = false;
   const noBase = (h: Hit) => { checks.push('no-base'); return h.type === 'rel' ? { gap: h.rel.gap, phrase: h.rel.phrase } : null; };
 
   // '음력 8월 15일' without '매년' is one lunar day: it is never a solar 8/15, and one lunar day cannot be turned into a solar
@@ -268,17 +449,58 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
     when = { kind: 'lunar', month: +lunar[2], day: +lunar[3], leap: !!lunar[1] };
     cut.push([lunar.index, lunar.index + lunar[0].length]);
   } else if (lunar) when = { kind: 'unreadable', phrase: lunar[0] };
-  let hits = dateHits(lunar ? mask(text, lunar.index, lunar.index + lunar[0].length) : text);
-  const rep = lunar ? null : detectRepeat(text);
+  let hits = dateHits(lunar ? mask(text, lunar.index, lunar.index + lunar[0].length) : text, ctx.v2);
+  let rep = lunar ? null : detectRepeat(text);
+  if (ctx.v2 && !when) {
+    // R1 'Day 1-7: …' = every day from day 1 to day 7 of the 시작 날
+    const range = hits.find(h => h.type === 'rel' && h.rel.daily);
+    if (range && range.type === 'rel') {
+      const s = pointOf(range, range.rel.daily!.from), e = pointOf(range, range.rel.daily!.to);
+      when = { kind: 'repeat', rule: { type: 'daily' }, start: s, end: e ? { point: e } : null };
+      cut.push([range.start, range.end]);
+      hits = hits.filter(h => h !== range);
+      rep = null;
+    }
+    // R3: more repeat words, and 요일 without '매주' (the 요일 win over a count: '주 3회 (화·목·토)' = 화·목·토)
+    if (!when) {
+      rep ??= detectRepeatV2(text);
+      let masked = text;
+      for (const h of hits) masked = mask(masked, h.start, h.end);
+      if (rep) masked = mask(masked, rep.index, rep.index + rep.match.length);
+      const bd = !rep || rep.rule.type === 'perWeek' ? bareDays(masked) : null;
+      const once = ONCE_WORDS_RE.test(text);
+      if (bd && !once && (!bd.lone || (!rep && !hits.length))) {
+        if (rep) cut.push([rep.index, rep.index + rep.match.length]);
+        rep = { index: bd.index, match: bd.match, rule: { type: 'weekly', days: bd.days } };
+        if (bd.lone) askRepeat = true;
+      }
+    }
+  }
   if (!when && rep) {
     cut.push([rep.index, rep.index + rep.match.length]);
-    hits = hits.filter(h => h.end <= rep.index || h.start >= rep.index + rep.match.length);
+    hits = hits.filter(h => h.end <= rep!.index || h.start >= rep!.index + rep!.match.length);
     let start: ReadPoint | null = null;
     let end: { count: number } | { point: ReadPoint } | null = null;
     const cnt = REPEAT_COUNT_RE.exec(text);
     if (cnt) { end = { count: +(cnt[1] || cnt[2]) }; cut.push([cnt.index, cnt.index + cnt[0].length]); }
+    if (ctx.v2) {
+      // R2 (G): 'D-60 ~ D-31 매일' = the repeat's start and end
+      for (const tilde of text.matchAll(TILDE_RE)) {
+        const i = tilde.index!;
+        const A = [...hits].reverse().find(h => h.end <= i && h.type !== 'bad' && /^\s*$/.test(text.slice(h.end, i)));
+        const B = hits.find(h => h.start > i && h.type !== 'bad' && /^\s*$/.test(text.slice(i + 1, h.start)));
+        if (A && B && !end) {
+          const a = pointOf(A), b = pointOf(B);
+          cut.push([A.start, B.end]);
+          if (a) start = a;
+          if (b) end = { point: b };
+          break;
+        }
+      }
+    }
     // §10 parser bug 2: '~까지' is the end, '~부터' (or a bare relative phrase) the start; never '까지' as a start
     for (const h of hits) {
+      if (ctx.v2 && cut.some(([a, b]) => h.start >= a && h.end <= b)) continue;
       const tail = after(text, h.end);
       const until = /^\s*까지/.exec(tail), from = /^\s*부터/.exec(tail);
       const slot = until ? 'end' : from || h.type === 'rel' ? 'start' : null;
@@ -287,6 +509,8 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
       cut.push([h.start, h.end + (until?.[0].length ?? from?.[0].length ?? 0)]);
       if (!p) { checks.push('no-base'); continue; } // no base: the repeat starts on the import day / has no end + '확인'
       if (slot === 'end') end = { point: p }; else start = p;
+      // R1: '2주차 매일 …' runs to the end of that week
+      if (slot === 'start' && !end && ctx.v2) { const d = ownDue(h); if (d) end = { point: d }; }
     }
     when = { kind: 'repeat', rule: rep.rule, start, end };
     hits = hits.filter(h => !cut.some(([a, b]) => h.start >= a && h.end <= b));
@@ -344,6 +568,7 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
       else {
         const p = pointOf(primary);
         when = p?.kind === 'fixed' ? { kind: 'fixed', day: p.day, side: 'none', refKey: null } : p ? { kind: 'relative', ref: p.ref } : { kind: 'none', noBase: noBase(primary) };
+        if (ctx.v2 && p?.kind === 'relative' && !due) due = ownDue(primary);
       }
     }
   }
@@ -362,5 +587,23 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
   for (const [h, from] of nameCut) for (const c of cut) if (c[0] === h.start) c[0] = Math.min(c[0], from);
   if (when.kind !== 'none' && when.kind !== 'unreadable') for (const [a, b] of [...cut].sort((x, y) => y[0] - x[0])) title = mask(title, a, b);
   title = tidy(title) || tidy(text) || text;
+  if (ctx.v2) {
+    // R4 제목 다듬기: what is left wholly in brackets loses them ('명절 3주 전 (미리 사 둘 것)' → 미리 사 둘 것)
+    const inner = title !== tidy(text) ? /^\(([^()]+)\)$/.exec(title) : null;
+    if (inner) title = inner[1].trim();
+    // R4 제목 다듬기: a time left at the front once the date words are gone is the step's time, not its title
+    // ('매주 토 오전 10시 실전 모의고사' → 실전 모의고사 at 10:00); a time inside the title stays ('필라테스 저녁 8시')
+    if (time && title !== tidy(text)) {
+      const lead = new RegExp(`^(?:(?:오전|오후|아침|저녁|밤|새벽|낮)\\s*)?${time.raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\s*(?:에|부터))?\\s+`).exec(title);
+      if (lead && title.slice(lead[0].length).trim()) title = title.slice(lead[0].length).trim();
+    }
+    if (askRepeat) return { when, due, title, time, checks: [...new Set(checks)], askRepeat: true };
+  }
   return { when, due, title, time, checks: [...new Set(checks)] };
+}
+
+/** Rules v2 (R3, 결정 c): the repeat a title or preface line names ('매주 월수금, 한 번에 20분', '매일 아침 루틴'), or null. */
+export function headRepeatOf(text: string): ReadRepeatRule | null {
+  const r = readWhen(text, { milestones: [], sectionMilestoneKey: null, firstMilestoneKey: null, v2: { startKey: null, weeks: false } });
+  return r.when.kind === 'repeat' && !r.askRepeat ? r.when.rule : null;
 }

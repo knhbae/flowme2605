@@ -74,6 +74,8 @@ export type PreviewStep = {
   done: boolean;
   /** own_values for the made task (tasks only; a repeat row cannot hold them). `section` is left to the caller. */
   ownValues: ReadOwnValues;
+  /** Rules v2: the heading's list / 재료 lines (ReadStep.subtasks). */
+  subtasks?: string[];
 };
 export type PreviewMilestone = {
   key: string; name: string; date: string | null; chainOf: string | null; fromFolder: boolean;
@@ -108,7 +110,11 @@ type Placed = { date: string | null; base: ReadTaskBase | null; waiting: boolean
 function placePoint(p: ReadPoint, dates: Record<string, string | null>, today: string, fallback: { side: 'before' | 'after' | 'none'; refDate: string | null }): Placed {
   if (p.kind === 'relative') {
     const md = dates[p.ref.milestoneKey] ?? null;
-    return { date: md ? applyGap(md, p.ref.gap) : null, base: { id: p.ref.milestoneKey, gap: { ...p.ref.gap } }, waiting: !md, checks: [] };
+    let date = md ? applyGap(md, p.ref.gap) : null;
+    // rules v2 'N주차 X요일' (PASTE-RULES 3절): the first such 요일 on or after the week's first day, counted from the 시작 날
+    // as given (never pulled back to its Monday, G)
+    if (date && p.ref.weekday !== undefined) date = applyGap(date, { months: 0, days: (p.ref.weekday - sunday0(date) + 7) % 7 });
+    return { date, base: { id: p.ref.milestoneKey, gap: { ...p.ref.gap } }, waiting: !md, checks: [] };
   }
   const date = placeDay(p.day, fallback.side, fallback.refDate, today);
   const checks: ReadCheck[] = [];
@@ -125,6 +131,7 @@ export function placeStep(st: ReadStep, dates: Record<string, string | null>, to
     key: st.key, lineNo: st.lineNo, title: st.title, sectionKey: st.sectionKey, phase: st.phase, kind: 'none', date: null, due: null,
     time: st.time?.hhmm ?? null, base: null, dueBase: null, waiting: false, past: false, startMoved: false, repeat: null, lunar: null,
     checks, memo: [...st.memo], writtenDone: st.done, done: st.done && asDone, ownValues: {},
+    ...(st.subtasks ? { subtasks: [...st.subtasks] } : {}),
   };
   const w: ReadWhen = st.when;
   const ref = w.kind === 'fixed' ? { side: w.side, refDate: w.refKey ? dates[w.refKey] ?? null : null } : { side: 'none' as const, refDate: null };
