@@ -709,7 +709,7 @@ function CreatorFieldsBox({ state }: { state: CreatorState }) {
       data-loopa-warn-input="" onChange={e => { set('warn', e.currentTarget.value); setKept(k => ({ ...k, warn: false })); }} />
     {pii('warn')}
     <p className={s.note} data-loopa-fields-note="">{CREATOR_FIELDS_NOTE}{' '}
-      <button type="button" className={lp.link} data-loopa-what="" onClick={() => setWhat(true)}>무엇이 공개되나 ›</button></p>
+      <button type="button" className={lp.link} data-loopa-what="" onClick={() => setWhat(true)}>무엇이 공개되나요? ›</button></p>
     {what && <WhatIsPublicSheet close={() => setWhat(false)} />}
   </div>;
 }

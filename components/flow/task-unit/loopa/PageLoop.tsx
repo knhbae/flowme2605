@@ -8,8 +8,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {
-  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, FOLDED_NOTE, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, STEP_NOTES_SHOWN,
-  creatorLine, foldsAtOnce, noteMonth, ownerLine, peopleLine, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
+  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, FOLDED_NOTE, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
+  creatorLine, foldsAtOnce, reportReasonsFor, noteMonth, ownerLine, peopleLine, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
   type OwnerStats, type PublicNotes, type ReportReason,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
@@ -86,7 +86,7 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
     return () => { live = false; };
   }, [on, flowId, signed]);
   const fold = useCallback((noteId: string) => setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st,
-    notes: st.notes.map(n => (n.id === noteId ? { id: n.id, month: n.month, folded: true as const } : n)) })) })), []);
+    notes: st.notes.map(n => (n.id === noteId ? { id: n.id, month: n.month, folded: true as const, mine: true as const } : n)) })) })), []);
   const hide = useCallback(async (noteId: string) => {
     if (!signed) return false;
     const r = await signed({ kind: 'op.act', action: 'hide', note: noteId }).catch(() => null);
@@ -129,15 +129,19 @@ export function PeopleAndChip({ loop }: { loop: PageLoopState }) {
 export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; stepId: string; onReport: (noteId: string) => void }) {
   const [shown, setShown] = useState(1);
   const step = loop.on ? loop.data?.steps.find(st => st.id === stepId) : undefined;
-  if (!step || !step.notes.length) return null;
-  const list = step.notes.slice(0, shown);
+  // Gemini 12/12: a line folded by someone's report is left out for everyone else (no trace, no month); only this
+  // browser, which reported it, sees '가렸어요'.
+  const visible = step?.notes.filter(n => !n.folded || n.mine) ?? [];
+  if (!step || !visible.length) return null;
+  const total = Math.max(visible.length, step.total - (step.notes.length - visible.length));
+  const list = visible.slice(0, shown);
   return <div data-loopa-step-notes={stepId}>
     <ul className={s.notes}>
       {list.map(n => (
         <li key={n.id} className={s.note} data-loopa-note={n.id}>
           <span className={s.noteText}>
             {n.folded ? <span className={s.noteFolded}>{FOLDED_NOTE}</span> : n.body}
-            <small>{noteMonth(n.month)}</small>
+            {!n.folded && <small>{noteMonth(n.month)}</small>}
           </span>
           {loop.operator && !n.folded && (
             <button type="button" className={s.opHide} data-loopa-op-hide={n.id} onClick={() => void loop.hide(n.id)}>숨기기</button>
@@ -148,10 +152,10 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
         </li>
       ))}
     </ul>
-    {step.notes.length > shown && (
+    {visible.length > shown && (
       <button type="button" className={s.link} data-loopa-more={stepId}
-        onClick={() => setShown(shown === 1 ? STEP_NOTES_SHOWN : step.notes.length)}>
-        {shown === 1 ? `한 줄 ${step.total}개 모두 보기` : '더 보기'}
+        onClick={() => setShown(shown === 1 ? STEP_NOTES_SHOWN : visible.length)}>
+        {shown === 1 ? `한 줄 ${total}개 모두 보기` : '더 보기'}
       </button>
     )}
   </div>;
@@ -161,7 +165,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
 export function LoopFoot({ loop, onWhat, onReportFlow, onReports }: { loop: PageLoopState; onWhat: () => void; onReportFlow: () => void; onReports: () => void }) {
   if (!loop.on) return null;
   return <div className={s.foot} data-loopa-foot="">
-    <button type="button" className={s.link} data-loopa-what="" onClick={onWhat}>무엇이 공개되나</button>
+    <button type="button" className={s.link} data-loopa-what="" onClick={onWhat}>{WHAT_IS_PUBLIC_TITLE}</button>
     <button type="button" className={s.link} data-loopa-report-flow="" onClick={onReportFlow}>이 Flow 신고</button>
     {loop.operator && <button type="button" className={s.link} data-loopa-op-list="" onClick={onReports}>신고 목록</button>}
   </div>;
@@ -175,6 +179,7 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
   const store = storage === undefined ? (typeof window === 'undefined' ? null : safeStorage()) : storage;
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [words, setWords] = useState('');
+  const [foldedNow, setFoldedNow] = useState(false);
   const [state, setState] = useState<'idle' | 'busy' | 'sent' | 'failed'>(() => (reportedHere(store, flowId, noteId) ? 'sent' : 'idle'));
   async function send() {
     if (!reason || state === 'busy') return;
@@ -183,7 +188,7 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
     const r = await loop.anon({ kind: 'report', flowId, noteId, reason, body });
     if (r.ok === true) {
       rememberReport(store, flowId, noteId);
-      if (noteId && foldsAtOnce(reason)) loop.fold(noteId);
+      if (noteId && foldsAtOnce(reason)) { loop.fold(noteId); setFoldedNow(true); }
       setState('sent');
     } else setState('failed');
   }
@@ -195,11 +200,11 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
         <SheetHead title={title} close={close} />
         <div className={s.body}>
           {state === 'sent' ? (<>
-            <p className={s.status} role="status" data-loopa-report-sent="">{REPORT_SENT}</p>
+            <p className={s.status} role="status" data-loopa-report-sent="">{foldedNow ? REPORT_SENT_FOLDED : REPORT_SENT}</p>
             <button type="button" className={s.secondary} onClick={close}>닫기</button>
           </>) : (<>
             <div className={s.chips} role="group" aria-label="이유">
-              {REPORT_REASONS.map(r => (
+              {reportReasonsFor(noteId).map(r => (
                 <button key={r.key} type="button" className={s.chip} aria-pressed={reason === r.key} data-loopa-reason={r.key} onClick={() => setReason(r.key)}>{r.label}</button>
               ))}
             </div>

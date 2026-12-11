@@ -58,3 +58,4 @@
 .loopaInfo { min-height: 44px; min-width: 44px; border: 0; background: none; color: var(--v4-toast-acc, #93b9ff); font: inherit; font-size: 1rem; }
 .loopaPii { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0; font-size: 0.8125rem; color: var(--v4-toast-err-ink, #ffd6d9); }
 .loopaPii button { min-height: 40px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--v4-toast-acc, #93b9ff); text-decoration: underline; }
+.loopaWide { display: block; margin-top: 2px; font-size: 12.5px; opacity: .75; }

@@ -77,7 +77,7 @@ export function creatorLine(draft: { authorLabel?: string; source?: { kind?: str
   return { name, channel: url ? { url, place: channelPlace(url) } : null };
 }
 export const CREATOR_CHANNEL_REL = 'nofollow ugc noopener';
-export const CREATOR_WARN_LEAD = '만든 사람이 먼저 알려 드려요: ';
+export const CREATOR_WARN_LEAD = '먼저 알아 둘 점: ';
 export const CREATOR_FIELDS_NOTE = '별명·채널·주의할 점은 링크를 연 누구나 봐요.';
 
 export type CreatorFields = { name: string; channel: string; warn: string };
@@ -123,6 +123,10 @@ const PII_PATTERNS: RegExp[] = [
   /\d+\s?동\s?\d+\s?호/g, // 101동 202호
   /[가-힣0-9]+(?:로|길)\s?\d+(?:-\d+)?(?:번길\s?\d+)?/g, // ○○로 12, ○○길 3
   /\d[\d-]{9,}\d/g, // 숫자 10자리 넘음 (계좌번호 모양)
+  // Gemini 12/12: addresses that lead elsewhere (also the first line against 광고·도배).
+  /(?:https?:\/\/|www\.)\S+/gi, // 링크
+  /(?<![A-Za-z0-9._%+-])@[A-Za-z0-9._]{3,30}/g, // @아이디
+  /(?:카톡|카카오톡|오픈채팅|오픈톡|텔레그램|라인)\s?(?:아이디|ID|id)?\s?[:：]?\s?[A-Za-z0-9._-]{3,}/g, // 메신저 아이디
 ];
 /** Pieces that look like a phone number, an e-mail, an address or an account number. Dates and times (12.11, 1:02:30) are not. */
 export function piiPieces(text: string): string[] {
@@ -143,7 +147,7 @@ export function stripPii(text: string): string {
   for (const piece of piiPieces(text)) next = next.split(piece).join('');
   return next.replace(/\s{2,}/g, ' ').trim();
 }
-export const PII_WARNING = '전화번호나 주소처럼 보이는 부분이 있어요. 링크를 연 누구나 볼 수 있어요.';
+export const PII_WARNING = '연락처·주소처럼 보이는 글이 있어요. 링크가 있으면 누구나 볼 수 있어요.';
 
 // ───────── (c) 끝낼 때 바: Flow 단계 찾기 ─────────
 
@@ -162,19 +166,18 @@ export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { i
   }
   return null;
 }
-export const FLOW_NOTE_PLACEHOLDER = '어디서 막혔나, 뭘 바꿨나 (선택)';
+export const FLOW_NOTE_PLACEHOLDER = '막힌 곳이나 바꾼 점이 있나요? (선택)';
 export const FLOW_NOTE_PEN = '✎ 막힌 곳·바꾼 점';
 export const FLOW_NOTE_PUBLIC_LABEL = '이름 없이 Flow 페이지에 보이기';
+/** Always under the switch (Gemini 12/12): '이름 없이' alone did not say how wide. */
+export const FLOW_NOTE_PUBLIC_WIDE = '링크가 있으면 로그인 없이 누구나 봐요';
+export const WHAT_IS_PUBLIC_TITLE = '무엇이 공개되나요?';
 export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepIndex}단계`;
 
-/** The public switch remembers per Flow (REQ v1.1): on when any line of mine on that Flow is public. */
-export function publicRemembered(mine: readonly { flowId: string; public: boolean }[] | null | undefined, flowId: string): boolean {
-  return !!mine?.some(n => n.flowId === flowId && n.public);
-}
 
 // ───────── (d) 받는 페이지 ─────────
 
-export type PublicNote = { id: string; month: string; body?: string; folded?: true };
+export type PublicNote = { id: string; month: string; body?: string; folded?: true; /** folded in this browser by its own report */ mine?: true };
 export type PublicNotes = { notes: number; steps: { id: string; total: number; notes: PublicNote[] }[]; people: { any: boolean; count: number | null; finished: number | null } };
 /** The reply of flowme_tu_flow_notes_public_v1 read strictly; anything else is null (the page then shows nothing new). */
 export function readPublicNotes(raw: unknown): PublicNotes | null {
@@ -212,7 +215,8 @@ export function peopleLine(people: PublicNotes['people']): string | null {
   return people.finished !== null ? `따라 하는 사람 ${people.count}명 · 끝까지 한 사람 ${people.finished}명` : `따라 하는 사람 ${people.count}명`;
 }
 export const noteMonth = (month: string) => `${Number(month.slice(5, 7))}월`;
-export const FOLDED_NOTE = '신고되어 확인 중인 한 줄이에요';
+/** Shown only in the browser that reported it (Gemini 12/12): others see the line gone, not a trace of the report. */
+export const FOLDED_NOTE = '신고해서 가렸어요. 운영자가 확인해요.';
 
 export type OwnerStats = { people: number; finished: number; calendar: number; notes: number; notesWeek: number };
 export function readOwnerStats(raw: unknown): OwnerStats | null {
@@ -237,16 +241,20 @@ export function ownerLine(s: OwnerStats): string {
 
 export const REPORT_REASONS = [
   { key: 'privacy', label: '개인정보가 보여요' },
-  { key: 'spam', label: '광고·도배' },
+  { key: 'spam', label: '광고·도배·상관없는 글' },
   { key: 'abuse', label: '욕설·괴롭힘' },
   { key: 'copied', label: '내 글을 베꼈어요' },
   { key: 'other', label: '그 밖에' },
 ] as const;
 export type ReportReason = typeof REPORT_REASONS[number]['key'];
+/** A one-line report has no '베꼈어요' (80 characters are rarely copied); that stays on 이 Flow 신고 (Gemini 12/12). */
+export const reportReasonsFor = (noteId: string | null) => REPORT_REASONS.filter(r => noteId === null || r.key !== 'copied');
 export const isReportReason = (v: unknown): v is ReportReason => REPORT_REASONS.some(r => r.key === v);
 /** REQ v1.1: a line reported for 개인정보·욕설 folds at once on this page (the server folds it for everyone). */
 export const foldsAtOnce = (reason: ReportReason) => reason === 'privacy' || reason === 'abuse';
-export const REPORT_SENT = '보냈어요. 운영자가 보고 처리해요.';
+export const REPORT_SENT = '신고를 받았어요. 운영자가 확인하고 처리해요.';
+/** 개인정보·욕설: the line is already folded, so say so (Gemini 12/12). */
+export const REPORT_SENT_FOLDED = '바로 가렸어요. 운영자가 확인하고 처리해요.';
 export const REPORT_BODY_MAX = 200;
 
 /** The same browser reports the same thing once (the server keeps no reporter). */
@@ -262,7 +270,9 @@ export function rememberReport(storage: Pick<Storage, 'setItem'> | null, flowId:
 export const WHAT_IS_PUBLIC = {
   shown: ['만든 사람의 별명·채널·주의할 점', '공개를 켠 한 줄과 그 단계', '한 줄을 쓴 달'],
   hidden: ['쓴 사람 이름', '내 다른 할 일', '실제 날짜와 시각', '메모', '캘린더로 받아 간 사람'],
-  anytime: ['한 줄 공개 끄기·지우기', '체크를 되돌리면 그 한 줄도 같이 내려가요', '신고'],
-  handling: ['신고는 운영자가 보고 숨기거나 그대로 둬요.', '개인정보·욕설로 신고된 한 줄은 운영자가 볼 때까지 접혀요.', '숨겨진 한 줄은 쓴 사람의 기록에는 그대로 남아요.'],
-  maker: '만든 사람은 따라 하는 사람 수를 정확히 봐요(이름은 못 봐요).',
+  // Only what the screens offer today: [공개 끄기] right after saving, and unchecking. A later on/off place is a follow-up.
+  anytime: ['저장한 바로 뒤 [공개 끄기]로 내리기', '체크를 되돌리면 그 한 줄도 같이 내려가요', '신고'],
+  guess: '아는 사람끼리 나눈 Flow라면 내용과 시기로 누가 썼는지 짐작될 수 있어요.',
+  handling: ['신고는 운영자가 보고 숨기거나 그대로 둬요.', '개인정보·욕설로 신고된 한 줄은 운영자가 볼 때까지 가려요.', '숨겨진 한 줄은 쓴 사람의 기록에는 그대로 남아요.'],
+  maker: '만든 사람에게는 따라 하는 사람 수만 보여요(이름은 안 보여요).',
 } as const;

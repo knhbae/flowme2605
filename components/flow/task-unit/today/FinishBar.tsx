@@ -32,8 +32,8 @@ import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/rewa
 import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 import {
-  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTES_WRITE, LOOPA_ASSUME, flowBarSub, flowStepOf,
-  hasPii, notesPublicOn, PII_WARNING, publicRemembered, stripPii, type FlowStepOrigin,
+  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, LOOPA_ASSUME, flowBarSub, flowStepOf,
+  hasPii, notesPublicOn, PII_WARNING, stripPii, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { cleanNoteText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { useFlows } from '../flows/FlowContext';
@@ -269,7 +269,6 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   const [origin] = useState<FlowStepOrigin | null>(() => (notesCall && loopa.write ? flowStepOf(flowImports, store.getTask(taskId)) : null));
   const pubOn = !!origin && loopa.write && loopa.public;
   const [pub, setPub] = useState(false);
-  const pubTouched = useRef(false);
   const [piiKept, setPiiKept] = useState(false);
   const [whatOpen, setWhatOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -410,7 +409,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (reply?.ok === true && typeof reply.id === 'string') {
       const id = reply.id;
       rememberFlowNote(store.owner, taskId, id);
-      if (reply.public === true) notice({ text: '저장했어요 · Flow 페이지에 보여요', action: { label: '되돌리기', run: () => { void call({ kind: 'unpublish', id }); } } });
+      if (reply.public === true) notice({ text: '저장했어요 · Flow 페이지에 보여요', action: { label: '공개 끄기', run: () => { void call({ kind: 'unpublish', id }); } } });
     } else if (makePublic) notice({ text: '한 줄은 내 기록에 남았어요. Flow 페이지에는 아직 못 보냈어요.' });
   }
   /** + 다음 할 일 (next-task-link-v1 ⑤, 12/5): the 다음 할 일 sheet opens at once (date and time are chosen in it). */
@@ -466,12 +465,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
       void notesCall({ kind: 'follow', flowId: origin.flowId, counted: LOOPA_ASSUME.followCountedByDefault,
         finished: tops.length > 0 && tops.every(t => t!.status === 'done') ? true : null }).catch(() => null);
-      // The public switch remembers per Flow, on the account (REQ v1.1): on when a line of mine on this Flow is public.
-      if (pubOn) void notesCall({ kind: 'mine' }).then(reply => {
-        const list = Array.isArray(reply.notes) ? (reply.notes as { flowId?: unknown; public?: unknown }[])
-          .map(n => ({ flowId: String(n.flowId ?? ''), public: n.public === true })) : [];
-        if (!pubTouched.current && !ended.current) setPub(publicRemembered(list, origin.flowId));
-      }).catch(() => null);
+      // The public switch starts off on every step (Gemini 12/12, replacing REQ v1.1's per-Flow memory): a switch
+      // left on from step 1 would publish a private line written days later.
     }
     return () => {
       // Replaced by a newer notice or another check while writing: what was typed is kept (non-empty only).
@@ -576,7 +571,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     const next = at < 0 ? null : finishArrowIndex(at, buttons.length, e.key);
     if (next !== null) { e.preventDefault(); buttons[next].focus(); }
   };
-  const canSaveLine = draftText.trim().length > 0 && !saving;
+  // Gemini 12/12: while the public warning stands, 저장 waits for 지우기 or 그대로 공개 (or the switch turned off).
+  const piiHold = pubOn && pub && mode === 'write' && !piiKept && hasPii(draftText);
+  const canSaveLine = draftText.trim().length > 0 && !saving && !piiHold;
   const isErrorState = Boolean(error);
   return <section ref={root} className={s.bar + (mode === 'write' ? ' ' + s.write : '') + (isErrorState ? ' ' + s.barError : '')} style={dock} aria-label="끝낸 일 기록"
     data-v4-finish-bar="" data-finish-mode={mode} data-finish-error={isErrorState ? 'true' : undefined} onKeyDown={onKeyDown}
@@ -616,22 +613,22 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
             onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={e => {
-              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); void saveLine(); } return; }
+              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); if (!piiHold) void saveLine(); } return; }
               if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); dismiss(); }
             }} />
-          {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine()}>{saving ? '저장 중…' : '저장'}</button>}
+          {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine()}>{saving ? '저장 중…' : pubOn && pub && origin ? '공개 저장' : '저장'}</button>}
         </div>}
     {pubOn && mode === 'write' && !isErrorState && <div className={s.loopaPub} data-loopa-public-row="">
       <label className={s.loopaSwitch}>
         <input type="checkbox" role="switch" checked={pub} data-loopa-public=""
-          onChange={e => { pubTouched.current = true; setPub(e.currentTarget.checked); setPiiKept(false); }} />
-        <span>{FLOW_NOTE_PUBLIC_LABEL}</span>
+          onChange={e => { setPub(e.currentTarget.checked); setPiiKept(false); }} />
+        <span>{FLOW_NOTE_PUBLIC_LABEL}<small className={s.loopaWide} data-loopa-public-wide="">{FLOW_NOTE_PUBLIC_WIDE}</small></span>
       </label>
-      <button type="button" className={s.loopaInfo} aria-label="무엇이 공개되나" data-loopa-what="" onClick={() => setWhatOpen(true)}>ⓘ</button>
+      <button type="button" className={s.loopaInfo} aria-label={WHAT_IS_PUBLIC_TITLE} data-loopa-what="" onClick={() => setWhatOpen(true)}>ⓘ</button>
     </div>}
     {pubOn && pub && mode === 'write' && !piiKept && hasPii(draftText) && <p className={s.loopaPii} role="status" data-loopa-pii="">{PII_WARNING}
       <button type="button" data-loopa-pii-strip="" onClick={() => { const next = stripPii(draftText); draft.current = next; setDraftText(next); }}>그 부분 지우기</button>
-      <button type="button" data-loopa-pii-keep="" onClick={() => setPiiKept(true)}>그대로 두기</button></p>}
+      <button type="button" data-loopa-pii-keep="" onClick={() => setPiiKept(true)}>그대로 공개</button></p>}
     {whatOpen && <WhatIsPublicSheet close={() => setWhatOpen(false)} />}
     {mode === 'chips' && !isErrorState && <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}

@@ -34,7 +34,7 @@ test('off (the default): the page is the same as with every loopa switch passed 
   assert.equal(plain, render({ loopa: { creator: false, notes: false, initialNotes: notes(7) } }), 'the switches off change nothing');
   assert.doesNotMatch(plain, /data-loopa/);
   assert.doesNotMatch(plain, /평일 저녁이 비어 있었어요/, "someone else's line never shows while FLOW_NOTES_PUBLIC is off");
-  assert.doesNotMatch(plain, /만든 사람이 먼저 알려 드려요|첫 주 장소 예약/, 'page.warn stays unseen');
+  assert.doesNotMatch(plain, /먼저 알아 둘 점|첫 주 장소 예약/, 'page.warn stays unseen');
   assert.doesNotMatch(plain, /따라 하는 사람|신고/);
   // As next26: the name in the meta line, the source link with its old rel.
   assert.match(plain, /data-v14-summary="">소라 · /);
@@ -45,10 +45,10 @@ test('(d)+(e) on: every line carries its 신고 button; a folded line shows no w
   const html = render({ loopa: { notes: true, initialNotes: notes(7), signed: null } });
   const li = html.slice(html.indexOf('data-loopa-note="00000000-0000-4000-8000-00000000a001"'));
   assert.match(li.slice(0, 600), /평일 저녁이 비어 있었어요[\s\S]*12월[\s\S]*data-loopa-report="00000000-0000-4000-8000-00000000a001"/);
-  assert.equal((html.match(/data-loopa-note="/g) ?? []).length, 1, 'the newest line open, the rest behind 모두 보기');
-  assert.match(html, /한 줄 2개 모두 보기/);
+  assert.equal((html.match(/data-loopa-note="/g) ?? []).length, 1, 'the open line only');
+  assert.doesNotMatch(html, /data-loopa-more|00000000a002/, 'a folded line is left out and not counted (Gemini 12/12)');
   assert.match(html, /data-loopa-report-flow="">이 Flow 신고/);
-  assert.match(html, /data-loopa-what="">무엇이 공개되나/);
+  assert.match(html, /data-loopa-what="">무엇이 공개되나요\?/);
   assert.match(html, /data-loopa-people="">따라 하는 사람 7명</);
   assert.doesNotMatch(html, /data-loopa-op-hide/, 'not an operator: no 숨기기');
   assert.doesNotMatch(html, /data-loopa-creator/, '(a) has its own switch');
@@ -65,10 +65,10 @@ test('(d) people: 5 or fewer shows no number on the page', () => {
   assert.match(html, /평일 저녁이 비어 있었어요/);
 });
 
-test('(d) a folded line keeps its words off the page', () => {
+test('(d) a line folded by a report is left out for everyone else: no words, no month, no trace (Gemini 12/12)', () => {
   const folded: PublicNotes = { ...notes(null), steps: [{ id: 's-venue', total: 1, notes: [{ id: '00000000-0000-4000-8000-00000000a002', month: '2026-11', folded: true }] }] };
   const html = render({ loopa: { notes: true, initialNotes: folded, signed: null } });
-  assert.match(html, /신고되어 확인 중인 한 줄이에요/);
+  assert.doesNotMatch(html, /data-loopa-step-notes|가렸어요|11월/);
   assert.doesNotMatch(html, /data-loopa-report="00000000-0000-4000-8000-00000000a002"/, 'nothing to report again');
 });
 
@@ -76,7 +76,7 @@ test('(a) on: "만든 사람 소라 · 유튜브 ↗" with nofollow ugc, the cau
   const html = render({ loopa: { creator: true } });
   assert.match(html, /data-loopa-creator="">만든 사람 <b>소라<\/b> · <a href="https:\/\/www.youtube.com\/@sora-synthetic" target="_blank" rel="nofollow ugc noopener"/);
   assert.match(html, />유튜브 ↗<\/a>/);
-  assert.match(html, /data-loopa-warn="">만든 사람이 먼저 알려 드려요: 첫 주 장소 예약이 제일 급해요/);
+  assert.match(html, /data-loopa-warn="">먼저 알아 둘 점: 첫 주 장소 예약이 제일 급해요/);
   assert.doesNotMatch(html, /data-v14-summary="">소라/);
   assert.doesNotMatch(html, />원문 ↗/, 'the channel is not drawn twice');
   // All three empty: the same page as off.

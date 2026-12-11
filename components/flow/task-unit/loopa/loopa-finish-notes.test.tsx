@@ -67,7 +67,7 @@ test('(c) the bar: off by default it is the next26 bar even on a Flow step; on, 
   assert.equal(bar(undefined, true, 'write'), bar(undefined, false, 'write'), 'writing, off: the same bar too');
   assert.doesNotMatch(bar(undefined, true, 'write'), /data-loopa|막힌 곳/);
   const onWrite = bar({ write: true, public: false }, true, 'write');
-  assert.match(onWrite, /placeholder="어디서 막혔나, 뭘 바꿨나 \(선택\)"/);
+  assert.match(onWrite, /placeholder="막힌 곳이나 바꾼 점이 있나요\? \(선택\)"/);
   assert.match(onWrite, /maxLength="80"/);
   assert.doesNotMatch(onWrite, /data-loopa-public/, 'write on, public off: no public switch');
   assert.doesNotMatch(bar({ write: true, public: true }), /data-loopa-public-row/, 'the switch shows while writing only');
@@ -77,6 +77,8 @@ test('(c) the bar: off by default it is the next26 bar even on a Flow step; on, 
   assert.match(pub, /type="checkbox"[^>]*data-loopa-public=""|data-loopa-public=""[^>]*type="checkbox"/);
   assert.doesNotMatch(pub, /data-loopa-public=""[^>]*checked|checked=""[^>]*data-loopa-public/, 'the public switch starts off');
   assert.match(pub, /data-loopa-what=""/);
+  assert.match(pub, /data-loopa-public-wide="">링크가 있으면 로그인 없이 누구나 봐요/, 'how wide, always under the switch (Gemini 12/12)');
+  assert.match(pub, /data-v4-finish-save=""[^>]*>저장</, 'public off: plain 저장');
 });
 
 // ───────── the route ─────────

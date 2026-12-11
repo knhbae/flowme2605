@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FLOW_NOTES_PUBLIC, FLOW_NOTES_WRITE, LOOPA_ASSUME, LOOPA_CREATOR, channelPlace, channelUrl, creatorLine, flowStepOf, hasPii,
-  lastCreatorFields, notesPublicOn, ownerLine, peopleLine, piiPieces, publicRemembered, readPublicNotes, stripPii, withCreator,
+  lastCreatorFields, notesPublicOn, ownerLine, peopleLine, piiPieces, readPublicNotes, stripPii, withCreator,
 } from './loopa';
 import { cleanSource } from './source';
 
@@ -72,6 +72,13 @@ test('(e) phone and address shapes are found and stripped; dates and times are n
   assert.ok(hasPii('계좌 110-123-4567890'));
   assert.equal(hasPii('12.11에 1:02:30부터 했어요'), false);
   assert.equal(hasPii('3주차에 막혔어요'), false);
+  // Gemini 12/12: links, @아이디, messenger ids.
+  assert.ok(hasPii('자세한 건 https://example.org/x 참고'));
+  assert.ok(hasPii('www.example.org 들어가 보세요'));
+  assert.ok(hasPii('인스타 @sora_synthetic 로 물어봐요'));
+  assert.ok(hasPii('카톡 아이디 sora123'));
+  assert.ok(hasPii('오픈채팅: abc_99'));
+  assert.equal(stripPii('문의는 @sora_synthetic 로'), '문의는 로');
   assert.equal(stripPii('연락 010-1234-5678 주세요'), '연락 주세요');
 });
 
@@ -83,8 +90,6 @@ test('(c) a task from a received Flow step is found; my own task and a 하위 �
   assert.equal(flowStepOf(imports, { id: 't3', folder_id: 'f1', parent_id: 't2' }), null);
   assert.equal(flowStepOf(imports, { id: 'mine', folder_id: 'f1', parent_id: null }), null);
   assert.equal(flowStepOf([{ ...imports[0], undone: true }], { id: 't2', folder_id: 'f1', parent_id: null }), null, 'an undone import is not followed');
-  assert.equal(publicRemembered([{ flowId: 'flow-x', public: true }], 'flow-x'), true);
-  assert.equal(publicRemembered([{ flowId: 'flow-x', public: true }], 'flow-y'), false, 'another Flow starts off');
 });
 
 test('(d) the public read: under 6 people no number, even if a reply carried one; notes read strictly', () => {
