@@ -408,24 +408,44 @@ export function TaskDetail(props: TaskDetailProps) {
   // next22 FIX 1 (Codex QA): the commands this screen sent (a split goes under the series it cuts: op.id).
   const repSentOpsRef = useRef<string[]>([]);
   const repSentRowsRef = useRef<string[]>([]);
-  /** next22 FIX 1b: the newest change to this series the server turned down that can go again (held, not a series refusal). */
-  const heldSplitFor = (id: string) => {
-    for (const h of [...(store.getHeld?.() ?? [])].reverse()) {
-      if (h.previousEpoch || !heldRetryable(h)) continue;
-      const op = h.ops.find(o => o.kind === 'repeat.split' && o.id === id);
-      if (op && op.kind === 'repeat.split') return op;
+  /** Ops of this screen's own commits (not ones it found held when it opened, or a reload replayed). */
+  const repOwnOpsRef = useRef<string[]>([]);
+  /** The refused change the screen is showing (opened with, or taken after a reload replayed a newer one). */
+  const repShownHeldRef = useRef<string | null>(null);
+  /** next22 FIX 1c: this series and the ones it was cut from (a refused split can stay on this device, cut from the one before). */
+  const lineageIds = (from: TuRepeat): string[] => {
+    const all = store.getRepeats();
+    const ids = [from.id];
+    for (let r: TuRepeat | undefined = from, i = 0; r?.prev_repeat_id && i < 20; i++) {
+      const prevId: string = r.prev_repeat_id;
+      ids.push(prevId);
+      r = all.find(x => x.id === prevId);
     }
-    return undefined;
+    return ids;
+  };
+  /** next22 FIX 1b/1c: changes to this repeat the server turned down that can go again (held, not a series refusal), oldest
+   *  first. Each one from 자세히 carries the whole screen, so the newest holds everything. */
+  const heldSplits = (from: TuRepeat) => {
+    const ids = new Set(lineageIds(from));
+    const out: { cmd: TuHeldCommand; op: Extract<TuOp, { kind: 'repeat.split' }> }[] = [];
+    for (const h of store.getHeld?.() ?? []) {
+      if (h.previousEpoch || h.superseded?.length || !heldRetryable(h)) continue;
+      const op = h.ops.find(o => o.kind === 'repeat.split' && ids.has(o.id));
+      if (op && op.kind === 'repeat.split') out.push({ cmd: h, op });
+    }
+    return out.map((x, i) => ({ ...x, i })).sort((a, b) => a.cmd.heldAt - b.cmd.heldAt || a.i - b.i);
   };
   const initialDraft = useMemo(
     () => {
       if (!series) return null;
       // next22 FIX 1b: a change from 자세히 the server turned down opens again as it was typed, with the band; the next change
       // or 다시 보내기 carries it (the save-status sheet's 다시 시도 sends the same command).
-      const held = isRepeat ? heldSplitFor(series.id) : undefined;
+      const list = isRepeat ? heldSplits(series) : [];
+      const held = list.at(-1);
       if (held) {
-        if (!repSentOpsRef.current.includes(held.opId)) repSentOpsRef.current = [...repSentOpsRef.current, held.opId];
-        return { ...held.row };
+        for (const h of list) if (!repSentOpsRef.current.includes(h.op.opId)) repSentOpsRef.current = [...repSentOpsRef.current, h.op.opId];
+        repShownHeldRef.current = held.op.opId;
+        return { ...held.op.row };
       }
       return { ...getDraft(series, true), start_date: effectiveDay, ends: remainingEnd(series, effectiveDay) };
     },
@@ -441,20 +461,16 @@ export function TaskDetail(props: TaskDetailProps) {
   // reopen; one the server turned down (held) is 저장 못 함, never 저장됨.
   const repHeld = (): TuHeldCommand | undefined => {
     const sent = new Set(repSentOpsRef.current);
-    return sent.size ? (store.getHeld?.() ?? []).find(h => !h.previousEpoch && h.ops.some(op => sent.has(op.opId))) : undefined;
+    if (!sent.size) return undefined;
+    const mine = (store.getHeld?.() ?? []).filter(h => !h.previousEpoch && h.ops.some(op => sent.has(op.opId)));
+    return mine.reduce<TuHeldCommand | undefined>((a, h) => (!a || h.heldAt >= a.heldAt ? h : a), undefined);
   };
   const repSendState = useSyncExternalStore(
     store.subscribeStatus,
     (): TuSendState | 'rejected' => {
       if (!isRepeat || !series) return 'sent';
       if (repHeld()) return 'rejected';
-      const ids = [series.id, openedRef.current?.seriesId ?? series.id, ...repSentRowsRef.current];
-      const all = store.getRepeats();
-      for (let r: TuRepeat | undefined = series, i = 0; r?.prev_repeat_id && i < 20; i++) {
-        ids.push(r.prev_repeat_id);
-        const prevId: string = r.prev_repeat_id;
-        r = all.find(x => x.id === prevId);
-      }
+      const ids = [...lineageIds(series), openedRef.current?.seriesId ?? series.id, ...repSentRowsRef.current];
       return store.sendState?.([...new Set(ids)]) ?? 'sent';
     },
     () => 'sent' as const,
@@ -655,6 +671,25 @@ export function TaskDetail(props: TaskDetailProps) {
 
   // 메뉴 2차: the series this screen last saved went away (its 5-second 되돌리기, or 보기·되돌리기 later): the screen shows the
   // series that holds the day again, so the next save does not bring the undone change back.
+  // next22 FIX 1c: the refused changes to this repeat. The screen reads all of them (저장 못 함 until the server takes one);
+  // a newer one this screen did not send (a reload replayed what the last page typed) takes the screen unless something is
+  // being typed; the older ones are let go — the newest carries the whole screen.
+  useEffect(() => {
+    if (!isRepeat || !series || savingRepeatPromiseRef.current) return;
+    const list = heldSplits(series);
+    const newest = list.at(-1);
+    if (!newest) return;
+    for (const h of list) if (!repSentOpsRef.current.includes(h.op.opId)) repSentOpsRef.current = [...repSentOpsRef.current, h.op.opId];
+    if (repShownHeldRef.current !== newest.op.opId && !repOwnOpsRef.current.includes(newest.op.opId)
+      && !repeatAutosave.isDirty() && !repeatAutosave.isComposing()) {
+      repShownHeldRef.current = newest.op.opId;
+      const cut = store.getRepeats().find(r => r.id === newest.op.id && !r.deleted_at) ?? series;
+      resetRepeatDraft(cut, newest.op.row);
+      for (const h of list) if (!repSentOpsRef.current.includes(h.op.opId)) repSentOpsRef.current = [...repSentOpsRef.current, h.op.opId];
+    }
+    for (const h of list.slice(0, -1)) void store.discardHeld(h.cmd.cmdId).catch(() => {});
+  });
+
   useEffect(() => {
     if (!isRepeat || !series || savingRepeatPromiseRef.current) return;
     // next22 FIX 1: the series went away because the server turned the change down — what was typed stays on the screen.
@@ -1228,6 +1263,7 @@ export function TaskDetail(props: TaskDetailProps) {
         clearStagedDetailOp(store, op.opId);
         stagedOpId = null;
         if (replaces) { repSentOpsRef.current = []; repSentRowsRef.current = []; }
+        repOwnOpsRef.current = [...repOwnOpsRef.current, op.opId].slice(-20);
         repSentOpsRef.current = [...repSentOpsRef.current, op.opId].slice(-20);
         repSentRowsRef.current = [...new Set([...repSentRowsRef.current, targetSeries.id])].slice(-20);
         await letGo();
@@ -1291,9 +1327,9 @@ export function TaskDetail(props: TaskDetailProps) {
     commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: reason === 'hide' });
 
   /** 메뉴 2차: the screen's values become `from`'s (after a 되돌리기, or another device's change), and the next save starts there. */
-  function resetRepeatDraft(from: TuRepeat) {
+  function resetRepeatDraft(from: TuRepeat, row?: TuRepeatDraft) {
     const day = effectiveDayRef.current < from.start_date ? from.start_date : effectiveDayRef.current;
-    const d = { ...getDraft(from, true), start_date: day, ends: remainingEnd(from, day) };
+    const d = row ? { ...row } : { ...getDraft(from, true), start_date: day, ends: remainingEnd(from, day) };
     repeatAutosave.cancel();
     repeatResaveRef.current = null;
     const goalMode = goalModeFromRepeat(d.goal);
@@ -2243,8 +2279,11 @@ export function TaskDetail(props: TaskDetailProps) {
       return;
     }
     try {
-      if (repHeldNow) await store.retryHeld(repHeldNow.cmdId);
-      else await store.retrySync();
+      if (repHeldNow) {
+        const older = series ? heldSplits(series).filter(h => h.cmd.cmdId !== repHeldNow.cmdId) : [];
+        await store.retryHeld(repHeldNow.cmdId);
+        for (const h of older) await store.discardHeld(h.cmd.cmdId).catch(() => {});
+      } else await store.retrySync();
     } catch { /* the band stays: the head reads the store again */ }
   };
   return (

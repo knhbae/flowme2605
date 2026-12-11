@@ -2,7 +2,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { conflictHeading, openConflictItems } from '../../../../lib/flow/task-unit/compute/conflict-list';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
-import { activeHeldOps, heldRetryable, type TuSaveState, type TuStore, type TuWaitingNote } from '../../../../lib/flow/task-unit/model/store-port';
+import { activeHeldOps, heldRetryable, type TuHeldCommand, type TuSaveState, type TuStore, type TuWaitingNote } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict } from '../../../../lib/flow/task-unit/model/types';
 import { noteDraft } from '../../../../lib/flow/task-unit/store/held-notes';
 import { usePreview } from './preview-context';
@@ -13,6 +13,24 @@ import styles from './TuToday.module.css';
 
 type RecoveryView = typeof import('./HeldNoteRecovery')['default'];
 const noNotes: readonly TuWaitingNote[] = [], noConflicts: readonly TuConflict[] = [];
+
+/** next22 FIX 1c (Codex QA): refused repeat changes (repeat.split from 자세히) whose card shows 다시 시도, in order — of two
+ *  cut from the same repeat only the newest (자세히 puts the whole screen in each). Other refused commands keep their own
+ *  card's 다시 시도: this button does not resend them. */
+export function heldToRetry(held: readonly TuHeldCommand[]): TuHeldCommand[] {
+  const cut = (h: TuHeldCommand) => h.ops.find(op => op.kind === 'repeat.split')?.id;
+  const open = held.filter(h => cut(h) && !noteDraft(h) && !h.source && h.reason !== 'legacy-note' && !h.previousEpoch && !h.superseded?.length && heldRetryable(h));
+  return open.filter(h => !open.some(o => o !== h && cut(o) === cut(h) && held.indexOf(o) > held.indexOf(h)));
+}
+/** The app's 다시 보내기: refused changes that can go again first, then what waits on this device. */
+export async function retryWaiting(store: Pick<TuStore, 'getHeld' | 'retryHeld' | 'retrySync'>): Promise<void> {
+  let failed = false;
+  for (const h of heldToRetry(store.getHeld())) {
+    try { await store.retryHeld(h.cmdId); } catch { failed = true; }
+  }
+  await store.retrySync();
+  if (failed) throw new Error('retry-held');
+}
 const descriptions: Record<TuSaveState, string> = {
   saved: '모든 변경 내용을 저장했습니다.', saving: '이 기기에서 바꾼 내용을 저장하고 있습니다.',
   offline: '연결이 돌아오면 이 기기에 남은 할 일을 보냅니다.', failed: '저장하지 못한 내용이 있습니다. 필요한 글을 복사해 보관할 수 있습니다.',
@@ -172,8 +190,8 @@ export function SaveSheet({ store, open, setOpen, choose }: {
           }}>이 글 버리기</button>
         </div>
       </div>)}
-      {(status.stopped || (status.state === 'failed' && (status.count === 0 || waitingNotes.length > 0 || held.some(h => store.heldNoteState?.(h.cmdId) === 'waiting'))) || status.state === 'offline') && <button type="button"
-        onClick={() => { setRetryFailed(false); void store.retrySync().catch(() => setRetryFailed(true)); }}>{status.stopped || waitingNotes.length > 0 || held.some(h => store.heldNoteState?.(h.cmdId) === 'waiting') ? '기다리는 변경 다시 보내기' : '다시 시도'}</button>}
+      {(status.stopped || (status.state === 'failed' && (status.count === 0 || waitingNotes.length > 0 || held.some(h => store.heldNoteState?.(h.cmdId) === 'waiting') || heldToRetry(held).length > 0)) || status.state === 'offline') && <button type="button" data-tu-retry-all=""
+        onClick={() => { setRetryFailed(false); void retryWaiting(store).catch(() => setRetryFailed(true)); }}>{status.stopped || waitingNotes.length > 0 || held.some(h => store.heldNoteState?.(h.cmdId) === 'waiting') ? '기다리는 변경 다시 보내기' : '다시 시도'}</button>}
       {status.state === 'failed' && status.count === 0 && <button type="button" onClick={() =>
         void copy(store.getTasks().filter(task => !task.deleted_at).map(task => [task.title, task.memo].filter(Boolean).join('\n')).join('\n'))
       }>글로 복사</button>}
