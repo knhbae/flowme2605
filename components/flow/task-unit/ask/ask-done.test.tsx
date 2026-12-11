@@ -1,6 +1,6 @@
-// 부탁 링크 [했어요] 누른 수 세기 (12/10 사용자 "숫자만 세기 추가"; DB 20261210120000, not applied). One rule: every ask
+// 부탁 링크 [했어요] 누른 수 세기 (12/10 사용자 "숫자만 세기 추가"; DB 20261210120000, applied in production 12/11). One rule: every ask
 // link counts presses; the sender sees "했어요 ✓ · 날짜" or "했어요 N명 · 마지막 날짜"; only the time and an undo token's hash
-// are kept; [되돌리기] takes back this browser's one press. All behind ASK_DONE_WRITE (off). Synthetic names and links only.
+// are kept; [되돌리기] takes back this browser's one press. All behind ASK_DONE_WRITE (on since next22). Synthetic names and links only.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -147,9 +147,9 @@ test('로컬 픽스처 끝까지: 세 사람이 누르면 3, 한 사람 되돌�
   assert.equal(off.flows.find(f => f.id === flowId)!.archived, true);
   assert.equal((await send({ kind: 'list' })).flows.find(f => f.id === flowId)!.ask!.done!.count, 2);
 
-  // The switch off (ASK_DONE_WRITE false): the route is 404 and the list carries no counts.
-  assert.equal((await createAskDoneHandler(ON, noNetwork, backend)(new Request(origin + '/api/alpha/ask-done', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }))).status, 404);
-  const plain = await (await createFlowHandler(ON, noNetwork, backend)(new Request(origin + '/api/alpha/flows', { method: 'POST',
+  // The switch off (ASK_DONE_WRITE false; on since next22, so passed here): the route is 404 and the list carries no counts.
+  assert.equal((await createAskDoneHandler(ON, noNetwork, backend, false)(new Request(origin + '/api/alpha/ask-done', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } }))).status, 404);
+  const plain = await (await createFlowHandler(ON, noNetwork, backend, false)(new Request(origin + '/api/alpha/flows', { method: 'POST',
     body: JSON.stringify({ kind: 'list' }),
     headers: { 'content-type': 'application/json', authorization: 'Bearer tu-local-fixture.' + owner, 'x-flowme-tu-read': '3' } }))).json() as { value: FlowState };
   assert.equal(plain.value.flows.find(f => f.id === flowId)!.ask!.done, undefined);
@@ -217,8 +217,10 @@ test('화면: 받는 쪽 [했어요] → "했어요 ✓ · 날짜에 눌렀어�
 
   // The page: only a published ask with the switch on shows the box (the mark is read after mount).
   const flow = { ...askDraft(ask), flowId: 'flow-' + randomUUID(), versionId: 'fver-' + randomUUID(), number: 1, publishedAt: '2026-12-10T01:00:00.000Z' } as FlowPublicV14;
-  assert.equal(ASK_DONE_WRITE, false);
-  assert.doesNotMatch(renderToStaticMarkup(<PublicV14Page flow={flow} today="2026-12-10" ask initialHash="" />), /했어요/);
+  // next22: the switch is on, so an ask page shows the box by default; askDone={false} is the switch off.
+  assert.equal(ASK_DONE_WRITE, true);
+  assert.match(renderToStaticMarkup(<PublicV14Page flow={flow} today="2026-12-10" ask initialHash="" />), /data-ask-done="">했어요</);
+  assert.doesNotMatch(renderToStaticMarkup(<PublicV14Page flow={flow} today="2026-12-10" ask askDone={false} initialHash="" />), /했어요/);
   assert.match(renderToStaticMarkup(<PublicV14Page flow={flow} today="2026-12-10" ask askDone initialHash="" />), /data-ask-done="">했어요</);
   assert.doesNotMatch(renderToStaticMarkup(<PublicV14Page flow={flow} today="2026-12-10" askDone initialHash="" />), /data-ask-done/, 'not an ask page');
 
@@ -233,7 +235,7 @@ test('화면: 받는 쪽 [했어요] → "했어요 ✓ · 날짜에 눌렀어�
   assert.match(on, /data-ask-badge="">했어요 4명 · 12\/14</);
   assert.match(on, /data-ask-badge="">보냄</);
   assert.match(on, /data-ask-done-note="">같은 사람이 다른 폰으로 누르면 두 번 셀 수 있어요\.</);
-  const off = renderToStaticMarkup(<SentAsksList flows={access} today="2026-12-10" readOnly={false} />);
+  const off = renderToStaticMarkup(<SentAsksList flows={access} today="2026-12-10" readOnly={false} doneOn={false} />);
   assert.doesNotMatch(off, /했어요|data-ask-done-note/);
   assert.equal(withAskDone({ flows: [owned(FLOW)] } as never, new Map([[FLOW, { count: 2, last: '2026-12-13T03:00:00.000Z' }]])).flows[0].ask!.done!.count, 2);
   assert.equal(withAskDone({ flows: [owned(FLOW)] } as never, null).flows[0].ask!.done, undefined);

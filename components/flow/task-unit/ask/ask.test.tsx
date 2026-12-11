@@ -234,8 +234,9 @@ test('받는 화면: 로그인 없이 부탁 카드, 기본 날은 마감일, �
   assert.ok(html.indexOf('data-v14-ics-btn') < html.indexOf('data-v14-import-btn'), '캘린더가 첫 버튼');
   assert.match(html, /data-ask-google=""/);
   assert.doesNotMatch(html, /data-v14-timeline|data-v14-write-row|data-v14-milestones/);
-  assert.equal(ASK_DONE_WRITE, false);
-  assert.doesNotMatch(html, /했어요/, '[했어요] 버튼은 ASK_DONE_WRITE 뒤');
+  // next22: ASK_DONE_WRITE is on, so the page carries [했어요] (ask-done.test.tsx covers the press).
+  assert.equal(ASK_DONE_WRITE, true);
+  assert.match(html, /data-ask-done="">했어요</, '[했어요] 버튼은 ASK_DONE_WRITE 뒤에서 켜져 있다');
   const nameless = renderToStaticMarkup(<PublicV14Page flow={{ ...flow, authorLabel: '' }} today={TODAY} ask initialHash="" />);
   assert.match(nameless, /data-ask-who="">부탁받은 일</);
   // '#d=' keeps a changed day; a day past the 마감 opens on today.
@@ -248,12 +249,12 @@ test('받는 화면: 로그인 없이 부탁 카드, 기본 날은 마감일, �
   assert.match(renderToStaticMarkup(<PublicV14Page flow={flow} today={TODAY} initialHash="" />), /data-v14-timeline/);
 });
 
-test('주소와 로그인 뒤 돌아오기: ?ask=1이 남고, [했어요]는 스위치(ASK_DONE_WRITE) 뒤에서 꺼져 있다', () => {
+test('주소와 로그인 뒤 돌아오기: ?ask=1이 남고, [했어요]는 스위치(ASK_DONE_WRITE) 뒤에서 켜져 있다 (next22)', () => {
   assert.equal(askPath('/f/flow-x'), '/f/flow-x?ask=1');
   assert.equal(publicReturnPlace('/f/flow-abc?ask=1#d=2026-12-12'), true);
   assert.equal(publicReturnPlace('/f/flow-abc?other=1'), false);
-  // 누른 수 세기 (12/10): the box, the counts and the route exist but stay off until the DB is applied (ask-done.test.tsx).
-  assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/flow/ask.ts'), 'utf8'), /export const ASK_DONE_WRITE = false;/);
+  // 누른 수 세기 (12/10): the box, the counts and the route — on since next22, the DB applied in production (ask-done.test.tsx).
+  assert.match(fs.readFileSync(path.join(__dirname, '../../../../lib/flow/task-unit/flow/ask.ts'), 'utf8'), /export const ASK_DONE_WRITE = true;/);
   const code = (f: string) => fs.readFileSync(path.join(__dirname, f), 'utf8');
   assert.match(code('SentAsks.tsx'), /doneOn = ASK_DONE_WRITE/);
   assert.match(code('../flow-public/PublicV14Page.tsx'), /askDone = ASK_DONE_WRITE,/);

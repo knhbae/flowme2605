@@ -7,10 +7,10 @@ import type { FlowDraftV14, FlowPublicV14 } from './types';
  * switch are the Flow link's own. Only the words and the card differ.
  */
 
-/** [했어요] 누른 수 세기 (ASK-LINK 3절 6 + 12/10 "숫자만 세기 추가", DB 20261210120000; ask-done.ts): stays off until that
- *  migration and 20261210130000 are applied in production (runbook ask-done-db-apply.md). Off, the button is not shown, the route
- *  /api/alpha/ask-done is 404, and the sent list knows only '보냄' and '꺼짐'. */
-export const ASK_DONE_WRITE = false;
+/** [했어요] 누른 수 세기 (ASK-LINK 3절 6 + 12/10 "숫자만 세기 추가", DB 20261210120000; ask-done.ts): on since next22 (12/11) —
+ *  that migration and 20261210130000 are applied in production, and the user made a link on a real phone and opened it on
+ *  another. Off, the button is not shown, the route /api/alpha/ask-done is 404, and the sent list knows only '보냄' and '꺼짐'. */
+export const ASK_DONE_WRITE = true;
 
 /** The one 이정표 of an ask: the day to do it, picked by the person who gets it (`#d=`); the sender's 마감 is fixed (dueDate). */
 export const ASK_ANCHOR = { key: 'm1', label: '할 날' } as const;
