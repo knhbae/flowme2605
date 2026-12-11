@@ -17,7 +17,7 @@ import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendPhase, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
-import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { doneText, eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -30,7 +30,9 @@ import { addBelowTarget, TuLineList } from '../line/TuLineList';
 import { revealLine } from '../today/reveal';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
-import { openSaveStatus, snack } from '../today/preview-context';
+import { openSaveStatus, snack, usePreview } from '../today/preview-context';
+import { parentDoneSnack } from '../actions/parent-done-snack';
+import { subDoneSnack } from '../today/sub-finish';
 import { RepeatRowV4 } from '../repeat/RepeatRowV4';
 import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
@@ -38,7 +40,7 @@ import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
 import line from '../line/TuLine.module.css';
 import { rowDayWord, rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
-import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { allTaskSlots, finishFreedText, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
 
@@ -826,6 +828,7 @@ export function FolderV2Detail({
   initialPastOpen?: boolean;
 }) {
   const taskActions = useOptionalTaskActions();
+  const preview = usePreview();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const getRecordNotes = () => store.getRecordNotes?.() ?? EMPTY_RECORD_NOTES;
@@ -1516,6 +1519,17 @@ export function FolderV2Detail({
     );
   }
 
+  // 고리 A 7번 (FABLE-REVIEW-LOOPA 4절): the row's 끝냄 circle tells what a today line's does (TuLine) — "“X”를 끝냈어요 ·
+  // 되돌리기", and on a check the 끝낼 때 바 (`finish`), under the same rules: freed time ahead keeps a top-level task quiet,
+  // a 하위 할 일 always asks. D4Snackbar (TuToday, any tab) shows it.
+  function checkRow(task: TuTask) {
+    const id = task.id, done = task.status !== 'done', title = task.title;
+    const freed = done && preview ? finishFreedText(id, store) : null;
+    const quiet = !!freed && !task.parent_id;
+    void store.setDone(id, done, today).then(() => { if (preview && title.trim()) snack(subDoneSnack(store, id, done, parentDoneSnack(store, id, title, done, { text: doneText(title, done), ...(freed ? { sub: freed } : {}), undo: 'last', redoDone: done ? id : undefined,
+      ...(done ? { finish: quiet ? { quiet: true } as const : { taskId: id, day: today } } : {}) }))); });
+  }
+
   function renderTaskRow(task: TuTask, opts: { dateLabel?: string; date?: string | null; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null; doneNote?: string | null; level?: number; time?: string | null } = {}) {
     // A task being written in the top line or the line under a row shows there, not as a row as well.
     if (task.id === write.id || below?.box.includes(task.id)) return null;
@@ -1566,7 +1580,7 @@ export function FolderV2Detail({
           data-no-check={rowShow(task).check ? undefined : ''}
           disabled={store.readOnly || (flag && rowMark(task) !== 'event') || isHeading(task)}
           // While choosing, a press here is 고르기 (TaskActions takes it first); the circle never ends the task then.
-          onClick={() => taskActions?.selecting ? undefined : rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : void store.setDone(task.id, !isDone, today)}
+          onClick={() => taskActions?.selecting ? undefined : rowMark(task) === 'event' ? (taskActions?.openWhen ?? openDetail)?.(task.id) : checkRow(task)}
         >
           <i aria-hidden="true">{isHeading(task) ? '' : rowMark(task) === 'event' ? <EventCalendar /> : flag ? <BaseDayIcon /> : isDone ? '✓' : ''}</i>
         </button>

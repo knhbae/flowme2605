@@ -141,6 +141,10 @@ export function allowlistedDraftV14(raw: PublicV14Input): FlowDraftV14 {
     };
   });
 
+  // 고리 A (a) '주의할 점 한 줄' = page.warn (REQ-v1 7-1). Only warn goes on; the old page's other words (check, where,
+  // left, checkedOn, cover) stay out of the v1.4 copy.
+  const warn = cleanWarn(raw.page?.warn);
+
   return {
     title: typeof raw.title === 'string' ? raw.title : '',
     summary: typeof raw.summary === 'string' ? raw.summary : '',
@@ -150,7 +154,15 @@ export function allowlistedDraftV14(raw: PublicV14Input): FlowDraftV14 {
     steps,
     ...(anchors ? { anchors } : {}),
     ...(sections ? { sections } : {}),
+    ...(warn ? { page: { check: '', warn, where: '', left: '', checkedOn: null, cover: null } } : {}),
   };
+}
+
+/** page.warn as the public read gives it (flow-wire lenientExtras: up to 1000 code points, no NUL); '' when absent. */
+function cleanWarn(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const text = [...raw.replace(/\u0000/g, '')].slice(0, 1000).join('');
+  return text.trim() ? text : '';
 }
 
 /** Root milestone dates map initialized strictly from receiver-chosen dates (never stored or sent). */
