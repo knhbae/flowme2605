@@ -315,8 +315,10 @@ export function edgeScrollStep(y: number, top: number, bottom: number): number {
   return 0;
 }
 
-// ---- 좌우 손짓 (12/8 사용자): on the empty grid a sideways swipe views the next or previous day (as › and ‹); a lifted block
-// held at the left or right edge goes to that day with the finger. One gesture per touch: a press on a block is never a swipe.
+// ---- 좌우 손짓 (12/8 사용자): a sideways swipe views the next or previous day (as › and ‹); a lifted block held at the left or
+// right edge goes to that day with the finger. 12/11 (폰 확인 "블록 위에서 밀면 안움직임"): a swipe that starts on a block turns
+// the day too — a finger on a block that moves before the long press is no press any more (no lift, no tap), the same swipe
+// as on the empty grid. Once lifted, the finger moves the block and is never a swipe.
 /** The direction is decided once the finger has gone 10px: sideways only when |dx| is at least 1.5 times |dy|. */
 export const TT_SWIPE_LOCK_PX = 10;
 export const TT_SWIPE_RATIO = 1.5;
@@ -327,8 +329,14 @@ export const TT_SWIPE_FLICK_SPEED = 0.5;
 /** The grid follows the finger a third of the way, at most 48px (a hint of the turn, not a page drag). */
 export const TT_SWIPE_FOLLOW = 0.35;
 export const TT_SWIPE_FOLLOW_MAX_PX = 48;
-/** A lifted block's finger within 32px of the left or right edge for 0.6 s turns a day; staying there turns one more each 0.6 s. */
-export const TT_DAY_EDGE_PX = 32;
+/**
+ * A lifted block's finger within 44px of the left or right edge (the width of the edge's mark) for 0.6 s turns a day; staying
+ * there turns one more each 0.6 s. 12/11: 32px sat under a phone's curved or guarded edge, where a thumb hardly gets; 44px
+ * counts only once the finger has gone 12px toward that edge since the press (a block picked up near the edge and moved up
+ * or down stays on its day).
+ */
+export const TT_DAY_EDGE_PX = 44;
+export const TT_DAY_EDGE_PUSH_PX = 12;
 export const TT_DAY_HOLD_MS = 600;
 
 /** null until the finger has gone 10px; then 'x' (the day's gesture) or 'y' (the page scrolls, the swipe is over). */
@@ -349,10 +357,10 @@ export function swipeFollowPx(dx: number): number {
   const px = Math.round(Math.min(TT_SWIPE_FOLLOW_MAX_PX, Math.abs(dx) * TT_SWIPE_FOLLOW));
   return dx < 0 ? -px : px;
 }
-/** -1 / 1 when a lifted block's finger is at the left / right edge of the timetable, else 0. */
-export function edgeDaySide(x: number, left: number, right: number): -1 | 0 | 1 {
-  if (x < left + TT_DAY_EDGE_PX) return -1;
-  if (x > right - TT_DAY_EDGE_PX) return 1;
+/** -1 / 1 when a lifted block's finger (pressed at fromX) is at the left / right edge of the timetable and went toward it, else 0. */
+export function edgeDaySide(x: number, left: number, right: number, fromX: number): -1 | 0 | 1 {
+  if (x < left + TT_DAY_EDGE_PX && fromX - x >= TT_DAY_EDGE_PUSH_PX) return -1;
+  if (x > right - TT_DAY_EDGE_PX && x - fromX >= TT_DAY_EDGE_PUSH_PX) return 1;
   return 0;
 }
 export type EdgeHold = { side: -1 | 1; since: number } | null;

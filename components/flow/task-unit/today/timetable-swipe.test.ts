@@ -11,8 +11,8 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import {
-  edgeDaySide, edgeHold, swipeAxis, swipeDayStep, swipeFollowPx, timetableDay, ttDayShort,
-  TT_DAY_EDGE_PX, TT_DAY_HOLD_MS, TT_SWIPE_FLICK_PX, TT_SWIPE_FLICK_SPEED, TT_SWIPE_LOCK_PX, TT_SWIPE_RATIO, TT_SWIPE_TURN, type TtTimed,
+  edgeDaySide, edgeHold, pressMove, swipeAxis, swipeDayStep, swipeFollowPx, timetableDay, ttDayShort,
+  TT_DAY_EDGE_PUSH_PX, TT_DAY_EDGE_PX, TT_DAY_HOLD_MS, TT_SWIPE_FLICK_PX, TT_SWIPE_FLICK_SPEED, TT_SWIPE_LOCK_PX, TT_SWIPE_RATIO, TT_SWIPE_TURN, type TtTimed,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import { ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { parseTimeMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -58,13 +58,23 @@ test('날 넘기기 numbers: the direction locks after 10px only when sideways i
   assert.equal(swipeFollowPx(-300), -48);
 });
 
-test('끌던 블록을 옆 날로: 0.6 s at the left or right edge (32px) turns a day, a day more for each further 0.6 s; leaving the edge starts over', () => {
-  assert.deepEqual([TT_DAY_EDGE_PX, TT_DAY_HOLD_MS], [32, 600]);
-  assert.equal(edgeDaySide(31, 0, 390), -1);
-  assert.equal(edgeDaySide(32, 0, 390), 0);
-  assert.equal(edgeDaySide(200, 0, 390), 0);
-  assert.equal(edgeDaySide(358, 0, 390), 0);
-  assert.equal(edgeDaySide(359, 0, 390), 1);
+test('끌던 블록을 옆 날로: 0.6 s at the left or right edge (44px, gone 12px toward it) turns a day, a day more for each further 0.6 s; leaving the edge starts over', () => {
+  assert.deepEqual([TT_DAY_EDGE_PX, TT_DAY_EDGE_PUSH_PX, TT_DAY_HOLD_MS], [44, 12, 600]);
+  // Picked up in the middle (x 200) of a 390px timetable.
+  assert.equal(edgeDaySide(43, 0, 390, 200), -1);
+  assert.equal(edgeDaySide(44, 0, 390, 200), 0);
+  assert.equal(edgeDaySide(200, 0, 390, 200), 0);
+  assert.equal(edgeDaySide(346, 0, 390, 200), 0);
+  assert.equal(edgeDaySide(347, 0, 390, 200), 1);
+  // 12/11: picked up near an edge and moved up or down, it stays on its day; pushed 12px further toward that edge, it goes.
+  assert.equal(edgeDaySide(372, 0, 390, 365), 0);
+  assert.equal(edgeDaySide(376, 0, 390, 365), 0);
+  assert.equal(edgeDaySide(377, 0, 390, 365), 1);
+  assert.equal(edgeDaySide(50, 0, 390, 60), 0, 'outside the edge');
+  assert.equal(edgeDaySide(30, 0, 390, 365), -1, 'carried over to the other edge: back the other way');
+  // The timetable's own box, not the screen's (it may not start at 0).
+  assert.equal(edgeDaySide(20, 10, 400, 200), -1);
+  assert.equal(edgeDaySide(380, 10, 400, 200), 1);
   let h = edgeHold(null, 1, 1000);
   assert.deepEqual(h, { hold: { side: 1, since: 1000 }, step: 0 }, 'the hold starts');
   h = edgeHold(h.hold, 1, 1599);
@@ -236,8 +246,9 @@ test('하위 할 일 with its own day and time: moves by its own day (따로 정
 test('the view: 빈 칸 손짓 = 날 보기 (outside blocks, sideways only, pan-y), 들어 올린 블록 = 옮기기 (edge hold, the same element across days, the reused saves)', () => {
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
-  // The swipe starts only on the empty grid; a block press is its own gesture.
-  assert.match(src, /function startSwipe\(e: ReactPointerEvent<HTMLDivElement>\) \{[\s\S]*?closest\('\[data-v4-tt-block\]'\)\) return;/);
+  // The swipe starts on the grid, 12/11 on a block too (its press goes first); not on a block being resized or lifted.
+  assert.match(src, /function startSwipe\(e: ReactPointerEvent<HTMLDivElement>\) \{[\s\S]*?if \(resizeRef\.current \|\| pressRef\.current\?\.lifted\) return;/);
+  assert.ok(!src.includes("closest('[data-v4-tt-block]')) return;"), 'a block no longer keeps the swipe out');
   assert.ok(src.includes('onPointerDown={startSwipe}'), 'on the scrolling body');
   assert.ok(src.includes('swipeAxis(dx, dy)') && src.includes('swipeDayStep('), 'the shared numbers');
   assert.ok(src.includes('suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;'), 'a swipe is not a tap on the slot under it');
@@ -245,7 +256,7 @@ test('the view: 빈 칸 손짓 = 날 보기 (outside blocks, sideways only, pan-
   assert.match(css, /\.body \{[^}]*touch-action: pan-y; touch-action: pan-y pinch-zoom;/);
   // The lifted block: the edge hold turns the day only for a block that may go there; the scroll stays under the finger.
   assert.ok(src.includes('edgeHold(p.hold, side, now)'));
-  assert.ok(src.includes('const side = p.dayMove ? edgeDaySide(p.lastX, r.left, r.right) : 0;'));
+  assert.ok(src.includes('const side = p.dayMove ? edgeDaySide(p.lastX, r.left, r.right, p.x) : 0;'));
   // A day turned under a lifted block keeps the time under the finger: 00:00 of the grid goes back to where it was on screen
   // (browser check 12/8: today's rows above the timetable are 58px taller, so 15:00 came out 15:45 without this).
   assert.ok(src.includes('p.anchor = grid ? grid.getBoundingClientRect().top + minuteY(0, live.current.startHour) : NaN;'));
@@ -256,4 +267,52 @@ test('the view: 빈 칸 손짓 = 날 보기 (outside blocks, sideways only, pan-
   assert.match(src, /if \(p\.day === p\.origin\) \{\s*if \(p\.at === p\.from\) \{ end\(\); return; \}/);
   assert.ok(src.includes("p.dayMove === 'once'") && src.includes('ttMoveDay(st, p.subject, p.dayMove, p.origin, p.day, p.at, t)'));
   assert.ok(src.includes('detachOnce(p.subject, p.day, p.at)'));
+});
+
+// 12/11 사용자 폰 확인: "블록 위에서 밀면 안움직임, 블록 밖에선 움직임. 아직 모바일에선 블록은 같은 날에서만 이동하네?"
+test('12/11 블록 위 가로 밀기: before the long press a finger that goes sideways on a block turns the day like the empty grid; a tap still opens it, a still 0.45 s still lifts it', () => {
+  // The numbers: the press is off at 8px (no lift, no tap) before the swipe decides at 10px, so a sideways finger on a block
+  // is the swipe; a finger that barely moved is still the press; a lifted block's finger is the block's, never a swipe.
+  assert.equal(pressMove(false, 5, 1), 'wait');
+  assert.equal(swipeAxis(5, 1), null, 'a tap is no swipe');
+  assert.equal(pressMove(false, 9, 0), 'cancel', 'moved: no lift');
+  assert.equal(swipeAxis(12, 3), 'x', 'and it is the day’s swipe');
+  assert.equal(swipeDayStep(-120, 0.2, 390), 1, 'a fifth of the width: the next day, as on the empty grid');
+  assert.equal(swipeAxis(3, 12), 'y', 'up or down: the page scrolls, the day stays');
+  assert.equal(pressMove(true, 80, 0), 'drag', 'lifted: the block follows');
+
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const move = src.slice(src.indexOf('    const move = (e: PointerEvent) => {'), src.indexOf('    // Once lifted or resizing'));
+  // The press is looked at before the swipe: moved before the lift, it ends (its long-press timer with it) and the swipe goes on.
+  assert.ok(move.indexOf("if (p && pressMove(p.lifted, e.clientX - p.x, e.clientY - p.y) === 'cancel') end();") >= 0);
+  assert.ok(move.indexOf("=== 'cancel') end();") < move.indexOf('if (swipeMove(e)) return;'), 'the press first, then the swipe');
+  assert.match(move, /if \(swipeMove\(e\)\) return;\s*if \(!p\?\.lifted\) return;/);
+  // Lifted: the swipe is over (a lifted block's sideways finger heads for the edge, it does not turn the day by itself).
+  assert.match(src, /lifted: p => \{\s*p\.lifted = true;[^}]*?swipeRef\.current = null;/);
+  // A finger that did not go sideways leaves the up to the press: a tap on a block opens it, a lifted block is let go.
+  assert.match(src, /swipeRef\.current = null;\s*\/\/[^\n]*\n\s*if \(sw\.axis !== 'x'\) return false;/);
+  // A sideways swipe is not a tap on the block it started on.
+  assert.ok(src.includes("onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}"));
+});
+
+test('12/11 들고 옆 날로: a faint ‹ › at both edges while a block that may change days is lifted, it leans the finger’s way, and a lost finger puts the view back on its own day', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8').replace(/\r\n/g, '\n');
+  const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8').replace(/\r\n/g, '\n');
+  // The marks: only for a block that may go to another day, gone while the finger is at an edge (the filling mark shows then).
+  assert.ok(src.includes("setLift({ key: p.key, at: p.from, origin: p.origin, item: p.item, turns: !!p.dayMove });"));
+  assert.ok(src.includes('{lift?.turns && edge === 0 && ([-1, 1] as const).map(side =>'));
+  assert.ok(src.includes("data-v4-tt-edge-idle={side < 0 ? 'prev' : 'next'}"));
+  assert.match(css, /\.edgeIdle \{[^}]*pointer-events: none;/);
+  // The edge's filling mark is as wide as the place that counts (44px).
+  assert.match(css, /\.edgeHint \{[^}]*width: 44px;/);
+  // The lean: at most 48px (swipeFollowPx), set on the block's own node, gone when it is let go.
+  assert.deepEqual([swipeFollowPx(200), swipeFollowPx(-60)], [48, -21]);
+  assert.ok(src.includes("if (p.dayMove) liftedEl(p.key)?.style.setProperty('--tt-dx', swipeFollowPx(e.clientX - p.x) + 'px');"));
+  assert.ok(src.includes("if (p.lifted) liftedEl(p.key)?.style.removeProperty('--tt-dx');"));
+  assert.match(css, /\.lifted \{[^}]*transform: translateX\(var\(--tt-dx, 0px\)\) scale\(1\.03\);/);
+  // The system takes the finger (pointercancel, blur) over another day: nothing was saved, the view goes back to the block's day.
+  assert.match(src, /const lost = \(\) => \{\s*const p = pressRef\.current;\s*if \(p\?\.lifted && p\.day !== p\.origin\) live\.current\.setDay\(p\.origin\);\s*cancel\(\);/);
+  assert.ok(src.includes("window.addEventListener('pointercancel', lost);") && src.includes("window.addEventListener('blur', lost);"));
+  // Let go on another day: the block sheet's own saves (one 되돌리기 each); a repeat round by 이번만 (tests above run them).
+  assert.ok(src.includes("p.dayMove === 'once' && p.subject.kind === 'repeat' ? detachOnce(p.subject, p.day, p.at)"));
 });

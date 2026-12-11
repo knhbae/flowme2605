@@ -85,13 +85,16 @@
 .done .tm { color: var(--v4-ink2); }
 .dck { position: absolute; right: 6px; top: 4px; font-size: min(.75rem, 18px); line-height: min(.875rem, 21px); font-weight: 700; color: var(--v4-flow); }
 .pressing { transform: scale(.98); transition: transform .4s ease; }
-.lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }
+.lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: translateX(var(--tt-dx, 0px)) scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }
 .lifted::after { content: attr(data-time); position: absolute; right: 8px; top: 7px; padding: 1px 6px; border-radius: 8px; background: var(--v4-acc);
   color: var(--v4-onacc); font-size: min(.75rem, 18px); font-weight: 700; font-variant-numeric: tabular-nums; }
 /* 12/8 끌던 블록을 옆 날로: the edge a lifted block's finger holds — the day it goes to, filling up over the 0.6 s hold. */
 .edgeHint { position: absolute; z-index: 7; width: 44px; display: flex; align-items: center; justify-content: center; overflow: hidden; pointer-events: none; }
 .edgePrev { left: 0; background: linear-gradient(to right, var(--v4-accbg), transparent); }
 .edgeNext { right: 0; background: linear-gradient(to left, var(--v4-accbg), transparent); }
+/* 12/11: while a block that may change days is lifted, a faint mark at each edge says where to hold it. */
+.edgeIdle { position: absolute; z-index: 7; width: 16px; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  opacity: .7; font-size: .875rem; font-weight: 700; color: var(--v4-accd); }
 .edgeHint::before { content: ""; position: absolute; inset: 0; background: var(--v4-acc); opacity: .14; transform-origin: bottom; animation: ttEdgeFill .6s linear both; }
 .edgeHint > span { position: relative; font-size: min(.6875rem, 16.5px); line-height: min(.9375rem, 22.5px); font-weight: 700; color: var(--v4-accd); text-align: center; word-break: keep-all;
   font-variant-numeric: tabular-nums; }

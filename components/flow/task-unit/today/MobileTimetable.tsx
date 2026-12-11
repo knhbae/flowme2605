@@ -114,6 +114,8 @@ function settleGrid(grid: HTMLElement | null, slide: boolean) {
   grid.style.transform = '';
   if (slide && from && !reducedMotion()) grid.animate?.([{ transform: from }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
 }
+/** The lifted block's element (the same node on every day it is carried to). */
+const liftedEl = (key: string) => document.querySelector<HTMLElement>(`[data-v4-tt-block="${CSS.escape(key)}"]`);
 /** The day a swipe turned to slides in from the side the finger came from (+1: the next day, from the right). */
 function slideIn(grid: HTMLElement | null, from: -1 | 1) {
   if (!grid || reducedMotion()) return;
@@ -147,7 +149,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const [wFind, setWFind] = useState<string | null>(null);
   const [pressKey, setPressKey] = useState<string | null>(null);
   /** The lifted block: its start under the finger, the day it was lifted on and the block as drawn there. */
-  const [lift, setLift] = useState<{ key: string; at: number; origin: string; item: TtPlaced } | null>(null);
+  const [lift, setLift] = useState<{ key: string; at: number; origin: string; item: TtPlaced; turns: boolean } | null>(null);
   /** 12/8: the lifted block's finger at the left (-1) or right (1) edge, where holding turns the day. */
   const [edge, setEdge] = useState<-1 | 0 | 1>(0);
   const [resizing, setResizing] = useState<{ key: string; minutes: number } | null>(null);
@@ -291,7 +293,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             p.lastY, grid.getBoundingClientRect().top, p.grab, blockDurationMinutes(p.info), live.current.startHour, TT_HOUR_PX, BLOCK_SNAP_MINUTES,
           )
         : dragStartMinutes(p.lastY, grid.getBoundingClientRect().top, p.grab, p.info, live.current.startHour);
-      if (at !== p.at) { p.at = at; setLift({ key: p.key, at, origin: p.origin, item: p.item }); }
+      if (at !== p.at) { p.at = at; setLift({ key: p.key, at, origin: p.origin, item: p.item, turns: !!p.dayMove }); }
     };
     const loop = () => {
       const p = pressRef.current, body = bodyRef.current;
@@ -299,7 +301,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       const r = body.getBoundingClientRect(), step = edgeScrollStep(p.lastY, r.top, r.bottom);
       if (step) body.scrollTop += step;
       // 12/8: held at the left or right edge, a block that may change days goes to the day before or after, one more each 0.6 s.
-      const side = p.dayMove ? edgeDaySide(p.lastX, r.left, r.right) : 0;
+      const side = p.dayMove ? edgeDaySide(p.lastX, r.left, r.right, p.x) : 0;
       const now = performance.now();
       const hold = edgeHold(p.hold, side, now);
       p.hold = hold.hold;
@@ -316,7 +318,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     };
     const end = (keepLift = false) => {
       const p = pressRef.current;
-      if (p) clearTimeout(p.timer);
+      if (p) { clearTimeout(p.timer); if (p.lifted) liftedEl(p.key)?.style.removeProperty('--tt-dx'); }
       pressRef.current = null;
       cancelAnimationFrame(frame); frame = 0;
       setPressKey(null);
@@ -344,7 +346,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       const sw = swipeRef.current;
       if (!sw || e.pointerId !== sw.id) return false;
       swipeRef.current = null;
-      if (sw.axis !== 'x') return true;
+      // Not sideways (a tap, or still): the press under it, if any, has its own up.
+      if (sw.axis !== 'x') return false;
       // A swipe is not a tap on the slot it started on.
       suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;
       const speed = (e.clientX - sw.sx) / Math.max(1, e.timeStamp - sw.st);
@@ -359,8 +362,10 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       end,
       lifted: p => {
         p.lifted = true;
+        // Lifted: the finger moves the block from here on, never the day's swipe.
+        swipeRef.current = null;
         setPressKey(null);
-        setLift({ key: p.key, at: p.from, origin: p.origin, item: p.item });
+        setLift({ key: p.key, at: p.from, origin: p.origin, item: p.item, turns: !!p.dayMove });
         try { navigator.vibrate?.(LIFT_VIBRATE_MS); } catch { /* no vibration here */ }
         window.getSelection()?.removeAllRanges();
         if (!frame) frame = requestAnimationFrame(loop);
@@ -381,12 +386,16 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         }
         return;
       }
-      if (swipeMove(e)) return;
+      // 12/11: a finger on a block that moves before the long press is no press any more (no lift, no tap); if it goes
+      // sideways it is the day's swipe, the same as on the empty grid (it started with the press, startSwipe).
       const p = pressRef.current;
-      if (!p) return;
-      const step = pressMove(p.lifted, e.clientX - p.x, e.clientY - p.y);
-      if (step === 'cancel') end();
-      else if (step === 'drag') { p.lastY = e.clientY; p.lastX = e.clientX; place(); }
+      if (p && pressMove(p.lifted, e.clientX - p.x, e.clientY - p.y) === 'cancel') end();
+      if (swipeMove(e)) return;
+      if (!p?.lifted) return;
+      p.lastY = e.clientY; p.lastX = e.clientX;
+      // The block leans the finger's way a little (at most 48px), so going sideways to an edge shows.
+      if (p.dayMove) liftedEl(p.key)?.style.setProperty('--tt-dx', swipeFollowPx(e.clientX - p.x) + 'px');
+      place();
     };
     // Once lifted or resizing, the finger moves the block, not the page; a sideways swipe is the timetable's too.
     const touchMove = (e: TouchEvent) => {
@@ -424,6 +433,13 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         : Promise.resolve(false);
       void saved.then(ok => { if (!ok) live.current.setDay(p.origin); }).finally(() => setLift(null));
     };
+    // The system took the finger (pointercancel, blur) while a lifted block was over another day: nothing moved, so the view
+    // goes back to the block's own day.
+    const lost = () => {
+      const p = pressRef.current;
+      if (p?.lifted && p.day !== p.origin) live.current.setDay(p.origin);
+      cancel();
+    };
     const cancel = () => {
       resizeRef.current = null; setResizing(null);
       if (swipeRef.current) { swipeRef.current = null; settleGrid(gridRef.current, true); }
@@ -431,15 +447,15 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', cancel);
-    window.addEventListener('blur', cancel);
+    window.addEventListener('pointercancel', lost);
+    window.addEventListener('blur', lost);
     document.addEventListener('touchmove', touchMove, { passive: false });
     return () => {
       cancel();
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      window.removeEventListener('pointercancel', cancel);
-      window.removeEventListener('blur', cancel);
+      window.removeEventListener('pointercancel', lost);
+      window.removeEventListener('blur', lost);
       document.removeEventListener('touchmove', touchMove);
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -469,15 +485,15 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     setPressKey(item.key);
   }
 
-  /** 12/8 날 넘기기: a finger down on the empty grid may become a sideways swipe to the next or previous day — never on a block. */
+  /** 12/8 날 넘기기: a finger down on the grid may become a sideways swipe to the next or previous day — 12/11 on a block too
+   *  (its press goes first, pressBlock; moved before the long press it is no press, move()). Not on a block being resized. */
   function startSwipe(e: ReactPointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) {
       // A second finger (a pinch) ends the swipe.
       if (swipeRef.current) { swipeRef.current = null; settleGrid(gridRef.current, true); }
       return;
     }
-    if ((e.target as Element | null)?.closest('[data-v4-tt-block]')) return;
-    if (pressRef.current || resizeRef.current) return;
+    if (resizeRef.current || pressRef.current?.lifted) return;
     swipeRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null, cx: e.clientX, t: e.timeStamp, sx: e.clientX, st: e.timeStamp };
   }
 
@@ -1043,6 +1059,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       </div>
     </div>
     {/* 12/8 끌던 블록을 옆 날로: at the edge, the day it goes to while held (the fill runs the 0.6 s); on another day, '12/9 (수)로'. */}
+    {/* 12/11: a lifted block that may change days shows a faint ‹ › at both edges, where holding turns the day. */}
+    {lift?.turns && edge === 0 && ([-1, 1] as const).map(side => <div key={'idle' + side} className={s.edgeIdle + ' ' + (side < 0 ? s.edgePrev : s.edgeNext)}
+      aria-hidden="true" data-v4-tt-edge-idle={side < 0 ? 'prev' : 'next'} style={{ top: bodyTop, bottom: barCut }}>{side < 0 ? '‹' : '›'}</div>)}
     {lift && edge !== 0 && <div key={'edge' + day} className={s.edgeHint + ' ' + (edge < 0 ? s.edgePrev : s.edgeNext)} aria-hidden="true"
       data-v4-tt-edge={edge < 0 ? 'prev' : 'next'} style={{ top: bodyTop, bottom: barCut }}>
       <span>{edge < 0 ? '‹' : '›'}<br />{ttDayShort(addDays(day, edge))}</span></div>}
