@@ -23,6 +23,8 @@ export const PROMOTE_CONFLICT_NOTICE = '다른 기기에서 이 반복이 바뀌
 /** 메뉴 2차 (MENU-PLAN-v2 결정 2): 반복 자세히 saves each change; these are its words. */
 export const REPEAT_CHANGED_ELSEWHERE = '다른 기기에서 이 반복이 바뀌었어요. 화면을 그쪽 값으로 돌려놓았어요.';
 export const REPEAT_SAVE_FAILED = '바꾼 것을 저장하지 못했어요. 바꾼 내용은 화면에 남아 있어요.';
+/** next22 FIX 1: the server cannot be reached; the change is kept on this device and goes when it can. */
+export const REPEAT_SAVE_WAITING = '아직 서버에 저장하지 못했어요. 바꾼 내용은 이 기기에 보관했고, 연결되면 보내요.';
 /** The 5-second notice after 날짜·시간, 반복 규칙 or 폴더 changed: "<what>. 이번 회차부터 앞으로 모두 바뀌어요." */
 export const REPEAT_FORWARD_NOTICE = (what: string) => what + '. 이번 회차부터 앞으로 모두 바뀌어요.';
 export const PROMOTE_CONFLICT_ACTION = '반복 자세히';

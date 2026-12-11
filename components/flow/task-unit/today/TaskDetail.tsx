@@ -39,6 +39,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { heldRetryable, type TuHeldCommand, type TuSendState } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts, readOwnValues,
@@ -49,7 +50,7 @@ import { intervalSchedule, lastDoneDay, nextOccurrence, occurrencesBetween, peri
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceCheckOp, buildOccurrenceEditOp, buildRepeatSplitOp,
   buildStopSeriesOp, detailApplyNote, isPastRule, isStalePromoteRepeat, PROMOTE_APPLIED_NOTICE,
-  PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE, REPEAT_CHANGED_ELSEWHERE, REPEAT_FORWARD_NOTICE, REPEAT_SAVE_FAILED, watchPromoteSplit,
+  PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE, REPEAT_CHANGED_ELSEWHERE, REPEAT_FORWARD_NOTICE, REPEAT_SAVE_FAILED, REPEAT_SAVE_WAITING, watchPromoteSplit,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import { NO_RECORDS, repeatDeletedNow, repeatDeletedText, repeatEndLine, repeatRecords } from '../../../../lib/flow/task-unit/repeat/stop-day';
@@ -413,9 +414,22 @@ export function TaskDetail(props: TaskDetailProps) {
   // happened — 보내는 중 / 저장 대기 (this device holds it) / 저장됨, or 저장 못 함 with a band (a refused save, or a value the
   // save rules turn down: never silent).
   const [repSaveFail, setRepSaveFail] = useState<{ text: string; retry: boolean } | null>(null);
+  // next22 FIX 1 (Codex QA): the head follows what became of the commands this screen sent. A split goes under the series it
+  // cuts (op.id), so those rows are read too; one the server turned down (held) is 저장 못 함, never 저장됨.
+  const repSentOpsRef = useRef<string[]>([]);
+  const repSentRowsRef = useRef<string[]>([]);
+  const repHeld = (): TuHeldCommand | undefined => {
+    const sent = new Set(repSentOpsRef.current);
+    return sent.size ? store.getHeld().find(h => !h.previousEpoch && h.ops.some(op => sent.has(op.opId))) : undefined;
+  };
   const repSendState = useSyncExternalStore(
     store.subscribeStatus,
-    () => (isRepeat && series ? store.sendState?.([series.id, openedRef.current?.seriesId ?? series.id]) ?? 'sent' : 'sent'),
+    (): TuSendState | 'rejected' => {
+      if (!isRepeat || !series) return 'sent';
+      if (repHeld()) return 'rejected';
+      const ids = [...new Set([series.id, openedRef.current?.seriesId ?? series.id, ...repSentRowsRef.current])];
+      return store.sendState?.(ids) ?? 'sent';
+    },
     () => 'sent' as const,
   );
 
@@ -616,6 +630,8 @@ export function TaskDetail(props: TaskDetailProps) {
   // series that holds the day again, so the next save does not bring the undone change back.
   useEffect(() => {
     if (!isRepeat || !series || savingRepeatPromiseRef.current) return;
+    // next22 FIX 1: the series went away because the server turned the change down — what was typed stays on the screen.
+    if (repHeld()) return;
     const opened = openedRef.current;
     if (!opened || opened.seriesId === series.id) return;
     const was = repeats.find(r => r.id === opened.seriesId);
@@ -1043,6 +1059,19 @@ export function TaskDetail(props: TaskDetailProps) {
     run = (async () => {
       let stagedOpId: string | null = null;
       try {
+        // next22 FIX 1: while a change from this screen is turned down, nothing more is sent over it: 다시 보내기 sends that
+        // command again. One that cannot go again (a series refusal) is left to the save-status sheet, and the next change
+        // starts again from the series this device still holds.
+        const refused = repHeld();
+        if (refused) {
+          if (heldRetryable(refused)) return;
+          const from = store.getRepeats().find(r => r.id === refused.ops[0]?.id && !r.deleted_at);
+          if (!from) return;
+          openedRef.current = { seriesId: from.id, baseSeq: from.seq, awaitingConfirm: from.seq === 0 };
+          repSentOpsRef.current = [];
+          repSentRowsRef.current = [];
+          autoSavedSigRef.current = null;
+        }
         syncConfirmedBase();
         let opened = openedRef.current ?? { seriesId: series.id, baseSeq: series.seq, awaitingConfirm: series.seq === 0 };
         let latest = store.getRepeats().find(r => r.id === opened.seriesId);
@@ -1157,6 +1186,8 @@ export function TaskDetail(props: TaskDetailProps) {
         await commitPromise;
         clearStagedDetailOp(store, op.opId);
         stagedOpId = null;
+        repSentOpsRef.current = [...repSentOpsRef.current, op.opId].slice(-20);
+        repSentRowsRef.current = [...new Set([...repSentRowsRef.current, targetSeries.id])].slice(-20);
         setRepSaveFail(null);
         if (flushStore) flushStoreNow(store);
         const created = store.getRepeats().find(r => r.id === op.newId);
@@ -2155,7 +2186,25 @@ export function TaskDetail(props: TaskDetailProps) {
 
   // 메뉴 2차: no '저장' — the head says the save state, and a refused save gets a band with 다시 보내기.
   const repeatSave = isRepeat && !pastRule && !store.readOnly;
-  const repSaveWord = repSaveFail ? '저장 못 함' : repSendState === 'sending' ? '보내는 중' : repSendState === 'waiting' ? '저장 대기' : '저장됨';
+  // next22 FIX 1: a change the server turned down (held), or one this device keeps because the server cannot be reached,
+  // reads 저장 못 함 with the band; 다시 보내기 sends it again.
+  const repHeldNow = repSendState === 'rejected' ? repHeld() : undefined;
+  const repFail: { text: string; retry: boolean } | null = repSaveFail
+    ?? (repSendState === 'rejected' ? { text: REPEAT_SAVE_FAILED, retry: Boolean(repHeldNow && heldRetryable(repHeldNow)) }
+      : repSendState === 'waiting' ? { text: REPEAT_SAVE_WAITING, retry: true } : null);
+  const repSaveWord = repFail ? '저장 못 함' : repSendState === 'sending' ? '보내는 중' : repSendState === 'unknown' ? '확인 중' : '저장됨';
+  const retryRepeatSave = async () => {
+    if (repSaveFail) {
+      setRepSaveFail(null);
+      await commitRepeatForward({ closeAfter: false, silentValidation: false, flushStore: false });
+      return;
+    }
+    try {
+      if (repHeldNow) await store.retryHeld(repHeldNow.cmdId);
+      else await store.retrySync();
+    } catch { /* the band stays: the head reads the store again */ }
+    if (repHeldNow) saveRepeatNow();
+  };
   return (
     <section ref={page} className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}
       data-v4-detail-kind={detailKind}>
@@ -2163,15 +2212,15 @@ export function TaskDetail(props: TaskDetailProps) {
         <header className={v4.dhead}>
           {back}
           {repeatSave && (
-            <span className={dd.saveState + (repSaveFail ? ' ' + dd.saveBad : '')} data-v4-repeat-save-state={repSaveFail ? 'failed' : repSendState} role="status">{repSaveWord}</span>
+            <span className={dd.saveState + (repFail ? ' ' + dd.saveBad : '')} data-v4-repeat-save-state={repFail ? 'failed' : repSendState} role="status">{repSaveWord}</span>
           )}
         </header>
       )}
-      {repeatSave && repSaveFail && (
+      {repeatSave && repFail && (
         <div className={dd.saveFail} role="alert" data-v4-repeat-save-fail="">
-          <span>{repSaveFail.text}</span>
-          {repSaveFail.retry && <button type="button" data-v4-repeat-save-retry="" disabled={repeatDisabled}
-            onClick={() => { setRepSaveFail(null); void commitRepeatForward({ closeAfter: false, silentValidation: false, flushStore: false }); }}>다시 보내기</button>}
+          <span>{repFail.text}</span>
+          {repFail.retry && <button type="button" data-v4-repeat-save-retry="" disabled={repeatDisabled}
+            onClick={() => void retryRepeatSave()}>다시 보내기</button>}
         </div>
       )}
       {props.kind === 'repeat' ? props.topSlot : null}
