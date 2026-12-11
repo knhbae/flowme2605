@@ -17,13 +17,15 @@ import {
   readTodayBaseline,
   rewardStorage,
   writeTodayBaseline,
+  type TodayTraceItem,
   type TodayTraceSummary,
 } from '../../../../lib/flow/task-unit/compute/reward';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/engine';
 import { D4Sheet } from '../today/D4Parts';
-import { openSaveStatus } from '../today/preview-context';
+import { openRepeatDetail, openSaveStatus } from '../today/preview-context';
 import rw from './Reward.module.css';
 
 /** Dispatched when the user adjusts '오늘의 최소선' in Settings so TodayTraceBar updates at once. */
@@ -38,17 +40,41 @@ const NO_PENDING: readonly PendingDoneItem[] = [];
 const DOT_STEP_PCT = 14;
 const MAX_DOTS = 7;
 
-/** '오늘 끝낸 것' 시트 (next14c 2차 A: 확정 목록 + '저장하는 중' 구역 + 400 보관 메모 보기). */
+/** The row's own 자세히: a task's 자세히 (task id), or 반복 자세히 on the occurrence's day (repeat id|day). */
+export function traceItemTarget(item: TodayTraceItem): string {
+  return item.kind === 'task' ? 'task:' + item.id : 'repeat:' + item.id + '|' + item.day;
+}
+
+/** Opens a done row's 자세히: the task's 자세히 through openTask, or 반복 자세히 (window event) on the occurrence's day for
+ *  the series active that day (after a split, as TodayDoneFold does). */
+export function openTraceItem(
+  item: TodayTraceItem,
+  { openTask, store, repeats }: { openTask: (id: string) => void; store?: TuStore; repeats: readonly TuRepeat[] },
+) {
+  if (item.kind === 'task') {
+    openTask(item.id);
+    return;
+  }
+  const all = store ? store.getRepeats() : repeats;
+  const repeat = all.find(r => r.id === item.id);
+  const series = repeat && store ? activeSeriesFor(repeat, all, store.getOccurrences(), item.day) : repeat;
+  openRepeatDetail({ repeatId: series?.id ?? item.id, day: item.day });
+}
+
+/** '오늘 끝낸 것' 시트 (next14c 2차 A: 확정 목록 + '저장하는 중' 구역 + 400 보관 메모 보기).
+ *  12/11: a done row opens that item's 자세히 (openItem; the sheet closes first). Without openItem rows stay plain. */
 export function TodayDoneSheet({
   trace,
   pendingItems = NO_PENDING,
   hasHeldNote = false,
   close,
+  openItem,
 }: {
   trace: TodayTraceSummary;
   pendingItems?: readonly PendingDoneItem[];
   hasHeldNote?: boolean;
   close: () => void;
+  openItem?: (item: TodayTraceItem) => void;
 }) {
   const title = trace.count > 0 ? `오늘 ${trace.count}개 끝냈어요` : '오늘 끝낸 것';
   return (
@@ -65,15 +91,43 @@ export function TodayDoneSheet({
           </p>
         ) : (
           <ul className={rw.sheetList} data-reward-sheet-list="">
-            {trace.items.map(item => (
-              <li key={item.key} className={rw.sheetItem} data-reward-sheet-item={item.key}>
-                <span className={rw.sheetLeft}>
-                  <span className={rw.sheetDot} aria-hidden="true" />
-                  <span className={rw.sheetTitle}>{item.title}</span>
-                </span>
-                {item.rightLabel && <span className={rw.sheetRight}>{item.rightLabel}</span>}
-              </li>
-            ))}
+            {trace.items.map(item => {
+              const body = (
+                <>
+                  <span className={rw.sheetLeft}>
+                    <span className={rw.sheetDot} aria-hidden="true" />
+                    <span className={rw.sheetTitle}>{item.title}</span>
+                  </span>
+                  {item.rightLabel && <span className={rw.sheetRight}>{item.rightLabel}</span>}
+                </>
+              );
+              return (
+                <li key={item.key} className={rw.sheetItem}>
+                  {openItem ? (
+                    <button
+                      type="button"
+                      className={rw.sheetRow + ' ' + rw.sheetBtn}
+                      data-reward-sheet-item={item.key}
+                      data-reward-sheet-open={traceItemTarget(item)}
+                      aria-label={`“${item.title}” 자세히 보기`}
+                      onClick={() => {
+                        close();
+                        openItem(item);
+                      }}
+                    >
+                      {body}
+                      <span className={rw.sheetChev} aria-hidden="true">
+                        ›
+                      </span>
+                    </button>
+                  ) : (
+                    <div className={rw.sheetRow} data-reward-sheet-item={item.key}>
+                      {body}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
         {pendingItems.length > 0 && (
@@ -133,6 +187,7 @@ export function TodayTraceBar({
   wide = false,
   hour,
   baseline: baselineOverride,
+  openTask,
 }: {
   store?: TuStore;
   owner: string;
@@ -147,6 +202,8 @@ export function TodayTraceBar({
   hour?: number;
   /** Optional baseline override (1..5) for deterministic tests. */
   baseline?: number;
+  /** 12/11: the 오늘 screen's task 자세히 (TaskActions.openDetail). Given: done rows in the sheet open their 자세히. */
+  openTask?: (id: string) => void;
 }) {
   const [storedBaseline, setStoredBaseline] = useState(() => readTodayBaseline(rewardStorage(), owner));
   const [liveHour, setLiveHour] = useState(() => hour ?? kstHourOf());
@@ -222,6 +279,13 @@ export function TodayTraceBar({
     [partitioned.confirmedTasks, repeats, partitioned.confirmedOccurrences, timeBlocks, today, effectiveBaseline, hour, liveHour, paused],
   );
 
+  // A done row opens the same 자세히 the 오늘 screen opens for it: a task's 자세히, or 반복 자세히 on that occurrence's day
+  // (the active series after a split, as TodayDoneFold does). From there 남은 일로 / 체크 해제 is already offered.
+  const openItem = useMemo(
+    () => (openTask ? (item: TodayTraceItem) => openTraceItem(item, { openTask, store, repeats }) : undefined),
+    [openTask, store, repeats],
+  );
+
   const dotCount = Math.max(0, Math.min(trace.count, MAX_DOTS));
   const fillPct = dotCount * DOT_STEP_PCT;
   const ariaLabel = trace.count > 0 ? `오늘의 궤적 · 오늘 ${trace.count}개 끝냈어요` : '오늘의 궤적 · 오늘 끝낸 것';
@@ -266,6 +330,7 @@ export function TodayTraceBar({
           pendingItems={partitioned.pendingItems}
           hasHeldNote={partitioned.hasHeldNote}
           close={() => setOpen(false)}
+          openItem={openItem}
         />
       )}
     </div>

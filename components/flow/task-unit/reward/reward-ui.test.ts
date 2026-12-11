@@ -219,6 +219,77 @@ test('TodayDoneSheet SSR: 완료 목록·저장하는 중 구역·400 보관 메
   assert.doesNotMatch(html, /오늘 마감/, '오늘 마감 버튼은 이번 v1에 넣지 않는다');
 });
 
+test('12/11 TodayDoneSheet: 끝낸 줄은 자세히를 여는 버튼(›, 대상 id), 저장하는 중 줄은 버튼이 아니다', () => {
+  const { openTraceItem, traceItemTarget } = req('./TodayTrace') as typeof import('./TodayTrace');
+  const { OPEN_REPEAT_DETAIL_EVENT } = req('../today/preview-context') as typeof import('../today/preview-context');
+  const rep = (id: string, over: Partial<TuRepeat> = {}): TuRepeat => ({
+    id, folder_id: null, title: '말해보카', rule: { freq: 'daily' }, time: '07:30', goal: null, memo: null, checklist: [],
+    start_date: '2026-10-01', ends: { kind: 'none' }, stopped_on: null, prev_repeat_id: null, notify_off: false, origin: null,
+    groups: {}, ext: {}, delete_batch: null, seq: 1, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-12-05T00:00:00Z',
+    deleted_at: null, ...over,
+  });
+  // A series split today: the old repeat keeps today's done row, 반복 자세히 opens the series active today.
+  const oldRep = rep('r-old', { stopped_on: TODAY });
+  const newRep = rep('r-new', { prev_repeat_id: 'r-old', start_date: TODAY });
+  const occ: TuOccurrence = {
+    repeat_id: 'r-old', day: TODAY, status: 'done', percent: 100, done_on: TODAY, time: null, title_snapshot: '',
+    done_item_ids: [], detached_task_id: null, memo: null, ext: {}, at_ms: Date.parse(TODAY + 'T01:00:00Z'),
+    device_id: 'dev-1', seq: 1, created_at: TODAY + 'T01:00:00Z', updated_at: TODAY + 'T01:00:00Z', deleted_at: null,
+  };
+  const trace = computeTodayTrace({
+    tasks: [task('t-milk', { title: '우유 사와', do_time: null, own_values: null })],
+    repeats: [oldRep, newRep],
+    occurrences: [occ],
+    today: TODAY,
+    baseline: 3,
+    hour: 15,
+  });
+  const taskItem = trace.items.find(i => i.kind === 'task')!;
+  const repItem = trace.items.find(i => i.kind === 'repeat')!;
+  assert.equal(traceItemTarget(taskItem), 'task:t-milk');
+  assert.equal(traceItemTarget(repItem), 'repeat:r-old|' + TODAY);
+
+  const pending = [{ key: 'task:p1', kind: 'task' as const, id: 'p1', title: '저녁 장보기', phase: 'waiting' as const, statusText: '연결되면 저장돼요' }];
+  const html = renderToStaticMarkup(
+    React.createElement(TodayDoneSheet, { trace, pendingItems: pending, close: () => {}, openItem: () => {} }),
+  );
+  for (const item of trace.items) {
+    const btn = html.match(new RegExp(`<button[^>]*data-reward-sheet-item="${item.key.replace(/[|]/g, '\\|')}"[^>]*>`))?.[0];
+    assert.ok(btn, `${item.title}: 줄이 버튼이다`);
+    assert.match(btn, /type="button"/);
+    assert.match(btn, new RegExp(`data-reward-sheet-open="${traceItemTarget(item).replace(/[|]/g, '\\|')}"`));
+    assert.match(btn, new RegExp(`aria-label="“${item.title}” 자세히 보기"`));
+  }
+  assert.equal((html.match(/<button[^>]*data-reward-sheet-item=/g) ?? []).length, 2);
+  assert.equal((html.match(/›/g) ?? []).length, 2, '줄마다 › 하나');
+  assert.match(html, /<li[^>]*data-reward-pending-item="task:p1"/, '저장하는 중 줄은 그대로');
+  assert.doesNotMatch(html, /<button[^>]*data-reward-pending-item/, '저장하는 중 줄은 누를 수 없다');
+
+  // openItem 없이 그리면 버튼 없이 예전처럼 (죽은 버튼 없음)
+  const plain = renderToStaticMarkup(React.createElement(TodayDoneSheet, { trace, close: () => {} }));
+  assert.doesNotMatch(plain, /data-reward-sheet-open/);
+  assert.match(plain, /<div[^>]*data-reward-sheet-item="task:t-milk"/);
+
+  // 누르면: 할 일은 openTask(id), 반복은 그날 쓰는 시리즈의 반복 자세히 이벤트
+  const opened: string[] = [];
+  const g = globalThis as { window?: unknown };
+  const hadWindow = 'window' in g, oldWindow = g.window;
+  const target = new EventTarget();
+  const repeatOpened: unknown[] = [];
+  target.addEventListener(OPEN_REPEAT_DETAIL_EVENT, e => repeatOpened.push((e as CustomEvent).detail));
+  const fakeStore = { getRepeats: () => [oldRep, newRep], getOccurrences: () => [occ] } as unknown as TuStore;
+  try {
+    g.window = target;
+    openTraceItem(taskItem, { openTask: id => opened.push(id), store: fakeStore, repeats: [oldRep, newRep] });
+    openTraceItem(repItem, { openTask: id => opened.push(id), store: fakeStore, repeats: [oldRep, newRep] });
+  } finally {
+    if (hadWindow) g.window = oldWindow;
+    else delete g.window;
+  }
+  assert.deepEqual(opened, ['t-milk']);
+  assert.deepEqual(repeatOpened, [{ repeatId: 'r-new', day: TODAY }]);
+});
+
 test('TodayBaselineSetting SSR: 1~5 버튼 렌더링 및 기본값 3 선택', () => {
   const html = renderToStaticMarkup(React.createElement(TodayBaselineSetting, { owner: 'u1' }));
   assert.match(html, /오늘의 최소선/);

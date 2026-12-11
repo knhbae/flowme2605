@@ -260,11 +260,6 @@
 }
 
 .sheetItem {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 10px 0;
   border-bottom: 1px solid var(--v4-line, #dfdfe3);
   font-size: 14px;
   line-height: 1.4;
@@ -272,6 +267,46 @@
 
 .sheetItem:last-child {
   border-bottom: 0;
+}
+
+.sheetRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+}
+
+/* 12/11: a done row opens its 자세히 (row button + trailing ›). */
+.sheetBtn {
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sheetBtn:active {
+  background: var(--v4-tint, #f3f3f5);
+}
+
+.sheetBtn:focus-visible {
+  outline: 2px solid var(--rw-primary);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.sheetChev {
+  flex: none;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--v4-ink3, #666770);
 }
 
 .sheetLeft {

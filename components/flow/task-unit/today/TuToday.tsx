@@ -787,7 +787,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
         {/* 보상 장치 v1 (phone): 오늘 날짜 줄 바로 아래 '오늘의 궤적' 1줄 + 진행 막대 (지난 날·앞날·다른 날 시간표 제외). */}
         {REWARD_V1 && preview && !wide && !dayScreen && !panel && !(v4Past && v4Past<today) && (!ttOn || (ttDay??today)===today) && (
-          <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused}/>
+          <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail}/>
         )}
         {/* D5 (mockup s5a): while a line is lifted, the thumb's place at the bottom takes it to the timetable after 0.5 s. */}
         {dragToGrid && <div className={v4.dwellBand} data-tu-dwell="band" role="status">
@@ -801,7 +801,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn || !!(preview && !wide && dayScreen)}>
           {/* 보상 장치 v1 (PC/태블릿): 오늘 날짜 헤더 바로 아래 '오늘의 궤적' (지난 날·기간 드로어 제외). */}
           {REWARD_V1 && preview && wide && (!panel || panel==='overdue') && !(v4Past && v4Past<today) && (
-            <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} wide/>
+            <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail} wide/>
           )}
           {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>

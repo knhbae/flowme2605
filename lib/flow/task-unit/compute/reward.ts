@@ -93,7 +93,10 @@ export type TodayTraceRingState = 'open' | 'closed' | 'overflow';
 export type TodayTraceItem = {
   key: string;
   kind: 'task' | 'repeat';
+  /** task: the task id; repeat: the occurrence's repeat_id. */
   id: string;
+  /** repeat: the occurrence's day (반복 자세히 opens on it); task: today. */
+  day: string;
   title: string;
   startMin: number | null;
   timeLabel: string | null;
@@ -199,6 +202,7 @@ export function computeTodayTrace(input: {
       key: 'task:' + task.id,
       kind: 'task',
       id: task.id,
+      day: today,
       title: cleanTitle(task.title),
       startMin: earliestStart,
       timeLabel,
@@ -240,6 +244,7 @@ export function computeTodayTrace(input: {
       key: 'rep:' + occKey,
       kind: 'repeat',
       id: occ.repeat_id,
+      day: occ.day,
       title: cleanTitle(occ.title_snapshot || repeat.title),
       startMin,
       timeLabel,
