@@ -23,7 +23,20 @@ const LUNAR_RE = /매년\s*음력\s*(윤\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/;
 const LUNAR_ONCE_RE = /음력\s*(윤\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/;
 const EXPLICIT_RE = new RegExp(`(\\d{4})\\s*년\\s*(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일${WD}`, 'g');
 const FIXED_KO_RE = new RegExp(`(?<!\\d)(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일(?!\\s*(?:마다|에\\s*한))${WD}`, 'g');
-const FIXED_SLASH_RE = new RegExp(`(?<![\\d/])(\\d{1,2})\\/(\\d{1,2})(?![\\d/])(?:일)?${WD}`, 'g');
+/**
+ * What after 'N/M' makes it an amount, not a date (PASTE-RULES R5 '분수와 날짜', 12/11): a unit right after it or one space
+ * after it ('1/4포기', '3/4컵 설탕', '1/4 컵'), or 분기·완료·가격·할인·지점·확률·점·인분·크기. A unit must end its word, so
+ * '3/4 병원', '12/24 장보기', '1/4 모임' stay dates; one-syllable units that are also everyday words ('장 보기', '개 산책')
+ * count only when written right after the number ('1/2개').
+ */
+const FRACTION_NEXT = [
+  '\\s?(?:큰술|작은술|티스푼|스푼|숟가락|꼬집|포기|조각|줄기|봉지|kg|mg|ml|mL|g|L)(?:으로|만큼|정도|을|를|은|는|이|가|에|씩|만|과|와|로|의)?(?![가-힣A-Za-z])',
+  '\\s?(?:컵|줌|톨|캔)(?:씩|정도)?(?![가-힣A-Za-z])',
+  '(?:개|대|모|알|봉|팩|병|장|쪽|T|t)(?:씩|정도)?(?![가-힣A-Za-z])',
+  '\\s?(?:분기|완료|가격|할인|지점|확률|인분|크기)',
+  '\\s?점(?![가-힣])',
+].join('|');
+const FIXED_SLASH_RE = new RegExp(`(?<![\\d/])(\\d{1,2})\\/(\\d{1,2})(?![\\d/])(?!${FRACTION_NEXT})(?:일)?${WD}`, 'g');
 const VAGUE_RE = /(\d{1,2})\s*월\s*(초순|중순|하순|초|말)(?!일)|연초|연말|연중|즈음|무렵|(?<![0-9])쯤|다음\s*달|이번\s*달|다음\s*주|이번\s*주|월말|월초|학기\s*초|개학\s*(?:전|후)|방학\s*(?:전|중|때)|언젠가|조만간|틈틈이/;
 const TIME_RE = /(?<![\d:])(\d{1,2})\s*시(?:\s*(반|(\d{1,2})\s*분))?(?=$|\s|에|까지|부터|쯤|정각|~|-|,|\)|\d)/g;
 const CLOCK_RE = /(?<![\d:])(\d{1,2}):(\d{2})(?!\d)/g;

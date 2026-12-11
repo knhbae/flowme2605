@@ -8,8 +8,12 @@ const LEAD_RE = /^(?:[-–—•*·▪◦‣]\s*|\d{1,3}[.)](?!\d)\s*|\(\d{1,3}\
 const URL_RE = /\bhttps?:\/\/[^\s)\]>]+|\bwww\.[^\s)\]>]+|[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
 /** A line that starts with an arrow or star is a promoted link ('▶ 구매링크 https://…'), never a task with a date. */
 const ARROW_LEAD_RE = /^\s*(?:[▶►▸▷☞👉→➡☆★]|-+>)/u;
-/** Clock at the start: a YouTube chapter ('03:20 …', '1:02:15 …', '(00:00 인트로)'). */
-export const TIMESTAMP_LEAD_RE = /^\s*\(?\s*\d{1,2}:\d{2}(?::\d{2})?\s*\)?(?=\s|$)/;
+/** Clock at the start: a YouTube chapter ('03:20 …', '1:02:15 …', '(00:00 인트로)') or a time of day ('05:30 기상'). */
+export const TIMESTAMP_LEAD_RE = /^\s*\(?\s*(\d{1,2}):(\d{2})(:\d{2})?\s*\)?(?=\s|$)/;
+/** ✅ / ✔️ / ☑️ at the start of a line (after a list mark): a bullet when every line of its list has the same one. */
+const LEAD_MARK_RE = /^\s*(?:[-–—•*·▪◦‣]\s*)?([✅✔☑])️?/u;
+/** '1.1 개요', '2.3. 검토': a section number (only when the lines run 1.1 → 1.2 → 2.1 …, see sectionNumberLines). */
+const SECTION_NO_RE = /^\s*(\d{1,2})\.(\d{1,2})(?!\d)(?!\.\d)\.?(?=\s)/;
 /**
  * 구독·좋아요·광고 lines (§11). Kept narrow on purpose: '좋아요' alone is ordinary Korean ('미리 해 두면 좋아요'), so it only
  * counts next to 구독/알림 or '눌러'.
@@ -66,18 +70,21 @@ export type CleanLine = {
   arrowLead: boolean;
   /** Written with ✔ / [x]. */
   checkmark: boolean;
+  /** The ✅ / ✔ / ☑ the line starts with (variation selector dropped), or null: plan.ts turns a list of the same one into bullets. */
+  leadMark: string | null;
   fixes: string[];
   /** 'N. M' at the start read as a date, not a list number ('12. 31 마감'). */
   numberAsDate: boolean;
 };
 
-const blank = (): CleanLine => ({ text: '', drop: null, note: null, urls: [], arrowLead: false, checkmark: false, fixes: [], numberAsDate: false });
+const blank = (): CleanLine => ({ text: '', drop: null, note: null, urls: [], arrowLead: false, checkmark: false, leadMark: null, fixes: [], numberAsDate: false });
 
 /**
- * One raw line, cleaned. `chapterList`: the pasted text has 2+ lines starting with a clock, so a clock at the start is a
- * video chapter (dropped) and not a time; a single '9:30 병원' line is read as a time.
+ * One raw line, cleaned. `chapterList`: the pasted text is a video chapter list (isChapterList), so a clock at the start is a
+ * chapter (dropped) and not a time; '9:30 병원' or a '05:30 기상 / 05:40 스트레칭' routine is read as times.
+ * `sectionNumber`: the line's '1.1' is a section number (sectionNumberLines), left out like a list number, never a date.
  */
-export function cleanLine(raw: string, { chapterList = false } = {}): CleanLine {
+export function cleanLine(raw: string, { chapterList = false, sectionNumber = false } = {}): CleanLine {
   const out = blank();
   let s = String(raw ?? '').replace(/\t/g, ' ');
   if (!s.trim()) return out;
@@ -90,12 +97,14 @@ export function cleanLine(raw: string, { chapterList = false } = {}): CleanLine 
   out.urls = s.match(URL_RE) ?? [];
   s = s.replace(URL_RE, ' ');
   out.checkmark = /[✔✓✅☑]|\[\s*[xX✓✔]\s*\]/.test(s);
+  out.leadMark = LEAD_MARK_RE.exec(s)?.[1] ?? null;
   const noEmoji = s.replace(EMOJI_RE, ' ').replace(CHECK_RE, ' ');
   if (noEmoji.trim() && /^(?:\s*#[^\s#]+)+\s*$/.test(noEmoji)) return { ...out, drop: 'hashtag' };
   if (!noEmoji.trim() && !out.urls.length) return { ...out, drop: 'emoji' };
   s = noEmoji;
   if (chapterList && TIMESTAMP_LEAD_RE.test(s)) return { ...out, drop: 'timestamp' };
   if (PROMO_RE.test(s)) return { ...out, drop: 'promo' };
+  if (sectionNumber) s = s.replace(SECTION_NO_RE, '');
   let prev;
   do {
     prev = s;
@@ -113,9 +122,41 @@ export function cleanLine(raw: string, { chapterList = false } = {}): CleanLine 
   return out;
 }
 
-/** Whether the pasted text is a chapter list (2+ lines starting with a clock). */
+/**
+ * Whether the pasted text is a video chapter list: 2+ lines start with a clock, and it looks like a video — a chapter at 0:00,
+ * an h:mm:ss or 24+ clock, or a 구독·광고 line (§11). Otherwise the clocks are times of day ('05:30 기상', corpus 17) and every
+ * line is kept as a task with its time (12/11: dropping a whole routine lost its lines).
+ */
 export function isChapterList(lines: readonly string[]): boolean {
-  let n = 0;
-  for (const l of lines) if (TIMESTAMP_LEAD_RE.test(l.replace(EMOJI_RE, ' ').replace(CHECK_RE, ' ')) && ++n >= 2) return true;
-  return false;
+  let n = 0, video = false;
+  for (const l of lines) {
+    const s = l.replace(EMOJI_RE, ' ').replace(CHECK_RE, ' ');
+    const x = TIMESTAMP_LEAD_RE.exec(s);
+    if (x) {
+      n++;
+      if ((+x[1] === 0 && +x[2] === 0) || x[3] || +x[1] >= 24) video = true;
+    }
+    if (PROMO_RE.test(s)) video = true;
+  }
+  return n >= 2 && video;
+}
+
+/**
+ * Lines whose leading 'N.M' is a section number: the lines starting with one run 1.1 → 1.2 → … → 2.1 (each the next
+ * number, or the next major at .1), from 1.1, two or more. Dates written with dots ('12.24 장식', '12.25 파티') do not.
+ */
+export function sectionNumberLines(lines: readonly string[]): Set<number> {
+  const out = new Set<number>();
+  let run: number[] = [], last: [number, number] | null = null;
+  const flush = () => { if (run.length >= 2) run.forEach(i => out.add(i)); run = []; last = null; };
+  lines.forEach((l, i) => {
+    const x = SECTION_NO_RE.exec(l);
+    if (!x) return;
+    const a = +x[1], b = +x[2];
+    const next = last && ((a === last[0] && b === last[1] + 1) || (a === last[0] + 1 && b === 1));
+    if (!next) { flush(); if (a !== 1 || b !== 1) return; }
+    run.push(i); last = [a, b];
+  });
+  flush();
+  return out;
 }
