@@ -72,7 +72,7 @@ const LazyRepeatPauseSheet = lazy(() =>
 );
 import s from '../repeat/RepeatEdit.module.css';
 import {
-  clearStagedDetailOp, createDetailAutosave, DETAIL_AUTOSAVE_MS, releaseInFlightDetailOp,
+  clearStagedDetailOp, createDetailAutosave, DETAIL_AUTOSAVE_MS, readStagedDetailOps, releaseInFlightDetailOp,
   stageDetailOp, subscribePageHideFlush, type DetailAutosave, type DetailAutosaveFlushReason,
 } from './detail-autosave';
 import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
@@ -89,6 +89,7 @@ import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/Record
 import { gatherRecords, windowTarget } from './record/record-window';
 import v4 from './TuTodayV4.module.css';
 import dd from './TaskDetail.module.css';
+import { clearRepeatKeep, findRepeatKeep, markRepeatKeep, writeRepeatKeep, type RepeatKeep } from './repeat-keep';
 import { DIcon, EXTRA_ICON, type DetailIconName } from './detail-icons';
 import { detailChips, duePickerOpen, LINK_IN_MEMO_NOTICE, ongoingSinceText, PHOTO_FILE_NOTICE, type DetailKind } from './detail-layout';
 // 묶음 5 2단계 (20261202100000): 링크 칸 · 이어진 일 · 하위 항목 메모.
@@ -408,6 +409,8 @@ export function TaskDetail(props: TaskDetailProps) {
   // next22 FIX 1 (Codex QA): the commands this screen sent (a split goes under the series it cuts: op.id).
   const repSentOpsRef = useRef<string[]>([]);
   const repSentRowsRef = useRef<string[]>([]);
+  /** next22 FIX 1d: kept values this screen opened with (saved again once it is up). */
+  const restoredKeepRef = useRef<RepeatKeep | null>(null);
   /** Ops of this screen's own commits (not ones it found held when it opened, or a reload replayed). */
   const repOwnOpsRef = useRef<string[]>([]);
   /** The refused change the screen is showing (opened with, or taken after a reload replayed a newer one). */
@@ -445,8 +448,22 @@ export function TaskDetail(props: TaskDetailProps) {
       if (held) {
         for (const h of list) if (!repSentOpsRef.current.includes(h.op.opId)) repSentOpsRef.current = [...repSentOpsRef.current, h.op.opId];
         repShownHeldRef.current = held.op.opId;
-        return { ...held.op.row };
       }
+      // next22 FIX 1d: what the last screen showed and no command carries yet (a reload, a slow phone) comes back first and
+      // is saved again.
+      const lineage = lineageIds(series);
+      const keep = isRepeat && !store.readOnly ? findRepeatKeep(store.owner, store.deviceId, lineage) : undefined;
+      // A command carrying it may already be on this device (the last page queued it, then went before letting it go).
+      const carried = keep && ((keep.opId && (store.localOpState?.(keep.opId) || readStagedDetailOps(store.deviceId, undefined, store.owner)
+        .some(e => e.op.opId === keep.opId))) || repeatDraftMatchesSeries(series, keep.row, effectiveDay, true) || store.getRepeats().some(r =>
+        !r.deleted_at && (lineage.includes(r.id) || (r.prev_repeat_id && lineage.includes(r.prev_repeat_id)))
+        && repeatDraftMatchesSeries(r, keep.row, keep.row.start_date, true)));
+      if (keep && carried) clearRepeatKeep(store.owner, store.deviceId, lineage, keep.at);
+      if (keep && !carried) {
+        restoredKeepRef.current = keep;
+        return { ...keep.row };
+      }
+      if (held) return { ...held.op.row };
       return { ...getDraft(series, true), start_date: effectiveDay, ends: remainingEnd(series, effectiveDay) };
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -656,10 +673,40 @@ export function TaskDetail(props: TaskDetailProps) {
     });
   }
   const repeatAutosave = repeatAutosaveRef.current;
+  /** next22 FIX 1d: the screen's values as a repeat row, as they stand (checked and cleaned only when saved). */
+  const keepRow = (): TuRepeatDraft => {
+    const d = repeatDraftRef.current;
+    const goal = d.repGoalMode === 'pct' ? { target: 100, unit: '%' } : d.repGoalMode === 'goal' ? d.repGoal : null;
+    const own = { ...repExtrasRef.current, ...(repLinksRef.current.length ? { links: repLinksRef.current } : {}) };
+    return {
+      title: d.repTitle, rule: d.rule, ends: d.ends, start_date: d.start, time: d.time || null, folder_id: d.folderId,
+      memo: d.memo || null, notify_off: d.notifyOff, checklist: d.items,
+      ...(goal ? { goal } : {}), ...(Object.keys(own).length ? { own_values: own as TuRepeatDraft['own_values'] } : {}),
+    } as TuRepeatDraft;
+  };
+  const keepIds = (): string[] => {
+    const ids = series ? lineageIds(series) : [];
+    const opened = openedRef.current?.seriesId;
+    return [...new Set(opened ? [...ids, opened] : ids)];
+  };
+  /** next22 FIX 1d: written synchronously, before any save runs; let go once a command carrying it is on this device. */
+  const keepNow = () => {
+    if (!isRepeat || !series || store.readOnly || !store.deviceId) return;
+    try { writeRepeatKeep(store.owner, store.deviceId, { ids: keepIds(), row: keepRow(), at: Date.now() }); } catch { /* best effort */ }
+  };
+  if (isRepeat && series && (repeatAutosave.isDirty() || repeatAutosave.isComposing())) keepNow();
+  useEffect(() => {
+    if (!restoredKeepRef.current) return;
+    restoredKeepRef.current = null;
+    keepNow();
+    repeatAutosave.onInput('keep:' + Date.now(), false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!isRepeat) return;
     const off = subscribePageHideFlush(() => {
+      if (repeatAutosave.isDirty() || repeatAutosave.isComposing() || repeatResaveRef.current || savingRepeatPromiseRef.current) keepNow();
       const flushed = repeatAutosave.flush('hide');
       if (!flushed) flushStoreNow(store);
     });
@@ -684,7 +731,7 @@ export function TaskDetail(props: TaskDetailProps) {
       && !repeatAutosave.isDirty() && !repeatAutosave.isComposing()) {
       repShownHeldRef.current = newest.op.opId;
       const cut = store.getRepeats().find(r => r.id === newest.op.id && !r.deleted_at) ?? series;
-      resetRepeatDraft(cut, newest.op.row);
+      resetRepeatDraft(cut, newest.op.row, newest.op.base);
       for (const h of list) if (!repSentOpsRef.current.includes(h.op.opId)) repSentOpsRef.current = [...repSentOpsRef.current, h.op.opId];
     }
     for (const h of list.slice(0, -1)) void store.discardHeld(h.cmd.cmdId).catch(() => {});
@@ -1083,6 +1130,8 @@ export function TaskDetail(props: TaskDetailProps) {
     }
 
     const snap = repeatDraftRef.current;
+    const readAt = Date.now();
+    const readIds = keepIds();
     const cleanTitle = snap.repTitle.replace(/[\r\n]+/g, ' ').trim();
     if (!cleanTitle) { refuse('제목을 적어 주세요.'); return; }
     if (clipTuText(cleanTitle, TU_TITLE_LIMIT) !== cleanTitle) {
@@ -1129,10 +1178,14 @@ export function TaskDetail(props: TaskDetailProps) {
         const refused = repHeld();
         let replaces: string | null = null;
         if (refused) {
-          const cutId = refused.ops.find(o => o.kind === 'repeat.split')?.id ?? refused.ops[0]?.id;
+          const cutOp = refused.ops.find(o => o.kind === 'repeat.split');
+          const cutId = cutOp?.id ?? refused.ops[0]?.id;
           const from = store.getRepeats().find(r => r.id === cutId && !r.deleted_at);
           if (!from) return;
-          openedRef.current = { seriesId: from.id, baseSeq: from.seq, awaitingConfirm: from.seq === 0 };
+          // next22 FIX 1d (Codex QA 3rd): the refused split is still shown on this device, so the row read here is not the
+          // server's (its seq reads 0 for a repeat another device made). The refused one carried the seq the server had.
+          const baseSeq = cutOp?.kind === 'repeat.split' && cutOp.base > 0 ? cutOp.base : from.seq;
+          openedRef.current = { seriesId: from.id, baseSeq, awaitingConfirm: baseSeq === 0 };
           autoSavedSigRef.current = null;
           if (heldRetryable(refused)) replaces = refused.cmdId;
           else { repSentOpsRef.current = []; repSentRowsRef.current = []; }
@@ -1241,6 +1294,7 @@ export function TaskDetail(props: TaskDetailProps) {
         if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) {
           // The screen is back to what the server holds: the refused change is no longer wanted.
           if (replaces) { repSentOpsRef.current = []; repSentRowsRef.current = []; await letGo(); }
+          clearRepeatKeep(store.owner, store.deviceId, readIds, readAt);
           setRepSaveFail(null);
           return;
         }
@@ -1254,15 +1308,26 @@ export function TaskDetail(props: TaskDetailProps) {
 
         const op = buildRepeatSplitOp(targetSeries, splitCut, splitDraft, effectiveBase, repeatExtrasWrite);
         const watch = { opId: op.opId, repeatId: targetSeries.id, day: splitCut };
-        stageDetailOp(store, op, watch);
+        // next22 FIX 1d: a refused change this one carries leaves in the same store write (and so does a replay of the staged
+        // copy after a reload); the kept screen values know which command carries them.
+        const replacing = replaces;
+        stageDetailOp(store, op, watch, undefined, replacing ?? undefined);
+        markRepeatKeep(store.owner, store.deviceId, readIds, readAt, op.opId);
         stagedOpId = op.opId;
         watchPromoteSplit(watch);
-        const commitPromise = store.commitOps([op]);
+        // The refused change's series this screen may show goes with it; the screen follows the new one.
+        if (replacing && !closeAfter) {
+          setActiveTarget({ sourceKey, repeatId: op.newId, day: curEffectiveDay });
+          repeatOnRetargetRef.current?.({ repeatId: op.newId, day: curEffectiveDay });
+        }
+        const commitPromise = store.commitOps([op], undefined, replacing ? { replacesHeld: replacing } : undefined);
+        replaces = null;
         if (flushStore) flushStoreNow(store);
         await commitPromise;
         clearStagedDetailOp(store, op.opId);
+        clearRepeatKeep(store.owner, store.deviceId, readIds, readAt);
         stagedOpId = null;
-        if (replaces) { repSentOpsRef.current = []; repSentRowsRef.current = []; }
+        if (replacing) { repSentOpsRef.current = []; repSentRowsRef.current = []; }
         repOwnOpsRef.current = [...repOwnOpsRef.current, op.opId].slice(-20);
         repSentOpsRef.current = [...repSentOpsRef.current, op.opId].slice(-20);
         repSentRowsRef.current = [...new Set([...repSentRowsRef.current, targetSeries.id])].slice(-20);
@@ -1327,7 +1392,8 @@ export function TaskDetail(props: TaskDetailProps) {
     commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: reason === 'hide' });
 
   /** 메뉴 2차: the screen's values become `from`'s (after a 되돌리기, or another device's change), and the next save starts there. */
-  function resetRepeatDraft(from: TuRepeat, row?: TuRepeatDraft) {
+  function resetRepeatDraft(from: TuRepeat, row?: TuRepeatDraft, rowBase?: number) {
+    clearRepeatKeep(store.owner, store.deviceId, [from.id, ...(series ? lineageIds(series) : [])], Date.now());
     const day = effectiveDayRef.current < from.start_date ? from.start_date : effectiveDayRef.current;
     const d = row ? { ...row } : { ...getDraft(from, true), start_date: day, ends: remainingEnd(from, day) };
     repeatAutosave.cancel();
@@ -1344,7 +1410,8 @@ export function TaskDetail(props: TaskDetailProps) {
       repTitle: d.title, repGoalMode: goalMode, repGoal: d.goal ? { ...d.goal } : null, rule: d.rule, start: d.start_date,
       time: d.time?.slice(0, 5) ?? '', ends: d.ends, folderId: d.folder_id ?? null, items: nextItems, memo: d.memo ?? '', notifyOff: d.notify_off ?? false,
     };
-    openedRef.current = { seriesId: from.id, baseSeq: from.seq, awaitingConfirm: from.seq === 0 };
+    const baseSeq = rowBase && rowBase > 0 ? rowBase : from.seq;
+    openedRef.current = { seriesId: from.id, baseSeq, awaitingConfirm: baseSeq === 0 };
     autoSavedSigRef.current = null;
     setRepSaveFail(null);
     setOpenSec(null);
@@ -2271,7 +2338,10 @@ export function TaskDetail(props: TaskDetailProps) {
   const repFail: { text: string; retry: boolean } | null = repSaveFail
     ?? (repSendState === 'rejected' ? { text: REPEAT_SAVE_FAILED, retry: Boolean(repHeldNow && heldRetryable(repHeldNow)) }
       : repSendState === 'waiting' ? { text: REPEAT_SAVE_WAITING, retry: true } : null);
-  const repSaveWord = repFail ? '저장 못 함' : repSendState === 'sending' ? '보내는 중' : repSendState === 'unknown' ? '확인 중' : '저장됨';
+  // next22 FIX 1d: 저장됨 only once the server took the latest — a change still on the screen (typing, or its save running)
+  // reads 보내는 중.
+  const repUnsaved = repeatSave && (repeatAutosave.isDirty() || repeatAutosave.isComposing() || !!savingRepeatPromiseRef.current);
+  const repSaveWord = repFail ? '저장 못 함' : repSendState === 'sending' || repUnsaved ? '보내는 중' : repSendState === 'unknown' ? '확인 중' : '저장됨';
   const retryRepeatSave = async () => {
     if (repSaveFail) {
       setRepSaveFail(null);
@@ -2293,7 +2363,7 @@ export function TaskDetail(props: TaskDetailProps) {
         <header className={v4.dhead}>
           {back}
           {repeatSave && (
-            <span className={dd.saveState + (repFail ? ' ' + dd.saveBad : '')} data-v4-repeat-save-state={repFail ? 'failed' : repSendState} role="status">{repSaveWord}</span>
+            <span className={dd.saveState + (repFail ? ' ' + dd.saveBad : '')} data-v4-repeat-save-state={repFail ? 'failed' : repUnsaved && repSendState === 'sent' ? 'sending' : repSendState} role="status">{repSaveWord}</span>
           )}
         </header>
       )}

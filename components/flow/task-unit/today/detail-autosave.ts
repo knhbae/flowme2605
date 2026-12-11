@@ -219,6 +219,8 @@ export type StagedDetailOp = {
   watch?: WatchedPromote;
   /** Page that is still committing it; other open pages leave it alone until that page releases it or goes away. */
   inflightBy?: string;
+  /** next22 FIX 1d: the refused command it takes the place of (store commitOps replacesHeld). */
+  replacesHeld?: string;
 };
 
 // Each page holds a Web Lock named after itself for its whole life, so another tab can tell
@@ -302,6 +304,7 @@ export function stageDetailOp(
   op: TuOp,
   watch?: WatchedPromote,
   storage?: DetailStorage,
+  replacesHeld?: string,
 ): void {
   if (!store.deviceId) return;
   let inFlight = inFlightByStore.get(store);
@@ -312,7 +315,7 @@ export function stageDetailOp(
   inFlight.add(op.opId);
   const list = readStagedDetailOps(store.deviceId, storage, store.owner).filter(item => item.op.opId !== op.opId);
   holdPageLock();
-  list.push(watch ? { op, watch, inflightBy: PAGE_ID } : { op, inflightBy: PAGE_ID });
+  list.push({ op, ...(watch ? { watch } : {}), inflightBy: PAGE_ID, ...(replacesHeld ? { replacesHeld } : {}) });
   writeStagedDetailOps(store.deviceId, list, storage, store.owner);
 }
 
@@ -376,7 +379,7 @@ export function drainStagedDetailOps(
     let replayed = 0;
     for (const entry of staged) {
       if (store.readOnly) break;
-      const { op, watch } = entry;
+      const { op, watch, replacesHeld } = entry;
       if (inFlight?.has(op.opId)) continue;
       // Its local commit is still running: keep the staged copy (that commit may fail) and do not write it twice.
       if (store.localOpState?.(op.opId) === 'pending') continue;
@@ -404,7 +407,7 @@ export function drainStagedDetailOps(
         if (watch) watchPromoteSplit(watch);
       }
       try {
-        await store.commitOps([gatedOp]);
+        await store.commitOps([gatedOp], undefined, replacesHeld ? { replacesHeld } : undefined);
         clearStagedDetailOp(store, op.opId, storage);
         replayed++;
       } catch {

@@ -307,7 +307,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
     return droppedOwnKeys(prior,next).length>0;
   }
-  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void){
+  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void,replacesHeld?:string){
     if(!writable())throw new Error('read-only');
     if(!asked.length)throw new RangeError('command size');
     // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
@@ -375,6 +375,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       await write('local',s=>{
         checkedCommand=null;trackedId='';
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
+        // next22 FIX 1d: the refused command this one carries goes in this same write (as 버리기 would: what was queued
+        // behind it goes too, and the view is read again without it before this one is laid on).
+        const replaced=replacesHeld?s.held.get(replacesHeld):undefined;
+        if(replaced && !replaced.source && !replaced.previousEpoch){
+          s.held.delete(replacesHeld!);
+          for(const [key,q] of s.outbox)if(q.after===replacesHeld && !q.batchId)s.outbox.delete(key);
+          reapplyPending(s,now());
+        }
         // What the link rule added, for a later 다시 시도 (store/snap-guard retryWithRule works it out again).
         if(linked.length)s.meta.ruleOps=[...(s.meta.ruleOps??[]),...linked.map(op=>op.opId)].slice(-5000);
         // If that first transaction aborted, restore its create as part of this structural change.
@@ -762,7 +770,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getCommandReceipt:id=>snapshot.meta.recordReceipts?.[id] ?? (snapshot.held.has(id)?'rejected':
       (snapshot.meta.batch?.batchId===lateBatchId && snapshot.meta.batch?.commands.some(c=>c.cmdId===id)) ||
         snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
-    commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
+    commitOps:(ops,input,opts)=>commit(ops,input,true,undefined,undefined,opts?.replacesHeld), canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))],...(last.firstOpId?{firstOpId:last.firstOpId}:{})}:null;},
     peekLocalCheck:()=>writable()?lastCheck:null,
     async undo(target,onQueued){
