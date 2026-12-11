@@ -9,6 +9,7 @@ import { approxDays, headRepeatOf, maxWeekOf, readMinutes, readWhen, type WhenRe
 import { findBases, readShape, type Shape } from './shape';
 import { readTables } from './table';
 import { readTodayWord } from './today-words';
+import { noSplitOf } from './no-split';
 import {
   READ_LIMITS, type ReadDropWhy, type ReadGap, type ReadHeading, type ReadLine, type ReadMilestone, type ReadPlan,
   type ReadSection, type ReadStep,
@@ -372,6 +373,15 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     const above = [...linked].reverse().find(o => o.lineNo < st.lineNo), below = linked.find(o => o.lineNo > st.lineNo);
     const pick = above ?? below;
     w.side = pick && approxDays(gapTo(pick)!) < 0 ? 'before' : 'after';
+  }
+  // R9: '단계로 나눌 곳을 못 찾았어요' — a long line or prose with no split marks, or one long step with nothing to place it
+  // (a text with its own '이정표:' or '묶음:' lines is a Flow plan, never prose)
+  if (v2 && !plan.noSplit && !declared.some(m => !found.has(m.key)) && !plan.sections.length) {
+    const marked = (i: number) => !!(tables?.rows.has(i) || tables?.header.has(i) || chapterAt.has(i)
+      || ['head-step', 'phase-head', 'subtask'].includes(shape?.role.get(i) ?? ''));
+    const why = noSplitOf(raws.map((raw, i) => ({ raw, marked: marked(i) })),
+      plan.steps.map(s => ({ text: s.text, dated: s.when.kind !== 'none' || !!s.due || !!s.time })));
+    if (why) plan.noSplit = { why };
   }
   return plan;
 }

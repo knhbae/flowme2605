@@ -59,7 +59,14 @@ export function scoreCorpus(read: (text: string) => ReadPlan): Score {
       && (e.time === undefined || e.time === g.time) && !!e.done === !!g.done && (e.phase === undefined || e.phase === g.phase)
       && (e.memo ?? []).every(m => (g.memo ?? []).some(x => norm(x).includes(norm(m))));
     const used = new Set<number>();
-    let titleRight = 0, datedRight = 0, allRight = !exp.noSplit && got.length === exp.steps.length, butMinutes = allRight;
+    // a text the reader cannot split is right when it says so (R9), whatever steps it read for '문단마다 한 단계로'
+    if (exp.noSplit || plan.noSplit) {
+      const ok = !!exp.noSplit && !!plan.noSplit;
+      items.push({ id: exp.id, allRight: ok, rightButMinutes: false, split: ok, steps: got.length, titleRight: 0, datedRight: 0, want: exp.steps.length,
+        dated: exp.steps.filter(s => s.when.kind !== 'none').length, flowTitle: (plan.title ?? null) === exp.flowTitle, dropped: plan.lines.filter(l => l?.kind === 'dropped').length, got });
+      continue;
+    }
+    let titleRight = 0, datedRight = 0, allRight = got.length === exp.steps.length, butMinutes = allRight;
     exp.steps.forEach((e, i) => {
       const j = got.findIndex((g, k) => !used.has(k) && norm(g.title) === norm(e.title));
       if (j < 0) { allRight = butMinutes = false; return; }

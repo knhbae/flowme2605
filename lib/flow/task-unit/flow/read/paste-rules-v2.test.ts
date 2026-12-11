@@ -10,6 +10,7 @@ import { planToFlowDraftV14 } from './to-draft';
 import { readMinutes, readWhen } from './when';
 import { toTuRepeatRule } from './repeat-rule';
 import { readTables } from './table';
+import { NO_SPLIT_REQUEST, noSplitRequestText } from './no-split';
 import { offFingerprints } from './paste-corpus/off-fingerprint';
 import { readOff, readOn, scoreCorpus } from './paste-corpus/score';
 
@@ -30,16 +31,16 @@ test('off: explicit { rulesV2: false } is the default reading', () => {
   }
 });
 
-test('corpus: off 1 text right, on 25 (R6 tables, R7 minutes, R8 chapters, R10·R11); dated steps 11 → 116 of 116', () => {
+test('corpus: off 1 text right, on 27 (R6 tables, R7 minutes, R8 chapters, R9 no-split, R10·R11); dated steps 11 → 116 of 116', () => {
   const off = scoreCorpus(readOff), v2 = scoreCorpus(readOn);
   assert.deepEqual([off.allRight, off.datedRight, off.titleRight, off.stepTotal, off.datedTotal], [1, 11, 40, 140, 116]);
-  assert.ok(v2.allRight >= 25, `all right ${v2.allRight}`);
+  assert.ok(v2.allRight >= 27, `all right ${v2.allRight}`);
   assert.ok(v2.datedRight >= 116, `dated ${v2.datedRight}`);
   assert.ok(v2.titleRight >= 140, `titles ${v2.titleRight}`);
   // the Flow grammar regression text stays right with the rules on
   assert.ok(v2.items.find(i => i.id === '26-flow-grammar-regression')!.allRight);
   const right = v2.items.filter(i => i.allRight).map(i => i.id.slice(0, 2));
-  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '15', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27']) assert.ok(right.includes(id), id);
+  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '13', '14', '15', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27']) assert.ok(right.includes(id), id);
 });
 
 test('R1: 주차·Day from the 시작 날, never pulled back to Monday; 주차(駐車) and 30 Day are not dates', () => {
@@ -191,6 +192,24 @@ test('R10·R11: day-of-paste words become dates only when the paste day is given
   assert.deepEqual(q.lines.filter(l => l?.kind === 'dropped').map(l => l.why), ['promo', 'promo']);
   // a title line with 'no ad' words stays the title
   assert.equal(today('캠핑 장비 (협찬 없음)\n\n- 텐트\n- 의자').title, '캠핑 장비 (협찬 없음)');
+});
+
+test('R9: prose and one long line are "단계로 나눌 곳을 못 찾았어요"; short clear lines and lists are not', () => {
+  const prose = '제주 한 달 살기를 준비하면서 가장 먼저 한 일은 숙소를 정하는 것이었어요. 저는 출발 두 달 전에 계약을 마쳤습니다.\n\n짐은 생각보다 적게 챙겨도 됐어요. 다만 상비약과 아이 학교 서류는 꼭 미리 챙기세요.';
+  assert.deepEqual(on(prose).noSplit, { why: 'prose' });
+  const long = '내일 아침에 일찍 일어나서 운동 가고 오후에는 은행 들렀다가 저녁에 동생 생일 케이크 찾아와야 함 그리고 주말까지 보고서 초안도 써야 하고 다음 주 월요일에 팀장님께 보내기 그리고 그다음 날에는 병원 예약 확인도 하고 약국 들러서 비타민 사 오기';
+  assert.ok(long.length >= 120);
+  assert.deepEqual(on(long).noSplit, { why: 'one-line' });
+  assert.deepEqual(on('주말에 집 정리하면서 오래된 옷이랑 책을 어떻게 할지 천천히 생각해 보기').noSplit, { why: 'one-vague-step' });
+  for (const t of ['내일 오후 3시 치과', '이사 준비 정말 힘들었는데 이번엔 이렇게 정리해 봤어요 다들 참고하세요\n\n- D-30 견적\n- D-7 짐 싸기\n- D-1 청소',
+    '주차\t할 일\n1주차\t스쿼트\n2주차\t런지', '이정표: 시험일\n시험이 다가와서 마음이 급한데 무엇부터 해야 할지 모르겠어요 정말로'])
+    assert.equal(on(t).noSplit, undefined, t);
+  assert.equal(readPlanText(prose).noSplit, undefined); // off: no verdict
+  // the request is copied word for word, with the pasted text after '---'
+  const req = noSplitRequestText(long);
+  assert.ok(req.startsWith('아래 글을 할 일 계획으로 바꿔 주세요. 지켜 주세요.\n1. 첫 줄은 "● 계획 이름"으로 씁니다.'));
+  assert.ok(req.endsWith(`7. 바뀐 계획만 보내 주세요. 설명이나 코드 블록은 빼 주세요.\n---\n${long}`));
+  assert.equal(NO_SPLIT_REQUEST.split('\n').length, 9);
 });
 
 test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
