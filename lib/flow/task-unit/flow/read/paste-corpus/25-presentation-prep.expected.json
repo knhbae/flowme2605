@@ -1,0 +1,99 @@
+{
+  "schema": "paste-expect/1",
+  "id": "25-presentation-prep",
+  "source": "memo",
+  "who": "mine",
+  "persona": "회사 발표 · 까지/전날/당일/다음 날 + 시간",
+  "rules": [
+    "R0",
+    "R2",
+    "R4",
+    "R7"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "분기 발표 준비",
+  "bases": [
+    {
+      "key": "event",
+      "name": "발표",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "자료 초안 (2시간)",
+      "when": {
+        "kind": "today"
+      },
+      "due": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -14
+        }
+      },
+      "minutes": 120
+    },
+    {
+      "title": "팀장님 리뷰 30분",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      },
+      "minutes": 30
+    },
+    {
+      "title": "리허설 1시간",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -3
+        }
+      },
+      "minutes": 60
+    },
+    {
+      "title": "노트북·포인터 점검",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    },
+    {
+      "title": "30분 일찍 회의실 세팅",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "피드백 정리",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 1
+        }
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "“30분 일찍”은 시간 덩어리가 아니다."
+}

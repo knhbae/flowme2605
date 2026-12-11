@@ -1,0 +1,101 @@
+{
+  "schema": "paste-expect/1",
+  "id": "10-youtube-chapters-camping",
+  "source": "youtube-desc",
+  "who": "other",
+  "persona": "REQ (b) 완료 기준 2 · 챕터 9줄 + 해시태그·광고 줄",
+  "rules": [
+    "R0",
+    "R4",
+    "R8",
+    "R10"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "초보 캠핑 장비 고르는 법 (협찬 없음, 내돈내산)",
+  "bases": [],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "텐트 고르기",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 00:45"
+      ]
+    },
+    {
+      "title": "타프는 꼭 필요할까",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 03:10"
+      ]
+    },
+    {
+      "title": "침낭과 매트",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 05:30"
+      ]
+    },
+    {
+      "title": "버너·코펠",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 08:15"
+      ]
+    },
+    {
+      "title": "랜턴",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 11:00"
+      ]
+    },
+    {
+      "title": "의자와 테이블",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 13:20"
+      ]
+    },
+    {
+      "title": "첫 캠핑 체크리스트",
+      "when": {
+        "kind": "none"
+      },
+      "memo": [
+        "영상 15:40"
+      ]
+    }
+  ],
+  "dropped": [
+    {
+      "line": 3,
+      "why": "timestamp"
+    },
+    {
+      "line": 11,
+      "why": "timestamp"
+    },
+    {
+      "line": 12,
+      "why": "hashtag"
+    },
+    {
+      "line": 13,
+      "why": "promo"
+    }
+  ],
+  "notes": "챕터 줄은 시각을 떼고 단계로 넣는다(지금은 통째로 버림). 시각은 메모 “영상 00:45”로 남긴다. “협찬 없음”이 든 제목 줄은 광고 줄로 버리면 안 된다."
+}

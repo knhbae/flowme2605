@@ -1,0 +1,288 @@
+{
+  "schema": "paste-expect/1",
+  "today": "2026-12-14",
+  "items": [
+    {
+      "file": "01-hometraining-6w",
+      "source": "youtube-desc",
+      "rules": [
+        "R0",
+        "R1",
+        "R3",
+        "R4",
+        "R7",
+        "R10"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "02-holiday-groceries-blog",
+      "source": "blog",
+      "rules": [
+        "R0",
+        "R2",
+        "R4",
+        "R10"
+      ],
+      "steps": 5
+    },
+    {
+      "file": "03-cert-computer-4w",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R2",
+        "R3",
+        "R4",
+        "R7"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "04-running-8w",
+      "source": "instagram",
+      "rules": [
+        "R0",
+        "R1",
+        "R3",
+        "R4",
+        "R7"
+      ],
+      "steps": 8
+    },
+    {
+      "file": "05-business-trip",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R2",
+        "R4"
+      ],
+      "steps": 8
+    },
+    {
+      "file": "06-moving-dday",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R2",
+        "R4"
+      ],
+      "steps": 9
+    },
+    {
+      "file": "07-notion-table-weekly",
+      "source": "notion-table",
+      "rules": [
+        "R0",
+        "R1",
+        "R6",
+        "R7"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "08-excel-dates-noheader",
+      "source": "excel",
+      "rules": [
+        "R0",
+        "R6"
+      ],
+      "steps": 4
+    },
+    {
+      "file": "09-markdown-table-exam",
+      "source": "notion-table",
+      "rules": [
+        "R0",
+        "R2",
+        "R6"
+      ],
+      "steps": 4
+    },
+    {
+      "file": "10-youtube-chapters-camping",
+      "source": "youtube-desc",
+      "rules": [
+        "R0",
+        "R4",
+        "R8",
+        "R10"
+      ],
+      "steps": 7
+    },
+    {
+      "file": "11-recipe-kimchi-stew",
+      "source": "blog",
+      "rules": [
+        "R0",
+        "R4",
+        "R5",
+        "R7"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "12-messy-memo",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R4",
+        "R10",
+        "R11"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "13-prose-jeju-month",
+      "source": "blog",
+      "rules": [
+        "R9"
+      ],
+      "steps": 0
+    },
+    {
+      "file": "14-one-long-line",
+      "source": "memo",
+      "rules": [
+        "R9"
+      ],
+      "steps": 0
+    },
+    {
+      "file": "15-wedding-numbered",
+      "source": "blog",
+      "rules": [
+        "R0",
+        "R2",
+        "R4"
+      ],
+      "steps": 7
+    },
+    {
+      "file": "16-toeic-dday",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R2",
+        "R3",
+        "R4"
+      ],
+      "steps": 7
+    },
+    {
+      "file": "17-morning-routine-clock",
+      "source": "youtube-desc",
+      "rules": [
+        "R0",
+        "R3",
+        "R4",
+        "R7",
+        "R8"
+      ],
+      "steps": 5
+    },
+    {
+      "file": "18-move-in-checklist",
+      "source": "notion-todo",
+      "rules": [
+        "R0",
+        "R2",
+        "R4"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "19-excel-merged-weeks",
+      "source": "excel",
+      "rules": [
+        "R0",
+        "R1",
+        "R6"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "20-busan-trip-packing",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R2",
+        "R4",
+        "R5"
+      ],
+      "steps": 3
+    },
+    {
+      "file": "21-diet-repeats",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R3",
+        "R4",
+        "R7"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "22-plank-30day",
+      "source": "instagram",
+      "rules": [
+        "R0",
+        "R1",
+        "R3",
+        "R4",
+        "R7"
+      ],
+      "steps": 4
+    },
+    {
+      "file": "23-spring-cleaning-week-en",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R1",
+        "R4"
+      ],
+      "steps": 4
+    },
+    {
+      "file": "24-youtube-chapters-dday",
+      "source": "youtube-desc",
+      "rules": [
+        "R0",
+        "R2",
+        "R4",
+        "R8"
+      ],
+      "steps": 4
+    },
+    {
+      "file": "25-presentation-prep",
+      "source": "memo",
+      "rules": [
+        "R0",
+        "R2",
+        "R4",
+        "R7"
+      ],
+      "steps": 6
+    },
+    {
+      "file": "26-flow-grammar-regression",
+      "source": "flow-text",
+      "rules": [],
+      "steps": 4
+    },
+    {
+      "file": "27-notion-headings-jobchange",
+      "source": "notion-page",
+      "rules": [
+        "R0",
+        "R2",
+        "R4"
+      ],
+      "steps": 3
+    }
+  ]
+}

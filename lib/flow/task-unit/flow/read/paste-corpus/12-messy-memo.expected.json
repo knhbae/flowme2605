@@ -1,0 +1,70 @@
+{
+  "schema": "paste-expect/1",
+  "id": "12-messy-memo",
+  "source": "memo",
+  "who": "mine",
+  "persona": "엉망인 폰 메모",
+  "rules": [
+    "R0",
+    "R4",
+    "R10",
+    "R11"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "치과 예약 전화",
+      "when": {
+        "kind": "fixed",
+        "year": 2026,
+        "month": 12,
+        "day": 22
+      }
+    },
+    {
+      "title": "엄마 생신 선물 뭐하지",
+      "when": {
+        "kind": "none"
+      }
+    },
+    {
+      "title": "보험 갱신",
+      "when": {
+        "kind": "today"
+      },
+      "due": {
+        "kind": "fixed",
+        "year": null,
+        "month": 12,
+        "day": 28
+      },
+      "subtasks": [
+        "자동차보험 비교",
+        "블박 할인 되는지"
+      ]
+    },
+    {
+      "title": "헬스 등록 (1월부터?)",
+      "when": {
+        "kind": "none"
+      }
+    },
+    {
+      "title": "어제 그거 웃겼음",
+      "when": {
+        "kind": "none"
+      }
+    },
+    {
+      "title": "세탁소 찾기",
+      "when": {
+        "kind": "none"
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "today=2026-12-14(월). “다음 주 화요일”은 붙여 넣은 날 기준 12/22. 수다 줄은 걸러내지 못한다(사람이 미리 보기에서 뺀다). 들여 쓴 줄은 윗줄의 하위 할 일. 연도: 글에 쓴 연도만 싣는다(12/28 → null). “다음 주 화요일”은 오늘에서 계산한 날이라 연도를 채운다. 날짜 말을 뗀 뒤 남은 “!!”는 지운다(R4 제목 다듬기)."
+}

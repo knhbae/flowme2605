@@ -1,0 +1,79 @@
+{
+  "schema": "paste-expect/1",
+  "id": "26-flow-grammar-regression",
+  "source": "flow-text",
+  "who": "mine",
+  "persona": "지금 문법(이정표:/묶음:) 회귀 확인",
+  "rules": [],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [
+    {
+      "key": "event",
+      "name": "시험일",
+      "role": "event",
+      "declared": true
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "원서 접수 (큐넷)",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -40
+        }
+      }
+    },
+    {
+      "title": "접수 확인 문자 받았는지 보기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -35
+        }
+      }
+    },
+    {
+      "title": "기출 1회",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "daily"
+        },
+        "start": {
+          "base": "event",
+          "gap": {
+            "months": 0,
+            "days": -30
+          }
+        },
+        "end": {
+          "base": "event",
+          "gap": {
+            "months": 0,
+            "days": -1
+          }
+        }
+      }
+    },
+    {
+      "title": "수험표 출력",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "새 규칙이 지금 문법을 망가뜨리지 않는지 보는 글. 지금 코드가 이미 맞아야 한다."
+}

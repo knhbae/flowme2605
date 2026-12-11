@@ -1,0 +1,125 @@
+{
+  "schema": "paste-expect/1",
+  "id": "06-moving-dday",
+  "source": "memo",
+  "who": "mine",
+  "persona": "이사 D-30",
+  "rules": [
+    "R0",
+    "R2",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "이사 준비 D-30부터",
+  "bases": [
+    {
+      "key": "event",
+      "name": "이삿날",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "이사업체 3곳 견적 받기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -30
+        }
+      }
+    },
+    {
+      "title": "인터넷·TV 이전 신청",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -21
+        }
+      }
+    },
+    {
+      "title": "대형 폐기물 스티커 신청 (구청 앱)",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -14
+        }
+      }
+    },
+    {
+      "title": "냉장고 정리 시작, 냉동실 비우기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      }
+    },
+    {
+      "title": "도시가스 철거 예약",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -3
+        }
+      }
+    },
+    {
+      "title": "귀중품 따로 챙기기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    },
+    {
+      "title": "잔금 치르고 열쇠 받기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "전입신고 (14일 안에)",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 1
+        }
+      }
+    },
+    {
+      "title": "확정일자 받았는지 확인",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 7
+        }
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "D-N 줄에 이름이 없으면 제목 줄의 아는 말(이사)로 기준 날 이름을 “이삿날”로 짓는다. 맨 “14일 안에”는 기준이 없어 읽지 않는다."
+}

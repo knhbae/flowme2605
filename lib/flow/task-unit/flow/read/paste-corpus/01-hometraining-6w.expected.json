@@ -1,0 +1,239 @@
+{
+  "schema": "paste-expect/1",
+  "id": "01-hometraining-6w",
+  "source": "youtube-desc",
+  "who": "mine",
+  "persona": "C1 은비 · 영상 설명 그대로",
+  "rules": [
+    "R0",
+    "R1",
+    "R3",
+    "R4",
+    "R7",
+    "R10"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "6주 완성 홈트 루틴 (집에서 하루 20분)",
+  "bases": [
+    {
+      "key": "start",
+      "name": "시작 날",
+      "role": "start"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "몸 깨우기",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            1,
+            3,
+            5
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 0
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 6
+          }
+        }
+      },
+      "subtasks": [
+        "스쿼트 15개 x 3세트",
+        "무릎 대고 푸시업 10개 x 3세트"
+      ],
+      "minutes": 20
+    },
+    {
+      "title": "버티는 힘",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            1,
+            3,
+            5
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 7
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 13
+          }
+        }
+      },
+      "subtasks": [
+        "스쿼트 20개 x 3세트",
+        "플랭크 30초 x 3세트"
+      ],
+      "minutes": 20
+    },
+    {
+      "title": "하체 집중",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            1,
+            3,
+            5
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 14
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 20
+          }
+        }
+      },
+      "subtasks": [
+        "런지 좌우 12개 x 3세트",
+        "와이드 스쿼트 20개 x 3세트"
+      ],
+      "minutes": 20
+    },
+    {
+      "title": "상체 집중",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            1,
+            3,
+            5
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 21
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 27
+          }
+        }
+      },
+      "subtasks": [
+        "푸시업 12개 x 3세트",
+        "슈퍼맨 15개 x 3세트"
+      ],
+      "minutes": 20
+    },
+    {
+      "title": "전신 서킷",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            1,
+            3,
+            5
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 28
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 34
+          }
+        }
+      },
+      "subtasks": [
+        "버피 10개 x 3세트",
+        "마운틴 클라이머 30초 x 3세트"
+      ],
+      "minutes": 20
+    },
+    {
+      "title": "마무리 테스트",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            1,
+            3,
+            5
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 35
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 41
+          }
+        }
+      },
+      "subtasks": [
+        "1주차 동작 다시 해 보고 개수 비교하기"
+      ],
+      "minutes": 20
+    }
+  ],
+  "dropped": [
+    {
+      "line": 22,
+      "why": "other"
+    },
+    {
+      "line": 23,
+      "why": "promo"
+    },
+    {
+      "line": 24,
+      "why": "hashtag"
+    }
+  ],
+  "notes": "머리말 줄(2행)의 반복·시간을 주차 단계 모두에 씌운다. 6주차 하위 할 일의 \"1주차\"는 날짜가 아니다(하위 할 일은 주차 말로 날짜를 받지 않음). 6주차 \"마무리 테스트\"는 실제로는 한 번짜리인데 머리말 반복이 씌워진다: 알려진 한계(R3), 미리 보기에서 반복을 끈다. 총괄 결정 12/11 c: 머리말 반복은 모든 주차 단계에 씌우고 미리 보기에서 만든 사람이 끈다."
+}

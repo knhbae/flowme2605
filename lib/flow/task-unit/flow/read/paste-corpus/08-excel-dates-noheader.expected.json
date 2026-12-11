@@ -1,0 +1,58 @@
+{
+  "schema": "paste-expect/1",
+  "id": "08-excel-dates-noheader",
+  "source": "excel",
+  "who": "mine",
+  "persona": "엑셀 복사 · 머리 줄 없이 날짜·할 일·메모",
+  "rules": [
+    "R0",
+    "R6"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "대청소 날짜 정하기",
+      "when": {
+        "kind": "fixed",
+        "year": null,
+        "month": 12,
+        "day": 21
+      }
+    },
+    {
+      "title": "장보기",
+      "when": {
+        "kind": "fixed",
+        "year": null,
+        "month": 12,
+        "day": 24
+      },
+      "memo": [
+        "마트 오전에"
+      ]
+    },
+    {
+      "title": "가족 모임",
+      "when": {
+        "kind": "fixed",
+        "year": null,
+        "month": 12,
+        "day": 31
+      }
+    },
+    {
+      "title": "떡국 끓이기",
+      "when": {
+        "kind": "fixed",
+        "year": null,
+        "month": 1,
+        "day": 1
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "머리 줄이 없으면 날짜로 읽히는 열 = 날짜, 가장 긴 글 열 = 제목, 나머지 글 열 = 메모. 빈 마지막 칸은 버린다."
+}

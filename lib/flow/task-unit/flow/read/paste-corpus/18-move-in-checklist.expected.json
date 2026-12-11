@@ -1,0 +1,86 @@
+{
+  "schema": "paste-expect/1",
+  "id": "18-move-in-checklist",
+  "source": "notion-todo",
+  "who": "mine",
+  "persona": "노션 할 일 블록 복사(☐/☑)",
+  "rules": [
+    "R0",
+    "R2",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "신혼집 입주 체크리스트",
+  "bases": [
+    {
+      "key": "event",
+      "name": "입주",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "도배·장판 업체 비교",
+      "when": {
+        "kind": "none"
+      }
+    },
+    {
+      "title": "입주 청소 예약",
+      "when": {
+        "kind": "none"
+      },
+      "done": true
+    },
+    {
+      "title": "가스 개통 신청",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    },
+    {
+      "title": "인터넷 설치",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "전입신고",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 14
+        }
+      }
+    },
+    {
+      "title": "관리사무소에 차량 등록",
+      "when": {
+        "kind": "none"
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "첫 줄만 표시가 없고 나머지가 모두 ☐/☑이면 첫 줄은 Flow 제목. “X 후 N주 안에” = 기준 날부터 N주 뒤까지(마감)."
+}

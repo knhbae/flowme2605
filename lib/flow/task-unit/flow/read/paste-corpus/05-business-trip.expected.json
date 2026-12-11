@@ -1,0 +1,126 @@
+{
+  "schema": "paste-expect/1",
+  "id": "05-business-trip",
+  "source": "memo",
+  "who": "mine",
+  "persona": "해외 출장 · 출국/귀국 두 기준 날",
+  "rules": [
+    "R0",
+    "R2",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "해외 출장 체크리스트 (싱가포르 4박 5일)",
+  "bases": [
+    {
+      "key": "event",
+      "name": "출국",
+      "role": "event"
+    },
+    {
+      "key": "back",
+      "name": "귀국",
+      "role": "event",
+      "chain": {
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 4
+        }
+      }
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "항공권·호텔 예약",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -21
+        }
+      }
+    },
+    {
+      "title": "법인카드 해외 결제 한도 확인",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -14
+        }
+      }
+    },
+    {
+      "title": "현지 미팅 자료 출력, 어댑터 챙기기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      }
+    },
+    {
+      "title": "로밍 신청",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -3
+        }
+      }
+    },
+    {
+      "title": "여권, 명함 50장, 노트북 충전기 챙기기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    },
+    {
+      "title": "공항 2시간 전 도착",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "출장비 정산",
+      "when": {
+        "kind": "rel",
+        "base": "back",
+        "gap": {
+          "months": 0,
+          "days": 1
+        }
+      }
+    },
+    {
+      "title": "출장 보고서 제출",
+      "when": {
+        "kind": "rel",
+        "base": "back",
+        "gap": {
+          "months": 0,
+          "days": 3
+        }
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "“4박 5일”은 귀국 = 출국 4일 뒤로 잇는다(기준 날 사슬, 지금도 있는 기능). “공항 2시간 전”은 기준 날이 아니라 제목에 남는 말."
+}

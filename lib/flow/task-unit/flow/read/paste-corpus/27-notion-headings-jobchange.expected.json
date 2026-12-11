@@ -1,0 +1,71 @@
+{
+  "schema": "paste-expect/1",
+  "id": "27-notion-headings-jobchange",
+  "source": "notion-page",
+  "who": "mine",
+  "persona": "노션 페이지 복사(# 제목, ## 소제목, - 목록)",
+  "rules": [
+    "R0",
+    "R2",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "이직 준비 로드맵",
+  "bases": [
+    {
+      "key": "event",
+      "name": "입사 목표일",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "1단계: 정리",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -84
+        }
+      },
+      "subtasks": [
+        "경력기술서 업데이트",
+        "포트폴리오 링크 정리"
+      ]
+    },
+    {
+      "title": "2단계: 지원",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -56
+        }
+      },
+      "subtasks": [
+        "관심 회사 10곳 목록",
+        "주 3곳씩 지원"
+      ]
+    },
+    {
+      "title": "3단계: 면접",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -28
+        }
+      },
+      "subtasks": [
+        "예상 질문 30개 답변 쓰기",
+        "모의 면접 2회"
+      ]
+    }
+  ],
+  "dropped": [],
+  "notes": "이름 없는 “(8주 전)”은 글에 기준 날이 하나뿐이면 그 날에 기댄다. “주 3곳씩”은 반복이 아니다."
+}

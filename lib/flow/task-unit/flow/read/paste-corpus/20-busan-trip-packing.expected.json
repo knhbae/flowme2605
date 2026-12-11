@@ -1,0 +1,69 @@
+{
+  "schema": "paste-expect/1",
+  "id": "20-busan-trip-packing",
+  "source": "memo",
+  "who": "mine",
+  "persona": "여행 · 머리 + 챙길 것 목록",
+  "rules": [
+    "R0",
+    "R2",
+    "R4",
+    "R5"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "부산 1박 2일 가족여행",
+  "bases": [
+    {
+      "key": "event",
+      "name": "출발",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "출발 1주 전",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      },
+      "subtasks": [
+        "KTX 예매",
+        "숙소 주차 되는지 확인"
+      ]
+    },
+    {
+      "title": "출발 전날",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      },
+      "subtasks": [
+        "아이 상비약 (해열제, 밴드)",
+        "충전기, 보조배터리"
+      ]
+    },
+    {
+      "title": "챙길 것",
+      "when": {
+        "kind": "none"
+      },
+      "subtasks": [
+        "수영복 3벌",
+        "슬리퍼",
+        "선크림",
+        "아이 간식"
+      ]
+    }
+  ],
+  "dropped": [],
+  "notes": "“주차 되는지”는 주차(週次)가 아니다(앞에 숫자 없음). 준비물 머리 아래 표시 없는 짧은 줄도 하위 할 일."
+}
