@@ -1,5 +1,5 @@
 import { isOpenOngoing } from '../model/ongoing-read';
-import { isEventRow, rowShow } from '../model/event-read';
+import { isEventRow, noCheck, rowShow } from '../model/event-read';
 import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } from './dates';
 import { liveParentAndRoot, ownDatedSubtasks } from './subtask-own';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
@@ -68,7 +68,9 @@ export function groupTitle(unit:TuUnit, day:string|null) {
 export function isLate(task:TuTask, today:string) {
   // '하는 중' 1단계: an open 하는 중 is never 밀림, not even past its deadline (the deadline stays on the row).
   // 일정 줄 2a (Codex FIX 15): an 일정 is never 밀림 (calendar month and year counts, folder lists).
-  if (task.status!=='open' || isOpenOngoing(task) || isEventRow(task)) return false;
+  // An 이정표 / 기준 날 is never 밀림 either: noCheck, the rule overdueList follows (isEventRow steps aside for a 기준 날;
+  // Codex sim-loopa 12/11 P0 2: a finished Flow's past 첫날 showed '밀린 일 1').
+  if (task.status!=='open' || isOpenOngoing(task) || noCheck(task)) return false;
   const end=periodEnd(task.do_unit,task.do_date);
   return !!((task.due_date && task.due_date<today) || (end && end<today));
 }

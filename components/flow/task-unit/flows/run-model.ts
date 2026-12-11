@@ -4,6 +4,7 @@ import type {FlowImport} from '../../../../lib/flow/task-unit/flow/api';
 import type {FlowStep} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuFolder,TuTask,TuRepeat,TuUnit} from '../../../../lib/flow/task-unit/model/types';
 import {projectRepeats} from '../../../../lib/flow/task-unit/repeat/projection';
+import {noCheck} from '../../../../lib/flow/task-unit/model/event-read';
 import type {TuOccurrence} from '../../../../lib/flow/task-unit/model/types';
 
 export function originalWhen(when:FlowStep['when']){
@@ -74,7 +75,10 @@ export function upcomingFlows(folders:readonly TuFolder[],tasks:readonly TuTask[
     const old=next.get(folderId);
     if(!old||date<old.day)next.set(folderId,{id,folderId,title,folderTitle,day:date,unit,kind});
   }
-  for(const row of tasks)if(!row.deleted_at&&!row.parent_id&&row.status==='open')collect(row.folder_id,row.id,row.title,row.do_date,row.do_unit,'task',row.due_date);
+  // An 이정표 / 기준 날 (or 일정) has no check and is never late (noCheck, as overdueList): once its day is over it is no
+  // hint at all (Codex sim-loopa 12/11 P0 2: a finished Flow showed '밀린 일: 12월 11일 금 첫날').
+  const pastNoCheck=(row:TuTask)=>noCheck(row)&&!!row.do_date&&(periodEnd(row.do_unit,row.do_date)??row.do_date)<today;
+  for(const row of tasks)if(!row.deleted_at&&!row.parent_id&&row.status==='open'&&!pastNoCheck(row))collect(row.folder_id,row.id,row.title,row.do_date,row.do_unit,'task',row.due_date);
   const eligible=repeats.filter(r=>r.folder_id&&byFolder.has(r.folder_id));
   for(const row of projectRepeats(eligible,occ,today,last,today))if(row.status==='open')collect(row.repeat.folder_id,row.repeat.id,row.title,row.day,row.unit,'repeat');
   return [...byFolder.keys()].flatMap(id=>{const row=late.get(id)??next.get(id);return row?[row]:[];}).filter(row=>!active.has(row.folderId)).sort((a,b)=>a.day.localeCompare(b.day)||a.folderTitle.localeCompare(b.folderTitle,'ko'));

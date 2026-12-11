@@ -776,9 +776,12 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     if (a && g !== null) return [1, String(anchors.indexOf(a)), g];
     return [2, '', 0];
   };
+  // Folder order is code point order of sort_key (compareOrder), never localeCompare: keys use all printable ASCII, where
+  // locale order differs (Codex sim-loopa 12/11 P0 1: six undated lines went out 3·4·5·1·6·2).
+  const byCode = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
   const sorted = [...rows].sort((a, b) => {
     const pa = position(a), pb = position(b);
-    return pa[0] - pb[0] || pa[1].localeCompare(pb[1]) || pa[2] - pb[2] || a.sortKey.localeCompare(b.sortKey) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    return pa[0] - pb[0] || byCode(pa[1], pb[1]) || pa[2] - pb[2] || byCode(a.sortKey, b.sortKey) || byCode(a.key, b.key);
   });
   for (const r of sorted) if (r.folderSection && !folderSections.includes(r.folderSection)) folderSections.push(r.folderSection);
   const isOn = (r: Row) => !rowsOff.has(r.key) && !(r.folderSection && sectionsOff.has(r.folderSection));
