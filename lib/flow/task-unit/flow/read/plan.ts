@@ -5,7 +5,7 @@
 // notes and link lines (memo of the task above, no date read, §11·§12), noise (dropped, counted), and steps.
 import { cleanLine, isChapterList, sectionNumberLines, TIMESTAMP_LEAD_RE, type CleanLine } from './clean-line';
 import { nearMilestone } from './near-name';
-import { approxDays, headRepeatOf, maxWeekOf, readMinutes, readWhen, type WhenResult, type WhenV2 } from './when';
+import { approxDays, headRepeatOf, LOOK_BACK_AFTER_RE, maxWeekOf, readMinutes, readWhen, type WhenResult, type WhenV2 } from './when';
 import { findBases, readShape, type Shape } from './shape';
 import { readTables } from './table';
 import { readTodayWord } from './today-words';
@@ -36,7 +36,23 @@ const HEADING_LINE = /^(?:●\s*|#{2,}\s+)(.+)$/;
 /** Rules v2 R10: blog sign-offs and 'no ad' lines. */
 const BLOG_TAIL_RE = /공감.*눌러|이웃\s*추가|서로\s*이웃|댓글.*남겨|저장.*두고|구독.*좋아요|좋아요.*구독|협찬\s*(?:없음|아님|X)|광고\s*아님|유료\s*광고를?\s*포함하지/;
 /** Rules v2 R8: a chapter that is only a greeting or a sign-off. */
-const CHAPTER_NOISE_RE = /^(?:(?:인트로|인사|오프닝|시작|마무리|아웃트로|엔딩|구독|좋아요|알림\s*설정|intro|outro|opening|ending)\s*(?:[&/,+]|및|와|과|하기)?\s*)+[.!]*$/i;
+const CHAPTER_NOISE_WORD_RE = /^(?:인트로|인사|오프닝|시작|마무리|아웃트로|엔딩|구독|좋아요|알림\s*설정|intro|outro|opening|ending)/i;
+/**
+ * A chapter that is only greetings ('인트로', '마무리 & 구독', '구독 좋아요 알림 설정'). Read word by word: one regex with nested
+ * repeats took seconds on '시작 시작 … x' (F 12/12).
+ */
+function isChapterNoise(text: string): boolean {
+  let s = text.replace(/[.!]+$/, '').trim();
+  if (!s) return false;
+  while (s) {
+    const m = CHAPTER_NOISE_WORD_RE.exec(s);
+    if (!m) return false;
+    s = s.slice(m[0].length).replace(/^\s*(?:[&/,+]|및|와|과|하기)?\s*/i, '');
+  }
+  return true;
+}
+/** A line that only names the chapter list ('타임라인', '목차:'): not a task (F 12/12). */
+const CHAPTER_LIST_WORD_RE = /^(?:타임\s*라인|챕터|목차|timeline|chapters?|timestamps?)\s*[:：]?$/i;
 /** Rules v2 R8 (G): 2+ lines start with a clock, and the first clock's hour is 0 ('00:15', not '05:30') or the text says 챕터·목차. */
 function chapterWordsList(raws: readonly string[]): boolean {
   const clocks = raws.map(r => TIMESTAMP_LEAD_RE.exec(r)).filter(Boolean) as RegExpExecArray[];
@@ -90,7 +106,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   const raws = String(text ?? '').split(/\r?\n/);
   const chapterList = isChapterList(raws);
   const sections = sectionNumberLines(raws);
-  const cleaned: (CleanLine & { lineNo: number; raw: string })[] = raws.map((raw, i) => ({ lineNo: i + 1, raw, ...cleanLine(raw, { chapterList, sectionNumber: sections.has(i) }) }));
+  const cleaned: (CleanLine & { lineNo: number; raw: string })[] = raws.map((raw, i) => ({ lineNo: i + 1, raw, ...cleanLine(raw, { chapterList, sectionNumber: sections.has(i), v2 }) }));
   // rules v2 R8: in a video chapter list a chapter is a step and its clock a memo ('영상 00:45'), not a time of day; greetings
   // and sign-offs ('00:00 인트로', '18:05 마무리 & 구독') stay out. A list whose first clock starts with 0 ('00:15 오프닝') or
   // that says 챕터·목차 is one too (G).
@@ -103,13 +119,14 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     return hms.length > 0 && hms.every(x => x[3] === ':00') && !clocks.some(x => (+x[1] === 0 && +x[2] === 0) || (!x[3] && +x[1] >= 24))
       && !cleaned.some(c => c.drop === 'promo');
   })();
-  if (zeroSecondsOnly) cleaned.forEach((c, i) => { if (c.drop === 'timestamp') Object.assign(c, cleanLine(c.raw, { chapterList: false, sectionNumber: sections.has(i) })); });
+  if (zeroSecondsOnly) cleaned.forEach((c, i) => { if (c.drop === 'timestamp') Object.assign(c, cleanLine(c.raw, { chapterList: false, sectionNumber: sections.has(i), v2 })); });
   const chapters = v2 && !zeroSecondsOnly && (chapterList || chapterWordsList(raws));
   if (chapters) cleaned.forEach((c, i) => {
     const lead = TIMESTAMP_LEAD_RE.exec(c.raw);
+    if (!lead && !c.drop && !c.note && CHAPTER_LIST_WORD_RE.test(c.text)) { Object.assign(c, { drop: 'timestamp' }); return; }
     if (!lead || (c.drop && c.drop !== 'timestamp')) return;
-    const rest = cleanLine(c.raw.slice(lead[0].length).replace(/^[\s:\-–—|·]+/, ''));
-    if (!rest.text || CHAPTER_NOISE_RE.test(rest.text)) { Object.assign(c, { drop: 'timestamp' }); return; }
+    const rest = cleanLine(c.raw.slice(lead[0].length).replace(/^[\s:\-–—|·]+/, ''), { v2 });
+    if (!rest.text || isChapterNoise(rest.text)) { Object.assign(c, { drop: 'timestamp' }); return; }
     Object.assign(c, rest);
     chapterAt.set(i, lead[0].trim().replace(/^\(|\)$/g, ''));
   });
@@ -152,7 +169,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       shape.preface = shape.preface.filter(i => !inTable(i));
       if (shape.title === null) { for (const i of shape.preface) shape.role.delete(i); shape.preface = []; }
     }
-    let startKey: string | null = null;
+    let startKey: string | null = null, noWeeks = false;
     if (!declared.length) {
       const bases = findBases(cleaned.filter((c, i) => !shape!.role.has(i) || shape!.role.get(i) !== 'title' && shape!.role.get(i) !== 'preface'),
         shape.titleText, shape.preface.map(i => cleaned[i].text), folder.milestones);
@@ -164,12 +181,14 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
         if (b.name === bases.defaultName) defaultKey = key;
       }
       if (shape.titleText !== null) shape.titleText = bases.title ?? shape.titleText;
+      noWeeks = bases.noWeeks;
     }
     // '마지막 주' = the plan's length when the title or preface says it ('4주 계획', '8주간'), else the largest 주차 written
     const spanOf = (s: string | null) => Math.max(0, ...[...(s ?? '').matchAll(/(?<![\d.])(\d{1,2})\s*주(?:간)?(?![가-힣])/g)].map(x => Number(x[1])));
     const span = Math.max(spanOf(shape.titleText), ...shape.preface.map(i => spanOf(cleaned[i].text)));
-    const lastWeek = Math.max(span, ...cleaned.filter(c => !c.note && !c.drop).map(c => maxWeekOf(c.text)));
-    whenV2 = { startKey, weeks: true, ...(lastWeek ? { lastWeek } : {}) };
+    // (a fold, not Math.max(...): 15만 줄 overflowed the call stack, F 12/12)
+    const lastWeek = cleaned.reduce((n, c) => c.note || c.drop ? n : Math.max(n, maxWeekOf(c.text)), span);
+    whenV2 = { startKey, weeks: !noWeeks, ...(lastWeek ? { lastWeek } : {}) };
   }
   const all = [...folder.milestones.map(m => ({ key: m.key, name: m.name })), ...declared.map(m => ({ key: m.key, name: m.name }))];
   for (const ms of declared) {
@@ -208,6 +227,8 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   const headSteps = new Map<number, ReadStep>();
   /** rules v2: the date of the heading over the numbered steps that follow (they take it when they have none). */
   let phaseDate: { head: number; r: WhenResult } | null = null;
+  /** rules v2: the title's or preface's repeat (R3, set on the steps after this pass). */
+  const headRule = shape ? [shape.titleText ?? '', ...shape.preface.map(i => cleaned[i].text)].map(headRepeatOf).find(Boolean) ?? null : null;
   const phaseCtx = () => ({
     milestones: all, sectionMilestoneKey: section?.milestoneKey ?? null,
     // rules v2: a nameless 'D-7' leans on the found 기준 날 (not on 시작 날, which only 주차·Day words use)
@@ -289,8 +310,10 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     // R11: '다음 주 화요일 치과' counts from the paste day, when the screen gives it; the step says so (fromToday)
     // (its 요일 is not a weekly repeat, and a line with its own date keeps that date)
     // (under a dated heading the heading's date wins: '12월 20일' + '1. 내일 챙길 짐 싸기' is 12/20, G 12/12)
+    // (nor in a routine: a line opening with a clock, or a text whose title says '매일' — '21:30 내일 도시락 싸 두기' is every night, F 12/12)
     const underDated = !!phaseDate && shape?.headOf.get(c.lineNo - 1) === phaseDate.head;
-    let tw = v2 && opts.today && readText && !underDated ? readTodayWord(readText, opts.today) : null;
+    const routine = !!headRule || TIMESTAMP_LEAD_RE.test(c.text);
+    let tw = v2 && opts.today && readText && !underDated && !routine ? readTodayWord(readText, opts.today) : null;
     if (tw && !tw.day) { r = { ...readWhen(tw.rest, ctx), when: { kind: 'none', noBase: null }, due: null, title: readText }; tw = null; }
     else if (tw && tw.day) {
       const r2 = readWhen(tw.rest, ctx);
@@ -300,7 +323,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     // R2 (G 12/12): a look back is not a plan ('시험 2주 전에 풀었던 기출 다시 보기'): the line keeps its words and no date
     if (v2 && r && r.when.kind === 'relative' && r.when.ref.via !== 'start') {
       const at = readText.indexOf(r.when.ref.phrase);
-      if (at >= 0 && /^\s*(?:에|쯤|에는|쯤에)?\s*[가-힣]*던(?![가-힣])/.test(readText.slice(at + r.when.ref.phrase.length)))
+      if (at >= 0 && LOOK_BACK_AFTER_RE.test(readText.slice(at + r.when.ref.phrase.length)))
         r = { ...r, when: { kind: 'none', noBase: null }, due: null, title: readText };
     }
     // a link line (§12): a URL with no date word outside it, or a promoted link ('▶ …'), is a memo of the task above
@@ -400,7 +423,11 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     const marked = (i: number) => !!(tables?.rows.has(i) || tables?.header.has(i) || chapterAt.has(i)
       || ['head-step', 'phase-head', 'subtask'].includes(shape?.role.get(i) ?? ''));
     const why = noSplitOf(raws.map((raw, i) => ({ raw, marked: marked(i) })),
-      plan.steps.map(s => ({ text: s.text, dated: s.when.kind !== 'none' || !!s.due || !!s.time })));
+      plan.steps.map(s => ({
+        text: s.text, dated: s.when.kind !== 'none' || !!s.due || !!s.time,
+        // (a '내일' read from the paste day does not split a run-on line: corpus 14)
+        calendar: (s.when.kind === 'fixed' && !s.fromToday) || s.when.kind === 'repeat' || s.due?.kind === 'fixed',
+      })));
     if (why) plan.noSplit = { why };
   }
   return plan;

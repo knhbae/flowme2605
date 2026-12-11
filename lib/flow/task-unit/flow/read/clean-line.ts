@@ -48,13 +48,16 @@ export function fixTypos(s: string): { text: string; fixes: string[] } {
  * Calendar shapes to one spelling: '2027. 1. 4.' → '2027년 1월 4일', '12월24일' → '12월 24일', '12.24' / '2. 8.' → '12/24' / '2/8',
  * '12 / 24' → '12/24'. Numbers that measure something ('1.5배', '3.5kg', '2.5시간') stay.
  */
-export function normalizeDates(s: string): string {
+export function normalizeDates(s: string, v2 = false): string {
+  // rules v2 (F 12/12): 'v1.2', '버전 3.1', '수학 1.2 단원', '설탕 1.5큰술' are numbers, not days
+  if (v2) s = s.replace(/(?<=[A-Za-z]|(?:버전|평점|별점|점수|ver|version)\s{0,2})(\d{1,2})\.(\d{1,2})(?!\d)/gi, '$1\u2024$2')
+    .replace(/(?<![\d./])(\d{1,2})\.(\d{1,2})(?=\s*(?:큰술|작은술|컵|스푼|단원|장|절|과|이상|이하|g|ml|L|mL)(?![가-힣A-Za-z]))/g, '$1\u2024$2');
   s = s.replace(/(?<!\d)(\d{4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})(?!\d)\.?/g, (m, y, mo, d) => `${+y}년 ${+mo}월 ${+d}일`);
   s = s.replace(/(\d{1,2})월(\d{1,2})일/g, '$1월 $2일');
   s = s.replace(/(?<![\d./])(\d{1,2})\.\s?(\d{1,2})(?!\d)(?!\.\s?\d)(?!\s*(?:시간|배|%|kg|km|cm|리터|점|만|천|개|원|명|회))\.?/g,
     (m, mo, d) => (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31 ? `${+mo}/${+d}` : m));
   s = s.replace(/(?<![\d/])(\d{1,2})\s+\/\s*(\d{1,2})(?![\d/])/g, '$1/$2').replace(/(?<![\d/])(\d{1,2})\s*\/\s+(\d{1,2})(?![\d/])/g, '$1/$2');
-  return s;
+  return v2 ? s.replace(/\u2024/g, '.') : s;
 }
 
 export type CleanLine = {
@@ -84,7 +87,7 @@ const blank = (): CleanLine => ({ text: '', drop: null, note: null, urls: [], ar
  * chapter (dropped) and not a time; '9:30 병원' or a '05:30 기상 / 05:40 스트레칭' routine is read as times.
  * `sectionNumber`: the line's '1.1' is a section number (sectionNumberLines), left out like a list number, never a date.
  */
-export function cleanLine(raw: string, { chapterList = false, sectionNumber = false } = {}): CleanLine {
+export function cleanLine(raw: string, { chapterList = false, sectionNumber = false, v2 = false } = {}): CleanLine {
   const out = blank();
   let s = String(raw ?? '').replace(/\t/g, ' ');
   if (!s.trim()) return out;
@@ -118,7 +121,7 @@ export function cleanLine(raw: string, { chapterList = false, sectionNumber = fa
   else if (NOTE_RE.test(s)) out.note = 'note';
   const typo = fixTypos(s);
   out.fixes = typo.fixes;
-  out.text = normalizeDates(typo.text).replace(/\s+/g, ' ').trim();
+  out.text = normalizeDates(typo.text, v2).replace(/\s+/g, ' ').trim();
   return out;
 }
 

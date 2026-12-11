@@ -6,7 +6,7 @@
 //                '시작 날' for 주차·Day words, a name from the title for a bare 'D-7' (결정 b, 12/11)
 import { normalizeDates, type CleanLine } from './clean-line';
 import { nearName } from './near-name';
-import { hasWeekWords, headRepeatOf, nameBefore, readWhen, relativePhrases, sameDayGroup } from './when';
+import { firstWeekWordAt, headRepeatOf, LOOK_BACK_AFTER_RE, nameBefore, readWhen, relativePhrases, sameDayGroup } from './when';
 import { READ_LIMITS, type ReadDay, type ReadGap } from './types';
 
 export type ShapeRole = 'title' | 'preface' | 'head-step' | 'phase-head' | 'subtask' | 'prose';
@@ -33,7 +33,8 @@ const WRAP_RE = /^(?:\[\s*(.+?)\s*\]|【\s*(.+?)\s*】|<\s*(.+?)\s*>|\*\*\s*(.+?
 const SENTENCE_END_RE = /(?:요|다|죠|네|까|니다)[.!?~…\s]*$|[!?]\s*$/;
 const PLAN_WORD_RE = /계획|준비|체크\s*리스트|루틴|플랜|챌린지|정리|로드맵|리스트|다이어트|가이드|plan|checklist|routine|challenge|guide/i;
 /** R5: a 재료·준비물 heading; the lines under it are its checks even without list marks, and never read for dates. */
-const MATERIAL_HEAD_RE = /^(?:재료|준비물|필요한\s*것|준비할\s*것|챙길\s*것|짐|양념|소스)(?![가-힣])/;
+// (F 12/12) the whole line is the heading word (with '(2인분)' or ':' at most): '준비물 소개' or '짐 싸기' is a step, not a heading
+const MATERIAL_HEAD_RE = /^(?:재료|준비물|필요한\s*것|준비할\s*것|챙길\s*것|짐|양념|소스)(?:\s*\([^)]*\))?\s*(?:[:：].*)?$/;
 /** Words that make a line a past story, never a 기준 날 ('2주 전 영상에서 말씀드린', '전날 밤 잠을 설쳤다'). */
 const PAST_RE = /했다|했어요|했었|였다|었다|았다|드린|드렸|말씀|봤어요|갔어요|설쳤/;
 const NOT_A_NAME_RE = /^(?:오늘|내일|모레|어제|그|이|저|그날|이날|당일|전날|하루|이틀|매일|매주|날|일|주|전|후|뒤|및|또는|그리고|시작|최소|최대|약|늦어도|적어도|딱|보통|날짜|기간|작성일|업데이트|수정|마감)$/;
@@ -125,7 +126,8 @@ export function readShape(raws: readonly string[], cleaned: readonly Line[], { g
     const short = c.text.length <= 25 && (!SENTENCE_END_RE.test(c.text) || /[:：]\s*$/.test(c.text));
     if (kind && !deeperList) continue;
     if (!kind && !gh && !deeperList && !short) continue;
-    if (gh && !listed.every(k => listKind(cleaned[k]) === 'bullet')) continue; // '## 이름' over numbered lines stays a 묶음 name
+    // '## 이름' over numbered lines stays a 묶음 name; '## 돌잔치 한 달 전' (a date) gives them its date like a phase heading (F 12/12)
+    if (gh && !listed.every(k => listKind(cleaned[k]) === 'bullet') && !hasDate(gh[1].trim(), true)) continue;
     const first = listKind(cleaned[listed[0]]);
     const text = gh ? gh[1].trim() : (WRAP_RE.exec(c.text)?.slice(1).find(Boolean)?.trim() ?? c.text);
     // a list line with a date of its own is a step of its own (G); '1주차 동작 다시 해 보고' under 6주차 is not a date
@@ -172,7 +174,7 @@ const DATE_IN_TITLE_RE = /(?:(\d{4})년\s*)?(\d{1,2})월\s*(\d{1,2})일|(?<![\d/
  * written one, else to a name from the title, else 'D-day'. 주차·Day words add '시작 날'. Three at most (READ_LIMITS).
  */
 export function findBases(lines: readonly Line[], titleText: string | null, preface: readonly string[], folder: readonly { key: string; name: string }[]):
-  { list: FoundBase[]; defaultName: string | null; title: string | null } {
+  { list: FoundBase[]; defaultName: string | null; title: string | null; noWeeks: boolean } {
   type Cand = { name: string; count: number; lineNo: number; example: ReadDay | null; declared: boolean };
   const cands: Cand[] = [];
   const same = (a: string, b: string) => a === b || !!nearName(a, b) || (sameDayGroup(a) !== null && sameDayGroup(a) === sameDayGroup(b));
@@ -185,7 +187,7 @@ export function findBases(lines: readonly Line[], titleText: string | null, pref
   let title = titleText;
   // a name with a date in the title or preface: '(시험일: 2027년 1월 8일)', '출발 3/15'
   for (const [idx, t0] of [titleText ?? '', ...preface].entries()) {
-    const t = normalizeDates(t0);
+    const t = normalizeDates(t0, true);
     const m = DATE_IN_TITLE_RE.exec(t);
     if (!m) continue;
     const nb = nameBefore(t.replace(/[:：]/g, ' '), m.index);
@@ -200,22 +202,27 @@ export function findBases(lines: readonly Line[], titleText: string | null, pref
       title = (t.slice(0, from) + ' ' + t.slice(to)).replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ').replace(/[\s:：,·\-–]+$/, '').trim() || titleText;
     }
   }
-  let unnamed = 0, startLine = 0;
+  let unnamed = 0, unnamedD = 0, startLine = 0;
+  const weekAt: number[] = [];
   for (const l of lines) {
     if (!l.text || l.note || l.drop || PAST_RE.test(l.text)) continue;
-    if (!startLine && hasWeekWords(l.text)) startLine = l.lineNo;
+    const at = firstWeekWordAt(l.text);
+    if (at >= 0) { weekAt.push(at); if (!startLine) startLine = l.lineNo; }
     for (const r of relativePhrases(l.text)) {
       if (r.form === 'hours' || ['생후', '백일', '돌'].includes(r.form)) continue;
-      if (r.form === 'D') { unnamed++; continue; }
+      if (LOOK_BACK_AFTER_RE.test(l.text.slice(r.end))) continue; // '2주 전에 빌린 책' is a look back (F 12/12)
+      if (r.form === 'D') { unnamedD++; continue; }
       const nb = nameBefore(l.text, r.start);
       if (nb && !NOT_A_NAME_RE.test(nb.name) && !folder.some(m => same(nb.name, m.name))) add(nb.name, l.lineNo);
       else if (!nb) unnamed++;
     }
   }
-  if (!cands.length && unnamed && !folder.length) {
-    const t = `${titleText ?? ''} ${preface.join(' ')}`;
-    add(TITLE_NAMES.find(([re]) => re.test(t))?.[1] ?? 'D-day', lines[0]?.lineNo ?? 1);
-  }
+  // (F 12/12) one nameless '2주 전' in a whole text, with no 'D-N' and no name in the title, makes no 'D-day': it stays '기준 날 없음'
+  const titleName = TITLE_NAMES.find(([re]) => re.test(`${titleText ?? ''} ${preface.join(' ')}`))?.[1] ?? null;
+  if (!cands.length && (unnamedD || unnamed >= 2 || (unnamed && titleName)) && !folder.length) add(titleName ?? 'D-day', lines[0]?.lineNo ?? 1);
+  // (F 12/12) a lone 주차·일차 word in the middle of a line ('오늘 3일차 일기') makes no '시작 날', and is not read as one
+  const noWeeks = weekAt.length === 1 && weekAt[0] > 0;
+  if (noWeeks) startLine = 0;
   const room = READ_LIMITS.milestones - folder.length - (startLine ? 1 : 0);
   const events = [...cands].sort((a, b) => Number(b.declared) - Number(a.declared) || b.count - a.count || a.lineNo - b.lineNo).slice(0, Math.max(0, room));
   const list: FoundBase[] = [];
@@ -227,5 +234,5 @@ export function findBases(lines: readonly Line[], titleText: string | null, pref
     const A = list.find(x => a.test(x.name.replace(/\s+/g, ''))), B = list.find(x => b.test(x.name.replace(/\s+/g, '')));
     if (A && B) B.parent = { name: A.name, gap: { months: 0, days: +nights[1] } };
   }
-  return { list, defaultName: events[0]?.name ?? null, title };
+  return { list, defaultName: events[0]?.name ?? null, title, noWeeks };
 }

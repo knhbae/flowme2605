@@ -19,9 +19,16 @@ export type DraftIssueWhy =
   | 'repeat-end-date'
   /** A time on a line with no day of its own (and not a repeat): left out. */
   | 'time-dropped'
+  /** Rules v2 R11: a date read from '내일', '다음 주 화요일' (the paste day's): another reader's 다음 주 is not the maker's, so a
+   * Flow leaves it out and the line keeps its words. A folder memo paste keeps it (`keepTodayDates`). */
+  | 'from-today'
   | RepeatRuleRefusal | RepeatRuleNote;
 export type DraftIssue = { lineNo: number; why: DraftIssueWhy };
-export type DraftOptions = { title: string; summary?: string; authorLabel?: string; source?: FlowSource; planText?: string | null };
+export type DraftOptions = {
+  title: string; summary?: string; authorLabel?: string; source?: FlowSource; planText?: string | null;
+  /** Keep the dates of '내일' / '다음 주 화요일' lines (a folder memo paste, for oneself); a Flow leaves them out by default. */
+  keepTodayDates?: boolean;
+};
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const fixedDate = (d: ReadDay) => (d.year !== null ? `${d.year}-` : '') + `${pad(d.month)}-${pad(d.day)}`;
@@ -49,7 +56,7 @@ export function planToFlowDraftV14(plan: ReadPlan, opts: DraftOptions): { draft:
   const sections: FlowSectionDef[] = plan.sections.map(s => ({
     key: s.key, label: s.name.slice(0, 100), anchorKey: s.milestoneKey && own.has(s.milestoneKey) ? s.milestoneKey : null,
   }));
-  const steps = plan.steps.map(st => stepOf(st, own, why => issues.push({ lineNo: st.lineNo, why })));
+  const steps = plan.steps.map(st => stepOf(st, own, why => issues.push({ lineNo: st.lineNo, why }), !!opts.keepTodayDates));
   const draft: FlowDraftV14 = {
     title: opts.title, summary: opts.summary ?? '', authorLabel: opts.authorLabel ?? '', source: opts.source ?? { kind: 'mine', label: '', url: '' },
     anchor: 'first', steps,
@@ -59,7 +66,7 @@ export function planToFlowDraftV14(plan: ReadPlan, opts: DraftOptions): { draft:
   return { draft, issues };
 }
 
-function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueWhy) => void): FlowStepV14 {
+function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueWhy) => void, keepTodayDates = false): FlowStepV14 {
   let anchorKey: string | undefined;
   /** One milestone per step: the first that a day, a 마감 or an end leans on. */
   const claim = (key: string): boolean => {
@@ -79,7 +86,8 @@ function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueW
     // rules v2 'N주차 X요일': a Flow step holds days only, so the 요일 is put in as days from a Monday 시작 날 (PASTE-RULES 3절)
     const fw = whenOf(w.ref.weekday !== undefined ? { months: w.ref.gap.months, days: w.ref.gap.days + (w.ref.weekday + 6) % 7 } : w.ref.gap);
     if (!fw) { issue('months-and-days'); lost(); } else if (claim(w.ref.milestoneKey)) when = fw; else lost();
-  } else if (w.kind === 'fixed') when = { unit: 'fixed', offset: 0, date: fixedDate(w.day) };
+  } else if (w.kind === 'fixed' && st.fromToday && !keepTodayDates) { issue('from-today'); lost(); }
+  else if (w.kind === 'fixed') when = { unit: 'fixed', offset: 0, date: fixedDate(w.day) };
   else if (w.kind === 'repeat') {
     const m = toTuRepeatRule(w.rule, null);
     if (!m.ok) { issue(m.why); lost(); }

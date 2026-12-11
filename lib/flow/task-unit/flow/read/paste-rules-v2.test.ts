@@ -253,6 +253,56 @@ test('Gemini 12/12 cross-review: calendar weeks, look-backs, 빼고 매일, tabl
   assert.deepEqual(p.steps.map(s => [s.title, when(s), s.fromToday ?? null]), [['내일 챙길 짐 싸기', '12/20', null], ['여권', '12/20', null]]);
 });
 
+test('Fable 12/12 review: traps that must keep no date, O/X tables, 돌잔치 heads, today dates left out of a Flow', () => {
+  const T = (t: string, today: string | null = '2026-12-14') => readPlanText(t, { milestones: [] }, { rulesV2: true, ...(today ? { today } : {}) });
+  const dated = (s: ReturnType<typeof on>['steps'][number]) => s.when.kind !== 'none' && s.when.kind !== 'unreadable' || !!s.due;
+  // P1: none of these lines is a date, and each keeps its words
+  for (const t of ['2주 차량 정기 점검 맡기기', '배송 3일 차이 나는지 비교', '연봉 6개월 차이 계산해 보기', '감기 2주째 안 나음 약 바꾸기',
+    '야근 3일째 영양제 사기', '2주 전에 빌린 책 반납', '축의금 낼 사람 명단 정리', '관리비 낼 돈 따로 빼 두기', '다음 주 일 많으니 미리 장보기',
+    '이번 주 일 끝나면 회식 장소 예약', '다음 주 금 시세 확인', '차주 월 납입금 확인', '월~금 9시-18시 여는 주민센터에서 등본 떼기',
+    'A/S 센터 화/목 휴무인지 확인', '내일 배움 카드 신청', '버전 3.1 릴리스 노트', '수학 1.2 단원 복습', '2/3 이상 찬성해야 통과', '영화 평점 7/10 준 거 리뷰 쓰기']) {
+    const p = T(t);
+    assert.equal(p.steps.length, 1, t);
+    assert.ok(!dated(p.steps[0]), t);
+    assert.equal(p.steps[0].title, t);
+    assert.deepEqual(p.milestones, [], t);
+  }
+  // with no paste day, '다음 주 화요일' is not every Tuesday; bare 요일 are always asked
+  assert.equal(T('정수기\n\n다음 주 화요일 정수기 필터 교체', null).steps[0].when.kind !== 'repeat', true);
+  const trip = T('화수목 출장 짐 싸기').steps[0];
+  assert.equal(trip.when.kind, 'repeat');
+  assert.equal(trip.askRepeat, true);
+  // a routine: '21:30 내일 도시락' under a 매일 title is every night, not tomorrow
+  const night = T('저녁 루틴 (매일)\n\n21:30 내일 도시락 싸 두기\n23:00 취침').steps[0];
+  assert.deepEqual([night.when.kind, night.fromToday ?? null, night.time?.hhmm], ['repeat', null, '21:30']);
+  // a still-valid today word and real numbers stay
+  assert.deepEqual(T('메모\n\n낼 은행 가기\n시험 4주 전: SQL 문제집 v1.2 풀기\n11/11 세일 장바구니 담기').steps.map(s => s.title),
+    ['은행 가기', 'SQL 문제집 v1.2 풀기', '세일 장바구니 담기']);
+  assert.equal(T('설탕 1.5큰술 넣기').steps[0].title, '설탕 1.5큰술 넣기');
+  // P1-7: X in an O/X table is 'not done'
+  assert.deepEqual(T('할 일\t담당\t완료\n강의실 예약\t민지\tX\nOT 자료\t준호\tO\n공지\t민지\tX').steps.map(s => s.done), [false, true, false]);
+  // P2-9: a row with its own 주차 does not take the row above's 요일
+  assert.deepEqual(T('주차\t요일\t할 일\n1주차\t화\t기초 회화\n2주차\t\t복습 주간\n3주차\t목\t발표').steps.map(s => s.title), ['기초 회화', '복습 주간', '발표']);
+  // P2-10: '## 돌잔치 한 달 전' over numbered lines gives them its date (from the party, not 돌 = 12개월)
+  const party = T('# 돌잔치 준비\n\n## 돌잔치 3개월 전\n1. 장소 답사\n2. 스냅 예약\n## 돌잔치 한 달 전\n1. 초대장 보내기');
+  assert.deepEqual(party.steps.map(s => s.when.kind === 'relative' ? [s.when.ref.gap.months, s.when.ref.gap.days] : null), [[-3, 0], [-3, 0], [-1, 0]]);
+  // P2-11: '준비물 소개' in a chapter list is a chapter, not a heading over the rest; '타임라인' is not a step
+  const vlog = T('셀프 도배\n\n타임라인\n0:00 오프닝\n0:42 준비물 소개\n2:15 벽지 뜯기\n5:03 풀 바르기\n14:02 엔딩');
+  assert.deepEqual(vlog.steps.map(s => [s.title, s.memo]), [['준비물 소개', ['영상 0:42']], ['벽지 뜯기', ['영상 2:15']], ['풀 바르기', ['영상 5:03']]]);
+  // P2-12: a dated two-line memo is split, not prose
+  assert.equal(T('운동화는 인터넷보다 싼 매장에서 사고 양말도 세 켤레 같이 사 오기\n12/20 엄마 생신 선물로 드릴 목도리 고르고 포장까지 맡겨서 받아 오기').noSplit, undefined);
+  // P2-13: greeting chapters are read word by word (this took seconds as one regex)
+  const t0 = Date.now();
+  T(`00:00 인트로\n00:30 ${'시작 '.repeat(40)}x\n01:00 본론`);
+  assert.ok(Date.now() - t0 < 500);
+  // P1-6: a date from '다음 주 화요일' is left out of a Flow (its words stay); a folder memo paste may keep it
+  const p = T('치과\n\n다음 주 화요일 치과 예약');
+  assert.equal(p.steps[0].fromToday, '다음 주 화요일');
+  const out = planToFlowDraftV14(p, { title: 't' });
+  assert.deepEqual([out.draft!.steps[0].when.unit, out.draft!.steps[0].title, out.issues.map(i => i.why)], ['none', '다음 주 화요일 치과 예약', ['from-today']]);
+  assert.equal(planToFlowDraftV14(p, { title: 't', keepTodayDates: true }).draft!.steps[0].when.unit, 'fixed');
+});
+
 test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
   let p = on('4주 계획\n\n1주차 a\n2주차 b\n3주차 c\n마지막 주 d');
   assert.deepEqual(p.steps.map(s => s.when.kind === 'relative' && s.when.ref.gap.days), [0, 7, 14, 21]);

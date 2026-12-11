@@ -21,7 +21,8 @@ const HEADER_WORDS: [RegExp, Col][] = [
   [/^(?:시간|소요|소요\s*시간|time|duration)$/i, 'time'],
   [/^(?:완료|체크|상태|done|check|status)$/i, 'done'],
 ];
-const DONE_YES = /^(?:yes|y|o|○|v|✓|✔|✔️|☑|☑️|✅|완료|true|done|x)$/i;
+// (F 12/12) not 'x': in a Korean O/X table X is 'not done'
+const DONE_YES = /^(?:yes|y|o|○|v|✓|✔|✔️|☑|☑️|✅|완료|true|done)$/i;
 const DONE_ANY = /^(?:yes|no|y|n|o|x|○|v|✓|✔|✔️|☑|☑️|✅|☐|□|완료|미완료|true|false|done)?$/i;
 const WEEKDAY_CELL = /^([월화수목금토일])(?:요일)?$/;
 const DATE_CELL = /^(?:\d{1,4}[./-]\d{1,2}(?:[./-]\d{1,2})?|\d{1,2}월\s*\d{1,2}일|\d+\s*주\s*차|week\s*\d+|day\s*\d+|\d+\s*일\s*차|D\s*[-+]\s*\d+|D-?day|.*\d+\s*(?:일|주|개월|달)\s*(?:전|뒤|후)(?:까지)?)$/i;
@@ -115,6 +116,8 @@ function readOne(idx: number[], raws: readonly string[], out: TableRead) {
     const cell = (c: number) => {
       const v = row[c] ?? '';
       if (v || (cols[c] !== 'date' && cols[c] !== 'weekday')) return v;
+      // a merged weekday cell follows its date: a row with a 주차 of its own does not take the row above's 요일 (F 12/12)
+      if (cols[c] === 'weekday' && cols.some((t, k) => t === 'date' && row[k])) return '';
       return r > 0 ? carry[c] ?? '' : ''; // a merged date cell comes over blank: it takes the row above's
     };
     row.forEach((_, c) => { if (row[c]) carry[c] = row[c]; });

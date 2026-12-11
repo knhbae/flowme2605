@@ -26,19 +26,23 @@ export function noSplitRequestText(pasted: string): string {
 const LIST_MARK_RE = /^\s*(?:[-–—•*·▪◦‣]\s+|[☐☑✅✔□■◆◇]|\[\s*[xX✓✔ ]?\s*\]|\d{1,3}[.)](?!\d)|\(\d{1,3}\)|[①-⑳]|●|#{1,6}\s)/u;
 const LIST_MARK_INSIDE_RE = /(?:^|\s)(?:[-•*▪]\s+\S|\d{1,2}[.)]\s+\S|[①-⑳])/u;
 const DATE_FIRST_RE = /^\s*(?:D\s*[-+]\s*\d|D-?day|\d{1,4}\s*[./]\s*\d{1,2}|\d{1,2}\s*월|\d+\s*(?:주|일)\s*차|week\s*\d|day\s*\d|[월화수목금토일]요일|매일|매주|매달|매월|이정표\s*[:：]|묶음\s*[:：])/i;
-const ENDING_RE = /(?:했|였|는데|지만|거든|네요|어요|아요|습니다|다|함|음)(?=[\s.,!?~…'")\]]|$)/;
+// ('다' ends a sentence only before a mark or at the end: '인터넷보다 싼' is not one, F 12/12)
+const ENDING_RE = /(?:했|였|는데|지만|거든|네요|어요|아요|습니다|함|음)(?=[\s.,!?~…'")\]]|$)|다(?=[.,!?~…'")\]]|\s*$)/;
 
 export type NoSplitLine = { raw: string; marked: boolean };
 
 /** `lines`: the text's filled lines, each with whether the reader found a split mark on it (heading, table row, chapter). */
-export function noSplitOf(lines: readonly NoSplitLine[], steps: readonly { text: string; dated: boolean }[]):
+/** `steps`: `dated` = a day, 마감 or time read; `calendar` = a calendar day or a repeat (not one from '내일'). */
+export function noSplitOf(lines: readonly NoSplitLine[], steps: readonly { text: string; dated: boolean; calendar?: boolean }[]):
   'one-line' | 'prose' | 'one-vague-step' | null {
   const filled = lines.filter(l => l.raw.trim());
   if (!filled.length) return null;
   if (filled.length === 1 && filled[0].raw.trim().length >= 120 && !LIST_MARK_INSIDE_RE.test(filled[0].raw)) return 'one-line';
   const marks = filled.filter(l => l.marked || LIST_MARK_RE.test(l.raw) || DATE_FIRST_RE.test(l.raw)).length;
   const prose = filled.filter(l => l.raw.trim().split(/\s+/).length >= 8 && ENDING_RE.test(l.raw)).length;
-  if (marks < 2 && prose * 2 >= filled.length) return 'prose';
+  // (a text with a calendar day or a repeat read on some step was split by it: not prose, F 12/12 '12/20 … 받아 오기'; a
+  // '두 달 전에 계약을 마쳤습니다' in a story still is)
+  if (marks < 2 && prose * 2 >= filled.length && !steps.some(s => s.calendar)) return 'prose';
   if (steps.length === 1 && !steps[0].dated && steps[0].text.length >= 40) return 'one-vague-step';
   return null;
 }
