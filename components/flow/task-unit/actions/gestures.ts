@@ -20,6 +20,15 @@ export function dropTarget(element:Element|null,store:TuStore):{element:HTMLElem
   return {element:group,target:{when:{do_unit:unit as TuUnit,do_date:group.dataset.tuDate||null},
     ...(group.hasAttribute('data-tu-folder-id')?{folderId:group.dataset.tuFolderId||null}:{}),parentId:group.dataset.tuParentId||null}};
 }
+/**
+ * A line under the lifted task (its own 하위 할 일, any depth) is not a place for it (transferTasks would do nothing): it is
+ * not marked, and letting go there leaves the task where it was (Codex QA folder-rows FIX 1, 12/11).
+ */
+export function underLifted(store:Pick<TuStore,'getTask'>,lifted:string,rowId:string|undefined){
+  const seen=new Set<string>();
+  for(let id=rowId;id && !seen.has(id);id=store.getTask(id)?.parent_id??undefined){if(id===lifted)return true;seen.add(id);}
+  return false;
+}
 type Events={store:TuStore;active:()=>boolean;lift:(id:string|null)=>void;drop:(id:string,dest:Destination)=>void;
   move:(id:string)=>void;done:(id:string)=>void;
   /** 옮기기 v2 (preview accounts, loaded with the preview parts): with a view, a still 0.45 s press anywhere on a line
@@ -63,8 +72,9 @@ export function listenGestures(scope:HTMLElement,actions:Events){
     if(!press)return;
     if(actions.view?.over?.(x,y,press.id) || !listDrop(press.id)){unmark();return;}
     const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
-    // The lifted line's own place is not a target (it stays where it was).
-    const next=hit && source && (hit.element===source || source.contains(hit.element))?null:hit?.element??null;
+    // The lifted line's own place is not a target (it stays where it was), nor a line under it.
+    const own=!!hit && (!!source && (hit.element===source || source.contains(hit.element)) || underLifted(actions.store,press.id,hit.target.rowId));
+    const next=own?null:hit?.element??null;
     if(next!==mark){unmark();if(next && hit){next.dataset.tuDrop='true';if(actions.label)next.dataset.tuDropLabel=actions.label(hit.target);}mark=next;}
   }
   function begin(target:EventTarget|null,x:number,y:number,mouse:boolean){
@@ -120,7 +130,7 @@ export function listenGestures(scope:HTMLElement,actions:Events){
       // view commits it (D5), else a list place takes a task line.
       if(p.body && Math.hypot(x-p.liftX,y-p.liftY)<PRESS_SLOP_PX)actions.hold?.(p.id);
       else if(!actions.view?.drop?.(x,y,p.id) && listDrop(p.id)){const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
-        if(hit && !(source && (hit.element===source || source.contains(hit.element))))actions.drop(p.id,hit.target);}
+        if(hit && !(source && (hit.element===source || source.contains(hit.element))) && !underLifted(actions.store,p.id,hit.target.rowId))actions.drop(p.id,hit.target);}
       swallowed={until:Date.now()+400,id:p.id,x,y};
       // No click, mouse or focus after the touch (the title must not open for writing).
       if(!p.mouse && e?.cancelable)e.preventDefault();

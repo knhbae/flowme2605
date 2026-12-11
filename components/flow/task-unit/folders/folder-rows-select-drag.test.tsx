@@ -219,6 +219,64 @@ test('③ 저장 (QA 4번): 폴더에서 1번을 3번에 놓으면 sort_key 하�
   assert.deepEqual(scope.all('[data-v14-task]').map(e => e.dataset.v14Task), order);
 });
 
+// Codex QA folder-rows-aca15e47 FIX 3건 (12/11 밤).
+test('FIX 6a PC ⋯ 메뉴: 줄 첫 자식이 상자 없는 손잡이 감싸개면 줄 자체를 기준으로 줄 아래에 연다', () => {
+  const row = rowOf(parse(inToday(nine())), 't1');
+  const first = row.children[0];
+  assert.equal(first.getAttribute('class'), 'rowGrip', '폴더 줄의 첫 자식은 ⋮⋮ 감싸개');
+  assert.match(src('../v14-ui.module.css'), /\.rowGrip \{ display: contents; \}/, '상자가 없다 (getClientRects 0개, 크기 0)');
+  // LineMenu는 첫 자식에 상자가 있을 때만 그것(오늘 쓰기 줄의 .main)을, 아니면 줄을 잰다 (크기 0이면 화면 맨 위 y=6에 떴다).
+  const menu = src('../today/LineMenu.tsx');
+  assert.match(menu, /const first=row\.firstElementChild,at=first && first\.getClientRects\(\)\.length\?first:row;/);
+  assert.match(menu, /const fit=\(\)=>\{const r=at\.getBoundingClientRect\(\),/);
+  assert.doesNotMatch(menu, /row\.firstElementChild\?\?row\)\.getBoundingClientRect/);
+});
+
+test('FIX 6b 오른쪽 자세히가 연 줄: TuToday가 다는 data-v4-sel을 폴더 줄이 받아 회색으로 보인다', () => {
+  const row = rowOf(parse(inToday(nine())), 't2');
+  // TuToday: area.querySelectorAll('[data-tu-line="'+id+'"]') 에 data-v4-sel (오른쪽 칸 [data-v4-side] 밖).
+  assert.match(src('../today/TuToday.tsx'), /area\.querySelectorAll<HTMLElement>\('\[data-tu-line="'\+CSS\.escape\(id\)\+'"\]'\)\]\.filter\(el=>!el\.closest\('\[data-v4-side\]'\)\);\s*for\(const el of rows\)el\.setAttribute\('data-v4-sel',''\);/);
+  assert.ok(row.matches('[data-tu-line="t2"]'), '폴더 줄이 그 선택자에 잡힌다');
+  // 오늘 줄 규칙은 첫 div를 칠한다 (폴더 줄의 첫 자식은 감싸개·단추라 안 맞음): 폴더 줄은 줄 자체를 칠한다.
+  assert.match(src('../today/TuTodayV4.module.css'), /\.root :global\(\[data-v4-sel\]\) > div:first-child \{ background: var\(--v4-accbg\); border-radius: 8px; \}/);
+  assert.notEqual(row.children[0].tagName, 'div');
+  assert.match(src('../v14-ui.module.css'), /\.row\[data-v4-sel\] \{ background: var\(--v4-accbg\); border-radius: 8px; \}/);
+});
+
+test('FIX 4 자기 하위 줄: 상위 줄을 끌어 자기 하위 줄 위에 가면 놓을 자리로 칠하지 않고, 놓으면 제자리 (데이터 그대로)', () => {
+  const tasks = [...nine(), task('s1', 'A', { parent_id: 't1', do_unit: 'none', do_date: null }),
+    task('s1a', 'A', { parent_id: 's1', do_unit: 'none', do_date: null })];
+  const { underLifted } = req('../actions/gestures') as typeof import('../actions/gestures');
+  const store = storeOf(tasks);
+  assert.equal(underLifted(store, 't1', 's1'), true);
+  assert.equal(underLifted(store, 't1', 's1a'), true, '두 단계 아래도');
+  assert.equal(underLifted(store, 't2', 's1'), false, '남의 하위 줄은 아님 (그 놓기는 지금처럼 안내)');
+  assert.equal(underLifted(store, 't1', undefined), false, '날짜 자리 등 줄이 아닌 곳');
+  assert.deepEqual(transferTasks(store, ['t1'], { rowId: 's1' }, 'move', TODAY), [], '놓아도 바뀌는 것이 없는 자리');
+  let at = 's1';
+  const h = harness(tasks, { at: () => bodyOf(rowOf(h.scope, at)) });
+  try {
+    const drag = (id: string) => {
+      const grip = rowOf(h.scope, id).all('[data-tu-grip]')[0];
+      h.scope.fire('pointerdown', { pointerType: 'mouse', button: 0, target: grip, clientX: 6, clientY: 20 });
+      h.win.fire('pointermove', { clientX: 60, clientY: 70 });
+    };
+    drag('t1');
+    assert.deepEqual(h.log.lifts, ['t1']);
+    assert.equal(rowOf(h.scope, 's1').dataset.tuDrop, undefined, '자기 하위 줄은 놓을 자리 표시가 없다');
+    h.win.fire('pointerup', { clientX: 60, clientY: 70 });
+    assert.deepEqual(h.log.drops, [], '놓아도 아무 명령이 없다 (제자리)');
+    at = 's1a'; drag('t1'); h.win.fire('pointerup', { clientX: 60, clientY: 70 });
+    assert.deepEqual(h.log.drops, []);
+    // 다른 상위 줄을 그 하위 줄에 놓는 것은 그대로 놓기 → transferTasks가 '같은 할 일 안에서만' 안내.
+    at = 's1'; drag('t2');
+    assert.equal(rowOf(h.scope, 's1').dataset.tuDrop, 'true');
+    h.win.fire('pointerup', { clientX: 60, clientY: 70 });
+    assert.deepEqual(h.log.drops, [['t2', { rowId: 's1' }]]);
+    assert.throws(() => transferTasks(store, ['t2'], { rowId: 's1' }, 'move', TODAY), /하위 할 일은 같은 할 일 안에서만 옮길 수 있습니다\./);
+  } finally { h.restore(); }
+});
+
 test('③ 놓기는 TaskActions의 같은 길이다: 폴더 줄도 오늘 줄과 같은 drop/deliver, 고른 줄 함께 끌기', () => {
   const actions = src('../actions/TaskActions.tsx');
   assert.match(actions, /drop:\(id,d\)=>act\.current\.deliver\(\{ids:dragIds\(id,chosen\.current,act\.current\.lineOrder\(\)\),mode:'move',direct:true\},d\)/);

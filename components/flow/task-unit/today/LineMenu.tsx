@@ -135,7 +135,9 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,lead,link,
   useLayoutEffect(()=>{
     const row=anchor instanceof HTMLElement && anchor.isConnected?anchor:null,el=box.current;
     if(!row || !el){setPlace(null);return;}
-    const fit=()=>{const r=(row.firstElementChild??row).getBoundingClientRect(),col=(row.closest('[data-tu-pane]')??document.documentElement).getBoundingClientRect();
+    // A first child without a box of its own (a folder row's ⋮⋮ holder, display: contents) is not the place: the row is.
+    const first=row.firstElementChild,at=first && first.getClientRects().length?first:row;
+    const fit=()=>{const r=at.getBoundingClientRect(),col=(row.closest('[data-tu-pane]')??document.documentElement).getBoundingClientRect();
       setPlace(placePopover(r,col,window.innerHeight,el.scrollHeight,{maxWidth:240}));};
     fit();
     window.addEventListener('resize',fit);document.addEventListener('scroll',fit,true);

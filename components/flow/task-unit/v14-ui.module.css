@@ -340,6 +340,8 @@
    takes the circle's place (일정·기준 날·소제목 marks too), so choosing never looks like finishing. */
 .rowGrip { display: contents; }
 :global([data-tu-selecting]) .rowCk { visibility: hidden; }
+/* The row whose 자세히 is the right column (TuToday sets data-v4-sel), grey as a today line's (its first div there). */
+.row[data-v4-sel] { background: var(--v4-accbg); border-radius: 8px; }
 .moreBelow { display: block; width: 100%; min-height: 44px; padding: 0 12px 0 84px; border: 0; background: none; font: inherit; font-size: .8125rem; color: var(--v4-acc-ink, var(--v4-acc)); text-align: left; }
 .rowCk i {
   width: 22px;
