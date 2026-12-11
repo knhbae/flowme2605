@@ -30,6 +30,7 @@ const offsetOf = (g: ReadGap): FlowOffset => (g.months ? { months: g.months, day
 /** A step's own day: days ('day') or the same day `months` months on ('monthday'); never both. */
 const whenOf = (g: ReadGap): FlowWhen | null => (!g.months ? { unit: 'day', offset: g.days } : !g.days ? { unit: 'monthday', offset: g.months } : null);
 const DAY_UNITS = new Set(['day', 'monthday', 'fixed']);
+const aboutMinutes = (m: number) => `약 ${m < 60 ? `${m}분` : m % 60 ? `${Math.floor(m / 60)}시간 ${m % 60}분` : `${m / 60}시간`}`;
 
 /**
  * Steps with no day of their own leave `when.unit` 'none' for the importer to place (rules it must follow, not checked here):
@@ -114,7 +115,8 @@ function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueW
     if (!title.includes(raw)) title = `${raw} ${title}`;
   }
   return {
-    id: st.key, title: title.slice(0, 2000), description: st.memo.join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution: '',
+    // rules v2 R7: no column for it, so the step's length is the description's first line ('약 30분', '약 1시간 30분')
+    id: st.key, title: title.slice(0, 2000), description: [...(st.minutes ? [aboutMinutes(st.minutes)] : []), ...st.memo].join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution: '',
     // rules v2 (R4·R5): a heading's list / 재료 lines are the step's small checks (as paste-v14 does with '> - ' lines)
     when, time, dueOffset, subchecks: (st.subtasks ?? []).map((title, i) => ({ id: `check-${st.key}-${i + 1}`, title: title.slice(0, 2000) })),
     repeat, ...(goal ? { goal } : {}),

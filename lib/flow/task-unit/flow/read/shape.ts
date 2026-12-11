@@ -132,6 +132,7 @@ export function readShape(raws: readonly string[], cleaned: readonly Line[], { g
     const own = listed.filter(k => hasDate(cleaned[k].text, false));
     if (first === 'number' && !deeperList || own.length === listed.length) {
       shape.role.set(i, 'phase-head'); shape.headText.set(i, text);
+      for (const k of listed) shape.headOf.set(k, i); // they take the heading's date when they have none (plan.ts)
     } else {
       shape.role.set(i, 'head-step'); shape.headText.set(i, text);
       for (const k of listed) if (!own.includes(k)) { shape.role.set(k, 'subtask'); shape.headOf.set(k, i); }

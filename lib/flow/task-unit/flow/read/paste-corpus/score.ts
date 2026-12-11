@@ -45,7 +45,7 @@ export function gotSteps(plan: ReadPlan, exp: Expected): Step[] {
   return plan.steps.map(st => ({
     title: st.title, when: whenOf(st.when),
     due: st.due ? (st.due.kind === 'relative' ? whenOf({ kind: 'relative', ref: st.due.ref }) : whenOf({ kind: 'fixed', day: st.due.day, side: 'none', refKey: null })) : null,
-    subtasks: st.subtasks, memo: st.memo, time: st.time?.hhmm, done: st.done, phase: st.phase ?? undefined,
+    subtasks: st.subtasks, minutes: st.minutes, memo: st.memo, time: st.time?.hhmm, done: st.done, phase: st.phase ?? undefined,
   }));
 }
 

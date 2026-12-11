@@ -76,6 +76,8 @@ export type PreviewStep = {
   ownValues: ReadOwnValues;
   /** Rules v2: the heading's list / 재료 lines (ReadStep.subtasks). */
   subtasks?: string[];
+  /** Rules v2 R7: about how long it takes (ReadStep.minutes). */
+  minutes?: number;
 };
 export type PreviewMilestone = {
   key: string; name: string; date: string | null; chainOf: string | null; fromFolder: boolean;
@@ -131,7 +133,7 @@ export function placeStep(st: ReadStep, dates: Record<string, string | null>, to
     key: st.key, lineNo: st.lineNo, title: st.title, sectionKey: st.sectionKey, phase: st.phase, kind: 'none', date: null, due: null,
     time: st.time?.hhmm ?? null, base: null, dueBase: null, waiting: false, past: false, startMoved: false, repeat: null, lunar: null,
     checks, memo: [...st.memo], writtenDone: st.done, done: st.done && asDone, ownValues: {},
-    ...(st.subtasks ? { subtasks: [...st.subtasks] } : {}),
+    ...(st.subtasks ? { subtasks: [...st.subtasks] } : {}), ...(st.minutes ? { minutes: st.minutes } : {}),
   };
   const w: ReadWhen = st.when;
   const ref = w.kind === 'fixed' ? { side: w.side, refDate: w.refKey ? dates[w.refKey] ?? null : null } : { side: 'none' as const, refDate: null };

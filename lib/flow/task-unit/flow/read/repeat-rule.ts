@@ -41,6 +41,8 @@ export function toTuRepeatRule(r: ReadRepeatRule, start: string | null): MappedR
       if (!r.days) return startDay ? ok({ freq: 'weekly', weekdays: [isoWeekday(startDay)] }) : ok({ freq: 'weekly', period_only: true }, ['weekly-any-day']);
       const days = [...new Set(r.days.map(iso))].sort((a, b) => a - b);
       if (!days.length || !days.every(d => inRange(d, 1, 7))) return { ok: false, why: 'out-of-range' };
+      // rules v2 '격주 토요일': every 2 weeks on those days
+      if (r.every !== undefined && r.every !== 1) return inRange(r.every, 2, 52) ? ok({ freq: 'weekly', interval: r.every, weekdays: days }) : { ok: false, why: 'out-of-range' };
       return days.join() === '1,2,3,4,5' ? ok({ freq: 'weekdays' }) : ok({ freq: 'weekly', weekdays: days });
     }
     // 주 N회: once in each week ('매주 안에'), the count is each week's goal (기록 종류 v3, as authoring/to-flow-draft does)

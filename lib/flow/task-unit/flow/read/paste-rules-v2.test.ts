@@ -7,7 +7,8 @@ import path from 'node:path';
 import { readPlanText } from './plan';
 import { buildPreview } from './preview';
 import { planToFlowDraftV14 } from './to-draft';
-import { readWhen } from './when';
+import { readMinutes, readWhen } from './when';
+import { toTuRepeatRule } from './repeat-rule';
 import { offFingerprints } from './paste-corpus/off-fingerprint';
 import { readOff, readOn, scoreCorpus } from './paste-corpus/score';
 
@@ -28,17 +29,16 @@ test('off: explicit { rulesV2: false } is the default reading', () => {
   }
 });
 
-test('corpus: off 1 text right, on 12 (+6 differing only by R7 minutes); dated steps 11 → 96 of 116', () => {
+test('corpus: off 1 text right, on 18 (R7 minutes included); dated steps 11 → 96 of 116', () => {
   const off = scoreCorpus(readOff), v2 = scoreCorpus(readOn);
   assert.deepEqual([off.allRight, off.datedRight, off.titleRight, off.stepTotal, off.datedTotal], [1, 11, 40, 140, 116]);
-  assert.ok(v2.allRight >= 12, `all right ${v2.allRight}`);
-  assert.ok(v2.allRight + v2.rightButMinutes >= 18, `all right but minutes ${v2.allRight + v2.rightButMinutes}`);
+  assert.ok(v2.allRight >= 18, `all right ${v2.allRight}`);
   assert.ok(v2.datedRight >= 96, `dated ${v2.datedRight}`);
   assert.ok(v2.titleRight >= 111, `titles ${v2.titleRight}`);
   // the Flow grammar regression text stays right with the rules on
   assert.ok(v2.items.find(i => i.id === '26-flow-grammar-regression')!.allRight);
   const right = v2.items.filter(i => i.allRight).map(i => i.id.slice(0, 2));
-  for (const id of ['02', '05', '06', '11', '15', '18', '20', '22', '23', '26', '27']) assert.ok(right.includes(id), id);
+  for (const id of ['01', '02', '03', '04', '05', '06', '11', '15', '17', '18', '20', '21', '22', '23', '25', '26', '27']) assert.ok(right.includes(id), id);
 });
 
 test('R1: 주차·Day from the 시작 날, never pulled back to Monday; 주차(駐車) and 30 Day are not dates', () => {
@@ -122,4 +122,36 @@ test('R4·R5: heading = step with its list as subtasks; 재료 = one step; numbe
   const pv2 = buildPreview(w, { today: '2026-12-14', milestoneDates: { [w.milestones[0].key]: '2026-12-17' } });
   assert.equal(pv2.steps[0].date, '2026-12-30'); // 12/17 (Thu) + 7 = 12/24 → next Wednesday 12/30
   assert.deepEqual(buildPreview(p, { today: '2026-12-14', milestoneDates: {} }).steps[0].subtasks, ['신김치 1/4포기', '두부 반 모']);
+});
+
+test('R7: one time length per line becomes minutes; distances, offsets, clock times and sentences do not', () => {
+  for (const [t, m] of [['30분 걷기', 30], ['1시간 반 공부', 90], ['약 20분 스트레칭', 20], ['1~2시간 독서', 120], ['1시간 30분 수영', 90]] as const)
+    assert.equal(readMinutes(t), m, t);
+  for (const t of ['도보 10분 거리 마트', '10분 일찍 출발', '30분마다 물 마시기', '오후 3시 30분 회의', '30분 걷기 후 10분 스트레칭', '30분 동안 걷는다.'])
+    assert.equal(readMinutes(t), null, t);
+  const p = on('운동\n\n- 30분 걷기\n- 1시간 30분 수영\n- 1시간 요가\n- 스쿼트');
+  assert.deepEqual(p.steps.map(s => s.minutes ?? null), [30, 90, 60, null]);
+  assert.ok(readPlanText('운동\n\n- 30분 걷기').steps.every(s => s.minutes === undefined));
+  // no column for it in the Flow: the length is the description's first line
+  const { draft } = planToFlowDraftV14(p, { title: '운동' });
+  assert.deepEqual(draft!.steps.map(s => s.description), ['약 30분', '약 1시간 30분', '약 1시간', '']);
+  assert.deepEqual(buildPreview(p, { today: '2026-12-14', milestoneDates: {} }).steps.map(s => s.minutes ?? null), [30, 90, 60, null]);
+});
+
+test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
+  let p = on('4주 계획\n\n1주차 a\n2주차 b\n3주차 c\n마지막 주 d');
+  assert.deepEqual(p.steps.map(s => s.when.kind === 'relative' && s.when.ref.gap.days), [0, 7, 14, 21]);
+  p = on('운동\n\n1주차 a\n2주차 b\n마지막 주 c');
+  assert.equal(p.steps[2].when.kind === 'relative' && p.steps[2].when.ref.gap.days, 7);
+  assert.equal(readWhen('이번 달 마지막 주 정리', { ...ctxV2, v2: { startKey: 's', weeks: true, lastWeek: 4 } }).when.kind, 'unreadable');
+  let r = readWhen('격주 토요일 대청소', ctxV2);
+  assert.deepEqual(r.when.kind === 'repeat' && r.when.rule, { type: 'weekly', days: [6], every: 2 });
+  assert.deepEqual(r.when.kind === 'repeat' && toTuRepeatRule(r.when.rule, '2026-12-19'), { ok: true, rule: { freq: 'weekly', interval: 2, weekdays: [6] }, goal: null, notes: [] });
+  r = readWhen('격주로 장보기', ctxV2);
+  assert.deepEqual(r.when.kind === 'repeat' && r.when.rule, { type: 'interval', months: 0, days: 14, from: 'plan' });
+  const offW = readWhen('격주 토요일 대청소', { milestones: [], sectionMilestoneKey: null, firstMilestoneKey: null }).when;
+  assert.ok(!(offW.kind === 'repeat' && 'every' in offW.rule)); // off: no 격주
+  p = on('시험 준비\n\n12월 20일 (일)\n1. 기출 풀기\n2. 오답 정리\n\n12월 22일\n1. 실전');
+  assert.deepEqual(p.steps.map(s => [s.title, s.when.kind === 'fixed' && s.when.day.day, s.phase]),
+    [['기출 풀기', 20, '12월 20일'], ['오답 정리', 20, '12월 20일'], ['실전', 22, '12월 22일']]);
 });

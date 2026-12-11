@@ -33,7 +33,8 @@ export type ReadPoint = { kind: 'relative'; ref: ReadAnchorRef } | { kind: 'fixe
 /** Repeat rules as read (the simulator's shapes). Integration maps them to TuRepeatRule. */
 export type ReadRepeatRule =
   | { type: 'daily' }
-  | { type: 'weekly'; days: number[] | null }
+  /** `every`: rules v2 '격주 X요일' = every 2 weeks on those days (absent = every week). */
+  | { type: 'weekly'; days: number[] | null; every?: number }
   | { type: 'perWeek'; count: number }
   | { type: 'monthlyLast' }
   | { type: 'monthlyNth'; nth: number; dow: number }
@@ -72,6 +73,8 @@ export type ReadStep = {
   headRepeat?: true;
   /** Rules v2 (R3): a lone 요일 read as every week ('금요일 치팅데이'): the preview asks '매주로 넣을까요?'. */
   askRepeat?: true;
+  /** Rules v2 (R7): about how long it takes ('30분 이어 달리기', or the preface's '한 번에 20분' on a 주차 step); no data column, to-draft writes '약 N분'. */
+  minutes?: number;
 };
 export type ReadMilestone = {
   key: string; name: string; lineNo: number; chain: { parentKey: string; gap: ReadGap } | null;

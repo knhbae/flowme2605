@@ -5,7 +5,7 @@
 // notes and link lines (memo of the task above, no date read, §11·§12), noise (dropped, counted), and steps.
 import { cleanLine, isChapterList, sectionNumberLines, TIMESTAMP_LEAD_RE, type CleanLine } from './clean-line';
 import { nearMilestone } from './near-name';
-import { approxDays, headRepeatOf, readWhen, type WhenV2 } from './when';
+import { approxDays, headRepeatOf, maxWeekOf, readMinutes, readWhen, type WhenResult, type WhenV2 } from './when';
 import { findBases, readShape, type Shape } from './shape';
 import {
   READ_LIMITS, type ReadDropWhy, type ReadGap, type ReadHeading, type ReadLine, type ReadMilestone, type ReadPlan,
@@ -108,7 +108,11 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       }
       if (shape.titleText !== null) shape.titleText = bases.title ?? shape.titleText;
     }
-    whenV2 = { startKey, weeks: true };
+    // '마지막 주' = the plan's length when the title or preface says it ('4주 계획', '8주간'), else the largest 주차 written
+    const spanOf = (s: string | null) => Math.max(0, ...[...(s ?? '').matchAll(/(?<![\d.])(\d{1,2})\s*주(?:간)?(?![가-힣])/g)].map(x => Number(x[1])));
+    const span = Math.max(spanOf(shape.titleText), ...shape.preface.map(i => spanOf(cleaned[i].text)));
+    const lastWeek = Math.max(span, ...cleaned.filter(c => !c.note && !c.drop).map(c => maxWeekOf(c.text)));
+    whenV2 = { startKey, weeks: true, ...(lastWeek ? { lastWeek } : {}) };
   }
   const all = [...folder.milestones.map(m => ({ key: m.key, name: m.name })), ...declared.map(m => ({ key: m.key, name: m.name }))];
   for (const ms of declared) {
@@ -145,6 +149,14 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   const seenText = new Map<string, number>();
   /** rules v2: the step a heading line made (its list lines become its subtasks). */
   const headSteps = new Map<number, ReadStep>();
+  /** rules v2: the date of the heading over the numbered steps that follow (they take it when they have none). */
+  let phaseDate: { head: number; r: WhenResult } | null = null;
+  const phaseCtx = () => ({
+    milestones: all, sectionMilestoneKey: section?.milestoneKey ?? null,
+    // rules v2: a nameless 'D-7' leans on the found 기준 날 (not on 시작 날, which only 주차·Day words use)
+    firstMilestoneKey: found.size && !folder.milestones.length ? defaultKey : all[0]?.key ?? null,
+    ...(whenV2 ? { v2: whenV2 } : {}),
+  });
   for (const c of cleaned) {
     if (plan.lines[c.lineNo - 1]) continue;
     const drop = (why: ReadDropWhy) => line({ lineNo: c.lineNo, raw: c.raw, kind: 'dropped', why });
@@ -164,6 +176,10 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     }
     if (role === 'phase-head') {
       phase = shape!.headText.get(c.lineNo - 1) ?? c.text; lastStep = null;
+      // R4 (G): a heading with a date over numbered steps gives them its date ('명절 1주 전' + '1. 장보기' …)
+      const hr = readWhen(phase, phaseCtx());
+      phaseDate = hr.when.kind === 'none' || hr.when.kind === 'unreadable' ? null : { head: c.lineNo - 1, r: hr };
+      if (phaseDate) phase = hr.title;
       plan.headings.push({ name: phase, lineNo: c.lineNo, demoted: false });
       line({ lineNo: c.lineNo, raw: c.raw, kind: 'heading' });
       continue;
@@ -208,12 +224,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       line({ lineNo: c.lineNo, raw: c.raw, kind: 'heading' });
       continue;
     }
-    const ctx = {
-      milestones: all, sectionMilestoneKey: section?.milestoneKey ?? null,
-      // rules v2: a nameless 'D-7' leans on the found 기준 날 (not on 시작 날, which only 주차·Day words use)
-      firstMilestoneKey: found.size && !folder.milestones.length ? defaultKey : all[0]?.key ?? null,
-      ...(whenV2 ? { v2: whenV2 } : {}),
-    };
+    const ctx = phaseCtx();
     const readText = headStep ? shape!.headText.get(c.lineNo - 1) ?? c.text : c.text;
     const r = readText ? readWhen(readText, ctx) : null;
     // a link line (§12): a URL with no date word outside it, or a promoted link ('▶ …'), is a memo of the task above
@@ -239,6 +250,15 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     if (seenText.has(dupKey)) step.checks.push('duplicate'); else seenText.set(dupKey, c.lineNo);
     step.checks = [...new Set(step.checks)];
     if (r.askRepeat) step.askRepeat = true;
+    if (v2) {
+      const mins = readMinutes(readText);
+      if (mins) step.minutes = mins;
+      if (phaseDate && shape!.headOf.get(c.lineNo - 1) === phaseDate.head && step.when.kind === 'none' && !step.when.noBase && !step.due) {
+        const copy = structuredClone(phaseDate.r);
+        step.when = copy.when; step.due = copy.due;
+        if (copy.time && !step.time) step.time = copy.time;
+      }
+    }
     const commas = shape?.commaSubs.get(c.lineNo - 1);
     if (commas) step.subtasks = [...commas];
     plan.steps.push(step);
@@ -264,6 +284,10 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
         st.headRepeat = true;
       }
     }
+    // R7: the title's or preface's '하루 20분' / '한 번에 20분' is each session's length: it goes on the steps the head repeat
+    // went on, unless they say their own
+    const headMinutes = [shape.titleText ?? '', ...plan.preface].map(readMinutes).find(Boolean) ?? null;
+    if (headMinutes) for (const st of plan.steps) if (st.headRepeat && !st.minutes) st.minutes = headMinutes;
   }
   if (plan.steps.length > READ_LIMITS.steps) plan.asks.push({ kind: 'step-limit', count: plan.steps.length });
 
