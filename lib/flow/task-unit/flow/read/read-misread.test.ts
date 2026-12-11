@@ -2,7 +2,10 @@
 // Lines come from the corpus (corpus/11, 17, 18) and the Gemini review (✅ as bullets).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { validDraftV14 } from '../../server/flow-wire';
 import { readPlanText } from './plan';
+import { pastedV14Draft } from '../paste-v14';
+import { planToFlowDraftV14 } from './to-draft';
 import type { ReadStep } from './types';
 
 const lines = (...l: string[]) => l.join('\n');
@@ -92,4 +95,22 @@ test('video chapters are still chapters: a 0:00 start, an h:mm:ss clock, or a �
   assert.deepEqual(long.lines.map(l => l.why), ['timestamp', 'timestamp']);
   const promo = readPlanText(lines('03:20 신청 방법 설명', '05:10 서류 준비 순서', '구독·좋아요 부탁드려요'));
   assert.deepEqual(promo.lines.map(l => l.why), ['timestamp', 'timestamp', 'promo']);
+});
+
+test('to-draft (Codex 2e): an undated routine line keeps its clock — in the title, since a task with no day has no time', () => {
+  const plan = readPlanText(lines('05:30 기상, 물 한 잔', '05:40 스트레칭 10분', '3시 상담', '12/24 10:00 장보기', '매일 07:30 물 마시기'));
+  const { draft, issues } = planToFlowDraftV14(plan, { title: '아침 루틴' });
+  assert.ok(draft && validDraftV14(draft));
+  assert.deepEqual(draft.steps.map(s => [s.title, s.time]), [
+    ['05:30 기상, 물 한 잔', null], ['05:40 스트레칭 10분', null], ['3시 상담', null],
+    // a step with a day (or a repeat) keeps its time (titles as before this fix; paste-v14 takes a leading clock off)
+    ['10:00 장보기', '10:00'], ['07:30 물 마시기', '07:30'],
+  ]);
+  assert.deepEqual(issues.filter(i => i.why === 'time-dropped').map(i => i.lineNo), [1, 2, 3]);
+});
+
+test('plan-text paste (Codex 2e path): the routine saved through pastedV14Draft keeps every line and its clock', () => {
+  const d = pastedV14Draft(lines('● 붙여넣기 재검증', '05:30 기상, 물 한 잔', '05:40 스트레칭 10분', '06:00 독서 30분'));
+  assert.ok(d);
+  assert.deepEqual(d.steps.map(s => [s.title, s.time]), [['05:30 기상, 물 한 잔', null], ['05:40 스트레칭 10분', null], ['06:00 독서 30분', null]]);
 });

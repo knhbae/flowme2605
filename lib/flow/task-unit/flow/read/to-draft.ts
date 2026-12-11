@@ -105,7 +105,13 @@ function stepOf(st: ReadStep, own: ReadonlySet<string>, issue: (why: DraftIssueW
   if (st.due?.kind === 'relative') { if (claim(st.due.ref.milestoneKey)) dueOffset = offsetOf(st.due.ref.gap); }
   else if (st.due?.kind === 'fixed') dueDate = fixedDate(st.due.day);
   let time = st.time?.hhmm ?? null;
-  if (time && !DAY_UNITS.has(when.unit) && !repeat) { issue('time-dropped'); time = null; }
+  if (time && !DAY_UNITS.has(when.unit) && !repeat) {
+    issue('time-dropped'); time = null;
+    // a task with no day cannot keep a time (do_time needs a day): the clock goes back into the title, as written, so the
+    // saved task still says it ('05:30 기상', whose clock the reader moved out of the title; 12/11 Codex 2e)
+    const raw = st.time!.raw;
+    if (!title.includes(raw)) title = `${raw} ${title}`;
+  }
   return {
     id: st.key, title: title.slice(0, 2000), description: st.memo.join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution: '',
     when, time, dueOffset, subchecks: [], repeat, ...(goal ? { goal } : {}),
