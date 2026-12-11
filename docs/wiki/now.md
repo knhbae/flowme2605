@@ -2,7 +2,7 @@
 
 ## 한눈에 (12/11 저녁)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) = next26 `1a4eea73`** (`claude/loopa-floor-20261211` = next24 088e4ad3 + 폴더 화면 줄 고르기·끌기 becef3fa + 붙여 넣기 오독 세 가지 e0f61564 + 고리 바닥(page.warn 공개 사본, 폴더 화면 끝낼 때 바) 1a4eea73; Codex 통합 QA 판단 PASS, G-02 +10B). 스위치: BASE_FOLLOW·ASK_DONE_WRITE true, SHARE_TARGET_ON·BASEDATE_WRITE·EVENT_ROW_WRITE false. BUILD `8cwponWgbG2khjwB8DI-s`, dpl_GTPiC5KEutF3bFRfmDXr3RjXaCkz (12/11 23:4x). 되돌리기: `vercel rollback https://flowme-alpha-6mdv0c68u-flowme.vercel.app --yes` → next24(T_UzRbo).
+- 운영: **Vercel `flowme-alpha`(hnd1) = next27 `32105574`** (`claude/next27-20261212` = next26 1a4eea73 + 고리 A 화면 89ac14a8(스위치 꺼짐: 만든 사람·한 줄·받는 페이지·신고, `lib/flow/task-unit/flow/loopa.ts`) + 붙여 넣기 v2 f8feca68(rulesV2 꺼짐, 줄 수 상한 2,000); Codex 판단 PASS(꺼짐 = next26, FIX 2는 P3), G-02 −22B). 스위치: BASE_FOLLOW·ASK_DONE_WRITE true, SHARE_TARGET_ON·BASEDATE_WRITE·EVENT_ROW_WRITE·고리 A 넷 false. BUILD `NSWQSvFBFfi5C6VLTmaKc`, dpl_39X82tU5FMeVddr3ZhzW9gc16nRd (12/12 07:3x). 되돌리기: `vercel rollback https://flowme-alpha-88dkbo141-flowme.vercel.app --yes` → next26(8cwpon).
 - 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
 - 운영 DB: 12/10 13시대 일정 줄(20261210100000)과 기준 날 옮기기(20261210110000) 적용, 지문 확인(op_v1 a61ae0bd, apply_v1 6d470516, kind_op 48e995f7, event_valid 782d6b91), 행 변화 0(이정표 0줄). 쓰기 스위치는 아직 꺼짐. 기록: scratch `db-backups/20261210-event-line-basedate/APPLIED.md`. 그 전: next15b SQL 10단계(12/9, `db-backups/20261209-next15b-sql/APPLIED.md`).
 - 아직 확인 안 함: 큰 계정 백업 내려받기·복원(Vercel 본문 한도 4.5MB), 공식 Flow 목록(카탈로그 팩).
