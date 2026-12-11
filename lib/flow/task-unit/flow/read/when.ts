@@ -166,7 +166,8 @@ function relatives(t: string, v2?: WhenV2): Rel[] {
  * Not read (G): '주차장', '1주차 무료', '지하 1주차', '30 Day' (number first), '1차 면접', 'D1'.
  */
 const WEEK_NOT_AFTER = '(?!(?:장|권|비|료|칸|면)|\\s*(?:구역|타워|공간|가능|불가|지원|할인|등록|무료|차량|차이))';
-const WEEK_PREFIX_BAD = /(?:지하|지상|제|야외|실내|무료|유료)\s*$/;
+/** Not a 시작 날 week: a parking floor ('지하 1주차'), or a calendar week ('12월 2주차', '다음 달 첫째 주', G 12/12). */
+const WEEK_PREFIX_BAD = /(?:(?:지하|지상|제|야외|실내|무료|유료)|\d{1,2}\s*월|(?:이번|다음|지난|매)\s*(?:달|월))\s*$/;
 const WEEK_WD_RE = /^\s*\(?\s*([월화수목금토일])(?:요일)?\s*\)?(?![가-힣])/;
 const ORD_WEEK: Record<string, number> = { 첫째: 1, 첫: 1, 둘째: 2, 셋째: 3, 넷째: 4, 다섯째: 5, 여섯째: 6, 일곱째: 7, 여덟째: 8 };
 function weekHits(t: string, lastWeek?: number): Rel[] {
@@ -186,7 +187,7 @@ function weekHits(t: string, lastWeek?: number): Rel[] {
   for (const x of t.matchAll(new RegExp(`(?<![\\d.])(\\d{1,2})\\s*주\\s*(?:차|째)${WEEK_NOT_AFTER}`, 'g')))
     if (!WEEK_PREFIX_BAD.test(t.slice(0, x.index))) week(x.index!, x.index! + x[0].length, +x[1], +x[1], x[0]);
   for (const x of t.matchAll(/(?<![가-힣])(첫째|첫|둘째|셋째|넷째|다섯째|여섯째|일곱째|여덟째)\s*주(?![가-힣])/g))
-    week(x.index!, x.index! + x[0].length, ORD_WEEK[x[1]], ORD_WEEK[x[1]], x[0]);
+    if (!WEEK_PREFIX_BAD.test(t.slice(0, x.index))) week(x.index!, x.index! + x[0].length, ORD_WEEK[x[1]], ORD_WEEK[x[1]], x[0]);
   for (const x of t.matchAll(/(?<![A-Za-z\d])Week\s*(\d{1,2})(?:\s*[-–~]\s*(\d{1,2}))?(?!\d)/gi))
     week(x.index!, x.index! + x[0].length, +x[1], x[2] ? +x[2] : +x[1], x[0]);
   for (const x of t.matchAll(/(?<![A-Za-z\d\-]|\d\s{1,2})Day\s*(\d{1,3})(?:\s*[-–~]\s*(\d{1,3}))?(?!\d)/gi)) {
@@ -477,6 +478,14 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
       hits = hits.filter(h => h !== range);
       rep = null;
     }
+    // R3 (G 12/12): '일요일 빼고 매일' = every day but Sunday; '주말 빼고 매일' = 평일
+    const except = /((?:주말|평일|[월화수목금토일](?:요일)?)(?:\s*(?:[·,/、]|및|와|과|이랑|랑)\s*[월화수목금토일](?:요일)?)*)\s*(?:은|는)?\s*(?:빼고|제외(?:하고)?|말고)\s*매일/.exec(text);
+    if (!when && except) {
+      const out = new Set<number>(except[1].includes('주말') ? [6, 0] : except[1].includes('평일') ? [1, 2, 3, 4, 5] : []);
+      for (const ch of except[1].replace(/요일|주말|평일/g, '')) if (ch in DOW) out.add(DOW[ch]);
+      const days = [1, 2, 3, 4, 5, 6, 0].filter(d => !out.has(d));
+      if (days.length && days.length < 7) rep = { index: except.index, match: except[0], rule: { type: 'weekly', days } };
+    }
     // R3: more repeat words, and 요일 without '매주' (the 요일 win over a count: '주 3회 (화·목·토)' = 화·목·토)
     if (!when) {
       rep ??= detectRepeatV2(text);
@@ -490,6 +499,9 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
         rep = { index: bd.index, match: bd.match, rule: { type: 'weekly', days: bd.days } };
         if (bd.lone) askRepeat = true;
       }
+      // (G 12/12) a bare '평일' is 월~금, asked like a lone 요일 ('평일 스트레칭' → '매주로 넣을까요?')
+      const weekday = !rep && !hits.length && !once ? /(?<![가-힣])평일(?:에|엔|에는)?(?![가-힣])/.exec(masked) : null;
+      if (weekday) { rep = { index: weekday.index, match: weekday[0], rule: { type: 'weekly', days: [1, 2, 3, 4, 5] } }; askRepeat = true; }
     }
   }
   if (!when && rep) {

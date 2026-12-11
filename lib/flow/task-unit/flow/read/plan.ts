@@ -37,10 +37,11 @@ const HEADING_LINE = /^(?:●\s*|#{2,}\s+)(.+)$/;
 const BLOG_TAIL_RE = /공감.*눌러|이웃\s*추가|서로\s*이웃|댓글.*남겨|저장.*두고|구독.*좋아요|좋아요.*구독|협찬\s*(?:없음|아님|X)|광고\s*아님|유료\s*광고를?\s*포함하지/;
 /** Rules v2 R8: a chapter that is only a greeting or a sign-off. */
 const CHAPTER_NOISE_RE = /^(?:(?:인트로|인사|오프닝|시작|마무리|아웃트로|엔딩|구독|좋아요|알림\s*설정|intro|outro|opening|ending)\s*(?:[&/,+]|및|와|과|하기)?\s*)+[.!]*$/i;
-/** Rules v2 R8 (G): 2+ lines start with a clock, and the first clock's hour is 0 ('00:15', not '05:30') or the text says 타임라인·챕터·목차. */
+/** Rules v2 R8 (G): 2+ lines start with a clock, and the first clock's hour is 0 ('00:15', not '05:30') or the text says 챕터·목차. */
 function chapterWordsList(raws: readonly string[]): boolean {
   const clocks = raws.map(r => TIMESTAMP_LEAD_RE.exec(r)).filter(Boolean) as RegExpExecArray[];
-  return clocks.length >= 2 && (Number(clocks[0][1]) === 0 ||raws.some(r => /타임라인|챕터|목차|timeline|chapters/i.test(r)));
+  // ('타임라인' is not one of the words: a wedding or event 타임라인 is a day's times, G 12/12)
+  return clocks.length >= 2 && (Number(clocks[0][1]) === 0 || raws.some(r => /챕터|목차|chapters/i.test(r)));
 }
 
 function chainOf(rest: string): { parentName: string; gap: ReadGap } | null {
@@ -92,9 +93,18 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   const cleaned: (CleanLine & { lineNo: number; raw: string })[] = raws.map((raw, i) => ({ lineNo: i + 1, raw, ...cleanLine(raw, { chapterList, sectionNumber: sections.has(i) }) }));
   // rules v2 R8: in a video chapter list a chapter is a step and its clock a memo ('영상 00:45'), not a time of day; greetings
   // and sign-offs ('00:00 인트로', '18:05 마무리 & 구독') stay out. A list whose first clock starts with 0 ('00:15 오프닝') or
-  // that says 타임라인·챕터·목차 is one too (G).
+  // that says 챕터·목차 is one too (G).
   const chapterAt = new Map<number, string>();
-  const chapters = v2 && (chapterList || chapterWordsList(raws));
+  // (G 12/12) Excel's '01:00:00 새벽 배치' rows are times of day: h:mm:ss with every second ':00' and nothing else video-like
+  // is not a chapter list, so those lines are read again as times
+  const zeroSecondsOnly = v2 && chapterList && (() => {
+    const clocks = raws.map(r => TIMESTAMP_LEAD_RE.exec(r)).filter(Boolean) as RegExpExecArray[];
+    const hms = clocks.filter(x => x[3]);
+    return hms.length > 0 && hms.every(x => x[3] === ':00') && !clocks.some(x => (+x[1] === 0 && +x[2] === 0) || (!x[3] && +x[1] >= 24))
+      && !cleaned.some(c => c.drop === 'promo');
+  })();
+  if (zeroSecondsOnly) cleaned.forEach((c, i) => { if (c.drop === 'timestamp') Object.assign(c, cleanLine(c.raw, { chapterList: false, sectionNumber: sections.has(i) })); });
+  const chapters = v2 && !zeroSecondsOnly && (chapterList || chapterWordsList(raws));
   if (chapters) cleaned.forEach((c, i) => {
     const lead = TIMESTAMP_LEAD_RE.exec(c.raw);
     if (!lead || (c.drop && c.drop !== 'timestamp')) return;
@@ -109,6 +119,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     const plain = { note: null, urls: [], arrowLead: false, leadMark: null, fixes: [], numberAsDate: false };
     if (tables.header.has(i)) Object.assign(c, plain, { drop: 'table-header', checkmark: false });
     else if (tables.separator.has(i)) Object.assign(c, plain, { drop: 'table-separator', checkmark: false });
+    else if (tables.skipped.has(i)) Object.assign(c, plain, { drop: 'table-skip', checkmark: false });
     else if (tables.rows.has(i)) Object.assign(c, plain, { text: tables.rows.get(i)!.text, drop: null, checkmark: tables.rows.get(i)!.done });
   });
   const plan: ReadPlan = { milestones: [], sections: [], headings: [], steps: [], lines: [], demotedSections: [], asks: [], brokenChains: [] };
@@ -134,7 +145,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     shape = readShape(raws, cleaned, { grammar });
     if (tables) {
       // a table line is a row, never a title, heading or list item
-      const inTable = (i: number) => tables.header.has(i) || tables.separator.has(i) || tables.rows.has(i);
+      const inTable = (i: number) => tables.header.has(i) || tables.separator.has(i) || tables.skipped.has(i) || tables.rows.has(i);
       for (const m of [shape.role, shape.headOf, shape.headText, shape.commaSubs] as Map<number, unknown>[])
         for (const k of [...m.keys()]) if (inTable(k) || (m === shape.headOf && inTable(shape.headOf.get(k)!))) m.delete(k);
       if (shape.title !== null && inTable(shape.title)) { shape.title = null; shape.titleText = null; }
@@ -277,11 +288,20 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     let r = readText ? readWhen(readText, ctx) : null;
     // R11: '다음 주 화요일 치과' counts from the paste day, when the screen gives it; the step says so (fromToday)
     // (its 요일 is not a weekly repeat, and a line with its own date keeps that date)
-    let tw = v2 && opts.today && readText ? readTodayWord(readText, opts.today) : null;
-    if (tw) {
+    // (under a dated heading the heading's date wins: '12월 20일' + '1. 내일 챙길 짐 싸기' is 12/20, G 12/12)
+    const underDated = !!phaseDate && shape?.headOf.get(c.lineNo - 1) === phaseDate.head;
+    let tw = v2 && opts.today && readText && !underDated ? readTodayWord(readText, opts.today) : null;
+    if (tw && !tw.day) { r = { ...readWhen(tw.rest, ctx), when: { kind: 'none', noBase: null }, due: null, title: readText }; tw = null; }
+    else if (tw && tw.day) {
       const r2 = readWhen(tw.rest, ctx);
       if ((r2.when.kind === 'none' || r2.when.kind === 'unreadable') && !r2.due) r = { ...r2, when: { kind: 'fixed', day: tw.day, side: 'none', refKey: null } };
       else tw = null;
+    }
+    // R2 (G 12/12): a look back is not a plan ('시험 2주 전에 풀었던 기출 다시 보기'): the line keeps its words and no date
+    if (v2 && r && r.when.kind === 'relative' && r.when.ref.via !== 'start') {
+      const at = readText.indexOf(r.when.ref.phrase);
+      if (at >= 0 && /^\s*(?:에|쯤|에는|쯤에)?\s*[가-힣]*던(?![가-힣])/.test(readText.slice(at + r.when.ref.phrase.length)))
+        r = { ...r, when: { kind: 'none', noBase: null }, due: null, title: readText };
     }
     // a link line (§12): a URL with no date word outside it, or a promoted link ('▶ …'), is a memo of the task above
     if (c.urls.length && (!r || c.arrowLead || ['none', 'unreadable'].includes(r.when.kind) && !r.due)) {
@@ -294,7 +314,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     if (!r) { drop('emoji'); continue; }
     // a clock at the start is the step's time ('05:30 기상, 물 한 잔' → 기상, 물 한 잔 at 05:30): it moves to the time, not the title
     const lead = r.time && TIMESTAMP_LEAD_RE.exec(c.text);
-    let title = lead && !lead[3] && `${lead[1]}:${lead[2]}` === r.time!.raw && r.title.startsWith(lead[0].trim())
+    let title = lead && (!lead[3] || (v2 && lead[3] === ':00')) && `${lead[1]}:${lead[2]}` === r.time!.raw && r.title.startsWith(lead[0].trim())
       && r.title.slice(lead[0].trim().length).replace(/^[\s:,·\-–—]+/, '').trim() || r.title;
     if (v2) {
       // R10: 'ㅋㅋ', 'ㅠ' (only 자모) leave the title; so does the '!!' left after the date words were cut ('보험 갱신 12/28까지!!')

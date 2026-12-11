@@ -9,7 +9,8 @@ const WD = '(월|화|수|목|금|토|일)(?:요일|욜)?';
 const DAY_WORDS: [RegExp, (today: Date, m: RegExpExecArray) => Date | null][] = [
   [/(?<![가-힣])(?:내일\s*모레|낼\s*모레)(?![가-힣])/, t => plus(t, 2)],
   [/(?<![가-힣])(?:오늘)(?![가-힣])/, t => plus(t, 0)],
-  [/(?<![가-힣])(?:내일|낼)(?![가-힣])/, t => plus(t, 1)],
+  // '낼 공과금', '낼 돈' are 'to pay', not 'tomorrow' (G 12/12)
+  [/(?<![가-힣])(?:내일|낼(?!\s*(?:돈|공과금|세금|회비|요금|관리비|월세|카드값|비용|금액|이자|벌금|과태료|보험료|등록금)))(?![가-힣])/, t => plus(t, 1)],
   [/(?<![가-힣])모레(?![가-힣])/, t => plus(t, 2)],
   [/(?<![가-힣])글피(?![가-힣])/, t => plus(t, 3)],
   [new RegExp(`(?<![가-힣])(?:다다음\\s*주)\\s*${WD}(?![가-힣])`), (t, m) => inWeek(t, 2, m[1])],
@@ -17,7 +18,8 @@ const DAY_WORDS: [RegExp, (today: Date, m: RegExpExecArray) => Date | null][] = 
   [new RegExp(`(?<![가-힣])(?:이번\\s*주|금주)\\s*${WD}(?![가-힣])`), (t, m) => inWeek(t, 0, m[1])],
   [new RegExp(`(?<![가-힣])(?:오는|돌아오는)\\s*${WD}(?![가-힣])`), (t, m) => coming(t, m[1])],
   [/(?<![가-힣])(?:다음\s*주말|담주\s*주말)(?![가-힣])/, t => inWeek(t, 1, '토')],
-  [/(?<![가-힣])(?:이번\s*주말|금주\s*주말)(?![가-힣])/, t => inWeek(t, 0, '토')],
+  // pasted on a Saturday or Sunday, '이번 주말' is today (G 12/12)
+  [/(?<![가-힣])(?:이번\s*주말|금주\s*주말)(?![가-힣])/, t => t.getUTCDay() === 6 || t.getUTCDay() === 0 ? plus(t, 0) : inWeek(t, 0, '토')],
 ];
 const WEEKDAYS = '일월화수목금토';
 
@@ -34,7 +36,7 @@ function coming(t: Date, wd: string): Date {
 }
 
 /** The first day-of-pasting word in the text: its date and the text without it, or null. `today` is 'YYYY-MM-DD'. */
-export function readTodayWord(text: string, today: string): { phrase: string; day: ReadDay; rest: string } | null {
+export function readTodayWord(text: string, today: string): { phrase: string; day: ReadDay | null; rest: string } | null {
   const t = new Date(`${today}T00:00:00Z`);
   if (Number.isNaN(t.getTime())) return null;
   let best: { m: RegExpExecArray; d: Date } | null = null;
@@ -47,5 +49,7 @@ export function readTodayWord(text: string, today: string): { phrase: string; da
   if (!best) return null;
   const { m, d } = best;
   const rest = (text.slice(0, m.index) + ' ' + text.slice(m.index + m[0].length)).replace(/\s+/g, ' ').replace(/^[\s,·:\-]+/, '').trim();
+  // a day already gone ('이번 주 화요일' pasted on Thursday) is not a plan: no date, and its 요일 is not a repeat either (G 12/12)
+  if (d.getTime() < t.getTime()) return { phrase: m[0], day: null, rest };
   return { phrase: m[0], day: { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), weekday: d.getUTCDay() }, rest };
 }

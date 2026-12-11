@@ -212,6 +212,47 @@ test('R9: prose and one long line are "단계로 나눌 곳을 못 찾았어요"
   assert.equal(NO_SPLIT_REQUEST.split('\n').length, 9);
 });
 
+test('Gemini 12/12 cross-review: calendar weeks, look-backs, 빼고 매일, table clocks/totals/cancels, Excel h:mm:00, past and money words', () => {
+  const T = (t: string, today = '2026-12-14') => readPlanText(t, { milestones: [] }, { rulesV2: true, today });
+  const when = (s: ReturnType<typeof on>['steps'][number]) => s.when.kind === 'relative' ? `+${s.when.ref.gap.days}` : s.when.kind === 'fixed'
+    ? `${s.when.day.month}/${s.when.day.day}` : s.when.kind === 'repeat' ? JSON.stringify(s.when.rule) : s.when.kind;
+  // R1: '12월 2주차', '다음 달 첫째 주' are calendar weeks, not 시작 날 + N주
+  let p = on('회사\n\n12월 2주차 주간 회의\n3주차 발표');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s)]), [['12월 2주차 주간 회의', 'none'], ['발표', '+14']]);
+  // R2: a look back is not a plan
+  p = on('시험\n\n시험 2주 전에 풀었던 기출 다시 보기\n시험 1주 전 모의고사');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s)]), [['시험 2주 전에 풀었던 기출 다시 보기', 'none'], ['모의고사', '+-7']]);
+  // R3: '일요일 빼고 매일', '주말 빼고 매일'; a bare '평일' is asked
+  assert.deepEqual(on('운동\n일요일 빼고 매일 20분\n\n1주차 걷기').headRepeat, { type: 'weekly', days: [1, 2, 3, 4, 5, 6] });
+  p = on('루틴\n\n주말 빼고 매일 영어\n평일 스트레칭\n평일 병원 예약');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s), !!s.askRepeat]), [
+    ['영어', '{"type":"weekly","days":[1,2,3,4,5]}', false], ['스트레칭', '{"type":"weekly","days":[1,2,3,4,5]}', true], ['평일 병원 예약', 'none', false]]);
+  // R6: a clock column is the time; total and cancelled rows stay out; 금액·수량 are memos; no header = the first text column
+  p = on('시간\t일정\n09:00\t기상\n10:00\t출발\n12:00\t점심');
+  assert.deepEqual(p.steps.map(s => [s.title, s.time?.hhmm]), [['기상', '09:00'], ['출발', '10:00'], ['점심', '12:00']]);
+  p = on('날짜\t항목\t금액\n12/20\t항공권\t50만\n12/21\t숙소\t30만\n\t합계\t80만');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s), s.memo]), [['항공권', '12/20', ['50만']], ['숙소', '12/21', ['30만']]]);
+  assert.equal(p.lines[3].why, 'table-skip');
+  assert.deepEqual(on('상태\t할 일\n취소\t호텔 A\n보류\t투어\n완료\t항공권').steps.map(s => [s.title, s.done]), [['투어', false], ['항공권', true]]);
+  assert.deepEqual(on('항목\t수량\t비고\n두부\t1/2\t부침용\n대파\t1\t국물용\n양파\t2\t볶음용').steps.map(s => [s.title, when(s)]),
+    [['두부', 'none'], ['대파', 'none'], ['양파', 'none']]);
+  assert.deepEqual(on('여권\t필수\t유효기간 6개월 이상 확인\n지갑\t필수\t현금 조금\n충전기\t선택\t멀티탭 포함').steps.map(s => s.title), ['여권', '지갑', '충전기']);
+  // a 2-column table's merged date cell (a line with only a leading tab) is still a row
+  assert.deepEqual(on('날짜\t할 일\n12/24\t장보기\n\t청소\n12/25\t파티').steps.map(s => [s.title, when(s)]), [['장보기', '12/24'], ['청소', '12/24'], ['파티', '12/25']]);
+  // R8: a wedding 타임라인 is times of day; Excel's 01:00:00 rows too; a video's h:mm:ss stays chapters
+  assert.deepEqual(on('결혼식 타임라인\n\n09:00 메이크업\n11:00 입장\n13:00 식사').steps.map(s => [s.title, s.time?.hhmm, s.memo]),
+    [['메이크업', '09:00', []], ['입장', '11:00', []], ['식사', '13:00', []]]);
+  assert.deepEqual(on('배치\n\n01:00:00 새벽 배치\n02:00:00 점검\n03:00:00 복구').steps.map(s => [s.title, s.time?.hhmm]), [['새벽 배치', '01:00'], ['점검', '02:00'], ['복구', '03:00']]);
+  assert.deepEqual(on('강의\n\n0:00:00 인트로\n0:12:30 개념\n1:02:15 문제').steps.map(s => s.memo), [['영상 0:12:30'], ['영상 1:02:15']]);
+  // R11: '낼 공과금' is not tomorrow; '이번 주말' on a Sunday is today; a day gone is no date and no repeat; a dated heading wins
+  p = T('메모\n\n낼 공과금 확인\n낼 은행 가기\n이번 주말 청소', '2026-12-13');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s)]), [['낼 공과금 확인', 'none'], ['은행 가기', '12/14'], ['청소', '12/13']]);
+  p = T('메모\n\n이번 주 화요일 회의 정리\n이번 주 금요일 마감', '2026-12-17');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s), !!s.askRepeat]), [['이번 주 화요일 회의 정리', 'none', false], ['마감', '12/18', false]]);
+  p = T('준비\n\n12월 20일 (일)\n1. 내일 챙길 짐 싸기\n2. 여권');
+  assert.deepEqual(p.steps.map(s => [s.title, when(s), s.fromToday ?? null]), [['내일 챙길 짐 싸기', '12/20', null], ['여권', '12/20', null]]);
+});
+
 test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
   let p = on('4주 계획\n\n1주차 a\n2주차 b\n3주차 c\n마지막 주 d');
   assert.deepEqual(p.steps.map(s => s.when.kind === 'relative' && s.when.ref.gap.days), [0, 7, 14, 21]);

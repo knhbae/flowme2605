@@ -98,7 +98,9 @@ export type ReadDropWhy = 'emoji' | 'hashtag' | 'timestamp' | 'promo' | 'table-s
   /** Rules v2 (R4): sentences after the last blank line ('운동 전후 스트레칭 꼭 하세요!'), not tasks. */
   | 'trailing-prose'
   /** Rules v2 (R6): a pasted table's row of column names ('주차⇥요일⇥할 일'). */
-  | 'table-header';
+  | 'table-header'
+  /** Rules v2 (R6, G 12/12): a table's total row ('합계') or a row whose status is '취소'. */
+  | 'table-skip';
 /** 'title' / 'preface' / 'subtask' come only from rules v2 (the text's title line, the lines under it, a heading's list). */
 export type ReadLineKind = 'blank' | 'milestone' | 'section' | 'heading' | 'step' | 'memo' | 'dropped' | 'title' | 'preface' | 'subtask';
 export type ReadLine = { lineNo: number; raw: string; kind: ReadLineKind; why?: ReadDropWhy; stepKey?: string; memoKind?: 'note' | 'link' | 'memo' };
