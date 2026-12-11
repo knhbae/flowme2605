@@ -31,6 +31,14 @@ import { finishParent } from './sub-finish';
 import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/reward';
 import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
+import {
+  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTES_WRITE, LOOPA_ASSUME, flowBarSub, flowStepOf,
+  hasPii, notesPublicOn, PII_WARNING, publicRemembered, stripPii, type FlowStepOrigin,
+} from '../../../../lib/flow/task-unit/flow/loopa';
+import { cleanNoteText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
+import { useFlows } from '../flows/FlowContext';
+import { rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
+import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
 
 export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast;
   /** 다음 묶음 C① · C④: a 하위 할 일's bar names the task above (its record keeps this); `last` asks to end that task too. */
@@ -53,6 +61,8 @@ export function finishUndoTarget(store: Pick<TuStore, 'peekUndo'>, taskId: strin
  */
 export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, options: {
   now?: number; storage?: FinishStorage | null; fallback?: FinishMemory | null; writeNotes?: boolean;
+  /** 따라 하기 고리 A (c, FLOW_NOTES_WRITE): a Flow step's check is not held back by '그날 세 번 무시하면 그날 끔'. */
+  flowStep?: (taskId: string) => boolean;
 } = {}): { clock: FinishClock; burst: boolean; target: FinishBarTarget | null; memory: FinishMemory } {
   const f = snack.finish, now = options.now ?? Date.now(), storage = options.storage === undefined ? finishStorage() : options.storage;
   const quiet = !f || 'quiet' in f;
@@ -65,8 +75,9 @@ export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, 
   const d = decideFinishPrompt(readFinishMemory(storage, store.owner) ?? options.fallback ?? null, clock,
     { now, day, quiet, ask: readFinishAsk(storage, store.owner), canSave });
   const parent = above ? { id: above.id, title: above.title.trim() || '위 할 일', last: lastSubParent(store.getTasks(), task!.id)?.id === above.id } : null;
+  const show = d.show || (!!task && !quiet && !d.burst && canSave && readFinishAsk(storage, store.owner) && !!options.flowStep?.(task.id));
   return { clock: d.clock, burst: d.burst, memory: d.memory,
-    target: d.show && task && undo ? { taskId: task.id, day, title: task.title.trim() || '할 일', undo, ...(snack.redoDone ? { redoDone: snack.redoDone } : {}),
+    target: show && task && undo ? { taskId: task.id, day, title: task.title.trim() || '할 일', undo, ...(snack.redoDone ? { redoDone: snack.redoDone } : {}),
       ...(parent ? { parent } : {}) } : null };
 }
 
@@ -234,8 +245,11 @@ export async function submitFinishNote(
   return { status: outcome, written, had, wasRetry: Boolean(origOp) };
 }
 
-export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice, initialMode = 'chips', initialError = '' }: {
+export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice, initialMode = 'chips', initialError = '',
+  loopa = { write: FLOW_NOTES_WRITE, public: notesPublicOn() } }: {
   store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
+  /** 따라 하기 고리 A (c): FLOW_NOTES_WRITE and the public switch (tests turn them on). */
+  loopa?: { write: boolean; public: boolean };
   showInList?: () => void;
   /** 이어진 일: '+ 다음 할 일' opens NextTaskSheet straight away (12/5: no chip step). */
   afterWrite?: boolean;
@@ -249,6 +263,15 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   initialError?: string;
 }) {
   const { taskId, day } = target;
+  // 따라 하기 고리 A (c): a task from a received Flow's step. Null (the bar as before) unless FLOW_NOTES_WRITE gave the call.
+  const notesCall = useFlowNotesCall();
+  const flowImports = useFlows()?.imports;
+  const [origin] = useState<FlowStepOrigin | null>(() => (notesCall && loopa.write ? flowStepOf(flowImports, store.getTask(taskId)) : null));
+  const pubOn = !!origin && loopa.write && loopa.public;
+  const [pub, setPub] = useState(false);
+  const pubTouched = useRef(false);
+  const [piiKept, setPiiKept] = useState(false);
+  const [whatOpen, setWhatOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [chosen, setChosen] = useState<FinishFeel | null>(null);
   const [paused, setPaused] = useState(false);
@@ -308,7 +331,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   function finish(how: FinishBarEnd) {
     if (ended.current) return;
     ended.current = true; stopTimer();
-    end(how);
+    // A Flow step's bar is never one of the day's three ignores (REQ c v1.1).
+    end(origin && how === 'ignored' ? 'closed' : how);
   }
   function touch() { if (!touched.current) { touched.current = true; engaged(); setPaused(held()); } }
   /** × · Esc · a swipe: nothing chosen is one ignore; after a chip or a line it just closes. */
@@ -376,6 +400,18 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (result.status !== 'noop' && result.written && (result.wasRetry || result.written !== result.had)) {
       notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });
     }
+    // (c) The same line goes to the Flow step too (flowme_tu_flow_note_v1), public only when the switch was turned on.
+    if (origin && notesCall) void sendFlowLine(notesCall, text, pubOn && pub);
+  }
+  async function sendFlowLine(call: FlowNotesCall, text: string, makePublic: boolean) {
+    const body = cleanNoteText(text, FLOW_NOTE_MAX);
+    if (!body) return;
+    const reply = await call({ kind: 'put', task: taskId, body, public: makePublic }).catch(() => null);
+    if (reply?.ok === true && typeof reply.id === 'string') {
+      const id = reply.id;
+      rememberFlowNote(store.owner, taskId, id);
+      if (reply.public === true) notice({ text: '저장했어요 · Flow 페이지에 보여요', action: { label: '되돌리기', run: () => { void call({ kind: 'unpublish', id }); } } });
+    } else if (makePublic) notice({ text: '한 줄은 내 기록에 남았어요. Flow 페이지에는 아직 못 보냈어요.' });
   }
   /** + 다음 할 일 (next-task-link-v1 ⑤, 12/5): the 다음 할 일 sheet opens at once (date and time are chosen in it). */
   function openNext() {
@@ -414,6 +450,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     ended.current = true; stopTimer();
     if (result === 'undo-failed') { end('closed'); notice({ text: '되돌리지 못했어요' }); return; }
     end('undone');
+    if (origin && notesCall) void unpublishAfterUndo(notesCall, store.owner, taskId);
     const redo = target.redoDone;
     notice({ text: '되돌렸어요', pending: '되돌리는 중이에요', track: [taskId], ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
   }
@@ -421,7 +458,21 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   // 4 s, then down (one ignore). Esc anywhere but a field or an open dialog closes it the same way.
   useEffect(() => {
     ended.current = false;
-    startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
+    // (c) v1.2: a Flow step's bar stays until it is closed (✕, a tap elsewhere, another check).
+    if (!origin) startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
+    if (origin && notesCall) {
+      // ★9: counted by default once a step is done; '끝까지' when every step of that received folder is done.
+      const run = flowImports?.find(r => !r.undone && r.flow.flowId === origin.flowId);
+      const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
+      void notesCall({ kind: 'follow', flowId: origin.flowId, counted: LOOPA_ASSUME.followCountedByDefault,
+        finished: tops.length > 0 && tops.every(t => t!.status === 'done') ? true : null }).catch(() => null);
+      // The public switch remembers per Flow, on the account (REQ v1.1): on when a line of mine on this Flow is public.
+      if (pubOn) void notesCall({ kind: 'mine' }).then(reply => {
+        const list = Array.isArray(reply.notes) ? (reply.notes as { flowId?: unknown; public?: unknown }[])
+          .map(n => ({ flowId: String(n.flowId ?? ''), public: n.public === true })) : [];
+        if (!pubTouched.current && !ended.current) setPub(publicRemembered(list, origin.flowId));
+      }).catch(() => null);
+    }
     return () => {
       // Replaced by a newer notice or another check while writing: what was typed is kept (non-empty only).
       if (!ended.current && !failed.current && live.current.mode === 'write' && draft.current !== null && draft.current.trim()) {
@@ -440,7 +491,10 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (ended.current || busy.current) return;
     const task = store.getTask(taskId);
     setHasNote(!!fields().note);
-    if (!task || task.deleted_at || task.status !== 'done') { ended.current = true; stopTimer(); queueMicrotask(removeChosenFeel); end('undone'); }
+    if (!task || task.deleted_at || task.status !== 'done') {
+      ended.current = true; stopTimer(); queueMicrotask(removeChosenFeel); end('undone');
+      if (origin && notesCall) void unpublishAfterUndo(notesCall, store.owner, taskId);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [store, taskId]);
   // PC: Tab from the checked line goes to the first chip; Esc closes (not while composing or inside a field or a dialog).
@@ -548,6 +602,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
         </>
       )}
     </div>
+    {origin && !isErrorState && <p className={s.above} data-loopa-bar-sub="">{flowBarSub(origin)}</p>}
     {target.footprint && phase === 'sent' && !isErrorState && (
       <div className={rw.scope + ' ' + rw.fpBarLine} data-reward-footprint-line="" data-milestone={target.footprint.milestone ? '' : undefined}>
         <span className={rw.fpMark + ' ' + rw.fpMarkBar + (target.footprint.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" />
@@ -555,8 +610,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       </div>
     )}
     {(mode === 'write' || showInList || isErrorState) && <div className={s.row}>
-          <input ref={input} className={s.line} value={draftText} placeholder={showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
-            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
+          <input ref={input} className={s.line} value={draftText} placeholder={origin ? FLOW_NOTE_PLACEHOLDER : showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
+            maxLength={origin ? FLOW_NOTE_MAX : recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
             onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
             onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -566,10 +621,22 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
             }} />
           {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine()}>{saving ? '저장 중…' : '저장'}</button>}
         </div>}
+    {pubOn && mode === 'write' && !isErrorState && <div className={s.loopaPub} data-loopa-public-row="">
+      <label className={s.loopaSwitch}>
+        <input type="checkbox" role="switch" checked={pub} data-loopa-public=""
+          onChange={e => { pubTouched.current = true; setPub(e.currentTarget.checked); setPiiKept(false); }} />
+        <span>{FLOW_NOTE_PUBLIC_LABEL}</span>
+      </label>
+      <button type="button" className={s.loopaInfo} aria-label="무엇이 공개되나" data-loopa-what="" onClick={() => setWhatOpen(true)}>ⓘ</button>
+    </div>}
+    {pubOn && pub && mode === 'write' && !piiKept && hasPii(draftText) && <p className={s.loopaPii} role="status" data-loopa-pii="">{PII_WARNING}
+      <button type="button" data-loopa-pii-strip="" onClick={() => { const next = stripPii(draftText); draft.current = next; setDraftText(next); }}>그 부분 지우기</button>
+      <button type="button" data-loopa-pii-keep="" onClick={() => setPiiKept(true)}>그대로 두기</button></p>}
+    {whatOpen && <WhatIsPublicSheet close={() => setWhatOpen(false)} />}
     {mode === 'chips' && !isErrorState && <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
-          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '한 줄 있음' : '한 줄 남기기'}</button>}
+          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '한 줄 있음' : origin ? FLOW_NOTE_PEN : '한 줄 남기기'}</button>}
           {nextTaskOffered(store, taskId, afterWrite) && (
             <button type="button" className={s.next} aria-haspopup="dialog" data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>
           )}
@@ -580,7 +647,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       : <p className={s.above} data-v4-finish-above="">{target.parent.title} 기록에 남아요</p>)}
     {!error && trouble && <p className={s.error} role="status" data-v4-finish-send={phase}>{trouble}
       <button type="button" className={s.status} onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button></p>}
-    {mode === 'chips' && phase !== 'failed' && !isErrorState && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
+    {mode === 'chips' && phase !== 'failed' && !isErrorState && !origin && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
   </section>;
 }
 

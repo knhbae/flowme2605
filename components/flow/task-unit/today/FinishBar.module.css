@@ -51,3 +51,10 @@
 .above { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 0.8125rem; color: var(--v4-toast-sub, #d7dce5); }
 .aboveGo { margin-left: auto; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-toast-btn-bg, #82aaff); color: var(--v4-toast-btn-ink, #0b1020);
   font: inherit; font-size: 0.8125rem; font-weight: 700; white-space: nowrap; }
+/* 따라 하기 고리 A (c): the public switch under the line (FLOW_NOTES_PUBLIC), its ⓘ, and the phone/address warning. */
+.loopaPub { display: flex; align-items: center; gap: 4px; margin-top: 6px; font-size: 0.84375rem; color: var(--v4-on-toast, #ffffff); }
+.loopaSwitch { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.loopaSwitch input { width: 20px; height: 20px; accent-color: var(--v4-toast-acc, #93b9ff); }
+.loopaInfo { min-height: 44px; min-width: 44px; border: 0; background: none; color: var(--v4-toast-acc, #93b9ff); font: inherit; font-size: 1rem; }
+.loopaPii { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0 0; font-size: 0.8125rem; color: var(--v4-toast-err-ink, #ffd6d9); }
+.loopaPii button { min-height: 40px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--v4-toast-acc, #93b9ff); text-decoration: underline; }

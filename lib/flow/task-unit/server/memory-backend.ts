@@ -390,6 +390,8 @@ export class TuMemoryBackend {
     }
     return null;
   }
+  /** 따라 하기 고리 A (local only): the account whose Flow this is, or null. */
+  flowAuthor(id:string):string|null{return [...this.accounts.entries()].find(([,a])=>a.flowHeads?.some(h=>h.id===id))?.[0]??null;}
   /** As flowme_private.tu_flow_importers_v1 (20261123190000): accounts other than the author that imported this readable
    *  Flow and did not undo it; null when the Flow is not readable. The public reader hides fewer than 3. */
   flowImporters(id:string):number|null{

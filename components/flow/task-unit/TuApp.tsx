@@ -24,6 +24,9 @@ import { snack } from './today/preview-context';
 import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
 import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api';
+import { FLOW_NOTES_WRITE } from '../../../lib/flow/task-unit/flow/loopa';
+import type { FlowNotesRequest } from '../../../lib/flow/task-unit/server/flow-notes-wire';
+import { FlowNotesContext,type FlowNotesCall } from './loopa/notes-client';
 import styles from './today/TuToday.module.css';
 import {OLD_SCREEN_CLOSED_GATE,closedBookmarkTarget,useOldScreenClosed} from './old-screen';
 
@@ -235,6 +238,13 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     if(!result||typeof result.ok!=='boolean'||result.ok&&(!Array.isArray(result.value?.flows)||!Array.isArray(result.value.imports)))throw Error('invalid-flow-response');
     return result;
   },[config,owner]);
+  // 따라 하기 고리 A (c): the signed-in call for a Flow step's line; only while FLOW_NOTES_WRITE is on and links open.
+  const notesRequest=useCallback<FlowNotesCall>(async body=>{
+    if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
+    const send=createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes',getAlphaBrowserClient(config).auth,owner,new AbortController().signal,()=>currentOwner.current===owner);
+    const reply=await send(body);
+    return reply&&typeof reply==='object'&&typeof (reply as {ok?:unknown}).ok==='boolean'?reply as Record<string,unknown>:{ok:false,reason:'unavailable'};
+  },[config,owner]);
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;
@@ -256,7 +266,8 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     if(result.error)throw result.error;
   }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the
     // draft editor; the server allows only drafts, for that account's own settings). Other accounts: no Flow, as before.
-    return flows||screen.preview?<FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush} publishing={flows&&flowListing} links={flows&&flowLinks} preview={screen.preview}>{workspace}</FlowProvider>:workspace;}
+    const noted=FLOW_NOTES_WRITE&&flows&&flowLinks?<FlowNotesContext.Provider value={notesRequest}>{workspace}</FlowNotesContext.Provider>:workspace;
+    return flows||screen.preview?<FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush} publishing={flows&&flowListing} links={flows&&flowLinks} preview={screen.preview}>{noted}</FlowProvider>:workspace;}
   return <main className={styles.gate}><p>{screen.kind==='returned'?'이 계정은 옛 화면으로 돌아갔습니다.':screen.kind==='eligible' ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
     {screen.kind==='returned'&&<ReturnedRecovery key={owner} owner={owner} liveText={screen.store?.localUnsentText}/>}
     {config&&(screen.kind==='eligible'||screen.kind==='returned')&&<LegacyAccountTextExport
