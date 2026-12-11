@@ -1,0 +1,268 @@
+/**
+ * 따라 하기 고리 A (MVP 2·3단계, REQ-v1.md v1.2.3): the switches, the assumptions taken before the user's answers, and the
+ * pure rules the screens share. Everything here is off by default; with every switch off the app looks exactly as next26.
+ *
+ * 순서 1 (a) 만든 사람 표시 + 주의할 점 한 줄 ............ LOOPA_CREATOR
+ * 순서 4 (c) 끝낼 때 바의 한 줄 (Flow 단계, DB 함수) ...... FLOW_NOTES_WRITE
+ * 순서 5 (d) 받는 페이지의 한 줄·사람 수 + (e) 신고·운영자 숨기기·'무엇이 공개되나', 그리고 (c)의 공개 스위치
+ *        .............................................. FLOW_NOTES_PUBLIC (d와 e는 이 하나로 함께 켜진다: 신고 없이 남의 글이
+ *        보이는 일이 없게. 쓰기 스위치가 꺼져 있으면 공개도 꺼진 것으로 본다)
+ */
+export const LOOPA_CREATOR: boolean = false;
+export const FLOW_NOTES_WRITE: boolean = false;
+export const FLOW_NOTES_PUBLIC: boolean = false;
+
+/** (d)·(e) and the bar's public switch: never on without the write switch. */
+export const notesPublicOn = (write = FLOW_NOTES_WRITE, pub = FLOW_NOTES_PUBLIC): boolean => write && pub;
+
+/**
+ * ★9~★13: the user has not answered yet (12/12). The recommended answers are assumed here, in one place, so a different
+ * answer is one edit. The DB bundle (runbooks/mvp-stage3-db-draft README 2절) takes the same assumptions.
+ */
+export const LOOPA_ASSUME = {
+  /** ★9 따라 하는 사람 수: counted by default (the import sheet's check starts on), and it can be turned off. */
+  followCountedByDefault: true,
+  /** ★10 바깥 AI: not used (paste rules only; (b) is another session's work). */
+  outsideAi: false,
+  /** ★11 숨기기: the operator only; the Flow's maker reports like anyone else. */
+  hideByOperatorOnly: true,
+  /** ★12 고친 판: the same address (the DB groups versions by root_id). */
+  editedVersionSameAddress: true,
+  /** ★13 앞 판의 한 줄: still shown on the new version (grouped by root, not by flow_id). */
+  earlierVersionNotesShow: true,
+} as const;
+
+/** REQ (a): field limits. The server takes authorLabel up to 100 and page.warn up to 1000; the screen holds these. */
+export const CREATOR_NAME_MAX = 20;
+export const CREATOR_WARN_MAX = 60;
+/** REQ (c): one line, 80 characters (tu_flow_note_v1). */
+export const FLOW_NOTE_MAX = 80;
+/** REQ (d): the newest line of a step is open; up to 3 per step, then "더 보기". Over 3 on the page, a chip under the head. */
+export const STEP_NOTES_SHOWN = 3;
+export const NOTES_CHIP_FROM = 4;
+
+// ───────── (a) 만든 사람 표시 ─────────
+
+/** https only, one address; anything else is not taken. */
+export function channelUrl(raw: string): string | null {
+  const text = raw.trim();
+  if (!text || text.length > 300) return null;
+  try {
+    const u = new URL(text);
+    return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password ? u.href : null;
+  } catch { return null; }
+}
+
+/** Where the channel is, read from the address: 유튜브, 인스타그램, 네이버 블로그, 티스토리, or the domain. */
+export function channelPlace(url: string): string {
+  let host = '';
+  try { host = new URL(url).hostname.toLowerCase(); } catch { return '채널'; }
+  host = host.replace(/^(www|m)\./, '');
+  if (host === 'youtube.com' || host === 'youtu.be' || host.endsWith('.youtube.com')) return '유튜브';
+  if (host === 'instagram.com' || host.endsWith('.instagram.com')) return '인스타그램';
+  if (host === 'blog.naver.com' || host.endsWith('.blog.naver.com')) return '네이버 블로그';
+  if (host.endsWith('.tistory.com') || host === 'tistory.com') return '티스토리';
+  return host || '채널';
+}
+
+export type CreatorLine = { name: string; channel: { url: string; place: string } | null };
+/**
+ * The receiving page's line under the title: "만든 사람 소라 · 유튜브 ↗" / "만든 사람 소라" / "만든 사람의 채널 ↗".
+ * Null when both are empty (the page stays as it was). Only a 'mine' source with an https address counts as a channel.
+ */
+export function creatorLine(draft: { authorLabel?: string; source?: { kind?: string; url?: string } }): CreatorLine | null {
+  const name = (draft.authorLabel ?? '').trim().slice(0, CREATOR_NAME_MAX);
+  const url = draft.source?.kind === 'mine' ? channelUrl(draft.source.url ?? '') : null;
+  if (!name && !url) return null;
+  return { name, channel: url ? { url, place: channelPlace(url) } : null };
+}
+export const CREATOR_CHANNEL_REL = 'nofollow ugc noopener';
+export const CREATOR_WARN_LEAD = '만든 사람이 먼저 알려 드려요: ';
+export const CREATOR_FIELDS_NOTE = '별명·채널·주의할 점은 링크를 연 누구나 봐요.';
+
+export type CreatorFields = { name: string; channel: string; warn: string };
+export const NO_CREATOR: CreatorFields = { name: '', channel: '', warn: '' };
+
+/** What the send sheet puts into the draft: authorLabel, source {mine, '', url}, page.warn. All empty → the draft untouched. */
+export function withCreator<T extends { authorLabel: string; source: { kind: 'mine' | 'official' | 'permission'; label: string; url: string }; page?: unknown }>(
+  draft: T, fields: CreatorFields,
+): T {
+  const name = fields.name.trim().slice(0, CREATOR_NAME_MAX);
+  const url = channelUrl(fields.channel) ?? '';
+  const warn = fields.warn.trim().slice(0, CREATOR_WARN_MAX);
+  if (!name && !url && !warn) return draft;
+  return {
+    ...draft,
+    authorLabel: name,
+    source: url ? { kind: 'mine', label: '', url } : draft.source,
+    ...(warn ? { page: { check: '', warn, where: '', left: '', checkedOn: null, cover: null } } : {}),
+  };
+}
+
+/** The last Flow I sent: its three values fill the sheet the next time (nothing new is stored). */
+export function lastCreatorFields(flows: readonly { link?: true; published?: { authorLabel?: string; source?: { kind?: string; url?: string }; page?: { warn?: string } | null; publishedAt?: string } | null }[] | undefined): CreatorFields {
+  let best: CreatorFields | null = null, at = '';
+  for (const f of flows ?? []) {
+    const p = f.published;
+    if (!f.link || !p) continue;
+    const when = p.publishedAt ?? '';
+    if (best && when <= at) continue;
+    const url = p.source?.kind === 'mine' ? channelUrl(p.source.url ?? '') ?? '' : '';
+    best = { name: (p.authorLabel ?? '').slice(0, CREATOR_NAME_MAX), channel: url, warn: (p.page?.warn ?? '').slice(0, CREATOR_WARN_MAX) };
+    at = when;
+  }
+  return best ?? NO_CREATOR;
+}
+
+// ───────── (e) 전화번호·주소 모양 경고 (tu_flow_pii_v1과 같은 모양을 화면에서 먼저 본다) ─────────
+
+const PII_PATTERNS: RegExp[] = [
+  /(?:\+?82[-.\s]?)?0\d{1,2}[-.\s]?\d{3,4}[-.\s]?\d{4}/g, // 010-1234-5678, 02-123-4567, 0212345678
+  /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, // 이메일
+  /[가-힣A-Za-z0-9]+동\s?\d+\s?호/g, // ○○동 ○○호
+  /\d+\s?동\s?\d+\s?호/g, // 101동 202호
+  /[가-힣0-9]+(?:로|길)\s?\d+(?:-\d+)?(?:번길\s?\d+)?/g, // ○○로 12, ○○길 3
+  /\d[\d-]{9,}\d/g, // 숫자 10자리 넘음 (계좌번호 모양)
+];
+/** Pieces that look like a phone number, an e-mail, an address or an account number. Dates and times (12.11, 1:02:30) are not. */
+export function piiPieces(text: string): string[] {
+  const out: string[] = [];
+  for (const re of PII_PATTERNS) {
+    for (const m of text.matchAll(re)) {
+      const piece = m[0];
+      if (re === PII_PATTERNS[5] && piece.replace(/\D/g, '').length <= 10) continue;
+      if (!out.includes(piece)) out.push(piece);
+    }
+  }
+  return out;
+}
+export const hasPii = (text: string): boolean => piiPieces(text).length > 0;
+/** [그 부분 지우기]: only the pieces go; spaces left behind are tidied. */
+export function stripPii(text: string): string {
+  let next = text;
+  for (const piece of piiPieces(text)) next = next.split(piece).join('');
+  return next.replace(/\s{2,}/g, ' ').trim();
+}
+export const PII_WARNING = '전화번호나 주소처럼 보이는 부분이 있어요. 링크를 연 누구나 볼 수 있어요.';
+
+// ───────── (c) 끝낼 때 바: Flow 단계 찾기 ─────────
+
+export type FlowStepOrigin = { flowId: string; stepId: string; flowTitle: string; stepIndex: number; stepCount: number; stepTitle: string };
+type ImportLike = { folderId: string; undone: boolean; flow: { flowId: string; title: string; steps: readonly { id: string; title: string }[] }; items: readonly { id: string; stepId: string; parentId?: string | null }[] };
+/** The Flow step a top-level task came from (a received folder's import that is not undone), or null for my own task. */
+export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { id: string; folder_id?: string | null; parent_id?: string | null } | undefined): FlowStepOrigin | null {
+  if (!imports || !task || task.parent_id || !task.folder_id) return null;
+  for (const run of imports) {
+    if (run.undone || run.folderId !== task.folder_id) continue;
+    const item = run.items.find(i => i.id === task.id && !i.parentId);
+    if (!item) continue;
+    const index = run.flow.steps.findIndex(s => s.id === item.stepId);
+    if (index < 0) continue;
+    return { flowId: run.flow.flowId, stepId: item.stepId, flowTitle: run.flow.title, stepIndex: index + 1, stepCount: run.flow.steps.length, stepTitle: run.flow.steps[index].title };
+  }
+  return null;
+}
+export const FLOW_NOTE_PLACEHOLDER = '어디서 막혔나, 뭘 바꿨나 (선택)';
+export const FLOW_NOTE_PEN = '✎ 막힌 곳·바꾼 점';
+export const FLOW_NOTE_PUBLIC_LABEL = '이름 없이 Flow 페이지에 보이기';
+export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepIndex}단계`;
+
+/** The public switch remembers per Flow (REQ v1.1): on when any line of mine on that Flow is public. */
+export function publicRemembered(mine: readonly { flowId: string; public: boolean }[] | null | undefined, flowId: string): boolean {
+  return !!mine?.some(n => n.flowId === flowId && n.public);
+}
+
+// ───────── (d) 받는 페이지 ─────────
+
+export type PublicNote = { id: string; month: string; body?: string; folded?: true };
+export type PublicNotes = { notes: number; steps: { id: string; total: number; notes: PublicNote[] }[]; people: { any: boolean; count: number | null; finished: number | null } };
+/** The reply of flowme_tu_flow_notes_public_v1 read strictly; anything else is null (the page then shows nothing new). */
+export function readPublicNotes(raw: unknown): PublicNotes | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.ok !== true || !Array.isArray(r.steps) || !r.people || typeof r.people !== 'object') return null;
+  const p = r.people as Record<string, unknown>;
+  const steps: PublicNotes['steps'] = [];
+  for (const s of r.steps as unknown[]) {
+    if (!s || typeof s !== 'object') continue;
+    const st = s as Record<string, unknown>;
+    if (typeof st.id !== 'string' || !Array.isArray(st.notes)) continue;
+    const notes: PublicNote[] = [];
+    for (const n of st.notes as unknown[]) {
+      if (!n || typeof n !== 'object') continue;
+      const x = n as Record<string, unknown>;
+      if (typeof x.id !== 'string' || typeof x.month !== 'string' || !/^\d{4}-\d{2}$/.test(x.month)) continue;
+      if (x.folded === true) notes.push({ id: x.id, month: x.month, folded: true });
+      else if (typeof x.body === 'string' && x.body.trim()) notes.push({ id: x.id, month: x.month, body: x.body.slice(0, FLOW_NOTE_MAX) });
+    }
+    if (notes.length) steps.push({ id: st.id, total: typeof st.total === 'number' && st.total >= notes.length ? st.total : notes.length, notes });
+  }
+  const int = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const count = int(p.count), finished = int(p.finished);
+  return {
+    notes: steps.reduce((a, s) => a + s.total, 0),
+    steps,
+    // The server cuts below 6; the page cuts again so a number under 6 never shows.
+    people: { any: p.any === true, count: count !== null && count >= 6 ? count : null, finished: count !== null && count >= 6 && finished !== null && finished >= 3 ? finished : null },
+  };
+}
+/** "따라 하는 사람 7명 · 끝까지 한 사람 2명", or null (5명 이하: nothing on the public page). */
+export function peopleLine(people: PublicNotes['people']): string | null {
+  if (people.count === null) return null;
+  return people.finished !== null ? `따라 하는 사람 ${people.count}명 · 끝까지 한 사람 ${people.finished}명` : `따라 하는 사람 ${people.count}명`;
+}
+export const noteMonth = (month: string) => `${Number(month.slice(5, 7))}월`;
+export const FOLDED_NOTE = '신고되어 확인 중인 한 줄이에요';
+
+export type OwnerStats = { people: number; finished: number; calendar: number; notes: number; notesWeek: number };
+export function readOwnerStats(raw: unknown): OwnerStats | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const people = n(r.people), finished = n(r.finished), calendar = n(r.calendar), notes = n(r.notes), notesWeek = n(r.notesWeek);
+  if (r.ok !== true || people === null || finished === null || calendar === null || notes === null || notesWeek === null) return null;
+  return { people, finished, calendar, notes, notesWeek };
+}
+/** The maker's own line (나만 보여요): exact numbers even under 6 (REQ v1.2). */
+export function ownerLine(s: OwnerStats): string {
+  const parts = ['내가 만든 Flow예요', `따라 하는 사람 ${s.people}명`];
+  if (s.finished > 0) parts.push(`끝까지 ${s.finished}명`);
+  parts.push('(나만 보여요)');
+  if (s.calendar > 0) parts.push(`캘린더로 받아 간 사람 ${s.calendar}`);
+  if (s.notesWeek > 0) parts.push(`지난 7일 한 줄 ${s.notesWeek}개`);
+  return parts.join(' · ');
+}
+
+// ───────── (e) 신고 ─────────
+
+export const REPORT_REASONS = [
+  { key: 'privacy', label: '개인정보가 보여요' },
+  { key: 'spam', label: '광고·도배' },
+  { key: 'abuse', label: '욕설·괴롭힘' },
+  { key: 'copied', label: '내 글을 베꼈어요' },
+  { key: 'other', label: '그 밖에' },
+] as const;
+export type ReportReason = typeof REPORT_REASONS[number]['key'];
+export const isReportReason = (v: unknown): v is ReportReason => REPORT_REASONS.some(r => r.key === v);
+/** REQ v1.1: a line reported for 개인정보·욕설 folds at once on this page (the server folds it for everyone). */
+export const foldsAtOnce = (reason: ReportReason) => reason === 'privacy' || reason === 'abuse';
+export const REPORT_SENT = '보냈어요. 운영자가 보고 처리해요.';
+export const REPORT_BODY_MAX = 200;
+
+/** The same browser reports the same thing once (the server keeps no reporter). */
+const reportKey = (flowId: string, noteId: string | null) => 'flowme:loopa-report:v1:' + flowId + ':' + (noteId ?? 'flow');
+export function reportedHere(storage: Pick<Storage, 'getItem'> | null, flowId: string, noteId: string | null): boolean {
+  try { return !!storage?.getItem(reportKey(flowId, noteId)); } catch { return false; }
+}
+export function rememberReport(storage: Pick<Storage, 'setItem'> | null, flowId: string, noteId: string | null) {
+  try { storage?.setItem(reportKey(flowId, noteId), '1'); } catch { /* private window: the server still counts once per reason */ }
+}
+
+/** '무엇이 공개되나' 한 쪽 (REQ e, POLICIES 4·8절 세 줄). */
+export const WHAT_IS_PUBLIC = {
+  shown: ['만든 사람의 별명·채널·주의할 점', '공개를 켠 한 줄과 그 단계', '한 줄을 쓴 달'],
+  hidden: ['쓴 사람 이름', '내 다른 할 일', '실제 날짜와 시각', '메모', '캘린더로 받아 간 사람'],
+  anytime: ['한 줄 공개 끄기·지우기', '체크를 되돌리면 그 한 줄도 같이 내려가요', '신고'],
+  handling: ['신고는 운영자가 보고 숨기거나 그대로 둬요.', '개인정보·욕설로 신고된 한 줄은 운영자가 볼 때까지 접혀요.', '숨겨진 한 줄은 쓴 사람의 기록에는 그대로 남아요.'],
+  maker: '만든 사람은 따라 하는 사람 수를 정확히 봐요(이름은 못 봐요).',
+} as const;

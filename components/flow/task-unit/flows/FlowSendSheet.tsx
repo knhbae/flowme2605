@@ -40,6 +40,12 @@ import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
 import s from './FlowSend.module.css';
+import {
+  CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
+  stripPii, withCreator, type CreatorFields,
+} from '../../../../lib/flow/task-unit/flow/loopa';
+import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
+import lp from '../loopa/loopa.module.css';
 
 /** 'link': 박힌 날짜 → 이정표에 잇기. 'link-done': the sent link (Flow 링크로 보내기 1단계, only with FlowProvider links). */
 export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback' | 'new-folder' | 'link-done';
@@ -75,6 +81,8 @@ export type FlowSendSheetProps = {
   taskId?: string;
   /** F6 mockup ⑤: a task of a folder taken from a Flow asks first — [폴더 전체 보내기] or [이 할 일만 보내기]. */
   askScope?: boolean;
+  /** 따라 하기 고리 A (a): the maker's 별명·채널·주의할 점 fields (LOOPA_CREATOR, off by default; tests pass it). */
+  creator?: boolean;
   /** Initial task-mode options (tests). */
   initialTaskOptions?: TaskToFlowOptions;
 };
@@ -668,6 +676,44 @@ function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, 
   return null;
 }
 
+// ───────── 따라 하기 고리 A (a): 받는 사람에게 보일 것 — 별명·채널 링크·주의할 점 (LOOPA_CREATOR) ─────────
+type CreatorState = { fields: CreatorFields; set: (key: keyof CreatorFields, value: string) => void };
+/** The three values; until the person types, they follow the last Flow I sent (read from the list, nothing new stored). */
+function useCreatorFields(on: boolean, flows: Parameters<typeof lastCreatorFields>[0]): CreatorState {
+  const last = useMemo(() => (on ? lastCreatorFields(flows) : NO_CREATOR), [on, flows]);
+  const [typed, setTyped] = useState<CreatorFields | null>(null);
+  const fields = typed ?? last;
+  return { fields, set: (key, value) => setTyped({ ...fields, [key]: value }) };
+}
+
+function CreatorFieldsBox({ state }: { state: CreatorState }) {
+  const [what, setWhat] = useState(false);
+  const [kept, setKept] = useState<{ name: boolean; warn: boolean }>({ name: false, warn: false });
+  const { fields, set } = state;
+  const badChannel = fields.channel.trim() !== '' && channelUrl(fields.channel) === null;
+  const pii = (key: 'name' | 'warn') => !kept[key] && hasPii(fields[key]) && (
+    <p className={s.noticeLine} role="status" data-loopa-pii={key}>{PII_WARNING}{' '}
+      <button type="button" className={lp.link} onClick={() => set(key, stripPii(fields[key]))}>그 부분 지우기</button>
+      <button type="button" className={lp.link} onClick={() => setKept(k => ({ ...k, [key]: true }))}>그대로 두기</button>
+    </p>
+  );
+  return <div className={lp.body} data-loopa-creator-fields="" style={{ margin: '12px 0' }}>
+    <b>받는 사람에게 보일 것</b>
+    <input className={lp.field} value={fields.name} maxLength={CREATOR_NAME_MAX} placeholder="채널에서 쓰는 이름 (실명 말고)" aria-label="별명"
+      data-loopa-name="" onChange={e => { set('name', e.currentTarget.value); setKept(k => ({ ...k, name: false })); }} />
+    {pii('name')}
+    <input className={lp.field} value={fields.channel} type="url" inputMode="url" placeholder="채널 링크 하나 (https://…)" aria-label="채널 링크"
+      data-loopa-channel-input="" onChange={e => set('channel', e.currentTarget.value)} />
+    {badChannel && <p className={s.noticeLine} role="status" data-loopa-channel-bad="">https로 시작하는 주소 하나만 넣을 수 있어요.</p>}
+    <input className={lp.field} value={fields.warn} maxLength={CREATOR_WARN_MAX} placeholder="따라 할 사람에게 주의할 점 한 줄" aria-label="주의할 점 한 줄"
+      data-loopa-warn-input="" onChange={e => { set('warn', e.currentTarget.value); setKept(k => ({ ...k, warn: false })); }} />
+    {pii('warn')}
+    <p className={s.note} data-loopa-fields-note="">{CREATOR_FIELDS_NOTE}{' '}
+      <button type="button" className={lp.link} data-loopa-what="" onClick={() => setWhat(true)}>무엇이 공개되나 ›</button></p>
+    {what && <WhatIsPublicSheet close={() => setWhat(false)} />}
+  </div>;
+}
+
 /**
  * Flow로 보내기: the folder send (F2), or with `taskId` the task send (F6), which a task of a folder taken from a Flow
  * reaches through the scope question (mockup ⑤). Both build their draft lazily here and leave through the same buttons.
@@ -694,7 +740,10 @@ function FolderSendSheet({
   store,
   today,
   onOpenFolder,
+  creator = LOOPA_CREATOR,
 }: FlowSendSheetProps & { folder: FolderToFlowInput['folder'] }) {
+  const flowAccess = useFlows();
+  const creatorFields = useCreatorFields(creator, flowAccess?.state?.flows);
   const [options, setOptions] = useState<FolderToFlowOptions>(() => ({
     memo: false,
     extras: false,
@@ -718,7 +767,9 @@ function FolderSendSheet({
 
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.
   const baseResult = useMemo(() => folderToFlowV14(input, {}), [input]);
-  const result = useMemo(() => folderToFlowV14(input, options), [input, options]);
+  const built = useMemo(() => folderToFlowV14(input, options), [input, options]);
+  // (a): the three values go in the draft only (authorLabel, source, page.warn); with the switch off it is `built` as is.
+  const result = useMemo(() => (creator ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [creator, built, creatorFields.fields]);
   const textCheck = useMemo(() => planTextCheck(result.draft, result.planText), [result.draft, result.planText]);
 
   const blockingIssue = result.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long');
@@ -843,7 +894,7 @@ function FolderSendSheet({
 
   const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
   const handleCopyPlanText = handleCopy;
-  const link = useSendLink(useFlows()?.links, folder.id, result, canSend, setSubSheet);
+  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, setSubSheet);
 
   // Two-tier action buttons shared by mobile footer and PC right-column footer (the task send uses the same).
   const actionButtons = (
@@ -1009,6 +1060,7 @@ function FolderSendSheet({
               {result.counts.sections > 0 && `묶음 ${result.counts.sections} · `}
               보낼 할 일 <b data-flow-send-total="">{result.counts.steps}개</b>
             </p>
+            {creator && result.shape !== 'empty' && <CreatorFieldsBox state={creatorFields} />}
 
             {copyStatus && (
               <p className={s.statusLine} role="status" data-flow-send-copy-status="">
