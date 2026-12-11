@@ -27,6 +27,13 @@ const SEP = /\s*[·・･]\s*/;
 const MS_LINE = /^이정표\s*[:：]\s*(.+)$/;
 const SECTION_LINE = /^묶음\s*[:：]\s*(.+)$/;
 const HEADING_LINE = /^(?:●\s*|#{2,}\s+)(.+)$/;
+/** Rules v2 R8: a chapter that is only a greeting or a sign-off. */
+const CHAPTER_NOISE_RE = /^(?:(?:인트로|인사|오프닝|시작|마무리|아웃트로|엔딩|구독|좋아요|알림\s*설정|intro|outro|opening|ending)\s*(?:[&/,+]|및|와|과|하기)?\s*)+[.!]*$/i;
+/** Rules v2 R8 (G): 2+ lines start with a clock, and the first clock's hour is 0 ('00:15', not '05:30') or the text says 타임라인·챕터·목차. */
+function chapterWordsList(raws: readonly string[]): boolean {
+  const clocks = raws.map(r => TIMESTAMP_LEAD_RE.exec(r)).filter(Boolean) as RegExpExecArray[];
+  return clocks.length >= 2 && (Number(clocks[0][1]) === 0 ||raws.some(r => /타임라인|챕터|목차|timeline|chapters/i.test(r)));
+}
 
 function chainOf(rest: string): { parentName: string; gap: ReadGap } | null {
   let x: RegExpExecArray | null;
@@ -75,6 +82,19 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   const chapterList = isChapterList(raws);
   const sections = sectionNumberLines(raws);
   const cleaned: (CleanLine & { lineNo: number; raw: string })[] = raws.map((raw, i) => ({ lineNo: i + 1, raw, ...cleanLine(raw, { chapterList, sectionNumber: sections.has(i) }) }));
+  // rules v2 R8: in a video chapter list a chapter is a step and its clock a memo ('영상 00:45'), not a time of day; greetings
+  // and sign-offs ('00:00 인트로', '18:05 마무리 & 구독') stay out. A list whose first clock starts with 0 ('00:15 오프닝') or
+  // that says 타임라인·챕터·목차 is one too (G).
+  const chapterAt = new Map<number, string>();
+  const chapters = v2 && (chapterList || chapterWordsList(raws));
+  if (chapters) cleaned.forEach((c, i) => {
+    const lead = TIMESTAMP_LEAD_RE.exec(c.raw);
+    if (!lead || (c.drop && c.drop !== 'timestamp')) return;
+    const rest = cleanLine(c.raw.slice(lead[0].length).replace(/^[\s:\-–—|·]+/, ''));
+    if (!rest.text || CHAPTER_NOISE_RE.test(rest.text)) { Object.assign(c, { drop: 'timestamp' }); return; }
+    Object.assign(c, rest);
+    chapterAt.set(i, lead[0].trim().replace(/^\(|\)$/g, ''));
+  });
   // rules v2 R6: a pasted table's rows are read as lines of text ('1주차 월요일 영단어 30개 외우기'); its header is not a task
   const tables = v2 ? readTables(raws) : null;
   if (tables) cleaned.forEach((c, i) => {
@@ -273,6 +293,7 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
       const mins = row ? row.minutes : readMinutes(readText);
       if (mins) step.minutes = mins;
       if (row) step.memo.push(...row.memo);
+      if (chapterAt.has(c.lineNo - 1)) step.memo.push(`영상 ${chapterAt.get(c.lineNo - 1)}`);
       if (phaseDate && shape!.headOf.get(c.lineNo - 1) === phaseDate.head && step.when.kind === 'none' && !step.when.noBase && !step.due) {
         const copy = structuredClone(phaseDate.r);
         step.when = copy.when; step.due = copy.due;
@@ -309,6 +330,8 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     const headMinutes = [shape.titleText ?? '', ...plan.preface].map(readMinutes).find(Boolean) ?? null;
     if (headMinutes) for (const st of plan.steps) if (st.headRepeat && !st.minutes) st.minutes = headMinutes;
   }
+  // R8: a chapter list with nothing left but greetings is '단계로 나눌 곳을 못 찾았어요', not an empty plan to fix by hand
+  if (chapters && !plan.steps.length) plan.noSplit = { why: 'chapters' };
   if (plan.steps.length > READ_LIMITS.steps) plan.asks.push({ kind: 'step-limit', count: plan.steps.length });
 
   // pass 3: rule '라' (§10, §11) — a year-less date leans on its 묶음 milestone (else the folder's first); the nearest linked

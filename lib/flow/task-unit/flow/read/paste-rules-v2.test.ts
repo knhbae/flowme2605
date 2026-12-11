@@ -30,16 +30,16 @@ test('off: explicit { rulesV2: false } is the default reading', () => {
   }
 });
 
-test('corpus: off 1 text right, on 22 (R6 tables, R7 minutes included); dated steps 11 → 111 of 116', () => {
+test('corpus: off 1 text right, on 24 (R6 tables, R7 minutes, R8 chapters); dated steps 11 → 115 of 116', () => {
   const off = scoreCorpus(readOff), v2 = scoreCorpus(readOn);
   assert.deepEqual([off.allRight, off.datedRight, off.titleRight, off.stepTotal, off.datedTotal], [1, 11, 40, 140, 116]);
-  assert.ok(v2.allRight >= 22, `all right ${v2.allRight}`);
-  assert.ok(v2.datedRight >= 111, `dated ${v2.datedRight}`);
-  assert.ok(v2.titleRight >= 126, `titles ${v2.titleRight}`);
+  assert.ok(v2.allRight >= 24, `all right ${v2.allRight}`);
+  assert.ok(v2.datedRight >= 115, `dated ${v2.datedRight}`);
+  assert.ok(v2.titleRight >= 137, `titles ${v2.titleRight}`);
   // the Flow grammar regression text stays right with the rules on
   assert.ok(v2.items.find(i => i.id === '26-flow-grammar-regression')!.allRight);
   const right = v2.items.filter(i => i.allRight).map(i => i.id.slice(0, 2));
-  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '11', '15', '17', '18', '19', '20', '21', '22', '23', '25', '26', '27']) assert.ok(right.includes(id), id);
+  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '15', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27']) assert.ok(right.includes(id), id);
 });
 
 test('R1: 주차·Day from the 시작 날, never pulled back to Monday; 주차(駐車) and 30 Day are not dates', () => {
@@ -158,7 +158,24 @@ test('R6: a pasted table is read by its columns; a header is not a task; indents
   assert.deepEqual(readPlanText('12/21\t대청소\t\n12/24\t장보기\t마트\n12/31\t모임\t').steps.map(s => s.memo), [[], [], []]);
 });
 
-test('마지막 주 =the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
+test('R8: a video chapter is a step with its clock as a memo; greetings out; a routine keeps its times', () => {
+  let p = on('캠핑 장비\n\n00:00 인트로\n00:45 텐트 고르기\n1:02:30 랜턴\n18:05 마무리 & 구독');
+  assert.deepEqual(p.steps.map(s => [s.title, s.memo, s.time]), [['텐트 고르기', ['영상 00:45'], null], ['랜턴', ['영상 1:02:30'], null]]);
+  assert.deepEqual(p.lines.filter(l => l?.kind === 'dropped').map(l => [l.lineNo, l.why]), [[3, 'timestamp'], [6, 'timestamp']]);
+  // a first clock with hour 0 (no 00:00 line) or the word 목차 makes a chapter list too
+  assert.deepEqual(on('브이로그\n\n00:15 오프닝\n02:10 장보기\n05:40 요리').steps.map(s => s.title), ['장보기', '요리']);
+  assert.deepEqual(on('강의 목차\n\n03:20 개념\n07:10 문제 풀이').steps.map(s => s.memo), [['영상 03:20'], ['영상 07:10']]);
+  // a day's routine is not a chapter list: its clocks are times
+  p = on('아침 루틴\n\n05:30 기상\n06:00 독서\n07:00 출근 준비');
+  assert.deepEqual(p.steps.map(s => [s.title, s.time?.hhmm, s.memo]), [['기상', '05:30', []], ['독서', '06:00', []], ['출근 준비', '07:00', []]]);
+  // only greetings left: '단계로 나눌 곳을 못 찾았어요'
+  p = on('영상\n\n00:00 인트로\n00:30 인사\n10:00 마무리 및 구독');
+  assert.deepEqual([p.steps.length, p.noSplit], [0, { why: 'chapters' }]);
+  // off: chapter lines are dropped as before
+  assert.deepEqual(readPlanText('00:00 인트로\n00:45 텐트 고르기\n03:10 타프').steps.length, 0);
+});
+
+test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
   let p = on('4주 계획\n\n1주차 a\n2주차 b\n3주차 c\n마지막 주 d');
   assert.deepEqual(p.steps.map(s => s.when.kind === 'relative' && s.when.ref.gap.days), [0, 7, 14, 21]);
   p = on('운동\n\n1주차 a\n2주차 b\n마지막 주 c');

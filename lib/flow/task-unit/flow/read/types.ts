@@ -113,4 +113,10 @@ export type ReadPlan = {
   preface?: string[];
   /** Rules v2 (R3, 결정 c): the repeat written in the title or preface, put on every 주차 step and every undated step. */
   headRepeat?: ReadRepeatRule | null;
+  /**
+   * Rules v2 (R8·R9): '단계로 나눌 곳을 못 찾았어요' — the screen offers '문단마다 한 단계로' and the AI request copy
+   * (`NO_SPLIT_REQUEST`) instead of a plan to fix. 'chapters': a chapter list with only greetings; 'one-line': one long line
+   * with no list or date marks; 'prose': sentences, not a list; 'one-vague-step': one long step with no date, repeat or time.
+   */
+  noSplit?: { why: 'chapters' | 'one-line' | 'prose' | 'one-vague-step' };
 };
