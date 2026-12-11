@@ -9,6 +9,7 @@ import { buildPreview } from './preview';
 import { planToFlowDraftV14 } from './to-draft';
 import { readMinutes, readWhen } from './when';
 import { toTuRepeatRule } from './repeat-rule';
+import { readTables } from './table';
 import { offFingerprints } from './paste-corpus/off-fingerprint';
 import { readOff, readOn, scoreCorpus } from './paste-corpus/score';
 
@@ -29,16 +30,16 @@ test('off: explicit { rulesV2: false } is the default reading', () => {
   }
 });
 
-test('corpus: off 1 text right, on 18 (R7 minutes included); dated steps 11 → 96 of 116', () => {
+test('corpus: off 1 text right, on 22 (R6 tables, R7 minutes included); dated steps 11 → 111 of 116', () => {
   const off = scoreCorpus(readOff), v2 = scoreCorpus(readOn);
   assert.deepEqual([off.allRight, off.datedRight, off.titleRight, off.stepTotal, off.datedTotal], [1, 11, 40, 140, 116]);
-  assert.ok(v2.allRight >= 18, `all right ${v2.allRight}`);
-  assert.ok(v2.datedRight >= 96, `dated ${v2.datedRight}`);
-  assert.ok(v2.titleRight >= 111, `titles ${v2.titleRight}`);
+  assert.ok(v2.allRight >= 22, `all right ${v2.allRight}`);
+  assert.ok(v2.datedRight >= 111, `dated ${v2.datedRight}`);
+  assert.ok(v2.titleRight >= 126, `titles ${v2.titleRight}`);
   // the Flow grammar regression text stays right with the rules on
   assert.ok(v2.items.find(i => i.id === '26-flow-grammar-regression')!.allRight);
   const right = v2.items.filter(i => i.allRight).map(i => i.id.slice(0, 2));
-  for (const id of ['01', '02', '03', '04', '05', '06', '11', '15', '17', '18', '20', '21', '22', '23', '25', '26', '27']) assert.ok(right.includes(id), id);
+  for (const id of ['01', '02', '03', '04', '05', '06', '07', '08', '09', '11', '15', '17', '18', '19', '20', '21', '22', '23', '25', '26', '27']) assert.ok(right.includes(id), id);
 });
 
 test('R1: 주차·Day from the 시작 날, never pulled back to Monday; 주차(駐車) and 30 Day are not dates', () => {
@@ -138,7 +139,26 @@ test('R7: one time length per line becomes minutes; distances, offsets, clock ti
   assert.deepEqual(buildPreview(p, { today: '2026-12-14', milestoneDates: {} }).steps.map(s => s.minutes ?? null), [30, 90, 60, null]);
 });
 
-test('마지막 주 = the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
+test('R6: a pasted table is read by its columns; a header is not a task; indents and 2-row tabs are not tables', () => {
+  let p = on('주차\t요일\t할 일\t시간\t완료\n1주차\t월\t영단어\t30분\tYes\n1주차\t수\t문법\t40분\tNo\n2주차\t월\t영단어\t30분\tNo');
+  assert.deepEqual(p.steps.map(s => [s.title, s.when.kind === 'relative' && [s.when.ref.gap.days, s.when.ref.weekday], s.minutes, s.done]),
+    [['영단어', [0, 1], 30, true], ['문법', [0, 3], 40, false], ['영단어', [7, 1], 30, false]]);
+  assert.equal(p.lines[0].why, 'table-header');
+  // merged cells: a blank date cell takes the row above's; a column with no role goes before the title
+  p = on('주차\t과목\t내용\n1주차\t국어\t비문학\n\t수학\t수열\n2주차\t영어\t빈칸');
+  assert.deepEqual(p.steps.map(s => [s.title, s.when.kind === 'relative' && s.when.ref.gap.days]), [['국어 비문학', 0], ['수학 수열', 0], ['영어 빈칸', 7]]);
+  // Markdown: the separator row is dropped, a number-only column left out
+  p = on('| 단계 | 언제 | 할 일 |\n|---|---|---|\n| 1 | 시험 8주 전 | 교재 |\n| 2 | 시험 1주 전 | 오답 |\n| 3 | 시험 전날 | 신분증 |');
+  assert.deepEqual(p.steps.map(s => s.title), ['교재', '오답', '신분증']);
+  assert.deepEqual([p.lines[0].why, p.lines[1].why], ['table-header', 'table-separator']);
+  // not tables: lines indented with tabs, two tab rows, rows of different widths
+  for (const t of ['운동\n\t- 스쿼트\n\t- 런지\n\t- 플랭크', '12/21\t대청소\n12/24\t장보기', 'a\tb\nc\td\te\nf\tg'])
+    assert.equal(readTables(t.split('\n')).rows.size, 0, t);
+  // off: the same table reads as before (one step per line, tabs and all)
+  assert.deepEqual(readPlanText('12/21\t대청소\t\n12/24\t장보기\t마트\n12/31\t모임\t').steps.map(s => s.memo), [[], [], []]);
+});
+
+test('마지막 주 =the plan length or the largest 주차; 격주 = every 2 weeks; a dated heading passes its date to its numbered list', () => {
   let p = on('4주 계획\n\n1주차 a\n2주차 b\n3주차 c\n마지막 주 d');
   assert.deepEqual(p.steps.map(s => s.when.kind === 'relative' && s.when.ref.gap.days), [0, 7, 14, 21]);
   p = on('운동\n\n1주차 a\n2주차 b\n마지막 주 c');

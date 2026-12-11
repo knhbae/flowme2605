@@ -7,6 +7,7 @@ import { cleanLine, isChapterList, sectionNumberLines, TIMESTAMP_LEAD_RE, type C
 import { nearMilestone } from './near-name';
 import { approxDays, headRepeatOf, maxWeekOf, readMinutes, readWhen, type WhenResult, type WhenV2 } from './when';
 import { findBases, readShape, type Shape } from './shape';
+import { readTables } from './table';
 import {
   READ_LIMITS, type ReadDropWhy, type ReadGap, type ReadHeading, type ReadLine, type ReadMilestone, type ReadPlan,
   type ReadSection, type ReadStep,
@@ -74,6 +75,14 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   const chapterList = isChapterList(raws);
   const sections = sectionNumberLines(raws);
   const cleaned: (CleanLine & { lineNo: number; raw: string })[] = raws.map((raw, i) => ({ lineNo: i + 1, raw, ...cleanLine(raw, { chapterList, sectionNumber: sections.has(i) }) }));
+  // rules v2 R6: a pasted table's rows are read as lines of text ('1주차 월요일 영단어 30개 외우기'); its header is not a task
+  const tables = v2 ? readTables(raws) : null;
+  if (tables) cleaned.forEach((c, i) => {
+    const plain = { note: null, urls: [], arrowLead: false, leadMark: null, fixes: [], numberAsDate: false };
+    if (tables.header.has(i)) Object.assign(c, plain, { drop: 'table-header', checkmark: false });
+    else if (tables.separator.has(i)) Object.assign(c, plain, { drop: 'table-separator', checkmark: false });
+    else if (tables.rows.has(i)) Object.assign(c, plain, { text: tables.rows.get(i)!.text, drop: null, checkmark: tables.rows.get(i)!.done });
+  });
   const plan: ReadPlan = { milestones: [], sections: [], headings: [], steps: [], lines: [], demotedSections: [], asks: [], brokenChains: [] };
   const line = (l: ReadLine) => { plan.lines[l.lineNo - 1] = l; };
 
@@ -95,6 +104,15 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   if (v2) {
     const grammar = declared.length > 0 || cleaned.some(c => !c.note && SECTION_LINE.test(c.text));
     shape = readShape(raws, cleaned, { grammar });
+    if (tables) {
+      // a table line is a row, never a title, heading or list item
+      const inTable = (i: number) => tables.header.has(i) || tables.separator.has(i) || tables.rows.has(i);
+      for (const m of [shape.role, shape.headOf, shape.headText, shape.commaSubs] as Map<number, unknown>[])
+        for (const k of [...m.keys()]) if (inTable(k) || (m === shape.headOf && inTable(shape.headOf.get(k)!))) m.delete(k);
+      if (shape.title !== null && inTable(shape.title)) { shape.title = null; shape.titleText = null; }
+      shape.preface = shape.preface.filter(i => !inTable(i));
+      if (shape.title === null) { for (const i of shape.preface) shape.role.delete(i); shape.preface = []; }
+    }
     let startKey: string | null = null;
     if (!declared.length) {
       const bases = findBases(cleaned.filter((c, i) => !shape!.role.has(i) || shape!.role.get(i) !== 'title' && shape!.role.get(i) !== 'preface'),
@@ -251,8 +269,10 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
     step.checks = [...new Set(step.checks)];
     if (r.askRepeat) step.askRepeat = true;
     if (v2) {
-      const mins = readMinutes(readText);
+      const row = tables?.rows.get(c.lineNo - 1);
+      const mins = row ? row.minutes : readMinutes(readText);
       if (mins) step.minutes = mins;
+      if (row) step.memo.push(...row.memo);
       if (phaseDate && shape!.headOf.get(c.lineNo - 1) === phaseDate.head && step.when.kind === 'none' && !step.when.noBase && !step.due) {
         const copy = structuredClone(phaseDate.r);
         step.when = copy.when; step.due = copy.due;

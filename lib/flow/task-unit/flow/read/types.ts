@@ -91,7 +91,9 @@ export type ReadHeading = { name: string; lineNo: number; demoted: boolean };
 /** Why a line was not put in (preview '안 넣은 줄 N'; each can be put back). */
 export type ReadDropWhy = 'emoji' | 'hashtag' | 'timestamp' | 'promo' | 'table-separator' | 'closing-note' | 'no-task-above'
   /** Rules v2 (R4): sentences after the last blank line ('운동 전후 스트레칭 꼭 하세요!'), not tasks. */
-  | 'trailing-prose';
+  | 'trailing-prose'
+  /** Rules v2 (R6): a pasted table's row of column names ('주차⇥요일⇥할 일'). */
+  | 'table-header';
 /** 'title' / 'preface' / 'subtask' come only from rules v2 (the text's title line, the lines under it, a heading's list). */
 export type ReadLineKind = 'blank' | 'milestone' | 'section' | 'heading' | 'step' | 'memo' | 'dropped' | 'title' | 'preface' | 'subtask';
 export type ReadLine = { lineNo: number; raw: string; kind: ReadLineKind; why?: ReadDropWhy; stepKey?: string; memoKind?: 'note' | 'link' | 'memo' };
