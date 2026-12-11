@@ -1,0 +1,20 @@
+{
+  "schema": "paste-expect/1",
+  "id": "14-one-long-line",
+  "source": "memo",
+  "who": "mine",
+  "persona": "한 줄로 길게 쓴 할 일",
+  "rules": [
+    "R9"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [],
+  "noSplit": true,
+  "fallback": {
+    "paragraphs": 1
+  },
+  "steps": [],
+  "dropped": [],
+  "notes": "한 줄 120자 이상 + 나눔 표시 없음 → 못 나눔. 요청문 복사가 맞는 길."
+}

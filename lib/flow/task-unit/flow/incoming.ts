@@ -1,5 +1,6 @@
 import { addDays, isTuDate, startOfWeek, weekday } from '../compute/dates';
 import { readPlanText } from './read/plan';
+import { capPastedText } from './read/line-cap';
 import type { ReadPlan } from './read/types';
 
 /**
@@ -124,7 +125,9 @@ export function readIncoming(input: Incoming, today: string): IncomingDraft {
   const original = [title, text.trim(), url && !text.includes(url) ? url : ''].filter(Boolean).join('\n');
   const lines = text.replace(LINK_RE, ' ').split('\n').map(squash).filter(Boolean);
   const pick: IncomingPick = looksLikeList(lines) ? 'flow' : 'task';
-  const plan = pick === 'flow' ? readPlanText(lines.join('\n')) : null;
+  // (12/12) a list past READ_LINE_CAP lines is read from its first lines only (plan.cut, the screen says so)
+  const capped = pick === 'flow' ? capPastedText(lines.join('\n')) : null;
+  const plan = capped ? { ...readPlanText(capped.text), ...(capped.cut ? { cut: capped.cut } : {}) } : null;
   const first = lines[0] ?? title;
   const read = readTaskLine(first, today);
   // Words first, then the links whole: when it runs long the words are shortened, never a link.

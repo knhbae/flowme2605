@@ -1,0 +1,111 @@
+{
+  "schema": "paste-expect/1",
+  "id": "07-notion-table-weekly",
+  "source": "notion-table",
+  "who": "mine",
+  "persona": "노션 표(탭) · 주차·요일·시간·완료 열",
+  "rules": [
+    "R0",
+    "R1",
+    "R6",
+    "R7"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [
+    {
+      "key": "start",
+      "name": "시작 날",
+      "role": "start"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "영단어 30개 외우기",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        },
+        "weekday": 1
+      },
+      "minutes": 30,
+      "done": true
+    },
+    {
+      "title": "문법 1단원",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        },
+        "weekday": 3
+      },
+      "minutes": 40
+    },
+    {
+      "title": "듣기 모의고사 1회",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        },
+        "weekday": 5
+      },
+      "minutes": 50
+    },
+    {
+      "title": "영단어 30개 외우기",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        },
+        "weekday": 1
+      },
+      "minutes": 30
+    },
+    {
+      "title": "문법 2단원",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        },
+        "weekday": 3
+      },
+      "minutes": 40
+    },
+    {
+      "title": "듣기 모의고사 2회",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        },
+        "weekday": 5
+      },
+      "minutes": 50
+    }
+  ],
+  "dropped": [
+    {
+      "line": 1,
+      "why": "table-header"
+    }
+  ],
+  "notes": "주차 + 요일 = 시작 날 + 7(N-1)일부터 세어 처음 오는 그 요일(weekday 0=일, PASTE-RULES 3절). 시작 날이 월요일이면 gap.days + (weekday+6)%7. 완료 열 Yes = 끝낸 걸로. 노션 체크박스가 실제로 Yes/No로 복사되는지는 확인 못 함."
+}

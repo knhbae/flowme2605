@@ -1,0 +1,145 @@
+{
+  "schema": "paste-expect/1",
+  "id": "19-excel-merged-weeks",
+  "source": "excel",
+  "who": "mine",
+  "persona": "엑셀 · 병합 칸이 빈칸으로 복사됨",
+  "rules": [
+    "R0",
+    "R1",
+    "R6"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [
+    {
+      "key": "start",
+      "name": "시작 날",
+      "role": "start"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "국어 비문학 3지문",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 6
+        }
+      }
+    },
+    {
+      "title": "수학 수열 기출 20문제",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 6
+        }
+      }
+    },
+    {
+      "title": "영어 빈칸 추론 10문제",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 6
+        }
+      }
+    },
+    {
+      "title": "국어 문학 3작품",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 13
+        }
+      }
+    },
+    {
+      "title": "수학 미적분 기출 20문제",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 13
+        }
+      }
+    },
+    {
+      "title": "영어 순서 배열 10문제",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 13
+        }
+      }
+    }
+  ],
+  "dropped": [
+    {
+      "line": 1,
+      "why": "table-header"
+    }
+  ],
+  "notes": "표 안에서 줄 앞 탭은 들여쓰기가 아니라 빈 칸. 빈 칸은 윗줄 값을 물려받는다. 역할 없는 글 열(과목)은 제목 앞에 붙인다."
+}

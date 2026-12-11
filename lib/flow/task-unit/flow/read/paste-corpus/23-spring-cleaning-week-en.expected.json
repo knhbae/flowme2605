@@ -1,0 +1,101 @@
+{
+  "schema": "paste-expect/1",
+  "id": "23-spring-cleaning-week-en",
+  "source": "memo",
+  "who": "mine",
+  "persona": "영어 Week N",
+  "rules": [
+    "R0",
+    "R1",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "Spring Cleaning 4-Week Plan",
+  "bases": [
+    {
+      "key": "start",
+      "name": "시작 날",
+      "role": "start"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "Kitchen & fridge",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 6
+        }
+      }
+    },
+    {
+      "title": "Closets (옷장 정리, 안 입는 옷 기부)",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 7
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 13
+        }
+      }
+    },
+    {
+      "title": "Bathroom",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 14
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 20
+        }
+      }
+    },
+    {
+      "title": "Balcony & windows",
+      "when": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 21
+        }
+      },
+      "due": {
+        "kind": "rel",
+        "base": "start",
+        "gap": {
+          "months": 0,
+          "days": 27
+        }
+      }
+    }
+  ],
+  "dropped": []
+}

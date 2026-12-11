@@ -1,0 +1,79 @@
+{
+  "schema": "paste-expect/1",
+  "id": "09-markdown-table-exam",
+  "source": "notion-table",
+  "who": "other",
+  "persona": "노션 마크다운 표(| 구분)",
+  "rules": [
+    "R0",
+    "R2",
+    "R6"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [
+    {
+      "key": "event",
+      "name": "시험",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "교재 고르기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -56
+        }
+      }
+    },
+    {
+      "title": "개념 1회독",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -42
+        }
+      }
+    },
+    {
+      "title": "기출 10회",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -21
+        }
+      }
+    },
+    {
+      "title": "오답만 다시",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      }
+    }
+  ],
+  "dropped": [
+    {
+      "line": 1,
+      "why": "table-header"
+    },
+    {
+      "line": 2,
+      "why": "table-separator"
+    }
+  ],
+  "notes": "“단계” 열은 번호뿐이라 버린다. 머리 줄은 할 일이 아니다."
+}

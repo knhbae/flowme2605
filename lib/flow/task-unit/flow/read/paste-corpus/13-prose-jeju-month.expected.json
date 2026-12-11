@@ -1,0 +1,20 @@
+{
+  "schema": "paste-expect/1",
+  "id": "13-prose-jeju-month",
+  "source": "blog",
+  "who": "other",
+  "persona": "줄글 블로그 · 머리 없음",
+  "rules": [
+    "R9"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": null,
+  "bases": [],
+  "noSplit": true,
+  "fallback": {
+    "paragraphs": 2
+  },
+  "steps": [],
+  "dropped": [],
+  "notes": "“단계로 나눌 곳을 못 찾았어요” + [문단마다 한 단계로] [AI에게 보낼 요청문 복사]. 문단마다 나누면 단계 2개."
+}

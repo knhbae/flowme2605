@@ -1,0 +1,255 @@
+{
+  "schema": "paste-expect/1",
+  "id": "04-running-8w",
+  "source": "instagram",
+  "who": "mine",
+  "persona": "C4·F4 · 러닝 8주",
+  "rules": [
+    "R0",
+    "R1",
+    "R3",
+    "R4",
+    "R7"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "8주 10km 완주 플랜",
+  "bases": [
+    {
+      "key": "start",
+      "name": "시작 날",
+      "role": "start"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "걷기 2분 + 달리기 1분 x 8회",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 0
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 6
+          }
+        }
+      }
+    },
+    {
+      "title": "걷기 2분 + 달리기 2분 x 6회",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 7
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 13
+          }
+        }
+      }
+    },
+    {
+      "title": "달리기 5분 x 4회",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 14
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 20
+          }
+        }
+      }
+    },
+    {
+      "title": "30분 이어 달리기",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 21
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 27
+          }
+        }
+      },
+      "minutes": 30
+    },
+    {
+      "title": "인터벌 400m x 6, 나머지 날 30분 조깅",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 28
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 34
+          }
+        }
+      },
+      "minutes": 30
+    },
+    {
+      "title": "40분 이어 달리기",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 35
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 41
+          }
+        }
+      },
+      "minutes": 40
+    },
+    {
+      "title": "8km 달리기",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 42
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 48
+          }
+        }
+      }
+    },
+    {
+      "title": "10km 완주!",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            2,
+            4,
+            6
+          ]
+        },
+        "start": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 49
+          }
+        },
+        "end": {
+          "base": "start",
+          "gap": {
+            "months": 0,
+            "days": 55
+          }
+        }
+      }
+    }
+  ],
+  "dropped": [],
+  "notes": "“주 3회 (화·목·토)”처럼 횟수와 요일이 같이 있으면 요일이 이긴다. “5분 x 4회”처럼 세트 길이는 시간 덩어리가 아니다. 총괄 결정 12/11 c: 머리말 반복은 마지막 주(10km 완주!)까지 씌우고 미리 보기에서 만든 사람이 끈다."
+}

@@ -1,0 +1,102 @@
+{
+  "schema": "paste-expect/1",
+  "id": "15-wedding-numbered",
+  "source": "blog",
+  "who": "other",
+  "persona": "REQ (b) 완료 기준 1 · 번호 7개, 기간 말 6개",
+  "rules": [
+    "R0",
+    "R2",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "결혼 준비 순서 총정리 (예식 6개월 전부터)",
+  "bases": [
+    {
+      "key": "event",
+      "name": "예식",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "웨딩홀 투어하고 계약하기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": -6,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "스드메 업체 정하기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": -5,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "신혼여행 항공권 예약",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": -4,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "본식 촬영 일정 확정",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": -3,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "청첩장 주문",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": -2,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "식순·사회자 확정",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": -1,
+          "days": 0
+        }
+      }
+    },
+    {
+      "title": "하객 감사 인사 문자 보내기",
+      "when": {
+        "kind": "none"
+      }
+    }
+  ],
+  "dropped": [
+    {
+      "line": 11,
+      "why": "closing-note"
+    }
+  ]
+}

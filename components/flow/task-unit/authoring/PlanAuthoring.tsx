@@ -375,11 +375,20 @@ export default function PlanAuthoring({
 
   /** Codex next1 r1 FIX 2: true when `text` is v1.4 plan text, which then opens the import preview (not the older grammar's put). */
   const takeV14Text = async (text: string): Promise<boolean> => {
-    let read: FlowDraftV14 | null = null;
-    try { read = (await loadPasteV14()).pastedV14Draft(text); } catch { read = null; }
+    let read: FlowDraftV14 | null = null, cut: string | null = null;
+    try {
+      const m = await loadPasteV14();
+      const r = m.pastedV14Read(text);
+      read = r.draft;
+      // 12/12: a text past 2,000 lines is read from its first lines only, and says so
+      cut = r.cut ? m.cutNotice(r.cut) : null;
+    } catch { read = null; }
     if (!read) return false;
     if (store.readOnly) setToast({ message: '지금은 읽기 전용이라 넣을 수 없어요.' });
-    else setV14Take(read);
+    else {
+      setV14Take(read);
+      if (cut) setToast({ message: cut });
+    }
     return true;
   };
 

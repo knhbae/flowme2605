@@ -6,6 +6,8 @@
 // Loaded on demand from the authoring screen; never on the first load.
 import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
+import { capPastedText, type ReadCut } from './read/line-cap';
+export { cutNotice } from './read/line-cap';
 import type { FlowDraftV14 } from './types';
 
 const HEAD = /^\s*●\s*(.*?)\s*$/;
@@ -31,8 +33,31 @@ export function planWordLine(line: string): string {
  * the copied text's '● 제목' line (the older grammar opens with the plan's name; its '●' lines are 단계 further down) —
  * also right after a name typed above it, when no line is indented as the older grammar's 할 일 are.
  */
-export function pastedV14Draft(text: string): FlowDraftV14 | null {
-  const lines = String(text ?? '').split(/\r?\n/);
+export function pastedV14Draft(text: string, opts: PasteV14Options = {}): FlowDraftV14 | null {
+  return pastedV14Read(text, opts).draft;
+}
+
+/** How the paste is read. Off by default (the paste rules v2 switch); off reads as before. */
+export type PasteV14Options = {
+  /** Paste rules v2 (read/plan `rulesV2`). */
+  rulesV2?: boolean;
+  /** The paste day, so '내일' / '다음 주 화요일' become dates (rules v2 R11). Only read with `rulesV2`. */
+  today?: string;
+};
+
+/**
+ * pastedV14Draft, and whether the text ran past READ_LINE_CAP lines (12/12): then only its first lines are read and the
+ * screen says so (cutNotice). A paste goes into the person's own new folder, so dates counted from the paste day stay
+ * (`keepTodayDates`); with the switch off no line has one, and the draft is the same as before.
+ */
+export function pastedV14Read(text: string, opts: PasteV14Options = {}): { draft: FlowDraftV14 | null; cut: ReadCut | null } {
+  const capped = capPastedText(String(text ?? ''));
+  const draft = draftOf(capped.text, opts);
+  return { draft, cut: draft ? capped.cut : null };
+}
+
+function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | null {
+  const lines = text.split(/\r?\n/);
   const filled = lines.map((l, i) => ({ l, i })).filter(x => x.l.trim());
   if (!filled.length) return null;
   let body = lines, title: string | null = null;
@@ -43,10 +68,11 @@ export function pastedV14Draft(text: string): FlowDraftV14 | null {
     title = filled[0].l.trim();
     body = lines.filter((_, i) => i !== filled[0].i);
   }
-  const plan = readPlanText(body.join('\n'));
+  const plan = readPlanText(body.join('\n'), { milestones: [] },
+    opts.rulesV2 ? { rulesV2: true, ...(opts.today ? { today: opts.today } : {}) } : {});
   if (title === null && !plan.milestones.length && !plan.sections.length) return null;
   const heading = title || plan.headings[0]?.name || '';
-  const { draft } = planToFlowDraftV14(plan, { title: (heading.trim() || '붙여 넣은 계획').slice(0, 100) });
+  const { draft } = planToFlowDraftV14(plan, { title: (heading.trim() || '붙여 넣은 계획').slice(0, 100), keepTodayDates: true });
   if (!draft || !draft.steps.length) return null;
   // planTextOf writes a step's time just before its title ('매주 화 목 07:30 화분 물 주기'); the reader takes the time and keeps
   // the words as written, so the title would come back as '07:30 화분 물 주기'. The time is the step's own; the title is not.

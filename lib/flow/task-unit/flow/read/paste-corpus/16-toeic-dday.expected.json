@@ -1,0 +1,127 @@
+{
+  "schema": "paste-expect/1",
+  "id": "16-toeic-dday",
+  "source": "memo",
+  "who": "mine",
+  "persona": "D-N만 있고 기준 날 이름 없음",
+  "rules": [
+    "R0",
+    "R2",
+    "R3",
+    "R4"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "토익 900 D-60 플랜",
+  "bases": [
+    {
+      "key": "event",
+      "name": "D-day",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "진단 모의고사 1회",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -60
+        }
+      }
+    },
+    {
+      "title": "LC 파트2 30문제",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "daily"
+        },
+        "start": {
+          "base": "event",
+          "gap": {
+            "months": 0,
+            "days": -60
+          }
+        },
+        "end": {
+          "base": "event",
+          "gap": {
+            "months": 0,
+            "days": -31
+          }
+        }
+      }
+    },
+    {
+      "title": "모의고사 2회차",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -30
+        }
+      }
+    },
+    {
+      "title": "실전 모의고사",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "weekly",
+          "days": [
+            6
+          ]
+        },
+        "start": null,
+        "end": {
+          "base": "event",
+          "gap": {
+            "months": 0,
+            "days": -7
+          }
+        }
+      },
+      "time": "10:00"
+    },
+    {
+      "title": "새 문제 풀지 말고 오답만",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -3
+        }
+      }
+    },
+    {
+      "title": "수험표 출력, 신분증 확인",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    },
+    {
+      "title": "시험장 8시 50분까지 입실",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "time": "08:50"
+    }
+  ],
+  "dropped": [],
+  "notes": "이름 없는 D-N은 제목 줄에 아는 말(시험·이사·결혼·출산·여행…)이 없으면 기준 날 이름을 “D-day”로 둔다. “D-60 ~ D-31 매일”은 반복의 시작과 끝."
+}

@@ -1,0 +1,87 @@
+{
+  "schema": "paste-expect/1",
+  "id": "24-youtube-chapters-dday",
+  "source": "youtube-desc",
+  "who": "other",
+  "persona": "챕터 줄 안에 D-N",
+  "rules": [
+    "R0",
+    "R2",
+    "R4",
+    "R8"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "출산 가방 언제 싸요? 시기별 정리",
+  "bases": [
+    {
+      "key": "event",
+      "name": "출산 예정일",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "산모 용품 사기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -60
+        }
+      },
+      "memo": [
+        "영상 01:10"
+      ]
+    },
+    {
+      "title": "아기 용품 세탁",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -30
+        }
+      },
+      "memo": [
+        "영상 04:30"
+      ]
+    },
+    {
+      "title": "출산 가방 싸기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -14
+        }
+      },
+      "memo": [
+        "영상 07:45"
+      ]
+    },
+    {
+      "title": "병원 갈 때 챙길 것",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": 0
+        }
+      },
+      "memo": [
+        "영상 10:20"
+      ]
+    }
+  ],
+  "dropped": [
+    {
+      "line": 3,
+      "why": "timestamp"
+    }
+  ]
+}

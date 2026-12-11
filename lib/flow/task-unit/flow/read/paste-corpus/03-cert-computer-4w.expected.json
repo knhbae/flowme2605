@@ -1,0 +1,96 @@
+{
+  "schema": "paste-expect/1",
+  "id": "03-cert-computer-4w",
+  "source": "memo",
+  "who": "mine",
+  "persona": "C3 수아 · 컴활 시험 4주",
+  "rules": [
+    "R0",
+    "R2",
+    "R3",
+    "R4",
+    "R7"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "컴활 2급 필기 4주 계획",
+  "bases": [
+    {
+      "key": "event",
+      "name": "시험일",
+      "role": "event",
+      "inText": "2027-01-08"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "1과목 컴퓨터 일반 개념 정리",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -28
+        }
+      }
+    },
+    {
+      "title": "2과목 엑셀 함수 정리",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -21
+        }
+      }
+    },
+    {
+      "title": "기출 5회분 풀기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -14
+        }
+      }
+    },
+    {
+      "title": "오답 노트 + 기출 3회분",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      }
+    },
+    {
+      "title": "상시 시험장 위치 확인, 신분증 챙기기",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      }
+    },
+    {
+      "title": "자기 전 30분 CBT 복습",
+      "when": {
+        "kind": "repeat",
+        "rule": {
+          "type": "daily"
+        },
+        "start": null,
+        "end": null
+      },
+      "minutes": 30
+    }
+  ],
+  "dropped": [],
+  "notes": "제목 줄의 “(시험일: 날짜)”는 기준 날 선언. 날짜는 만드는 사람 미리 보기 예시로만 쓰고 Flow 제목·공개본에서 뺀다."
+}

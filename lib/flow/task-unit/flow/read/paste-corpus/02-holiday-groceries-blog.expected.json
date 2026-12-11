@@ -1,0 +1,107 @@
+{
+  "schema": "paste-expect/1",
+  "id": "02-holiday-groceries-blog",
+  "source": "blog",
+  "who": "other",
+  "persona": "C2 정호 · 명절 장보기 블로그",
+  "rules": [
+    "R0",
+    "R2",
+    "R4",
+    "R10"
+  ],
+  "today": "2026-12-14",
+  "flowTitle": "설 차례상 장보기, 이 순서로 하면 덜 지쳐요",
+  "bases": [
+    {
+      "key": "event",
+      "name": "명절",
+      "role": "event"
+    }
+  ],
+  "noSplit": false,
+  "steps": [
+    {
+      "title": "미리 사 둘 것",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -21
+        }
+      },
+      "subtasks": [
+        "제기·병풍 꺼내서 닦기",
+        "북어포, 곶감, 대추",
+        "밤은 깐 밤으로 1봉"
+      ]
+    },
+    {
+      "title": "냉동해 둘 것",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -14
+        }
+      },
+      "subtasks": [
+        "동태포 2팩",
+        "산적용 소고기 600g",
+        "새우 1kg"
+      ]
+    },
+    {
+      "title": "마트 큰 장",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -7
+        }
+      },
+      "subtasks": [
+        "밀가루, 부침가루, 식용유",
+        "두부 2모, 숙주, 고사리"
+      ]
+    },
+    {
+      "title": "명절 3일 전",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -3
+        }
+      },
+      "subtasks": [
+        "과일 (사과, 배) - 너무 일찍 사면 물러요"
+      ]
+    },
+    {
+      "title": "전날",
+      "when": {
+        "kind": "rel",
+        "base": "event",
+        "gap": {
+          "months": 0,
+          "days": -1
+        }
+      },
+      "subtasks": [
+        "전 부치기, 나물 무치기"
+      ]
+    }
+  ],
+  "dropped": [
+    {
+      "line": 19,
+      "why": "promo"
+    }
+  ],
+  "notes": "날짜 말만 있는 머리(“명절 3일 전”, “전날”)는 날짜 말을 떼면 남는 게 없으므로 쓴 그대로 제목. 재료 단위(g·kg·팩)가 있어도 머리 아래 목록이라 하위 할 일. 다른 사람 글이라 설명 문단은 넣지 않는다(이 글엔 없음)."
+}
