@@ -357,6 +357,26 @@ test('holdout 2 (F 12/12): no date unless sure — bare 요일 and N/M only in a
   assert.deepEqual(readPlanText('점심은 밥 2/3 공기만').steps[0].when.kind, 'fixed');
 });
 
+test('Gemini 12/12 (rules v2): counts and shares are no day, a mid-line day comes back only when no share can be written so', () => {
+  const T = (t: string) => readPlanText(t, { milestones: [] }, { rulesV2: true, today: '2026-12-14' });
+  const w = (s: ReadStep) => s.when.kind === 'fixed' ? `${s.when.day.month}/${s.when.day.day}` : s.when.kind;
+  // a count word glued on ('2/3차'), and a small share at the line's end ('1/2', '3/5'), are amounts; '12/18' at the end stays a day
+  const counts = T('메모\n\n2/3차 접종\n책 읽기 1/2\n진도 3/5\n양배추 1/2 사기\n과제 1/4 제출\n케이크 찾아오기 12/18');
+  assert.deepEqual(counts.steps.map(w), ['none', 'none', 'none', 'none', 'none', '12/18']);
+  // mid-line: a first number above the second, or a clock or '에' right after, makes a day
+  const mid = T('메모\n\n보고서 초안 12/3 팀장님께\n엄마 생신 12/20 오후 6시 저녁\n엄마 생신 12/20에 선물 주기\n엄마 생신 12/20 선물 사기');
+  assert.deepEqual(mid.steps.map(w), ['12/3', '12/20', '12/20', 'none']);
+  assert.deepEqual([mid.steps[0].title, mid.steps[3].title], ['보고서 초안 팀장님께', '엄마 생신 12/20 선물 사기']);
+  // a bare 돌·백일 with no time tail or party word is no 기준 날
+  const words = T('메모\n\n정원 돌 치우기\n백일장 참가 신청');
+  assert.deepEqual([words.milestones, words.steps.map(s => [s.when.kind, s.checks])], [[], [['none', []], ['none', []]]]);
+  assert.ok(T('메모\n\n백일 사진 예약\n돌 전날 한복').steps.every(s => s.when.kind === 'relative' || (s.when.kind === 'none' && s.when.noBase)));
+  // a length word glued to another word is no length
+  assert.deepEqual(['2분간담회 준비', '30분간의 휴식', '20분정도면 끝'].map(readMinutes), [null, 30, 20]);
+  // off reads them as before
+  assert.equal(readPlanText('진도 3/5').steps[0].when.kind, 'fixed');
+});
+
 test('12/12: a paste past 2,000 lines reads its first lines and says so; cooking with a word between; a folder paste keeps 내일', () => {
   // line cap: on, and at the paste entries (off readPlanText reads it whole, as before)
   const many = (n: number, nl = '\n') => Array.from({ length: n }, (_, i) => `할 일 ${i + 1}`).join(nl);

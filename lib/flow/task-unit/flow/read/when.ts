@@ -117,6 +117,10 @@ function relatives(t: string, v2?: WhenV2): Rel[] {
     // (rules v2, F 12/12) '돌 열흘 전', '돌 전날', '돌 당일' take their tail too
     const word = v2 && !(extra && extra.index === lead) ? /^(?:열흘\s*(전|뒤|후)|전날(?!짜)|다음\s*날(?!짜)|당일)/.exec(rest.slice(lead)) : null;
     const wordGap = word ? gap(0, word[1] ? (word[1] === '전' ? -10 : 10) : /전날/.test(word[0]) ? -1 : /다음/.test(word[0]) ? 1 : 0) : null;
+    // (rules v2, Gemini 12/12) a bare 백일·돌 is a day only next to a time tail or a party word: '정원 돌 치우기', '백일장 참가' are not
+    if (v2 && (form === '백일' || form === '돌') && !(extra && extra.index === lead) && !word
+      && !/^(?:잔치|상|사진|반지|복|날|떡|준비|선물|촬영|스냅|답례|기념|에|전|까지|부터)|^[\s)\].,!?~]*$/.test(rest)
+      && !(lead > 0 && /^(?:잔치|상차림|사진|반지|복|떡|준비|선물|촬영|스냅|답례|기념|파티|행사|장소|날짜|예약|당일)/.test(rest.slice(lead)))) return;
     if (extra && extra.index === lead) push({ start, end: start + phrase.length + lead + extra.len, gap: addGap(g, extra.gap), anchor: 'birth', form, phrase: phrase + rest.slice(0, lead + extra.len), birthGap: g });
     else if (word && wordGap) push({ start, end: start + phrase.length + lead + word[0].length, gap: addGap(g, wordGap), anchor: 'birth', form, phrase: phrase + rest.slice(0, lead + word[0].length), birthGap: g });
     else push({ start, end: start + phrase.length, gap: g, anchor: 'birth', form, phrase, birthGap: g });
@@ -235,11 +239,18 @@ function dateHits(text: string, v2?: WhenV2): Hit[] {
   // rules v2 (F 12/12 holdout 2, 확신이 없으면 날짜를 만들지 않는다): 'N/M' is a day only in a date's own place — at the head or
   // the end of the line ('12/3 장보기', '케이크 찾아오기 12/18'), with its 요일 or '일' ('12/3(화)'), or in a span ('11/20 ~ 12/19', '12/19까지').
   // In the middle of a line it is a share or an amount ('밥 2/3 공기만', '후드 1/2만', '10/12월분') and stays in the title.
+  // (Gemini 12/12) a count word right after it ('2/3차 접종', '1/2회') is an amount too. At the line's end a small proper
+  // fraction ('진도 3/5', '책 읽기 1/2') reads as a share; in the middle, a clock or '에' right after it ('12/3 오후 2시',
+  // '12/3에') or a first number larger than the second ('초안 12/3 팀장님께': no share is written so) makes it a day.
   const notInPlace = (x: RegExpMatchArray) => {
     if (!v2) return false;
     const before = work.slice(0, x.index), rest = work.slice(x.index! + x[0].length);
-    if (/^\s*(?:월분|공기|만(?![가-힣])|쯤|정도|가량|씩|분량|남짓)/.test(rest)) return true;
-    return !(HEAD_BEFORE_RE.test(before) || /^[\s)\]]*$/.test(rest) || x[3] || /일$/.test(x[0]) || /^\s*(?:[~∼〜～]|까지|부터)/.test(rest) || /[~∼〜～]\s*$/.test(before));
+    const n = +x[1], d = +x[2], share = n < d && d <= 10;
+    if (/^\s*(?:월분|공기|만(?![가-힣])|쯤|정도|가량|씩|분량|남짓)|^(?:차|회|번|명|개|위|등|층|호|권|편|장)(?![가-힣])|^(?:회차|번째|차시)/.test(rest)) return true;
+    if (HEAD_BEFORE_RE.test(before) || x[3] || /일$/.test(x[0]) || /^\s*(?:[~∼〜～]|까지|부터)/.test(rest) || /[~∼〜～]\s*$/.test(before)) return false;
+    if (/^[\s)\]]*$/.test(rest)) return share;
+    if (!share && /^\s*(?:(?:오전|오후|아침|저녁|밤|새벽|낮)\s*)?\d{1,2}(?::\d{2}|\s*시)|^에(?![가-힣])/.test(rest)) return false;
+    return !(n > d);
   };
   fixed(FIXED_SLASH_RE, 3, x => notADay(x) || notInPlace(x) ? { year: null, month: 0, day: 0 } : { year: null, month: +x[1], day: +x[2], wd: x[3] });
   const rels = relatives(work, v2);
@@ -697,7 +708,8 @@ const DUR_BEFORE_BAD = /(?:도보|차로|차\s*타고|걸어서|자전거로|총
 // (cooking or waiting may have a word between: '3분 더 볶기', '10분 정도 끓이기', '5분간 뜸 들이기', h05 12/12)
 const DUR_AFTER_BAD = /^\s*(?:일찍|먼저|늦게|전|뒤|후|간격|마다|씩|이내|안에|내에|단위|운영|거리|무료|대기|정도\s*(?:전|뒤|후)|의|[xX×*]|\d+\s*초|(?:(?:좀\s*)?더|정도|쯤|가량|간|동안|만)?\s*(?:끓|볶|굽|구워|삶|재우|재워|불리|불려|식히|식혀|기다리|기다려|유지|두기|둔다|둬|저어|젓|익히|익혀|데치|데쳐|졸이|졸여|뜸|튀기|튀겨|쪄|발효|숙성))/;
 /** Particles and length words that may be glued on after a length ('30분간', '1시간씩', '20분이면'). */
-const DUR_GLUE_OK = /^(?:간|동안|정도|쯤|가량|이상|이내|내외|남짓|짜리|씩|만|을|를|은|는|이면|이|가|에|의|도|과|와|으로|로|부터|까지|안에|내)(?![가-힣])|^(?:간|동안|정도|쯤|씩|이면)/;
+// (Gemini 12/12) '30분간의', '20분정도면' still count; '2분간담회' does not (only a particle may follow the length word)
+const DUR_GLUE_OK = /^(?:간|동안|정도|쯤|가량|이상|이내|내외|남짓|짜리|씩|만|을|를|은|는|이면|이|가|에|의|도|과|와|으로|로|부터|까지|안에|내)(?![가-힣])|^(?:간|동안|정도|쯤|씩|이면)(?:[은는을를이가의에도만면]|에는|에도|으로)?(?![가-힣])/;
 const durMinutes = (h?: string, half?: string, hm?: string, m?: string) => (h ? +h * 60 + (half === '반' ? 30 : hm ? +hm : 0) : +(m ?? 0));
 export function readMinutes(text: string): number | null {
   if (!text || /(?:다|요)\.\s*$/.test(text.trim())) return null;
