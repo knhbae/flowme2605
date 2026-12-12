@@ -55,12 +55,12 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
 // step's stored date), not the day of the import.
 /** series: the series gate is open (server/read-gate seriesWriteOpen): a v1.4 repeat counted from a named 이정표 is kept as a
  *  series (take-v14 TakeV14Series), as flow/put-v14 does. */
-export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE,series=false){
+export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE,series=false,follow=false){
   const name=r.folderName.trim();
   demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
   demand(s.folders.length<1000,'limit');
   // Flow 보내기 F3: a Flow with 이정표, 묶음, calendar days or a repeat with no day is placed by the v1.4 rules.
-  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras,series);return;}
+  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras,series,baseDayWrite(),follow);return;}
   const selected=resolveFlowSelection(flow,r.choice,r.today);
   demand(selected.steps.length,'empty');
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
@@ -103,10 +103,10 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
  * ones a legacy import writes (an import row with its items, the folder's source, origin on each task and repeat), so
  * 다시 살리기 / 멈춤 work as they do (no 가져오기 되돌리기 since r5 rule 4); the anchor moves with the 이정표 task, not through the import.
  */
-function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false,baseDay=baseDayWrite()){
+function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean,series=false,baseDay=baseDayWrite(),follow=false){
   let take:TakeV14;
   try{
-    take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true});
+    take=takeV14(flow,r.choice as TakeChoiceV14,r.today,{series:true,followDates:follow||undefined});
     // r5 rule 7 (Codex r4 P1-11): series writes closed, a Flow with date rules is refused whole, dated or not ('지금은 날짜
     // 규칙이 있는 Flow를 받을 수 없어요 · 잠시 뒤 다시'); it never goes in with its rules dropped.
     if(!series)demand(!take.rows.some(row=>row.kind==='series'),'series-off');

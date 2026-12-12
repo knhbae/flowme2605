@@ -1,3 +1,4 @@
+import { firstCut } from '@/lib/flow/task-unit/server/first-cut';
 import { PublicFlow } from '@/components/flow/AppClient';
 import { toContentDisplayTitle } from '@/lib/flow/display-title';
 import {
@@ -114,7 +115,8 @@ export default async function P({ params, searchParams }: { params: Promise<{ sl
         const {readAlphaAuthConfig}=await import('@/lib/flow/integrated-poc/alpha-auth/config');
         // 해 본 사람 (v4.2 page only): the approved public RPC, null below 3.
         const tried=resolved.flow.planText?await readFlowImporters(resolved.flow.flowId,new Request('https://public.invalid/f/'+resolved.flow.flowId)):null;
-        return <PublicFlowPage key={resolved.flow.versionId} flow={resolved.flow} config={readAlphaAuthConfig(process.env)}
+        const cut = await firstCut(process.env, fetch, '', resolved.flow.flowId);
+        return <PublicFlowPage visitor={cut.visitor} key={resolved.flow.versionId} flow={resolved.flow} config={readAlphaAuthConfig(process.env)}
           take={query.take==='1'} again={query.again==='1'} tried={tried} ask={ask==='live'}/>;
       }
     }

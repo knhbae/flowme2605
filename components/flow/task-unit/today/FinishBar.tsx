@@ -33,7 +33,7 @@ import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 import { ReviewPrompt } from '../loopa/ReviewPrompt';
 import {
-  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, flowBarSub, flowStepOf,
+  FLOW_NOTE_MAX, FLOW_NOTE_PEN, REVIEW_QUESTION, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_LINE_COPY, WHAT_IS_PUBLIC_TITLE, flowBarSub, flowStepOf,
   notesPublicOn, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { draftContacts, keepReview, pendingReview, previousReview, readReview, reviewBlocked, reviewDone, type ReviewChange } from '../../../../lib/flow/task-unit/flow/review-state';
@@ -41,6 +41,8 @@ import { REVIEW_CONTACT_WARNING, stripReviewContacts } from '../../../../lib/flo
 import { flowLineText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { followDeviceStore, pendingFollowCount, settleFollowCount } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { useFlows } from '../flows/FlowContext';
+import { useFirstCut } from '../FirstCut';
+import { canReview } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
 
@@ -190,7 +192,7 @@ export async function submitFinishNote(
 }
 
 export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, showInList, end, engaged, notice, initialMode = 'chips', initialError = '',
-  loopa = { write: FLOW_NOTES_WRITE, public: notesPublicOn() } }: {
+  loopa: override }: {
   store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
   /** 따라 하기 고리 A (c): FLOW_NOTES_WRITE and the public switch (tests turn them on). */
   loopa?: { write: boolean; public: boolean };
@@ -212,7 +214,11 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   const reviewKey = { target: 'task', id: taskId, day } as const;
   const [hidden, setHidden] = useState(false);
   const flowImports = useFlows()?.imports;
-  const [origin] = useState<FlowStepOrigin | null>(() => (notesCall && loopa.write ? flowStepOf(flowImports, store.getTask(taskId)) : null));
+  const cut = useFirstCut();
+  const [source] = useState<FlowStepOrigin | null>(() => flowStepOf(flowImports, store.getTask(taskId)));
+  const eligible = canReview(cut, source?.flowId);
+  const loopa = override ?? { write: eligible, public: eligible };
+  const origin = notesCall && loopa.write ? source : null;
   const pubOn = !!origin && loopa.write && loopa.public && !hidden;
   useEffect(() => {
     if (!origin || !notesCall || !loopa.public) return;
@@ -477,7 +483,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     ended.current = false;
     // (c) v1.2: a Flow step's bar stays until it is closed (✕, a tap elsewhere, another check).
     if (!origin) startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
-    if (origin && notesCall && FLOW_FOLLOW_COUNT) {
+    if (origin && notesCall && eligible) {
       // ★9 (own switch, Fable P1-1): counted by default once a step is done; '끝까지' when every step of that folder is done.
       const run = flowImports?.find(r => !r.undone && r.flow.flowId === origin.flowId);
       const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
@@ -637,7 +643,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     )}
     {(mode === 'write' || showInList || isErrorState) && <div className={s.row}>
           <ReviewPrompt bar enabled={!!origin}>
-          <input ref={input} className={s.line} value={draftText} placeholder={origin ? FLOW_NOTE_PLACEHOLDER : showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label={origin ? '후기' : '한 줄'}
+          <input ref={input} className={s.line} value={draftText} placeholder={origin ? eligible ? REVIEW_QUESTION : FLOW_NOTE_PLACEHOLDER : showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label={origin ? '후기' : '한 줄'}
             maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
             onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
             onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}

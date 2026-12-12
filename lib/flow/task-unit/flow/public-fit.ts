@@ -57,7 +57,7 @@ function realDate(v: string): boolean {
 const uniqSorted = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
 
 /** The fit an address hash names, or null when the hash is empty or not ours. */
-export function readPublicFit(hash: string): PublicFit | null {
+export function readPublicFit(hash: string, enabled = FIRST_CUT_QA): PublicFit | null {
   if (typeof hash !== 'string' || !hash.startsWith('#') || hash.length < 2 || hash.length > 2000) return null;
   const fit: PublicFit = { ...EMPTY_FIT, dates: [], off: [], offSections: [] };
   const seen = new Set<string>();
@@ -84,9 +84,9 @@ export function readPublicFit(hash: string): PublicFit | null {
     } else if (key === 'c') {
       if (!/^[1-9]\d{0,3}$/.test(value)) return null;
       fit.count = Number(value);
-    } else if (FIRST_CUT_QA && key === 'version' && new RegExp('^' + PUBLIC_VERSION + '$').test(value)) {
+    } else if (enabled && key === 'version' && new RegExp('^' + PUBLIC_VERSION + '$').test(value)) {
       fit.version = value;
-    } else if (FIRST_CUT_QA && key === 'step' && /^[A-Za-z0-9_-]{1,140}$/.test(value)) {
+    } else if (enabled && key === 'step' && /^[A-Za-z0-9_-]{1,140}$/.test(value)) {
       fit.step = value;
     } else if (key === 'i') {
       if (value !== '1') return null;
@@ -100,7 +100,7 @@ export function readPublicFit(hash: string): PublicFit | null {
 }
 
 /** The hash for a fit ('' when there is nothing to carry). */
-export function writePublicFit(fit: PublicFit): string {
+export function writePublicFit(fit: PublicFit, enabled = FIRST_CUT_QA): string {
   const parts: string[] = [];
   const dates = fit.dates.slice(0, MAX_DATES).map(d => (d && realDate(d) ? d : null));
   while (dates.length && dates[dates.length - 1] === null) dates.pop();
@@ -111,7 +111,7 @@ export function writePublicFit(fit: PublicFit): string {
   if (fit.resume) parts.push('i=1');
   // the version goes with something to carry, never alone
   if (parts.length && fit.ver && /^[0-9a-f]{8}$/.test(fit.ver)) parts.push('v=' + fit.ver);
-  if (FIRST_CUT_QA && fit.version && fit.step && fit.ver === publicFitVersion(fit.version)
+  if (enabled && fit.version && fit.step && fit.ver === publicFitVersion(fit.version)
     && new RegExp('^' + PUBLIC_VERSION + '$').test(fit.version) && /^[A-Za-z0-9_-]{1,140}$/.test(fit.step)) {
     parts.push('version=' + fit.version, 'step=' + fit.step);
   }

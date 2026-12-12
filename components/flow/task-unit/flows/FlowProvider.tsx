@@ -11,8 +11,8 @@ import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import {V14_DRAFT_TEXT,type FlowDraft,type FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
-import {LINK_SAME_ADDRESS,LINK_UPDATE_COPY} from '../../../../lib/flow/task-unit/flow/link-update';
-import {FIRST_CUT_QA} from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import {LINK_UPDATE_COPY} from '../../../../lib/flow/task-unit/flow/link-update';
+import { useFirstCut } from '../FirstCut';
 import type {PlanPut,planPutOps} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
 import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
@@ -42,6 +42,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
   links?:boolean;
   /** today-v4 preview account: the Flow sheet takes the app's light/dark tokens, a ✕ at the top and a pinned 초안 저장. */
   preview?:boolean}){
+  const creator = useFirstCut().creator;
   const [state,setState]=useState<FlowState|null>(null),[screen,setScreen]=useState<FlowScreen|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(''),[limitFolder,setLimitFolder]=useState<string|null>(null);
   const [foldersVisible,setFoldersVisible]=useState(false);
@@ -114,7 +115,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       if(!result.ok){if(!silentError)setError(reason(result.reason));return result;}
       accept(result.value);last.current=null;
       // Only the list read carries the owner's ask tap counts. Keep the command outcome for its caller.
-      if(FIRST_CUT_QA)await load();
+      if(creator)await load();
       if(body.kind.startsWith('import.'))await refresh();
       return result;
     }catch{if(!control.signal.aborted&&!silentError)setError('연결을 확인한 뒤 다시 시도해 주세요.');return null;}
@@ -129,11 +130,11 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     const reply=await transport(request,signal);
     if(reply.ok&&!signal.aborted&&request.kind!=='list'){
       accept(reply.value);
-      if(FIRST_CUT_QA)await load();
+      if(creator)await load();
       await refresh();
     }
     return reply;
-  },[refresh,store,transport,load]);
+  },[refresh,store,transport,load,creator]);
   const imports=state?.imports??noImports;
   const access=useMemo(()=>{
     // F3: a v1.4 import's dates follow its 이정표 tasks (linked dates), so its tasks move as ordinary edits, never by import.move.
@@ -216,7 +217,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       if(!snapshot.current)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
       const known=linkIn(snapshot.current,sourceId);
       if(known)return {ok:true,link:known};
-      const reply=await sendReply({kind:'link.create',sourceId,draft,...(ask?{ask}:{})},true);
+      const reply=await sendReply({kind:'link.create',sourceId,draft,...(ask?{ask}:creator?{firstCut:true as const}:{})},true);
       if(!reply)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
       if(!reply.ok){
         // Another device made one first: show that one.
@@ -251,11 +252,11 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       return link?{ok:true,link}:{ok:false,message:'보냈지만 목록을 읽지 못했어요. 시트를 다시 열어 주세요.'};
     }
     const flowLinks:FlowLinks|undefined=links?{find:sourceId=>linkIn(state,sourceId),load:()=>void load(),create:createLink,withdraw:withdrawLink,
-      ...(LINK_SAME_ADDRESS?{update:updateLink}:{})}:undefined;
+      ...(creator?{update:updateLink}:{})}:undefined;
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
       openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft,publishing,publish,shiftAnchor,
       ...(flowLinks?{links:flowLinks}:{})};
-  },[state,imports,store,transport,refresh,load,base,publishing,links]);
+  },[state,imports,store,transport,refresh,load,base,publishing,links,creator]);
   // 공개 Flow → 내 FlowMe (총괄 11/24): a put the public page kept goes in here once (public-put-receive.ts). The first
   // load holds only this key check (the string is PUBLIC_PUT_KEY of flow/public-put.ts; public-put.test.ts checks); the
   // receiver, its checks and the plan engine load only when one is kept.

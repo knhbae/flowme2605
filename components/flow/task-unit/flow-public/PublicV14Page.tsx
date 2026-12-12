@@ -51,13 +51,14 @@ import { ImportFolder } from './ImportFolder';
 import '../import/import-v14.css';
 import s from './public-v14.module.css';
 import { AskReceive, askStartDay } from './AskReceive';
+import { useFirstCut, useRuntimeCut } from '../FirstCut';
 import { CHANGED_STEP_QA, FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import { ASK_DONE_WRITE, askOfFlow, seoulDay } from '../../../../lib/flow/task-unit/flow/ask';
 import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
 import { useAskDone } from './ask-done-state';
-import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, noteMonth, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
+import { noteMonth, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
 import {
-  FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
+  FOLLOW_COPY, FOLLOW_COUNT_FAILED, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
   followDeviceStore, followTabStore, rememberFollowCount, takeFollowCount, withFollowConsent, type FollowState,
 } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { FLOW_FIRST_ANCHOR } from '../../../../lib/flow/task-unit/flow/place-v14';
@@ -240,8 +241,8 @@ export const STALE_FIT_NOTE = '계획이 새 판으로 바뀌어서, 전에 맞�
 
 /** What an arrival hash puts on the page: the 기준 날 (every independent one), the lines left out, and the memo link's
  *  "넣었던" note. A fit made on another version (its 'v' differs) puts nothing there but the one-time sign-in mark. */
-function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined) {
-  const fit = hash ? readPublicFit(hash) : null;
+function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined, enabled = FIRST_CUT_QA) {
+  const fit = hash ? readPublicFit(hash, enabled) : null;
   if (!fit) return null;
   const mine = publicFitVersion(previewFlow.versionId);
   if ((fit.version && fit.version !== previewFlow.versionId) || (fit.ver && mine && fit.ver !== mine)) return { dates: [], off: NO_OFF, returned: null, resume: fit.resume, stale: true };
@@ -276,20 +277,22 @@ export function PublicV14Page({
   loopa,
   follow: followOpts,
 }: PublicV14PageProps) {
+  const { visitor } = useFirstCut();
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
-  const followEnabled = (followOpts?.on ?? FOLLOW_MY_DATE) && !ask && 'flowId' in flow;
+  const followEnabled = (followOpts?.on ?? visitor) && !ask && 'flowId' in flow;
   const followPlace = useMemo(() => (followEnabled ? { followDates: true } : undefined), [followEnabled]);
   const previewFlow = useMemo(() => toPreviewFlow(flow), [flow]);
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
-  const edition = FIRST_CUT_QA && hasPublishedRecord && editionLabel(flow);
-  const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
+  const edition = visitor && hasPublishedRecord && editionLabel(flow);
+  const [arrived] = useState(() => arrivalOf(previewFlow, initialHash, visitor));
   const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
   // 따라 하기 고리 A: (a) the maker's line, (d)+(e) the lines, people and 신고 — only on a published Flow that is not an ask.
-  const creatorOn = loopa?.creator ?? LOOPA_CREATOR;
-  const notesOn = (loopa?.notes ?? notesPublicOn()) && hasPublishedRecord && !askInfo;
-  const pageSigned = usePageNotesCall(notesOn ? config : null, owner);
-  const loop = usePageLoop({ on: notesOn, flowId: previewFlow.flowId, signed: loopa?.signed !== undefined ? loopa.signed : pageSigned,
+  const creatorOn = loopa?.creator ?? visitor;
+  const notesOn = (loopa?.notes ?? visitor) && hasPublishedRecord && !askInfo;
+  const account = useRuntimeCut(config, notesOn ? owner : null);
+  const pageSigned = usePageNotesCall(notesOn && (account.creator || account.operator) ? config : null, owner);
+  const loop = usePageLoop({ on: notesOn, makerOn: visitor, readOwner: !!loopa?.signed || account.creator, readOperator: !!loopa?.signed || account.operator, flowId: previewFlow.flowId, signed: loopa?.signed !== undefined ? loopa.signed : pageSigned,
     ...(loopa?.anon ? { anon: loopa.anon } : {}), initial: loopa?.initialNotes ?? null });
   const changed = CHANGED_STEP_QA && notesOn && loop.data?.changedStep;
   const changedStep = changed && changed.versionId === previewFlow.versionId
@@ -353,7 +356,7 @@ export function PublicV14Page({
 
   // Bind a choice to this account only on the follow path, including a same-tab login return.
   useEffect(() => {
-    if (!owner || !followEnabled || !(followOpts?.count ?? FLOW_FOLLOW_COUNT) || (sheet !== 'login' && sheet !== 'import')) return;
+    if (!owner || !followEnabled || !(followOpts?.count ?? visitor) || (sheet !== 'login' && sheet !== 'import')) return;
     const { flowId, versionId } = previewFlow;
     const ticket = sheet === 'login'
       ? takeFollowCount(followOpts?.storage === undefined ? followTabStore() : followOpts.storage, flowId, versionId) : null;
@@ -375,7 +378,7 @@ export function PublicV14Page({
   useEffect(() => {
     if (initialHash !== undefined) return;
     const hash = window.location.hash;
-    const got = arrivalOf(previewFlow, hash);
+    const got = arrivalOf(previewFlow, hash, visitor);
     if (!got) return;
     if (got.stale) {
       // another version's fit: off the address, and said once
@@ -389,13 +392,13 @@ export function PublicV14Page({
     if (got.returned) setReturned(got.returned);
     if (got.resume && !got.stale) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search
-        + writePublicFit({ ...readPublicFit(hash)!, resume: false }));
+        + writePublicFit({ ...readPublicFit(hash, visitor)!, resume: false }, visitor));
     }
     if (got.resume) setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
   }, [previewFlow, initialHash, askInfo]);
   useEffect(() => {
-    if (!FIRST_CUT_QA || !hasPublishedRecord) return;
-    const fit = readPublicFit(initialHash ?? window.location.hash);
+    if (!visitor || !hasPublishedRecord) return;
+    const fit = readPublicFit(initialHash ?? window.location.hash, visitor);
     if (!fit?.step || fit.version !== previewFlow.versionId) return;
     const target = document.querySelector('[data-v14-step="' + CSS.escape(fit.step) + '"]');
     if (!target) return;
@@ -408,7 +411,7 @@ export function PublicV14Page({
     // Codex 5f749037 FIX 1: opened on a version (`?version=`), the memo link opens that version again (and the ask, as an ask).
     if (!hasPublishedRecord) return;
     const path = '/f/' + previewFlow.flowId;
-    const local = FIRST_CUT_QA && window.location.pathname === '/alpha' + path;
+    const local = visitor && window.location.pathname === '/alpha' + path;
     setPlanUrl(window.location.origin + (local ? '/alpha' : '') + path + publicPlaceQuery(window.location.search, !!askInfo));
   }, [hasPublishedRecord, previewFlow.flowId, askInfo]);
 
@@ -438,7 +441,7 @@ export function PublicV14Page({
 
   // F2: sign in in this tab and come back to this page with the same date and lines, the import sheet opening once.
   function rememberReturnHere() {
-    if (followEnabled && (followOpts?.count ?? FLOW_FOLLOW_COUNT)) {
+    if (followEnabled && (followOpts?.count ?? visitor)) {
       rememberFollowCount(followOpts?.storage === undefined ? followTabStore() : followOpts.storage, previewFlow.flowId, previewFlow.versionId,
         countChoice?.owner === null ? counted : null);
     }
@@ -477,7 +480,7 @@ export function PublicV14Page({
   const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off, followPlace), [previewFlow, anchorDates, today, off, followPlace]);
   // 부탁: one event on the day picked; the sender's 마감 is on the card, not a second event.
   const calendarFlow = useMemo(() => (askInfo ? { ...previewFlow, steps: previewFlow.steps.map(({ dueDate: _due, ...st }) => st) } : previewFlow), [askInfo, previewFlow]);
-  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off, ...followPlace }), [calendarFlow, anchorDates, today, planUrl, off, followPlace]);
+  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off, firstCut: visitor, ...followPlace }), [calendarFlow, anchorDates, today, planUrl, off, followPlace]);
   const planText = useMemo(() => buildPublicV14PlanText(flow), [flow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -550,8 +553,8 @@ export function PublicV14Page({
       ...(calendar.omittedPast ? [`지난 ${calendar.omittedPast}개 뺌`] : [])].join(' · ')
     : null;
   // 첫 판 1 · 내 날짜로 따라 하기 (FOLLOW_MY_DATE): one button and one sheet. Not on an ask (it has its own page).
-  const followOn = (followOpts?.on ?? FOLLOW_MY_DATE) && !askInfo && view.draft.steps.length > 0;
-  const followCountOn = followOpts?.count ?? FLOW_FOLLOW_COUNT;
+  const followOn = (followOpts?.on ?? visitor) && !askInfo && view.draft.steps.length > 0;
+  const followCountOn = followOpts?.count ?? visitor;
   // The sheet's one day: the first 기준 날, or the start day of a Flow without one (1d, the implicit first 기준 날).
   const followKey = rootMilestones[0]?.key ?? FLOW_FIRST_ANCHOR;
   const followLabel = rootMilestones[0]?.label ?? null;

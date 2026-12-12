@@ -19,6 +19,8 @@ req.extensions['.css'] = m => { m.exports = new Proxy({}, { get: (_t, k) => (k =
 Object.assign(globalThis, { React });
 const { FinishBar, planFinishBar } = req('../today/FinishBar') as typeof import('../today/FinishBar');
 const { FlowContext } = req('../flows/FlowContext') as typeof import('../flows/FlowContext');
+const { FirstCutContext } = req('../FirstCut') as typeof import('../FirstCut');
+const { localCut } = req('../../../../lib/flow/task-unit/flow/first-cut') as typeof import('../../../../lib/flow/task-unit/flow/first-cut');
 const { FlowNotesContext, readMyLines } = req('./notes-client') as typeof import('./notes-client');
 const { FlowLineRow, undoneWithPublicLine, undoneWithPublicOccurrence, MY_LINE_COPY } = req('./MyFlowLine') as typeof import('./MyFlowLine');
 
@@ -243,7 +245,7 @@ function interactive(render: () => React.ReactElement, call: import('./notes-cli
     }
     react.H = {
       useState: slot, useRef: (current: unknown) => slot({ current })[0],
-      useContext: (context: unknown) => context === FlowNotesContext ? call : context === FlowContext ? { imports } : null,
+      useContext: (context: unknown) => context === FlowNotesContext ? call : context === FlowContext ? { imports } : context === FirstCutContext ? localCut : null,
       useCallback: (fn: unknown) => fn, useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
       useEffect: (effect: () => void | (() => void)) => { if (!tree) effects.push(effect); }, useLayoutEffect() {},
     };

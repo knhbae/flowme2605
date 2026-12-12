@@ -15,6 +15,7 @@ import { ImportFolder } from './ImportFolder';
 import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {FlowReading} from './FlowReading';
 import {PublicV14Page} from './PublicV14Page';
+import { FirstCutContext, useRuntimeCut } from '../FirstCut';
 import {plainFlowOnFollowPage} from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import {anchorQuestion,suggestedAnchorName} from './anchor-name';
 export {FlowReading} from './FlowReading';
@@ -59,7 +60,7 @@ export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'
       {manual&&<label>길게 눌러 복사하세요<textarea ref={fallback} readOnly value={memo}/></label>}</>:<p>캘린더 파일을 받으려면 기준일을 넣어 주세요.</p>}
     {result&&<p role="status">{result}</p>}<button type="button" onClick={back}>다른 곳에 넣기</button></section>;
 }
-type Props={flow:FlowPublic|FlowPublicV14;config:AlphaAuthConfig|null;take?:boolean;again?:boolean;today?:string;
+type Props={visitor?:boolean;flow:FlowPublic|FlowPublicV14;config:AlphaAuthConfig|null;take?:boolean;again?:boolean;today?:string;
   /** 해 본 사람 (flowme_tu_flow_importers_v1: null below 3), read by the page's server route. */
   tried?:number|null;
   /** 부탁 링크: the address had ?ask=1 (the page's server route checked the ask is still open). */
@@ -72,7 +73,9 @@ export function PublicFlowPage(props:Props){
   const {flow,config}=props;
   const [today]=useState(seoulToday);
   const effectiveToday=props.today??today;
-  if(isV14Draft(flow)||plainFlowOnFollowPage(flow as FlowPublic,props.ask===true))return <PublicV14Page flow={flow} config={config} today={effectiveToday} ask={props.ask===true}/>;
+  const cut=useRuntimeCut(config,null,flow.flowId,props.visitor);
+  if(isV14Draft(flow)||plainFlowOnFollowPage(flow as FlowPublic,props.ask===true,cut.visitor))
+    return <FirstCutContext.Provider value={cut}><PublicV14Page key={String(cut.visitor)} flow={flow} config={config} today={effectiveToday} ask={props.ask===true}/></FirstCutContext.Provider>;
   const legacy=flow as FlowPublic;
   if(!legacy.planText)return <ClassicFlowPage {...props} flow={legacy}/>;
   const text=legacy.planText;

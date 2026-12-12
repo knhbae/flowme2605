@@ -1,3 +1,4 @@
+import { firstCut } from '@/lib/flow/task-unit/server/first-cut';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
@@ -22,5 +23,6 @@ export default async function FlowPage({params,searchParams}:{params:Promise<{fl
   if(!flow)notFound();
   // 해 본 사람 (v4.2 page only, which shows it): the same local check as the read, null below 3.
   const tried=flow.planText?await readFlowImporters(flowId,anonymousRequest(route,await headers())!):null;
-  return <PublicFlowPage key={flow.versionId} flow={flow} config={readAlphaAuthConfig(process.env)} take={query.take==='1'} again={query.again==='1'} tried={tried} ask={ask==='live'}/>;
+  const cut = await firstCut(process.env, fetch, '', flow.flowId);
+  return <PublicFlowPage visitor={cut.visitor} key={flow.versionId} flow={flow} config={readAlphaAuthConfig(process.env)} take={query.take==='1'} again={query.again==='1'} tried={tried} ask={ask==='live'}/>;
 }

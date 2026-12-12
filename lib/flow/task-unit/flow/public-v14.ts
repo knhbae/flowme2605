@@ -558,7 +558,7 @@ export function buildPublicV14Calendar(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
-  options: { planUrl?: string; off?: PublicV14Off } & PlaceDraftV14Options = {},
+  options: { planUrl?: string; off?: PublicV14Off; firstCut?: boolean } & PlaceDraftV14Options = {},
 ): PublicV14CalendarResult {
   const draft = allowlistedDraftV14(raw);
   const off = options.off ?? NO_OFF;
@@ -585,8 +585,8 @@ export function buildPublicV14Calendar(
   const planLink = options.planUrl && draft.title
     ? publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null) : '';
   const [address, hash] = planLink.split('#');
-  const version = FIRST_CUT_QA && flowId !== 'draft' && isVersionKey(rawPub.versionId) ? rawPub.versionId : null;
-  const fit = version && hash ? readPublicFit('#' + hash) : null;
+  const version = (options.firstCut ?? FIRST_CUT_QA) && flowId !== 'draft' && isVersionKey(rawPub.versionId) ? rawPub.versionId : null;
+  const fit = version && hash ? readPublicFit('#' + hash, true) : null;
   const [path, query] = address.split('?');
   const params = new URLSearchParams(query);
   // An obsolete ?version= would 404 after a same-address update. Keep the full ID with the fit instead.
@@ -601,7 +601,7 @@ export function buildPublicV14Calendar(
     const anchorKey = step.anchorKey ?? firstKey;
     const anchorDate = dates[anchorKey] ?? null;
     const returnLink = fit && version
-      ? path + (params.size ? '?' + params : '') + writePublicFit({ ...fit, version, step: step.id }) : planLink;
+      ? path + (params.size ? '?' + params : '') + writePublicFit({ ...fit, version, step: step.id }, true) : planLink;
     const note = [
       ...(returnLink ? [draft.title + ' · 계획 다시 보기', returnLink] : []),
       step.description,

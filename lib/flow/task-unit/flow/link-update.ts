@@ -48,8 +48,8 @@ export function lineStepId(scope: string, key: string): string {
 }
 
 /** Resolve only inside the live source. Old ordinal IDs, missing rows and collisions are ambiguous. */
-export function reviewSourceLine(scope: string, hash: string, rows: readonly { id: string }[]): string | null {
-  if (!FIRST_CUT_QA || !hash.startsWith('#editStep=')) return null;
+export function reviewSourceLine(scope: string, hash: string, rows: readonly { id: string }[], enabled = FIRST_CUT_QA): string | null {
+  if (!enabled || !hash.startsWith('#editStep=')) return null;
   const step = hash.slice('#editStep='.length);
   const matches = rows.filter(row => lineStepId(scope, row.id) === step);
   return matches.length === 1 ? matches[0].id : null;

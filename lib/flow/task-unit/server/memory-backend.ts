@@ -341,6 +341,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
 }
 
 export class TuMemoryBackend {
+  readonly firstCut = { enabled: false, ai: false, makers: new Set<string>() };
   private readonly accounts = new Map<string, Account>();
   private readonly modes=new Map<string,MemoryMode>();
 

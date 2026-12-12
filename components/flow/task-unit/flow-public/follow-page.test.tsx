@@ -144,7 +144,7 @@ test('QA #1: a plain numbered Flow (no 묶음, no 기준 날) opens on the one-b
   assert.match(page, /data-follow-btn/);
   assert.match(page, /내 날짜로 따라 하기/);
   const router = (req('node:fs') as typeof import('node:fs')).readFileSync((req('node:path') as typeof import('node:path')).join(__dirname, 'PublicFlowPage.tsx'), 'utf8');
-  assert.match(router, /if\(isV14Draft\(flow\)\|\|plainFlowOnFollowPage\(flow as FlowPublic,props\.ask===true\)\)return <PublicV14Page/);
+  assert.match(router, /if\(isV14Draft\(flow\)\|\|plainFlowOnFollowPage\(flow as FlowPublic,props\.ask===true,cut\.visitor\)\)\s*return <FirstCutContext.Provider value=\{cut\}><PublicV14Page/);
 });
 
 test('QA #4: importing with the count on is not following yet; the first finished step counts (people.any too)', () => {

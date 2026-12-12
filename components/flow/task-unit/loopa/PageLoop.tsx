@@ -16,7 +16,8 @@ import type { FlowReply, FlowRequest } from '../../../../lib/flow/task-unit/flow
 import type { FlowLinks } from '../flows/FlowContext';
 import { defaultCopyText } from '../flows/PlanCopyFallback';
 import { isTuPullResult, type TuRequest } from '../../../../lib/flow/task-unit/model/wire';
-import { LINK_SAME_ADDRESS, linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { useFirstCut } from '../FirstCut';
+import { linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { createTuEndpointTransport } from '../tu-transport';
@@ -60,7 +61,7 @@ export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string |
         new AbortController().signal, () => true)(request);
       return reply && typeof reply === 'object' && typeof (reply as { ok?: unknown }).ok === 'boolean' ? reply as Record<string, unknown> : { ok: false, reason: 'unavailable' };
     };
-    if (LINK_SAME_ADDRESS) call.account = { config, owner };
+    call.account = { config, owner };
     return call;
   }, [config, owner]);
 }
@@ -90,12 +91,12 @@ function clearPreview(d: PublicNotes, id: string) {
   return d.changedStep?.note.id === id ? { changedStep: undefined } : {};
 }
 
-export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null, makerOn = FLOW_MAKER_HIDE }: {
-  on: boolean; flowId: string; signed: PageCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
+export function usePageLoop({ on, flowId, signed, readOwner = true, readOperator = true, anon = anonNotesCall, initial = null, makerOn = FLOW_MAKER_HIDE }: {
+  on: boolean; flowId: string; signed: PageCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean; readOwner?: boolean; readOperator?: boolean;
 }): PageLoopState {
   const [data, setData] = useState<PublicNotes | null>(on ? initial : null);
   // Never show the previous account's numbers or moderation controls while the next read is pending.
-  const session = useMemo(() => ({ flowId, signed }), [flowId, signed, on]);
+  const session = useMemo(() => ({ flowId, signed }), [flowId, signed, on, readOwner, readOperator]);
   const [privateRead, setPrivateRead] = useState<{ session: typeof session; stats: OwnerStats | null; operator: boolean } | null>(null);
   const stats = privateRead?.session === session ? privateRead.stats : null;
   const operator = privateRead?.session === session && privateRead.operator;
@@ -121,14 +122,14 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
   useEffect(() => {
     if (!on || !flowId || !signed) return;
     let live = true;
-    void signed({ kind: 'stats', flowId }).then(r => {
+    if (readOwner) void signed({ kind: 'stats', flowId }).then(r => {
       if (live) setPrivateRead(prev => ({ session, stats: readOwnerStats(r), operator: prev?.session === session && prev.operator }));
     }).catch(() => null);
-    void signed({ kind: 'operator' }).then(r => {
+    if (readOperator) void signed({ kind: 'operator' }).then(r => {
       if (live) setPrivateRead(prev => ({ session, stats: prev?.session === session ? prev.stats : null, operator: r.ok === true && r.operator === true }));
     }).catch(() => null);
     return () => { live = false; };
-  }, [on, flowId, signed, session]);
+  }, [on, flowId, signed, session, readOwner, readOperator]);
   const more = useCallback(async (stepId: string, afterNote: string) => {
     if (!on || !data || !data.steps.some(s => s.id === stepId && s.nextAfter === afterNote)) return false;
     const request = { kind: 'public' as const, flowId, stepId, afterNote };
@@ -273,10 +274,11 @@ function MakerLink({ account, flowId, onSource }: { account: MakerAccount; flowI
 
 /** The maker's own line (나만 보여요) at the top of the page, with the 판 note (REQ v1.2.1). */
 export function OwnerLine({ loop }: { loop: PageLoopState }) {
+  const { visitor } = useFirstCut();
   if (!loop.on || !loop.stats) return null;
   return <div className={s.owner} data-loopa-owner="">
     <p>{ownerLine(loop.stats)}</p>
-    {LINK_SAME_ADDRESS ? loop.flowId && loop.signed?.account &&
+    {visitor ? loop.flowId && loop.signed?.account &&
       <MakerLink key={loop.flowId + loop.signed.account.owner} account={loop.signed.account} flowId={loop.flowId} onSource={loop.onSource} />
       : <p>고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.</p>}
   </div>;
@@ -307,7 +309,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
   // browser, which reported it, sees '가렸어요'.
   const visible = step?.notes.filter(n => !n.folded || n.mine) ?? [];
   // 첫 판 6: '만든 사람이 숨긴 후기 N개' for everyone; the maker also sees those 후기 dimmed, with [되살리기].
-  const edit = LINK_SAME_ADDRESS && loop.maker && loop.sourcePath && (
+  const edit = useFirstCut().visitor && loop.maker && loop.sourcePath && (
     <a className={s.link} style={{ display: 'flex', alignItems: 'center' }} data-review-edit-step={stepId}
       href={loop.sourcePath + '#editStep=' + encodeURIComponent(stepId)}>이 단계 고치기</a>
   );

@@ -13,6 +13,7 @@ import type {TuMemoryBackend} from './memory-backend';
 import {previewFromSettings} from '../compute/today-v4';
 import type {TuJsonObject} from '../model/types';
 import {ASK_DONE_WRITE} from '../flow/ask';
+import {firstCut} from './first-cut';
 import {LINK_SAME_ADDRESS} from '../flow/link-update';
 import {readMineCounts,withAskDone} from './ask-done-handler';
 import {datesWriteOpen,flowCarriesV14,readTuReadGate,seriesReadOpen,seriesWriteOpen,tuReadLevel} from './read-gate';
@@ -59,7 +60,7 @@ function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
   const reply=repo.handle(owner,{kind:'open'});
   return reply.ok&&reply.value&&'settings' in reply.value?reply.value.settings:null;
 }
-export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now(),datesOpen=true,seriesOpen=false){
+export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now(),datesOpen=true,seriesOpen=false,cut=LINK_SAME_ADDRESS){
   demand(!repo.accountErased(owner),'unauthenticated');
   demand(validFlowRequest(request,datesOpen),'invalid');
   const s=repo.flowSnapshot(owner);demand(s.state==='moved','not-enabled');
@@ -68,7 +69,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
   const digest=hash(request),prior=repo.flowReceipt(owner,request.requestId);
   if(prior){demand(prior.hash===digest,'idempotency-conflict');return exportState(s,prior.outcome);}
   const published=request.kind==='import.create'?repo.publishedFlow(request.flowId,request.versionId):null;
-  const p=planFlow(s,request,published,now,seriesOpen);
+  const p=planFlow(s,request,published,now,seriesOpen,cut);
   demandDatesOpen(request,p,datesOpen);
   demand(seriesOpen||!p.rows.anchorSeries?.length,'series-off');
   repo.commitFlow(owner,p,request.requestId,digest,request.kind);
@@ -96,12 +97,23 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       demand(validFlowRequest(body,datesOpen),'invalid');
       if(body.kind==='link.create'&&!linksOpen(env)||body.kind==='flow.publish'&&!listingOpen(env))return notFound();
       // 첫 판 2: the same-address edit has its own switch on top of the link route.
-      if(body.kind==='link.update'&&!(linkUpdateOpen&&linksOpen(env)))return notFound();
+      let cut=linkUpdateOpen;
+      if(body.kind==='link.update'||body.kind==='flow.publish'||body.kind==='link.create'&&!body.ask){
+        if(!linksOpen(env))return notFound();
+        cut=linkUpdateOpen||(await firstCut(env,fetcher,auth,null,local)).creator;
+        // Preserve next32 fixed links. Even without the marker, refuse first-cut line IDs and creator channels.
+        if(!cut&&(body.kind!=='link.create'||body.firstCut||body.draft.steps.some(s=>/^step-[1-9]\d{6,}$/.test(s.id))
+          ||body.draft.source.kind==='mine'&&body.draft.source.url))return notFound();
+      }
+      if(body.kind==='import.create'&&body.firstCut){
+        cut=linksOpen(env)&&(await firstCut(env,fetcher,auth,body.flowId,local)).visitor;
+        if(!cut)return notFound();
+      }
       if(gate.dates&&level<gate.minRead)return gated('read-level');
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
         if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();
-        const value=memoryFlow(repo,fixture[1],body,Date.now(),datesOpen,seriesOpen);
+        const value=memoryFlow(repo,fixture[1],body,Date.now(),datesOpen,seriesOpen,cut);
         // 부탁 링크 [했어요]: the sent list reads how many pressed (as flowme_tu_ask_done_mine_v1), only with the switch on.
         return Response.json({ok:true,value:askDoneOn&&body.kind==='list'?withAskDone(value,repo.askDoneCounts(fixture[1])):value},{headers});
       }
@@ -133,7 +145,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const digest=hash(body);
       if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}
       // F3: the source version reads as on the memory path (flow-state publicVersion): with its 이정표 and 묶음.
-      const p=planFlow(s,body,lenientPublicV14(data.published) as FlowPublic|null,Date.now(),seriesOpen);
+      const p=planFlow(s,body,lenientPublicV14(data.published) as FlowPublic|null,Date.now(),seriesOpen,cut);
       demandDatesOpen(body,p,datesOpen);
       const key=env.FLOWME_ALPHA_M3_SIGNING_KEY;
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');

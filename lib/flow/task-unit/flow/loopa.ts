@@ -196,7 +196,8 @@ export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { i
   }
   return null;
 }
-export const FLOW_NOTE_PLACEHOLDER = FIRST_CUT_QA ? '어디서 막혔나요? 뭘 바꿔 보니 어땠나요?' : '막힌 곳이나 바꾼 점이 있나요? (선택)';
+export const REVIEW_QUESTION = '어디서 막혔나요? 뭘 바꿔 보니 어땠나요?';
+export const FLOW_NOTE_PLACEHOLDER = FIRST_CUT_QA ? REVIEW_QUESTION : '막힌 곳이나 바꾼 점이 있나요? (선택)';
 export const FLOW_NOTE_PEN = '✎ 후기 남기기';
 export const FLOW_NOTE_PUBLIC_LABEL = '다른 사람에게도 보이기 (이름 없이)';
 /** Always under the switch (Gemini 12/12): '이름 없이' alone did not say how wide. */

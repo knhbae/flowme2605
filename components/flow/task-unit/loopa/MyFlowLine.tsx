@@ -14,7 +14,8 @@ import {
   applyReview, draftContacts, keepReview, matchesReview, pendingReview, previousReview, readReview, reviewBlocked, reviewBody,
   reviewRecord, REVIEW_LOAD_FAILED, REVIEW_PENDING, REVIEW_UNDO_MS, type ReviewChange, type ReviewLine, type ReviewTarget,
 } from '../../../../lib/flow/task-unit/flow/review-state';
-import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { useFirstCut } from '../FirstCut';
+import { REVIEW_QUESTION, FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
 import { REVIEW_CONTACT_WARNING, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, rememberFlowNote, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
@@ -62,6 +63,7 @@ type RowProps = {
 };
 
 export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = notesPublicOn(), store, target }: RowProps) {
+  const question = useFirstCut().received.length ? REVIEW_QUESTION : FLOW_NOTE_PLACEHOLDER;
   const call = useFlowNotesCall();
   const [line, setLine] = useState<ReviewLine | null>(initial?.task === taskId ? initial : null);
   const [loaded, setLoaded] = useState(initial !== undefined);
@@ -168,7 +170,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
       {differentRecord && <p className={s.myLineBody}>내 기록에는 다른 글이 있어요. “{record}”</p>}
       {edit ? (
         <ReviewPrompt>
-        <input autoFocus type="text" aria-label="후기" data-review-input="" className={s.field} placeholder={FLOW_NOTE_PLACEHOLDER}
+        <input autoFocus type="text" aria-label="후기" data-review-input="" className={s.field} placeholder={question}
           value={body} readOnly={busy} maxLength={recordLimit('note') * 2} enterKeyHint="done"
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
           onChange={e => setEdit({ ...edit, text: e.currentTarget.value })}

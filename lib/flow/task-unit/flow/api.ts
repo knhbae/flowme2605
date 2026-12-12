@@ -28,12 +28,12 @@ export type FlowWrite={epoch:number;requestId:string} & (
   |({kind:'flow.withdraw'|'draft.discard'}&FlowRef)
   /** Flow 링크로 보내기 1단계: a new unlisted Flow published at once from the send sheet's draft (sourceId: the folder or the
    *  task sent). */
-  |{kind:'link.create';sourceId:string;draft:FlowDraft|FlowDraftV14;
+  |{kind:'link.create';firstCut?:true;sourceId:string;draft:FlowDraft|FlowDraftV14;
     /** 부탁 링크 (ASK-LINK v1.1): a one-step link; the server keeps its last day in the version's ext (ext.ask.until). */
     ask?:true}
   /** 첫 판 2 (V5, LINK_SAME_ADDRESS): a live link's new 판 on the same address, its steps the same steps (same ids, same order). */
   |({kind:'link.update';draft:FlowDraft|FlowDraftV14}&FlowRef)
-  |({kind:'import.create';flowId:string;versionId:string}&Take)
+  |({kind:'import.create';firstCut?:true;flowId:string;versionId:string}&Take)
   |({kind:'import.again'}&ImportRef&Take)
   |({kind:'import.anchor'|'import.resume';anchor:string;today:string;all?:true;past?:Record<string,PastChoice>}&ImportRef)
   |({kind:'import.pause'|'import.undo'|'import.restore'|'import.resetPush'}&ImportRef)

@@ -7,7 +7,7 @@ import { anchorPickOps, seriesRuleData } from '../../../../lib/flow/task-unit/co
 import { seriesFolderRows, type SeriesFolderRow } from '../../../../lib/flow/task-unit/compute/anchor-series-view';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
-import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { useFirstCut } from '../FirstCut';
 import type { TuAnchorSeries } from '../../../../lib/flow/task-unit/model/anchor-series';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -25,6 +25,7 @@ export default function SeriesRows({ store, series, tasks, repeats, folderId, to
   /** A waiting row opens its 이정표's date sheet. */
   onOpenDate: (anchorId: string) => void;
 }) {
+  const creator = useFirstCut().creator;
   const rows = useMemo(() => {
     const byId = new Map(tasks.map(t => [t.id, t]));
     return seriesFolderRows(series, folderId, id => byId.get(id), id => repeats.find(r => r.id === id), today);
@@ -55,7 +56,7 @@ export default function SeriesRows({ store, series, tasks, repeats, folderId, to
           </>
         );
         return (
-          <div key={r.id} className={s.row} data-v14-series={r.state} data-review-series={FIRST_CUT_QA ? r.id : undefined}>
+          <div key={r.id} className={s.row} data-v14-series={r.state} data-review-series={creator ? r.id : undefined}>
             <span className={s.rowCk} aria-hidden="true"><i /></span>
             {r.state === 'waiting' && r.anchorId ? (
               <button type="button" className={s.rowBodyBtn} disabled={store.readOnly} onClick={() => onOpenDate(r.anchorId!)}>{body}</button>

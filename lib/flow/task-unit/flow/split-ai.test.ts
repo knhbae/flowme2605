@@ -25,7 +25,7 @@ const PROSE = '제주 한 달 살기를 준비하면서 제일 먼저 숙소를 
 const owner = '00000000-0000-4000-8000-0000000000c3';
 const ENV = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_BACKEND: 'memory', FLOWME_ALPHA_STAGE: 'development' };
 const post = (body: unknown, who: string | null = owner) => new Request('http://localhost:3104/api/alpha/paste-split', { method: 'POST',
-  headers: { 'content-type': 'application/json', ...(who ? { authorization: 'Bearer tu-local-fixture.' + who } : {}) }, body: JSON.stringify(body) });
+  headers: { 'content-type': 'application/json', ...(who ? { authorization: 'Bearer tu-local-fixture.' + who } : {}) }, body: JSON.stringify({own: true, ...body as object}) });
 
 test('off by default; only a text the reader could not split is offered', () => {
   assert.equal(PASTE_SPLIT_AI, false);
@@ -142,14 +142,16 @@ test('the phone: [AI로 단계 나누기] sends masked sentences and makes plan 
 
 test('the sheet: AI first with the one-line notice; no AI button without the call or for 다른 사람 글; the screen is wired only behind the switch', () => {
   const props = { text: PROSE, onPlanText: async () => true, close: () => {} };
-  const on = renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: async () => ({ ok: true }) }));
+  const pending = renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: async () => ({ ok: true }) }));
+  assert.ok(pending.includes('data-split-own') && !pending.includes('data-split-ai') && !pending.includes('checked='));
+  const on = renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, own: true, call: async () => ({ ok: true }) }));
   assert.ok(on.indexOf('data-split-ai') < on.indexOf('data-split-paragraph'));
   assert.ok(on.includes(SPLIT_AI_COPY.consent));
   const noCall = renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: null }));
   assert.ok(!noCall.includes('data-split-ai') && noCall.includes(SPLIT_AI_COPY.byParagraph));
   assert.ok(!renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: async () => ({ ok: true }), own: false })).includes('data-split-ai'));
   const authoring = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/authoring/PlanAuthoring.tsx'), 'utf8');
-  assert.match(authoring, /if \(PASTE_SPLIT_AI && needsSplit\(text, today\) && \(await v14StepCount\(text\)\) < 2\) \{ setToast\(null\); setSplitOffer\(text\)/);
+  assert.match(authoring, /if \(splitCall && needsSplit\(text, today\) && \(await v14StepCount\(text\)\) < 2\) \{ setToast\(null\); setSplitOffer\(text\)/);
   const app = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/TuApp.tsx'), 'utf8');
-  assert.match(app, /const noted=PASTE_SPLIT_AI\?<PasteSplitContext\.Provider/);
+  assert.match(app, /<PasteSplitContext\.Provider value=\{cut\.ai\?splitRequest:null\}/);
 });

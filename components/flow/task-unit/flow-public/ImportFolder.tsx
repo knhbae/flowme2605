@@ -121,7 +121,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     try{
       const take={epoch:state.epoch,choice:chosen,folderName:name.trim(),today};
       const intent:Intent=previous?{kind:'import.again',importId:previous.id,base:state.imports.find(r=>r.id===previous.id)?.seq??previous.seq,...take}
-        :{kind:'import.create',flowId:flow.flowId,versionId:flow.versionId,...take};
+        :{kind:'import.create',flowId:flow.flowId,versionId:flow.versionId,...(followDates?{firstCut:true as const}:{}),...take};
       const request=pending??durableRequest(intent,key,window.sessionStorage);
       setPending(request);
       const reply=await call(request,controller.signal) as FlowReply;if(controller.signal.aborted)return;

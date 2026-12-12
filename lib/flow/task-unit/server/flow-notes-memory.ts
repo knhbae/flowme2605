@@ -22,6 +22,17 @@ const seoulDayStart = (at: number) => Math.floor((at + KST) / DAY) * DAY - KST;
 
 export class FlowNotesMemory {
   private notes: Note[] = [];
+  private deleted = new Map<string, { start: number; count: number }>();
+
+  targetFlow(repo: TuMemoryBackend, owner: string, r: FlowNotesRequest) {
+    if (r.kind === 'put') {
+      const src = this.source(repo, owner, 'task' in r ? { task: r.task, repeat: null, day: null } : { task: null, repeat: r.repeat, day: r.day });
+      return typeof src === 'string' ? null : src.flowId;
+    }
+    if (r.kind === 'maker.hide') return this.notes.find(n => n.id === r.note)?.flowId;
+    if ('id' in r) return this.notes.find(n => n.owner === owner && n.id === r.id)?.flowId;
+    return 'flowId' in r ? r.flowId : null;
+  }
   private reports: Report[] = [];
   private follows: Follow[] = [];
   private calendars = new Map<string, number>();
@@ -78,7 +89,8 @@ export class FlowNotesMemory {
         if (pub && !this.publicMakers.has(repo.flowAuthor(o.flowId) ?? '')) { pub = false; closed = true; }
         if (pub && !n?.public) {
           const start = seoulDayStart(this.now());
-          if (this.notes.filter(x => x.owner === owner && x !== n && x.publicAt !== null && x.publicAt >= start).length >= PUBLIC_NOTES_DAY_CAP) { pub = false; capped = true; }
+          const deleted = this.deleted.get(owner);
+          if ((deleted?.start === start ? deleted.count : 0) + this.notes.filter(x => x.owner === owner && x !== n && x.publicAt !== null && x.publicAt >= start).length >= PUBLIC_NOTES_DAY_CAP) { pub = false; capped = true; }
         }
         // As tu_flow_note_source_v1: edits and late reviews also belong to the imported copy.
         const source = { flowId: o.flowId, versionId: o.versionId, stepId: o.stepId };
@@ -107,6 +119,9 @@ export class FlowNotesMemory {
           for (const x of this.reports) if (x.noteId === n.id && x.reason === 'auto') x.open = false;
           return { ok: true, deleted: true, cleared: true };
         }
+        const start = seoulDayStart(this.now()), deleted = this.deleted.get(owner);
+        if (n.publicAt !== null && n.publicAt >= start)
+          this.deleted.set(owner, { start, count: (deleted?.start === start ? deleted.count : 0) + 1 });
         this.notes = this.notes.filter(x => x !== n);
         return { ok: true, deleted: true };
       }

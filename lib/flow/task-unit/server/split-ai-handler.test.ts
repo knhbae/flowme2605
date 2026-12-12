@@ -10,7 +10,7 @@ const keyed = { ...local, ANTHROPIC_API_KEY: key };
 const sentences = ['합성 예약 010-1234-5678', '접수 qa+trip@example.invalid', '출발 12/20'];
 const post = (lines = sentences) => new Request('http://localhost:3104/api/alpha/paste-split', {
   method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer tu-local-fixture.00000000-0000-4000-8000-0000000000c4' },
-  body: JSON.stringify({ sentences: lines }),
+  body: JSON.stringify({ own: true, sentences: lines }),
 });
 const message = (text: string) => ({ type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] });
 const ok = { ok: true, ranges: [[1, 2], [3, 3]], draft: true };

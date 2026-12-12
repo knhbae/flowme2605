@@ -1,3 +1,4 @@
+import {cutRpc, firstCut} from './first-cut';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {
@@ -77,7 +78,7 @@ const seoulDay=(at:number)=>Math.floor((at+KST)/DAY);
 // Characters the reader and the notes refuse (as flow-notes-wire), written as escapes.
 const BAD=/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
 
-/** Per person and Seoul day, in this server's memory. A count kept in the database waits for approval (REQ (b) 새 데이터). */
+/** In-process counter for the local memory fixture only. Hosted requests always reserve in Postgres. */
 export class SplitCounter{
   private days=new Map<string,number>();
   constructor(private readonly cap=SPLIT_AI_DAY_CAP){}
@@ -93,10 +94,10 @@ export class SplitCounter{
 const cache=globalThis as typeof globalThis&{flowmeSplitCounter?:SplitCounter};
 const sharedCounter=()=>cache.flowmeSplitCounter??=new SplitCounter();
 
-export function validSplitBody(body:unknown):body is {sentences:string[]}{
+export function validSplitBody(body:unknown):body is {sentences:string[];own:true}{
   if(!body||typeof body!=='object'||Array.isArray(body))return false;
   const b=body as Record<string,unknown>;
-  if(Object.keys(b).length!==1||!Array.isArray(b.sentences))return false;
+  if(Object.keys(b).length!==2||b.own!==true||!Array.isArray(b.sentences))return false;
   const s=b.sentences as unknown[];
   if(!s.length||s.length>SPLIT_AI_MAX_SENTENCES)return false;
   let total=0;
@@ -111,7 +112,13 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
   const open=opts.open??PASTE_SPLIT_AI,fetcher=opts.fetcher??fetch,now=opts.now??Date.now;
   const log:Log=opts.log??(entry=>console.info(JSON.stringify(entry)));
   return async(request:Request)=>{
-    if(!open||env.FLOWME_ALPHA_TU!=='enabled')return notFound();
+    if(opts.open===false||env.FLOWME_ALPHA_TU!=='enabled')return notFound();
+    const bearer=request.headers.get('authorization')??'';
+    if(!open){
+      const config=readAlphaAuthConfig(env);
+      if(!config||env.FLOWME_ALPHA_TU_BACKEND==='memory'||!alphaRequestOrigin(config,request)
+        ||!(await firstCut(env,fetcher,bearer)).ai)return notFound();
+    }
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
     const apiKey=env.ANTHROPIC_API_KEY?.trim();
     const provider=opts.provider??(apiKey?anthropicSplitProvider(apiKey,fetcher):fakeSplitProvider);
@@ -122,14 +129,13 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
     if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(auth!,request)))return notFound();
     if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
       return Response.json({ok:false,reason:'invalid'},{status:400,headers});
-    const bearer=request.headers.get('authorization')??'';
     let owner:string|null=null;
     if(memory)owner=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(bearer)?.[1]??null;
     else if(/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(bearer)&&!bearer.startsWith('Bearer tu-local-fixture.')){
       try{
         const r=await fetcher(auth!.url+'/auth/v1/user',{headers:{apikey:auth!.publishableKey,Authorization:bearer},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
         const user:unknown=r.ok?await r.json():null;
-        if(user&&typeof user==='object'&&'id' in user&&typeof user.id==='string'&&/^[0-9a-f-]{36}$/.test(user.id)&&!('is_anonymous' in user&&user.is_anonymous))owner=user.id;
+        if(user&&typeof user==='object'&&'id' in user&&typeof user.id==='string'&&/^[0-9a-f-]{36}$/.test(user.id)&&'is_anonymous' in user&&user.is_anonymous===false)owner=user.id;
       }catch{return Response.json({ok:false,reason:'unavailable'},{status:503,headers});}
     }
     if(!owner)return Response.json({ok:false,reason:'unauthenticated'},{status:401,headers});
@@ -137,7 +143,10 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
     try{const text=await request.text();if(text.length<=MAX_BODY)body=JSON.parse(text);}catch{body=null;}
     if(!validSplitBody(body))return Response.json({ok:false,reason:'invalid'},{status:400,headers});
     const count=body.sentences.length,started=now();
-    if(!(opts.counter??sharedCounter()).take(owner,started)){
+    const reserved=memory?(opts.counter??sharedCounter()).take(owner,started)
+      :await cutRpc(env,fetcher,bearer,'flowme_tu_firstcut_ai_take_v1',{});
+    if(reserved!==true&&reserved!==false)return notFound();
+    if(!reserved){
       log({event:'paste-split',ok:false,reason:'limited',sentences:count,ms:0,provider:provider.name});
       return Response.json({ok:false,reason:'limited'},{headers});
     }

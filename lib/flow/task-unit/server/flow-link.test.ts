@@ -342,9 +342,12 @@ test('LISTING 스위치 · memory: 꺼지면 공개하기만 404, 링크 · 링�
   assert.equal(down.status,200);
   assert.equal(down.value.flows.find(f=>f.id===a)?.archived,true);
   assert.equal(pubOf(a),null);
-  // Listing on: 공개하기 works again (a new Flow; the withdrawn one stays down)
+  // The listing flag and creator invitation are both necessary.
   const on=client(backend,{...ON,...LISTING});
   const b=(await on({kind:'draft.create',folderId:folder,draft:plain})).value.flowId!;
+  backend.firstCut.makers.add(owner);
+  assert.equal((await on({kind:'flow.publish',flowId:b,base:head(b).seq,confirmed:true})).status,404);
+  backend.firstCut.enabled=true;
   assert.equal((await on({kind:'flow.publish',flowId:b,base:head(b).seq,confirmed:true})).status,200);
   assert.ok(pubOf(b));
   // and links do not need it
@@ -362,10 +365,11 @@ test('LISTING 스위치 · 승인된 원격: 꺼지면 공개하기는 네트워
   const draftA=memo({kind:'draft.create',folderId:folder,draft:plain}).flowId!;
   const oldB=memo({kind:'draft.create',folderId:linkFolder,draft:plain}).flowId!;
   memo({kind:'flow.publish',flowId:oldB,base:head(oldB).seq,confirmed:true});
-  let calls=0,signed:string[]=[];
+  let calls=0,signed:string[]=[],invited=false;
   const fetcher:typeof fetch=async(input,init)=>{
     calls++;
     const where=new URL(String(input)).pathname;
+    if(where.endsWith('flowme_tu_firstcut_v1'))return Response.json({creator:invited,ai:false,visitor:false,received:[]});
     if(where==='/auth/v1/user')return Response.json({id:owner,is_anonymous:false});
     if(where.endsWith('flow_read_v1')){
       const {source_flow,source_version}=JSON.parse(String(init?.body));
@@ -389,6 +393,8 @@ test('LISTING 스위치 · 승인된 원격: 꺼지면 공개하기는 네트워
   assert.equal((await post(env,{kind:'import.create',flowId:oldB,versionId:pub.versionId,folderName:'가져온 계획',today:'2026-12-05',
     choice:{anchor:'2026-12-15',selected:plain.steps.map(s=>s.id),past:{}}})).status,200);
   assert.deepEqual(signed,['link.create','flow.withdraw','import.create']);
+  assert.equal((await post({...env,...LISTING},{kind:'flow.publish',flowId:draftA,base:head(draftA).seq,confirmed:true})).status,404);
+  invited=true;
   // on: 공개하기 is signed and sent as well
   assert.equal((await post({...env,...LISTING},{kind:'flow.publish',flowId:draftA,base:head(draftA).seq,confirmed:true})).status,200);
   assert.deepEqual(signed.at(-1),'flow.publish');
@@ -400,7 +406,7 @@ test('LISTING 스위치 · 앱: 공개하기는 LISTING이 켜질 때만 (꺼지
   assert.match(page,/flowListing=\{process\.env\.FLOWME_ALPHA_TU_PUBLIC_LISTING==='enabled'\}/);
   const app=fs.readFileSync(path.join(repo,'components/flow/task-unit/TuApp.tsx'),'utf8');
   assert.match(app,/flowListing=false\}/);
-  assert.match(app,/publishing=\{flows&&flowListing\} links=\{flows&&flowLinks\}/);
+  assert.match(app,/publishing=\{flows&&flowListing&&cut.creator\} links=\{flows&&flowLinks\}/);
 });
 
 // ───────── the database change, read as text (not applied anywhere) ─────────

@@ -39,10 +39,11 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
+import { useFirstCut } from '../FirstCut';
 import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import s from './FlowSend.module.css';
 import {
-  CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
+  CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
   creatorSuggestions, stripPii, withCreator, type CreatorFields,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
@@ -323,8 +324,8 @@ type SendLink = {
 export { resendDraft };
 
 /** Public entry for the sent list. A cancellation never calls update or clears the comparison. */
-export function confirmLinkUpdate(changed: number): boolean {
-  return LINK_SAME_ADDRESS && Number.isSafeInteger(changed) && changed > 0
+export function confirmLinkUpdate(changed: number, enabled = LINK_SAME_ADDRESS): boolean {
+  return enabled && Number.isSafeInteger(changed) && changed > 0
     && typeof window !== 'undefined' && window.confirm(LINK_UPDATE_COPY.confirm(changed));
 }
 
@@ -336,7 +337,7 @@ const sendFailed = '보내지 못했어요. 기존 링크는 그대로예요. �
 export async function sendLinkUpdate(published: Published, draft: FlowDraftV14, update: UpdateLink,
   toast: (message: string) => void = text => snack({ text })) {
   const pending = linkPending(published, draft);
-  if (!pending || pending.stepsChanged || pending.nonTextChanged || !confirmLinkUpdate(pending.changed)) return null;
+  if (!pending || pending.stepsChanged || pending.nonTextChanged || !confirmLinkUpdate(pending.changed, !!update)) return null;
   try {
     const reply = await update(published.flowId, draft);
     if (!reply.ok) return reply;
@@ -356,14 +357,14 @@ export async function sendLinkUpdate(published: Published, draft: FlowDraftV14, 
 type Selections = FolderToFlowOptions | TaskToFlowOptions;
 function selectionKey(id: string) { return 'flowme:send-options:v1:' + id; }
 function rememberSelection(link: FlowLink, options: Selections) {
-  if (!LINK_SAME_ADDRESS || !link.published || link.ask) return;
+  if (!link.published || link.ask) return;
   const { basis, rowsOff } = options;
   const { sectionsOff, valuesOff, linkFixed } = options as FolderToFlowOptions;
   try { localStorage.setItem(selectionKey(link.flowId), JSON.stringify({ basis, rowsOff, sectionsOff, valuesOff, linkFixed })); }
   catch { /* Without storage, unmatched steps still block a send. */ }
 }
 function selection(id?: string): FolderToFlowOptions {
-  if (!LINK_SAME_ADDRESS || !id) return {};
+  if (!id) return {};
   try {
     const saved = JSON.parse(localStorage.getItem(selectionKey(id)) ?? '{}');
     const result: FolderToFlowOptions = {};
@@ -525,14 +526,14 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
     const reply = await links.create(sourceId, buildSendPayload(core).draft);
     setBusy(false);
     if (reply.ok) {
-      rememberSelection(reply.link, options);
+      if (links.update) rememberSelection(reply.link, options);
       setMade(reply.link);
       setShown(true);
       setSubSheet('link-done');
     } else setError(reply.message);
   }
   // 첫 판 2: the link's 판 against what the sheet would send now (null: nothing changed, or the switch is off).
-  const canUpdate = LINK_SAME_ADDRESS && !!links?.update && !!current && !current.ask && !!current.published;
+  const canUpdate = !!links?.update && !!current && !current.ask && !!current.published;
   const published = canUpdate ? current?.published : undefined;
   const legacy = !!published && placeNumbered(published.steps);
   const payload = useMemo(() => published ? resendDraft(published, core.draft) : null, [published, core.draft]);
@@ -988,15 +989,16 @@ function FolderSendSheet({
   store,
   today,
   onOpenFolder,
-  creator = LOOPA_CREATOR,
+  creator: givenCreator,
 }: FlowSendSheetProps & { folder: FolderToFlowInput['folder'] }) {
   const flowAccess = useFlows();
+  const editable = useFirstCut().creator, creator = givenCreator ?? editable;
   const imported = imports?.find(i => !i.undone && i.folderId === folder.id);
   const showCreator = creator && !imported && !flowAccess?.links?.find(folder.id);
   const [options, setOptions] = useState<FolderToFlowOptions>(() => ({
     memo: false,
     extras: false,
-    ...(LINK_SAME_ADDRESS && selection(flowAccess?.links?.find(folder.id)?.flowId)),
+    ...(editable && selection(flowAccess?.links?.find(folder.id)?.flowId)),
     ...initialOptions,
   }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
@@ -1020,9 +1022,9 @@ function FolderSendSheet({
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.
   const baseResult = useMemo(() => folderToFlowV14(input, {}), [input]);
   // 첫 판 2 고침 (LINK_SAME_ADDRESS): each step carries its own line's id; the link's live 판 says whether place numbers stay.
-  const liveSteps = LINK_SAME_ADDRESS ? flowAccess?.links?.find(folder.id)?.published?.steps ?? null : null;
-  const built = useMemo(() => folderToFlowV14(input, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options),
-    [input, options, liveSteps]);
+  const liveSteps = editable ? flowAccess?.links?.find(folder.id)?.published?.steps ?? null : null;
+  const built = useMemo(() => folderToFlowV14(input, editable ? { ...options, lineIds: { was: liveSteps } } : options),
+    [input, options, liveSteps, editable]);
   // (a): the three values go in the draft only (authorLabel, source, page.warn); with the switch off it is `built` as is.
   const result = useMemo(() => (showCreator ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [showCreator, built, creatorFields.fields]);
   const textCheck = useMemo(() => planTextCheck(result.draft, result.planText), [result.draft, result.planText]);
@@ -1871,20 +1873,21 @@ function TaskSendSheet({
   store,
   today,
   onOpenFolder,
-  creator = LOOPA_CREATOR,
+  creator: givenCreator,
 }: FlowSendSheetProps & { taskId: string }) {
   const flowAccess = useFlows();
+  const editable = useFirstCut().creator, creator = givenCreator ?? editable;
   const [options, setOptions] = useState<TaskToFlowOptions>(() => ({
-    ...(LINK_SAME_ADDRESS && selection(flowAccess?.links?.find(taskId)?.flowId) as TaskToFlowOptions), ...initialTaskOptions,
+    ...(editable && selection(flowAccess?.links?.find(taskId)?.flowId) as TaskToFlowOptions), ...initialTaskOptions,
   }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
 
   const task = useMemo(() => tasks.find(t => t.id === taskId && !t.deleted_at) ?? null, [tasks, taskId]);
   const flowLinks = flowAccess?.links;
-  const liveSteps = LINK_SAME_ADDRESS ? flowLinks?.find(taskId)?.published?.steps ?? null : null;
-  const built = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options) : null),
-    [task, tasks, imports, options, liveSteps]);
+  const liveSteps = editable ? flowLinks?.find(taskId)?.published?.steps ?? null : null;
+  const built = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, editable ? { ...options, lineIds: { was: liveSteps } } : options) : null),
+    [task, tasks, imports, options, liveSteps, editable]);
   const showCreator = creator && !built?.origin && !flowLinks?.find(taskId);
   const creatorFields = useCreatorFields(showCreator, flowAccess?.state?.flows);
   const result = useMemo(() => (showCreator && built ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [showCreator, built, creatorFields.fields]);

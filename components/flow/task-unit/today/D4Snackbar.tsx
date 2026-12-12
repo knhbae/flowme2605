@@ -26,8 +26,10 @@ import { useFabBarLift } from './bottom-space';
 import { revealDoneRow } from './done-reveal';
 import rw from '../reward/Reward.module.css';
 import d4 from './TodayD4.module.css';
-import { FLOW_NOTES_WRITE, flowStepOf } from '../../../../lib/flow/task-unit/flow/loopa';
+import { flowStepOf } from '../../../../lib/flow/task-unit/flow/loopa';
 import { useFlows } from '../flows/FlowContext';
+import { useFirstCut } from '../FirstCut';
+import { canReview } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { useFlowNotesCall } from '../loopa/notes-client';
 
 /** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기.
@@ -264,9 +266,9 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   // The day's ignore count lives in localStorage; this copy keeps it for the session where storage cannot be reached.
   const memory = useRef<FinishMemory | null>(null);
   // 따라 하기 고리 A (c): with FLOW_NOTES_WRITE, a Flow step's check is not held back by the day's three ignores.
-  const flowImports = useFlows()?.imports, notesOn = !!useFlowNotesCall() && FLOW_NOTES_WRITE;
+  const cut = useFirstCut(), flowImports = useFlows()?.imports, notesOn = !!useFlowNotesCall();
   const flowStepRef = useRef<((id: string) => boolean) | undefined>(undefined);
-  flowStepRef.current = notesOn ? id => !!flowStepOf(flowImports, store.getTask(id)) : undefined;
+  flowStepRef.current = notesOn ? id => canReview(cut, flowStepOf(flowImports, store.getTask(id))?.flowId) : undefined;
   const present = (s: Notice) => {
     const ids = s.record ? null : s.track ?? (s.undo ? store.commandIds?.(s.undo) : null);
     const watch = startSendWatch(store, ids, s.undo && s.undo !== 'last' ? s.undo.firstOpId : undefined);

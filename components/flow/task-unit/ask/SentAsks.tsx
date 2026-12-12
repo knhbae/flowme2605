@@ -1,4 +1,5 @@
 'use client';
+import { useFirstCut } from '../FirstCut';
 import { useState } from 'react';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { ASK_DONE_WRITE, askCopyText, askDayLabel, askDraft, askExpired, askOfFlow, askPath, askUntil } from '../../../../lib/flow/task-unit/flow/ask';
@@ -48,6 +49,7 @@ export function turnOnBlock(item: SentAsk, today: string): string | null {
 export function SentAsksList({ flows, today, readOnly, onMake, doneOn = ASK_DONE_WRITE }: {
   flows: FlowAccess; today: string; readOnly: boolean; onMake?: () => void; doneOn?: boolean;
 }) {
+  const creator = useFirstCut().creator;
   const items = sentAsks(flows.state?.flows, today);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [say, setSay] = useState<string | null>(null);
@@ -99,11 +101,11 @@ export function SentAsksList({ flows, today, readOnly, onMake, doneOn = ASK_DONE
             <li key={item.flowId} className={s.sentItem} data-ask-sent-item={item.flowId} data-ask-status={item.status}>
               <div className={s.sentRow}>
                 <b>{item.title}</b>
-                <span className={item.status === 'off' ? s.badgeOff : s.badge} data-ask-badge="">{item.status === 'off' ? '꺼짐' : (doneOn && askDoneLabel(item.done)) || '보냄'}</span>
+                <span className={item.status === 'off' ? s.badgeOff : s.badge} data-ask-badge="">{item.status === 'off' ? '꺼짐' : (doneOn && askDoneLabel(item.done, creator)) || '보냄'}</span>
               </div>
               <div className={s.sentMeta}>
                 {[item.due ? `${askDayLabel(item.due)}까지` : '마감 없음', item.name ? `${item.name} 이름으로` : '이름 없이',
-                  item.status === 'off' ? (doneOn && askDoneLabel(item.done)) || '' : `${askDayLabel(item.until)}까지 열려요`].filter(Boolean).join(' · ')}
+                  item.status === 'off' ? (doneOn && askDoneLabel(item.done, creator)) || '' : `${askDayLabel(item.until)}까지 열려요`].filter(Boolean).join(' · ')}
               </div>
               {item.status === 'sent' && (
                 confirm === item.flowId ? (

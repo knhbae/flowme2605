@@ -14,7 +14,7 @@ import type { RenderBlock } from '../today/DayBlock';
 import { useOptionalTaskActions, useTaskActions } from '../actions/TaskActions';
 import { FolderForm } from './FolderForm';
 import { useFlows, type FlowAccess } from '../flows/FlowContext';
-import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { useFirstCut } from '../FirstCut';
 import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 import { flushSync } from 'react-dom';
@@ -421,9 +421,10 @@ export function FoldersView(props:Props) {
     return ()=>setFoldersVisible?.(false);
   },[setFoldersVisible]);
   const imports=flows?.imports;
+  const creator = useFirstCut().creator;
   const owned=flows?.state?.flows;
   const publishedFolders=useMemo(()=>new Set(owned?.filter(flow=>flow.published&&!flow.archived&&!flow.link).map(flow=>flow.folderId)),[owned]);
-  const libraryLabel=owned?.some(flow=>(!FIRST_CUT_QA||!flow.link)&&(flow.draft||flow.published))?'내가 낸 Flow':
+  const libraryLabel=owned?.some(flow=>(!creator||!flow.link)&&(flow.draft||flow.published))?'내가 낸 Flow':
     imports?.some(item=>item.undone)?'가져오기 취소한 Flow':null;
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
@@ -466,7 +467,7 @@ export function FoldersView(props:Props) {
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
       preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}
-        onOpenFlowHub={tab=>setFlowHubOpen(FIRST_CUT_QA?'auto':tab??'examples')} onOpenUndated={props.openNoDate} undatedSelected={!!props.noDate && !folder}
+        onOpenFlowHub={tab=>setFlowHubOpen(creator?'auto':tab??'examples')} onOpenUndated={props.openNoDate} undatedSelected={!!props.noDate && !folder}
         onOpenUnfiled={props.openUnfiled} unfiledSelected={!!props.unfiled && !folder}
         side={wide?<OverdueSide store={store} today={day}/>:undefined}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}

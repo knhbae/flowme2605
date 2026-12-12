@@ -35,8 +35,9 @@ test('off: the switch is off and a send without lineIds numbers by place, as bef
   assert.equal(LINK_SAME_ADDRESS, false);
   assert.deepEqual(send([prep, run, stretch]).draft.steps.map(s => s.id), ['step-1', 'step-2', 'step-3']);
   const sheet = fs.readFileSync(path.join(__dirname, '../../../../components/flow/task-unit/flows/FlowSendSheet.tsx'), 'utf8');
-  assert.match(sheet, /folderToFlowV14\(input, LINK_SAME_ADDRESS \? \{ \.\.\.options, lineIds: \{ was: liveSteps \} \} : options\)/);
-  assert.match(sheet, /taskToFlowV14\(\{ task, tasks, imports \}, LINK_SAME_ADDRESS \? \{ \.\.\.options, lineIds: \{ was: liveSteps \} \} : options\)/);
+  assert.match(sheet, /const editable = useFirstCut\(\)\.creator/);
+  assert.match(sheet, /folderToFlowV14\(input, editable \? \{ \.\.\.options, lineIds: \{ was: liveSteps \} \} : options\)/);
+  assert.match(sheet, /taskToFlowV14\(\{ task, tasks, imports \}, editable \? \{ \.\.\.options, lineIds: \{ was: liveSteps \} \} : options\)/);
 });
 
 test('on: each step carries its own line id (never a place number, never the row id), the same on every build', () => {

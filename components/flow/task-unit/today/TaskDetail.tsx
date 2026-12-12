@@ -89,9 +89,11 @@ import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } fr
 import { GoalEditor } from './record/RecordParts';
 import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/RecordSlots';
 import { FlowLineRow } from '../loopa/MyFlowLine';
+import { useFirstCut } from '../FirstCut';
+import { canReview } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { useFlowNotesCall } from '../loopa/notes-client';
 import { useFlows } from '../flows/FlowContext';
-import { FLOW_NOTES_WRITE, flowStepOf } from '../../../../lib/flow/task-unit/flow/loopa';
+import { flowStepOf } from '../../../../lib/flow/task-unit/flow/loopa';
 import type { ReviewTarget } from '../../../../lib/flow/task-unit/flow/review-state';
 import { noteAt, noteFields, recordNoteLine, PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
 import { gatherRecords, windowTarget } from './record/record-window';
@@ -350,7 +352,7 @@ export function TaskDetail(props: TaskDetailProps) {
   }, [taskId]);
 
   const actions = useOptionalTaskActions();
-  const notesCall = useFlowNotesCall();
+  const notesCall = useFlowNotesCall(), cut = useFirstCut();
   const imports = useFlows()?.imports;
   const subscribeRow = useCallback(
     (notify: () => void) => (!isRepeat && taskId && store.subscribeTask ? store.subscribeTask(taskId, notify) : store.subscribe(notify)),
@@ -1498,8 +1500,8 @@ export function TaskDetail(props: TaskDetailProps) {
   // V6: use the completed task's date, or the actual owner and scheduled day of this occurrence.
   const reviewRow = taskRow ?? occOwner;
   const reviewDay = isRepeat ? occurrence?.day : taskRow?.done_on;
-  const review: ReviewTarget | null = FLOW_NOTES_WRITE && notesCall && checkDone && reviewDay && reviewRow &&
-    flowStepOf(imports, reviewRow) ? { target: isRepeat ? 'repeat' : 'task', id: reviewRow.id, day: reviewDay } : null;
+  const review: ReviewTarget | null = notesCall && checkDone && reviewDay && reviewRow &&
+    canReview(cut, flowStepOf(imports, reviewRow)?.flowId) ? { target: isRepeat ? 'repeat' : 'task', id: reviewRow.id, day: reviewDay } : null;
   const reviewFields = review ? noteFields(noteAt(recordNotes, review.target, review.id, review.day),
     isRepeat ? occurrence?.ext : dayRecords.find(r => r.day === review.day && !r.deleted_at)?.ext) : null;
   const progress = isRepeat
@@ -1898,7 +1900,7 @@ export function TaskDetail(props: TaskDetailProps) {
         )}
 
         {review && <FlowLineRow key={JSON.stringify([store.owner, review.target, review.id, review.day])}
-          taskId={review.id} store={store} target={review}
+          taskId={review.id} store={store} target={review} canPublish
           readOnly={store.readOnly || store.durable === false || !(props.progressNotesWrite ?? PROGRESS_NOTES_WRITE)} />}
         {!isSub && timeline.length > 0 && (
           <div className={v4.ptlWrap} data-v4-progress-timeline="">

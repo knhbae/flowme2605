@@ -80,6 +80,10 @@ test('5: five public 후기 a day per account (Asia/Seoul); re-saving one alread
   // Off and on again the same day is the same 후기: still allowed.
   m.handle(repo, writer(1), { kind: 'unpublish', id: put(m, writer(1), 't2').id });
   assert.equal(put(m, writer(1), 't2').public, true);
+  const id = put(m, writer(1), 't1').id;
+  assert.deepEqual(m.handle(repo, writer(1), { kind: 'delete', id }), { ok: true, deleted: true });
+  assert.equal(put(m, writer(1), 't6').capped, true, 'deleting never refunds the slot');
+  assert.equal(put(m, writer(1), 't1').capped, true, 'writing again after deletion is a new note');
   clock.now = Date.UTC(2026, 11, 12, 15, 1); // 00:01 on 12/13 in Seoul
   assert.equal(put(m, writer(1), 't6').public, true);
 });

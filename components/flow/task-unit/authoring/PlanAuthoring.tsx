@@ -36,12 +36,12 @@ import { PlanScreen, type DoneInfo, type SaveState, type WorkingPlan } from './P
 import { PUBLISH_CLOSED_LINE, publishBlock, publishModel, renamedAnchorText } from './publish-model';
 import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
-import { PASTE_SPLIT_AI, needsSplit, SPLIT_AI_COPY } from '../../../../lib/flow/task-unit/flow/split-ai';
+import { needsSplit, SPLIT_AI_COPY } from '../../../../lib/flow/task-unit/flow/split-ai';
 import { SplitOfferSheet, usePasteSplitCall } from './SplitOffer';
 import s from './authoring.module.css';
 import { AskSheet } from '../ask/AskSheet';
 import { SentAsksList } from '../ask/SentAsks';
-import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { useFirstCut } from '../FirstCut';
 import { buildSentList } from '../../../../lib/flow/task-unit/compute/sent-list';
 import { sentSource } from '../sent-list/sent-source';
 import { SentListPanel } from '../sent-list/SentListPanel';
@@ -454,14 +454,15 @@ export default function PlanAuthoring({
     }
   }, [today]);
 
+  const creatorOn = useFirstCut().creator;
   const sentDay = useSentDay();
-  const series = useSyncExternalStore(store.subscribe, FIRST_CUT_QA && store.getAnchorSeries || noSeries, noSeries);
+  const series = useSyncExternalStore(store.subscribe, creatorOn && store.getAnchorSeries || noSeries, noSeries);
   const owned = flows?.state?.flows;
   const sentSources = useMemo(() => {
-    if (!FIRST_CUT_QA || !flows?.links) return null;
+    if (!creatorOn || !flows?.links) return null;
     const input = { store, tasks: liveTasks, folders: liveFolders, repeats, imports: flows.imports, series };
     return new Map((owned ?? []).filter(f => f.link && !f.ask && f.published).map(f => [f.id, sentSource(f, input)]));
-  }, [owned, flows?.links, flows?.imports, store, liveTasks, liveFolders, repeats, series]);
+  }, [creatorOn, owned, flows?.links, flows?.imports, store, liveTasks, liveFolders, repeats, series]);
   const sentList = useMemo(() => {
     if (!sentSources) return null;
     const currentBySource = new Map((owned ?? []).filter(f => f.link && !f.archived && !f.ask)
@@ -657,7 +658,7 @@ export default function PlanAuthoring({
         if (screen.paste && text !== undefined) void (async () => {
           // QA mvp-first #7: a text neither reader splits (the v1.4 one would make it one title and no step) is offered the split.
           // QA mvp-first #13: the last split's notice does not stay over the offer's buttons.
-          if (PASTE_SPLIT_AI && needsSplit(text, today) && (await v14StepCount(text)) < 2) { setToast(null); setSplitOffer(text); return; }
+          if (splitCall && needsSplit(text, today) && (await v14StepCount(text)) < 2) { setToast(null); setSplitOffer(text); return; }
           if (!(await takeV14Text(text, true))) back();
         })(); else back();
       }} />;
@@ -721,7 +722,7 @@ export default function PlanAuthoring({
     )}
     {splitOffer !== null && !v14Take && (
       <Sheet title={SPLIT_AI_COPY.head} onClose={() => { setSplitOffer(null); back(); }}>
-        <SplitOfferSheet text={splitOffer} call={splitCall} close={() => { setSplitOffer(null); back(); }}
+        <SplitOfferSheet key={splitOffer} text={splitOffer} own={draft?.from ? false : undefined} call={splitCall} close={() => { setSplitOffer(null); back(); }}
           onPlanText={async (planText, note) => {
             if (!(await takeV14Text(planText))) return false;
             setSplitNotice(note);

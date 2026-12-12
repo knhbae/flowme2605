@@ -31,8 +31,8 @@ import { addBelowTarget, TuLineList } from '../line/TuLineList';
 import { revealLine } from '../today/reveal';
 import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
 import { reviewSourceLine, REVIEW_SOURCE_MISSING } from '../../../../lib/flow/task-unit/flow/link-update';
-import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
-import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
+import { useFirstCut } from '../FirstCut';
+import { canReview } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { openSaveStatus, snack, usePreview } from '../today/preview-context';
 import { parentDoneSnack } from '../actions/parent-done-snack';
@@ -1065,13 +1065,14 @@ export function FolderV2Detail({
   // QA r2 P2-3 (12/8): when an Enter's new line was saved past the next row (no room in the keys) the line moves there.
   const [below, setBelow] = useState<BelowLine | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const cut = useFirstCut(), creator = cut.creator;
   const reviewed = useRef<string | null>(null);
   useEffect(() => {
-    if (!FIRST_CUT_QA || !location.hash.startsWith('#editStep=') || reviewed.current === folder.id ||
+    if (!creator || !location.hash.startsWith('#editStep=') || reviewed.current === folder.id ||
       new URLSearchParams(location.search).get('folderId') !== folder.id) return;
     const root = wrapRef.current;
     if (!root) return;
-    const line = reviewSourceLine(folder.id, location.hash, [...folderTasks, ...folderRepeats, ...folderSeries]);
+    const line = reviewSourceLine(folder.id, location.hash, [...folderTasks, ...folderRepeats, ...folderSeries], creator);
     const past = pastFold.tasks.some(t => t.id === line);
     if (past && effectiveMode !== 'date') { onChangeViewMode('date'); return; }
     if (past && !pastOpen) { setPastOpen(true); return; }
@@ -1102,7 +1103,7 @@ export function FolderV2Detail({
       else timer = window.setTimeout(() => show(find()), 1000);
     });
     return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
-  }, [folder.id, folderTasks, folderRepeats, folderSeries, bundles, openRepeatFolds, pastFold, pastOpen, effectiveMode, onChangeViewMode]);
+  }, [creator, folder.id, folderTasks, folderRepeats, folderSeries, bundles, openRepeatFolds, pastFold, pastOpen, effectiveMode, onChangeViewMode]);
   const belowBox = useRef<HTMLDivElement>(null);
   const shownLists = useMemo((): FolderShownRow[][] => effectiveMode === 'date'
     ? dateGroups.map(g => g.items.flatMap(i => (i.kind === 'task' ? [{ task: i.task, date: i.date }] : [])))
@@ -1716,7 +1717,7 @@ export function FolderV2Detail({
   const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
 
   const folderTint = folderColors[folder.color ?? 'indigo']?.[1] ?? folderColors.indigo[1];
-  const sent = LINK_SAME_ADDRESS && !store.readOnly ? flows?.links?.find(folder.id) : null;
+  const sent = creator && !store.readOnly ? flows?.links?.find(folder.id) : null;
   const isImported = Boolean(run || (folder.source && typeof folder.source === 'object' && !Array.isArray(folder.source) && typeof folder.source.import_id === 'string'));
 
   const mainContent = (
@@ -1729,7 +1730,7 @@ export function FolderV2Detail({
         </div>
         {(isImported || lateCount > 0) && (
           <div className={s.fheadChips}>
-            {FIRST_CUT_QA && flows && run?.canRepeat && !run.undone && run.folderId === folder.id
+            {canReview(cut, run?.flowId) && flows && run?.canRepeat && !run.undone && run.folderId === folder.id
               ? <a className={s.btn + ' ' + s.btnSm + ' ' + s.btnTx} data-flow-original=""
                   href={publicFlowPath(flows.base, run.flowId)} target="_blank" rel="noopener noreferrer">원본 Flow 보기</a>
               : isImported && <span className={s.info}>Flow에서 가져옴</span>}
@@ -1912,7 +1913,7 @@ export function FolderV2Detail({
                           bundle.repeats.map(r => {
                             const ivMeta = intervalRowMeta(r.repeat, occurrences);
                             return (
-                              <div key={r.repeat.id} className={s.row + ' ' + s.rowIn} data-v14-repeat-row={FIRST_CUT_QA ? r.repeat.id : undefined}>
+                              <div key={r.repeat.id} className={s.row + ' ' + s.rowIn} data-v14-repeat-row={creator ? r.repeat.id : undefined}>
                                 <div className={s.rowTitle}>{r.repeat.title}</div>
                                 <div className={s.rowMeta}>
                                   <span className={s.rp} data-v4-repeat-sub={ivMeta ? '' : undefined}>
