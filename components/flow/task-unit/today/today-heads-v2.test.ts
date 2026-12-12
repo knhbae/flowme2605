@@ -109,6 +109,7 @@ const capture = (calls: Call[], store: TuStore): RenderBlock => (block, options 
   const key = (block.unit ?? 'day') + '/' + (block.date ?? '');
   if (options.v4) calls.push({ key, options });
   return React.createElement('section', { 'data-test-block': key, store } as Record<string, unknown>,
+    options.before,
     options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
     block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
     options.v4?.beforeDone ?? null,
@@ -469,21 +470,21 @@ test('머리 3단계 v2 r1 FIX (Codex 7): 폰 기간 줄을 펼쳐도 할 일이
   const opened = renderDays(tasks, true, { ongoing: null, initialFoldOpen: true }).html;
   assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"'), '이번 주 안에 write row');
   assert.ok(!opened.includes('data-v4-week-write="' + MONDAY + '"') && !opened.includes('다음 주 안에'), 'no empty 다음 주 안에 row');
-  // An empty list keeps both ways to start writing.
+  // 12/12: an empty list offers today's write row only.
   const emptyQuiet = renderDays([], true, { ongoing: null }).html;
-  assert.ok(emptyQuiet.includes('이번 주 안에 · 다음 주 안에'));
+  assert.ok(emptyQuiet.includes('data-wa-start') && !emptyQuiet.includes('data-v4-empty-periods'));
   const emptyOpened = renderDays([], true, { ongoing: null, initialFoldOpen: true }).html;
   assert.ok(emptyOpened.includes('data-v4-week-write="' + thisWeek + '"') && emptyOpened.includes('data-v4-week-write="' + MONDAY + '"'));
 });
 
-test('next14d 5 (평가 3회 A, 현우 PC): PC의 빈 목록도 "이번 주 안에" 쓰기 줄을 조용한 줄 뒤에 두어, 첫 줄은 오늘에 쓴다', () => {
+test('빈 PC 목록은 오늘 쓰기 한 줄로 시작한다', () => {
   const thisWeek = '2026-11-30';
   const quiet = renderDays([], false, { ongoing: null }).html;
-  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span>이번 주 안에<\/span>/, 'PC names this week only');
+  assert.ok(!quiet.includes('data-v4-empty-periods'));
   assert.ok(!quiet.includes('data-v4-periods-phone'), 'not marked as the phone row');
   assert.ok(!quiet.includes('data-v4-week-write="' + thisWeek + '"'), 'no 이번 주 안에 write row under 오늘 할 일을 써 보세요');
-  assert.ok(quiet.indexOf('오늘 할 일을 써 보세요') < quiet.indexOf('data-v4-empty-periods'), 'today first');
-  assert.ok(quiet.includes('data-v4-week-write="' + MONDAY + '"'), "PC's list keeps 다음 주 안에");
+  assert.ok(quiet.includes('오늘 할 일을 써 보세요'));
+  assert.ok(!quiet.includes('data-v4-week-write='));
   const opened = renderDays([], false, { ongoing: null, initialFoldOpen: true }).html;
   assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"') && !opened.includes('data-v4-empty-periods'), 'opened, the row writes into the week');
   // Once today holds a task, PC shows the 이번 주 안에 write row at once, as before.
@@ -491,7 +492,7 @@ test('next14d 5 (평가 3회 A, 현우 PC): PC의 빈 목록도 "이번 주 안�
   assert.ok(one.includes('data-v4-week-write="' + thisWeek + '"') && !one.includes('data-v4-empty-periods'));
 });
 
-test('머리 3단계 v2 r1: 빈 날 줄과 빈 "다음 주 안에" 줄은 빈 목록에서만 (쓰는 곳), 할 일이 있으면 숨김', () => {
+test('빈 날과 빈 주간 입력은 명시적으로 쓰는 중에만 남긴다', () => {
   // The rule.
   const emptyRows = groupEmptyBuckets(planV4Rows({ start: TODAY, end: '2027-02-28', today: TODAY, dayHasContent: () => false, periodHasContent: () => false, buckets: true, foldEmpty: true }));
   assert.equal(emptyWriteRowsShown(emptyRows, TODAY, false, false), true);
@@ -502,10 +503,10 @@ test('머리 3단계 v2 r1: 빈 날 줄과 빈 "다음 주 안에" 줄은 빈 �
 
   for (const phone of [true, false]) {
     const where = phone ? 'phone' : 'PC';
-    // An empty list: tomorrow's row and the '다음 주 안에' write row are how to start writing there.
+    // While idle there is a single start row.
     const empty = renderDays([], phone, { ongoing: null }).html;
-    assert.ok(empty.includes('data-v4-empty="' + TOMORROW + '"') && empty.includes('6일 (일) · 내일'), where + ': empty list keeps tomorrow');
-    assert.ok(empty.includes('data-v4-week-write="' + MONDAY + '"'), where + ': empty list keeps 다음 주 안에');
+    assert.ok(empty.includes('data-wa-start') && !empty.includes('data-v4-empty='), where);
+    assert.ok(!empty.includes('data-v4-week-write='), where);
     // Writing on an empty day keeps the other write rows where they were (the row being written holds nothing yet).
     const writing = renderDays([], phone, { ongoing: null, initialInlineWriteKey: 'day/' + TOMORROW }).html;
     assert.ok(writing.includes('data-v4-inline-write="true"') && writing.includes('data-v4-week-write="' + MONDAY + '"'), where + ': rows stay while writing');

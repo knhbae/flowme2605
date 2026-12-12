@@ -10,6 +10,7 @@
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
+import { fitText, observeText } from '../line/auto-height';
 import { taskActionLabel } from '../line/task-action-label';
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode } from 'react';
 import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
@@ -554,6 +555,13 @@ export function TaskDetail(props: TaskDetailProps) {
 
   // Repeat forward draft states (committed together via repeat.split with base; text fields debounced & flushed on pagehide)
   const [repTitle, setRepTitle] = useState(initialDraft?.title ?? '');
+  const titleField = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (titleField.current) return observeText(titleField.current);
+  }, []);
+  useLayoutEffect(() => {
+    if (titleField.current) fitText(titleField.current);
+  }, [repTitle, taskTitleDraft]);
   const [repGoalMode, setRepGoalMode] = useState<RecordMode>(() => goalModeFromRepeat(initialDraft?.goal));
   const [repGoal, setRepGoal] = useState<Goal | null>(() => (initialDraft?.goal ? { ...initialDraft.goal } : null));
   const [rule, setRule] = useState<TuRepeatRule>(initialDraft?.rule ?? { freq: 'daily' });
@@ -1490,10 +1498,10 @@ export function TaskDetail(props: TaskDetailProps) {
   const hiddenTimelineCount = Math.max(0, timeline.length - timelineLimit);
 
   const titleInput = isRepeat ? (
-    <input type="text" className={v4.dtitleInput + (checkDone ? ' ' + v4.dtitleDone : '')} aria-label="제목" value={repTitle} disabled={repeatDisabled}
+    <textarea rows={1} ref={titleField} enterKeyHint="done" className={v4.dtitleInput + (checkDone ? ' ' + v4.dtitleDone : '')} aria-label="제목" value={repTitle} disabled={repeatDisabled}
       onCompositionStart={() => repeatAutosave.onCompositionStart()}
       onCompositionEnd={e => {
-        const val = e.currentTarget.value;
+        const val = e.currentTarget.value.replace(/[\r\n]+/g, ' ');
         setRepTitle(val);
         repeatDraftRef.current.repTitle = val;
         repeatAutosave.onCompositionEnd('title:' + val);
@@ -1505,10 +1513,10 @@ export function TaskDetail(props: TaskDetailProps) {
         repeatAutosave.onInput('title:' + val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
       }}
       onKeyDown={e => {
-        if ((e.key === 'Enter' || e.code === 'Enter') && isImeComposing(e, repeatAutosave.isComposing())) e.preventDefault();
+        if (e.key === 'Enter' && !isImeComposing(e, repeatAutosave.isComposing())) e.preventDefault();
       }} />
   ) : (
-    <input type="text" className={v4.dtitleInput + (checkDone ? ' ' + v4.dtitleDone : '')} aria-label="제목" value={taskTitleDraft} disabled={store.readOnly}
+    <textarea rows={1} ref={titleField} enterKeyHint="done" className={v4.dtitleInput + (checkDone ? ' ' + v4.dtitleDone : '')} aria-label="제목" value={taskTitleDraft} disabled={store.readOnly}
       onFocus={() => {
         if (!taskTitleEditingRef.current) {
           taskTitleEditingRef.current = true;
@@ -1527,7 +1535,7 @@ export function TaskDetail(props: TaskDetailProps) {
           taskTitleEditingRef.current = true;
           taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
         }
-        const val = e.currentTarget.value;
+        const val = e.currentTarget.value.replace(/[\r\n]+/g, ' ');
         setTaskTitleDraft(val);
         stageTaskTitleJournal(val);
         taskTitleAutosave.onCompositionEnd(val);
@@ -1555,7 +1563,7 @@ export function TaskDetail(props: TaskDetailProps) {
       }}
       onBlur={e => {
         if (!taskTitleEditingRef.current) return;
-        const val = e.currentTarget.value;
+        const val = e.currentTarget.value.replace(/[\r\n]+/g, ' ');
         const flushed = taskTitleAutosave.onBlur(val);
         if (!taskTitleAutosave.isComposing()) {
           taskTitleEditingRef.current = false;

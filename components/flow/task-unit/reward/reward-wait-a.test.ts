@@ -101,8 +101,8 @@ test('next14c A: 503·오프라인 대기 중 보상 미반영 + 줄에 체크·
         hour: 14,
       }),
     );
-    assert.match(barOffline, /data-reward-count="0"/);
-    assert.match(barOffline, /data-reward-pending="1"/);
+    assert.equal(barOffline, '', '첫 완료가 확인되기 전에는 진행선을 그리지 않는다');
+
     assert.doesNotMatch(barOffline, /data-reward-trace-label/, '확정 0건이면 궤적 옆 문구 숨김');
 
     // TodayDoneFold: 체크 유지 + 취소 가능(disabled 아님) + '연결되면 저장돼요'

@@ -399,7 +399,7 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   };
   assert.ok(!phoneBlock('t-short').includes('data-v4-tt-folder'), 'Phone <45m block hides folder name');
   assert.ok(phoneBlock('t-45').includes('<span class="fld" data-v4-tt-folder="">벤처 투자</span>'), 'Phone 45m ordinary block shows folder name');
-  assert.ok(phoneBlock('t-45').includes('data-v4-tt-time'), 'next14c B: Phone 45m standalone keeps start time');
+  assert.ok(phoneBlock('t-45').includes('>50%</small>') && !phoneBlock('t-45').includes('>10:00'), '12/12: card body omits the start time shown on the axis');
   assert.ok(phoneBlock('blk|' + b45Second.id).includes('2/2') && phoneBlock('blk|' + b45Second.id).includes('50%') && phoneBlock('blk|' + b45Second.id).includes('벤처 투자'), 'Phone 60m 2nd block shows folder + 2/2 + 50% + time');
   assert.ok(phoneBlock('t-goal').includes('3/8잔') && phoneBlock('t-goal').includes('운동'), 'Phone 60m goal block shows 3/8잔 and folder');
   assert.ok(phoneBlock('blk|' + bOgToday.id).includes('벤처 투자') && phoneBlock('blk|' + bOgToday.id).includes('data-v4-tt-time'), 'next14c B: Phone 45m 하는 중 block shows folder + time');
@@ -462,7 +462,7 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   };
   assert.ok(!pcBlockInner('t-short').includes('data-v4-block-folder'), 'PC <45m block hides folder name');
   assert.ok(!pcBlock('t-short').includes('title='), 'r2: PC block uses custom tooltip, not native title');
-  assert.ok(pcBlockInner('t-45').includes('data-v4-block-folder=""') && pcBlockInner('t-45').includes('벤처 투자') && pcBlockInner('t-45').includes('10:00') && !pcBlockInner('t-45').includes('10:00–10:45'), 'next14c B r2: PC 45m standalone keeps folder + start time only');
+  assert.ok(pcBlockInner('t-45').includes('data-v4-block-folder=""') && pcBlockInner('t-45').includes('벤처 투자') && !pcBlockInner('t-45').includes('10:00') && !pcBlockInner('t-45').includes('10:00–10:45'), '12/12: card body omits the start time shown on the axis');
   assert.ok(pcBlockInner('blk|' + b45Second.id).includes('2/2') && pcBlockInner('blk|' + b45Second.id).includes('50%') && pcBlockInner('blk|' + b45Second.id).includes('벤처 투자'));
   assert.ok(pcBlockInner('blk|' + bOgToday.id).includes('벤처 투자'), 'PC 하는 중 45m time block shows folder');
   assert.ok(pcBlock('blk|' + bOrphanTom.id).includes('data-v4-block-faint="true"'), 'PC orphan block renders faint');
@@ -634,11 +634,11 @@ test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs f
     assert.ok(at >= 0, `missing phone block ${id}`);
     return mobHtml.slice(at, mobHtml.indexOf('</div>', at));
   };
-  assert.ok(mobBlock('r2-60').includes('>기획</span>') && !mobBlock('r2-60').includes('회사 › 기획</span>') && mobBlock('r2-60').includes('data-v4-tt-time="">09:00</small>'), 'Phone 60m shows the leaf folder and start time');
-  assert.ok(mobBlock('r2-45').includes('>기획</span>') && mobBlock('r2-45').includes('data-v4-tt-time="">11:00</small>'), 'Phone 45m shows the folder and start time at 100%');
-  assert.ok(!mobBlock('r2-30').includes('data-v4-tt-folder') && mobBlock('r2-30').includes('data-v4-tt-time="">12:00</small>'), 'Phone 30m shows the colour bar and start time');
+  assert.ok(mobBlock('r2-60').includes('>기획</span>') && !mobBlock('r2-60').includes('회사 › 기획</span>') && !mobBlock('r2-60').includes('data-v4-tt-time'), '12/12: card body omits the start time shown on the axis');
+  assert.ok(mobBlock('r2-45').includes('>기획</span>') && !mobBlock('r2-45').includes('data-v4-tt-time'), '12/12: card body omits the start time shown on the axis');
+  assert.ok(!mobBlock('r2-30').includes('data-v4-tt-folder') && !mobBlock('r2-30').includes('data-v4-tt-time'), '12/12: card body omits the start time shown on the axis');
   assert.ok(!mobBlock('r2-none').includes('data-v4-tt-folder') && !mobBlock('r2-none').includes('폴더 없음'), 'Phone no folder: left empty');
-  assert.ok(mobBlock('r2-ov-a').includes('>기획</span>') && mobBlock('r2-ov-a').includes('data-v4-tt-time="" data-v4-keep-time="true">15:00</small>'), 'next14c B r2: Phone 60m 2-lane overlap keeps visible start time only at 100%');
+  assert.ok(mobBlock('r2-ov-a').includes('>기획</span>') && !mobBlock('r2-ov-a').includes('data-v4-tt-time'), '12/12: card body omits the start time shown on the axis');
   assert.ok(!mobBlock('r2-tri-a').includes('data-v4-tt-folder') && !mobBlock('r2-tri-a').includes('data-v4-tt-time'), 'Phone 3-lane overlap: hides time and folder');
   assert.ok(mobBlock('r2-60').includes('09:00–10:00') && mobBlock('r2-45').includes('11:00–11:45') && mobBlock('r2-30').includes('12:00–12:30'), 'accessible names retain all three full intervals');
   // Phone block sheet: full nested path + '○○ 폴더 열기 ›', and empty when no folder
@@ -670,11 +670,11 @@ test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs f
     const raw = pcBlk(id);
     return raw.slice(raw.indexOf('>') + 1);
   };
-  assert.ok(pcBlkInner('r2-60').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && pcBlkInner('r2-60').includes('>09:00</span>') && !pcBlkInner('r2-60').includes('09:00–10:00'), 'PC 60m: leaf folder + start time only');
-  assert.ok(pcBlkInner('r2-45').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && pcBlkInner('r2-45').includes('>11:00</span>') && !pcBlkInner('r2-45').includes('11:00–11:45'), 'next14c B r2: PC 45m standalone keeps folder + start time only at 100%');
-  assert.ok(!pcBlkInner('r2-30').includes('data-v4-block-folder') && pcBlkInner('r2-30').includes('>12:00</span>') && !pcBlkInner('r2-30').includes('12:00–12:30'), 'PC 30m: colour bar only + start time only');
-  assert.ok(pcBlkInner('r2-ov-a').includes('data-v4-block-folder=""') && pcBlkInner('r2-ov-a').includes('>15:00</span>') && !pcBlkInner('r2-ov-a').includes('15:00–16:00'), 'next14c B r2: PC 60m 2-lane overlap keeps start time only at 100%');
-  assert.ok(!pcBlkInner('r2-tri-a').includes('data-v4-block-folder') && pcBlkInner('r2-tri-a').includes('>17:00</span>') && !pcBlkInner('r2-tri-a').includes('17:00–18:00'), 'next14c B r2: PC 60m 3-lane overlap hides folder and keeps start time only at 100%');
+  assert.ok(pcBlkInner('r2-60').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && !pcBlkInner('r2-60').includes('09:00') && !pcBlkInner('r2-60').includes('09:00–10:00'), '12/12: card body omits the start time shown on the axis');
+  assert.ok(pcBlkInner('r2-45').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && !pcBlkInner('r2-45').includes('11:00') && !pcBlkInner('r2-45').includes('11:00–11:45'), '12/12: card body omits the start time shown on the axis');
+  assert.ok(!pcBlkInner('r2-30').includes('data-v4-block-folder') && !pcBlkInner('r2-30').includes('12:00') && !pcBlkInner('r2-30').includes('12:00–12:30'), '12/12: card body omits the start time shown on the axis');
+  assert.ok(pcBlkInner('r2-ov-a').includes('data-v4-block-folder=""') && !pcBlkInner('r2-ov-a').includes('15:00') && !pcBlkInner('r2-ov-a').includes('15:00–16:00'), '12/12: card body omits the start time shown on the axis');
+  assert.ok(!pcBlkInner('r2-tri-a').includes('data-v4-block-folder') && !pcBlkInner('r2-tri-a').includes('17:00') && !pcBlkInner('r2-tri-a').includes('17:00–18:00'), '12/12: card body omits the start time shown on the axis');
   assert.ok(!pcBlk('r2-30').includes('title='), 'PC block removes native title attribute');
   assert.ok(pcBlk('r2-30').includes('aria-describedby="v4-block-tip-r2-30"'), 'focused/hovered PC block links custom tooltip via aria-describedby');
   assert.ok(pcHtml.includes('id="v4-block-tip-r2-30" role="tooltip" data-v4-block-tooltip="r2-30"') && pcHtml.includes('<span>회사 › 기획</span>'), 'PC custom tooltip shows full nested path');
@@ -1120,7 +1120,7 @@ test('next14c 2차 B: narrow timetable block priority (제목 > 회차 > 시작 
   assert.ok(pBlock(phone100, 'b-15').includes('data-v4-short-hit="true"') && !pBlock(phone100, 'b-15').includes('data-v4-tt-time'), 'Phone <30m expands hit area and hides time');
   assert.ok(pBlock(phone100, 'blk|' + bOvASecond.id).includes('data-v4-tt-part="">2/2</span>') && !pBlock(phone100, 'blk|' + bOvASecond.id).includes('data-v4-tt-time'), 'Phone 20m keeps 2/2 part while hiding time');
   assert.ok(pBlock(phone100, 'b-60').includes('data-v4-tt-part="">1/2</span>') && pBlock(phone100, 'b-60').includes('data-v4-after-tail'), 'Phone 60m standalone 100% keeps part + time + tail');
-  assert.ok(pBlock(phone150, 'b-60').includes('data-v4-tt-part="">1/2</span>') && pBlock(phone150, 'b-60').includes('data-v4-tt-time') && !pBlock(phone150, 'b-60').includes('data-v4-after-tail'), 'Phone 60m standalone 150% hides tail first');
+  assert.ok(pBlock(phone150, 'b-60').includes('data-v4-tt-part="">1/2</span>') && !pBlock(phone150, 'b-60').includes('data-v4-tt-time') && !pBlock(phone150, 'b-60').includes('data-v4-after-tail'), '12/12: card body omits the start time shown on the axis');
   assert.ok(pBlock(phone150, 'b-ova').includes('data-v4-tt-part="">1/2</span>') && !pBlock(phone150, 'b-ova').includes('data-v4-tt-time'), 'Phone 60m 2-lane 150% drops time, keeps 1/2');
 
   // Rendered PC 100% vs 150%
@@ -1141,11 +1141,11 @@ test('next14c 2차 B: narrow timetable block priority (제목 > 회차 > 시작 
     const raw = cBlock(html, id);
     return raw.slice(raw.indexOf('>') + 1);
   };
-  assert.ok(cBlock(pc100, 'b-15').includes('data-v4-short-hit="true"') && cBlockInner(pc100, 'b-15').includes('>10:00</span>') && !cBlockInner(pc100, 'b-15').includes('10:00–10:15'), 'PC 15m 100% expands hit & keeps inline start time only');
+  assert.ok(cBlock(pc100, 'b-15').includes('data-v4-short-hit="true"') && !cBlockInner(pc100, 'b-15').includes('10:00') && !cBlockInner(pc100, 'b-15').includes('10:00–10:15'), '12/12: card body omits the start time shown on the axis');
   assert.ok(!cBlockInner(pc150, 'b-15').includes('10:00'), 'PC 15m 150% hides time');
   assert.ok(cBlock(pc100, 'b-ova').includes('data-v4-block-lanes="2"') && !cBlock(pc100, 'b-ova').includes('data-v4-large-text="true"') && cBlockInner(pc100, 'b-ova').includes('data-v4-after-tail'), 'PC 60m 2-lane 100% keeps tail and does not set large-text padding');
   assert.ok(cBlock(pc150, 'b-ova').includes('data-v4-block-lanes="2"') && cBlock(pc150, 'b-ova').includes('data-v4-large-text="true"'), 'PC 60m 2-lane 150% enables 4px vertical padding');
-  assert.ok(cBlockInner(pc150, 'b-ova').includes('data-v4-block-part="">1/2</span>') && cBlockInner(pc150, 'b-ova').includes('>12:00</span>') && !cBlockInner(pc150, 'b-ova').includes('12:00–13:00') && !cBlockInner(pc150, 'b-ova').includes('data-v4-after-tail'), 'PC 60m 2-lane 150% hides tail, keeps 1/2 + start time only');
+  assert.ok(cBlockInner(pc150, 'b-ova').includes('data-v4-block-part="">1/2</span>') && !cBlockInner(pc150, 'b-ova').includes('12:00') && !cBlockInner(pc150, 'b-ova').includes('12:00–13:00') && !cBlockInner(pc150, 'b-ova').includes('data-v4-after-tail'), '12/12: card body omits the start time shown on the axis');
 
   // r2 #6B: Phone 150% 3-overlap title uses 1-line ellipsis (no tClamp 2-line wrap)
   const triTasks = [

@@ -224,7 +224,7 @@ test("완료 기준 (나-2): 시간표 칸은 하위 이름 + 작은 '↳ 위 �
     today: TODAY, day: TODAY, nowMinutes: 600, setDay: () => {}, showLine: () => {},
   }));
   assert.match(mobile, /data-v4-tt-time=""[^>]*>↳ 이사 준비<\/small>/);
-  assert.match(mobile, /data-v4-tt-time=""[^>]*>10:00<\/small>/);
+  assert.doesNotMatch(mobile, /data-v4-tt-time=""[^>]*>10:00<\/small>/);
   assert.match(mobile, /aria-label="관리실에 전화하기 · ↳ 이사 준비 14:00–15:00/);
   assert.match(mobile, /aria-label="시간 있는 일 10:00–11:00/);
   const pc = readFileSync(join(__dirname, 'PcTimePanel.tsx'), 'utf8');

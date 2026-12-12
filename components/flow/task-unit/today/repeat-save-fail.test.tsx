@@ -104,12 +104,12 @@ for (const fault of ['400', '503'] as const) {
       const render = harness();
       const props = { kind: 'repeat' as const, store, repeatId: repeat.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {} };
       const word = (tree: React.ReactNode) => find(tree, el => 'data-v4-repeat-save-state' in el.props)[0]?.props.children;
-      const titleOf = (tree: React.ReactNode) => find(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0].props.value;
+      const titleOf = (tree: React.ReactNode) => find(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0].props.value;
       let tree = render(TaskDetail, props);
       assert.equal(word(tree), '저장됨');
 
       down = true;
-      (find(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0].props.onCompositionEnd as (e: unknown) => void)(
+      (find(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0].props.onCompositionEnd as (e: unknown) => void)(
         { currentTarget: { value: '물 두 잔 마시기' } });
       await tick();
       await store.flush();
@@ -195,7 +195,7 @@ for (const fault of ['400', '503'] as const) {
       const repeat = store.getRepeats()[0];
       const props = { kind: 'repeat' as const, store, repeatId: repeat.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {} };
       const word = (tree: React.ReactNode) => find(tree, el => 'data-v4-repeat-save-state' in el.props)[0]?.props.children;
-      const title = (tree: React.ReactNode) => find(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const title = (tree: React.ReactNode) => find(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
 
       // 1. The band: the first change does not reach the server.
       const screen = harness();

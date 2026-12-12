@@ -212,7 +212,7 @@ test('저장 못 함: a refused save shows a band with 다시 보내기; a refus
     assert.equal(word(tree), '저장됨');
     assert.equal(find(tree, el => 'data-v4-repeat-save-fail' in el.props).length, 0);
     // A blank title is not saved, and the screen says so.
-    (find(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0].props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '  ' } });
+    (find(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0].props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '  ' } });
     await tick();
     tree = render(TaskDetail, props(store, repeat));
     const why = find(tree, el => 'data-v4-repeat-save-fail' in el.props)[0];
@@ -233,7 +233,7 @@ test('두 기기: another device changed the repeat first — nothing is written
     assert.equal(store.committed.length, 0, 'no split over the other device');
     assert.equal(snacks.at(-1)?.text, REPEAT_CHANGED_ELSEWHERE);
     tree = render(TaskDetail, props(store, repeat));
-    assert.equal(find(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0].props.value, '다른 기기 제목');
+    assert.equal(find(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0].props.value, '다른 기기 제목');
     assert.equal(find(tree, el => el.props.role === 'switch' && el.props['aria-label'] === '모든 차례 알림')[0].props['aria-checked'], false);
     // The next change starts from the other device's version.
     (find(tree, el => el.props.role === 'switch' && el.props['aria-label'] === '모든 차례 알림')[0].props.onClick as () => void)();

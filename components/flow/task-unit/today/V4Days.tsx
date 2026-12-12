@@ -402,6 +402,10 @@ export function V4Days({
     || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty
     || frozen.current.expandedBucketGroupMap !== expandedBucketGroupMap) frozen.current = layoutNow;
   const L = frozen.current;
+  // Keep real later days, periods and explicit calendar selections reachable.
+  // A fresh list needs only one invitation to write, on today.
+  const onlyStart = L.emptyWrite && !ongoing?.count && !memoDays.has(L.today) && !subDays?.has(blockKey('day', L.today))
+    && !writing && !live && !tempKey && !foldOpen && !L.fold && !L.expandedEmpty.size;
   const rows = L.rows;
   const tomorrowOf = addDays(L.today, 1);
 
@@ -1098,7 +1102,7 @@ export function V4Days({
     const lThisWeek = periodStart('week', L.today);
     const lWeekKey = blockKey('week', lThisWeek);
     if (!fold) {
-      if (!L.foldKeys.includes(lWeekKey)) return null;
+      if (onlyStart || !L.foldKeys.includes(lWeekKey)) return null;
       const range = periodRangeLabel('week', lThisWeek);
       // today v5 (빈 계정, 평가 L3): the period write rows wait behind one quiet line, so the first task goes on today.
       // 머리 3단계 v2: these are level-3 rows (one line, no box), as the folded period row is.
@@ -1253,12 +1257,12 @@ export function V4Days({
   // 머리 3단계 v2: '다가오는 일' heads the rows after today when any of them shows.
   const hasUpcoming = displayRows.some(r => (r.kind === 'day' && r.date > L.today) || r.kind === 'period' || r.kind === 'whead'
     || (r.kind === 'bucket' && (r.monthHasContent || r.days.length > 0 || r.weeks.length > 0))
-    || (r.kind === 'empty' && L.emptyWrite && (!phone || r.dates.length === 1 || r.dates.includes(lNextWeek))));
+    || (r.kind === 'empty' && !onlyStart && L.emptyWrite && (!phone || r.dates.length === 1 || r.dates.includes(lNextWeek))));
 
   return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{displayRows.map(row => {
     if (row.kind === 'empty') {
       // 머리 3단계 v2 r1 (12/5): empty days (and the '다음 주 안에' write row before them) show on an empty list only.
-      if (!L.emptyWrite) return null;
+      if (onlyStart || !L.emptyWrite) return null;
       if (!phone) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
@@ -1422,7 +1426,7 @@ export function V4Days({
     if (phone && isToday) {
       return <Fragment key={row.key}>
         {renderDay(date, false)}
-        {!writingTodayInline && <button type="button" className={v4.todaySpacer + ' ' + v4.navRow} data-v4-row="today-spacer" data-v4-today-spacer=""
+        {!onlyStart && !writingTodayInline && <button type="button" className={v4.todaySpacer + ' ' + v4.navRow} data-v4-row="today-spacer" data-v4-today-spacer=""
           data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer" data-v4-nav-target={todayKey}
           data-v4-nav-section={todayEmpty ? 'true' : undefined}
           aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}
@@ -1434,7 +1438,7 @@ export function V4Days({
         {tomorrowRow()}
       </Fragment>;
     }
-    return <Fragment key={row.key}>{nextWeekPrefix}{renderDay(date, false)}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
+    return <Fragment key={row.key}>{nextWeekPrefix}{renderDay(date, false)}{isToday && !onlyStart && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
       data-v4-row="today-write-spacer" data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer"
       data-v4-nav-target={todayKey} data-v4-nav-section={todayEmpty ? 'true' : undefined}
       aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}

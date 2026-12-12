@@ -947,7 +947,7 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
 
     try {
       const tree = renderStateful(TaskDetail, { store, id: tid, today: TODAY, backLabel: '오늘' }, true);
-      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const titleInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
       assert.ok(titleInput, 'normal detail renders title input');
 
       // Focus -> compositionStart -> mid-composition change -> pagehide must NOT save mid-composition
@@ -1140,7 +1140,7 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
         backLabel: '오늘',
         close: () => {},
       }, true);
-      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const titleInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
       const memoInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
       assert.ok(titleInput && memoInput, 'repeat detail renders title and memo inputs');
 
@@ -1376,7 +1376,7 @@ test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제�
 
     // (1) Normal title: compositionend -> immediate synchronous pagehide (even if IDB aborts during unload)
     const normalMounted = mountStateful(TaskDetail, { store: store1, id: tid, today: TODAY, backLabel: '오늘' });
-    const normalInput = findElements(normalMounted.tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    const normalInput = findElements(normalMounted.tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
     assert.ok(normalInput);
 
     (normalInput.props.onFocus as () => void)();
@@ -1398,7 +1398,7 @@ test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제�
     const repeatMounted = mountStateful(TaskDetail, {
       kind: 'repeat', store: store1, repeatId: origRepeat.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {},
     });
-    const repeatInput = findElements(repeatMounted.tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    const repeatInput = findElements(repeatMounted.tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
     assert.ok(repeatInput);
 
     (repeatInput.props.onCompositionStart as () => void)();
@@ -1586,7 +1586,7 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
       .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
 
     // 1. Title autosave (base = orig.seq)
-    const titleInput = findElements(treeA, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    const titleInput = findElements(treeA, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
     (titleInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '연속 분할 1-제목' } });
     await new Promise(r => setTimeout(r, 20));
     await storeA.flush();
@@ -1688,7 +1688,7 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     assert.ok(allBases.every(b => b > 0), 'never sends base=0 for an existing series');
 
     // 6. Stale Context B (still holding orig.seq, not yet pulled) tries to save -> server rejects with 'exists', A's series stays intact
-    const titleB = findElements(treeB, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    const titleB = findElements(treeB, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
     (titleB.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '오래된 기기 B 제목' } });
     await new Promise(r => setTimeout(r, 20));
     await storeB.flush();
@@ -1805,7 +1805,7 @@ test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열�
 
       // Re-render the STILL-OPEN detail with the original props -> must NOT lock!
       tree = render(TaskDetail, props, false);
-      const titleAfter = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const titleAfter = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
       const saveAfter = findElements(tree, el => 'data-v4-repeat-save-state' in el.props)[0];
       const noteAfter = findElements(tree, el => el.type === 'p' && 'data-v4-repeat-detail-note' in el.props)[0];
       assert.ok(titleAfter && !titleAfter.props.disabled, 'title input stays enabled after start-date shift');
@@ -1901,7 +1901,7 @@ test('10. r5 P2 no-op compositionend 뒤 실제 편집 + 즉시 pagehide 시 실
         kind: 'repeat' as const, store, repeatId: orig.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {},
       };
       const tree = render(TaskDetail, props, true);
-      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const titleInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
       assert.ok(titleInput);
 
       // 1. No-op compositionend (same title)
@@ -1913,7 +1913,7 @@ test('10. r5 P2 no-op compositionend 뒤 실제 편집 + 즉시 pagehide 시 실
 
       // 2. Real edit + immediate pagehide (same tick, before microtask)
       const tree2 = render(TaskDetail, props, false);
-      const titleInput2 = findElements(tree2, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const titleInput2 = findElements(tree2, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
       (titleInput2.props.onCompositionStart as () => void)();
       (titleInput2.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '다시 조합한 실제 변경' } });
       flushRegisteredDetailFields();
@@ -2046,7 +2046,7 @@ test('11. r5 P2 delayed first split response + pagehide second edit: 절대 base
       kind: 'repeat' as const, store, repeatId: orig.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {},
     };
     const tree1 = render(TaskDetail, props, true);
-    const titleInput = findElements(tree1, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    const titleInput = findElements(tree1, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
 
     // 1. Delay HTTP response of first split (title edit)
     delayFirstSplit = true;

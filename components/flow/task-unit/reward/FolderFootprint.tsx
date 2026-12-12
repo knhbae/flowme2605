@@ -24,6 +24,7 @@ export function FolderFootprintBox({
     [folder.id, tasks, repeats, occurrences, today],
   );
 
+  if (!summary.totalDays) return null;
   return (
     <section
       className={rw.scope + ' ' + rw.fpBox}

@@ -286,6 +286,7 @@ export function TodayTraceBar({
     [openTask, store, repeats],
   );
 
+  if (!trace.count && !open) return null;
   const dotCount = Math.max(0, Math.min(trace.count, MAX_DOTS));
   const fillPct = dotCount * DOT_STEP_PCT;
   const ariaLabel = trace.count > 0 ? `오늘의 궤적 · 오늘 ${trace.count}개 끝냈어요` : '오늘의 궤적 · 오늘 끝낸 것';

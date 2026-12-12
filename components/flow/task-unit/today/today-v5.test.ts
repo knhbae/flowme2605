@@ -137,12 +137,12 @@ test("a later day's head opens that day's screen (›) instead of a write line; 
   assert.doesNotMatch(wide.html, /dayGo/, 'tablet/PC heads still write');
 });
 
-test('the empty account: 오늘 할 일을 써 보세요 on today, and the period rows wait behind one quiet line', () => {
+test('the empty account starts with a single write row', () => {
   const { html } = days([]);
   assert.match(html, /오늘 할 일을 써 보세요/);
   assert.doesNotMatch(html, /빈 곳을 눌러 할 일을 시작해요/);
-  assert.match(html, /data-v4-empty-periods=""[^]*?이번 주 안에 · 다음 주 안에/);
-  assert.ok(html.indexOf('오늘 할 일을 써 보세요') < html.indexOf('data-v4-empty-periods'), 'today first');
+  assert.doesNotMatch(html, /data-v4-empty-periods|data-v4-week-write|data-v4-today-spacer/);
+  assert.equal(html.split('data-wa-start').length - 1, 1);
   const src = fs.readFileSync(path.join(__dirname, 'V4Days.tsx'), 'utf8');
   assert.match(src, /<StartLine onOpen=\{button => phone \? write\(key, button\) : openHead\(key, button\)\} \/>/, 'the phone start line writes on today at once');
 });
@@ -158,7 +158,7 @@ test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head w
   assert.match(src, /data-v4-day-screen=\{dayScreen\}/);
   assert.match(src, /\[data-v4-day-screen\] \[data-tu-place\]\[data-tu-parent-id=""\]\[data-tu-folder-id=""\] textarea\[data-tu-blank="true"\]/, '+ on a day screen writes on that day');
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
-  assert.match(css, /\.root:has\(textarea:focus, input:focus\) \.fab5 \{ display: none; \}/, '+ steps aside while the keyboard is up');
+  assert.match(css, /\.root:has\(textarea:focus, input:focus:not\(\[data-plus-entry\] input\)\) \.fab5 \{ display: none; \}/, '+ steps aside while the keyboard is up');
 });
 
 test('ux-eval 12/9 A-T2: with the phone + shown, the list and a day screen leave room under the last row (+ 72px up, 56px tall, 16px air)', () => {
@@ -170,9 +170,9 @@ test('ux-eval 12/9 A-T2: with the phone + shown, the list and a day screen leave
   assert.ok(Number(room![1]) >= Number(fab![1]) + Number(fab![2]) + 16, 'the last row clears the + even when the list runs to the screen bottom');
   // QA 12/9 FIX 1: a finish bar lifts the + to --v4-fab-bar-top; the room follows it (56px + 16px over the lifted +).
   assert.ok(Number(room![2]) >= Number(fab![2]) + 16, 'the last row clears the lifted + over a finish bar');
-  const plain = '.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(88px, calc(var(--v4-list-room, 0px) + 16px)); }';
+  const plain = '.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(120px, calc(var(--v4-list-room, 0px) + 16px)); }';
   assert.ok(css.includes(plain), 'without the +, the list still clears a bottom bar');
-  assert.ok(css.includes('.dayScreen { padding-bottom: max(96px, calc(var(--v4-list-room, 0px) + 16px)); }'));
+  assert.ok(css.includes('.dayScreen { padding-bottom: max(120px, calc(var(--v4-list-room, 0px) + 16px)); }'));
   assert.ok(css.indexOf(room![0]) > css.indexOf(plain), 'it wins over the plain rule');
 });
 

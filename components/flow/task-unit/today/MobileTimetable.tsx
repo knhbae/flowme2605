@@ -978,7 +978,6 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             minutes, lanes: item.lanes, device: 'phone', hasPart: Boolean(frac), hasTail: true, largeText,
           });
           const showPart = priority.showPart && Boolean(frac);
-          const showTime = priority.showTime;
           const faint = item.kind === 'task' && !!item.faint;
           const canResize = item.kind === 'task' && item.slotKind === 'block' && !!item.block && !store.readOnly && !item.done
             && (blockDurationMinutes(item.durationInfo) >= 45 || !!activeResize);
@@ -996,15 +995,14 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           // 오늘 화면 정리 2 — D3 (mockup today2-v3 s3tt): a subtask block reads '하위 · 위 할 일' under its name (its place
           // on the grid gives the time); a period task's block ends with '이번 주 안에'.
           const subLabel = item.kind === 'task' ? item.subLabel : undefined;
-          const timeText = subLabel ?? hm(lifted ? lifted.at : item.startMin);
           const timeMeta = [
-            timeText,
+            subLabel,
             item.kind === 'task' ? item.progressLabel : null,
             isOngoing(item) ? '하는 중' : null,
             item.kind === 'task' ? item.periodLabel : null,
           ].filter(Boolean).join(' · ');
-          // next14c r2 #6: phone 150% 3-overlap title keeps 1-line ellipsis (no 2-line clamp).
-          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder && !(largeText && item.lanes >= 3);
+          const showTime = priority.showTime && !!timeMeta;
+          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !(largeText && item.lanes >= 3);
           const titleEl = <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>
             {item.kind === 'task' && priority.showTail && <AfterGridTail store={store} task={item.task} minutes={minutes} place="mark" />}
             {item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>;

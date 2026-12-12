@@ -54,7 +54,7 @@ test('시간 표시와 검색 결과 간격, 설정과 상세의 누르는 영�
   assert.match(css('../daily/Daily.module.css'), /input\[type=search\] \+ \[role=status\] \{margin:12px/);
   assert.match(rule(css('../reward/Reward.module.css'), '.baseBtn'), /min-height: 44px/);
   assert.match(rule(css('after/After.module.css'), '.cut'), /min-width: 44px; min-height: 44px/);
-  assert.match(rule(css('TuTodayV4.module.css'), '.dtitleInput:not(:focus)'), /text-overflow: ellipsis/);
+  assert.match(rule(css('TuTodayV4.module.css'), '.dtitleInput'), /overflow-wrap: anywhere/);
 });
 
 test('받은 링크, 알림, 내보내기, 폴더와 기록의 누르는 영역은 44px 이상이다', () => {

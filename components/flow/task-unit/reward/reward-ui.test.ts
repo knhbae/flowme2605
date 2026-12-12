@@ -134,8 +134,8 @@ test('TodayTraceBar SSR: 확정 0건 문구 숨김·확정 N건 "오늘 N개 끝
       baseline: 3,
     }),
   );
-  assert.match(emptyHtml, /data-reward-trace="empty"/);
-  assert.match(emptyHtml, /data-reward-count="0"/);
+  assert.equal(emptyHtml, '', '첫 완료 전에는 진행선을 그리지 않는다');
+
   assert.doesNotMatch(emptyHtml, /data-reward-trace-label/, '확정 0건이면 궤적 옆 문구 숨김');
   assert.doesNotMatch(emptyHtml, /0 \/ 3/, '보상 진행률 분수 표기 금지');
 

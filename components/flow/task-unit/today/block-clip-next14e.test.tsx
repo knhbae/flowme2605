@@ -53,12 +53,12 @@ const tasks = [
   mkTask('t-60', '주간 장보기와 준비할 물건 세 가지 확인', { do_time: '10:00', folder_id: 'f-home', percent: 40, own_values: { duration: '1시간', after: 't-prev' } }),
 ];
 
-test('15 minutes at 100%: one line lower than its line, so the time is in the one-line row the size rule hides', () => {
+test('15 minutes at 100%: one line without a repeated start time', () => {
   const b15 = blockOf(panel(tasks, false), 't-15');
   // 14px block, 2px padding top and bottom: a 10px content box under a 16.25px line (13px × 1.25).
   assert.equal(heightOf(b15), 14);
   assert.ok(heightOf(b15) - 4 <= 16, 'matches @container (max-height: 16px)');
-  assert.match(b15, /<span data-v4-fit=""><span><span>아주 긴 제목도 시각보다 자리를 내주는 15분 예약<\/span><\/span><span data-v4-time-first="">09:00/);
+  assert.match(b15, /<span data-v4-fit=""><span><span>아주 긴 제목도 시각보다 자리를 내주는 15분 예약<\/span><\/span><\/span>/);
   assert.ok(css.includes('@container (max-height: 16px) {\n  .blockRow > .blockMeta {\n    display: none;\n  }\n}'));
   // A 30-minute block (28px, 24px content) keeps its time: one 16.25px line fits whole.
   assert.ok(28 - 4 > 16);
@@ -72,7 +72,7 @@ test('an hour linked to an earlier task: at 150% the 앞 일 연결 line (a dire
   const rowAt = big.indexOf('<span data-v4-fit=""');
   assert.ok(tailAt > 0 && tailAt < rowAt, 'the link has its own line between the title and the time line');
   assert.ok(!big.slice(rowAt).includes('data-v4-after-tail'), 'not inside the time line');
-  assert.ok(big.slice(rowAt).includes('10:00'));
+  assert.ok(!big.slice(rowAt).includes('10:00') && big.slice(rowAt).includes('40%'));
   assert.ok(css.includes('@container (max-height: 63px) {\n  .block[data-v4-large-text="true"] > [data-v4-after-tail] {\n    display: none;\n  }\n}'));
   // Line boxes (font × 1.25, the link 15px) against the content box (58 − 4 padding − 2 dark border = 52):
   const line = (px: number) => px * 1.25;

@@ -256,7 +256,7 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
   // then '+' chips (기록 종류 · 장소 · 비용 · 준비물 · 링크 · 사진·파일) and 반복 그만두기 · 반복 지우기 under a line.
   const fieldOrderEnabled = [
     'data-v4-occ-check=""',
-    'value="운동 30분"',
+    '>운동 30분</textarea>',
     'data-v4-occ-scope="">이번 회차',
     '>날짜·시간<',
     '11월 26일 19:00',
@@ -301,7 +301,7 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
   }));
   const fieldOrderDisabled = [
     'data-v4-occ-check=""',
-    'value="운동 30분"',
+    '>운동 30분</textarea>',
     'data-v4-occ-scope="">이번 회차',
     '>날짜·시간<',
     '11월 26일 19:00',

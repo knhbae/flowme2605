@@ -54,6 +54,7 @@ const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => {
     className: options.v4?.sectionClass,
     store,
   } as Record<string, unknown>,
+    options.before,
     options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
     roots.map(t => React.createElement('div', { key: t }, t)),
     options.showBlank ? React.createElement('textarea', { 'data-tu-blank': 'true' }) : null,
@@ -419,7 +420,7 @@ test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달�
   const withToday = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
   assert.ok(!withToday.includes('data-v4-empty=') && !withToday.includes('· 내일</b>'), 'no empty day rows beside tasks');
   const emptyHtml = renderV4([]);
-  assert.ok(emptyHtml.includes('<b>26일 (목) · 내일</b>'), 'tomorrow never folds');
+  assert.ok(!emptyHtml.includes('data-v4-empty=') && emptyHtml.includes('data-wa-start'), 'only the write row in an empty list');
   assert.ok(!emptyHtml.includes('27~30일 · 비어 있음'), 'Nov 27-30: the folded run is not shown (12/5)');
   assert.ok(!emptyHtml.includes('비어 있음'), 'Dec 1-2: not shown either');
   const expandedEmptyHtml = renderV4([], {
@@ -573,7 +574,7 @@ test('상단 고정 영역 높이·너비 불변: 바로가기 표시/숨김 및
 
   // TuToday fixed header never compacts or toggles .r2 while scrolling on phone (!wide).
   const tuToday = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
-  assert.ok(tuToday.includes('if(preview && wide)setCompact('), 'phone scroll must not compact header');
+  assert.ok(/if\(preview && wide[^)]*querySelector\('\[data-plus-dragging\]'\)\)setCompact\(/.test(tuToday), 'phone scroll must not compact header');
   assert.ok(tuToday.includes("const compactTop=preview && wide && compact && tab==='today';"), 'compactTop is wide-only');
   assert.ok(tuToday.includes("data-v4-top={compactTop?'compact':'full'}"), 'phone header stays full height');
 });
@@ -638,10 +639,10 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   // Empty days are not B-folded on wide. PC 오늘 맞춤 (11/27): like the phone, no "+ 쓰기" text (the whole row writes)
   // and no [날짜 고르기] on month buckets (an empty month's row opens the calendar with '그달 안에 쓰기').
   assert.ok(!wideHtml.includes('+ 쓰기'));
-  // 머리 3단계 v2 r1: beside tasks no empty day row shows on wide either; an empty list keeps one row per empty day.
+  // An empty list now leaves only today's write row.
   assert.ok(!wideHtml.includes('data-v4-empty='), 'no empty day rows beside tasks');
   const wideEmpty = renderV4([], { today: '2026-11-26', start: '2026-11-26', phone: false });
-  assert.ok(wideEmpty.includes('data-v4-empty="2026-11-28"') && wideEmpty.includes('data-v4-empty="2026-11-29"'), 'each empty day is its own row');
+  assert.ok(!wideEmpty.includes('data-v4-empty=') && wideEmpty.includes('data-wa-start'));
   assert.ok(!wideHtml.includes('28~29일 · 비어 있음') && !wideEmpty.includes('28~29일 · 비어 있음'));
   assert.ok(!wideHtml.includes('날짜 고르기') && !wideHtml.includes('data-v4-bucket-pick'));
   // 오늘 화면 정리 3 (12/5): an empty month row is not shown on PC either.

@@ -402,7 +402,7 @@ test('P1 & P2 & P3: imported Flow block opens normal duration/goal popover (tap 
   assert.ok(css.includes('-webkit-line-clamp: 2;'));
   assert.ok(css.includes('.pop .popNote'));
   assert.ok(html.includes('긴 회의 제목이 두 줄로 자연스럽게 내려갑니다'));
-  assert.ok(html.includes('은행 들르기') && html.includes('· 길이 미정'));
+  assert.ok(html.includes('은행 들르기') && html.includes('>길이 미정'));
 });
 
 test('B. [직접…] custom duration stepper + text input, recent-use chip order, 8px hover resize handle, Flow/repeat non-resizable, goal display unchanged', () => {
@@ -742,10 +742,9 @@ test('v5 r2 + T3 blocks: folder bar · title · folder (>=45m) · time · hover 
   assert.ok(!blockOf(day, 't-short').includes('title='), 'PC block does not use native browser title');
   const tipHtml = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false }, initialHoverTipKey: 't-short' }));
   assert.ok(tipHtml.includes('role="tooltip"') && tipHtml.includes('data-v4-block-tooltip="t-short"') && tipHtml.includes('벤처 투자'), 'PC custom tooltip shows full folder info');
-  // (CSS classes are stubbed empty here: the row is title · start time in one span, the tall block a title then a sub row with folder + start time; next14c r2 #6B.
-  // next14d 6: both lines are fitted (data-v4-fit); a block on its own keeps its start time whole.)
-  assert.match(blockOf(day, 't-short'), /><span data-v4-fit=""><span><span>추가 작업 확인하기<\/span><\/span><span data-v4-time-first="">09:00<\/span><\/span>/);
-  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span data-v4-fit=""><span data-v4-block-folder="">벤처 투자<\/span><span>13:00<\/span><\/span>/);
+  // The axis supplies the start time. A tall card keeps its folder.
+  assert.match(blockOf(day, 't-short'), /><span data-v4-fit=""><span><span>추가 작업 확인하기<\/span><\/span><\/span>/);
+  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span data-v4-fit=""><span data-v4-block-folder="">벤처 투자<\/span><\/span>/);
   assert.ok(/style="[^"]*--fc:var\(--fc-slate, #5f6470\)"[^>]*data-v4-time-block="t-gone"/.test(day), 'a deleted folder: the grey bar');
   assert.ok(!/style="[^"]*--fc:var\(--fc-slate[^"]*"[^>]*data-v4-time-block="t-short"/.test(day), 'a folder: its colour');
   const done = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, tasks: [...tasks, mkTask('t-done', '끝낸 회의', { do_time: '16:00', status: 'done', own_values: { duration: '1시간' } })],

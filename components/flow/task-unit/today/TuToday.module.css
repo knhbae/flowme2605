@@ -42,6 +42,12 @@
 .statusText { display: none; }
 @media (min-width: 700px) { .statusText { display: inline; } }
 .gate { max-width: 38rem; margin: 3rem auto; padding-inline: 1rem; }
+.skeleton { display: grid; gap: 24px; margin: 24px 0; color: var(--flowme-border, #d9ddd6); }
+.skeleton i { display: flex; align-items: center; gap: 12px; }
+.skeleton i::before { content: ''; width: 20px; height: 20px; border: 2px solid; border-radius: 50%; }
+.skeleton i::after { content: ''; height: 14px; width: 62%; border-radius: 6px; background: currentColor; }
+.skeleton i:nth-child(2)::after { width: 44%; }
+.skeleton i:nth-child(3)::after { width: 54%; }
 .gate h1 { margin-block-end: 8px; font-size: 1.25rem; font-weight: 600; }
 .gate a, .gate button { display: inline-block; padding: 8px 0; margin-inline-end: 14px; text-decoration: underline; }
 .workspace { --line: var(--flowme-border,#d9ddd6); --surface:var(--flowme-surface,#fff); --soft:var(--flowme-soft,#eef1e9); --accent:var(--flowme-action,#345341); display:grid; grid-template: minmax(0,1fr) auto / minmax(0,1fr); height:100dvh; width:100%; background:var(--flowme-bg,#fbfaf7); color:var(--flowme-text,#20241f); }

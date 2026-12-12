@@ -130,7 +130,7 @@ const blockOf = (html: string, id: string) => {
   return html.slice(at, html.indexOf('</button>', at));
 };
 
-test('blocks: the extras are separate pieces after a whole start time; 45 minutes puts 앞 일 연결 on the time line', () => {
+test('blocks: metadata remains separate after removing the repeated start time', () => {
   const tasks = [
     mkTask('t-prev', '냉장고 확인', { do_time: '08:00', own_values: { duration: '30분' } }),
     mkTask('t-u', '서류 정리', { do_time: '11:30', percent: 30 }),
@@ -138,18 +138,18 @@ test('blocks: the extras are separate pieces after a whole start time; 45 minute
     mkTask('t-60', '장보기 정리', { do_time: '13:00', folder_id: 'f-home', own_values: { duration: '1시간', after: 't-prev' } }),
   ];
   const pc = panel(tasks, false);
-  // A 30-minute block with no length: one line, the time first and whole, then 길이 미정 (goes first) and 30%.
-  assert.match(blockOf(pc, 't-u'), /<span data-v4-fit=""><span><span>서류 정리<\/span><\/span><span data-v4-time-first="">11:30<span data-v4-fit-drop="3"> · 길이 미정<\/span><span data-v4-fit-drop=""> · 30%<\/span><\/span><\/span>/);
-  // 45 minutes: title, then one line 집 · 09:15 · ← 08:00 냉장고 확인 (no line of its own for the link).
+  // A 30-minute block with no length: one line with 길이 미정 (goes first) and 30%.
+  assert.match(blockOf(pc, 't-u'), /<span data-v4-fit=""><span><span>서류 정리<\/span><\/span><span data-v4-time-first=""><span data-v4-fit-drop="3">길이 미정<\/span><span data-v4-fit-drop=""> · 30%<\/span><\/span><\/span>/);
+  // 45 minutes: title, then one line 집 · ← 08:00 냉장고 확인 (no line of its own for the link).
   const b45 = blockOf(pc, 't-45');
   assert.equal(b45.split('data-v4-after-tail=').length - 1, 1);
-  assert.match(b45, /<span data-v4-fit="" data-v4-tail-row=""><span data-v4-block-folder="">집<\/span><span>09:15<\/span><span data-v4-after-tail="prev" data-v4-after-to="t-prev">← 08:00 냉장고 확인<\/span><\/span>/);
+  assert.match(b45, /<span data-v4-fit="" data-v4-tail-row=""><span data-v4-block-folder="">집<\/span><span data-v4-after-tail="prev" data-v4-after-to="t-prev">← 08:00 냉장고 확인<\/span><\/span>/);
   // An hour keeps the link on its own line between the title and the folder · time line.
   const b60 = blockOf(pc, 't-60');
   assert.ok(b60.indexOf('data-v4-after-tail="prev"') < b60.indexOf('data-v4-fit=""') && !b60.includes('data-v4-tail-row'));
-  // 150%: the 45-minute block is one line with its start time whole (the title gives way); the link is hidden.
+  // 150%: the 45-minute block keeps the title; the link is hidden.
   const big = blockOf(panel(tasks, true), 't-45');
-  assert.match(big, /<span data-v4-fit=""><span><span>이메일 답장<\/span><\/span><span data-v4-time-first="">09:15<\/span><\/span>/);
+  assert.match(big, /<span data-v4-fit=""><span><span>이메일 답장<\/span><\/span><\/span>/);
   assert.ok(!big.includes('data-v4-after-tail'));
 });
 

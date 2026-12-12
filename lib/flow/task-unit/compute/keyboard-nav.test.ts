@@ -384,14 +384,14 @@ test('A7. non-preview path is completely unchanged (no nav stops, no hints, no p
   assert.ok(!html.includes('Enter로 펼치기'));
 });
 
-test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops even with zero tasks (wide & phone)', () => {
+test('빈 목록은 오늘 쓰기로 시작하고 기간을 펼치면 주간 키보드 입력도 지원한다', () => {
   const emptyTasks: TuTask[] = [];
   const store = makeStore(emptyTasks);
   const blocks = buildTaskBlocks(emptyTasks, [], TODAY);
   const renderBlock = (block: Parameters<React.ComponentProps<typeof V4Days>['render']>[0], options: Parameters<React.ComponentProps<typeof V4Days>['render']>[1] = {}) =>
     // 머리 3단계 v2: today's period rows sit in today's block (beforeDone).
     React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), className: options.v4?.sectionClass, store } as Record<string, unknown>,
-      options.v4?.beforeDone ?? null);
+      options.before, options.v4?.beforeDone ?? null);
 
   // Pure layout stop model includes both empty week stops on wide & phone
   for (const phone of [false, true]) {
@@ -418,7 +418,7 @@ test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops eve
     }));
     const closed = renderPeriods(false);
     const head = closed.match(/<button\b[^>]*data-v4-row="periods"[^>]*>/)?.[0];
-    assert.ok(head?.includes('data-v4-nav-stop="folded-period"') && head.includes('aria-expanded="false"'), `folded keyboard target (phone=${phone})`);
+    assert.ok(!head && closed.includes('data-wa-start'), 'only the start row before expanding');
     assert.ok(!closed.includes('data-v4-nav-target="week/2026-11-23"'), `this week opens on request (phone=${phone})`);
     // Expanding the quiet row exposes both week-scoped writes on an empty list.
     const html = renderPeriods(true);
@@ -495,7 +495,7 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   assert.match(css, /\[data-tu-line-board\]\[data-board-inline\][\s\S]*?position:\s*absolute/);
 
   // 1. Today spacer inline write (wide & phone): compare layout scrollHeight before vs during vs after
-  const renderList = (phone: boolean, inlineKey: string | null, listTasks = tasks) => {
+  const renderList = (phone: boolean, inlineKey: string | null, listTasks = tasks, initialFoldOpen = false) => {
     const s = makeStore(listTasks);
     const b = buildTaskBlocks(listTasks, [], TODAY);
     return renderToStaticMarkup(React.createElement(V4Days, {
@@ -503,7 +503,7 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
       blocks: b, render: makeRender(s), repeats: [], occurrences: [],
       paused: new Set<string>(), memoDays: new Set<string>(),
       remainingToday: listTasks.filter(t => t.do_date === TODAY).length,
-      dayOptions: () => ({}), phone, initialInlineWriteKey: inlineKey,
+      dayOptions: () => ({}), phone, initialInlineWriteKey: inlineKey, initialFoldOpen,
     }));
   };
 
@@ -537,9 +537,9 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   }
 
   // 2. Empty day (11/27) inline write: stays 44px with no .blockWrap+.blockWrap +11px shift while typing; wraps after save.
-  // 머리 3단계 v2 r1: empty day rows are an empty list's write rows, so this starts from an empty list (wide: one row per
+  // An expanded empty list still has one row per date (wide: one row per
   // empty day, 11/28 an empty 44px row too).
-  const emptyBefore = renderList(false, null, []);
+  const emptyBefore = renderList(false, null, [], true);
   const emptyDuring = renderList(false, 'day/2026-11-27', []);
   const savedTasks = [mkTask('t-long', '매우 긴 할 일 제목이라서 저장한 뒤에는 여러 줄로 자연스럽게 줄바꿈되어야 합니다', { do_date: '2026-11-27' })];
   const emptyDuringAutosave = renderList(false, 'day/2026-11-27', savedTasks);

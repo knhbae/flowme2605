@@ -1,4 +1,5 @@
 'use client';
+import { usePlusInsert } from './PlusInsert';
 import { useMorningArrival } from '../settings/morning-arrival';
 import type { PushCall } from '../settings/push-client';
 import type { AlarmHost } from '../settings/alarm-arrival';
@@ -609,7 +610,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const hit=readTopVisible(el,preview);
     if(hit.day)setViewDay(hit.day);
     if(preview && (hit.day || hit.bucket))setTopBucket(hit.bucket);
-    if(preview && wide)setCompact(was=>was?el.scrollTop>4:el.scrollTop>24);
+    if(preview && wide && !app.current?.querySelector('[data-plus-dragging]'))setCompact(was=>was?el.scrollTop>4:el.scrollTop>24);
     if(!preview && el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
     else if(el.scrollHeight-el.clientHeight-el.scrollTop<48)setRange(old=>extendWindow(old,'after'));
   }
@@ -690,6 +691,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
   const compactTop=preview && wide && compact && tab==='today';
   const ttOn=preview && !wide && tab==='today' && !past && phoneView==='grid';
+  const plus=usePlusInsert(store,today,preview && tab==='today' && !past && !ttOn && !fabHidden && !store.readOnly,writeNew);
   const dragToGrid=preview && !wide && tab==='today' && !past && !panel && !ttOn && !!actions.lifted;
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
@@ -740,7 +742,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). 메뉴 2차 (G17): it is the list's ⋯, 되돌리기 its first row. */}
             {tab==='folders' && !folderId && !noDate && !unfiled && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 목록 메뉴" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>⋯</button>}
-            {(tab!=='folders' || (wide && !noDate && !unfiled)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
+            {(tab!=='folders' || (wide && !noDate && !unfiled)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" {...plus.handlers} data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
               {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
             {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" onClick={()=>setTopMenu(true)}>보기</button>}</div>
@@ -803,7 +805,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {REWARD_V1 && preview && wide && (!panel || panel==='overdue') && !(v4Past && v4Past<today) && (
             <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail} wide/>
           )}
-          {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
+          {(tasks.length>0 || repeats.length>0 || dayMemos.length>0) && preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
@@ -874,9 +876,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {preview && <RepeatDetailHost store={store} today={today}/>}
     {preview && <BackGuard step={backStep}/>}
     {/* today v5 (phone): + is one round button at the bottom right (on a day's screen it writes on that day). */}
-    {preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
+    {preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab="" {...plus.handlers}
       aria-label={dayScreen?shortDayWithWeekday(dayScreen)+'에 할 일 쓰기':'할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>}
+    {plus.layers}
     {/* 폴더에서 할 일 추가 G① (12/8): on a folder's page the same + opens that folder's top write line. */}
     {preview && !wide && tab==='folders' && !!folderId && !noDate && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
       aria-label={(folders.find(f=>f.id===folderId)?.title??'폴더')+'에 할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>

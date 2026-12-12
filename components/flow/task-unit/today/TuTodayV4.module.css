@@ -457,8 +457,7 @@
 .duncheckBtn { flex: none; min-height: 44px; padding: 8px 12px; border-radius: 8px; background: var(--v4-bg); color: var(--v4-accd); font-size: .8125rem; font-weight: 700; white-space: nowrap; }
 .root .duncheck:disabled .duncheckBtn, .root .duncheckBtn:disabled { opacity: .45; cursor: default; }
 .dscope { flex: none; display: inline-flex; align-items: center; height: 1.375rem; padding: 0 8px; border-radius: 8px; background: var(--v4-accbg); color: var(--v4-accd); font-size: .75rem; font-weight: 700; white-space: nowrap; }
-.dtitleInput:not(:focus) { text-overflow: ellipsis; }
-.dtitleInput { flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--v4-ink); font: inherit; font-size: 1.125rem; font-weight: 700; }
+.dtitleInput { field-sizing: content; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; overflow: hidden; padding-block: 8px; line-height: 1.4; flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--v4-ink); font: inherit; font-size: 1.125rem; font-weight: 700; }
 .root .dtitleInput:focus,
 .root .dtitleInput:focus-visible { outline: none !important; outline-offset: 0 !important; background: var(--v4-tint); }
 .root[data-v4-kb-focus] .dtitleInput:focus-visible { box-shadow: inset 0 0 0 2px var(--v4-focus); }
@@ -577,7 +576,8 @@
 
 /* QA P2 (11/22): no floating + any more. Phone: the + is the tab bar's last slot; tablet and PC: "+ 할 일" in the top
    bar. The list keeps a small end margin plus the keyboard spacer (--v4-kb-space) while writing. */
-.root :global([data-tu-scroll="days"]), .root :global([data-detail] > section[data-tu-pane]), .pastView { padding-block-end: calc(24px + var(--v4-kb-space, 0px)); }
+.pastView { padding-block-end: calc(24px + var(--v4-kb-space, 0px)); }
+.root :global([data-detail] > section[data-tu-pane]) { padding-block-end: calc(144px + env(safe-area-inset-bottom) + var(--v4-kb-space, 0px)); }
 .dbody { padding-bottom: 24px; }
 .root .fpage { padding-bottom: 24px; }
 .root :global(nav[aria-label="탭"]) { align-items: center; padding-inline-end: 0; }
@@ -620,7 +620,7 @@
 .pastLines { padding: 0 8px 8px; }
 .pastNote { margin: 4px 16px 12px; font-size: 13px; color: var(--v4-ink2); }
 /* QA P3 (16f367ec): the temporary end hold that keeps the view still when a line leaves a day near the list end. */
-.root :global([data-tu-scroll="days"]) { padding-block-end: calc(24px + var(--v4-kb-space, 0px) + var(--v4-end-hold, 0px)); }
+.root :global([data-tu-scroll="days"]) { padding-block-end: calc(120px + var(--v4-kb-space, 0px) + var(--v4-end-hold, 0px)); }
 /* Repeats on v12 screens (QA repeat gap, 11/22): ⋯ 44x44, the folder page's rule header lined up, past-view rows. */
 .root :global([data-tu-repeat] button[data-tu-repeat-menu]) { min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); padding-block-end: 2px; }
 .root :global([data-tu-repeat-card] > h3) { padding-inline-start: 16px; }
@@ -666,7 +666,7 @@
   .root .fpageFull > .journeyModeBar > button { flex: none; white-space: nowrap; }
   .fpageScroll {
     flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
-    overscroll-behavior-y: contain; padding-block-end: calc(24px + var(--v4-kb-space, 0px));
+    overscroll-behavior-y: contain; padding-block-end: calc(120px + var(--v4-kb-space, 0px));
   }
 }
 
@@ -915,8 +915,8 @@
 .dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.125rem; line-height: 1.4; font-weight: 700; color: var(--v4-ink); }
 /* QA 12/9: a finish bar or notice docked at the bottom sets --v4-fab-bar-top (its top + 12px); the last row then
    clears the bar too (+16px), not only the tab bar. */
-.dayScreen { padding-bottom: max(96px, calc(var(--v4-list-room, 0px) + 16px)); }
-.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(88px, calc(var(--v4-list-room, 0px) + 16px)); }
+.dayScreen { padding-bottom: max(120px, calc(var(--v4-list-room, 0px) + 16px)); }
+.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: max(120px, calc(var(--v4-list-room, 0px) + 16px)); }
 /* ux-eval 12/9 (A-T2): with the phone + on the page, the last row's ⋯ clears it even when the list runs to the screen's
    bottom edge: + sits 72px up and is 56px tall, then 16px of air. A bar lifts the + over it; the room (--v4-list-room) keeps 72px over that. */
 .root:has(.fab5) .dhead5 ~ :global([data-tu-scroll="days"]), .root:has(.fab5) .dayScreen { padding-bottom: max(calc(144px + env(safe-area-inset-bottom)), calc(var(--v4-list-room, 0px) + 72px)); }
@@ -931,7 +931,10 @@
 .root .fab5:disabled { opacity: .45; }
 .root:has(:global([data-v4-tt-body])):has(:global([data-v4-finish-bar])):not(:has(:global([data-v4-snack]))) .fab5 { display: none; }
 /* The keyboard is up while a line is written: + steps aside (부품 규칙 5). */
-.root:has(textarea:focus, input:focus) .fab5 { display: none; }
+.root:has(textarea:focus, input:focus:not([data-plus-entry] input)) .fab5 { display: none; }
+.root [data-plus-insert] { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.root .fab5[data-plus-dragging] { background: var(--v4-flow); }
+.fab5[data-plus-dragging] svg { transform: rotate(45deg); }
 /* An open overlay (repeat/pause sheet, folder finder, detail, repeat history, save sheet): + steps aside too. */
 :global(body:has([data-v4-repeat-sheet], [data-v4-repeat-pause-sheet], [data-folder-find-layer], [data-v4-detail-page], [data-v4-repeat-history], [data-tu-save-sheet])) .root .fab5 { display: none; }
 /* 끝낼 때 보상감: the check circle fills cobalt, pops for 0.4s and its ring spreads (reduce motion: no movement). */

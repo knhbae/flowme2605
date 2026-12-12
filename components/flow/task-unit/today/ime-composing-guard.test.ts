@@ -421,7 +421,7 @@ test('2. TaskDetail 반복 자세히 전역 Esc: 229·조합 상태·defaultPrev
       sheetOpen = false;
 
       // Active composition in repeat title -> MUST NOT close even with 27/false
-      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const titleInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '제목')[0];
       assert.ok(titleInput);
       (titleInput.props.onCompositionStart as () => void)();
       dispatchWindowKey({ key: 'Escape', keyCode: 27, isComposing: false });

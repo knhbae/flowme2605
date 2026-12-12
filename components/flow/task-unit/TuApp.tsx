@@ -55,7 +55,8 @@ export function TuLoginGate() {
 /** A PWA has no address bar, so the opening screen of a signed-in account keeps the way back to the old editor. */
 export function TuOpening({signedIn}:{signedIn:boolean}) {
   const oldClosed=useOldScreenClosed();
-  return <main className={styles.gate}><p role="status">할 일을 열고 있습니다.</p>
+  return <main className={styles.gate} aria-busy="true"><p role="status">할 일을 열고 있습니다.</p>
+    <div className={styles.skeleton} aria-hidden="true"><i/><i/><i/></div>
     {signedIn && !oldClosed && <a href="/alpha/old">옛 화면 계속 쓰기</a>}</main>;
 }
 
@@ -169,6 +170,11 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           return;
         }
         store = await createTuStore({owner:id,open:result.value,transport,notify:snack});
+        // The account metadata arrives before its first rows. Do not flash an empty
+        // workspace during the initial pull. Cached lists remain available immediately.
+        if (preview && store.account.cursor < result.value.seq && !store.getTasks().length) {
+          try { await store.flush(); } catch { /* the store reports offline and failed writes */ }
+        }
       } catch (error) {
         if (canceled()) return;
         if (!(error instanceof CannotReachServer)) throw error;

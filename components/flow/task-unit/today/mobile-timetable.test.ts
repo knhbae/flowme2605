@@ -69,17 +69,17 @@ test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title
   assert.ok(html.includes('aria-label="이전 날"') && html.includes('11월 30일 (월)') && html.includes('aria-label="다음 날"'));
   assert.ok(!html.includes('data-v4-tt-strip') && !html.includes('미배치'), 'the old strip is gone');
   assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0</b><span class="adrT">세탁기 돌리기 · 영양제 먹기</span>'));
-  // The grid shows the start, and the accessible block name retains the entire interval.
-  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b><small class="tm" data-v4-tt-time="">14:00</small>'));
+  // The axis supplies the start time and the accessible name retains the interval.
+  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b>') && !html.includes('data-v4-tt-time'));
   assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('14:00–14:30'));
   assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('block short'), 'under 45 min: title and time on one line');
   assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('--fc:#') || tag(html, 'data-v4-tt-block="t2"').includes('--fc:var(--fc-indigo'), 'folder colour bar');
   assert.ok(tag(html, 'data-v4-tt-block="t3"').includes('--fc:var(--fc-slate, #5f6470)'), 'no folder: the grey bar');
-  assert.ok(html.includes('<b class="t">투자 검토 메모 정리</b><span class="metaRow"><span class="fld" data-v4-tt-folder="">벤처 투자</span><small class="tm" data-v4-tt-time="">09:00</small></span>'), '>=60m block shows folder name and start time in 2-line layout');
+  assert.ok(html.includes('<b class="t tClamp">투자 검토 메모 정리</b><span class="metaRow"><span class="fld" data-v4-tt-folder="">벤처 투자</span></span>'), 'a tall card allows two title lines and keeps the folder');
   assert.ok(!html.includes('data-v4-tt-check') && !html.includes('폴더 없음'));
   assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('class="block done"'));
   assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('aria-label="투자 검토 메모 정리 09:00–10:30 · 벤처 투자 끝냄"'));
-  assert.ok(/data-v4-tt-block="t1"[^>]*><span class="dck" data-v4-tt-done="" aria-hidden="true">✓<\/span><b class="t">투자 검토 메모 정리/.test(html), 'a small ✓ first, at the top right');
+  assert.ok(/data-v4-tt-block="t1"[^>]*><span class="dck" data-v4-tt-done="" aria-hidden="true">✓<\/span><b class="t tClamp">투자 검토 메모 정리/.test(html), 'a small ✓ first, at the top right');
   assert.ok(!html.includes('data-v4-tt-done="" aria-hidden="true">✓</span><b class="t">추가'), 'an open block has no ✓');
   assert.ok(html.includes('data-v4-tt-slot="06:00"') && html.includes('data-v4-tt-slot="23:30"') && !html.includes('data-v4-tt-slot="05:30"'));
   assert.ok(html.includes('aria-label="14:00 빈칸"'));
@@ -139,7 +139,7 @@ test('block sheet: the 동작 줄 [끝내기 · 다른 날로 · 기록하기 ·
   const ongoing = render([mkTask('o1', '책 읽기', { do_time: '20:00', ext: { ongoing: { mode: 'active', started_on: '2026-11-20', active_since: '2026-11-20' } } } as Partial<TuTask>)], [],
     { initialSheet: { kind: 'block', key: 'o1' } });
   assert.ok(/data-v4-tt-act="record"[^>]*><i aria-hidden="true">✎<\/i>기록하기</.test(ongoing) && !ongoing.includes('data-v4-tt-act="done"'), '하는 중: 기록하기, it does not end');
-  assert.ok(ongoing.includes('20:00 · 하는 중</small>'), 'the block shows its start time and 하는 중');
+  assert.ok(ongoing.includes('>하는 중</small>'), 'the block keeps 하는 중 without the repeated start time');
   const future = render([], [mkRepeat('r2', '스트레칭', '07:00')], { day: NEXT, initialSheet: { kind: 'block', key: 'rep|r2|' + NEXT } });
   assert.ok(future.includes('스트레칭 ↻') && /data-v4-tt-act="detail"[^>]*><i aria-hidden="true">≡<\/i>자세히<\/button>/.test(future) && !future.includes('목록에서 보기'));
   assert.match(future, /data-v4-tt-act="date" data-v4-tt-move="once"/, 'a future occurrence moves this time only');
@@ -683,7 +683,7 @@ test('next14 #8: phone + FAB lifts above bottom snackbar via --v4-fab-bar-top an
   assert.ok(css.includes('bottom: max(calc(72px + env(safe-area-inset-bottom)), var(--v4-fab-bar-top, 0px))'));
   assert.ok(css.includes('.root:has(:global([data-v4-tt-body])):has(:global([data-v4-finish-bar])):not(:has(:global([data-v4-snack]))) .fab5 { display: none; }'),
     'the timetable finish bar leaves the next block clear, while a save snackbar keeps the add button available');
-  assert.ok(css.includes('.root:has(textarea:focus, input:focus) .fab5 { display: none; }'), 'keyboard still hides + FAB');
+  assert.ok(css.includes('.root:has(textarea:focus, input:focus:not([data-plus-entry] input)) .fab5 { display: none; }'), 'keyboard still hides + FAB');
 });
 
 test('next14 #7 r2: short (<45m, e.g. 23:30 30m) phone time block omits bottom resize handle so center tap opens block sheet; >=45m handle lets stationary taps bubble', () => {
@@ -736,7 +736,7 @@ test('who is on the timetable: a percent/record task, a continued task, 하는 �
   assert.deepEqual(past.timed.map(t => t.key), ['o-past-time'], 'a dated 하는 중 keeps its block on its own day (모델 v2)');
   const html = render(tasks).replace(/<!-- -->/g, '');
   assert.ok(html.includes('data-v4-tt-block="p-time"') && html.includes('data-v4-tt-block="o-today-time"'));
-  assert.ok(html.includes('20:00 · 하는 중</small>'));
+  assert.ok(html.includes('>하는 중</small>'));
   assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0 · 하는 중 3</b>'));
 
   // 다른 날 이어 하기 on a real store: the record stays on the old day, the task moves to the new day without a time.
