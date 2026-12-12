@@ -591,16 +591,16 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
   assert.ok(!html.includes('📅'));
   assert.ok(html.includes('<b>12월 18일 (금)</b>'));
 
-  // Order on phone: today tasks -> "이번 주 안에" fold row -> fixed spacer -> 다가오는 일 (머리 3단계 v2) -> tomorrow
+  // Order on phone: today tasks -> spacer -> "이번 주 안에" fold row -> 다가오는 일 (머리 3단계 v2) -> tomorrow
   const order = [
     '주간 회의',
-    'data-v4-row="periods"',
     'data-v4-today-spacer=""',
+    'data-v4-row="periods"',
     'data-v4-section-head="upcoming"',
     '은행 들르기',
   ].map(s => html.indexOf(s));
   assert.ok(order.every(i => i >= 0), 'all sections present in order');
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'today tasks -> 이번 주 안에 -> spacer -> 다가오는 일 -> tomorrow');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'today tasks -> spacer -> 이번 주 안에 -> 다가오는 일 -> tomorrow');
   assert.ok(html.includes('이번 주 안에'));
 });
 
@@ -630,7 +630,7 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
 
   // No phone top bar, no phone spacer
   assert.ok(!wideHtml.includes('data-v4-phone-top=""'));
-  assert.ok(!wideHtml.includes('data-v4-today-spacer=""'));
+  assert.ok(wideHtml.includes('data-v4-today-spacer=""'));
   // Today keeps its own heading and tomorrow bar on wide
   assert.ok(wideHtml.includes('오늘'));
   assert.ok(wideHtml.includes('data-v4-row="tomorrow-bar"'));

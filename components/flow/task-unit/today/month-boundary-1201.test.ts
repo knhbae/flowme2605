@@ -65,7 +65,7 @@ test('12/1 PC and phone: the empty 12월 bucket below is not shown (no 위에 N�
     assert.ok(!html.includes('data-v4-bucket-above'), 'no above marker');
     assert.ok(!/위에 (<!-- -->)?\d/.test(html));
     assert.ok(!html.includes('비어 있음'));
-    assert.match(html, /data-v4-row="periods"/, 'the folded period row above still holds them');
+    assert.match(html, /data-v4-row="long-periods"/, 'the separate month fold still holds them');
   }
 });
 

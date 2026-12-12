@@ -48,7 +48,7 @@ import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_ST
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
-import { DoneCount, markDonePop, readDoneCountOn, writeDoneCountOn } from './done-count';
+import { markDonePop } from './done-count';
 import v4 from './TuTodayV4.module.css';
 import { V14_UI } from '../v14-flag';
 import { SHARE_TARGET_ON } from '../../../../lib/flow/integrated-poc/share-target/switch';
@@ -214,7 +214,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // today v5 (묶음 4, phone): a day head in the list opens that day's screen inside 오늘 (‹ › to page, + writes there),
   // and the date head's '✓ N' (done today) can be turned off in ⋯ (on by default, kept on this device).
   const [dayScreen,setDayScreen]=useState<string|null>(null);
-  const [doneCountOn,setDoneCountOn]=useState(()=>readDoneCountOn());
+  const [recordOpen,setRecordOpen]=useState(false);
+  const [hasDoneRows,setHasDoneRows]=useState(false);
   // Lines added under yesterday's date while writing carried on across midnight: offer to move them to today.
   const [lateLines,setLateLines]=useState<{day:string;ids:string[]}|null>(null);
   useEffect(()=>{if(!lateLines)return;const t=setTimeout(()=>setLateLines(null),10000);return ()=>clearTimeout(t);},[lateLines]);
@@ -439,6 +440,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return <DayBlock key={unit+'/'+block.date+'/'+(options.folderId??'')}
       {...options} openFolder={isPreviewToday?openFromToday:undefined} flowFolders={folders} flowRepeats={calRepeats?.length?calRepeats:!isPreviewToday && !options.flat && options.folderId===undefined && !(listOnly&&block.date&&!repeatOnDList(block.date,today,unit))?flowRepeatBlocks.get(unit+block.date):undefined}
       todayRepeats={isPreviewToday?todayRepeats:undefined}
+      onHasDoneRows={isPreviewToday?setHasDoneRows:undefined}
+      openTodayRecord={isPreviewToday && REWARD_V1?()=>setRecordOpen(true):undefined}
       openDetail={preview?actions.openDetail:undefined}
       flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
       folderMove={preview?(folder,ids,day)=>setFolderMove({folder,ids,day,step:'menu'}):undefined}
@@ -460,8 +463,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // D3: a period task placed on today counts in today's 남은 일 too (it is on today's list).
   const placedOpen=useMemo(()=>placedToday?listed.filter(row=>placedToday.has(row.id) && row.status==='open' && !!row.title.trim()).length:0,[placedToday,listed]);
   const remainingToday=repeatsOpenToday+openTodayCount(calendar,today)+placedOpen;
-  const doneToday=useMemo(()=>!preview||tab!=='today'?0:tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='done' && row.done_on===today).length
-    +projectRepeats(repeats,occurrences,today,today,today).filter(row=>row.unit==='day' && row.status==='done').length,[preview,tab,tasks,repeats,occurrences,today]);
   function jump(date:string) {
     setTab('today');setPanel(null);setPast(false);setDayScreen(null);setFolderBack(null);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);setTtDay(date===today?null:date);
     if(preview){
@@ -681,7 +682,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
   // 12/7: a folder row's '하위 할 일 추가' opens 자세히 at its 하위 할 일 write line.
   const subAsk=actions.subAsk && actions.subAsk.id===actions.detail?actions.subAsk.n:0;
-  const fabHidden=!!activeDetail || saveOpen || actions.modal || settings || !!sheet || topMenu || !!folderMove || !!conflict || panel==='overdue';
+  const fabHidden=recordOpen || !!activeDetail || saveOpen || actions.modal || settings || !!sheet || topMenu || !!folderMove || !!conflict || panel==='overdue';
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
   const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail);
   // 뒤로 (next14d 0): after the open sheets (BackGuard), the newest thing first — 고르기, 자세히, a page inside 오늘 (밀린 일·
@@ -782,8 +783,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {/* Flow 흐름 v1 (묶음 3): on a phone 밀린 일 opens as its own screen (Flow별 카드 + 일반·반복). */}
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue} screen={preview && !wide?{onClose:()=>setPanel(null),backLabel:tabs[tab]}:undefined}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
-        {/* today v5: one date head — the date (V4Days portals it here) with ✓ N, or a day's ‹ date ›, and [목록 | 시간표].
-            오늘 화면 정리 2 — D6b: today's head has the same ‹ date ✓ N › — ‹ opens 지난 날 (yesterday at the top), › tomorrow. */}
         {preview && !wide && <div className={v4.ttRow+' '+v4.dhead5} data-v4-tt-row="">
           {dayScreen && !ttOn && <div className={v4.dayNav} data-v4-day-nav="">
             <button type="button" aria-label="앞 날" onClick={()=>openDayScreen(addDays(dayScreen,-1))}>‹</button>
@@ -793,13 +792,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={d4.todayNav} data-v4-today-nav="" hidden={ttOn || !!dayScreen}>
             <button type="button" className={d4.dayStep} data-v4-today-step="past" aria-label="지난 날" onClick={openPast}>‹</button>
             <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn || !!dayScreen}/>
-            {!ttOn && !dayScreen && doneCountOn && doneToday>0 && <DoneCount n={doneToday}/>}
             <button type="button" className={d4.dayStep} data-v4-today-step="next" aria-label="내일" onClick={()=>openDayScreen(addDays(today,1))}>›</button></div>
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
             data-tu-dwell={key==='grid' && dragToGrid?'seg':undefined}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
-        {/* 보상 장치 v1 (phone): 오늘 날짜 줄 바로 아래 '오늘의 궤적' 1줄 + 진행 막대 (지난 날·앞날·다른 날 시간표 제외). */}
-        {REWARD_V1 && preview && !wide && !dayScreen && !panel && !(v4Past && v4Past<today) && (!ttOn || (ttDay??today)===today) && (
+        {REWARD_V1 && ttOn && !dayScreen && !panel && !(v4Past && v4Past<today) && (ttDay??today)===today && (
           <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail}/>
         )}
         {/* D5 (mockup s5a): while a line is lifted, the thumb's place at the bottom takes it to the timetable after 0.5 s. */}
@@ -812,10 +809,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {render(getBlock(projected,'day',dayScreen),{showBlank:true,showGroupMove:true,history:history.get(dayScreen),
             v4:{head:null,hideHead:true,headClass:v4.dh,onHead:()=>{},foldDone:true,foldClass:v4.donef,sectionClass:v4.section}})}</div>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn || !!(preview && !wide && dayScreen)}>
-          {/* 보상 장치 v1 (PC/태블릿): 오늘 날짜 헤더 바로 아래 '오늘의 궤적' (지난 날·기간 드로어 제외). */}
-          {REWARD_V1 && preview && wide && (!panel || panel==='overdue') && !(v4Past && v4Past<today) && (
-            <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences} timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail} wide/>
-          )}
           {(tasks.length>0 || repeats.length>0 || dayMemos.length>0) && preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
@@ -895,14 +888,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {preview && !wide && tab==='folders' && !!folderId && !noDate && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab=""
       aria-label={(folders.find(f=>f.id===folderId)?.title??'폴더')+'에 할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>}
+    {preview && REWARD_V1 && recordOpen && <TodayTraceBar store={store} owner={store.owner} tasks={tasks} repeats={repeats} occurrences={occurrences}
+      timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail} closeSheet={()=>setRecordOpen(false)}/>}
     {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} pc={desktop} titleOf={undoTitle}
       rows={tab==='today'?[
         ...(!wide && !store.readOnly?[{key:'select',label:'고르기',onClick:actions.beginSelect}]:[]),
         // 머리 3단계 v2 r1: a today folder head only folds now, so 'FM 3건 옮기기' (2+ open tasks) is here (phone ⋯, PC 보기).
         ...(store.readOnly?[]:todayFolderMoves(getBlock(projected,'day',today).folders).map(m=>({key:'move/'+m.folder.id,
           label:m.folder.title+' '+m.ids.length+'건 옮기기',onClick:()=>setFolderMove({folder:m.folder,ids:m.ids,day:today,step:'move'})}))),
-        ...(!wide?[{key:'past',label:'지난 날',onClick:openPast},
-          {key:'done-count',label:'오늘 보기 · 끝낸 개수',pressed:doneCountOn,onClick:()=>setDoneCountOn(writeDoneCountOn(!doneCountOn))}]:[]),
+        ...(!wide?[{key:'past',label:'지난 날',onClick:openPast}]:[]),
+        ...(REWARD_V1 && !hasDoneRows && !past && !ttOn && !dayScreen?[{key:'today-record',label:'오늘의 기록 보기',onClick:()=>setRecordOpen(true)}]:[]),
       ]:undefined}/>}
     {preview && folderMove?.step==='menu' && <FolderHeadMenu folderTitle={folderMove.folder.title} day={folderMove.day} count={folderMove.ids.length} close={()=>setFolderMove(null)}
       move={()=>setFolderMove(m=>m && {...m,step:'move'})} open={()=>{const id=folderMove.folder.id;setFolderMove(null);openFolder(id);}}/>}

@@ -906,10 +906,6 @@
 .phoneTop5 { height: auto; min-height: 48px; max-height: none; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
 .root .phoneTop5 .phoneDateHead { height: auto; min-height: 44px; max-height: none; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
 .phoneTop5 .phoneDateHead b { font-size: 1.125rem; line-height: 1.4; font-weight: 700; }
-.doneCnt { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: .8125rem; line-height: 1.25rem; font-weight: 600; color: var(--v4-ink2); }
-.doneCnt svg { width: 14px; height: 14px; fill: none; stroke: var(--v4-flow); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
-.doneCnt .bump { display: inline-block; animation: v5bump .45s ease-out; }
-@keyframes v5bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); color: var(--v4-flow); } 100% { transform: scale(1); } }
 .dayNav { display: flex; align-items: center; gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0; }
 .root .dayNav > button { min-width: 44px; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); }
 .dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.125rem; line-height: 1.4; font-weight: 700; color: var(--v4-ink); }
@@ -941,7 +937,7 @@
 .root :global(button[data-v4-pop]) { animation: v5pop .4s ease-out; }
 @keyframes v5pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 var(--v4-flow-bg); } 45% { transform: scale(1.18); } 100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; } }
 @media (prefers-reduced-motion: reduce) {
-  .root :global(button[data-v4-pop]), .doneCnt .bump { animation: none; }
+  .root :global(button[data-v4-pop]) { animation: none; }
   .root .fab5 { transition: none; }
 }
 

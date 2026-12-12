@@ -332,13 +332,14 @@ test('5. Tablet landscape (1024x768 touch): "이번 달 안에" path stays unobs
     remainingToday: 1, dayOptions: () => ({}), phone: false,
   }));
   assert.ok(!wideHtml.includes('data-v4-month-write'), 'no extra month-write button added to empty period row');
-  assert.ok(wideHtml.includes('data-v4-week-write="2026-11-30"'), 'single week-write button remains');
+  assert.match(wideHtml, /data-v4-empty-periods=""[^>]*aria-expanded="false"[^>]*>[^]*이번 주 안에/);
 
   // startInlineWrite opens foldOpen (not a duplicate bucket) for today's month; closeIfIdle collapses when the left key itself is empty
   const v4DaysSrc = read('components/flow/task-unit/today/V4Days.tsx');
   assert.match(v4DaysSrc, /const isThisMonth = key === blockKey\('month', monthOf\(L\.today\)\);/);
   assert.match(v4DaysSrc, /const openBucketMonth = key\.startsWith\('month\/'\) && !isThisMonth/);
-  assert.match(v4DaysSrc, /const openFoldPeriod = isThisWeek \|\| isThisMonth;/);
+  assert.match(v4DaysSrc, /if \(isThisWeek\) setFoldOpen\(true\);/);
+  assert.match(v4DaysSrc, /if \(isThisMonth\) setLongOpen\(true\);/);
   assert.match(v4DaysSrc, /\(key === thisWeekKey && rootCount\(getBlock\(blocksRef\.current, 'week', thisWeekKey\.slice\(5\)\)\) === 0 && !repeatAllRef\.current\.has\(thisWeekKey\)\)\s*\|\| \(key === thisMonthKey && rootCount\(getBlock\(blocksRef\.current, 'month', thisMonthKey\.slice\(6\)\)\) === 0 && !repeatAllRef\.current\.has\(thisMonthKey\)\)/);
 
   // LineBoard docks at bottom on wide touch tablets (700px+) so it never covers top period rows

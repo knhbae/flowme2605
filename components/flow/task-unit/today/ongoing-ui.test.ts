@@ -39,6 +39,7 @@ function makeStore(tasks: TuTask[], records: TuDayRecord[] = [], notes: RecordNo
 // V4Days reads the store from the rendered block's props, as TuToday's render passes it.
 const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store } as Record<string, unknown>,
   options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
+  options.before,
   block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
   // 오늘 화면 정리 3: 하는 중 sits inside today's block, above its done fold (DayBlock's v4.beforeDone).
   options.v4?.beforeDone ?? null);
@@ -49,31 +50,27 @@ function days(tasks: TuTask[], extra: Partial<React.ComponentProps<typeof V4Days
 }
 const periodTasks = [task('w1', '주간 정리', { do_unit: 'week', do_date: '2026-11-30' }), task('m1', '연말 정산 서류', { do_unit: 'month', do_date: '2026-12-01' })];
 
-test('today v5 (결정 12/1 안 A): 하는 중 is its own open section under today; the folded box holds 이번 주 안에 · 12월 안에', () => {
+test('하는 중은 제목 없이 맨 위에, 이번 주와 이달은 따로 접는다', () => {
   const body = React.createElement('div', { 'data-test-ongoing-body': '' }, '도시 산책 에세이 읽기');
   const html = days(periodTasks, { ongoing: { count: 3, body } });
   const at = (s: string) => html.indexOf(s);
   assert.match(html, /data-v4-row="ongoing" data-v4-ongoing-group=""/);
-  // 머리 3단계 v2 (12/5): a level-1 head '하는 중 3' (the number a lighter span); the period fold row (level 3) sits
-  // under today's lines, above 하는 중.
-  assert.match(html, /하는 중 <span>3<\/span>/);
-  assert.match(html, /data-test-ongoing-body=""/, 'open, not folded');
-  assert.ok(at('data-test-block="day/2026-12-02"') < at('data-v4-row="periods"') && at('data-v4-row="periods"') < at('data-v4-row="ongoing"'),
-    'today, then the period fold row, then 하는 중');
-  assert.doesNotMatch(html, /data-v4-fold-ongoing/);
-  assert.match(html, /기간 할 일 · 이번 주 안에 <span>1<\/span> · 12월 안에 <span>1<\/span></);
+  assert.doesNotMatch(html, /data-v4-section-head="ongoing"|하는 중 <span>3/);
+  assert.match(html, /data-test-ongoing-body=""/);
+  assert.ok(at('data-v4-row="ongoing"') < at('data-v4-row="periods"') && at('data-v4-row="periods"') < at('다가오는 일'));
+  assert.match(html, /이번 주 안에 · <span>1<\/span>[^]*다가오는 일[^]*12월 안에 · <span>1<\/span>/);
   const periods = html.slice(at('data-v4-row="periods"'), html.indexOf('</button>', at('data-v4-row="periods"')));
   assert.doesNotMatch(periods, /하는 중/, 'the box no longer counts 하는 중');
   const open = days(periodTasks, { ongoing: { count: 3, body }, initialFoldOpen: true });
   const o = (s: string) => open.indexOf(s);
   assert.ok(o('이번 주 안에') >= 0 && o('12월 안에') > o('이번 주 안에'), '이번 주 안에, then 12월 안에');
-  assert.ok(o('data-v4-row="periods"') < o('data-v4-subhead="ongoing"'), '하는 중 stays below the opened period rows');
+  assert.ok(o('data-v4-row="ongoing"') < o('data-v4-row="periods"'));
 });
 
 test('하는 중 alone: its section shows and the period box is one quiet line; without it the list is as before', () => {
   const only = days([], { ongoing: { count: 2, body: null } });
-  assert.match(only, /하는 중 <span>2<\/span>/);
-  assert.match(only, /data-v4-empty-periods=""[^>]*>[^]*이번 주 안에 · 다음 주 안에/);
+  assert.match(only, /data-v4-row="ongoing"/);
+  assert.match(only, /data-v4-empty-periods=""[^>]*>[^]*이번 주 안에[^]*다가오는 일[^]*다음 주 안에/);
   const before = days(periodTasks);
   assert.equal(days(periodTasks, { ongoing: { count: 0, body: null } }), before);
   assert.doesNotMatch(before, /하는 중/);
@@ -179,10 +176,11 @@ test('하는 중 row: a start in the future (an older row) reads today', () => {
 const navRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store } as Record<string, unknown>,
   options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, React.createElement('button', { type: 'button', 'data-v4-nav-stop': options.v4.nav?.stop,
     'data-v4-nav-id': options.v4.nav?.id, 'data-v4-nav-target': options.v4.nav?.target, onClick: options.v4.onHead }, options.v4.head)) : null,
+  options.before,
   block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
   // 오늘 화면 정리 3: 하는 중 sits inside today's block, above its done fold (DayBlock's v4.beforeDone).
   options.v4?.beforeDone ?? null);
-test('opened row: an empty month reads as a write slot "+ 11월 안에 쓰기" on the same head button (11/30, no month task); a month task shows the sub-head', () => {
+test('월 단위 일이 없으면 주 단위 일 아래에 빈 월 입력을 반복하지 않는다', () => {
   const day = '2026-11-30';
   const open = (tasks: TuTask[]) => renderToStaticMarkup(React.createElement(V4Days, { today: day, start: day, end: '2027-01-31', repeatEnd: '2026-12-28',
     blocks: buildTaskBlocks(tasks, [], day), render: navRender(makeStore(tasks)), repeats: [], occurrences: [], paused: new Set<string>(),
@@ -195,13 +193,9 @@ test('opened row: an empty month reads as a write slot "+ 11월 안에 쓰기" o
   };
   const week = task('w', '자동차 보험료 알아보기', { do_unit: 'week', do_date: '2026-11-30' });
   const empty = open([week]);
-  const monthHead = headOf(empty, 'month/2026-11-01');
-  assert.match(monthHead, /data-v4-nav-stop="period"/, 'the same keyboard stop as any period head (Enter writes into it)');
-  assert.match(monthHead, /data-v4-nav-id="period\/month\/2026-11-01"/);
-  assert.match(monthHead, /data-v4-period-write="">\+ 11월 안에 쓰기</);
-  assert.doesNotMatch(monthHead, /· 11월/, 'no range line on the slot');
+  assert.doesNotMatch(empty, /data-v4-nav-target="month\/2026-11-01"/);
   assert.match(headOf(empty, 'week/2026-11-30'), /이번 주 안에<\/span><span[^>]*>· /, 'a week with a task keeps its sub-head');
-  assert.match(empty, /data-v4-subhead="ongoing"/);
+  assert.match(empty, /data-v4-row="ongoing"/);
   // The folded summary counts the same tasks: 이번 달 0 is left out of it.
   const folded = renderToStaticMarkup(React.createElement(V4Days, { today: day, start: day, end: '2027-01-31', repeatEnd: '2026-12-28',
     blocks: buildTaskBlocks([week], [], day), render: navRender(makeStore([week])), repeats: [], occurrences: [], paused: new Set<string>(),

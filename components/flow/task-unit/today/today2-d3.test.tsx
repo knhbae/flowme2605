@@ -304,11 +304,10 @@ test("완료 기준 (다): 접힌 줄에 '올해 안에 N' (N > 0일 때만), �
   const tasks = [slides, minutes, goal];
   const placed = placedTodayIds(tasks, blocksNow, TODAY);
   const pc = days(tasks, false, placed);
-  // 오늘 화면 정리 3 (12/5): the row says what it counts ('기간 할 일') and leaves out the zeros (이번 달 안에 0).
-  // 머리 3단계 v2: no bold words; the numbers are lighter spans (phone and PC the same).
-  assert.ok(pc.includes('기간 할 일 · 이번 주 안에 <span class="n">1</span> · 올해 안에 <span class="n">1</span>'), 'PC row: the placed one left the count');
   const phone = days(tasks, true, placed);
-  assert.match(phone, /올해 안에 <span class="n">1<\/span>/);
+  for (const html of [pc, phone]) {
+    assert.match(html, /이번 주 안에 · <span class="n">1<\/span>[^]*다가오는 일[^]*올해 안에 · <span class="n">1<\/span>/);
+  }
   const open = days(tasks, true, placed, true);
   assert.ok(open.includes('data-test-block="year/2026-01-01"'), 'opened: the year block');
   assert.ok(open.includes('올해 목표 점검'));

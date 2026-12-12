@@ -515,7 +515,7 @@ test('3. 끝낸 일 N ▾ 줄: 개수·정렬·내일 미리 체크 제외·여�
   // 머리 3단계 v2: the level-1 head '다가오는 일' took the thin divider's place. r1: nothing comes after today here (empty
   // days are not shown on a list with tasks), so there is no '다가오는 일' head and no empty day row.
   const upcomingIdx = v4Html.indexOf('data-v4-section-head="upcoming"');
-  assert.ok(doneIdx > 0 && spacerIdx > doneIdx, 'done fold sits above today spacer');
+  assert.ok(spacerIdx > 0 && doneIdx > spacerIdx, 'today spacer sits above done fold');
   assert.ok(upcomingIdx === -1 && !v4Html.includes('data-v4-empty='), 'no 다가오는 일 over nothing');
 });
 

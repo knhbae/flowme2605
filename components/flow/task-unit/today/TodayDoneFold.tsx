@@ -31,6 +31,7 @@ export type TodayDoneFoldProps = {
   hasAnyFolder: boolean;
   open: boolean;
   onToggle: () => void;
+  openTodayRecord?: () => void;
   foldClass?: string;
   openDetail?: (id: string) => void;
   onOpenRepeatDetail?: (target: RepeatDetailTarget) => void;
@@ -45,6 +46,7 @@ export function TodayDoneFold({
   open,
   onToggle,
   foldClass,
+  openTodayRecord,
   openDetail,
   onOpenRepeatDetail,
   justFinishedTaskId,
@@ -130,8 +132,8 @@ export function TodayDoneFold({
     <div className={foldClass ?? undefined} data-v4-today-done="" data-open={open || undefined}>
       {/* 머리 3단계 v2 (12/5): a level-1 section head '끝낸 일 1 ›' / '끝낸 일 1 ⌄' (no ✓ badge, no '접기 ▴'). */}
       <button type="button" className={v4.s1} data-v4-today-done-toggle="" data-v4-section-head="done" aria-expanded={open}
-        aria-label={'끝낸 일 ' + entries.length + (open ? ' 접기' : ' 펼치기')} onClick={onToggle}>
-        <span>끝낸 일</span><span className={v4.n}>{entries.length}</span>
+        aria-label={'오늘 끝낸 일 ' + entries.length + (open ? ' 접기' : ' 펼치기')} onClick={onToggle}>
+        <span>오늘 끝낸 일</span><span className={v4.n}>{entries.length}</span>
         <span className={v4.chev} aria-hidden="true">{open ? '⌄' : '›'}</span>
       </button>
       {open && (
@@ -265,6 +267,9 @@ export function TodayDoneFold({
               </div>
             );
           })}
+          {openTodayRecord && <button type="button" className={d4.recordLink} data-v4-today-record="" aria-haspopup="dialog" onClick={openTodayRecord}>
+            오늘의 기록 보기 <span aria-hidden="true">›</span>
+          </button>}
         </div>
       )}
     </div>

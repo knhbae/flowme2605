@@ -79,6 +79,8 @@ type Props = BlockOptions & {
   heldIds: ReadonlySet<string>; conflicts: ReadonlyMap<string,TuConflict[]>; showHeld: () => void; choose: (id:string) => void;
   moveGroup:(ids:readonly string[])=>void;flowHead?:boolean;flowFolders?:readonly TuFolder[];flowRepeats?:ReturnType<typeof projectRepeats>;
   /** Preview today (11/26): all due day repeat occurrences for today (inline in folders and done fold). */
+  onHasDoneRows?: (hasRows: boolean) => void;
+  openTodayRecord?: () => void;
   todayRepeats?:ReturnType<typeof projectRepeats>;
   /** Preview today (11/26): opens task detail when tapping a done task's title. */
   openDetail?:(id:string)=>void;
@@ -90,7 +92,7 @@ type Props = BlockOptions & {
   openFolder?:(id:string|null)=>void;
 };
 export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,onHasDoneRows,openTodayRecord,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
@@ -352,6 +354,8 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
         flowHead={flowHead}
         flowFolders={flowFolders}
         todayRepeats={todayRepeats}
+        onHasDoneRows={onHasDoneRows}
+        openTodayRecord={openTodayRecord}
         openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
         before={bandNode||beforeRows?<>{bandNode}{beforeRows}</>:undefined}

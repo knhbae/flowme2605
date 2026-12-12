@@ -40,6 +40,8 @@ export type TodayInlineBlockProps = {
   showGroupMove: boolean;
   flowHead?: boolean;
   flowFolders?: readonly TuFolder[];
+  onHasDoneRows?: (hasRows: boolean) => void;
+  openTodayRecord?: () => void;
   todayRepeats?: ReturnType<typeof projectRepeats>;
   openTaskDetail?: (id: string) => void;
   onOpenRepeatDetail?: (target: RepeatDetailTarget) => void;
@@ -80,6 +82,8 @@ export function TodayInlineBlock({
   flowHead,
   flowFolders,
   todayRepeats,
+  onHasDoneRows,
+  openTodayRecord,
   openTaskDetail,
   onOpenRepeatDetail,
   before,
@@ -164,6 +168,9 @@ export function TodayInlineBlock({
     doneRepeats,
     folders: allFolders,
   });
+  // The record entry follows the settled fold, not the count of completions dated today.
+  const hasDoneRows = doneItems.length > 0;
+  useEffect(() => { onHasDoneRows?.(hasDoneRows); }, [hasDoneRows, onHasDoneRows]);
   const hasAnyFolder = planned.namedFolders.length > 0 || doneItems.some(d => d.folderTitle !== null);
 
   // 오늘 폴더 머리 v2 (12/8, mockup today-folder-head-v2, replaces 12/5's fold-only head): the name goes to that folder's page
@@ -361,6 +368,7 @@ export function TodayInlineBlock({
         store={store}
         today={today}
         entries={doneItems}
+        openTodayRecord={openTodayRecord}
         hasAnyFolder={hasAnyFolder}
         open={todayDoneOpen}
         onToggle={toggleTodayDone}
