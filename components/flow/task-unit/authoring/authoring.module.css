@@ -63,7 +63,7 @@
 /* QA mvp-first #9: chips go onto more lines instead of scrolling sideways. */
 .chips { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .25rem; }
 .chips::-webkit-scrollbar { display: none; }
-.chip { flex: none; padding: 0 .85rem; border-radius: 999px; background: var(--a-field); border: 1px solid var(--a-line) !important; color: var(--a-ink2); font-size: .8125rem; font-weight: 700; white-space: nowrap; }
+.chip { flex: none; min-width: 44px; padding: 0 .85rem; border-radius: 999px; background: var(--a-field); border: 1px solid var(--a-line) !important; color: var(--a-ink2); font-size: .8125rem; font-weight: 700; white-space: nowrap; }
 .chip[aria-pressed="true"] { background: var(--a-acc); border-color: var(--a-acc) !important; color: var(--a-onacc); }
 .empty { margin: 0; color: var(--a-ink2); font-size: 1rem; }
 .drafts { display: flex; flex-direction: column; gap: .25rem; }

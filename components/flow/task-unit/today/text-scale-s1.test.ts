@@ -48,8 +48,8 @@ test('Today list text is rem, the same px at 100%', () => {
   assert.match(rule(v4, '.root .futureSection :global([data-tu-line] [data-tu-handle]) {'), /min-height:\s*max\(44px, calc\(1\.375rem \+ 22px\)\)/);
   // A timed row's circle moves down with the time line above the title (10px at 100%).
   assert.match(rule(v4, '.mainTimed > button:first-child,'), /margin-top:\s*calc\(1rem - 6px\)/);
-  // The today spacer and the write line in its place keep one height (32px at 100%).
-  assert.match(rule(v4, '.root .todaySpacer {'), /height:\s*calc\(1\.375rem \+ 10px\)/);
+  // The today spacer and the write line in its place keep one height (44px at 100%).
+  assert.match(rule(v4, '.root .todaySpacer {'), /height:\s*calc\(1\.375rem \+ 22px\)/);
   // A due chip grows with its text (24px at 100%).
   const info = rule(read('components/flow/task-unit/v14-ui.module.css'), '.info {');
   assert.match(info, /height:\s*1\.5rem;/);

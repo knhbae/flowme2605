@@ -164,6 +164,24 @@ test('1. WCAG contrast: all light and dark v4 text tokens meet >= 4.5:1 and cont
   assert.match(recCss, /\.notefield input::placeholder\s*\{[^}]*opacity:\s*1/);
 });
 
+test('첫 판 QA: the folder, date grid and import actions keep 44px targets', () => {
+  const css = (file: string) => read('components/flow/task-unit/' + file);
+  assert.match(css('authoring/authoring.module.css'), /\.chip \{[^}]*min-width: 44px/);
+  assert.match(css('folders/FolderJourney.module.css'), /\.secLink \{[^}]*min-height: 44px/);
+  assert.match(css('flow-public/public-v14.module.css'), /\[data-v14-import-modal\] > section > :is\(button, a\) \{[^}]*min-height: 44px/);
+  assert.match(css('today/TuTodayV4.module.css'), /\.back \{[^}]*min-width: 44px/);
+  assert.match(css('today/TuTodayV4.module.css'), /\.gh \{[^}]*min-height: 44px/);
+  assert.match(css('today/TodayD4.module.css'), /\.menuBtn\.menuBtn \{[^}]*min-width: 44px/);
+  assert.match(css('today/TuToday.module.css'), /\.railFolders button \{[^}]*min-height:\s*44px/);
+  assert.match(css('today/after/After.module.css'), /\.act \{[^}]*min-height: 44px/);
+  const panel = css('today/PcTimePanel.module.css');
+  for (const selector of ['.seg > button', '.fold', '.nav button', '.adChip', '.adMore', '.adFold']) {
+    const rule = panel.split(selector + ' {')[1]?.split('}')[0] ?? '';
+    assert.match(rule, /min-height: 44px/, selector);
+    if (selector === '.nav button' || selector === '.adMore') assert.match(rule, /min-width: 44px/, selector);
+  }
+});
+
 test('2. Hit targets outside timetable are at least 44px', () => {
   const v4Css = read('components/flow/task-unit/today/TuTodayV4.module.css');
   const checks: Array<[string, RegExp]> = [

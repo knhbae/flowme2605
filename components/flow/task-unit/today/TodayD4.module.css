@@ -97,7 +97,7 @@
 .dotOld { background: var(--v4-late); }
 .add.add { min-height: 44px; border-radius: 12px; white-space: nowrap; }
 .aimX { flex: none; width: 44px; min-height: 44px; padding: 0; background: none; color: var(--v4-ink3); font-size: 13px; }
-.menuBtn.menuBtn { min-height: 44px; padding: 0 4px 0 8px; font-size: .8125rem; color: var(--v4-ink2); white-space: nowrap; }
+.menuBtn.menuBtn { min-width: 44px; min-height: 44px; padding: 0 4px 0 8px; font-size: .8125rem; color: var(--v4-ink2); white-space: nowrap; }
 /* 오늘 화면 정리 2 — D6b + next14 #9 (phone 오늘): date + arrows keep priority width so [목록 | 시간표] wraps
    to row 2 at 150% font instead of truncating '12월 1일 (화)' into '12월 …', while staying 1 line at 100%. */
 .todayNav:not([hidden]) { display: flex; align-items: center; gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0; }

@@ -663,6 +663,13 @@
   }
 }
 
+.modalSheet[data-v14-import-modal] > section > :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  min-width: 44px;
+}
+
 .modalBody {
   display: flex;
   flex-direction: column;

@@ -89,7 +89,7 @@
 .cmp .mon { font-size: .8125rem; }
 .cmp .rt > button { font-size: .8125rem; }
 .cmp .odb { min-height: 44px; border-block: 10px solid transparent; border-radius: 20px; background-clip: padding-box; font-size: .75rem; padding: 0 8px; margin-inline-start: 8px; }
-.back { min-height: 44px; padding: 0 4px 0 0; font-size: 1rem; color: var(--v4-ink2); flex: none; }
+.back { min-width: 44px; min-height: 44px; padding: 0 4px 0 0; font-size: 1rem; color: var(--v4-ink2); flex: none; }
 .noDateTitle { font-size: 1.375rem; line-height: 1.875rem; min-height: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pastTitle2 { display: flex; align-items: baseline; gap: 8px; padding: 0 0 12px; }
 .pastTitle2 h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
@@ -374,7 +374,7 @@
 /* ---------- v11 · 밀린 일 정리 (V11-7) ---------- */
 .root .odp { padding: 0 0 8px; border: 0; }
 .og { margin: 8px 6px 0; padding: 2px 8px 8px; border-radius: var(--v4-box-r); background: var(--v4-field); }
-.gh { display: flex; align-items: center; min-height: 42px; font-size: 16px; font-weight: 700; }
+.gh { display: flex; align-items: center; min-height: 44px; font-size: 16px; font-weight: 700; }
 .gh > span { margin-inline-start: 6px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
 .ga { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; padding: 0 0 8px; }
 .root .ga > button { min-height: 44px; padding: 4px 8px; border-radius: 8px; background: var(--v4-bg); font-size: 13px; font-weight: 700; color: var(--v4-accd); white-space: normal; word-break: keep-all; }
@@ -694,14 +694,14 @@
 .root .phoneTopLink { display: inline-flex; align-items: center; flex: none; height: 44px; min-height: 44px; padding: 0 8px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
 .root .aheadBtn { display: inline-flex; align-items: center; height: 44px; min-height: 44px; padding: 0 4px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
 .root .aheadBtnHidden, .root .aheadBtn[data-v4-ahead-hidden="true"] { visibility: hidden; pointer-events: none; }
-/* Today Tidy v1.3 + polish: "이번 주 안에" matches "다음 주 안에" (14px semibold), fixed 32px breathing spacer + 1px divider, softer/tighter future rows. */
+/* Today Tidy v1.3 + polish: "이번 주 안에" matches "다음 주 안에" (14px semibold), 44px minimum write spacer + 1px divider, softer/tighter future rows. */
 .root .wkFold { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; background: none; font-size: 13px; color: var(--v4-ink-dim); text-align: start; }
 .root .wkFold:active { background: var(--v4-press); }
 .wkTitle { font-size: 13px; font-weight: 600; color: var(--v4-accd); }
 .wkRange { font-size: 12px; font-weight: 600; color: var(--v4-ink-dim); }
-.root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
+.root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
 .root .todaySpacer:active { background: var(--v4-press); }
-.root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
+.root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
 .root .todayWriteSpacer:active { background: var(--v4-press); }
 .todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .futureRow { display: contents; }
@@ -824,19 +824,19 @@
 }
 .root .inlineWriteSection :global([data-tu-line] button[aria-label="끝냄"]),
 .root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); }
-/* In-place today-spacer write line keeps exact 32px height (and todayArea fill + 32px on wide so scrollHeight never changes). */
-.root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 1.375rem + 10px); }
+/* In-place today-spacer write line keeps the spacer height (44px at 100%, plus todayArea fill on wide so scrollHeight never changes). */
+.root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 1.375rem + 22px); }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"])) > div:first-child,
-.root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); align-items: center; box-sizing: border-box; }
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); align-items: center; box-sizing: border-box; }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) textarea),
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within textarea) {
-  field-sizing: fixed; height: calc(1.375rem + 10px) !important; min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); padding-block: 4px; line-height: 1.375rem;
+  field-sizing: fixed; height: calc(1.375rem + 22px) !important; min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding-block: 10px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]),
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]),
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within button[aria-label="끝냄"]),
-.root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-handle]) { height: calc(1.375rem + 10px); min-height: calc(1.375rem + 10px); max-height: calc(1.375rem + 10px); }
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-handle]) { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); }
 /* Floating inline LineBoard overlay during inline write so opening/typing never grows list scrollHeight. */
 .root .inlineWriteSection :global([data-tu-line] [data-tu-line-board][data-board-inline]),
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-line-board][data-board-inline]),

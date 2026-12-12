@@ -36,7 +36,7 @@
   font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .cut:disabled { opacity: .45; cursor: default; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 4px; }
-.act { min-height: 36px; padding: 0 14px; border: 0; border-radius: 20px; background: var(--v4-bg, #fff); color: var(--v4-accd, #264);
+.act { min-height: 44px; padding: 0 14px; border: 0; border-radius: 20px; background: var(--v4-bg, #fff); color: var(--v4-accd, #264);
   font: inherit; font-size: 13px; font-weight: 600; }
 .act:disabled { opacity: .45; cursor: default; }
 .picker { padding: 4px 8px 8px; }

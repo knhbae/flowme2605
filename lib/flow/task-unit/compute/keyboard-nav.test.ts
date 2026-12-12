@@ -210,15 +210,15 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
     return css.slice(idx, css.indexOf('}', idx) + 1);
   };
   const spacerRule = rule('.root .todaySpacer {');
-  // 32px at 100% (폰 글자 크기 1단계: the title line + 10px).
-  assert.match(spacerRule, /height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(spacerRule, /min-height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(spacerRule, /max-height:\s*calc\(1\.375rem \+ 10px\)/);
+  // 44px at 100% (the title line + 22px).
+  assert.match(spacerRule, /height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(spacerRule, /min-height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(spacerRule, /max-height:\s*calc\(1\.375rem \+ 22px\)/);
 
   const wideSpacerRule = rule('.root .todayWriteSpacer {');
-  assert.match(wideSpacerRule, /height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(wideSpacerRule, /min-height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(wideSpacerRule, /max-height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(wideSpacerRule, /height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(wideSpacerRule, /min-height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(wideSpacerRule, /max-height:\s*calc\(1\.375rem \+ 22px\)/);
 
   const fixed44Match = /\.root \.wkFold,[\r\n]+\.root \.empRow,[\s\S]*?\}/.exec(css);
   assert.ok(fixed44Match, 'missing fixed 44px rule');
@@ -457,7 +457,7 @@ test('r2-3. ← collapses an expanded week group from its head; focused head is 
   assert.ok(v4Src.includes('const busy = !onHead && !!liveMark'), 'focused head does not block collapsing expanded week group');
 });
 
-test('r2-4. inline write keeps list scrollHeight and row heights unchanged before, during, and after (today spacer 32px & empty day 44px)', () => {
+test('r2-4. inline write keeps list scrollHeight and row heights unchanged before, during, and after (today spacer and empty day both 44px)', () => {
   const tasks = [
     mkTask('t1', '주간 회의', { do_date: TODAY }),
     mkTask('t2', '보고서 초안', { do_date: TODAY }),
@@ -479,11 +479,11 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   const cssPath = path.join(__dirname, '../../../../components/flow/task-unit/today/TuTodayV4.module.css');
   const css = fs.readFileSync(cssPath, 'utf8');
 
-  // Verify CSS enforces exact 32px today-spacer inline write, todayArea fill + 32px on wide,
+  // Verify CSS enforces exact 44px today-spacer inline write, todayArea fill + 44px on wide,
   // 44px single-line ellipsis on empty day inline write, and floating inline LineBoard overlay.
-  // 폰 글자 크기 1단계: 32px = the title line (1.375rem) + 10px, 44px = the title line + 22px at 100%.
-  assert.match(css, /\.root \.todayInlineWriteSection\.todayInlineWide\s*\{\s*min-height:\s*calc\(var\(--v4-today-fill,\s*0px\)\s*\+\s*1\.375rem \+ 10px\)/);
-  assert.match(css, /\.root \.todayInlineWriteSection[\s\S]*?height:\s*calc\(1\.375rem \+ 10px\)\s*!important/);
+  // 폰 글자 크기 1단계: 44px = the title line (1.375rem) + 22px at 100%.
+  assert.match(css, /\.root \.todayInlineWriteSection\.todayInlineWide\s*\{\s*min-height:\s*calc\(var\(--v4-today-fill,\s*0px\)\s*\+\s*1\.375rem \+ 22px\)/);
+  assert.match(css, /\.root \.todayInlineWriteSection[\s\S]*?height:\s*calc\(1\.375rem \+ 22px\)\s*!important/);
   assert.match(css, /\.root \.inlineWriteWrap\s*\{[\s\S]*?height:\s*calc\(1\.375rem \+ 22px\);[\s\S]*?min-height:\s*calc\(1\.375rem \+ 22px\);[\s\S]*?max-height:\s*calc\(1\.375rem \+ 22px\)/);
   const inlineTextAreaIdx = css.indexOf('.root .inlineWriteSection :global([data-tu-line] textarea)');
   assert.ok(inlineTextAreaIdx >= 0);
@@ -512,10 +512,10 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
     const hasSpacer = phone ? html.includes('data-v4-today-spacer=""') : html.includes('data-v4-row="today-write-spacer"');
     const isTodayInline = html.includes('data-v4-today-inline-write="true"');
     const hasBlank = html.includes('data-tu-blank="true"');
-    const blankH = hasBlank ? (isTodayInline ? 32 : 46) : 0;
-    const minToday = phone ? 0 : (isTodayInline ? todayFill + 32 : todayFill);
+    const blankH = hasBlank ? (isTodayInline ? 44 : 46) : 0;
+    const minToday = phone ? 0 : (isTodayInline ? todayFill + 44 : todayFill);
     const todaySectionH = Math.max(minToday, contentH + blankH);
-    const spacerH = hasSpacer ? 32 : 0;
+    const spacerH = hasSpacer ? 44 : 0;
     return todaySectionH + spacerH;
   };
 

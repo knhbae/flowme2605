@@ -278,10 +278,10 @@ test('게이트 및 44px 터치 영역: 비미리보기 경로 분리, v4Part �
     assert.match(block, /min-height:\s*(44|48)px/, sel + ' keeps >= 44px touch target');
   }
   const spacerBlock = css.slice(css.indexOf('.root .todaySpacer'), css.indexOf('}', css.indexOf('.root .todaySpacer')));
-  // 32px at 100%: the title line + 10px, so the write line that takes its place fits a bigger phone text size (1단계).
-  assert.match(spacerBlock, /height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(spacerBlock, /min-height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(spacerBlock, /max-height:\s*calc\(1\.375rem \+ 10px\)/);
+  // The write row grows with the title and has a 44px minimum.
+  assert.match(spacerBlock, /height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(spacerBlock, /min-height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(spacerBlock, /max-height:\s*calc\(1\.375rem \+ 22px\)/);
   const bucketWrapBlock = css.slice(css.indexOf('.bucketWrap {'), css.indexOf('}', css.indexOf('.bucketWrap {')));
   assert.match(bucketWrapBlock, /scroll-margin-top:\s*52px/, 'sim fix 2: scroll-margin-top = 44 + 8 = 52px');
 });
@@ -657,7 +657,7 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   assert.ok(v4Src.includes('target.getBoundingClientRect().top - view.getBoundingClientRect().top - 8'), 'sim fix 2: scrolling to a row stops with 8px clearance');
 });
 
-test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫자 통일, 반복 안내 닫기 유지, 32px 고정 여백 및 미래 줄 구분', () => {
+test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫자 통일, 반복 안내 닫기 유지, 입력 영역 최소 높이와 미래 줄 구분', () => {
   const tasks = [
     mkTask('t1', '오늘 할 일', { do_date: '2026-11-26' }),
     mkTask('w1', '이번 주 할 일', { do_unit: 'week', do_date: '2026-11-23' }),
@@ -726,7 +726,7 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.ok(!afterDismiss.includes('이후 반복은 숨김 · 날짜를 누르면 보여요'), 'A3: dismissed notice stays hidden on next render');
   assert.ok(!afterDismiss.includes('data-v4-repeat-hint='), 'A3: dismissed notice takes no space on next render');
 
-  // A4: fixed 32px spacer + 1px line, future rows marked (today unmarked)
+  // A4: write spacer + 1px line, future rows marked (today unmarked)
   const todayWrap = html.slice(html.indexOf('data-tu-v4-block="day/2026-11-26"'), html.indexOf('data-test-block="day/2026-11-26"'));
   assert.ok(!todayWrap.includes('data-v4-future=""'), 'A4: today block is not marked as future');
   const tomorrowWrap = html.slice(html.indexOf('data-tu-v4-block="day/2026-11-27"'), html.indexOf('data-test-block="day/2026-11-27"'));
@@ -750,9 +750,9 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.match(rule('.wkTitle {'), /font-weight:\s*600/);
   assert.match(rule('.rg {'), /font-size:\s*\.75rem/);
   assert.match(rule('.wkRange {'), /font-size:\s*12px/);
-  assert.match(rule('.root .todaySpacer {'), /height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(rule('.root .todaySpacer {'), /min-height:\s*calc\(1\.375rem \+ 10px\)/);
-  assert.match(rule('.root .todaySpacer {'), /max-height:\s*calc\(1\.375rem \+ 10px\)/);
+  assert.match(rule('.root .todaySpacer {'), /height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(rule('.root .todaySpacer {'), /min-height:\s*calc\(1\.375rem \+ 22px\)/);
+  assert.match(rule('.root .todaySpacer {'), /max-height:\s*calc\(1\.375rem \+ 22px\)/);
   assert.match(rule('.todayDivider {'), /height:\s*1px/);
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /color:\s*var\(--v4-ink\)/);
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /padding-block:\s*8px/); // parts rules v1.3: 4px steps

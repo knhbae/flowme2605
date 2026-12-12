@@ -152,7 +152,7 @@
   .workspace,.workspace:has(.rightPane) {grid-template-columns:minmax(145px,16%) minmax(0,1fr) minmax(255px,26%);}
   .rail {padding:16px 8px;} .rail>button {text-align:start;}
   .railFolders {display:flex;flex-direction:column;overflow:auto;margin-block:15px;}
-  .railFolders button {display:flex;gap:8px;align-items:center;text-align:start;padding:8px;overflow-wrap:anywhere;}
+  .railFolders button {display:flex;min-height:44px;gap:8px;align-items:center;text-align:start;padding:8px;overflow-wrap:anywhere;}
   .railFolders svg {flex:none;}
   .rightPane {padding:12px;} .statusText {display:inline;}
   .calendarLayout {display:block;overflow:auto;} .calendarLayout .panel {overflow:visible;}
