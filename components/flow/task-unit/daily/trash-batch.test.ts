@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { trashRows } from '../../../../lib/flow/task-unit/compute/trash';
 import { newBatchId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -31,7 +30,7 @@ test('P2-1 휴지통: 붙여 넣기 되돌리기로 함께 지운 줄 하나를 
     await store.commitOps(ids.map(id => ({ kind: 'task.delete', id, base: 0, deleteBatch: batch, at, opId: newOpId() })));
     await store.commitOps([{ kind: 'task.delete', id: other, base: 0, deleteBatch: newBatchId(), at, opId: newOpId() }]);
     await store.flush();
-    const listed = trashRows(store.getTasks(), store.getFolders(), localToday());
+    const listed = trashRows(store.getTasks(), store.getFolders(), Date.now());
     assert.equal(listed.length, 4);
     const sent = restoreTogether(listed, id => store.getTask(id), ids[0]);
     assert.deepEqual([...sent].sort(), [...ids].sort(), '노랑 with 파랑·빨강, not the one deleted apart');

@@ -141,7 +141,7 @@ test('a same-epoch purge refresh keeps the focused draft and the original input 
   await store.setTitle(id,'앞선 편집');await store.flush();
   store.noteInput(id,draft('보관할 한ㄱ',store.getTask(id)!.seq),true);
   send([{...head(obsolete),kind:'task.delete',base:store.getTask(obsolete)!.seq,deleteBatch:newBatchId()}]);
-  advanceServer(31*86400000);
+  advanceServer(31*86400000+1);
   send([{...head(id),kind:'task.set',group:'title',base:100,value:{title:'새 세대 글'}},
     {...head('account'),kind:'trash.purge'}]);
   await store.flush();

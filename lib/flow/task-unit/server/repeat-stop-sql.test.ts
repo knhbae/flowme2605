@@ -253,9 +253,6 @@ test('20261208150000 r5 (Codex r4): every delete a user sends reads one judgment
   // A: 할 일 지우기 (v1 and v2: before either operation function), the folder's '할 일도 같이 지우기' and 사본 되돌리기.
   const ruleA = shared.slice(shared.indexOf('-- r5 rule A'), shared.indexOf("elsif op->>'kind'='stage3.undo'"));
   assert.ok(ruleA.length > 0 && shared.indexOf('-- r5 rule A') < shared.indexOf('outcome := flowme_private.tu_operation_internal_v2(run_op'));
-  assert.match(ruleA, new RegExp(UNSEEN(`select op->>'id'`, `(op->>'base')::bigint`)));
-  assert.match(ruleA, new RegExp(UNSEEN(`select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null`, `(op->>'base')::bigint`)));
-  assert.match(ruleA, new RegExp(UNSEEN(`select p.effect->>'copyId'`, `(p.effect->>'s')::bigint`, `batch->>'deviceId'`, 'null::text')));
   assert.equal(ruleA.match(/with recursive tree\(id\)/g)?.length, 3, 'one statement, three deletes');
   assert.doesNotMatch(ruleA, /join tree on u\.parent_id=tree\.id where u\.owner_id=actor and/, 'no live-only filter: through a task in the trash too');
   assert.match(ruleA, /op->'withTasks'='true'::jsonb/);
@@ -277,12 +274,15 @@ test('20261208150000 r5 (Codex r4): every delete a user sends reads one judgment
   assert.match(verify, /as live_under_trash from flowme_private\.tu_tasks_v1 t\n\s+join flowme_private\.tu_tasks_v1 p on p\.owner_id=t\.owner_id and p\.id=t\.parent_id\n\s+where t\.deleted_at is null and p\.deleted_at is not null;/);
 });
 
-test('20261208150000 r6 (Codex r5): the one statement reads the receipts too, on every path that deletes a task: a delete sent, a Flow plan\'s 빼기, 휴지통 비우기', () => {
-  const mine = fns(read(`migrations/${NAME}.sql`)), shared = mine.get('tu_apply_internal_v1')!.body;
+function checkReceipts(mine: ReturnType<typeof fns>) {
+  const shared = mine.get('tu_apply_internal_v1')!.body;
   const count = (text: string) => text.match(/from flowme_private\.tu_ops_v1 rc where rc\.owner_id=actor/g)?.length ?? 0;
   // A delete a user sends: the three of r5, each with the receipts.
   const ruleA = shared.slice(shared.indexOf('-- r5 rule A'), shared.indexOf("elsif op->>'kind'='stage3.undo'"));
   assert.equal(count(ruleA), 3);
+  assert.match(ruleA, new RegExp(UNSEEN("select op->>'id'", "(op->>'base')::bigint")));
+  assert.match(ruleA, new RegExp(UNSEEN("select d.id from flowme_private.tu_tasks_v1 d where d.owner_id=actor and d.folder_id=op->>'id' and d.deleted_at is null", "(op->>'base')::bigint")));
+  assert.match(ruleA, new RegExp(UNSEEN("select p.effect->>'copyId'", "(p.effect->>'s')::bigint", "batch->>'deviceId'", 'null::text')));
   // 빼기 (and a step made a repeat again): the plan's read, every writer but the Flow, after the record rule.
   for (const name of ['tu_flow_publish_v1', 'tu_flow_publish_v2']) {
     const body = mine.get(name)!.body;
@@ -298,6 +298,20 @@ test('20261208150000 r6 (Codex r5): the one statement reads the receipts too, on
     + UNSEEN('select t.id', `(case when d.kind='conflict.resolve' then d.effect->>'s' else d.payload->>'base' end)::bigint`, 'd.device_id',
       `(case when d.kind<>'conflict.resolve' then d.batch_id end)`) + esc(')')));
   assert.equal(count(shared), 4, 'three deletes and the purge: one statement');
+}
+
+const FIX_A = '20261213010000_flowme_tu_repeat_stop_rule_a_fix_v1';
+const TRASH = '20261213020000_flowme_tu_trash_31d_v1';
+test('20261208150000 r6 and #23/#33: all six delete paths use the P2 receipt predicate', () => {
+  checkReceipts(fns(read('migrations/' + NAME + '.sql')));
+  const old = fns(read('rollback/' + FIX_A + '.sql'));
+  const fixed = fns(read('migrations/' + FIX_A + '.sql'));
+  checkReceipts(fixed);
+  checkReceipts(new Map([...fixed, ...fns(read('migrations/' + TRASH + '.sql'))]));
+  for (const [name, fn] of old) {
+    // Independently substituting each old body must break the positive check.
+    assert.throws(() => checkReceipts(new Map(fixed).set(name, fn)), assert.AssertionError, name);
+  }
 });
 
 test('20261208150000 r3 (Codex r2 P2): the rollback puts back each of the four statements as its migration holds it on disk, before any CR is taken out', () => {
@@ -328,4 +342,58 @@ test('20261208150000: the generator reproduces the committed files, byte for byt
   const before = files.map(raw);
   execFileSync(process.execPath, [path.join(root, 'supabase/generators/20261208150000_repeat_stop.mjs')], { cwd: root, stdio: 'pipe' });
   files.forEach((f, i) => assert.ok(raw(f).equals(before[i]), f));
+});
+
+test('#23 and #33: ordered, pinned, reversible migrations leave the event, base-date and same-link changes intact', () => {
+  const apply = 'tu_apply_internal_v1', publish1 = 'tu_flow_publish_v1', publish2 = 'tu_flow_publish_v2';
+  const pins = [
+    [FIX_A, [
+      [apply, '6d4705165b9353664ad5d81115561b4a', 'bf5535ca1db729d7c75ff8dfb1ced9fa'],
+      [publish1, '3d1c20b519237231a059fcef14227473', '70dffd202abaa45df38aade493b0fb66'],
+      [publish2, '11b4f566ce601e1eb88860ee53f4a978', 'e3b7c0a8bd3baa0ec62ef9a25b1815d4'],
+    ]],
+    [TRASH, [
+      [apply, 'bf5535ca1db729d7c75ff8dfb1ced9fa', '5eb416c035283b37db31affc9abb0272'],
+      ['tu_purge_stage3', '7f3900e3ab750df2bd73a2df175ffbef', '085147164576e50b39026bf641984870'],
+      ['tu_operation_internal_v2', 'b4a3b6efce159b007ae2c66178e773f4', '51839f5819df2842bd488d22e915a91e'],
+    ]],
+  ] as const;
+  const attrs = readFileSync(path.join(root, '.gitattributes'), 'utf8').replace(/\r/g, '').split('\n');
+  for (const [step, changes] of pins) {
+    const files = ['migrations/' + step + '.sql', 'rollback/' + step + '.sql', 'operator/' + step + '_verify.sql'];
+    const [up, down, verify] = files.map(file => {
+      assert.ok(attrs.includes('supabase/' + file + ' text eol=lf'));
+      const raw = readFileSync(path.join(root, 'supabase', file), 'utf8');
+      assert.ok(!raw.includes('\r'));
+      return raw;
+    });
+    assert.ok(verify.includes('begin read only;') && verify.includes("else 'HOLD'"));
+    assert.deepEqual([...fns(up).keys()], changes.map(c => c[0]));
+    assert.deepEqual([...fns(down).keys()], changes.map(c => c[0]));
+    for (const [name, before, after] of changes) {
+      assert.equal(md5(fns(up).get(name)!.body), after);
+      assert.equal(md5(fns(down).get(name)!.body), before);
+      assert.equal(fns(up).get(name)!.head, fns(down).get(name)!.head);
+      assert.ok(verify.includes(after));
+      for (const [file, pre, post] of [[up, before, after], [down, after, before]]) {
+        assert.ok(file.slice(0, file.indexOf('create or replace')).includes(pre));
+        assert.ok(file.slice(file.lastIndexOf('do $check$')).includes(post));
+        assert.equal(file.match(/if got is distinct from r.hash then/g)?.length, 2);
+        assert.doesNotMatch(file, /^(grant|revoke|drop|alter)\b/im);
+      }
+    }
+  }
+  const a = fns(read('migrations/' + FIX_A + '.sql')), b = fns(read('migrations/' + TRASH + '.sql'));
+  assert.equal(fns(read('rollback/' + TRASH + '.sql')).get(apply)!.stmt, a.get(apply)!.stmt);
+  for (const fn of [a.get(apply)!, b.get(apply)!])
+    assert.match(fn.body, /FLOWME-EVENT-ROW-BEGIN[\s\S]*?q->>'kind'='task.kind'[\s\S]*?FLOWME-EVENT-ROW-END/);
+  for (const name of [publish1, publish2]) {
+    assert.match(a.get(name)!.body, /'link.create','link.update','import.create'/);
+    assert.match(a.get(name)!.body, /c->>'kind'='link.update'.*v.ext->'ask' is null/);
+  }
+  for (const [name, fn] of b) {
+    assert.equal(fn.body.match(/now\(\)-interval '744 hours'/g)?.length, name === apply ? 3 : 1);
+    assert.doesNotMatch(fn.body, /interval '(30|31) days'|deleted_at\s*<=/);
+  }
+  execFileSync(process.execPath, [path.join(root, 'supabase/generators/20261213010000_rule_a_and_trash.mjs'), '--check']);
 });

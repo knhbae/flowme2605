@@ -689,7 +689,7 @@ test('a repeat holding notes is stopped, not trashed, by a delete, so 휴지통 
   assert.equal(resultOf(backend,{...op,opId:newOpId(),kind:'occ.put',base:0,day:TODAY,value:{status:'done',percent:100,done_on:TODAY}}),'applied');
   for(const day of [TODAY,'2026-11-27']) assert.equal(resultOf(backend,recordNoteOp('repeat',repeat.id,day,null,{note:day},true)!),'applied');
   assert.equal(resultOf(backend,{...op,opId:newOpId(),kind:'repeat.delete',base:999,deleteBatch:newCmdId()}),'applied');
-  now+=31*86400000;
+  now+=31*86400000+1;
   assert.equal(resultOf(backend,{id:'account',at:now,opId:newOpId(),kind:'trash.purge'}),'noop');
   assert.deepEqual(pullAll(backend).recordNotes?.map(row=>row.fields.note).sort(),['2026-11-27',TODAY].sort());
   assert.deepEqual(pullAll(backend).repeats?.filter(r=>r.id===repeat.id).map(r=>[r.deleted_at,r.stopped_on]),[[null,TODAY]]);

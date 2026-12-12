@@ -73,7 +73,7 @@ test('P0-1: 빼기 takes the step out of the plan, never a record: a task whose 
     }
     const label = read ? 'plan read the records' : 'plan without recordHolders';
     assert.deepEqual([s.status(first.id).row, s.status(kept.id).row, s.status(empty.id).row], ['live', 'live', 'trash'], label);
-    assert.equal(s.purge(31), 'applied');
+    assert.equal(s.purge(32), 'applied');
     assert.deepEqual(s.status(kept.id), { row: 'live', notes: 1, blocks: 1 }, label);
     assert.deepEqual([s.status(first.id).row, s.status(empty.id).row], ['live', 'gone'], label);
   }
@@ -92,7 +92,7 @@ test('P0-1: 빼기 reaches the step\'s tasks by the parent links as they are now
   const detached = s.rows().tasks.find(t => t.id === child.id)!;
   assert.deepEqual([detached.deleted_at, detached.delete_batch], [null, null], 'not in the 빼기 batch');
   assert.equal(s.status(first.id).row, 'trash', 'the step itself (no record now under it) goes');
-  s.purge(31);
+  s.purge(32);
   assert.deepEqual(s.status(child.id), { row: 'live', notes: 1, blocks: 1 });
 });
 
@@ -107,7 +107,7 @@ test('P0-2: a record two levels down keeps the step\'s task from becoming a repe
   s.anchor(TODAY);
   assert.deepEqual([s.status(root.id).row, s.status(child.id).row], ['live', 'live'], 'not made a repeat');
   assert.equal(s.rows().repeats?.filter(r => !r.deleted_at).length ?? 0, 0);
-  s.purge(31);
+  s.purge(32);
   assert.deepEqual(s.status(grand), { row: 'live', notes: 1, blocks: 1 });
 });
 
@@ -120,8 +120,8 @@ test('P0-2: a step an older server made a repeat with a record two levels down c
   const a = (s.db as unknown as Internals).accounts.get(s.owner)!, stamp = new Date(NOON).toISOString();
   for (const id of [root.id, child.id]) a.tasks.set(id, { ...a.tasks.get(id)!, deleted_at: stamp, delete_batch: 'flow-promote-' + root.id, seq: ++a.seq });
   assert.equal(s.purge(30), 'noop');
-  assert.equal(s.purge(31), 'applied');
+  assert.equal(s.purge(32), 'applied');
   assert.deepEqual([s.status(root.id).row, s.status(child.id).row], ['live', 'live']);
   assert.deepEqual(s.status(grand), { row: 'live', notes: 1, blocks: 1 });
-  assert.equal(s.purge(31), 'noop');
+  assert.equal(s.purge(32), 'noop');
 });

@@ -91,7 +91,7 @@ test('P0: the next 기준 날 change keeps that task (same id) with its memo and
   db.commitFlow(older, p, request.requestId, 'b'.repeat(64), request.kind);
   assert.deepEqual([rows(older).tasks.find(t => t.id === theirs.task.id)?.deleted_at, rows(older).tasks.find(t => t.id === theirs.task.id)?.delete_batch], [null, null]);
   // 31 days on, 휴지통 비우기 on both accounts: the task, its memo and its time block stay.
-  clock.now += 31 * DAY;
+  clock.now += 31 * DAY + 1;
   for (const [owner, id] of [[taker, mine.task.id], [older, theirs.task.id]]) {
     raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], owner);
     assert.deepEqual(kept(rows(owner), id), { task: null, notes: ['날짜 없는 할 일에서 쓴 메모'], blocks: 1 }, owner);
@@ -107,22 +107,22 @@ test('P0: a task an older server sent to the trash that way comes back with its 
   // As the plan before r3 left it: the task in the trash in its promote batch, the memo and time block on it.
   const account = (db as unknown as Internals).accounts.get(older)!, stamp = new Date(NOON).toISOString();
   account.tasks.set(task.id, { ...account.tasks.get(task.id)!, deleted_at: stamp, delete_batch: 'flow-promote-' + task.id, seq: ++account.seq, updated_at: stamp });
-  clock.now = NOON + 29 * DAY;
-  raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older);
-  assert.equal(kept(rows(older), task.id).task, stamp, 'before its 30 days it stays in the trash');
   clock.now = NOON + 31 * DAY;
+  raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older);
+  assert.equal(kept(rows(older), task.id).task, stamp, 'before its 31 days it stays in the trash');
+  clock.now = NOON + 31 * DAY + 1;
   assert.equal(raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older)[0].result, 'applied');
   assert.deepEqual(kept(rows(older), task.id), { task: null, notes: ['날짜 없는 할 일에서 쓴 메모'], blocks: 1 }, 'back, the same id');
   // r4 (Codex r3): 빼기 (flow-omit-) takes a step out of the plan, never a record: an older server's comes back the same way.
   const trash = (batch: string) => {
     const now = (db as unknown as Internals).accounts.get(older)!;
     now.tasks.set(task.id, { ...now.tasks.get(task.id)!, deleted_at: new Date(clock.now).toISOString(), delete_batch: batch, seq: ++now.seq });
-    clock.now += 31 * DAY;
+    clock.now += 31 * DAY + 1;
     raw([op({ kind: 'trash.purge', id: 'account' }, clock.now)], older);
   };
   trash('flow-omit-' + task.id);
   assert.deepEqual(kept(rows(older), task.id), { task: null, notes: ['날짜 없는 할 일에서 쓴 메모'], blocks: 1 });
-  // A task the user deleted (its own batch, not a Flow plan's) goes with its records after 30 days, as before.
+  // A task the user deleted (its own batch, not a Flow plan's) goes with its records after 31 days, as before.
   trash('batch-user-delete');
   assert.deepEqual(kept(rows(older), task.id), { task: 'gone', notes: [], blocks: 0 });
 });

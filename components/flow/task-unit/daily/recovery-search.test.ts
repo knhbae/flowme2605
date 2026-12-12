@@ -83,6 +83,34 @@ test('찾기 창: 최근 are rows like 모든 폴더 (no chip layer), current �
   assert.match(html, /<button[^>]*data-folder-row=""[^>]*>.*?data-folder-dot="none"/, '폴더 없음 row: the same empty dot');
 });
 
+test('휴지통과 복구함 모두 만 31일이 지나야 복구 대신 정리를 표시한다', t => {
+  const { TrashSheet } = req('./DailyScreens') as typeof import('./DailyScreens');
+  const { PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+  const deleted_at='2026-11-01T23:59:00+09:00',start=Date.parse(deleted_at);
+  let now=start;
+  t.mock.method(Date,'now',()=>now);
+  const store=trashStore({
+    getTasks:()=>[{...deletedTask,deleted_at}],getDayMemos:()=>[{...deletedMemo,deleted_at}],
+    getFolders:()=>[{id:'f',title:'폴더',deleted_at}],getRepeats:()=>[{id:'r',title:'반복',deleted_at,delete_batch:'b'}],
+  });
+  for(const preview of [true,false]){
+    const render=()=>renderToStaticMarkup(React.createElement(PreviewContext.Provider,{value:preview},
+      React.createElement(TrashSheet,{store,close:noop})));
+    for(const age of [720*3600000,744*3600000-1,744*3600000]){
+      now=start+age;
+      const html=render();
+      assert.equal(html.match(/ · 1일 남음/g)?.length,4);
+      assert.equal(html.match(preview?/<button[^>]*>복구</g:/<button[^>]*>되살리기</g)?.length,4);
+      assert.doesNotMatch(html,/0일 남음|항목 정리|30일/);
+      if(preview)assert.match(html,/지운 시각부터 31일/);
+    }
+    now=start+744*3600000+1;
+    const html=render();
+    assert.doesNotMatch(html,/data-trash-item|일 남음/);
+    assert.match(html,/만 31일이 지난 항목 정리/);
+  }
+});
+
 const day = '2026-12-01';
 const deletedTask = { id: 't1', title: '영수증 정리', parent_id: null, deleted_at: '2026-11-30T03:00:00Z', delete_batch: 'b1', ext: {} };
 const deletedMemo = { id: 'm1', body: '비 오는 날', day: '2026-11-29', folder_id: null, deleted_at: '2026-11-30T02:00:00Z' };
@@ -91,13 +119,14 @@ function trashStore(more: Record<string, unknown> = {}) {
     getDayMemos: () => [deletedMemo], getHeld: () => [{ cmdId: 'c1', ops: [] }], waitingNotes: () => [], getDayMemoDrafts: () => [], ...more } as never;
 }
 
-test('설정 › 복구: one entry opens one place with 휴지통 · 저장 안 된 글 · 가져오기 취소한 Flow; every restore stays reachable', () => {
+test('설정 › 복구: one entry opens one place with 휴지통 · 저장 안 된 글 · 가져오기 취소한 Flow; every restore stays reachable', t => {
+  t.mock.method(Date,'now',()=>Date.parse(day+'T12:00:00Z'));
   const { TrashSheet } = req('./DailyScreens') as typeof import('./DailyScreens');
   const { PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
   const { FlowContext } = req('../flows/FlowContext') as typeof import('../flows/FlowContext');
   const flows = { imports: [{ id: 'i1', undone: true }, { id: 'i2', undone: false }], openLibrary: noop } as never;
   const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
-    React.createElement(FlowContext.Provider, { value: flows }, React.createElement(TrashSheet, { store: trashStore(), today: day, close: noop }))));
+    React.createElement(FlowContext.Provider, { value: flows }, React.createElement(TrashSheet, { store: trashStore(), close: noop }))));
   assert.match(html, /aria-label="복구"/);
   assert.deepEqual([...html.matchAll(/data-recovery-section="([^"]+)"/g)].map(m => m[1]), ['trash', 'unsaved', 'imports']);
   assert.deepEqual([...html.matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(m => m[1]), ['휴지통', '저장 안 된 글', '가져오기 취소한 Flow']);
@@ -112,13 +141,13 @@ test('설정 › 복구: one entry opens one place with 휴지통 · 저장 안 
   assert.match(html, /가져오기를 취소한 Flow 1개가 있어요/);
   assert.match(html, /data-recovery-open="imports"[^>]*>가져오기 취소한 Flow 보기/);
   const empty = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
-    React.createElement(TrashSheet, { store: trashStore({ getTasks: () => [], getDayMemos: () => [], getHeld: () => [] }), today: day, close: noop })));
+    React.createElement(TrashSheet, { store: trashStore({ getTasks: () => [], getDayMemos: () => [], getHeld: () => [] }), close: noop })));
   assert.match(empty, /휴지통이 비어 있어요/);
   assert.match(empty, /저장 안 된 글이 없어요/);
   assert.match(empty, /가져오기를 취소한 Flow가 없어요/);
   assert.doesNotMatch(empty, /data-recovery-open/);
   // Other accounts keep the 복구함 sheet as it was.
-  const old = renderToStaticMarkup(React.createElement(TrashSheet, { store: trashStore(), today: day, close: noop }));
+  const old = renderToStaticMarkup(React.createElement(TrashSheet, { store: trashStore(), close: noop }));
   assert.match(old, /aria-label="복구함"/);
   assert.match(old, /그날의 메모/);
   assert.match(old, />되살리기</);
