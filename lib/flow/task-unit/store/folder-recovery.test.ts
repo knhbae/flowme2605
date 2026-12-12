@@ -7,7 +7,7 @@ import {TuMemoryBackend} from '../server/memory-backend';
 import {createTuStore} from './create-store';
 import {emptySnapshot,memoryDatabase} from './idb';
 import {recoverFolderCommands} from './folder-recovery';
-import {putValue} from './memory-store';
+import {localOp,putValue} from './memory-store';
 
 const owner='synthetic-folder-race',at=Date.parse('2026-11-18T09:00:00Z');
 const head=(id:string)=>({id,opId:newOpId(),at});
@@ -95,6 +95,34 @@ test('opening a pre-fix rejected folder retry removes undo by the remapped recei
     await store.undo();await store.flush();
     assert.equal(f.requests.some(r=>r.kind==='apply'),false);
   }finally{store.close();}
+});
+for(const offline of [false,true])test('a refused folder assignment cannot show a peer-deleted task as live, offline reopen='+offline,async()=>{
+  const f=setup(),id=newTaskId(),winner=newFolderId(),cmdId=newCmdId();
+  f.send([folder(winner),task(id,'다른 기기에서 삭제',null)]);
+  const s=await f.start();
+  try{
+    await s.flush();
+    const op:TuOp={...head(id),kind:'task.set',group:'folder',base:s.getTask(id)!.seq,value:{folder_id:winner}};
+    f.send([{...head(id),kind:'task.delete',base:1000,deleteBatch:newCmdId()}]);
+    const tombstone=f.rows().tasks.find(t=>t.id===id)!;
+    assert(tombstone.deleted_at);
+    await f.database.change('meta',state=>{
+      state.held.set(cmdId,{cmdId,key:++state.meta.serial,ops:[op],reason:'missing',absorbed:[newOpId()],heldAt:at});
+      if(offline){
+        // The previous build overlaid the held assignment on the deletion in its local cache.
+        putValue(state,'task',id,tombstone,false);
+        localOp(state,op,at);
+      }
+    });
+    if(!offline)await s.flush();
+    const view=offline?await createTuStore({owner,database:f.database,autoSync:false,online:()=>false,tabs:{},now:()=>at}):s;
+    try{
+      assert.equal(view.getTask(id)?.deleted_at,tombstone.deleted_at);
+      assert.equal(view.getHeld()[0].cmdId,cmdId);
+      assert.equal((await f.database.read()).outbox.size,0);
+      assert.equal(f.requests.some(r=>r.kind==='apply'),false);
+    }finally{if(offline)view.close();}
+  }finally{s.close();}
 });
 test('an unrelated nested or locally optimistic name never becomes the destination, and an earlier epoch is never retried',()=>{
   const f=setup(),real=newFolderId(),loser=newFolderId(),id=newTaskId(),s=emptySnapshot();

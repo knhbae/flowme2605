@@ -118,10 +118,13 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   // r4 rule 2 (Codex r3 P1-09): a held command on a series (Held.series, read when it was refused) is not shown here (its
   // rounds would show next to the ones the server kept); it waits in 저장 못 한 변경, whole.
   // Keep refused moves copyable in 저장 상태 without laying their dates or dependent fields over the server rows.
+  // A refused folder assignment is also only a draft if another device deleted the task:
+  // replaying task.set on a tombstone would make it appear live again.
   // Other edits in the same card (for example a memo) are still local drafts.
   const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !q.series && q.reason!=='move-rejected' && !q.ops.some(isSeriesOp) && !q.ops.some(carriesAlarm)).map(q=>{
     const moved = new Set(q.ops.flatMap(op=>op.kind==='task.move'?[op.id]:[]));
     return {...q,ops:activeHeldOps(q).filter(op=>
+      !(op.kind==='task.set' && op.group==='folder' && value<TuTask>(s,'task',op.id)?.deleted_at) &&
       op.kind!=='task.move' && !(moved.size && (s.meta.ruleOps?.includes(op.opId) || op.kind.startsWith('block.') ||
         op.kind==='task.set' && op.group==='extra' && moved.has(op.id))) &&
       !op.kind.startsWith('note.') &&

@@ -162,17 +162,21 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       }
     }
   });
-  // Older builds persisted a refused move's optimistic date. Rebuilding also replays unrelated
-  // pending edits, whose decisions must be registered first, outside the IndexedDB transaction.
+  // Older builds persisted a refused move's date or a folder assignment over a deleted task.
+  // Rebuilding replays unrelated edits too. Register their decisions outside the IndexedDB transaction.
   const needsReplay=(s:Snapshot)=>[...s.held.values()].some(h=>!h.previousEpoch &&
-    (h.reason==='move-rejected' || h.ops.some(o=>o.kind==='task.move')));
+    (h.reason==='move-rejected' || h.ops.some(op=>{
+      if(op.kind==='task.move')return true;
+      if(op.kind!=='task.set' || op.group!=='folder')return false;
+      const server=s.rows.get(rowKey('task',op.id))?.local?.server as TuTask|null|undefined;
+      return !!server?.deleted_at;
+    })));
   if(needsReplay(snapshot)){
-    const kinds=new Set([...snapshot.outbox.values(),...snapshot.held.values()].flatMap(q=>q.ops.map(o=>o.kind)));
-    const series=[...kinds].some(kind=>isSeriesOp({kind}));
+    const pendingOps=[...snapshot.outbox.values(),...[...snapshot.held.values()].filter(h=>!h.previousEpoch)].flatMap(q=>q.ops);
     const ready=await Promise.all([
-      kinds.has('task.ongoing') && import('../model/ongoing'),
-      kinds.has('task.kind') && import('../model/event'),
-      series && loadSeriesRule(),
+      pendingOps.some(o=>o.kind==='task.ongoing') && import('../model/ongoing'),
+      pendingOps.some(o=>o.kind==='task.kind') && import('../model/event'),
+      pendingOps.some(isSeriesOp) && loadSeriesRule(),
     ]).then(()=>true,()=>false);
     // If a lazy chunk is unavailable offline, keep the cached edits intact for the next open.
     if(ready)snapshot=await database.change('meta',s=>{if(needsReplay(s))reapplyPending(s,now());});
