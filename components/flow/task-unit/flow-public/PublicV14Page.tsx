@@ -54,7 +54,14 @@ import { AskReceive, askStartDay } from './AskReceive';
 import { ASK_DONE_WRITE, askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
 import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
 import { useAskDone } from './ask-done-state';
-import { LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
+import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
+import {
+  FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
+  followDeviceStore, rememberFollowCount, takeFollowCount, type FollowState,
+} from '../../../../lib/flow/task-unit/flow/follow-sheet';
+import { FLOW_FIRST_ANCHOR } from '../../../../lib/flow/task-unit/flow/place-v14';
+import { anonNotesCall } from '../loopa/notes-client';
+import { CalendarDoneSheet, FollowSheet } from './FollowSheet';
 import type { FlowNotesCall } from '../loopa/notes-client';
 import {
   CreatorHead, LoopFoot, OperatorReportsSheet, OwnerLine, PeopleAndChip, ReportSheet, StepNotes, WhatIsPublicSheet, usePageLoop, usePageNotesCall,
@@ -90,6 +97,8 @@ export type PublicV14PageProps = {
   /** 따라 하기 고리 A: (a) LOOPA_CREATOR, (d)+(e) FLOW_NOTES_PUBLIC (both off by default; tests and the local harness turn them
    *  on and may give the first read and their own calls). */
   loopa?: { creator?: boolean; notes?: boolean; initialNotes?: PublicNotes | null; anon?: FlowNotesCall; signed?: FlowNotesCall | null };
+  /** 첫 판 1 (tests and the screen fixture): the one-button page and its sheet; default FOLLOW_MY_DATE (off). */
+  follow?: { on?: boolean; count?: boolean; anon?: FlowNotesCall; signed?: FlowNotesCall | null; storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null };
 };
 
 function toPreviewFlow(raw: PublicV14Input): FlowPublicV14 {
@@ -256,6 +265,7 @@ export function PublicV14Page({
   askDone = ASK_DONE_WRITE,
   pressAsk,
   loopa,
+  follow: followOpts,
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
@@ -303,6 +313,12 @@ export function PublicV14Page({
       : null,
   );
   const [pendingChoice, setPendingChoice] = useState<TakeChoiceV14 | null>(null);
+  // 첫 판 1: the follow sheet (null: closed), the 6-3 screen after the calendar file, and the day this device took the file.
+  const [followSheet, setFollowSheet] = useState<FollowState | null>(null);
+  const [calendarDone, setCalendarDone] = useState(false);
+  const [tookOn, setTookOn] = useState<string | null>(null);
+  // 첫 판 3: the follow count could not be sent after an import (said under the import result).
+  const [followCountFailed, setFollowCountFailed] = useState(false);
 
   useEffect(() => {
     if (initialToday) return;
@@ -487,6 +503,104 @@ export function PublicV14Page({
     ? [`할 일 ${view.summary.stepCount}개 중 ${anyDateSet || rootMilestones.length === 0 ? calendar.eventCount : view.summary.stepCount - view.summary.offCount}개를 넣어요`, `${view.summary.offCount}개 뺌`,
       ...(calendar.omittedPast ? [`지난 ${calendar.omittedPast}개 뺌`] : [])].join(' · ')
     : null;
+  // 첫 판 1 · 내 날짜로 따라 하기 (FOLLOW_MY_DATE): one button and one sheet. Not on an ask (it has its own page).
+  const followOn = (followOpts?.on ?? FOLLOW_MY_DATE) && !askInfo && view.draft.steps.length > 0;
+  const followCountOn = followOpts?.count ?? FLOW_FOLLOW_COUNT;
+  // The sheet's one day: the first 기준 날, or the start day of a Flow without one (1d, the implicit first 기준 날).
+  const followKey = rootMilestones[0]?.key ?? FLOW_FIRST_ANCHOR;
+  const followLabel = rootMilestones[0]?.label ?? null;
+  const followSigned = usePageNotesCall(followOn && followCountOn && followOpts?.signed === undefined ? config : null, owner);
+  const followSignedCall = followOpts?.signed !== undefined ? followOpts.signed : followSigned;
+  function followStore(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
+    if (followOpts?.storage !== undefined) return followOpts.storage;
+    return followDeviceStore();
+  }
+  useEffect(() => {
+    if (followOn && hasPublishedRecord) setTookOn(calendarTookOn(followStore(), previewFlow.flowId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [followOn, hasPublishedRecord, previewFlow.flowId]);
+  function openFollow() {
+    setStatus(null);
+    setFollowSheet(initialFollow({ phone: !pc, returning: returned !== null || tookOn !== null, date: anchorDates[followKey] ?? null }));
+  }
+  function followDate(date: string) {
+    setMilestoneDate(followKey, date);
+    setFollowSheet(f => f && pickDate(f, date));
+  }
+  function followUnknown() {
+    setMilestoneDate(followKey, null);
+    setFollowSheet(f => f && pickUnknown(f));
+  }
+  /** The calendar file (1c). The first one on this device is counted once (calendar_take); the file goes even if that fails. */
+  function takeCalendarFile(count: boolean): boolean {
+    if (!calendar.eventCount) return false;
+    try {
+      const safeName = (view.draft.title || 'flow').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
+      downloadIcs(`${safeName}.ics`, calendar.text, 'text/calendar;charset=utf-8');
+    } catch {
+      setStatus('달력 파일을 받지 못했어요. 다시 눌러 주세요.');
+      return false;
+    }
+    setStatus(null);
+    if (hasPublishedRecord) {
+      const first = tookOn === null;
+      rememberCalendarTook(followStore(), previewFlow.flowId, today);
+      setTookOn(today);
+      if (count && first) void (followOpts?.anon ?? anonNotesCall)({ kind: 'calendar', flowId: previewFlow.flowId }).catch(() => null);
+    }
+    return true;
+  }
+  function followGo() {
+    const f = followSheet;
+    if (!f) return;
+    if (f.method === 'calendar') {
+      if (!f.date || !takeCalendarFile(true)) return;
+      setFollowSheet(null);
+      setCalendarDone(true);
+      return;
+    }
+    // 첫 판 3: the count choice waits on this device for the import (a sign-in may come between).
+    if (followCountOn && hasPublishedRecord) rememberFollowCount(followStore(), previewFlow.flowId, f.counted);
+    setFollowSheet(null);
+    openImport();
+  }
+  /** After an import from this page: the count choice made in the sheet goes with 'follow' once (no row is counted until a step is done). */
+  function afterImport() {
+    if (!followOn || !followCountOn || !hasPublishedRecord) return;
+    const counted = takeFollowCount(followStore(), previewFlow.flowId);
+    if (counted === null || !followSignedCall) return;
+    setFollowCountFailed(false);
+    void followSignedCall({ kind: 'follow', flowId: previewFlow.flowId, counted, finished: null })
+      .then(r => { if (r.ok !== true) setFollowCountFailed(true); }, () => setFollowCountFailed(true));
+  }
+  const followLines = followSheet
+    ? followSpanLine({ method: followSheet.method, date: followSheet.date, eventCount: calendar.eventCount,
+      steps: view.groups.flatMap(g => g.steps.map(it => ({ title: it.step.title, date: it.date, past: it.past, off: it.off }))),
+      undated: calendar.omittedUndated, past: calendar.omittedPast })
+    : [];
+  const iphone = /iPhone|iPad|iPod/.test(userAgent ?? (typeof navigator === 'undefined' ? '' : navigator.userAgent));
+  const followFoot = (
+    <>
+      <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} disabled={allOff} data-follow-btn="" onClick={openFollow}>
+        {FOLLOW_COPY.button}
+      </button>
+      {tookOn && (
+        <p className={s.followTook} data-follow-took={tookOn}>
+          {FOLLOW_COPY.took(tookOn)}
+        </p>
+      )}
+      <div className={s.btnRow}>
+        <button type="button" className={s.textBtn} data-v14-copy-btn="" onClick={() => void handleCopyPlanText()}>
+          계획 글 복사
+        </button>
+        {hasPublishedRecord && (
+          <button type="button" className={s.textBtn} data-v14-copy-link="" onClick={() => void handleCopyLink()}>
+            링크 복사
+          </button>
+        )}
+      </div>
+    </>
+  );
   const importButton = (
     <button
       type="button"
@@ -826,6 +940,7 @@ export function PublicV14Page({
         </main>
 
         <footer className={s.bottom} data-v14-bottom="">
+          {followOn ? followFoot : (<>
           {flowFirst ? importButton : calendarButton}
           {flowFirst ? calendarButton : importButton}
           <div className={s.btnRow}>
@@ -859,6 +974,7 @@ export function PublicV14Page({
               <span>주소 복사</span>
             </button>
           </details>
+          </>)}
           {status && (
             <p className={s.statusLine} role="status" data-v14-status="">
               {status}
@@ -872,6 +988,16 @@ export function PublicV14Page({
       )}
       {loop.on && loopSheet?.kind === 'what' && <WhatIsPublicSheet close={() => setLoopSheet(null)} />}
       {loop.on && loop.operator && loopSheet?.kind === 'op' && <OperatorReportsSheet loop={loop} close={() => setLoopSheet(null)} />}
+      {followOn && followSheet && (
+        <FollowSheet title={view.draft.title} stepCount={view.summary.stepCount - view.summary.offCount} anchorLabel={followLabel} today={today}
+          state={followSheet} lines={followLines} eventCount={calendar.eventCount} signedIn={!!owner} countOn={followCountOn && hasPublishedRecord}
+          onDate={followDate} onUnknown={followUnknown} onMethod={m => setFollowSheet(f => f && pickMethod(f, m))}
+          onCounted={on => setFollowSheet(f => f && { ...f, counted: on })} onGo={followGo} close={() => setFollowSheet(null)} />
+      )}
+      {followOn && calendarDone && (
+        <CalendarDoneSheet eventCount={calendar.eventCount} inApp={inApp !== null} iphone={iphone} hint={openElsewhereHint(inApp)} status={status}
+          onAgain={() => { takeCalendarFile(false); }} onElsewhere={() => void handleCopyAddress()} close={() => setCalendarDone(false)} />
+      )}
 
       {sheet === 'copy-fallback' && (
         <PlanCopyFallback
@@ -903,9 +1029,10 @@ export function PublicV14Page({
               choice={activeChoice}
               onChange={next => setPendingChoice(next)}
               carried={anyDateSet}
-              onDone={() => {}}
+              onDone={afterImport}
               onBack={() => setSheet('none')}
             />
+            {followCountFailed && <p className={s.statusLine} role="status" data-follow-count-failed="">{FOLLOW_COUNT_FAILED}</p>}
           </SheetSection>
         </div>
       )}

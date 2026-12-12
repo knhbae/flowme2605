@@ -9,7 +9,7 @@ import type { TuGap } from '../model/task-base';
 import { nextOccurrence } from '../repeat/engine';
 import { isPublicKey } from '../server/flow-wire';
 import { gapWords, planTextOf, ruleWords } from './folder-to-flow';
-import { draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlacedStepV14 } from './place-v14';
+import { FLOW_FIRST_ANCHOR, draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlacedStepV14 } from './place-v14';
 import { flowTaskUnit, offsetDate, weekSpan } from './projection';
 import { fitPositions, publicFitVersion, readPublicFit, writePublicFit } from './public-fit';
 import type {
@@ -191,7 +191,10 @@ export function buildV14Choice(
     const v = anchorDates[r.key] ?? null;
     anchorsMap[r.key] = v && isTuDate(v) ? v : null;
   }
-  const firstAnchor = roots.length ? anchorsMap[roots[0].key] ?? null : null;
+  // 첫 판 1d (REQ V2): a Flow with no named 기준 날 counts from its implicit first one; the follow sheet's start day goes
+  // there ('default'). Nothing else puts that key in, so a page without the sheet is as before.
+  const start = roots.length ? null : anchorDates[FLOW_FIRST_ANCHOR] ?? null;
+  const firstAnchor = roots.length ? anchorsMap[roots[0].key] ?? null : start && isTuDate(start) ? start : null;
   return {
     anchor: firstAnchor,
     selected: draft.steps.filter(s => !isOffStep(off, s)).map(s => s.id),

@@ -1,6 +1,7 @@
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {FLOW_FOLLOW_COUNT,FLOW_NOTES_WRITE,notesPublicOn} from '../flow/loopa';
+import {FOLLOW_MY_DATE} from '../flow/follow-sheet';
 import {type FlowNotesRequest,ANON_NOTE_KINDS,WRITE_NOTE_KINDS,notesRpc,readNotesReply,validNotesRequest} from './flow-notes-wire';
 import type {FlowNotesMemory} from './flow-notes-memory';
 import type {TuMemoryBackend} from './memory-backend';
@@ -20,7 +21,7 @@ const MAX_BODY=1024;
  * the fixture account that acts as the operator there (no such setting reaches the database path).
  */
 export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?:{repo:TuMemoryBackend;notes:FlowNotesMemory},
-  open:{write:boolean;public:boolean;follow?:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn(),follow:FLOW_FOLLOW_COUNT}){
+  open:{write:boolean;public:boolean;follow?:boolean;calendar?:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn(),follow:FLOW_FOLLOW_COUNT,calendar:FOLLOW_MY_DATE}){
   return async(request:Request)=>{
     if(!open.write||env.FLOWME_ALPHA_TU!=='enabled'||env.FLOWME_ALPHA_TU_PUBLIC!=='enabled')return notFound();
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
@@ -33,7 +34,9 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
     try{const text=await request.text();if(text.length<=MAX_BODY)body=JSON.parse(text);}catch{body=null;}
     if(!validNotesRequest(body))return Response.json({ok:false,reason:'invalid'},{status:400,headers});
     // (d)·(e) and the public reads open only together with the public switch.
-    if(!WRITE_NOTE_KINDS.has(body.kind)&&!open.public)return notFound();
+    // 첫 판 1c: a calendar file taken is counted while the follow sheet is on, without the public switch (no line is shown).
+    if(body.kind==='calendar'){if(!(open.calendar??FOLLOW_MY_DATE))return notFound();}
+    else if(!WRITE_NOTE_KINDS.has(body.kind)&&!open.public)return notFound();
     // ★9 counting has its own switch (Fable P1-1): no follower row is written while it is off.
     if(body.kind==='follow'&&!(open.follow??FLOW_FOLLOW_COUNT))return notFound();
     // A line is public only while the public switch is on, whatever the request says (Fable P2-1).

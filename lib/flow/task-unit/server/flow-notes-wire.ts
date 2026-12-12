@@ -8,17 +8,20 @@ import { FLOW_NOTE_MAX, REPORT_BODY_MAX, isReportReason, type ReportReason } fro
  */
 export type FlowNotesRequest =
   | { kind: 'public'; flowId: string }
+  /** 첫 판 1c: one calendar file taken from the receiving page (flowme_tu_flow_calendar_take_v1), counted apart from people. */
+  | { kind: 'calendar'; flowId: string }
   | { kind: 'report'; flowId: string; noteId: string | null; reason: ReportReason; body: string | null }
   | { kind: 'put'; task: string; body: string; public: boolean }
   | { kind: 'unpublish' | 'delete'; id: string }
   | { kind: 'mine' }
-  | { kind: 'follow'; flowId: string; counted: boolean; finished: boolean | null }
+  /** counted null (첫 판 3, DB delta follow-keep): keep what the person chose (a new row counts, ★9). */
+  | { kind: 'follow'; flowId: string; counted: boolean | null; finished: boolean | null }
   | { kind: 'stats'; flowId: string }
   | { kind: 'operator' }
   | { kind: 'op.reports'; before: string | null }
   | { kind: 'op.act'; action: 'hide' | 'unhide' | 'keep'; note: string };
 
-export const ANON_NOTE_KINDS: ReadonlySet<string> = new Set(['public', 'report']);
+export const ANON_NOTE_KINDS: ReadonlySet<string> = new Set(['public', 'report', 'calendar']);
 /** Kinds of (c): the bar writes and keeps the per-Flow public memory. The rest is (d)·(e). */
 export const WRITE_NOTE_KINDS: ReadonlySet<string> = new Set(['put', 'unpublish', 'delete', 'mine', 'follow']);
 
@@ -52,7 +55,7 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
   const b = body as Record<string, unknown>;
   switch (b.kind) {
-    case 'public': case 'stats':
+    case 'public': case 'stats': case 'calendar':
       return keysAre(b, ['kind', 'flowId']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId);
     case 'report':
       return keysAre(b, ['kind', 'flowId', 'noteId', 'reason', 'body']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId)
@@ -67,7 +70,7 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
       return keysAre(b, ['kind']);
     case 'follow':
       return keysAre(b, ['kind', 'flowId', 'counted', 'finished']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId)
-        && typeof b.counted === 'boolean' && (b.finished === null || typeof b.finished === 'boolean');
+        && (b.counted === null || typeof b.counted === 'boolean') && (b.finished === null || typeof b.finished === 'boolean');
     case 'op.reports':
       return keysAre(b, ['kind', 'before']) && (b.before === null || (typeof b.before === 'string' && UUID.test(b.before)));
     case 'op.act':
@@ -82,6 +85,7 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
 export function notesRpc(r: FlowNotesRequest): { fn: string; args: Record<string, unknown> } {
   switch (r.kind) {
     case 'public': return { fn: 'flowme_tu_flow_notes_public_v1', args: { flow_id: r.flowId } };
+    case 'calendar': return { fn: 'flowme_tu_flow_calendar_take_v1', args: { flow_id: r.flowId } };
     case 'report': return { fn: 'flowme_tu_flow_report_v1', args: { flow_id: r.flowId, note_id: r.noteId, reason: r.reason, body: r.body } };
     case 'put': return { fn: 'flowme_tu_flow_note_v1', args: { op: { action: 'put', task: r.task, body: r.body, public: r.public } } };
     case 'unpublish': case 'delete': return { fn: 'flowme_tu_flow_note_v1', args: { op: { action: r.kind, id: r.id } } };

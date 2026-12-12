@@ -20,6 +20,7 @@ export class FlowNotesMemory {
   private notes: Note[] = [];
   private reports: Report[] = [];
   private follows: Follow[] = [];
+  private calendars = new Map<string, number>();
   readonly operators = new Set<string>();
   constructor(private readonly now = Date.now) {}
 
@@ -42,6 +43,11 @@ export class FlowNotesMemory {
   handle(repo: TuMemoryBackend, owner: string | null, r: FlowNotesRequest): Record<string, unknown> {
     if (r.kind === 'public') return this.read(repo, r.flowId);
     if (r.kind === 'report') return this.report(repo, r.flowId, r.noteId, r.reason, r.body);
+    if (r.kind === 'calendar') {
+      if (!repo.publishedFlow(r.flowId)) return { ok: false, reason: 'not-found' };
+      this.calendars.set(r.flowId, (this.calendars.get(r.flowId) ?? 0) + 1);
+      return { ok: true };
+    }
     if (!owner) return { ok: false, reason: 'unauthenticated' };
     switch (r.kind) {
       case 'put': {
@@ -77,15 +83,15 @@ export class FlowNotesMemory {
           stepId: n.stepId, body: n.body, public: n.public, hidden: n.hidden, month: month(n.at) })) };
       case 'follow': {
         let f = this.follows.find(x => x.owner === owner && x.flowId === r.flowId);
-        if (!f) { f = { owner, flowId: r.flowId, counted: r.counted, finished: !!r.finished }; this.follows.push(f); }
-        else { f.counted = r.counted; if (r.finished) f.finished = true; }
+        if (!f) { f = { owner, flowId: r.flowId, counted: r.counted ?? true, finished: !!r.finished }; this.follows.push(f); }
+        else { if (r.counted !== null) f.counted = r.counted; if (r.finished) f.finished = true; }
         return { ok: true, counted: f.counted, finished: f.finished };
       }
       case 'stats': {
         if (repo.flowAuthor(r.flowId) !== owner) return { ok: false, reason: 'not-found' };
         const people = this.people(repo, r.flowId);
         const live = this.notes.filter(n => n.flowId === r.flowId && n.public && !n.hidden && this.live(repo, n));
-        return { ok: true, people: people.length, finished: people.filter(f => f.finished).length, calendar: 0, notes: live.length,
+        return { ok: true, people: people.length, finished: people.filter(f => f.finished).length, calendar: this.calendars.get(r.flowId) ?? 0, notes: live.length,
           notesWeek: live.filter(n => n.at >= this.now() - 7 * 86400_000).length };
       }
       case 'operator':

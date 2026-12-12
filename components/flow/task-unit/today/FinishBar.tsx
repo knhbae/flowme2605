@@ -32,7 +32,7 @@ import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/rewa
 import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 import {
-  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, LOOPA_ASSUME, flowBarSub, flowStepOf,
+  FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, flowBarSub, flowStepOf,
   flowLinePublic, hasPii, notesPublicOn, PII_WARNING, stripPii, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { flowLineText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
@@ -481,7 +481,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       // ★9 (own switch, Fable P1-1): counted by default once a step is done; '끝까지' when every step of that folder is done.
       const run = flowImports?.find(r => !r.undone && r.flow.flowId === origin.flowId);
       const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
-      void notesCall({ kind: 'follow', flowId: origin.flowId, counted: LOOPA_ASSUME.followCountedByDefault,
+      // 첫 판 3: counted null keeps what the person chose in the follow sheet or the folder's ⋯ (a new row counts, ★9).
+      void notesCall({ kind: 'follow', flowId: origin.flowId, counted: null,
         finished: tops.length > 0 && tops.every(t => t!.status === 'done') ? true : null }).catch(() => null);
       // The public switch starts off on every step (Gemini 12/12, replacing REQ v1.1's per-Flow memory): a switch
       // left on from step 1 would publish a private line written days later.
