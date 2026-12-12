@@ -419,6 +419,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       // Fable P1-3: a line the operator hid stays hidden when written again; say so instead of '보여요'.
       if (reply.hidden === true) notice({ text: FLOW_LINE_COPY.hidden });
       else if (keptPrivate) notice({ text: FLOW_LINE_COPY.keptPrivate });
+      // 첫 판 5: [공개로 저장] on a Flow whose maker is not invited, or past the day's cap: saved 나만 보여요, said in one line.
+      else if (makePublic && reply.public !== true && reply.closed === true) notice({ text: FLOW_LINE_COPY.closed });
+      else if (makePublic && reply.public !== true && reply.capped === true) notice({ text: FLOW_LINE_COPY.capped });
       else if (reply.public === true) notice({ text: line.cut ? FLOW_LINE_COPY.shownCut : FLOW_LINE_COPY.shown, action: { label: '공개 끄기', run: () => {
         void changeFlowLine(call, 'unpublish', id).then(ok => { if (!ok) notice({ text: FLOW_LINE_COPY.offFailed }); });
       } } });

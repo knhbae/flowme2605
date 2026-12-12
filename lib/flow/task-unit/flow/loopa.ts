@@ -17,6 +17,13 @@ export const FLOW_NOTES_PUBLIC: boolean = false;
  * on screen (UX-GAPS G3). When on, the bar sends it once a step is done (the DB counts from one finished step).
  */
 export const FLOW_FOLLOW_COUNT: boolean = false;
+/**
+ * 첫 판 6 만든 사람 숨기기 (REQ 3-1, 시안 11-1·12-1): the maker hides a 후기 on their own page; everyone sees
+ * '만든 사람이 숨긴 후기 N개' under that step. Needs the DB delta reviews-first-cut; off until then.
+ */
+export const FLOW_MAKER_HIDE: boolean = false;
+/** 첫 판 5 (총괄 12/12): one account turns at most this many 후기 public a day (Asia/Seoul); the rest are saved 나만 보여요. */
+export const PUBLIC_NOTES_DAY_CAP = 5;
 
 /** (d)·(e) and the bar's public switch: never on without the write switch. */
 export const notesPublicOn = (write = FLOW_NOTES_WRITE, pub = FLOW_NOTES_PUBLIC): boolean => write && pub;
@@ -192,6 +199,10 @@ export const FLOW_LINE_COPY = {
   failedAgain: '이번에도 못 보냈어요. 후기는 내 기록에 남아 있어요.',
   offFailed: '공개를 끄지 못했어요. 할 일 자세히에서 다시 꺼 주세요.',
   keptPrivate: '나만 보이게 저장했어요 · 할 일 자세히에서 공개할 수 있어요',
+  /** 첫 판 5: the Flow's maker is not on the operator's invited list, so [공개로 저장] saved it 나만 보여요. */
+  closed: '이 Flow는 아직 후기를 공개하지 않아요. 나만 보이게 저장했어요.',
+  /** 첫 판 5: the day's public 후기 are used up. */
+  capped: `오늘은 후기를 ${PUBLIC_NOTES_DAY_CAP}개까지 공개할 수 있어요. 이 후기는 나만 보이게 저장했어요.`,
 } as const;
 /**
  * Fable P0-1 (v1.3): whether a saved Flow line goes public. Only an explicit press ([공개 저장] or Enter) with the switch on
@@ -204,7 +215,7 @@ export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepInde
 // ───────── (d) 받는 페이지 ─────────
 
 export type PublicNote = { id: string; month: string; body?: string; folded?: true; /** folded in this browser by its own report */ mine?: true };
-export type PublicNotes = { notes: number; steps: { id: string; total: number; notes: PublicNote[] }[]; people: { any: boolean; count: number | null; finished: number | null } };
+export type PublicNotes = { notes: number; steps: { id: string; total: number; notes: PublicNote[]; /** 첫 판 6: hidden by the maker */ makerHidden?: number }[]; people: { any: boolean; count: number | null; finished: number | null } };
 /** The reply of flowme_tu_flow_notes_public_v1 read strictly; anything else is null (the page then shows nothing new). */
 export function readPublicNotes(raw: unknown): PublicNotes | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -224,7 +235,9 @@ export function readPublicNotes(raw: unknown): PublicNotes | null {
       if (x.folded === true) notes.push({ id: x.id, month: x.month, folded: true });
       else if (typeof x.body === 'string' && x.body.trim()) notes.push({ id: x.id, month: x.month, body: x.body.slice(0, FLOW_NOTE_MAX) });
     }
-    if (notes.length) steps.push({ id: st.id, total: typeof st.total === 'number' && st.total >= notes.length ? st.total : notes.length, notes });
+    const makerHidden = typeof st.makerHidden === 'number' && Number.isSafeInteger(st.makerHidden) && st.makerHidden > 0 ? st.makerHidden : 0;
+    if (notes.length || makerHidden) steps.push({ id: st.id, total: typeof st.total === 'number' && st.total >= notes.length ? st.total : notes.length, notes,
+      ...(makerHidden ? { makerHidden } : {}) });
   }
   const int = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
   const count = int(p.count), finished = int(p.finished);
@@ -242,6 +255,28 @@ export function peopleLine(people: PublicNotes['people']): string | null {
 }
 export const noteMonth = (month: string) => `${Number(month.slice(5, 7))}월`;
 /** Shown only in the browser that reported it (Gemini 12/12): others see the line gone, not a trace of the report. */
+/** 첫 판 6 copy (REQ 3-1 '만든 사람도 숨기기'). */
+export const MAKER_HIDE_COPY = {
+  hide: '내 페이지에서 숨기기',
+  hideWhat: "숨기면 이 단계 아래에 '만든 사람이 숨긴 후기 1개'가 누구에게나 보여요. 쓴 사람의 기록은 그대로예요.",
+  restore: '되살리기',
+  dimmed: '숨긴 후기 (나만 보여요)',
+  mine: '만든 사람이 숨겼어요',
+  failed: '바꾸지 못했어요. 잠시 뒤 다시 눌러 주세요.',
+} as const;
+export const makerHiddenLine = (n: number) => `만든 사람이 숨긴 후기 ${n}개`;
+export type MakerHiddenNote = { id: string; stepId: string; month: string; body: string };
+/** The maker's own list of 후기 they hid on this Flow (flowme_tu_flow_maker_hidden_v1), read strictly. */
+export function readMakerHidden(raw: unknown): MakerHiddenNote[] | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  if (r.ok !== true || !Array.isArray(r.notes)) return null;
+  return (r.notes as unknown[]).flatMap(n => {
+    const x = (n && typeof n === 'object' ? n : {}) as Record<string, unknown>;
+    return typeof x.id === 'string' && typeof x.stepId === 'string' && typeof x.month === 'string' && /^\d{4}-\d{2}$/.test(x.month)
+      && typeof x.body === 'string' && x.body.trim() ? [{ id: x.id, stepId: x.stepId, month: x.month, body: x.body.slice(0, FLOW_NOTE_MAX) }] : [];
+  });
+}
 export const FOLDED_NOTE = '신고해서 가렸어요. 운영자가 확인해요.';
 
 export type OwnerStats = { people: number; finished: number; calendar: number; notes: number; notesWeek: number };

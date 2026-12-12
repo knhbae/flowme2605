@@ -19,7 +19,12 @@ export type FlowNotesRequest =
   | { kind: 'stats'; flowId: string }
   | { kind: 'operator' }
   | { kind: 'op.reports'; before: string | null }
-  | { kind: 'op.act'; action: 'hide' | 'unhide' | 'keep'; note: string };
+  | { kind: 'op.act'; action: 'hide' | 'unhide' | 'keep'; note: string }
+  /** 첫 판 6 (FLOW_MAKER_HIDE): the maker hides or brings back a 후기 on their own Flow, and reads the ones they hid. */
+  | { kind: 'maker.hide'; note: string; hide: boolean }
+  | { kind: 'maker.hidden'; flowId: string };
+/** Kinds of 첫 판 6: open only with FLOW_MAKER_HIDE (and the public switch). */
+export const MAKER_NOTE_KINDS: ReadonlySet<string> = new Set(['maker.hide', 'maker.hidden']);
 
 export const ANON_NOTE_KINDS: ReadonlySet<string> = new Set(['public', 'report', 'calendar']);
 /** Kinds of (c): the bar writes and keeps the per-Flow public memory. The rest is (d)·(e). */
@@ -55,7 +60,7 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
   const b = body as Record<string, unknown>;
   switch (b.kind) {
-    case 'public': case 'stats': case 'calendar':
+    case 'public': case 'stats': case 'calendar': case 'maker.hidden':
       return keysAre(b, ['kind', 'flowId']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId);
     case 'report':
       return keysAre(b, ['kind', 'flowId', 'noteId', 'reason', 'body']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId)
@@ -76,6 +81,8 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
     case 'op.act':
       return keysAre(b, ['kind', 'action', 'note']) && (b.action === 'hide' || b.action === 'unhide' || b.action === 'keep')
         && typeof b.note === 'string' && UUID.test(b.note);
+    case 'maker.hide':
+      return keysAre(b, ['kind', 'note', 'hide']) && typeof b.note === 'string' && UUID.test(b.note) && typeof b.hide === 'boolean';
     default:
       return false;
   }
@@ -95,6 +102,8 @@ export function notesRpc(r: FlowNotesRequest): { fn: string; args: Record<string
     case 'operator': return { fn: 'flowme_tu_am_operator_v1', args: {} };
     case 'op.reports': return { fn: 'flowme_tu_op_reports_v1', args: { lim: 50, before_id: r.before } };
     case 'op.act': return { fn: 'flowme_tu_op_act_v1', args: { op: { action: r.action, note: r.note } } };
+    case 'maker.hide': return { fn: 'flowme_tu_flow_maker_hide_v1', args: { note_id: r.note, hide: r.hide } };
+    case 'maker.hidden': return { fn: 'flowme_tu_flow_maker_hidden_v1', args: { flow_id: r.flowId } };
   }
 }
 

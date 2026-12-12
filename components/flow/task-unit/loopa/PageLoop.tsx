@@ -8,10 +8,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {
-  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, CREATOR_WARN_MAX, FOLDED_NOTE, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
-  creatorLine, foldsAtOnce, reportReasonsFor, noteMonth, ownerLine, peopleLine, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
-  type OwnerStats, type PublicNotes, type ReportReason,
+  CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, CREATOR_WARN_MAX, FLOW_MAKER_HIDE, FOLDED_NOTE, MAKER_HIDE_COPY, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
+  creatorLine, foldsAtOnce, makerHiddenLine, reportReasonsFor, noteMonth, ownerLine, peopleLine, readMakerHidden, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
+  type MakerHiddenNote, type OwnerStats, type PublicNotes, type ReportReason,
 } from '../../../../lib/flow/task-unit/flow/loopa';
+import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { createTuEndpointTransport } from '../tu-transport';
@@ -65,20 +66,35 @@ export type PageLoopState = {
   hide: (noteId: string) => Promise<boolean>;
   anon: FlowNotesCall;
   signed: FlowNotesCall | null;
+  /** 첫 판 6: the signed-in maker of this Flow, with FLOW_MAKER_HIDE on. */
+  maker: boolean;
+  /** The 후기 the maker hid here (only the maker reads them, dimmed, with [되살리기]). */
+  makerHidden: MakerHiddenNote[];
+  makerHide: (noteId: string, hide: boolean) => Promise<boolean>;
 };
 
-export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null }: {
-  on: boolean; flowId: string; signed: FlowNotesCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null;
+export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null, makerOn = FLOW_MAKER_HIDE }: {
+  on: boolean; flowId: string; signed: FlowNotesCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
 }): PageLoopState {
   const [data, setData] = useState<PublicNotes | null>(on ? initial : null);
   const [stats, setStats] = useState<OwnerStats | null>(null);
   const [operator, setOperator] = useState(false);
+  const [makerHidden, setMakerHidden] = useState<MakerHiddenNote[]>([]);
+  const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!on || !flowId) return;
     let live = true;
     void anon({ kind: 'public', flowId }).then(r => { if (live) setData(readPublicNotes(r)); });
     return () => { live = false; };
-  }, [on, flowId, anon]);
+  }, [on, flowId, anon, reads]);
+  // 첫 판 6: stats answer only the maker, so they say whose page this is.
+  const maker = on && makerOn && !!signed && stats !== null;
+  useEffect(() => {
+    if (!maker || !signed) { setMakerHidden([]); return; }
+    let live = true;
+    void signed({ kind: 'maker.hidden', flowId }).then(r => { if (live) setMakerHidden(readMakerHidden(r) ?? []); }).catch(() => null);
+    return () => { live = false; };
+  }, [maker, signed, flowId, reads]);
   useEffect(() => {
     if (!on || !flowId || !signed) { setStats(null); setOperator(false); return; }
     let live = true;
@@ -96,7 +112,18 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
       notes: st.notes.filter(n => n.id !== noteId) })).filter(st => st.notes.length) }));
     return true;
   }, [signed]);
-  return { on, data, stats, operator, fold, hide, anon, signed };
+  const makerHide = useCallback(async (noteId: string, hidden: boolean) => {
+    if (!signed || !maker) return false;
+    const r = await signed({ kind: 'maker.hide', note: noteId, hide: hidden }).catch(() => null);
+    if (r?.ok !== true) return false;
+    // Read both again: the page's count and the maker's own list come from the server.
+    if (hidden) setData(d => d && ({ ...d, steps: d.steps.map(st => (st.notes.some(n => n.id === noteId)
+      ? { ...st, total: Math.max(0, st.total - 1), notes: st.notes.filter(n => n.id !== noteId), makerHidden: (st.makerHidden ?? 0) + 1 } : st)) }));
+    else setMakerHidden(list => list.filter(n => n.id !== noteId));
+    setReads(n => n + 1);
+    return true;
+  }, [signed, maker]);
+  return { on, data, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
 }
 
 // ───────── (d) pieces ─────────
@@ -106,7 +133,7 @@ export function OwnerLine({ loop }: { loop: PageLoopState }) {
   if (!loop.on || !loop.stats) return null;
   return <div className={s.owner} data-loopa-owner="">
     <p>{ownerLine(loop.stats)}</p>
-    <p>고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.</p>
+    <p>{LINK_SAME_ADDRESS ? '고친 내용은 보낸 링크 그대로 다시 보낼 수 있어요. 이미 담은 사람의 일정은 그대로예요.' : '고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.'}</p>
   </div>;
 }
 
@@ -133,9 +160,24 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
   // Gemini 12/12: a line folded by someone's report is left out for everyone else (no trace, no month); only this
   // browser, which reported it, sees '가렸어요'.
   const visible = step?.notes.filter(n => !n.folded || n.mine) ?? [];
-  if (!step || !visible.length) return null;
-  const total = Math.max(visible.length, step.total - (step.notes.length - visible.length));
+  // 첫 판 6: '만든 사람이 숨긴 후기 N개' for everyone; the maker also sees those 후기 dimmed, with [되살리기].
+  const byMaker = step?.makerHidden ?? 0;
+  const mineHidden = loop.on && loop.maker ? loop.makerHidden.filter(n => n.stepId === stepId) : [];
+  if (!visible.length && !byMaker && !mineHidden.length) return null;
+  const total = step ? Math.max(visible.length, step.total - (step.notes.length - visible.length)) : 0;
   const list = visible.slice(0, shown);
+  const makerPart = (byMaker > 0 || mineHidden.length > 0) && <>
+    {mineHidden.length > 0 && <ul className={s.notes} aria-label={MAKER_HIDE_COPY.dimmed}>
+      {mineHidden.map(n => (
+        <li key={n.id} className={`${s.note} ${s.noteDim}`} data-loopa-maker-hidden-note={n.id}>
+          <span className={s.noteText}>{n.body}<small>{noteMonth(n.month)} · {MAKER_HIDE_COPY.dimmed}</small></span>
+          <button type="button" className={s.link} data-loopa-maker-restore={n.id} onClick={() => void loop.makerHide(n.id, false)}>{MAKER_HIDE_COPY.restore}</button>
+        </li>
+      ))}
+    </ul>}
+    {byMaker > 0 && <p className={s.text} data-loopa-maker-hidden={stepId}>{makerHiddenLine(byMaker)}</p>}
+  </>;
+  if (!visible.length) return <div data-loopa-step-notes={stepId}>{makerPart}</div>;
   return <div data-loopa-step-notes={stepId}>
     <p className={s.notesHead} data-loopa-notes-head="">따라 한 사람 후기 {total}</p>
     <ul className={s.notes}>
@@ -160,6 +202,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
         {shown === 1 ? `후기 ${total}개 모두 보기` : '더 보기'}
       </button>
     )}
+    {makerPart}
   </div>;
 }
 
@@ -183,6 +226,12 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
   const [words, setWords] = useState('');
   const [foldedNow, setFoldedNow] = useState(false);
   const [state, setState] = useState<'idle' | 'busy' | 'sent' | 'failed'>(() => (reportedHere(store, flowId, noteId) ? 'sent' : 'idle'));
+  const [hiding, setHiding] = useState<'idle' | 'busy' | 'failed'>('idle');
+  async function makerHide() {
+    if (!noteId || hiding === 'busy') return;
+    setHiding('busy');
+    if (await loop.makerHide(noteId, true)) close(); else setHiding('failed');
+  }
   async function send() {
     if (!reason || state === 'busy') return;
     setState('busy');
@@ -201,6 +250,13 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
         onClick={e => e.stopPropagation()}>
         <SheetHead title={title} close={close} />
         <div className={s.body}>
+          {loop.maker && noteId && state !== 'sent' && (
+            <div data-loopa-maker-hide-part="">
+              <button type="button" className={s.secondary} disabled={hiding === 'busy'} data-loopa-maker-hide={noteId} onClick={() => void makerHide()}>{MAKER_HIDE_COPY.hide}</button>
+              <p className={s.text}>{MAKER_HIDE_COPY.hideWhat}</p>
+              {hiding === 'failed' && <p className={s.status} role="alert">{MAKER_HIDE_COPY.failed}</p>}
+            </div>
+          )}
           {state === 'sent' ? (<>
             <p className={s.status} role="status" data-loopa-report-sent="">{foldedNow ? REPORT_SENT_FOLDED : REPORT_SENT}</p>
             <button type="button" className={s.secondary} onClick={close}>닫기</button>

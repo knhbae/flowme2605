@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, PII_WARNING, hasPii, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { FLOW_LINE_COPY, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, PII_WARNING, hasPii, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
 
@@ -33,10 +33,17 @@ export const MY_LINE_COPY = {
 
 /** [다른 사람에게도 보이기] from 할 일 자세히: the same put the bar sends, now public; the server takes it only while the task is done. */
 export async function showFlowLine(call: FlowNotesCall, line: Pick<MyFlowLine, 'task' | 'body'>): Promise<boolean> {
-  if (!line.task) return false;
+  return (await showFlowLineWhy(call, line)) === true;
+}
+/** true when shown; otherwise what to say: 첫 판 5 saved 나만 보여요 (not an invited maker, or the day's cap), or not sent. */
+export async function showFlowLineWhy(call: FlowNotesCall, line: Pick<MyFlowLine, 'task' | 'body'>): Promise<true | string> {
+  if (!line.task) return MY_LINE_COPY.showFailed;
   const reply = await call({ kind: 'put', task: line.task, body: line.body, public: true }).catch(() => null);
   myFlowLinesChanged(call);
-  return reply?.ok === true && reply.public === true;
+  if (reply?.ok === true && reply.public === true) return true;
+  if (reply?.ok === true && reply.closed === true) return FLOW_LINE_COPY.closed;
+  if (reply?.ok === true && reply.capped === true) return FLOW_LINE_COPY.capped;
+  return MY_LINE_COPY.showFailed;
 }
 
 export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = notesPublicOn() }: { taskId: string; readOnly?: boolean; initial?: MyFlowLine | null; canPublish?: boolean }) {
@@ -67,11 +74,12 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     // The same contact check as the bar: shown only after [그대로 공개] (v1.3 V6, Fable P0-1).
     if (!anyway && hasPii(line.body)) { setPiiAsk(true); return; }
     setBusy(true); setFailed(null); setPiiAsk(false);
-    const ok = await showFlowLine(call, line);
+    const shown = await showFlowLineWhy(call, line);
     setBusy(false);
-    if (!ok) setFailed(MY_LINE_COPY.showFailed);
+    if (shown !== true) setFailed(shown);
   }
-  const state = line.hidden ? MY_LINE_COPY.hidden : line.public ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
+  // 첫 판 6: the maker hid it on their page; the writer's own record stays.
+  const state = line.hidden ? MY_LINE_COPY.hidden : line.public && line.makerHidden ? MAKER_HIDE_COPY.mine : line.public ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
   return (
     <div className={s.myLine} data-loopa-my-line={line.id} data-public={line.public && !line.hidden ? '' : undefined}>
       <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b> · <span data-loopa-my-line-state="">{state}</span></p>

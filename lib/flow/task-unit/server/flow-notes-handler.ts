@@ -1,8 +1,8 @@
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
-import {FLOW_FOLLOW_COUNT,FLOW_NOTES_WRITE,notesPublicOn} from '../flow/loopa';
+import {FLOW_FOLLOW_COUNT,FLOW_MAKER_HIDE,FLOW_NOTES_WRITE,notesPublicOn} from '../flow/loopa';
 import {FOLLOW_MY_DATE} from '../flow/follow-sheet';
-import {type FlowNotesRequest,ANON_NOTE_KINDS,WRITE_NOTE_KINDS,notesRpc,readNotesReply,validNotesRequest} from './flow-notes-wire';
+import {type FlowNotesRequest,ANON_NOTE_KINDS,MAKER_NOTE_KINDS,WRITE_NOTE_KINDS,notesRpc,readNotesReply,validNotesRequest} from './flow-notes-wire';
 import type {FlowNotesMemory} from './flow-notes-memory';
 import type {TuMemoryBackend} from './memory-backend';
 import {localFixtureOrigin} from './tasks-handler';
@@ -21,7 +21,7 @@ const MAX_BODY=1024;
  * the fixture account that acts as the operator there (no such setting reaches the database path).
  */
 export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?:{repo:TuMemoryBackend;notes:FlowNotesMemory},
-  open:{write:boolean;public:boolean;follow?:boolean;calendar?:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn(),follow:FLOW_FOLLOW_COUNT,calendar:FOLLOW_MY_DATE}){
+  open:{write:boolean;public:boolean;follow?:boolean;calendar?:boolean;maker?:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn(),follow:FLOW_FOLLOW_COUNT,calendar:FOLLOW_MY_DATE,maker:FLOW_MAKER_HIDE}){
   return async(request:Request)=>{
     if(!open.write||env.FLOWME_ALPHA_TU!=='enabled'||env.FLOWME_ALPHA_TU_PUBLIC!=='enabled')return notFound();
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
@@ -39,6 +39,8 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
     else if(!WRITE_NOTE_KINDS.has(body.kind)&&!open.public)return notFound();
     // ★9 counting has its own switch (Fable P1-1): no follower row is written while it is off.
     if(body.kind==='follow'&&!(open.follow??FLOW_FOLLOW_COUNT))return notFound();
+    // 첫 판 6: the maker's hide has its own switch (its database functions come with the delta reviews-first-cut).
+    if(MAKER_NOTE_KINDS.has(body.kind)&&!(open.maker??FLOW_MAKER_HIDE))return notFound();
     // A line is public only while the public switch is on, whatever the request says (Fable P2-1).
     const req:FlowNotesRequest=body.kind==='put'&&body.public&&!open.public?{...body,public:false}:body;
     const anon=ANON_NOTE_KINDS.has(req.kind);
@@ -50,6 +52,8 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
       const notes=local?.notes??(await import('./flow-notes-memory')).localFlowNotes;
       const owner=anon?null:fixture![1];
       if(owner&&env.FLOWME_TU_LOCAL_OPERATOR===owner)notes.operators.add(owner);
+      // 첫 판 5: the fixture's invited makers (the database keeps them in tu_flow_public_makers_v1, added by hand).
+      for(const id of (env.FLOWME_TU_LOCAL_PUBLIC_MAKERS??'').split(','))if(/^00000000-0000-4000-8000-[a-f0-9]{12}$/.test(id.trim()))notes.publicMakers.add(id.trim());
       return Response.json(notes.handle(repo,owner,req),{headers});
     }
     if(!anon&&(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(bearer)||bearer.startsWith('Bearer tu-local-fixture.')))

@@ -63,3 +63,5 @@
 .myLineBody { margin: 6px 0 0; font-size: 0.9375rem; overflow-wrap: anywhere; }
 .myLineAct { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; }
 .myLineAct .text { flex-basis: 100%; margin: 0; }
+/* 첫 판 6: a 후기 the maker hid, as only the maker sees it */
+.noteDim { opacity: .55; }

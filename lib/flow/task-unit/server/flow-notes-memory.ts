@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { flowStepOf, hasPii, type ReportReason } from '../flow/loopa';
+import { PUBLIC_NOTES_DAY_CAP, flowStepOf, foldsAtOnce, hasPii, type ReportReason } from '../flow/loopa';
 import { exportState } from './flow-state';
 import type { TuMemoryBackend } from './memory-backend';
 import type { FlowNotesRequest } from './flow-notes-wire';
@@ -10,11 +10,14 @@ import type { FlowNotesRequest } from './flow-notes-wire';
  * The real rules (and their 151 scenarios) live in the database; this copies what the screens can see, not every limit.
  */
 type Note = { id: string; owner: string; task: string; flowId: string; stepId: string; body: string; public: boolean;
-  hidden: boolean; kept: boolean; at: number };
+  hidden: boolean; kept: boolean; at: number; /** 첫 판 6 */ makerHidden: boolean; /** 첫 판 5: when it last turned public */ publicAt: number | null };
 type Report = { id: string; flowId: string; noteId: string | null; reason: ReportReason | 'auto'; body: string | null; open: boolean; hits: number; at: number };
 type Follow = { owner: string; flowId: string; counted: boolean; finished: boolean };
 
 const month = (at: number) => new Date(at + 9 * 3600_000).toISOString().slice(0, 7);
+const DAY = 86400_000, KST = 9 * 3600_000;
+/** The start of today in Asia/Seoul, as the database's date_trunc('day', now() at time zone 'Asia/Seoul'). */
+const seoulDayStart = (at: number) => Math.floor((at + KST) / DAY) * DAY - KST;
 
 export class FlowNotesMemory {
   private notes: Note[] = [];
@@ -22,6 +25,8 @@ export class FlowNotesMemory {
   private follows: Follow[] = [];
   private calendars = new Map<string, number>();
   readonly operators = new Set<string>();
+  /** 첫 판 5: makers the operator invited (tu_flow_public_makers_v1). 후기 show only on their Flows. */
+  readonly publicMakers = new Set<string>();
   constructor(private readonly now = Date.now) {}
 
   private task(repo: TuMemoryBackend, owner: string, id: string) {
@@ -57,13 +62,21 @@ export class FlowNotesMemory {
         const o = this.origin(repo, owner, r.task);
         if (!o) return { ok: false, reason: 'not-flow' };
         let n = this.notes.find(x => x.owner === owner && x.task === r.task);
-        if (!n) { n = { id: randomUUID(), owner, task: r.task, flowId: o.flowId, stepId: o.stepId, body: r.body, public: r.public, hidden: false, kept: false, at: this.now() }; this.notes.push(n); }
-        else { if (n.body !== r.body) n.kept = false; Object.assign(n, { flowId: o.flowId, stepId: o.stepId, body: r.body, public: r.public }); }
-        const warned = r.public && hasPii(r.body);
+        // 첫 판 5: public only on an invited maker's Flow, and at most PUBLIC_NOTES_DAY_CAP turned public today.
+        let pub = r.public, closed = false, capped = false;
+        if (pub && !this.publicMakers.has(repo.flowAuthor(o.flowId) ?? '')) { pub = false; closed = true; }
+        if (pub && !n?.public) {
+          const start = seoulDayStart(this.now());
+          if (this.notes.filter(x => x.owner === owner && x !== n && x.publicAt !== null && x.publicAt >= start).length >= PUBLIC_NOTES_DAY_CAP) { pub = false; capped = true; }
+        }
+        if (!n) { n = { id: randomUUID(), owner, task: r.task, flowId: o.flowId, stepId: o.stepId, body: r.body, public: pub, hidden: false, kept: false, at: this.now(),
+          makerHidden: false, publicAt: pub ? this.now() : null }; this.notes.push(n); }
+        else { if (n.body !== r.body) n.kept = false; if (pub && !n.public) n.publicAt = this.now(); Object.assign(n, { flowId: o.flowId, stepId: o.stepId, body: r.body, public: pub }); }
+        const warned = pub && hasPii(r.body);
         if (warned && !this.reports.some(x => x.noteId === n!.id && x.reason === 'auto' && x.open))
           this.reports.push({ id: randomUUID(), flowId: n.flowId, noteId: n.id, reason: 'auto', body: null, open: true, hits: 1, at: this.now() });
         if (!warned) for (const x of this.reports) if (x.noteId === n.id && x.reason === 'auto') x.open = false;
-        return { ok: true, id: n.id, month: month(n.at), public: n.public, hidden: n.hidden, warned };
+        return { ok: true, id: n.id, month: month(n.at), public: n.public, hidden: n.hidden, warned, ...(closed ? { closed: true } : {}), ...(capped ? { capped: true } : {}) };
       }
       case 'unpublish': {
         const n = this.notes.find(x => x.owner === owner && x.id === r.id);
@@ -80,7 +93,7 @@ export class FlowNotesMemory {
       }
       case 'mine':
         return { ok: true, notes: this.notes.filter(n => n.owner === owner).map(n => ({ id: n.id, task: n.task, repeat: null, day: null, flowId: n.flowId,
-          stepId: n.stepId, body: n.body, public: n.public, hidden: n.hidden, month: month(n.at) })) };
+          stepId: n.stepId, body: n.body, public: n.public, hidden: n.hidden, makerHidden: n.makerHidden, month: month(n.at) })) };
       case 'follow': {
         let f = this.follows.find(x => x.owner === owner && x.flowId === r.flowId);
         if (!f) { f = { owner, flowId: r.flowId, counted: r.counted ?? true, finished: !!r.finished }; this.follows.push(f); }
@@ -90,7 +103,7 @@ export class FlowNotesMemory {
       case 'stats': {
         if (repo.flowAuthor(r.flowId) !== owner) return { ok: false, reason: 'not-found' };
         const people = this.people(repo, r.flowId);
-        const live = this.notes.filter(n => n.flowId === r.flowId && n.public && !n.hidden && this.live(repo, n));
+        const live = this.notes.filter(n => n.flowId === r.flowId && n.public && !n.hidden && !n.makerHidden && this.live(repo, n));
         return { ok: true, people: people.length, finished: people.filter(f => f.finished).length, calendar: this.calendars.get(r.flowId) ?? 0, notes: live.length,
           notesWeek: live.filter(n => n.at >= this.now() - 7 * 86400_000).length };
       }
@@ -104,6 +117,19 @@ export class FlowNotesMemory {
             title: (repo.publishedFlow(x.flowId) as { title?: string } | null)?.title ?? null,
             note: n ? { id: n.id, body: n.body, stepId: n.stepId, public: n.public, hidden: n.hidden, kept: n.kept } : null };
         }) };
+      case 'maker.hide': {
+        const n = this.notes.find(x => x.id === r.note);
+        if (!n || repo.flowAuthor(n.flowId) !== owner) return { ok: false, reason: 'not-found' };
+        // Only a 후기 everyone can see now; one the writer withdrew or the operator hid is not the maker's to hide or bring back.
+        if (r.hide) { if (!n.public || n.hidden || !this.live(repo, n)) return { ok: false, reason: 'not-found' }; const changed = !n.makerHidden; n.makerHidden = true; return { ok: true, changed }; }
+        const changed = n.makerHidden; n.makerHidden = false;
+        return { ok: true, changed };
+      }
+      case 'maker.hidden': {
+        if (repo.flowAuthor(r.flowId) !== owner) return { ok: false, reason: 'not-found' };
+        return { ok: true, notes: this.notes.filter(n => n.flowId === r.flowId && n.makerHidden && n.public && !n.hidden && this.live(repo, n))
+          .sort((a, b) => b.at - a.at).map(n => ({ id: n.id, stepId: n.stepId, month: month(n.at), body: n.body })) };
+      }
       case 'op.act': {
         if (!this.operators.has(owner)) return { ok: false, reason: 'forbidden' };
         const n = this.notes.find(x => x.id === r.note);
@@ -125,31 +151,37 @@ export class FlowNotesMemory {
   private read(repo: TuMemoryBackend, flowId: string): Record<string, unknown> {
     const pub = repo.publishedFlow(flowId) as { steps?: { id: string }[] } | null;
     if (!pub?.steps) return { ok: false, reason: 'not-found' };
+    const people = this.people(repo, flowId), count = people.length, fin = people.filter(f => f.finished).length;
+    const peopleOut = { any: count > 0, count: count >= 6 ? count : null, finished: count >= 6 && fin >= 3 ? fin : null };
+    // 첫 판 5: 후기 show only on an invited maker's Flow.
+    if (!this.publicMakers.has(repo.flowAuthor(flowId) ?? '')) return { ok: true, flowId, notes: 0, steps: [], people: peopleOut };
     // Per writer and step, the newest line only; a hidden newest line hides the older ones too.
     const newest = new Map<string, Note>();
     for (const n of this.notes.filter(x => x.flowId === flowId && x.public && this.live(repo, x)).sort((a, b) => b.at - a.at)) {
       const k = n.owner + '\u0000' + n.stepId;
       if (!newest.has(k)) newest.set(k, n);
     }
-    const shown = [...newest.values()].filter(n => !n.hidden);
+    const folds = (n: Note) => !n.kept && this.reports.some(x => x.noteId === n.id && x.open && (x.reason === 'privacy' || x.reason === 'abuse'));
+    const shown = [...newest.values()].filter(n => !n.hidden && !n.makerHidden);
+    // 첫 판 6: the maker's count leaves out what the operator hid and what a report folded.
+    const byMaker = [...newest.values()].filter(n => !n.hidden && n.makerHidden && !folds(n));
     const steps = pub.steps.flatMap(st => {
       const list = shown.filter(n => n.stepId === st.id).sort((a, b) => b.at - a.at);
-      if (!list.length) return [];
-      return [{ id: st.id, total: list.length, notes: list.slice(0, 20).map(n => {
-        const folded = !n.kept && this.reports.some(x => x.noteId === n.id && x.open && (x.reason === 'privacy' || x.reason === 'abuse'));
-        return folded ? { id: n.id, month: month(n.at), folded: true } : { id: n.id, month: month(n.at), body: n.body };
-      }) }];
+      const makerHidden = byMaker.filter(n => n.stepId === st.id).length;
+      if (!list.length && !makerHidden) return [];
+      return [{ id: st.id, total: list.length, notes: list.slice(0, 20).map(n => (folds(n) ? { id: n.id, month: month(n.at), folded: true } : { id: n.id, month: month(n.at), body: n.body })),
+        ...(makerHidden ? { makerHidden } : {}) }];
     });
-    const people = this.people(repo, flowId), count = people.length, fin = people.filter(f => f.finished).length;
-    return { ok: true, flowId, notes: steps.reduce((a, s) => a + s.total, 0), steps,
-      people: { any: count > 0, count: count >= 6 ? count : null, finished: count >= 6 && fin >= 3 ? fin : null } };
+    return { ok: true, flowId, notes: steps.reduce((a, s) => a + s.total, 0), steps, people: peopleOut };
   }
 
   private report(repo: TuMemoryBackend, flowId: string, noteId: string | null, reason: ReportReason, body: string | null): Record<string, unknown> {
     if (!repo.publishedFlow(flowId)) return { ok: false, reason: 'not-found' };
-    if (noteId && !this.notes.some(n => n.id === noteId && n.flowId === flowId && n.public && !n.hidden && this.live(repo, n))) return { ok: false, reason: 'not-found' };
-    const open = this.reports.find(x => x.flowId === flowId && x.noteId === noteId && x.reason === reason && x.open);
-    if (open) { open.hits++; return { ok: true }; }
+    if (noteId && !this.notes.some(n => n.id === noteId && n.flowId === flowId && n.public && !n.hidden && !n.makerHidden && this.live(repo, n))) return { ok: false, reason: 'not-found' };
+    // 첫 판 5: one open report per target whatever the reason (the server's own 'auto' warning apart); a 개인정보·욕설 report
+    // that joins a 광고·그 밖 one takes its reason, so the line still folds.
+    const open = this.reports.find(x => x.flowId === flowId && x.noteId === noteId && x.reason !== 'auto' && x.open);
+    if (open) { open.hits++; if (foldsAtOnce(reason) && !foldsAtOnce(open.reason as ReportReason)) open.reason = reason; return { ok: true }; }
     this.reports.push({ id: randomUUID(), flowId, noteId, reason, body, open: true, hits: 1, at: this.now() });
     return { ok: true };
   }

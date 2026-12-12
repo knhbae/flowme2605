@@ -30,14 +30,14 @@ export function flowNoteOf(owner: string, taskId: string): string | null {
   try { return window.localStorage.getItem(noteKey(owner, taskId)); } catch { return null; }
 }
 /** One of my Flow lines, as flowme_tu_flow_notes_mine_v1 sends it (for 할 일 자세히 and the undo guard). */
-export type MyFlowLine = { id: string; task: string | null; flowId: string; body: string; public: boolean; hidden: boolean };
+export type MyFlowLine = { id: string; task: string | null; flowId: string; body: string; public: boolean; hidden: boolean; /** 첫 판 6 */ makerHidden?: true };
 export function readMyLines(raw: unknown): MyFlowLine[] {
   const notes = raw && typeof raw === 'object' && (raw as { ok?: unknown }).ok === true ? (raw as { notes?: unknown }).notes : null;
   if (!Array.isArray(notes)) return [];
   return notes.flatMap(n => {
     const r = n && typeof n === 'object' ? n as Record<string, unknown> : null;
     if (!r || typeof r.id !== 'string' || typeof r.flowId !== 'string' || typeof r.body !== 'string') return [];
-    return [{ id: r.id, task: typeof r.task === 'string' ? r.task : null, flowId: r.flowId, body: r.body, public: r.public === true, hidden: r.hidden === true }];
+    return [{ id: r.id, task: typeof r.task === 'string' ? r.task : null, flowId: r.flowId, body: r.body, public: r.public === true, hidden: r.hidden === true, ...(r.makerHidden === true ? { makerHidden: true as const } : {}) }];
   });
 }
 /**
