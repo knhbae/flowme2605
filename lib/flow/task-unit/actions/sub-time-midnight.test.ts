@@ -113,5 +113,6 @@ test('setting a new time on a past-day child still clamps to today', async () =>
     const { parentId, childId } = await setupOwnTimedChild(s, yesterday, yesterday, '23:30');
     const row = s.getTask(childId)!;
     assert.equal(subTimeDay(s, row, parentId, today), today);
+    assert.equal(subTimeDay(s, row, parentId, today, '09:00'), today);
   });
 });
