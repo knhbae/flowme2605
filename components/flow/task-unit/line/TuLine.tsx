@@ -426,7 +426,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           onClick={()=>openProperty('due')}>마감 {dayLabel(props.due_date)}</button>}</>}
       </span>
       <button type="button" className={styles.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={!row || store.readOnly}
-        onClick={() => { end(); actions.menu(id); }}>…</button>
+        onClick={() => { end(); actions.menu(id); }}>{preview ? '⋯' : '…'}</button>
     </div>
     {/* 옮기기 v2 (preview, PC with a mouse): the ⋮⋮ grip at the line's left edge drags it; hidden on touch screens. */}
     {preview && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}

@@ -1427,6 +1427,7 @@ export function V4Days({
           data-v4-nav-section={todayEmpty ? 'true' : undefined}
           aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}
           onClick={e => startInlineWrite(todayKey, e.currentTarget)}>
+          {hasUpcoming && !todayEmpty && '+ 오늘 할 일 쓰기'}
           <span className={v4.navHint} data-v4-nav-hint="">{TODAY_SPACER_HINT}</span>
         </button>}
         {hasUpcoming && upcomingHead()}

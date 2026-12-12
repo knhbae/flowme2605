@@ -24,9 +24,10 @@
 .end { margin: 16px 6px 0; padding-top: 4px; border-top: 1px solid var(--v4-line); display: flex; flex-direction: column; }
 .endBtn.endBtn { display: flex; align-items: center; min-height: 48px; padding: 0 12px; background: none; color: var(--v4-ink); font-size: 1rem; text-align: start; }
 .endRed.endRed { color: var(--v4-red); }
-/* Own-dated subtasks on a day list: '위 제목 › 하위 제목' (subtask-date.ts). */
+/* Own-dated subtasks have separate title and parent targets. */
 .subDay { display: flex; flex-direction: column; }
-.subRow { position: relative; display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 4px; }
+.subRow { position: relative; display: flex; align-items: flex-start; min-height: 44px; padding: 0 2px 0 4px; }
+.subRow > [data-row-when] { margin: 6px 0 0 6px; }
 /* 고르기 (Codex next6 r1 FIX 7): the shared round choose mark sits where the 끝냄 circle is, so the circle steps aside. */
 :global([data-tu-selecting]) .subCheck > span { visibility: hidden; }
 .subCheck.subCheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; background: none; }
@@ -35,11 +36,10 @@
 .subCheck[aria-pressed="true"] > span { border-color: var(--v4-flow); background: var(--v4-flow); color: var(--v4-onacc); }
 .subMain.subMain { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font-size: 1rem; text-align: start; }
 .subParent { color: var(--v4-ink2); }
-/* 12/4: name and '하위 · 위 할 일 ›' are two taps in one row. */
-/* Codex FIX 2·3 (12/9): name and '하위 · 위 ›' side by side, each a 44px tap; the time is the row's [언제] 알약. */
-.subBody { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
-.subBody > .subMain.subMain { flex: 0 1 auto; min-width: 0; min-height: 44px; }
-.subParentLink.subParentLink { flex: 0 1 auto; min-width: 44px; max-width: 50%; min-height: 44px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; padding: 0 8px 0 0; border: 0; background: none; font: inherit; color: var(--v4-ink2); text-align: start; }
+.subBody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.subBody > .subMain.subMain { flex: none; min-height: 44px; padding-block: 11px; line-height: 1.375rem; overflow-wrap: anywhere; }
+.subParentLink.subParentLink { min-width: 44px; max-width: 100%; min-height: 44px; padding: 0 0 14px; border: 0; background: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink3); text-align: start; }
 .subMeta { display: block; font-size: .75rem; line-height: 1rem; color: var(--v4-ink3); }
 .subDone { text-decoration: line-through; color: var(--v4-ink3); }
 /* 12/8 d5: the row's ⋯ (할 일 메뉴) shows on hover on PC, as a line's does. */

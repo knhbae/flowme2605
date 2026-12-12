@@ -166,9 +166,22 @@ test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; a 
   assert.ok(!html.includes('data-v4-just-done-next="t1"'), 'not under an older done task');
   assert.match(html, /data-v4-just-done-open="">\+ 다음 할 일<\/button>/);
   assert.doesNotMatch(html, /1일 뒤|3일 뒤|7일 뒤|날짜 고르기/);
-  assert.match(html, /data-v4-after-tails="t2"[^>]*><div class="tailLine"><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="r">→ 답 확인 · 12\/8<\/button>/);
+  assert.match(html, /data-v4-after-tails="t2"[^>]*><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="r"><span class="tailTitle">다음: 답 확인<\/span><span>· 12\/8<\/span><\/button>/);
   assert.ok(!html.includes('data-v4-after-tails="t1"'), 'no link: no tail');
   assert.match(html, /data-v4-done-item="t2" data-v4-done-kind="task"/, 'a done task row is keyed by the bare task id');
+});
+
+test('목록에서 앞뒤가 모두 있으면 다음 일만 보이고 자세히에서는 양쪽을 연다', () => {
+  const { AfterTail } = req('./AfterTail') as typeof import('./AfterTail');
+  const middle = task('mid', { own_values: { after: 'before' } });
+  const rows = [task('before'), middle, task('after', { own_values: { after: 'mid' } })];
+  const store = makeStore(rows);
+  const html = renderToStaticMarkup(React.createElement(AfterTail, { store, id: middle.id }));
+  assert.equal(html.match(/data-v4-after-tail=/g)?.length, 1);
+  assert.match(html, /data-v4-after-to="after"/);
+  const detail = section(store, middle, rows);
+  assert.match(detail, /data-v4-after-prev="before"/);
+  assert.match(detail, /data-v4-after-next="after"/);
 });
 
 // r1 FIX 6: a tail to a done task shown in the open done fold glows that row (it opened 자세히: the lookup asked for 'task:' + id).
@@ -241,8 +254,8 @@ test('꼬리 (시안 ①⑥): under a list row through DayBlock, and a timetable
   const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true }, React.createElement(DayBlock, {
     block: getBlock(buildTaskBlocks(rows, [], DAY), 'day', DAY), today: DAY, store, menu: noop, menuBlock: null, childOf: null, memoId: null,
     onMemoClose: noop, editing: noop, heldIds: new Set<string>(), conflicts: new Map(), showHeld: noop, choose: noop, moveGroup: noop, showBlank: false })));
-  assert.match(html, /data-v4-after-tails="a"[^>]*><div class="tailLine"><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="b">→ 아이 데리고 오기 · 12:00</);
-  assert.match(html, /data-v4-after-tail="prev" data-v4-after-to="a">← 아이 학원 데려다주기<span class="tailSoft"> 다음<\/span>/);
+  assert.match(html, /data-v4-after-tails="a"[^>]*><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="b"><span class="tailTitle">다음: 아이 데리고 오기<\/span><span>· 12:00</);
+  assert.match(html, /data-v4-after-tail="prev" data-v4-after-to="a"><span class="tailTitle">이전: 아이 학원 데려다주기<\/span>/);
   assert.ok(html.indexOf('data-tu-line="a"') < html.indexOf('data-v4-after-tails="a"'), 'under its row');
   assert.ok(!html.includes('data-v4-after-tails="c"'), '하위 줄은 해당 없음');
   const block = (t: TuTask, minutes: number, place: 'mark' | 'line', roomy = true) =>

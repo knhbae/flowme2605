@@ -61,11 +61,11 @@
 .goWide { display: block; width: 100%; margin-top: 16px; }
 
 /* ---------- tails under a row, '새로', the 2 s glow ---------- */
-.tails { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; margin: -8px 0 2px 44px; }
-.tailLine { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
-.tail { min-width: 0; max-width: 100%; min-height: 32px; padding: 0 4px 0 0; border: 0; background: none; color: var(--v4-flow-ink, #2146c2);
-  font: inherit; font-size: 13px; line-height: 18px; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.tailSoft { color: var(--v4-ink3, #666770); }
+.tails { display: flex; align-items: center; gap: 6px; min-width: 0; margin-inline: 44px 8px; }
+.tails .tail { display: flex; align-items: baseline; gap: 4px; min-width: 44px; max-width: 100%; min-height: 44px;
+  padding: 4px 0 0; border: 0; background: none; color: var(--v4-ink3, #666770); font: inherit;
+  font-size: .8125rem; line-height: 1.125rem; text-align: start; white-space: nowrap; cursor: pointer; }
+.tailTitle { overflow: hidden; text-overflow: ellipsis; }
 .mark { flex: none; padding: 0 6px; border-radius: 6px; background: var(--v4-flow-bg, #e8edfd); color: var(--v4-flow-ink, #2146c2);
   font-size: 11px; font-weight: 700; line-height: 18px; }
 .flash { background-color: #fff7d6 !important; border-radius: 8px; transition: background-color .4s ease; }

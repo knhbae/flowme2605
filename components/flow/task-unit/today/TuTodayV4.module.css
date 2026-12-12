@@ -404,6 +404,9 @@
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
+/* Align the menu with the first title line below the folder / progress label. */
+.timeAbove :global([data-v4-folder-tag]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mainTimed > :global([data-tu-handle]) { margin-top: calc(1rem - 2px); }
 .mainTimed > button:first-child,
 .mainTimed :global([data-record-ring]) { margin-top: calc(1rem - 6px); }
 .section :global([data-v4-meta-row]),
@@ -700,6 +703,7 @@
 .wkTitle { font-size: 13px; font-weight: 600; color: var(--v4-accd); }
 .wkRange { font-size: 12px; font-weight: 600; color: var(--v4-ink-dim); }
 .root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
+.root .todaySpacer:not([data-v4-nav-section]) { justify-content: flex-start; padding-inline-start: 46px; color: var(--v4-ink2); font-size: .8125rem; font-weight: 600; }
 .root .todaySpacer:active { background: var(--v4-press); }
 .root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
 .root .todayWriteSpacer:active { background: var(--v4-press); }
@@ -747,7 +751,7 @@
 .bucketBody .dh { position: static; top: auto; border-block-start: 0; background: transparent; }
 .bucketBody .dh > button { min-height: 44px; padding: 4px 8px; }
 .bucketSub { font-size: 13px; font-weight: 600; color: var(--v4-accd); }
-.root .bucketAdd { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 8px; background: none;
+.root .bucketAdd { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 16px 0 46px; background: none;
   color: var(--v4-accd); font-size: 13px; font-weight: 600; text-align: start; }
 .calScrim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: var(--v4-scrim); }
 .calSheet { width: 100%; max-width: 520px; max-height: min(88dvh, 680px); overflow-y: auto; background: var(--v4-sheet); color: var(--v4-ink);

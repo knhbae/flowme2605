@@ -748,7 +748,7 @@ export function RepeatRowV4({
             setModal('menu');
           }}
         >
-          …
+          ⋯
         </button>
       </div>
       {/* PC with a mouse: the ⋮⋮ grip at the row's left edge drags this occurrence onto the time panel, as a task line's grip

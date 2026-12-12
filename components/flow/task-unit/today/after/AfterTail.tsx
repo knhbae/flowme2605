@@ -1,11 +1,9 @@
 'use client';
-// 다음 할 일 v1 (12/5, mockup next-task-link-v1 ①④⑥): the tail under a top-level row that follows another or is followed by
-// one ('→ 아이 데리고 오기 · 12:00', '← 아이 학원 데려다주기 다음'), and the same in a timetable block ('→ 12:00 데리고 오기', or
-// a small →/← before the title of a block under 30 minutes). Pressing a tail: the other task's row on screen scrolls into view
-// and glows for 2 s, else its 자세히 opens. A task just put in by the 다음 할 일 sheet glows the same way with '새로'.
+// 목록은 다음 할 일 하나를 우선 표시하고, 끝에서는 이전 할 일을 보여 준다.
+// 자세히의 연결 목록과 시간표 블록은 각자 원래 정보를 유지한다.
 // Lazy (v4-parts): DayBlock reaches AfterTail through v4Part; the done fold and the timetables are in the same chunk.
 import { useSyncExternalStore } from 'react';
-import { AFTER_TAIL_SHORT_MIN, afterGridText, afterMark, afterTails, afterTailWords }
+import { AFTER_TAIL_SHORT_MIN, afterGridText, afterMark, afterTails }
   from '../../../../../lib/flow/task-unit/compute/after-tail';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
@@ -77,18 +75,17 @@ export function AfterTail({ store, id, openDetail }: { store: TuStore; id: strin
   const isNew = useSyncExternalStore(subscribeFresh, () => fresh.has(id), () => false);
   const actions = useOptionalTaskActions();
   const tails = afterTails(tasks, store.getTask(id));
-  if (!tails.length) return null;
+  const link = tails.find(t => t.dir === 'next') ?? tails[0];
+  if (!link) return null;
   const open = openDetail ?? actions?.openDetail;
   return <div className={a.tails} data-v4-after-tails={id}>
-    {tails.map((t, i) => {
-      const w = afterTailWords(t);
-      return <div key={t.dir} className={a.tailLine}>
-        <button type="button" className={a.tail} data-v4-after-tail={t.dir} data-v4-after-to={t.id} onClick={() => goToAfter(t.id, open)}>
-          {w.main}{w.soft && <span className={a.tailSoft}> {w.soft}</span>}
-        </button>
-        {isNew && i === 0 && <span className={a.mark} data-v4-after-new="">새로</span>}
-      </div>;
-    })}
+    <button type="button" className={a.tail} data-v4-after-tail={link.dir} data-v4-after-to={link.id}
+      onClick={() => goToAfter(link.id, open)}>
+      <span className={a.tailTitle}>{link.dir === 'next' ? '다음: ' : '이전: '}{link.title}</span>
+      {link.more > 0 && <span>외 {link.more}</span>}
+      {link.when && <span>· {link.when}</span>}
+    </button>
+    {isNew && <span className={a.mark} data-v4-after-new="">새로</span>}
   </div>;
 }
 

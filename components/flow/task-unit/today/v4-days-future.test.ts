@@ -115,7 +115,7 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   const todayBlock = html.slice(todayBlockStart, todayBlockEnd);
   assert.ok(!todayBlock.includes('<h2>'), 'today drops its separate day head on phone');
   assert.ok(todayBlock.includes('주간 회의'));
-  assert.ok(html.includes('data-v4-today-spacer=""'), 'fixed breathing-room spacer after today');
+  assert.ok(html.includes('data-v4-today-spacer=""'), 'today write target stays above upcoming days');
   // 머리 3단계 v2 (12/5): the level-1 head '다가오는 일' replaces the thin divider before tomorrow.
   assert.ok(html.includes('data-v4-section-head="upcoming"') && !html.includes('data-v4-today-divider'), '다가오는 일 before tomorrow');
 

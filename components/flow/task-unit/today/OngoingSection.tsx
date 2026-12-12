@@ -193,7 +193,7 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
           className={og.subMenu}
           aria-label={'할 일 메뉴 · ' + title}
           onClick={() => onOpenMenu(sub.id)}
-        >···</button>
+        >⋯</button>
       )}
     </div>
   );

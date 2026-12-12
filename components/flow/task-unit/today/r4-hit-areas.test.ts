@@ -31,9 +31,20 @@ test('R4 날짜 시트: ‹ › 누르는 곳이 44px — 안쪽으로 덮는 ::
 // 12/9 QA: a title under its time stays as it was (32px). Stretching it up made a phone tap at its left edge land on '끝냄' (Chrome touch adjustment);
 // stage 2 moves the time into the row's [언제] pill, which removes the stack.
 
-test('R4 다른 날 하위 줄 (next17 핵심 줄 A): 이름과 ↳ 위가 나란히 각자 44px, 시각은 줄 끝 [언제] 알약', () => {
+test('R4 다른 날 하위 줄 (next17 핵심 줄 A): 이름 아래 ↳ 위, 각자 44px, 시각은 줄 끝 [언제] 알약', () => {
   const dd = css('TaskDetail.module.css');
-  assert.match(rule(dd, '.subBody'), /display: flex; align-items: center;/, 'name and ↳ 위 side by side');
+  assert.match(rule(dd, '.subBody'), /display: flex; flex-direction: column;/, 'parent below the title');
   assert.match(rule(dd, '.subBody > .subMain.subMain'), /min-height: 44px;/);
   assert.match(rule(dd, '.subParentLink.subParentLink'), /min-width: 44px;[^}]*min-height: 44px;/);
+});
+
+test('오늘 목록에서 메뉴와 쓰기 줄을 맞추고 연결된 일은 제목만 줄인다', () => {
+  const v4 = css('TuTodayV4.module.css'), ongoing = css('Ongoing.module.css'), link = css('after/After.module.css');
+  assert.match(rule(v4, '.mainTimed > :global([data-tu-handle])'), /margin-top: calc\(1rem - 2px\)/);
+  assert.match(rule(ongoing, '.tail'), /align-self: start/);
+  assert.match(rule(ongoing, '.fold, .dots'), /min-width: 44px; min-height: 44px/);
+  assert.match(rule(v4, '.root .bucketAdd'), /padding: 0 16px 0 46px/);
+  assert.match(rule(link, '.tails .tail'), /min-width: 44px;[^}]*min-height: 44px/);
+  assert.match(rule(link, '.tails .tail'), /white-space: nowrap/);
+  assert.match(rule(link, '.tailTitle'), /text-overflow: ellipsis/);
 });

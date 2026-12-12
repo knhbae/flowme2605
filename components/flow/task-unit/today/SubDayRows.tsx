@@ -74,9 +74,6 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
     <div className={dd.subDay} data-v4-subday="">
       {subs.map(({ task, parent, slotText }) => {
         const done = task.status === 'done';
-        // D3 (mockup today2-v3 s3move): its own name, then '14:00 · 하위 · 이사 준비' (was '위 › 하위' with the folder).
-        // 12/4 live feedback: the '하위 · 이사 준비 ›' part opens the task above (its 자세히 lists all its subtasks);
-        // the name opens this one. Two taps in one row, 28px each (row ≥ 56px).
         const time = slotText ?? (task.do_time ? task.do_time.slice(0, 5) : '');
         // Codex next6 r1 FIX 6/7 (12/4): the row is a line to TaskActions — data-tu-line makes it one of the chosen lines
         // (Ctrl/Shift click, [고르기] tap, data-tu-select-line), data-tu-drag lets a phone long press lift it over its buttons
@@ -91,8 +88,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
             {ev ? <EventMark className={dd.subCheck} disabled={store.readOnly} onOpen={actions ? () => actions.openWhen(task.id) : open ? () => open(task.id) : undefined} />
               : <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
               disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>}
-            {/* 핵심 줄 A (Codex FIX 2·3): the same row as a 하위 할 일 line — name and '하위 · 위 ›' side by side, each a 44px
-                tap, and its time in the [언제] 알약 at the right end (was small words under the name), which opens 언제. */}
+            {/* 제목과 위 할 일은 각각 44px. 시각은 제목 오른쪽에 둔다. */}
             <div className={dd.subBody}>
               <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
                 <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>

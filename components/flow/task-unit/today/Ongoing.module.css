@@ -4,7 +4,7 @@
 .row { display: grid; grid-template-columns: 44px minmax(0, 1fr) max-content; align-items: center; min-height: 52px; }
 .ring { display: grid; place-items: center; width: 44px; height: 44px; color: var(--v4-flow); }
 .ring svg, .traceRing svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; }
-.main { display: grid; gap: 2px; min-width: 0; padding: 8px 4px; text-align: start; }
+.main { display: grid; gap: 2px; min-width: 0; padding: 10px 4px 8px; text-align: start; }
 .title { overflow-wrap: anywhere; font-size: 16px; color: var(--v4-ink); }
 .folder { margin-inline-start: 6px; font-size: 12px; color: var(--v4-ink3); }
 .meta { font-size: 13px; color: var(--v4-ink2); }
@@ -34,7 +34,7 @@
 .traceRing { grid-row: 1 / 3; display: grid; place-items: center; color: var(--v4-flow); }
 .traceT { overflow-wrap: anywhere; font-size: 16px; color: var(--v4-ink); }
 .traceP { font-size: 13px; color: var(--v4-ink2); }
-@media (max-width: 380px) { .row { grid-template-columns: 40px minmax(0, 1fr) max-content; } }
+
 /* D1 (today2-v2.html s4a · s4sheet): subtask check rows under ongoing items and inside OngoingSheet. */
 .subList { padding-inline-start: 36px; }
 @media (max-width: 380px) { .subList { padding-inline-start: 32px; } }
@@ -54,7 +54,7 @@
 .subCheck[data-milestone-mark] { cursor: default; color: var(--v4-flow); }
 .subCheck[data-milestone-mark] > span { border: 0; font-size: 16px; color: var(--v4-flow); }
 .subMain.subMain {
-  display: grid; gap: 2px; min-width: 0; min-height: 44px; padding: 8px 4px;
+  display: grid; gap: 2px; min-width: 0; min-height: 44px; padding: 11px 4px;
   border: 0; border-radius: 8px; background: none; text-align: start; align-content: center; color: var(--v4-ink);
 }
 .subMain.subMain:hover, .subMain.subMain:focus-visible { background: var(--v4-press); }
@@ -109,11 +109,12 @@
 .pcBarOpen .pcCaret { color: var(--v4-accd); font-weight: 600; }
 .pcPanel { padding: 0 4px 4px 0; border-top: 1px solid var(--v4-line); }
 /* 다음 묶음 D① · E: ⌄ (하위 펼치기) and ⋯ (메뉴) apart on the right; a row without 하위 keeps the ⌄ place empty. */
-.tail { display: flex; align-items: center; }
-.fold, .dots { display: grid; place-items: center; width: 40px; min-width: 40px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; font-size: 18px; line-height: 1; color: var(--v4-more, var(--v4-ink2)); }
+.row > .ring, .subRow > .subCheck, .subMenu.subMenu { align-self: start; }
+.tail { display: flex; align-self: start; align-items: center; }
+.fold, .dots { display: grid; place-items: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; font-size: 18px; line-height: 1; color: var(--v4-more, var(--v4-ink2)); }
 .fold:hover, .fold:focus-visible, .dots:hover, .dots:focus-visible { background: var(--v4-press); }
 .fold[aria-expanded='true'] { color: var(--v4-ink); }
-.foldGap { width: 40px; }
+.foldGap { width: 44px; }
 /* E②: opening scrolls the list so its last 하위 clears the + button. */
 .subList { scroll-margin-bottom: 96px; }
 /* E③: one quiet grey line at the end of the open list. */
