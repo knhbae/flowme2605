@@ -1,4 +1,5 @@
 import {createHash,randomBytes} from 'node:crypto';
+import { trashExpired } from '../compute/trash';
 import {authoredImport,erasedSource} from './account-source';
 import {ASK_DONE_DAY_MAX,type AskDoneCount,type AskPressReply} from '../flow/ask-done';
 import {FlowError,askProjected,blankRows,fixedHeadRefusal,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
@@ -156,8 +157,7 @@ function seriesGuard(a:Account):Set<string>{
   return out;
 }
 function purgeExpired(a:Account,now:number,mark:{t:number;d:string}){
-  const expiry=now-30*86400000;
-  const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&Date.parse(r.deleted_at)<expiry;
+  const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&trashExpired(r.deleted_at,now);
   // r2 P0-2 (Codex FIX 9; SQL tu_apply_internal_v1 before tu_purge_stage3): a trashed repeat 휴지통 비우기 would take while it
   // holds a record (an older server or app put it there) comes back stopped from the day it was deleted, out of a folder that
   // is not live, each with its own seq.
@@ -179,24 +179,21 @@ function purgeExpired(a:Account,now:number,mark:{t:number;d:string}){
     const folder=t.folder_id&&a.folders.get(t.folder_id)?.deleted_at===null?t.folder_id:null;
     a.tasks.set(t.id,withRecordVersion(t,{...t,deleted_at:null,delete_batch:null,folder_id:folder,seq:++a.seq,updated_at:new Date(now).toISOString()}));
   }
-  // r5 rule B (Codex r4; SQL the same place): 휴지통 비우기 never takes a live task. It takes a task deleted over 30 days ago
-  // and what is under it; a live one there (a sub-task that came after its parent's delete, or one an older rule left) comes
-  // off the task above it first, into the folder it stood in (liveFolderAbove), each with its own seq; the rest goes as before.
+  // Detach live children and younger trash families before an expired parent cascades.
+  // Keep younger descendants in their family. Each detached root gets its own sequence.
   const kids=()=>{const m=new Map<string,string[]>();for(const t of a.tasks.values())if(t.parent_id){const list=m.get(t.parent_id)??[];list.push(t.id);m.set(t.parent_id,list);}return m;};
-  const under=kids(),doomed=[...a.tasks.values()].filter(expired).map(t=>t.id),seen=new Set(doomed),loose:TuTask[]=[];
+  const tasks=new Set([...a.tasks.values()].filter(expired).map(t=>t.id));
+  const under=kids(),doomed=[...tasks],seen=new Set(doomed),loose:TuTask[]=[];
   for(let i=0;i<doomed.length;i++)for(const id of under.get(doomed[i])??[]){
     const t=a.tasks.get(id)!;
-    if(!t.deleted_at)loose.push(t);else if(!seen.has(id)){seen.add(id);doomed.push(id);}
+    if(!t.deleted_at || (tasks.has(doomed[i])&&!tasks.has(id)))loose.push(t);
+    if(t.deleted_at&&!seen.has(id)){seen.add(id);doomed.push(id);}
   }
   const freed=loose.sort((x,y)=>textOrder(x.id,y.id)).map(t=>({t,folder:liveFolderAbove(a,t.id)}));
   for(const {t,folder} of freed){
     const seq=++a.seq,m={s:seq,t:mark.t,d:mark.d};
     a.tasks.set(t.id,withRecordVersion(t,{...t,parent_id:null,folder_id:folder,groups:{...t.groups,parent:m,folder:m},seq,updated_at:new Date(now).toISOString()}));
   }
-  const tasks=new Set([...a.tasks.values()].filter(expired).map(r=>r.id));
-  // Legacy clients may have soft-deleted only the parent. Include every descendant and its records.
-  const children=kids();
-  for(const id of tasks)for(const child of children.get(id)??[])tasks.add(child);
   let changed=false;
   for(const id of tasks){a.tasks.delete(id);changed=true;}
   for(const [k,r] of a.records)if(tasks.has(r.task_id)||expired(r)){a.records.delete(k);changed=true;}

@@ -90,7 +90,7 @@ test('two devices: B writes a memo after A opened 반복 지우기; the server s
     assert.ok(repeat(plain).deleted_at && !repeat(plain).stopped_on);
     assert.equal(a.getSyncNotice()?.taskId, walk, 'no notice for the one that was deleted');
     // 31 days on, 휴지통 비우기: the deleted one goes; the stopped one and B's memo stay.
-    clock.now = CLOCK + 31 * DAY;
+    clock.now = CLOCK + 31 * DAY + 1;
     assert.equal(purge(raw, clock.now), 'applied');
     assert.equal(rows().repeats!.some(r => r.id === plain), false, 'the empty one is purged');
     assert.deepEqual([repeat(walk).deleted_at, repeat(walk).stopped_on], [null, TODAY]);

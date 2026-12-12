@@ -27,7 +27,7 @@ function fixture(){
   const page=(cursor=0,max=2000,who=owner)=>{
     const r=server.handle(who,{kind:'pull',cursor,max});assert.ok(isTuPullResult(r)&&r.ok);return r.value;
   };
-  return {start,send,page,db,peer,advance:(days:number)=>{clock=time+days*86400000;}};
+  return {start,send,page,db,peer,advance:(ms:number)=>{clock=time+ms;}};
 }
 test('repeat history is sparse, repeat splitting and deletion preserve touched past dates across devices',async()=>{
   const f=fixture(),id=newRepeatId(),next=newRepeatId(),a=newDeviceId(),b=newDeviceId();
@@ -83,7 +83,20 @@ test('day note and settings survive reopen, stale body is retained, subscribers 
     assert.equal(s.getDayMemos()[0].deleted_at,null);assert.equal(f.page().rows.dayMemos![0].deleted_at,null);
   }finally{unsubscribe();s.close();}
 });
-test('only an explicit cleanup after 30 days purges a family and keeps touched repeat history',async()=>{
+test('a restore reaches the server after 30 days, 1 ms before expiry and exactly at 744 hours',async()=>{
+  for(const elapsed of [720*3600000,744*3600000-1,744*3600000]){
+    const f=fixture(),s=await f.start(),id=newTaskId();
+    try{
+      await s.putTask(id,{title:'복구',do_unit:'none',sort_key:'V'});await s.flush();
+      await s.deleteTasks([id]);await s.flush();
+      f.advance(elapsed);await s.purgeExpired();await s.flush();
+      assert.ok(f.page().rows.tasks.find(t=>t.id===id)?.deleted_at);
+      await s.restoreTasks([id]);await s.flush();
+      assert.equal(f.page().rows.tasks.find(t=>t.id===id)?.deleted_at,null);
+    }finally{s.close();}
+  }
+});
+test('only an explicit cleanup after 744 hours purges a family and keeps touched repeat history',async()=>{
   const f=fixture(),s=await f.start(),root=newTaskId(),child=newTaskId(),prior=newTaskId(),folder=newFolderId(),id=newRepeatId();
   try{
     await s.putFolder(folder,'폴더','K');await s.putTask(root,{title:'위',folder_id:folder,do_unit:'none',sort_key:'K'});
@@ -93,8 +106,13 @@ test('only an explicit cleanup after 30 days purges a family and keeps touched r
     await s.restoreTasks([root]);await s.flush();assert.equal(s.getTask(child)?.deleted_at,null);assert.ok(s.getTask(prior)?.deleted_at);
     await s.commitOps([repeat(id),{...h(id),kind:'occ.put',base:0,day:date,value:{status:'done'}}]);await s.flush();
     await s.commitOps([{...h(id),kind:'repeat.delete',base:999,deleteBatch:newCmdId()}]);await s.deleteTasks([root]);await s.flush();
-    f.advance(30);await s.purgeExpired();await s.flush();assert.equal(f.page().purgeFloor,0);
-    f.advance(31);await s.flush();assert.ok(s.getTask(root));await s.purgeExpired();await s.flush();
+    const end=744*3600000;
+    for(const elapsed of [720*3600000,end-1,end]){
+      f.advance(elapsed);await s.purgeExpired();await s.flush();
+      assert.equal(f.page().purgeFloor,0);assert.ok(s.getTask(root)?.deleted_at);
+      assert.ok(s.getTask(child)?.deleted_at);
+    }
+    f.advance(end+1);await s.flush();assert.ok(s.getTask(root));await s.purgeExpired();await s.flush();
     // 12/8 (repeat/stop-day): the repeat holds a done round, so its delete stopped it instead; nothing of it is purged.
     assert.ok(f.page().purgeFloor>0);assert.equal(s.getTask(root),undefined);
     assert.deepEqual(s.getRepeats().map(r=>[r.id,r.deleted_at,!!r.stopped_on]),[[id,null,true]]);

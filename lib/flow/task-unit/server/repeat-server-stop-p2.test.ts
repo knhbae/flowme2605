@@ -7,6 +7,8 @@
 // Codex's repros (codex-closure-r6/tabs.cjs, migrated-v11.cjs) as tests, and controls that a tab's own writes stay seen.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { createProgramPrivateSpace } from '../../integrated-poc/program-data';
 import { textWorkspaceModel } from '../../integrated-poc/text-workspace';
@@ -42,6 +44,31 @@ function server(owner: string) {
   return { db, clock, rows, send, purge, internals };
 }
 const where = (rows: TuRows, id: string) => { const t = rows.tasks.find(x => x.id === id); return t ? (t.deleted_at ? 'trash' : 'live') : 'gone'; };
+
+// The two behavioral repros below exercise the memory backend. Check the same delete and
+// cleanup decisions in the generated SQL against the original P2 implementation.
+test('P2: #23 and #33 keep the exact deleting-tab and migrated-record checks from e785fa25', () => {
+  function decisions(file: string) {
+    const sql = readFileSync(path.resolve(__dirname, '../../../../supabase', file + '.sql'), 'utf8');
+    const apply = sql.split('as $tu_apply$')[1]?.split('$tu_apply$;')[0];
+    assert.ok(apply);
+    const remove = apply.slice(apply.indexOf('-- r5 rule A'), apply.indexOf("elsif op->>'kind'='stage3.undo'"));
+    const purge = apply.slice(apply.indexOf("or exists(select 1 from flowme_private.tu_ops_v1 d where d.owner_id=actor and d.result='applied'"),
+      apply.indexOf('-- r5 rule B'));
+    assert.ok(remove && purge);
+    return { remove, purge };
+  }
+  const expected = decisions('migrations/20261208150000_flowme_tu_repeat_stop_v1');
+  const fix = '20261213010000_flowme_tu_repeat_stop_rule_a_fix_v1';
+  const old = decisions('rollback/' + fix);
+  for (const area of ['remove', 'purge'] as const) {
+    assert.notEqual(old[area], expected[area]);
+    assert.match(expected[area], /rc\.batch_id is distinct from/);
+    assert.match(expected[area], /rc\.effect->'later'/);
+  }
+  for (const step of [fix, '20261213020000_flowme_tu_trash_31d_v1'])
+    assert.deepEqual(decisions('migrations/' + step), expected);
+});
 
 /** Two tabs of one device (one local database, one device id); tab notices held back while `delayed`, as tabs.cjs. */
 async function twoTabs(delayed: boolean) {
@@ -88,7 +115,7 @@ test('같은 기기 다른 탭: tab A deletes from base 1 while tab B of the sam
       const sent = wire.at(-1)!;
       assert.equal(sent.tab, 'A');
       assert.deepEqual(sent.results, [delayed ? 'kept-other' : 'applied'], JSON.stringify(wire));
-      s.purge(30); s.purge(31);
+      s.purge(30); s.purge(32);
       const rows = s.rows();
       assert.equal(rows.dayRecords.find(r => r.task_id === id)?.amount ?? null, delayed ? 40 : null, delayed ? 'unseen 40 minutes stay' : 'seen, deleted, purged');
       assert.equal(where(rows, id), delayed ? 'live' : 'gone');
@@ -127,7 +154,7 @@ test('같은 기기 다른 탭 (server): a delete with no read of its own keeps 
   assert.deepEqual(s.send('dev', [{ kind: 'task.delete', id, base: s.rows().tasks.find(t => t.id === id)!.seq, deleteBatch: newCmdId() }]), ['applied']);
 });
 
-test('같은 기기 다른 탭 (휴지통 비우기): a delete an older server let through past another tab\'s 40 minutes comes back on day 31', () => {
+test('같은 기기 다른 탭 (휴지통 비우기): a delete an older server let through past another tab\'s 40 minutes comes back after 31 full days', () => {
   const owner = k('owner'), s = server(owner), id = k('task');
   s.send('dev', [{ kind: 'task.put', id, row: { title: '할 일', sort_key: 'V', do_unit: 'day', do_date: DAY_KEY } }]);
   const read = s.rows().tasks.find(t => t.id === id)!.seq;
@@ -139,9 +166,11 @@ test('같은 기기 다른 탭 (휴지통 비우기): a delete an older server l
   receipt.answer = { ...receipt.answer, result: 'applied' };
   const t = a.tasks.get(id)!;
   a.tasks.set(id, { ...t, deleted_at: new Date(NOON).toISOString(), delete_batch: deleteBatch });
-  s.purge(30);
-  assert.equal(where(s.rows(), id), 'trash');
-  s.purge(31);
+  for (const day of [30, 31]) {
+    assert.equal(s.purge(day), 'noop');
+    assert.equal(where(s.rows(), id), 'trash');
+  }
+  s.purge(32);
   const rows = s.rows();
   assert.equal(where(rows, id), 'live');
   assert.equal(rows.dayRecords.find(r => r.task_id === id)?.amount, 40);
@@ -191,7 +220,7 @@ test('v11 이전 메모: a device that got the first 500 rows, then wrote progre
       await store.deleteTasks([id]); cut = false; online = true; await store.flush(); await store.flush();
       assert.deepEqual(sent.at(-1), restamp ? ['applied', 'kept-other'] : ['kept-other'], JSON.stringify(sent));
       if (restamp) assert.equal(record()!.device_id, store.deviceId, 'the progress write took the row over');
-      s.purge(30); s.purge(31);
+      s.purge(30); s.purge(32);
       assert.equal(record()?.memo ?? null, memo);
       assert.equal(where(s.rows(), id), 'live');
     } finally { store.close(); }
@@ -204,19 +233,19 @@ test('v11 이전 메모 (server): progress and delete in one batch from a read s
     const read = seenRow ? record()!.seq : 500;
     assert.deepEqual(s.send('dev-a', [{ kind: 'record.put', id, base: read, day: DAY_KEY, percent: 25 }, { kind: 'task.delete', id, base: read, deleteBatch: newCmdId() }]),
       ['applied', seenRow ? 'applied' : 'kept-other']);
-    s.purge(31);
+    s.purge(32);
     assert.equal(record()?.memo ?? null, seenRow ? null : memo);
   }
 });
 
-test('v11 이전 메모 (휴지통 비우기): such a delete an older server let through comes back on day 31 with the memo', () => {
+test('v11 이전 메모 (휴지통 비우기): such a delete an older server let through comes back after 31 full days with the memo', () => {
   const { s, id, memo, record } = migrated(), deleteBatch = newCmdId();
   assert.deepEqual(s.send('dev-a', [{ kind: 'record.put', id, base: 500, day: DAY_KEY, percent: 25 }, { kind: 'task.delete', id, base: 500, deleteBatch }]),
     ['applied', 'kept-other']);
   const a = s.internals(), receipt = [...a.ops.values()].find(r => r.payload.includes(deleteBatch))!;
   receipt.answer = { ...receipt.answer, result: 'applied' };
   a.tasks.set(id, { ...a.tasks.get(id)!, deleted_at: new Date(NOON).toISOString(), delete_batch: deleteBatch });
-  s.purge(31);
+  s.purge(32);
   assert.equal(where(s.rows(), id), 'live');
   assert.equal(record()?.memo, memo);
 });

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
 import { completedHistoryGroups, pastFilterFolders } from '../../../../lib/flow/task-unit/compute/past-days';
-import { TRASH_DAYS, deletedWithFolder, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
+import { TRASH_DAYS, nextTrashChange, trashExpired, deletedWithFolder, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -90,20 +90,21 @@ export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {t
   </DailyDialog>;
 }
 /** 자세히·옮기기 v1 (10): the names preview accounts read (복구함 → 휴지통, 되살리기 → 복구, 그날의 메모 → 하루 메모). */
+const expiredLabel=`만 ${TRASH_DAYS}일이 지난 항목`;
 const TRASH_SAY:Record<string,string>={'되살렸습니다.':'복구했어요.','되살리지 못했습니다.':'복구하지 못했어요.',
-  '30일이 지난 항목의 정리를 요청했습니다.':'30일이 지난 항목의 정리를 요청했어요.','정리를 요청하지 못했습니다.':'정리를 요청하지 못했어요.'};
+  '정리를 요청하지 못했습니다.':'정리를 요청하지 못했어요.'};
 /**
  * 설정 › 복구 (preview accounts): one place with three sections — 휴지통 (its list and 복구 here), 저장 안 된 글 (opens the
  * save-status sheet, where each held text is copied, saved again or let go) and 가져오기 취소한 Flow (opens the Flow list,
  * where each one is restored). Other accounts keep the 복구함 sheet as it was.
  */
-export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
+export function TrashSheet({store,close}:SheetProps) {
   const preview=usePreview();
-  return preview?<DailyDialog title="복구" close={close}><RecoveryPlace store={store} today={today} close={close}/></DailyDialog>
-    :<DailyDialog title="복구함" close={close}><TrashList store={store} today={today} preview={false}/></DailyDialog>;
+  return preview?<DailyDialog title="복구" close={close}><RecoveryPlace store={store} close={close}/></DailyDialog>
+    :<DailyDialog title="복구함" close={close}><TrashList store={store} preview={false}/></DailyDialog>;
 }
 const noWaiting:readonly unknown[]=[];
-function RecoveryPlace({store,today,close}:SheetProps & {today:string}) {
+function RecoveryPlace({store,close}:SheetProps) {
   const flows=useFlows();
   const held=useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
   const readWaiting=()=>store.waitingNotes?.() ?? noWaiting;
@@ -112,8 +113,8 @@ function RecoveryPlace({store,today,close}:SheetProps & {today:string}) {
   const undone=flows?.imports.filter(item=>item.undone) ?? [];
   return <>
     <section className={styles.place} data-recovery-section="trash" aria-labelledby="tu-recovery-trash">
-      <h3 id="tu-recovery-trash">휴지통</h3><p className={styles.placeNote}>지운 할 일·폴더·반복·하루 메모를 {TRASH_DAYS}일 동안 보관해요.</p>
-      <TrashList store={store} today={today} preview/></section>
+      <h3 id="tu-recovery-trash">휴지통</h3><p className={styles.placeNote}>할 일·폴더·반복·하루 메모는 지운 시각부터 {TRASH_DAYS}일 동안 복구할 수 있어요.</p>
+      <TrashList store={store} preview/></section>
     <section className={styles.place} data-recovery-section="unsaved" aria-labelledby="tu-recovery-unsaved">
       <h3 id="tu-recovery-unsaved">저장 안 된 글</h3>
       <p className={styles.placeNote}>{unsaved?'저장하지 못해 이 기기에만 있는 글 '+unsaved+'개가 있어요.':'저장 안 된 글이 없어요.'}</p>
@@ -124,7 +125,7 @@ function RecoveryPlace({store,today,close}:SheetProps & {today:string}) {
       {undone.length>0 && flows && <button type="button" data-recovery-open="imports" onClick={()=>{close();flows.openLibrary();}}>가져오기 취소한 Flow 보기</button>}</section>
   </>;
 }
-function TrashList({store,today,preview}:{store:TuStore;today:string;preview:boolean}) {
+function TrashList({store,preview}:{store:TuStore;preview:boolean}) {
   const [busy,setBusy]=useState<string|null>(null),[notice,setNotice]=useState('');
   const say=(text:string)=>preview?TRASH_SAY[text]??text:text;
   // 저장 믿음 (12/1, Codex FIX): 되살렸습니다 once the server has it (send-watch.ts).
@@ -132,14 +133,26 @@ function TrashList({store,today,preview}:{store:TuStore;today:string;preview:boo
   const phase=useSendPhase(store,watch);
   const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats),memos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
-  const cutoff=Date.now()-TRASH_DAYS*86_400_000;
-  const expiredCount=[tasks,folders,repeats,memos].reduce((n,rows)=>n+rows.filter(row=>row.deleted_at && Date.parse(row.deleted_at)<cutoff).length,0);
-  const items=useMemo(()=>{
-    const list:(Omit<TrashItem,'kind'> & {kind:TrashItem['kind']|'memo'})[]=trashRows(tasks,folders,today);
-    for(const row of repeats)if(row.deleted_at && showDeletedRepeat(row) && !deletedWithFolder(row,folders) && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'repeat',title:row.title,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
-    for(const row of memos)if(row.deleted_at && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'memo',title:row.body,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
-    return list.sort((a,b)=>b.deleted.localeCompare(a.deleted));
-  },[tasks,folders,repeats,memos,today]);
+  const [,refresh]=useState(0);
+  const now=Date.now();
+  const expiredCount=[tasks,folders,repeats,memos].reduce((n,rows)=>n+rows.filter(row=>row.deleted_at && trashExpired(row.deleted_at,now)).length,0);
+  const items:(Omit<TrashItem,'kind'> & {kind:TrashItem['kind']|'memo'})[]=trashRows(tasks,folders,now);
+  for(const row of repeats)if(row.deleted_at && showDeletedRepeat(row) && !deletedWithFolder(row,folders)){
+    const remaining=retentionDays(row.deleted_at,now);
+    if(remaining)items.push({id:row.id,kind:'repeat',title:row.title,deleted:row.deleted_at,remaining,family:[]});
+  }
+  for(const row of memos)if(row.deleted_at){
+    const remaining=retentionDays(row.deleted_at,now);
+    if(remaining)items.push({id:row.id,kind:'memo',title:row.body,deleted:row.deleted_at,remaining,family:[]});
+  }
+  items.sort((a,b)=>b.deleted.localeCompare(a.deleted));
+  const next=items.reduce((at,item)=>Math.min(at,nextTrashChange(item)),Infinity);
+  useEffect(()=>{
+    const update=()=>refresh(n=>n+1);
+    const timer=Number.isFinite(next)?window.setTimeout(update,Math.max(1,Math.min(next-Date.now(),86_400_000))):undefined;
+    document.addEventListener('visibilitychange',update);
+    return ()=>{window.clearTimeout(timer);document.removeEventListener('visibilitychange',update);};
+  },[next,now]);
   async function restore(item:typeof items[number]){
     if(busy || store.readOnly)return;
     setBusy(item.id);setNotice('');setWatch(null);
@@ -159,10 +172,11 @@ function TrashList({store,today,preview}:{store:TuStore;today:string;preview:boo
       {{folder:'폴더',task:'할 일',repeat:'반복',memo:preview?'하루 메모':'그날의 메모'}[item.kind]} · {item.remaining}일 남음</small></div>
       <button type="button" disabled={!!busy || store.readOnly} onClick={()=>void restore(item)}>{preview?'복구':'되살리기'}</button></div>)}
     {expiredCount>0 && !store.readOnly && <button type="button" disabled={!!busy} onClick={()=>{
-      if(!window.confirm(preview?'30일이 지난 항목 '+expiredCount+'개를 정리할까요? 정리한 뒤에는 복구할 수 없어요.':'30일이 지난 항목 '+expiredCount+'개를 정리할까요? 정리한 뒤에는 되살릴 수 없습니다.'))return;
+      const warning=preview?'정리한 뒤에는 복구할 수 없어요.':'정리한 뒤에는 되살릴 수 없습니다.';
+      if(!window.confirm(expiredLabel+' '+expiredCount+'개를 정리할까요? '+warning))return;
       setBusy('purge');setNotice('');setWatch(null);
-      void store.purgeExpired().then(()=>setNotice('30일이 지난 항목의 정리를 요청했습니다.'),()=>setNotice('정리를 요청하지 못했습니다.')).finally(()=>setBusy(null));
-    }}>30일이 지난 항목 정리</button>}
+      void store.purgeExpired().then(()=>setNotice(expiredLabel+(preview?'의 정리를 요청했어요.':'의 정리를 요청했습니다.')),()=>setNotice('정리를 요청하지 못했습니다.')).finally(()=>setBusy(null));
+    }}>{expiredLabel} 정리</button>}
     {notice && <p role="status">{watch?sendNoticeText(phase,say(notice)):say(notice)}</p>}</>;
 }
 // 메뉴 3차 O1 (MENU-PLAN-v2, 12/11): 표시 이름 is gone from 계정 — no screen reads it. The setting itself stays in the account.

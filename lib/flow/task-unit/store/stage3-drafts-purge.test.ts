@@ -34,7 +34,7 @@ function fixture(db=memoryDatabase({durable:true})){
   }
   function purge(id:string){
     send([{...head(id),kind:'task.delete',base:opened().seq,deleteBatch:newCmdId()}]);
-    clock+=31*86400000;
+    clock+=31*86400000+1;
     send([{...head('account'),kind:'trash.purge'}]);assert.ok(opened().purgeFloor>0);
   }
   return {start,send,opened,transport,requests,purge,db,data,storage,server};

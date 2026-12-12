@@ -916,7 +916,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
     {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}
     {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}
-    {sheet==='trash' && <TrashSheet store={store} today={today} close={()=>setSheet(null)}/>}
+    {sheet==='trash' && <TrashSheet store={store} close={()=>setSheet(null)}/>}
     {sheet==='export' && <ExportSheet {...{store,owner,today,backup}} initial={exportScope} openSave={()=>{setSheet(null);setSaveOpen(true);}} close={()=>setSheet(null)}/>}
     {sheet==='account' && <AccountSheet store={store} signOut={signOut} erase={erasure?()=>setSheet('erase'):undefined} close={()=>setSheet(null)}/>}
     {sheet==='erase'&&erasure&&<AccountDeletionEntry access={erasure} backup={backup} today={today} close={()=>setSheet('account')}/>}

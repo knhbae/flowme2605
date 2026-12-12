@@ -149,7 +149,7 @@ test('trash excludes undone repeat creation, split and detach (including childre
     };
     const canceled=await move(today);await s.undo();await settle(s);
     assert.ok(s.getTasks().find(t=>t.parent_id===canceled)!.deleted_at);
-    const trash=()=>trashRows(s.getTasks(),s.getFolders(),today);
+    const trash=()=>trashRows(s.getTasks(),s.getFolders(),clock);
     assert.deepEqual(trash(),[]);
     const manual=await move(date2);await s.deleteTasks([manual]);await settle(s);
     assert.deepEqual(trash().map(t=>t.id),[manual]);assert.equal(trash()[0].family.length,2);

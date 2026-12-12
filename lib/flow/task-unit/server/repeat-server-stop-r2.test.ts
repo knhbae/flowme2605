@@ -93,7 +93,7 @@ test('P0-1: a Flow 기준 날 change that leaves a weekly step no day stops its 
   db.commitFlow(older, p, request.requestId, 'a'.repeat(64), request.kind);
   assert.deepEqual([repeat(theirs.id, older)?.deleted_at, repeat(theirs.id, older)?.delete_batch, repeat(theirs.id, older)?.stopped_on], [null, null, TODAY]);
   // 31 days on, 휴지통 비우기 on both accounts: the memos stay.
-  clock.now += 31 * DAY;
+  clock.now += 31 * DAY + 1;
   for (const [owner, id] of [[taker, mine.id], [older, theirs.id]]) {
     purge(raw, clock.now, owner);
     assert.ok(repeat(id, owner), 'the repeat stays');
@@ -115,10 +115,10 @@ test('P0-2: a repeat holding a memo already in the trash (an older server took i
   assert.equal(raw([{ id: keep, opId: newOpId(), at: CLOCK, kind: 'repeat.delete', base: repeat(keep)!.seq, deleteBatch: newBatchId() } as TuOp])[0].result, 'noop',
     'a delete sent again finds it in the trash already');
   assert.equal(raw([{ id: empty, opId: newOpId(), at: CLOCK, kind: 'repeat.delete', base: repeat(empty)!.seq, deleteBatch: newBatchId() } as TuOp])[0].result, 'applied');
-  clock.now = CLOCK + 29 * DAY;
-  assert.equal(purge(raw, clock.now), 'noop', 'nothing is due yet');
-  assert.ok(repeat(keep)!.deleted_at, 'before its 30 days it stays in the trash (it can still be put back by hand)');
   clock.now = CLOCK + 31 * DAY;
+  assert.equal(purge(raw, clock.now), 'noop', 'nothing is due yet');
+  assert.ok(repeat(keep)!.deleted_at, 'before its 31 days it stays in the trash (it can still be put back by hand)');
+  clock.now = CLOCK + 31 * DAY + 1;
   assert.equal(purge(raw, clock.now), 'applied');
   const back = repeat(keep)!;
   assert.deepEqual([back.deleted_at, back.delete_batch, back.stopped_on, back.folder_id], [null, null, TODAY, null],

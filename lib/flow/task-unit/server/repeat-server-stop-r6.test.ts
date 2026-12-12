@@ -63,7 +63,7 @@ test('writer: a timer started on the device that deletes does not make another d
     const answer = s.A(...(timer ? [start] : []), { kind: 'task.delete', id, base: seen, deleteBatch: newCmdId() });
     assert.deepEqual(answer, timer ? ['applied', 'kept-other'] : ['kept-other'], timer ? 'timer, then delete' : 'delete');
     if (timer) assert.equal(s.rows().dayRecords.find(r => r.task_id === id)!.device_id, 'device-a', 'the timer took the row over');
-    s.purge(31);
+    s.purge(32);
     assert.deepEqual([s.status(id).row, s.rows().dayRecords.find(r => r.task_id === id)?.amount], ['live', 40], timer ? 'timer' : 'plain');
   }
 });
@@ -129,7 +129,7 @@ test('flow-mark: 빼기 leaves a task of the step another device wrote a memo on
     const empty = mode === 'fresh-child' ? [one.id, two.id] : [two.id];
     assert.deepEqual([s.status(root.id), s.status(written), ...empty.map(s.status)], ['live', 'live', ...empty.map(() => 'trash')], label);
     assert.equal(s.purge(30), 'noop', label);
-    assert.equal(s.purge(31), 'applied', label);
+    assert.equal(s.purge(32), 'applied', label);
     assert.deepEqual([s.status(root.id), s.status(written), s.rows().tasks.find(t => t.id === written)?.memo], ['live', 'live', memo], label);
     assert.deepEqual(empty.map(s.status), empty.map(() => 'gone'), label);
   }
@@ -181,12 +181,12 @@ test('upgrade: 휴지통 비우기 brings back what an older server trashed past
     }
     assert.deepEqual(s.status(x), { row: 'trash', notes: 1, blocks: 1 }, mode);
     assert.equal(s.purge(30), 'noop', mode);
-    assert.equal(s.purge(31), 'applied', mode);
+    assert.equal(s.purge(32), 'applied', mode);
     assert.deepEqual(s.status(x), { row: 'live', notes: 1, blocks: 1 }, mode);
     assert.deepEqual(deleted.map(id => s.status(id).row), deleted.map(() => 'live'), mode + ': the tree down to the records');
     assert.deepEqual(doomed.map(id => s.status(id).row), doomed.map(() => 'gone'), mode + ': a task with nothing unseen goes');
     if (mode !== 'undo') assert.equal(s.task(parent)!.folder_id, mode === 'folder' ? null : folder, 'out of a folder in the trash, else in it');
-    assert.equal(s.purge(31), 'noop', mode);
+    assert.equal(s.purge(32), 'noop', mode);
   }
 });
 
@@ -196,6 +196,6 @@ test('upgrade: a trashed task whose delete had read everything goes as before', 
   s.records(x);
   const read = s.internals().seq;
   assert.deepEqual(s.A({ kind: 'task.delete', id: parent, base: read, deleteBatch: newCmdId() }), ['applied']);
-  assert.equal(s.purge(31), 'applied');
+  assert.equal(s.purge(32), 'applied');
   assert.deepEqual([s.status(parent).row, s.status(x)], ['gone', { row: 'gone', notes: 0, blocks: 0 }]);
 });

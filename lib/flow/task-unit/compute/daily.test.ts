@@ -7,7 +7,7 @@ import { addDays } from './dates';
 import { completedGroups, finishedTasks } from './completed';
 import { nextOverdueWhen, overdueList, overdueMoveOps } from './overdue';
 import { searchMatcher,searchRows } from './search';
-import { retentionDays, trashRows } from './trash';
+import { nextTrashChange, retentionDays, trashExpired, trashRows } from './trash';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 
@@ -62,14 +62,32 @@ test('S3-C completion dates group descending, unknown dates are last and filters
   assert.deepEqual(completedGroups(rows,'week',null,today).map(([day])=>day),[today]);
   assert.deepEqual(completedGroups(rows,'month',folder.id,today).map(([day])=>day),[today]);
 });
-test('S3-C trash retains whole local calendar days and groups by deletion event, keeping independent deletions distinct',()=>{
-  const stamp=today+'T12:00:00',cut=date(30)+'T12:00:00',last=date(29)+'T12:00:00';
-  assert.equal(retentionDays(stamp,today),30);assert.equal(retentionDays(last,today),1);assert.equal(retentionDays(cut,today),0);
+test('S3-C deletion is restorable through 744 elapsed hours, independent of midnight and DST',()=>{
+  const day=86_400_000;
+  for(const deleted of ['2026-11-01T23:59:00+09:00','2026-03-07T23:59:00-05:00','2026-10-31T23:59:00-04:00']){
+    const start=Date.parse(deleted),end=start+31*day;
+    for(const [now,remaining] of [[start,31],[start+60000,31],[start+day,30],[start+30*day,1],[end-1,1],[end,1],[end+1,0]]){
+      assert.equal(retentionDays(deleted,now),remaining);
+      assert.equal(trashExpired(deleted,now),remaining===0);
+      if(remaining){
+        const next=nextTrashChange({deleted,remaining});
+        assert.ok(next>now);
+        assert.equal(retentionDays(deleted,next-1),remaining);
+        assert.equal(retentionDays(deleted,next),remaining-1);
+      }
+    }
+  }
+  assert.equal(retentionDays('invalid',0),0);
+  assert.equal(trashExpired('invalid',0),false);
+});
+test('S3-C trash groups by deletion event, keeping independent deletions distinct',()=>{
+  const stamp=today+'T12:00:00Z',now=Date.parse(stamp);
+  const cut=new Date(now-744*3600000-1).toISOString(),last=new Date(now-744*3600000+1).toISOString();
   const trashed={...folder,deleted_at:stamp,delete_batch:'folder-group'};
   const rows=[task('parent',{deleted_at:last,delete_batch:'family'}),task('child',{parent_id:'parent',deleted_at:last,delete_batch:'family'}),
     task('independent',{parent_id:'parent',deleted_at:last,delete_batch:'own'}),task('in-folder',{deleted_at:stamp,delete_batch:'folder-group',ext:{deletedFolder:folder.id}}),
     task('expired',{deleted_at:cut,delete_batch:'expired'})];
-  const list=trashRows(rows,[trashed],today);
+  const list=trashRows(rows,[trashed],now);
   assert.deepEqual(list.map(item=>item.id).sort(),[folder.id,'parent','independent'].sort());
   assert.deepEqual(list.find(item=>item.id==='parent')?.family,['parent','child']);
   assert.deepEqual(list.find(item=>item.id===folder.id)?.family,['in-folder']);

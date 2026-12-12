@@ -60,7 +60,7 @@ test('A: 충돌 사본 되돌리기 leaves the copy when another device wrote a 
     if (!withRecords) { assert.deepEqual(reopened, ['applied'], 'a copy nobody wrote on goes as before'); assert.equal(s.status(copy).row, 'trash'); continue; }
     assert.deepEqual(reopened, ['kept-other']);
     assert.deepEqual(s.status(copy), { row: 'live', notes: 1, blocks: 1 });
-    s.purge(31);
+    s.purge(32);
     assert.deepEqual(s.status(copy), { row: 'live', notes: 1, blocks: 1 });
   }
 });
@@ -75,7 +75,7 @@ test('A: 폴더의 \'할 일도 같이 지우기\' is kept whole when another de
     const answer = mode === 'task' ? s.A({ kind: 'task.delete', id: parent, base: 3, deleteBatch: newCmdId() })
       : s.A({ kind: 'folder.delete', id: folder, base: 3, withTasks: mode === 'withTasks', deleteBatch: newCmdId() });
     assert.deepEqual(answer, [mode === 'detach' ? 'applied' : 'kept-other'], mode);
-    s.purge(31);
+    s.purge(32);
     assert.deepEqual(s.status(child), { row: 'live', notes: 1, blocks: 1 }, mode);
   }
 });
@@ -93,7 +93,7 @@ test('A: a task already in the trash in between hides no record below it (할 �
     const answer = mode === 'task' ? s.A({ kind: 'task.delete', id: root, base: s.task(root)!.seq, deleteBatch: newCmdId() })
       : s.A({ kind: 'folder.delete', id: folder, base: read, withTasks: true, deleteBatch: newCmdId() });
     assert.deepEqual(answer, ['kept-other'], mode);
-    s.purge(31);
+    s.purge(32);
     assert.deepEqual(s.status(low), { row: 'live', notes: 1, blocks: 1 }, mode);
   }
 });
@@ -122,7 +122,7 @@ test('B: a sub-task put after its parent went to the trash goes in at the top, i
   assert.deepEqual([placed.parent_id, placed.folder_id, placed.deleted_at], [null, folder, null]);
   s.records(child);
   assert.equal(s.purge(30), 'noop');
-  assert.equal(s.purge(31), 'applied');
+  assert.equal(s.purge(32), 'applied');
   assert.deepEqual([s.status(parent).row, s.status(child)], ['gone', { row: 'live', notes: 1, blocks: 1 }]);
 });
 
@@ -149,11 +149,15 @@ test('B: 휴지통 비우기 never takes a live task: one an older server left u
   a.tasks.set(root, { ...a.tasks.get(root)!, deleted_at: old, delete_batch: 'batch-a', seq: ++a.seq });
   a.tasks.set(mid, { ...a.tasks.get(mid)!, deleted_at: recent, delete_batch: 'batch-b', seq: ++a.seq });
   assert.equal(s.purge(30), 'noop');
-  assert.equal(s.purge(31), 'applied');
-  assert.deepEqual([s.status(root).row, s.status(mid).row], ['gone', 'gone'], 'what was in the trash goes');
+  assert.equal(s.purge(32), 'applied');
+  assert.deepEqual([s.status(root).row, s.status(mid).row], ['gone', 'trash'], 'the younger deletion has its own 744 hours');
+  assert.deepEqual([s.task(mid)!.parent_id, s.task(mid)!.folder_id, s.task(mid)!.deleted_at], [null, folder, recent]);
   for (const id of [low, late]) {
     assert.deepEqual(s.status(id), { row: 'live', notes: 1, blocks: 1 });
     assert.deepEqual([s.task(id)!.parent_id, s.task(id)!.folder_id], [null, folder]);
   }
-  assert.equal(s.purge(31), 'noop');
+  assert.equal(s.purge(32), 'noop');
+  assert.equal(s.purge(51), 'noop');
+  assert.equal(s.purge(52), 'applied');
+  assert.equal(s.status(mid).row, 'gone');
 });
