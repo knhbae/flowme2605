@@ -1,6 +1,9 @@
 # 지금 FlowMe
 
-## 한눈에 (12/11 저녁)
+## 한눈에 (12/12 13시)
+
+- **MVP 첫 판(12/12 사용자 답):** 범위 = 내 날짜로 따라 하기, 같은 링크로 고치기(판·단계 ID 고정), 따라 하는 사람 수(기본 켬), 규칙 먼저 + 실패 구간만 싼 바깥 AI, 앱 사용자 공개 **후기**('한 줄'을 화면에서 '후기'로), 만든 사람 숨기기(숨긴 수 표시). 공개 후기는 초대한 만든 사람 Flow만 + 계정별 하루 상한. 다음 판: 캘린더 사용자 후기(V4), 신고 운영 확장. 근거: 시안 v1.3(scratch `planning/20261117-talk/mvp-loop/mockup-v1.html`, REQ 3-1), Codex Astra 6.3 검토 REALISTIC-IF-CUT, Gemini Neon 검토. 개발 `claude/mvp-first-20261212` 묶음 1(c2e7acff·cfd3861c·f0e39236) 끝, 스위치 꺼짐, push 안 함. DB 초안 `runbooks/mvp-first-db-delta/follow-keep`은 FLOW_FOLLOW_COUNT 켜기 전 적용. 바깥 AI 회사·키는 사용자 승인 전 fake만. 후기 공개를 켤 때 undone-unpublish 트리거 적용(사용자 선택).
+- 알림 실제 발송: 사용자 "켜기" → 12/13 00:05 창, 절차서 scratch `runbooks/alarm-send-on-20261213.md`(낮 읽기 확인 통과).
 
 - 운영: **Vercel `flowme-alpha`(hnd1) = next27 `32105574`** (`claude/next27-20261212` = next26 1a4eea73 + 고리 A 화면 89ac14a8(스위치 꺼짐: 만든 사람·한 줄·받는 페이지·신고, `lib/flow/task-unit/flow/loopa.ts`) + 붙여 넣기 v2 f8feca68(rulesV2 꺼짐, 줄 수 상한 2,000); Codex 판단 PASS(꺼짐 = next26, FIX 2는 P3), G-02 −22B). 스위치: BASE_FOLLOW·ASK_DONE_WRITE true, SHARE_TARGET_ON·BASEDATE_WRITE·EVENT_ROW_WRITE·고리 A 넷 false. BUILD `NSWQSvFBFfi5C6VLTmaKc`, dpl_39X82tU5FMeVddr3ZhzW9gc16nRd (12/12 07:3x). 되돌리기: `vercel rollback https://flowme-alpha-88dkbo141-flowme.vercel.app --yes` → next26(8cwpon).
 - 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
