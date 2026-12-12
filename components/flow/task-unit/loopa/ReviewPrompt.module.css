@@ -1,7 +1,7 @@
 .prompt { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-width: 0; }
 .prompt > * { grid-area: 1 / 1; }
 .prompt > input { width: 100%; min-width: 0; box-sizing: border-box; }
-.prompt > input::placeholder { opacity: 0; }
+.prompt > input[placeholder]::placeholder { opacity: 0; color: transparent; }
 .prompt > span {
   align-self: center;
   z-index: 1;
