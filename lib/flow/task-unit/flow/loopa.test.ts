@@ -19,7 +19,7 @@ test('every new switch is off, and the public switch is never on without the wri
 
 test('★9~★13 are assumed as recommended, in one object', () => {
   assert.deepEqual(LOOPA_ASSUME, {
-    followCountedByDefault: true, outsideAi: false, hideByOperatorOnly: true, editedVersionSameAddress: true, earlierVersionNotesShow: true,
+    followCountedByDefault: true, outsideAi: true, hideByOperatorOnly: false, editedVersionSameAddress: true, earlierVersionNotesShow: true,
   });
 });
 
@@ -103,7 +103,7 @@ test('(d) the public read: under 6 people no number, even if a reply carried one
   assert.equal(peopleLine(readPublicNotes({ ok: true, steps: [], people: { any: true, count: 7, finished: 2 } })!.people), '따라 하는 사람 7명', 'under 3 finished: the first number only');
   assert.equal(readPublicNotes({ ok: false, reason: 'not-found' }), null);
   assert.equal(ownerLine({ people: 4, finished: 1, calendar: 12, notes: 3, notesWeek: 2 }),
-    '내가 만든 Flow예요 · 따라 하는 사람 4명 · 끝까지 1명 · (나만 보여요) · 캘린더로 받아 간 사람 12 · 지난 7일 한 줄 2개');
+    '내가 만든 Flow예요 · 따라 하는 사람 4명 · 끝까지 1명 · (나만 보여요) · 캘린더 파일 요청 12건 (사람 수와 따로 세요) · 지난 7일 후기 2개');
 });
 
 test('(a) saving: a "내가 만든 글" source keeps its one https channel only while LOOPA_CREATOR is on (off: dropped, as before)', () => {
@@ -114,4 +114,14 @@ test('(a) saving: a "내가 만든 글" source keeps its one https channel only 
   assert.equal(cleanSource({ ...src, url: 'javascript:alert(1)' }, true).url, '');
   assert.deepEqual(cleanSource({ kind: 'official', label: '공식', url: 'https://example.org/a' }, true), { kind: 'official', label: '공식', url: 'https://example.org/a' });
   assert.deepEqual(cleanSource({ kind: 'other' as never, label: 'x', url: 'https://example.org/a' }, true), { kind: 'mine', label: '', url: '' }, 'an unknown kind carries nothing');
+});
+test('12/12 사용자: the loop says 후기, never 한 줄, on every screen it draws (internal names stay)', async () => {
+  const m = await import('./loopa');
+  const words = JSON.stringify([m.FLOW_LINE_COPY, m.WHAT_IS_PUBLIC, m.FLOW_NOTE_PEN, m.FLOW_NOTE_PUBLIC_LABEL, m.FLOW_NOTE_PUBLIC_WIDE, m.FLOW_NOTE_SAVE_PUBLIC,
+    m.FOLDED_NOTE, m.REPORT_SENT, m.REPORT_SENT_FOLDED, m.ownerLine({ people: 1, finished: 1, calendar: 1, notes: 1, notesWeek: 1 })]);
+  // '주의할 점 한 줄' is the maker's caution line, not a 후기.
+  const rest = words.split('주의할 점 한 줄').join('');
+  assert.doesNotMatch(rest, /한 줄/, rest.match(/.{0,20}한 줄.{0,20}/)?.[0]);
+  assert.equal(m.FLOW_NOTE_SAVE_PUBLIC, '공개로 저장');
+  assert.equal(m.FLOW_NOTE_PEN, '✎ 후기 남기기');
 });

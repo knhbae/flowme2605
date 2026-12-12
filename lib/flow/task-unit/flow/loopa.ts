@@ -28,10 +28,10 @@ export const notesPublicOn = (write = FLOW_NOTES_WRITE, pub = FLOW_NOTES_PUBLIC)
 export const LOOPA_ASSUME = {
   /** ★9 따라 하는 사람 수: counted by default (the import sheet's check starts on), and it can be turned off. Sent only while FLOW_FOLLOW_COUNT is on. */
   followCountedByDefault: true,
-  /** ★10 바깥 AI: not used (paste rules only; (b) is another session's work). */
-  outsideAi: false,
-  /** ★11 숨기기: the operator only; the Flow's maker reports like anyone else. */
-  hideByOperatorOnly: true,
+  /** ★10 바깥 AI (12/12 사용자 '다른 안'): only the 내가 쓴 글 the rules could not split, to a small cheap model. Behind PASTE_SPLIT_AI. */
+  outsideAi: true,
+  /** ★11 숨기기 (12/12 사용자 '다른 안'): the maker may hide on their own page too; the hidden count shows to everyone. */
+  hideByOperatorOnly: false,
   /** ★12 고친 판: the same address (the DB groups versions by root_id). */
   editedVersionSameAddress: true,
   /** ★13 앞 판의 한 줄: still shown on the new version (grouped by root, not by flow_id). */
@@ -173,22 +173,25 @@ export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { i
   return null;
 }
 export const FLOW_NOTE_PLACEHOLDER = '막힌 곳이나 바꾼 점이 있나요? (선택)';
-export const FLOW_NOTE_PEN = '✎ 막힌 곳·바꾼 점';
-export const FLOW_NOTE_PUBLIC_LABEL = '이름 없이 Flow 페이지에 보이기';
+export const FLOW_NOTE_PEN = '✎ 후기 남기기';
+export const FLOW_NOTE_PUBLIC_LABEL = '다른 사람에게도 보이기 (이름 없이)';
 /** Always under the switch (Gemini 12/12): '이름 없이' alone did not say how wide. */
-export const FLOW_NOTE_PUBLIC_WIDE = '링크가 있으면 로그인 없이 누구나 봐요';
+export const FLOW_NOTE_PUBLIC_WIDE = '이 계획 링크를 연 누구나 그 단계 아래에서 봐요. 로그인 없이도요.';
+/** 12/12 사용자: '한 줄' is '후기' on every screen of the loop; [공개로 저장] when the switch is on. */
+export const FLOW_NOTE_SAVE = '저장';
+export const FLOW_NOTE_SAVE_PUBLIC = '공개로 저장';
 export const WHAT_IS_PUBLIC_TITLE = '무엇이 공개되나요?';
 /** What the bar says after sending a Flow line (Fable P1-2·P1-3). */
 export const FLOW_LINE_COPY = {
-  shown: '저장했어요 · Flow 페이지에 보여요',
-  shownCut: '저장했어요 · Flow 페이지에는 앞 80자만 보여요',
-  hidden: '저장했어요 · 운영자가 숨긴 한 줄이라 Flow 페이지에는 안 보여요',
-  unsendable: '한 줄은 내 기록에 남았어요. 쓸 수 없는 글자뿐이라 Flow 페이지에는 못 올렸어요.',
-  failedPublic: '한 줄은 내 기록에 남았어요. Flow 페이지에는 못 보냈어요.',
-  failedPrivate: '한 줄은 내 기록에 남았어요. Flow 단계에는 못 보냈어요.',
-  failedAgain: '이번에도 못 보냈어요. 한 줄은 내 기록에 남아 있어요.',
+  shown: '저장했어요 · 다른 사람에게도 보여요',
+  shownCut: '저장했어요 · 다른 사람에게는 앞 80자만 보여요',
+  hidden: '저장했어요 · 운영자가 숨긴 후기라 다른 사람에게는 안 보여요',
+  unsendable: '후기는 내 기록에 남았어요. 쓸 수 없는 글자뿐이라 다른 사람에게는 못 보여요.',
+  failedPublic: '후기는 내 기록에 남았어요. 아직 다른 사람에게 안 보여요.',
+  failedPrivate: '후기는 내 기록에 남았어요. 계획 단계에는 아직 못 이었어요.',
+  failedAgain: '이번에도 못 보냈어요. 후기는 내 기록에 남아 있어요.',
   offFailed: '공개를 끄지 못했어요. 할 일 자세히에서 다시 꺼 주세요.',
-  keptPrivate: '닫아서 비공개로 저장했어요 · Flow 페이지에는 안 보여요',
+  keptPrivate: '나만 보이게 저장했어요 · 할 일 자세히에서 공개할 수 있어요',
 } as const;
 /**
  * Fable P0-1 (v1.3): whether a saved Flow line goes public. Only an explicit press ([공개 저장] or Enter) with the switch on
@@ -255,8 +258,9 @@ export function ownerLine(s: OwnerStats): string {
   const parts = ['내가 만든 Flow예요', `따라 하는 사람 ${s.people}명`];
   if (s.finished > 0) parts.push(`끝까지 ${s.finished}명`);
   parts.push('(나만 보여요)');
-  if (s.calendar > 0) parts.push(`캘린더로 받아 간 사람 ${s.calendar}`);
-  if (s.notesWeek > 0) parts.push(`지난 7일 한 줄 ${s.notesWeek}개`);
+  // 12/12 Codex: one person may take the file twice, so it is a count of requests, never people.
+  if (s.calendar > 0) parts.push(`캘린더 파일 요청 ${s.calendar}건 (사람 수와 따로 세요)`);
+  if (s.notesWeek > 0) parts.push(`지난 7일 후기 ${s.notesWeek}개`);
   return parts.join(' · ');
 }
 
@@ -291,11 +295,11 @@ export function rememberReport(storage: Pick<Storage, 'setItem'> | null, flowId:
 
 /** '무엇이 공개되나' 한 쪽 (REQ e, POLICIES 4·8절 세 줄). */
 export const WHAT_IS_PUBLIC = {
-  shown: ['만든 사람의 별명·채널·주의할 점', '공개를 켠 한 줄과 그 단계', '한 줄을 쓴 달'],
-  hidden: ['쓴 사람 이름', '내 다른 할 일', '실제 날짜와 시각', '메모', '캘린더로 받아 간 사람'],
+  shown: ['만든 사람의 별명, 채널 링크, 주의할 점 한 줄', "'다른 사람에게도 보이기 (이름 없이)'를 켠 후기와 그 단계 이름, 쓴 달", '따라 하는 사람 수(6명부터)'],
+  hidden: ['후기를 쓴 사람의 이름과 계정', '내 다른 할 일, 실제 날짜와 시각, 메모', '캘린더로만 받은 사람'],
   // Only what the screens offer: 할 일 자세히 (Fable P0-1) and the saved notice, and unchecking (Fable P0-2).
-  anytime: ['할 일 자세히에서 공개 끄기·지우기', '체크를 되돌리면 그 한 줄도 같이 내려가요', '신고'],
+  anytime: ['끝낸 할 일 자세히에서 후기 공개하기·공개 끄기·지우기', '체크를 되돌리면 그 후기도 같이 내려가요', '이상한 글은 ⋯에서 신고해요', '만든 사람도 자기 페이지에서 후기를 숨길 수 있어요. 숨긴 수는 누구나 봐요.'],
   guess: '아는 사람끼리 나눈 Flow라면 내용과 시기로 누가 썼는지 짐작될 수 있어요.',
-  handling: ['신고는 운영자가 보고 숨기거나 그대로 둬요.', '개인정보·욕설로 신고된 한 줄은 운영자가 볼 때까지 가려요.', '숨겨진 한 줄은 쓴 사람의 기록에는 그대로 남아요.'],
+  handling: ['신고는 운영자가 보고 숨기거나 그대로 둬요.', '개인정보·욕설로 신고된 후기는 운영자가 볼 때까지 가려요.', '숨겨진 후기도 쓴 사람의 기록에는 그대로 남아요.'],
   maker: '만든 사람에게는 따라 하는 사람 수만 보여요(이름은 안 보여요).',
 } as const;

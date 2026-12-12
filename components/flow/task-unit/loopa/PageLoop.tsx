@@ -126,7 +126,7 @@ export function PeopleAndChip({ loop }: { loop: PageLoopState }) {
   </>;
 }
 
-/** The lines under one step: the newest open; "한 줄 N개 모두 보기" shows up to 3, then "더 보기" the rest. Each with 신고. */
+/** The lines under one step ('따라 한 사람 후기 N'): the newest open; "후기 N개 모두 보기" shows up to 3, then "더 보기" the rest. Each with 신고. */
 export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; stepId: string; onReport: (noteId: string) => void }) {
   const [shown, setShown] = useState(1);
   const step = loop.on ? loop.data?.steps.find(st => st.id === stepId) : undefined;
@@ -137,6 +137,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
   const total = Math.max(visible.length, step.total - (step.notes.length - visible.length));
   const list = visible.slice(0, shown);
   return <div data-loopa-step-notes={stepId}>
+    <p className={s.notesHead} data-loopa-notes-head="">따라 한 사람 후기 {total}</p>
     <ul className={s.notes}>
       {list.map(n => (
         <li key={n.id} className={s.note} data-loopa-note={n.id}>
@@ -148,7 +149,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
             <button type="button" className={s.opHide} data-loopa-op-hide={n.id} onClick={() => void loop.hide(n.id)}>숨기기</button>
           )}
           {!n.folded && (
-            <button type="button" className={s.more} aria-label="이 한 줄 신고하기" data-loopa-report={n.id} onClick={() => onReport(n.id)}>⋯</button>
+            <button type="button" className={s.more} aria-label="이 후기 신고하기" data-loopa-report={n.id} onClick={() => onReport(n.id)}>⋯</button>
           )}
         </li>
       ))}
@@ -156,7 +157,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
     {visible.length > shown && (
       <button type="button" className={s.link} data-loopa-more={stepId}
         onClick={() => setShown(shown === 1 ? STEP_NOTES_SHOWN : visible.length)}>
-        {shown === 1 ? `한 줄 ${total}개 모두 보기` : '더 보기'}
+        {shown === 1 ? `후기 ${total}개 모두 보기` : '더 보기'}
       </button>
     )}
   </div>;
@@ -193,7 +194,7 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
       setState('sent');
     } else setState('failed');
   }
-  const title = noteId ? '이 한 줄 신고' : '이 Flow 신고';
+  const title = noteId ? '이 후기 신고' : '이 Flow 신고';
   return (
     <div className={s.scrim} data-v4-scrim="" onClick={close}>
       <SheetSection close={close} className={s.sheet} role="dialog" aria-modal="true" aria-label={title} data-loopa-report-sheet={noteId ?? 'flow'}
@@ -260,7 +261,7 @@ export function OperatorReportsSheet({ loop, close }: { loop: PageLoopState; clo
           {error && <p className={s.status} role="alert">신고 목록을 읽지 못했어요.</p>}
           {list === null ? <p className={s.text}>읽는 중…</p> : list.length === 0 ? <p className={s.text}>열린 신고가 없어요.</p> : list.map(r => (
             <div key={r.id} className={s.report} data-loopa-op-report={r.id}>
-              <p><b>{reasonLabel(r.reason)}</b>{r.hits > 1 ? ` · ${r.hits}번` : ''} · {r.kind === 'flow' ? 'Flow' : '한 줄'}{r.title ? ` · ${r.title}` : ''}</p>
+              <p><b>{reasonLabel(r.reason)}</b>{r.hits > 1 ? ` · ${r.hits}번` : ''} · {r.kind === 'flow' ? 'Flow' : '후기'}{r.title ? ` · ${r.title}` : ''}</p>
               {r.note && <p>“{r.note.body}”{r.note.hidden ? ' (숨김)' : ''}</p>}
               {r.body && <p className={s.text}>{r.body}</p>}
               {r.note && !r.note.hidden && <div className={s.reportRow}>

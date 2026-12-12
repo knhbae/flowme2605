@@ -74,11 +74,13 @@ test('(c) the bar: off by default it is the next26 bar even on a Flow step; on, 
   assert.doesNotMatch(bar({ write: true, public: true }), /data-loopa-public-row/, 'the switch shows while writing only');
   const pub = bar({ write: true, public: true }, true, 'write');
   assert.match(pub, /data-loopa-public-row=""/);
-  assert.match(pub, /이름 없이 Flow 페이지에 보이기/);
+  assert.match(pub, /다른 사람에게도 보이기 \(이름 없이\)/);
+  assert.match(pub, /aria-label="후기"/, '12/12 사용자: 후기, not 한 줄');
+  assert.doesNotMatch(pub, /한 줄/, 'no 한 줄 on the Flow step bar');
   assert.match(pub, /type="checkbox"[^>]*data-loopa-public=""|data-loopa-public=""[^>]*type="checkbox"/);
   assert.doesNotMatch(pub, /data-loopa-public=""[^>]*checked|checked=""[^>]*data-loopa-public/, 'the public switch starts off');
   assert.match(pub, /data-loopa-what=""/);
-  assert.match(pub, /data-loopa-public-wide="">링크가 있으면 로그인 없이 누구나 봐요/, 'how wide, always under the switch (Gemini 12/12)');
+  assert.match(pub, /data-loopa-public-wide="">이 계획 링크를 연 누구나 그 단계 아래에서 봐요\. 로그인 없이도요\./, 'how wide and where, always under the switch (v1.3 V3)');
   assert.match(pub, /data-v4-finish-save=""[^>]*>저장</, 'public off: plain 저장');
 });
 
@@ -160,7 +162,16 @@ test('Fable P0-1: 할 일 자세히 shows my Flow line with 공개 끄기·지�
   assert.equal(renderToStaticMarkup(<FlowLineRow taskId="t1" initial={line} />), '', 'switch off (no FlowNotesContext): nothing');
   const call = async () => ({ ok: true, notes: [] });
   const on = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" initial={line} /></FlowNotesContext.Provider>);
-  assert.match(on, new RegExp(MY_LINE_COPY.shown));
+  assert.ok(on.includes(MY_LINE_COPY.shown));
+  assert.doesNotMatch(on, /한 줄/);
+  assert.doesNotMatch(on, /data-loopa-my-line-show=""/, 'already public: no show button');
+  // v1.3 V6: a 나만 보여요 line can be shown from here, only with the public switch on and not over an operator's hiding.
+  const mineOnly = (canPublish: boolean, hidden = false) => renderToStaticMarkup(<FlowNotesContext.Provider value={call}>
+    <FlowLineRow taskId="t1" canPublish={canPublish} initial={{ ...line, public: false, hidden }} /></FlowNotesContext.Provider>);
+  assert.match(mineOnly(true), /data-loopa-my-line-show="">다른 사람에게도 보이기 \(이름 없이\)</);
+  assert.match(mineOnly(true), /이 계획 링크를 연 누구나/);
+  assert.doesNotMatch(mineOnly(false), /data-loopa-my-line-show/, 'public switch off: nothing new');
+  assert.doesNotMatch(mineOnly(true, true), /data-loopa-my-line-show/, 'hidden by the operator: not from here');
   assert.match(on, /data-loopa-my-line-off=""/);
   assert.match(on, /data-loopa-my-line-delete=""/);
   const hidden = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" initial={{ ...line, hidden: true }} /></FlowNotesContext.Provider>);
@@ -201,4 +212,14 @@ test('Fable P0-1 (v1.3): in FinishBar only the 저장 button and Enter save expl
   assert.match(src, /const makePublic = flowLinePublic\(\{ explicit, switchOn: pubOn && pub, piiOpen: !piiKept && hasPii\(text\) \}\);/);
   assert.match(src, /void sendFlowLine\(notesCall, text, makePublic, false, /);
   assert.doesNotMatch(src, /sendFlowLine\(notesCall, text, pubOn && pub\)/, 'the old path (public whenever the switch was on) is gone');
+});
+test('v1.3 V6: showFlowLine puts the same body public for that task and reads the list again; no task, no call', async () => {
+  const { showFlowLine } = await import('./MyFlowLine');
+  const sent: unknown[] = [];
+  const call = async (r: unknown) => { sent.push(r); return (r as { kind: string }).kind === 'put' ? { ok: true, public: true } : { ok: true, notes: [] }; };
+  assert.equal(await showFlowLine(call as never, { task: 't9', body: '주말에 몰아서 했어요' }), true);
+  assert.deepEqual(sent[0], { kind: 'put', task: 't9', body: '주말에 몰아서 했어요', public: true });
+  assert.equal(await showFlowLine(call as never, { task: null, body: 'x' }), false);
+  const refused = async () => ({ ok: false, reason: 'not-done' });
+  assert.equal(await showFlowLine(refused as never, { task: 't9', body: 'x' }), false);
 });
