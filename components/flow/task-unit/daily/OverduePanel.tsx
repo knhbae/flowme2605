@@ -96,7 +96,8 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
         void watchOverdueRejection(store,opIds,entityIds).then(outcome=>{
           if(outcome!=='rejected' || store.closeSignal?.aborted)return;
           const current=mounted.current && latestMove.current===target.firstOpId;
-          if(current){setUndo(null);setNoticeWatch(null);setNotice(preview?'':OVERDUE_SAVE_FAILED);}
+          // The full-screen phone panel covers the shared snackbar while it is open.
+          if(current){setUndo(null);setNoticeWatch(null);setNotice(preview && !screen?'':OVERDUE_SAVE_FAILED);}
           if(preview || !current)snack({text:OVERDUE_SAVE_FAILED,rejectedMoveId:target.firstOpId});
         });
         if(d4Snack && store.canUndoCommand(target))snack(d4Snack(target));
@@ -287,6 +288,7 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
     {screen?<header className={o.screenHead}><button type="button" className={o.back} onClick={screen.onClose} data-overdue-back="">‹ {screen.backLabel??'오늘'}</button>
       <h2>밀린 일 {total}</h2><span className={o.headSpace} aria-hidden="true"/></header>
       :<div className={d4.odHead}><h2>밀린 일 {total}건</h2></div>}
+    {notice && <p role="status" className={d4.error}>{notice}</p>}
     {!items.length?<p className={d4.odEmpty}>밀린 일이 모두 정리됐어요.</p>:<div className={d4.odBody}>
       {groups.length>0 && <>
         <p className={o.lead}>Flow 단계는 Flow별로 모았어요. 날짜는 그대로 두고 ‘밀림’으로 표시해요.</p>
@@ -315,7 +317,6 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
         {rest.map(item=>row(item,false))}
       </>}
     </div>}
-    {notice && <p role="status" className={d4.error}>{notice}</p>}
   </section>;
   if(!screen)return body;
   return <div ref={screenBox} className={o.screen} role="dialog" aria-modal="true" aria-label="밀린 일"
