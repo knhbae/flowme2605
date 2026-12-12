@@ -182,6 +182,21 @@ test('첫 판 QA: the folder, date grid and import actions keep 44px targets', (
   }
 });
 
+test('첫 판 QA: the folder back target stays 44px after the row shrink rule', async t => {
+  const { chromium } = await import('@playwright/test');
+  const executablePath = chromium.executablePath();
+  if (!fs.existsSync(executablePath)) return t.skip('Local Chromium is not installed');
+  const browser = await chromium.launch({ executablePath, headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.setContent('<div class="r1"><button class="back">‹ 폴더</button></div>');
+  await page.addStyleTag({ content: read('components/flow/task-unit/today/TuTodayV4.module.css') });
+  const button = page.locator('.back');
+  assert.equal(await button.evaluate(el => getComputedStyle(el).minWidth), '44px');
+  const box = await button.boundingBox();
+  assert.ok(box && box.width >= 44 && box.height >= 44, JSON.stringify(box));
+});
+
 test('2. Hit targets outside timetable are at least 44px', () => {
   const v4Css = read('components/flow/task-unit/today/TuTodayV4.module.css');
   const checks: Array<[string, RegExp]> = [
