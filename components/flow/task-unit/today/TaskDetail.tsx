@@ -2229,7 +2229,7 @@ export function TaskDetail(props: TaskDetailProps) {
           </>
         )}
         {isSub && !timed && <div className={v4.drow} data-v4-detail-row="notify" aria-disabled="true">
-          {label('알림', 'bell')}<span className={v4.dval + ' ' + v4.dmute}>하위 할 일에 시간을 정하면 알려 드려요</span>
+          {label('알림', 'bell')}<span className={v4.dval + ' ' + v4.dmute}>시간을 정하면 알려 드려요</span>
         </div>}
         {timed && (isRepeat ? (
           <>

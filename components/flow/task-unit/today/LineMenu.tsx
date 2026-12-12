@@ -32,7 +32,8 @@ export function LineMenu({task,choose,close,imported=false}:{
     {button('skip',task.status==='skipped'?'다시 하기':'안 함')}
     {task.parent_id?<><button type="button" disabled>폴더로 만들기 <small>먼저 위 할 일에서 떼어 내세요</small></button>
       {button('detach','따로 떼어 내기')}</>:!imported && !task.origin && button('folder','폴더로 만들기')}
-    {task.do_time && button('notify',task.notify_off?'알림 받기':'이 일은 알리지 않기')}
+    {task.do_time ? button('notify',task.notify_off?'알림 받기':'이 일은 알리지 않기')
+      : task.parent_id && <button type="button" disabled>알림 <small>시간을 정하면 알려 드려요</small></button>}
     {original&&<a href={original}>예전 글에서 보기</a>}{button('delete','지우기')}<button type="button" onClick={close}>닫기</button>
   </SheetSection></div>;
 }
@@ -97,7 +98,7 @@ function MenuRow({r}:{r:MenuRowSpec}){
   const body=<><span className={v4.ti}>{r.glyph}</span><span className={m.txt}><span className={m.lb}>{r.label}{r.em&&<em className={m.em}>{r.em}</em>}</span>
     {r.sub&&<span className={m.rs}>{r.sub}</span>}</span></>;
   if(r.href)return <a href={r.href} data-v4-menu-row={r.key} {...r.attrs}>{body}</a>;
-  return <button type="button" disabled={r.disabled} data-dim={r.dim||undefined} aria-expanded={r.expanded} className={r.calm?m.calm:undefined}
+  return <button type="button" disabled={r.disabled} data-dim={r.dim||undefined} aria-expanded={r.expanded} className={r.calm?m.calm:r.disabled&&r.sub?m.unavailable:undefined}
     data-v4-menu-row={r.key} {...r.attrs} onClick={r.onClick}>{body}</button>;
 }
 

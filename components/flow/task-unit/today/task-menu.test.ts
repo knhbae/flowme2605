@@ -106,6 +106,8 @@ test('G4 classic subtask menu allows copy, date and a timed alarm, without a sep
   const menu = renderToStaticMarkup(React.createElement(LineMenu, { task: t, choose: noop, close: noop }));
   for (const label of ['복사', '옮기기', '이 일은 알리지 않기']) assert.ok(menu.includes('>' + label + '</button>'));
   assert.match(menu, /disabled="">하위 할 일 추가 <small>/);
+  const untimed = renderToStaticMarkup(React.createElement(LineMenu, { task: { ...t, do_time: null }, choose: noop, close: noop }));
+  assert.match(untimed, /disabled="">알림 <small>시간을 정하면 알려 드려요/);
   const move = renderToStaticMarkup(React.createElement(MoveSheet, { title: t.title, mode: 'move', when: t, folders,
     direct: noop, choose: noop, chooseFolder: noop, close: noop }));
   assert.match(move, /하는 날 고르기/);

@@ -11,6 +11,10 @@
 .lb { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .em { margin-inline-start: auto; font-style: normal; font-size: .8125rem; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rs { font-size: .8125rem; line-height: 1.125rem; color: var(--v4-ink2); }
+/* Dim the unavailable action, keeping its reason readable. */
+[data-v4-menu-kind="sub"] .unavailable:disabled { opacity: 1; cursor: default; }
+[data-v4-menu-kind="sub"] .unavailable .lb { color: var(--v4-ink3); }
+[data-v4-menu-kind="sub"] .unavailable > span:first-child { opacity: .45; }
 /* 반복 그만두기 sits under the line but is not red (only 지우기 is). */
 .calm.calm.calm { color: var(--v4-ink); }
 .calm.calm.calm.calm > span:first-child { background: var(--v4-sheetfield); color: var(--v4-ink2); }

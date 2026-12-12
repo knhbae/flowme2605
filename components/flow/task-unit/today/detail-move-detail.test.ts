@@ -149,7 +149,7 @@ test('one skeleton: the section order per kind (ordinary · 하는 중 · repeat
   assert.match(subHtml, /data-v4-detail-row="folder"[^>]*disabled=""[^]*?위 할 일과 같은 폴더를 써요/);
   for (const key of ['ongoing','folder','flow-send','after','repeat'])
     assert.match(subHtml, new RegExp('<button[^>]*disabled=""[^>]*data-v4-detail-' + key + '="">[^<]+<small>[^<]+</small>'));
-  assert.match(subHtml, /data-v4-detail-row="notify" aria-disabled="true"[^]*?하위 할 일에 시간을 정하면 알려 드려요/);
+  assert.match(subHtml, /data-v4-detail-row="notify" aria-disabled="true"[^]*?시간을 정하면 알려 드려요/);
 });
 
 test('G3/G4 the own-day row uses the writing line and its record button for goal and percent', () => {
