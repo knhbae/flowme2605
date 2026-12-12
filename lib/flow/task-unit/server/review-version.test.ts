@@ -1,0 +1,137 @@
+// F0.6.2 / F0.6.5. Use actual imports and checks on the synthetic backend, including the original copy after link.update.
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { readPublicNotes } from '../flow/loopa';
+import type { FlowDraft, FlowStep } from '../flow/types';
+import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId } from '../model/ids';
+import type { TuOp } from '../model/ops';
+import { memoryFlow } from './flow-handler';
+import { FlowNotesMemory } from './flow-notes-memory';
+import { TuMemoryBackend } from './memory-backend';
+
+const maker = randomUUID(), operator = randomUUID(), today = '2026-12-12';
+const step = (id: string, title: string, offset: number): FlowStep => ({
+  id, title, description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset },
+  time: null, dueOffset: null, subchecks: [], repeat: null,
+});
+const draft = (title: string): FlowDraft => ({
+  title: '시험 준비', summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'first',
+  steps: [step('step-1', '접수', 0), step('step-2', title, 1)],
+});
+
+function fixture(count: number) {
+  const writers = Array.from({ length: count }, () => randomUUID());
+  const at = Date.UTC(2026, 11, 12, 6);
+  const repo = new TuMemoryBackend([maker, ...writers], () => at);
+  const notes = new FlowNotesMemory(() => at);
+  notes.publicMakers.add(maker);
+  notes.operators.add(operator);
+  const apply = (owner: string, op: TuOp) => {
+    const reply = repo.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0,
+      batchId: newBatchId(), deviceId: newDeviceId(), commands: [{ cmdId: newCmdId(), ops: [op] }] } });
+    assert.ok(reply.ok && reply.value && 'results' in reply.value);
+    assert.equal(reply.value.results[0].result, 'applied');
+  };
+  const run = (owner: string, body: Record<string, unknown>) =>
+    memoryFlow(repo, owner, { requestId: randomUUID(), epoch: 1, ...body }, at);
+  const sourceId = newFolderId();
+  apply(maker, { kind: 'folder.put', id: sourceId, opId: newOpId(), at, row: { title: '시험', sort_key: 'A' } });
+  const first = run(maker, { kind: 'link.create', sourceId, draft: draft('기출 풀기') });
+  const flowId = first.flowId!;
+  const update = () => run(maker, { kind: 'link.update', flowId, base: first.flows[0].seq, draft: draft('기출 두 회 풀기') });
+  const take = (owner: string) => {
+    const versionId = repo.publishedFlow(flowId)!.versionId;
+    const copy = run(owner, { kind: 'import.create', flowId, versionId, folderName: '내 시험', today,
+      choice: { anchor: today, selected: ['step-1', 'step-2'], past: {} } }).imports[0];
+    const task = copy.items.find(i => i.stepId === 'step-2')!.id;
+    const check = (done: boolean) => {
+      const base = repo.flowSnapshot(owner).tasks.find(t => t.id === task)!.seq;
+      apply(owner, { kind: 'task.set', group: 'done', id: task, opId: newOpId(), at, base,
+        value: done ? { status: 'done', percent: 100, done_on: today } : { status: 'open', percent: 0, done_on: null } });
+    };
+    check(true);
+    return { check, put(body: string) {
+      const r = notes.handle(repo, owner, { kind: 'put', task, body, public: true });
+      assert.ok(r.ok && r.public && typeof r.id === 'string');
+      return r.id;
+    } };
+  };
+  const read = () => notes.handle(repo, null, { kind: 'public', flowId });
+  return { writers, repo, notes, first, flowId, update, take, read };
+}
+
+test('same link, new text and stable step ids, with the old schedule, check and review intact', () => {
+  const { writers: [b, c], repo, notes, first, flowId, take, update, read } = fixture(2);
+  const copy = take(b), body = '두 번 나눠 했어요', id = copy.put(body);
+  const before = structuredClone(repo.flowSnapshot(b));
+  const mine = notes.handle(repo, b, { kind: 'mine' });
+  const task = before.tasks.find(t => t.title === '기출 풀기')!;
+  assert.deepEqual([task.status, task.do_date], ['done', '2026-12-13']);
+  assert.equal(readPublicNotes(read())!.steps[0].notes[0].earlierVersion, false);
+  const second = update();
+  assert.equal(second.flowId, flowId);
+  const current = repo.publishedFlow(flowId)!;
+  assert.notEqual(current.versionId, first.versionId);
+  assert.deepEqual(current.steps.map(s => [s.id, s.title]), [['step-1', '접수'], ['step-2', '기출 두 회 풀기']]);
+  assert.deepEqual(repo.flowSnapshot(b), before);
+  assert.deepEqual(notes.handle(repo, b, { kind: 'mine' }), mine);
+  const expected = [{ id: 'step-2', total: 1, notes: [{ id, month: '2026-12', body, earlierVersion: true }] }];
+  assert.deepEqual(read().steps, expected, 'anonymous wire carries no account, version, task or precise date');
+  assert.deepEqual(readPublicNotes(read())!.steps, expected);
+  assert.equal(copy.put('고친 후기'), id);
+  const newer = take(c).put('새 판에서 했어요');
+  const rows = readPublicNotes(read())!.steps[0].notes;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.find(n => n.id === id), { id, month: '2026-12', body: '고친 후기', earlierVersion: true });
+  assert.equal(rows.find(n => n.id === newer)?.earlierVersion, false);
+});
+
+test('after update only visible reviews count, a maker hide leaves just its count, and a restore keeps the original version', () => {
+  const { writers, take, repo, notes, flowId, update, read } = fixture(5);
+  const copies = writers.map(take);
+  const [hidden, blocked, folded, withdrawn] = copies.map((c, i) => c.put('후기 ' + i));
+  assert.ok(notes.handle(repo, maker, { kind: 'maker.hide', note: hidden, hide: true }).ok);
+  assert.ok(notes.handle(repo, operator, { kind: 'op.act', note: blocked, action: 'hide' }).ok);
+  assert.ok(notes.handle(repo, null, { kind: 'report', flowId, noteId: folded, reason: 'privacy', body: null }).ok);
+  assert.ok(notes.handle(repo, writers[3], { kind: 'unpublish', id: withdrawn }).ok);
+  copies[4].check(false);
+  update();
+  assert.deepEqual(read().steps, [{ id: 'step-2', total: 0, notes: [], makerHidden: 1 }]);
+  assert.equal(read().notes, 0);
+  assert.ok(notes.handle(repo, maker, { kind: 'maker.hide', note: hidden, hide: false }).ok);
+  assert.deepEqual(readPublicNotes(read())!.steps, [{ id: 'step-2', total: 1, notes: [
+    { id: hidden, month: '2026-12', body: '후기 0', earlierVersion: true },
+  ] }]);
+  notes.publicMakers.delete(maker);
+  assert.deepEqual(read().steps, []);
+});
+
+test('page after 20 uses a visible id within the step, even at identical timestamps or after hides', () => {
+  const { writers, take, repo, notes, flowId, update, read } = fixture(23);
+  const copies = writers.map(take);
+  update();
+  const ids = copies.map((copy, i) => copy.put('나중에 쓴 후기 ' + i)).sort().reverse();
+  const next = (afterNote: string, stepId = 'step-2') => notes.readPage(repo, flowId, { stepId, afterNote });
+  const first = readPublicNotes(read())!.steps[0];
+  assert.deepEqual([first.total, first.notes.length, first.nextAfter], [23, 20, ids[19]]);
+  assert.ok(first.notes.every(n => n.earlierVersion === true));
+  assert.equal(next(first.nextAfter!, 'step-1').ok, false);
+  const hide = (note: string) => assert.ok(notes.handle(repo, maker, { kind: 'maker.hide', note, hide: true }).ok);
+  hide(ids[0]);
+  hide(ids[20]);
+  const rest = readPublicNotes(next(first.nextAfter!))!.steps[0];
+  assert.deepEqual([rest.total, rest.makerHidden, rest.nextAfter], [21, 2, undefined]);
+  assert.deepEqual([...first.notes, ...rest.notes].map(n => n.id), ids.filter(id => id !== ids[20]));
+  hide(first.nextAfter!);
+  assert.equal(next(first.nextAfter!).ok, false, 'reload instead of using a now hidden cursor');
+  assert.equal(readPublicNotes(read())!.steps[0].nextAfter, undefined, 'exactly 20 left');
+});
+
+test('the parser trusts only a boolean mark and never copies source data onto a folded or legacy reply', () => {
+  const note = { id: 'n', month: '2026-12', body: '후기' };
+  const r = readPublicNotes({ ok: true, people: {}, steps: [{ id: 's', nextAfter: 'other', notes: [
+    { ...note, earlierVersion: 'true', owner: 'w', versionId: 'v' }, { ...note, id: 'f', folded: true, earlierVersion: true },
+  ] }] });
+  assert.deepEqual(r!.steps, [{ id: 's', total: 2, notes: [note, { id: 'f', month: note.month, folded: true }] }]);
+});
