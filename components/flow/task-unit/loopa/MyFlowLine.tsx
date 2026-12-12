@@ -9,7 +9,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, PII_WARNING, hasPii, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { REVIEW_CONTACT_WARNING, hasReviewContact, reviewContacts, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
 
@@ -23,8 +24,6 @@ export const MY_LINE_COPY = {
   off: '공개 끄기',
   /** v1.3 V6: a line saved 나만 보여요 (the bar closed, or the switch left off) can be shown later from here. */
   show: FLOW_NOTE_PUBLIC_LABEL,
-  showAnyway: '그대로 공개',
-  showCancel: '그만두기',
   showFailed: '공개하지 못했어요. 끝낸 상태인지 보고 다시 눌러 주세요.',
   del: '지우기',
   delAsk: '이 후기를 지울까요? 다른 사람에게 보이는 곳에서 사라져요. 내 기록의 글은 그대로예요.',
@@ -34,13 +33,16 @@ export const MY_LINE_COPY = {
 } as const;
 
 /** [다른 사람에게도 보이기] from 할 일 자세히: the same put the bar sends, now public; the server takes it only while the task is done. */
-export async function showFlowLine(call: FlowNotesCall, line: Pick<MyFlowLine, 'task' | 'body'>): Promise<boolean> {
+type PublishLine = Pick<MyFlowLine, 'task' | 'body'> & Partial<Pick<MyFlowLine, 'hidden' | 'makerHidden'>>;
+export async function showFlowLine(call: FlowNotesCall, line: PublishLine): Promise<boolean> {
   return (await showFlowLineWhy(call, line)) === true;
 }
 /** true when shown; otherwise what to say: 첫 판 5 saved 나만 보여요 (not an invited maker, or the day's cap), or not sent. */
-export async function showFlowLineWhy(call: FlowNotesCall, line: Pick<MyFlowLine, 'task' | 'body'>): Promise<true | string> {
-  if (!line.task) return MY_LINE_COPY.showFailed;
+export async function showFlowLineWhy(call: FlowNotesCall, line: PublishLine): Promise<true | string> {
+  if (!line.task || line.hidden || line.makerHidden || !line.body.trim() || line.body === FLOW_NOTE_CLEARED) return MY_LINE_COPY.showFailed;
+  if (hasReviewContact(line.body)) return REVIEW_CONTACT_WARNING;
   const reply = await call({ kind: 'put', task: line.task, body: line.body, public: true }).catch(() => null);
+  if (reply?.reason === 'contact') return REVIEW_CONTACT_WARNING;
   myFlowLinesChanged(call);
   if (reply?.ok === true && reply.public === true) return true;
   if (reply?.ok === true && reply.closed === true) return FLOW_LINE_COPY.closed;
@@ -54,7 +56,8 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const [piiAsk, setPiiAsk] = useState(false);
+  // Removing a match previews the public copy only. A different saved row invalidates the preview.
+  const [preview, setPreview] = useState<{ line: MyFlowLine; body: string } | null>(null);
   useEffect(() => {
     if (!call || !taskId) return;
     let live = true;
@@ -63,7 +66,11 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     const off = onMyFlowLines(load);
     return () => { live = false; off(); };
   }, [call, taskId]);
-  if (!call || !line) return null;
+  if (!call || !line || line.task !== taskId) return null;
+  const canShow = canPublish && !readOnly && !line.public && !line.hidden && !line.makerHidden;
+  const previewing = canShow && preview?.line === line;
+  const body = previewing ? preview.body : line.body;
+  const contacts = canShow ? reviewContacts(body) : [];
   async function act(kind: 'unpublish' | 'delete') {
     if (!call || !line || busy) return;
     setBusy(true); setFailed(null);
@@ -71,12 +78,10 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     setBusy(false); setAsking(false);
     if (!ok) setFailed(MY_LINE_COPY.failed);
   }
-  async function show(anyway: boolean) {
-    if (!call || !line || busy) return;
-    // The same contact check as the bar: shown only after [그대로 공개] (v1.3 V6, Fable P0-1).
-    if (!anyway && hasPii(line.body)) { setPiiAsk(true); return; }
-    setBusy(true); setFailed(null); setPiiAsk(false);
-    const shown = await showFlowLineWhy(call, line);
+  async function show() {
+    if (!call || !line || busy || !canShow || contacts.length) return;
+    setBusy(true); setFailed(null);
+    const shown = await showFlowLineWhy(call, { ...line, body });
     setBusy(false);
     if (shown !== true) setFailed(shown);
   }
@@ -87,11 +92,13 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     </div>
   );
   // 첫 판 6: the maker hid it on their page; the writer's own record stays.
-  const state = line.hidden ? MY_LINE_COPY.hidden : line.public && line.makerHidden ? MAKER_HIDE_COPY.mine : line.public ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
+  const state = line.hidden ? MY_LINE_COPY.hidden : line.makerHidden ? MAKER_HIDE_COPY.mine : line.public ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
   return (
     <div className={s.myLine} data-loopa-my-line={line.id} data-public={line.public && !line.hidden ? '' : undefined}>
       <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b> · <span data-loopa-my-line-state="">{state}</span></p>
-      <p className={s.myLineBody}>“{line.body}”</p>
+      <p className={s.myLineBody}>{previewing && '공개할 글 '}“{contacts.flatMap(({ start, end }, i) => [
+        body.slice(i ? contacts[i - 1].end : 0, start), <mark key={start}>{body.slice(start, end)}</mark>,
+      ])}{body.slice(contacts.at(-1)?.end ?? 0)}”</p>
       {asking ? (
         <div className={s.myLineAct} role="group" aria-label={MY_LINE_COPY.delAsk}>
           <p className={s.text}>{MY_LINE_COPY.delAsk}</p>
@@ -100,8 +107,15 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
         </div>
       ) : !readOnly && (
         <div className={s.myLineAct}>
-          {!line.public && !line.hidden && canPublish && !piiAsk && (
-            <button type="button" className={s.link} data-loopa-my-line-show="" disabled={busy} onClick={() => void show(false)}>{MY_LINE_COPY.show}</button>
+          {contacts.length > 0 && <>
+            <p className={s.text} role="status" data-loopa-my-line-pii="">{REVIEW_CONTACT_WARNING}</p>
+            <button type="button" className={s.link} data-loopa-my-line-strip="" disabled={busy} onClick={() => {
+              setPreview({ line, body: stripReviewContacts(body, contacts) }); setFailed(null);
+            }}>그 부분 지우기</button>
+          </>}
+          {previewing && <button type="button" className={s.link} disabled={busy} onClick={() => setPreview(null)}>취소</button>}
+          {canShow && (
+            <button type="button" className={s.link} data-loopa-my-line-show="" disabled={busy || !!contacts.length || !body.trim()} onClick={() => void show()}>{MY_LINE_COPY.show}</button>
           )}
           {line.public && !line.hidden && (
             <button type="button" className={s.link} data-loopa-my-line-off="" disabled={busy} onClick={() => void act('unpublish')}>{MY_LINE_COPY.off}</button>
@@ -109,14 +123,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
           <button type="button" className={s.link} data-loopa-my-line-delete="" disabled={busy} onClick={() => setAsking(true)}>{MY_LINE_COPY.del}</button>
         </div>
       )}
-      {piiAsk && !readOnly && (
-        <div className={s.myLineAct} role="group" aria-label={PII_WARNING} data-loopa-my-line-pii="">
-          <p className={s.text}>{PII_WARNING}</p>
-          <button type="button" className={s.link} data-loopa-my-line-show-anyway="" disabled={busy} onClick={() => void show(true)}>{MY_LINE_COPY.showAnyway}</button>
-          <button type="button" className={s.link} disabled={busy} onClick={() => setPiiAsk(false)}>{MY_LINE_COPY.showCancel}</button>
-        </div>
-      )}
-      {!line.public && !line.hidden && canPublish && !readOnly && <p className={s.text}>{FLOW_NOTE_PUBLIC_WIDE}</p>}
+      {canShow && !asking && <p className={s.text}>{FLOW_NOTE_PUBLIC_WIDE}</p>}
       {failed && <p className={s.status} role="alert">{failed}</p>}
     </div>
   );
