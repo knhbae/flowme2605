@@ -111,7 +111,7 @@ function gapOfDue(s: FlowStepV14): TuGap | null {
 }
 
 
-export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: string, opts: { series?: boolean } = {}): TakeV14 {
+export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: string, opts: { series?: boolean; followDates?: boolean } = {}): TakeV14 {
   if (!isTuDate(today) || choice.anchor !== null && !isTuDate(choice.anchor)) fail('invalid');
   if (choice.early !== undefined && choice.early !== 'anchor' && choice.early !== 'today') fail('invalid');
   // 2-2: the steps the receiver started on their 기준 날 are taken as `day 0` (a start that follows it).
@@ -120,7 +120,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
   if (!choice.selected.length || selected.size !== choice.selected.length || !choice.selected.every(id => draft.steps.some(s => s.id === id))) fail('invalid');
   if (('anchors' in choice || 'sections' in choice || 'years' in choice) && !choiceFitsDraft(choice, draft)) fail('invalid');
   let placed: ReturnType<typeof placeDraftV14>;
-  try { placed = placeDraftV14(draft, choice, today); } catch { return fail('invalid'); }
+  try { placed = placeDraftV14(draft, choice, today, { followDates: opts.followDates }); } catch { return fail('invalid'); }
   const keys = draftAnchorKeys(draft), first = keys[0];
   const dates = draftMilestoneDates(draft, choice);
   const anchors = draft.anchors ?? [];

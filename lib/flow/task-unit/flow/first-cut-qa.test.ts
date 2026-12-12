@@ -54,8 +54,9 @@ test('a plain list follows the picked day in both the calendar and the imported 
   }, flow, Date.parse(flow.publishedAt)).rows.tasks;
   const calendar = buildPublicV14Calendar(withFollowStart(flow), { [FLOW_FIRST_ANCHOR]: start }, today);
   assert.equal(calendar.eventCount, 2);
-  assert.equal(calendar.text.match(/DTSTART;VALUE=DATE:20261214/g)?.length, 2);
-  assert.deepEqual(take(start).map(t => [t.title, t.do_date]), [['여권 확인', start], ['환전 준비', start]]);
+  assert.match(calendar.text, /DTSTART;VALUE=DATE:20261214/);
+  assert.match(calendar.text, /DTSTART;VALUE=DATE:20261215/);
+  assert.deepEqual(take(start).map(t => [t.title, t.do_date]), [['여권 확인', '2026-12-14'], ['환전 준비', '2026-12-15']]);
   assert.deepEqual(take(null).map(t => t.do_date), [null, null]);
   assert.deepEqual(flow.steps.map(s => s.when.unit), ['none', 'none']);
   assert.equal(withFollowStart(flow, false), flow);

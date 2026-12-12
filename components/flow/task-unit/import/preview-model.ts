@@ -831,7 +831,7 @@ export function rereadFlowPreview(
   flow: FlowPublic | FlowPublicV14,
   next: ImportPreviewModel,
   today: string,
-  options: { anchorName?: string } = {},
+  options: { anchorName?: string; followDates?: boolean } = {},
   baseChoice?: TakeChoice,
 ): { model: ImportPreviewModel; choice: TakeChoiceV14 } {
   const keepOriginalIds = new Set(
@@ -923,6 +923,7 @@ export function fromFlowPublic(
     anchorName?: string;
     folderColor?: FolderOption['color'];
     folderOptions?: FolderOption[];
+    followDates?: boolean;
   } = {},
 ): ImportPreviewModel {
   const draft = flow as FlowPublicV14;
@@ -932,7 +933,7 @@ export function fromFlowPublic(
   const anchorDefs: FlowAnchorDef[] = draft.anchors?.length ? draft.anchors : [{ key: FLOW_FIRST_ANCHOR, label: fallbackAnchorName }];
   const labelOf = (key: string | null) => anchorDefs.find((a) => a.key === key)?.label ?? fallbackAnchorName;
   const dates = draftMilestoneDates(draft, choice);
-  const placed = placeDraftV14(draft, choice, today);
+  const placed = placeDraftV14(draft, choice, today, { followDates: options.followDates });
   const unclear = startUnclearSteps(draft).map((s) => s.id);
   const started = earlyDraft(draft, choice.early);
 

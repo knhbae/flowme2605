@@ -15,7 +15,9 @@
 // Pure (no clock). The import preview reads it now; the Flow import reads it once V14 takes open (FLOWME_TU_DATES_WRITE).
 import { daysBetween, isTuDate, periodEnd } from '../compute/dates';
 import { applyGap } from '../model/task-base';
-import { flowTaskUnit, offsetDate, stepDue, stepPlacement, weekSpan } from './projection';
+import { FIRST_CUT_QA } from './first-cut-qa';
+import { placeFollowDates, type FollowDateMode } from './follow-dates';
+import { flowTaskUnit, offsetDate, stepDue, stepPlacement, stepStart, weekSpan } from './projection';
 import { placeDay } from './read/preview';
 import type { ReadDay } from './read/types';
 import type { FlowDraftV14, FlowFixedDate, FlowFixedWhen, FlowStep, FlowStepV14, FlowWhen, TakeChoiceV14 } from './types';
@@ -150,14 +152,52 @@ function yearDay(year: number, month: number, day: number): string | null {
   return isTuDate(date) ? date : null;
 }
 
+export type PlaceDraftV14Options = {
+  /** Fill undated steps with D1 (placeFollowDates). Defaults to true for Flows without named milestones (anchor !== 'last') and FIRST_CUT_QA otherwise. */
+  followDates?: boolean;
+  /** Optional placement mode ('start' for D1, 'reference' for I2). */
+  mode?: FollowDateMode;
+  /** Optional explicit D-day step id for reference mode (I2). */
+  ddayStepId?: string | null;
+};
+
 /** `choice.years` (Codex next1 r1 FIX 3): a 박힌 날짜 whose year was picked in the preview is on that year, not rule '라'. */
-export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years' | 'early'>, today: string): PlacedStepV14[] {
+export function placeDraftV14(
+  draft: FlowDraftV14,
+  choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years' | 'early'>,
+  today: string,
+  options: PlaceDraftV14Options = {},
+): PlacedStepV14[] {
   if (!isTuDate(today)) throw new RangeError('today');
   draft = earlyDraft(draft, choice.early);
-  if (placesAsProjection(draft)) return draft.steps.map(s => projected(s, choice.anchor, today));
+  const hasNamedAnchors = !!draft.anchors?.length;
+  const useFollow = options.followDates ?? (hasNamedAnchors ? FIRST_CUT_QA : draft.anchor !== 'last');
+  if (placesAsProjection(draft)) {
+    const base = draft.steps.map(s => projected(s, choice.anchor, today));
+    if (useFollow && choice.anchor !== null) {
+      const filled = placeFollowDates(draft.steps, {
+        date: choice.anchor,
+        mode: options.mode,
+        ddayStepId: options.ddayStepId,
+        today,
+        anchor: draft.anchor,
+        sections: draft.sections,
+        resolveCounted: (st, a) => stepStart(st as unknown as FlowStep, a),
+      });
+      return base.map((p, i) => {
+        if (p.waiting) return p;
+        if (options.mode !== 'reference' && (p.date !== null || draft.steps[i].when.unit !== 'none')) return p;
+        const d = filled[i]?.date ?? null;
+        if (!d) return p;
+        const past = d < today && !(p.dueDate !== null && p.dueDate >= d && p.dueDate >= today);
+        return { ...p, anchorKey: p.anchorKey ?? FLOW_FIRST_ANCHOR, date: d, past };
+      });
+    }
+    return base;
+  }
   const first = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
-  return draft.steps.map((s, index): PlacedStepV14 => {
+  const results = draft.steps.map((s, index): PlacedStepV14 => {
     const anchorKey = s.anchorKey ?? first;
     const anchorDate = dates[anchorKey] ?? null;
     const out: PlacedStepV14 = {
@@ -218,4 +258,40 @@ export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, '
     }
     return out;
   });
+
+  if (useFollow) {
+    const followDate = hasNamedAnchors ? (dates[first] ?? choice.anchor) : choice.anchor;
+    if (followDate !== null) {
+      const filled = placeFollowDates(draft.steps, {
+        date: followDate,
+        mode: options.mode,
+        ddayStepId: options.ddayStepId,
+        today,
+        anchor: draft.anchor,
+        anchors: draft.anchors,
+        anchorDates: dates,
+        sections: draft.sections,
+        years: choice.years,
+        resolveCounted: (st, a) => stepStart(st as unknown as FlowStep, a),
+        resolveFixed: (_st, idx) => (results[idx].kind === 'fixed' ? results[idx].date : null),
+      });
+      for (let i = 0; i < results.length; i++) {
+        const out = results[i];
+        if (out.waiting || out.unreadable) continue;
+        if (options.mode !== 'reference' && (out.date !== null || draft.steps[i].when.unit !== 'none')) continue;
+        const d = filled[i]?.date ?? null;
+        if (!d || d === out.date) continue;
+        out.date = d;
+        out.anchorKey = out.anchorKey ?? first;
+        if (out.dueDate && out.dueDate < out.date) { out.dueDate = null; out.unreadable = true; }
+        out.past = false;
+        out.movedFrom = null;
+        if (out.date < today) {
+          if (out.dueDate && out.dueDate >= today) { out.movedFrom = out.date; out.date = today; }
+          else out.past = true;
+        }
+      }
+    }
+  }
+  return results;
 }

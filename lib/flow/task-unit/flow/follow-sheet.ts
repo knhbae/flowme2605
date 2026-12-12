@@ -3,9 +3,12 @@
  * from its one button: the date question and chips, how to follow (phone calendar / this app's list), what the button says,
  * and the line under the date. Pure: the page keeps the state, the date stays on the device (never sent).
  */
-import { addDays } from '../compute/dates';
+import { addDays, daysBetween } from '../compute/dates';
 import { FIRST_CUT_QA } from './first-cut-qa';
+import { placeFollowDates, weekNumberOf, type FollowDateMode, type FollowDateStep, type PlacedFollowDate, type PlaceFollowDatesOptions } from './follow-dates';
 import { isV14Draft, type FlowDraftV14 } from './types';
+
+export { placeFollowDates, weekNumberOf, type FollowDateMode, type FollowDateStep, type PlacedFollowDate, type PlaceFollowDatesOptions };
 
 /** The switch for the one-button page and its sheet. Off: the page keeps its three buttons as before. */
 export const FOLLOW_MY_DATE: boolean = FIRST_CUT_QA;
@@ -19,13 +22,38 @@ export function plainFlowOnFollowPage(flow: { anchor?: unknown; planText?: unkno
 }
 
 /**
- * A numbered list with no schedule has no offsets to apply to the picked day. Treat its steps as same-day
- * on the receiving side only. In a scheduled Flow, undated steps still stay out of the calendar.
+ * Applies D1/I2 follow-date offsets onto a Flow when `on` is enabled and a date (or default D1 gaps) is requested.
+ * Note: app import, .ics export, and preview all call `placeFollowDates` directly as their single source of truth;
+ * this helper delegates to `placeFollowDates` for callers that want a materialized step offset copy.
  */
-export function withFollowStart<D extends FlowDraftV14>(flow: D, on = FOLLOW_MY_DATE): D {
-  if (!plainFlowOnFollowPage(flow, 'ask' in flow, on) || isV14Draft(flow) ||
-      flow.steps.some(s => s.when.unit !== 'none' || s.repeat || s.dueOffset !== null)) return flow;
-  return { ...flow, steps: flow.steps.map(s => ({ ...s, when: { unit: 'day', offset: 0 } })) };
+export function withFollowStart<D extends FlowDraftV14>(
+  flow: D,
+  on = FOLLOW_MY_DATE,
+  options?: { date?: string | null; mode?: FollowDateMode; today?: string; ddayStepId?: string | null },
+): D {
+  if (!on || 'ask' in flow) return flow;
+  if (!options?.date) {
+    if (!plainFlowOnFollowPage(flow, false, on) || isV14Draft(flow) || flow.steps.some(s => s.when.unit !== 'none' || s.repeat || s.dueOffset !== null)) return flow;
+    const probe = '2026-01-01';
+    const placed = placeFollowDates(flow.steps, { date: probe, mode: options?.mode, today: probe, anchor: flow.anchor, sections: flow.sections, ddayStepId: options?.ddayStepId });
+    return {
+      ...flow,
+      steps: flow.steps.map((s, i) => (placed[i]?.date ? { ...s, when: { unit: 'day' as const, offset: daysBetween(probe, placed[i].date!) } } : s)),
+    };
+  }
+  const placed = placeFollowDates(flow.steps, {
+    date: options.date,
+    mode: options.mode,
+    today: options.today ?? options.date,
+    anchor: flow.anchor,
+    anchors: flow.anchors,
+    sections: flow.sections,
+    ddayStepId: options.ddayStepId,
+  });
+  return {
+    ...flow,
+    steps: flow.steps.map((s, i) => (s.when.unit === 'none' && placed[i]?.date ? { ...s, when: { unit: 'day' as const, offset: daysBetween(options.date!, placed[i].date!) } } : s)),
+  };
 }
 
 export type FollowMethod = 'calendar' | 'app';

@@ -9,7 +9,7 @@ import type { TuGap } from '../model/task-base';
 import { nextOccurrence } from '../repeat/engine';
 import { isPublicKey } from '../server/flow-wire';
 import { gapWords, planTextOf, ruleWords } from './folder-to-flow';
-import { FLOW_FIRST_ANCHOR, draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlacedStepV14 } from './place-v14';
+import { FLOW_FIRST_ANCHOR, draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlaceDraftV14Options, type PlacedStepV14 } from './place-v14';
 import { flowTaskUnit, offsetDate, weekSpan } from './projection';
 import { fitPositions, publicFitVersion, readPublicFit, writePublicFit } from './public-fit';
 import type {
@@ -333,12 +333,13 @@ export function buildPublicV14View(
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
   off: PublicV14Off = NO_OFF,
+  placeOptions?: PlaceDraftV14Options,
 ): PublicV14ViewModel {
   const draft = allowlistedDraftV14(raw);
   const choice = buildV14Choice(draft, anchorDates, off);
   const firstKey = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
-  const placed = placeDraftV14(draft, choice, today);
+  const placed = placeDraftV14(draft, choice, today, placeOptions);
   const anchors = draft.anchors ?? [];
   const labelByKey = new Map(anchors.map(a => [a.key, a.label]));
 
@@ -556,14 +557,15 @@ export function buildPublicV14Calendar(
   raw: PublicV14Input,
   anchorDates: Readonly<Record<string, string | null>>,
   today: string,
-  options: { planUrl?: string; off?: PublicV14Off } = {},
+  options: { planUrl?: string; off?: PublicV14Off } & PlaceDraftV14Options = {},
 ): PublicV14CalendarResult {
   const draft = allowlistedDraftV14(raw);
   const off = options.off ?? NO_OFF;
   const choice = buildV14Choice(draft, anchorDates, off);
   const firstKey = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
-  const placed = placeDraftV14(draft, choice, today);
+  const placeOpts: PlaceDraftV14Options = { followDates: options.followDates, mode: options.mode, ddayStepId: options.ddayStepId };
+  const placed = placeDraftV14(draft, choice, today, placeOpts);
   const stampAnchor = Object.values(dates).find((d): d is string => !!d && isTuDate(d)) ?? today;
   const rawPub = raw as Partial<FlowPublicV14>;
   const flowId = isPublicKey(rawPub.flowId) ? rawPub.flowId : 'draft';
@@ -578,7 +580,7 @@ export function buildPublicV14Calendar(
   let omittedOff = 0;
   // Every event's memo starts with the plan: '<Flow 이름> · 계획 다시 보기' and its link (the 출처 lines stay below).
   // The link carries the fit (기준 날, lines left out) and how many events this file holds, for the way back (F3).
-  const fileCount = options.planUrl && draft.title ? buildPublicV14Calendar(raw, anchorDates, today, { off }).eventCount : 0;
+  const fileCount = options.planUrl && draft.title ? buildPublicV14Calendar(raw, anchorDates, today, { off, ...placeOpts }).eventCount : 0;
   const planLines = options.planUrl && draft.title
     ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null)]
     : [];

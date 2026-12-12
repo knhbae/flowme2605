@@ -57,7 +57,7 @@ import { useAskDone } from './ask-done-state';
 import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
 import {
   FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
-  followDeviceStore, pendingFollowCount, rememberFollowCount, settleFollowCount, withFollowStart, type FollowState,
+  followDeviceStore, pendingFollowCount, rememberFollowCount, settleFollowCount, type FollowState,
 } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { FLOW_FIRST_ANCHOR } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { anonNotesCall } from '../loopa/notes-client';
@@ -123,11 +123,12 @@ export function buildV14ImportHandoff(
   today: string,
   folderName?: string,
   off: PublicV14Off = NO_OFF,
+  options?: { followDates?: boolean },
 ): { flow: FlowPublicV14; choice: TakeChoiceV14; model: ImportPreviewModel } {
   const flow = toPreviewFlow(raw);
   const choice = buildV14Choice(flow, anchorDates, off);
-  const opened = fromFlowPublic(flow, choice, today, { folderName: folderName ?? flow.title });
-  const read = rereadFlowPreview(flow, opened, today, {}, choice);
+  const opened = fromFlowPublic(flow, choice, today, { folderName: folderName ?? flow.title, followDates: options?.followDates });
+  const read = rereadFlowPreview(flow, opened, today, { followDates: options?.followDates }, choice);
   return { flow, choice: read.choice, model: read.model };
 }
 
@@ -270,7 +271,8 @@ export function PublicV14Page({
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
   const followEnabled = (followOpts?.on ?? FOLLOW_MY_DATE) && !ask && 'flowId' in flow;
-  const previewFlow = useMemo(() => toPreviewFlow(withFollowStart(flow, followEnabled)), [flow, followEnabled]);
+  const followPlace = useMemo(() => (followEnabled ? { followDates: true } : undefined), [followEnabled]);
+  const previewFlow = useMemo(() => toPreviewFlow(flow), [flow]);
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
   const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
   const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
@@ -310,6 +312,9 @@ export function PublicV14Page({
           previewFlow,
           initialAnchorDates(previewFlow, initialDates),
           initialToday || localToday(),
+          undefined,
+          NO_OFF,
+          followPlace,
         ).model
       : null,
   );
@@ -429,10 +434,10 @@ export function PublicV14Page({
     setOffAndHash({ steps, sections });
   }
 
-  const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off), [previewFlow, anchorDates, today, off]);
+  const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off, followPlace), [previewFlow, anchorDates, today, off, followPlace]);
   // 부탁: one event on the day picked; the sender's 마감 is on the card, not a second event.
   const calendarFlow = useMemo(() => (askInfo ? { ...previewFlow, steps: previewFlow.steps.map(({ dueDate: _due, ...st }) => st) } : previewFlow), [askInfo, previewFlow]);
-  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off }), [calendarFlow, anchorDates, today, planUrl, off]);
+  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off, ...followPlace }), [calendarFlow, anchorDates, today, planUrl, off, followPlace]);
   const planText = useMemo(() => buildPublicV14PlanText(flow), [flow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -454,7 +459,7 @@ export function PublicV14Page({
       setSheet('elsewhere');
       return;
     }
-    const handoff = buildV14ImportHandoff(previewFlow, anchorDates, today, undefined, off);
+    const handoff = buildV14ImportHandoff(previewFlow, anchorDates, today, undefined, off, followPlace);
     setImportModel(handoff.model);
     setPendingChoice(handoff.choice);
     setSheet('import');
@@ -1033,6 +1038,7 @@ export function PublicV14Page({
               carried={anyDateSet}
               onDone={afterImport}
               onBack={() => setSheet('none')}
+              followDates={followPlace?.followDates}
             />
             {followCountFailed && <p className={s.statusLine} role="status" data-follow-count-failed="">{FOLLOW_COUNT_FAILED}</p>}
           </SheetSection>
@@ -1043,12 +1049,12 @@ export function PublicV14Page({
         <FlowImportSheet
           model={importModel}
           onChange={next => {
-            const read = rereadFlowPreview(previewFlow, next, today, {}, activeChoice);
+            const read = rereadFlowPreview(previewFlow, next, today, followPlace ?? {}, activeChoice);
             setImportModel(read.model);
             setPendingChoice(read.choice);
           }}
           onSubmit={finalModel => {
-            const read = rereadFlowPreview(previewFlow, finalModel, today, {}, activeChoice);
+            const read = rereadFlowPreview(previewFlow, finalModel, today, followPlace ?? {}, activeChoice);
             setImportModel(read.model);
             setPendingChoice(read.choice);
             if (onImport) {

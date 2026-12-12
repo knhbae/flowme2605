@@ -3,6 +3,7 @@ import { periodStart } from '../compute/workspace';
 import type {TuUnit} from '../model/types';
 import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
 import { nextOccurrence,occurrenceCountThrough,periodOnlyStart,ruleLabel } from '../repeat/engine';
+import { placeFollowDates,type FollowDateMode } from './follow-dates';
 import type { FlowDraft,FlowMonthOffset,FlowOffset,FlowPublic,FlowSelection,FlowStep,FlowUnit,ResolvedFlowStep,TakeChoice } from './types';
 
 /** The task unit a step's day makes: a 'monthday' step is a one-day task (flow/types FlowUnit). */
@@ -128,10 +129,27 @@ export function shiftedPlacement(unit:TuUnit,current:string,delta:number,limit:s
   return {date:unit==='week'||unit==='month'||unit==='year'?periodStart(unit,day):day,clamped};
 }
 
-function selection(flow:FlowDraft,choice:TakeChoice,today:string){
+function selection(flow:FlowDraft,choice:TakeChoice,today:string,opts:{mode?:FollowDateMode;ddayStepId?:string|null}={}):{step:FlowStep;date:string|null;startPast:boolean;past:boolean}[]{
   if(!isTuDate(today)||choice.anchor!==null&&!isTuDate(choice.anchor))throw RangeError('invalid date');
   const selected=new Set(choice.selected);
-  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>({step,...stepStatus(step,choice.anchor,today)}));
+  const useFollow=choice.anchor!==null&&(opts.mode==='reference'||flow.anchor!=='last');
+  const followById=useFollow?new Map(placeFollowDates(flow.steps,{
+    date:choice.anchor,mode:opts.mode,ddayStepId:opts.ddayStepId,today,anchor:flow.anchor,
+    resolveCounted:(st,a)=>stepStart(st as FlowStep,a),
+  }).map(p=>[p.id,p.date])):null;
+  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>{
+    const st=stepStatus(step,choice.anchor,today);
+    if(followById&&(opts.mode==='reference'||st.date===null&&step.when.unit==='none')){
+      const d=followById.get(step.id)??null;
+      if(d!==null&&d!==st.date){
+        const end=periodEnd(step.when.unit==='none'?'day':flowTaskUnit(step.when.unit),d);
+        const due=choice.anchor?stepDue(step,choice.anchor):null;
+        const startPast=end!==null&&end<today;
+        return {step,date:d,startPast,past:startPast&&!(due!==null&&due>=d&&due>=today)};
+      }
+    }
+    return {step,...st};
+  });
   if(selected.size!==choice.selected.length||rows.length!==selected.size)throw RangeError('invalid selection');
   return rows;
 }
@@ -209,7 +227,7 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
     const sourceUrl=step.sourceUrl||flow.source.url;
     const note=[step.description,step.completion,...step.subchecks.map(s=>'□ '+s.title),flow.source.label,flow.authorLabel].filter(Boolean).join('\n');
     const item:PublicCalendarStep={id:step.id,title:step.title,description:note,caution:step.caution,sourceUrl,time:step.time,
-      unit:date===null?'none':wasPast?'day':weeks?'week':flowTaskUnit(step.when.unit),date,dueDate};
+      unit:date===null?'none':wasPast||step.when.unit==='none'?'day':weeks?'week':flowTaskUnit(step.when.unit),date,dueDate};
     if(step.repeat&&date&&weeks)item.repeat={rule:step.repeat.rule,start_date:date,ends:{kind:'count',count:Math.max(1,weeks.length)}};
     else if(step.repeat&&date){
       // A finite series whose last day has already passed does not become an endless recurrence.
