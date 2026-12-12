@@ -22,6 +22,7 @@ import { ownDated } from '../compute/subtask-own';
 import { compareOrder } from '../model/sort-key';
 import type { TuTask } from '../model/types';
 import { planTextOf, stepDateWords, type FlowSendOrigin, type FlowSendTask } from './folder-to-flow';
+import { lineStepIds } from './link-update';
 import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowStepV14 } from './types';
 
 export type TaskSendTask = FlowSendTask & { status?: TuTask['status'] };
@@ -41,6 +42,11 @@ export type TaskToFlowOptions = {
   rowsOff?: readonly string[];
   /** The Flow's title (default: the task's title). */
   title?: string;
+  /**
+   * 첫 판 2 고침 (LINK_SAME_ADDRESS on): each step takes its own line's id (link-update lineStepIds) in place of its place
+   * number; `was` is the link's live 판's steps, when there is one. Unset: step-1, step-2, … as before.
+   */
+  lineIds?: { was: readonly { id: string; title: string }[] | null };
 };
 export type TaskSendShape = 'dates' | 'undated' | 'empty';
 export type TaskSendRow = {
@@ -178,6 +184,8 @@ export function taskToFlowV14(input: TaskToFlowInput, options: TaskToFlowOptions
   const steps: FlowStepV14[] = [];
   const outRows: TaskSendRow[] = [];
   let subchecks = 0;
+  const lineIds = options.lineIds
+    ? lineStepIds(task.id, sorted.filter(r => !rowsOff.has(r.t.id)).map(r => ({ key: r.t.id, title: r.title })), options.lineIds.was) : null;
   for (const r of sorted) {
     const on = !rowsOff.has(r.t.id);
     const offset = anchorDate && r.date ? daysBetween(anchorDate, r.date) : anchorDate && r.due ? daysBetween(anchorDate, r.due) : null;
@@ -185,14 +193,14 @@ export function taskToFlowV14(input: TaskToFlowInput, options: TaskToFlowOptions
     let stepId: string | null = null, order: number | null = null;
     if (on) {
       const n = steps.length + 1;
-      stepId = `step-${n}`;
+      stepId = lineIds ? lineIds[n - 1] : `step-${n}`;
       order = n;
       const dayOffset = anchorDate && r.date ? daysBetween(anchorDate, r.date) : null;
       const step: FlowStepV14 = {
         id: stepId, title: r.title, description: '', completion: '', sourceUrl: '', caution: '',
         when: dayOffset !== null ? { unit: 'day', offset: dayOffset } : { unit: 'none', offset: 0 },
         time: null, dueOffset,
-        subchecks: r.checks.map((title, i) => ({ id: `check-${n}-${i + 1}`, title })),
+        subchecks: r.checks.map((title, i) => ({ id: `check-${lineIds ? stepId!.slice(5) : n}-${i + 1}`, title })),
         repeat: null,
         ...(dayOffset !== null || dueOffset !== null ? { anchorKey: 'm1' } : {}),
       };

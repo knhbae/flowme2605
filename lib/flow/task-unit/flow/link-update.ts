@@ -5,6 +5,11 @@
  * new link (끄고 새로). The app's plan, the memory backend and the database (runbooks/mvp-first-db-delta/link-update) keep the
  * id rule; the app also refuses an order change it can see (the same titles in another order: ids are by position,
  * folder-to-flow), which the database cannot see.
+ *
+ * 첫 판 2 고침 (Fable P1-1, 12/12): ids by place made "the same ids" mean only "as many steps". With the switch on, a step's
+ * id is now its own line's (lineStepIds): the same line keeps its id from one 판 to the next and a new line gets a new one,
+ * so the database's rule means the same steps. A link sent with place numbers keeps them only while every step title is
+ * the same in the same place.
  */
 import type { FlowDraft, FlowDraftV14 } from './types';
 
@@ -26,6 +31,42 @@ export function linkStepsChanged(was: Steps, next: Steps): boolean {
   // Every title still there but somewhere else: a reorder (ids by position would move each step's 후기 to another step).
   const moved = a.filter((t, i) => t !== b[i]);
   return moved.length > 1 && [...a].sort().join('\u0000') === [...b].sort().join('\u0000');
+}
+
+/**
+ * 첫 판 2 고침: a line's step id, 'step-' and a number made from the folder (or task) id and the line's own key. The same on
+ * every device; the ids it is made from never leave (the number says nothing of them). Never below 1,000,000, so never one
+ * of the place numbers a link sent before this carries.
+ */
+export function lineStepId(scope: string, key: string): string {
+  // cyrb53 (public domain), 53 bits.
+  const s = scope + '\u0000' + key;
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const n = 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  return 'step-' + String(1_000_000 + (n % 8_999_999_000_000_000));
+}
+
+/** Steps sent with place numbers (step-1, step-2, …), as every link was before 첫 판 2 고침. */
+export const placeNumbered = (steps: Steps): boolean => steps.length > 0 && steps.every((s, i) => s.id === `step-${i + 1}`);
+
+/**
+ * The ids of the lines going out, in the draft's order. `was`: the link's live 판, when there is one. A link with place
+ * numbers keeps them while every title is the same in the same place (nothing moved under another step); otherwise each
+ * line takes its own id, and the link's steps count as changed.
+ */
+export function lineStepIds(scope: string, lines: readonly { key: string; title: string }[], was?: Steps | null): string[] {
+  if (was && was.length === lines.length && (was.length === 0 || placeNumbered(was)) && was.every((s, i) => s.title.trim() === lines[i].title.trim()))
+    return lines.map((_, i) => `step-${i + 1}`);
+  const seen = new Set<string>();
+  return lines.map(l => {
+    let id = lineStepId(scope, l.key);
+    for (let k = 2; seen.has(id); k++) id = lineStepId(scope, l.key + '#' + k);
+    seen.add(id);
+    return id;
+  });
 }
 
 /** Stable JSON: keys sorted, undefined left out, so a stored step and a freshly built one compare by value. */
@@ -50,11 +91,14 @@ export function linkChangeCount(was: Draftish, next: Draftish): number {
   return n;
 }
 
-export type LinkPending = { changed: number; stepsChanged: boolean };
+/** old: a link sent with place numbers whose titles changed (it can move only with every title as it was). */
+export type LinkPending = { changed: number; stepsChanged: boolean; old?: true };
 /** What the send sheet says about a live link: nothing (null) when the folder is as sent. */
 export function linkPending(was: FlowDraft | FlowDraftV14, next: FlowDraft | FlowDraftV14): LinkPending | null {
   const changed = linkChangeCount(was, next);
-  return changed ? { changed, stepsChanged: linkStepsChanged(was.steps, next.steps) } : null;
+  if (!changed) return null;
+  const stepsChanged = linkStepsChanged(was.steps, next.steps);
+  return { changed, stepsChanged, ...(stepsChanged && placeNumbered(was.steps) && !placeNumbered(next.steps) ? { old: true as const } : {}) };
 }
 
 export const LINK_UPDATE_COPY = {
@@ -62,6 +106,7 @@ export const LINK_UPDATE_COPY = {
   send: '고친 내용 보내기',
   sent: '고친 내용을 같은 주소로 보냈어요. 이미 가져간 사람의 일정은 그대로예요.',
   stepsChanged: '단계를 더하거나 빼거나 순서를 바꾼 계획은 같은 주소로 못 보내요. 링크를 끄고 새로 만들어 주세요.',
+  stepsChangedOld: '전에 만든 링크는 단계 이름이 모두 그대로일 때만 같은 주소로 보낼 수 있어요. 링크를 끄고 새로 만들어 주세요.',
   fixedOn: (what: string) => `${what} 고친 뒤 [고친 내용 보내기]를 누르면 같은 주소로 나가요`,
   fixedOnSub: '이미 가져간 사람의 일정은 그대로예요. 남긴 후기도 그 단계에 그대로 있어요.',
 } as const;

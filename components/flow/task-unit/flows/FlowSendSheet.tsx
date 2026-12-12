@@ -39,7 +39,7 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
-import { LINK_UPDATE_COPY, linkPending, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import s from './FlowSend.module.css';
 import {
   CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
@@ -454,7 +454,7 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
           </div>
           {link.pending && (
             <div className={s.noticeLine} data-flow-send-link-pending={link.pending.stepsChanged ? 'steps' : link.pending.changed}>
-              {link.pending.stepsChanged ? LINK_UPDATE_COPY.stepsChanged : LINK_UPDATE_COPY.pending(link.pending.changed)}
+              {link.pending.stepsChanged ? (link.pending.old ? LINK_UPDATE_COPY.stepsChangedOld : LINK_UPDATE_COPY.stepsChanged) : LINK_UPDATE_COPY.pending(link.pending.changed)}
             </div>
           )}
           {link.status && (
@@ -809,7 +809,10 @@ function FolderSendSheet({
 
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.
   const baseResult = useMemo(() => folderToFlowV14(input, {}), [input]);
-  const built = useMemo(() => folderToFlowV14(input, options), [input, options]);
+  // 첫 판 2 고침 (LINK_SAME_ADDRESS): each step carries its own line's id; the link's live 판 says whether place numbers stay.
+  const liveSteps = LINK_SAME_ADDRESS ? flowAccess?.links?.find(folder.id)?.published?.steps ?? null : null;
+  const built = useMemo(() => folderToFlowV14(input, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options),
+    [input, options, liveSteps]);
   // (a): the three values go in the draft only (authorLabel, source, page.warn); with the switch off it is `built` as is.
   const result = useMemo(() => (creator ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [creator, built, creatorFields.fields]);
   const textCheck = useMemo(() => planTextCheck(result.draft, result.planText), [result.draft, result.planText]);
@@ -1663,7 +1666,10 @@ function TaskSendSheet({
   const [mobilePreview, setMobilePreview] = useState(false);
 
   const task = useMemo(() => tasks.find(t => t.id === taskId && !t.deleted_at) ?? null, [tasks, taskId]);
-  const result = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, options) : null), [task, tasks, imports, options]);
+  const flowLinks = useFlows()?.links;
+  const liveSteps = LINK_SAME_ADDRESS ? flowLinks?.find(taskId)?.published?.steps ?? null : null;
+  const result = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options) : null),
+    [task, tasks, imports, options, liveSteps]);
   const textCheck = useMemo(() => (result ? planTextCheck(result.draft, result.planText) : null), [result]);
   const whenByStepId = useMemo(() => (result ? taskSendPreviewWords(result) : new Map<string, string>()), [result]);
 
@@ -1671,7 +1677,7 @@ function TaskSendSheet({
   const canSend = !!result && result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
   const canNewFolder = canSend && !!store && !store.readOnly && !!today;
   const { copyStatus, handleCopy } = useCopyPlan(result ?? EMPTY_CORE, canSend, copyText, setSubSheet);
-  const link = useSendLink(useFlows()?.links, taskId, result ?? EMPTY_CORE, canSend, setSubSheet);
+  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, setSubSheet);
 
   if (!result) return null;
 
