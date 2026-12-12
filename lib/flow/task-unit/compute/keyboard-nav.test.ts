@@ -447,7 +447,9 @@ test('r2-3. ← collapses an expanded week group from its head; focused head is 
 
   // Head button matches isNavHeadFocus; textareas/inputs inside blocks do not.
   const headButton = { closest: (sel: string) => (sel.includes('[data-v4-nav-stop]') ? {} : null) };
+  const startButton = { closest: (sel: string) => (sel.includes('[data-wa-start]') ? {} : null) };
   const textarea = { closest: () => null };
+  assert.equal(isNavHeadFocus(startButton), true, '빈 오늘의 쓰기 버튼에 포커스가 가도 입력을 시작한 것으로 보지 않는다');
   assert.equal(isNavHeadFocus(headButton), true, 'focused period head is recognized as nav head');
   assert.equal(isNavHeadFocus(textarea), false, 'textarea is not a nav head');
 

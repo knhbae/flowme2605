@@ -118,7 +118,8 @@ export const HEADER_BRIDGE_SELECTOR = [
 export function isNavHeadFocus(el: EventTarget | { closest?: (selector: string) => unknown } | null | undefined): boolean {
   if (!el || typeof el !== 'object') return false;
   const maybe = el as { closest?: (selector: string) => unknown };
-  return typeof maybe.closest === 'function' && !!maybe.closest('h2[data-tu-date] > button, [data-v4-nav-stop]');
+  // The empty-today button is inside the day block. Treating focus as editing replaces it before click.
+  return typeof maybe.closest === 'function' && !!maybe.closest('h2[data-tu-date] > button, [data-v4-nav-stop], [data-wa-start]');
 }
 
 /**
