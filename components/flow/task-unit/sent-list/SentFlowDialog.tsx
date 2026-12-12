@@ -1,7 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import type { SentFlowItem } from '../../../../lib/flow/task-unit/compute/sent-list';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
-import { linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import { planTextOf } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import type { FlowDraft, FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { Sheet } from '../authoring/Sheets';
@@ -40,19 +39,13 @@ export function SentFlowDialog({ item, mode, source, flows, today, toast, openSo
     return <Sheet title="다시 확인해 주세요" onClose={quit}>{source ? message : '원본을 찾지 못했어요.'}</Sheet>;
   }
   const was = head.published;
+  const onLinkSent = (text: string) => { close(); toast(text); };
   const fail = (message: string) => ({ ok: false as const, message });
   const update = async (id: string, next: FlowDraftV14) => {
     if (!links.update || id !== item.flowId || stale || item.archived) return fail(message);
     const block = sameAddressBlock(was, next);
     if (block) return fail(block);
-    const changes = linkPending(was, next)!;
-    if (!window.confirm(`고친 곳 ${changes.changed}개를 같은 주소에 반영할까요?`)) return fail('기존 링크를 그대로 뒀어요.');
-    const reply = await links.update(id, next);
-    if (reply.ok && reply.link.flowId === id) {
-      close();
-      toast('같은 주소로 보냈어요');
-    }
-    return reply;
+    return links.update(id, next);
   };
   const create: FlowLinks['create'] = async (id, next) => {
     if (!item.archived || id !== item.source || links.find(id)) return fail(message);
@@ -63,11 +56,11 @@ export function SentFlowDialog({ item, mode, source, flows, today, toast, openSo
 
   if (step === 'source' && source.draft) {
     // The existing sheet owns preview, exclusion switches, the change screen and all outgoing fields.
-    // Only this instance gets the extra confirmation and the hub's success toast.
+    // The sheet calls sendLinkUpdate once, including confirmation and reply validation.
     return <div className={author.flowSheetHost}>
       <FlowContext.Provider value={{ ...flows, links: { ...links, update, create } }}>
         <Suspense fallback={<p role="status">보낼 내용을 불러오고 있어요.</p>}>
-          <FlowSendSheet {...source.props} today={today} close={close} onOpenFolder={openSource}
+          <FlowSendSheet {...source.props} today={today} close={close} onOpenFolder={openSource} onLinkSent={onLinkSent}
             initialSubSheet={item.archived ? 'none' : 'link-done'} />
         </Suspense>
       </FlowContext.Provider>
@@ -99,7 +92,9 @@ export function SentFlowDialog({ item, mode, source, flows, today, toast, openSo
     if (busy) return;
     setBusy(true);
     try {
-      const result = item.archived ? await create(item.source, data) : await update(item.flowId, data);
+      const result = item.archived ? await create(item.source, data)
+        : await (await import('../flows/FlowSendSheet')).sendLinkUpdate(was, data, update, onLinkSent);
+      if (!result) return;
       if (!result.ok) setError(result.message);
       else if (item.archived) { close(); toast('새 주소를 만들었어요. 링크를 복사해 보내 주세요.'); }
     } catch { setError('보내지 못했어요. 연결을 확인해 주세요.'); }

@@ -2,7 +2,7 @@ import { planSendOrigin, planSourceBox } from '../../../../lib/flow/task-unit/au
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { folderToFlowV14, type FolderToFlowOptions } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import { taskToFlowV14, type TaskToFlowOptions } from '../../../../lib/flow/task-unit/flow/task-to-flow';
-import { linkPending, placeNumbered } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_UPDATE_COPY, linkPending, placeNumbered } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -79,13 +79,6 @@ export function sameAddressBlock(was: FlowDraftV14, next: FlowDraftV14) {
   if (pending.stepsChanged || (placeNumbered(was.steps) && was.steps.some((s, i) => s.title !== next.steps[i].title))) {
     return '단계가 달라졌어요. 기존 링크를 유지하려면 글만 고쳐 주세요.';
   }
-  const structure = (d: FlowDraftV14) => ({
-    ...d, title: '', summary: '', page: null,
-    steps: d.steps.map(s => ({ ...s, title: '', description: '', completion: '', caution: '', sourceUrl: '',
-      subchecks: s.subchecks.map(c => ({ ...c, title: '' })) })),
-  });
-  if (was.anchor !== next.anchor || linkPending(structure(was), structure(next))) {
-    return '날짜나 단계 구성이 바뀌었어요. 같은 주소에는 글만 보낼 수 있어요.';
-  }
+  if (pending.nonTextChanged) return LINK_UPDATE_COPY.nonTextChanged;
   return null;
 }

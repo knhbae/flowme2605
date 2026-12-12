@@ -69,6 +69,8 @@ export type FlowSendSheetProps = {
   /** Optional initial options / sub-sheet for deterministic SSR and unit tests. */
   initialOptions?: FolderToFlowOptions;
   initialSubSheet?: FlowSendSubSheet;
+  /** Let the sent list dismiss this sheet and show the shared, verified success message. */
+  onLinkSent?: (message: string) => void;
   /** F3 '이 Flow로 새 폴더 만들기': the store the new folder goes into (without one, or read only, the choice stays off). */
   store?: NewFolderStore;
   /** The day the new folder's dates count from (the folder screen's today). */
@@ -494,7 +496,7 @@ export function SentFolderNotice({ link, update, store, folder, tasks, repeats, 
 }
 
 function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendCore, canSend: boolean,
-  options: Selections, setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
+  options: Selections, setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>, onLinkSent?: (message: string) => void): SendLink {
   const [made, setMade] = useState<FlowLink | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -543,7 +545,7 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
   async function update() {
     if (!links?.update || !published || busy || !canSendUpdate || !payload) return;
     setBusy(true);
-    const reply = await sendLinkUpdate(published, payload, links.update);
+    const reply = await sendLinkUpdate(published, payload, links.update, onLinkSent);
     setBusy(false);
     if (!reply) return;
     if (reply.ok) {
@@ -986,6 +988,7 @@ function FolderSendSheet({
   copyText = defaultCopyText,
   initialOptions,
   initialSubSheet = 'none',
+  onLinkSent,
   store,
   today,
   onOpenFolder,
@@ -1150,7 +1153,7 @@ function FolderSendSheet({
 
   const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
   const handleCopyPlanText = handleCopy;
-  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, options, setSubSheet);
+  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, options, setSubSheet, onLinkSent);
 
   // Two-tier action buttons shared by mobile footer and PC right-column footer (the task send uses the same).
   const actionButtons = (
@@ -1868,6 +1871,7 @@ function TaskSendSheet({
   copyText = defaultCopyText,
   initialTaskOptions,
   initialSubSheet = 'none',
+  onLinkSent,
   store,
   today,
   onOpenFolder,
@@ -1895,7 +1899,7 @@ function TaskSendSheet({
   const canSend = !!result && result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
   const canNewFolder = canSend && !!store && !store.readOnly && !!today;
   const { copyStatus, handleCopy } = useCopyPlan(result ?? EMPTY_CORE, canSend, copyText, setSubSheet);
-  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, options, setSubSheet);
+  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, options, setSubSheet, onLinkSent);
 
   if (!result) return null;
 
