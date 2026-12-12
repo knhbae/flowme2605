@@ -1,21 +1,49 @@
 # 지금 FlowMe
 
-## 한눈에 (12/12 13시)
+## 한눈에 (2026-12-12 저녁, 한국 시각)
 
-- **MVP 첫 판(12/12 사용자 답):** 범위 = 내 날짜로 따라 하기, 같은 링크로 고치기(판·단계 ID 고정), 따라 하는 사람 수(기본 켬), 규칙 먼저 + 실패 구간만 싼 바깥 AI, 앱 사용자 공개 **후기**('한 줄'을 화면에서 '후기'로), 만든 사람 숨기기(숨긴 수 표시). 공개 후기는 초대한 만든 사람 Flow만 + 계정별 하루 상한. 다음 판: 캘린더 사용자 후기(V4), 신고 운영 확장. 근거: 시안 v1.3(scratch `planning/20261117-talk/mvp-loop/mockup-v1.html`, REQ 3-1), Codex Astra 6.3 검토 REALISTIC-IF-CUT, Gemini Neon 검토. 개발 `claude/mvp-first-20261212` 묶음 1(c2e7acff·cfd3861c·f0e39236) 끝, 스위치 꺼짐, push 안 함. DB 초안 `runbooks/mvp-first-db-delta/follow-keep`은 FLOW_FOLLOW_COUNT 켜기 전 적용. 바깥 AI 회사·키는 사용자 승인 전 fake만. 후기 공개를 켤 때 undone-unpublish 트리거 적용(사용자 선택).
-- 알림 실제 발송: 사용자 "켜기" → 12/13 00:05 창, 절차서 scratch `runbooks/alarm-send-on-20261213.md`(낮 읽기 확인 통과).
+- 운영: **Vercel `flowme-alpha`(hnd1) next28 `0084662f`** · BUILD `0ZHahLqxZefjnQQzs_KrE`. 첫 판 DB 변경 3건을 적용하고 앱을 배포했다. **첫 판 기능은 모두 꺼져 있다.**
+- 앱을 되돌릴 판은 next27 `32105574`다. PC는 12/16까지 예비로 둔다.
+- **오늘 밤(12/13 00:05)** 알림 발송을 켜고 서버 점검 결과를 알린다. 낮 사전 점검은 통과했다. 문제가 생기면 낮에 끄고 그날은 다시 켜지 않는다.
+- 첫 판에서는 내 날짜로 따라 하기, 같은 링크로 글 고치기, 사람 수 집계, AI로 글 나누기, 후기 남기기와 숨기기를 지원한다.
+- Haiku 5.5 키는 등록했다. 실제 호출은 확인하지 않았다. 공개 후기는 초대받은 제작자의 Flow에 한정하며 초대 목록은 아직 비어 있다.
+- 일정 줄과 기준 날은 읽기와 DB 적용까지 마쳤다. 쓰기는 꺼져 있다. 요약 SQL은 로컬 리허설을 마쳤고 12/17경 낮에 적용·검증한 뒤 쓰기를 켤지 정한다.
+- 폴더·바깥 연결·부탁 링크·메뉴 1~3차를 배포했다. 기준 날 따라가기는 next21, 부탁 ‘했어요’와 하위 ⋯의 시각 변경은 next22부터 쓸 수 있다.
+- 반복 삭제 때 두 탭과 옛 일지의 기록이 보호되는지 확인해야 한다. 안드로이드 공유 목록 실폰 시험과 운영에서 4.5MB 초과 백업 내려받기도 남았다.
+- 1월에는 원룸 이사·국내 여행·컴활 2급 필기를 검색에 나오지 않는 링크 3개와 소개 한 장으로 낸다. 초안은 고쳤고 출처·확인일·2027 출제기준 원문 대조와 공식 계정 이관이 남았다.
 
-- 운영: **Vercel `flowme-alpha`(hnd1) = next28 `0084662f`** (`claude/mvp-first-20261212` = next27 + MVP 첫 판 화면·후기·같은 링크 고치기·사람 수·만든 사람 숨기기·AI 나누기(Haiku 5.5 호출 코드) — 첫 판 스위치 모두 꺼짐, QA 값은 Vercel에서 무시(06cf3cbb)); Codex QA r1 FIX 13 → r2 전부 수정, 꺼진 상태 = next27 46쌍 일치, task-unit 3,068 실패 0. BUILD `0ZHahLqxZefjnQQzs_KrE`, dpl_FNVT8rXqBevb7fqo3zkCY7pQTTBC (12/12 17:3x). paste-split 404 확인. 되돌리기: `vercel rollback https://flowme-alpha-1aapu2v4t-flowme.vercel.app --yes` → next27(NSWQSv). 운영 DB: 첫 판 델타 3건 적용(12/12 오후, 초대 목록 0행).
-- 되돌리기: Cloudflare alpha 레코드를 터널 `6750ffa3-….cfargotunnel.com`(Proxied)로 되돌린다. 그러면 PC 3105의 next14d `8a5e4432`로 간다. PC·감독기·터널은 12/16까지 켜 둔다. 끄고 지우는 건 사용자에게 물은 뒤에 한다. 기록: scratch `vercel-switch-20261209/SWITCH-LOG.md`.
-- 운영 DB: 12/10 13시대 일정 줄(20261210100000)과 기준 날 옮기기(20261210110000) 적용, 지문 확인(op_v1 a61ae0bd, apply_v1 6d470516, kind_op 48e995f7, event_valid 782d6b91), 행 변화 0(이정표 0줄). 쓰기 스위치는 아직 꺼짐. 기록: scratch `db-backups/20261210-event-line-basedate/APPLIED.md`. 그 전: next15b SQL 10단계(12/9, `db-backups/20261209-next15b-sql/APPLIED.md`).
-- 아직 확인 안 함: 큰 계정 백업 내려받기·복원(Vercel 본문 한도 4.5MB), 공식 Flow 목록(카탈로그 팩).
-- 운영 DB 12/11 아침: 부탁 링크 DB 2건 적용(20261210120000 했어요 누른 수, 20261210130000 공개 읽기 ask until), 사용자 "적용ㄱ". 지문 모두 절차서와 같음(공개 투영 2ee2e834), 기존 공개 Flow 투영 변화 0, 누른 줄 0. 기록 scratch `runbooks/backup-ask-done-20261211-0350/APPLIED.md`. ASK_DONE_WRITE는 아직 false. 다음: [했어요] 스위치 켜기(실제 폰 확인 뒤), BASE_FOLLOW 다시 켜기는 폴더 6e0685c6 Codex 확인 뒤. 배포는 Vercel(git archive 사본 + `vercel deploy --prod`), 배포 전 scratch `planning/20261117-talk/facts/check-facts.ps1 -Candidate <커밋>` PASS.
-- 기준 날 합치기 a72a5b63은 next19로 운영(읽기만). 운영 DB 변경은 12/10 사용자 "알아서 ㄱ"으로 총괄 판단. 일정 줄 DB 적용 + 기준 날 옮기기는 절차서 scratch `runbooks/event-line-db-apply.md` 9절, 운영 이정표 0개. P3(12/10 next18에서 정리): 날짜 테스트 시계 고정, 해 넘김 오류 = 청크 로드 실패(ChunkLoadError)로 재현 → 탭당 한 번 다시 열기, 알림이 시트 위로 비킴. 반복 제목 가장자리 터치는 next18b ca7c012c로 고침(운영). 남은 것: 하위 시각은 시간표에서만 바꿈. 일정 줄·기준 날 DB는 12/10 13시대 적용. 다음: 읽기 on 빌드 1주 운영 뒤 쓰기 스위치(절차서 7절·9-5).
-- 기획: 끝이 있는 폴더·바깥 연결 1단계·부탁 링크·메뉴 1~3차 운영. 공유 입구(안드로이드 설치형)는 꺼진 채 들어감, 실제 폰 시험 전. **MVP v3.1(12/11 저녁, 사용자 답):** 만드는 사람이 "나를 따라 해"를 Flow로 내고 따라 한 사람이 막힌 곳·바꾼 점을 남겨 Flow가 자라는 고리가 먼저, 부탁은 같은 동작의 일반인판, 일정 관리는 그릇, 돈은 지금 안 정함. 완성 = 고리 한 바퀴(알림·아이폰 → 만든 사람 표시·1분 만들기 → 한 줄 기록·Flow 페이지·신고). 공개 범위 3개 사용자 확정(한마디·만든 사람 표시 MVP 안, 한 줄은 고르면 바로·건수 5명 넘을 때부터, 기록은 로그인+체크). 문서 scratch `planning/20261117-talk/MVP-v3-20261211.md`, 정책 POLICIES 3·4절. 진행 중: MVP 2·3단계 요구사항·시안, 메뉴 폴더 ⋯·돌아보기 시안, 일정 줄 요약 SQL 준비(12/17 스위치 전), 공식 Flow 사실 확인. 부탁 링크 기획은 사용자가 따로 논의.
-- 알림 실제 발송 켜기: 12/11 밤 사용자 "낼 아침에" → 미룸. 켜기 함수가 KST 00:00~05:50만 받으므로 05:50 전 사용자 깨어 있을 때 또는 12/13 00:05 창. 절차서 scratch `runbooks/alarm-send-on-20261212.md`(날짜만 바뀜). 꺼 둔 채 개발된 것: 붙여 넣기 새 규칙 v2 `claude/paste-rules-v2-20261211` 1dead8e5(rulesV2 꺼짐, 켜짐 시 시험 글 18/27 맞음·날짜 96/116), 켜는 것은 시안 확인 뒤. 화면 개발은 고를 것 ★9~★13 답 뒤. 시뮬레이션 결과 scratch `planning/20261117-talk/sim-loopa-20261211/`. **12/12 01:2x MVP 3단계 DB 운영 적용**(새 표 7·함수 30, 기존 가져간 수 함수는 6명부터; 기록 scratch `db-backups/20261212-mvp-stage3/APPLIED.md`). 붙여 넣기 v2는 Gemini·Fable 교차 검토 반영 32b3f29f(꺼짐, holdout 18/20, 없어야 할 날짜 0).
-## 운영 기록 (최신 3줄)
+## 첫 판을 켜기 전
+
+- 12/12 시안 v1.3과 ★9~13 답을 반영했다. 같은 주소로 글만 다시 보내고 판·단계 ID, 앞 판 후기와 기존 사본을 유지한다. 단계 추가·교체·순서 변경은 막는다.
+- ‘따라 하는 사람 수에 더하기’는 기본으로 켜고 받는 사람이 끌 수 있다. 첫 체크 뒤 링크당 한 번만 센다. 6명부터 공개하고, 제작자에게는 정확한 수와 캘린더 파일 요청 건수를 따로 보여 준다. 집계 실패는 0건과 구분한다.
+- 후기는 단계마다 공개가 꺼져 있다. 공개는 계정당 하루 5건까지다. 제작자가 후기를 숨기면 숨긴 수를 표시한다. 후기 공개 기능을 켤 때 체크를 취소하면 비공개로 바꾸는 트리거와 저장 충돌 방지를 함께 적용한다. 캘린더 사용자 후기와 신고 운영 확대는 다음 판이다.
+- 붙여 넣기 규칙 v2는 꺼져 있다. 별도 시험 글 20건 중 18건을 통과했다. 켜기 전 새 글로 다시 확인한다.
+- AI 나누기는 모의 호출만 시험했다. 공통 QA 설정과 분리하고 모델·월 한도·보관 조건을 대조한다. 동의 후 내 글에서 규칙으로 못 나눈 부분만 최대 2,000자까지 보내는지 확인한다. 연락처 가림, 하루 5회 제한, 10초 초과 시 문단 나누기도 확인한다.
+
+## 운영 기록과 남은 확인
+
+아래 경로는 `D:/flowme-claude-scratch/` 기준이다. 배포 전에는 `planning/20261117-talk/facts/check-facts.ps1 -Candidate <커밋>`으로 확인한다.
+
+- 12/12 next28 배포 `dpl_FNVT8rXqBevb7fqo3zkCY7pQTTBC`. health 200, paste-split 404. 첫 판 기능을 끈 상태에서 next27과 비교한 46쌍이 일치했다. 앱 복귀 명령은 `vercel rollback https://flowme-alpha-1aapu2v4t-flowme.vercel.app --yes`(next27, BUILD `NSWQSvFBFfi5C6VLTmaKc`).
+- Vercel 전체 장애 때만 Cloudflare alpha 레코드를 예비 터널로 돌린다. PC 3105는 next14d `8a5e4432`다. PC·감독기·터널 종료와 정리는 12/16 이후 사용자에게 묻는다. 기록은 `vercel-switch-20261209/SWITCH-LOG.md`에 있다.
+- 12/12 새벽 3단계 DB 적용 기록은 `db-backups/20261212-mvp-stage3/APPLIED.md`에 있다. 오후에 follow-keep·link-update 수정판·reviews-first-cut을 적용해 지문 8개가 일치했다. 기록은 `db-backups/20261212-mvp-first-delta/APPLIED.md`에 있다.
+- 반복 삭제 수정판 `e785fa25`는 합성 시험을 통과했다. 운영 `repeat_stop`은 `record.put` 조건이 빠진 `296cad6b`로 기록됐다. 두 탭과 옛 일지 보호 여부는 대조가 필요하다.
+- 알림 절차서는 `runbooks/alarm-send-on-20261213.md`다. 서버 점검과 별도로 12/13 기기에서 시험 알림, 아침 8시 요약, 시작 10분 전 알림이 한 번씩 오는지 확인한다.
+- 12/11 부탁 링크 DB 2건(`20261210120000`·`20261210130000`)을 적용했다. 공개 투영 지문은 `2ee2e834`다. 기록은 `runbooks/backup-ask-done-20261211-0350/APPLIED.md`에 있다.
+- next19에서 기준 날 읽기를 배포한 뒤 12/10 일정 줄·기준 날 DB를 적용했다. 옮길 이정표는 0줄이었다. 적용 기록은 `db-backups/20261210-event-line-basedate/APPLIED.md`에 있다. 기존 SQL은 다시 실행하지 않는다. 읽기 전용으로 1주 운영한 뒤 `runbooks/event-summary-20261217/`의 일정 전용 요약 SQL만 적용한다.
+- next20에서 끝이 있는 폴더·링크 미리 보기·캘린더 파일·부탁 링크·메뉴 1차를 배포했다. 안드로이드 공유 목록은 합성 시험으로 화면 연결을 확인했다. 운영에서는 꺼져 있다.
+- 큰 백업은 로컬 전송만 통과했다. 현 앱에는 파일 복원 기능이 없다. 공식 Flow 목록은 내장 `catalog-v62.json`을 쓴다. 구판 카탈로그 팩은 닫힌 옛 화면용이다.
+- 12/12 DB 사용량은 160MB/0.5GB다. 400MB 경보는 유지하고 작업 이력 105MB 정리는 보류한다. 점검 주기와 50% 기준은 [운영 기록](ops.md)을 참고한다.
+
+## 이전 배포 기록
+
+- 12/12 next27 `32105574`에 고리 A 화면과 붙여 넣기 규칙 v2가 꺼진 채 들어갔다. next28은 이 판에 첫 판 기능을 더했다. Vercel에서 공통 QA 설정을 무시하는 변경은 `06cf3cbb`다.
+- 12/11 밤 next24 `088e4ad3`에 끝낸 일 상세와 공유 순서 수정을, next26 `1a4eea73`에 폴더 줄 고르기와 붙여 넣기 수정을 반영했다.
 
 - **12/11 15시대 운영 = next23 db675d5d on Vercel** (BUILD Pb4nAIRduy2Ar2YiAfKCs; Codex 좁은 확인: 390·1280에서 뺀 버튼 7곳 사라짐·빈칸 없음·콘솔 0, 회귀(Flow 미리보기·폴더 공유 링크·알림 스위치·계정·할 일 저장 재열기) 통과, 테스트 47/47·build 2/2; 지적 2개는 판단으로 넘김(폴더 ⋯ '계획 공유하기'는 12/10 정한 이름, G-02 +7B 런타임 해시); 개발 tsc 0·TU 2,910 통과 0 실패; check-facts PASS; health 200·/alpha 200). 롤백 = next22 dpl_8TGVbVdZ….
 - **12/11 12시대 운영 = next22 61672de1 on Vercel** (BUILD dPlLqAfa18RMFwy2FhvSa; Codex 4차 PASS: 반복 자세히 400·503 뒤 닫기·뒤로·새로고침·CPU 4배에서 마지막 값이 서버에 감, 응답 전 '저장됨' 없음, 빨간 띠, 부탁 [했어요] 중복·되돌리기, 시간표 밀기·가장자리 이동, 회귀, G-02 +54B; tsc 0·TU 2,906 통과 0 실패; check-facts PASS; health 200·/alpha 200). 롤백 = next21 dpl_… flowme-alpha-5z8w5goni.
 
-이전 기록: [now-archive-2026-12.md](now-archive-2026-12.md)
+- 12/10 next18부터 1단계 수정 `972733f1`이 들어갔다. next18b `ca7c012c`에서 반복 제목 가장자리 터치를 고쳤다. next19에서 기준 날 읽기 `a72a5b63`을 배포했다.
+- 12/10 일정 줄·기준 날 DB 적용 지문은 `op_v1 a61ae0bd`, `apply_v1 6d470516`, `kind_op 48e995f7`, `event_valid 782d6b91`이다. 12/9 next15b SQL 10단계는 `db-backups/20261209-next15b-sql/APPLIED.md`에 기록했다.
+
+[이전 운영 기록](now-archive-2026-12.md)
