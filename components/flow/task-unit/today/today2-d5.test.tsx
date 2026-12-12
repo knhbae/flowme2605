@@ -245,13 +245,17 @@ test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내�
   const own = { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' };
   const ownHtml = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: own, parentTitle: '보고서 초안', store: fakeStore([parent, own]), ownTime: () => {} }));
   assert.ok(ownHtml.includes('하위 할 일 · 보고서 초안 · 오늘 14:00'));
-  assert.ok(ownHtml.includes('data-v4-sub-time="clear"') && ownHtml.includes('>시간 빼기<'));
+  assert.ok(ownHtml.includes('data-v4-sub-time="clear"') && ownHtml.includes('>시간만 지우기<'));
   assert.ok(ownHtml.includes('data-v4-sub-day="today" aria-pressed="true"'), 'its own day is pressed');
   assert.ok(!html.includes('aria-pressed="true"'), 'a following one: no day pressed');
-  // 시간 빼기 gives it its own day without a time, through the same ownDateOp as a time chip.
-  const menuSrc = fs.readFileSync(__dirname + '/LineMenu.tsx', 'utf8');
-  assert.ok(menuSrc.includes("onClick={()=>put(task.do_date!,null,{text:'시간을 뺐어요'"));
-  assert.ok(menuSrc.includes("[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]"));
+  const { clearSubTimeOps } = req('./LineMenu') as typeof import('./LineMenu');
+  for (const day of [DAY, NEXT]) {
+    const [op] = clearSubTimeOps(fakeStore([parent, { ...own, do_date: day }]), own.id, DAY);
+    assert.ok(op.kind === 'task.move' && op.id === own.id);
+    assert.deepEqual(op.to, { do_unit: 'day', do_date: day, do_time: null });
+  }
+  for (const changed of [sub, { ...own, do_time: null }, { ...own, parent_id: null }])
+    assert.deepEqual(clearSubTimeOps(fakeStore([parent, changed]), own.id, DAY), []);
 });
 
 test('12/8 d5 해제 ("시간해제가 안되었음"): own day or time → 시간 정하기 has 위를 따르기; it follows its task again (↳ gone), 되돌리기', async () => {

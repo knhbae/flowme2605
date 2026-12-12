@@ -92,8 +92,25 @@ test('하위: 하위 badge, "하위 할 일 · 위 제목", the 언제 day chips
   assert.ok(!date.includes('aria-pressed="true"'), 'a following one: no chip pressed');
   assert.ok(!html.includes('data-v4-sub-time-group'), 'without a store there is no 시간 정하기');
   assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
-  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['below']);
+  assert.deepEqual(keys(group(html, 'lead'), 'data-v4-menu-row'), ['child']);
+  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['folder-pick', 'below']);
+  assert.match(html, /<button[^>]*disabled=""[^>]*data-v4-menu-row="child"[^]*?하위 할 일 안에는 단계를 더 넣을 수 없어요/);
+  assert.match(html, /<button[^>]*disabled=""[^>]*data-v4-menu-row="folder-pick"[^]*?위 할 일과 같은 폴더를 써요/);
   assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
+});
+
+test('G4 classic subtask menu allows copy, date and a timed alarm, without a separate folder destination', () => {
+  const { LineMenu } = req('./LineMenu') as typeof import('./LineMenu');
+  const { MoveSheet } = req('./MoveSheet') as typeof import('./MoveSheet');
+  const t = task('s', '첫 단계', { parent_id: 'p', folder_id: null });
+  const menu = renderToStaticMarkup(React.createElement(LineMenu, { task: t, choose: noop, close: noop }));
+  for (const label of ['복사', '옮기기', '이 일은 알리지 않기']) assert.ok(menu.includes('>' + label + '</button>'));
+  assert.match(menu, /disabled="">하위 할 일 추가 <small>/);
+  const move = renderToStaticMarkup(React.createElement(MoveSheet, { title: t.title, mode: 'move', when: t, folders,
+    direct: noop, choose: noop, chooseFolder: noop, close: noop }));
+  assert.match(move, /하는 날 고르기/);
+  assert.match(move, /disabled="">폴더 바꾸기 <small>위 할 일과 같은 폴더를 써요/);
+  assert.doesNotMatch(move, /다른 폴더로 옮기기/);
 });
 
 test('하는 중: 하는 중 badge, 하위 목록 + 쓰기 줄, 끝내기 · 기록하기 · 잠시 멈추기 · 메모, 큰 자세히 보기 줄, 옮기기, 폴더 바꾸기 · 일반 할 일로 바꾸기, 지우기', () => {

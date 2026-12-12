@@ -570,7 +570,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   let items: BoardItem[], label = '이 줄에서 할 수 있는 것', sheet: React.ReactNode = null, folderBand: React.ReactNode = null;
   if (panel === 'date' || panel === 'date-sheet' || panel === 'time') {
     const sub = k.k === 'sub';
-    items = [...dateChoices(today, sub).map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
+    items = [...dateChoices(today, sub, dueAllowed(saved)).map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
       value: c.key === 'time' ? p.do_time?.slice(0, 5) ?? '없음' : undefined,
       pressed: c.key === 'pick' || c.key === 'time' ? undefined : sub ? (ownRow ? c.key !== 'same' && dateChoiceOn(c, ownRow) : c.key === 'same') : dateChoiceOn(c, p),
       expanded: c.key === 'pick' ? panel === 'date-sheet' : c.key === 'time' ? panel === 'time' : undefined, onClick: () => pickDate(c) })), back('날짜')];
@@ -590,7 +590,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         when={sub ? ownRow ? { do_unit: ownRow.do_unit, do_date: ownRow.do_date, do_time: ownRow.do_time } : undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
         maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={(w, timeChanged) => sub ? subPick(w, timeChanged) : moveTo(w)} />
       {/* 저장 규칙이 거절하는 선택지는 내놓지 않는다: 일정·기준 날에는 마감이 없다 (event-read dueAllowed). */}
-      {!sub && dueAllowed(saved) && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
+      {dueAllowed(saved) && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
     const folders = store.getFolders(), current = p.folder_id ?? null;
     const order = folderRow.current ??= chipsFor(folders, store.getTasks(), current);

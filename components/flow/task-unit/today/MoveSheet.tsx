@@ -12,7 +12,7 @@ export function MoveSheet({title,when,mode,direct,choose,folders,chooseFolder,cl
   title:string;calendar?:boolean;
   /** 폴더 고르기 v1: the store (최근, 새 폴더) and the folder the task is in now (✓). */
   store?:TuStore;current?:string|null;preview?:boolean;
-  maxDay?:string|null;onAnchor?:()=>void;when:TuWhen;mode:'move'|'copy';direct:()=>void;choose:(when:NonNullable<Destination['when']>)=>void;folders:readonly TuFolder[];
+  maxDay?:string|null;onAnchor?:()=>void;when:TuWhen & {parent_id?:string|null};mode:'move'|'copy';direct:()=>void;choose:(when:NonNullable<Destination['when']>)=>void;folders:readonly TuFolder[];
   chooseFolder:(id:string|null)=>void;close:()=>void;
 }){
   // Parts rules v1.3 (2-1): the shared shell (swipe down; Esc is TaskActions'). Preview only: other accounts keep the old sheet.
@@ -20,7 +20,8 @@ export function MoveSheet({title,when,mode,direct,choose,folders,chooseFolder,cl
     aria-label={title} data-v4-text-scale="" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>{preview?<SheetHead title={title} close={close}/>:<h2>{title}</h2>}
     <button type="button" onClick={direct}>놓을 자리 직접 고르기</button>
     <DateSheet commitTimeOnly startTomorrow calendarOpen={calendar} {...{maxDay,onAnchor}} value={when.do_date} when={when} chooseWhen={(date,timeChanged)=>choose(timeChanged?date:{do_unit:date.do_unit,do_date:date.do_date})}/>
-    {preview&&store?<div data-move-folder=""><h3>{mode==='copy'?'다른 폴더에 복사하기':'다른 폴더로 옮기기'}</h3>
+    {when.parent_id?<button type="button" disabled>폴더 바꾸기 <small>위 할 일과 같은 폴더를 써요</small></button>
+    :preview&&store?<div data-move-folder=""><h3>{mode==='copy'?'다른 폴더에 복사하기':'다른 폴더로 옮기기'}</h3>
       <FolderChooser store={store} folders={folders} tasks={store.getTasks()} value={current??null} def={current??null} choose={chooseFolder}
         title={mode==='copy'?'어느 폴더에 복사할까요':'어느 폴더로 옮길까요'} label="폴더"/></div>:
     <details><summary>{mode==='copy'?'다른 폴더에 복사하기':'다른 폴더로 옮기기'}</summary>

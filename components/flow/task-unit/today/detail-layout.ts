@@ -15,7 +15,7 @@ export const DETAIL_SECTIONS: Record<DetailKind, readonly string[]> = {
   ongoing: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'links', 'after', 'extra'],
   repeat: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'links', 'extra'],
   // A subtask has no subtasks of its own and follows the folder of the task above it. 다음 묶음 C⑤: its '이 단계 기록' sits under 언제.
-  sub: ['title', 'when', 'record', 'notes', 'links', 'extra'],
+  sub: ['title', 'when', 'record', 'where', 'notes', 'links', 'extra'],
 };
 
 export type ChipKey = 'sub' | 'due' | 'repeat' | 'kind' | 'place' | 'cost' | 'supplies' | 'after' | 'link' | 'photo' | (string & {});

@@ -26,6 +26,8 @@
 .endRed.endRed { color: var(--v4-red); }
 /* Own-dated subtasks have separate title and parent targets. */
 .subDay { display: flex; flex-direction: column; }
+.subLine { min-width: 0; }
+.subLine > .subParentLink { margin-inline-start: 44px; max-width: calc(100% - 44px); }
 .subRow { position: relative; display: flex; align-items: flex-start; min-height: 44px; padding: 0 2px 0 4px; }
 .subRow > [data-row-when] { margin: 6px 0 0 6px; }
 /* 고르기 (Codex next6 r1 FIX 7): the shared round choose mark sits where the 끝냄 circle is, so the circle steps aside. */
@@ -53,6 +55,9 @@
   color: var(--v4-accd); font-size: .9375rem; font-weight: 600; text-decoration: none; }
 .endTxt.endTxt:disabled { color: var(--v4-ink3); }
 .endTxt.endTxt:active { background: var(--v4-press); }
+.unavailable.unavailable:disabled { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; width: 100%; min-height: 44px;
+  padding: 6px 10px; background: none; border: 0; color: var(--v4-ink2); text-align: start; font-size: .9375rem; }
+.unavailable small { font-size: .8125rem; color: var(--v4-ink3); }
 /* 메뉴 2차 (12/11): 반복 자세히 has no '저장' — the head says the save state; a refused save gets a band with 다시 보내기. */
 .saveState { margin-inline-start: auto; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink3); }
 .saveBad { color: var(--v4-red, #c0392b); font-weight: 600; }

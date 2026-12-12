@@ -1,7 +1,7 @@
 'use client';
 import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { batchTasks, checkCommand, convertToFolder, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
+import { batchTasks, checkCommand, convertToFolder, copySubtask, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { baseFollow } from '../../../../lib/flow/task-unit/model/event-read';
@@ -269,6 +269,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       });
   }
   function start(ids:readonly string[],mode:TransferMode='move',confirm=false){
+    if(mode==='copy' && ids.length===1 && store.getTask(ids[0])?.parent_id){
+      if(store.readOnly)return;
+      setDetail(null);
+      void run(()=>copySubtask(store,ids[0]),'하위 할 일을 복사했어요.',undo=>({text:'같은 할 일 아래에 복사했어요',undo}));
+      return;
+    }
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false,...(confirm?{confirm:true}:{})});dismiss();setError('');
   }
   function openMenu(id:string,origin?:MenuFrom){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;

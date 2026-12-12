@@ -126,7 +126,7 @@ test('one skeleton: the section order per kind (ordinary · 하는 중 · repeat
     ['task', detail(store, parent.id), ['title', 'when', 'subtasks', 'where', 'notes', 'extra']],
     ['ongoing', detail(store, og.id), ['title', 'record', 'when', 'where', 'notes', 'extra']],
     ['repeat', repHtml, ['title', 'when', 'subtasks', 'where', 'notes', 'extra']],
-    ['sub', detail(store, kid.id), ['title', 'when', 'record', 'notes', 'extra']],
+    ['sub', detail(store, kid.id), ['title', 'when', 'record', 'where', 'notes', 'extra']],
   ];
   for (const [kind, html, expected] of cases) {
     assert.deepEqual(sections(html), expected, kind);
@@ -142,10 +142,27 @@ test('one skeleton: the section order per kind (ordinary · 하는 중 · repeat
     assert.ok(html.includes('data-v4-detail-group="when">언제<'), kind);
     assert.ok(html.includes('data-v4-dicon="cal"'), kind);
   }
-  // A subtask: '위 제목 ›' above the title, a 하위 badge, no 폴더 (it follows the task above), no 복사.
+  // G4: the inherited folder stays visible and a copy goes under the same parent.
   const subHtml = cases[3][1];
   assert.match(subHtml, /data-v4-detail-crumb="">보고서 초안 ›</);
-  assert.ok(subHtml.includes('data-v4-sub-badge=""') && !subHtml.includes('data-v4-detail-copy'));
+  assert.ok(subHtml.includes('data-v4-sub-badge=""') && subHtml.includes('data-v4-detail-copy'));
+  assert.match(subHtml, /data-v4-detail-row="folder"[^>]*disabled=""[^]*?위 할 일과 같은 폴더를 써요/);
+  for (const key of ['ongoing','folder','flow-send','after','repeat'])
+    assert.match(subHtml, new RegExp('<button[^>]*disabled=""[^>]*data-v4-detail-' + key + '="">[^<]+<small>[^<]+</small>'));
+  assert.match(subHtml, /data-v4-detail-row="notify" aria-disabled="true"[^]*?하위 할 일에 시간을 정하면 알려 드려요/);
+});
+
+test('G3/G4 the own-day row uses the writing line and its record button for goal and percent', () => {
+  const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+  const p = mkTask(T(1), '보고서');
+  for (const goal of [{target: 5, unit: '장'}, {target: 100, unit: '%'}, null]) {
+    const t = sub(T(2), '첫 장', p.id, { do_unit: 'day', do_date: DAY3, own_values: goal ? {goal} : null });
+    const { store } = makeStore({ tasks: [p, t] });
+    const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+      React.createElement(SubDayRows, { store, unit: 'day', date: DAY3, today: TODAY })));
+    assert.ok(html.includes('data-tu-title="' + t.id + '"') && html.includes('data-v4-subday-parent="' + p.id + '"'));
+    assert.equal(html.includes('data-record-wait="t' + t.id + '"'), !!goal);
+  }
 });
 
 test('chips: an item with a value leaves the chips and shows as its row (pure rule and render)', () => {
@@ -236,6 +253,7 @@ test('subtask date: follows the task above by default; 따로 정하기 / 위를
   const ownHtml = detail(store, own.id);
   assert.ok(ownHtml.includes('data-v4-sub-date="own"') && ownHtml.includes('따로 정한 날짜') && ownHtml.includes('12월 3일 14:00'));
   assert.ok(ownHtml.includes('data-v4-detail-row="notify"'));
+  assert.doesNotMatch(ownHtml, /저녁 알림|저녁 요약/);
   await withSnacks(async snacks => {
     const render = stateful(TaskDetail, { store, id: own.id, today: TODAY, backLabel: '보고서 초안' } as const);
     const tree = render();
@@ -259,14 +277,14 @@ test('subtask date: follows the task above by default; 따로 정하기 / 위를
     assert.equal(snacks.at(-1)?.text, '날짜를 따로 정했어요');
   });
 
-  // The end group of a subtask: 다른 할 일 아래로 (the menu's pick sheet) · 따로 떼어 내기 · 지우기, no 복사.
+  // Other actions with no subtask command carry their own disabled explanation.
   {
     const render = stateful(TaskDetail, { store, id: follow.id, today: TODAY, backLabel: '보고서 초안' } as const);
     const end = find(render(), el => el.props?.['data-v4-detail-end'] === '')[0];
     const buttons = find(end, el => el.type === 'button');
-    assert.deepEqual(buttons.map(b => b.props.children), ['다른 할 일 아래로', '따로 떼어 내기', '지우기']);
+    assert.deepEqual(buttons.filter(b => typeof b.props.children === 'string').map(b => b.props.children), ['다른 할 일 아래로', '복사', '따로 떼어 내기', '지우기']);
     await withSnacks(async snacks => {
-      (buttons[1].props.onClick as () => void)();
+      (buttons.find(b => b.props['data-v4-detail-detach'] === '')!.props.onClick as () => void)();
       await new Promise(r => setTimeout(r, 0));
       const op = committed.find(o => o.kind === 'task.set' && o.id === follow.id && o.group === 'parent');
       assert.ok(op && op.kind === 'task.set' && op.group === 'parent' && op.value.parent_id === null, '따로 떼어 내기 detaches it');

@@ -17,7 +17,8 @@
 .pick { white-space: nowrap; }
 /* PC 240px popover: the 날짜 고르기 chip is an icon, rows a bit tighter. */
 .pop .pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
-.pop .rs { display: none; }
+.pop button:not(:disabled) .rs, .pop a .rs { display: none; }
+.pop button:disabled .rs { white-space: normal; }
 /* D1 (today2-v2.html s4sheet): full-width 52px '자세히 보기' row below tiles in the ongoing sheet. */
 .detailWrap { padding: 0 16px 12px; }
 .detailBig.detailBig {

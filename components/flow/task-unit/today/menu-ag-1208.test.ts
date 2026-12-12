@@ -62,8 +62,9 @@ test('G⑥ 폴더 줄 ⋯: 하위 할 일 추가 바로 아래 아래에 할 일
 
 test('하위 할 일 추가: only on a top-level task; a 하위 할 일 keeps 아래에 할 일 추가 (메뉴 2차: 아래로 · 떼어 내기 are in its 자세히)', () => {
   const sub = menu(task('s', { parent_id: 'p', do_unit: 'none', do_date: null }));
-  assert.doesNotMatch(sub, /data-v4-menu-group="(lead|link)"/);
+  assert.doesNotMatch(sub, /data-v4-menu-group="link"/);
+  assert.match(sub, /<button[^>]*disabled=""[^>]*data-v4-menu-row="child"/);
   const seen = order(sub);
-  assert.deepEqual(seen.slice(seen.indexOf('#change') + 1, seen.indexOf('#danger')), ['below']);
+  assert.deepEqual(seen.slice(seen.indexOf('#change') + 1, seen.indexOf('#danger')), ['folder-pick', 'below']);
   assert.equal(rowText(sub, 'below'), '|아래에 할 일 추가|같은 단계에 새 줄이 생겨요|');
 });

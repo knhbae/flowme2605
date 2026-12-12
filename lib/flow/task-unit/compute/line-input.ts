@@ -140,12 +140,13 @@ export type DateChoice = { key: 'today' | 'tomorrow' | 'next-week' | 'same' | 't
  * 위 할 일과 같이 takes that date away. 시간 (11/24 19:5x, approved) opens the time and 알림 below the board; G3 (12/8 d5
  * "시간해제가 안되었음"): a sub-task's panel has it too, so its time is set and taken away where a task's is.
  */
-export function dateChoices(today: string, sub: boolean): DateChoice[] {
+export function dateChoices(today: string, sub: boolean, canSetDue = true): DateChoice[] {
   const tomorrow: DateChoice = { key: 'tomorrow', label: '내일', when: { do_unit: 'day', do_date: addDays(today, 1) } };
   const nextWeek: DateChoice = { key: 'next-week', label: '다음 주', when: { do_unit: 'week', do_date: addDays(startOfWeek(today), 7) } };
-  if (sub) return [{ key: 'same', label: '위 할 일과 같이' }, tomorrow, nextWeek, { key: 'time', label: '시간' }, { key: 'pick', label: '날짜 정하기' }];
-  return [{ key: 'today', label: '오늘', when: { do_unit: 'day', do_date: today } }, tomorrow, nextWeek, { key: 'time', label: '시간' },
-    { key: 'pick', label: '날짜·마감 정하기' }];
+  const choices: DateChoice[] = [{ key: 'today', label: '오늘', when: { do_unit: 'day', do_date: today } }, tomorrow, nextWeek,
+    { key: 'time', label: '시간' }, { key: 'pick', label: canSetDue ? '날짜·마감 정하기' : '날짜 정하기' }];
+  if (sub) choices.unshift({ key: 'same', label: '위 할 일과 같이' });
+  return choices;
 }
 /**
  * Whether a date choice is the line's date now. It is the line's own date, so on another day's line (11/26) no 오늘 is
