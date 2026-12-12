@@ -20,6 +20,7 @@ import { placeFollowDates, type FollowDateMode } from './follow-dates';
 import { flowTaskUnit, offsetDate, stepDue, stepPlacement, stepStart, projectFlowSteps, weekSpan } from './projection';
 import { placeDay } from './read/preview';
 import type { ReadDay } from './read/types';
+import { isV14Draft } from './types';
 import type { FlowDraft, FlowDraftV14, FlowFixedDate, FlowFixedWhen, FlowStep, FlowStepV14, FlowWhen, TakeChoiceV14 } from './types';
 
 // Here, not in flow/types: flow/types is on the first load (server/flow-wire) and only this lazy code reads it (G-02).
@@ -153,7 +154,7 @@ function yearDay(year: number, month: number, day: number): string | null {
 }
 
 export type PlaceDraftV14Options = {
-  /** Fill undated steps with D1 (placeFollowDates). Defaults to true for Flows without named milestones (anchor !== 'last') and FIRST_CUT_QA otherwise. */
+  /** Fill undated steps with D1 (placeFollowDates). The classic page follows start-based plans. The QA sheet also accepts v1.4 plans. */
   followDates?: boolean;
   /** Optional placement mode ('start' for D1, 'reference' for I2). */
   mode?: FollowDateMode;
@@ -171,7 +172,9 @@ export function placeDraftV14(
   if (!isTuDate(today)) throw new RangeError('today');
   draft = earlyDraft(draft, choice.early);
   const hasNamedAnchors = !!draft.anchors?.length;
-  const useFollow = options.followDates ?? (hasNamedAnchors ? FIRST_CUT_QA : draft.anchor !== 'last');
+  // PublicFlowPage routes every v1.4 shape to the QA follow sheet, including section-only
+  // drafts with anchor 'last'. The server receives the chosen day, not a UI flag.
+  const useFollow = options.followDates ?? (!hasNamedAnchors && draft.anchor !== 'last' || FIRST_CUT_QA && isV14Draft(draft));
   if (placesAsProjection(draft)) {
     return projectFlowSteps(draft as FlowDraft, choice.anchor, today, { ...options, followDates: useFollow })
       .map(row => projected(row, choice.anchor));
@@ -241,7 +244,7 @@ export function placeDraftV14(
   });
 
   if (useFollow) {
-    const followDate = hasNamedAnchors ? (dates[first] ?? choice.anchor) : choice.anchor;
+    const followDate = dates[first];
     if (followDate !== null) {
       const filled = placeFollowDates(draft.steps, {
         date: followDate,

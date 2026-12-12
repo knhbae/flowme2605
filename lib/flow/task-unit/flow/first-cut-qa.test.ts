@@ -66,3 +66,28 @@ test('a plain list follows the picked day in both the calendar and the imported 
   const named = { ...flow, anchors: [{ key: 'm1', label: '기준 날' }] };
   assert.equal(withFollowStart(named), named);
 });
+
+test('a follow sheet on a sectioned Flow without a named milestone agrees with the receiving server', async () => {
+  process.env.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA = 'on';
+  const { buildPublicV14Calendar, buildPublicV14View } = await import('./public-v14');
+  const { planFlow } = await import('../server/flow-plan');
+  const { blankRows } = await import('../server/flow-state');
+  const today = '2026-12-12', start = '2026-12-30';
+  const flow: import('./types').FlowPublicV14 = {
+    flowId: 'flow-test', versionId: 'version-test', number: 1, publishedAt: '2026-12-12T00:00:00Z',
+    title: '여행', summary: '', authorLabel: '', anchor: 'last', source: { kind: 'mine', label: '', url: '' },
+    sections: [{ key: 'sec', label: '준비', anchorKey: null }],
+    steps: ['환전', '짐 싸기'].map((title, i) => ({ id: 'step-' + i, title, sectionKey: 'sec', description: '', completion: '',
+      sourceUrl: '', caution: '', when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null })),
+  };
+  const view = buildPublicV14View(flow, { default: start }, today, undefined, { followDates: true });
+  const dates = view.groups.flatMap(g => g.steps.map(s => s.date));
+  assert.deepEqual(dates, [start, '2026-12-31']);
+  const cal = buildPublicV14Calendar(flow, { default: start }, today, { followDates: true });
+  assert.equal(cal.eventCount, 2);
+  const plan = planFlow({ ...blankRows(), dayMemos: [], state: 'moved', epoch: 1, cursor: 0, repeatableFlows: [] }, {
+    kind: 'import.create', epoch: 1, requestId: 'take', flowId: flow.flowId, versionId: flow.versionId, today, folderName: flow.title,
+    choice: view.choice,
+  }, flow as import('./types').FlowPublic, Date.parse(flow.publishedAt));
+  assert.deepEqual(plan.rows.tasks.map(t => t.do_date), dates);
+});
