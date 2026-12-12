@@ -37,10 +37,10 @@ test('자세히 · 이어진 일 (시안 ⑧): ← 앞 일 다음 · → 뒤 일
   const rows = [prev, self, next, same];
   const html = section(makeStore(rows), self, rows);
   assert.match(html, /data-v4-detail-group="after">이어진 일</);
-  assert.match(html, /← 서류 출력 다음</);
+  assert.match(html, /이전: 서류 출력</);
   assert.match(html, /data-v4-after-cut="">끊기</);
-  assert.match(html, /→ 제출하기 · 12\/8</);
-  assert.match(html, /→ 복사 · 15:00</, 'the same day: the time only');
+  assert.match(html, /다음: 제출하기 · 12\/8</);
+  assert.match(html, /다음: 복사 · 15:00</, 'the same day: the time only');
   assert.match(html, /data-v4-after-cut-next="n">끊기</, 'a follower row has 끊기 too');
   assert.match(html, /data-v4-after-cut-next="m">끊기</);
   // 다음 묶음 통합 (12/8): the same name as the ⋯ menu row (A①), '끝난 뒤 할 일 잇기'.
@@ -49,7 +49,7 @@ test('자세히 · 이어진 일 (시안 ⑧): ← 앞 일 다음 · → 뒤 일
   assert.doesNotMatch(html, /앞 할 일 고르기/, 'it already has one');
   assert.doesNotMatch(html, /에서<|이어짐/, 'the earlier words are gone');
   const gone = section(makeStore([self]), self, [self]);
-  assert.match(gone, /← 지워진 할 일에서/);
+  assert.match(gone, /지워진 할 일에서/);
   assert.match(gone, /끊기/);
   // An open task offers '→ 끝난 뒤 할 일 잇기' as well (시안 ⑧ "열린 일에도"), before 앞 할 일 고르기.
   const open = task('o', { title: '서명 받기' });
@@ -57,7 +57,7 @@ test('자세히 · 이어진 일 (시안 ⑧): ← 앞 일 다음 · → 뒤 일
   assert.ok(opened.indexOf('data-v4-after-write-next') >= 0 && opened.indexOf('data-v4-after-write-next') < opened.indexOf('data-v4-after-pick'));
   // Read only or switch off: rows stay, nothing to change.
   const ro = section(makeStore(rows), self, rows, { readOnly: true });
-  assert.match(ro, /← 서류 출력 다음/);
+  assert.match(ro, /이전: 서류 출력/);
   assert.doesNotMatch(ro, /끊기|끝난 뒤 할 일 잇기/);
   assert.doesNotMatch(section(makeStore(rows), self, rows, { writeAfter: false }), /끊기|끝난 뒤 할 일 잇기/);
 });

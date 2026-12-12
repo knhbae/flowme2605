@@ -27,6 +27,8 @@
 .tuFlowTiming,.tuTakePanel small { color: var(--muted); }
 .tuFlowTiming small { margin-inline-start: 8px; }
 .tuTakePanel { grid-area: take; background: white; border: 1px solid var(--edge); border-radius: 12px; padding: 16px; align-self: start; scroll-margin-top: 12px; }
+.tuTakePanel h2 { font-size: 1.125rem; font-weight: 700; }
+.tuTakePanel label > input[type=date] { min-height: 44px; margin-inline-start: auto; }
 .tuTakePanel fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .tuTakePanel label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; min-height: 38px; }
 .tuTakePanel input[type=date],.tuTakePanel input:not([type]),.tuTakePanel select,.tuTakePanel textarea { color: var(--ink); background: white; border: 1px solid #8c9c92; border-radius: 6px; padding: 7px; font: inherit; max-width: 100%; }

@@ -488,7 +488,7 @@
 }
 
 .baseBtn {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0;
   border: 1px solid var(--v4-line, #dfdfe3);
   border-radius: 8px;

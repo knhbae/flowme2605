@@ -1,6 +1,6 @@
 /* today-v4 캘린더 tab (calendar-v1, 11/22). Colours come from the preview tokens on TuTodayV4.module.css .root. */
 .wrap { min-width: 0; flex: 1; display: flex; flex-direction: column; overflow: auto; background: var(--v4-bg); color: var(--v4-ink); }
-.ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; padding: 0 12px 0 16px; flex: none; }
+.ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px 0 16px; flex: none; }
 .seg { display: inline-flex; border-radius: 12px; background: var(--v4-field); padding: 2px; flex: none; }
 .ctl .seg button { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 12px; background: transparent; background-clip: padding-box; font: inherit; font-size: .8125rem;
   font-weight: 600; color: var(--v4-ink2); }
@@ -55,7 +55,7 @@
 .marks { display: flex; gap: 3px; height: 6px; margin-top: 3px; align-items: center; flex: none; }
 .holidayHead { color: var(--v4-red); }
 .holidayChip { display: inline-flex; align-items: center; height: 1.5rem; padding: 0 8px; border-radius: 999px; background: var(--v4-redbg); color: var(--v4-red); font-size: .75rem; font-weight: 700; white-space: nowrap; }
-.holidayFoot { margin: 4px 16px 6px; font-size: .6875rem; line-height: 1rem; color: var(--v4-ink3); }
+.holidayFoot { margin: 4px 16px 6px; font-size: .75rem; line-height: 1rem; color: var(--v4-ink3); }
 .cells .corner { position: absolute; top: 3px; right: 5px; }
 .unfold { align-self: flex-end; margin: 0 12px 4px; min-height: 44px; padding: 0 8px; border: 0; background: none; font: inherit; font-size: .8125rem; color: var(--v4-ink3); }
 

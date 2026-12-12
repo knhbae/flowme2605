@@ -158,7 +158,9 @@ for (const phone of [true, false]) {
     assert.ok(today, 'today block rendered');
     assert.equal(today.options.v4?.head, null, 'today has no head');
     assert.equal(today.options.v4?.hideHead, true);
-    assert.ok(!html.includes('오늘 할 일'), 'no 오늘 할 일 head');
+    const write = phone ? buttonWith(html, 'data-v4-today-spacer=""') : '';
+    if (phone) assert.match(write, /\+ 오늘 할 일 쓰기/);
+    assert.ok(!html.replace(write, '').includes('오늘 할 일'), 'no 오늘 할 일 head outside the write target');
     assert.equal(today.options.v4?.flatFolders, false, 'today keeps its folder heads');
 
     // Level 1: 하는 중 N (no ◐) and 다가오는 일, both headings; 하는 중 sits in today's block before 다가오는 일.

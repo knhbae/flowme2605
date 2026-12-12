@@ -755,7 +755,7 @@ test('v5 r2 + T3 blocks: folder bar · title · folder (>=45m) · time · hover 
   const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
   assert.ok(css.includes('padding: 2px 6px 2px 7px;'), '3px bar + 7px: the title 10px in');
   assert.ok(css.includes('.blockDone .blockTitleText {\n  text-decoration: line-through;') || css.includes('.blockDone .blockTitleText {\r\n  text-decoration: line-through;'));
-  assert.ok(/\.nowl \{[^}]*height:\s*1\.5px;[^}]*box-shadow:\s*0 0 0 1px var\(--v4-bg, #fff\);[^}]*pointer-events:\s*none;[^}]*z-index:\s*3;/.test(css), 'r2: the now line sits above blocks (z-index 3), 1.5px with bg outline');
+  assert.ok(/\.nowl \{[^}]*height:\s*1\.5px;[^}]*background:\s*color-mix\(in srgb, var\(--tg-now\) 55%, transparent\);[^}]*pointer-events:\s*none;[^}]*z-index:\s*3;/.test(css), 'r2: the now line sits above blocks (z-index 3), 1.5px translucent over text');
 });
 
 test('v5 r2: a circle at the block’s right on mouse hover finishes it (일 · 3일), none in 주; block menu has 끝냄 · 시간 해제 · 원래 줄로 가기 and no 지우기', async () => {

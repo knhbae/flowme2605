@@ -44,7 +44,7 @@ export function SearchSheet({store,go,close}:SheetProps & Navigate) {
     [tasks,folders,repeats,occurrences,dayMemos,notes,query,memoIndex]);
   function choose(target:DailyTarget){close();go(target);}
   return <DailyDialog title="찾기" close={close}>
-    <input data-daily-initial="" type="search" aria-label="찾을 말" placeholder="할 일, 폴더, 메모·하루 메모·기록 찾기" value={query}
+    <input data-daily-initial="" type="search" aria-label="찾을 말" placeholder="할 일, 폴더, 메모, 기록 찾기" value={query}
       onChange={event=>{setQuery(event.target.value);setVisible(40);}} onKeyDown={event=>{
         if(event.key==='Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode!==229 && hits[0]){event.preventDefault();choose(hits[0].target);}
       }}/>

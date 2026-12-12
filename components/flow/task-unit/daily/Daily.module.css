@@ -11,7 +11,10 @@
 .row {display:flex;align-items:center;flex-wrap:wrap;gap:4px;}
 .row>div:first-child {flex:1 1 115px;min-width:0;}
 .row small,.hit small {display:block;color:var(--flowme-text-secondary,#556156);font-size:.75rem;white-space:pre-wrap;}
+.dialog input[type=search] + [role=status] {margin:12px 0 4px;color:var(--v4-ink2,var(--flowme-text-secondary));font-size:.875rem;}
 .hit {display:block;width:100%;text-align:start;}
+.dialog .hit {padding-block:10px;}
+.hit small {margin-top:3px;}
 .group h3 {font-weight:600;padding:5px 0;}
 /* 자세히·옮기기 v1 (10): 설정 › 복구, one place with three sections (휴지통 · 저장 안 된 글 · 가져오기 취소한 Flow). */
 .place {padding-block:8px 12px;border-bottom:1px solid var(--flowme-border,#dce1d9);}

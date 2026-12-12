@@ -707,7 +707,7 @@ test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs f
   const pcCss = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
   const v4Css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
   assert.ok(v4Css.includes('--v4-now: #c0261a;') && v4Css.includes('--v4-now: #e06c65;'), 'light & dark desaturated red now-line tokens');
-  assert.ok(mobCss.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'));
+  assert.ok(mobCss.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: color-mix(in srgb, var(--tt-now) 55%, transparent); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'));
   assert.ok(mobCss.includes('.now::before { content: ""; position: absolute; left: -3.5px; top: 50%; transform: translateY(-50%); width: 7px; height: 7px; border-radius: 50%; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); }'));
   assert.ok(mobCss.includes('@container (max-width: 159px)') && mobCss.includes('@container (max-width: 109px)'));
   assert.ok(pcCss.includes('@container (max-width: 159px)') && pcCss.includes('@container (max-width: 109px)'));

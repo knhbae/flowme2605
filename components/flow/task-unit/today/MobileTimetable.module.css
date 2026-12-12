@@ -35,7 +35,7 @@
 .slot[data-v4-tt-drop]::after { content: attr(data-v4-tt-drop); position: absolute; inset-inline-start: 10px; top: 50%; transform: translateY(-50%);
   font-size: .8125rem; font-weight: 700; color: var(--v4-flow-ink); white-space: nowrap; pointer-events: none; }
 /* r2: continuous 1.5px now line above blocks (z-index 4, below lifted 6 & sheet 31), bg 1px outline, dot centered on grid left edge. */
-.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }
+.now { position: absolute; left: 0; right: 0; height: 1.5px; background: color-mix(in srgb, var(--tt-now) 55%, transparent); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }
 .now::before { content: ""; position: absolute; left: -3.5px; top: 50%; transform: translateY(-50%); width: 7px; height: 7px; border-radius: 50%; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); }
 
 /* v5 r2 (mockup .tb): folder colour bar · title · folder/time, 10px in from the left, no circle. */

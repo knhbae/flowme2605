@@ -30,7 +30,8 @@
 .sheet p { overflow-wrap: anywhere; white-space: pre-wrap; }
 .sheet button, .toast button { min-height: 44px; padding: 8px 8px; border-radius: 8px; color: var(--flowme-action); }
 .sheet > button { display: block; width: 100%; text-align: start; }
-.sheet button:hover, .sheet button:focus-visible { background: var(--flowme-soft); }
+.sheet button:enabled:hover, .sheet button:focus-visible { background: var(--flowme-soft); }
+.sheet[aria-label="설정"] > button:disabled { color: var(--v4-ink3, var(--flowme-text-tertiary)); cursor: default; }
 .sheet textarea { width: 100%; border: 1px solid var(--flowme-border); }
 .choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(120px, 100%), 1fr)); gap: 8px; }
 .choices > div { padding: 8px; border: 1px solid var(--flowme-border); border-radius: 8px; }

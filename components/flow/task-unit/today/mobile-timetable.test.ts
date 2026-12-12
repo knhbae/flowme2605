@@ -85,7 +85,7 @@ test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title
   assert.ok(html.includes('aria-label="14:00 빈칸"'));
   assert.ok(html.includes('data-v4-tt-now=""'), 'now line on today');
   const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
-  assert.ok(css.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'), 'r2: the now line sits above blocks (z-index 4, below lifted 6), 1.5px with bg outline');
+  assert.ok(css.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: color-mix(in srgb, var(--tt-now) 55%, transparent); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'), 'r2: the now line sits above blocks (z-index 4, below lifted 6), 1.5px translucent over text');
   assert.ok(css.includes('padding: 4px 8px 4px 10px') && css.includes('box-shadow: inset 3px 0 0 var(--fc)'), '10px in from the left, the folder bar');
   assert.ok(!render(sampleTasks(), [], { day: NEXT }).includes('data-v4-tt-now'), 'no now line on another day');
 });

@@ -48,3 +48,11 @@ test('오늘 목록에서 메뉴와 쓰기 줄을 맞추고 연결된 일은 제
   assert.match(rule(link, '.tails .tail'), /white-space: nowrap/);
   assert.match(rule(link, '.tailTitle'), /text-overflow: ellipsis/);
 });
+
+test('시간 표시와 검색 결과 간격, 설정과 상세의 누르는 영역', () => {
+  assert.match(rule(css('../line/TuLine.module.css'), '.tag:has(> [data-row-when])'), /align-self: start; min-height: max\(44px/);
+  assert.match(css('../daily/Daily.module.css'), /input\[type=search\] \+ \[role=status\] \{margin:12px/);
+  assert.match(rule(css('../reward/Reward.module.css'), '.baseBtn'), /min-height: 44px/);
+  assert.match(rule(css('after/After.module.css'), '.cut'), /min-width: 44px; min-height: 44px/);
+  assert.match(rule(css('TuTodayV4.module.css'), '.dtitleInput:not(:focus)'), /text-overflow: ellipsis/);
+});

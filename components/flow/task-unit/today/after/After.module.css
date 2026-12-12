@@ -32,7 +32,7 @@
 .open:disabled { cursor: default; }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .gone { color: var(--v4-ink3, #8a8a95); }
-.cut { flex: none; min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--v4-bg, #fff); color: var(--v4-ink2, #55555e);
+.cut { flex: none; min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--v4-bg, #fff); color: var(--v4-ink2, #55555e);
   font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .cut:disabled { opacity: .45; cursor: default; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 4px; }

@@ -3,8 +3,8 @@
 // 다음 할 일 v1 (12/5, mockup next-task-link-v1 ⑧): the same words as the list tails, [끊기] on every row, and
 // '→ 끝난 뒤 할 일 잇기' (다음 묶음 A①: the ⋯ menu's name; was '다음 할 일 넣기') for an open task as well as a done one:
 //   이어진 일
-//   ← 서류 출력 다음                    [끊기]
-//   → 제출하기 · 12/8                   [끊기]
+//   ← 이전: 서류 출력                    [끊기]
+//   → 다음: 제출하기 · 12/8                   [끊기]
 //   [→ 끝난 뒤 할 일 잇기] [앞 할 일 고르기]
 // `after` is stored on this task; the followers are found from the others (followersOf). Lazy: TaskDetail's chunk.
 import { useMemo, useRef, useState, type ReactNode } from 'react';
@@ -74,7 +74,7 @@ export function AfterSection({ store, task, tasks, today, readOnly, open, onOpen
       <button type="button" className={a.open} disabled={!prevLive || !onOpenTask} data-v4-after-prev={prevLive ? afterId : 'gone'}
         onClick={() => { if (prevLive) onOpenTask?.(afterId); }}>
         <AfterIcon back />
-        <span className={a.name + (prevLive ? '' : ' ' + a.gone)}>← {prevLive ? titleOf(prev!) + ' 다음' : '지워진 할 일에서'}</span>
+        <span className={a.name + (prevLive ? '' : ' ' + a.gone)}>{prevLive ? '이전: ' + titleOf(prev!) : '지워진 할 일에서'}</span>
       </button>
       {canWrite && <button type="button" className={a.cut} disabled={busy} data-v4-after-cut="" onClick={() => void write(null)}>끊기</button>}
     </div>);
@@ -84,7 +84,7 @@ export function AfterSection({ store, task, tasks, today, readOnly, open, onOpen
       <div key={'next-' + f.id} className={v4.drow + ' ' + a.line} data-v4-detail-row="after-next">
         <button type="button" className={a.open} disabled={!onOpenTask} data-v4-after-next={f.id} onClick={() => onOpenTask?.(f.id)}>
           <AfterIcon />
-          <span className={a.name}>→ {titleOf(f)}{when ? ' · ' + when : ''}</span>
+          <span className={a.name}>다음: {titleOf(f)}{when ? ' · ' + when : ''}</span>
         </button>
         {canWrite && !f.deleted_at && <button type="button" className={a.cut} disabled={busy} data-v4-after-cut-next={f.id}
           onClick={() => void write(null, f)}>끊기</button>}

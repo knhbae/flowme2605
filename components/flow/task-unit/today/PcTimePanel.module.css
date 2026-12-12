@@ -760,14 +760,13 @@
   font-weight: 600;
 }
 
-/* r2: continuous 1.5px now line above blocks (z-index 3, below resizing/ghost 4 & popovers 6), bg 1px outline, dot centered on grid vertical line. */
+/* Keep the dot solid and let block text show through the current-time line. */
 .nowl {
   position: absolute;
   left: 0;
   right: 0;
   height: 1.5px;
-  background: var(--tg-now);
-  box-shadow: 0 0 0 1px var(--v4-bg, #fff);
+  background: color-mix(in srgb, var(--tg-now) 55%, transparent);
   transform: translateY(-0.75px);
   pointer-events: none;
   z-index: 3;
