@@ -39,16 +39,19 @@ async function fixture(work: (s: TuActiveStore, backend: TuMemoryBackend) => Pro
 test('duplicating a task keeps place, cost, supplies, duration, goal and links on parent and child, while dropping task-only relation keys', async () => {
   await fixture(async (s, backend) => {
     const folder = newFolderId();
+    const sourceFolder = newFolderId();
     const otherId = newTaskId();
     const baseId = newTaskId();
     const taskId = newTaskId();
     const childId = newTaskId();
 
     await s.putFolder(folder, '업무', 'A');
+    await s.putFolder(sourceFolder, '기존', 'B');
     await s.putTask(otherId, { title: '앞 할 일', do_unit: 'day', do_date: today, sort_key: 'A' });
     await s.putTask(baseId, { title: '기준 날', do_unit: 'day', do_date: '2026-12-20', sort_key: 'B' });
     await s.putTask(taskId, {
       title: '클라이언트 미팅',
+      folder_id: sourceFolder,
       memo: '발표 자료 확인',
       do_unit: 'day',
       do_date: today,
@@ -74,6 +77,9 @@ test('duplicating a task keeps place, cost, supplies, duration, goal and links o
       links: [{ url: 'https://example.invalid/doc', label: '안건' }],
       after: otherId,
       base: { id: baseId, gap: { months: 0, days: -10 } },
+      due_base: { id: baseId, gap: { months: 0, days: -5 } },
+      section: taskId,
+      checks: ['no-base' as const],
       milestone: true as const,
     };
     const childOwn = {
@@ -90,6 +96,7 @@ test('duplicating a task keeps place, cost, supplies, duration, goal and links o
     assert.equal(s.getHeld().length, 0);
 
     const ops = transferTasks(s, [taskId], { folderId: folder, when: { do_unit: 'day', do_date: tomorrow } }, 'copy', today);
+    for (const source of [sourceFolder, taskId, childId, otherId, baseId]) assert.ok(!JSON.stringify(ops).includes(source));
     await s.commitOps(ops);
     await s.flush();
     assert.equal(s.getHeld().length, 0);
@@ -99,6 +106,9 @@ test('duplicating a task keeps place, cost, supplies, duration, goal and links o
     const copiedChild = live.find(t => t.parent_id === copied.id)!;
     assert.ok(copied, 'copied root exists');
     assert.ok(copiedChild, 'copied child exists');
+    assert.equal(copied.folder_id, folder);
+    assert.equal(copiedChild.folder_id, null);
+    assert.equal(copiedChild.parent_id, copied.id);
 
     assert.deepEqual(copied.own_values, {
       place: '강남역 회의실',
