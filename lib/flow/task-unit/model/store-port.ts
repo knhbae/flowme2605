@@ -54,6 +54,8 @@ export type TuUnsubscribe = () => void;
  */
 export interface TuStore {
   readonly owner: string;
+  /** End pending command watches when this account's store closes. */
+  readonly closeSignal?: AbortSignal;
   readonly deviceId: string;
   readonly readOnly: boolean;
   readonly durable?: boolean;
@@ -122,7 +124,8 @@ export interface TuStore {
   retryHeld(cmdId: string): Promise<void>;
   getSavedNote(target:'task'|'repeat',id:string,day:string):{expected:string|null;text:string};
   resolveHeldNote(cmdId:string,edit:{expected:string|null;text:string;confirmed?:boolean}):Promise<void>;
-  discardHeld(cmdId: string, copiedText?:string): Promise<void>;
+  /** Automatic rollback may discard only its own command and any edits the date rule added to it. */
+  discardHeld(cmdId: string, copiedText?:string, watchedOps?:ReadonlySet<string>): Promise<void>;
   retrySync(): Promise<void>;
   subscribeTask(id: string, notify: () => void): TuUnsubscribe;
   subscribe(notify: () => void): TuUnsubscribe;

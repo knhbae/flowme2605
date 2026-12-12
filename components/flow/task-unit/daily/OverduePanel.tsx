@@ -91,7 +91,6 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
         const opIds=ops.map(op=>op.opId),entityIds=[...new Set(ops.map(op=>op.id))];
         const watch=startSendWatch(store,entityIds,ops[0].opId);
         await store.commitOps(checkCommand(ops));
-        if(store.getStatus?.().stopped==='invalid' && typeof store.retrySync==='function')void store.retrySync().catch(()=>{});
         void watchOverdueRejection(store,opIds,entityIds).then(outcome=>{
           if(outcome!=='rejected')return;
           if(preview){if(mounted.current)setNotice('');snack({text:OVERDUE_SAVE_FAILED});}

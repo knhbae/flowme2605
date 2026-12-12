@@ -210,11 +210,11 @@ export const OVERDUE_SAVE_FAILED = '저장하지 못했어요. 다시 시도해 
  * so the row returns to the server's date with no stale error. Offline / 503 waits stay queued.
  */
 export function watchOverdueRejection(
-  store: Partial<Pick<TuStore, 'readOnly' | 'getHeld' | 'discardHeld' | 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'subscribe'>>,
+  store: Partial<Pick<TuStore, 'readOnly' | 'getHeld' | 'discardHeld' | 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'subscribe' | 'closeSignal'>>,
   opIds: readonly string[],
   entityIds: readonly string[],
 ): Promise<'settled' | 'rejected'> {
-  if (!opIds.length || store.readOnly || typeof store.discardHeld !== 'function' || typeof store.subscribeStatus !== 'function') {
+  if (!opIds.length || store.readOnly || store.closeSignal?.aborted || typeof store.discardHeld !== 'function' || typeof store.subscribeStatus !== 'function') {
     return Promise.resolve('settled');
   }
   const opIdSet = new Set(opIds);
@@ -223,7 +223,8 @@ export function watchOverdueRejection(
   );
   const discardMatches = async () => {
     for (const cmd of matchingHeld()) {
-      try { await store.discardHeld!(cmd.cmdId); } catch { /* already discarded */ }
+      // Recheck the full card against these IDs in the discard transaction, including any linked dates.
+      try { await store.discardHeld!(cmd.cmdId, undefined, opIdSet); } catch { /* A failed write leaves the card recoverable. */ }
     }
   };
   const check = (): 'settled' | 'rejected' | null => {
@@ -248,15 +249,21 @@ export function watchOverdueRejection(
       done = true;
       offStatus?.();
       offStore?.();
+      store.closeSignal?.removeEventListener('abort', onClose);
       if (outcome === 'rejected') void discardMatches().then(() => resolve('rejected'));
       else resolve('settled');
     };
+    const onClose = () => finish('settled');
     const onUpdate = () => {
+      if (done) return;
       const next = check();
       if (next) finish(next);
     };
+    // The last row moving can unmount the panel before the answer. The store owns the watch until
+    // settlement or close. Row callbacks run before refreshStatus publishes the new getHeld() list.
+    store.closeSignal?.addEventListener('abort', onClose, { once: true });
     offStatus = store.subscribeStatus!(onUpdate);
-    offStore = store.subscribe?.(onUpdate);
+    offStore = store.subscribe?.(() => queueMicrotask(onUpdate));
     onUpdate();
   });
 }
