@@ -470,7 +470,7 @@ test('머리 3단계 v2 r1 FIX (Codex 7): 폰 기간 줄을 펼쳐도 할 일이
   // that write row alone.
   const tasks = [mkTask('t1', '주간 회의')];
   const quiet = renderDays(tasks, true, { ongoing: null }).html;
-  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span data-v4-fold-only="">이번 주 안에<\/span>/);
+  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span data-v4-fold-only="">이번 주 안에 · <span>0<\/span><\/span>/);
   assert.ok(!quiet.includes('이번 주 안에 · 다음 주 안에'));
   const opened = renderDays(tasks, true, { ongoing: null, initialFoldOpen: true }).html;
   assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"'), '이번 주 안에 write row');
@@ -494,6 +494,18 @@ test('빈 PC 목록은 오늘 쓰기 한 줄로 시작한다', () => {
   assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"') && !opened.includes('data-v4-empty-periods'), 'opened, the row writes into the week');
   const one = renderDays([mkTask('t1', '주간 회의')], false, { ongoing: null }).html;
   assert.ok(!one.includes('data-v4-week-write=') && one.includes('data-v4-empty-periods'));
+});
+
+test('오늘 쓰기 중에는 빈 날짜를 숨기고 이번 주의 남은 건수를 0부터 표시한다', () => {
+  for (const phone of [true, false]) {
+    const writing = { ongoing: null, initialInlineWriteKey: 'day/' + TODAY };
+    const empty = renderDays([], phone, writing).html;
+    assert.doesNotMatch(empty, /data-v4-empty=|· 내일/);
+    assert.match(empty, /이번 주 안에 · <span>0<\/span>[^]*다가오는 일[^]*다음 주 안에/);
+    const filled = renderDays([mkTask('t', '은행 들르기', { do_date: TOMORROW }),
+      mkTask('w', '주간 정리', { do_unit: 'week', do_date: '2026-11-30' })], phone, writing).html;
+    assert.match(filled, /이번 주 안에 · <span>1<\/span>[^]*다가오는 일[^]*· 내일[^]*은행 들르기/);
+  }
 });
 
 test('빈 날과 빈 주간 입력은 명시적으로 쓰는 중에만 남긴다', () => {

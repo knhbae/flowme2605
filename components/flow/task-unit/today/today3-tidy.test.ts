@@ -61,15 +61,14 @@ test('① 날짜 머리: "7일 (월)", 다른 달이면 "1월 2일 (토)" (폰·
   }
 });
 
-test('③ 빈 줄 숨김: 빈 날 묶음·빈 달·"위에 N개 ↑" 없음; 기간 할 일 줄은 0을 빼고 뜻을 앞에', () => {
+test('③ 빈 날 묶음과 빈 달은 숨기고 이번 주는 남은 일이 없어도 0을 표시한다', () => {
   const html = days([task('a', '책 B', { do_date: '2026-12-07' }), task('m', '연말 정산', { do_unit: 'month', do_date: '2026-12-01' }),
     task('w', '주간 정리', { do_unit: 'week', do_date: '2026-11-30', status: 'done', done_on: '2026-12-02' })]);
   assert.ok(!html.includes('비어 있음'));
   assert.ok(!/위에 \d+개/.test(html));
   assert.ok(!html.includes('data-v4-bucket="'), 'no empty month rows');
-  assert.match(html, /data-v4-fold-only="">이번 주 안에<\/span>[^]*12월 안에 · <span>1<\/span>/);
+  assert.match(html, /data-v4-fold-only="">이번 주 안에 · <span>0<\/span><\/span>[^]*12월 안에 · <span>1<\/span>/);
   assert.doesNotMatch(html, /끝냄 <span>1/, '이번 주에 끝낸 일을 월 단위로 집계하지 않는다');
-  assert.ok(!html.includes('이번 주 안에 <span>0'));
   assert.equal(FOLD_SUMMARY_HEAD, '기간 할 일');
   assert.deepEqual(foldSummaryParts({ week: 0, month: 1, year: 0, done: 1 }, '12월 안에'), [['12월 안에', 1], ['끝냄', 1]]);
   assert.deepEqual(foldSummaryParts({ week: 0, month: 0, year: 0, done: 0 }, '12월 안에'), [], 'nothing to count: the row is hidden');

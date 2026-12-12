@@ -1063,7 +1063,7 @@ export function V4Days({
     const summary = foldSummaryParts({ week: 0, month, year, done }, monthName);
     const num = (n: number) => <span className={v4.n}>{n}</span>;
     const label = weekly
-      ? <span data-v4-fold-only="">이번 주 안에{count > 0 && <> · {num(count)}</>}</span>
+      ? <span data-v4-fold-only="">이번 주 안에 · {num(count)}</span>
       : summary.length === 1 && !done
         ? <span data-v4-fold-only="">{summary[0][0]} · {num(summary[0][1])}</span>
         : <span data-v4-fold-summary="">{FOLD_SUMMARY_HEAD}{summary.map(([name, n]) => <Fragment key={name}> · {name} {num(n)}</Fragment>)}</span>;
@@ -1164,50 +1164,38 @@ export function V4Days({
   };
   // Only reorder the frozen rows for display. Keep date lookup, week/month membership and write keys unchanged.
   const longPeriods = foldRow('long');
+  const nextWeekWrite = L.emptyWrite && !onlyStart && !hasNextWeekRow ? renderEmptyNextWeek() : null;
+  // Opening today's editor must not introduce empty dates. A chosen date already has its own day block.
+  const dayRows = grouped.filter(r => r.kind === 'empty'
+    ? L.emptyWrite && r.dates.some(date => L.expandedEmpty.has(date))
+    : r.kind !== 'period' && r.kind !== 'bucket' && r.kind !== 'bucket-group');
   const displayRows = [
-    ...grouped.filter(r => r.kind !== 'period' && r.kind !== 'bucket' && r.kind !== 'bucket-group'),
+    ...dayRows,
     ...grouped.filter(r => r.kind === 'period'),
     { kind: 'current-periods' as const },
     ...grouped.filter(r => r.kind === 'bucket' || r.kind === 'bucket-group'),
   ];
-  const hasUpcoming = !!longPeriods || grouped.some(r => (r.kind === 'day' && r.date > L.today) || r.kind === 'period' || r.kind === 'whead'
-    || (r.kind === 'bucket' && (r.monthHasContent || r.days.length > 0 || r.weeks.length > 0))
-    || (r.kind === 'empty' && !onlyStart && L.emptyWrite && (!phone || r.dates.length === 1 || r.dates.includes(lNextWeek))));
+  const hasUpcoming = !!longPeriods || !!nextWeekWrite || displayRows.some(r => (r.kind === 'day' && r.date > L.today)
+    || r.kind === 'period' || r.kind === 'whead' || r.kind === 'empty'
+    || (r.kind === 'bucket' && (r.monthHasContent || r.days.length > 0 || r.weeks.length > 0)));
 
   return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{displayRows.map(row => {
     if (row.kind === 'current-periods') return <Fragment key="current-periods">
-      {L.emptyWrite && !onlyStart && !hasNextWeekRow && renderEmptyNextWeek()}{longPeriods}
+      {nextWeekWrite}{longPeriods}
     </Fragment>;
     if (row.kind === 'empty') {
-      // Empty days and the next-week write slot are available only on an empty list.
-      if (onlyStart || !L.emptyWrite) return null;
-      if (!phone) {
+      if (!phone || row.dates.length === 1) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
         const btn = <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
           data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date} data-v4-nav-target={blockKey('day', date)}
-          className={v4.empRow + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
+          className={(phone ? v4.empRowPhone : v4.empRow) + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
           aria-label={label + ' · 할 일 쓰기'}
           onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
           <b>{label}</b><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
         return btn;
       }
-      if (row.dates.length === 1) {
-        const date = row.dates[0];
-        const label = emptyDayLabel(date, L.today);
-        const btn = <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
-          data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date} data-v4-nav-target={blockKey('day', date)}
-          className={v4.empRowPhone + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
-          aria-label={label + ' · 할 일 쓰기'}
-          onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
-          <b>{label}</b><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
-        return btn;
-      }
-      const isExpanded = row.dates.some(d => L.expandedEmpty.has(d));
       const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
-      if (!isExpanded) {
-        return null;
-      }
       return <div key={row.key} data-v4-row={row.key} data-v4-empty-expanded={rangeKey} className={v4.empRunExpanded}>
         {row.dates.map((date, idx) => {
           const label = emptyDayLabel(date, L.today);

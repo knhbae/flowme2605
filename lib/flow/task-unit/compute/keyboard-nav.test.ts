@@ -427,8 +427,7 @@ test('빈 목록은 오늘 쓰기로 시작하고 기간을 펼치면 주간 키
     assert.ok(html.includes('입력해 이번 주 안에 쓰기'), `이번 주 안에 hint (phone=${phone})`);
     assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-30" data-v4-nav-target="week/2026-11-30"'), `rendered 다음 주 안에 stop (phone=${phone})`);
     assert.ok(html.includes('입력해 다음 주 안에 쓰기'), `다음 주 안에 hint (phone=${phone})`);
-    // 머리 3단계 v2 r1: an empty list keeps its empty day write rows (tomorrow first).
-    assert.ok(html.includes('data-v4-nav-stop="empty-day"') && html.includes('입력해 27일에 쓰기'), `empty day write row (phone=${phone})`);
+    assert.doesNotMatch(html, /data-v4-nav-stop="empty-day"|입력해 27일에 쓰기/, '주간 입력을 펼쳐도 빈 날짜는 추가하지 않는다');
   }
 });
 
@@ -499,7 +498,7 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   assert.match(css, /\[data-tu-line-board\]\[data-board-inline\][\s\S]*?position:\s*absolute/);
 
   // 1. Today spacer inline write (wide & phone): compare layout scrollHeight before vs during vs after
-  const renderList = (phone: boolean, inlineKey: string | null, listTasks = tasks, initialFoldOpen = false) => {
+  const renderList = (phone: boolean, inlineKey: string | null, listTasks = tasks, initialExpandedEmpty?: string[]) => {
     const s = makeStore(listTasks);
     const b = buildTaskBlocks(listTasks, [], TODAY);
     return renderToStaticMarkup(React.createElement(V4Days, {
@@ -507,7 +506,7 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
       blocks: b, render: makeRender(s), repeats: [], occurrences: [],
       paused: new Set<string>(), memoDays: new Set<string>(),
       remainingToday: listTasks.filter(t => t.do_date === TODAY).length,
-      dayOptions: () => ({}), phone, initialInlineWriteKey: inlineKey, initialFoldOpen,
+      dayOptions: () => ({}), phone, initialInlineWriteKey: inlineKey, initialExpandedEmpty,
     }));
   };
 
@@ -536,10 +535,11 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
   // 2. Empty day (11/27) inline write: stays 44px with no .blockWrap+.blockWrap +11px shift while typing; wraps after save.
   // An expanded empty list still has one row per date (wide: one row per
   // empty day, 11/28 an empty 44px row too).
-  const emptyBefore = renderList(false, null, [], true);
-  const emptyDuring = renderList(false, 'day/2026-11-27', []);
+  const expandedDates = ['2026-11-27', '2026-11-28'];
+  const emptyBefore = renderList(false, null, [], expandedDates);
+  const emptyDuring = renderList(false, 'day/2026-11-27', [], expandedDates);
   const savedTasks = [mkTask('t-long', '매우 긴 할 일 제목이라서 저장한 뒤에는 여러 줄로 자연스럽게 줄바꿈되어야 합니다', { do_date: '2026-11-27' })];
-  const emptyDuringAutosave = renderList(false, 'day/2026-11-27', savedTasks);
+  const emptyDuringAutosave = renderList(false, 'day/2026-11-27', savedTasks, expandedDates);
   const emptyAfterSave = renderList(false, null, savedTasks);
 
   // Measure the 11/27 + 11/28 slice: 11/27 idle is <button data-v4-empty="2026-11-27"> (44px, no .blockWrap);
