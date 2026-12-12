@@ -182,7 +182,7 @@ export default function PlanAuthoring({
   // 첫 판 4: a pasted text the reader could not split waits here for [AI로 단계 나누기] or [문단마다 한 단계로].
   const [splitOffer, setSplitOffer] = useState<string | null>(null);
   /** QA mvp-first #8: the preview after a split lists the step titles. */
-  const [v14Listed, setV14Listed] = useState(false);
+  const [splitNotice, setSplitNotice] = useState<string>();
   const splitCall = usePasteSplitCall();
   const [publishBusy, setPublishBusy] = useState(false);
   const screen = stack[stack.length - 1];
@@ -698,9 +698,8 @@ export default function PlanAuthoring({
         <SplitOfferSheet text={splitOffer} call={splitCall} close={() => { setSplitOffer(null); back(); }}
           onPlanText={async (planText, note) => {
             if (!(await takeV14Text(planText))) return false;
-            setV14Listed(true);
+            setSplitNotice(note);
             setSplitOffer(null);
-            setToast({ message: note });
             return true;
           }} />
       </Sheet>
@@ -712,9 +711,9 @@ export default function PlanAuthoring({
             draft={v14Take}
             store={store}
             today={today}
-            listSteps={v14Listed}
-            close={() => { if (v14Listed) setToast(null); setV14Take(null); setV14Listed(false); }}
-            onCreated={(created) => { setV14Take(null); setV14Listed(false); openCreatedFolder(created.folderId); }}
+            splitNotice={splitNotice}
+            close={() => { if (splitNotice) setToast(null); setV14Take(null); setSplitNotice(undefined); }}
+            onCreated={(created) => { setV14Take(null); setSplitNotice(undefined); openCreatedFolder(created.folderId); }}
             say={(message) => setToast({ message })}
           />
         </Suspense>

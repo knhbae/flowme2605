@@ -625,10 +625,12 @@ test('QA mvp-first #8: a split draft lists its step titles in the preview; other
   const { splitPlanText } = req('../../../../lib/flow/task-unit/flow/split-ai') as typeof import('../../../../lib/flow/task-unit/flow/split-ai');
   const draft = pastedV14Read(splitPlanText([['먼저 여권을 확인해요.'], ['그다음에는 환전을 해요.'], ['출발 전날에는 짐을 싸요.'], ['공항에는 두 시간 전에 가요.']])).draft;
   assert.ok(draft && draft.steps.length === 4);
-  const sheet = (listSteps: boolean) => renderToStaticMarkup(React.createElement(FlowSendNewFolder, { draft: draft!, store: syntheticStore(), today: '2026-12-12',
-    close: () => {}, onCreated: () => {}, listSteps }));
-  const listed = sheet(true);
+  const sheet = (splitNotice?: string) => renderToStaticMarkup(React.createElement(FlowSendNewFolder, { draft: draft!, store: syntheticStore(), today: '2026-12-12',
+    close: () => {}, onCreated: () => {}, splitNotice }));
+  const notice = 'AI가 나눈 초안이에요. 확인하고 고쳐 주세요.';
+  const listed = sheet(notice);
+  assert.ok(listed.includes(notice) && listed.indexOf(notice) < listed.indexOf('data-imp14-step-titles'));
   assert.match(listed, /data-imp14-step-titles=""/);
   for (const t of draft!.steps.map(s => s.title)) assert.ok(listed.includes(t), t);
-  assert.doesNotMatch(sheet(false), /data-imp14-step-titles/);
+  assert.doesNotMatch(sheet(), /data-imp14-step-titles|AI가 나눈 초안/);
 });

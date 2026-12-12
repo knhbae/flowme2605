@@ -122,10 +122,11 @@ test('QA mvp-first #7: one line of three sentences or more that reads as one ste
   assert.equal(needsSplit('운동하기. 30분.', '2026-12-12'), false, 'two sentences: as before');
   assert.equal(needsSplit('1. 여권\n2. 환전\n3. 짐', '2026-12-12'), false, 'a list: as before');
   const authoring = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/authoring/PlanAuthoring.tsx'), 'utf8');
-  assert.match(authoring, /setV14Listed\(true\)/, '#8: the preview after a split lists the step titles');
-  assert.match(authoring, /listSteps=\{v14Listed\}/);
+  assert.match(authoring, /setSplitNotice\(note\)/, '#8: a split draft shows its notice and steps in the preview');
+  assert.match(authoring, /splitNotice=\{splitNotice\}/);
+  assert.doesNotMatch(authoring, /setToast\(\{ message: note \}\)/, 'no toast over the last step');
   // #13: the draft notice goes when the preview closes and when the offer opens again.
-  assert.match(authoring, /close=\{\(\) => \{ if \(v14Listed\) setToast\(null\);/);
+  assert.match(authoring, /close=\{\(\) => \{ if \(splitNotice\) setToast\(null\); setV14Take\(null\); setSplitNotice\(undefined\);/);
   assert.match(authoring, /\{ setToast\(null\); setSplitOffer\(text\); return; \}/);
 });
 

@@ -43,6 +43,7 @@ export type FlowImportSheetProps = {
   presentation?: 'modal' | 'inline';
   /** QA mvp-first #8: the steps a split made (AI or 문단마다), listed so they can be checked before they go in. */
   stepTitles?: readonly string[];
+  splitNotice?: string;
 };
 
 type SubSheet = 'none' | 'drop-milestone' | 'split-two' | 'extra-lines';
@@ -55,6 +56,7 @@ export function FlowImportSheet({
   busy = false,
   presentation = 'modal',
   stepTitles,
+  splitNotice,
 }: FlowImportSheetProps) {
   const [subSheet, setSubSheet] = useState<SubSheet>('none');
   const [editingMs, setEditingMs] = useState<string | null>(null);
@@ -213,7 +215,7 @@ export function FlowImportSheet({
   return (
     <ImportSheetShell
       title={`'${model.sourceTitle}' 가져오기`}
-      sub="기준 날 날짜만 정하면 따라오는 할 일은 날짜가 같이 정해져요."
+      sub={splitNotice ?? '기준 날 날짜만 정하면 따라오는 할 일은 날짜가 같이 정해져요.'}
       close={close}
       tall
       presentation={presentation}
