@@ -354,7 +354,7 @@ function placeForward(
       out[i] = { id: steps[i].id, date: null, kind: 'none' };
       continue;
     }
-    let cand = prev === null ? startDate : addDays(prev, 1);
+    let cand: string = prev === null ? startDate : addDays(prev, 1);
     if (minLater[i] !== null && cand > minLater[i]!) cand = minLater[i]!;
     out[i] = { id: steps[i].id, date: cand, kind: 'filled' };
     prev = cand;
@@ -387,29 +387,24 @@ export function placeFollowDates(
   const refIdx = resolveDdayIndex(steps, options);
   const hasFixed = steps.some(s => s.when.unit === 'fixed');
 
-  // When no fixed calendar dates exist, D1 gaps are shift-invariant: probe from `date` and shift so refIdx lands on `date`.
-  if (!hasFixed) {
-    const probe = placeForward(steps, date, options);
-    const probeRef = probe[refIdx]?.date ?? null;
-    if (probeRef !== null) {
-      const shift = daysBetween(probeRef, date);
-      const effectiveStart = addDays(date, shift);
-      return placeForward(steps, effectiveStart, options);
-    }
+  // Translate the actual D1 dates together. Re-running a month/week offset from the
+  // shifted start would round it a second time and could miss the reference day.
+  const probe = placeForward(steps, date, options, hasFixed);
+  const shift = daysBetween(probe[refIdx].date ?? date, date);
+  const shifted = probe.map(p => p.date === null ? null : addDays(p.date, shift));
+  if (!hasFixed && shifted[refIdx]) {
+    return probe.map((p, i) => ({ ...p, date: shifted[i] }));
   }
 
-  // Fallback when a fixed calendar date prevents forward D1 from reaching `date` at refIdx:
-  // keep fixed dates pinned, compute relative/week steps from the non-fixed probe's start date,
-  // pin refIdx (if fillable) to `date`, and walk backwards before refIdx / forwards after refIdx without inverting.
-  const noFixedProbe = placeForward(steps, date, options, true);
-  const nfRef = noFixedProbe[refIdx]?.date ?? date;
-  const effectiveStart = addDays(date, daysBetween(nfRef, date));
-  const { ownDate, ownKind, fillable } = prepareSteps(steps, effectiveStart, options, false);
-
+  // Keep calendar dates pinned. Between pins, fill backwards before D-day and forwards after it.
+  const { ownDate, ownKind, fillable } = prepareSteps(steps, addDays(date, shift), options, false);
   const n = steps.length;
-  const placed: (string | null)[] = [...ownDate];
+  const placed = ownDate.map((d, i) => ownKind[i] === 'counted' || ownKind[i] === 'week' ? shifted[i] : d);
   const kinds: PlacedFollowDate['kind'][] = [...ownKind];
-  if (placed[refIdx] === null && fillable[refIdx]) {
+  if (placed[refIdx] !== null && placed[refIdx] !== date) {
+    throw new RangeError('reference conflicts with fixed D-day');
+  }
+  if (placed[refIdx] === null) {
     placed[refIdx] = date;
     kinds[refIdx] = 'filled';
   }

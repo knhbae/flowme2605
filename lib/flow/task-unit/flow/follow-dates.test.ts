@@ -390,3 +390,35 @@ test('App tasks, .ics calendar, and preview sheets produce identical dates acros
     }
   }
 });
+
+test('D1 uses calendar days at the year boundary, leap day and both DST changes', () => {
+  const steps = ['a', 'b', 'c'].map(id => mkStep(id, id));
+  for (const days of [
+    ['2026-12-31', '2027-01-01', '2027-01-02'],
+    ['2028-02-28', '2028-02-29', '2028-03-01'],
+    ['2027-03-13', '2027-03-14', '2027-03-15'],
+    ['2027-11-06', '2027-11-07', '2027-11-08'],
+  ]) {
+    assert.deepEqual(placeFollowDates(steps, { date: days[0] }).map(p => p.date), days);
+    assert.deepEqual(placeFollowDates(steps, { date: days[2], mode: 'reference' }).map(p => p.date), days);
+  }
+});
+
+test('I2 translates D1 gaps once even when a month-end or a Monday changes', () => {
+  const date = '2027-01-31';
+  for (const unit of ['monthday', 'month', 'week'] as const) {
+    const steps = [mkStep('a', '첫날'), mkStep('b', '시험', { unit, offset: 1 })];
+    const first = { monthday: '2027-01-03', month: '2027-01-30', week: '2027-01-30' }[unit];
+    assert.deepEqual(placeFollowDates(steps, { date, mode: 'reference' }).map(p => p.date), [first, date], unit);
+  }
+  const steps = [mkStep('a', '접수', { unit: 'day', offset: 0 }), mkStep('b', '시험')];
+  assert.deepEqual(placeFollowDates(steps, {
+    mode: 'reference', date, anchors: [{ key: 'm', label: '첫날' }], anchorDates: { m: date },
+  }).map(p => p.date), ['2027-01-30', date]);
+});
+
+test('I2 refuses a conflicting fixed D-day instead of returning a different day', () => {
+  const steps = [mkStep('exam', '시험', { unit: 'fixed', date: START, offset: 0 })];
+  assert.equal(placeFollowDates(steps, { date: START, mode: 'reference' })[0].date, START);
+  assert.throws(() => placeFollowDates(steps, { date: TODAY, mode: 'reference' }), RangeError);
+});
