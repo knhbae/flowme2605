@@ -591,16 +591,16 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
   assert.ok(!html.includes('📅'));
   assert.ok(html.includes('<b>12월 18일 (금)</b>'));
 
-  // Order on phone: today tasks -> "이번 주 안에" fold row -> fixed spacer -> 다가오는 일 (머리 3단계 v2) -> tomorrow
+  // Order on phone: today tasks -> spacer -> "이번 주 안에" fold row -> 다가오는 일 (머리 3단계 v2) -> tomorrow
   const order = [
     '주간 회의',
-    'data-v4-row="periods"',
     'data-v4-today-spacer=""',
+    'data-v4-row="periods"',
     'data-v4-section-head="upcoming"',
     '은행 들르기',
   ].map(s => html.indexOf(s));
   assert.ok(order.every(i => i >= 0), 'all sections present in order');
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'today tasks -> 이번 주 안에 -> spacer -> 다가오는 일 -> tomorrow');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'today tasks -> spacer -> 이번 주 안에 -> 다가오는 일 -> tomorrow');
   assert.ok(html.includes('이번 주 안에'));
 });
 
@@ -621,19 +621,18 @@ test('오늘 화면 정리 3 (12/5): 매달 1일에 "N월 안에"가 있어도 �
   assert.ok(!html.includes('비어 있음'));
 });
 
-test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 변경이 태블릿/PC에 영향을 주지 않는다', () => {
+test('태블릿과 PC도 오늘 쓰기 뒤에 이번 주가 오고 내일 바로가기는 없다', () => {
   const tasks = [
     mkTask('t1', '주간 회의', { do_date: '2026-11-26' }),
     mkTask('w1', '운동 세 번 하기', { do_unit: 'week', do_date: '2026-11-23' }),
   ];
   const wideHtml = renderV4(tasks, { today: '2026-11-26', start: '2026-11-26', phone: false });
 
-  // No phone top bar, no phone spacer
+  // The phone and PC share the writing slot, with different top bars.
   assert.ok(!wideHtml.includes('data-v4-phone-top=""'));
-  assert.ok(!wideHtml.includes('data-v4-today-spacer=""'));
-  // Today keeps its own heading and tomorrow bar on wide
-  assert.ok(wideHtml.includes('오늘'));
-  assert.ok(wideHtml.includes('data-v4-row="tomorrow-bar"'));
+  assert.ok(wideHtml.includes('data-v4-today-spacer=""'));
+  assert.ok(wideHtml.includes('+ 오늘 할 일 쓰기'));
+  assert.ok(!wideHtml.includes('data-v4-row="tomorrow-bar"'));
   // 머리 3단계 v2 (장면 ③): the period fold row sits under today's lines on wide too (it was above today)
   assert.ok(wideHtml.indexOf('data-v4-row="periods"') > wideHtml.indexOf('data-test-block="day/2026-11-26"'));
   // Empty days are not B-folded on wide. PC 오늘 맞춤 (11/27): like the phone, no "+ 쓰기" text (the whole row writes)

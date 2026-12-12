@@ -188,6 +188,7 @@ export function TodayTraceBar({
   hour,
   baseline: baselineOverride,
   openTask,
+  closeSheet,
 }: {
   store?: TuStore;
   owner: string;
@@ -198,6 +199,8 @@ export function TodayTraceBar({
   today: string;
   paused?: ReadonlySet<string>;
   wide?: boolean;
+  /** The list opens this same sheet directly, even with only pending or held records. */
+  closeSheet?: () => void;
   /** Optional KST hour override (0..23) for deterministic tests. */
   hour?: number;
   /** Optional baseline override (1..5) for deterministic tests. */
@@ -286,6 +289,9 @@ export function TodayTraceBar({
     [openTask, store, repeats],
   );
 
+  const sheet = <TodayDoneSheet trace={trace} pendingItems={partitioned.pendingItems} hasHeldNote={partitioned.hasHeldNote}
+    close={closeSheet ?? (() => setOpen(false))} openItem={openItem} />;
+  if (closeSheet) return sheet;
   if (!trace.count && !open) return null;
   const dotCount = Math.max(0, Math.min(trace.count, MAX_DOTS));
   const fillPct = dotCount * DOT_STEP_PCT;
@@ -325,15 +331,7 @@ export function TodayTraceBar({
           )}
         </div>
       </button>
-      {open && (
-        <TodayDoneSheet
-          trace={trace}
-          pendingItems={partitioned.pendingItems}
-          hasHeldNote={partitioned.hasHeldNote}
-          close={() => setOpen(false)}
-          openItem={openItem}
-        />
-      )}
+      {open && sheet}
     </div>
   );
 }

@@ -79,6 +79,8 @@ type Props = BlockOptions & {
   heldIds: ReadonlySet<string>; conflicts: ReadonlyMap<string,TuConflict[]>; showHeld: () => void; choose: (id:string) => void;
   moveGroup:(ids:readonly string[])=>void;flowHead?:boolean;flowFolders?:readonly TuFolder[];flowRepeats?:ReturnType<typeof projectRepeats>;
   /** Preview today (11/26): all due day repeat occurrences for today (inline in folders and done fold). */
+  onHasDoneRows?: (hasRows: boolean) => void;
+  openTodayRecord?: () => void;
   todayRepeats?:ReturnType<typeof projectRepeats>;
   /** Preview today (11/26): opens task detail when tapping a done task's title. */
   openDetail?:(id:string)=>void;
@@ -90,7 +92,7 @@ type Props = BlockOptions & {
   openFolder?:(id:string|null)=>void;
 };
 export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,onHasDoneRows,openTodayRecord,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
@@ -275,7 +277,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;
   }
-  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: string) {
+  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: React.ReactNode) {
     const roots: string[] = [];
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
@@ -289,7 +291,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
       beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
-          {preview && !flat && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
+          {preview && !flat && !v4?.todayFoldDone && !v4?.flatFolders && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
           {kids(id, 1)}</>} />;
     // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더' (every line below), which opens there.
     function kids(id: string, level: number): React.ReactNode {
@@ -309,7 +311,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       </div>;
     }
   }
-  function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank, lineTag?: string) {
+  function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank, lineTag?: React.ReactNode) {
     const base = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};
     const place = unit==='day' && doTime ? {...base, do_time:doTime} : base;
     return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={folderId??''} data-tu-parent-id="">
@@ -352,6 +354,8 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
         flowHead={flowHead}
         flowFolders={flowFolders}
         todayRepeats={todayRepeats}
+        onHasDoneRows={onHasDoneRows}
+        openTodayRecord={openTodayRecord}
         openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
         before={bandNode||beforeRows?<>{bandNode}{beforeRows}</>:undefined}
@@ -391,7 +395,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   const flatGroups = v4?.flatFolders ? groupFolders.map(({folder,lines}) => {
     const folderReps=repeatsByFolder.get(folder.id)??[];
     const blank=v4.writeFolder===folder.id;
-    const repNodes=folderReps.map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>);
+    const repNodes=folderReps.map(r=><RepeatOccurrenceRow folderTag={folder.title} key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>);
     return <div key={folder.id} data-v4-folder-flat={folder.id}>{group(lines, folder.id, repNodes.length?repNodes:undefined, blank, folder.title)}</div>;
   }) : null;
   const groups = flatGroups ?? groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
@@ -421,7 +425,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       <button type="button" data-v4-day-done-toggle="" aria-expanded={doneOpen} aria-label={'끝낸 일 '+doneCount+(doneOpen?' 접기':' 펼치기')} onClick={()=>setDoneOpen(!doneOpen)}>
         <span>끝낸 일 {doneCount}</span><span aria-hidden="true">{doneOpen?'⌄':'›'}</span></button>
       {doneOpen && <>{folded.unfiled.done.length>0 && group(folded.unfiled.done, scope, undefined, false)}
-        {folded.folders.filter(g=>g.done.length).map(g=><div key={g.folder.id}>{group(g.done, g.folder.id, undefined, false)}</div>)}</>}
+        {folded.folders.filter(g=>g.done.length).map(g=><div key={g.folder.id}>{group(g.done, g.folder.id, undefined, false, v4?.flatFolders ? g.folder.title : undefined)}</div>)}</>}
     </div>}
   </section>;
 }

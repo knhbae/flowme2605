@@ -2,7 +2,7 @@
 // '일이 커졌어요' nudge (하위 6개 이상 or 2주 넘게, kept away per task on this device).
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { bigKept, isBigOngoing, keepBig, ongoingLowerLine, ongoingMoreText, shownSubs } from './ongoing-row';
+import { bigKept, isBigOngoing, keepBig, ongoingListWhen, ongoingLowerLine, ongoingMoreText, shownSubs } from './ongoing-row';
 
 const TODAY = '2026-12-07';
 const sub = (title: string, status: 'open' | 'done' = 'open') => ({ title, status });
@@ -50,4 +50,19 @@ test('E③: 하위 6개 이상 or 14일 넘게 하는 중; 이대로 두기 is k
   const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); } };
   assert.equal(bigKept(broken, 't1'), false);
   assert.doesNotThrow(() => keepBig(broken, 't1'));
+});
+
+test('오늘 목록 시각은 자정을 넘어 24시간까지 우선하고, 마감일을 예정 시각으로 바꾸지 않는다', () => {
+  const task = { id: 'a', do_unit: 'day' as const, do_date: '2026-12-13', do_time: '12:00', due_date: '2026-12-12' };
+  const atNoon = (do_time: string | null) => ongoingListWhen({ ...task, do_time }, [], '2026-12-12', 720);
+  assert.deepEqual(atNoon('12:00'), { time: '내일 12:00', soon: true, due: '오늘 마감' });
+  assert.equal(atNoon('12:01').soon, false);
+  assert.equal(atNoon(null).time, null);
+  const late = { ...task, do_date: '2026-12-12', do_time: '21:00', due_date: null };
+  assert.deepEqual(ongoingListWhen(late, [], '2026-12-12', 1439), { time: '21:00', soon: false, due: null });
+  const blocks: Parameters<typeof ongoingListWhen>[1] = [{
+    id: 'block-1', day: '2026-12-13', start_min: 0, minutes: 30, target_type: 'task', target_id: task.id,
+    at_ms: 0, device_id: 'local', seq: 1, created_at: '', updated_at: '', deleted_at: null,
+  }];
+  assert.deepEqual(ongoingListWhen(late, blocks, '2026-12-12', 1439), { time: '내일 00:00', soon: true, due: null });
 });

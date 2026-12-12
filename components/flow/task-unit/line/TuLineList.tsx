@@ -31,7 +31,7 @@ export type TuLineListProps = {
   /** 폰 달력 (12/2): the write line's words with its date. */
   blankPlaceholder?: string;
   /** 머리 3단계 v2: the folder name shown beside each row's time where the list has no folder head (다가오는 일). */
-  lineTag?: string;
+  lineTag?: ReactNode;
   /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
   mixedItems?: readonly MixedListItem[];
   /** 폴더 화면 '아래에 할 일 추가' (12/7): a line not saved yet (listed in `ids`) and its place, order key included. */

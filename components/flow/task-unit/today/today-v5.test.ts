@@ -18,7 +18,7 @@ const req = createRequire(__filename);
 const cssNames: Record<string, unknown> = new Proxy({}, { get: (_t, key) => key === 'default' ? cssNames : key === '__esModule' || typeof key !== 'string' ? undefined : key });
 req.extensions['.css'] = m => { m.exports = cssNames; };
 Object.assign(globalThis, { React });
-const { readDoneCountOn, writeDoneCountOn, DoneCount, markDonePop, DONE_COUNT_KEY } = req('./done-count') as typeof import('./done-count');
+const { markDonePop } = req('./done-count') as typeof import('./done-count');
 const { readFoldedFolders, toggleFoldedFolder, FOLDED_FOLDERS_KEY } = req('./folder-fold') as typeof import('./folder-fold');
 const { TopMenu } = req('./D4Parts') as typeof import('./D4Parts');
 const { V4Days } = req('./V4Days') as typeof import('./V4Days');
@@ -36,21 +36,12 @@ const store = (tasks: TuTask[]) => ({ deviceId: 'd', readOnly: false, owner: 'o'
   getDayRecords: () => [], getRecordNotes: () => [], getRepeats: () => [], getOccurrences: () => [], getDayMemos: () => [], getConflicts: () => [],
   subscribe: () => () => {}, undo: async () => {}, peekUndo: () => null }) as unknown as TuStore;
 
-test('✓ N: on by default, ⋯ turns it off on this device; the number is labelled and bumps only when it goes up', () => {
-  const s = memory();
-  assert.equal(readDoneCountOn(s), true);
-  assert.equal(writeDoneCountOn(false, s), false);
-  assert.equal(s.m.get(DONE_COUNT_KEY), 'off');
-  assert.equal(readDoneCountOn(s), false);
-  writeDoneCountOn(true, s);
-  assert.equal(readDoneCountOn(s), true);
-  assert.equal(readDoneCountOn({ getItem: () => { throw new Error('blocked'); } }), true, 'storage off: shown');
-  const html = renderToStaticMarkup(React.createElement(DoneCount, { n: 2 }));
-  assert.match(html, /data-v4-done-count="2"/);
-  assert.match(html, /aria-label="오늘 끝낸 일 2개"/);
-  assert.doesNotMatch(html, /class="bump"/, 'no bump on first show');
+test('날짜 머리에 완료 수와 설정을 두지 않고 완료 묶음이 없을 때 기록 메뉴를 연다', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.doesNotMatch(src, /<DoneCount|doneCountOn|끝낸 개수/);
+  assert.match(src, /!hasDoneRows.*key:'today-record',label:'오늘의 기록 보기'/);
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.root :global\(button\[data-v4-pop\]\), \.doneCnt \.bump \{ animation: none; \}/, 'reduce motion wins');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.root :global\(button\[data-v4-pop\]\) \{ animation: none; \}/);
 });
 
 test('the check circle pops only for a 끝냄 press, for a moment', () => {
@@ -82,14 +73,14 @@ test("today's folders fold only by hand and stay folded on this device", () => {
   assert.match(src, /if \(!closed && !body\) body = renderMixedGroup\(/);
 });
 
-test('⋯ (phone 오늘): 되돌리기 first, then 고르기 · 지난 날 보기 · 지난 기록 보기 and the 끝낸 개수 switch', () => {
+test('⋯ (phone 오늘): 되돌리기 first, then 고르기 · 오늘의 기록 보기', () => {
   let closed = 0, picked = '';
-  const rows = [{ key: 'select', label: '고르기', onClick: () => { picked = 'select'; } }, { key: 'done-count', label: '오늘 보기 · 끝낸 개수', pressed: true, onClick: () => { picked = 'count'; } }];
+  const rows = [{ key: 'select', label: '고르기', onClick: () => { picked = 'select'; } }, { key: 'today-record', label: '오늘의 기록 보기', onClick: () => { picked = 'count'; } }];
   const el = TopMenu({ store: store([]), close: () => { closed++; }, pc: false, titleOf: () => null, rows });
   const html = renderToStaticMarkup(el as React.ReactElement);
   assert.ok(html.indexOf('data-v4-undo-last') < html.indexOf('data-v4-top-row="select"'));
-  assert.match(html, /role="switch" aria-checked="true" data-v4-top-row="done-count"/);
-  assert.match(html, />켬</);
+  assert.match(html, /data-v4-top-row="today-record"><span>오늘의 기록 보기</);
+  assert.doesNotMatch(html, /role="switch"/);
   assert.doesNotMatch(renderToStaticMarkup(TopMenu({ store: store([]), close: () => {}, pc: true, titleOf: () => null }) as React.ReactElement), /data-v4-top-row/, 'PC/tablet: the menu is as before');
   void closed; void picked;
 });
@@ -147,13 +138,12 @@ test('the empty account starts with a single write row', () => {
   assert.match(src, /<StartLine onOpen=\{button => phone \? write\(key, button\) : openHead\(key, button\)\} \/>/, 'the phone start line writes on today at once');
 });
 
-test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head with ✓ N and [목록 | 시간표], + round button, a day screen', () => {
+test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head and [목록 | 시간표], + round button, a day screen', () => {
   const src = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
   const top = src.slice(src.indexOf('data-v4-top="v5"'), src.indexOf("</header>:preview?<header"));
   assert.match(top, /className=\{v4\.lateChip\}/);
   assert.match(top, /aria-label="더 보기" data-v4-top-menu=""/);
   for (const gone of ['data-v4-select-start', 'data-v4-past-history', "'+ 할 일'"]) assert.ok(!top.includes(gone), gone + ' left the phone top');
-  assert.match(src, /doneCountOn && doneToday>0 && <DoneCount n=\{doneToday\}\/>/);
   assert.match(src, /className=\{v4\.fab5\} data-v4-add="" data-v4-fab=""/);
   assert.match(src, /data-v4-day-screen=\{dayScreen\}/);
   assert.match(src, /\[data-v4-day-screen\] \[data-tu-place\]\[data-tu-parent-id=""\]\[data-tu-folder-id=""\] textarea\[data-tu-blank="true"\]/, '+ on a day screen writes on that day');

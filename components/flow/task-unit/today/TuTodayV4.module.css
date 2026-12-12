@@ -403,8 +403,46 @@
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
-/* Align the menu with the first title line below the folder / progress label. */
-.timeAbove :global([data-v4-folder-tag]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Preserve the textarea and its composition events. Older engines let the tag wrap under a full-width title. */
+.root :global([data-tu-scroll="days"] [data-v4-title-col]:has(> [data-v4-folder-tag])) {
+  display: flex; flex-flow: row wrap; align-items: center; column-gap: 7px;
+}
+.root :global([data-tu-scroll="days"] [data-v4-title-col]) :is(.timeAbove, .donePending) { flex-basis: 100%; }
+@supports (field-sizing: content) {
+  .root .section :global([data-v4-title-col]:has(> [data-v4-folder-tag]) textarea) {
+    width: auto; min-width: 1ch; max-width: 100%;
+  }
+}
+.root :global([data-tu-scroll="days"] [data-v4-folder-tag]) {
+  max-width: 100%; font-size: .96875rem; line-height: 1.375rem; font-weight: 400;
+  color: var(--v4-ink2); overflow-wrap: anywhere;
+}
+.root :global([data-tu-scroll="days"] [data-v4-folder-tag] button) {
+  display: block; max-width: 100%; min-height: 44px; text-align: start; color: inherit; font: inherit; overflow-wrap: anywhere;
+}
+/* Keep the original folder drop target at the group's start. During a + drag it floats over
+   the row's trailing controls, so showing the targets never moves a day or parent under the pointer. */
+.root:not(:has([data-plus-dragging])) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
+  display: none;
+}
+.root .section[data-v4-inline-folders] :global(section[data-v4-group]) { position: relative; }
+.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
+  position: absolute; inset: 0 6px auto auto; z-index: 2; max-width: 38%;
+  background: var(--v4-flow-bg); border-radius: 10px; overflow: hidden;
+}
+.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global([data-v4-fold-tools]) .ghFold { display: none; }
+.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global([data-v4-fold-tools]) .gh .s2 {
+  min-height: 44px; padding: 0 12px; justify-content: center; color: var(--v4-flow-ink);
+}
+.clock {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 9px;
+  background: var(--v4-press); border-radius: 20px; color: var(--v4-ink); font-size: .96875rem;
+  font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.clock[data-tone="due"] { color: var(--v4-red); }
+.root :global([data-tu-scroll="days"] [data-row-when]) { flex-wrap: wrap; max-width: 42vw; }
+.root :global([data-tu-scroll="days"] [data-row-when] [data-tone]) { font-size: .96875rem; max-width: 100%; white-space: normal; line-height: 1.25; }
+.root :global([data-tu-scroll="days"] [data-v4-subday-parent]) { color: var(--v4-accd); }
 .mainTimed > :has(> :global([data-row-when])),
 .mainTimed > :global([data-tu-handle]) { margin-top: calc(1rem - 2px); }
 .mainTimed > button:first-child,
@@ -704,10 +742,8 @@
 .wkTitle { font-size: 13px; font-weight: 600; color: var(--v4-accd); }
 .wkRange { font-size: 12px; font-weight: 600; color: var(--v4-ink-dim); }
 .root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
-.root .todaySpacer:not([data-v4-nav-section]) { justify-content: flex-start; padding-inline-start: 46px; color: var(--v4-ink2); font-size: .8125rem; font-weight: 600; }
+.root .todaySpacer:not([data-v4-nav-section]) { justify-content: flex-start; padding-inline-start: 46px; color: var(--v4-accd); font-size: .96875rem; font-weight: 600; }
 .root .todaySpacer:active { background: var(--v4-press); }
-.root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding: 0 16px; border: 0; border-radius: 8px; background: none; cursor: text; box-sizing: border-box; }
-.root .todayWriteSpacer:active { background: var(--v4-press); }
 .todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .futureRow { display: contents; }
 .root .futureSection :global([data-tu-line] textarea) { color: var(--v4-ink); padding-block: 8px; min-height: 42px; }
@@ -828,8 +864,7 @@
 }
 .root .inlineWriteSection :global([data-tu-line] button[data-tu-check]),
 .root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); }
-/* In-place today-spacer write line keeps the spacer height (44px at 100%, plus todayArea fill on wide so scrollHeight never changes). */
-.root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 1.375rem + 22px); }
+/* The write line replaces the invitation at the same height on both layouts. */
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"])) > div:first-child,
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); align-items: center; box-sizing: border-box; }
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) textarea),
@@ -906,10 +941,6 @@
 .phoneTop5 { height: auto; min-height: 48px; max-height: none; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
 .root .phoneTop5 .phoneDateHead { height: auto; min-height: 44px; max-height: none; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
 .phoneTop5 .phoneDateHead b { font-size: 1.125rem; line-height: 1.4; font-weight: 700; }
-.doneCnt { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: .8125rem; line-height: 1.25rem; font-weight: 600; color: var(--v4-ink2); }
-.doneCnt svg { width: 14px; height: 14px; fill: none; stroke: var(--v4-flow); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
-.doneCnt .bump { display: inline-block; animation: v5bump .45s ease-out; }
-@keyframes v5bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); color: var(--v4-flow); } 100% { transform: scale(1); } }
 .dayNav { display: flex; align-items: center; gap: 0; flex: 0 0 auto; max-width: 100%; min-width: 0; }
 .root .dayNav > button { min-width: 44px; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); }
 .dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 1.125rem; line-height: 1.4; font-weight: 700; color: var(--v4-ink); }
@@ -941,7 +972,7 @@
 .root :global(button[data-v4-pop]) { animation: v5pop .4s ease-out; }
 @keyframes v5pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 var(--v4-flow-bg); } 45% { transform: scale(1.18); } 100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; } }
 @media (prefers-reduced-motion: reduce) {
-  .root :global(button[data-v4-pop]), .doneCnt .bump { animation: none; }
+  .root :global(button[data-v4-pop]) { animation: none; }
   .root .fab5 { transition: none; }
 }
 
@@ -1053,3 +1084,23 @@
 .ufEmpty { margin: 0; padding: 40px 24px; text-align: center; font-size: 0.9375rem; line-height: 1.375rem; color: var(--v4-ink3); }
 .root .ufPage .s1.ufFirst { margin-top: 0; border-block-start: 0; }
 .ufDate { margin: 0; padding: 14px 16px 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 700; color: var(--v4-ink); }
+
+/* Today list only. The scroll edge stays above the floating + so every visible row remains tappable.
+   The fixed tabs already reserve their height and safe-area inset. Drag scrolling reads this same edge. */
+.root:has(.fab5) .dhead5 ~ :global([data-tu-scroll="days"]:not([hidden])) {
+  margin-block-end: max(78px, calc(var(--v4-fab-bar-top, 0px) + 8px - env(safe-area-inset-bottom)));
+  padding-block-end: calc(14px + var(--v4-kb-space, 0px));
+  scroll-padding-bottom: 12px;
+}
+.root :global([data-tu-scroll="days"]) .s1 { min-height: 48px; padding: 10px 16px; margin: 0; font-size: 1rem; font-weight: 600; color: var(--v4-ink2); }
+.root :global([data-tu-scroll="days"]) .s1[data-v4-section-head="upcoming"] { font-size: 1.125rem; font-weight: 700; color: var(--v4-ink); }
+.root :global([data-tu-scroll="days"]) .f3 {
+  width: 100%; margin: 0; padding: 0 16px; min-height: 52px;
+  border-block-start: 1px solid var(--v4-line); border-block-end: 0;
+  font-size: 1rem; line-height: 1.5rem; font-weight: 600;
+}
+.root :global([data-tu-scroll="days"]) .f3::after { content: none; }
+.root :global([data-tu-scroll="days"]) .f3 .chev { margin-inline-start: auto; }
+.root :global([data-tu-scroll="days"]) .section > h2.dh > button { min-height: 44px; padding: 12px 16px 5px; font-size: 1rem; color: var(--v4-ink2); }
+.root :global([data-tu-scroll="days"] [data-v4-tomorrow-word]) { color: var(--v4-accd); font-weight: 600; }
+.root :global([data-tu-scroll="days"]) .section :global([data-tu-line] textarea[data-tu-title]) { font-size: 1.0625rem; }

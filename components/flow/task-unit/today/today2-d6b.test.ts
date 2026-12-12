@@ -21,11 +21,11 @@ const TODAY = '2026-12-04';
 const src = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
 const css = fs.readFileSync(path.join(__dirname, 'TodayD4.module.css'), 'utf8');
 
-test('완료 기준 1: today’s date head is ‹ date ✓ N ›; ‹ opens 지난 날, › opens tomorrow’s day screen', () => {
+test('완료 기준 1: today’s date head is ‹ date ›; ‹ opens 지난 날, › opens tomorrow’s day screen', () => {
   const head = src.slice(src.indexOf('data-v4-today-nav=""'), src.indexOf('data-v4-phone-view={key}'));
   assert.ok(head.length > 0, 'the today group sits in the one date head, before [목록 | 시간표]');
-  const order = ['data-v4-today-step="past"', 'data-v4-phone-head-host=""', '<DoneCount n={doneToday}/>', 'data-v4-today-step="next"'].map(k => head.indexOf(k));
-  assert.ok(order.every(i => i >= 0) && order.every((i, n) => n === 0 || order[n - 1] < i), '‹ · date · ✓ N · › in that order: ' + order);
+  const order = ['data-v4-today-step="past"', 'data-v4-phone-head-host=""', 'data-v4-today-step="next"'].map(k => head.indexOf(k));
+  assert.ok(order.every(i => i >= 0) && order.every((i, n) => n === 0 || order[n - 1] < i), '‹ · date · › in that order: ' + order);
   assert.ok(head.includes('aria-label="지난 날" onClick={openPast}>‹</button>'));
   assert.ok(head.includes('aria-label="내일" onClick={()=>openDayScreen(addDays(today,1))}>›</button>'));
   assert.ok(src.includes('<div className={d4.todayNav} data-v4-today-nav="" hidden={ttOn || !!dayScreen}>'), 'not on the timetable, not on a day screen (that has its own ‹ date ›)');
@@ -55,7 +55,7 @@ test('완료 기준 2: no ✓ icon and no 지난 기록 보기 row; the ⋯ row 
   assert.ok(!css.includes('pastHistoryBtn'), 'its styles are gone too');
   // 머리 3단계 v2 r1: the menu rows are on the today tab of every screen size (PC gets the folder 'N건 옮기기' rows only).
   const rows = src.slice(src.indexOf("rows={tab==='today'?["), src.indexOf(']:undefined}/>}'));
-  assert.ok(rows.includes("...(!wide?[{key:'past',label:'지난 날',onClick:openPast},"));
+  assert.ok(rows.includes("...(!wide?[{key:'past',label:'지난 날',onClick:openPast}]:[])"));
   assert.ok(!rows.includes("key:'history'") && !rows.includes('지난 날 보기'));
   const html = renderToStaticMarkup(React.createElement(TopMenu, { store: { readOnly: false } as unknown as TuStore, close: () => {}, pc: false, titleOf: () => null,
     rows: [{ key: 'select', label: '고르기', onClick: () => {} }, { key: 'past', label: '지난 날', onClick: () => {} }] }));

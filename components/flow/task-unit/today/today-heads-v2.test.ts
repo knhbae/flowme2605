@@ -159,26 +159,25 @@ for (const phone of [true, false]) {
     assert.ok(today, 'today block rendered');
     assert.equal(today.options.v4?.head, null, 'today has no head');
     assert.equal(today.options.v4?.hideHead, true);
-    const write = phone ? buttonWith(html, 'data-v4-today-spacer=""') : '';
-    if (phone) assert.match(write, /\+ 오늘 할 일 쓰기/);
+    const write = buttonWith(html, 'data-v4-today-spacer=""');
+    assert.match(write, /\+ 오늘 할 일 쓰기/);
     assert.ok(!html.replace(write, '').includes('오늘 할 일'), 'no 오늘 할 일 head outside the write target');
-    assert.equal(today.options.v4?.flatFolders, false, 'today keeps its folder heads');
+    assert.equal(today.options.v4?.flatFolders, false, 'today keeps its write groups');
 
-    // Level 1: 하는 중 N (no ◐) and 다가오는 일, both headings; 하는 중 sits in today's block before 다가오는 일.
-    assert.match(html, /<div data-v4-subhead="ongoing" data-v4-section-head="ongoing" role="heading" aria-level="2">하는 중 <span>2<\/span><\/div>/);
+    assert.doesNotMatch(html, /data-v4-section-head="ongoing"|지금 할 것/);
     assert.match(html, /<div data-v4-row="upcoming-head" data-v4-section-head="upcoming" role="heading" aria-level="2">다가오는 일<\/div>/);
     assert.ok(!html.includes('◐') && !html.includes('📁') && !html.includes('▾') && !html.includes('접기 ▴'), 'no head pictures, no ▾, no 접기 ▴');
     const todayAt = html.indexOf('data-test-block="day/' + TODAY + '"');
     const periodsAt = html.indexOf('data-v4-row="periods"');
-    const ongoingAt = html.indexOf('data-v4-section-head="ongoing"');
+    const ongoingAt = html.indexOf('data-test-og');
     const upcomingAt = html.indexOf('data-v4-section-head="upcoming"');
     const tomorrowAt = html.indexOf('data-test-block="day/' + TOMORROW + '"');
-    assert.ok(todayAt >= 0 && todayAt < periodsAt && periodsAt < ongoingAt && ongoingAt < upcomingAt && upcomingAt < tomorrowAt,
-      'today lines → 기간 할 일 row → 하는 중 → 다가오는 일 → tomorrow');
+    assert.ok(todayAt >= 0 && todayAt < ongoingAt && ongoingAt < html.indexOf('주간 회의') && html.indexOf('주간 회의') < html.indexOf(write) && html.indexOf(write) < periodsAt && periodsAt < upcomingAt && upcomingAt < tomorrowAt,
+      '하는 중 → 오늘 할 일 → 쓰기 → 이번 주 → 다가오는 일 → 내일');
     assert.ok(!html.includes('data-test-pc-og'), 'PC uses the same open 하는 중 section (no separate PC bar)');
 
     // Level 3: the period fold row is one line '12월 안에 · 1 ›' — the number its own span, no bold words, › at the end.
-    const periods = buttonWith(html, 'data-v4-row="periods"');
+    const periods = buttonWith(html, 'data-v4-row="long-periods"');
     assert.match(periods, /aria-expanded="false"/);
     assert.match(periods, /<span data-v4-fold-only="">12월 안에 · <span>1<\/span><\/span>/);
     assert.match(periods, /<span aria-hidden="true">›<\/span><\/button>$/);
@@ -235,6 +234,7 @@ function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode; o
       // The folder menu callback is still handed down; the today screen no longer opens it from a folder head.
       folderMove: noop,
       openFolder: opts.openFolder,
+      openTodayRecord: noop,
       showBlank: false,
       v4: {
         head: null, hideHead: true, headClass: '', onHead: noop, foldDone: true, hideDone: false, todayFoldDone: true,
@@ -250,6 +250,9 @@ test('오늘 폴더 머리 v2 (12/8): 이름은 그 폴더 화면으로 가기, 
   const openFolder = (id: string | null) => { opened.push(id); };
 
   const open = withLocalStorage(storage, () => renderToday({ openFolder }));
+  assert.ok(open.includes('data-v4-inline-folders=""'));
+  assert.equal(open.split('aria-label="FM 폴더 도구"').length - 1, 2);
+  assert.ok(open.indexOf('data-tu-title="a1"') < open.indexOf('data-v4-folder-tag='));
   const fmGo = buttonWith(open, 'data-v4-folder-go="f-fm"');
   assert.match(fmGo, /aria-label="FM 폴더로 가기"/);
   assert.match(fmGo, /><span>FM<\/span><\/button>$/, 'open: the name only (no count, no icon)');
@@ -310,8 +313,8 @@ test('머리 3단계 v2: 끝낸 일은 1단계 구역 머리 "끝낸 일 1 ›" 
   const closed = withLocalStorage(memStorage(), () => renderToday({ beforeDone: marker }));
   const head = buttonWith(closed, 'data-v4-section-head="done"');
   assert.match(head, /aria-expanded="false"/);
-  assert.match(head, /aria-label="끝낸 일 1 펼치기"/);
-  assert.match(head, /><span>끝낸 일<\/span><span>1<\/span><span aria-hidden="true">›<\/span><\/button>$/);
+  assert.match(head, /aria-label="오늘 끝낸 일 1 펼치기"/);
+  assert.match(head, /><span>오늘 끝낸 일<\/span><span>1<\/span><span aria-hidden="true">›<\/span><\/button>$/);
   assert.ok(!head.includes('✓'), 'no ✓ badge in the head');
   // Order inside today's block: today's rows → (기간 할 일 · 하는 중) → 끝낸 일.
   const lastRow = closed.indexOf('물 마시기');
@@ -321,10 +324,12 @@ test('머리 3단계 v2: 끝낸 일은 1단계 구역 머리 "끝낸 일 1 ›" 
 
   const open = withLocalStorage(memStorage(), () => renderToday({ doneOpen: true }));
   const openHead = buttonWith(open, 'data-v4-section-head="done"');
-  assert.match(openHead, /aria-label="끝낸 일 1 접기"/);
+  assert.match(openHead, /aria-label="오늘 끝낸 일 1 접기"/);
   assert.match(openHead, /<span aria-hidden="true">⌄<\/span><\/button>$/);
   assert.ok(!open.includes('▴') && !open.includes('접기 ▴'));
   assert.ok(open.includes('아침 산책'));
+  assert.ok(!closed.includes('오늘의 기록 보기'));
+  assert.ok(open.indexOf('오늘의 기록 보기') > open.indexOf('아침 산책'));
 });
 
 // ---------- 다가오는 일: no folder heads, '10:00 · FM' beside the time ----------
@@ -465,7 +470,7 @@ test('머리 3단계 v2 r1 FIX (Codex 7): 폰 기간 줄을 펼쳐도 할 일이
   // that write row alone.
   const tasks = [mkTask('t1', '주간 회의')];
   const quiet = renderDays(tasks, true, { ongoing: null }).html;
-  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span>이번 주 안에<\/span>/);
+  assert.match(quiet, /data-v4-empty-periods=""[^>]*><span data-v4-fold-only="">이번 주 안에<\/span>/);
   assert.ok(!quiet.includes('이번 주 안에 · 다음 주 안에'));
   const opened = renderDays(tasks, true, { ongoing: null, initialFoldOpen: true }).html;
   assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"'), '이번 주 안에 write row');
@@ -487,9 +492,8 @@ test('빈 PC 목록은 오늘 쓰기 한 줄로 시작한다', () => {
   assert.ok(!quiet.includes('data-v4-week-write='));
   const opened = renderDays([], false, { ongoing: null, initialFoldOpen: true }).html;
   assert.ok(opened.includes('data-v4-week-write="' + thisWeek + '"') && !opened.includes('data-v4-empty-periods'), 'opened, the row writes into the week');
-  // Once today holds a task, PC shows the 이번 주 안에 write row at once, as before.
   const one = renderDays([mkTask('t1', '주간 회의')], false, { ongoing: null }).html;
-  assert.ok(one.includes('data-v4-week-write="' + thisWeek + '"') && !one.includes('data-v4-empty-periods'));
+  assert.ok(!one.includes('data-v4-week-write=') && one.includes('data-v4-empty-periods'));
 });
 
 test('빈 날과 빈 주간 입력은 명시적으로 쓰는 중에만 남긴다', () => {
@@ -514,5 +518,22 @@ test('빈 날과 빈 주간 입력은 명시적으로 쓰는 중에만 남긴다
     const one = renderDays([mkTask('t1', '주간 회의')], phone, { ongoing: null }).html;
     assert.ok(!one.includes('data-v4-empty=') && !one.includes('data-v4-week-write="' + MONDAY + '"'), where + ': hidden beside tasks');
     assert.ok(!one.includes('data-v4-section-head="upcoming"'), where + ': nothing comes after today');
+  }
+});
+
+test('오늘 목록은 날짜 다음에 다음 주와 이달 남은 날을 접고 월 단위 일을 별도로 센다', () => {
+  for (const phone of [true, false]) {
+    const tasks = [...dayTasks(), mkTask('w', '이번 주 일', {do_unit: 'week', do_date: '2026-11-30'}),
+      mkTask('n', '다음 주 일', {do_unit: 'week', do_date: MONDAY}),
+      mkTask('far', '전시장 정리', {do_date: '2026-12-27'})];
+    const {html} = renderDays(tasks, phone);
+    const positions = ['data-test-og', '주간 회의', 'data-v4-today-spacer', '이번 주 안에', '다가오는 일',
+      '가족 점심', '다음 주 안에', '12월 안에', '이달 남은 날'].map(t => html.indexOf(t));
+    assert.ok(positions.every((at, i) => at >= 0 && (!i || at > positions[i-1])), positions.join(','));
+    assert.doesNotMatch(html, /다음 주 일|전시장 정리|이번 주 일/);
+    assert.match(buttonWith(html, 'data-v4-bucket-toggle="2026-12-01"'), /이달 남은 날[^]*<span>1<\/span>/);
+    const opened = renderDays(tasks, phone, {initialOpenBuckets:['2026-12-01']}).html;
+    assert.equal(opened.split('전시장 정리').length, 2);
+    assert.ok(!opened.includes('연말 정산 서류'));
   }
 });

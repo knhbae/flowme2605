@@ -2,6 +2,9 @@
 // is ('하위 1/3 · 다음: 초안 · 오늘 60%'); one task opens at a time with five 하위, then '하위 N개 더'; past the first rows
 // '1개 더 · 주간 회고'; a task grown big (하위 6개 이상, 2주 넘게) gets one quiet '일이 커졌어요' line in its open list.
 import { daysBetween } from './dates';
+import { allTaskSlots, type TuTimeBlock } from '../model/time-blocks';
+import type { TuTask } from '../model/types';
+import { formatSlotStarts } from './line-time';
 import { isEventRow } from '../model/event-read';
 import { slashDay } from './today-d4';
 
@@ -54,4 +57,19 @@ export function bigKept(storage: Pick<Storage, 'getItem'> | undefined, id: strin
 }
 export function keepBig(storage: Pick<Storage, 'setItem'> | undefined, id: string): void {
   try { storage?.setItem(BIG_KEY + id, '1'); } catch { /* the line goes for this visit only */ }
+}
+
+/** The first upcoming slot wins across midnight. Keep a passed slot visible if it is the only one today.
+ * Deadlines are dates only. A deadline today stays identifiable without inventing a time. */
+export function ongoingListWhen(task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_time' | 'due_date'>,
+  blocks: readonly TuTimeBlock[], today: string, nowMin: number) {
+  const slots = allTaskSlots(task, blocks);
+  const next = slots.find(s => s.day > today || (s.day === today && s.start >= nowMin)) ?? slots.find(s => s.day === today);
+  const due = task.due_date === today ? '오늘 마감' : task.due_date ? '마감 ' + slashDay(task.due_date) : null;
+  if (!next) return { time: null, soon: false, due };
+  const days = daysBetween(today, next.day);
+  const left = days * 1440 + next.start - nowMin;
+  const prefix = days === 0 ? '' : days === 1 ? '내일 ' : slashDay(next.day) + ' ';
+  const starts = slots.filter(s => s.day === next.day && s.start >= next.start).map(s => s.start);
+  return { time: prefix + formatSlotStarts(starts), soon: left >= 0 && left <= 1440, due };
 }

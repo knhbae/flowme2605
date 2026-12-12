@@ -70,9 +70,13 @@ export function ongoingLaterSummary(
   blocks: readonly TuTimeBlock[] = [],
 ): string {
   const progress = ongoingSubtaskProgress(all);
-  const next = later.flatMap(t => { const s = t.status !== 'done' ? subtaskSlots(t, blocks)[0] : undefined; return s ? [{ t, s }] : []; })
-    .sort((a, b) => a.s.day.localeCompare(b.s.day) || (a.s.start ?? 9999) - (b.s.start ?? 9999) || compareOrder(a.t, b.t))[0];
+  const next = nextLaterSubtask(later, blocks);
   return '하위 ' + progress.label + (next ? ' · 다음 ' + slashDay(next.s.day) + ' ' + (next.t.title.trim() || '제목 없음') : '');
+}
+
+export function nextLaterSubtask(later: readonly (SlotSub & Pick<TuTask, 'status' | 'title' | 'sort_key'>)[], blocks: readonly TuTimeBlock[]) {
+  return later.flatMap(t => { const s = t.status !== 'done' ? subtaskSlots(t, blocks)[0] : undefined; return s ? [{ t, s }] : []; })
+    .sort((a, b) => a.s.day.localeCompare(b.s.day) || (a.s.start ?? 9999) - (b.s.start ?? 9999) || compareOrder(a.t, b.t))[0];
 }
 
 type SlotSub = Pick<TuTask, 'id' | 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>;

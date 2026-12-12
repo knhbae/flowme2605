@@ -105,7 +105,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   /** 폰 달력 (12/2): the write line's words with its date ('+ 12월 5일에 할 일 쓰기'); default '할 일 쓰기'. */
   blankPlaceholder?: string;
   /** 머리 3단계 v2 (다가오는 일): the folder name beside the time ('10:00 · FM'), as the list there has no folder heads. */
-  tag?: string;
+  tag?: React.ReactNode;
   /** 핵심 줄 A: the list's unit and day; the [언제] pill leaves out what the list already says (a day block's date). */
   listUnit?: string | null; listDay?: string | null;
 }) {
@@ -399,14 +399,14 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     data-event={rowEvent ? '' : undefined} data-event-heading={row && isHeading(row) ? '' : undefined} data-event-past={eventPast ? '' : undefined} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (preview ? ' ' + v4.main5 + (tagged || pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' && !rowEvent ? ' ' + styles.complete : row?.status==='skipped' && !rowEvent?' '+styles.skipped:'')}
+    <div className={styles.main + (preview ? ' ' + v4.main5 + (pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' && !rowEvent ? ' ' + styles.complete : row?.status==='skipped' && !rowEvent?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}
       data-v4-skipped={preview && row?.status === 'skipped' ? '' : undefined} {...writeTap}>
       {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
-      {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
-      {preview ? <div className={v4.titleCol + (tagged || pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
-        {(tagged || pctNote) && <div className={v4.timeAbove} data-v4-time-above="">{pctNote}{tagged && <span data-v4-folder-tag="">{pctNote ? ' · ' : ''}{tag}</span>}</div>}
+      {preview ? <div className={v4.titleCol + (pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
+        {pctNote && <div className={v4.timeAbove} data-v4-time-above="">{pctNote}</div>}
         {titleField}
+        {tagged && <span data-v4-folder-tag="">{tag}</span>}
         {donePending && <div className={v4.donePending} data-tu-done-pending={donePending}><i className={v4.donePendingDot} aria-hidden="true" />{donePending === 'sending' ? '저장하는 중…' : '연결되면 저장돼요'}</div>}
       </div> : titleField}
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}

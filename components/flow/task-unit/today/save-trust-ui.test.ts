@@ -195,7 +195,7 @@ test('next14c #1: SaveSheet lives outside <header> and phone + hides while detai
   const closedHtml = renderToStaticMarkup(React.createElement(SaveSheet, { store: fakeStore(), open: false, setOpen: () => {}, choose: () => {} }));
   assert.equal(closedHtml, '');
   const today = src('TuToday.tsx');
-  assert.match(today, /const fabHidden=!!activeDetail \|\| saveOpen \|\| actions\.modal \|\| settings \|\| !!sheet \|\| topMenu \|\| !!folderMove \|\| !!conflict \|\| panel==='overdue';/);
+  assert.match(today, /const fabHidden=recordOpen \|\| !!activeDetail \|\| saveOpen \|\| actions\.modal \|\| settings \|\| !!sheet \|\| topMenu \|\| !!folderMove \|\| !!conflict \|\| panel==='overdue';/);
   assert.match(today, /\{preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className=\{v4\.fab5\}/);
   const css = src('TuTodayV4.module.css');
   assert.match(css, /:global\(body:has\([^)]*\[data-folder-find-layer\][^)]*\[data-v4-detail-page\][^)]*\[data-v4-repeat-history\][^)]*\[data-tu-save-sheet\][^)]*\)\) \.root \.fab5 \{ display: none; \}/);

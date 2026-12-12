@@ -194,7 +194,7 @@ test('PcOngoingSection: 0개면 숨김, 기본 접힘 한 줄 요약(일반/좁�
   assert.match(pausedHtml, /잠시 쉰 프로젝트/);
 });
 
-test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 오늘 할 일 아래 하는 중, 그 아래 끝낸 일', () => {
+test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 하는 중, 오늘 할 일, 끝낸 일 순서', () => {
   const todayTask = mkTask('t1', '오늘 회의 자료');
   const ogTasks = [
     mkTask('og1', '이사 준비', { do_unit: 'none', do_date: null, ext: ogExt('active') }),
@@ -217,7 +217,7 @@ test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 오늘 할 일 아래 
     pc: React.createElement(PcOngoingSection, { store, tasks: ogTasks, folders: [], today: TODAY, storage: memStorage(), initialWidth: 540 }),
   };
 
-  // 머리 3단계 v2 (12/5, 장면 ③): PC는 폰과 같다 — 오늘 날짜 머리 없음, 오늘 할 일 → 1단계 '하는 중' 구역(열린 목록) → 끝낸 일.
+  // 머리 3단계 v2 (12/5, 장면 ③): PC는 폰과 같다 — 오늘 날짜 머리 없음, 하는 중 → 오늘 할 일 → 끝낸 일.
   // (예전: 날짜 머리 아래 PcOngoingSection 접힘 바)
   const pcHtml = renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
@@ -229,7 +229,7 @@ test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 오늘 할 일 아래 
   const taskAt = pcHtml.indexOf('data-test-task="t1"');
   const pcOgAt = pcHtml.indexOf('data-v4-row="ongoing"');
   const pcDoneAt = pcHtml.indexOf('data-test-done-fold=""', pcHtml.indexOf('data-test-block="day/' + TODAY + '"'));
-  assert.ok(taskAt >= 0 && pcOgAt > taskAt && pcDoneAt > pcOgAt, 'PC: 오늘 할 일 → 하는 중 → 끝낸 일');
+  assert.ok(pcOgAt >= 0 && taskAt > pcOgAt && pcDoneAt > taskAt, 'PC: 하는 중 → 오늘 할 일 → 끝낸 일');
   assert.doesNotMatch(pcHtml, /data-v4-pc-ongoing/, 'PC: 접힘 요약 바는 오늘 목록에 쓰지 않음');
 
   // PC에서 0개면 칸 자체 숨김
@@ -242,7 +242,7 @@ test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 오늘 할 일 아래 
   assert.doesNotMatch(pcEmpty, /data-v4-pc-ongoing/);
   assert.doesNotMatch(pcEmpty, /data-v4-ongoing-group/);
 
-  // 폰(phone=true): 오늘 할 일 아래 그대로 유지
+  // 폰(phone=true): 하는 중을 맨 위에 표시
   const phoneHtml = renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
     blocks: buildTaskBlocks([todayTask], [], TODAY), render, repeats: [], occurrences: [],
@@ -251,10 +251,10 @@ test('V4Days 배치 (머리 3단계 v2): PC와 폰 모두 오늘 할 일 아래 
   }));
   const phoneTaskAt = phoneHtml.indexOf('data-test-task="t1"');
   const phoneOgAt = phoneHtml.indexOf('data-v4-row="ongoing"');
-  assert.ok(phoneTaskAt >= 0 && phoneOgAt > phoneTaskAt, '폰: 오늘 할 일 아래에 기존 하는 중 섹션 유지');
-  // 오늘 화면 정리 3: 오늘 남은 일 → 하는 중 → 끝낸 일 (the done fold comes after 하는 중 on the phone).
+  assert.ok(phoneOgAt >= 0 && phoneTaskAt > phoneOgAt, '폰: 오늘 할 일 위에 하는 중 표시');
+  // 오늘 화면 정리 3: 하는 중 → 오늘 남은 일 → 끝낸 일 (the done fold comes after 하는 중 on the phone).
   const phoneDoneAt = phoneHtml.indexOf('data-test-done-fold=""', phoneHtml.indexOf('data-test-block="day/' + TODAY + '"'));
-  assert.ok(phoneDoneAt > phoneOgAt, '폰: 끝낸 일 접기는 하는 중 아래');
+  assert.ok(phoneDoneAt > phoneTaskAt, '폰: 끝낸 일 접기는 하는 중 아래');
   assert.doesNotMatch(phoneHtml, /data-v4-pc-ongoing/, '폰에서는 PC 요약 바를 쓰지 않음');
 });
 

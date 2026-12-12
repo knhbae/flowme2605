@@ -29,3 +29,9 @@
 :global([data-tu-workspace]):has(:global([data-plus-dragging]), textarea:focus, input:focus) .hint { display: none; }
 :global([data-tu-workspace]:not([data-v4-layout="phone"])) .hint { top: 56px; bottom: auto; }
 :global([data-tu-workspace]:not([data-v4-layout="phone"])) .hint::after { top: -6px; }
+/* In the phone list the hint shares the space reserved for +. Leave the last visible row clear. */
+:global([data-v4-layout="phone"]) .hint {
+  right: 86px; bottom: max(calc(78px + env(safe-area-inset-bottom)), calc(var(--v4-fab-bar-top, 0px) + 6px));
+  max-width: calc(100% - 102px); box-sizing: border-box; padding: 9px 12px; font-size: .875rem; line-height: 1.25rem;
+}
+:global([data-v4-layout="phone"]) .hint::after { right: -5px; bottom: 15px; }

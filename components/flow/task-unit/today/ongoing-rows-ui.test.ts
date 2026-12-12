@@ -94,3 +94,13 @@ test('E①: past the first three rows one line by name', () => {
   assert.match(renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore(five), tasks: five, folders: [], today: TODAY, limit: 3 })),
     />2개 더 · 주간 회고 외 1</);
 });
+
+test('오늘 목록은 다음 미완료 하위만 둘째 줄에 두고 예정 시각은 제목 오른쪽에 둔다', () => {
+  const parent = task('show', '겨울 사진전 준비', { ext: ongoing(), do_unit: 'day', do_date: TODAY, do_time: '20:00' });
+  const children = [task('done','예약', {parent_id:'show', status:'done'}), task('open','액자 색 고르기', {parent_id:'show'})];
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, {
+    store: makeStore([parent, ...children]), tasks: [parent], folders: [], today: TODAY, todayList: true,
+  }));
+  assert.match(html, /겨울 사진전 준비[^]*다음은 액자 색 고르기[^]*data-v4-ongoing-time="">20:00<\/span>[^]*data-v4-ongoing-menu/);
+  assert.doesNotMatch(html, /오늘 기록 없음|다음은 예약|하위 1\/2/);
+});

@@ -29,7 +29,7 @@ type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence
   /** today-v4 past view: dates change only in 밀린 일; late: this is the repeat's latest missed occurrence (밀림). */
   past?:boolean;late?:boolean;
   /** Today inline mode (preview only): show a small ↻ mark instead of the full "반복" badge. */
-  compactMark?:boolean};
+  folderTag?:React.ReactNode; compactMark?:boolean};
 export function RepeatOccurrenceRow(props:RowProps){
   const preview=usePreview();
   if(preview)return <RepeatRowV4 {...props}/>;

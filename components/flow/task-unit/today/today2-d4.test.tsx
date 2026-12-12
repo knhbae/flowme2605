@@ -173,7 +173,7 @@ test('연결: 오늘 맨 위 어제 못 한 일 → 마감 지난 일, 놓친 �
   assert.ok(today.includes('foldDueTasks(listed,today,V14_UI)') && src('../../../../lib/flow/task-unit/compute/workspace.ts').includes('if(v14Ui && row.due_date<today)return false;'), 'a late due leaves the folded row (shown on today instead)');
   const days = src('V4Days.tsx');
   // 머리 3단계 v2: the missed-repeats line still follows the folded row, now inside today's block (phone and PC).
-  assert.ok(days.includes('{foldRow()}{todayEnd}'), 'after the folded row');
+  assert.ok(days.includes("{foldRow('week')}{todayAfter}{todayEnd}"), 'after the folded row');
   // 핵심 줄 A: the line's due is in the [언제] pill (red); the pill's label reads '마감 12/2 · 2일 지남'.
   assert.ok(src('../line/TuLine.tsx').includes('due_date:props.due_date??null') && src('../../../../lib/flow/task-unit/compute/row-when.ts').includes('일 지남'), "a line on its own day reads '마감 12/2 · 2일 지남' too");
 });
