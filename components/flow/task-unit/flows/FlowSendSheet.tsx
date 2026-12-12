@@ -39,7 +39,7 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
-import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, placeNumbered, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import s from './FlowSend.module.css';
 import {
   CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
@@ -320,11 +320,7 @@ type SendLink = {
   canSendUpdate: boolean;
 };
 
-/** A folder rebuild has no page metadata. Keep this link's attribution and page, never the last unrelated send's. */
-export function resendDraft(published: FlowDraftV14, draft: FlowDraftV14): FlowDraftV14 {
-  const { authorLabel, source, page, summary } = published;
-  return { ...draft, authorLabel, source, summary, ...(page !== undefined && { page }) };
-}
+export { resendDraft };
 
 /** Public entry for the sent list. A cancellation never calls update or clears the comparison. */
 export function confirmLinkUpdate(changed: number): boolean {

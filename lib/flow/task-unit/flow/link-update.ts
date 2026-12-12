@@ -7,6 +7,12 @@ import type { FlowAnchorDef, FlowDraftV14, FlowStepV14 } from './types';
 /** The switch: [고친 내용 보내기] in the send sheet and the 'link.update' request. Off: the link stays fixed as before. */
 export const LINK_SAME_ADDRESS: boolean = FIRST_CUT_QA;
 
+/** A folder or task rebuild has no page metadata. Compare exactly what the sheet will send. */
+export function resendDraft(published: FlowDraftV14, draft: FlowDraftV14): FlowDraftV14 {
+  const { authorLabel, source, page, summary } = published;
+  return { ...draft, authorLabel, source, summary, ...(page !== undefined && { page }) };
+}
+
 type Steps = readonly { id: string; title: string }[];
 
 /** The database's rule: the same ids, the same order. */

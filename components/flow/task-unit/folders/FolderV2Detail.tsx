@@ -29,7 +29,8 @@ import type { TuAnchorSeries } from '../../../../lib/flow/task-unit/model/anchor
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { addBelowTarget, TuLineList } from '../line/TuLineList';
 import { revealLine } from '../today/reveal';
-import type { FlowAccess } from '../flows/FlowContext';
+import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { openSaveStatus, snack, usePreview } from '../today/preview-context';
@@ -1689,7 +1690,10 @@ export function FolderV2Detail({
         </div>
         {(isImported || lateCount > 0) && (
           <div className={s.fheadChips}>
-            {isImported && <span className={s.info}>Flow에서 가져옴</span>}
+            {FIRST_CUT_QA && flows && run?.canRepeat && !run.undone && run.folderId === folder.id
+              ? <a className={s.btn + ' ' + s.btnSm + ' ' + s.btnTx} data-flow-original=""
+                  href={publicFlowPath(flows.base, run.flowId)} target="_blank" rel="noopener noreferrer">원본 Flow 보기</a>
+              : isImported && <span className={s.info}>Flow에서 가져옴</span>}
             {lateCount > 0 && (
               <span className={s.info + ' ' + s.infoLate} data-v14-folder-late={lateCount}>
                 <V14Icon name="clock" size={12} />

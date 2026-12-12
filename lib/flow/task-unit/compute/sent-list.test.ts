@@ -213,3 +213,20 @@ test('보내기와 비교가 같은 줄 제외·단계 ID를 쓰고, 비공개 �
   assert.ok(sameAddressBlock(original, { ...original, steps: [{ ...original.steps[0], time: '11:00' }] }));
   assert.equal(sentSource(flow, { ...input, folders: [] }), undefined);
 });
+
+test('발행한 사람과 출처, 주의 문구를 유지하고 실제로 바뀐 단계만 센다', () => {
+  const published = { ...original, authorLabel: '소라', summary: '주말에 걸어요',
+    source: { ...original.source, url: 'https://example.org/walk' },
+    page: { check: '', warn: '날씨 확인', where: '', left: '', checkedOn: null, cover: null } };
+  const flow = { ...link('walk', first, published), folderId: folder.id };
+  const compare = (title: string) => {
+    const input = { folders: [folder as TuFolder], store: { deviceId: 'sample' } as TuStore,
+      tasks: [{ ...task, title } as TuTask], repeats: [], imports: [], series: [] };
+    const source = sentSource(flow, input)!;
+    const { sent } = buildSentList({ ...clock, owned: [flow], currentBySource: new Map([[folder.id, source.draft]]) });
+    assert.equal(sent[0].kind, 'flow');
+    return sent[0].pending;
+  };
+  assert.equal(compare(task.title), null);
+  assert.deepEqual(compare(edited.steps[0].title), renameOnly);
+});

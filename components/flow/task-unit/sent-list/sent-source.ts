@@ -2,7 +2,7 @@ import { planSendOrigin, planSourceBox } from '../../../../lib/flow/task-unit/au
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { folderToFlowV14, type FolderToFlowOptions } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import { taskToFlowV14, type TaskToFlowOptions } from '../../../../lib/flow/task-unit/flow/task-to-flow';
-import { LINK_UPDATE_COPY, linkPending, placeNumbered } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -39,7 +39,7 @@ export function sentSource(flow: OwnedFlow, input: Inputs): SentSource | undefin
       const options: TaskToFlowOptions = { rowsOff: excluded(base.rows) };
       if (!('anchors' in was) && base.first) options.basis = 'none';
       props.initialTaskOptions = options;
-      return { props, draft: taskToFlowV14(data, { ...options, lineIds: lines }).draft };
+      return { props, draft: resendDraft(was, taskToFlowV14(data, { ...options, lineIds: lines }).draft) };
     }
     if (!folder) return;
     props.folder = folder;
@@ -65,7 +65,7 @@ export function sentSource(flow: OwnedFlow, input: Inputs): SentSource | undefin
         !original.description.includes(v.kind === 'supplies' ? '준비물: ' : '걸리는 시간: ')).map(v => v.id);
     });
     props.initialOptions = options;
-    return { props, draft: folderToFlowV14(data, { ...options, lineIds: lines }).draft };
+    return { props, draft: resendDraft(was, folderToFlowV14(data, { ...options, lineIds: lines }).draft) };
   } catch {
     // Never substitute a raw folder or an unfiltered payload for a failed comparison.
     return { props, draft: null };
