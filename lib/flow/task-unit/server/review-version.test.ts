@@ -21,7 +21,7 @@ const draft = (title: string): FlowDraft => ({
   steps: [step('step-1000001', '접수', 0), step('step-1000002', title, 1)],
 });
 
-function fixture(count: number) {
+function fixture(count: number, repeating = false) {
   const writers = Array.from({ length: count }, () => randomUUID());
   const at = Date.UTC(2026, 11, 12, 6);
   const repo = new TuMemoryBackend([maker, ...writers], () => at);
@@ -38,9 +38,14 @@ function fixture(count: number) {
     memoryFlow(repo, owner, { requestId: randomUUID(), epoch: 1, ...body }, at);
   const sourceId = newFolderId();
   apply(maker, { kind: 'folder.put', id: sourceId, opId: newOpId(), at, row: { title: '시험', sort_key: 'A' } });
-  const first = run(maker, { kind: 'link.create', sourceId, draft: draft('기출 풀기') });
+  const plan = (title: string) => {
+    const data = draft(title);
+    if (repeating) data.steps[0].repeat = { rule: { freq: 'daily' }, untilOffset: null, count: 5 };
+    return data;
+  };
+  const first = run(maker, { kind: 'link.create', sourceId, draft: plan('기출 풀기') });
   const flowId = first.flowId!;
-  const update = () => run(maker, { kind: 'link.update', flowId, base: first.flows[0].seq, draft: draft('기출 두 회 풀기') });
+  const update = () => run(maker, { kind: 'link.update', flowId, base: first.flows[0].seq, draft: plan('기출 두 회 풀기') });
   const take = (owner: string) => {
     const versionId = repo.publishedFlow(flowId)!.versionId;
     const copy = run(owner, { kind: 'import.create', flowId, versionId, folderName: '내 시험', today,
@@ -59,8 +64,50 @@ function fixture(count: number) {
     } };
   };
   const read = () => notes.handle(repo, null, { kind: 'public', flowId });
-  return { writers, repo, notes, first, flowId, update, take, read };
+  return { writers, repo, notes, first, flowId, update, take, read, apply };
 }
+
+test('F0.5.8 accepts exactly one target, validates the day and passes the occurrence to the write RPC', () => {
+  const put = { kind: 'put', repeat: 'r1', day: '2024-02-29', body: '한번 더', public: true } as const;
+  assert.ok(validNotesRequest(put));
+  assert.deepEqual(notesRpc(put), { fn: 'flowme_tu_flow_note_v1',
+    args: { op: { action: 'put', repeat: 'r1', day: '2024-02-29', body: put.body, public: true } } });
+  for (const invalid of [{ task: 't' }, { day: '2025-02-29' }, { day: '2026-1-02' }, { day: null },
+    { repeat: '' }, { repeat: 'a'.repeat(161) }, { body: '긴'.repeat(81) }, { public: 1 }, { owner: maker }]) {
+    assert.equal(validNotesRequest({ ...put, ...invalid }), false);
+  }
+  assert.equal(validNotesRequest({ kind: 'put', repeat: 'r1', body: '글', public: false }), false);
+});
+
+test('F0.5.8 repeat puts are scoped to writer, series and occurrence day and retain their imported version', () => {
+  const { writers: [b, c], repo, notes, take, apply, update, read } = fixture(2, true);
+  take(b);
+  const repeat = repo.flowSnapshot(b).repeats[0].id, tomorrow = '2026-12-13';
+  const check = (day: string, done = true) => {
+    const base = repo.flowSnapshot(b).occurrences.find(o => o.repeat_id === repeat && o.day === day)?.seq ?? 0;
+    apply(b, { kind: 'occ.put', opId: newOpId(), at: Date.UTC(2026, 11, 13), id: repeat, day, base,
+      value: done ? { status: 'done', done_on: tomorrow, percent: 100 } : { status: 'open', done_on: null, percent: 0 } });
+  };
+  const put = { kind: 'put', repeat, day: today, public: true, body: '늦게 마침' } as const;
+  assert.equal(notes.handle(repo, b, put).reason, 'not-done');
+  check(today);
+  assert.equal(notes.handle(repo, c, put).reason, 'not-found');
+  const id = notes.handle(repo, b, put).id;
+  assert.equal(typeof id, 'string');
+  assert.equal(notes.handle(repo, b, { ...put, day: tomorrow }).reason, 'not-done');
+  check(tomorrow);
+  const second = notes.handle(repo, b, { ...put, day: tomorrow, public: false }).id;
+  assert.equal(typeof second, 'string');
+  assert.notEqual(second, id);
+  update();
+  assert.equal(notes.handle(repo, b, { ...put, body: '고친 후기' }).id, id);
+  const mine = notes.handle(repo, b, { kind: 'mine' }).notes as Record<string, unknown>[];
+  assert.deepEqual(mine.map(n => [n.task, n.repeat, n.day, n.public]), [[null, repeat, today, true], [null, repeat, tomorrow, false]]);
+  assert.deepEqual(readPublicNotes(read())!.steps[0].notes, [{ id, month: '2026-12', body: '고친 후기', earlierVersion: true }]);
+  check(today, false);
+  assert.equal(read().notes, 0);
+  assert.equal(notes.handle(repo, b, put).reason, 'not-done');
+});
 
 test('same link, new text and stable step ids, with the old schedule, check and review intact', () => {
   const { writers: [b, c], repo, notes, first, flowId, take, update, read } = fixture(2);

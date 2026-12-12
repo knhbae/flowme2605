@@ -108,9 +108,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
   const differentRecord = !!record && !matchesReview(record, existing) && !pending;
   const blocked = reviewBlocked(line);
   const visible = !!existing?.public && !blocked;
-  // The current route accepts only task puts. An occurrence still has its own dated private record.
-  const canPut = type !== 'repeat';
-  const canShow = !differentRecord && canPublish && canPut && !readOnly && !visible && !blocked && !pending;
+  const canShow = !differentRecord && canPublish && !readOnly && !visible && !blocked && !pending;
   const body = edit?.text ?? preview ?? text;
   const contacts = (edit ? edit.publish : canShow) ? draftContacts(body) : null;
   const canSave = !!body.trim() && !contacts && (!edit?.publish || (canPublish && !blocked && !!reviewBody(body)));
@@ -128,7 +126,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
       setBusy(false);
       return;
     }
-    const result = await applyReview(store, call, target, job, canPublish && canPut);
+    const result = await applyReview(store, call, target, job, canPublish);
     if (result.ok || result.retry) {
       const retry = result.ok ? null : job;
       keepReview(store.owner, target, retry); setPending(retry);
@@ -221,7 +219,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
               keepReview(store.owner, target, null); setPending(null); setMessage(''); setReload(n => n + 1);
             }}>재시도 취소</button>}
           </>}
-          {store && !pending && !differentRecord && (!existing || canPut) &&
+          {store && !pending && !differentRecord &&
             <button type="button" className={s.link} data-review-edit="" disabled={busy} onClick={start}>{text ? '고치기' : '후기 남기기'}</button>}
           {preview !== null && <button type="button" className={s.link} disabled={busy} onClick={() => setPreview(null)}>취소</button>}
           {canShow && text && <>
@@ -257,7 +255,20 @@ export function undoneWithPublicLine(store: Pick<TuStore, 'getTask'>, publicTask
   return out;
 }
 
-export function FlowLineUndoGuard({ store }: { store: Pick<TuStore, 'getTask' | 'subscribe' | 'owner'> }) {
+export function undoneWithPublicOccurrence(store: Pick<TuStore, 'getOccurrences'>, lines: MyFlowLine[], seen: Set<string>) {
+  const out: string[] = [];
+  if (!lines.length) return out;
+  const rows = store.getOccurrences();
+  for (const line of lines) {
+    const row = rows.find(o => o.repeat_id === line.repeat && o.day === line.day);
+    if (!row) continue;
+    if (!row.deleted_at && row.status === 'done') seen.add(line.id);
+    else if (seen.delete(line.id)) out.push(line.id);
+  }
+  return out;
+}
+
+export function FlowLineUndoGuard({ store }: { store: Pick<TuStore, 'getTask' | 'getOccurrences' | 'subscribe' | 'owner'> }) {
   const call = useFlowNotesCall();
   const publicTasks = useRef(new Set<string>());
   const seenDone = useRef(new Set<string>());
@@ -265,7 +276,12 @@ export function FlowLineUndoGuard({ store }: { store: Pick<TuStore, 'getTask' | 
     if (!call) return;
     let live = true;
     let ids = new Map<string, string>();
+    let occurrences: MyFlowLine[] = [];
+    const seenOccurrences = new Set<string>();
     const sweep = () => {
+      for (const id of undoneWithPublicOccurrence(store, occurrences, seenOccurrences)) {
+        void changeFlowLine(call, 'unpublish', id);
+      }
       for (const id of undoneWithPublicLine(store, publicTasks.current, seenDone.current)) {
         publicTasks.current.delete(id);
         const current = ids.get(id);
@@ -276,6 +292,7 @@ export function FlowLineUndoGuard({ store }: { store: Pick<TuStore, 'getTask' | 
       if (!live) return;
       // A different device may have deleted and recreated this task's review with a new id.
       ids = new Map(list.flatMap(n => n.public && n.task ? [[n.task, n.id] as const] : []));
+      occurrences = list.filter(n => n.public && n.repeat && n.day);
       publicTasks.current = new Set(ids.keys());
       sweep();
     });

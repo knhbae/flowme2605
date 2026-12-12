@@ -1,3 +1,4 @@
+import { isTuDate } from '../compute/dates';
 import { FLOW_NOTE_MAX, REPORT_BODY_MAX, isReportReason, type ReportReason } from '../flow/loopa';
 
 /**
@@ -13,6 +14,7 @@ export type FlowNotesRequest =
   | { kind: 'calendar'; flowId: string }
   | { kind: 'report'; flowId: string; noteId: string | null; reason: ReportReason; body: string | null }
   | { kind: 'put'; task: string; body: string; public: boolean }
+  | { kind: 'put'; repeat: string; day: string; body: string; public: boolean }
   | { kind: 'unpublish' | 'delete'; id: string }
   | { kind: 'mine' }
   /** counted null (첫 판 3, DB delta follow-keep): keep what the person chose (a new row counts, ★9). */
@@ -72,9 +74,13 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
       return keysAre(b, ['kind', 'flowId', 'noteId', 'reason', 'body']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId)
         && (b.noteId === null || (typeof b.noteId === 'string' && UUID.test(b.noteId))) && isReportReason(b.reason)
         && (b.body === null || (typeof b.body === 'string' && cleanNoteText(b.body, REPORT_BODY_MAX) !== null));
-    case 'put':
-      return keysAre(b, ['kind', 'task', 'body', 'public']) && typeof b.task === 'string' && b.task.length >= 1 && b.task.length <= 160
-        && typeof b.body === 'string' && cleanNoteText(b.body, FLOW_NOTE_MAX) !== null && typeof b.public === 'boolean';
+    case 'put': {
+      if (typeof b.body !== 'string' || !cleanNoteText(b.body, FLOW_NOTE_MAX) || typeof b.public !== 'boolean') return false;
+      const id = 'task' in b ? b.task : b.repeat;
+      if (typeof id !== 'string' || id.length < 1 || id.length > 160) return false;
+      return keysAre(b, ['kind', 'task', 'body', 'public'])
+        || (keysAre(b, ['kind', 'repeat', 'day', 'body', 'public']) && isTuDate(b.day));
+    }
     case 'unpublish': case 'delete':
       return keysAre(b, ['kind', 'id']) && typeof b.id === 'string' && UUID.test(b.id);
     case 'mine': case 'operator':
@@ -102,7 +108,10 @@ export function notesRpc(r: FlowNotesRequest): { fn: string; args: Record<string
       : { fn: 'flowme_tu_flow_notes_public_v1', args: { flow_id: r.flowId } };
     case 'calendar': return { fn: 'flowme_tu_flow_calendar_take_v1', args: { flow_id: r.flowId } };
     case 'report': return { fn: 'flowme_tu_flow_report_v1', args: { flow_id: r.flowId, note_id: r.noteId, reason: r.reason, body: r.body } };
-    case 'put': return { fn: 'flowme_tu_flow_note_v1', args: { op: { action: 'put', task: r.task, body: r.body, public: r.public } } };
+    case 'put': {
+      const target = 'task' in r ? { task: r.task } : { repeat: r.repeat, day: r.day };
+      return { fn: 'flowme_tu_flow_note_v1', args: { op: { action: 'put', ...target, body: r.body, public: r.public } } };
+    }
     case 'unpublish': case 'delete': return { fn: 'flowme_tu_flow_note_v1', args: { op: { action: r.kind, id: r.id } } };
     case 'mine': return { fn: 'flowme_tu_flow_notes_mine_v1', args: {} };
     case 'follow': return { fn: 'flowme_tu_flow_follow_v1', args: { flow_id: r.flowId, counted: r.counted, finished: r.finished } };

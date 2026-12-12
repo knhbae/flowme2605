@@ -126,11 +126,10 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
   const text = cleanRecordText('note', change.text);
   const body = reviewBody(text);
   if (store.readOnly || store.durable === false || !text || (action === 'save' && !reviewDone(store, k))) return stale;
-  if (publish && (k.target === 'repeat' || action !== 'save' || !canPublish || !body || body === FLOW_NOTE_CLEARED)) return stale;
+  if (publish && (action !== 'save' || !canPublish || !body || body === FLOW_NOTE_CLEARED)) return stale;
   if (publish && (draftContacts(change.text) || draftContacts(text))) return { ok: false, message: REVIEW_CONTACT_WARNING };
   try {
     const line = await readReview(call, k);
-    if (k.target === 'repeat' && action === 'save' && line && line.body !== FLOW_NOTE_CLEARED) return stale;
     const current = reviewRecord(store, k);
     const next = action === 'delete' ? '' : text;
     if (current !== before && current !== next) return stale;
@@ -152,9 +151,12 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
     if (receipt === 'conflict') return stale;
     if (receipt !== 'confirmed') return unsent;
     // Undo restores just the full personal record. The next publication always needs fresh consent.
-    if (action !== 'save' || saved || k.target === 'repeat' || !body) return { ok: true };
+    if (action !== 'save' || saved || !body) return { ok: true };
+    // A private occurrence needs only its record until a separate review exists.
+    if (k.target === 'repeat' && !publish && cleared) return { ok: true };
     if (!reviewDone(store, k) || reviewRecord(store, k) !== text) return stale;
-    const reply = await call({ kind: 'put', task: k.id, body, public: publish });
+    const target = k.target === 'repeat' ? { repeat: k.id, day: k.day } : { task: k.id };
+    const reply = await call({ kind: 'put', ...target, body, public: publish });
     if (reply.reason === 'contact') return { ok: false, message: REVIEW_CONTACT_WARNING };
     if (!reply.ok || typeof reply.id !== 'string') return unsent;
     const message = reply.closed ? FLOW_LINE_COPY.closed : reply.capped ? FLOW_LINE_COPY.capped :

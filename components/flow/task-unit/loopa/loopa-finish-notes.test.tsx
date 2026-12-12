@@ -20,7 +20,7 @@ Object.assign(globalThis, { React });
 const { FinishBar, planFinishBar } = req('../today/FinishBar') as typeof import('../today/FinishBar');
 const { FlowContext } = req('../flows/FlowContext') as typeof import('../flows/FlowContext');
 const { FlowNotesContext, readMyLines } = req('./notes-client') as typeof import('./notes-client');
-const { FlowLineRow, undoneWithPublicLine, MY_LINE_COPY } = req('./MyFlowLine') as typeof import('./MyFlowLine');
+const { FlowLineRow, undoneWithPublicLine, undoneWithPublicOccurrence, MY_LINE_COPY } = req('./MyFlowLine') as typeof import('./MyFlowLine');
 
 const DAY = '2026-12-12';
 const task = (id: string, over: Partial<TuTask> = {}): TuTask => ({
@@ -550,7 +550,8 @@ function detailFixture(t: import('node:test').TestContext, initial: Review | nul
     if (r.kind === 'put') {
       server.puts.push(r);
       if (server.fail > 0) { server.fail--; return { ok: false, reason: 'unavailable' }; }
-      server.line = { ...(server.line ?? original), body: r.body, public: r.public };
+      const key = 'task' in r ? { task: r.task } : { task: null, repeat: r.repeat, day: r.day };
+      server.line = { ...(server.line ?? original), ...key, body: r.body, public: r.public };
       return { ok: true, id: server.line.id, public: r.public };
     }
     if (r.kind === 'delete') { server.deletes++; server.line = null; }
@@ -722,9 +723,27 @@ test('F0.5.7 repeat: key by occurrence day and series even when completed late, 
   v.get('data-review-edit').onClick(); typeReview(v, '토요일에 한 것');
   v.get('data-review-save').onClick(); await ready(v);
   assert.equal(row.fields.note, '토요일에 한 것'); assert.equal(server.puts.length, 0);
+  v.get('data-loopa-my-line-show').onClick(); await ready(v);
+  const put = { kind: 'put', repeat: k.id, day: DAY, public: true, body: '토요일에 한 것' };
+  assert.deepEqual(server.puts, [put]);
+  v.get('data-review-edit').onClick(); typeReview(v, 'qa@example.org');
+  assert.equal(v.get('data-review-save').disabled, true);
+  const long = '회'.repeat(85);
+  typeReview(v, long);
+  v.get('data-review-save').onClick(); await ready(v);
+  assert.equal(row.fields.note, long);
+  assert.deepEqual(server.puts, [put, { ...put, body: long.slice(0, 80) }]);
+  v.get('data-loopa-my-line-off').onClick(); await ready(v);
+  assert.equal(server.line?.public, false);
   const raw = { ...original, task: null, repeat: k.id, day: DAY };
   const selected = await readReview(async () => ({ ok: true, notes: [
     { ...raw, day: '2026-12-13', id: 'later' }, { ...raw, repeat: 'rep-2', id: 'different' }, raw,
   ] }), k);
   assert.equal(selected?.id, raw.id);
+  const seen = new Set<string>();
+  const lines = readMyLines({ ok: true, notes: [raw, { ...raw, id: 'later', day: '2026-12-13' }] });
+  assert.deepEqual(undoneWithPublicOccurrence(s, lines, seen), []);
+  s.getOccurrences = () => [{ repeat_id: k.id, day: DAY, status: 'open' } as never];
+  assert.deepEqual(undoneWithPublicOccurrence(s, lines, seen), [raw.id]);
+  assert.deepEqual(undoneWithPublicOccurrence(s, lines, seen), []);
 });

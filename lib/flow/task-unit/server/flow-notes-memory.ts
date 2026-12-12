@@ -9,7 +9,8 @@ import type { FlowNotesRequest } from './flow-notes-wire';
  * tu_flow_note_v1 · tu_flow_notes_public_v1 · tu_flow_report_v1 · tu_op_act_v1 to see the screens work on 127.0.0.1.
  * The real rules (and their 151 scenarios) live in the database; this copies what the screens can see, not every limit.
  */
-type Note = { id: string; owner: string; task: string; flowId: string; versionId?: string; stepId: string; body: string; public: boolean;
+type Target = { task: string; repeat: null; day: null } | { task: null; repeat: string; day: string };
+type Note = Target & { id: string; owner: string; flowId: string; versionId?: string; stepId: string; body: string; public: boolean;
   hidden: boolean; kept: boolean; at: number; /** 첫 판 6 */ makerHidden: boolean; /** 첫 판 5: when it last turned public */ publicAt: number | null };
 type Report = { id: string; flowId: string; noteId: string | null; reason: ReportReason | 'auto'; body: string | null; open: boolean; hits: number; at: number };
 type Follow = { owner: string; flowId: string; counted: boolean; finished: boolean };
@@ -36,12 +37,25 @@ export class FlowNotesMemory {
     const s = repo.flowSnapshot(owner);
     return flowStepOf(exportState(s).imports, s.tasks.find(t => t.id === taskId && !t.deleted_at));
   }
+  /** Use the scheduled occurrence day, even if the writer finished it on a different day. */
+  private source(repo: TuMemoryBackend, owner: string, key: Target) {
+    if (key.task !== null) {
+      const t = this.task(repo, owner, key.task);
+      if (!t || t.parent_id) return 'not-found';
+      if (t.status !== 'done') return 'not-done';
+      return this.origin(repo, owner, key.task) ?? 'not-flow';
+    }
+    const s = repo.flowSnapshot(owner);
+    const repeat = s.repeats.find(r => r.id === key.repeat && !r.deleted_at);
+    if (!repeat) return 'not-found';
+    if (!s.occurrences.some(o => o.repeat_id === key.repeat && o.day === key.day && !o.deleted_at && o.status === 'done')) return 'not-done';
+    return flowStepOf(exportState(s).imports, repeat) ?? 'not-flow';
+  }
   /** As tu_flow_note_live_v1: still done, still from a live import, step still in the published version. */
   private live(repo: TuMemoryBackend, n: Note) {
-    const t = this.task(repo, n.owner, n.task);
-    if (!t || t.status !== 'done') return false;
-    const o = this.origin(repo, n.owner, n.task);
-    return !!o && o.flowId === n.flowId && o.stepId === n.stepId && !!repo.publishedFlow(n.flowId)?.steps.some(st => st.id === n.stepId);
+    const o = this.source(repo, n.owner, n);
+    if (typeof o === 'string') return false;
+    return o.flowId === n.flowId && o.stepId === n.stepId && !!repo.publishedFlow(n.flowId)?.steps.some(st => st.id === n.stepId);
   }
 
   handle(repo: TuMemoryBackend, owner: string | null, r: FlowNotesRequest): Record<string, unknown> {
@@ -55,12 +69,10 @@ export class FlowNotesMemory {
     if (!owner) return { ok: false, reason: 'unauthenticated' };
     switch (r.kind) {
       case 'put': {
-        const t = this.task(repo, owner, r.task);
-        if (!t || t.parent_id) return { ok: false, reason: 'not-found' };
-        if (t.status !== 'done') return { ok: false, reason: 'not-done' };
-        const o = this.origin(repo, owner, r.task);
-        if (!o) return { ok: false, reason: 'not-flow' };
-        let n = this.notes.find(x => x.owner === owner && x.task === r.task);
+        const key: Target = 'task' in r ? { task: r.task, repeat: null, day: null } : { task: null, repeat: r.repeat, day: r.day };
+        const o = this.source(repo, owner, key);
+        if (typeof o === 'string') return { ok: false, reason: o };
+        let n = this.notes.find(x => x.owner === owner && x.task === key.task && x.repeat === key.repeat && x.day === key.day);
         // 첫 판 5: public only on an invited maker's Flow, and at most PUBLIC_NOTES_DAY_CAP turned public today.
         let pub = r.public, closed = false, capped = false;
         if (pub && !this.publicMakers.has(repo.flowAuthor(o.flowId) ?? '')) { pub = false; closed = true; }
@@ -70,7 +82,7 @@ export class FlowNotesMemory {
         }
         // As tu_flow_note_source_v1: edits and late reviews also belong to the imported copy.
         const source = { flowId: o.flowId, versionId: o.versionId, stepId: o.stepId };
-        if (!n) { n = { id: randomUUID(), owner, task: r.task, ...source, body: r.body, public: pub, hidden: false, kept: false, at: this.now(),
+        if (!n) { n = { id: randomUUID(), owner, ...key, ...source, body: r.body, public: pub, hidden: false, kept: false, at: this.now(),
           makerHidden: false, publicAt: pub ? this.now() : null }; this.notes.push(n); }
         else { if (n.body !== r.body) n.kept = false; if (pub && !n.public) n.publicAt = this.now(); Object.assign(n, { ...source, body: r.body, public: pub }); }
         const warned = pub && hasPii(r.body);
@@ -99,7 +111,7 @@ export class FlowNotesMemory {
         return { ok: true, deleted: true };
       }
       case 'mine':
-        return { ok: true, notes: this.notes.filter(n => n.owner === owner).map(n => ({ id: n.id, task: n.task, repeat: null, day: null, flowId: n.flowId,
+        return { ok: true, notes: this.notes.filter(n => n.owner === owner).map(n => ({ id: n.id, task: n.task, repeat: n.repeat, day: n.day, flowId: n.flowId,
           stepId: n.stepId, body: n.body, public: n.public, hidden: n.hidden, makerHidden: n.makerHidden, month: month(n.at) })) };
       case 'follow': {
         let f = this.follows.find(x => x.owner === owner && x.flowId === r.flowId);
