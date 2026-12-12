@@ -12,6 +12,7 @@ import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-uni
 import {V14_DRAFT_TEXT,type FlowDraft,type FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import {LINK_SAME_ADDRESS,LINK_UPDATE_COPY} from '../../../../lib/flow/task-unit/flow/link-update';
+import {FIRST_CUT_QA} from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import type {PlanPut,planPutOps} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
 import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
@@ -112,6 +113,8 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       if(control.signal.aborted)return null;
       if(!result.ok){if(!silentError)setError(reason(result.reason));return result;}
       accept(result.value);last.current=null;
+      // Only the list read carries the owner's ask tap counts. Keep the command outcome for its caller.
+      if(FIRST_CUT_QA)await load();
       if(body.kind.startsWith('import.'))await refresh();
       return result;
     }catch{if(!control.signal.aborted&&!silentError)setError('연결을 확인한 뒤 다시 시도해 주세요.');return null;}
@@ -124,9 +127,13 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
   const call=useCallback<FlowTransport>(async(request,signal)=>{
     if(request.kind!=='list'){await refresh();if(store.getHasUnsent()||store.readOnly)throw Error('unsent');}
     const reply=await transport(request,signal);
-    if(reply.ok&&!signal.aborted&&request.kind!=='list'){accept(reply.value);await refresh();}
+    if(reply.ok&&!signal.aborted&&request.kind!=='list'){
+      accept(reply.value);
+      if(FIRST_CUT_QA)await load();
+      await refresh();
+    }
     return reply;
-  },[refresh,store,transport]);
+  },[refresh,store,transport,load]);
   const imports=state?.imports??noImports;
   const access=useMemo(()=>{
     // F3: a v1.4 import's dates follow its 이정표 tasks (linked dates), so its tasks move as ordinary edits, never by import.move.

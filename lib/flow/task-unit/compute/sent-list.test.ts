@@ -5,7 +5,10 @@ import type { OwnedFlow } from '../flow/api';
 import { askDraft } from '../flow/ask';
 import { folderToFlowV14, type FlowSendTask } from '../flow/folder-to-flow';
 import type { FlowDraft, FlowDraftV14 } from '../flow/types';
-import { buildSentList } from './sent-list';
+import { buildSentList, needsNewDue } from './sent-list';
+import { sameAddressBlock, sentSource } from '../../../../components/flow/task-unit/sent-list/sent-source';
+import type { TuTask, TuFolder } from '../model/types';
+import type { TuStore } from '../model/store-port';
 
 const clock = { today: '2026-12-12', nowMs: Date.parse('2026-12-12T12:00:00+09:00') };
 const first = '2026-12-10T09:00:00+09:00', last = '2026-12-11T01:00:00Z';
@@ -60,7 +63,7 @@ test('부탁은 마감이 지나도 마지막 날까지 열리고, 만료와 직
   assert.deepEqual(counts, { drafts: 0, sent: 1, off: 2, mine: 1 });
   const after = buildSentList({ owned, today: '2026-12-13', nowMs: clock.nowMs + 86400000 });
   assert.deepEqual(after.off.map(x => [x.flowId, x.status, x.archived]), [
-    ['old', 'off', true], ['closed', 'off', true], ['water', 'off', false],
+    ['old', 'off', true], ['closed', 'off', true], ['water', 'expired', false],
   ]);
   assert.deepEqual(after.counts, { drafts: 0, sent: 0, off: 3, mine: 0 });
 });
@@ -94,7 +97,7 @@ test('서버와 기기 초안을 각각 ID로 한 번만 세고 링크가 있는
   assert.deepEqual(model.sent[0].pending, { changed: 1, stepsChanged: false });
 });
 
-test('링크를 끌 때 예전 초안은 중복 집계하지 않고 끈 뒤 새로 저장한 초안은 남긴다', () => {
+test('철회 seq와 관계없이 마지막 발행 뒤의 초안만 꺼진 줄에서 이어 쓴다', () => {
   const saved = draft('saved', folder.id);
   const live = { ...link('walk'), folderId: folder.id, seq: 4 };
   const off = { ...live, archived: true, seq: 5 };
@@ -102,7 +105,41 @@ test('링크를 끌 때 예전 초안은 중복 집계하지 않고 끈 뒤 새�
   const list = (...owned: OwnedFlow[]) => buildSentList({ ...clock, owned });
   assert.deepEqual(list(saved, live).counts, { drafts: 0, sent: 1, off: 0, mine: 1 });
   assert.deepEqual(list(saved, off).counts, { drafts: 0, sent: 0, off: 1, mine: 0 });
-  assert.deepEqual(list(newer, off).counts, { drafts: 1, sent: 0, off: 1, mine: 1 });
+  for (const change of [saved, newer]) {
+    const model = list(change, off);
+    assert.equal(model.initialTab, 'mine');
+    assert.equal(model.counts.drafts, 0);
+    const row = model.off[0];
+    assert.equal(row.kind, 'flow');
+    assert.equal(row.savedId, change.id);
+    assert.equal(row.pending, null);
+  }
+  const older = { ...saved, draft: { ...saved.draft!, savedAt: '2026-12-09T00:00:00Z' } };
+  assert.ok(!('savedId' in list(older, off).off[0]));
+  assert.equal(list(saved).initialTab, 'mine');
+});
+
+test('원본이 공개본과 같거나 비교에 실패해도 따로 저장한 수정이 보인다', () => {
+  const saved = draft('saved', folder.id);
+  const live = { ...link('walk'), folderId: folder.id };
+  for (const current of [original, null, { ...edited, steps: [null!] }]) {
+    const row = buildSentList({ ...clock, owned: [saved, live], currentBySource: new Map([[folder.id, current]]) }).sent[0];
+    assert.equal(row.kind, 'flow');
+    assert.equal(row.savedId, saved.id);
+    if (current === original) assert.equal(row.different, true);
+    else assert.equal(row.compareFailed, true);
+    if (!row.compareFailed) assert.equal(row.pending?.changed, 1);
+  }
+});
+
+test('현지 날짜와 무관하게 서울 자정에 만료되고, 마감+7일 또는 until+7일이 지났으면 날짜부터 받는다', () => {
+  const owned = [ask('water')];
+  const at = (iso: string) => buildSentList({ ...clock, owned, nowMs: Date.parse(iso) });
+  assert.equal(at('2026-12-12T14:59:59Z').sent.length, 1);
+  assert.equal(at('2026-12-12T15:00:00Z').off[0].status, 'expired');
+  assert.equal(needsNewDue({ until: clock.today, due: '2026-12-05' }, '2026-12-13'), true);
+  assert.equal(needsNewDue({ until: clock.today, due: null }, '2026-12-19'), false);
+  assert.equal(needsNewDue({ until: clock.today, due: null }, '2026-12-20'), true);
 });
 
 test('폴더의 한 단계 수정은 원래 링크 한 줄에 1건, 같은 주소로 새 판을 보내면 0건이다', () => {
@@ -151,5 +188,20 @@ test('비어 있거나 발행 정보가 깨진 링크는 보낸 것으로 세지
   assert.deepEqual(buildSentList({ ...clock, owned }), empty);
   const invalid = buildSentList({ ...clock, owned: [ask('bad-until', 'not-a-day'), draft('only')] });
   assert.deepEqual(invalid.counts, { drafts: 1, sent: 0, off: 1, mine: 1 });
-  assert.equal(invalid.initialTab, 'examples');
+  assert.equal(invalid.initialTab, 'mine');
+});
+
+test('보내기와 비교가 같은 줄 제외·단계 ID를 쓰고, 비공개 메모와 장소를 보내지 않는다', () => {
+  const input = { folders: [folder as TuFolder], store: { deviceId: 'sample' } as TuStore,
+    tasks: [{ ...task, memo: '개인 메모', own_values: { place: '비공개 위치' } },
+      { ...task, id: 'skipped', title: '뺀 단계', sort_key: 'b' }] as TuTask[], repeats: [], imports: [], series: [] };
+  const flow = { ...link('walk'), folderId: folder.id };
+  const result = sentSource(flow, input)!;
+  assert.deepEqual(result.props.initialOptions?.rowsOff, ['skipped']);
+  assert.deepEqual(result.draft, original);
+  const withChange = sentSource(flow, { ...input, tasks: [{ ...input.tasks[0], title: edited.steps[0].title }, input.tasks[1]] });
+  assert.deepEqual(withChange?.draft, edited);
+  assert.equal(sameAddressBlock(original, edited), null);
+  assert.ok(sameAddressBlock(original, { ...original, steps: [{ ...original.steps[0], time: '11:00' }] }));
+  assert.equal(sentSource(flow, { ...input, folders: [] }), undefined);
 });

@@ -21,6 +21,7 @@ import {anchorQuestion,readAnchorName,suggestedAnchorName} from '../flow-public/
 import {FLOW_FOLLOW_COUNT} from '../../../../lib/flow/task-unit/flow/loopa';
 import {FOLLOW_COUNT_FAILED,dropFollowCount,followDeviceStore} from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import {useFlowNotesCall} from '../loopa/notes-client';
+import {FIRST_CUT_QA} from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 
 export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
   {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'again'|'copy';folderId:string}|
@@ -34,7 +35,7 @@ export function FlowManager(p:Props){
   const [basis,setBasis]=useState<'first'|'last'>('first');
   useEffect(()=>{if(state.imports.some(i=>i.canRepeat))void loadRepeatImport().catch(()=>{});},[state.imports]);
   if(screen.kind==='library'){
-    const owned=state.flows.filter(flow=>flow.draft||flow.published);
+    const owned=state.flows.filter(flow=>(!FIRST_CUT_QA||!flow.link)&&(flow.draft||flow.published));
     const undone=state.imports.filter(item=>item.undone);
     return <><h2>{!owned.length&&undone.length?'가져오기 취소한 Flow':'내가 낸 Flow'}</h2>
       {!owned.length&&!undone.length&&<p>폴더에서 ‘Flow로 보내기’를 누르면 초안을 만들 수 있습니다.</p>}
@@ -50,7 +51,7 @@ export function FlowManager(p:Props){
   if(screen.kind==='edit'&&isV14Draft(screen.draft))return <><h2>{screen.draft.title}</h2><p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>
     <button onClick={()=>show(screen.id?{kind:'owned',id:screen.id}:{kind:'library'})}>돌아가기</button></>;
   if(screen.kind==='edit')return <DraftEditor {...{busy,send}} initial={screen.draft} folderId={screen.folderId} owned={state.flows.find(f=>f.id===screen.id)} after={id=>show({kind:'owned',id})}/>;
-  if('id' in screen){const f=state.flows.find(row=>row.id===screen.id);return f?f.link?<LinkOwned {...p} flow={f}/>:<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
+  if('id' in screen){const f=state.flows.find(row=>row.id===screen.id&&(!FIRST_CUT_QA||!row.link));return f?f.link?<LinkOwned {...p} flow={f}/>:<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
   const item='folderId' in screen?state.imports.find(i=>i.folderId===screen.folderId&&!i.undone):null;
   return item?<Imported {...p} item={item}/>:<p>가져온 폴더를 찾지 못했습니다.</p>;
 }
