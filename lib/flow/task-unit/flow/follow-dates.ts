@@ -432,7 +432,7 @@ export function placeFollowDates(
       continue;
     }
     if (!fillable[i]) continue;
-    let cand = nextDate ? addDays(nextDate, -1) : date;
+    let cand: string = nextDate ? addDays(nextDate, -1) : date;
     if (minLater[i] !== null && cand > minLater[i]!) cand = minLater[i]!;
     if (maxEarlier[i] !== null && cand < maxEarlier[i]!) cand = maxEarlier[i]!;
     placed[i] = cand;
@@ -448,7 +448,7 @@ export function placeFollowDates(
       continue;
     }
     if (!fillable[i]) continue;
-    let cand = prevDate ? addDays(prevDate, 1) : date;
+    let cand: string = prevDate ? addDays(prevDate, 1) : date;
     if (minLater[i] !== null && cand > minLater[i]!) cand = minLater[i]!;
     placed[i] = cand;
     kinds[i] = 'filled';
