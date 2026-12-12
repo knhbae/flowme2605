@@ -2,8 +2,8 @@
 
 ## 한눈에 (2026-12-12 저녁, 한국 시각)
 
-- 운영: **Vercel `flowme-alpha`(hnd1) next28 `0084662f`** · BUILD `0ZHahLqxZefjnQQzs_KrE`. 첫 판 DB 변경 3건을 적용하고 앱을 배포했다. **첫 판 기능은 모두 꺼져 있다.**
-- 앱을 되돌릴 판은 next27 `32105574`다. PC는 12/16까지 예비로 둔다.
+- 운영: **Vercel `flowme-alpha`(hnd1) next29 `f0a9e0b7`** · BUILD `jJzX5EyVaQvnWw_VcWBVD`. 12/12 20:05에 배포했다. next28에 오늘 목록 정리, 접근성, + 끌어 넣기, 잊었던 버그 3건을 더했다. 버그 3건은 자정 하위 시각, 복사 누락, 밀린 일 거절 뒤처리다. **첫 판 기능은 계속 꺼져 있다**(paste-split 404).
+- 앱을 되돌릴 판은 next28 `0084662f`이고 BUILD는 `0ZHahLqxZefjnQQzs_KrE`다. PC는 12/16까지 예비로 둔다.
 - **오늘 밤(12/13 00:05)** 알림 발송을 켜고 서버 점검 결과를 알린다. 낮 사전 점검은 통과했다. 문제가 생기면 낮에 끄고 그날은 다시 켜지 않는다.
 - 첫 판에서는 내 날짜로 따라 하기, 같은 링크로 글 고치기, 사람 수 집계, AI로 글 나누기, 후기 남기기와 숨기기를 지원한다.
 - Haiku 5.5 키는 등록했다. 실제 호출은 확인하지 않았다. 공개 후기는 초대받은 제작자의 Flow에 한정하며 초대 목록은 아직 비어 있다.
@@ -41,6 +41,12 @@
 
 아래 경로는 `D:/flowme-claude-scratch/` 기준이다. 배포 전에는 `planning/20261117-talk/facts/check-facts.ps1 -Candidate <커밋>`으로 확인한다.
 
+- 12/12 20:05 next29 배포 `dpl_8Lv59PVVF8Sm5Vmij5jTbLoounCy`(flowme-alpha-gypwi64ti)를 확인했다.
+  - 상태: health 200, /alpha 200, paste-split 404.
+  - Codex 확인: 빌드 PASS, 폰·PC에서 + 끌어 넣기 → 새로고침 → 새 세션 유지, 한글 IME Enter.
+  - 시험: 3,103건 통과, 실패 0건. tsc는 기준선 99건 그대로다.
+  - check-facts: PASS 5.
+  - 앱 복귀 명령(next28): `vercel rollback https://flowme-alpha-qslg6roqg-flowme.vercel.app --yes`.
 - 12/12 next28 배포 `dpl_FNVT8rXqBevb7fqo3zkCY7pQTTBC`. health 200, paste-split 404. 첫 판 기능을 끈 상태에서 next27과 비교한 46쌍이 일치했다. 앱 복귀 명령은 `vercel rollback https://flowme-alpha-1aapu2v4t-flowme.vercel.app --yes`(next27, BUILD `NSWQSvFBFfi5C6VLTmaKc`).
 - Vercel 전체 장애 때만 Cloudflare alpha 레코드를 예비 터널로 돌린다. PC 3105는 next14d `8a5e4432`다. PC·감독기·터널 종료와 정리는 12/16 이후 사용자에게 묻는다. 기록은 `vercel-switch-20261209/SWITCH-LOG.md`에 있다.
 - 12/12 새벽 3단계 DB 적용 기록은 `db-backups/20261212-mvp-stage3/APPLIED.md`에 있다. 오후에 follow-keep·link-update 수정판·reviews-first-cut을 적용해 지문 8개가 일치했다. 기록은 `db-backups/20261212-mvp-first-delta/APPLIED.md`에 있다.
