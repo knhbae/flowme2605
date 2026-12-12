@@ -71,9 +71,10 @@ test('캘린더에서 이벤트마다 발행 판과 단계로 돌아가고 날�
   assert.equal(events.length, 2);
   events.forEach((event, i) => {
     const url = new URL(event.match(/https:[^\\\s]+/)![0]);
-    assert.equal(url.searchParams.get('version'), flow.versionId);
+    assert.equal(url.searchParams.has('version'), false);
+    assert.ok(event.includes('\r\nURL:' + url.href + '\r\n'));
     assert.deepEqual(readPublicFit(url.hash), { dates: ['2027-02-01'], off: [2], offSections: [], count: 2,
-      resume: false, ver: '11111111', step: i ? 'step-3' : 'step-1' });
+      resume: false, ver: '11111111', version: flow.versionId, step: i ? 'step-3' : 'step-1' });
   });
   assert.deepEqual(readPublicFit('#d=2027-02-01&c=2')?.dates, ['2027-02-01']);
   assert.equal(readPublicFit('#step=a&step=b'), null);

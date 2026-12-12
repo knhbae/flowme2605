@@ -244,7 +244,7 @@ function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined) {
   const fit = hash ? readPublicFit(hash) : null;
   if (!fit) return null;
   const mine = publicFitVersion(previewFlow.versionId);
-  if (fit.ver && mine && fit.ver !== mine) return { dates: [], off: NO_OFF, returned: null, resume: fit.resume, stale: true };
+  if ((fit.version && fit.version !== previewFlow.versionId) || (fit.ver && mine && fit.ver !== mine)) return { dates: [], off: NO_OFF, returned: null, resume: fit.resume, stale: true };
   const dates = publicV14HashDates(hash!, previewFlow);
   const sets = fitOffSets(previewFlow, fit);
   return {
@@ -396,8 +396,7 @@ export function PublicV14Page({
   useEffect(() => {
     if (!FIRST_CUT_QA || !hasPublishedRecord) return;
     const fit = readPublicFit(initialHash ?? window.location.hash);
-    if (!fit?.step || fit.ver !== publicFitVersion(previewFlow.versionId) ||
-      new URLSearchParams(window.location.search).get('version') !== previewFlow.versionId) return;
+    if (!fit?.step || fit.version !== previewFlow.versionId) return;
     const target = document.querySelector('[data-v14-step="' + CSS.escape(fit.step) + '"]');
     if (!target) return;
     const id = requestAnimationFrame(() => target.scrollIntoView({ block: 'center' }));
@@ -407,7 +406,10 @@ export function PublicV14Page({
   const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
   useEffect(() => {
     // Codex 5f749037 FIX 1: opened on a version (`?version=`), the memo link opens that version again (and the ask, as an ask).
-    if (hasPublishedRecord) setPlanUrl(window.location.origin + '/f/' + previewFlow.flowId + publicPlaceQuery(window.location.search, !!askInfo));
+    if (!hasPublishedRecord) return;
+    const path = '/f/' + previewFlow.flowId;
+    const local = FIRST_CUT_QA && window.location.pathname === '/alpha' + path;
+    setPlanUrl(window.location.origin + (local ? '/alpha' : '') + path + publicPlaceQuery(window.location.search, !!askInfo));
   }, [hasPublishedRecord, previewFlow.flowId, askInfo]);
 
   // Gemini 비평 12/10: in an in-app browser the "다른 브라우저로 열기" help is open from the start (UA string only).

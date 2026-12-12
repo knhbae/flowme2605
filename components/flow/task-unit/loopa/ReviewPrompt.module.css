@@ -1,0 +1,19 @@
+.prompt { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; min-width: 0; }
+.prompt > * { grid-area: 1 / 1; }
+.prompt > input { width: 100%; min-width: 0; box-sizing: border-box; }
+.prompt > input::placeholder { opacity: 0; }
+.prompt > span {
+  align-self: center;
+  z-index: 1;
+  pointer-events: none;
+  padding: 8px 13px;
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.35;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.prompt > input:not(:placeholder-shown) + span { visibility: hidden; }
+.bar { color: var(--v4-toast-in-ph, #9da3b0); }
+.detail { color: var(--v4-ink3, #6f707a); }

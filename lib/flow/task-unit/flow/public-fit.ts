@@ -31,7 +31,8 @@ export type PublicFit = {
   count: number | null;
   /** Continue into "FlowMe로 가져오기" once. */
   resume: boolean;
-  /** Calendar return only. The full version is pinned by ?version=. */
+  /** Keep the version in the fragment. Pinning a stale ?version= would 404 after the next publication. */
+  version?: string;
   step?: string;
 };
 
@@ -83,6 +84,8 @@ export function readPublicFit(hash: string): PublicFit | null {
     } else if (key === 'c') {
       if (!/^[1-9]\d{0,3}$/.test(value)) return null;
       fit.count = Number(value);
+    } else if (FIRST_CUT_QA && key === 'version' && new RegExp('^' + PUBLIC_VERSION + '$').test(value)) {
+      fit.version = value;
     } else if (FIRST_CUT_QA && key === 'step' && /^[A-Za-z0-9_-]{1,140}$/.test(value)) {
       fit.step = value;
     } else if (key === 'i') {
@@ -90,6 +93,7 @@ export function readPublicFit(hash: string): PublicFit | null {
       fit.resume = true;
     } else return null;
   }
+  if ((fit.step || fit.version) && (!fit.step || !fit.version || fit.ver !== publicFitVersion(fit.version))) return null;
   fit.off = uniqSorted(fit.off);
   fit.offSections = uniqSorted(fit.offSections);
   return fit;
@@ -107,7 +111,10 @@ export function writePublicFit(fit: PublicFit): string {
   if (fit.resume) parts.push('i=1');
   // the version goes with something to carry, never alone
   if (parts.length && fit.ver && /^[0-9a-f]{8}$/.test(fit.ver)) parts.push('v=' + fit.ver);
-  if (FIRST_CUT_QA && fit.step && /^[A-Za-z0-9_-]{1,140}$/.test(fit.step)) parts.push('step=' + fit.step);
+  if (FIRST_CUT_QA && fit.version && fit.step && fit.ver === publicFitVersion(fit.version)
+    && new RegExp('^' + PUBLIC_VERSION + '$').test(fit.version) && /^[A-Za-z0-9_-]{1,140}$/.test(fit.step)) {
+    parts.push('version=' + fit.version, 'step=' + fit.step);
+  }
   return parts.length ? '#' + parts.join('&') : '';
 }
 

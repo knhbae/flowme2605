@@ -4,7 +4,7 @@ export type CalendarEvent = {
   uid: string; title: string; description?: string; day: string; time: string | null;
   lastDay?: string; durationMinutes?: number; updated: string; seq: number; rule?: string; localSeries?: boolean;
   extraDays?: string[]; excludedDays?: string[]; original?: {day:string;time:string|null};
-  alarm?: string; label?: string;
+  alarm?: string; label?: string; url?: string;
 };
 const bytes = new TextEncoder();
 const compact = (date:string) => date.replaceAll('-', '');
@@ -54,6 +54,7 @@ function eventLines(e:CalendarEvent) {
   }
   lines.push('SUMMARY:'+escapeText(e.title));
   if(e.description)lines.push('DESCRIPTION:'+escapeText(e.description));
+  if(e.url && /^https?:\/\/[^\s\x00-\x1f\x7f]+$/.test(e.url))lines.push('URL:'+e.url);
   if(e.alarm)lines.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+escapeText(e.title),e.alarm,'END:VALARM');
   lines.push('END:VEVENT');return lines;
 }

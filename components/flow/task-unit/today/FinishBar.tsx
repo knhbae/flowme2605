@@ -31,6 +31,7 @@ import { finishParent } from './sub-finish';
 import type { FootprintToast } from '../../../../lib/flow/task-unit/compute/reward';
 import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
+import { ReviewPrompt } from '../loopa/ReviewPrompt';
 import {
   FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, flowBarSub, flowStepOf,
   notesPublicOn, type FlowStepOrigin,
@@ -635,6 +636,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       </div>
     )}
     {(mode === 'write' || showInList || isErrorState) && <div className={s.row}>
+          <ReviewPrompt bar enabled={!!origin}>
           <input ref={input} className={s.line} value={draftText} placeholder={origin ? FLOW_NOTE_PLACEHOLDER : showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label={origin ? '후기' : '한 줄'}
             maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
             onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
@@ -647,6 +649,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
               }
               if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); dismiss(); }
             }} />
+          </ReviewPrompt>
           {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine('button')}>{saving ? '저장 중…' : publicSave ? FLOW_NOTE_SAVE_PUBLIC : FLOW_NOTE_SAVE}</button>}
         </div>}
     {pubOn && mode === 'write' && error !== FINISH_NOTE_CONFLICT && <div className={s.loopaPub} data-loopa-public-row="">

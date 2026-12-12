@@ -589,7 +589,8 @@ export function buildPublicV14Calendar(
   const fit = version && hash ? readPublicFit('#' + hash) : null;
   const [path, query] = address.split('?');
   const params = new URLSearchParams(query);
-  if (version) params.set('version', version);
+  // An obsolete ?version= would 404 after a same-address update. Keep the full ID with the fit instead.
+  if (version) params.delete('version');
 
   draft.steps.forEach((step, i) => {
     const p = placed[i];
@@ -599,7 +600,8 @@ export function buildPublicV14Calendar(
     }
     const anchorKey = step.anchorKey ?? firstKey;
     const anchorDate = dates[anchorKey] ?? null;
-    const returnLink = fit ? path + '?' + params + writePublicFit({ ...fit, step: step.id }) : planLink;
+    const returnLink = fit && version
+      ? path + (params.size ? '?' + params : '') + writePublicFit({ ...fit, version, step: step.id }) : planLink;
     const note = [
       ...(returnLink ? [draft.title + ' · 계획 다시 보기', returnLink] : []),
       step.description,
@@ -610,9 +612,10 @@ export function buildPublicV14Calendar(
       draft.authorLabel,
     ].filter(Boolean).join('\n');
     const sourceUrl = step.sourceUrl || draft.source.url;
+    const url = fit ? returnLink : undefined;
 
     if (p.unreadable) {
-      calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: null, description: note, caution: step.caution, sourceUrl });
+      calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: null, description: note, url, caution: step.caution, sourceUrl });
       return;
     }
     if (step.repeat) {
@@ -627,7 +630,7 @@ export function buildPublicV14Calendar(
           omittedPast++;
           return;
         }
-        calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: p.dueDate, description: note, caution: step.caution, sourceUrl });
+        calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: p.dueDate, description: note, url, caution: step.caution, sourceUrl });
         if (p.dueDate) datedSteps++;
         return;
       }
@@ -639,7 +642,7 @@ export function buildPublicV14Calendar(
         date: rep.start_date,
         time: step.time,
         dueDate: p.dueDate,
-        description: note,
+        description: note, url,
         caution: step.caution,
         sourceUrl,
         repeat: rep,
@@ -647,7 +650,7 @@ export function buildPublicV14Calendar(
       return;
     }
     if (!p.date && !p.dueDate) {
-      calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: null, description: note, caution: step.caution, sourceUrl });
+      calSteps.push({ id: step.id, title: step.title, unit: 'none', date: null, dueDate: null, description: note, url, caution: step.caution, sourceUrl });
       return;
     }
     // 4절 6번: a step already past (the page's '지남') stays out of the file; the page says how many.
@@ -668,7 +671,7 @@ export function buildPublicV14Calendar(
       date: p.date,
       time: unit === 'day' ? step.time : null,
       dueDate: p.dueDate,
-      description: note,
+      description: note, url,
       caution: step.caution,
       sourceUrl,
     });

@@ -18,6 +18,7 @@ import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER
 import { REVIEW_CONTACT_WARNING, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, rememberFlowNote, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
+import { ReviewPrompt } from './ReviewPrompt';
 
 export const MY_LINE_COPY = {
   head: '후기',
@@ -166,6 +167,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
       <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b>{state && <> · <span data-loopa-my-line-state="">{state}</span></>}</p>
       {differentRecord && <p className={s.myLineBody}>내 기록에는 다른 글이 있어요. “{record}”</p>}
       {edit ? (
+        <ReviewPrompt>
         <input autoFocus type="text" aria-label="후기" data-review-input="" className={s.field} placeholder={FLOW_NOTE_PLACEHOLDER}
           value={body} readOnly={busy} maxLength={recordLimit('note') * 2} enterKeyHint="done"
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -180,6 +182,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
               e.stopPropagation(); e.preventDefault(); if (!busy) setEdit(null);
             }
           }} />
+        </ReviewPrompt>
       ) : body && <p className={s.myLineBody}>{preview !== null && '공개할 글 '}“{body}”</p>}
       {!readOnly && loaded && <div className={s.myLineAct}>
         {contacts && !asking && <>
