@@ -18,7 +18,7 @@ const cssProxy: Record<string, unknown> = new Proxy(
 );
 req.extensions['.css'] = m => { m.exports = cssProxy; };
 Object.assign(globalThis, { React });
-const { FlowSendSheet } = req('./FlowSendSheet') as typeof import('./FlowSendSheet');
+const { FlowSendSheet, ChangeSummary, resendDraft } = req('./FlowSendSheet') as typeof import('./FlowSendSheet');
 const { FlowContext } = req('./FlowContext') as typeof import('./FlowContext');
 type Access = import('./FlowContext').FlowAccess;
 type Link = import('./FlowContext').FlowLink;
@@ -58,6 +58,22 @@ function render(opts: { access?: Access | null; sub?: Sub; taskId?: string } = {
   return renderToStaticMarkup(el).replace(/<!-- -->/g, '');
 }
 const tag = (html: string, attr: string) => html.match(new RegExp('<[^>]*' + attr + '[^>]*>'))?.[0] ?? '';
+
+test('same address shows the actual before and after and retains this publication’s creator fields', () => {
+  const { folderToFlowV14 } = req('../../../../lib/flow/task-unit/flow/folder-to-flow') as typeof import('../../../../lib/flow/task-unit/flow/folder-to-flow');
+  const { linkPending } = req('../../../../lib/flow/task-unit/flow/link-update') as typeof import('../../../../lib/flow/task-unit/flow/link-update');
+  const { draft } = folderToFlowV14({ folder: { id: HOME, title: '이사' }, tasks: tasks() }, { lineIds: { was: null } });
+  const published = { ...draft, authorLabel: '소라', source: { kind: 'mine' as const, label: '', url: 'https://example.org/c' },
+    page: { check: '', warn: '주의', where: '', left: '', cover: null, checkedOn: null } };
+  assert.equal(linkPending(published, resendDraft(published, draft)), null);
+  const next = resendDraft(published, { ...draft, title: '이사 준비' });
+  const pending = linkPending(published, next)!;
+  assert.equal(pending.changed, 1);
+  const html = renderToStaticMarkup(React.createElement(ChangeSummary, { pending }));
+  assert.match(html, /고친 곳 보기/);
+  assert.match(html, /계획 이름[\s\S]*<del>이사<\/del>[\s\S]*<ins>이사 준비<\/ins>/);
+  assert.doesNotMatch(html, /example.org|주의|소라/);
+});
 
 test('스위치 꺼짐: 공급자 없음 · links 없는 공급자(미리 보기 계정 · 공개 켬 승인 없음) 모두 지금과 글자 하나 다르지 않다', () => {
   for (const taskId of [undefined, 'task-pack']) {

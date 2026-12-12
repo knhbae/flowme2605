@@ -57,7 +57,7 @@ import { useAskDone } from './ask-done-state';
 import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
 import {
   FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
-  followDeviceStore, pendingFollowCount, rememberFollowCount, settleFollowCount, type FollowState,
+  followDeviceStore, followTabStore, rememberFollowCount, takeFollowCount, withFollowConsent, type FollowState,
 } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { FLOW_FIRST_ANCHOR } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { anonNotesCall } from '../loopa/notes-client';
@@ -323,7 +323,7 @@ export function PublicV14Page({
   const [followSheet, setFollowSheet] = useState<FollowState | null>(null);
   const [calendarDone, setCalendarDone] = useState(false);
   const [tookOn, setTookOn] = useState<string | null>(null);
-  // 첫 판 3: the follow count could not be sent after an import (said under the import result).
+  const [countChoice, setCountChoice] = useState<{ flowId: string; versionId: string; owner: string | null; counted: boolean } | null>(null);
   const [followCountFailed, setFollowCountFailed] = useState(false);
 
   useEffect(() => {
@@ -338,6 +338,18 @@ export function PublicV14Page({
       document.removeEventListener('visibilitychange', refresh);
     };
   }, [initialToday]);
+
+  // Bind a choice to this account only on the follow path, including a same-tab login return.
+  useEffect(() => {
+    if (!owner || !followEnabled || !(followOpts?.count ?? FLOW_FOLLOW_COUNT) || (sheet !== 'login' && sheet !== 'import')) return;
+    const { flowId, versionId } = previewFlow;
+    const ticket = sheet === 'login'
+      ? takeFollowCount(followOpts?.storage === undefined ? followTabStore() : followOpts.storage, flowId, versionId) : null;
+    setCountChoice(previous => {
+      if (previous?.flowId === flowId && previous.versionId === versionId && previous.owner === null) return { ...previous, owner };
+      return ticket === null ? previous : { flowId, versionId, owner, counted: ticket };
+    });
+  }, [owner, sheet, previewFlow, followEnabled, followOpts]);
 
   // If the visitor signed in in another tab while the login sheet was open, continue directly to import.
   useEffect(() => {
@@ -402,6 +414,10 @@ export function PublicV14Page({
 
   // F2: sign in in this tab and come back to this page with the same date and lines, the import sheet opening once.
   function rememberReturnHere() {
+    if (followEnabled && (followOpts?.count ?? FLOW_FOLLOW_COUNT)) {
+      rememberFollowCount(followOpts?.storage === undefined ? followTabStore() : followOpts.storage, previewFlow.flowId, previewFlow.versionId,
+        countChoice?.owner === null ? counted : null);
+    }
     rememberPublicReturnInTab(window.location.pathname + publicPlaceQuery(window.location.search, !!askInfo) + fitHashWith({ resume: true }));
   }
 
@@ -517,6 +533,16 @@ export function PublicV14Page({
   const followLabel = rootMilestones[0]?.label ?? null;
   const followSigned = usePageNotesCall(followOn && followCountOn && followOpts?.signed === undefined ? config : null, owner);
   const followSignedCall = followOpts?.signed !== undefined ? followOpts.signed : followSigned;
+  const consentRequired = followOn && followCountOn && hasPublishedRecord;
+  const counted = countChoice?.owner === owner && countChoice?.flowId === previewFlow.flowId && countChoice?.versionId === previewFlow.versionId
+    ? countChoice.counted : null;
+  const importCall = useMemo(() => consentRequired
+    ? withFollowConsent(call, followSignedCall, previewFlow.flowId, counted, setFollowCountFailed)
+    : call, [call, followSignedCall, consentRequired, previewFlow.flowId, counted]);
+  function chooseCount(value: boolean) {
+    setFollowCountFailed(false);
+    setCountChoice({ flowId: previewFlow.flowId, versionId: previewFlow.versionId, owner, counted: value });
+  }
   function followStore(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null {
     if (followOpts?.storage !== undefined) return followOpts.storage;
     return followDeviceStore();
@@ -565,20 +591,9 @@ export function PublicV14Page({
       setCalendarDone(true);
       return;
     }
-    // 첫 판 3: the count choice waits on this device for the import (a sign-in may come between).
-    if (followCountOn && hasPublishedRecord) rememberFollowCount(followStore(), previewFlow.flowId, f.counted);
+    if (consentRequired) chooseCount(f.counted);
     setFollowSheet(null);
     openImport();
-  }
-  /** After an import from this page: the count choice made in the sheet goes with 'follow' once (no row is counted until a step is done). */
-  function afterImport() {
-    if (!followOn || !followCountOn || !hasPublishedRecord) return;
-    // Fable P2-2: kept until the server takes it; a failed send leaves it for the finish bar.
-    const counted = pendingFollowCount(followStore(), previewFlow.flowId);
-    if (counted === null || !followSignedCall) return;
-    setFollowCountFailed(false);
-    void followSignedCall({ kind: 'follow', flowId: previewFlow.flowId, counted, finished: null })
-      .then(r => { if (r.ok === true) settleFollowCount(followStore(), previewFlow.flowId, counted); else setFollowCountFailed(true); }, () => setFollowCountFailed(true));
   }
   const followLines = followSheet
     ? followSpanLine({ method: followSheet.method, date: followSheet.date, eventCount: calendar.eventCount,
@@ -1027,19 +1042,26 @@ export function PublicV14Page({
             onClick={e => e.stopPropagation()}
           >
             <SheetHead title="FlowMe로 가져오기" close={() => setSheet('none')} />
-            <ImportFolder
+            {consentRequired && counted === null ? (
+              <div className={s.modalBody}>
+                <p>이 계정을 따라 하는 사람 수에 더할까요?</p>
+                <p>{FOLLOW_COPY.countSub}</p>
+                <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} onClick={() => chooseCount(true)}>더하기</button>
+                <button type="button" className={`${s.btn} ${s.btnS} ${s.btnW}`} onClick={() => chooseCount(false)}>더하지 않기</button>
+              </div>
+            ) : <ImportFolder
               key={owner}
               flow={previewFlow}
               owner={owner}
-              call={call}
+              call={importCall}
               today={today}
               choice={activeChoice}
               onChange={next => setPendingChoice(next)}
               carried={anyDateSet}
-              onDone={afterImport}
+              onDone={() => setFollowCountFailed(false)}
               onBack={() => setSheet('none')}
               followDates={followPlace?.followDates}
-            />
+            />}
             {followCountFailed && <p className={s.statusLine} role="status" data-follow-count-failed="">{FOLLOW_COUNT_FAILED}</p>}
           </SheetSection>
         </div>

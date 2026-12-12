@@ -5,6 +5,8 @@
  */
 import { addDays, daysBetween } from '../compute/dates';
 import { FIRST_CUT_QA } from './first-cut-qa';
+import { PUBLIC_RETURN_MS } from './public-fit';
+import type { FlowRequest } from './api';
 import { placeFollowDates, weekNumberOf, type FollowDateMode, type FollowDateStep, type PlacedFollowDate, type PlaceFollowDatesOptions } from './follow-dates';
 import { isV14Draft, type FlowDraftV14 } from './types';
 
@@ -185,38 +187,62 @@ export function subjectJosa(word: string): '이' | '가' {
   const last = word.trim().slice(-1).charCodeAt(0);
   return last >= 0xac00 && last <= 0xd7a3 && (last - 0xac00) % 28 === 0 ? '가' : '이';
 }
-/**
- * 첫 판 3: the count choice made in the sheet, kept on this device until the import it leads to is done (a sign-in in
- * between leaves the page). Taken once: the import sends it with 'follow', then it is gone.
- */
-const countKey = (flowId: string) => 'flowme:follow-count:v1:' + flowId;
-export function rememberFollowCount(storage: Pick<Storage, 'setItem'> | null, flowId: string, counted: boolean) {
-  try { storage?.setItem(countKey(flowId), counted ? '1' : '0'); } catch { /* kept nowhere: the finish bar counts by default */ }
+const countKey = (flowId: string, versionId: string) => 'flowme:follow-count:signin:v2:' + flowId + ':' + versionId;
+export function followTabStore(): Storage | null {
+  try { return window.sessionStorage; } catch { return null; }
 }
-export function takeFollowCount(storage: Pick<Storage, 'getItem' | 'removeItem'> | null, flowId: string): boolean | null {
+/** Only the pre-login page writes this ticket, in the same tab as its login return. */
+export function rememberFollowCount(storage: Pick<Storage, 'setItem' | 'removeItem'> | null, flowId: string, versionId: string, counted: boolean | null) {
   try {
-    const v = storage?.getItem(countKey(flowId)) ?? null;
-    if (v !== null) storage?.removeItem(countKey(flowId));
-    return v === '1' ? true : v === '0' ? false : null;
+    const key = countKey(flowId, versionId);
+    storage?.removeItem(key);
+    if (counted !== null) storage?.setItem(key, JSON.stringify({ counted, at: Date.now() }));
+  } catch { /* A missing ticket requires a fresh choice after sign-in. */ }
+}
+/** A check on a task supplies no ticket/version. It always keeps the signed account's server choice. */
+export function pendingFollowCount(storage: Pick<Storage, 'getItem'> | null, flowId: string, versionId?: string): boolean | null {
+  if (!versionId) return null;
+  try {
+    const ticket = JSON.parse(storage?.getItem(countKey(flowId, versionId)) ?? 'null');
+    const age = Date.now() - ticket?.at;
+    return typeof ticket?.counted === 'boolean' && Number.isSafeInteger(ticket.at) && age >= 0 && age <= PUBLIC_RETURN_MS ? ticket.counted : null;
   } catch { return null; }
 }
-/**
- * Fable P2-2: the choice stays on this device until the server takes it (ok), not just until it is sent: the import's
- * 'follow' may fail (network, page left), and the finish bar's 'follow' then carries it instead of null, so a person who
- * chose not to be counted is never counted by a new row. Read without taking; settle once the server said ok.
- */
-export function pendingFollowCount(storage: Pick<Storage, 'getItem'> | null, flowId: string): boolean | null {
-  try { const v = storage?.getItem(countKey(flowId)) ?? null; return v === '1' ? true : v === '0' ? false : null; } catch { return null; }
+export function settleFollowCount(storage: Pick<Storage, 'getItem' | 'removeItem'> | null, flowId: string, sent: boolean | null, versionId?: string): boolean {
+  if (!storage || !versionId || sent === null || pendingFollowCount(storage, flowId, versionId) !== sent) return false;
+  try { storage.removeItem(countKey(flowId, versionId)); return true; } catch { return false; }
 }
-/** Taken by the server: forget it (only the value sent, so a newer choice made meanwhile stays). */
-export function settleFollowCount(storage: Pick<Storage, 'getItem' | 'removeItem'> | null, flowId: string, sent: boolean | null) {
-  try { if (sent !== null && pendingFollowCount(storage, flowId) === sent) storage?.removeItem(countKey(flowId)); } catch { /* nothing kept */ }
+export function takeFollowCount(storage: Pick<Storage, 'getItem' | 'removeItem'> | null, flowId: string, versionId: string): boolean | null {
+  const value = pendingFollowCount(storage, flowId, versionId);
+  return settleFollowCount(storage, flowId, value, versionId) ? value : null;
 }
-/** The folder's ⋯ choice replaces whatever the sheet left. */
+/** Clean up old, device-wide choices. They are never sent on a new account's behalf. */
 export function dropFollowCount(storage: Pick<Storage, 'removeItem'> | null, flowId: string) {
-  try { storage?.removeItem(countKey(flowId)); } catch { /* nothing kept */ }
+  try { storage?.removeItem('flowme:follow-count:v1:' + flowId); } catch { /* nothing kept */ }
 }
-export const FOLLOW_COUNT_FAILED = '따라 하는 사람 수에 세지 못했어요. 단계를 끝내면 다시 세어 볼게요.';
+export const FOLLOW_COUNT_FAILED = '참여자 수에 넣을지 저장하지 못했어요. 다시 시도해 주세요.';
+
+type ImportCall = (request: FlowRequest, signal: AbortSignal) => Promise<unknown>;
+type ConsentCall = (request: { kind: 'follow'; flowId: string; counted: boolean; finished: null }) => Promise<Record<string, unknown>>;
+/** Runs inside the signed import form. Read-only calls pass through. A retry of the same request keeps a later folder choice. */
+export function withFollowConsent(call: ImportCall, save: ConsentCall | null, flowId: string, counted: boolean | null, failed: (value: boolean) => void): ImportCall {
+  let confirmedRequest: string | null = null;
+  return async (request, signal) => {
+    if (request.kind !== 'import.create' && request.kind !== 'import.again') return call(request, signal);
+    if ((request.kind === 'import.create' && request.flowId !== flowId) || counted === null || !save || signal.aborted) {
+      return { ok: false, reason: 'unavailable' };
+    }
+    if (confirmedRequest !== request.requestId) {
+      const result = await save({ kind: 'follow', flowId, counted, finished: null }).catch(() => null);
+      if (signal.aborted) return { ok: false, reason: 'unavailable' };
+      const confirmed = result?.ok === true && result.counted === counted;
+      failed(!confirmed);
+      if (!confirmed) return { ok: false, reason: 'unavailable' };
+      confirmedRequest = request.requestId;
+    }
+    return call(request, signal);
+  };
+}
 
 function monthDay(date: string): string { return `${Number(date.slice(5, 7))}월 ${Number(date.slice(8, 10))}일`; }
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];

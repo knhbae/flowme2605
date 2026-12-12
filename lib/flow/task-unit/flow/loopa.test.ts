@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FLOW_NOTES_PUBLIC, FLOW_NOTES_WRITE, LOOPA_ASSUME, LOOPA_CREATOR, channelPlace, channelUrl, creatorLine, flowStepOf, hasPii,
-  lastCreatorFields, notesPublicOn, ownerLine, peopleLine, piiPieces, readPublicNotes, stripPii, withCreator,
+  appendReviewPage, creatorSuggestions, lastCreatorFields, notesPublicOn, ownerLine, peopleLine, piiPieces, readPublicNotes, stripPii, withCreator,
 } from './loopa';
 import { cleanSource } from './source';
 
@@ -53,14 +53,45 @@ test('(a) withCreator: all empty leaves the draft as it is; values go to authorL
   assert.equal(withCreator(draft, { name: '가'.repeat(30), channel: '', warn: '' }).authorLabel.length, 20);
 });
 
-test('(a) the last Flow I sent fills the fields next time', () => {
+test('(a) only the last nickname fills a new send. Suggestions require an explicit choice', () => {
   const flows = [
     { link: true as const, published: { authorLabel: '옛 이름', source: { kind: 'mine', url: '' }, page: null, publishedAt: '2026-12-01T00:00:00Z' } },
     { link: true as const, published: { authorLabel: '소라', source: { kind: 'mine', url: 'https://example.org/c' }, page: { warn: '물 많이' }, publishedAt: '2026-12-10T00:00:00Z' } },
     { published: { authorLabel: '링크 아님', source: { kind: 'mine', url: '' }, page: null, publishedAt: '2026-12-11T00:00:00Z' } },
   ];
-  assert.deepEqual(lastCreatorFields(flows), { name: '소라', channel: 'https://example.org/c', warn: '물 많이' });
+  assert.deepEqual(lastCreatorFields(flows), { name: '소라', channel: '', warn: '' });
+  assert.deepEqual(creatorSuggestions(flows), { name: '소라', channel: 'https://example.org/c', warn: '물 많이' });
+  assert.equal(creatorSuggestions(flows, '본문 https://shop.example.org/x). 다음 줄').channel, 'https://shop.example.org/x');
+  assert.equal(creatorSuggestions([], 'http://example.org/').channel, '');
+  assert.equal(channelUrl('https://example.org/ https://example.org/two'), null);
   assert.deepEqual(lastCreatorFields(undefined), { name: '', channel: '', warn: '' });
+});
+
+test('(a) never treat an official or licensed source as the sender’s channel', () => {
+  for (const kind of ['official', 'permission'] as const) {
+    const draft = { source: { kind, label: '원저자', url: 'https://example.org/book' }, authorLabel: '글쓴이' };
+    assert.equal(withCreator(draft, { name: '내 별명', channel: 'https://example.org/me', warn: '주의' }), draft);
+    assert.deepEqual(lastCreatorFields([{ link: true, published: draft }]), { name: '', channel: '', warn: '' });
+  }
+});
+
+test('review paging joins one step once, validates its cursor and preserves other steps and public counts', () => {
+  const notes = Array.from({ length: 43 }, (_, i) => ({ id: 'n' + i, month: '2026-12', body: '후기 ' + i, earlierVersion: i === 42 }));
+  const read = (offset: number) => readPublicNotes({ ok: true, steps: [
+    { id: 's', notes: notes.slice(offset, offset + 20), total: 43, nextAfter: notes[offset + 19]?.id },
+    ...(offset ? [] : [{ id: 't', notes: [notes[0]], total: 1 }]),
+  ], people: { count: offset ? 8 : 6 } })!;
+  const a = read(0), b = read(20), c = read(40);
+  assert.equal(appendReviewPage(a, 't', 'n19', b), null);
+  assert.equal(appendReviewPage(a, 's', 'n18', b), null);
+  const second = appendReviewPage(a, 's', 'n19', b)!;
+  assert.equal(appendReviewPage(second, 's', 'n19', b), null);
+  const all = appendReviewPage(second, 's', 'n39', c)!;
+  assert.equal(all.notes, 44);
+  assert.equal(all.people.count, 6);
+  assert.deepEqual(all.steps[0].notes, notes);
+  assert.equal(all.steps[0].nextAfter, undefined);
+  assert.equal(all.steps[1], a.steps[1]);
 });
 
 test('(e) phone and address shapes are found and stripped; dates and times are not', () => {

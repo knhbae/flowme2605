@@ -8,6 +8,7 @@ import { FLOW_NOTE_MAX, REPORT_BODY_MAX, isReportReason, type ReportReason } fro
  */
 export type FlowNotesRequest =
   | { kind: 'public'; flowId: string }
+  | { kind: 'public'; flowId: string; stepId: string; afterNote: string }
   /** 첫 판 1c: one calendar file taken from the receiving page (flowme_tu_flow_calendar_take_v1), counted apart from people. */
   | { kind: 'calendar'; flowId: string }
   | { kind: 'report'; flowId: string; noteId: string | null; reason: ReportReason; body: string | null }
@@ -60,7 +61,12 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return false;
   const b = body as Record<string, unknown>;
   switch (b.kind) {
-    case 'public': case 'stats': case 'calendar': case 'maker.hidden':
+    case 'public':
+      if (typeof b.flowId !== 'string' || !FLOW_ID.test(b.flowId)) return false;
+      return keysAre(b, ['kind', 'flowId']) || (keysAre(b, ['kind', 'flowId', 'stepId', 'afterNote'])
+        && typeof b.stepId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(b.stepId)
+        && typeof b.afterNote === 'string' && UUID.test(b.afterNote));
+    case 'stats': case 'calendar': case 'maker.hidden':
       return keysAre(b, ['kind', 'flowId']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId);
     case 'report':
       return keysAre(b, ['kind', 'flowId', 'noteId', 'reason', 'body']) && typeof b.flowId === 'string' && FLOW_ID.test(b.flowId)
@@ -91,7 +97,9 @@ export function validNotesRequest(body: unknown): body is FlowNotesRequest {
 /** The RPC each kind calls and its named arguments (public.flowme_tu_* signatures in apply.sql 20절). */
 export function notesRpc(r: FlowNotesRequest): { fn: string; args: Record<string, unknown> } {
   switch (r.kind) {
-    case 'public': return { fn: 'flowme_tu_flow_notes_public_v1', args: { flow_id: r.flowId } };
+    case 'public': return 'afterNote' in r
+      ? { fn: 'flowme_tu_flow_notes_page_v1', args: { flow_id: r.flowId, step_id: r.stepId, after_note: r.afterNote } }
+      : { fn: 'flowme_tu_flow_notes_public_v1', args: { flow_id: r.flowId } };
     case 'calendar': return { fn: 'flowme_tu_flow_calendar_take_v1', args: { flow_id: r.flowId } };
     case 'report': return { fn: 'flowme_tu_flow_report_v1', args: { flow_id: r.flowId, note_id: r.noteId, reason: r.reason, body: r.body } };
     case 'put': return { fn: 'flowme_tu_flow_note_v1', args: { op: { action: 'put', task: r.task, body: r.body, public: r.public } } };

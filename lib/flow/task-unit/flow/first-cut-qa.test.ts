@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test("'on' turns every 첫 판 switch on; the maker's 별명 line (LOOPA_CREATOR) stays as it was", async () => {
+test("'on' turns every 첫 판 switch on, including the maker's 별명 line", async () => {
   process.env.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA = 'on';
   const qa = await import('./first-cut-qa');
   const loopa = await import('./loopa');
@@ -16,7 +16,7 @@ test("'on' turns every 첫 판 switch on; the maker's 별명 line (LOOPA_CREATOR
     [follow.FOLLOW_MY_DATE, loopa.FLOW_FOLLOW_COUNT, link.LINK_SAME_ADDRESS, loopa.FLOW_MAKER_HIDE, loopa.FLOW_NOTES_WRITE, loopa.FLOW_NOTES_PUBLIC,
       loopa.notesPublicOn(), split.PASTE_SPLIT_AI],
     [true, true, true, true, true, true, true, true]);
-  assert.equal(loopa.LOOPA_CREATOR, false);
+  assert.equal(loopa.LOOPA_CREATOR, true);
 });
 
 test('only the exact value, and never on Vercel or a production stage', async () => {

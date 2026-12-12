@@ -7,7 +7,7 @@
  * - Only `result.draft` and `result.planText` may ever leave this sheet.
  * - `result.rows`, `result.anchors[].date`, and `row.values[].text` are LOCAL display only.
  */
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   folderToFlowV14,
   gapWords,
@@ -39,11 +39,11 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
-import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, placeNumbered, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import s from './FlowSend.module.css';
 import {
   CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
-  stripPii, withCreator, type CreatorFields,
+  creatorSuggestions, stripPii, withCreator, type CreatorFields,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
 import lp from '../loopa/loopa.module.css';
@@ -314,9 +314,187 @@ type SendLink = {
   create: () => void; withdraw: () => void;
   /** 첫 판 2 (links.update set, LINK_SAME_ADDRESS): what the folder changed since the link's 판, and sending it. */
   pending: LinkPending | null; canUpdate: boolean; update: () => void;
+  legacy: boolean;
+  canSendUpdate: boolean;
 };
+
+/** A folder rebuild has no page metadata. Keep this link's attribution and page, never the last unrelated send's. */
+export function resendDraft(published: FlowDraftV14, draft: FlowDraftV14): FlowDraftV14 {
+  const { authorLabel, source, page, summary } = published;
+  return { ...draft, authorLabel, source, summary, ...(page !== undefined && { page }) };
+}
+
+/** Public entry for the sent list. A cancellation never calls update or clears the comparison. */
+export function confirmLinkUpdate(changed: number): boolean {
+  return LINK_SAME_ADDRESS && Number.isSafeInteger(changed) && changed > 0
+    && typeof window !== 'undefined' && window.confirm(LINK_UPDATE_COPY.confirm(changed));
+}
+
+type UpdateLink = NonNullable<FlowLinks['update']>;
+type Published = NonNullable<FlowLink['published']>;
+const sendFailed = '보내지 못했어요. 기존 링크는 그대로예요. 다시 시도해 주세요.';
+
+/** Shared by the sheet, folder, maker page and saved drafts. null means cancelled. */
+export async function sendLinkUpdate(published: Published, draft: FlowDraftV14, update: UpdateLink,
+  toast: (message: string) => void = text => snack({ text })) {
+  const pending = linkPending(published, draft);
+  if (!pending || pending.stepsChanged || pending.nonTextChanged || !confirmLinkUpdate(pending.changed)) return null;
+  try {
+    const reply = await update(published.flowId, draft);
+    if (!reply.ok) return reply;
+    const sent = reply.link.published;
+    if (reply.link.flowId !== published.flowId || !sent || sent.flowId !== published.flowId
+      || sent.versionId === published.versionId || linkPending(sent, draft)) {
+      return { ok: false as const, message: '보낸 결과를 확인하지 못했어요. 링크를 다시 열어 확인해 주세요.' };
+    }
+    toast(LINK_UPDATE_COPY.toast);
+    return reply;
+  } catch {
+    return { ok: false as const, message: sendFailed };
+  }
+}
+
+// Remember only exclusions and placement choices, never the plan, private values or permission to include memos.
+type Selections = FolderToFlowOptions | TaskToFlowOptions;
+function selectionKey(id: string) { return 'flowme:send-options:v1:' + id; }
+function rememberSelection(link: FlowLink, options: Selections) {
+  if (!LINK_SAME_ADDRESS || !link.published || link.ask) return;
+  const { basis, rowsOff } = options;
+  const { sectionsOff, valuesOff, linkFixed } = options as FolderToFlowOptions;
+  try { localStorage.setItem(selectionKey(link.flowId), JSON.stringify({ basis, rowsOff, sectionsOff, valuesOff, linkFixed })); }
+  catch { /* Without storage, unmatched steps still block a send. */ }
+}
+function selection(id?: string): FolderToFlowOptions {
+  if (!LINK_SAME_ADDRESS || !id) return {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(selectionKey(id)) ?? '{}');
+    const result: FolderToFlowOptions = {};
+    for (const k of ['rowsOff', 'sectionsOff', 'valuesOff', 'linkFixed'] as const) {
+      if (Array.isArray(saved[k]) && saved[k].every((v: unknown) => typeof v === 'string')) result[k] = saved[k];
+    }
+    if (['first', 'last', 'none', 'due', 'start'].includes(saved.basis)) result.basis = saved.basis;
+    return result;
+  } catch { return {}; }
+}
+
+function sourceOrigin(folderId: string, deviceId?: string) {
+  if (!deviceId || typeof window === 'undefined') return null;
+  try { return planSendOrigin(planSourceBox(window.localStorage, deviceId).get(folderId)); }
+  catch { return null; }
+}
+
+export function currentLinkDraft(published: Published, props: Pick<FlowSendSheetProps,
+  'folder' | 'tasks' | 'imports' | 'sections' | 'series' | 'repeats' | 'taskId'>, deviceId?: string) {
+  const { folder, tasks, imports, taskId } = props;
+  const options = selection(published.flowId);
+  const lineIds = { was: published.steps };
+  const task = taskId && tasks.find(t => t.id === taskId && !t.deleted_at);
+  const core = task ? taskToFlowV14({ task, tasks, imports }, { ...options as TaskToFlowOptions, lineIds })
+    : folder ? folderToFlowV14({ ...props, folder, origin: sourceOrigin(folder.id, deviceId) }, { ...options, lineIds }) : null;
+  if (!core || core.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long')) return null;
+  return resendDraft(published, core.draft);
+}
+
+type LinkActionsProps = {
+  published: Published; draft: FlowDraftV14 | null; path: string; update?: UpdateLink;
+  editPath?: string; page?: boolean;
+};
+
+/** Folder and public owner line share the same comparison, confirmation and copy path. */
+export function LinkChangeActions({ published, draft, path, update, editPath, page = false }: LinkActionsProps) {
+  const pending = useMemo(() => draft && linkPending(published, draft), [published, draft]);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [sent, setSent] = useState(false);
+  const [copied, setCopied] = useState('');
+  useEffect(() => {
+    if (!page || !sent) return;
+    // The public view (including the previous-version labels) is rendered from the published record.
+    const timer = window.setTimeout(() => window.location.reload(), 2400);
+    return () => window.clearTimeout(timer);
+  }, [page, sent]);
+  async function send() {
+    if (!draft || !update || busy) return;
+    setBusy(true);
+    const reply = await sendLinkUpdate(published, draft, update, page ? setStatus : undefined);
+    setBusy(false);
+    if (!reply) return;
+    if (!reply.ok) setStatus(reply.message);
+    else setSent(true);
+  }
+  async function copy() {
+    const url = new URL(path, window.location.origin).href;
+    setCopied(await defaultCopyText(url) ? '복사했어요' : '주소를 길게 눌러 복사해 주세요. ' + url);
+  }
+  if (!page && (sent || (!pending && draft))) return null;
+  const canSend = !sent && !!pending && !pending.stepsChanged && !pending.nonTextChanged && !!update;
+  return <div data-flow-link-actions={page ? 'owner' : 'folder'}
+    style={{ overflowWrap: 'anywhere', margin: page ? undefined : '0 16px 8px' }}>
+    {!draft && <p>{editPath || !page ? '고친 곳을 비교하지 못했어요. 원본을 다시 확인해 주세요.' : '원본을 찾지 못했어요. 링크는 계속 복사할 수 있어요.'}</p>}
+    {!sent && pending && <ChangeSummary pending={pending} />}
+    {page && placeNumbered(published.steps) && !pending?.old && <p>{LINK_UPDATE_COPY.stepsChangedOld}</p>}
+    {canSend && page && <p style={{ marginTop: 8 }}>새로 여는 사람에게만 고친 계획이 보여요. 이미 담은 사람의 일정은 그대로예요.</p>}
+    <div className={lp.chips} style={{ marginTop: canSend ? 8 : 0 }}>
+      {canSend && <button type="button" className={lp.primary} style={{ width: page ? '100%' : undefined, flex: page ? undefined : 1 }} disabled={busy}
+        data-flow-link-send="" onClick={() => void send()}>{LINK_UPDATE_COPY.send}</button>}
+      {editPath && <a className={lp.link} style={{ display: 'inline-flex', alignItems: 'center' }}
+        data-flow-link-edit="" href={editPath}>계획 고치기</a>}
+      <button type="button" className={lp.link} data-flow-link-copy="" onClick={() => void copy()}>링크 복사</button>
+      {copied && <span role="status" style={{ alignSelf: 'center' }}>{copied}</span>}
+    </div>
+    {status && (sent ? <div role="status" data-flow-link-toast="" style={{ position: 'fixed', bottom: '20%', left: '50%',
+      transform: 'translateX(-50%)', zIndex: 90, width: 'max-content', padding: '12px 18px', borderRadius: 12,
+      color: 'white', background: '#202127' }}>{status}</div> : <p role="alert">{status}</p>)}
+  </div>;
+}
+
+export function SentFolderNotice({ link, update, store, folder, tasks, repeats, imports, sections, series, onOpenFolder, sheetOpen }:
+  Pick<FlowSendSheetProps, 'tasks' | 'repeats' | 'imports' | 'sections' | 'series' | 'onOpenFolder'> & {
+    link: FlowLink; update: UpdateLink; store: NewFolderStore; folder: FolderToFlowInput['folder']; sheetOpen: boolean;
+  }) {
+  const published = link.published!;
+  const draft = useMemo(() => currentLinkDraft(published, { folder, tasks, repeats, imports, sections, series }, store.deviceId),
+    [published, folder, tasks, repeats, imports, sections, series, store.deviceId]);
+  // A visit is keyed by source, not by the sheet or the version. Read again after blur commits the last edit.
+  const latest = useRef({ published, imports, sections, update, onOpenFolder });
+  useEffect(() => { latest.current = { published, imports, sections, update, onOpenFolder }; });
+  const visit = useRef(0);
+  useEffect(() => {
+    const ticket = ++visit.current;
+    return () => queueMicrotask(() => {
+      if (ticket !== visit.current || store.readOnly) return;
+      const { published, imports, sections, update, onOpenFolder } = latest.current;
+      const readDraft = () => {
+        const current = store.getFolders().find(f => f.id === folder.id && !f.deleted_at);
+        return current && currentLinkDraft(published, { folder: current, imports, sections, tasks: store.getTasks(),
+          repeats: store.getRepeats(), series: store.getAnchorSeries?.() }, store.deviceId);
+      };
+      const draft = readDraft();
+      const pending = draft && linkPending(published, draft);
+      if (!pending) return;
+      if (pending.stepsChanged || pending.nonTextChanged) {
+        snack({ text: LINK_UPDATE_COPY.pending(pending.changed),
+          ...(onOpenFolder && { action: { label: '고친 곳 보기', run: () => onOpenFolder(folder.id) } }) });
+      } else {
+        snack({ text: '고친 내용을 링크로도 보낼까요?',
+          subLink: { prefix: LINK_UPDATE_COPY.pending(pending.changed) + ' · ', label: '나중에', run: () => {} },
+          action: { label: '보내기', run: async () => {
+            const now = readDraft();
+            if (store.readOnly || !now || linkPending(draft, now)) {
+              snack({ text: '원본이 달라졌어요. 폴더에서 다시 확인해 주세요.' });
+              return;
+            }
+            const result = await sendLinkUpdate(published, draft, update);
+            if (result && !result.ok) snack({ text: result.message });
+          } } });
+      }
+    });
+  }, [folder.id, store]);
+  return sheetOpen ? null : <LinkChangeActions key={published.versionId} published={published} draft={draft} path={link.path} update={update} />;
+}
+
 function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendCore, canSend: boolean,
-  setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
+  options: Selections, setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
   const [made, setMade] = useState<FlowLink | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -349,24 +527,28 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
     const reply = await links.create(sourceId, buildSendPayload(core).draft);
     setBusy(false);
     if (reply.ok) {
+      rememberSelection(reply.link, options);
       setMade(reply.link);
       setShown(true);
       setSubSheet('link-done');
     } else setError(reply.message);
   }
   // 첫 판 2: the link's 판 against what the sheet would send now (null: nothing changed, or the switch is off).
-  const canUpdate = !!links?.update && !!current && !current.ask && !!current.published;
-  const payload = canUpdate && canSend ? buildSendPayload(core).draft : null;
-  const pending = useMemo(() => (canUpdate && payload && current?.published ? linkPending(current.published, payload) : null),
-    [canUpdate, payload, current?.published]); // eslint-disable-line react-hooks/exhaustive-deps
+  const canUpdate = LINK_SAME_ADDRESS && !!links?.update && !!current && !current.ask && !!current.published;
+  const published = canUpdate ? current?.published : undefined;
+  const legacy = !!published && placeNumbered(published.steps);
+  const payload = useMemo(() => published ? resendDraft(published, core.draft) : null, [published, core.draft]);
+  const pending = useMemo(() => published && payload ? linkPending(published, payload) : null, [payload, published]);
+  const canSendUpdate = canSend && !!pending && !pending.stepsChanged && !pending.nonTextChanged;
   async function update() {
-    if (!links?.update || !current || busy || !pending || pending.stepsChanged || !canSend) return;
+    if (!links?.update || !published || busy || !canSendUpdate || !payload) return;
     setBusy(true);
-    setError(null);
-    setStatus(null);
-    const reply = await links.update(current.flowId, buildSendPayload(core).draft);
+    const reply = await sendLinkUpdate(published, payload, links.update);
     setBusy(false);
+    if (!reply) return;
     if (reply.ok) {
+      rememberSelection(reply.link, options);
+      setError(null);
       setMade(reply.link);
       setStatus(LINK_UPDATE_COPY.sent);
     } else setError(reply.message);
@@ -384,7 +566,22 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
     } else setError(reply.message);
   }
   return { open, current, fresh: !!made && !status, busy, error, status, create: () => void create(), withdraw: () => void withdraw(),
-    pending, canUpdate, update: () => void update() };
+    pending, canUpdate, legacy, canSendUpdate, update: () => void update() };
+}
+
+export function ChangeSummary({ pending }: { pending: LinkPending }) {
+  return <div className={s.noticeLine} data-flow-send-link-pending={pending.stepsChanged ? 'steps' : pending.changed}>
+    {pending.stepsChanged ? (pending.old ? LINK_UPDATE_COPY.stepsChangedOld : LINK_UPDATE_COPY.stepsChanged)
+      : pending.nonTextChanged ? LINK_UPDATE_COPY.nonTextChanged : LINK_UPDATE_COPY.pending(pending.changed)}
+    <details data-flow-send-link-diff="" style={{ overflowWrap: 'anywhere' }}>
+      <summary style={{ cursor: 'pointer', padding: '12px 0', fontWeight: 600 }}>고친 곳 보기</summary>
+      {pending.details.map(({ label, before, after }, i) => <div key={i} style={{ marginBottom: 12, whiteSpace: 'pre-wrap' }}>
+        <strong>{label}</strong>
+        <div>보낸 글 · <del>{before}</del></div>
+        <div>고친 글 · <ins>{after}</ins></div>
+      </div>)}
+    </details>
+  </div>;
 }
 
 /** Mockup ⑥ 링크 완료 시트: the address + [링크 복사], what the link is, [받는 사람 화면 열기], [링크 끄기] with a confirm step. */
@@ -442,7 +639,7 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
           </div>
           <div className={s.il}>
             <V14Icon name="link" />
-            {link.canUpdate ? (
+            {link.legacy ? <span>이미 보낸 링크는 계속 복사할 수 있어요.</span> : link.canUpdate ? (
               <span data-flow-send-link-same="">
                 {LINK_UPDATE_COPY.fixedOn(task ? '내 할 일을' : '내 폴더를')}<small>{LINK_UPDATE_COPY.fixedOnSub}</small>
               </span>
@@ -452,11 +649,8 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
               </span>
             )}
           </div>
-          {link.pending && (
-            <div className={s.noticeLine} data-flow-send-link-pending={link.pending.stepsChanged ? 'steps' : link.pending.changed}>
-              {link.pending.stepsChanged ? (link.pending.old ? LINK_UPDATE_COPY.stepsChangedOld : LINK_UPDATE_COPY.stepsChanged) : LINK_UPDATE_COPY.pending(link.pending.changed)}
-            </div>
-          )}
+          {link.pending && <ChangeSummary pending={link.pending} />}
+          {link.legacy && !link.pending?.old && <p className={s.noticeLine} data-flow-send-legacy="">{LINK_UPDATE_COPY.stepsChangedOld}</p>}
           {link.status && (
             <p className={s.statusLine} role="status" data-flow-send-link-sent="">
               {link.status}
@@ -492,7 +686,7 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
             </>
           ) : (
             <>
-              {link.pending && !link.pending.stepsChanged && (
+              {link.canSendUpdate && (
                 <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} disabled={link.busy} data-flow-send-link-update="" onClick={link.update}>
                   {LINK_UPDATE_COPY.send}
                 </button>
@@ -719,19 +913,30 @@ function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, 
 }
 
 // ───────── 따라 하기 고리 A (a): 받는 사람에게 보일 것 — 별명·채널 링크·주의할 점 (LOOPA_CREATOR) ─────────
-type CreatorState = { fields: CreatorFields; set: (key: keyof CreatorFields, value: string) => void };
-/** The three values; until the person types, they follow the last Flow I sent (read from the list, nothing new stored). */
-function useCreatorFields(on: boolean, flows: Parameters<typeof lastCreatorFields>[0]): CreatorState {
+type CreatorState = { fields: CreatorFields; suggestions: CreatorFields; set: (key: keyof CreatorFields, value: string) => void };
+function useCreatorFields(on: boolean, flows: Parameters<typeof lastCreatorFields>[0], text = ''): CreatorState {
   const last = useMemo(() => (on ? lastCreatorFields(flows) : NO_CREATOR), [on, flows]);
+  const suggestions = useMemo(() => (on ? creatorSuggestions(flows, text) : NO_CREATOR), [on, flows, text]);
   const [typed, setTyped] = useState<CreatorFields | null>(null);
   const fields = typed ?? last;
-  return { fields, set: (key, value) => setTyped({ ...fields, [key]: value }) };
+  return { fields, suggestions, set: (key, value) => setTyped({ ...fields, [key]: value }) };
 }
 
 function CreatorFieldsBox({ state }: { state: CreatorState }) {
   const [what, setWhat] = useState(false);
   const [kept, setKept] = useState<{ name: boolean; warn: boolean }>({ name: false, warn: false });
-  const { fields, set } = state;
+  const { fields, set, suggestions } = state;
+  function suggestion(key: 'channel' | 'warn', label: string) {
+    const value = suggestions[key];
+    if (!value || fields[key]) return null;
+    return <div className={s.note} style={{ overflowWrap: 'anywhere' }}>
+      {label} · {value}{' '}
+      <button type="button" className={lp.link} data-loopa-use={key} aria-label={label + ' 쓰기'} onClick={() => {
+        set(key, value);
+        if (key === 'warn') setKept(k => ({ ...k, warn: false }));
+      }}>쓰기</button>
+    </div>;
+  }
   const badChannel = fields.channel.trim() !== '' && channelUrl(fields.channel) === null;
   const pii = (key: 'name' | 'warn') => !kept[key] && hasPii(fields[key]) && (
     <p className={s.noticeLine} role="status" data-loopa-pii={key}>{PII_WARNING}{' '}
@@ -745,10 +950,12 @@ function CreatorFieldsBox({ state }: { state: CreatorState }) {
       data-loopa-name="" onChange={e => { set('name', e.currentTarget.value); setKept(k => ({ ...k, name: false })); }} />
     {pii('name')}
     <input className={lp.field} value={fields.channel} type="url" inputMode="url" placeholder="채널 링크 하나 (https://…)" aria-label="채널 링크"
-      data-loopa-channel-input="" onChange={e => set('channel', e.currentTarget.value)} />
+      autoComplete="off" data-loopa-channel-input="" onChange={e => set('channel', e.currentTarget.value)} />
+    {suggestion('channel', '채널 주소 후보')}
     {badChannel && <p className={s.noticeLine} role="status" data-loopa-channel-bad="">https로 시작하는 주소 하나만 넣을 수 있어요.</p>}
     <input className={lp.field} value={fields.warn} maxLength={CREATOR_WARN_MAX} placeholder="따라 할 사람에게 주의할 점 한 줄" aria-label="주의할 점 한 줄"
-      data-loopa-warn-input="" onChange={e => { set('warn', e.currentTarget.value); setKept(k => ({ ...k, warn: false })); }} />
+      autoComplete="off" data-loopa-warn-input="" onChange={e => { set('warn', e.currentTarget.value); setKept(k => ({ ...k, warn: false })); }} />
+    {suggestion('warn', '지난번 주의할 점')}
     {pii('warn')}
     <p className={s.note} data-loopa-fields-note="">{CREATOR_FIELDS_NOTE}{' '}
       <button type="button" className={lp.link} data-loopa-what="" onClick={() => setWhat(true)}>무엇이 공개되나요? ›</button></p>
@@ -785,22 +992,26 @@ function FolderSendSheet({
   creator = LOOPA_CREATOR,
 }: FlowSendSheetProps & { folder: FolderToFlowInput['folder'] }) {
   const flowAccess = useFlows();
-  const creatorFields = useCreatorFields(creator, flowAccess?.state?.flows);
+  const imported = imports?.find(i => !i.undone && i.folderId === folder.id);
+  const showCreator = creator && !imported && !flowAccess?.links?.find(folder.id);
   const [options, setOptions] = useState<FolderToFlowOptions>(() => ({
     memo: false,
     extras: false,
+    ...(LINK_SAME_ADDRESS && selection(flowAccess?.links?.find(folder.id)?.flowId)),
     ...initialOptions,
   }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
 
-  const resolvedOrigin = useMemo(() => {
-    if (origin !== undefined) return origin;
+  const planSource = useMemo(() => {
+    if (origin !== undefined) return null;
     if (!store?.deviceId || typeof window === 'undefined') return null;
     // flow-a1 #5: a plan with no date still lends its steps' 주의 and shared words (planSendOrigin).
-    try { return planSendOrigin(planSourceBox(window.localStorage, store.deviceId).get(folder.id)); }
+    try { return planSourceBox(window.localStorage, store.deviceId).get(folder.id); }
     catch { return null; }
   }, [origin, store?.deviceId, folder.id]);
+  const resolvedOrigin = useMemo(() => origin !== undefined ? origin : planSendOrigin(planSource), [origin, planSource]);
+  const creatorFields = useCreatorFields(showCreator, flowAccess?.state?.flows, planSource?.text);
 
   const input = useMemo<FolderToFlowInput>(
     () => ({ folder, tasks, repeats, imports, sections, origin: resolvedOrigin, series: series ?? store?.getAnchorSeries?.() }),
@@ -814,7 +1025,7 @@ function FolderSendSheet({
   const built = useMemo(() => folderToFlowV14(input, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options),
     [input, options, liveSteps]);
   // (a): the three values go in the draft only (authorLabel, source, page.warn); with the switch off it is `built` as is.
-  const result = useMemo(() => (creator ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [creator, built, creatorFields.fields]);
+  const result = useMemo(() => (showCreator ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [showCreator, built, creatorFields.fields]);
   const textCheck = useMemo(() => planTextCheck(result.draft, result.planText), [result.draft, result.planText]);
 
   const blockingIssue = result.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long');
@@ -939,7 +1150,7 @@ function FolderSendSheet({
 
   const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
   const handleCopyPlanText = handleCopy;
-  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, setSubSheet);
+  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, options, setSubSheet);
 
   // Two-tier action buttons shared by mobile footer and PC right-column footer (the task send uses the same).
   const actionButtons = (
@@ -1105,7 +1316,7 @@ function FolderSendSheet({
               {result.counts.sections > 0 && `묶음 ${result.counts.sections} · `}
               보낼 할 일 <b data-flow-send-total="">{result.counts.steps}개</b>
             </p>
-            {creator && result.shape !== 'empty' && <CreatorFieldsBox state={creatorFields} />}
+            {showCreator && result.shape !== 'empty' && <CreatorFieldsBox state={creatorFields} />}
 
             {copyStatus && (
               <p className={s.statusLine} role="status" data-flow-send-copy-status="">
@@ -1660,16 +1871,23 @@ function TaskSendSheet({
   store,
   today,
   onOpenFolder,
+  creator = LOOPA_CREATOR,
 }: FlowSendSheetProps & { taskId: string }) {
-  const [options, setOptions] = useState<TaskToFlowOptions>(() => ({ ...initialTaskOptions }));
+  const flowAccess = useFlows();
+  const [options, setOptions] = useState<TaskToFlowOptions>(() => ({
+    ...(LINK_SAME_ADDRESS && selection(flowAccess?.links?.find(taskId)?.flowId) as TaskToFlowOptions), ...initialTaskOptions,
+  }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
 
   const task = useMemo(() => tasks.find(t => t.id === taskId && !t.deleted_at) ?? null, [tasks, taskId]);
-  const flowLinks = useFlows()?.links;
+  const flowLinks = flowAccess?.links;
   const liveSteps = LINK_SAME_ADDRESS ? flowLinks?.find(taskId)?.published?.steps ?? null : null;
-  const result = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options) : null),
+  const built = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options) : null),
     [task, tasks, imports, options, liveSteps]);
+  const showCreator = creator && !built?.origin && !flowLinks?.find(taskId);
+  const creatorFields = useCreatorFields(showCreator, flowAccess?.state?.flows);
+  const result = useMemo(() => (showCreator && built ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [showCreator, built, creatorFields.fields]);
   const textCheck = useMemo(() => (result ? planTextCheck(result.draft, result.planText) : null), [result]);
   const whenByStepId = useMemo(() => (result ? taskSendPreviewWords(result) : new Map<string, string>()), [result]);
 
@@ -1677,7 +1895,7 @@ function TaskSendSheet({
   const canSend = !!result && result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
   const canNewFolder = canSend && !!store && !store.readOnly && !!today;
   const { copyStatus, handleCopy } = useCopyPlan(result ?? EMPTY_CORE, canSend, copyText, setSubSheet);
-  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, setSubSheet);
+  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, options, setSubSheet);
 
   if (!result) return null;
 
@@ -1768,6 +1986,7 @@ function TaskSendSheet({
             <p className={s.folderMeta}>
               할 일에서 만든 Flow · 단계 <b data-flow-send-total="">{steps}개</b>
             </p>
+            {showCreator && result.shape !== 'empty' && <CreatorFieldsBox state={creatorFields} />}
 
             {copyStatus && (
               <p className={s.statusLine} role="status" data-flow-send-copy-status="">

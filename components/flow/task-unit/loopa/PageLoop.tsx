@@ -4,15 +4,19 @@
  * the people line and the maker's own line, (e) 신고, the operator's 숨기기 and 신고 목록, '무엇이 공개되나'.
  * (d) and (e) come together behind one switch (FLOW_NOTES_PUBLIC): a line by someone else never shows without 신고 beside it.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {
   CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, CREATOR_WARN_MAX, FLOW_MAKER_HIDE, FOLDED_NOTE, MAKER_HIDE_COPY, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
-  creatorLine, foldsAtOnce, makerHiddenLine, reportReasonsFor, noteMonth, ownerLine, peopleLine, readMakerHidden, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
+  appendReviewPage, creatorLine, foldsAtOnce, makerHiddenLine, reportReasonsFor, noteMonth, ownerLine, peopleLine, readMakerHidden, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
   type MakerHiddenNote, type OwnerStats, type PublicNotes, type ReportReason,
 } from '../../../../lib/flow/task-unit/flow/loopa';
-import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
+import type { FlowReply, FlowRequest } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowLinks } from '../flows/FlowContext';
+import { defaultCopyText } from '../flows/PlanCopyFallback';
+import { isTuPullResult, type TuRequest } from '../../../../lib/flow/task-unit/model/wire';
+import { LINK_SAME_ADDRESS, linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { createTuEndpointTransport } from '../tu-transport';
@@ -44,20 +48,27 @@ export function CreatorHead({ draft }: { draft: { authorLabel?: string; source?:
 
 // ───────── (d)·(e) state ─────────
 
+type MakerAccount = { config: AlphaAuthConfig; owner: string };
+type PageCall = FlowNotesCall & { account?: MakerAccount };
+
 /** The signed-in call on the receiving page (the maker's line, the operator). Null while nobody is signed in. */
-export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string | null): FlowNotesCall | null {
+export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string | null): PageCall | null {
   return useMemo(() => {
     if (!config || !owner) return null;
-    return async (request: FlowNotesRequest) => {
+    const call: PageCall = async (request: FlowNotesRequest) => {
       const reply = await createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes', getAlphaBrowserClient(config).auth, owner,
         new AbortController().signal, () => true)(request);
       return reply && typeof reply === 'object' && typeof (reply as { ok?: unknown }).ok === 'boolean' ? reply as Record<string, unknown> : { ok: false, reason: 'unavailable' };
     };
+    if (LINK_SAME_ADDRESS) call.account = { config, owner };
+    return call;
   }, [config, owner]);
 }
 
 export type PageLoopState = {
   on: boolean;
+  flowId?: string;
+  more?: (stepId: string, afterNote: string) => Promise<boolean>;
   data: PublicNotes | null;
   stats: OwnerStats | null;
   operator: boolean;
@@ -65,7 +76,7 @@ export type PageLoopState = {
   fold: (noteId: string) => void;
   hide: (noteId: string) => Promise<boolean>;
   anon: FlowNotesCall;
-  signed: FlowNotesCall | null;
+  signed: PageCall | null;
   /** 첫 판 6: the signed-in maker of this Flow, with FLOW_MAKER_HIDE on. */
   maker: boolean;
   /** The 후기 the maker hid here (only the maker reads them, dimmed, with [되살리기]). */
@@ -74,34 +85,54 @@ export type PageLoopState = {
 };
 
 export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null, makerOn = FLOW_MAKER_HIDE }: {
-  on: boolean; flowId: string; signed: FlowNotesCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
+  on: boolean; flowId: string; signed: PageCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
 }): PageLoopState {
   const [data, setData] = useState<PublicNotes | null>(on ? initial : null);
-  const [stats, setStats] = useState<OwnerStats | null>(null);
-  const [operator, setOperator] = useState(false);
-  const [makerHidden, setMakerHidden] = useState<MakerHiddenNote[]>([]);
+  // Never show the previous account's numbers or moderation controls while the next read is pending.
+  const session = useMemo(() => ({ flowId, signed }), [flowId, signed, on]);
+  const [privateRead, setPrivateRead] = useState<{ session: typeof session; stats: OwnerStats | null; operator: boolean } | null>(null);
+  const stats = privateRead?.session === session ? privateRead.stats : null;
+  const operator = privateRead?.session === session && privateRead.operator;
+  const [hiddenRead, setHiddenRead] = useState<{ session: typeof session; notes: MakerHiddenNote[] } | null>(null);
+  const makerHidden = hiddenRead?.session === session ? hiddenRead.notes : [];
   const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!on || !flowId) return;
     let live = true;
-    void anon({ kind: 'public', flowId }).then(r => { if (live) setData(readPublicNotes(r)); });
+    void anon({ kind: 'public', flowId }).then(r => { if (live) setData(readPublicNotes(r)); }).catch(() => { if (live) setData(null); });
     return () => { live = false; };
   }, [on, flowId, anon, reads]);
   // 첫 판 6: stats answer only the maker, so they say whose page this is.
   const maker = on && makerOn && !!signed && stats !== null;
   useEffect(() => {
-    if (!maker || !signed) { setMakerHidden([]); return; }
+    if (!maker || !signed) { setHiddenRead(null); return; }
     let live = true;
-    void signed({ kind: 'maker.hidden', flowId }).then(r => { if (live) setMakerHidden(readMakerHidden(r) ?? []); }).catch(() => null);
+    void signed({ kind: 'maker.hidden', flowId }).then(r => { if (live) setHiddenRead({ session, notes: readMakerHidden(r) ?? [] }); }).catch(() => null);
     return () => { live = false; };
-  }, [maker, signed, flowId, reads]);
+  }, [maker, signed, flowId, reads, session]);
   useEffect(() => {
-    if (!on || !flowId || !signed) { setStats(null); setOperator(false); return; }
+    if (!on || !flowId || !signed) return;
     let live = true;
-    void signed({ kind: 'stats', flowId }).then(r => { if (live) setStats(readOwnerStats(r)); }).catch(() => null);
-    void signed({ kind: 'operator' }).then(r => { if (live) setOperator(r.ok === true && r.operator === true); }).catch(() => null);
+    void signed({ kind: 'stats', flowId }).then(r => {
+      if (live) setPrivateRead(prev => ({ session, stats: readOwnerStats(r), operator: prev?.session === session && prev.operator }));
+    }).catch(() => null);
+    void signed({ kind: 'operator' }).then(r => {
+      if (live) setPrivateRead(prev => ({ session, stats: prev?.session === session ? prev.stats : null, operator: r.ok === true && r.operator === true }));
+    }).catch(() => null);
     return () => { live = false; };
-  }, [on, flowId, signed]);
+  }, [on, flowId, signed, session]);
+  const more = useCallback(async (stepId: string, afterNote: string) => {
+    if (!on || !data || !data.steps.some(s => s.id === stepId && s.nextAfter === afterNote)) return false;
+    const request = { kind: 'public' as const, flowId, stepId, afterNote };
+    const raw = await anon(request).catch(() => null);
+    const page = raw?.flowId === flowId ? readPublicNotes(raw) : null;
+    if (!page || !appendReviewPage(data, stepId, afterNote, page)) {
+      if (raw?.reason === 'not-found' || page) setReads(n => n + 1);
+      return false;
+    }
+    setData(d => d && (appendReviewPage(d, stepId, afterNote, page) ?? d));
+    return true;
+  }, [anon, data, flowId, on]);
   const fold = useCallback((noteId: string) => setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st,
     notes: st.notes.map(n => (n.id === noteId ? { id: n.id, month: n.month, folded: true as const, mine: true as const } : n)) })) })), []);
   const hide = useCallback(async (noteId: string) => {
@@ -119,21 +150,125 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
     // Read both again: the page's count and the maker's own list come from the server.
     if (hidden) setData(d => d && ({ ...d, steps: d.steps.map(st => (st.notes.some(n => n.id === noteId)
       ? { ...st, total: Math.max(0, st.total - 1), notes: st.notes.filter(n => n.id !== noteId), makerHidden: (st.makerHidden ?? 0) + 1 } : st)) }));
-    else setMakerHidden(list => list.filter(n => n.id !== noteId));
+    else setHiddenRead(read => read && ({ ...read, notes: read.notes.filter(n => n.id !== noteId) }));
     setReads(n => n + 1);
     return true;
   }, [signed, maker]);
-  return { on, data, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
+  return { on, flowId, data, more, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
 }
 
 // ───────── (d) pieces ─────────
+
+const MakerActions = lazy(() => import('../flows/FlowSendSheet').then(m => ({ default: m.LinkChangeActions })));
+
+/** The public route has no workspace provider. Resolve the private source only after owner stats succeeded.
+ * Read a detached snapshot, filling missing pages without ever starting a second sender or writing the cache. */
+async function readMakerLink(account: MakerAccount, flowId: string, signal: AbortSignal) {
+  const { config, owner } = account;
+  const auth = getAlphaBrowserClient(config).auth;
+  const flows = createTuEndpointTransport<FlowRequest>('/api/alpha/flows', auth, owner, signal, () => !signal.aborted);
+  const reply = await flows({ kind: 'list' }) as FlowReply;
+  if (!reply.ok) throw Error('list');
+  const { epoch, cursor, imports } = reply.value;
+  const head = reply.value.flows.find(f => f.id === flowId && f.link && !f.ask && !f.archived);
+  if (!head?.published || head.published.flowId !== flowId) return null;
+  const { published, folderId: source, seq } = head;
+  const [{ openTuDb, emptySnapshot }, { MemoryRows, rebuild }, { currentLinkDraft }] = await Promise.all([
+    import('../../../../lib/flow/task-unit/store/idb'), import('../../../../lib/flow/task-unit/store/memory-store'),
+    import('../flows/FlowSendSheet'),
+  ]);
+  const db = typeof indexedDB !== 'undefined' ? await openTuDb(owner, indexedDB).catch(() => null) : null;
+  const cached = db ? await db.read().finally(() => db.close()) : emptySnapshot();
+  const snapshot = cached.meta.epoch === epoch ? cached : emptySnapshot();
+  const pull = createTuEndpointTransport<TuRequest>('/api/alpha/tasks', auth, owner, signal, () => !signal.aborted);
+  let from = snapshot.meta.cursor;
+  while (from < cursor) {
+    const result = await pull({ kind: 'pull', cursor: from, max: 500 });
+    if (!isTuPullResult(result) || !result.ok || result.value.epoch !== epoch || result.value.state !== 'moved') throw Error('pull');
+    const page = result.value;
+    if (from > 0 && from < page.purgeFloor) {
+      snapshot.rows.clear();
+      from = 0;
+      continue;
+    }
+    if (page.next <= from) throw Error('cursor');
+    rebuild(snapshot, page.rows, page.conflicts, Date.now());
+    from = page.next;
+    if (page.done) break;
+  }
+  const rows = new MemoryRows();
+  rows.replace(snapshot, false);
+  const tasks = rows.getTasks();
+  const folder = rows.getFolders().find(f => f.id === source && !f.deleted_at);
+  const taskId = !folder && tasks.some(t => t.id === source && !t.deleted_at) ? source : undefined;
+  const editPath = folder ? '/alpha?folderId=' + encodeURIComponent(source) : taskId ? '/alpha?task=' + encodeURIComponent(taskId) : undefined;
+  const draft = currentLinkDraft(published, { folder, taskId, tasks, imports, repeats: rows.getRepeats(),
+    series: rows.getAnchorSeries() }, snapshot.meta.deviceId);
+  const ready = !!db && !snapshot.outbox.size && !snapshot.held.size && !snapshot.meta.stop && !rows.getConflicts().length;
+  return { published, draft, editPath, epoch, seq, ready, flows };
+}
+
+function MakerLink({ account, flowId }: { account: MakerAccount; flowId: string }) {
+  const [read, setRead] = useState<Awaited<ReturnType<typeof readMakerLink>>>();
+  const [failed, setFailed] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const currentRead = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const control = new AbortController();
+    currentRead.current = control;
+    const { signal } = control;
+    const again = () => setAttempt(v => v + 1);
+    setFailed(false);
+    void readMakerLink(account, flowId, signal).then(value => {
+      if (!signal.aborted) setRead(value);
+    }).catch(() => { if (!signal.aborted) setFailed(true); });
+    const refresh = (event: PageTransitionEvent) => { if (event.persisted) again(); };
+    window.addEventListener('pageshow', refresh);
+    const visible = () => { if (document.visibilityState === 'visible') again(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      control.abort();
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [account, flowId, attempt]);
+  const retry = failed && <p role="alert">고친 곳을 확인하지 못했어요. <button type="button" className={s.link}
+    onClick={() => setAttempt(v => v + 1)}>다시 확인</button></p>;
+  if (!read) return <>{retry}<button type="button" className={s.link} data-flow-link-copy="" onClick={async () => {
+    const url = window.location.origin + window.location.pathname;
+    setCopyStatus(await defaultCopyText(url) ? '복사했어요' : url);
+  }}>링크 복사</button>{copyStatus && <span role="status">{copyStatus}</span>}</>;
+  const path = window.location.pathname;
+  const update: NonNullable<FlowLinks['update']> = async (id, draft) => {
+    const control = currentRead.current;
+    if (!control) throw Error('session-changed');
+    const current = await readMakerLink(account, flowId, control.signal);
+    if (id !== flowId || !current?.ready || current.seq !== read.seq || current.epoch !== read.epoch
+      || !current.draft || linkPending(current.draft, draft)) {
+      return { ok: false, message: '원본이 달라졌거나 저장 중이에요. 폴더에서 확인한 뒤 다시 열어 주세요.' };
+    }
+    const reply = await current.flows({ kind: 'link.update', flowId, draft, epoch: read.epoch, base: read.seq,
+      requestId: crypto.randomUUID() }) as FlowReply;
+    const published = reply.ok && reply.value.flows.find(f => f.id === flowId && f.link && !f.archived)?.published;
+    if (!published) return { ok: false, message: '보내지 못했어요. 연결 상태와 고친 내용을 다시 확인해 주세요.' };
+    return { ok: true, link: { flowId, published, path, title: published.title, steps: published.steps.length } };
+  };
+  return <Suspense fallback={null}>
+    {retry}
+    <MakerActions key={read.published.versionId} published={read.published} draft={read.draft} update={update}
+      path={path} editPath={read.editPath} page />
+  </Suspense>;
+}
 
 /** The maker's own line (나만 보여요) at the top of the page, with the 판 note (REQ v1.2.1). */
 export function OwnerLine({ loop }: { loop: PageLoopState }) {
   if (!loop.on || !loop.stats) return null;
   return <div className={s.owner} data-loopa-owner="">
     <p>{ownerLine(loop.stats)}</p>
-    <p>{LINK_SAME_ADDRESS ? '고친 내용은 보낸 링크 그대로 다시 보낼 수 있어요. 이미 담은 사람의 일정은 그대로예요.' : '고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.'}</p>
+    {LINK_SAME_ADDRESS ? loop.flowId && loop.signed?.account &&
+      <MakerLink key={loop.flowId + loop.signed.account.owner} account={loop.signed.account} flowId={loop.flowId} />
+      : <p>고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.</p>}
   </div>;
 }
 
@@ -156,6 +291,7 @@ export function PeopleAndChip({ loop }: { loop: PageLoopState }) {
 /** The lines under one step ('따라 한 사람 후기 N'): the newest open; "후기 N개 모두 보기" shows up to 3, then "더 보기" the rest. Each with 신고. */
 export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; stepId: string; onReport: (noteId: string) => void }) {
   const [shown, setShown] = useState(1);
+  const [loading, setLoading] = useState<'idle' | 'busy' | 'failed'>('idle');
   const step = loop.on ? loop.data?.steps.find(st => st.id === stepId) : undefined;
   // Gemini 12/12: a line folded by someone's report is left out for everyone else (no trace, no month); only this
   // browser, which reported it, sees '가렸어요'.
@@ -185,7 +321,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
         <li key={n.id} className={s.note} data-loopa-note={n.id}>
           <span className={s.noteText}>
             {n.folded ? <span className={s.noteFolded}>{FOLDED_NOTE}</span> : n.body}
-            {!n.folded && <small>{noteMonth(n.month)}</small>}
+            {!n.folded && <small>{noteMonth(n.month)}{n.earlierVersion && ' · 앞 판 기록'}</small>}
           </span>
           {loop.operator && !n.folded && (
             <button type="button" className={s.opHide} data-loopa-op-hide={n.id} onClick={() => void loop.hide(n.id)}>숨기기</button>
@@ -196,23 +332,53 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
         </li>
       ))}
     </ul>
-    {visible.length > shown && (
-      <button type="button" className={s.link} data-loopa-more={stepId}
-        onClick={() => setShown(shown === 1 ? STEP_NOTES_SHOWN : visible.length)}>
-        {shown === 1 ? `후기 ${total}개 모두 보기` : '더 보기'}
+    {(visible.length > shown || (step?.nextAfter && loop.more)) && (
+      <button type="button" className={s.link} data-loopa-more={stepId} disabled={loading === 'busy'}
+        onClick={async () => {
+          if (shown < visible.length) {
+            setShown(shown === 1 ? STEP_NOTES_SHOWN : visible.length);
+          } else if (step?.nextAfter && loop.more) {
+            setLoading('busy');
+            const ok = await loop.more(stepId, step.nextAfter);
+            if (ok) setShown(Infinity);
+            setLoading(ok ? 'idle' : 'failed');
+          }
+        }}>
+        {loading === 'busy' ? '읽는 중…' : shown === 1 ? `후기 ${total}개 모두 보기` : '더 보기'}
       </button>
     )}
+    {loading === 'failed' && step?.nextAfter && <p className={s.text} role="status">후기를 더 읽지 못했어요. 다시 눌러 주세요.</p>}
     {makerPart}
   </div>;
 }
 
-/** The foot row: '무엇이 공개되나', 이 Flow 신고, and the operator's 신고 목록. */
+/** Keep the plan and review reports distinct. Both review entry points use the same note id and duplicate guard. */
 export function LoopFoot({ loop, onWhat, onReportFlow, onReports }: { loop: PageLoopState; onWhat: () => void; onReportFlow: () => void; onReports: () => void }) {
+  const [target, setTarget] = useState<{ flowId: string; noteId: string | null } | null>(null);
   if (!loop.on) return null;
+  const visible = loop.data?.steps.flatMap(st => st.notes.filter(n => !n.folded && n.body)) ?? [];
+  const close = () => setTarget(null);
   return <div className={s.foot} data-loopa-foot="">
     <button type="button" className={s.link} data-loopa-what="" onClick={onWhat}>{WHAT_IS_PUBLIC_TITLE}</button>
     <button type="button" className={s.link} data-loopa-report-flow="" onClick={onReportFlow}>이 Flow 신고</button>
     {loop.operator && <button type="button" className={s.link} data-loopa-op-list="" onClick={onReports}>신고 목록</button>}
+    <button type="button" className={s.link} data-loopa-report-review="" style={{ flexBasis: '100%', textAlign: 'left' }}
+      onClick={() => loop.flowId && setTarget({ flowId: loop.flowId, noteId: null })}>문제 있는 후기 알리기</button>
+    {target && target.flowId === loop.flowId && (target.noteId
+      ? <ReportSheet loop={loop} flowId={target.flowId} noteId={target.noteId} close={close} />
+      : <div className={s.scrim} data-v4-scrim="" onClick={close}>
+          <SheetSection className={s.sheet} role="dialog" aria-modal="true" aria-label="문제 있는 후기 알리기" close={close}
+            onClick={e => e.stopPropagation()}>
+            <SheetHead title="문제 있는 후기 알리기" close={close} />
+            <div className={s.body}>
+              <p className={s.text}>{visible.length ? '알릴 후기를 골라 주세요.' : '지금 공개된 후기가 없어요.'}</p>
+              {visible.map(n => <button type="button" className={s.secondary} key={n.id} data-loopa-pick-review={n.id}
+                style={{ overflowWrap: 'anywhere', textAlign: 'left', padding: '10px 12px' }}
+                onClick={() => setTarget({ ...target, noteId: n.id })}>{n.body} <small>· {noteMonth(n.month)}{n.earlierVersion && ' · 앞 판 기록'}</small></button>)}
+              {loop.data?.steps.some(st => st.nextAfter) && <p className={s.text}>찾는 후기가 없으면 해당 단계에서 [더 보기]를 눌러 주세요.</p>}
+            </div>
+          </SheetSection>
+        </div>)}
   </div>;
 }
 
@@ -236,8 +402,8 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
     if (!reason || state === 'busy') return;
     setState('busy');
     const body = words.trim().slice(0, REPORT_BODY_MAX) || null;
-    const r = await loop.anon({ kind: 'report', flowId, noteId, reason, body });
-    if (r.ok === true) {
+    const r = await loop.anon({ kind: 'report', flowId, noteId, reason, body }).catch(() => null);
+    if (r?.ok === true) {
       rememberReport(store, flowId, noteId);
       if (noteId && foldsAtOnce(reason)) { loop.fold(noteId); setFoldedNow(true); }
       setState('sent');

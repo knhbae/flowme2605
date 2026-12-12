@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import type {FlowState} from '../flow/api';
-import type {FlowDraft,FlowStep} from '../flow/types';
+import type {FlowDraft,FlowDraftV14,FlowStep} from '../flow/types';
 import {LINK_SAME_ADDRESS,linkChangeCount,linkPending,linkStepsChanged,sameStepIds} from '../flow/link-update';
 import {newBatchId,newCmdId,newDeviceId,newFolderId,newOpId} from '../model/ids';
 import type {TuOp} from '../model/ops';
@@ -18,7 +18,7 @@ const noNetwork:typeof fetch=async()=>{throw new Error('Unexpected external requ
 const ON={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_TU_PUBLIC:'enabled',
   FLOWME_TU_MIN_READ:'3',FLOWME_TU_DATES_WRITE:'on'};
 
-const step=(n:number,title:string,offset=n):FlowStep=>({id:'step-'+n,title,description:'',completion:'',sourceUrl:'',caution:'',
+const step=(n:number,title:string,offset=n):FlowStep=>({id:'step-'+(1_000_000+n),title,description:'',completion:'',sourceUrl:'',caution:'',
   when:{unit:'day',offset},time:null,dueOffset:null,subchecks:[],repeat:null});
 const draft=(steps:FlowStep[],title='합성 시험 준비'):FlowDraft=>({title,summary:'',source:{kind:'mine',label:'',url:''},anchor:'first',authorLabel:'',steps});
 const V1=draft([step(1,'접수'),step(2,'기출 풀기'),step(3,'오답 노트')]);
@@ -41,7 +41,7 @@ function client(backend:TuMemoryBackend,open:boolean,who=owner){
   };
 }
 
-test('the switch is off; the step rule: words and days may change, steps may not be added, removed or reordered', () => {
+test('the switch is off; step identity, non-text changes and the changed places are reported separately', () => {
   assert.equal(LINK_SAME_ADDRESS,false);
   const edited=[step(1,'원서 접수'),step(2,'기출 풀기',5),step(3,'오답 노트')];
   assert.equal(sameStepIds(V1.steps,edited),true);
@@ -53,7 +53,54 @@ test('the switch is off; the step rule: words and days may change, steps may not
   assert.equal(linkChangeCount(V1,draft(edited)),2);
   assert.equal(linkChangeCount(V1,draft(edited,'새 제목')),3,'the title is one place');
   assert.equal(linkPending(V1,V1),null,'nothing changed: nothing to say');
-  assert.deepEqual(linkPending(V1,draft([...V1.steps,step(4,'모의고사')])),{changed:1,stepsChanged:true});
+  assert.deepEqual(linkPending(V1,draft([...V1.steps,step(4,'모의고사')])),{
+    changed:1,stepsChanged:true,nonTextChanged:false,details:[{label:'4단계 추가',before:'없음',after:'모의고사'}]});
+  assert.deepEqual(linkPending(V1,draft(edited)),{changed:2,stepsChanged:false,nonTextChanged:true,details:[
+    {label:'1단계 이름',before:'접수',after:'원서 접수'},{label:'2단계 날짜',before:'기준 날 2일 후',after:'기준 날 5일 후'}]});
+});
+
+test('text-only covers page words, including a new caution, and preserves reference IDs and schedules', () => {
+  const page={warn:'',check:'',left:'',where:'',checkedOn:null,cover:null};
+  const rich:FlowDraftV14={...V1,anchors:[{key:'m1',label:'시험일'},{key:'m2',label:'다음 시험',base:{key:'m1',months:1,days:0}}],
+    sections:[{key:'s1',label:'준비',anchorKey:'m1'}],
+    steps:[{...V1.steps[0],anchorKey:'m1',sectionKey:'s1',subchecks:[{id:'c1',title:'사진'}]}]};
+  const edit=(patch:Partial<FlowDraftV14['steps'][number]>):FlowDraftV14=>({...rich,steps:[{...rich.steps[0],...patch}]});
+  for(const next of [{...rich,authorLabel:'소라',summary:'소개',page:{...page,warn:'접수 전 확인하세요.'}},
+    {...rich,anchors:[{...rich.anchors![0],label:'첫 시험'},rich.anchors![1]]},
+    {...rich,sections:[{...rich.sections![0],label:'서류 준비'}]},
+    edit({description:'새 설명',completion:'받았으면 끝',caution:'원본 지참',subchecks:[{id:'c1',title:'증명사진'}]})]) {
+    assert.equal(linkPending(rich,next)?.nonTextChanged,false);
+    assert.equal(linkPending(rich,next)?.stepsChanged,false);
+  }
+  const forbidden:FlowDraftV14[]=[
+    {...rich,anchor:'last'}, {...rich,planText:'주 3회씩 접수하기'}, {...rich,source:{kind:'permission',label:'원저자',url:'https://example.com'}},
+    {...rich,page:{...page,checkedOn:'2026-12-13'}}, {...rich,page:{...page,cover:{kind:'walk',label:'산책'}}},
+    {...rich,anchors:[...rich.anchors!].reverse()}, {...rich,sections:[]},
+    {...rich,anchors:[rich.anchors![0],{...rich.anchors![1],base:{key:'m1',months:2,days:0}}]},
+    {...rich,sections:[{...rich.sections![0],anchorKey:'m2'}]},
+    edit({when:{unit:'fixed',offset:0,date:'2026-12-24'}}), edit({time:'14:00'}),edit({dueDate:'12-31'}),
+    edit({dueOffset:3}), edit({repeat:{rule:{freq:'daily'},count:5,untilOffset:null}}),
+    edit({goal:{target:3,unit:'잔'}}),edit({anchorKey:'m2'}),edit({sectionKey:undefined}),
+    edit({subchecks:[]}),edit({subchecks:[{id:'c2',title:'사진'}]}),edit({sourceUrl:'https://example.com'}),
+    edit({description:'링크: https://example.com/step'}),
+  ];
+  for(const next of forbidden) assert.equal(linkPending(rich,next)?.nonTextChanged,true,JSON.stringify(next));
+  const checks=edit({subchecks:[{id:'c1',title:'사진'},{id:'c2',title:'신분증'}]});
+  assert.equal(linkPending(checks,edit({subchecks:[{id:'c1',title:'신분증'},{id:'c2',title:'사진'}]}))?.nonTextChanged,true);
+});
+
+test('ordinal names cannot be reassigned even with a direct request using the original step IDs',async()=>{
+  const backend=new TuMemoryBackend([owner]),folder=folderIn(backend),send=client(backend,true);
+  const old=draft(V1.steps.map((s,i)=>({...s,id:'step-'+(i+1)})));
+  const made=await send({kind:'link.create',sourceId:folder,draft:old});
+  const flowId=made.value.flowId!,first=made.value.flows.find(f=>f.id===flowId)!;
+  const edited=draft([{...old.steps[0],title:'원서 접수'},...old.steps.slice(1)]);
+  assert.equal(linkPending(old,edited)?.old,true);
+  assert.equal(linkPending(old,edited)?.stepsChanged,true);
+  const reply=await send({kind:'link.update',flowId,base:first.seq,draft:edited});
+  assert.equal(reply.reply?.reason,'steps-changed');
+  assert.equal(backend.flowSnapshot(owner).versions.length,1);
+  assert.deepEqual(backend.publishedFlow(flowId),first.published);
 });
 
 test('off (the default): link.update is 404 and nothing moves', async () => {
@@ -72,11 +119,24 @@ test('on: the same address shows the new 판; someone who took it keeps their co
   const flowId=made.value.flowId!,first=made.value.flows.find(f=>f.id===flowId)!;
   const v1=first.published!.versionId;
   // Someone takes 판 1.
-  const take=await client(backend,true,taker)({kind:'import.create',flowId,versionId:v1,choice:{anchor:'2027-01-01',selected:['step-1','step-2','step-3'],past:{}},
+  const take=await client(backend,true,taker)({kind:'import.create',flowId,versionId:v1,choice:{anchor:'2027-01-01',selected:['step-1000001','step-1000002','step-1000003'],past:{}},
     folderName:'따라 하기',today:'2026-12-12'});
   assert.equal(take.status,200,JSON.stringify(take.reply));
 
-  const edited=draft([step(1,'원서 접수'),step(2,'기출 풀기',5),step(3,'오답 노트')]);
+  for(const [forbidden,reason] of [
+    [V1,'unchanged'],[draft([step(1,'접수',4),...V1.steps.slice(1)]),'text-only'],
+    [draft([step(1,'원서 접수',4),...V1.steps.slice(1)]),'text-only'],
+    [{...V1,source:{kind:'official',label:'시험',url:'https://example.com'}},'text-only'],
+    [{...V1,steps:V1.steps.map((s,i)=>({...s,id:'step-'+(1_234_567+i)}))},'steps-changed'],
+    [draft([...V1.steps].reverse()),'steps-changed'],[draft(V1.steps.slice(1)),'steps-changed'],
+  ] as const){
+    const reply=await send({kind:'link.update',flowId,base:first.seq,draft:forbidden});
+    assert.equal(reply.reply?.ok,false);
+    assert.equal(reply.reply?.reason,reason);
+    assert.equal(backend.flowSnapshot(owner).versions.length,1);
+    assert.equal(backend.publishedFlow(flowId)?.versionId,v1);
+  }
+  const edited=draft([step(1,'원서 접수'),...V1.steps.slice(1)]);
   const up=await send({kind:'link.update',flowId,base:first.seq,draft:edited});
   assert.equal(up.status,200,JSON.stringify(up.reply));
   assert.equal(up.value.flowId,flowId,'the same Flow, the same address');
@@ -84,12 +144,12 @@ test('on: the same address shows the new 판; someone who took it keeps their co
   assert.notEqual(now.published!.versionId,v1,'a new 판');
   assert.equal(now.published!.number,2);
   assert.equal(now.link,true,'still a link (unlisted)');
-  assert.deepEqual(now.published!.steps.map(s=>s.id),['step-1','step-2','step-3']);
+  assert.deepEqual(now.published!.steps.map(s=>s.id),['step-1000001','step-1000002','step-1000003']);
   assert.equal((backend.publishedFlow(flowId) as FlowDraft|null)?.steps[0].title,'원서 접수','the link opens the new 판');
   const mine=await client(backend,true,taker)({kind:'list'});
   assert.equal(mine.value.imports[0].flow.steps[0].title,'접수','the taker keeps the 판 they took');
 
-  const more=await send({kind:'link.update',flowId,base:now.seq,draft:draft([...edited.steps,step(4,'모의고사')])});
+  const more=await send({kind:'link.update',flowId,base:now.seq,draft:{...edited,steps:[...edited.steps,step(4,'모의고사')]}});
   assert.equal(more.reply?.ok,false);
   assert.equal(more.reply?.reason,'steps-changed');
   const stale=await send({kind:'link.update',flowId,base:first.seq,draft:edited});

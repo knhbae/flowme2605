@@ -118,16 +118,14 @@ test('the memory fixture: counted null keeps the choice (a new row counts); the 
   assert.equal(m.handle(repo, author, { kind: 'stats', flowId: FLOW_ID }).calendar, 1);
 });
 
-test('Fable P2-2: the import and the finish bar both send the kept choice and forget it only on ok', () => {
+test('the signed import form confirms consent; a task check has no access to the login ticket', () => {
   const fs = req('node:fs') as typeof import('node:fs'), path = req('node:path') as typeof import('node:path');
   const page = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
   const bar = fs.readFileSync(path.join(__dirname, '../today/FinishBar.tsx'), 'utf8');
-  assert.match(page, /const counted = pendingFollowCount\(followStore\(\), previewFlow\.flowId\);/);
-  assert.match(page, /if \(r\.ok === true\) settleFollowCount\(followStore\(\), previewFlow\.flowId, counted\)/);
-  assert.doesNotMatch(page, /takeFollowCount\(/);
-  assert.match(bar, /const pending = pendingFollowCount\(followDeviceStore\(\), origin\.flowId\);/);
-  assert.match(bar, /kind: 'follow', flowId: origin\.flowId, counted: pending,/);
-  assert.match(bar, /if \(r\.ok === true\) settleFollowCount\(followDeviceStore\(\), origin\.flowId, pending\)/);
+  assert.match(page, /withFollowConsent\(call, followSignedCall,/);
+  assert.match(page, /call=\{importCall\}/);
+  assert.match(page, /consentRequired && counted === null/);
+  assert.match(bar, /pendingFollowCount\(followDeviceStore\(\), origin\.flowId\)/);
 });
 
 test('QA #1: a plain numbered Flow (no 묶음, no 기준 날) opens on the one-button page with the switch on', () => {
