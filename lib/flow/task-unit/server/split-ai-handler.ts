@@ -1,0 +1,128 @@
+import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
+import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
+import {
+  PASTE_SPLIT_AI,SPLIT_AI_DAY_CAP,SPLIT_AI_MAX_CHARS,SPLIT_AI_MAX_SENTENCES,SPLIT_AI_PROMPT,SPLIT_AI_TIMEOUT_MS,maskContacts,numberedText,readRanges,
+} from '../flow/split-ai';
+import {localFixtureOrigin} from './tasks-handler';
+
+/**
+ * 첫 판 4 · POST /api/alpha/paste-split: numbered sentences in, [start, end] ranges out (REQ (b) '못 나눈 글만 작은 AI로').
+ * The model sits behind SplitProvider. Only the fake below exists: which company and how its key is kept wait for the
+ * user's approval (AI-SPLIT-PRICE.md), so nothing leaves the server. The fake answers only on the local fixture or in
+ * development; anywhere else, while no real provider is set, the route is 404.
+ * The log keeps what happened (ok or why not, how many sentences, how long), never the words or the answer.
+ */
+export type SplitProvider={
+  readonly name:string;
+  /** The model's raw answer to SPLIT_AI_PROMPT + the numbered sentences; the handler reads it strictly (readRanges). */
+  split(input:{prompt:string;numbered:string;count:number},signal:AbortSignal):Promise<string>;
+  /** true only for the fake: it may answer on the local fixture or in development, never elsewhere. */
+  readonly fake?:true;
+};
+
+// A start of a step in the fake: an order word or a time word at the start of a sentence.
+const FAKE_START=/^(?:먼저|처음|첫|둘째|셋째|다음|그다음|그 다음|그리고 나서|마지막|끝으로|\d+\s*(?:주|일|월|달|시)|[월화수목금토일]요일|출발|시험|D\s*-)/;
+const FAKE_SKIP=/^(?:안녕|감사|고맙|ㅎㅎ|ㅋㅋ|좋아요|화이팅)/;
+/**
+ * The fake model: a step starts at an order or time word, or after three sentences; greetings are left out. Deterministic,
+ * so screens and tests see the same split. It reads only the numbered text it is given (as a real model would).
+ */
+export const fakeSplitProvider:SplitProvider={
+  name:'fake',fake:true,
+  async split({numbered}){
+    const lines=numbered.split('\n').map(l=>/^(\d+)\| (.*)$/.exec(l)).filter((m):m is RegExpExecArray=>!!m);
+    const out:[number,number][]=[];
+    for(const m of lines){
+      const n=Number(m[1]),s=m[2].trim();
+      if(FAKE_SKIP.test(s))continue;
+      const last=out.at(-1);
+      if(last&&last[1]===n-1&&!FAKE_START.test(s)&&last[1]-last[0]<2)last[1]=n;
+      else out.push([n,n]);
+    }
+    return JSON.stringify(out);
+  },
+};
+
+type Env=Record<string,string|undefined>;
+type Log=(entry:{event:'paste-split';ok:boolean;reason?:string;sentences:number;ms:number;provider:string})=>void;
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const notFound=()=>new Response(null,{status:404,headers});
+const MAX_BODY=12_000;
+const DAY=86_400_000,KST=9*3_600_000;
+const seoulDay=(at:number)=>Math.floor((at+KST)/DAY);
+// Characters the reader and the notes refuse (as flow-notes-wire), written as escapes.
+const BAD=/[\u0000-\u001f\u007f-\u009f\u00ad\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+
+/** Per person and Seoul day, in this server's memory. A count kept in the database waits for approval (REQ (b) 새 데이터). */
+export class SplitCounter{
+  private days=new Map<string,number>();
+  constructor(private readonly cap=SPLIT_AI_DAY_CAP){}
+  take(owner:string,at:number){
+    const day=seoulDay(at),key=owner+':'+day;
+    for(const k of this.days.keys())if(!k.endsWith(':'+day))this.days.delete(k);
+    const n=this.days.get(key)??0;
+    if(n>=this.cap)return false;
+    this.days.set(key,n+1);
+    return true;
+  }
+}
+const cache=globalThis as typeof globalThis&{flowmeSplitCounter?:SplitCounter};
+const sharedCounter=()=>cache.flowmeSplitCounter??=new SplitCounter();
+
+export function validSplitBody(body:unknown):body is {sentences:string[]}{
+  if(!body||typeof body!=='object'||Array.isArray(body))return false;
+  const b=body as Record<string,unknown>;
+  if(Object.keys(b).length!==1||!Array.isArray(b.sentences))return false;
+  const s=b.sentences as unknown[];
+  if(!s.length||s.length>SPLIT_AI_MAX_SENTENCES)return false;
+  let total=0;
+  for(const x of s){
+    if(typeof x!=='string'||!x.trim()||BAD.test(x))return false;
+    total+=x.length;
+  }
+  return total<=SPLIT_AI_MAX_CHARS;
+}
+
+export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;open?:boolean;fetcher?:typeof fetch;now?:()=>number;counter?:SplitCounter;log?:Log}={}){
+  const provider=opts.provider??fakeSplitProvider,open=opts.open??PASTE_SPLIT_AI,fetcher=opts.fetcher??fetch,now=opts.now??Date.now;
+  const log:Log=opts.log??(entry=>console.info(JSON.stringify(entry)));
+  return async(request:Request)=>{
+    if(!open||env.FLOWME_ALPHA_TU!=='enabled')return notFound();
+    const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
+    // The fake never answers a real account: only the local fixture, or a development deployment.
+    if(provider.fake&&!memory&&env.FLOWME_ALPHA_STAGE!=='development')return notFound();
+    const auth=memory?null:readAlphaAuthConfig(env);
+    if(!memory&&!auth)return notFound();
+    if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(auth!,request)))return notFound();
+    if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
+      return Response.json({ok:false,reason:'invalid'},{status:400,headers});
+    const bearer=request.headers.get('authorization')??'';
+    let owner:string|null=null;
+    if(memory)owner=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(bearer)?.[1]??null;
+    else if(/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(bearer)&&!bearer.startsWith('Bearer tu-local-fixture.')){
+      try{
+        const r=await fetcher(auth!.url+'/auth/v1/user',{headers:{apikey:auth!.publishableKey,Authorization:bearer},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+        const user:unknown=r.ok?await r.json():null;
+        if(user&&typeof user==='object'&&'id' in user&&typeof user.id==='string'&&/^[0-9a-f-]{36}$/.test(user.id)&&!('is_anonymous' in user&&user.is_anonymous))owner=user.id;
+      }catch{return Response.json({ok:false,reason:'unavailable'},{status:503,headers});}
+    }
+    if(!owner)return Response.json({ok:false,reason:'unauthenticated'},{status:401,headers});
+    let body:unknown=null;
+    try{const text=await request.text();if(text.length<=MAX_BODY)body=JSON.parse(text);}catch{body=null;}
+    if(!validSplitBody(body))return Response.json({ok:false,reason:'invalid'},{status:400,headers});
+    const count=body.sentences.length,started=now();
+    if(!(opts.counter??sharedCounter()).take(owner,started)){
+      log({event:'paste-split',ok:false,reason:'limited',sentences:count,ms:0,provider:provider.name});
+      return Response.json({ok:false,reason:'limited'},{headers});
+    }
+    // Masked again here, whatever the phone sent.
+    const numbered=numberedText(body.sentences.map(maskContacts));
+    let raw:string|null=null,why='unsplit';
+    try{
+      raw=await provider.split({prompt:SPLIT_AI_PROMPT,numbered,count},AbortSignal.timeout(SPLIT_AI_TIMEOUT_MS));
+    }catch(e){why=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'timeout':'unavailable';}
+    const ranges=raw===null?null:readRanges(raw,count);
+    log({event:'paste-split',ok:!!ranges,...(ranges?{}:{reason:why}),sentences:count,ms:Math.max(0,now()-started),provider:provider.name});
+    return Response.json(ranges?{ok:true,ranges,draft:true}:{ok:false,reason:why},{headers});
+  };
+}

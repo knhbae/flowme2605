@@ -36,6 +36,8 @@ import { PlanScreen, type DoneInfo, type SaveState, type WorkingPlan } from './P
 import { PUBLISH_CLOSED_LINE, publishBlock, publishModel, renamedAnchorText } from './publish-model';
 import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
+import { PASTE_SPLIT_AI, needsSplit, SPLIT_AI_COPY } from '../../../../lib/flow/task-unit/flow/split-ai';
+import { SplitOfferSheet, usePasteSplitCall } from './SplitOffer';
 import s from './authoring.module.css';
 import { AskSheet } from '../ask/AskSheet';
 import { SentAsksList } from '../ask/SentAsks';
@@ -177,6 +179,9 @@ export default function PlanAuthoring({
   const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
   /** A v1.4 Flow on its way into a new folder (pasted v1.4 plan text, or a v1.4 draft taken again). */
   const [v14Take, setV14Take] = useState<FlowDraftV14 | null>(null);
+  // 첫 판 4: a pasted text the reader could not split waits here for [AI로 단계 나누기] or [문단마다 한 단계로].
+  const [splitOffer, setSplitOffer] = useState<string | null>(null);
+  const splitCall = usePasteSplitCall();
   const [publishBusy, setPublishBusy] = useState(false);
   const screen = stack[stack.length - 1];
 
@@ -617,7 +622,11 @@ export default function PlanAuthoring({
     // [완성 화면] after 붙여 넣기: v1.4 plan text opens the import preview over this screen; other text goes back as before.
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
       onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })}
-      onDone={(text) => { if (screen.paste && text !== undefined) void takeV14Text(text).then((v14) => { if (!v14) back(); }); else back(); }} />;
+      onDone={(text) => { if (screen.paste && text !== undefined) void takeV14Text(text).then((v14) => {
+        if (v14) return;
+        if (PASTE_SPLIT_AI && needsSplit(text, today)) { setSplitOffer(text); return; }
+        back();
+      }); else back(); }} />;
   } else {
     content = null;
   }
@@ -675,6 +684,17 @@ export default function PlanAuthoring({
           close={() => setReusingDraft(null)}
         />
       </div>
+    )}
+    {splitOffer !== null && !v14Take && (
+      <Sheet title={SPLIT_AI_COPY.head} onClose={() => { setSplitOffer(null); back(); }}>
+        <SplitOfferSheet text={splitOffer} call={splitCall} close={() => { setSplitOffer(null); back(); }}
+          onPlanText={async (planText, note) => {
+            if (!(await takeV14Text(planText))) return false;
+            setSplitOffer(null);
+            setToast({ message: note });
+            return true;
+          }} />
+      </Sheet>
     )}
     {v14Take && (
       <div className={s.flowSheetHost}>
