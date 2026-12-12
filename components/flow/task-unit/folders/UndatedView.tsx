@@ -2,6 +2,7 @@
 // today2 D2 (12/4): 폴더 탭 '날짜 없는 일' 화면 (mockup today2-v2.html s6list / s6sheet).
 // Reuses compute/undated (built over compute/today-window buildTaskBlocks) and existing commands only.
 // Loaded lazily inside the v4-parts chunk.
+import { taskActionLabel } from '../line/task-action-label';
 import { useMemo, useState, type ReactNode } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventCalendar, eventSlotClass, BaseDayIcon } from '../line/EventMark';
@@ -222,7 +223,8 @@ export function UndatedView({
         <button
           type="button"
           className={u.ck + (rowMark(task) === 'event' ? ' ' + eventSlotClass : '')}
-          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '기준 날' : '끝냄'}
+          data-tu-check={rowMark(task) === 'event' || flag ? undefined : ''}
+          aria-label={rowMark(task) === 'event' ? '일정' : flag ? '기준 날' : taskActionLabel(task.title, '끝내기')}
           aria-pressed="false"
           disabled={store.readOnly || flag}
           onClick={() => void finishTask(task)}

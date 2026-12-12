@@ -2,6 +2,7 @@
 // 기록 종류 v3 (11/24), preview accounts only and loaded lazily: the ring, the record chip, the suggestion chip, the
 // record sheet and the goal editor. Presentational: they read a RecordView and report what the person did; the today
 // screen applies it through the task/occurrence commands (model and commands are 개발-A's).
+import { taskActionLabel } from '../../line/task-action-label';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, isEnded, periodNote, periodWord, quickOf, recordRingLabel, ringPercent,
   shapeOf, showsPlus, stepOf, UNIT_CHIPS, UNIT_LIMIT, type Goal, type RecordMode, type RecordPeriod, type RecordResult,
@@ -15,9 +16,9 @@ import s from './record.module.css';
 export { decideRecordSheetSave, type RecordSheetSaveMeta, type RecordSheetSaveOutcome };
 
 /** The ring before the title: opens the record entry sheet for progress/goal tasks (44px+ hit target), or toggles a plain check. */
-export function RecordRing({ view, title: _title, onTap, disabled }: { view: RecordView; title: string; onTap: () => void; disabled?: boolean }) {
+export function RecordRing({ view, title, onTap, disabled }: { view: RecordView; title: string; onTap: () => void; disabled?: boolean }) {
   const shape = shapeOf(view), ended = isEnded(shape), p = ringPercent(view);
-  const label = recordRingLabel(view);
+  const label = view.mode === 'check' ? taskActionLabel(title, view.done ? '끝냄 취소' : '끝내기') : recordRingLabel(view);
   return <button type="button" className={s.ring} data-record-ring={shape} aria-label={label}
     aria-haspopup={view.mode !== 'check' ? 'dialog' : undefined}
     aria-pressed={view.mode === 'check' ? ended : undefined} disabled={disabled} onClick={onTap}>

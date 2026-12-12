@@ -10,6 +10,7 @@
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
+import { taskActionLabel } from '../line/task-action-label';
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ReactNode } from 'react';
 import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventMark, BaseDayMark } from '../line/EventMark';
@@ -1999,14 +2000,14 @@ export function TaskDetail(props: TaskDetailProps) {
         <div className={v4.drow + ' ' + v4.dtitleRow} data-v4-detail-row="title">
           {isRepeat ? (
             <button type="button" className={v4.dcheck} data-v4-occ-check="" aria-pressed={checkDone}
-              aria-label={occDone ? '이번 회차 끝냄 취소' : '이번 회차 끝냄'} disabled={occDisabled}
+              aria-label={taskActionLabel(repTitle, occDone ? '이번 회차 끝냄 취소' : '이번 회차 끝내기')} disabled={occDisabled}
               onClick={() => void toggleRepeatDone()}><span aria-hidden="true">✓</span></button>
           ) : (
             rowMark(taskRow) === 'event' ? <EventMark className={v4.dcheck} />
             : checkless(taskRow) ? <BaseDayMark className={v4.dcheck} />
             : <button type="button" className={v4.dcheck} aria-pressed={checkDone}
               {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
-              aria-label={checkDone ? '끝냄 취소' : '끝냄'}
+              data-tu-check="" aria-label={taskActionLabel(taskTitleDraft, checkDone ? '끝냄 취소' : '끝내기')}
               disabled={store.readOnly} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>
           )}
           {titleInput}

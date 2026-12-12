@@ -124,6 +124,7 @@
 .field { display:flex; flex-direction:column; gap:4px; margin-block:12px; }
 .field input { border-radius:8px; min-height:38px; padding-inline:8px; }
 .field input[type=checkbox] { min-height:0; }
+.field:has(> span > input[type=checkbox]) { min-height:44px; justify-content:center; margin-block:2px; }
 .swatches { display:flex; flex-wrap:wrap; gap:2px; margin-block:10px; }
 .swatches button { display:grid;place-items:center;min-width:44px;min-height:44px;border:1px solid transparent; }
 .swatches button[aria-pressed=true] { border-color:var(--accent);background:var(--soft); }
@@ -153,7 +154,8 @@
   .workspace,.workspace:has(.rightPane) {grid-template-columns:minmax(145px,16%) minmax(0,1fr) minmax(255px,26%);}
   .rail {padding:16px 8px;} .rail>button {text-align:start;}
   .railFolders {display:flex;flex-direction:column;overflow:auto;margin-block:15px;}
-  .railFolders button {display:flex;min-height:44px;gap:8px;align-items:center;text-align:start;padding:8px;overflow-wrap:anywhere;}
+  .railFolders button {display:flex;min-height:44px;gap:8px;align-items:center;text-align:start;padding:2px 8px;overflow-wrap:anywhere;}
+  .railFolders button > span {display:-webkit-box;min-width:0;line-height:1.25rem;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;}
   .railFolders svg {flex:none;}
   .rightPane {padding:12px;} .statusText {display:inline;}
   .calendarLayout {display:block;overflow:auto;} .calendarLayout .panel {overflow:visible;}

@@ -694,8 +694,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
-      <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} onClick={()=>openFolder(row.id)}>
-        <FolderIcon icon={row.icon} color={row.color} size={18}/>{row.title}</button>)}</div>
+      <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} title={row.title} onClick={()=>openFolder(row.id)}>
+        <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
       {preview && tab==='today' && past?<header className={v4.top}>

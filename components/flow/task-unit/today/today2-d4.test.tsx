@@ -136,7 +136,7 @@ test('완료 기준 2 (화면): 지난 날짜의 마감 지난 일은 오늘 맨
   assert.ok(html.includes('세금 신고 서류 내기'), html);
   assert.ok(html.includes('마감 12/2 · 2일 지남'));
   assert.ok(html.includes('data-v14-due-late=""'));
-  assert.ok(html.includes('aria-label="끝냄"'), 'it can be checked here until done');
+  assert.ok(html.includes('aria-label="「세금 신고 서류 내기」 끝내기"'), 'it can be checked here until done');
   assert.ok(!html.includes('오늘 줄에 있는 일'), 'a task on today keeps its own line (the line shows the same words)');
   const later = preview(React.createElement(LateDueRows, { store: fakeStore([tax]), items: [{ id: 'tax' }], tasks: [tax], folders, today: '2026-12-05' }));
   assert.ok(later.includes('마감 12/2 · 3일 지남'), 'still there the next day');

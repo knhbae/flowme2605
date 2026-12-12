@@ -130,7 +130,7 @@ test('② 고르는 중 원은 끝냄이 아니다: 원 누름은 고르기가 �
   const actions = src('../actions/TaskActions.tsx');
   assert.match(actions, /if\(selecting\)\{\s*const id=e\.target\.closest<HTMLElement>\('\[data-tu-line\]'\)\?\.dataset\.tuLine;if\(!id \|\| !store\.getTask\(id\)\)return;\s*e\.preventDefault\(\);e\.stopPropagation\(\);toggle\(id\);/);
   assert.equal(circleOf(row).closest('[data-tu-line]')?.dataset.tuLine, 't2', '원 누름이 고르기로 간다');
-  assert.equal(circleOf(row).getAttribute('aria-label'), '끝냄');
+  assert.equal(circleOf(row).getAttribute('aria-label'), '「t2」 끝내기');
   // 고르는 중에는 원 자리를 비운다 (일정·기준 날·소제목 표시까지; 끝냄 원은 TaskActions.module.css도 숨긴다).
   assert.match(src('../v14-ui.module.css'), /:global\(\[data-tu-selecting\]\) \.rowCk \{ visibility: hidden; \}/);
   // 원 자체도 고르는 중에는 끝내지 않는다 (어떤 길로 눌려도).

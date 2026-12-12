@@ -122,6 +122,8 @@ test('시각 알림 1단계: 나 → 알림 in the preview (device switch, three
   for (const text of ['이 기기 알림', '아침 요약 · 오전 8:00', '시각 있는 할 일 · 10분 전', '알리지 않는 시간 · 밤 10시~아침 7시',
     '바꾸기 ›', ALARM_MORNING_SUB, ALARM_QUIET_SUB, ALARM_PRIVACY, '이 기기로 시험 알림 보내기'])
     assert.ok(html.includes(text), text);
+  assert.match(html, /aria-label="아침 요약 시각 바꾸기"[^>]*>바꾸기 ›<\/button>/);
+  assert.match(html, /aria-label="알리지 않는 시간 바꾸기"[^>]*>바꾸기 ›<\/button>/);
   assert.ok(!html.includes('저녁 알림'), '메뉴 3차 E275: 저녁 알림 · 준비 중 줄 없음');
   assert.deepEqual([...html.matchAll(/aria-label="몇 분 전에 알릴지"[\s\S]*?<\/div>/g)][0][0].match(/>[^<]+<\/button>/g),
     ['>5분 전</button>', '>10분 전</button>', '>30분 전</button>', '>1시간 전</button>']);

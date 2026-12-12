@@ -39,8 +39,7 @@
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line][aria-pressed="true"])::before{border-color:var(--v4-acc,#17171c);background:var(--v4-acc,#17171c)}
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line][aria-pressed="true"])::after{content:'✓';position:absolute;inset-inline-start:12px;top:50%;
   width:22px;margin-top:-10px;text-align:center;color:var(--v4-onacc,#fff);font-size:13px;line-height:20px;font-weight:700}
-.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [aria-label="끝냄"]),
-.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [aria-label="끝냄 취소"]),
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-tu-check]),
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-record-wait]){visibility:hidden}
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-tu-grip]){z-index:2}
 /* PC: the ⋮⋮ grip drags the line (text clicks keep writing); only with a mouse. It sits inside the line's own box, in a

@@ -184,7 +184,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
       <legend className={a.hidden}>받을 알림</legend>
       <div className={a.row} data-alarm-row="morning">
         <span className={a.name}>아침 요약 · {prefs.morning ? clockLabel(prefs.morningTime) : '꺼짐'}</span>
-        <button type="button" className={a.change} disabled={!prefs.morning} aria-expanded={picker === 'morning'}
+        <button type="button" className={a.change} aria-label="아침 요약 시각 바꾸기" disabled={!prefs.morning} aria-expanded={picker === 'morning'}
           onClick={() => { morningSeen.current = shown; setPicker(p => p === 'morning' ? null : 'morning'); }}>바꾸기 ›</button>
         {sw(prefs.morning, '아침 요약', () => save({ morning: !prefs.morning }, prefs.morning ? '아침 요약을 껐어요.' : '아침 요약을 켰어요 · ' + clockLabel(prefs.morningTime), shown))}
       </div>
@@ -207,7 +207,7 @@ export function AlarmSettings({ store, owner, call }: { store: TuStore; owner: s
       </div>
       <div className={a.row} data-alarm-row="quiet">
         <span className={a.name}>알리지 않는 시간 · {prefs.quiet ? quietText : '꺼짐'}</span>
-        <button type="button" className={a.change} disabled={!prefs.quiet} aria-expanded={picker === 'quiet'} onClick={openQuiet}>바꾸기 ›</button>
+        <button type="button" className={a.change} aria-label="알리지 않는 시간 바꾸기" disabled={!prefs.quiet} aria-expanded={picker === 'quiet'} onClick={openQuiet}>바꾸기 ›</button>
         {sw(prefs.quiet, '알리지 않는 시간', () => save({ quiet: !prefs.quiet }, prefs.quiet ? '알리지 않는 시간을 껐어요.' : '알리지 않는 시간을 켰어요 · ' + quietText, shown))}
       </div>
       <p className={a.sub}>{ALARM_QUIET_SUB}</p>

@@ -5,6 +5,7 @@
 // - Occurrence menu in exact v1.1 order (no "제목 고치기" / "시간 바꾸기")
 // - Promote to all future (notice + menu confirm with memo checkbox defaulting to off) -> single repeat.split with base
 // - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
+import { taskActionLabel } from '../line/task-action-label';
 import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ownPress, ownPressDown } from '../line/own-press';
 import { pendingDonePhaseForRow, pendingDoneStatusText } from '../../../../lib/flow/task-unit/compute/confirmed-done';
@@ -452,7 +453,8 @@ export function RepeatRowV4({
       className={s.mark}
       data-record-wait={goalRow ? 'o' + liveRepeat.id + '/' + day : undefined}
       data-v4-repeat-circle={view.status}
-      aria-label={isSkipped ? `${view.title} 이번은 안 함 · 누르면 취소` : view.status === 'done' ? '끝냄 취소' : '끝냄'}
+      data-tu-check={isSkipped ? undefined : ''}
+      aria-label={isSkipped ? `${view.title} 이번은 안 함 · 누르면 취소` : taskActionLabel(view.title, view.status === 'done' ? '끝냄 취소' : '끝내기')}
       aria-pressed={view.status === 'done'}
       disabled={disabled}
       onPointerDown={ownPressDown}
@@ -741,7 +743,7 @@ export function RepeatRowV4({
         <button
           type="button"
           className={s.more}
-          aria-label="반복 할 일 메뉴"
+          data-tu-repeat-menu="" aria-label={taskActionLabel(view.title, '반복 할 일 메뉴')}
           disabled={disabled}
           onClick={() => {
             finishLineEditing();

@@ -3,6 +3,7 @@
 // - Lists today's completed normal tasks and repeat occurrences together.
 // - Check tap undoes in place (with observed base seq + undo snackbar); title tap opens 자세히 (never inline edit).
 // - Partial done ("여기까지") stays muted with ✓ and its meta label, without strikethrough.
+import { taskActionLabel } from '../line/task-action-label';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { buildUncheckRepeatCommand, buildUncheckTaskCommand } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { pendingDonePhaseForRow, pendingDoneStatusText } from '../../../../lib/flow/task-unit/compute/confirmed-done';
@@ -155,7 +156,7 @@ export function TodayDoneFold({
                       type="button"
                       className={d4.doneCheck}
                       data-v4-done-uncheck={item.key}
-                      aria-label="끝냄 취소"
+                      aria-label={taskActionLabel(item.task.title, '끝냄 취소')}
                       aria-pressed="true"
                       disabled={store.readOnly}
                       onClick={() => void uncheckTaskInPlace(item.task.id, item.task.seq)}
@@ -227,7 +228,7 @@ export function TodayDoneFold({
                   className={d4.doneCheck}
                   data-v4-done-uncheck={item.key}
                   data-v4-repeat-deleted={deletedRepeat ? 'true' : undefined}
-                  aria-label={deletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : '끝냄 취소'}
+                  aria-label={deletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : taskActionLabel(r.title, '끝냄 취소')}
                   aria-pressed="true"
                   title={deletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : undefined}
                   disabled={store.readOnly || deletedRepeat}

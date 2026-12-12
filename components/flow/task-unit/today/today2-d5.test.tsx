@@ -295,7 +295,7 @@ test('12/8 d5 해제 ("시간해제가 안되었음"): own day or time → 시�
   assert.ok(src.includes("commit(()=>subFollowOps(store,task.id,today),{text:'위 할 일의 날짜를 따라요'"), 'the chip commits through TaskActions (one command, 되돌리기)');
   // On its own day the row (SubDayRows) had no ⋯; now it opens the same menu as any line, and shows on hover on PC.
   const day = fs.readFileSync(path.join(__dirname, 'SubDayRows.tsx'), 'utf8');
-  assert.ok(day.includes('className={line.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={store.readOnly}'));
+  assert.ok(day.includes('className={line.menu} data-tu-handle="" aria-label={taskActionLabel(task.title, \'메뉴\')} disabled={store.readOnly}'));
   assert.ok(day.includes('onClick={() => actions.openMenu(task.id)}>⋯</button>'));
   const css = fs.readFileSync(path.join(__dirname, 'TaskDetail.module.css'), 'utf8');
   assert.ok(css.includes('.subRow:hover > [data-tu-handle], .subRow:focus-within > [data-tu-handle] { opacity: 1; }'));

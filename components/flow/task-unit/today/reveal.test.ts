@@ -773,12 +773,12 @@ test('새 줄 자리 (12/8): 빈 곳의 쓰기 줄은 만들 할 일의 동그�
 
 test('새 줄 자리 (12/8): 쓰는 줄은 동그라미 열에 빈 점선 원을 두고(＋ 없음), 사이 줄의 원도 점선이다', () => {
   const v4 = readFileSync(path.resolve(__dirname, 'TuTodayV4.module.css'), 'utf8');
-  assert.match(v4, /\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span\) \{ border-style: dashed; \}/);
-  assert.doesNotMatch(v4, /textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span::after\) \{ content: "\+"; \}/);
+  assert.match(v4, /\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[data-tu-check\] span\) \{ border-style: dashed; \}/);
+  assert.doesNotMatch(v4, /textarea\[data-tu-blank="true"\]\) button\[data-tu-check\] span::after\) \{ content: "\+"; \}/);
   const wa = readFileSync(path.resolve(__dirname, 'write-anywhere.module.css'), 'utf8');
   assert.match(wa, /\.ring \{[^}]*width: 22px; height: 22px; border: 2px dashed/);
   const folderPage = readFileSync(path.resolve(__dirname, '../folders/FolderWrite.module.css'), 'utf8');
-  assert.match(folderPage, /\.write :global\(\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[aria-label="끝냄"\] span\) \{ border-style: dashed; \}/);
+  assert.match(folderPage, /\.write :global\(\[data-tu-line\]:has\(textarea\[data-tu-blank="true"\]\) button\[data-tu-check\] span\) \{ border-style: dashed; \}/);
 });
 
 test('12/9 P0-1: 건너뛴 반복 회차의 \'… · 이번은 안 함\' 줄을 눌러도 \'+ 새 할 일\'이 뜨지 않고, 그 아래 빈 곳은 그대로 연다', () => {

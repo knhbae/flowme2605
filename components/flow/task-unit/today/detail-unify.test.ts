@@ -2263,7 +2263,7 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
   const rowAt = html.indexOf('data-v4-detail-row="title"');
   const titleRow = html.slice(rowAt, html.indexOf('</div>', rowAt));
   assert.ok(titleRow.indexOf('data-v4-check=""') >= 0 && titleRow.indexOf('data-v4-check=""') < titleRow.indexOf('aria-label="제목"'));
-  assert.match(titleRow, /aria-label="끝냄"/);
+  assert.match(titleRow, /aria-label="「장보기」 끝내기"/);
   assert.match(titleRow, /aria-pressed="false"/);
   assert.doesNotMatch(titleRow, /data-v4-check-status/, '남음 is not spelled out');
   for (const gone of ['data-v4-detail-label="체크"', 'data-v4-detail-label="제목"', 'data-v4-detail-label="목표 / 기록 종류"',
@@ -2297,7 +2297,7 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
 
   // A done task: filled circle, struck title, and the date word next to it.
   const doneHtml = renderToStaticMarkup(React.createElement(TaskDetail, { store, id: done.id, today: TODAY, backLabel: '오늘' }));
-  assert.ok(doneHtml.includes('data-v4-uncheck=""') && doneHtml.includes('aria-label="끝냄 취소"'));
+  assert.ok(doneHtml.includes('data-v4-uncheck=""') && doneHtml.includes('aria-label="「빨래」 끝냄 취소"'));
   assert.match(doneHtml, /aria-pressed="true"/);
   assert.match(doneHtml, /data-v4-check-status="">끝냄 · 11월 26일</);
 });
@@ -2332,7 +2332,7 @@ test('15. 자세히 정리: 반복은 규칙과 끝을 한 줄로 보여 주고(
   }));
   assert.match(html, /data-v4-rule-summary="">매일 · 끝 없음</);
   assert.ok(!html.includes('data-v4-detail-label="끝"'), '끝 has no row of its own');
-  assert.ok(html.includes('data-v4-occ-check=""') && html.includes('aria-label="이번 회차 끝냄"'));
+  assert.ok(html.includes('data-v4-occ-check=""') && html.includes('aria-label="「물 마시기」 이번 회차 끝내기"'));
   assert.ok(html.includes('data-v4-detail-row="notify"'), 'timed repeat keeps 알림');
 
   const countHtml = renderToStaticMarkup(React.createElement(TaskDetail, {

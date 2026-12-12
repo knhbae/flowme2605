@@ -1,4 +1,5 @@
 'use client';
+import { taskActionLabel } from '../line/task-action-label';
 import { Fragment, lazy, Suspense, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
@@ -96,7 +97,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
   const disabled=store.readOnly||busy;
   const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':!goalRow && view.percent && view.percent<100?view.percent+'%':'';
   const editName=options.find(([key])=>key===edit)?.[1]??'반복 할 일';
-  const mark=<button type="button" className={styles.mark} data-record-wait={goalRow?'o'+repeat.id+'/'+day:undefined} aria-label={view.status==='done'?'끝냄 취소':'끝냄'} aria-pressed={view.status==='done'} disabled={disabled}
+  const mark=<button type="button" className={styles.mark} data-record-wait={goalRow?'o'+repeat.id+'/'+day:undefined} data-tu-check="" aria-label={taskActionLabel(view.title, view.status === 'done' ? '끝냄 취소' : '끝내기')} aria-pressed={view.status==='done'} disabled={disabled}
     onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='done'?'open':'done',percent:view.status==='done'?0:100}))}>{view.status==='done'?'✓':''}</button>;
   return <div className={styles.occ} data-tu-repeat={repeat.id} data-tu-occ-day={day} data-tu-occ-status={view.status}>
     <div className={styles.line}>
@@ -106,7 +107,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
       <span className={styles.tag}>반복</span>{Boolean(status) && <span className={styles.tag}>{status}</span>}
       {goalRow && <Suspense fallback={null}><OccurrenceRecord part="chip" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled}/></Suspense>}
       {preview && late && <span className={styles.tag} data-v4-late="">밀림</span>}
-      <button className={styles.more} type="button" aria-label="반복 할 일 메뉴" disabled={disabled} onClick={()=>open('menu')}>…</button>
+      <button className={styles.more} type="button" data-tu-repeat-menu="" aria-label={taskActionLabel(view.title, '반복 할 일 메뉴')} disabled={disabled} onClick={()=>open('menu')}>…</button>
     </div>
     {Boolean(repeat.checklist.length) && <ul className={styles.children}>{repeat.checklist.map(item=><li key={item.id}><label>
       <input type="checkbox" checked={view.doneIds.includes(item.id)} disabled={disabled} onChange={e=>{

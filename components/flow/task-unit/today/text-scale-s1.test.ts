@@ -70,7 +70,9 @@ test('1b: a repeat row in the Today list grows like the task lines beside it', (
   assert.match(rule(rep, '.more {'), /min-height:\s*max\(44px, calc\(1\.375rem \+ 22px\)\)/); // ⋯ stays on the first line
   // The V12-6 ⋯ 44x44 rules come later in TuTodayV4 and would hold ⋯ at 44px above a grown title line.
   const v4 = read('components/flow/task-unit/today/TuTodayV4.module.css');
-  assert.match(rule(v4, '.root :global([data-tu-repeat] button[aria-label="반복 할 일 메뉴"]) {'), /min-height:\s*max\(44px, calc\(1\.375rem \+ 22px\)\)/);
+  const menu = rule(v4, '.root :global([data-tu-repeat] button[data-tu-repeat-menu]) {');
+  assert.match(menu, /min-height:\s*max\(46px, calc\(1\.375rem \+ 24px\)\)/);
+  assert.match(menu, /padding-block-end: 2px/, 'the extra hit area stays below the dots');
   const v12 = v4.indexOf('.root :global([data-tu-line] [data-tu-handle]) {');
   const grow = v4.indexOf('.root .section :global([data-tu-line] [data-tu-handle]), .root .dueg :global([data-tu-line] [data-tu-handle]) {');
   assert.ok(v12 >= 0 && grow > v12, 'the Today ⋯ rule outweighs V12-6');

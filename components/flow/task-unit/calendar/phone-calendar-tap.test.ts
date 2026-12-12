@@ -215,9 +215,13 @@ test('next14c #4 (Gemini 7b): calendar right list groups folder repeats under fo
     children: React.createElement(RepeatList, { store, from: TODAY, to: TODAY, unit: 'day', omitFolders, today: TODAY }),
   }));
   assert.match(html, /data-tu-folder="f-read"[\s\S]*?<h3>운동과 독서<\/h3>/, 'repeat-only folder gets a folder head');
-  assert.equal((html.match(/잠들기 전 책 읽기/g) ?? []).length, 1, 'folder repeat renders once inside its folder');
-  assert.equal((html.match(/동네 한 바퀴 걷기/g) ?? []).length, 1, 'second folder repeat renders once inside its folder');
-  assert.equal((html.match(/스트레칭/g) ?? []).length, 1, 'unfiled repeat renders once in RepeatList');
+  assert.equal((html.match(/>잠들기 전 책 읽기</g) ?? []).length, 1, 'folder repeat renders once inside its folder');
+  assert.equal((html.match(/>동네 한 바퀴 걷기</g) ?? []).length, 1, 'second folder repeat renders once inside its folder');
+  assert.equal((html.match(/>스트레칭</g) ?? []).length, 1, 'unfiled repeat renders once in RepeatList');
+  for (const { title } of repeats) {
+    assert.ok(html.includes('aria-label="「' + title + '」 끝내기"'));
+    assert.ok(html.includes('aria-label="「' + title + '」 반복 할 일 메뉴"'));
+  }
   assert.ok(html.indexOf('운동과 독서') < html.indexOf('잠들기 전 책 읽기'), 'folder head precedes its repeats');
   const todaySrc = read('../today/TuToday.tsx');
   assert.match(todaySrc, /const calRepeats=tab==='calendar'/, 'TuToday passes calendar folder repeats to DayBlock and omits them from RepeatList');

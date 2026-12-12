@@ -91,7 +91,7 @@ function findEls(node: unknown, pred: (el: El) => boolean, out: El[] = [], seen 
 const circleOf = (tree: unknown, id: string) => {
   const rows = findEls(tree, el => el.props['data-v14-task'] === id);
   assert.equal(rows.length, 1, `row ${id} is drawn once`);
-  const [circle] = findEls(rows[0], el => el.type === 'button' && (el.props['aria-label'] === '끝냄' || el.props['aria-label'] === '끝냄 취소'));
+  const [circle] = findEls(rows[0], el => el.type === 'button' && el.props['data-tu-check'] === '');
   assert.ok(circle, `row ${id} has its 끝냄 circle`);
   return circle;
 };

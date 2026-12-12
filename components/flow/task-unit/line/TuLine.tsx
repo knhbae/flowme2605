@@ -1,4 +1,5 @@
 'use client';
+import { taskActionLabel } from './task-action-label';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ownPress, ownPressDown } from './own-press';
 import { checkless, dueAllowed, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
@@ -362,7 +363,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       if (!from || from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id } }))) openProperty('day');
     }} />
     : checkless(row) ? <BaseDayMark className={styles.mark} />
-    : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
+    : <button type="button" data-tu-check="" aria-label={taskActionLabel(row?.title, row?.status === 'done' ? '끝냄 취소' : '끝내기')} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onPointerDown={ownPressDown} onClick={e => { if (!ownPress(e)) return; end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday();
           // B 1단계: finishing empties the time still ahead; the notice says so ('남은 시간 1칸(…)은 비웠어요') and stays (quiet).
           const freed = done && preview ? finishFreedText(id, store) : null;
@@ -425,7 +426,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         {showBar && !hints.some(h=>h.sheet==='due') && props.due_date && <button type="button" onMouseDown={e=>e.preventDefault()}
           onClick={()=>openProperty('due')}>마감 {dayLabel(props.due_date)}</button>}</>}
       </span>
-      <button type="button" className={styles.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={!row || store.readOnly}
+      <button type="button" className={styles.menu} data-tu-handle="" aria-label={taskActionLabel(row?.title, '메뉴')} disabled={!row || store.readOnly}
         onClick={() => { end(); actions.menu(id); }}>{preview ? '⋯' : '…'}</button>
     </div>
     {/* 옮기기 v2 (preview, PC with a mouse): the ⋮⋮ grip at the line's left edge drags it; hidden on touch screens. */}

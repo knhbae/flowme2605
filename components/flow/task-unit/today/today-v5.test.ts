@@ -56,7 +56,7 @@ test('✓ N: on by default, ⋯ turns it off on this device; the number is label
 test('the check circle pops only for a 끝냄 press, for a moment', () => {
   const attrs = new Map<string, string>();
   const button = { setAttribute: (k: string, v: string) => attrs.set(k, v), removeAttribute: (k: string) => attrs.delete(k) };
-  class FakeElement { closest(sel: string) { return sel === 'button[aria-label="끝냄"]' ? button : null; } }
+  class FakeElement { closest(sel: string) { return sel === 'button[data-tu-check][aria-pressed="false"]' ? button : null; } }
   const prior = (globalThis as { Element?: unknown }).Element;
   (globalThis as { Element?: unknown }).Element = FakeElement;
   try {

@@ -1,6 +1,7 @@
 'use client';
 // today-v4 preview, D layout (4th round, 11/23): the notice after a change, the 보기·되돌리기 menu, the date list with
 // 날짜 고르기, and a folder's N건 옮기기. Mockup: style-mockup/today-roomy-compare.html (D).
+import { taskActionLabel } from '../line/task-action-label';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventMark, BaseDayMark } from '../line/EventMark';
@@ -139,13 +140,13 @@ export function SideDayList({ store, day, today, lines, repeats, folderTitle, op
   const row = ({ task, parent }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
     {rowMark(task) === 'event' ? <EventMark className={d4.sideCheck} />
       : checkless(task) ? <BaseDayMark className={d4.sideCheck} />
-      : <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
+      : <button type="button" className={d4.sideCheck} data-tu-check="" aria-label={taskActionLabel(task.title, task.status === 'done' ? '끝냄 취소' : '끝내기')} aria-pressed={task.status === 'done'} disabled={store.readOnly}
       onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>}
     <div style={{ flex: 1, minWidth: 0 }}>
       <button type="button" className={d4.sideTitle} onClick={() => openDetail(task.id)}>{task.title || '제목 없음'}</button>
       {parent && <div className={d4.meta}><button type="button" style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }} data-v4-side-sub-parent={parent.id} onClick={() => openDetail(parent.id)}>{subtaskTail(parent.title)} ›</button></div>}
     </div>
-    <button type="button" className={d4.sideMore} aria-label="할 일 메뉴" disabled={store.readOnly} onClick={() => openMenu(task.id)}>⋯</button></div>;
+    <button type="button" className={d4.sideMore} aria-label={taskActionLabel(task.title, '메뉴')} disabled={store.readOnly} onClick={() => openMenu(task.id)}>⋯</button></div>;
   return <section className={d4.sideDay} aria-label={monthDay(day) + ' 할 일'} data-v4-side-day={day}>
     <h3 className={d4.sideHead}><span>{monthDay(day)} ({'월화수목금토일'[weekday(day) - 1]})</span><span className={d4.meta}>{open ? String(open) : ''}</span></h3>
     {!lines.length && !repeats && <p className={d4.sideEmpty}>예정 없음 · 위 + 할 일로 이 날에 쓸 수 있어요</p>}

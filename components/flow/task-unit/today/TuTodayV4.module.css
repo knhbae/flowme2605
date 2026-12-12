@@ -140,17 +140,16 @@
 .section :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0,1fr) max-content 44px; column-gap: 0; }
 .section :global([data-tu-line] textarea) { font-size: 1rem; line-height: 1.375rem; padding-block: 12px; min-height: 46px; }
 .section :global([data-tu-line] textarea::placeholder) { color: var(--v4-ink3); opacity: 1; }
-.section :global([data-tu-line] button[aria-label="끝냄"]), .section :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); }
-.section :global([data-tu-line] button[aria-label="끝냄"] span),
-.section :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
+.section :global([data-tu-line] button[data-tu-check]) { width: 44px; min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); }
+.section :global([data-tu-line] button[data-tu-check] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .section :global([data-tu-line] button[aria-pressed="true"] span) { background: var(--v4-flow); border-color: var(--v4-flow); color: var(--v4-onacc); }
 .section :global([data-tu-line] button[aria-pressed="true"] + textarea),
 .section :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-ink3); }
 .section :global([data-tu-line] textarea[aria-label="메모"]) { margin-inline-start: 44px; width: calc(100% - 54px); }
 .section :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: max(46px, calc(1.375rem + 24px)); color: var(--v4-more); font-size: 18px; }
 /* 새 줄 자리 (12/8): the write line shows an empty dashed circle in its circle column (the line between lines too). */
-.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]) { opacity: 1; }
-.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-style: dashed; }
+.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[data-tu-check]) { opacity: 1; }
+.section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[data-tu-check] span) { border-style: dashed; }
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }
 .section :global(textarea[data-tu-blank="true"]) { color: var(--v4-ink); }
 /* The line being written gets the app-colour caret and a faint fill instead of the browser's blue outline (today, folders, detail). */
@@ -159,7 +158,7 @@
 .root :global([data-tu-line]:focus-within) > div:first-child { background: var(--v4-tint); border-radius: 8px; }
 .root[data-v4-kb-focus] :global([data-tu-line]:has(textarea[data-tu-title]:focus-visible)) > div:first-child { box-shadow: inset 0 0 0 2px var(--v4-focus); }
 .root[data-v4-kb-focus] :global([data-tu-line] textarea[aria-label="메모"]:focus-visible) { box-shadow: inset 0 0 0 2px var(--v4-focus); border-radius: 8px; }
-.root :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { border-color: var(--v4-acc); }
+.root :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[data-tu-check] span) { border-color: var(--v4-acc); }
 /* folder block: the shared container spec, folder icon in the circle column */
 .section :global(section[data-tu-folder]) { margin: 6px var(--v4-box-m) 8px; padding: 2px 8px 8px 0; border: 0; border-radius: var(--v4-box-r); background: var(--v4-tint); }
 .section :global(section[data-tu-folder] [data-tu-place]) > div { padding-inline: 0 2px; }
@@ -280,8 +279,8 @@
 .root .dbar { flex-wrap: wrap; }
 .root .dbar > button { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .root .dbar > .dok { flex: none; }
-.dueg :global([data-tu-line] button[aria-label="끝냄"]), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); }
-.dueg :global([data-tu-line] button[aria-label="끝냄"] span), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
+.dueg :global([data-tu-line] button[data-tu-check]) { width: 44px; min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); }
+.dueg :global([data-tu-line] button[data-tu-check] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .dueg :global([data-tu-line]) { border: 0; }
 .dueg :global([data-tu-line] ~ div) { font-size: .8125rem; color: var(--v4-late); }
 
@@ -623,7 +622,7 @@
 /* QA P3 (16f367ec): the temporary end hold that keeps the view still when a line leaves a day near the list end. */
 .root :global([data-tu-scroll="days"]) { padding-block-end: calc(24px + var(--v4-kb-space, 0px) + var(--v4-end-hold, 0px)); }
 /* Repeats on v12 screens (QA repeat gap, 11/22): ⋯ 44x44, the folder page's rule header lined up, past-view rows. */
-.root :global([data-tu-repeat] button[aria-label="반복 할 일 메뉴"]) { min-width: 44px; min-height: max(44px, calc(1.375rem + 22px)); }
+.root :global([data-tu-repeat] button[data-tu-repeat-menu]) { min-width: 44px; min-height: max(46px, calc(1.375rem + 24px)); padding-block-end: 2px; }
 .root :global([data-tu-repeat-card] > h3) { padding-inline-start: 16px; }
 .pastRepeat { padding: 0 8px 0 16px; }
 /* v12 tablet/PC (V12-D1~D6, 11/22): PC ⋯ stays visible with >= 3:1 control contrast (--v4-more), darker on the hovered/focused row; 밀린 일 in the right column; the folder-only calendar. */
@@ -718,8 +717,7 @@
 .root .futureSection :global([data-tu-line] button[aria-pressed="true"] + textarea),
 .root .futureSection :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx, var(--v4-ink3)); }
 .root .futureSection :global([data-tu-line] [data-v4-skipped] textarea) { color: var(--v4-ink3); }
-.root .futureSection :global([data-tu-line] button[aria-label="끝냄"]),
-.root .futureSection :global([data-tu-line] button[aria-label="끝냄 취소"]),
+.root .futureSection :global([data-tu-line] button[data-tu-check]),
 .root .futureSection :global([data-tu-line] [data-tu-handle]) { min-height: max(44px, calc(1.375rem + 22px)); }
 .dm { font-size: 1rem; font-weight: 700; color: var(--v4-ink2); }
 /* Tablet/PC empty day row (unchanged). */
@@ -828,7 +826,7 @@
   field-sizing: fixed; height: calc(1.375rem + 22px) !important; min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding-block: 12px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
-.root .inlineWriteSection :global([data-tu-line] button[aria-label="끝냄"]),
+.root .inlineWriteSection :global([data-tu-line] button[data-tu-check]),
 .root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); }
 /* In-place today-spacer write line keeps the spacer height (44px at 100%, plus todayArea fill on wide so scrollHeight never changes). */
 .root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 1.375rem + 22px); }
@@ -839,9 +837,9 @@
   field-sizing: fixed; height: calc(1.375rem + 22px) !important; min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); padding-block: 10px; line-height: 1.375rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
 }
-.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]),
+.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[data-tu-check]),
 .root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]),
-.root .todayInlineWriteSection :global([data-tu-line]:focus-within button[aria-label="끝냄"]),
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within button[data-tu-check]),
 .root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-handle]) { height: calc(1.375rem + 22px); min-height: calc(1.375rem + 22px); max-height: calc(1.375rem + 22px); }
 /* Floating inline LineBoard overlay during inline write so opening/typing never grows list scrollHeight. */
 .root .inlineWriteSection :global([data-tu-line] [data-tu-line-board][data-board-inline]),
@@ -887,6 +885,8 @@
 /* Sheets drawn with the shared TuToday .sheet: 16px sides, 60% high, the head stays while the body scrolls. */
 .root :global(section[data-v4-sheet="box"]) { max-height: 60dvh; padding: 0 16px max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
 .root :global(section[data-v4-sheet="box"]) > .shHead { margin-inline: -16px; padding-inline: 16px; }
+/* Keep the sticky header's rounded bottom edge off the first settings button. */
+.root :global(section[data-v4-sheet="box"][aria-label="설정"]) > .shHead { padding-block-end: 3px; margin-block-end: 1px; }
 @media (min-width: 700px) { .root :global(section[data-v4-sheet="box"]) { max-height: 86dvh; border-radius: 20px; } }
 
 /* ---- today v5 (묶음 4, phone): top bar 오늘 · ◷ 밀린 일 N · ⋯, one date head, + round button, 하는 중 section, day screen ---- */
@@ -1016,6 +1016,9 @@
   margin: 0 16px 0 46px; padding: 0; border: 0; border-block-end: 1px solid var(--v4-line); border-radius: 0; background: none; box-sizing: border-box;
   font-size: .8125rem; line-height: 1.125rem; font-weight: 500; color: var(--v4-ink2); text-align: start; }
 .root .f3::after { content: ""; position: absolute; inset: -4px 0; }
+/* Keep the 4px hit extension in its own gap, clear of the last task. The bottom border takes 1px. */
+.root .f3[data-v4-row="periods"] { margin-block-start: 4px; }
+.root .f3[data-v4-row="periods"]::after { bottom: -5px; }
 .root .f3:active { background: var(--v4-press); }
 .root .f3 .n { font-weight: 400; color: var(--v4-ink3); }
 .root .f3 small { font-size: .75rem; font-weight: 400; color: var(--v4-ink3); }

@@ -23,7 +23,7 @@
 .input:focus, .memo:focus { outline: none; border-color: var(--v4-acc, #17171c); background: var(--v4-bg, #fff); }
 .input::placeholder { color: var(--v4-ink3, #666770); opacity: 1; }
 .unit { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; font-size: .8125rem; color: var(--v4-ink2, #58625f); }
-.window .link { min-height: 36px; padding: 0 4px; background: none; color: var(--v4-acc, #17171c); font-weight: 600; }
+.window .link { min-width: 44px; min-height: 44px; margin-block: -4px; padding: 0 4px; background: none; color: var(--v4-acc, #17171c); font-weight: 600; }
 .window .line { display: grid; grid-template-columns: 40px auto minmax(0, 1fr) auto; align-items: baseline; gap: 8px; width: 100%;
   min-height: 44px; padding: 8px 4px; background: none; border-radius: 0; border-bottom: 1px solid var(--v4-line, #eceeed); text-align: start; font-weight: 400; }
 .lineDay { font-size: .8125rem; color: var(--v4-ink3, #666770); font-variant-numeric: tabular-nums; }

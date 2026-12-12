@@ -3,6 +3,7 @@
 // its own name with '하위 · 위 제목' (오늘 화면 정리 2 — D3; it stays under the task above it too, and shows only there when
 // that task is on the same list). Not a writing line: the circle finishes it, the row opens 자세히.
 // Preview accounts only, lazy (v4-parts); DayBlock puts it at the top of the day. Rules: compute/subtask-date.ts.
+import { taskActionLabel } from '../line/task-action-label';
 import { useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
@@ -100,7 +101,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
             {(!done || ev) && <RowWhen view={rowWhen({ ...(slotText ? { ...task, do_unit: unit, do_date: date } : task), event: ev }, { unit, date }, time || null, today)} disabled={store.readOnly}
               onOpen={actions ? part => actions.openWhen(task.id, part) : undefined} />}
             {/* 12/8 use check d5: its ⋯ as on any line — the same menu where its day was set (시간 정하기 › 위를 따르기). */}
-            {actions && <button type="button" className={line.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={store.readOnly}
+            {actions && <button type="button" className={line.menu} data-tu-handle="" aria-label={taskActionLabel(task.title, '메뉴')} disabled={store.readOnly}
               onClick={() => actions.openMenu(task.id)}>⋯</button>}
             <button type="button" className={line.selectLine} data-tu-select-line="" aria-label={name(task.title) + ' 선택'} aria-pressed="false">✓</button>
           </div>

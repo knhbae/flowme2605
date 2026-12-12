@@ -1,6 +1,6 @@
 /* 반복 기록 보기 (12/5): 반복 자세히의 설정 | 기록 탭과 기록 탭 (mockup style-mockup/repeat-history-v1.html). Body text 15px+, day cells 40px+. */
 .tabs { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin: 8px 12px 4px; padding: 3px; border-radius: 12px; background: var(--v4-field); }
-.tabs .tab { min-height: 40px; padding: 0 8px; border: 0; border-radius: 9px; background: none; font: inherit; font-size: 15px; font-weight: 500; color: var(--v4-ink2); }
+.tabs .tab { min-height: 44px; padding: 0 8px; border: 0; border-radius: 9px; background: none; font: inherit; font-size: 15px; font-weight: 500; color: var(--v4-ink2); }
 .tabs .tabOn { background: var(--v4-bg); color: var(--v4-accd); font-weight: 700; box-shadow: 0 1px 3px rgb(0 0 0 / 8%), inset 0 0 0 1px var(--v4-line); }
 
 .body { padding-inline: 14px; }

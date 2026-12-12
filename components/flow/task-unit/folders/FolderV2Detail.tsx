@@ -2,6 +2,7 @@
 // v1.4 Folder Screen v2 (M1), Change Toast & Detail Sheet (M2), Section Removal Modal (e6 / adds C ⑥),
 // Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
 // Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
+import { taskActionLabel } from '../line/task-action-label';
 import { useCallback, Fragment, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkless, eventEnd, isEventRow, isHeading, rowMark, rowShow } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventCalendar, eventSlotClass, BaseDayIcon, baseSlotClass } from '../line/EventMark';
@@ -1573,7 +1574,8 @@ export function FolderV2Detail({
         <button
           type="button"
           className={s.rowCk + (rowMark(task) === 'event' ? ' ' + eventSlotClass : flag ? ' ' + baseSlotClass : '')}
-          aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '기준 날' : isDone ? '끝냄 취소' : '끝냄'}
+          data-tu-check={isHeading(task) || rowMark(task) === 'event' || flag ? undefined : ''}
+          aria-label={isHeading(task) ? '소제목' : rowMark(task) === 'event' ? '일정 · 언제' : flag ? '기준 날' : taskActionLabel(task.title, isDone ? '끝냄 취소' : '끝내기')}
           aria-pressed={rowMark(task) === 'event' ? undefined : isDone}
           data-milestone-mark={flag && rowMark(task) !== 'event' ? '' : undefined}
           // Codex 3차 FIX 5 (원칙 D): the 끝냄 circle is a 할 일's only; an 일정 or 소제목 keeps just the place.

@@ -7,6 +7,7 @@
 // - DueSoonPastRows (date-passed tasks within 3 days of due_date surfaced unfolded on Today)
 // - DueWaitingFold (date-passed + due > 3 days away -> bottom '마감 남은 일 · N개 [펼치기]')
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
+import { taskActionLabel } from '../line/task-action-label';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { EventCalendar, eventSlotClass, BaseDayIcon } from '../line/EventMark';
@@ -449,7 +450,7 @@ export function LateDueRows({
             <button
               type="button"
               className={s.rowCk}
-              aria-label="끝냄"
+              data-tu-check="" aria-label={taskActionLabel(t.title, '끝내기')}
               aria-pressed="false"
               disabled={store.readOnly}
               onClick={() => {
@@ -536,7 +537,8 @@ export function DueSoonPastRows({
             <button
               type="button"
               className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
-              aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '기준 날' : '끝냄'}
+              data-tu-check={rowMark(t) === 'event' || checkless(t) ? undefined : ''}
+              aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '기준 날' : taskActionLabel(t.title, '끝내기')}
               aria-pressed="false"
               data-milestone-mark={checkless(t) ? '' : undefined}
               disabled={store.readOnly || checkless(t)}
@@ -628,7 +630,8 @@ export function DueWaitingFold({
               <button
                 type="button"
                 className={s.rowCk + (rowMark(t) === 'event' ? ' ' + eventSlotClass : '')}
-                aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '기준 날' : '끝냄'}
+                data-tu-check={rowMark(t) === 'event' || checkless(t) ? undefined : ''}
+                aria-label={rowMark(t) === 'event' ? '일정' : checkless(t) ? '기준 날' : taskActionLabel(t.title, '끝내기')}
                 aria-pressed="false"
                 data-milestone-mark={checkless(t) ? '' : undefined}
                 disabled={store.readOnly || checkless(t)}
@@ -1477,7 +1480,7 @@ export function BusyTodayOverdue({
         <button
           type="button"
           className={inSheet ? s.busyRowCk : s.rowCk}
-          aria-label="끝냄"
+          data-tu-check="" aria-label={taskActionLabel(t.title, '끝내기')}
           aria-pressed="false"
           data-v14-busy-due-check={t.id}
           disabled={rowLocked}

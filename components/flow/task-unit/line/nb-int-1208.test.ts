@@ -41,6 +41,18 @@ const actionsFor = (t: TuTask) => ({
 const line = (store: TuStore, t: TuTask) => renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
   React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) }))).replace(/<!-- -->/g, '');
 
+test('각 줄의 완료 원과 메뉴는 제목과 동작을 함께 읽는다', async () => {
+  await loadV4Parts();
+  const parent = mkTask('top', { title: '발표 준비' });
+  const child = mkTask('sub', { parent_id: parent.id, title: '사진 고르기', status: 'done', percent: 100, done_on: localToday() });
+  const store = storeOf([parent, child], []);
+  const top = line(store, parent), sub = line(store, child);
+  assert.match(top, /data-tu-check="" aria-label="「발표 준비」 끝내기" aria-pressed="false"/);
+  assert.match(top, /data-tu-handle="" aria-label="「발표 준비」 메뉴"/);
+  assert.match(sub, /data-tu-check="" aria-label="「사진 고르기」 끝냄 취소" aria-pressed="true"/);
+  assert.match(sub, /data-tu-handle="" aria-label="「사진 고르기」 메뉴"/);
+});
+
 test('하위 줄: ③ 시간 조각은 [언제] 알약, ② 작은 %는 제목 위 (핵심 줄 A)', async () => {
   // 핵심 줄 A (Codex FIX 8): the line's right end loads with the v4 parts; load them as the app does before reading it.
   await loadV4Parts();

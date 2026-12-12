@@ -56,3 +56,52 @@ test('시간 표시와 검색 결과 간격, 설정과 상세의 누르는 영�
   assert.match(rule(css('after/After.module.css'), '.cut'), /min-width: 44px; min-height: 44px/);
   assert.match(rule(css('TuTodayV4.module.css'), '.dtitleInput:not(:focus)'), /text-overflow: ellipsis/);
 });
+
+test('받은 링크, 알림, 내보내기, 폴더와 기록의 누르는 영역은 44px 이상이다', () => {
+  const take = css('../flow-public/public.css');
+  const targets = [
+    [take, '.tuTakePanel label > input[type=date]', 'min-height'],
+    [take, '.tuTakePanel section > label:has(> input[type=checkbox])', 'min-height'],
+    [css('TuToday.module.css'), '.field:has(> span > input[type=checkbox])', 'min-height'],
+    [css('../calendar/CalendarV12.module.css'), '.ctl .seg button', 'min-width'],
+    [css('../repeat/RepeatHistory.module.css'), '.tabs .tab', 'min-height'],
+    [css('record/RecordWindow.module.css'), '.window .link', 'min-height'],
+    [css('TaskDetail.module.css'), '.alarmLink', 'min-width'],
+    [css('TaskDetail.module.css'), '.alarmLink', 'min-height'],
+  ];
+  for (const [src, selector, prop] of targets) assert.ok(px(rule(src, selector), prop)[0] >= 44, selector);
+  assert.match(css('../export/Export.module.css'), /\.choices button\s*\{[^}]*min-width:\s*44px/);
+});
+
+test('주간 입력과 설정 제목이 이웃 버튼을 덮지 않고 PC 폴더명은 두 줄 안에 들어간다', () => {
+  const v4 = css('TuTodayV4.module.css');
+  const extension = -px(rule(v4, '.root .f3::after'), 'inset')[0];
+  const gap = px(rule(v4, '.root .f3[data-v4-row="periods"]'), 'margin-block-start')[0];
+  assert.ok(gap >= extension, '주간 입력이 위 행의 시간과 메뉴를 가리지 않는다');
+  const bottom = -px(rule(v4, '.root .f3[data-v4-row="periods"]::after'), 'bottom')[0];
+  assert.ok(px(rule(v4, '.root .f3'), 'min-height')[0] + extension + bottom - 1 >= 44);
+  assert.match(rule(v4, '.root :global(section[data-v4-sheet="box"][aria-label="설정"]) > .shHead'), /margin-block-end: 1px/);
+  assert.match(css('TuToday.module.css'), /\.railFolders button > span \{[^}]*-webkit-line-clamp:2;[^}]*overflow:hidden/);
+  assert.match(css('TuToday.tsx'), /data-tu-folder-target=\{row.id\} title=\{row.title\}/);
+});
+
+test('예시 찾기와 부탁 입력 안내는 두 테마에서 배경 대비가 4.5 이상이다', () => {
+  const author = css('../authoring/authoring.module.css'), ask = css('../ask/ask.module.css');
+  assert.match(rule(author, '.search input::placeholder'), /color: var\(--a-ink2\); opacity: 1/);
+  assert.match(rule(ask, '.field input::placeholder, .field textarea::placeholder'), /color: var\(--a-ink2\); opacity: 1/);
+  assert.match(rule(ask, '.hint'), /color: var\(--a-ink2\)/);
+  const themes = author.split('--a-bg: ').slice(1).map(block => '--a-bg: ' + block.split('}')[0]);
+  assert.equal(themes.length, 2);
+  for (const theme of themes) {
+    const luminance = (token: string) => {
+      const hex = new RegExp('--a-' + token + ': #([0-9a-f]+);').exec(theme)![1];
+      const channels = (hex.length === 3 ? [...hex].map(c => c + c) : hex.match(/../g)!).map(c => parseInt(c, 16) / 255)
+        .map(c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+      return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
+    };
+    for (const bg of ['field', 'bg']) {
+      const ratio = (luminance('ink2') + .05) / (luminance(bg) + .05);
+      assert.ok(Math.max(ratio, 1 / ratio) >= 4.5, bg);
+    }
+  }
+});
