@@ -215,10 +215,11 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
   assert.match(spacerRule, /min-height:\s*calc\(1\.375rem \+ 22px\)/);
   assert.match(spacerRule, /max-height:\s*calc\(1\.375rem \+ 22px\)/);
 
-  const wideSpacerRule = rule('.root .todayWriteSpacer {');
-  assert.match(wideSpacerRule, /height:\s*calc\(1\.375rem \+ 22px\)/);
-  assert.match(wideSpacerRule, /min-height:\s*calc\(1\.375rem \+ 22px\)/);
-  assert.match(wideSpacerRule, /max-height:\s*calc\(1\.375rem \+ 22px\)/);
+  for (const html of [phoneHtml, wideHtml]) {
+    assert.equal(html.match(/data-v4-today-spacer=/g)?.length, 1, 'one writing slot at either width');
+  }
+  const days = fs.readFileSync(path.join(path.dirname(cssPath), 'V4Days.tsx'), 'utf8');
+  assert.match(days, /className=\{v4\.todaySpacer[^>]*data-v4-today-spacer=/);
 
   const fixed44Match = /\.root \.wkFold,[\r\n]+\.root \.empRow,[\s\S]*?\}/.exec(css);
   assert.ok(fixed44Match, 'missing fixed 44px rule');
@@ -473,16 +474,17 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
       options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
       roots.map(t => React.createElement('div', { key: t, 'data-tu-line': t }, React.createElement('textarea', { 'data-tu-title': t, defaultValue: t }))),
       options.showBlank ? React.createElement('div', { 'data-tu-line': 'blank' }, React.createElement('textarea', { 'data-tu-blank': 'true' })) : null,
+      options.v4?.beforeDone,
     );
   };
 
   const cssPath = path.join(__dirname, '../../../../components/flow/task-unit/today/TuTodayV4.module.css');
   const css = fs.readFileSync(cssPath, 'utf8');
 
-  // Verify CSS enforces exact 44px today-spacer inline write, todayArea fill + 44px on wide,
+  // Verify CSS enforces exact 44px today-spacer inline write, inside the today section on both layouts,
   // 44px single-line ellipsis on empty day inline write, and floating inline LineBoard overlay.
   // 폰 글자 크기 1단계: 44px = the title line (1.375rem) + 22px at 100%.
-  assert.match(css, /\.root \.todayInlineWriteSection\.todayInlineWide\s*\{\s*min-height:\s*calc\(var\(--v4-today-fill,\s*0px\)\s*\+\s*1\.375rem \+ 22px\)/);
+  assert.doesNotMatch(css, /--v4-today-fill/, 'PC no longer inserts a screen of empty space before upcoming dates');
   assert.match(css, /\.root \.todayInlineWriteSection[\s\S]*?height:\s*calc\(1\.375rem \+ 22px\)\s*!important/);
   assert.match(css, /\.root \.inlineWriteWrap\s*\{[\s\S]*?height:\s*calc\(1\.375rem \+ 22px\);[\s\S]*?min-height:\s*calc\(1\.375rem \+ 22px\);[\s\S]*?max-height:\s*calc\(1\.375rem \+ 22px\)/);
   const inlineTextAreaIdx = css.indexOf('.root .inlineWriteSection :global([data-tu-line] textarea)');
@@ -507,31 +509,24 @@ test('r2-4. inline write keeps list scrollHeight and row heights unchanged befor
     }));
   };
 
-  // Layout height model matching CSS rules (wide todayFill=600, phone todayFill=0; 11px .blockWrap+.blockWrap divider).
-  const measureTodaySpacerHeight = (html: string, phone: boolean, todayFill: number, contentH: number) => {
+  // The invitation and its textarea share a single slot inside the section, including on wide screens.
+  const measureTodaySpacerHeight = (html: string, phone: boolean) => {
     const hasSpacer = phone ? html.includes('data-v4-today-spacer=""') : html.includes('data-v4-row="today-write-spacer"');
-    const isTodayInline = html.includes('data-v4-today-inline-write="true"');
     const hasBlank = html.includes('data-tu-blank="true"');
-    const blankH = hasBlank ? (isTodayInline ? 44 : 46) : 0;
-    const minToday = phone ? 0 : (isTodayInline ? todayFill + 44 : todayFill);
-    const todaySectionH = Math.max(minToday, contentH + blankH);
-    const spacerH = hasSpacer ? 44 : 0;
-    return todaySectionH + spacerH;
+    assert.notEqual(hasSpacer, hasBlank, 'one writing position, never both or neither');
+    return (hasSpacer ? 44 : 0) + (hasBlank ? (html.includes('data-v4-today-inline-write="true"') ? 44 : 46) : 0);
   };
 
-  for (const [label, phone, todayFill, contentH] of [
-    ['wide short today', false, 600, 144],
-    ['wide tall today', false, 600, 920],
-    ['phone today', true, 0, 144],
-  ] as const) {
+  for (const phone of [false, true]) {
+    const label = phone ? 'phone' : 'wide';
     const beforeHtml = renderList(phone, null);
     const duringHtml = renderList(phone, 'day/' + TODAY);
     const afterHtml = renderList(phone, null);
     assert.ok(duringHtml.includes('data-v4-today-inline-write="true"'), `${label}: inline write active`);
     assert.ok(duringHtml.includes('data-tu-blank="true"'), `${label}: blank write line mounted`);
-    const beforeH = measureTodaySpacerHeight(beforeHtml, phone, todayFill, contentH);
-    const duringH = measureTodaySpacerHeight(duringHtml, phone, todayFill, contentH);
-    const afterH = measureTodaySpacerHeight(afterHtml, phone, todayFill, contentH);
+    const beforeH = measureTodaySpacerHeight(beforeHtml, phone);
+    const duringH = measureTodaySpacerHeight(duringHtml, phone);
+    const afterH = measureTodaySpacerHeight(afterHtml, phone);
     assert.equal(duringH, beforeH, `${label}: scrollHeight during today-spacer inline write matches before`);
     assert.equal(afterH, beforeH, `${label}: scrollHeight after closing matches before`);
   }

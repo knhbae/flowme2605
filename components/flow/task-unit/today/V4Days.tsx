@@ -470,28 +470,6 @@ export function V4Days({
     watch(); record();
     return () => { sizes.disconnect(); rowsChanged.disconnect(); view.removeEventListener('scroll', onScroll); setHold(0); };
   }, []);
-  // D (11/23): on tablet/PC, today fills the first screen with the tomorrow bar below; on phone (Future View v1.2),
-  // today flows directly into the next 7 days and month buckets.
-  const isFirstToday = !phone && rows.some(r => r.kind === 'day' && r.date === L.today);
-  useLayoutEffect(() => {
-    const view = document.querySelector<HTMLElement>(SCROLLER);
-    if (!view) return;
-    if (!isFirstToday) { view.style.removeProperty('--v4-today-fill'); return; }
-    const measure = () => {
-      const a = document.activeElement;
-      if ((a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && view.contains(a)) return;
-      const sec = view.querySelector<HTMLElement>(':scope > [data-v4-row="day/' + L.today + '"] > section');
-      const bar = view.querySelector<HTMLElement>(':scope > [data-v4-row="tomorrow-bar"]');
-      if (!sec) return;
-      const top = sec.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop;
-      const fill = Math.max(0, Math.floor(view.clientHeight - top - (bar?.offsetHeight ?? 0)));
-      view.style.setProperty('--v4-today-fill', fill + 'px');
-    };
-    measure();
-    const sizes = new ResizeObserver(measure);
-    sizes.observe(view);
-    return () => sizes.disconnect();
-  }, [isFirstToday, L.today]);
   function goTomorrow() {
     const view = document.querySelector<HTMLElement>(SCROLLER), tomorrow = addDays(L.today, 1);
     const row = view?.querySelector<HTMLElement>(':scope > [data-v4-row="day/' + tomorrow + '"]');
@@ -1038,7 +1016,7 @@ export function V4Days({
         // 머리 3단계 v2: a later day's head is the date only (no ›, no count); pressing it still opens that day's screen (phone).
         v4: { head: isToday || isInlineEmptyDay || hideOwnHead ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : '') + (toScreen ? ' ' + v4.dhGo : ''), hideHead: isToday || isInlineEmptyDay || hideOwnHead, headVerb: toScreen ? '그날 보기' : undefined, onHead: e => toScreen ? onDayScreen!(date) : openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
           beforeDone: todayBeforeDone, flatFolders: !isToday,
-          foldDone: unit === 'day', hideDone: false, todayFoldDone: isToday, initialDoneOpen: isToday ? initialDoneOpen : undefined, doneOpenStorage: isToday ? doneOpenStorage : undefined, foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isTodayInline ? ' ' + v4.todayInlineWriteSection + (!phone ? ' ' + v4.todayInlineWide : '') : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
+          foldDone: unit === 'day', hideDone: false, todayFoldDone: isToday, initialDoneOpen: isToday ? initialDoneOpen : undefined, doneOpenStorage: isToday ? doneOpenStorage : undefined, foldClass: v4.donef, sectionClass: v4.section + (isTodayInline ? ' ' + v4.todayInlineWriteSection : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
       })}
     </div>;
   }
@@ -1218,7 +1196,7 @@ export function V4Days({
       <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('다음 주 안에')}</span>
     </button>;
   };
-  // 머리 3단계 v2: '다가오는 일' heads the rows after today when any of them shows.
+  // Only reorder the frozen rows for display. Keep date lookup, week/month membership and write keys unchanged.
   const longPeriods = foldRow('long');
   const displayRows = [
     ...grouped.filter(r => r.kind !== 'period' && r.kind !== 'bucket' && r.kind !== 'bucket-group'),
@@ -1235,7 +1213,7 @@ export function V4Days({
       {L.emptyWrite && !onlyStart && !hasNextWeekRow && renderEmptyNextWeek()}{longPeriods}
     </Fragment>;
     if (row.kind === 'empty') {
-      // 머리 3단계 v2 r1 (12/5): empty days (and the '다음 주 안에' write row before them) show on an empty list only.
+      // Empty days and the next-week write slot are available only on an empty list.
       if (onlyStart || !L.emptyWrite) return null;
       if (!phone) {
         const date = row.dates[0];
@@ -1262,8 +1240,6 @@ export function V4Days({
       const isExpanded = row.dates.some(d => L.expandedEmpty.has(d));
       const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
       if (!isExpanded) {
-        // 오늘 화면 정리 3 (12/5): a folded run of empty days ('9~12일 · 비어 있음') is noise; it is not shown. The date head's
-        // calendar still writes on any of those days. The '다음 주 안에' write row that sat before it stays.
         return null;
       }
       return <div key={row.key} data-v4-row={row.key} data-v4-empty-expanded={rangeKey} className={v4.empRunExpanded}>
