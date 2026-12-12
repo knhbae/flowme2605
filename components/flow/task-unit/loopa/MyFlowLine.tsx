@@ -114,12 +114,18 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
   );
 }
 
-/** Tasks whose line is public, and the ones that are no longer done (deleted, gone, or unchecked). */
-export function undoneWithPublicLine(store: Pick<TuStore, 'getTask'>, publicTasks: Iterable<string>): string[] {
+/**
+ * Tasks whose line is public and whose check went back on this device (QA mvp-first #3, 총괄 12/12): only a task this
+ * device saw done and then sees unchecked (or deleted). Not known here — a new device before its tasks arrive, a task out
+ * of this account's copy — is never a reason: the line stays as it is. seenDone is kept by the caller across reads.
+ */
+export function undoneWithPublicLine(store: Pick<TuStore, 'getTask'>, publicTasks: Iterable<string>, seenDone: Set<string>): string[] {
   const out: string[] = [];
   for (const id of publicTasks) {
     const t = store.getTask(id);
-    if (!t || t.deleted_at || t.status !== 'done') out.push(id);
+    if (!t) continue;
+    if (t.status === 'done' && !t.deleted_at) { seenDone.add(id); continue; }
+    if (seenDone.delete(id)) out.push(id);
   }
   return out;
 }
@@ -127,11 +133,12 @@ export function undoneWithPublicLine(store: Pick<TuStore, 'getTask'>, publicTask
 export function FlowLineUndoGuard({ store }: { store: Pick<TuStore, 'getTask' | 'subscribe' | 'owner'> }) {
   const call = useFlowNotesCall();
   const publicTasks = useRef(new Set<string>());
+  const seenDone = useRef(new Set<string>());
   useEffect(() => {
     if (!call) return;
     let live = true;
     const sweep = () => {
-      for (const id of undoneWithPublicLine(store, publicTasks.current)) {
+      for (const id of undoneWithPublicLine(store, publicTasks.current, seenDone.current)) {
         publicTasks.current.delete(id);
         void unpublishAfterUndo(call, store.owner, id);
       }

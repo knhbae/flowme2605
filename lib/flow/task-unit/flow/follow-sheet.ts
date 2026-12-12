@@ -8,6 +8,14 @@ import { FIRST_CUT_QA } from './first-cut-qa';
 
 /** The switch for the one-button page and its sheet. Off: the page keeps its three buttons as before. */
 export const FOLLOW_MY_DATE: boolean = FIRST_CUT_QA;
+/**
+ * QA mvp-first #1: a Flow of plain numbered steps (no 묶음, no named 기준 날, counted from its start) is not v1.4 by shape,
+ * so it went to the classic page. With the switch on it opens on the one-button page too, which counts it from the start
+ * day picked in the sheet. Not a plan-text Flow (its own page), not one counted back from its last day, not an ask.
+ */
+export function plainFlowOnFollowPage(flow: { anchor?: unknown; planText?: unknown; steps: readonly unknown[] }, ask: boolean, on: boolean = FOLLOW_MY_DATE): boolean {
+  return on && !ask && flow.steps.length > 0 && flow.anchor !== 'last' && !(typeof flow.planText === 'string' && flow.planText);
+}
 
 export type FollowMethod = 'calendar' | 'app';
 export type FollowState = {

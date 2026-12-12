@@ -5,7 +5,7 @@ import {
   FOLLOW_MY_DATE, calendarTookOn, followButton, followChips, followQuestion, followSpanLine, initialFollow, nextMonday, pickDate, pickMethod,
   pickUnknown, rememberCalendarTook, rememberFollowCount, takeFollowCount, pendingFollowCount, settleFollowCount, dropFollowCount,
 } from './follow-sheet';
-import { buildPublicV14Calendar, buildV14Choice } from './public-v14';
+import { buildPublicV14Calendar, buildV14Choice, publicV14FitHash, publicV14HashDates } from './public-v14';
 import { FLOW_FIRST_ANCHOR } from './place-v14';
 import type { FlowDraftV14, FlowStepV14 } from './types';
 
@@ -120,6 +120,22 @@ test('Fable P2-2: the count choice stays until the server takes it; the finish b
   assert.equal(pendingFollowCount(broken, id), null);
   settleFollowCount(broken, id, false);
   dropFollowCount(broken, id);
+});
+
+test('QA #2: the start day of a Flow with no named 기준 날 rides the sign-in hash and comes back; nothing picked, nothing added', () => {
+  const plain = draft([step('w1', '1주차 기초', 'week', 0), step('w2', '2주차 연습', 'week', 1)]);
+  const hash = publicV14FitHash(plain, { [FLOW_FIRST_ANCHOR]: '2026-12-11' }, undefined, { resume: true });
+  assert.match(hash, /d=2026-12-11/);
+  assert.deepEqual(publicV14HashDates(hash, plain), [{ key: FLOW_FIRST_ANCHOR, date: '2026-12-11' }]);
+  assert.equal(buildV14Choice(plain, Object.fromEntries(publicV14HashDates(hash, plain).map(d => [d.key, d.date]))).anchor, '2026-12-11',
+    'after the sign-in the import starts on the day picked');
+  assert.equal(publicV14FitHash(plain, {}), '', 'nothing picked: no hash, as before');
+  assert.equal(publicV14FitHash(plain, { [FLOW_FIRST_ANCHOR]: null }), '');
+  assert.doesNotMatch(publicV14FitHash(plain, {}, undefined, { resume: true }), /d=/);
+  // A named 기준 날 keeps its own place; the start key is not one.
+  const named = draft([step('a', '접수', 'day', -21, 'm1')], [{ key: 'm1', label: '시험 날' }]);
+  assert.equal(publicV14FitHash(named, { [FLOW_FIRST_ANCHOR]: '2026-12-11' }), '');
+  assert.deepEqual(publicV14HashDates(publicV14FitHash(named, { m1: '2027-01-17' }), named), [{ key: 'm1', date: '2027-01-17' }]);
 });
 
 test('1d: a Flow with no named 기준 날 takes the start day; a named one ignores it', () => {

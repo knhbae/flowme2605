@@ -129,3 +129,22 @@ test('Fable P2-2: the import and the finish bar both send the kept choice and fo
   assert.match(bar, /kind: 'follow', flowId: origin\.flowId, counted: pending,/);
   assert.match(bar, /if \(r\.ok === true\) settleFollowCount\(followDeviceStore\(\), origin\.flowId, pending\)/);
 });
+
+test('QA #1: a plain numbered Flow (no 묶음, no 기준 날) opens on the one-button page with the switch on', () => {
+  const { plainFlowOnFollowPage } = req('../../../../lib/flow/task-unit/flow/follow-sheet') as typeof import('../../../../lib/flow/task-unit/flow/follow-sheet');
+  const plain = { flowId: FLOW_ID, versionId: flow.versionId, number: 1, publishedAt: '2026-12-01T00:00:00Z', title: '여행 준비', summary: '',
+    authorLabel: '', anchor: 'first' as const, source: { kind: 'mine' as const, label: '', url: '' },
+    steps: ['여권 확인', '환전', '짐 싸기'].map((title, i) => ({ id: 'step-' + (i + 1), title, description: '', completion: '', sourceUrl: '', caution: '',
+      when: { unit: 'none' as const, offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null })) };
+  assert.equal(plainFlowOnFollowPage(plain, false, true), true);
+  assert.equal(plainFlowOnFollowPage(plain, false, false), false, 'switch off: the classic page, as before');
+  assert.equal(plainFlowOnFollowPage(plain, true, true), false, 'an ask keeps its own page');
+  assert.equal(plainFlowOnFollowPage({ ...plain, anchor: 'last' }, false, true), false, 'counted back from the last day: classic');
+  assert.equal(plainFlowOnFollowPage({ ...plain, planText: '1. 여권 확인' }, false, true), false, 'a plan-text Flow: its own page');
+  assert.equal(plainFlowOnFollowPage({ ...plain, steps: [] }, false, true), false);
+  const page = html(React.createElement(PublicV14Page, { flow: plain as never, today: TODAY, userAgent: PHONE, initialHash: '', follow: { on: true } }));
+  assert.match(page, /data-follow-btn/);
+  assert.match(page, /내 날짜로 따라 하기/);
+  const router = (req('node:fs') as typeof import('node:fs')).readFileSync((req('node:path') as typeof import('node:path')).join(__dirname, 'PublicFlowPage.tsx'), 'utf8');
+  assert.match(router, /if\(isV14Draft\(flow\)\|\|plainFlowOnFollowPage\(flow as FlowPublic,props\.ask===true\)\)return <PublicV14Page/);
+});

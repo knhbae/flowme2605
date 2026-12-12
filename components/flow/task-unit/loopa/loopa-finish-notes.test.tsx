@@ -184,9 +184,28 @@ test('Fable P0-1: 할 일 자세히 shows my Flow line with 공개 끄기·지�
   assert.deepEqual(readMyLines({ ok: false, notes: [] }), []);
 });
 
-test('Fable P0-2: the guard finds every public line whose task is no longer done (unchecked, deleted, gone)', () => {
-  const s = store([task('t1'), task('t2', { status: 'todo', done_on: null }), task('t3', { deleted_at: '2026-12-12T00:00:00Z' })]);
-  assert.deepEqual(undoneWithPublicLine(s, ['t1', 't2', 't3', 't4']), ['t2', 't3', 't4']);
+test('QA #3: a new device whose tasks have not arrived takes nothing off; only a check seen going back does', () => {
+  // A fresh context: the account's public lines arrive first, the tasks after.
+  const tasks: TuTask[] = [];
+  const s = store(tasks), seen = new Set<string>(), lines = ['t1', 't2', 't3', 't4'];
+  assert.deepEqual(undoneWithPublicLine(s, lines, seen), [], 'nothing known yet: nothing goes private');
+  tasks.push(task('t1'), task('t2'), task('t3'));
+  assert.deepEqual(undoneWithPublicLine(s, lines, seen), [], 'the tasks arrive done: still nothing');
+  // A task that arrives already unchecked (never seen done here) is not this device's undo either.
+  const fresh = store([task('t5', { status: 'todo', done_on: null })]);
+  assert.deepEqual(undoneWithPublicLine(fresh, ['t5'], new Set()), []);
+  // Now the person unchecks t2 and deletes t3 here; t4 is never known: it stays.
+  tasks[1] = task('t2', { status: 'todo', done_on: null });
+  tasks[2] = task('t3', { deleted_at: '2026-12-12T00:00:00Z' });
+  assert.deepEqual(undoneWithPublicLine(s, lines, seen), ['t2', 't3']);
+  assert.deepEqual(undoneWithPublicLine(s, lines, seen), [], 'once');
+  // Checked again and unchecked again: once more.
+  tasks[1] = task('t2');
+  undoneWithPublicLine(s, lines, seen);
+  tasks[1] = task('t2', { status: 'todo', done_on: null });
+  assert.deepEqual(undoneWithPublicLine(s, lines, seen), ['t2']);
+  const src = (req('node:fs') as typeof import('node:fs')).readFileSync((req('node:path') as typeof import('node:path')).join(__dirname, 'MyFlowLine.tsx'), 'utf8');
+  assert.match(src, /undoneWithPublicLine\(store, publicTasks\.current, seenDone\.current\)/, 'the guard keeps what it saw across reads');
 });
 
 test('Fable P0-1 (v1.3): a line goes public only from an explicit [공개 저장]/Enter with the switch on and no open PII warning', () => {

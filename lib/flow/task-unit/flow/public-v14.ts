@@ -519,8 +519,12 @@ export function publicV14FitHash(
 
 /** The date put in for each independent 기준 날, in the draft's order (Codex 5f749037 FIX 2: two or three, not only one). */
 function rootDates(draft: FlowDraftV14, anchorDates: Readonly<Record<string, string | null>>): (string | null)[] {
+  const roots = (draft.anchors ?? []).filter(a => !a.base);
+  // QA mvp-first #2: a Flow with no named 기준 날 carries the follow sheet's start day ('default') the same way, so it
+  // comes back after the sign-in. Only that sheet puts the key in: without it the hash is as before.
+  if (!roots.length) { const start = anchorDates[FLOW_FIRST_ANCHOR]; return start && isTuDate(start) ? [start] : []; }
   const picked = buildV14Choice(draft, anchorDates).anchors ?? {};
-  return (draft.anchors ?? []).filter(a => !a.base).map(a => picked[a.key] ?? null);
+  return roots.map(a => picked[a.key] ?? null);
 }
 
 /** '#d=…' for the 기준 날 put in (one per independent 기준 날, public-fit 'd'), else ''. */
@@ -532,6 +536,7 @@ export function publicV14DateHash(raw: PublicV14Input, anchorDates: Readonly<Rec
 export function publicV14HashDates(hash: string, raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string }[] {
   const dates = readPublicFit(hash)?.dates ?? [];
   const roots = (raw.anchors ?? []).filter(a => !a.base);
+  if (!roots.length) return dates[0] && isTuDate(dates[0]) ? [{ key: FLOW_FIRST_ANCHOR, date: dates[0] }] : [];
   return roots.flatMap((a, i) => (dates[i] && isTuDate(dates[i]!) ? [{ key: String(a.key), date: dates[i]! }] : []));
 }
 

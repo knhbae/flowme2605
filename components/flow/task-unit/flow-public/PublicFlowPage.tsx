@@ -15,6 +15,7 @@ import { ImportFolder } from './ImportFolder';
 import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {FlowReading} from './FlowReading';
 import {PublicV14Page} from './PublicV14Page';
+import {plainFlowOnFollowPage} from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import {anchorQuestion,suggestedAnchorName} from './anchor-name';
 export {FlowReading} from './FlowReading';
 export {PublicV14Page} from './PublicV14Page';
@@ -71,7 +72,7 @@ export function PublicFlowPage(props:Props){
   const {flow,config}=props;
   const [today]=useState(seoulToday);
   const effectiveToday=props.today??today;
-  if(isV14Draft(flow))return <PublicV14Page flow={flow} config={config} today={effectiveToday} ask={props.ask===true}/>;
+  if(isV14Draft(flow)||plainFlowOnFollowPage(flow as FlowPublic,props.ask===true))return <PublicV14Page flow={flow} config={config} today={effectiveToday} ask={props.ask===true}/>;
   const legacy=flow as FlowPublic;
   if(!legacy.planText)return <ClassicFlowPage {...props} flow={legacy}/>;
   const text=legacy.planText;
