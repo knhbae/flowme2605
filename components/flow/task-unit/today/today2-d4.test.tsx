@@ -183,6 +183,10 @@ test('밀린 일 화면 줄: 한 번짜리 일 앞에 [오늘로][날짜 빼기]
   const html = preview(React.createElement(OverduePanel, { store: fakeStore(all), today: '2026-12-05', model }));
   assert.ok(html.includes('data-overdue-today="report"') && html.includes('data-overdue-undate="report"'), html);
   assert.ok(html.includes('data-overdue-today="laundry"'));
+  assert.match(html, /<button[^>]*data-primary=""[^>]*data-overdue-today="report"/);
+  const colors = readFileSync(join(__dirname, 'TodayD4.module.css'), 'utf8');
+  assert.doesNotMatch(colors, /\.cardActions\s+\.mini\s*\{[^}]*background:\s*var\(--v4-sheet\)/,
+    'the card background must not override the accent behind 오늘로 while its text uses onacc');
   assert.ok(html.indexOf('data-overdue-today="report"') < html.indexOf('>끝냄<', html.indexOf('data-overdue-today="report"')), 'the two buttons come first');
   assert.ok(html.includes('날짜가 지났고 마감이 없는 일이에요. 하나씩 정하거나 그냥 두세요.'));
 });
