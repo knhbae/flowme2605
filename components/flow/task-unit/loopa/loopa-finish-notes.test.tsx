@@ -177,3 +177,28 @@ test('Fable P0-2: the guard finds every public line whose task is no longer done
   const s = store([task('t1'), task('t2', { status: 'todo', done_on: null }), task('t3', { deleted_at: '2026-12-12T00:00:00Z' })]);
   assert.deepEqual(undoneWithPublicLine(s, ['t1', 't2', 't3', 't4']), ['t2', 't3', 't4']);
 });
+
+test('Fable P0-1 (v1.3): a line goes public only from an explicit [공개 저장]/Enter with the switch on and no open PII warning', () => {
+  const { flowLinePublic } = req('../../../../lib/flow/task-unit/flow/loopa') as typeof import('../../../../lib/flow/task-unit/flow/loopa');
+  assert.equal(flowLinePublic({ explicit: true, switchOn: true, piiOpen: false }), true);
+  assert.equal(flowLinePublic({ explicit: false, switchOn: true, piiOpen: false }), false, '✕ · a tap outside · Esc: private');
+  assert.equal(flowLinePublic({ explicit: false, switchOn: true, piiOpen: true }), false, '✕ with the PII warning open: private');
+  assert.equal(flowLinePublic({ explicit: true, switchOn: true, piiOpen: true }), false, 'never past an open warning');
+  assert.equal(flowLinePublic({ explicit: true, switchOn: false, piiOpen: false }), false);
+});
+
+test('Fable P0-1 (v1.3): in FinishBar only the 저장 button and Enter save explicitly; ✕/outside/Esc and the Flow send take the rule', () => {
+  const fs = req('node:fs') as typeof import('node:fs');
+  const path = req('node:path') as typeof import('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'today', 'FinishBar.tsx'), 'utf8');
+  const dismiss = src.slice(src.indexOf('function dismiss()'), src.indexOf('function pickFeel('));
+  assert.match(dismiss, /void saveLine\(\); return;/, '✕ / Esc / swipe: an implicit save');
+  assert.doesNotMatch(dismiss, /saveLine\([^)]/);
+  assert.match(src, /!root\.current\.contains\(e\.target as Node\)\) void saveLine\(true\);/, 'a tap outside: implicit');
+  assert.equal((src.match(/saveLine\(false, true\)/g) ?? []).length, 2, 'the 저장 button and Enter only');
+  assert.match(src, /data-v4-finish-save="" disabled=\{!canSaveLine\} onClick=\{\(\) => void saveLine\(false, true\)\}/);
+  assert.match(src, /if \(!piiHold\) void saveLine\(false, true\)/);
+  assert.match(src, /const makePublic = flowLinePublic\(\{ explicit, switchOn: pubOn && pub, piiOpen: !piiKept && hasPii\(text\) \}\);/);
+  assert.match(src, /void sendFlowLine\(notesCall, text, makePublic, false, /);
+  assert.doesNotMatch(src, /sendFlowLine\(notesCall, text, pubOn && pub\)/, 'the old path (public whenever the switch was on) is gone');
+});

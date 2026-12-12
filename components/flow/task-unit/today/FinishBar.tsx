@@ -33,7 +33,7 @@ import rw from '../reward/Reward.module.css';
 import s from './FinishBar.module.css';
 import {
   FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, LOOPA_ASSUME, flowBarSub, flowStepOf,
-  hasPii, notesPublicOn, PII_WARNING, stripPii, type FlowStepOrigin,
+  flowLinePublic, hasPii, notesPublicOn, PII_WARNING, stripPii, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { flowLineText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { useFlows } from '../flows/FlowContext';
@@ -270,6 +270,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   const pubOn = !!origin && loopa.write && loopa.public;
   const [pub, setPub] = useState(false);
   const [piiKept, setPiiKept] = useState(false);
+  const lastExplicit = useRef(false);
   const [whatOpen, setWhatOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [chosen, setChosen] = useState<FinishFeel | null>(null);
@@ -360,9 +361,13 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   /** 저장 · Enter · a tap outside · ✕ while writing: non-empty line is saved, then the bar closes.
    * Empty input cannot be saved (next14c 2차 E). HTTP 400 or local failure keeps the bar open with the original text,
    * '저장하지 못했어요.' and [다시 시도][✕] (next14c r2 #6E). */
-  async function saveLine(fromOutside = false) {
+  async function saveLine(fromOutside = false, explicit = false) {
     if (ended.current || busy.current || conflicted.current) return;
     const text = input.current?.value ?? draft.current ?? draftText;
+    // Fable P0-1 (v1.3): a line goes public only from a press of [공개 저장] or Enter, and never past an open PII warning.
+    // ✕, a tap outside, Esc and a retry of such a close save it private (a retry keeps the first press's intent).
+    lastExplicit.current = explicit;
+    const makePublic = flowLinePublic({ explicit, switchOn: pubOn && pub, piiOpen: !piiKept && hasPii(text) });
     if (!text.trim()) {
       if (fromOutside) { finish(touched.current ? 'closed' : 'ignored'); return; }
       input.current?.focus({ preventScroll: true });
@@ -400,9 +405,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });
     }
     // (c) The same line goes to the Flow step too (flowme_tu_flow_note_v1), public only when the switch was turned on.
-    if (origin && notesCall) void sendFlowLine(notesCall, text, pubOn && pub);
+    if (origin && notesCall) void sendFlowLine(notesCall, text, makePublic, false, pubOn && pub && !makePublic);
   }
-  async function sendFlowLine(call: FlowNotesCall, text: string, makePublic: boolean, again = false) {
+  async function sendFlowLine(call: FlowNotesCall, text: string, makePublic: boolean, again = false, keptPrivate = false) {
     // Fable P1-2: refused characters out and cut to 80 rather than nothing sent; the writer is told when it was cut.
     const line = flowLineText(text, FLOW_NOTE_MAX);
     if (!line) { if (makePublic) notice({ text: FLOW_LINE_COPY.unsendable }); return; }
@@ -413,6 +418,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       myFlowLinesChanged(call);
       // Fable P1-3: a line the operator hid stays hidden when written again; say so instead of '보여요'.
       if (reply.hidden === true) notice({ text: FLOW_LINE_COPY.hidden });
+      else if (keptPrivate) notice({ text: FLOW_LINE_COPY.keptPrivate });
       else if (reply.public === true) notice({ text: line.cut ? FLOW_LINE_COPY.shownCut : FLOW_LINE_COPY.shown, action: { label: '공개 끄기', run: () => {
         void changeFlowLine(call, 'unpublish', id).then(ok => { if (!ok) notice({ text: FLOW_LINE_COPY.offFailed }); });
       } } });
@@ -597,7 +603,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
           <span className={s.say} role="alert" data-v4-finish-error="">{error}</span>
           {error === FINISH_NOTE_CONFLICT
             ? <button type="button" className={s.retry} data-v4-finish-status="" onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button>
-            : <button type="button" className={s.retry} data-v4-finish-retry="" disabled={saving} onClick={() => void saveLine()}>다시 시도</button>}
+            : <button type="button" className={s.retry} data-v4-finish-retry="" disabled={saving} onClick={() => void saveLine(false, lastExplicit.current)}>다시 시도</button>}
           <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
         </>
       ) : (
@@ -625,10 +631,10 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
             onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={e => {
-              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); if (!piiHold) void saveLine(); } return; }
+              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); if (!piiHold) void saveLine(false, true); } return; }
               if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); dismiss(); }
             }} />
-          {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine()}>{saving ? '저장 중…' : pubOn && pub && origin ? '공개 저장' : '저장'}</button>}
+          {!isErrorState && <button type="button" className={s.go} data-v4-finish-save="" disabled={!canSaveLine} onClick={() => void saveLine(false, true)}>{saving ? '저장 중…' : pubOn && pub && origin ? '공개 저장' : '저장'}</button>}
         </div>}
     {pubOn && mode === 'write' && !isErrorState && <div className={s.loopaPub} data-loopa-public-row="">
       <label className={s.loopaSwitch}>

@@ -188,7 +188,13 @@ export const FLOW_LINE_COPY = {
   failedPrivate: '한 줄은 내 기록에 남았어요. Flow 단계에는 못 보냈어요.',
   failedAgain: '이번에도 못 보냈어요. 한 줄은 내 기록에 남아 있어요.',
   offFailed: '공개를 끄지 못했어요. 할 일 자세히에서 다시 꺼 주세요.',
+  keptPrivate: '닫아서 비공개로 저장했어요 · Flow 페이지에는 안 보여요',
 } as const;
+/**
+ * Fable P0-1 (v1.3): whether a saved Flow line goes public. Only an explicit press ([공개 저장] or Enter) with the switch on
+ * and no open PII warning; ✕, a tap outside, Esc or the bar timing out save it private.
+ */
+export const flowLinePublic = (o: { explicit: boolean; switchOn: boolean; piiOpen: boolean }): boolean => o.explicit && o.switchOn && !o.piiOpen;
 export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepIndex}단계`;
 
 
