@@ -135,6 +135,31 @@ test('6: the maker hides and brings back; the count leaves out withdrawn and ope
   clock.now += DAY;
 });
 
+test('DB rehearsal P1-2·P1-3 (as reviews-first-cut): a hidden 후기 deleted and written again stays hidden; a folded one is not in the maker\'s list', () => {
+  const clock = { now: Date.UTC(2026, 11, 12, 3) };
+  const m = memory(clock);
+  m.publicMakers.add(maker);
+  const a = put(m, writer(1), 't1').id;
+  m.handle(repo, maker, { kind: 'maker.hide', note: a, hide: true });
+  // P1-2: the writer deletes it: the row stays with its words gone, so writing again keeps the maker's hide.
+  assert.deepEqual(m.handle(repo, writer(1), { kind: 'delete', id: a }), { ok: true, deleted: true, cleared: true });
+  const again = put(m, writer(1), 't1', '다시 쓴 후기');
+  assert.equal(again.id, a, 'the same row');
+  assert.equal(again.public, true);
+  assert.ok(!read(m).steps[0]?.notes.some(n => n.id === a), 'still off the page');
+  assert.equal(read(m).steps[0].makerHidden, 1);
+  // One not hidden is deleted for good, as before.
+  const b = put(m, writer(2), 't1').id;
+  assert.deepEqual(m.handle(repo, writer(2), { kind: 'delete', id: b }), { ok: true, deleted: true });
+  // P1-3: a 개인정보 report folds the hidden one: it leaves the maker's list (its words are the operator's to read) and the count.
+  const c = put(m, writer(3), 't1').id;
+  m.handle(repo, null, { kind: 'report', flowId: FLOW, noteId: c, reason: 'privacy', body: null });
+  // The report reached c while it showed; hidden afterwards, it stays out of the list.
+  assert.deepEqual(m.handle(repo, maker, { kind: 'maker.hide', note: c, hide: true }), { ok: true, changed: true });
+  assert.deepEqual(readMakerHidden(m.handle(repo, maker, { kind: 'maker.hidden', flowId: FLOW }))!.map(n => n.id), [a]);
+  assert.equal(read(m).steps[0].makerHidden, 1, 'the count leaves it out too');
+});
+
 test('5: 할 일 자세히 [다른 사람에게도 보이기] says why it stayed 나만 보여요', async () => {
   const call = (reply: Record<string, unknown>) => async () => reply;
   assert.equal(await showFlowLineWhy(call({ ok: true, public: true }) as never, { task: 't', body: 'x' }), true);

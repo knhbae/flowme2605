@@ -87,7 +87,13 @@ export class FlowNotesMemory {
       case 'delete': {
         const n = this.notes.find(x => x.owner === owner && x.id === r.id);
         if (!n) return { ok: false, reason: 'not-found' };
-        if (n.hidden) { n.body = '(지운 글)'; n.public = false; return { ok: true, deleted: true, cleared: true }; }
+        // 첫 판 6 (Fable P1-2, as the delta reviews-first-cut): a line the maker hid stays as a row too, so writing it again
+        // keeps it hidden (a new row would show it again and free a place under the day cap).
+        if (n.hidden || n.makerHidden) {
+          n.body = '(지운 글)'; n.public = false;
+          for (const x of this.reports) if (x.noteId === n.id && x.reason === 'auto') x.open = false;
+          return { ok: true, deleted: true, cleared: true };
+        }
         this.notes = this.notes.filter(x => x !== n);
         return { ok: true, deleted: true };
       }
@@ -127,7 +133,8 @@ export class FlowNotesMemory {
       }
       case 'maker.hidden': {
         if (repo.flowAuthor(r.flowId) !== owner) return { ok: false, reason: 'not-found' };
-        return { ok: true, notes: this.notes.filter(n => n.flowId === r.flowId && n.makerHidden && n.public && !n.hidden && this.live(repo, n))
+        // Fable P1-3: a line a report folded is the operator's to read; it leaves the maker's list as it leaves the count.
+        return { ok: true, notes: this.notes.filter(n => n.flowId === r.flowId && n.makerHidden && n.public && !n.hidden && !this.folds(n) && this.live(repo, n))
           .sort((a, b) => b.at - a.at).map(n => ({ id: n.id, stepId: n.stepId, month: month(n.at), body: n.body })) };
       }
       case 'op.act': {
@@ -141,6 +148,11 @@ export class FlowNotesMemory {
         return { ok: true, changed: true };
       }
     }
+  }
+
+  /** A line an open 개인정보·욕설 report folds (until the operator keeps it). */
+  private folds(n: Note): boolean {
+    return !n.kept && this.reports.some(x => x.noteId === n.id && x.open && (x.reason === 'privacy' || x.reason === 'abuse'));
   }
 
   private people(repo: TuMemoryBackend, flowId: string) {
@@ -161,7 +173,7 @@ export class FlowNotesMemory {
       const k = n.owner + '\u0000' + n.stepId;
       if (!newest.has(k)) newest.set(k, n);
     }
-    const folds = (n: Note) => !n.kept && this.reports.some(x => x.noteId === n.id && x.open && (x.reason === 'privacy' || x.reason === 'abuse'));
+    const folds = (n: Note) => this.folds(n);
     const shown = [...newest.values()].filter(n => !n.hidden && !n.makerHidden);
     // 첫 판 6: the maker's count leaves out what the operator hid and what a report folded.
     const byMaker = [...newest.values()].filter(n => !n.hidden && n.makerHidden && !folds(n));
