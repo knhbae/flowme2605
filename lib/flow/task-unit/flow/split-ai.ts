@@ -2,8 +2,7 @@
 // reader could not split (read/no-split R8·R9) is offered [AI로 단계 나누기]. What leaves the phone is the first 2,000
 // characters of it, contacts masked, one numbered sentence per line; what comes back is only [start, end] sentence numbers
 // per step. Titles and dates are read again from the person's own words. A wrong, overlapping or late answer is not retried:
-// the text stays as it was, with [문단마다 한 단계로]. Which company runs the model, and its key, wait for the user's
-// approval (AI-SPLIT-PRICE.md); until then the server answers with a fake (server/split-ai-handler).
+// the text stays as it was, with [문단마다 한 단계로]. The provider and its key stay in server/split-ai-handler.
 // Shared by the screen and the server; no network here.
 import { readPlanText } from './read/plan';
 import { FIRST_CUT_QA } from './first-cut-qa';
@@ -100,9 +99,9 @@ export const SPLIT_AI_PROMPT = [
 export function readRanges(raw: unknown, count: number): [number, number][] | null {
   let v: unknown = raw;
   if (typeof raw === 'string') {
-    const m = /\[[\s\d,[\]]*\]/.exec(raw.trim());
-    if (!m || m[0].length !== raw.trim().length) return null;
-    try { v = JSON.parse(m[0]); } catch { return null; }
+    // Only decimal digits, separators and JSON whitespace. Never extract a fragment from prose.
+    if (/[^\d,\[\] \t\r\n]/.test(raw)) return null;
+    try { v = JSON.parse(raw); } catch { return null; }
   }
   if (!Array.isArray(v) || !v.length || v.length > SPLIT_AI_MAX_STEPS) return null;
   const out: [number, number][] = [];

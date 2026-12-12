@@ -1,6 +1,6 @@
 // 첫 판 4 · 1분 만들기 AI 나누기: the rules (only a text the reader could not split, numbered sentences, contacts masked,
 // 2,000 characters, ranges read strictly), the server route with the fake provider (off 404, sign-in, 5 a day, 10 s, a log
-// without words), the phone's step, and the sheet. No real provider exists; nothing leaves the machine. Synthetic text only.
+// without words), the phone's step, and the sheet. Local fake and synthetic text only.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -66,10 +66,10 @@ test('the plan text read by the same v1.4 reader: one step per range, the first 
   assert.equal(paragraphSteps('한 줄\n두 줄\n세 줄').length, 3, 'no blank lines: a line each');
 });
 
-test('the route: 404 while off and for the fake outside the fixture or development; sign-in; strict body', async () => {
+test('the route: 404 while off, unavailable without a key in production; sign-in; strict body', async () => {
   assert.equal((await createPasteSplitHandler(ENV)(post({ sentences: ['a', 'b'] }))).status, 404, 'switch off');
-  assert.equal((await createPasteSplitHandler({ ...ENV, FLOWME_ALPHA_TU_BACKEND: undefined, FLOWME_ALPHA_STAGE: 'production' }, { open: true })(post({ sentences: ['a'] }))).status, 404,
-    'the fake never answers a real account');
+  const production = createPasteSplitHandler({ ...ENV, FLOWME_ALPHA_TU_BACKEND: undefined, FLOWME_ALPHA_STAGE: 'production' }, { open: true });
+  assert.deepEqual(await (await production(post({ sentences: ['a'] }))).json(), { ok: false, reason: 'unavailable' });
   const on = createPasteSplitHandler(ENV, { open: true, counter: new SplitCounter(), log: () => {} });
   assert.equal((await on(post({ sentences: ['a', 'b'] }, null))).status, 401);
   assert.equal((await on(post({ sentences: [] }))).status, 400);

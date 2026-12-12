@@ -1,22 +1,20 @@
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {
-  PASTE_SPLIT_AI,SPLIT_AI_DAY_CAP,SPLIT_AI_MAX_CHARS,SPLIT_AI_MAX_SENTENCES,SPLIT_AI_PROMPT,SPLIT_AI_TIMEOUT_MS,maskContacts,numberedText,readRanges,
+  PASTE_SPLIT_AI,SPLIT_AI_DAY_CAP,SPLIT_AI_MAX_CHARS,SPLIT_AI_MAX_SENTENCES,SPLIT_AI_PROMPT,SPLIT_AI_TIMEOUT_MS,numberedText,readRanges,
 } from '../flow/split-ai';
 import {localFixtureOrigin} from './tasks-handler';
 
 /**
  * 첫 판 4 · POST /api/alpha/paste-split: numbered sentences in, [start, end] ranges out (REQ (b) '못 나눈 글만 작은 AI로').
- * The model sits behind SplitProvider. Only the fake below exists: which company and how its key is kept wait for the
- * user's approval (AI-SPLIT-PRICE.md), so nothing leaves the server. The fake answers only on the local fixture or in
- * development; anywhere else, while no real provider is set, the route is 404.
+ * The server selects a provider only after the switch check. Without a key only local QA can use the fake.
  * The log keeps what happened (ok or why not, how many sentences, how long), never the words or the answer.
  */
 export type SplitProvider={
   readonly name:string;
   /** The model's raw answer to SPLIT_AI_PROMPT + the numbered sentences; the handler reads it strictly (readRanges). */
   split(input:{prompt:string;numbered:string;count:number},signal:AbortSignal):Promise<string>;
-  /** true only for the fake: it may answer on the local fixture or in development, never elsewhere. */
+  /** Only local QA may use the fake. */
   readonly fake?:true;
 };
 
@@ -44,6 +42,30 @@ export const fakeSplitProvider:SplitProvider={
     return JSON.stringify(out);
   },
 };
+
+function anthropicSplitProvider(apiKey:string,fetcher:typeof fetch):SplitProvider{
+  return {
+    name:'anthropic',
+    async split({prompt,numbered},signal){
+      const response=await fetcher('https://api.anthropic.com/v1/messages',{
+        method:'POST',cache:'no-store',redirect:'error',signal,
+        headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json'},
+        body:JSON.stringify({
+          model:'claude-haiku-5-5',max_tokens:200,system:prompt,
+          messages:[{role:'user',content:numbered}],
+        }),
+      });
+      if(!response.ok)throw new Error('unavailable');
+      // A truncated message can still contain valid-looking ranges. Accept one complete text block only.
+      const message=await response.json() as Record<string,unknown>|null;
+      if(message?.type!=='message'||message.role!=='assistant'||message.stop_reason!=='end_turn'||
+        !Array.isArray(message.content)||message.content.length!==1)throw new Error('unavailable');
+      const [block]=message.content;
+      if(block?.type!=='text'||typeof block.text!=='string')throw new Error('unavailable');
+      return block.text;
+    },
+  };
+}
 
 type Env=Record<string,string|undefined>;
 type Log=(entry:{event:'paste-split';ok:boolean;reason?:string;sentences:number;ms:number;provider:string})=>void;
@@ -86,13 +108,15 @@ export function validSplitBody(body:unknown):body is {sentences:string[]}{
 }
 
 export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;open?:boolean;fetcher?:typeof fetch;now?:()=>number;counter?:SplitCounter;log?:Log}={}){
-  const provider=opts.provider??fakeSplitProvider,open=opts.open??PASTE_SPLIT_AI,fetcher=opts.fetcher??fetch,now=opts.now??Date.now;
+  const open=opts.open??PASTE_SPLIT_AI,fetcher=opts.fetcher??fetch,now=opts.now??Date.now;
   const log:Log=opts.log??(entry=>console.info(JSON.stringify(entry)));
   return async(request:Request)=>{
     if(!open||env.FLOWME_ALPHA_TU!=='enabled')return notFound();
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
-    // The fake never answers a real account: only the local fixture, or a development deployment.
-    if(provider.fake&&!memory&&env.FLOWME_ALPHA_STAGE!=='development')return notFound();
+    const apiKey=env.ANTHROPIC_API_KEY?.trim();
+    const provider=opts.provider??(apiKey?anthropicSplitProvider(apiKey,fetcher):fakeSplitProvider);
+    if(provider.fake&&(env.FLOWME_ALPHA_STAGE!=='development'||env.FLOWME_ALPHA_HOSTING||env.VERCEL||env.VERCEL_ENV))
+      return Response.json({ok:false,reason:'unavailable'},{headers});
     const auth=memory?null:readAlphaAuthConfig(env);
     if(!memory&&!auth)return notFound();
     if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(auth!,request)))return notFound();
@@ -117,8 +141,8 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
       log({event:'paste-split',ok:false,reason:'limited',sentences:count,ms:0,provider:provider.name});
       return Response.json({ok:false,reason:'limited'},{headers});
     }
-    // Masked again here, whatever the phone sent.
-    const numbered=numberedText(body.sentences.map(maskContacts));
+    // numberedText masks contacts on the server too, whatever the phone sent.
+    const numbered=numberedText(body.sentences);
     let raw:string|null=null,why='unsplit';
     try{
       raw=await provider.split({prompt:SPLIT_AI_PROMPT,numbered,count},AbortSignal.timeout(SPLIT_AI_TIMEOUT_MS));
