@@ -11,6 +11,7 @@ import {validDraft} from '../../../../lib/flow/task-unit/server/flow-wire';
 import {publicFlowPath,FlowContext,type FlowAccess} from './FlowContext';
 import {projectRepeats} from '../../../../lib/flow/task-unit/repeat/projection';
 import type {TuRepeat} from '../../../../lib/flow/task-unit/model/types';
+import {FlowReading} from '../flow-public/FlowReading';
 import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
 import type {FlowImport,FlowState} from '../../../../lib/flow/task-unit/flow/api';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
@@ -42,10 +43,10 @@ test('L01/L02: one upcoming line, inclusive three-day boundary, hidden with pres
 test('L03/L06: re-anchor preserves manual and completed steps; resume includes manual. Folder membership and source remain unchanged',()=>{
   const item=entry(),rows=tasks.map((t,i)=>({...t,moved_by_hand:i===1,status:i===2?'done' as const:'open' as const}));
   const lines=importLines(item,rows,[]),before=JSON.stringify(rows);
-  const preview=anchorPreview(lines,'2026-11-20',today,false);
+  const preview=anchorPreview(lines,'2026-11-20',today,false,item.flow);
   assert.deepEqual(preview.map(l=>l.id),[rows[0].id,rows[3].id]);
   assert.equal(preview[0].next,today);assert.equal(preview[0].clamped,true);
-  assert.deepEqual(anchorPreview(lines,'2026-11-20',today,true).map(l=>l.id),[rows[0].id,rows[1].id,rows[3].id]);
+  assert.deepEqual(anchorPreview(lines,'2026-11-20',today,true,item.flow).map(l=>l.id),[rows[0].id,rows[1].id,rows[3].id]);
   assert.equal(JSON.stringify(rows),before);
   const paused=pausedFolders([{...folder,ext:{flow_paused_at:'time'}}],[]);
   assert.deepEqual(visibleTasks(rows,paused).map(t=>t.id),[rows[2].id]);
@@ -57,7 +58,7 @@ test('re-anchor and resume previews keep the week and month active through the l
   item.flow.steps[1].when={unit:'month',offset:0};
   const lines=importLines(item,tasks,[]).slice(0,2);
   for(const resume of [false,true]){
-    const dates=(day:string)=>anchorPreview(lines,'2026-11-19',day,resume).map(l=>[l.next,l.clamped]);
+    const dates=(day:string)=>anchorPreview(lines,'2026-11-19',day,resume,item.flow).map(l=>[l.next,l.clamped]);
     assert.deepEqual(dates('2026-11-22'),[['2026-11-16',false],['2026-11-01',false]]);
     assert.deepEqual(dates('2026-11-30'),[['2026-11-30',true],['2026-11-01',false]]);
     assert.deepEqual(dates('2026-12-01'),[['2026-12-01',true],['2026-12-01',true]]);
@@ -196,4 +197,17 @@ test('초안 만들기 carries the plan text 계획 만들기 put in on this dev
   // The folder changed since (other titles): the draft goes as before, without the text.
   assert.ok(planSourceBox(storage,'dev-a').keep({v:1,folderId:folder.id,text,anchorDate:'2026-12-01',on:[],picks:{},from:null,cat:null,left:'',titles:['다른 할 일'],at:2}));
   assert.equal((await draftWithPlan(store,folder.id,'last',storage)).planText,undefined);
+});
+
+test('D1 public reading, re-anchor and resume keep the source order even with omitted or manually moved steps', () => {
+  const item = entry();
+  item.flow.anchor = 'first';
+  for (const step of item.flow.steps) step.when = { unit: 'none', offset: 0 };
+  const anchor = '2026-12-30';
+  const lines = importLines(item, tasks.map((t, i) => ({ ...t, moved_by_hand: i === 2 })), []).filter(l => l.order !== 1);
+  assert.deepEqual(anchorPreview(lines, anchor, today, false, item.flow).map(l => l.next), [anchor, '2027-01-02']);
+  assert.deepEqual(anchorPreview(lines, anchor, today, true, item.flow).map(l => l.next), [anchor, '2027-01-01', '2027-01-02']);
+  const html = renderToStaticMarkup(React.createElement(FlowReading, { flow: item.flow, anchor, today }));
+  assert.doesNotMatch(html, /날짜 없음/);
+  assert.match(html, /2027년 1월 2일/);
 });

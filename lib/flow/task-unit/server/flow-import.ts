@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowPublicV14,FlowStep,TakeChoice,TakeChoiceV14} from '../flow/types';
 import {takeOwnValues,takeSeriesDraft as seriesDraftOf,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
-import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
+import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,projectFlowSteps,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
 import {decide} from '../model/conflict';
@@ -76,7 +76,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
         done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
       items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
     }
-    const unit=date?(wasPast&&!done?'day':flowTaskUnit(step.when.unit)):'none',seq=++p.to;
+    const unit=date?(wasPast&&!done||step.when.unit==='none'?'day':flowTaskUnit(step.when.unit)):'none',seq=++p.to;
     const memo=step.repeat&&!date?datelessMemo(step):step.description;
     const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:memo||null,status:done?'done':'open',percent:done?100:0,
       done_on:done?date??r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
@@ -266,10 +266,12 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     // sent from (p.read, the import row's seq when the 기준 날 choice opened) by any writer but the Flow, a mark on a task's
     // memo or a task made under it included. The write (commitFlow, tu_flow_publish_v1/v2) reads it again with all it holds.
     const unseen=(id:string)=>p.read!==undefined&&unseenRecord({tasks:s.tasks,dayRecords:s.dayRecords},[id],p.read,'flow');
+    const placements=new Map(projectFlowSteps(flow,r.anchor,r.today).map(row=>[row.step.id,row]));
     for(const m of [...i.items]){
       if(m.parentId)continue;
-      const step=steps.get(m.stepId);if(!step)continue;
-      const task=tasks.get(m.id),rep=repeats.get(m.id),{date:raw,past}=stepPlacement(step,r.anchor,r.today);
+      const placed=placements.get(m.stepId);if(!placed)continue;
+      const {step,date:raw,past}=placed;
+      const task=tasks.get(m.id),rep=repeats.get(m.id);
       const pick=past&&task?choices?.[step.id]:undefined;
       if(pick?.action==='date')demand(isTuDate(pick.day)&&pick.day>=r.today&&(!limit||pick.day<=limit),'invalid');
       // 일정 줄 (12/9): an 일정 is never late, so a past one keeps its own day (no pull to today, no 했어요 that ends it). Only a
@@ -301,7 +303,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
           for(const child of under)if(!child.deleted_at)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
         }else{
-          const unit=date?(past?'day':flowTaskUnit(step.when.unit)):'none';
+          const unit=date?(past||step.when.unit==='none'?'day':flowTaskUnit(step.when.unit)):'none';
           // Codex FIX 11: an 일정 has no 마감 (the switch cleared it); a 기준 날 계산 never brings one back.
           writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:ev?null:stepDue(step,r.anchor),
             moved_by_hand:false,ext:{...task.ext,flow_today:past&&date===r.today?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);

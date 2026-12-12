@@ -106,7 +106,7 @@ export function FlowDelaySheet({ store, today, folderId, title, anchorName, anch
   let preview: { id: string; title: string; day: string | null; next: string | null }[] | null = null;
   const moves = v14Moves(days);
   if (v14) preview = moves ? moves.filter((m) => !m.milestone) : null;
-  else try { preview = next ? anchorPreview(lines, next, today, false) : null; } catch { preview = null; }
+  else try { preview = next && item ? anchorPreview(lines, next, today, false, item.flow) : null; } catch { preview = null; }
   const changed = (v14 ? moves?.filter((m) => m.id !== milestones[0]?.id) : preview)?.filter((l) => l.next !== l.day) ?? [];
   // v1.4: a step stays when it no longer counts from an 이정표 (moved by hand, or a day of its own).
   const manual = v14 ? (moves ? lines.filter((l) => l.open && !moves.some((m) => m.id === l.id)).length : 0) : lines.filter((l) => l.open && l.manual).length;

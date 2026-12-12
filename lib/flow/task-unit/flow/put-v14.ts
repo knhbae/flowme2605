@@ -48,11 +48,11 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
   if (current.folders.length >= 1000) throw new PlanPutError('limit');
   let take: TakeV14;
   try {
-    take = takeV14(r.draft, r.choice, r.today, { series: true });
+    take = takeV14(r.draft, r.choice, r.today, { series: true, followDates: false });
     // r3 rule 5 (Codex r2 #11): with series writes off, a repeat its rule cannot place now is refused, not made a dateless task.
     if (!opts.series) {
       if (take.rows.some(row => row.kind === 'series' && !row.projectionRef)) throw new PlanPutError('series-off');
-      take = takeV14(r.draft, r.choice, r.today, { series: false });
+      take = takeV14(r.draft, r.choice, r.today, { series: false, followDates: false });
     }
   }
   catch (e) { if (e instanceof TakeV14Error) throw new PlanPutError(e.reason); throw e; }

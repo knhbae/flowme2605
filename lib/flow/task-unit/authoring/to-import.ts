@@ -33,7 +33,7 @@ export type ImportPlan = {
 
 export function previewImport(view: PlanView, today: string): ImportPlan {
   const request = planToFlowDraft(view);
-  const placed = request.draft.steps.length ? resolveFlowSelection(request.draft, request.choice, today).steps : [];
+  const placed = request.draft.steps.length ? resolveFlowSelection(request.draft, request.choice, today, { followDates: false }).steps : [];
   const entries = placed.map(({ step, date, wasPast }): ImportEntry => {
     const phase = /^단계 · (.+)$/m.exec(step.description)?.[1] ?? null;
     return {

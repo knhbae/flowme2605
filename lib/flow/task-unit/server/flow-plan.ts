@@ -8,7 +8,6 @@ import {cleanSource,isSourceKind} from '../flow/source';
 import {choiceFitsDraft,validDraft,validDraftV14} from './flow-wire';
 import {askUntil,seoulDay} from '../flow/ask';
 import {linkStepsChanged} from '../flow/link-update';
-import {withFollowStart} from '../flow/follow-sheet';
 /** 부탁 링크: the one step's 마감 (a full day), when it has one. */
 const askDue=(d:FlowDraft|FlowDraftV14)=>{const due=(d.steps[0] as {dueDate?:unknown}|undefined)?.dueDate;return typeof due==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(due)?due:null;};
 
@@ -105,7 +104,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     demand(published&&published.flowId===r.flowId&&published.versionId===r.versionId,'not-found');
     demand(fits(r.choice,published),'invalid');
     p.publication={id:r.flowId,version:r.versionId};
-    createImport(s,p,r.choice.anchor?withFollowStart(published):published,r,stamp,undefined,series);return p;
+    createImport(s,p,published,r,stamp,undefined,series);return p;
   }
   if('importId' in r){
     // r5 rule 4 (Codex r4 P0-02): 가져오기 되돌리기 is gone; an older screen's undo is refused before anything is read.

@@ -63,15 +63,15 @@ export function durableRequest(intent:Intent,key:string,storage:Pick<Storage,'ge
 export function placement(flow:FlowPublic,choice:TakeChoice,today:string){
   const counts=new Map<string,{date:string|null;end:string|null;count:number}>();
   for(const row of resolveFlowSelection(flow,choice,today).steps){
-    const end=periodEnd(row.wasPast&&!row.done?'day':flowTaskUnit(row.step.when.unit),row.date);
+    const end=periodEnd(row.wasPast&&!row.done||row.step.when.unit==='none'?'day':flowTaskUnit(row.step.when.unit),row.date);
     const key=(row.date??'')+'/'+(end??''),old=counts.get(key);
     if(old)old.count++;else counts.set(key,{date:row.date,end,count:1});
   }
   return [...counts].sort(([a],[b])=>a.localeCompare(b)).map(([,value])=>value);
 }
 type Props={owner:string;flow:FlowPublic|FlowPublicV14;choice:TakeChoice|TakeChoiceV14;today:string;call:PrivateCall;onChange:(c:TakeChoiceV14)=>void;
-  carried:boolean;onDone:()=>void;onBack:()=>void;previous?:FlowImport};
-export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDone,onBack,previous}:Props){
+  carried:boolean;onDone:()=>void;onBack:()=>void;previous?:FlowImport;followDates?:boolean};
+export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDone,onBack,previous,followDates}:Props){
   const v14=isV14Draft(flow);
   const [state,setState]=useState<FlowState|null>(null),[name,setName]=useState(''),[message,setMessage]=useState('');
   const [busy,setBusy]=useState(false),[attempt,refresh]=useState(0),[receipt,setReceipt]=useState<Receipt|null>(null);
@@ -145,7 +145,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     {today2.length>0&&<p data-import-started-today={today2.length}>{today2.length>1?`'${today2[0].title}' 외 ${today2.length-1}개를`:`'${today2[0].title}'${eulReul(today2[0].title)}`} 오늘부터 시작하도록 가져왔어요.</p>}
     <a href={'/alpha?'+new URLSearchParams({folderId:receipt.folderId})}>가져온 폴더 열기</a>
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>최신 내용 확인</button></p>}</section>;
-  if(v14||(preview&&V14_UI))return <section>{state?<FlowImportV14Bridge {...{flow,choice,today,onChange,anchorName,busy}} folderName={name} setFolderName={setName}
+  if(v14||(preview&&V14_UI))return <section>{state?<FlowImportV14Bridge {...{flow,choice,today,onChange,anchorName,busy,followDates}} folderName={name} setFolderName={setName}
       onBack={onBack} write={sent=>void write(sent)}/>:!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
     <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
@@ -173,15 +173,15 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
 }
 
-function FlowImportV14Bridge({flow,choice,today,onChange,anchorName,folderName,setFolderName,busy,onBack,write}:{
+function FlowImportV14Bridge({flow,choice,today,onChange,anchorName,folderName,setFolderName,busy,onBack,write,followDates}:{
   flow:FlowPublic|FlowPublicV14;choice:TakeChoiceV14;today:string;onChange:(c:TakeChoiceV14)=>void;anchorName:string;
-  folderName:string;setFolderName:(n:string)=>void;busy:boolean;onBack:()=>void;write:(sent?:TakeChoiceV14)=>void;
+  folderName:string;setFolderName:(n:string)=>void;busy:boolean;onBack:()=>void;write:(sent?:TakeChoiceV14)=>void;followDates?:boolean;
 }){
   // One calculation path (Codex int-v14 r1 FIX 4): the model shown is always read from the Flow and the choice sent
   // (rereadFlowPreview; a Flow without v1.4 keys is placed as the import saves it), past lines go as done on their day.
-  const [model,setModel]=useState<ImportPreviewModel>(()=>rereadFlowPreview(flow,fromFlowPublic(flow,choice,today,{folderName,anchorName}),today,{anchorName},choice).model);
+  const [model,setModel]=useState<ImportPreviewModel>(()=>rereadFlowPreview(flow,fromFlowPublic(flow,choice,today,{folderName,anchorName,followDates}),today,{anchorName,followDates},choice).model);
   const handleChange=(next:ImportPreviewModel)=>{
-    const read=rereadFlowPreview(flow,next,today,{anchorName},choice);
+    const read=rereadFlowPreview(flow,next,today,{anchorName,followDates},choice);
     setModel(read.model);
     if(read.model.folder.name!==folderName)setFolderName(read.model.folder.name);
     onChange(read.choice);
