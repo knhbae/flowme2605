@@ -74,3 +74,29 @@ test('.ics export carries DURATION for timed repeats, time goals, and occurrence
   assert.equal(prop(r1Exc, 'DURATION'), 'PT1H');
   assert.equal(prop(r2Master, 'DURATION'), 'PT40M');
 });
+
+test('.ics never emits exponential durations or combines DTEND and DURATION across timed and all-day overrides', () => {
+  const huge = '9'.repeat(30) + '분';
+  const timed = repeat('clock', { freq: 'daily' }, { time: '08:00', own_values: { duration: '25시간' } });
+  const allDay = repeat('day', { freq: 'daily' }, { own_values: { duration: '30분' } });
+  const list = entries(buildCalendar(source([
+    task('large', { do_time: '10:00', own_values: { duration: huge } }),
+    task('last', { do_date: '9999-12-31' }),
+  ], [timed, allDay], [
+    occ('clock', '2026-12-09', { time: null }),
+    occ('day', '2026-12-09', { time: '11:00' }),
+  ])).text);
+  assert.equal(list.length, 6);
+  for (const event of list) {
+    const duration = prop(event, 'DURATION');
+    if (duration) {
+      assert.match(duration, /^P(?:\d+D|T(?:\d+H(?:\d+M)?|\d+M))$/);
+      assert.doesNotMatch(event, /^DTEND[;:]/m);
+    }
+  }
+  assert.equal(prop(list.find(e => e.includes('task-large@'))!, 'DURATION'), undefined);
+  assert.equal(prop(list.find(e => e.includes('task-last@'))!, 'DURATION'), 'P1D');
+  assert.equal(prop(list.find(e => e.includes('repeat-clock@') && e.includes('RRULE:'))!, 'DURATION'), 'PT25H');
+  assert.equal(prop(list.find(e => e.includes('RECURRENCE-ID;TZID='))!, 'DTEND;VALUE=DATE'), '20261210');
+  assert.equal(prop(list.find(e => e.includes('RECURRENCE-ID;VALUE=DATE'))!, 'DURATION'), 'PT30M');
+});

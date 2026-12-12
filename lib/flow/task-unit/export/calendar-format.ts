@@ -33,8 +33,8 @@ function fold(line:string) {
 }
 
 function icsDuration(minutes:number) {
-  const total=Math.round(minutes), h=Math.floor(total/60), m=total%60;
-  return 'PT'+(h?h+'H':'')+(m||!h?m+'M':'');
+  const h=Math.floor(minutes/60), m=minutes%60;
+  return 'PT'+(h?h+'H':'')+(m?m+'M':'');
 }
 function eventLines(e:CalendarEvent) {
   const local=!!e.localSeries, param=dateParam(e.time,local);
@@ -45,7 +45,7 @@ function eventLines(e:CalendarEvent) {
     const last=e.lastDay??e.day;
     if(last<'9999-12-31')lines.push('DTEND;VALUE=DATE:'+compact(addDays(last,1)));
     else lines.push('DURATION:P'+(Math.round((Date.parse(last)-Date.parse(e.day))/86400000)+1)+'D');
-  } else if(e.durationMinutes && e.durationMinutes>0){
+  } else if(e.durationMinutes && e.durationMinutes>0 && Number.isSafeInteger(e.durationMinutes)){
     lines.push('DURATION:'+icsDuration(e.durationMinutes));
   }
   if(e.rule)lines.push('RRULE:'+e.rule);
