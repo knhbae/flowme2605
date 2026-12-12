@@ -20,6 +20,8 @@ const task: FlowSendTask = {
 const original = folderToFlowV14({ folder, tasks: [task] }, { lineIds: { was: null } }).draft;
 const edited = folderToFlowV14({ folder, tasks: [{ ...task, title: '공원 두 바퀴 걷기', memo: '나만 보는 메모' }] },
   { lineIds: { was: original.steps } }).draft;
+const renamedStep = { label: '1단계 이름', before: '공원 걷기', after: '공원 두 바퀴 걷기' };
+const renameOnly = { changed: 1, stepsChanged: false, nonTextChanged: false, details: [renamedStep] };
 
 function link(id: string, publishedAt = first, data: FlowDraftV14 = original): OwnedFlow {
   // The owner read carries v1.4 fields under the plain FlowPublic type (server/flow-state).
@@ -94,7 +96,7 @@ test('서버와 기기 초안을 각각 ID로 한 번만 세고 링크가 있는
   assert.equal(model.drafts[0].updatedAtMs, clock.nowMs);
   assert.deepEqual(model.counts, { drafts: 2, sent: 1, off: 0, mine: 3 });
   assert.equal(model.sent[0].kind, 'flow');
-  assert.deepEqual(model.sent[0].pending, { changed: 1, stepsChanged: false });
+  assert.deepEqual(model.sent[0].pending, renameOnly);
 });
 
 test('철회 seq와 관계없이 마지막 발행 뒤의 초안만 꺼진 줄에서 이어 쓴다', () => {
@@ -148,7 +150,7 @@ test('폴더의 한 단계 수정은 원래 링크 한 줄에 1건, 같은 주�
   const currentBySource = new Map([[folder.id, edited]]);
   const { sent } = buildSentList({ ...clock, owned: [live], currentBySource });
   assert.equal(sent[0].kind, 'flow');
-  assert.deepEqual(sent[0].pending, { changed: 1, stepsChanged: false });
+  assert.deepEqual(sent[0].pending, renameOnly);
   assert.equal(sent[0].source, folder.id);
   assert.equal(sent[0].flowId, 'walk');
   assert.deepEqual(live, before);
@@ -167,12 +169,18 @@ test('공개본과 초안이 한 행에 있어도 중복 없이 변경 수와 �
   assert.deepEqual(model.counts, { drafts: 0, sent: 1, off: 0, mine: 1 });
   assert.equal(model.sent[0].kind, 'flow');
   assert.equal(model.sent[0].title, original.title);
-  assert.deepEqual(model.sent[0].pending, { changed: 2, stepsChanged: false });
+  assert.deepEqual(model.sent[0].pending, { ...renameOnly, changed: 2,
+    details: [{ label: '계획 이름', before: '걷기', after: '새 제목' }, renamedStep] });
   const replacement = { ...original, steps: [{ ...original.steps[0], id: 'step-9876543' }] };
   const currentBySource = new Map([[live.folderId, replacement]]);
   const { sent } = buildSentList({ ...clock, owned: [live], currentBySource });
   assert.equal(sent[0].kind, 'flow');
-  assert.deepEqual(sent[0].pending, { changed: 1, stepsChanged: true });
+  // Replacing a stable ID removes the old step and adds another, even if both titles match.
+  assert.deepEqual(sent[0].pending, { changed: 2, stepsChanged: true, nonTextChanged: false, details: [
+    { label: '1단계 삭제', before: '공원 걷기', after: '없음' },
+    { label: '1단계 추가', before: '없음', after: '공원 걷기' },
+  ] });
+  assert.ok(sameAddressBlock(original, replacement));
   const { off } = buildSentList({ ...clock, owned: [{ ...live, archived: true }], currentBySource });
   assert.equal(off[0].kind, 'flow');
   assert.equal(off[0].pending, null);
