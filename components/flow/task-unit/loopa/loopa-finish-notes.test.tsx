@@ -520,3 +520,211 @@ test('QA mvp-first #9·#10·#11: no sideways scroll, 44×44 buttons, 후기 on a
   assert.match(bar, /if \(origin\) notice\(\{ text: '후기를 남겼어요\.', pending: '후기 보내는 중이에요'/);
   assert.match(bar, /hasNote \? \(origin \? '후기 있음' : '한 줄 있음'\)/);
 });
+
+const { applyReview, keepReview, pendingReview, readReview, previousReview, REVIEW_STALE, REVIEW_UNDO_MS } =
+  req('../../../../lib/flow/task-unit/flow/review-state') as typeof import('../../../../lib/flow/task-unit/flow/review-state');
+type Review = import('./notes-client').MyFlowLine;
+type Change = import('../../../../lib/flow/task-unit/flow/review-state').ReviewChange;
+type Row = import('../../../../lib/flow/task-unit/model/stage3').RecordNote;
+const target = { target: 'task', id: 't1', day: DAY } as const;
+const original: Review = { id: 'review-id', task: 't1', flowId: FLOW, body: '처음', public: true, hidden: false };
+
+function detailFixture(t: import('node:test').TestContext, initial: Review | null = null, record = initial?.body ?? '') {
+  const s = store([task('t1')]);
+  const server = { line: initial, fail: 0, reject: 0, puts: [] as Put[], deletes: 0, recordWrites: 0 };
+  const row: Row = { target_type: 'task', target_id: 't1', day: DAY, version: 'v1', seq: 1,
+    created_at: DAY, updated_at: DAY, deleted_at: null, device_id: 'device-1', at_ms: 1,
+    fields: record ? { feel: 'hard', note: record } : { feel: 'hard' } };
+  s.getRecordNotes = () => [row];
+  s.commitOps = async ops => {
+    server.recordWrites++;
+    if (server.reject > 0) { server.reject--; throw Error('synthetic record failure'); }
+    const op = ops[0];
+    assert.ok(op.kind === 'note.put' || op.kind === 'note.delete');
+    assert.deepEqual([op.target, op.id, op.day, op.expected], ['task', 't1', DAY, row.version]);
+    row.fields = op.kind === 'note.put' ? op.values : {};
+    row.version += '+';
+  };
+  const call: import('./notes-client').FlowNotesCall = async r => {
+    if (r.kind === 'mine') return { ok: true, notes: server.line ? [server.line] : [] };
+    if (r.kind === 'put') {
+      server.puts.push(r);
+      if (server.fail > 0) { server.fail--; return { ok: false, reason: 'unavailable' }; }
+      server.line = { ...(server.line ?? original), body: r.body, public: r.public };
+      return { ok: true, id: server.line.id, public: r.public };
+    }
+    if (r.kind === 'delete') { server.deletes++; server.line = null; }
+    if (r.kind === 'unpublish' && server.line) server.line = { ...server.line, public: false };
+    return { ok: true };
+  };
+  const mount = (readOnly = false) => {
+    const view = interactive(() => FlowLineRow({ taskId: target.id, store: s, target, canPublish: true, readOnly })!, call);
+    t.after(view.unmount);
+    return view;
+  };
+  keepReview(s.owner, target, null);
+  t.after(() => keepReview(s.owner, target, null));
+  return { s, server, row, call, mount };
+}
+
+type DetailView = ReturnType<typeof interactive>;
+const typeReview = (v: DetailView, value: string) => v.get('data-review-input').onChange({ currentTarget: { value } });
+async function ready(v: DetailView) {
+  await settle();
+  for (let i = 0; i < 200 && v.html().includes('aria-busy="true"'); i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.doesNotMatch(v.html(), /aria-busy="true"/);
+}
+
+test('F0.5.4 first review: IME Enter is composition, ordinary Enter saves only private, no actions read-only', async t => {
+  const { mount, server, row } = detailFixture(t);
+  const v = mount(); await ready(v);
+  assert.match(v.html(), /후기 남기기/);
+  v.get('data-review-edit').onClick();
+  typeReview(v, '한글 후기');
+  const input = () => v.get('data-review-input');
+  const enter = (nativeEvent = {}) => input().onKeyDown({ key: 'Enter', nativeEvent, stopPropagation() {}, preventDefault() {} });
+  assert.equal(v.get('data-review-public').checked, false);
+  input().onCompositionStart(); enter(); input().onCompositionEnd();
+  enter({ keyCode: 229 }); enter({ isComposing: true });
+  v.get('data-review-public').onChange({ currentTarget: { checked: true } }); enter();
+  await ready(v); assert.equal(server.recordWrites, 0); assert.equal(server.puts.length, 0);
+  v.get('data-review-public').onChange({ currentTarget: { checked: false } });
+  enter(); await ready(v);
+  assert.deepEqual(row.fields, { feel: 'hard', note: '한글 후기' });
+  assert.deepEqual(server.puts, [{ kind: 'put', task: 't1', public: false, body: '한글 후기' }]);
+  const ro = mount(true); await ready(ro);
+  assert.match(ro.html(), /나만 보여요/); assert.doesNotMatch(ro.html(), /<button|<input/);
+});
+
+test('F0.5.7/9 a fresh detail sees withdrawal and the maker hide survives withdrawal and private edits', async t => {
+  const { mount, server } = detailFixture(t, { ...original, makerHidden: true });
+  const v = mount(); await ready(v);
+  assert.match(v.html(), /만든 사람이 숨겼어요/);
+  assert.doesNotMatch(v.html(), /data-loopa-my-line-show|data-public=/);
+  v.get('data-loopa-my-line-off').onClick(); await ready(v);
+  assert.equal(server.line?.public, false);
+  const second = mount(); await ready(second);
+  assert.doesNotMatch(second.html(), /data-loopa-my-line-show|data-loopa-my-line-off/);
+  second.get('data-review-edit').onClick(); typeReview(second, '고친 후기');
+  assert.doesNotMatch(second.html(), /data-review-public/);
+  second.get('data-review-save').onClick(); await ready(second);
+  assert.equal(server.line?.makerHidden, true); assert.equal(server.line?.public, false);
+  assert.match(second.html(), /만든 사람이 숨겼어요/);
+});
+
+test('F0.5.8 public edit rechecks D2 before either write, full record and 80-character copy keep a single id', async t => {
+  const { mount, server, row } = detailFixture(t, original);
+  const v = mount(); await ready(v);
+  v.get('data-review-edit').onClick();
+  for (const text of ['내용 010-1234-5678', 'qa@exam\u200bple.org', '가'.repeat(82) + ' 카톡: qa123']) {
+    typeReview(v, text);
+    assert.equal(v.get('data-review-save').disabled, true);
+    v.get('data-review-save').onClick(); await ready(v);
+    assert.deepEqual([server.recordWrites, server.puts.length], [0, 0]);
+  }
+  v.get('data-loopa-my-line-strip').onClick();
+  v.get('data-review-save').onClick(); await ready(v);
+  assert.deepEqual(row.fields, { note: '가'.repeat(82), feel: 'hard' });
+  assert.equal(server.line?.id, original.id);
+  assert.equal(server.line?.body, '가'.repeat(80)); assert.equal(server.line?.public, true);
+  v.get('data-loopa-my-line-off').onClick(); await ready(v);
+  const second = mount(); await ready(second);
+  assert.match(second.html(), /나만 보여요/); assert.equal(row.fields.note.length, 82);
+});
+
+test('F0.5.10 delete confirms, clears only matching text, undo restores full record privately', async t => {
+  const text = '한'.repeat(90);
+  const { mount, row, server } = detailFixture(t, { ...original, body: text.slice(0, 80) }, text);
+  const v = mount(); await ready(v);
+  v.get('data-loopa-my-line-delete').onClick();
+  assert.equal(server.deletes, 0); assert.match(v.html(), /내 기록에서도/);
+  v.get('data-loopa-my-line-delete-yes').onClick(); await ready(v);
+  assert.deepEqual(row.fields, { feel: 'hard' }); assert.equal(server.line, null);
+  v.get('data-review-undo').onClick(); await ready(v);
+  assert.deepEqual(row.fields, { feel: 'hard', note: text }); assert.equal(server.puts.length, 0);
+  assert.match(v.html(), /나만 보여요/);
+});
+
+test('F0.5.10 undo expires at 5 s and never clears unrelated text', async t => {
+  const { mount, row, server } = detailFixture(t, original);
+  const v = mount(); await ready(v);
+  const clock = t.mock.method(Date, 'now', () => 1000);
+  v.get('data-loopa-my-line-delete').onClick(); v.get('data-loopa-my-line-delete-yes').onClick(); await ready(v);
+  assert.equal(REVIEW_UNDO_MS, 5000);
+  clock.mock.mockImplementation(() => 6000);
+  v.get('data-review-undo').onClick(); await ready(v);
+  assert.deepEqual(row.fields, { feel: 'hard' }); assert.equal(server.line, null);
+  const other = detailFixture(t, original, '별개의 내 기록');
+  const d = other.mount(); await ready(d);
+  d.get('data-loopa-my-line-delete').onClick(); d.get('data-loopa-my-line-delete-yes').onClick(); await ready(d);
+  assert.equal(other.server.line, null); assert.equal(other.row.fields.note, '별개의 내 기록');
+});
+
+test('F0.5.11 second failure persists through reopen, retry only the missing side, no duplicate put after lost reply', async t => {
+  const { mount, row, server, s, call } = detailFixture(t);
+  server.fail = 2;
+  const v = mount(); await ready(v);
+  v.get('data-review-edit').onClick(); typeReview(v, '다시 시도할 후기');
+  v.get('data-review-public').onChange({ currentTarget: { checked: true } });
+  v.get('data-review-save').onClick(); await ready(v);
+  v.get('data-review-retry').onClick(); await ready(v); v.unmount();
+  assert.equal(server.puts.length, 2); assert.equal(row.fields.note, '다시 시도할 후기');
+  const job = pendingReview(s.owner, target)!;
+  assert.equal(job.publish, true);
+  assert.equal(pendingReview('other', target), null);
+  const second = mount(); await ready(second);
+  assert.match(second.html(), /못 보냄/);
+  second.get('data-review-retry').onClick(); await ready(second);
+  assert.equal(server.recordWrites, 1); assert.equal(server.puts.length, 3);
+  assert.equal(pendingReview(s.owner, target), null);
+  assert.equal((await applyReview(s, call, target, job, true)).ok, true);
+  assert.equal(server.puts.length, 3);
+  assert.equal(server.line?.public, true);
+});
+
+test('F0.5.11 remote deletion succeeds first, rejected record command retries without a second deletion', async t => {
+  const { mount, row, server } = detailFixture(t, original);
+  const v = mount(); await ready(v);
+  server.reject = 1;
+  v.get('data-loopa-my-line-delete').onClick(); v.get('data-loopa-my-line-delete-yes').onClick(); await ready(v);
+  assert.equal(server.line, null); assert.equal(row.fields.note, original.body);
+  v.get('data-review-retry').onClick(); await ready(v);
+  assert.equal(server.deletes, 1); assert.deepEqual(row.fields, { feel: 'hard' });
+  assert.match(v.html(), /되돌리기/);
+});
+
+test('F0.5.11 a retry cannot republish after withdrawal, overwrite a newer day note, or bypass contact checks', async t => {
+  const { s, call, row, server } = detailFixture(t, original);
+  const job: Change = { action: 'save', text: '두 번째', before: '처음', publish: true, prior: previousReview(original) };
+  server.line = { ...original, public: false };
+  assert.equal((await applyReview(s, call, target, job, true)).message, REVIEW_STALE);
+  server.line = original;
+  row.fields.note = '다른 기기';
+  assert.equal((await applyReview(s, call, target, job, true)).message, REVIEW_STALE);
+  assert.match((await applyReview(s, call, target, { ...job, text: 'qa@example.org' }, true)).message!, /연락처/);
+  assert.deepEqual([server.puts.length, server.recordWrites], [0, 0]);
+});
+
+test('F0.5.7 repeat: key by occurrence day and series even when completed late, never send its id as a task', async t => {
+  const { s, call, server } = detailFixture(t);
+  const k = { target: 'repeat', id: 'rep-1', day: DAY } as const;
+  s.getOccurrences = () => [{ repeat_id: k.id, day: DAY, status: 'done', done_on: '2026-12-13' } as never];
+  const row: Row = { target_type: 'repeat', target_id: k.id, day: DAY, version: 'v1', seq: 1,
+    created_at: DAY, updated_at: DAY, deleted_at: null, device_id: 'device-1', at_ms: 1, fields: {} };
+  s.getRecordNotes = () => [row];
+  s.commitOps = async ([op]) => {
+    assert.ok(op.kind === 'note.put');
+    assert.deepEqual([op.id, op.day, op.target], ['rep-1', DAY, 'repeat']);
+    row.fields = op.values;
+  };
+  const v = interactive(() => FlowLineRow({ taskId: k.id, store: s, target: k, canPublish: true })!, call);
+  t.after(v.unmount); await ready(v);
+  v.get('data-review-edit').onClick(); typeReview(v, '토요일에 한 것');
+  v.get('data-review-save').onClick(); await ready(v);
+  assert.equal(row.fields.note, '토요일에 한 것'); assert.equal(server.puts.length, 0);
+  const raw = { ...original, task: null, repeat: k.id, day: DAY };
+  const selected = await readReview(async () => ({ ok: true, notes: [
+    { ...raw, day: '2026-12-13', id: 'later' }, { ...raw, repeat: 'rep-2', id: 'different' }, raw,
+  ] }), k);
+  assert.equal(selected?.id, raw.id);
+});

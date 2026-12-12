@@ -1,21 +1,26 @@
 'use client';
 /**
  * 따라 하기 고리 A (c), Fable P0-1·P0-2: my Flow line after the bar has gone.
- * - FlowLineRow: in 할 일 자세히, the line this task left on its Flow step, whether it shows there, and
- *   [공개 끄기]·[지우기] (POLICIES 4절, REQ (c) "언제든 끄기·지우기"). Nothing without a line or with the switches off.
+ * - FlowLineRow: one completion record, including its optional public review (REQ V6).
  * - FlowLineUndoGuard: any way a check goes back on this device (the list's circle, 자세히, 일괄 되돌리기, another device's
  *   change arriving here) takes that task's public line off the page, so a later check does not show it again.
  * Both live only under FlowNotesContext, which TuApp gives only while FLOW_NOTES_WRITE is on.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
-import { REVIEW_CONTACT_WARNING, hasReviewContact, reviewContacts, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
-import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
+import { recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
+import {
+  applyReview, draftContacts, keepReview, matchesReview, pendingReview, previousReview, readReview, reviewBlocked, reviewBody,
+  reviewRecord, REVIEW_LOAD_FAILED, REVIEW_PENDING, REVIEW_UNDO_MS, type ReviewChange, type ReviewLine, type ReviewTarget,
+} from '../../../../lib/flow/task-unit/flow/review-state';
+import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { REVIEW_CONTACT_WARNING, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
+import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, rememberFlowNote, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
 
 export const MY_LINE_COPY = {
-  head: '막힌 곳·바꾼 점',
+  head: '후기',
   shown: '다른 사람에게도 보여요 (이름 없이)',
   mine: '나만 보여요',
   /** QA mvp-first #12: deleted, kept only as a row; nothing left to show or delete. */
@@ -26,7 +31,7 @@ export const MY_LINE_COPY = {
   show: FLOW_NOTE_PUBLIC_LABEL,
   showFailed: '공개하지 못했어요. 끝낸 상태인지 보고 다시 눌러 주세요.',
   del: '지우기',
-  delAsk: '이 후기를 지울까요? 다른 사람에게 보이는 곳에서 사라져요. 내 기록의 글은 그대로예요.',
+  delAsk: '이 후기를 지울까요? 내 기록에서도, 다른 사람에게 보이는 곳에서도 사라져요. 공개만 내리려면 [공개 끄기]를 누르세요.',
   delYes: '지우기',
   delNo: '그대로 두기',
   failed: '바꾸지 못했어요. 잠시 뒤 다시 눌러 주세요.',
@@ -39,9 +44,9 @@ export async function showFlowLine(call: FlowNotesCall, line: PublishLine): Prom
 }
 /** true when shown; otherwise what to say: 첫 판 5 saved 나만 보여요 (not an invited maker, or the day's cap), or not sent. */
 export async function showFlowLineWhy(call: FlowNotesCall, line: PublishLine): Promise<true | string> {
-  if (!line.task || line.hidden || line.makerHidden || !line.body.trim() || line.body === FLOW_NOTE_CLEARED) return MY_LINE_COPY.showFailed;
-  if (hasReviewContact(line.body)) return REVIEW_CONTACT_WARNING;
-  const reply = await call({ kind: 'put', task: line.task, body: line.body, public: true }).catch(() => null);
+  if (!line.task || line.hidden || line.makerHidden || !reviewBody(line.body) || line.body === FLOW_NOTE_CLEARED) return MY_LINE_COPY.showFailed;
+  if (draftContacts(line.body)) return REVIEW_CONTACT_WARNING;
+  const reply = await call({ kind: 'put', task: line.task, body: reviewBody(line.body)!, public: true }).catch(() => null);
   if (reply?.reason === 'contact') return REVIEW_CONTACT_WARNING;
   myFlowLinesChanged(call);
   if (reply?.ok === true && reply.public === true) return true;
@@ -50,81 +55,188 @@ export async function showFlowLineWhy(call: FlowNotesCall, line: PublishLine): P
   return MY_LINE_COPY.showFailed;
 }
 
-export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = notesPublicOn() }: { taskId: string; readOnly?: boolean; initial?: MyFlowLine | null; canPublish?: boolean }) {
+type RowProps = {
+  taskId: string; readOnly?: boolean; initial?: MyFlowLine | null; canPublish?: boolean;
+  store?: TuStore; target?: ReviewTarget;
+};
+
+export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = notesPublicOn(), store, target }: RowProps) {
   const call = useFlowNotesCall();
-  const [line, setLine] = useState<MyFlowLine | null>(initial ?? null);
+  const [line, setLine] = useState<ReviewLine | null>(initial?.task === taskId ? initial : null);
+  const [loaded, setLoaded] = useState(initial !== undefined);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  // Removing a match previews the public copy only. A different saved row invalidates the preview.
-  const [preview, setPreview] = useState<{ line: MyFlowLine; body: string } | null>(null);
+  const [message, setMessage] = useState('');
+  const [reload, setReload] = useState(0);
+  const [pending, setPending] = useState(() => store && target ? pendingReview(store.owner, target) : null);
+  const [undo, setUndo] = useState<{ text: string; until: number } | null>(null);
+  const [edit, setEdit] = useState<ReviewChange | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const composing = useRef(false);
+  const day = target?.day, type = target?.target;
   useEffect(() => {
     if (!call || !taskId) return;
-    let live = true;
-    const load = () => void myFlowLines(call).then(list => { if (live) setLine(list.find(n => n.task === taskId) ?? null); });
-    load();
+    let revision = 0;
+    const load = async () => {
+      const request = ++revision;
+      const key = { target: type ?? 'task', id: taskId, day: day ?? '' } as const;
+      try {
+        const row = await readReview(call, key);
+        if (request !== revision) return;
+        setLine(row); setLoaded(true); setPreview(null);
+        if (store) setPending(pendingReview(store.owner, key));
+        setMessage(old => old === REVIEW_LOAD_FAILED ? '' : old);
+      } catch {
+        if (request === revision) { setLoaded(false); setMessage(REVIEW_LOAD_FAILED); }
+      }
+    };
+    void load();
     const off = onMyFlowLines(load);
-    return () => { live = false; off(); };
-  }, [call, taskId]);
-  if (!call || !line || line.task !== taskId) return null;
-  const canShow = canPublish && !readOnly && !line.public && !line.hidden && !line.makerHidden;
-  const previewing = canShow && preview?.line === line;
-  const body = previewing ? preview.body : line.body;
-  const contacts = canShow ? reviewContacts(body) : [];
-  async function act(kind: 'unpublish' | 'delete') {
-    if (!call || !line || busy) return;
-    setBusy(true); setFailed(null);
-    const ok = await changeFlowLine(call, kind, line.id);
-    setBusy(false); setAsking(false);
-    if (!ok) setFailed(MY_LINE_COPY.failed);
+    return () => { revision++; off(); };
+  }, [call, taskId, day, type, store, reload]);
+  useEffect(() => {
+    if (!undo) return;
+    const timeout = setTimeout(() => setUndo(null), Math.max(0, undo.until - Date.now()));
+    return () => clearTimeout(timeout);
+  }, [undo]);
+
+  if (!call || (!target && !line)) return null;
+  const record = store && target ? reviewRecord(store, target) : '';
+  const cleared = line?.body === FLOW_NOTE_CLEARED;
+  const existing = cleared ? null : line;
+  const text = pending?.action === 'save' ? pending.text : matchesReview(record, existing) && record ? record : existing?.body ?? record;
+  const differentRecord = !!record && !matchesReview(record, existing) && !pending;
+  const blocked = reviewBlocked(line);
+  const visible = !!existing?.public && !blocked;
+  // The current route accepts only task puts. An occurrence still has its own dated private record.
+  const canPut = type !== 'repeat';
+  const canShow = !differentRecord && canPublish && canPut && !readOnly && !visible && !blocked && !pending;
+  const body = edit?.text ?? preview ?? text;
+  const contacts = (edit ? edit.publish : canShow) ? draftContacts(body) : null;
+  const canSave = !!body.trim() && !contacts && (!edit?.publish || (canPublish && !blocked && !!reviewBody(body)));
+
+  function change(action: ReviewChange['action'], value: string, publish = false): ReviewChange {
+    return { action, text: value, before: record, publish, prior: previousReview(line) };
   }
-  async function show() {
-    if (!call || !line || busy || !canShow || contacts.length) return;
-    setBusy(true); setFailed(null);
-    const shown = await showFlowLineWhy(call, { ...line, body });
+  async function commit(job: ReviewChange) {
+    if (readOnly || !loaded || busy || !call || composing.current || (job.publish && (blocked || draftContacts(job.text)))) return;
+    setBusy(true); setMessage(''); setAsking(false);
+    if (!store || !target) {
+      const result = job.action === 'delete' && line ? await changeFlowLine(call, 'delete', line.id)
+        : await showFlowLineWhy(call, { task: taskId, body: job.text });
+      if (result !== true) setMessage(result || MY_LINE_COPY.failed);
+      setBusy(false);
+      return;
+    }
+    const result = await applyReview(store, call, target, job, canPublish && canPut);
+    if (result.ok || result.retry) {
+      const retry = result.ok ? null : job;
+      keepReview(store.owner, target, retry); setPending(retry);
+      setEdit(null); setPreview(null);
+      if (result.id && type === 'task') rememberFlowNote(store.owner, taskId, result.id);
+      if (result.ok && job.action === 'delete') {
+        if (type === 'task') rememberFlowNote(store.owner, taskId, null);
+        if (!job.before || job.before === job.text) setUndo({ text: job.text, until: Date.now() + REVIEW_UNDO_MS });
+      }
+    }
+    setMessage(result.message ?? '');
+    await myFlowLinesChanged(call);
     setBusy(false);
-    if (shown !== true) setFailed(shown);
   }
-  // QA mvp-first #12: a deleted 후기 whose row stays (the maker had hidden it) offers nothing more.
-  if (line.body === FLOW_NOTE_CLEARED) return (
-    <div className={s.myLine} data-loopa-my-line={line.id} data-cleared="">
-      <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b> · <span data-loopa-my-line-state="">{MY_LINE_COPY.cleared}</span></p>
-    </div>
-  );
-  // 첫 판 6: the maker hid it on their page; the writer's own record stays.
-  const state = line.hidden ? MY_LINE_COPY.hidden : line.makerHidden ? MAKER_HIDE_COPY.mine : line.public ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
+  async function withdraw() {
+    if (!call || !existing || readOnly || busy) return;
+    setBusy(true); setMessage('');
+    if (!await changeFlowLine(call, 'unpublish', existing.id)) setMessage(FLOW_LINE_COPY.offFailed);
+    else {
+      setLine({ ...existing, public: false });
+      if (store && target && pending?.publish) {
+        const privateJob = { ...pending, publish: false, prior: { ...previousReview(existing)!, public: false } };
+        keepReview(store.owner, target, privateJob); setPending(privateJob);
+      }
+    }
+    setBusy(false);
+  }
+  const state = !loaded ? '' : pending ? REVIEW_PENDING : cleared && !text ? MY_LINE_COPY.cleared : line?.hidden ? MY_LINE_COPY.hidden + (line.reason ? ' · ' + line.reason : '')
+    : line?.makerHidden ? MAKER_HIDE_COPY.mine : visible ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
+  const start = () => {
+    setMessage(''); setPreview(null); setUndo(null);
+    setEdit(change('save', text, visible));
+  };
   return (
-    <div className={s.myLine} data-loopa-my-line={line.id} data-public={line.public && !line.hidden ? '' : undefined}>
-      <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b> · <span data-loopa-my-line-state="">{state}</span></p>
-      <p className={s.myLineBody}>{previewing && '공개할 글 '}“{contacts.flatMap(({ start, end }, i) => [
-        body.slice(i ? contacts[i - 1].end : 0, start), <mark key={start}>{body.slice(start, end)}</mark>,
-      ])}{body.slice(contacts.at(-1)?.end ?? 0)}”</p>
-      {asking ? (
-        <div className={s.myLineAct} role="group" aria-label={MY_LINE_COPY.delAsk}>
-          <p className={s.text}>{MY_LINE_COPY.delAsk}</p>
-          <button type="button" className={s.link} data-loopa-my-line-delete-yes="" disabled={busy} onClick={() => void act('delete')}>{MY_LINE_COPY.delYes}</button>
+    <div className={s.myLine} data-loopa-my-line={line?.id ?? ''} data-public={visible ? '' : undefined}
+      data-cleared={cleared && !text ? '' : undefined} data-review-day={day} aria-busy={busy}>
+      <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b>{state && <> · <span data-loopa-my-line-state="">{state}</span></>}</p>
+      {differentRecord && <p className={s.myLineBody}>내 기록에는 다른 글이 있어요. “{record}”</p>}
+      {edit ? (
+        <input autoFocus type="text" aria-label="후기" data-review-input="" className={s.field} placeholder={FLOW_NOTE_PLACEHOLDER}
+          value={body} readOnly={busy} maxLength={recordLimit('note') * 2} enterKeyHint="done"
+          onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+          onChange={e => setEdit({ ...edit, text: e.currentTarget.value })}
+          onKeyDown={e => {
+            if (e.key === 'Enter') {
+              e.stopPropagation();
+              if (isImeComposing(e, composing.current)) return;
+              e.preventDefault();
+              if (!edit.publish && canSave) void commit(edit);
+            } else if (e.key === 'Escape' && !isImeComposing(e, composing.current)) {
+              e.stopPropagation(); e.preventDefault(); if (!busy) setEdit(null);
+            }
+          }} />
+      ) : body && <p className={s.myLineBody}>{preview !== null && '공개할 글 '}“{body}”</p>}
+      {!readOnly && loaded && <div className={s.myLineAct}>
+        {contacts && !asking && <>
+          <p className={s.text} role="status" data-loopa-my-line-pii="">{REVIEW_CONTACT_WARNING}{' '}
+            {contacts.hits.map(({ start, end }) => <mark key={start}>{contacts.text.slice(start, end)}</mark>)}</p>
+          <button type="button" className={s.link} data-loopa-my-line-strip="" disabled={busy} onClick={() => {
+            const next = stripReviewContacts(contacts.text, contacts.hits);
+            if (edit) setEdit({ ...edit, text: next }); else setPreview(next);
+          }}>그 부분 지우기</button>
+        </>}
+        {edit ? <>
+          {canShow && <label><input type="checkbox" role="switch" data-review-public="" checked={edit.publish} disabled={busy}
+            onChange={e => setEdit({ ...edit, publish: e.currentTarget.checked })} /> {MY_LINE_COPY.show}</label>}
+          {(canShow || edit.publish) && <p className={s.text}>{FLOW_NOTE_PUBLIC_WIDE}</p>}
+          {edit.publish && Array.from(body).length > FLOW_NOTE_MAX && <p className={s.text}>앞 80자만 보여요.</p>}
+          <button type="button" className={s.chip} data-review-save="" disabled={busy || !canSave}
+            onClick={() => { if (canSave) void commit(edit); }}>{edit.publish ? FLOW_NOTE_SAVE_PUBLIC : FLOW_NOTE_SAVE}</button>
+          <button type="button" className={s.link} disabled={busy} onClick={() => setEdit(null)}>취소</button>
+        </> : asking ? <>
+          <p className={s.text}>{differentRecord ? '이 후기를 지울까요? 내용이 다른 내 기록은 그대로 남아요.' : MY_LINE_COPY.delAsk}</p>
+          <button type="button" className={s.link} data-loopa-my-line-delete-yes="" disabled={busy}
+            onClick={() => void commit(change('delete', text))}>{MY_LINE_COPY.delYes}</button>
           <button type="button" className={s.link} disabled={busy} onClick={() => setAsking(false)}>{MY_LINE_COPY.delNo}</button>
-        </div>
-      ) : !readOnly && (
-        <div className={s.myLineAct}>
-          {contacts.length > 0 && <>
-            <p className={s.text} role="status" data-loopa-my-line-pii="">{REVIEW_CONTACT_WARNING}</p>
-            <button type="button" className={s.link} data-loopa-my-line-strip="" disabled={busy} onClick={() => {
-              setPreview({ line, body: stripReviewContacts(body, contacts) }); setFailed(null);
-            }}>그 부분 지우기</button>
+        </> : undo ? <>
+          <span role="status">후기를 지웠어요.</span>
+          <button type="button" className={s.link} data-review-undo="" disabled={busy} onClick={() => {
+            if (Date.now() < undo.until) void commit({ ...change('restore', undo.text), before: '' });
+            setUndo(null);
+          }}>되돌리기</button>
+        </> : <>
+          {pending && <>
+            <p className={s.text}>{pending.action === 'delete' ? '삭제를 마치지 못했어요.' : pending.publish && !visible
+              ? '아직 다른 사람에게 안 보여요.' : '저장을 마치지 못했어요.'}</p>
+            <button type="button" className={s.link} data-review-retry="" disabled={busy || (pending.publish && (blocked || !canPublish || !!draftContacts(pending.text)))}
+              onClick={() => void commit(pending)}>다시 시도</button>
+            {store && target && <button type="button" className={s.link} disabled={busy} onClick={() => {
+              keepReview(store.owner, target, null); setPending(null); setMessage(''); setReload(n => n + 1);
+            }}>재시도 취소</button>}
           </>}
-          {previewing && <button type="button" className={s.link} disabled={busy} onClick={() => setPreview(null)}>취소</button>}
-          {canShow && (
-            <button type="button" className={s.link} data-loopa-my-line-show="" disabled={busy || !!contacts.length || !body.trim()} onClick={() => void show()}>{MY_LINE_COPY.show}</button>
-          )}
-          {line.public && !line.hidden && (
-            <button type="button" className={s.link} data-loopa-my-line-off="" disabled={busy} onClick={() => void act('unpublish')}>{MY_LINE_COPY.off}</button>
-          )}
-          <button type="button" className={s.link} data-loopa-my-line-delete="" disabled={busy} onClick={() => setAsking(true)}>{MY_LINE_COPY.del}</button>
-        </div>
-      )}
-      {canShow && !asking && <p className={s.text}>{FLOW_NOTE_PUBLIC_WIDE}</p>}
-      {failed && <p className={s.status} role="alert">{failed}</p>}
+          {store && !pending && !differentRecord && (!existing || canPut) &&
+            <button type="button" className={s.link} data-review-edit="" disabled={busy} onClick={start}>{text ? '고치기' : '후기 남기기'}</button>}
+          {preview !== null && <button type="button" className={s.link} disabled={busy} onClick={() => setPreview(null)}>취소</button>}
+          {canShow && text && <>
+            <button type="button" className={s.link} data-loopa-my-line-show="" disabled={busy || !!contacts || !reviewBody(body)}
+              onClick={() => void commit(change('save', body, true))}>{MY_LINE_COPY.show}</button>
+            <p className={s.text}>{FLOW_NOTE_PUBLIC_WIDE}</p>
+          </>}
+          {existing?.public && !existing.hidden &&
+            <button type="button" className={s.link} data-loopa-my-line-off="" disabled={busy} onClick={() => void withdraw()}>{MY_LINE_COPY.off}</button>}
+          {text && pending?.action !== 'delete' &&
+            <button type="button" className={s.link} data-loopa-my-line-delete="" disabled={busy} onClick={() => setAsking(true)}>{MY_LINE_COPY.del}</button>}
+        </>}
+      </div>}
+      {message && <p className={s.status} role="alert">{message}</p>}
+      {!loaded && message && !readOnly && <button type="button" className={s.link} onClick={() => setReload(n => n + 1)}>다시 시도</button>}
     </div>
   );
 }
@@ -152,15 +264,19 @@ export function FlowLineUndoGuard({ store }: { store: Pick<TuStore, 'getTask' | 
   useEffect(() => {
     if (!call) return;
     let live = true;
+    let ids = new Map<string, string>();
     const sweep = () => {
       for (const id of undoneWithPublicLine(store, publicTasks.current, seenDone.current)) {
         publicTasks.current.delete(id);
-        void unpublishAfterUndo(call, store.owner, id);
+        const current = ids.get(id);
+        if (current) void changeFlowLine(call, 'unpublish', current);
       }
     };
     const load = () => void myFlowLines(call).then(list => {
       if (!live) return;
-      publicTasks.current = new Set(list.filter(n => n.public && n.task).map(n => n.task!));
+      // A different device may have deleted and recreated this task's review with a new id.
+      ids = new Map(list.flatMap(n => n.public && n.task ? [[n.task, n.id] as const] : []));
+      publicTasks.current = new Set(ids.keys());
       sweep();
     });
     load();
