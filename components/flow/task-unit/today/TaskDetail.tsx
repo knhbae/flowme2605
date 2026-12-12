@@ -89,6 +89,11 @@ import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } fr
 import { GoalEditor } from './record/RecordParts';
 import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/RecordSlots';
 import { FlowLineRow } from '../loopa/MyFlowLine';
+import { useFlowNotesCall } from '../loopa/notes-client';
+import { useFlows } from '../flows/FlowContext';
+import { FLOW_NOTES_WRITE, flowStepOf } from '../../../../lib/flow/task-unit/flow/loopa';
+import type { ReviewTarget } from '../../../../lib/flow/task-unit/flow/review-state';
+import { noteAt, noteFields, recordNoteLine, PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
 import { gatherRecords, windowTarget } from './record/record-window';
 import v4 from './TuTodayV4.module.css';
 import dd from './TaskDetail.module.css';
@@ -345,6 +350,8 @@ export function TaskDetail(props: TaskDetailProps) {
   }, [taskId]);
 
   const actions = useOptionalTaskActions();
+  const notesCall = useFlowNotesCall();
+  const imports = useFlows()?.imports;
   const subscribeRow = useCallback(
     (notify: () => void) => (!isRepeat && taskId && store.subscribeTask ? store.subscribeTask(taskId, notify) : store.subscribe(notify)),
     [store, isRepeat, taskId],
@@ -1488,9 +1495,22 @@ export function TaskDetail(props: TaskDetailProps) {
   const repeatWhenSummary = `${dayLabel(start)}${repeatUnit(rule) === 'day' && time ? ' ' + time : ''}`;
   const repeatRuleSummary = `${ruleLabel(rule)} · ${ends.kind === 'none' ? '끝 없음' : endSummary(ends)}`;
   const scopeBadge = isRepeat ? <span className={v4.dscope} data-v4-occ-scope="">이번 회차</span> : null;
-  const timeline = isRepeat
+  // V6: use the completed task's date, or the actual owner and scheduled day of this occurrence.
+  const reviewRow = taskRow ?? occOwner;
+  const reviewDay = isRepeat ? occurrence?.day : taskRow?.done_on;
+  const review: ReviewTarget | null = FLOW_NOTES_WRITE && notesCall && checkDone && reviewDay && reviewRow &&
+    flowStepOf(imports, reviewRow) ? { target: isRepeat ? 'repeat' : 'task', id: reviewRow.id, day: reviewDay } : null;
+  const reviewFields = review ? noteFields(noteAt(recordNotes, review.target, review.id, review.day),
+    isRepeat ? occurrence?.ext : dayRecords.find(r => r.day === review.day && !r.deleted_at)?.ext) : null;
+  const progress = isRepeat
     ? buildRepeatProgressTimeline(series!, repeats, occurrences, today, recordNotes)
     : buildTaskProgressTimeline(taskRow!, dayRecords, today, recordNotes);
+  // Only the matching text moves to the editor. Progress, feel and other days stay in the timeline.
+  const timeline = review && reviewFields?.note ? progress.flatMap(entry => {
+    if (entry.day !== review.day || (entry.note !== reviewFields.note && entry.note !== recordNoteLine(reviewFields))) return [entry];
+    const note = recordNoteLine({ ...reviewFields, note: '' });
+    return entry.valueLabel || note ? [{ ...entry, note }] : [];
+  }) : progress;
   const timelineKey = isRepeat ? `repeat:${series!.id}` : `task:${taskId}`;
   const timelineLimit = pane ? DETAIL_TIMELINE_PC_LIMIT : DETAIL_TIMELINE_PHONE_LIMIT;
   const timelineExpanded = expandedTimelineKey === timelineKey;
@@ -1822,7 +1842,7 @@ export function TaskDetail(props: TaskDetailProps) {
   );
   // 다음 묶음 C⑤: a 하위 할 일 has no record window; its latest line shows here and 기록하기 opens the task above's window.
   const subLine = isSub && !isRepeat ? gatherRecords(store, windowTarget(store, taskId)?.rootId ?? taskId, today).find(l => l.id === taskId) : undefined;
-  const recordSection = (isSub || showRecordRow || kindBoxOpen || timeline.length > 0) && (
+  const recordSection = (review || isSub || showRecordRow || kindBoxOpen || timeline.length > 0) && (
     <>
       {head(isSub ? '이 단계 기록' : '기록', 'record')}
       <div className={v4.dsec} data-v4-dsec="record">
@@ -1877,6 +1897,9 @@ export function TaskDetail(props: TaskDetailProps) {
           </div>
         )}
 
+        {review && <FlowLineRow key={JSON.stringify([store.owner, review.target, review.id, review.day])}
+          taskId={review.id} store={store} target={review}
+          readOnly={store.readOnly || store.durable === false || !(props.progressNotesWrite ?? PROGRESS_NOTES_WRITE)} />}
         {!isSub && timeline.length > 0 && (
           <div className={v4.ptlWrap} data-v4-progress-timeline="">
             <div className={v4.ptlHead}>
@@ -2026,8 +2049,6 @@ export function TaskDetail(props: TaskDetailProps) {
 
       {/* 2. 기록 (하는 중: 기록 카드가 맨 위; 하위 할 일은 '이 단계 기록'을 언제 아래에) */}
       {!isSub && recordSection}
-      {/* 따라 하기 고리 A (c), Fable P0-1: this task's Flow line, [공개 끄기]·[지우기]. Nothing while the switches are off. */}
-      {!isSub && !isRepeat && taskId && <FlowLineRow taskId={taskId} readOnly={store.readOnly} />}
 
       {/* 3. 언제: 날짜·시간 (반복: 반복 규칙과 끝), 마감, 걸리는 시간 */}
       {head('언제', 'when')}

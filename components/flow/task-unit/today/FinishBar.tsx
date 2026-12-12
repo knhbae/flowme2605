@@ -11,11 +11,11 @@ import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-inpu
 import {
   decideFinishPrompt, FINISH_BAR_MS, FINISH_CHOSEN_MS, FINISH_FEEL_WRITE, FINISH_FEELS, FINISH_NOTE_PLACEHOLDER, finishArrowIndex,
   FINISH_SAVE_FAILED, finishCurrentFields, finishEnterSaves, finishFeelLabel, finishNoteFields, finishNoteOp, finishPlacement, finishStorage, finishTypedNoteOp,
-  finishUndoNoteOp, runFinishUndo,
+  finishUndoNoteOp, runFinishUndo, waitForFinishNoteOutcome,
   readFinishAsk, readFinishMemory, writeFinishAsk, type FinishClock, type FinishFeel, type FinishMemory, type FinishStorage,
 } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import { PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
+import { cleanRecordText, PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { NoteOp } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -35,11 +35,12 @@ import {
   FLOW_NOTE_MAX, FLOW_NOTE_PEN, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_FOLLOW_COUNT, FLOW_LINE_COPY, FLOW_NOTES_WRITE, WHAT_IS_PUBLIC_TITLE, flowBarSub, flowStepOf,
   notesPublicOn, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
-import { REVIEW_CONTACT_WARNING, reviewContacts, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
+import { draftContacts, keepReview, pendingReview, previousReview, readReview, reviewBlocked, reviewDone, type ReviewChange } from '../../../../lib/flow/task-unit/flow/review-state';
+import { REVIEW_CONTACT_WARNING, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
 import { flowLineText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { followDeviceStore, pendingFollowCount, settleFollowCount } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { useFlows } from '../flows/FlowContext';
-import { changeFlowLine, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
+import { changeFlowLine, myFlowLines, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
 
 export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast;
@@ -85,17 +86,6 @@ export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, 
 
 type Mode = 'chips' | 'write';
 
-// Check the whole draft and the actual public copy. Filtering invisible characters or
-// cutting at 80 can expose a match that was not present in the original text.
-function draftContacts(text: string) {
-  const hits = reviewContacts(text);
-  if (hits.length) return { text, hits };
-  const body = flowLineText(text, FLOW_NOTE_MAX)?.body;
-  if (!body || body === text) return null;
-  const projected = reviewContacts(body);
-  return projected.length ? { text: flowLineText(text, text.length)!.body, hits: projected } : null;
-}
-
 export const FINISH_CHECK_FAILED = '끝낸 표시를 저장하지 못했어요';
 /** The server kept another device's line (kept-other): the held card in 저장 상태 shows both texts; no blind retry. */
 export const FINISH_NOTE_CONFLICT = '다른 기기에서 먼저 쓴 한 줄이 있어요.';
@@ -104,68 +94,7 @@ const focusVisible = (el: EventTarget) => { try { return el instanceof Element &
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
 export type FinishNotePutOp = Extract<NoteOp, { kind: 'note.put' }>;
-export type FinishNoteWaitOutcome = 'confirmed' | 'rejected' | 'conflict' | 'waiting';
-
-/** Waits for a committed completion-note op to be confirmed (200), conflicted (kept-other), rejected (400 -> held), or paused/offline ('waiting'). */
-export function waitForFinishNoteOutcome(
-  store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'getHeld'> & Partial<Pick<TuStore, 'subscribe' | 'getCommandReceipt'>>,
-  opId: string,
-  taskId: string,
-  timeoutMs = 15_000,
-  cmdId?: string | null,
-): Promise<FinishNoteWaitOutcome> {
-  const evaluate = (): FinishNoteWaitOutcome | null => {
-    if (cmdId && typeof store.getCommandReceipt === 'function') {
-      const receipt = store.getCommandReceipt(cmdId);
-      if (receipt === 'applied' || receipt === 'noop') return 'confirmed';
-      if (receipt === 'kept-other') return 'conflict';
-      if (receipt === 'rejected') return 'rejected';
-      if (receipt === 'unknown') return 'waiting';
-    }
-    if (store.isRejected?.([opId])) return 'rejected';
-    const held = store.getHeld?.() ?? [];
-    if (held.some(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === opId))) return 'rejected';
-    if (typeof store.sendState !== 'function') return 'confirmed';
-    const st = store.sendState([taskId]);
-    if (st === 'waiting' || st === 'unknown') return 'waiting';
-    if (typeof store.localOpState === 'function') {
-      if (store.localOpState(opId) === null) return 'confirmed';
-      if (st === 'sent') return 'confirmed';
-      return null;
-    }
-    return st === 'sent' ? 'confirmed' : null;
-  };
-
-  const immediate = evaluate();
-  if (immediate) return Promise.resolve(immediate);
-
-  return new Promise<FinishNoteWaitOutcome>(resolve => {
-    let done = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let poll: ReturnType<typeof setInterval> | undefined;
-    let unsubStatus: (() => void) | undefined;
-    let unsubStore: (() => void) | undefined;
-    const finishWait = (outcome: FinishNoteWaitOutcome) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      clearInterval(poll);
-      unsubStatus?.();
-      unsubStore?.();
-      resolve(outcome);
-    };
-    const check = () => {
-      const next = evaluate();
-      if (next) finishWait(next);
-    };
-    if (typeof store.subscribeStatus === 'function') unsubStatus = store.subscribeStatus(check);
-    if (typeof store.subscribe === 'function') unsubStore = store.subscribe(check);
-    check();
-    if (done) return;
-    poll = setInterval(check, 50);
-    timer = setTimeout(() => finishWait('waiting'), timeoutMs);
-  });
-}
+export { waitForFinishNoteOutcome, type FinishNoteWaitOutcome } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 
 export type FinishNoteSubmitResult =
   | { status: 'noop' }
@@ -279,9 +208,19 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   const { taskId, day } = target;
   // 따라 하기 고리 A (c): a task from a received Flow's step. Null (the bar as before) unless FLOW_NOTES_WRITE gave the call.
   const notesCall = useFlowNotesCall();
+  const reviewKey = { target: 'task', id: taskId, day } as const;
+  const [hidden, setHidden] = useState(false);
   const flowImports = useFlows()?.imports;
   const [origin] = useState<FlowStepOrigin | null>(() => (notesCall && loopa.write ? flowStepOf(flowImports, store.getTask(taskId)) : null));
-  const pubOn = !!origin && loopa.write && loopa.public;
+  const pubOn = !!origin && loopa.write && loopa.public && !hidden;
+  useEffect(() => {
+    if (!origin || !notesCall || !loopa.public) return;
+    let live = true;
+    void myFlowLines(notesCall).then(rows => {
+      if (live) setHidden(reviewBlocked(rows.find(n => n.task === taskId)));
+    });
+    return () => { live = false; };
+  }, [origin, notesCall, loopa.public, taskId, day]);
   const [pub, setPub] = useState(false);
   const [whatOpen, setWhatOpen] = useState(false);
   const [mode, setMode] = useState<Mode>(initialMode);
@@ -389,6 +328,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     draft.current = text;
     setDraftText(text);
     busy.current = true; setSaving(true); setError('');
+    const before = fields().note ?? '';
     const result = await submitFinishNote(store, {
       taskId,
       day,
@@ -400,10 +340,18 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       force: failed.current,
     });
     busy.current = false;
+    if (origin && notesCall && (result.status === 'rejected' || result.status === 'waiting')) {
+      keepReview(store.owner, reviewKey, { action: 'save', text, before, publish: makePublic });
+      if (result.status === 'waiting') {
+        finish('closed');
+        notice({ text: '기록 전송을 기다리고 있어요. 자세히에서 다시 시도해 주세요.' });
+        return;
+      }
+    }
     if (ended.current) {
       // A different task can replace this bar before a private close finishes saving.
-      if (!makePublic && origin && notesCall && result.status !== 'rejected' && result.status !== 'conflict')
-        void sendFlowLine(notesCall, text, false, false, wantsPublic);
+      if (origin && notesCall && result.status !== 'rejected' && result.status !== 'conflict')
+        void sendFlowLine(notesCall, text, makePublic, false, wantsPublic && !makePublic);
       return;
     }
     setSaving(false);
@@ -430,17 +378,39 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
   }
   async function sendFlowLine(call: FlowNotesCall, text: string, makePublic: boolean, again = false, keptPrivate = false) {
     // Fable P1-2: refused characters out and cut to 80 rather than nothing sent; the writer is told when it was cut.
+    text = cleanRecordText('note', text);
     const line = flowLineText(text, FLOW_NOTE_MAX);
     if (!line) { if (makePublic) notice({ text: FLOW_LINE_COPY.unsendable }); return; }
     if (makePublic && draftContacts(text)) { notice({ text: REVIEW_CONTACT_WARNING }); return; }
-    const reply = await call({ kind: 'put', task: taskId, body: line.body, public: makePublic }).catch(() => null);
+    const job: ReviewChange = { action: 'save', text, before: text, publish: makePublic };
+    const prior = await readReview(call, reviewKey).catch(() => undefined);
+    if (prior !== undefined) job.prior = previousReview(prior);
+    if (again) {
+      const failed = pendingReview(store.owner, reviewKey);
+      if (!failed || failed.text !== text || failed.publish !== makePublic ||
+          (store.getSavedNote && store.getSavedNote('task', taskId, day).text !== text) ||
+          (failed.prior !== undefined && prior !== undefined && JSON.stringify(failed.prior) !== JSON.stringify(job.prior))) {
+        notice({ text: '후기 상태가 바뀌었어요. 자세히에서 확인해 주세요.' });
+        return;
+      }
+      if (prior === undefined) job.prior = failed.prior;
+    }
+    if (makePublic && reviewBlocked(prior)) {
+      setHidden(true);
+      makePublic = false;
+      job.publish = false;
+    }
+    const reply = prior !== undefined && reviewDone(store, reviewKey)
+      ? await call({ kind: 'put', task: taskId, body: line.body, public: makePublic }).catch(() => null) : null;
     if (reply?.reason === 'contact') { notice({ text: REVIEW_CONTACT_WARNING }); return; }
     if (reply?.ok === true && typeof reply.id === 'string') {
       const id = reply.id;
+      keepReview(store.owner, reviewKey, null);
       rememberFlowNote(store.owner, taskId, id);
       const fresh = myFlowLinesChanged(call);
       // Fable P1-3: a line the operator hid stays hidden when written again; say so instead of '보여요'.
       if (reply.hidden === true) notice({ text: FLOW_LINE_COPY.hidden });
+      else if (prior?.makerHidden) notice({ text: FLOW_LINE_COPY.makerHidden });
       else if (keptPrivate) notice({ text: FLOW_LINE_COPY.keptPrivate });
       // 첫 판 5: [공개로 저장] on a Flow whose maker is not invited, or past the day's cap: saved 나만 보여요, said in one line.
       else if (makePublic && reply.public !== true && reply.closed === true) notice({ text: FLOW_LINE_COPY.closed });
@@ -454,6 +424,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     }
     // Fable P1-3: not sent (offline, slow, too many, the check not on the server yet): one [다시 보내기], and the line
     // stays in 내 기록. A private line that did not go says so too, since 자세히 would not show it.
+    keepReview(store.owner, reviewKey, job);
     if (again) { notice({ text: FLOW_LINE_COPY.failedAgain }); return; }
     notice({ text: makePublic ? FLOW_LINE_COPY.failedPublic : FLOW_LINE_COPY.failedPrivate,
       action: { label: '다시 보내기', run: () => { void sendFlowLine(call, text, makePublic, true, keptPrivate); } } });
@@ -523,9 +494,13 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       if (!ended.current && !busy.current && !failed.current && live.current.mode === 'write' && draft.current?.trim()) {
         const text = draft.current;
         const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt: legacyExt() });
-        if (op?.kind === 'note.put') void commit(op).then(saved => {
-          if (saved && origin && notesCall) void sendFlowLine(notesCall, text, false, false, live.current.publish);
-        });
+        if (op?.kind === 'note.put' && origin && notesCall) {
+          const before = fields().note ?? '';
+          void submitFinishNote(store, { taskId, day, text, feelWrite, legacyExt: legacyExt() }).then(result => {
+            if (result.status === 'confirmed' || result.status === 'noop') void sendFlowLine(notesCall, text, false, false, live.current.publish);
+            else if (result.status !== 'conflict') keepReview(store.owner, reviewKey, { action: 'save', text, before, publish: false });
+          });
+        } else if (op?.kind === 'note.put') void commit(op);
       }
       ended.current = true; stopTimer();
     };

@@ -4,7 +4,8 @@
 import { newOpId } from '../model/ids';
 import { cleanRecordText, noteAt, noteFields, PROGRESS_NOTES_WRITE, RECORD_KEYS, sameRecordValues, type TuRecordValues } from '../model/record-extra';
 import type { TuOp } from '../model/ops';
-import type { RecordNote } from '../model/stage3';
+import type { TuStore } from '../model/store-port';
+import type { NoteTarget, RecordNote } from '../model/stage3';
 import { isImeComposing, type ImeEventLike } from './line-input';
 
 /**
@@ -115,7 +116,7 @@ export function finishNoteFields(current: TuRecordValues, patch: FinishNotePatch
   }
   return next;
 }
-export type FinishNoteOptions = { feelWrite?: boolean; writeNotes?: boolean; legacyExt?: unknown; at?: number;
+export type FinishNoteOptions = { target?: NoteTarget; feelWrite?: boolean; writeNotes?: boolean; legacyExt?: unknown; at?: number;
   /** After a failed save in this bar the shown value is not trusted to be stored: write the fields even when they look the same
    * (the server answers 'noop' if they really are). */
   force?: boolean };
@@ -124,16 +125,17 @@ export function finishCurrentFields(rows: readonly RecordNote[], taskId: string,
   return noteFields(noteAt(rows, 'task', taskId, day), legacyExt);
 }
 /**
- * The existing note command (note.put / note.delete on tu_record_notes_v1, target task, that day) for one bar action, or null
+ * The existing note command (note.put / note.delete on tu_record_notes_v1, task or repeat occurrence) for one bar action, or null
  * when nothing changes or notes are off. It carries every field the row keeps, so a note leaves the feel and the other way round.
  */
 export function finishNoteOp(rows: readonly RecordNote[], taskId: string, day: string, patch: FinishNotePatch, options: FinishNoteOptions = {}): TuOp | null {
   if (!(options.writeNotes ?? PROGRESS_NOTES_WRITE)) return null;
-  const row = noteAt(rows, 'task', taskId, day);
+  const target = options.target ?? 'task';
+  const row = noteAt(rows, target, taskId, day);
   const current = noteFields(row, options.legacyExt);
   const next = finishNoteFields(current, patch, options.feelWrite ?? FINISH_FEEL_WRITE);
   if (sameRecordValues(current, next) && !(options.force && Object.keys(next).length)) return null;
-  const head = { id: taskId, opId: newOpId(), at: options.at ?? Date.now(), target: 'task' as const, day, expected: row?.version ?? null };
+  const head = { id: taskId, opId: newOpId(), at: options.at ?? Date.now(), target, day, expected: row?.version ?? null };
   return Object.keys(next).length ? { ...head, kind: 'note.put', values: next } : { ...head, kind: 'note.delete' };
 }
 /** 되돌리기, or the check undone while the bar is open: the feel this bar chose goes, the note stays (FINISH-NOTE-v2 §3, §6-3). */
@@ -195,4 +197,67 @@ export function finishEnterSaves(event: ImeEventLike & { key?: string }, composi
 export function finishArrowIndex(index: number, count: number, key: string): number | null {
   if (count <= 0 || (key !== 'ArrowRight' && key !== 'ArrowLeft')) return null;
   return (index + (key === 'ArrowRight' ? 1 : -1) + count) % count;
+}
+
+export type FinishNoteWaitOutcome = 'confirmed' | 'rejected' | 'conflict' | 'waiting';
+
+/** Waits for a committed completion-note op to be confirmed (200), conflicted (kept-other), rejected (400 -> held), or paused/offline ('waiting'). */
+export function waitForFinishNoteOutcome(
+  store: Pick<TuStore, 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'getHeld'> & Partial<Pick<TuStore, 'subscribe' | 'getCommandReceipt'>>,
+  opId: string,
+  taskId: string,
+  timeoutMs = 15_000,
+  cmdId?: string | null,
+): Promise<FinishNoteWaitOutcome> {
+  const evaluate = (): FinishNoteWaitOutcome | null => {
+    if (cmdId && typeof store.getCommandReceipt === 'function') {
+      const receipt = store.getCommandReceipt(cmdId);
+      if (receipt === 'applied' || receipt === 'noop') return 'confirmed';
+      if (receipt === 'kept-other') return 'conflict';
+      if (receipt === 'rejected') return 'rejected';
+      if (receipt === 'unknown') return 'waiting';
+    }
+    if (store.isRejected?.([opId])) return 'rejected';
+    const held = store.getHeld?.() ?? [];
+    if (held.some(cmd => !cmd.previousEpoch && cmd.ops.some(op => op.opId === opId))) return 'rejected';
+    if (typeof store.sendState !== 'function') return 'confirmed';
+    const st = store.sendState([taskId]);
+    if (st === 'waiting' || st === 'unknown') return 'waiting';
+    if (typeof store.localOpState === 'function') {
+      if (store.localOpState(opId) === null) return 'confirmed';
+      if (st === 'sent') return 'confirmed';
+      return null;
+    }
+    return st === 'sent' ? 'confirmed' : null;
+  };
+
+  const immediate = evaluate();
+  if (immediate) return Promise.resolve(immediate);
+
+  return new Promise<FinishNoteWaitOutcome>(resolve => {
+    let done = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let poll: ReturnType<typeof setInterval> | undefined;
+    let unsubStatus: (() => void) | undefined;
+    let unsubStore: (() => void) | undefined;
+    const finishWait = (outcome: FinishNoteWaitOutcome) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      unsubStatus?.();
+      unsubStore?.();
+      resolve(outcome);
+    };
+    const check = () => {
+      const next = evaluate();
+      if (next) finishWait(next);
+    };
+    if (typeof store.subscribeStatus === 'function') unsubStatus = store.subscribeStatus(check);
+    if (typeof store.subscribe === 'function') unsubStore = store.subscribe(check);
+    check();
+    if (done) return;
+    poll = setInterval(check, 50);
+    timer = setTimeout(() => finishWait('waiting'), timeoutMs);
+  });
 }
