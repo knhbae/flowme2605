@@ -7,7 +7,7 @@
  * - Only `result.draft` and `result.planText` may ever leave this sheet.
  * - `result.rows`, `result.anchors[].date`, and `row.values[].text` are LOCAL display only.
  */
-import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
   folderToFlowV14,
   gapWords,
@@ -39,7 +39,7 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
-import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, legacyTitleDraft, linkPending, placeNumbered, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, placeNumbered, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import s from './FlowSend.module.css';
 import {
   CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
@@ -314,7 +314,7 @@ type SendLink = {
   create: () => void; withdraw: () => void;
   /** 첫 판 2 (links.update set, LINK_SAME_ADDRESS): what the folder changed since the link's 판, and sending it. */
   pending: LinkPending | null; canUpdate: boolean; update: () => void;
-  legacy: boolean; editTitle: (id: string, text: string) => void; titles: Record<string, string>;
+  legacy: boolean;
   canSendUpdate: boolean;
 };
 
@@ -324,40 +324,177 @@ export function resendDraft(published: FlowDraftV14, draft: FlowDraftV14): FlowD
   return { ...draft, authorLabel, source, summary, ...(page !== undefined && { page }) };
 }
 
-/** The send sheet can close while the folder stays open. Watch only this visit and re-read the folder on departure. */
-const folderVisits = new WeakMap<Element, MutationObserver>();
-function watchFolderExit(input: FolderToFlowInput, options: FolderToFlowOptions, store: NewFolderStore,
-  link: FlowLink | null, openFolder?: (id: string) => void) {
-  const id = input.folder.id;
-  const folder = document.querySelector(`[data-v14-folder-detail="${CSS.escape(id)}"]`);
-  if (!folder) return;
-  folderVisits.get(folder)?.disconnect();
-  folderVisits.delete(folder);
-  const published = link?.published;
-  if (!published || link.ask || store.readOnly || placeNumbered(published.steps)) return;
-  const observer = new MutationObserver(() => {
-    if (folder.isConnected && folder.getAttribute('data-v14-folder-detail') === id) return;
-    observer.disconnect();
-    folderVisits.delete(folder);
-    const current = store.getFolders().find(f => f.id === id && !f.deleted_at);
-    if (!current) return;
-    const { draft } = folderToFlowV14({ ...input, folder: current, tasks: store.getTasks(),
-      repeats: store.getRepeats(), series: store.getAnchorSeries?.() ?? input.series }, { ...options, lineIds: { was: published.steps } });
-    const pending = linkPending(published, resendDraft(published, draft));
-    if (pending) snack({
-      text: LINK_UPDATE_COPY.pending(pending.changed),
-      sub: pending.stepsChanged || pending.nonTextChanged ? '변경한 내용을 보내려면 새 링크가 필요해요.' : '폴더의 보내기 메뉴에서 고친 곳을 확인하세요.',
-      ...(openFolder && { action: { label: '폴더 열기', run: () => openFolder(id) } }),
+/** Public entry for the sent list. A cancellation never calls update or clears the comparison. */
+export function confirmLinkUpdate(changed: number): boolean {
+  return LINK_SAME_ADDRESS && Number.isSafeInteger(changed) && changed > 0
+    && typeof window !== 'undefined' && window.confirm(LINK_UPDATE_COPY.confirm(changed));
+}
+
+type UpdateLink = NonNullable<FlowLinks['update']>;
+type Published = NonNullable<FlowLink['published']>;
+const sendFailed = '보내지 못했어요. 기존 링크는 그대로예요. 다시 시도해 주세요.';
+
+/** Shared by the sheet, folder, maker page and saved drafts. null means cancelled. */
+export async function sendLinkUpdate(published: Published, draft: FlowDraftV14, update: UpdateLink,
+  toast: (message: string) => void = text => snack({ text })) {
+  const pending = linkPending(published, draft);
+  if (!pending || pending.stepsChanged || pending.nonTextChanged || !confirmLinkUpdate(pending.changed)) return null;
+  try {
+    const reply = await update(published.flowId, draft);
+    if (!reply.ok) return reply;
+    const sent = reply.link.published;
+    if (reply.link.flowId !== published.flowId || !sent || sent.flowId !== published.flowId
+      || sent.versionId === published.versionId || linkPending(sent, draft)) {
+      return { ok: false as const, message: '보낸 결과를 확인하지 못했어요. 링크를 다시 열어 확인해 주세요.' };
+    }
+    toast(LINK_UPDATE_COPY.toast);
+    return reply;
+  } catch {
+    return { ok: false as const, message: sendFailed };
+  }
+}
+
+// Remember only exclusions and placement choices, never the plan, private values or permission to include memos.
+type Selections = FolderToFlowOptions | TaskToFlowOptions;
+function selectionKey(id: string) { return 'flowme:send-options:v1:' + id; }
+function rememberSelection(link: FlowLink, options: Selections) {
+  if (!LINK_SAME_ADDRESS || !link.published || link.ask) return;
+  const { basis, rowsOff } = options;
+  const { sectionsOff, valuesOff, linkFixed } = options as FolderToFlowOptions;
+  try { localStorage.setItem(selectionKey(link.flowId), JSON.stringify({ basis, rowsOff, sectionsOff, valuesOff, linkFixed })); }
+  catch { /* Without storage, unmatched steps still block a send. */ }
+}
+function selection(id?: string): FolderToFlowOptions {
+  if (!LINK_SAME_ADDRESS || !id) return {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(selectionKey(id)) ?? '{}');
+    const result: FolderToFlowOptions = {};
+    for (const k of ['rowsOff', 'sectionsOff', 'valuesOff', 'linkFixed'] as const) {
+      if (Array.isArray(saved[k]) && saved[k].every((v: unknown) => typeof v === 'string')) result[k] = saved[k];
+    }
+    if (['first', 'last', 'none', 'due', 'start'].includes(saved.basis)) result.basis = saved.basis;
+    return result;
+  } catch { return {}; }
+}
+
+function sourceOrigin(folderId: string, deviceId?: string) {
+  if (!deviceId || typeof window === 'undefined') return null;
+  try { return planSendOrigin(planSourceBox(window.localStorage, deviceId).get(folderId)); }
+  catch { return null; }
+}
+
+export function currentLinkDraft(published: Published, props: Pick<FlowSendSheetProps,
+  'folder' | 'tasks' | 'imports' | 'sections' | 'series' | 'repeats' | 'taskId'>, deviceId?: string) {
+  const { folder, tasks, imports, taskId } = props;
+  const options = selection(published.flowId);
+  const lineIds = { was: published.steps };
+  const task = taskId && tasks.find(t => t.id === taskId && !t.deleted_at);
+  const core = task ? taskToFlowV14({ task, tasks, imports }, { ...options as TaskToFlowOptions, lineIds })
+    : folder ? folderToFlowV14({ ...props, folder, origin: sourceOrigin(folder.id, deviceId) }, { ...options, lineIds }) : null;
+  if (!core || core.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long')) return null;
+  return resendDraft(published, core.draft);
+}
+
+type LinkActionsProps = {
+  published: Published; draft: FlowDraftV14 | null; path: string; update?: UpdateLink;
+  editPath?: string; page?: boolean;
+};
+
+/** Folder and public owner line share the same comparison, confirmation and copy path. */
+export function LinkChangeActions({ published, draft, path, update, editPath, page = false }: LinkActionsProps) {
+  const pending = useMemo(() => draft && linkPending(published, draft), [published, draft]);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [sent, setSent] = useState(false);
+  const [copied, setCopied] = useState('');
+  useEffect(() => {
+    if (!page || !sent) return;
+    // The public view (including the previous-version labels) is rendered from the published record.
+    const timer = window.setTimeout(() => window.location.reload(), 2400);
+    return () => window.clearTimeout(timer);
+  }, [page, sent]);
+  async function send() {
+    if (!draft || !update || busy) return;
+    setBusy(true);
+    const reply = await sendLinkUpdate(published, draft, update, page ? setStatus : undefined);
+    setBusy(false);
+    if (!reply) return;
+    if (!reply.ok) setStatus(reply.message);
+    else setSent(true);
+  }
+  async function copy() {
+    const url = new URL(path, window.location.origin).href;
+    setCopied(await defaultCopyText(url) ? '복사했어요' : '주소를 길게 눌러 복사해 주세요. ' + url);
+  }
+  if (!page && (sent || (!pending && draft))) return null;
+  const canSend = !sent && !!pending && !pending.stepsChanged && !pending.nonTextChanged && !!update;
+  return <div data-flow-link-actions={page ? 'owner' : 'folder'}
+    style={{ overflowWrap: 'anywhere', margin: page ? undefined : '0 16px 8px' }}>
+    {!draft && <p>{editPath || !page ? '고친 곳을 비교하지 못했어요. 원본을 다시 확인해 주세요.' : '원본을 찾지 못했어요. 링크는 계속 복사할 수 있어요.'}</p>}
+    {!sent && pending && <ChangeSummary pending={pending} />}
+    {page && placeNumbered(published.steps) && !pending?.old && <p>{LINK_UPDATE_COPY.stepsChangedOld}</p>}
+    {canSend && page && <p style={{ marginTop: 8 }}>새로 여는 사람에게만 고친 계획이 보여요. 이미 담은 사람의 일정은 그대로예요.</p>}
+    <div className={lp.chips} style={{ marginTop: canSend ? 8 : 0 }}>
+      {canSend && <button type="button" className={lp.primary} style={{ width: page ? '100%' : undefined, flex: page ? undefined : 1 }} disabled={busy}
+        data-flow-link-send="" onClick={() => void send()}>{LINK_UPDATE_COPY.send}</button>}
+      {editPath && <a className={lp.link} style={{ display: 'inline-flex', alignItems: 'center' }}
+        data-flow-link-edit="" href={editPath}>계획 고치기</a>}
+      <button type="button" className={lp.link} data-flow-link-copy="" onClick={() => void copy()}>링크 복사</button>
+      {copied && <span role="status" style={{ alignSelf: 'center' }}>{copied}</span>}
+    </div>
+    {status && (sent ? <div role="status" data-flow-link-toast="" style={{ position: 'fixed', bottom: '20%', left: '50%',
+      transform: 'translateX(-50%)', zIndex: 90, width: 'max-content', padding: '12px 18px', borderRadius: 12,
+      color: 'white', background: '#202127' }}>{status}</div> : <p role="alert">{status}</p>)}
+  </div>;
+}
+
+export function SentFolderNotice({ link, update, store, folder, tasks, repeats, imports, sections, series, onOpenFolder, sheetOpen }:
+  Pick<FlowSendSheetProps, 'tasks' | 'repeats' | 'imports' | 'sections' | 'series' | 'onOpenFolder'> & {
+    link: FlowLink; update: UpdateLink; store: NewFolderStore; folder: FolderToFlowInput['folder']; sheetOpen: boolean;
+  }) {
+  const published = link.published!;
+  const draft = useMemo(() => currentLinkDraft(published, { folder, tasks, repeats, imports, sections, series }, store.deviceId),
+    [published, folder, tasks, repeats, imports, sections, series, store.deviceId]);
+  // A visit is keyed by source, not by the sheet or the version. Read again after blur commits the last edit.
+  const latest = useRef({ published, imports, sections, update, onOpenFolder });
+  useEffect(() => { latest.current = { published, imports, sections, update, onOpenFolder }; });
+  const visit = useRef(0);
+  useEffect(() => {
+    const ticket = ++visit.current;
+    return () => queueMicrotask(() => {
+      if (ticket !== visit.current || store.readOnly) return;
+      const { published, imports, sections, update, onOpenFolder } = latest.current;
+      const readDraft = () => {
+        const current = store.getFolders().find(f => f.id === folder.id && !f.deleted_at);
+        return current && currentLinkDraft(published, { folder: current, imports, sections, tasks: store.getTasks(),
+          repeats: store.getRepeats(), series: store.getAnchorSeries?.() }, store.deviceId);
+      };
+      const draft = readDraft();
+      const pending = draft && linkPending(published, draft);
+      if (!pending) return;
+      if (pending.stepsChanged || pending.nonTextChanged) {
+        snack({ text: LINK_UPDATE_COPY.pending(pending.changed),
+          ...(onOpenFolder && { action: { label: '고친 곳 보기', run: () => onOpenFolder(folder.id) } }) });
+      } else {
+        snack({ text: '고친 내용을 링크로도 보낼까요?',
+          subLink: { prefix: LINK_UPDATE_COPY.pending(pending.changed) + ' · ', label: '나중에', run: () => {} },
+          action: { label: '보내기', run: async () => {
+            const now = readDraft();
+            if (store.readOnly || !now || linkPending(draft, now)) {
+              snack({ text: '원본이 달라졌어요. 폴더에서 다시 확인해 주세요.' });
+              return;
+            }
+            const result = await sendLinkUpdate(published, draft, update);
+            if (result && !result.ok) snack({ text: result.message });
+          } } });
+      }
     });
-  });
-  // Listen to removals along the ancestor path, not subtree edits while the maker types.
-  observer.observe(folder, { attributes: true, attributeFilter: ['data-v14-folder-detail'] });
-  for (let node = folder.parentElement; node; node = node.parentElement) observer.observe(node, { childList: true });
-  folderVisits.set(folder, observer);
+  }, [folder.id, store]);
+  return sheetOpen ? null : <LinkChangeActions key={published.versionId} published={published} draft={draft} path={link.path} update={update} />;
 }
 
 function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendCore, canSend: boolean,
-  setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
+  options: Selections, setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
   const [made, setMade] = useState<FlowLink | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -390,6 +527,7 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
     const reply = await links.create(sourceId, buildSendPayload(core).draft);
     setBusy(false);
     if (reply.ok) {
+      rememberSelection(reply.link, options);
       setMade(reply.link);
       setShown(true);
       setSubSheet('link-done');
@@ -399,33 +537,19 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
   const canUpdate = LINK_SAME_ADDRESS && !!links?.update && !!current && !current.ask && !!current.published;
   const published = canUpdate ? current?.published : undefined;
   const legacy = !!published && placeNumbered(published.steps);
-  const [edits, setEdits] = useState<{ versionId: string; titles: Record<string, string> } | null>(null);
-  const titles = edits && edits.versionId === published?.versionId ? edits.titles : {};
-  function editTitle(id: string, text: string) {
-    if (!legacy || !published || busy) return;
-    setStatus(null);
-    setEdits({ versionId: published.versionId, titles: { ...titles, [id]: text } });
-  }
-  const editingTitles = legacy && edits?.versionId === published?.versionId;
-  const payload = useMemo(() => {
-    if (!published) return null;
-    return editingTitles && edits
-      ? legacyTitleDraft(published, edits.titles)
-      : resendDraft(published, core.draft);
-  }, [published, editingTitles, edits, core.draft]);
-  const pending = useMemo(() => (published && payload ? linkPending(published, payload) : null), [payload, published]);
-  const canSendUpdate = !!pending && !pending.stepsChanged && !pending.nonTextChanged
-    && (legacy ? editingTitles && !!payload?.steps.every(step => step.title.trim()) : canSend);
+  const payload = useMemo(() => published ? resendDraft(published, core.draft) : null, [published, core.draft]);
+  const pending = useMemo(() => published && payload ? linkPending(published, payload) : null, [payload, published]);
+  const canSendUpdate = canSend && !!pending && !pending.stepsChanged && !pending.nonTextChanged;
   async function update() {
-    if (!links?.update || !current || busy || !canSendUpdate || !payload) return;
+    if (!links?.update || !published || busy || !canSendUpdate || !payload) return;
     setBusy(true);
-    setError(null);
-    setStatus(null);
-    const reply = await links.update(current.flowId, payload);
+    const reply = await sendLinkUpdate(published, payload, links.update);
     setBusy(false);
+    if (!reply) return;
     if (reply.ok) {
+      rememberSelection(reply.link, options);
+      setError(null);
       setMade(reply.link);
-      if (legacy && reply.link.published) setEdits({ versionId: reply.link.published.versionId, titles: {} });
       setStatus(LINK_UPDATE_COPY.sent);
     } else setError(reply.message);
   }
@@ -442,7 +566,7 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
     } else setError(reply.message);
   }
   return { open, current, fresh: !!made && !status, busy, error, status, create: () => void create(), withdraw: () => void withdraw(),
-    pending, canUpdate, legacy, titles, editTitle, canSendUpdate, update: () => void update() };
+    pending, canUpdate, legacy, canSendUpdate, update: () => void update() };
 }
 
 export function ChangeSummary({ pending }: { pending: LinkPending }) {
@@ -515,7 +639,7 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
           </div>
           <div className={s.il}>
             <V14Icon name="link" />
-            {link.canUpdate ? (
+            {link.legacy ? <span>이미 보낸 링크는 계속 복사할 수 있어요.</span> : link.canUpdate ? (
               <span data-flow-send-link-same="">
                 {LINK_UPDATE_COPY.fixedOn(task ? '내 할 일을' : '내 폴더를')}<small>{LINK_UPDATE_COPY.fixedOnSub}</small>
               </span>
@@ -526,15 +650,7 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
             )}
           </div>
           {link.pending && <ChangeSummary pending={link.pending} />}
-          {link.legacy && <details data-flow-send-legacy="">
-            <summary style={{ cursor: 'pointer', padding: '12px 0', fontWeight: 600 }}>보낸 단계 이름 고치기</summary>
-            <p className={s.note}>링크에 보이는 이름만 바꿔요. 폴더에서 바꾼 순서나 내용은 보내지 않아요.</p>
-            {current.published?.steps.map((step, i) => <label key={step.id} style={{ display: 'block', marginTop: 8 }}>
-              {i + 1}단계
-              <input className={lp.field} data-flow-send-legacy-title={step.id} maxLength={2000} disabled={link.busy}
-                value={link.titles[step.id] ?? step.title} onChange={e => link.editTitle(step.id, e.currentTarget.value)} />
-            </label>)}
-          </details>}
+          {link.legacy && !link.pending?.old && <p className={s.noticeLine} data-flow-send-legacy="">{LINK_UPDATE_COPY.stepsChangedOld}</p>}
           {link.status && (
             <p className={s.statusLine} role="status" data-flow-send-link-sent="">
               {link.status}
@@ -881,6 +997,7 @@ function FolderSendSheet({
   const [options, setOptions] = useState<FolderToFlowOptions>(() => ({
     memo: false,
     extras: false,
+    ...(LINK_SAME_ADDRESS && selection(flowAccess?.links?.find(folder.id)?.flowId)),
     ...initialOptions,
   }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
@@ -1033,10 +1150,7 @@ function FolderSendSheet({
 
   const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
   const handleCopyPlanText = handleCopy;
-  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, setSubSheet);
-  useEffect(() => {
-    if (LINK_SAME_ADDRESS && store && flowAccess?.links?.update) watchFolderExit(input, options, store, link.current, onOpenFolder);
-  }, [input, options, store, link.current, onOpenFolder, flowAccess?.links?.update]);
+  const link = useSendLink(flowAccess?.links, folder.id, result, canSend, options, setSubSheet);
 
   // Two-tier action buttons shared by mobile footer and PC right-column footer (the task send uses the same).
   const actionButtons = (
@@ -1759,12 +1873,14 @@ function TaskSendSheet({
   onOpenFolder,
   creator = LOOPA_CREATOR,
 }: FlowSendSheetProps & { taskId: string }) {
-  const [options, setOptions] = useState<TaskToFlowOptions>(() => ({ ...initialTaskOptions }));
+  const flowAccess = useFlows();
+  const [options, setOptions] = useState<TaskToFlowOptions>(() => ({
+    ...(LINK_SAME_ADDRESS && selection(flowAccess?.links?.find(taskId)?.flowId) as TaskToFlowOptions), ...initialTaskOptions,
+  }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
 
   const task = useMemo(() => tasks.find(t => t.id === taskId && !t.deleted_at) ?? null, [tasks, taskId]);
-  const flowAccess = useFlows();
   const flowLinks = flowAccess?.links;
   const liveSteps = LINK_SAME_ADDRESS ? flowLinks?.find(taskId)?.published?.steps ?? null : null;
   const built = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, LINK_SAME_ADDRESS ? { ...options, lineIds: { was: liveSteps } } : options) : null),
@@ -1779,7 +1895,7 @@ function TaskSendSheet({
   const canSend = !!result && result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
   const canNewFolder = canSend && !!store && !store.readOnly && !!today;
   const { copyStatus, handleCopy } = useCopyPlan(result ?? EMPTY_CORE, canSend, copyText, setSubSheet);
-  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, setSubSheet);
+  const link = useSendLink(flowLinks, taskId, result ?? EMPTY_CORE, canSend, options, setSubSheet);
 
   if (!result) return null;
 

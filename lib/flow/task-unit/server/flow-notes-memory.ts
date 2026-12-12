@@ -45,7 +45,7 @@ export class FlowNotesMemory {
   }
 
   handle(repo: TuMemoryBackend, owner: string | null, r: FlowNotesRequest): Record<string, unknown> {
-    if (r.kind === 'public') return this.readPage(repo, r.flowId);
+    if (r.kind === 'public') return this.readPage(repo, r.flowId, 'afterNote' in r ? r : undefined);
     if (r.kind === 'report') return this.report(repo, r.flowId, r.noteId, r.reason, r.body);
     if (r.kind === 'calendar') {
       if (!repo.publishedFlow(r.flowId)) return { ok: false, reason: 'not-found' };
@@ -174,7 +174,7 @@ export class FlowNotesMemory {
     return this.follows.filter(f => f.flowId === flowId && f.counted && f.owner !== author && !this.operators.has(f.owner) && this.started(repo, f.owner, flowId));
   }
 
-  /** The first page covers all steps. The draft continuation is per step, not yet wired into the route. */
+  /** The first page covers all steps. Continuations use one step and its last visible note. */
   readPage(repo: TuMemoryBackend, flowId: string, page?: { stepId: string; afterNote: string }): Record<string, unknown> {
     const pub = repo.publishedFlow(flowId);
     if (!pub?.steps || 'ask' in pub) return { ok: false, reason: 'not-found' };

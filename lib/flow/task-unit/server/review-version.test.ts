@@ -8,6 +8,7 @@ import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId } from '../mode
 import type { TuOp } from '../model/ops';
 import { memoryFlow } from './flow-handler';
 import { FlowNotesMemory } from './flow-notes-memory';
+import { notesRpc, validNotesRequest } from './flow-notes-wire';
 import { TuMemoryBackend } from './memory-backend';
 
 const maker = randomUUID(), operator = randomUUID(), today = '2026-12-12';
@@ -17,7 +18,7 @@ const step = (id: string, title: string, offset: number): FlowStep => ({
 });
 const draft = (title: string): FlowDraft => ({
   title: '시험 준비', summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'first',
-  steps: [step('step-1', '접수', 0), step('step-2', title, 1)],
+  steps: [step('step-1000001', '접수', 0), step('step-1000002', title, 1)],
 });
 
 function fixture(count: number) {
@@ -43,8 +44,8 @@ function fixture(count: number) {
   const take = (owner: string) => {
     const versionId = repo.publishedFlow(flowId)!.versionId;
     const copy = run(owner, { kind: 'import.create', flowId, versionId, folderName: '내 시험', today,
-      choice: { anchor: today, selected: ['step-1', 'step-2'], past: {} } }).imports[0];
-    const task = copy.items.find(i => i.stepId === 'step-2')!.id;
+      choice: { anchor: today, selected: ['step-1000001', 'step-1000002'], past: {} } }).imports[0];
+    const task = copy.items.find(i => i.stepId === 'step-1000002')!.id;
     const check = (done: boolean) => {
       const base = repo.flowSnapshot(owner).tasks.find(t => t.id === task)!.seq;
       apply(owner, { kind: 'task.set', group: 'done', id: task, opId: newOpId(), at, base,
@@ -73,10 +74,10 @@ test('same link, new text and stable step ids, with the old schedule, check and 
   assert.equal(second.flowId, flowId);
   const current = repo.publishedFlow(flowId)!;
   assert.notEqual(current.versionId, first.versionId);
-  assert.deepEqual(current.steps.map(s => [s.id, s.title]), [['step-1', '접수'], ['step-2', '기출 두 회 풀기']]);
+  assert.deepEqual(current.steps.map(s => [s.id, s.title]), [['step-1000001', '접수'], ['step-1000002', '기출 두 회 풀기']]);
   assert.deepEqual(repo.flowSnapshot(b), before);
   assert.deepEqual(notes.handle(repo, b, { kind: 'mine' }), mine);
-  const expected = [{ id: 'step-2', total: 1, notes: [{ id, month: '2026-12', body, earlierVersion: true }] }];
+  const expected = [{ id: 'step-1000002', total: 1, notes: [{ id, month: '2026-12', body, earlierVersion: true }] }];
   assert.deepEqual(read().steps, expected, 'anonymous wire carries no account, version, task or precise date');
   assert.deepEqual(readPublicNotes(read())!.steps, expected);
   assert.equal(copy.put('고친 후기'), id);
@@ -97,14 +98,28 @@ test('after update only visible reviews count, a maker hide leaves just its coun
   assert.ok(notes.handle(repo, writers[3], { kind: 'unpublish', id: withdrawn }).ok);
   copies[4].check(false);
   update();
-  assert.deepEqual(read().steps, [{ id: 'step-2', total: 0, notes: [], makerHidden: 1 }]);
+  assert.deepEqual(read().steps, [{ id: 'step-1000002', total: 0, notes: [], makerHidden: 1 }]);
   assert.equal(read().notes, 0);
   assert.ok(notes.handle(repo, maker, { kind: 'maker.hide', note: hidden, hide: false }).ok);
-  assert.deepEqual(readPublicNotes(read())!.steps, [{ id: 'step-2', total: 1, notes: [
+  assert.deepEqual(readPublicNotes(read())!.steps, [{ id: 'step-1000002', total: 1, notes: [
     { id: hidden, month: '2026-12', body: '후기 0', earlierVersion: true },
   ] }]);
   notes.publicMakers.delete(maker);
   assert.deepEqual(read().steps, []);
+});
+
+test('the public wire accepts a complete cursor only and maps it to the page RPC', () => {
+  const first = { kind: 'public' as const, flowId: 'flow-' + randomUUID() };
+  const more = { ...first, stepId: 'step-1000002', afterNote: randomUUID() };
+  assert.ok(validNotesRequest(first) && validNotesRequest(more));
+  assert.deepEqual(notesRpc(first), { fn: 'flowme_tu_flow_notes_public_v1', args: { flow_id: first.flowId } });
+  assert.deepEqual(notesRpc(more), { fn: 'flowme_tu_flow_notes_page_v1',
+    args: { flow_id: more.flowId, step_id: more.stepId, after_note: more.afterNote } });
+  for (const bad of [{ ...first, stepId: more.stepId }, { ...first, afterNote: more.afterNote },
+    { ...more, stepId: '' }, { ...more, stepId: 's'.repeat(81) }, { ...more, stepId: 's/s' },
+    { ...more, afterNote: 'x' }, { ...more, flowId: '' }, { ...more, owner: maker }, { ...more, kind: 'stats' }]) {
+    assert.equal(validNotesRequest(bad), false);
+  }
 });
 
 test('page after 20 uses a visible id within the step, even at identical timestamps or after hides', () => {
@@ -112,11 +127,11 @@ test('page after 20 uses a visible id within the step, even at identical timesta
   const copies = writers.map(take);
   update();
   const ids = copies.map((copy, i) => copy.put('나중에 쓴 후기 ' + i)).sort().reverse();
-  const next = (afterNote: string, stepId = 'step-2') => notes.readPage(repo, flowId, { stepId, afterNote });
+  const next = (afterNote: string, stepId = 'step-1000002') => notes.handle(repo, null, { kind: 'public', flowId, stepId, afterNote });
   const first = readPublicNotes(read())!.steps[0];
   assert.deepEqual([first.total, first.notes.length, first.nextAfter], [23, 20, ids[19]]);
   assert.ok(first.notes.every(n => n.earlierVersion === true));
-  assert.equal(next(first.nextAfter!, 'step-1').ok, false);
+  assert.equal(next(first.nextAfter!, 'step-1000001').ok, false);
   const hide = (note: string) => assert.ok(notes.handle(repo, maker, { kind: 'maker.hide', note, hide: true }).ok);
   hide(ids[0]);
   hide(ids[20]);

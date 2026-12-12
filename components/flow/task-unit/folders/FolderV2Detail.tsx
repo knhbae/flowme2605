@@ -30,6 +30,7 @@ import { useOptionalTaskActions } from '../actions/TaskActions';
 import { addBelowTarget, TuLineList } from '../line/TuLineList';
 import { revealLine } from '../today/reveal';
 import type { FlowAccess } from '../flows/FlowContext';
+import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { openSaveStatus, snack, usePreview } from '../today/preview-context';
 import { parentDoneSnack } from '../actions/parent-done-snack';
@@ -90,6 +91,7 @@ import { FolderFootprintBox } from '../reward/FolderFootprint';
 
 // Flow 보내기 F2 (G-02): load the send sheet and folder-to-flow only when opened, never on the first load.
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
+const LazySentFolderNotice = lazy(() => import('../flows/FlowSendSheet').then(m => ({ default: m.SentFolderNotice })));
 // 끝이 있는 폴더 §4 [다시 하기]: this folder sent to myself and taken again (the '이 Flow로 새 폴더 만들기' sheet).
 const LazyFolderAgain = lazy(() => import('./FolderAgain'));
 // 날짜 미정 일정 보관: the rows of repeats waiting for their 기준 날, loaded only for a folder holding one.
@@ -1674,6 +1676,7 @@ export function FolderV2Detail({
   const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
 
   const folderTint = folderColors[folder.color ?? 'indigo']?.[1] ?? folderColors.indigo[1];
+  const sent = LINK_SAME_ADDRESS && !store.readOnly ? flows?.links?.find(folder.id) : null;
   const isImported = Boolean(run || (folder.source && typeof folder.source === 'object' && !Array.isArray(folder.source) && typeof folder.source.import_id === 'string'));
 
   const mainContent = (
@@ -1737,6 +1740,13 @@ export function FolderV2Detail({
           <FolderFootprintBox folder={folder} tasks={tasks} repeats={repeats} occurrences={occurrences} today={today} />
         )}
       </header>
+
+      {sent?.published && !sent.ask && flows?.links?.update && (
+        <Suspense fallback={null}>
+          <LazySentFolderNotice key={sent.flowId} link={sent} update={flows.links.update} store={store} folder={folder} sheetOpen={sendFlowOpen}
+            tasks={tasks} repeats={repeats} imports={flows.imports} sections={sectionDefs} series={folderSeries} onOpenFolder={onOpenFolder} />
+        </Suspense>
+      )}
 
       {/* G① 폴더 맨 위 입력줄 ('이사 준비에 할 일 쓰기'; 빈 폴더는 첫 줄 + 붙여 넣기 안내) */}
       {!store.readOnly && !isTuDate(folder.closed_on) && (

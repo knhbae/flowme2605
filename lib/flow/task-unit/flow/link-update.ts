@@ -55,17 +55,6 @@ export function lineStepIds(scope: string, lines: readonly { key: string; title:
   });
 }
 
-/** An old link can edit its published steps directly. Keys, order, checklist IDs and references come from that version. */
-export function legacyTitleDraft(published: FlowDraftV14, titles: Readonly<Record<string, string>>): FlowDraftV14 {
-  const { title, summary, authorLabel, source, anchor, steps, anchors, sections, page, planText } = published;
-  return {
-    title, summary, authorLabel, source, anchor,
-    steps: steps.map(step => Object.hasOwn(titles, step.id) ? { ...step, title: titles[step.id] } : step),
-    ...(anchors !== undefined && { anchors }), ...(sections !== undefined && { sections }),
-    ...(page !== undefined && { page }), ...(planText !== undefined && { planText }),
-  };
-}
-
 function stable(value: unknown): string {
   return JSON.stringify(value ?? null, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item);
@@ -155,6 +144,8 @@ export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending 
   }
   const oldFolder = placeNumbered(was.steps) && !placeNumbered(next.steps);
   const steps = oldFolder ? next.steps.map(asOldNumbers) : next.steps;
+  // Ordinals alone cannot prove that a rename is the same task. This also covers a direct write reusing old IDs.
+  const old = oldFolder || (placeNumbered(was.steps) && was.steps.some((s, i) => s.title !== steps[i]?.title));
   const stepsChanged = linkStepsChanged(was.steps, steps);
   const indices = new Map(steps.map((s, i) => [s.id, i]));
   const original = new Set(was.steps.map(s => s.id));
@@ -195,7 +186,7 @@ export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending 
     if (!original.has(s.id)) difference('step/' + s.id, `${i + 1}단계 추가`, '', s.title, true);
   });
   if (!details.length) return null;
-  return { changed: places.size, stepsChanged: stepsChanged || oldFolder, nonTextChanged, details, ...(oldFolder && { old: true as const }) };
+  return { changed: places.size, stepsChanged: stepsChanged || old, nonTextChanged, details, ...(old && { old: true as const }) };
 }
 
 export function linkChangeCount(was: FlowDraftV14, next: FlowDraftV14): number {
@@ -205,9 +196,11 @@ export function linkChangeCount(was: FlowDraftV14, next: FlowDraftV14): number {
 export const LINK_UPDATE_COPY = {
   pending: (n: number) => `고친 곳 ${n}개를 아직 링크로 안 보냈어요`,
   send: '고친 내용 보내기',
+  confirm: (n: number) => `고친 곳 ${n}개를 같은 주소에 반영할까요?`,
+  toast: '같은 주소로 보냈어요',
   sent: '고친 내용을 같은 주소로 보냈어요. 이미 가져간 사람의 일정은 그대로예요.',
   stepsChanged: '단계를 추가하거나 빼거나 다른 단계로 바꾸거나 순서를 옮기면 새 링크로 보내야 해요.',
-  stepsChangedOld: '전에 만든 링크는 아래에서 원래 단계의 이름을 고칠 수 있어요.',
+  stepsChangedOld: '전에 만든 링크는 순서로만 단계를 구분해요. 후기가 다른 단계에 붙을 수 있어 단계 이름을 바꿀 수 없어요. 기존 링크는 그대로 열려요.',
   nonTextChanged: '같은 링크에는 글만 고쳐 보낼 수 있어요. 날짜나 링크, 계획 구성을 바꾸려면 새 링크로 보내 주세요.',
   fixedOn: (what: string) => `${what} 고친 뒤 [고친 내용 보내기]를 누르면 같은 주소로 나가요`,
   fixedOnSub: '이미 가져간 사람의 일정은 그대로예요. 남긴 후기도 그 단계에 그대로 있어요.',

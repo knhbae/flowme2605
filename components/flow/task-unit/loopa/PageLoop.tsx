@@ -4,7 +4,7 @@
  * the people line and the maker's own line, (e) 신고, the operator's 숨기기 and 신고 목록, '무엇이 공개되나'.
  * (d) and (e) come together behind one switch (FLOW_NOTES_PUBLIC): a line by someone else never shows without 신고 beside it.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {
@@ -12,7 +12,11 @@ import {
   appendReviewPage, creatorLine, foldsAtOnce, makerHiddenLine, reportReasonsFor, noteMonth, ownerLine, peopleLine, readMakerHidden, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
   type MakerHiddenNote, type OwnerStats, type PublicNotes, type ReportReason,
 } from '../../../../lib/flow/task-unit/flow/loopa';
-import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
+import type { FlowReply, FlowRequest } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowLinks } from '../flows/FlowContext';
+import { defaultCopyText } from '../flows/PlanCopyFallback';
+import { isTuPullResult, type TuRequest } from '../../../../lib/flow/task-unit/model/wire';
+import { LINK_SAME_ADDRESS, linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { createTuEndpointTransport } from '../tu-transport';
@@ -44,15 +48,20 @@ export function CreatorHead({ draft }: { draft: { authorLabel?: string; source?:
 
 // ───────── (d)·(e) state ─────────
 
+type MakerAccount = { config: AlphaAuthConfig; owner: string };
+type PageCall = FlowNotesCall & { account?: MakerAccount };
+
 /** The signed-in call on the receiving page (the maker's line, the operator). Null while nobody is signed in. */
-export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string | null): FlowNotesCall | null {
+export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string | null): PageCall | null {
   return useMemo(() => {
     if (!config || !owner) return null;
-    return async (request: FlowNotesRequest) => {
+    const call: PageCall = async (request: FlowNotesRequest) => {
       const reply = await createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes', getAlphaBrowserClient(config).auth, owner,
         new AbortController().signal, () => true)(request);
       return reply && typeof reply === 'object' && typeof (reply as { ok?: unknown }).ok === 'boolean' ? reply as Record<string, unknown> : { ok: false, reason: 'unavailable' };
     };
+    if (LINK_SAME_ADDRESS) call.account = { config, owner };
+    return call;
   }, [config, owner]);
 }
 
@@ -67,7 +76,7 @@ export type PageLoopState = {
   fold: (noteId: string) => void;
   hide: (noteId: string) => Promise<boolean>;
   anon: FlowNotesCall;
-  signed: FlowNotesCall | null;
+  signed: PageCall | null;
   /** 첫 판 6: the signed-in maker of this Flow, with FLOW_MAKER_HIDE on. */
   maker: boolean;
   /** The 후기 the maker hid here (only the maker reads them, dimmed, with [되살리기]). */
@@ -76,7 +85,7 @@ export type PageLoopState = {
 };
 
 export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null, makerOn = FLOW_MAKER_HIDE }: {
-  on: boolean; flowId: string; signed: FlowNotesCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
+  on: boolean; flowId: string; signed: PageCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
 }): PageLoopState {
   const [data, setData] = useState<PublicNotes | null>(on ? initial : null);
   // Never show the previous account's numbers or moderation controls while the next read is pending.
@@ -150,12 +159,116 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
 
 // ───────── (d) pieces ─────────
 
+const MakerActions = lazy(() => import('../flows/FlowSendSheet').then(m => ({ default: m.LinkChangeActions })));
+
+/** The public route has no workspace provider. Resolve the private source only after owner stats succeeded.
+ * Read a detached snapshot, filling missing pages without ever starting a second sender or writing the cache. */
+async function readMakerLink(account: MakerAccount, flowId: string, signal: AbortSignal) {
+  const { config, owner } = account;
+  const auth = getAlphaBrowserClient(config).auth;
+  const flows = createTuEndpointTransport<FlowRequest>('/api/alpha/flows', auth, owner, signal, () => !signal.aborted);
+  const reply = await flows({ kind: 'list' }) as FlowReply;
+  if (!reply.ok) throw Error('list');
+  const { epoch, cursor, imports } = reply.value;
+  const head = reply.value.flows.find(f => f.id === flowId && f.link && !f.ask && !f.archived);
+  if (!head?.published || head.published.flowId !== flowId) return null;
+  const { published, folderId: source, seq } = head;
+  const [{ openTuDb, emptySnapshot }, { MemoryRows, rebuild }, { currentLinkDraft }] = await Promise.all([
+    import('../../../../lib/flow/task-unit/store/idb'), import('../../../../lib/flow/task-unit/store/memory-store'),
+    import('../flows/FlowSendSheet'),
+  ]);
+  const db = typeof indexedDB !== 'undefined' ? await openTuDb(owner, indexedDB).catch(() => null) : null;
+  const cached = db ? await db.read().finally(() => db.close()) : emptySnapshot();
+  const snapshot = cached.meta.epoch === epoch ? cached : emptySnapshot();
+  const pull = createTuEndpointTransport<TuRequest>('/api/alpha/tasks', auth, owner, signal, () => !signal.aborted);
+  let from = snapshot.meta.cursor;
+  while (from < cursor) {
+    const result = await pull({ kind: 'pull', cursor: from, max: 500 });
+    if (!isTuPullResult(result) || !result.ok || result.value.epoch !== epoch || result.value.state !== 'moved') throw Error('pull');
+    const page = result.value;
+    if (from > 0 && from < page.purgeFloor) {
+      snapshot.rows.clear();
+      from = 0;
+      continue;
+    }
+    if (page.next <= from) throw Error('cursor');
+    rebuild(snapshot, page.rows, page.conflicts, Date.now());
+    from = page.next;
+    if (page.done) break;
+  }
+  const rows = new MemoryRows();
+  rows.replace(snapshot, false);
+  const tasks = rows.getTasks();
+  const folder = rows.getFolders().find(f => f.id === source && !f.deleted_at);
+  const taskId = !folder && tasks.some(t => t.id === source && !t.deleted_at) ? source : undefined;
+  const editPath = folder ? '/alpha?folderId=' + encodeURIComponent(source) : taskId ? '/alpha?task=' + encodeURIComponent(taskId) : undefined;
+  const draft = currentLinkDraft(published, { folder, taskId, tasks, imports, repeats: rows.getRepeats(),
+    series: rows.getAnchorSeries() }, snapshot.meta.deviceId);
+  const ready = !!db && !snapshot.outbox.size && !snapshot.held.size && !snapshot.meta.stop && !rows.getConflicts().length;
+  return { published, draft, editPath, epoch, seq, ready, flows };
+}
+
+function MakerLink({ account, flowId }: { account: MakerAccount; flowId: string }) {
+  const [read, setRead] = useState<Awaited<ReturnType<typeof readMakerLink>>>();
+  const [failed, setFailed] = useState(false);
+  const [copyStatus, setCopyStatus] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const currentRead = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const control = new AbortController();
+    currentRead.current = control;
+    const { signal } = control;
+    const again = () => setAttempt(v => v + 1);
+    setFailed(false);
+    void readMakerLink(account, flowId, signal).then(value => {
+      if (!signal.aborted) setRead(value);
+    }).catch(() => { if (!signal.aborted) setFailed(true); });
+    const refresh = (event: PageTransitionEvent) => { if (event.persisted) again(); };
+    window.addEventListener('pageshow', refresh);
+    const visible = () => { if (document.visibilityState === 'visible') again(); };
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      control.abort();
+      window.removeEventListener('pageshow', refresh);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [account, flowId, attempt]);
+  const retry = failed && <p role="alert">고친 곳을 확인하지 못했어요. <button type="button" className={s.link}
+    onClick={() => setAttempt(v => v + 1)}>다시 확인</button></p>;
+  if (!read) return <>{retry}<button type="button" className={s.link} data-flow-link-copy="" onClick={async () => {
+    const url = window.location.origin + window.location.pathname;
+    setCopyStatus(await defaultCopyText(url) ? '복사했어요' : url);
+  }}>링크 복사</button>{copyStatus && <span role="status">{copyStatus}</span>}</>;
+  const path = window.location.pathname;
+  const update: NonNullable<FlowLinks['update']> = async (id, draft) => {
+    const control = currentRead.current;
+    if (!control) throw Error('session-changed');
+    const current = await readMakerLink(account, flowId, control.signal);
+    if (id !== flowId || !current?.ready || current.seq !== read.seq || current.epoch !== read.epoch
+      || !current.draft || linkPending(current.draft, draft)) {
+      return { ok: false, message: '원본이 달라졌거나 저장 중이에요. 폴더에서 확인한 뒤 다시 열어 주세요.' };
+    }
+    const reply = await current.flows({ kind: 'link.update', flowId, draft, epoch: read.epoch, base: read.seq,
+      requestId: crypto.randomUUID() }) as FlowReply;
+    const published = reply.ok && reply.value.flows.find(f => f.id === flowId && f.link && !f.archived)?.published;
+    if (!published) return { ok: false, message: '보내지 못했어요. 연결 상태와 고친 내용을 다시 확인해 주세요.' };
+    return { ok: true, link: { flowId, published, path, title: published.title, steps: published.steps.length } };
+  };
+  return <Suspense fallback={null}>
+    {retry}
+    <MakerActions key={read.published.versionId} published={read.published} draft={read.draft} update={update}
+      path={path} editPath={read.editPath} page />
+  </Suspense>;
+}
+
 /** The maker's own line (나만 보여요) at the top of the page, with the 판 note (REQ v1.2.1). */
 export function OwnerLine({ loop }: { loop: PageLoopState }) {
   if (!loop.on || !loop.stats) return null;
   return <div className={s.owner} data-loopa-owner="">
     <p>{ownerLine(loop.stats)}</p>
-    <p>{LINK_SAME_ADDRESS ? '고친 내용은 보낸 링크 그대로 다시 보낼 수 있어요. 이미 담은 사람의 일정은 그대로예요.' : '고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.'}</p>
+    {LINK_SAME_ADDRESS ? loop.flowId && loop.signed?.account &&
+      <MakerLink key={loop.flowId + loop.signed.account.owner} account={loop.signed.account} flowId={loop.flowId} />
+      : <p>고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.</p>}
   </div>;
 }
 

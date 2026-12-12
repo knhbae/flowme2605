@@ -5,8 +5,7 @@ import {randomUUID} from 'node:crypto';
 import test from 'node:test';
 import type {FlowState} from '../flow/api';
 import type {FlowDraft,FlowDraftV14,FlowStep} from '../flow/types';
-import {LINK_SAME_ADDRESS,legacyTitleDraft,linkChangeCount,linkPending,linkStepsChanged,sameStepIds} from '../flow/link-update';
-import {validDraftV14} from './flow-wire';
+import {LINK_SAME_ADDRESS,linkChangeCount,linkPending,linkStepsChanged,sameStepIds} from '../flow/link-update';
 import {newBatchId,newCmdId,newDeviceId,newFolderId,newOpId} from '../model/ids';
 import type {TuOp} from '../model/ops';
 import {createFlowHandler} from './flow-handler';
@@ -19,7 +18,7 @@ const noNetwork:typeof fetch=async()=>{throw new Error('Unexpected external requ
 const ON={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_TU_PUBLIC:'enabled',
   FLOWME_TU_MIN_READ:'3',FLOWME_TU_DATES_WRITE:'on'};
 
-const step=(n:number,title:string,offset=n):FlowStep=>({id:'step-'+n,title,description:'',completion:'',sourceUrl:'',caution:'',
+const step=(n:number,title:string,offset=n):FlowStep=>({id:'step-'+(1_000_000+n),title,description:'',completion:'',sourceUrl:'',caution:'',
   when:{unit:'day',offset},time:null,dueOffset:null,subchecks:[],repeat:null});
 const draft=(steps:FlowStep[],title='합성 시험 준비'):FlowDraft=>({title,summary:'',source:{kind:'mine',label:'',url:''},anchor:'first',authorLabel:'',steps});
 const V1=draft([step(1,'접수'),step(2,'기출 풀기'),step(3,'오답 노트')]);
@@ -90,16 +89,18 @@ test('text-only covers page words, including a new caution, and preserves refere
   assert.equal(linkPending(checks,edit({subchecks:[{id:'c1',title:'신분증'},{id:'c2',title:'사진'}]}))?.nonTextChanged,true);
 });
 
-test('editing an old version addresses only its published IDs and emits a valid wire draft',()=>{
-  const rich:FlowDraftV14={...V1,anchors:[{key:'m1',label:'시험일'}],sections:[{key:'s1',label:'접수',anchorKey:'m1'}],
-    steps:[{...V1.steps[0],anchorKey:'m1',sectionKey:'s1',subchecks:[{id:'check-1-1',title:'서류'}]}]};
-  const published={...rich,flowId:'flow-private',versionId:'previous',publishedAt:'2026-12-12',number:1};
-  const revised=legacyTitleDraft(published,{'step-1':'원서 접수','step-2':'잘못된 키'});
-  assert.deepEqual(revised,{...rich,steps:[{...rich.steps[0],title:'원서 접수'}]});
-  assert.ok(validDraftV14(revised));
-  assert.equal(published.steps[0].title,'접수');
-  assert.deepEqual(linkPending(published,revised),{changed:1,stepsChanged:false,nonTextChanged:false,details:[
-    {label:'1단계 이름',before:'접수',after:'원서 접수'}]});
+test('ordinal names cannot be reassigned even with a direct request using the original step IDs',async()=>{
+  const backend=new TuMemoryBackend([owner]),folder=folderIn(backend),send=client(backend,true);
+  const old=draft(V1.steps.map((s,i)=>({...s,id:'step-'+(i+1)})));
+  const made=await send({kind:'link.create',sourceId:folder,draft:old});
+  const flowId=made.value.flowId!,first=made.value.flows.find(f=>f.id===flowId)!;
+  const edited=draft([{...old.steps[0],title:'원서 접수'},...old.steps.slice(1)]);
+  assert.equal(linkPending(old,edited)?.old,true);
+  assert.equal(linkPending(old,edited)?.stepsChanged,true);
+  const reply=await send({kind:'link.update',flowId,base:first.seq,draft:edited});
+  assert.equal(reply.reply?.reason,'steps-changed');
+  assert.equal(backend.flowSnapshot(owner).versions.length,1);
+  assert.deepEqual(backend.publishedFlow(flowId),first.published);
 });
 
 test('off (the default): link.update is 404 and nothing moves', async () => {
@@ -118,12 +119,13 @@ test('on: the same address shows the new 판; someone who took it keeps their co
   const flowId=made.value.flowId!,first=made.value.flows.find(f=>f.id===flowId)!;
   const v1=first.published!.versionId;
   // Someone takes 판 1.
-  const take=await client(backend,true,taker)({kind:'import.create',flowId,versionId:v1,choice:{anchor:'2027-01-01',selected:['step-1','step-2','step-3'],past:{}},
+  const take=await client(backend,true,taker)({kind:'import.create',flowId,versionId:v1,choice:{anchor:'2027-01-01',selected:['step-1000001','step-1000002','step-1000003'],past:{}},
     folderName:'따라 하기',today:'2026-12-12'});
   assert.equal(take.status,200,JSON.stringify(take.reply));
 
   for(const [forbidden,reason] of [
-    [V1,'unchanged'],[draft([step(1,'원서 접수',4),...V1.steps.slice(1)]),'text-only'],
+    [V1,'unchanged'],[draft([step(1,'접수',4),...V1.steps.slice(1)]),'text-only'],
+    [draft([step(1,'원서 접수',4),...V1.steps.slice(1)]),'text-only'],
     [{...V1,source:{kind:'official',label:'시험',url:'https://example.com'}},'text-only'],
     [{...V1,steps:V1.steps.map((s,i)=>({...s,id:'step-'+(1_234_567+i)}))},'steps-changed'],
     [draft([...V1.steps].reverse()),'steps-changed'],[draft(V1.steps.slice(1)),'steps-changed'],
@@ -134,7 +136,7 @@ test('on: the same address shows the new 판; someone who took it keeps their co
     assert.equal(backend.flowSnapshot(owner).versions.length,1);
     assert.equal(backend.publishedFlow(flowId)?.versionId,v1);
   }
-  const edited=legacyTitleDraft(first.published!,{'step-1':'원서 접수'});
+  const edited=draft([step(1,'원서 접수'),...V1.steps.slice(1)]);
   const up=await send({kind:'link.update',flowId,base:first.seq,draft:edited});
   assert.equal(up.status,200,JSON.stringify(up.reply));
   assert.equal(up.value.flowId,flowId,'the same Flow, the same address');
@@ -142,7 +144,7 @@ test('on: the same address shows the new 판; someone who took it keeps their co
   assert.notEqual(now.published!.versionId,v1,'a new 판');
   assert.equal(now.published!.number,2);
   assert.equal(now.link,true,'still a link (unlisted)');
-  assert.deepEqual(now.published!.steps.map(s=>s.id),['step-1','step-2','step-3']);
+  assert.deepEqual(now.published!.steps.map(s=>s.id),['step-1000001','step-1000002','step-1000003']);
   assert.equal((backend.publishedFlow(flowId) as FlowDraft|null)?.steps[0].title,'원서 접수','the link opens the new 판');
   const mine=await client(backend,true,taker)({kind:'list'});
   assert.equal(mine.value.imports[0].flow.steps[0].title,'접수','the taker keeps the 판 they took');
