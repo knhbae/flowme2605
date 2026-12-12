@@ -442,7 +442,7 @@ export class TuMemoryBackend {
     if(!a||head.state!=='moved'||head.epoch!==p.epoch||a.seq!==p.from)throw new FlowError('stale');
     if(p.publication&&!this.publishedFlow(p.publication.id,p.publication.version))throw new FlowError('not-found');
     // As flowme_private.tu_flow_publish_v1 (20261205120000): a withdrawn Flow stays down, a link's 판 stays fixed.
-    const fixed=fixedHeadRefusal(a.flowHeads??[],a.flowVersions??[],p.rows.heads);
+    const fixed=fixedHeadRefusal(a.flowHeads??[],a.flowVersions??[],p.rows.heads,{kind,versions:p.rows.versions});
     if(fixed)throw new FlowError(fixed);
     const draft=copy(a),stamp=new Date(this.now()).toISOString(),key='flow-action-'+id;
     if(draft.ops.has(key))throw new FlowError('idempotency-conflict');

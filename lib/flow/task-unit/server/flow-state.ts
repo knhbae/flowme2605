@@ -5,6 +5,7 @@ import {lenientPublicV14,validPublic,validPublicV14} from './flow-wire';
 import {planAnchorName} from '../flow/anchor-fixed';
 import {placesAsProjection} from '../flow/place-v14';
 import {seoulDay} from '../flow/ask';
+import {sameStepIds} from '../flow/link-update';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
@@ -29,11 +30,17 @@ export const withdrawnHead=(h:Pick<FlowHead,'archived'|'current_version_id'>|und
  * current version is unlisted): a plan may not reopen a link turned off or move its current version ('withdrawn'), and may
  * not move the current version of a live link ('link-fixed'). Other Flows as before. null: the plan keeps both.
  */
-export function fixedHeadRefusal(heads:readonly FlowHead[],versions:readonly Version[],next:readonly FlowHead[]):'withdrawn'|'link-fixed'|null{
+export function fixedHeadRefusal(heads:readonly FlowHead[],versions:readonly Version[],next:readonly FlowHead[],
+  update?:{kind:string;versions:readonly Version[]}):'withdrawn'|'link-fixed'|null{
   for(const r of next){
     const h=heads.find(h=>h.id===r.id);
-    if(!h||!linkVersion(versions.find(v=>v.flow_id===h.id&&v.id===h.current_version_id)))continue;
+    const cur=versions.find(v=>v.flow_id===h?.id&&v.id===h?.current_version_id);
+    if(!h||!linkVersion(cur))continue;
     if(withdrawnHead(h)&&(!r.archived||r.current_version_id!==h.current_version_id))return 'withdrawn';
+    // 첫 판 2 (runbooks/mvp-first-db-delta/link-update): a link.update may move a live link to a new unlisted 판 of the same
+    // Flow whose steps have the same ids in the same order.
+    const moved=update?.kind==='link.update'&&!h.archived&&!r.archived?update.versions.find(v=>v.id===r.current_version_id):undefined;
+    if(moved&&moved.flow_id===h.id&&moved.status==='published'&&linkVersion(moved)&&sameStepIds(cur!.steps,moved.steps))continue;
     if(r.current_version_id!==h.current_version_id)return 'link-fixed';
   }
   return null;

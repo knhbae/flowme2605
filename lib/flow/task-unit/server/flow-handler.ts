@@ -13,6 +13,7 @@ import type {TuMemoryBackend} from './memory-backend';
 import {previewFromSettings} from '../compute/today-v4';
 import type {TuJsonObject} from '../model/types';
 import {ASK_DONE_WRITE} from '../flow/ask';
+import {LINK_SAME_ADDRESS} from '../flow/link-update';
 import {readMineCounts,withAskDone} from './ask-done-handler';
 import {datesWriteOpen,flowCarriesV14,readTuReadGate,seriesReadOpen,seriesWriteOpen,tuReadLevel} from './read-gate';
 
@@ -73,7 +74,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
   repo.commitFlow(owner,p,request.requestId,digest,request.kind);
   return exportState(nextRows(s,p),p.outcome);
 }
-export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend,askDoneOn=ASK_DONE_WRITE){
+export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend,askDoneOn=ASK_DONE_WRITE,linkUpdateOpen=LINK_SAME_ADDRESS){
   return async(request:Request)=>{
     if(env.FLOWME_ALPHA_TU!=='enabled')return notFound();
     // Draft-only mode: anything that is not a private draft request of a preview account answers as before (404).
@@ -94,6 +95,8 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body,datesOpen),'invalid');
       if(body.kind==='link.create'&&!linksOpen(env)||body.kind==='flow.publish'&&!listingOpen(env))return notFound();
+      // 첫 판 2: the same-address edit has its own switch on top of the link route.
+      if(body.kind==='link.update'&&!(linkUpdateOpen&&linksOpen(env)))return notFound();
       if(gate.dates&&level<gate.minRead)return gated('read-level');
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
@@ -139,7 +142,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       // 날짜 미정 일정 보관 (묶음 A): v2 also writes the plan's series rows; only with the series writes open (Codex r1 FIX 5).
       demand(seriesOpen||!p.rows.anchorSeries?.length,'series-off');
       const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_'+(seriesOpen?'v2':'v1'),{command_text:raw,proof});
-      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled','withdrawn','link-fixed','series-off'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
+      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled','withdrawn','link-fixed','series-off','steps-changed'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
       demand(result.subject===user.id,'unavailable');
       // A racing duplicate may have committed different server-generated IDs. Read its canonical state and outcome.
       if(result.replay){

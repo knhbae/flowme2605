@@ -1,6 +1,6 @@
 import {createContext,useContext} from 'react';
 import type {FlowImport,FlowState,FlowRequest,FlowReply,FlowWrite,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
-import type {FlowDraft,FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
+import type {FlowDraft,FlowDraftV14,FlowPublic} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
 import type {PlanPut,PlanPutResult,planPutOps} from '../../../../lib/flow/task-unit/flow/plan-ops';
 type Strip<T>=T extends unknown?Omit<T,'requestId'|'epoch'>:never;
@@ -26,7 +26,9 @@ export type FlowAccess={base:ShareBase;state:FlowState|null;imports:readonly Flo
   links?:FlowLinks};
 export type FlowResult={ok:true;clamped:number}|{ok:false;message:string};
 /** A live link of a folder or task: its address (path under the share base) and what went out. */
-export type FlowLink={flowId:string;path:string;title:string;steps:number};
+export type FlowLink={flowId:string;path:string;title:string;steps:number;
+  /** 첫 판 2: the 판 the link shows now (to count what was changed since), and whether it is an ask link (fixed for good). */
+  published?:FlowPublic;ask?:true};
 export type FlowLinks={
   /** The live link sent from this folder or task: undefined while the list is not read yet, null when there is none. */
   find:(sourceId:string)=>FlowLink|null|undefined;
@@ -35,7 +37,9 @@ export type FlowLinks={
   /** link.create: only the sheet's draft (buildSendPayload) goes; a new Flow with a new address. */
   create:(sourceId:string,draft:FlowDraft|FlowDraftV14,ask?:true)=>Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>;
   /** flow.withdraw of the link: the address stops opening, for good. */
-  withdraw:(flowId:string)=>Promise<FlowResult>};
+  withdraw:(flowId:string)=>Promise<FlowResult>;
+  /** 첫 판 2 (LINK_SAME_ADDRESS): link.update, the folder's changes on the same address. Unset while the switch is off. */
+  update?:(flowId:string,draft:FlowDraft|FlowDraftV14)=>Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>};
 export const FlowContext=createContext<FlowAccess|null>(null);
 export const useFlows=()=>useContext(FlowContext);
 export type SendCommand=(body:FlowCommand)=>Promise<FlowState|null>;

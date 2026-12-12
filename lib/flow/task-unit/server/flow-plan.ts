@@ -7,6 +7,7 @@ import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
 import {choiceFitsDraft,validDraft,validDraftV14} from './flow-wire';
 import {askUntil,seoulDay} from '../flow/ask';
+import {linkStepsChanged} from '../flow/link-update';
 /** 부탁 링크: the one step's 마감 (a full day), when it has one. */
 const askDue=(d:FlowDraft|FlowDraftV14)=>{const due=(d.steps[0] as {dueDate?:unknown}|undefined)?.dueDate;return typeof due==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(due)?due:null;};
 
@@ -67,6 +68,32 @@ function planLink(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.create'}>,st
   return p;
 }
 
+/**
+ * 첫 판 2 · 같은 링크로 고치기 (REQ v1.3 V5): a live link (not an ask link, not turned off) takes a new 판 on the same address
+ * when its steps are the same steps (same ids, same order, none moved: flow/link-update). Published at once and unlisted
+ * like link.create; the head moves to it. Imports keep the copy they took (flow_ref), so nobody's schedule changes.
+ */
+function planLinkUpdate(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.update'}>,stamp:string):Plan{
+  const h0=s.heads.find(h=>h.id===r.flowId);
+  demand(h0,'not-found');demand(h0.seq===r.base,'stale');
+  const cur=s.versions.find(v=>v.flow_id===h0.id&&v.id===h0.current_version_id);
+  demand(cur&&linkVersion(cur)&&cur.status==='published','not-found');
+  demand(!withdrawnHead(h0)&&!h0.archived,'withdrawn');
+  demand(!cur.ext?.ask,'link-fixed');
+  demand(validDraft(r.draft)||validDraftV14(r.draft)&&v14KeysFit(r.draft),'invalid');
+  demand(publishable(r.draft),'source-required');
+  demand(keepsV14(cur,r.draft),'v14-draft');
+  demand(!linkStepsChanged(cur.steps,r.draft.steps),'steps-changed');
+  const d=r.draft,versionId='fver-'+randomUUID();
+  const number=1+Math.max(0,...s.versions.filter(v=>v.flow_id===h0.id).map(v=>v.number));
+  p.rows.versions.push({id:versionId,flow_id:h0.id,number,status:'published',title:d.title,summary:d.summary,anchor:d.anchor,
+    source:cleanSource(d.source),author_label:d.authorLabel,steps:d.steps,ext:{...nextExt(undefined,d),visibility:'unlisted'},
+    seq:++p.to,created_at:stamp,published_at:stamp});
+  p.rows.heads.push({...h0,current_version_id:versionId,seq:++p.to,updated_at:stamp});
+  p.outcome.flowId=h0.id;p.outcome.versionId=versionId;
+  return p;
+}
+
 /** series: the series gate is open for this request (read-gate seriesWriteOpen); a v1.4 import then keeps series. */
 export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now(),series=false):Plan{
   demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
@@ -96,6 +123,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     return p;
   }
   if(r.kind==='link.create')return planLink(s,p,r,stamp);
+  if(r.kind==='link.update')return planLinkUpdate(s,p,r,stamp);
   const h0=s.heads.find(h=>h.id===r.flowId);
   if(r.kind!=='draft.create'||r.flowId){demand(h0,'not-found');demand(h0.seq===r.base,'stale');}
   // Flow 링크로 보내기 1단계 (12/5), for links only: a link turned off never opens again and a live link's 판 is fixed; a new

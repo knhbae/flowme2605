@@ -39,6 +39,7 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
+import { LINK_UPDATE_COPY, linkPending, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import s from './FlowSend.module.css';
 import {
   CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, LOOPA_CREATOR, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
@@ -311,6 +312,8 @@ function useCopyPlan(core: SendCore, canSend: boolean, copyText: (text: string) 
 type SendLink = {
   open: boolean; current: FlowLink | null; fresh: boolean; busy: boolean; error: string | null; status: string | null;
   create: () => void; withdraw: () => void;
+  /** 첫 판 2 (links.update set, LINK_SAME_ADDRESS): what the folder changed since the link's 판, and sending it. */
+  pending: LinkPending | null; canUpdate: boolean; update: () => void;
 };
 function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendCore, canSend: boolean,
   setSubSheet: Dispatch<SetStateAction<FlowSendSubSheet>>): SendLink {
@@ -351,6 +354,23 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
       setSubSheet('link-done');
     } else setError(reply.message);
   }
+  // 첫 판 2: the link's 판 against what the sheet would send now (null: nothing changed, or the switch is off).
+  const canUpdate = !!links?.update && !!current && !current.ask && !!current.published;
+  const payload = canUpdate && canSend ? buildSendPayload(core).draft : null;
+  const pending = useMemo(() => (canUpdate && payload && current?.published ? linkPending(current.published, payload) : null),
+    [canUpdate, payload, current?.published]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function update() {
+    if (!links?.update || !current || busy || !pending || pending.stepsChanged || !canSend) return;
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    const reply = await links.update(current.flowId, buildSendPayload(core).draft);
+    setBusy(false);
+    if (reply.ok) {
+      setMade(reply.link);
+      setStatus(LINK_UPDATE_COPY.sent);
+    } else setError(reply.message);
+  }
   async function withdraw() {
     if (!links || !current || busy) return;
     setBusy(true);
@@ -363,7 +383,8 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
       setSubSheet('none');
     } else setError(reply.message);
   }
-  return { open, current, fresh: !!made, busy, error, status, create: () => void create(), withdraw: () => void withdraw() };
+  return { open, current, fresh: !!made && !status, busy, error, status, create: () => void create(), withdraw: () => void withdraw(),
+    pending, canUpdate, update: () => void update() };
 }
 
 /** Mockup ⑥ 링크 완료 시트: the address + [링크 복사], what the link is, [받는 사람 화면 열기], [링크 끄기] with a confirm step. */
@@ -421,10 +442,26 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
           </div>
           <div className={s.il}>
             <V14Icon name="link" />
-            <span>
-              {task ? '내 할 일을' : '내 폴더를'} 고쳐도 이 링크는 그대로예요<small>링크를 껐다가 다시 켜면 새 주소로 만들어요.</small>
-            </span>
+            {link.canUpdate ? (
+              <span data-flow-send-link-same="">
+                {LINK_UPDATE_COPY.fixedOn(task ? '내 할 일을' : '내 폴더를')}<small>{LINK_UPDATE_COPY.fixedOnSub}</small>
+              </span>
+            ) : (
+              <span>
+                {task ? '내 할 일을' : '내 폴더를'} 고쳐도 이 링크는 그대로예요<small>링크를 껐다가 다시 켜면 새 주소로 만들어요.</small>
+              </span>
+            )}
           </div>
+          {link.pending && (
+            <div className={s.noticeLine} data-flow-send-link-pending={link.pending.stepsChanged ? 'steps' : link.pending.changed}>
+              {link.pending.stepsChanged ? LINK_UPDATE_COPY.stepsChanged : LINK_UPDATE_COPY.pending(link.pending.changed)}
+            </div>
+          )}
+          {link.status && (
+            <p className={s.statusLine} role="status" data-flow-send-link-sent="">
+              {link.status}
+            </p>
+          )}
           <p className={s.note} data-flow-send-link-note="">
             {link.fresh ? `${unit} ${current.steps}개가 나가요 · ${note}` : `${unit} ${current.steps}개를 이 링크로 보냈어요.`}
           </p>
@@ -455,6 +492,11 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
             </>
           ) : (
             <>
+              {link.pending && !link.pending.stepsChanged && (
+                <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} disabled={link.busy} data-flow-send-link-update="" onClick={link.update}>
+                  {LINK_UPDATE_COPY.send}
+                </button>
+              )}
               <a
                 className={`${s.btn} ${s.btnS} ${s.btnW}`}
                 href={current.path}

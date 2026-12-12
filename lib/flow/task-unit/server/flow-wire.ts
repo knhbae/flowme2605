@@ -243,6 +243,8 @@ export function validFlowRequest(x:unknown,v14=false):x is FlowRequest{
     case 'link.create':return shape('sourceId draft','ask')&&id(x.sourceId)&&draft(x.draft)
       // 부탁 링크: one step, nothing else to it.
       &&(x.ask===undefined||x.ask===true&&Array.isArray((x.draft as {steps?:unknown}).steps)&&(x.draft as {steps:unknown[]}).steps.length===1);
+    // 첫 판 2: the link's new 판 (flow-plan planLinkUpdate checks the steps).
+    case 'link.update':return shape('flowId base draft')&&f&&draft(x.draft);
     case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
     case 'import.again':return shape('importId base choice folderName today')&&i&&take();
     case 'import.pause':case 'import.undo':case 'import.restore':case 'import.resetPush':return shape('importId base')&&i;

@@ -11,6 +11,7 @@ import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import {V14_DRAFT_TEXT,type FlowDraft,type FlowDraftV14} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import {LINK_SAME_ADDRESS,LINK_UPDATE_COPY} from '../../../../lib/flow/task-unit/flow/link-update';
 import type {PlanPut,planPutOps} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
 import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
@@ -26,6 +27,7 @@ const noImports:readonly FlowImport[]=[];
 const PUBLISH_CLOSED_TEXT='공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
 function reason(code:string){return code==='v14-draft'?V14_DRAFT_TEXT:code==='withdrawn'?'끈 링크는 다시 열지 않아요. 보내기에서 새 링크를 만들어 주세요.':
+  code==='steps-changed'?LINK_UPDATE_COPY.stepsChanged:
   code==='link-fixed'?'링크로 보낸 판은 그대로 둬요. 바꾸려면 링크를 끄고 새로 만들어 주세요.':
   code==='folder-missing'?'보낼 폴더나 할 일을 찾지 못했어요. 지우지 않았는지 확인해 주세요.':
   code==='gone'?'이미 받은 Flow예요 · 폴더에서 지울 수 있어요':/stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
@@ -196,7 +198,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     }
     // Flow 링크로 보내기 1단계 (12/5): the send sheet's link, through the same Flow requests (link.create, flow.withdraw).
     const linkOf=(f:OwnedFlow):FlowLink|null=>f.link&&!f.archived&&f.published
-      ?{flowId:f.id,path:publicFlowPath(base,f.id),title:f.published.title,steps:f.published.steps.length}:null;
+      ?{flowId:f.id,path:publicFlowPath(base,f.id),title:f.published.title,steps:f.published.steps.length,published:f.published,...(f.ask?{ask:true as const}:{})}:null;
     const linkIn=(value:FlowState|null|undefined,sourceId:string)=>{
       if(!value)return undefined;
       for(const f of value.flows){const l=f.folderId===sourceId?linkOf(f):null;if(l)return l;}
@@ -226,7 +228,23 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       if(f.archived)return {ok:true,clamped:0};
       return result({kind:'flow.withdraw',flowId,base:f.seq});
     }
-    const flowLinks:FlowLinks|undefined=links?{find:sourceId=>linkIn(state,sourceId),load:()=>void load(),create:createLink,withdraw:withdrawLink}:undefined;
+    // 첫 판 2 (LINK_SAME_ADDRESS): the folder's changes go to the same address as a new 판 (link.update).
+    async function updateLink(flowId:string,draft:FlowDraft|FlowDraftV14):Promise<{ok:true;link:FlowLink}|{ok:false;message:string}>{
+      if(!snapshot.current)await load();
+      const f=snapshot.current?.flows.find(f=>f.id===flowId);
+      if(!f?.link||f.archived)return {ok:false,message:'링크를 찾지 못했어요. 시트를 다시 열어 주세요.'};
+      const reply=await sendReply({kind:'link.update',flowId,base:f.seq,draft},true);
+      if(!reply)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
+      if(!reply.ok){
+        if(/stale|conflict|base|epoch/.test(reply.reason))void load();
+        return {ok:false,message:reply.reason==='unsent'?'이 기기의 글을 먼저 저장해야 해요. 저장 상태를 확인해 주세요.':reason(reply.reason)};
+      }
+      const made=reply.value.flows.find(x=>x.id===flowId);
+      const link=made?linkOf(made):null;
+      return link?{ok:true,link}:{ok:false,message:'보냈지만 목록을 읽지 못했어요. 시트를 다시 열어 주세요.'};
+    }
+    const flowLinks:FlowLinks|undefined=links?{find:sourceId=>linkIn(state,sourceId),load:()=>void load(),create:createLink,withdraw:withdrawLink,
+      ...(LINK_SAME_ADDRESS?{update:updateLink}:{})}:undefined;
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
       openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft,publishing,publish,shiftAnchor,
       ...(flowLinks?{links:flowLinks}:{})};
