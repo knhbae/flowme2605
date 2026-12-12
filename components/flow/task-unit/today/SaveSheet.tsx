@@ -162,6 +162,7 @@ export function SaveSheet({ store, open, setOpen, choose }: {
         return <div key={command.cmdId} className={heldStyles.held}>
           {(command.reason === 'legacy-note' || command.ops.some(op => op.kind.startsWith('note.'))) && <strong>{command.ops[0].kind === 'note.undo' ? '되돌리지 못한 기록' : '저장 못 한 기록'}</strong>}
           {command.reason === 'folder-name' && <p>같은 이름의 폴더가 있습니다. 필요한 글을 복사해 보관하세요.</p>}
+          {command.reason === 'move-rejected' && <p>날짜를 옮기지 못해 함께 바꾼 내용을 이 기기에 보관했어요.</p>}
           {command.source && <p>각 줄에 2,000자까지 남겼습니다. 아래에서 원문 전체를 복사할 수 있습니다.</p>}
           {savedVersions.map(v => <div key={v.id}><strong>{v.day} 먼저 저장된 내용</strong>
             <p className={heldStyles.heldSource}>{v.text || '비어 있음'}</p>

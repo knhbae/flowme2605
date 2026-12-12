@@ -44,7 +44,7 @@ import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from
 import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
 import { DWELL_BAND_TEXT, TT_SWITCH_EVENT } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import { revealLine } from './reveal';
-import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
+import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, SNACK_EVENT, v4Part, type RepeatDetailTarget, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
@@ -133,6 +133,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
   const [saveOpen,setSaveOpen]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
+  const [moveError,setMoveError]=useState('');
+  useEffect(()=>{
+    if(preview)return; // D4Snackbar owns this notice in the new workspace.
+    const onSnack=(event:Event)=>{
+      const notice=(event as CustomEvent<Snack>).detail;
+      if(notice?.rejectedMoveId)setMoveError(notice.text);
+    };
+    window.addEventListener(SNACK_EVENT,onSnack);
+    return ()=>window.removeEventListener(SNACK_EVENT,onSnack);
+  },[preview]);
   const [settings,setSettings]=useState(()=>typeof window!=='undefined'&&window.location.pathname==='/alpha/settings');
   useEffect(()=>{
     if(!settings&&window.location.pathname==='/alpha/settings')window.history.replaceState(window.history.state,'','/alpha');
@@ -760,6 +770,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tab==='folders'&&unfiled?'폴더 없음':tabs[tab]} subAsk={subAsk}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
+      {moveError && <p role="status" className={styles.syncNotice}>{moveError} <button type="button" onClick={()=>setMoveError('')}>닫기</button></p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='series-refused'?<SeriesNotice store={store} {...syncNotice}/>:syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='repeat-kept'?REPEAT_KEPT_NOTICE:syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}

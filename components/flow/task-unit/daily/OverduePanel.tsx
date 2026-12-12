@@ -61,6 +61,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
   const taskActions=useOptionalTaskActions();
   const preview=usePreview();
   const lock=useRef(false),mounted=useRef(true);
+  const latestMove=useRef<string|null>(null);
   useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const subscribe=useCallback((notify:()=>void)=>{
     const rows=store.subscribe(notify),status=store.subscribeStatus(notify);return ()=>{rows();status();};
@@ -88,13 +89,15 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
       const ops=build();
       if(ops.length){
         const target={firstOpId:ops[0].opId};
+        latestMove.current=target.firstOpId;
         const opIds=ops.map(op=>op.opId),entityIds=[...new Set(ops.map(op=>op.id))];
         const watch=startSendWatch(store,entityIds,ops[0].opId);
         await store.commitOps(checkCommand(ops));
         void watchOverdueRejection(store,opIds,entityIds).then(outcome=>{
-          if(outcome!=='rejected')return;
-          if(preview){if(mounted.current)setNotice('');snack({text:OVERDUE_SAVE_FAILED});}
-          else if(mounted.current){setUndo(null);setNoticeWatch(null);setNotice(OVERDUE_SAVE_FAILED);}
+          if(outcome!=='rejected' || store.closeSignal?.aborted)return;
+          const current=mounted.current && latestMove.current===target.firstOpId;
+          if(current){setUndo(null);setNoticeWatch(null);setNotice(preview?'':OVERDUE_SAVE_FAILED);}
+          if(preview || !current)snack({text:OVERDUE_SAVE_FAILED,rejectedMoveId:target.firstOpId});
         });
         if(d4Snack && store.canUndoCommand(target))snack(d4Snack(target));
         else if(store.canUndoCommand(target)){setNotice(message);setUndo(target);setNoticeWatch(watch);}

@@ -19,6 +19,8 @@ export const SNACK_EVENT = 'flowme:v4-snack';
 export type RecordSubmission = { note: boolean; firstOpId: string; cmdId?: string };
 export type Snack = {
   text: string; sub?: string;
+  /** Only replace the undo for this move, even if the reply came after another notice. */
+  rejectedMoveId?: string;
   /** 보기: the day the change put something on. */
   view?: string;
   /** An inline action button next to the text (e.g. 앞으로 모두에 적용, 반복 자세히). */

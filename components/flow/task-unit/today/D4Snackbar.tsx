@@ -36,6 +36,7 @@ import { useFlowNotesCall } from '../loopa/notes-client';
  * says so with 저장 상태 (send-watch.ts). Its 5 s start once the change has an answer.
  * 다음 할 일 v1 B-6: a notice for a move of a task others follow asks "뒤 일 '…'도 옮길까요? · 같이 옮기기" (follow-move.ts). */
 export type D4ShownNotice = Snack & { n: number; watch?: SendWatch | null;
+  earlierMoveError?: string;
   /** The 같이 옮기기 question on this notice. */
   follow?: FollowOffer;
   /** 되돌리기 takes this command back too, after its own (같이 옮기기: the followers, then the move itself). */
@@ -49,6 +50,11 @@ export type D4ShownNotice = Snack & { n: number; watch?: SendWatch | null;
 export type D4BarNotice = FinishBarTarget & { n: number };
 export type D4NoticeState = { shown: D4ShownNotice | null; bar: D4BarNotice | null };
 type Shown = D4ShownNotice;
+export function rejectedMoveNotice(current: Shown | null, id: string, text: string, n: number): Shown {
+  if (current && (!current.undo || current.undo === 'last' || current.undo.firstOpId !== id))
+    return {...current, earlierMoveError: text};
+  return {n, text, rejectedMoveId: id};
+}
 type Notice = Snack & Pick<Shown, 'follow' | 'undoAlso' | 'footprint' | 'footprintAlone'>;
 
 /** Notices rendered outside D4Snackbar (TaskActions Toast, RepeatHistory notice, etc.) that a standalone footprint toast must never cover. */
@@ -311,6 +317,10 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
       if (!s) return;
+      if (s.rejectedMoveId) {
+        setShown(rejectedMoveNotice(shownRef.current, s.rejectedMoveId, s.text, ++n.current));
+        return;
+      }
       const fpRef = REWARD_V1 ? footprintRefOfSnack(s) : null;
       const allowedFolders = REWARD_V1 ? snackFolderIds(store, s) : null;
       if (s.finish) {
@@ -428,7 +438,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   };
   const alone = !!offer && s.text === offer.ask;
   const fpAlone = !!s.footprint && !!s.footprintAlone;
-  const isErrorSnack = phase === 'failed' || s.text === CHECK_REJECTED_TEXT || s.text === FINISH_SAVE_FAILED;
+  const isErrorSnack = !!s.rejectedMoveId || phase === 'failed' || s.text === CHECK_REJECTED_TEXT || s.text === FINISH_SAVE_FAILED;
   return <>{finishBar}{nextHost}<div className={d4.snack + (isErrorSnack ? ' ' + d4.snackErr : '')} role="status" aria-live="polite" data-v4-snack="" data-v4-snack-error={isErrorSnack ? 'true' : undefined} data-record-receipts={s.record ? '' : undefined}
     data-v4-send={s.watch ? phase : undefined} data-reward-footprint-toast={fpAlone ? '' : undefined} data-milestone={fpAlone && s.footprint?.milestone ? '' : undefined} key={s.n}>
     <div className={d4.snackBody}>
@@ -440,6 +450,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
+      {s.earlierMoveError && <div className={d4.snackSub}>{s.earlierMoveError}</div>}
       {fpAlone && s.extraFootprints?.map(efp => (
         <div key={efp.folderId} className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={efp.milestone ? '' : undefined}>
           <span className={rw.fpMark + (efp.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{efp.text}</span>

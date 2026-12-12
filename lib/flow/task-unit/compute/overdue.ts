@@ -203,7 +203,7 @@ export function overdueMoveOps(row:TuTask,when:TuWhen,today:string,blocks?:reado
   return [move,...dropped];
 }
 
-export const OVERDUE_SAVE_FAILED = '저장하지 못했어요. 다시 시도해 주세요.';
+export const OVERDUE_SAVE_FAILED = '밀린 일을 옮기지 못했어요. 다시 시도해 주세요.';
 
 /**
  * Watches a committed overdue command and rolls it back (`discardHeld`) if the server rejects it,
