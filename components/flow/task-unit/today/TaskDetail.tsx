@@ -6,7 +6,7 @@
 //   2. 기록: 오늘 기록 (종류 ▾), 목표 choices, 진행 기록 (하는 중: always, with 기록하기)
 //   3. 언제: 날짜·시간 (반복: 반복 규칙 with 끝; 하위: '위를 따라요' / '따로 정하기', compute/subtask-date.ts), 마감, 걸리는 시간
 //   4. 하위 할 일 (only with subtasks; else the '+ 하위 할 일' chip)
-//   5. 폴더 (not on a subtask: it follows the task above it)
+//   5. 폴더 (a subtask shows the inherited folder)
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
@@ -828,7 +828,7 @@ export function TaskDetail(props: TaskDetailProps) {
   // 시각 알림 r2 (Codex P1-11): a round with its own time (the repeat has none) rings too, so its line shows.
   const roundTime = occResolution?.occurrence && !occResolution.occurrence.deleted_at ? occResolution.occurrence.time : null;
   const timed = taskRow ? !!taskRow.do_time && (root || subOwn) : repeatUnit(rule) === 'day' && (!!time || !!roundTime);
-  const taskFolder = taskRow ? folders.find(f => f.id === taskRow.folder_id && !f.deleted_at) : null;
+  const taskFolder = taskRow ? folders.find(f => f.id === (isSub ? rootRow?.folder_id : taskRow.folder_id) && !f.deleted_at) : null;
   const extra: TuExtraTextValues = isRepeat ? repExtras : (taskRow ? readExtraTexts(taskRow.own_values) : {});
   // 자세히 정리: 장소 joins the other extras — a row only with a value (or while typing), else a '+' chip.
   const allExtras = [...extraKeysBySection('where'), ...extraKeysBySection('more')];
@@ -2178,8 +2178,16 @@ export function TaskDetail(props: TaskDetailProps) {
         </>
       )}
 
-      {/* 5. 폴더: the same chip step as the write line (폴더 고르기 v1); a subtask follows the folder of the task above it. */}
-      {!isSub && (
+      {/* 5. 폴더: a subtask follows the folder of the task above it. */}
+      {isSub ? <>
+        {head('폴더', 'where')}
+        <div className={v4.dsec} data-v4-dsec="where">
+          <button type="button" className={v4.drow} data-v4-detail-row="folder" disabled>
+            {label('폴더', 'folder')}
+            <span className={v4.dval}>{taskFolder?.title ?? '폴더 없음'}<small className={dd.alarmSub}>위 할 일과 같은 폴더를 써요</small></span>
+          </button>
+        </div>
+      </> : (
         <>
           {head('폴더', 'where')}
           <div className={v4.dsec} data-v4-dsec="where">
@@ -2205,11 +2213,11 @@ export function TaskDetail(props: TaskDetailProps) {
                 choose={id => { setFolderFind(false); if (id !== taskRow.folder_id) actions?.toFolder(taskId, id); }} />
             ))}
           </div>
+
         </>
       )}
-
       {/* 6. 메모·알림 (반복: '모든 회차' · '이번만' 두 메모) */}
-      {head(timed ? '메모·알림' : '메모', 'notes')}
+      {head(timed || isSub ? '메모·알림' : '메모', 'notes')}
       <div className={v4.dsec} data-v4-dsec="notes" ref={memoBoxRef} onPasteCapture={onMemoPaste}>
         {isRepeat ? repeatMemos : (
           <>
@@ -2220,7 +2228,9 @@ export function TaskDetail(props: TaskDetailProps) {
             </div>
           </>
         )}
-        {/* 알림 shows only for timed work. 시각 알림 1단계 (12/7): it says when the push rings, or why it does not. */}
+        {isSub && !timed && <div className={v4.drow} data-v4-detail-row="notify" aria-disabled="true">
+          {label('알림', 'bell')}<span className={v4.dval + ' ' + v4.dmute}>시간을 정하면 알려 드려요</span>
+        </div>}
         {timed && (isRepeat ? (
           <>
             <div className={v4.drow} data-v4-detail-row="notify">
@@ -2323,10 +2333,8 @@ export function TaskDetail(props: TaskDetailProps) {
               <button type="button" className={dd.endTxt} data-v4-detail-folder="" disabled={store.readOnly}
                 onClick={() => { actions.closeDetail(); actions.folderConvert?.(taskId); }}>폴더로 만들기</button>
             )}
-            {root && (
-              <button type="button" className={dd.endTxt} data-v4-detail-copy="" disabled={store.readOnly}
-                onClick={() => actions?.transfer(taskId, 'copy')}>복사</button>
-            )}
+            <button type="button" className={dd.endTxt} data-v4-detail-copy="" disabled={store.readOnly || !actions}
+              onClick={() => actions?.transfer(taskId, 'copy')}>복사</button>
             {/* F6 (mockup flow-task-send-v2, 기획 §6): a task with 하위 할 일 — Flow로 보내기 (the menu's same sheet, over a closed 자세히). */}
             {root && !!actions?.flowSendCount?.(taskId) && (
               <button type="button" className={dd.endTxt} data-v4-detail-flow-send="" disabled={store.readOnly}
@@ -2334,6 +2342,13 @@ export function TaskDetail(props: TaskDetailProps) {
             )}
             {isSub && <button type="button" className={dd.endTxt} data-v4-detail-detach="" disabled={store.readOnly} onClick={() => void detachSub()}>따로 떼어 내기</button>}
             {taskRow && originalLink(taskRow.origin) && <a className={dd.endTxt} href={originalLink(taskRow.origin)!} data-v4-detail-original="">예전 글에서 보기</a>}
+            {isSub && <>
+              <button type="button" className={dd.unavailable} disabled data-v4-detail-ongoing="">하는 중으로<small>위 할 일에서 시작할 수 있어요</small></button>
+              <button type="button" className={dd.unavailable} disabled data-v4-detail-folder="">폴더로 만들기<small>먼저 위 할 일에서 떼어 내세요</small></button>
+              <button type="button" className={dd.unavailable} disabled data-v4-detail-flow-send="">Flow로 보내기<small>단계가 있는 위 할 일에서 보낼 수 있어요</small></button>
+              <button type="button" className={dd.unavailable} disabled data-v4-detail-after="">이어진 일 · 다음 할 일<small>위 할 일끼리만 이을 수 있어요</small></button>
+              <button type="button" className={dd.unavailable} disabled data-v4-detail-repeat="">반복<small>하위 할 일만 따로 반복할 수 없어요</small></button>
+            </>}
           </div>
           <button type="button" className={dd.endBtn + ' ' + dd.endRed} data-v4-detail-delete="" disabled={store.readOnly}
             onClick={() => { if (window.confirm(deleteTaskConfirmText(tasks, taskId))) actions?.remove(taskId); }}>지우기</button>

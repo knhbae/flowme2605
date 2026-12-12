@@ -52,8 +52,8 @@ function copiedOwnValues(own: unknown): TuExtraValues | null {
   const values = { ...extras, ...(goal ? { goal } : {}) };
   return Object.keys(values).length ? (values as TuExtraValues) : null;
 }
-function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_key:string,ops:TuOp[]){
-  const stack=[{row,parent_id:null as string|null,sort_key}];
+function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_key:string,ops:TuOp[],today:string){
+  const stack=[{row,parent_id:row.parent_id,sort_key}];
   const seen=new Set<string>();
   while(stack.length){
     const current=stack.pop()!;
@@ -62,11 +62,24 @@ function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_ke
     const id=newTaskId();
     const place=newTaskPlace({parent_id:current.parent_id,folder_id,...when,sort_key:current.sort_key});
     ops.push({...head(id),kind:'task.put',row:{...place,title:current.row.title,memo:current.row.memo,due_date:current.row.due_date}});
+    // A child put always inherits placement. Restore its own day and time in the same undoable command.
+    if(row.parent_id && ownDated(current.row))ops.push({...head(id),kind:'task.move',base:0,today,to:whenOf(current.row),sort_key:current.sort_key});
     const own_values=copiedOwnValues(current.row.own_values);
     if(own_values)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values}});
     if(ops.length>500)throw new RangeError('한 번에 복사할 수 있는 줄 수를 넘었습니다.');
     for(const child of children(data.getTasks(),current.row.id).reverse())stack.push({row:child,parent_id:id,sort_key:child.sort_key});
   }
+}
+
+/** Duplicate immediately after the original, never moving the source or giving its copy a separate folder. */
+export function copySubtask(data:Data,id:string,today=localToday()):TuOp[]{
+  const row=data.getTask(id);
+  if(!row?.parent_id || row.deleted_at)throw new RangeError('하위 할 일을 찾을 수 없어요.');
+  effective(data,row);
+  const {keys:[sort],reorder}=between(data,children(data.getTasks(),row.parent_id),row);
+  const ops=[...reorder];
+  copyTree(data,row,null,whenOf(row),sort,ops,today);
+  return checkCommand(ops);
 }
 
 export function transferTasks(data:Data,ids:readonly string[],destination:Destination,mode:TransferMode,today=localToday()):TuOp[]{
@@ -105,7 +118,7 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
     for(const [index,row] of group.rows.entries()){
       const original=effective(data,row), sort_key=keys[index];
       const when={...group.when,do_time:group.when.do_unit==='day'?(destination.when?.do_time===undefined?original.do_time:destination.when.do_time):null};
-      if(mode==='copy'){copyTree(data,row,group.folder,when,sort_key,ops);continue;}
+      if(mode==='copy'){copyTree(data,row,group.folder,when,sort_key,ops,today);continue;}
       if(!row.parent_id && row.folder_id!==group.folder)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:group.folder}});
       if(!row.parent_id && !sameWhen(when,row)){
         ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:when,sort_key});

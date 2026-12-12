@@ -26,11 +26,14 @@ export function LineMenu({task,choose,close,imported=false}:{
   return <div className={styles.overlay} onClick={close}><SheetSection close={close} escape={false} className={styles.sheet} role="dialog" aria-modal="true"
     aria-label="할 일 메뉴" onClick={e=>e.stopPropagation()}>
     <h2>{task.title}</h2>
-    {!task.parent_id && <>{button('move','옮기기')}{button('copy','복사')}{button('child','하위 할 일 추가')}</>}
+    {button('move','옮기기')}{button('copy','복사')}
+    {task.parent_id?<button type="button" disabled>하위 할 일 추가 <small>하위 할 일 안에는 단계를 더 넣을 수 없어요</small></button>:button('child','하위 할 일 추가')}
     {button('memo',task.memo?'메모 고치기':'메모 추가')}{button('progress','진행률')}
     {button('skip',task.status==='skipped'?'다시 하기':'안 함')}
-    {task.parent_id?button('detach','따로 떼어 내기'):!imported && !task.origin && button('folder','폴더로 만들기')}
-    {task.do_time && !task.parent_id && button('notify',task.notify_off?'알림 받기':'이 일은 알리지 않기')}
+    {task.parent_id?<><button type="button" disabled>폴더로 만들기 <small>먼저 위 할 일에서 떼어 내세요</small></button>
+      {button('detach','따로 떼어 내기')}</>:!imported && !task.origin && button('folder','폴더로 만들기')}
+    {task.do_time ? button('notify',task.notify_off?'알림 받기':'이 일은 알리지 않기')
+      : task.parent_id && <button type="button" disabled>알림 <small>시간을 정하면 알려 드려요</small></button>}
     {original&&<a href={original}>예전 글에서 보기</a>}{button('delete','지우기')}<button type="button" onClick={close}>닫기</button>
   </SheetSection></div>;
 }
@@ -95,7 +98,7 @@ function MenuRow({r}:{r:MenuRowSpec}){
   const body=<><span className={v4.ti}>{r.glyph}</span><span className={m.txt}><span className={m.lb}>{r.label}{r.em&&<em className={m.em}>{r.em}</em>}</span>
     {r.sub&&<span className={m.rs}>{r.sub}</span>}</span></>;
   if(r.href)return <a href={r.href} data-v4-menu-row={r.key} {...r.attrs}>{body}</a>;
-  return <button type="button" disabled={r.disabled} data-dim={r.dim||undefined} aria-expanded={r.expanded} className={r.calm?m.calm:undefined}
+  return <button type="button" disabled={r.disabled} data-dim={r.dim||undefined} aria-expanded={r.expanded} className={r.calm?m.calm:r.disabled&&r.sub?m.unavailable:undefined}
     data-v4-menu-row={r.key} {...r.attrs} onClick={r.onClick}>{body}</button>;
 }
 
@@ -186,6 +189,12 @@ export function subFollowOps(store:Pick<TuStore,'getTask'>,id:string,today:strin
   const cur=store.getTask(id);
   return cur && !cur.deleted_at && cur.parent_id && !followsParent(cur)?[followParentOp(cur,today)]:[];
 }
+/** Clear the current time only. A concurrent edit may have moved the line or made it follow its parent. */
+export function clearSubTimeOps(store:Pick<TuStore,'getTask'>,id:string,today:string):TuOp[]{
+  const cur=store.getTask(id);
+  if(!cur || cur.deleted_at || !cur.parent_id || cur.do_unit!=='day' || !cur.do_date || !cur.do_time)return [];
+  return [ownDateOp(cur,{do_unit:'day',do_date:cur.do_date,do_time:null},today)];
+}
 /**
  * 메뉴 2차 (MENU-PLAN-v2 7·36·53행, 12/11): a subtask's ⋯ has one '언제' group in place of 옮기기 + 시간 정하기 ('내일' was there
  * twice). First line: the day's free whole hours as the timetable shows them ('빈 14:00'), '시간 고르기' (every free half hour)
@@ -200,8 +209,8 @@ function SubWhenGroup({store,task,today,commit,chips,times}:{store:TuStore;task:
   const at=subPlaceOf(task,id=>store.getTask(id)),day=at?.do_unit==='day' && at.do_date && at.do_date>=today?at.do_date:today;
   const free=useFreeSlots(store,times?day:null,today,blockDurationMinutes(readTaskDuration(task.own_values)),task.id);
   const [open,setOpen]=useState(false),qid=useId(),ro=store.readOnly;
-  const put=(d:string,time:string|null,text?:{text:string;sub:string})=>commit(()=>{const cur=store.getTask(task.id);return cur && !cur.deleted_at?[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]:[];},
-    text??{text:ownTimeText(task.title,d,time,today),sub:OWN_TIME_SUB});
+  const put=(d:string,time:string)=>commit(()=>{const cur=store.getTask(task.id);return cur && !cur.deleted_at && cur.parent_id?[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]:[];},
+    {text:ownTimeText(task.title,d,time,today),sub:OWN_TIME_SUB});
   const chip=(min:number)=><button type="button" key={min} data-v4-sub-time={hm(min)} disabled={ro} onClick={()=>put(day,hm(min))}>빈 {hm(min)}</button>;
   // 시간 빼기: only a subtask with its own day and time (one that follows its task has no time of its own).
   const timed=!followsParent(task) && task.do_unit==='day' && !!task.do_date && !!task.do_time;
@@ -212,7 +221,7 @@ function SubWhenGroup({store,task,today,commit,chips,times}:{store:TuStore;task:
       {free?.slots.map(chip)}
       {!!free?.more.length && <button type="button" data-v4-sub-time="pick" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>시간 고르기</button>}
       {timed && <button type="button" data-v4-sub-time="clear" disabled={ro}
-        onClick={()=>put(task.do_date!,null,{text:'시간을 뺐어요',sub:'“'+task.title+'” · 날짜는 그대로예요'})}>시간 빼기</button>}
+        onClick={()=>commit(()=>clearSubTimeOps(store,task.id,today),{text:'시간을 뺐어요',sub:'“'+task.title+'” · 날짜는 그대로예요'})}>시간만 지우기</button>}
     </div>}
     {times && open && free && <div className={m.subMore} role="group" aria-label="시간 고르기" data-v4-sub-time-more="">{free.more.map(chip)}</div>}
     <div className={v4.qd} role="group" aria-labelledby={qid} data-v4-sub-day-group="">
@@ -294,15 +303,17 @@ export function LineMenuV4({task,choose,when,close,today,nextWeek,dayLabel,ancho
   // calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out.
   const below:MenuRowSpec|null=pastNote?null:{key:'below',label:'아래에 할 일 추가',sub:'같은 단계에 새 줄이 생겨요',glyph:menuIcons.below,onClick:go('below')};
   // 다음 묶음 A①·G⑥ (12/8): '하위 할 일 추가' is the first row under the tiles; on a folder row '아래에 할 일 추가' right under it.
-  const lead=root?menuList<MenuRowSpec>([{key:'child',label:'하위 할 일 추가',sub:'이 할 일 안에 작은 단계를 넣어요',glyph:menuIcons.child,onClick:go('child')},
-    inFolder&&below]):[];
+  const lead=menuList<MenuRowSpec>([{key:'child',label:'하위 할 일 추가',glyph:menuIcons.child,
+    ...(root?{sub:'이 할 일 안에 작은 단계를 넣어요',onClick:go('child')}:{disabled:true,sub:'하위 할 일 안에는 단계를 더 넣을 수 없어요'})},
+    inFolder&&below]);
   // 메뉴 정리 1차: 폴더 바꾸기 and (outside a folder page) 아래에 할 일 추가 stay; '아래에 할 일 추가' waits for the phone check
   // of the gap between lines before it goes too (개발 전 체크 1), on a 하위 할 일's menu as well. 메뉴 2차: a 하위 할 일's
   // '다른 할 일 아래로' and '따로 떼어 내기' are at the bottom of its 자세히 (already there), not here.
-  const rows=root?menuList<MenuRowItem>([
-    {key:'folder-pick',label:'폴더 바꾸기',em:folderName??'폴더 없음',glyph:menuIcons.move,onClick:go('folderPick')},
+  const rows=menuList<MenuRowItem>([
+    {key:'folder-pick',label:'폴더 바꾸기',glyph:menuIcons.move,
+      ...(root?{em:folderName??'폴더 없음',onClick:go('folderPick')}:{disabled:true,sub:'위 할 일과 같은 폴더를 써요'})},
     !inFolder&&below,
-  ]):menuList<MenuRowItem>([below]);
+  ]);
   return <TaskMenuSheet kind={root?'normal':'sub'} title={task.title} badge={badge} meta={meta} detail={go('detail')} lead={lead} top={top?.render(close)}
     tiles={tiles} date={date} rows={rows} danger={[{key:'delete',label:'지우기',glyph:menuIcons.trash,onClick:go('delete')}]}
     foot={root?<MovedBand/>:null} close={close} anchor={anchor}/>;

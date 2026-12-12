@@ -1,11 +1,13 @@
 'use client';
 // 자세히·옮기기 v1 5절 (묶음 5, 12/1 밤): a subtask with its own date ('따로 정하기' in 자세히) also shows on that day's list,
 // its own name with '하위 · 위 제목' (오늘 화면 정리 2 — D3; it stays under the task above it too, and shows only there when
-// that task is on the same list). Not a writing line: the circle finishes it, the row opens 자세히.
+// that task is on the same list). Its own date gets a full writing line. Extra timetable pieces show the individual slot.
 // Preview accounts only, lazy (v4-parts); DayBlock puts it at the top of the day. Rules: compute/subtask-date.ts.
 import { taskActionLabel } from '../line/task-action-label';
-import { useSyncExternalStore } from 'react';
-import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
+import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { checkCommand, children } from '../../../../lib/flow/task-unit/actions/commands';
+import { TuLineList } from '../line/TuLineList';
+import { recordTask } from '../line/TuLine';
 import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { finishFreedText, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { blockRowsOn } from '../../../../lib/flow/task-unit/model/time-block-ops';
@@ -27,6 +29,7 @@ import { EventMark } from '../line/EventMark';
 
 const name = (t: string) => t.trim() || '제목 없음';
 const NO_BLOCKS: readonly TuTimeBlock[] = [];
+const RecordSlot = lazy(() => import('./record/RecordSlots').then(m => ({ default: m.RecordSlot })));
 
 export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null, hide }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
@@ -83,10 +86,26 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
         const movable = !store.readOnly;
         // 일정 줄 2a (Codex FIX 13): a 하위 일정 here shows the calendar (no 끝냄; it opens 언제) and the purple pill.
         const ev = isEventRow(task) ? { end: eventEnd(task) } : null;
+        const parentLink = parent && <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
+          aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>;
+        // Use the same edit, board, record ring and memo as the indented line. Siblings on other days still
+        // bound the insertion key for Enter and 아래에 할 일 추가. A time piece must keep its own time label.
+        if (preview && parent && !slotText && movable) {
+          const siblings = children(tasks, parent.id);
+          const before = siblings.slice(siblings.findIndex(t => t.id === task.id) + 1).map(t => t.id);
+          return <div key={task.id} className={dd.subLine} data-v4-subday-row={task.id}>
+            <TuLineList store={store} ids={[task.id]} before={before} place={{ do_unit: unit, do_date: date, folder_id: null, parent_id: parent.id }}
+              onMenu={actions?.openMenu} memoTaskId={actions?.memoId} onMemoClose={actions?.closeMemo} />
+            {parentLink}
+          </div>;
+        }
         return (
           <div key={task.id} className={dd.subRow} data-v4-subday-row={task.id} data-tu-line={task.id} data-tu-drag={movable ? task.id : undefined}>
             {movable && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
             {ev ? <EventMark className={dd.subCheck} disabled={store.readOnly} onOpen={actions ? () => actions.openWhen(task.id) : open ? () => open(task.id) : undefined} />
+              : recordTask(task) ? <Suspense fallback={<button type="button" className={dd.subCheck} disabled aria-label="기록 불러오는 중" />}>
+                <RecordSlot part="ring" store={store} id={task.id} disabled={store.readOnly} />
+              </Suspense>
               : <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
               disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>}
             {/* 제목과 위 할 일은 각각 44px. 시각은 제목 오른쪽에 둔다. */}
@@ -94,8 +113,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
               <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
                 <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
               </button>
-              {parent && <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
-                aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>}
+              {parentLink}
             </div>
             {/* A row here by its time piece on this day reads that piece (not its own day elsewhere). */}
             {(!done || ev) && <RowWhen view={rowWhen({ ...(slotText ? { ...task, do_unit: unit, do_date: date } : task), event: ev }, { unit, date }, time || null, today)} disabled={store.readOnly}

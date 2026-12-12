@@ -6,7 +6,7 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { newTaskId, newFolderId, newOpId } from '../model/ids';
 import type { TuRequest } from '../model/wire';
 import type { TuPutRow } from '../model/ops';
-import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks } from './commands';
+import { batchTasks, checkCommand, convertToFolder, copySubtask, detachTask, transferTasks } from './commands';
 import { swipeAction } from '../../../../components/flow/task-unit/actions/gestures';
 import { splitPlan } from '../../../../components/flow/task-unit/line/split-merge';
 import { newTaskPlace } from './placement';
@@ -66,6 +66,32 @@ test('step 2 copy into a folder preserves the tree and properties, resets progre
     assert.deepEqual([kid.do_unit,kid.do_date,kid.do_time,kid.folder_id],['none',null,null,null]);
     assert.equal(root.percent,0);assert.equal(root.postpone_count,0);assert.equal(s.getDayRecords(root.id).length,0);
     assert.equal(kid.memo,'자식 메모');assert.equal(kid.status,'open');assert.equal(s.getTask(a)?.percent,40);
+  });
+});
+test('G4 복사 keeps a sibling’s own date, time, deadline and memo, resets progress and undoes in one step',async()=>{
+  await fixture(async s=>{
+    const p=newTaskId(),a=newTaskId(),b=newTaskId();
+    await s.putTask(p,row('상위','A'));
+    await s.putTask(a,row('첫 단계','A',{parent_id:p,memo:'메모'}));
+    await s.putTask(b,row('다음 단계','B',{parent_id:p}));
+    await s.flush();
+    await s.commitOps(transferTasks(s,[a],{when:{do_unit:'day',do_date:tomorrow,do_time:'12:30'}},'move',today));
+    await s.commitOps([{id:a,opId:newOpId(),at:clock,base:s.getTask(a)!.seq,kind:'task.set',group:'due',value:{due_date:tomorrow}}]);
+    await s.setProgress(a,40,today);await s.flush();
+    const before=s.getTask(a)!;
+    assert.throws(()=>copySubtask(s,p,today));
+    await s.commitOps(copySubtask(s,a,today));await s.flush();
+    assert.equal(s.getHeld().length,0);
+    const copy=live(s).find(t=>t.title===before.title && t.id!==a)!;
+    assert.ok(copy.sort_key>'A' && copy.sort_key<'B');
+    assert.deepEqual([copy.parent_id,copy.folder_id,copy.memo,copy.due_date,copy.do_date,copy.do_time,copy.status,copy.percent],
+      [p,null,'메모',tomorrow,tomorrow,'12:30:00','open',0]);
+    assert.deepEqual(s.getTask(a),before);
+    await s.undo();await s.flush();
+    assert.equal(live(s).length,3);assert.equal(s.getHeld().length,0);
+    await s.commitOps(copySubtask(s,b,today));await s.flush();
+    const following=live(s).find(t=>t.title==='다음 단계' && t.id!==b)!;
+    assert.deepEqual([following.parent_id,following.do_unit,following.do_date,following.do_time],[p,'none',null,null]);
   });
 });
 test('step 2 child drafts, split and paste store only the parent link, then follow its moved display group',async()=>{

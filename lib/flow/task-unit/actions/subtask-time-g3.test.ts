@@ -107,7 +107,8 @@ test('G3 완료 기준 2: a day picked alone keeps the 하위’s time, as a tas
 });
 
 test('G3: the 하위 날짜 panel has 시간 like a task’s; the day its time goes on; the notice', () => {
-  assert.deepEqual(dateChoices(DAY, true).map(c => c.key), ['same', 'tomorrow', 'next-week', 'time', 'pick']);
+  assert.deepEqual(dateChoices(DAY, true).map(c => c.key), ['same', 'today', 'tomorrow', 'next-week', 'time', 'pick']);
+  assert.deepEqual(dateChoices(DAY, true)[1].when, { do_unit: 'day', do_date: DAY });
   const tasks = [mk('p'), sub('f', 'p'), sub('w', 'p', { do_unit: 'week', do_date: '2026-12-07' }), mk('old', { do_date: PAST }), sub('late', 'old'),
     mk('wk', { do_unit: 'week', do_date: '2026-12-07' }), sub('wf', 'wk'), mk('nd', { do_unit: 'none', do_date: null }), sub('nf', 'nd'), sub('own', 'p', { do_unit: 'day', do_date: LATER })];
   const d = data(tasks), day = (id: string, parent: string) => subTimeDay(d, d.getTask(id), parent, DAY);
