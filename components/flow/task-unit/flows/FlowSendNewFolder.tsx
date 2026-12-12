@@ -43,12 +43,12 @@ export function firstChoice(draft: FlowDraftV14): TakeChoiceV14 {
 /** The preview model the sheet opens with (folder name: the Flow's title, made unique among my folders). */
 export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string): ImportPreviewModel {
   const flow = previewFlowOf(draft);
-  const opened = fromFlowPublic(flow, firstChoice(draft), today, { folderName: uniqueFolderName(draft.title, folders) });
-  return rereadFlowPreview(flow, opened, today).model;
+  const opened = fromFlowPublic(flow, firstChoice(draft), today, { folderName: uniqueFolderName(draft.title, folders), followDates: false });
+  return rereadFlowPreview(flow, opened, today, { followDates: false }).model;
 }
 /** What the sheet's [N개 넣기] saves: the operations for the model as shown (its choice is read again from the Flow). */
 export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
-  const read = rereadFlowPreview(previewFlowOf(draft), model, today);
+  const read = rereadFlowPreview(previewFlowOf(draft), model, today, { followDates: false });
   return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats(), series: store.getAnchorSeries?.() ?? [] },
     { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
@@ -90,7 +90,7 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, after
   return (
     <FlowImportSheet
       model={model}
-      onChange={next => setModel(rereadFlowPreview(previewFlowOf(draft), next, today).model)}
+      onChange={next => setModel(rereadFlowPreview(previewFlowOf(draft), next, today, { followDates: false }).model)}
       onSubmit={final => void submit(final)}
       close={() => { if (!busy) close(); }}
       busy={busy}

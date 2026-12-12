@@ -99,3 +99,13 @@ test('a repeat step chosen as done marks its first day done only when the rule s
   assert.equal(result.doneSkipped,0);
   assert.ok(result.ops.every(op=>op.opId.startsWith('op-')));void newOpId;
 });
+
+test('a personal plan with a start date keeps its unscheduled step dateless', () => {
+  const steps = [step('step-first', 0), step('step-none', 0, { when: { unit: 'none', offset: 0 } })];
+  const { ops } = planPutOps({ folders: [], tasks: [], repeats: [] }, {
+    draft: { ...draft, anchor: 'first', steps }, today, folderName: '계획',
+    choice: { anchor: today, selected: steps.map(s => s.id), past: {} },
+  });
+  assert.deepEqual(ops.flatMap(o => o.kind === 'task.put' ? [[o.row.do_unit, o.row.do_date]] : []),
+    [['day', today], ['none', null]]);
+});

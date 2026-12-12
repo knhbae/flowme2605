@@ -129,10 +129,10 @@ export function shiftedPlacement(unit:TuUnit,current:string,delta:number,limit:s
   return {date:unit==='week'||unit==='month'||unit==='year'?periodStart(unit,day):day,clamped};
 }
 
-function selection(flow:FlowDraft,choice:TakeChoice,today:string,opts:{mode?:FollowDateMode;ddayStepId?:string|null}={}):{step:FlowStep;date:string|null;startPast:boolean;past:boolean}[]{
+function selection(flow:FlowDraft,choice:TakeChoice,today:string,opts:{mode?:FollowDateMode;ddayStepId?:string|null;followDates?:boolean}={}):{step:FlowStep;date:string|null;startPast:boolean;past:boolean}[]{
   if(!isTuDate(today)||choice.anchor!==null&&!isTuDate(choice.anchor))throw RangeError('invalid date');
   const selected=new Set(choice.selected);
-  const useFollow=choice.anchor!==null&&(opts.mode==='reference'||flow.anchor!=='last');
+  const useFollow=opts.followDates!==false&&choice.anchor!==null&&(opts.mode==='reference'||flow.anchor!=='last');
   const followById=useFollow?new Map(placeFollowDates(flow.steps,{
     date:choice.anchor,mode:opts.mode,ddayStepId:opts.ddayStepId,today,anchor:flow.anchor,
     resolveCounted:(st,a)=>stepStart(st as FlowStep,a),
@@ -193,8 +193,8 @@ export function spreadPast(draft:FlowDraft,choice:TakeChoice,today:string):TakeC
   }
   return next;
 }
-export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:string):FlowSelection{
-  const rows=selection(draft,choice,today);
+export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:string,opts:{followDates?:boolean}={}):FlowSelection{
+  const rows=selection(draft,choice,today,opts);
   const result:FlowSelection={steps:[],pastIds:[],omitted:[]};
   for(const [i,{step,date,past,startPast}] of rows.entries()){
     let day=date,done=false;

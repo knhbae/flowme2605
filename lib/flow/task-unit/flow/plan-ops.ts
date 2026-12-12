@@ -79,7 +79,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     ||!Array.isArray(r.choice.selected)||!r.choice.selected.length||r.choice.selected.length>500)throw new PlanPutError('invalid');
   if(current.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)))throw new PlanPutError('folder-name');
   if(current.folders.length>=1000)throw new PlanPutError('limit');
-  const selected=resolveFlowSelection(r.draft,r.choice,r.today);
+  const selected=resolveFlowSelection(r.draft,r.choice,r.today,{followDates:false});
   if(!selected.steps.length)throw new PlanPutError('empty');
   const head=(id:string)=>({id,opId:ids.op(),at});
   const folderId=ids.folder();
