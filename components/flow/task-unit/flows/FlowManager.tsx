@@ -133,7 +133,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
     const resume=screen.kind==='resume';let preview:ReturnType<typeof anchorPreview>|null=null;
     // flow-import-v1 (preview): hand-moved tasks stay by default; "모두 다시 계산하기" re-places them too. Done tasks never move.
     const manual=lines.filter(l=>l.open&&l.manual).length,choose=v4&&!resume&&manual>0,everything=resume||choose&&all;
-    if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,everything);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
+    if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,everything,item.flow);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
     // flow-import-v1 (Codex QA 3489f442): the first date after an undated import asks what to do with past steps, as an import does.
     const first=v4&&!resume&&!item.anchor,pastLines=first?preview?.filter(l=>l.clamped&&l.kind==='task')??[]:[];
     const pickOf=(stepId:string):PastChoice=>past[stepId]??{action:'today'};

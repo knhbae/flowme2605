@@ -2,8 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowPublicV14,FlowStep,TakeChoice,TakeChoiceV14} from '../flow/types';
 import {takeOwnValues,takeSeriesDraft as seriesDraftOf,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
-import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
-import {placeFollowDates} from '../flow/follow-dates';
+import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,projectFlowSteps,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
 import {decide} from '../model/conflict';
@@ -267,22 +266,12 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     // sent from (p.read, the import row's seq when the 기준 날 choice opened) by any writer but the Flow, a mark on a task's
     // memo or a task made under it included. The write (commitFlow, tu_flow_publish_v1/v2) reads it again with all it holds.
     const unseen=(id:string)=>p.read!==undefined&&unseenRecord({tasks:s.tasks,dayRecords:s.dayRecords},[id],p.read,'flow');
-    const followById=flow.anchor!=='last'?new Map(placeFollowDates(flow.steps,{
-      date:r.anchor,today:r.today,anchor:flow.anchor,resolveCounted:(st,a)=>stepStart(st as FlowStep,a),
-    }).map(x=>[x.id,x.date])):null;
+    const placements=new Map(projectFlowSteps(flow,r.anchor,r.today).map(row=>[row.step.id,row]));
     for(const m of [...i.items]){
       if(m.parentId)continue;
-      const step=steps.get(m.stepId);if(!step)continue;
+      const placed=placements.get(m.stepId);if(!placed)continue;
+      const {step,date:raw,past}=placed;
       const task=tasks.get(m.id),rep=repeats.get(m.id);
-      let {date:raw,past}=stepPlacement(step,r.anchor,r.today);
-      if(raw===null&&step.when.unit==='none'&&followById){
-        const filled=followById.get(step.id)??null;
-        if(filled){
-          const due=stepDue(step,r.anchor);
-          raw=filled;
-          past=filled<r.today&&!(due!==null&&due>=filled&&due>=r.today);
-        }
-      }
       const pick=past&&task?choices?.[step.id]:undefined;
       if(pick?.action==='date')demand(isTuDate(pick.day)&&pick.day>=r.today&&(!limit||pick.day<=limit),'invalid');
       // 일정 줄 (12/9): an 일정 is never late, so a past one keeps its own day (no pull to today, no 했어요 that ends it). Only a

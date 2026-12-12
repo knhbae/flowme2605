@@ -1,5 +1,5 @@
 import {addDays,daysBetween,periodEnd} from '../../../../lib/flow/task-unit/compute/dates';
-import {flowTaskUnit,shiftedPlacement,stepPlacement} from '../../../../lib/flow/task-unit/flow/projection';
+import {flowTaskUnit,shiftedPlacement,projectFlowSteps} from '../../../../lib/flow/task-unit/flow/projection';
 import type {FlowImport} from '../../../../lib/flow/task-unit/flow/api';
 import type {FlowStep} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuFolder,TuTask,TuRepeat,TuUnit} from '../../../../lib/flow/task-unit/model/types';
@@ -35,9 +35,10 @@ export function importLines(item:FlowImport,tasks:readonly TuTask[],repeats:read
   });
 }
 type ImportLines=ReturnType<typeof importLines>;
-export function anchorPreview(lines:ImportLines,anchor:string,today:string,resume:boolean){
+export function anchorPreview(lines:ImportLines,anchor:string,today:string,resume:boolean,flow:FlowImport['flow']){
+  const placed=projectFlowSteps(flow,anchor,today);
   return lines.filter(l=>l.open&&(resume||!l.manual)).map(line=>{
-    const {date:next,past:clamped}=stepPlacement(line.step,anchor,today);
+    const {date:next,past:clamped}=placed[line.order];
     return {...line,next:clamped?today:next,clamped};
   });
 }

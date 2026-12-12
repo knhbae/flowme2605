@@ -10,17 +10,17 @@
 // - an undated step with a 마감 or a repeat is placed on the import day (e2, Q5);
 // - a start already over whose 마감 is not is moved to the import day (결정판 8차); otherwise a day over is `past`.
 // A Flow without those keys (placesAsProjection: every Flow the import can save today, published Flows being read without
-// them) is placed by the projection itself, step for step as flow-import saves it (resolveFlowSelection): an undated step
-// stays undated with its 마감 counted from the anchor (Codex int-v14 r1 FIX 4: the preview is the save).
+// them) is placed by the projection itself, step for step as flow-import saves it (resolveFlowSelection): the preview and save
+// both use D1 for a plain start-date follow, keeping steps with only a 마감 under their existing rule.
 // Pure (no clock). The import preview reads it now; the Flow import reads it once V14 takes open (FLOWME_TU_DATES_WRITE).
 import { daysBetween, isTuDate, periodEnd } from '../compute/dates';
 import { applyGap } from '../model/task-base';
 import { FIRST_CUT_QA } from './first-cut-qa';
 import { placeFollowDates, type FollowDateMode } from './follow-dates';
-import { flowTaskUnit, offsetDate, stepDue, stepPlacement, stepStart, weekSpan } from './projection';
+import { flowTaskUnit, offsetDate, stepDue, stepPlacement, stepStart, projectFlowSteps, weekSpan } from './projection';
 import { placeDay } from './read/preview';
 import type { ReadDay } from './read/types';
-import type { FlowDraftV14, FlowFixedDate, FlowFixedWhen, FlowStep, FlowStepV14, FlowWhen, TakeChoiceV14 } from './types';
+import type { FlowDraft, FlowDraftV14, FlowFixedDate, FlowFixedWhen, FlowStep, FlowStepV14, FlowWhen, TakeChoiceV14 } from './types';
 
 // Here, not in flow/types: flow/types is on the first load (server/flow-wire) and only this lazy code reads it (G-02).
 const isFixedWhen = (w: FlowWhen): w is FlowFixedWhen => w.unit === 'fixed';
@@ -116,11 +116,11 @@ export function placesAsProjection(draft: FlowDraftV14): boolean {
     !draft.steps.some(s => s.anchorKey != null || s.sectionKey != null || s.dueDate != null || isFixedWhen(s.when) || !!s.repeat && s.when.unit === 'none');
 }
 /** A step as the projection places it with `anchor` (resolveFlowSelection before a past pick). */
-function projected(s: FlowStepV14, anchor: string | null, today: string): PlacedStepV14 {
-  const step = s as unknown as FlowStep, isCounted = counted(s), leans = isCounted || s.dueOffset !== null;
-  const placed = stepPlacement(step, anchor, today);
+function projected(placed: ReturnType<typeof projectFlowSteps>[number], anchor: string | null): PlacedStepV14 {
+  const { step } = placed;
+  const isCounted = step.when.unit !== 'none', leans = isCounted || step.dueOffset !== null;
   return {
-    id: s.id, anchorKey: leans ? FLOW_FIRST_ANCHOR : null, kind: isCounted ? 'linked' : 'none', date: placed.date,
+    id: step.id, anchorKey: leans || placed.date ? FLOW_FIRST_ANCHOR : null, kind: isCounted ? 'linked' : 'none', date: placed.date,
     dueDate: anchor ? stepDue(step, anchor) : null, waiting: !anchor && leans, past: placed.past, movedFrom: null, yearFar: false, unreadable: false,
   };
 }
@@ -173,27 +173,8 @@ export function placeDraftV14(
   const hasNamedAnchors = !!draft.anchors?.length;
   const useFollow = options.followDates ?? (hasNamedAnchors ? FIRST_CUT_QA : draft.anchor !== 'last');
   if (placesAsProjection(draft)) {
-    const base = draft.steps.map(s => projected(s, choice.anchor, today));
-    if (useFollow && choice.anchor !== null) {
-      const filled = placeFollowDates(draft.steps, {
-        date: choice.anchor,
-        mode: options.mode,
-        ddayStepId: options.ddayStepId,
-        today,
-        anchor: draft.anchor,
-        sections: draft.sections,
-        resolveCounted: (st, a) => stepStart(st as unknown as FlowStep, a),
-      });
-      return base.map((p, i) => {
-        if (p.waiting) return p;
-        if (options.mode !== 'reference' && (p.date !== null || draft.steps[i].when.unit !== 'none')) return p;
-        const d = filled[i]?.date ?? null;
-        if (!d) return p;
-        const past = d < today && !(p.dueDate !== null && p.dueDate >= d && p.dueDate >= today);
-        return { ...p, anchorKey: p.anchorKey ?? FLOW_FIRST_ANCHOR, date: d, past };
-      });
-    }
-    return base;
+    return projectFlowSteps(draft as FlowDraft, choice.anchor, today, { ...options, followDates: useFollow })
+      .map(row => projected(row, choice.anchor));
   }
   const first = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);

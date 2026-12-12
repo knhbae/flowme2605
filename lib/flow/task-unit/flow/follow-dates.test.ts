@@ -422,3 +422,27 @@ test('I2 refuses a conflicting fixed D-day instead of returning a different day'
   assert.equal(placeFollowDates(steps, { date: START, mode: 'reference' })[0].date, START);
   assert.throws(() => placeFollowDates(steps, { date: TODAY, mode: 'reference' }), RangeError);
 });
+
+test('D1 resume recalculates the complete source, retaining a dated repeat and its count', () => {
+  const flow = mkFlow([
+    mkStep('a', '시작'),
+    mkStep('b', '반복', { unit: 'day', offset: 2 }, { repeat: { rule: { freq: 'daily' }, count: 3, untilOffset: null } }),
+    mkStep('c', '확인'),
+  ]) as FlowPublic;
+  const snap = { ...blankRows(), dayMemos: [], state: 'moved', epoch: 1, cursor: 0, repeatableFlows: [] };
+  const now = Date.parse(flow.publishedAt);
+  const taken = nextRows(snap, planFlow(snap, {
+    kind: 'import.create', epoch: 1, requestId: 'take', flowId: flow.flowId, versionId: flow.versionId, today: TODAY,
+    folderName: flow.title, choice: { anchor: START, selected: flow.steps.map(s => s.id), past: {} },
+  }, flow, now));
+  const importId = taken.imports[0].id;
+  const paused = nextRows(taken, planFlow(taken, {
+    kind: 'import.pause', epoch: 1, requestId: 'pause', importId, base: taken.imports[0].seq,
+  }, null, now));
+  const resumed = planFlow(paused, {
+    kind: 'import.resume', epoch: 1, requestId: 'resume', importId, base: paused.imports[0].seq, anchor: '2026-12-30', today: TODAY,
+  }, null, now);
+  assert.deepEqual(resumed.rows.tasks.map(t => [t.do_unit, t.do_date]), [['day', '2026-12-30'], ['day', '2027-01-02']]);
+  assert.equal(resumed.rows.repeats[0].start_date, '2027-01-01');
+  assert.deepEqual(resumed.rows.repeats[0].ends, { kind: 'count', count: 3 });
+});
