@@ -11,6 +11,8 @@ type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const notFound=()=>new Response(null,{status:404,headers});
 const MAX_BODY=1024;
+export const flowNotesEnabled=(env:Env,write=FLOW_NOTES_WRITE)=>
+  write && env.FLOWME_ALPHA_TU==='enabled' && env.FLOWME_ALPHA_TU_PUBLIC==='enabled';
 
 /**
  * POST /api/alpha/flow-notes (따라 하기 고리 A). 404 while its switch is off: the (c) kinds need FLOW_NOTES_WRITE, the (d)·(e)
@@ -23,7 +25,7 @@ const MAX_BODY=1024;
 export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?:{repo:TuMemoryBackend;notes:FlowNotesMemory},
   open:{write:boolean;public:boolean;follow?:boolean;calendar?:boolean;maker?:boolean}={write:FLOW_NOTES_WRITE,public:notesPublicOn(),follow:FLOW_FOLLOW_COUNT,calendar:FOLLOW_MY_DATE,maker:FLOW_MAKER_HIDE}){
   return async(request:Request)=>{
-    if(!open.write||env.FLOWME_ALPHA_TU!=='enabled'||env.FLOWME_ALPHA_TU_PUBLIC!=='enabled')return notFound();
+    if(!flowNotesEnabled(env,open.write))return notFound();
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
     const auth=memory?null:readAlphaAuthConfig(env);
     if(!memory&&(!auth||env.FLOWME_ALPHA_TU_PUBLIC_APPROVAL!=='approved'))return notFound();
