@@ -644,10 +644,16 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       await preloadLinkRule(memory.getTasks());
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
-        if(!heldRetryable(old))throw new Error('series-held');
+        if(!heldRetryable(old))throw new Error(old.reason==='move-rejected'?'move-rejected':'series-held');
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length || old.reason==='legacy-note')throw new Error('superseded');
         if(old.copyBeforeDiscard || old.ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'))throw Error('review-note');
+        // A later edit supersedes this snapshot on receipt. Do not let a retry jump behind it meanwhile.
+        if(old.ops.some(o=>o.kind==='task.move')){
+          const extras=new Set(old.ops.flatMap(o=>o.kind==='task.set' && o.group==='extra'?[o.id]:[]));
+          if(extras.size && [...s.outbox.values(),...s.held.values()].some(q=>q.key>old.key && !('previousEpoch' in q && q.previousEpoch) &&
+            q.ops.some(o=>o.kind==='task.set' && o.group==='extra' && extras.has(o.id))))throw new Error('superseded');
+        }
         s.held.delete(cmdId);
         // The originals go first, unchanged (held-retry.ts): an applied one answers from its receipt and is never applied twice.
         const original=activeHeldOps(old);

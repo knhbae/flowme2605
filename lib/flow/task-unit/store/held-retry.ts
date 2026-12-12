@@ -22,7 +22,11 @@ export const retryOps = (s: Snapshot, ops: readonly TuOp[], now: number): TuOp[]
 
 /** The fresh retry: new opIds, bases and values as the device holds them now (the earlier 다시 시도 rule). */
 export function freshRetryOps(s: Snapshot, ops: readonly TuOp[], now: number): TuOp[] {
+  const moved = new Set(ops.flatMap(op => op.kind === 'task.move' ? [op.id] : []));
   return freshOps(ops, now).map(op => {
+    // A refused move's extra is deliberately absent from the local row. Retry the submitted
+    // value with its observed base so it cannot overwrite a newer edit from another device.
+    if (op.kind === 'task.set' && op.group === 'extra' && moved.has(op.id)) return op;
     // A block op keeps the slot it saw (fix1 P0-2, fix3): a fresh retry never deletes, or brings back over, a block someone
     // moved since.
     if (op.kind === 'block.delete' || op.kind === 'block.put') return op;

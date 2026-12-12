@@ -46,4 +46,5 @@ test('저장 상태 explains a held side edit and preserves its copyable place',
   assert.match(html, /날짜를 옮기지 못해 함께 바꾼 내용을 이 기기에 보관했어요/);
   assert.match(html, /도서관/);
   assert.match(html, /글로 복사/);
+  assert.doesNotMatch(html, /다시 시도/);
 });

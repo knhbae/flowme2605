@@ -33,7 +33,8 @@ export type TuHeldCommand = {
 };
 /** r5 rule 3 (Codex r4 P0-01, P0-03): a command the server refused for a series (a conflict or the rule) is not sent
  * again; a transient failure never holds a command (the outbox sends the same bytes again, store/sender). */
-export const heldRetryable = (command: TuHeldCommand): boolean => !command.series && !command.ops.some(op => op.kind.startsWith('series.'));
+export const heldRetryable = (command: TuHeldCommand): boolean =>
+  command.reason !== 'move-rejected' && !command.series && !command.ops.some(op => op.kind.startsWith('series.'));
 export function activeHeldOps(command: TuHeldCommand): TuOp[] {
   const superseded = command.superseded;
   const ops=superseded ? command.ops.filter(op => !superseded.includes(op.opId)) : command.ops;

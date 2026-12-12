@@ -20,9 +20,10 @@ async function setup(intercept?: (req: TuRequest, fallback: () => unknown) => un
   const opened = backend.handle(owner, { kind: 'open' });
   assert(opened.ok);
   const local = new Map<string, string>();
+  const database = memoryDatabase({ durable: true });
   const store = await createTuStore({
     owner,
-    database: memoryDatabase({ durable: true }),
+    database,
     autoSync: false,
     tabs: {},
     open: opened.value as never,
@@ -40,7 +41,7 @@ async function setup(intercept?: (req: TuRequest, fallback: () => unknown) => un
     wait: async () => {},
   });
   await store.flush();
-  return { backend, store, local };
+  return { backend, store, local, database };
 }
 
 const atYesterday = { do_unit: 'day' as const, do_date: yesterday, do_time: null, folder_id: null, parent_id: null, sort_key: 'M' };
@@ -56,6 +57,93 @@ function rejected(req: Extract<TuRequest, {kind: 'apply'}>, reason = 'today') {
 
 const extra = (id: string, own_values: Record<string,string>): TuOp =>
   ({kind: 'task.set', id, opId: newOpId(), at: now, base: 0, group: 'extra', value: {own_values}});
+
+test('a legacy edit merged into a refused move side remains copyable but cannot be sent on its own', async () => {
+  const id = newTaskId(), block = newTimeBlockId(), sent: TuOp[] = [];
+  const {store, database} = await setup((req, fallback) => {
+    if (req.kind === 'apply') {
+      const ops = req.batch.commands.flatMap(c => c.ops);
+      sent.push(...ops);
+      if (ops.some(o => o.kind === 'task.move')) return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '예전 큐'});
+    await store.commitOps([{kind: 'block.put', opId: newOpId(), at: now, id: block,
+      target: 'task', targetId: id, day: yesterday, start: 720, minutes: 35}]);
+    await store.flush();
+    sent.length = 0;
+    const move = overdueMoveOps(store.getTask(id)!, toToday, today, store.getTimeBlocks!());
+    const duration = extra(id, {duration: '35분'});
+    const later = extra(id, {duration: '35분', place: '도서관'});
+    await store.commitOps([...move, duration]);
+    await database.change('local', s => {
+      const side = [...s.outbox.values()].find(q => q.after)!;
+      s.outbox.set(side.key, {...side, absorbed: [duration.opId], ops: side.ops.map(o => o.opId === duration.opId ? later : o)});
+    });
+    await store.flush();
+    const card = store.getHeld().find(h => h.reason === 'move-rejected')!;
+    assert(card.ops.some(o => o.opId === later.opId));
+    await assert.rejects(store.retryHeld(card.cmdId), /move-rejected/);
+    await store.retrySync();
+    assert.deepEqual(sent.map(o => o.kind), ['task.move']);
+    assert(store.getHeld().some(h => h.cmdId === card.cmdId));
+  } finally {store.close();}
+});
+
+for (const tried of [false, true]) test('retry a move with the submitted duration and place, original already tried=' + tried, async () => {
+  const id = newTaskId(), sent: TuOp[][] = [];
+  const {store, database, backend} = await setup((req, fallback) => {
+    if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) {
+      sent.push(req.batch.commands.flatMap(c => c.ops));
+      if (sent.length <= (tried ? 1 : 2)) return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '옮기며 길이 고치기'});
+    await store.commitOps([extra(id, {duration: '10분', place: '집'})]);
+    await store.flush();
+    const own = {duration: '40분', place: '도서관'};
+    const ops = [...overdueMoveOps(store.getTask(id)!, toToday, today), extra(id, own)];
+    await store.commitOps(ops);
+    await store.flush();
+    const card = store.getHeld()[0];
+    assert.deepEqual(store.getTask(id)?.own_values, {duration: '10분', place: '집'});
+    if (tried) await database.change('meta', s => {s.held.get(card.cmdId)!.originalTried = true;});
+    await store.retryHeld(card.cmdId);
+    await store.flush();
+    if (!tried) assert.deepEqual(sent[1], sent[0]);
+    assert.notEqual(sent.at(-1)![0].opId, ops[0].opId);
+    assert.deepEqual(backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.own_values, own);
+    assert.equal(store.getHeld().length, 0);
+  } finally {store.close();}
+});
+
+test('a pending later extra edit cannot be overwritten by retrying an older move', async () => {
+  const id = newTaskId();
+  let refuse = true;
+  const {store, backend} = await setup((req, fallback) => {
+    if (refuse && req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) {
+      refuse = false;
+      return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '재시도 전에 편집'});
+    await store.flush();
+    await store.commitOps([...overdueMoveOps(store.getTask(id)!, toToday, today), extra(id, {place: '집'})]);
+    await store.flush();
+    const card = store.getHeld()[0];
+    await store.commitOps([extra(id, {place: '도서관'})]);
+    await assert.rejects(store.retryHeld(card.cmdId), /superseded/);
+    await store.flush();
+    assert.deepEqual(backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.own_values, {place: '도서관'});
+    assert(store.getHeld()[0].superseded?.length);
+  } finally {store.close();}
+});
 
 for (const mode of ['invalid', 'rejected', 'accepted', 'edited'] as const)
 test(mode + ': a later place edit and its undo must not save a refused slot duration', async () => {

@@ -344,6 +344,26 @@ test('next20 int FIX 1: a held 기준 날 move tried again still moves a task wh
   } finally { a.close(); b.close(); d.close(); }
 });
 
+test('retrying a refused change of 기준 날 keeps the new link and accompanying fields', async () => {
+  const { w, a, b, day, task, folder } = await setup();
+  try {
+    const next = newTaskId();
+    await a.putTask(next, {title: '두 번째 기준', do_unit: 'day', do_date: '2026-12-17', folder_id: folder, sort_key: 'Q'});
+    await a.commitOps([{kind: 'task.set', group: 'extra', id: next, opId: newOpId(), at: now, base: 0, value: {own_values: {milestone: true}}}]);
+    await a.commitOps([move(a, task, '2026-12-11'), link(a, task, day, -3)]);
+    await a.flush(); await b.flush();
+    await a.commitOps([move(a, day, '2026-12-16')]);
+    await a.flush();
+    const own = {base: {id: next, gap: {months: 0, days: -8}}, duration: '50분', place: '도서관'};
+    await b.commitOps([move(b, task, '2026-12-09'), {kind: 'task.set', group: 'extra', id: task,
+      opId: newOpId(), at: now, base: b.getTask(task)!.seq, value: {own_values: own}}]);
+    await b.flush();
+    assert.equal(heldOf(b).length, 1);
+    await retryAll(b);
+    assert.deepEqual(w.rows().tasks.find(t => t.id === task)?.own_values, own);
+  } finally {a.close(); b.close();}
+});
+
 test('next20 int FIX 1: a held snap tried again is counted from the 기준 날\'s date now; the day picked stays', async () => {
   const { w, a, b, day, task } = await setup();
   try {

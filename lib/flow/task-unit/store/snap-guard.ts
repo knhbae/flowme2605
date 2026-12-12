@@ -156,7 +156,7 @@ export function linksAfter(s: Snapshot, done: boolean, now: number, put: { enque
  * 다시 시도 of a held command (next20 int FIX 1, 12/11): what the link rule added and what a snap assumed are worked out again
  * from the server's copy here at that moment; a date picked by hand is never written over.
  * - The hand ops go again (fresh: new opIds, current bases); the rule's ops of the first try (meta.ruleOps) do not.
- * - A snap is counted again from the 기준 날's date now (its own_values from the server's copy); a 기준 날 gone, undated or in
+ * - A snap is counted again from the 기준 날's date now, keeping the submitted fields; a 기준 날 gone, undated or in
  *   another folder: the snap is dropped and the task keeps the day picked.
  * - The link rule runs again on the server's copy; a task it would move whose link no longer holds (moved by hand on a device
  *   that never saw it) is not moved: its link is taken off instead. Either change is said once ("따라가기를 풀었어요").
@@ -169,14 +169,16 @@ export function retryWithRule(s: Snapshot, ops: readonly TuOp[], now: number, fr
   const hand = fresh(s, ops.filter(op => !ruleIds.has(op.opId)), now);
   const picked = new Map(hand.flatMap(op => op.kind === 'task.move' && op.to.do_unit === 'day' && op.to.do_date ? [[op.id, op.to.do_date] as const] : []));
   const out = hand.flatMap((op): TuOp[] => {
-    const link = op.kind === 'task.set' && op.group === 'extra' ? readBase((op.value as { own_values?: unknown }).own_values) : null;
+    if (op.kind !== 'task.set' || op.group !== 'extra') return [op];
+    const link = readBase(op.value.own_values);
     const day = link && picked.get(op.id), task = rows.get(op.id), base = link && rows.get(link.id);
     if (!link || !day || !task) return [op];
+    const fields = ownWithout(op.value.own_values, ['base']);
     if (!base || base.deleted_at || !isBaseDay(base) || !base.do_date || (base.folder_id ?? null) !== (task.folder_id ?? null)) {
       titles.push(base?.title?.trim() || '기준 날');
-      return [];
+      return fields ? [{ ...op, value: { own_values: fields } } as TuOp] : [];
     }
-    return [{ ...op, base: task.seq, value: { own_values: { ...ownWithout(task.own_values, ['base']), base: { id: base.id, gap: { months: 0, days: daysBetween(base.do_date, day) } } } } } as TuOp];
+    return [{ ...op, value: { own_values: { ...fields, base: { id: base.id, gap: { months: 0, days: daysBetween(base.do_date, day) } } } } } as TuOp];
   });
   const today = hand.find((op): op is Extract<TuOp, { kind: 'task.move' }> => op.kind === 'task.move')?.today ?? localToday(new Date(now));
   const rule = linkRuleOps(out, [...rows.values()] as unknown as LinkRow[], today, now).flatMap(op => {
