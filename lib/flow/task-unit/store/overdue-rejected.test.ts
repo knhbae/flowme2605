@@ -228,6 +228,25 @@ test('refused folder repair cannot undo a task ' + (create ? 'creation' : 'assig
   } finally {store.close();}
 });
 
+test('an undo requested while folder repair is in flight waits for the replacement receipt', async () => {
+  const id = newTaskId(), folder = newFolderId(), sent: string[][] = [];
+  const {store} = await setup(async (req, fallback) => {
+    if (req.kind !== 'apply') return fallback();
+    sent.push(req.batch.commands.flatMap(c => c.ops.map(o => o.kind)));
+    if (sent.length === 1) {
+      await store.undo();
+      return rejected(req, 'folder-name');
+    }
+    return rejected(req, 'missing');
+  });
+  try {
+    await store.commitOps([{kind: 'folder.put', id: folder, opId: newOpId(), at: now, row: {title: '중복', sort_key: 'K'}},
+      {kind: 'task.put', id, opId: newOpId(), at: now, row: {...atYesterday, title: '새 일', folder_id: folder}}]);
+    await store.flush();
+    assert.deepEqual(sent, [['folder.put', 'task.put'], ['task.put']]);
+  } finally {store.close();}
+});
+
 for (const twice of [false, true]) test('folder repair keeps the move, dependent and undo together, retry refused=' + twice, async () => {
   const id = newTaskId(), block = newTimeBlockId(), folder = newFolderId();
   const sent: TuOp[][] = [];
@@ -316,6 +335,45 @@ test('a refusal with changed rows restores the server date even when row listene
     assert.equal(store.getTask(other)?.title, '다른 기기에서 변경');
     assert.equal(store.getHeld().length, 0);
   } finally { store.close(); }
+});
+
+for (const mode of ['invalid', 'rejected'] as const) test(mode + ' finish drops both queued inverses and preserves a later memo', async () => {
+  const id = newTaskId(), block = newTimeBlockId(), sent: string[][] = [];
+  let inFlight: (() => Promise<void>) | undefined;
+  const {store, database, backend} = await setup(async (req, fallback) => {
+    if (req.kind === 'apply') {
+      sent.push(req.batch.commands.flatMap(c => c.ops.map(o => o.kind === 'task.set' ? o.group : o.kind)));
+      if (inFlight) {
+        await inFlight();
+        inFlight = undefined;
+        return mode === 'invalid' ? {ok: false, reason: 'invalid'} : rejected(req);
+      }
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '끝내기 취소'});
+    await store.commitOps([{kind: 'block.put', opId: newOpId(), at: now, id: block,
+      target: 'task', targetId: id, day: today, start: 1100, minutes: 35}]);
+    await store.flush();
+    sent.length = 0;
+    await store.setDone(id, true, today);
+    assert.equal((await database.read()).outbox.size, 2);
+    let inverses: string[] = [];
+    inFlight = async () => {
+      await store.undo();
+      inverses = [...(await database.read()).outbox.values()].filter(q => q.takesBack).flatMap(q => q.ops.map(o => o.kind));
+      await store.setMemo(id, '이후 편집');
+    };
+    await store.flush();
+    assert.deepEqual(inverses.sort(), ['block.put', 'task.set']);
+    await store.discardHeld(store.getHeld()[0].cmdId);
+    await store.flush();
+    assert.deepEqual(sent, [['done'], ['memo']]);
+    const saved = backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)!;
+    assert.deepEqual([saved.status, saved.memo], ['open', '이후 편집']);
+    assert.equal(store.getTimeBlocks!().find(b => b.id === block)?.deleted_at, null);
+  } finally {store.close();}
 });
 
 for (const mode of ['invalid', 'rejected'] as const) test(mode + ' move skips its queued inverse and block restore, preserving later edits and IME', async () => {

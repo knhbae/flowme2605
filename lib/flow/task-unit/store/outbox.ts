@@ -483,6 +483,11 @@ export function nextBatch(
     // As the queue reads now: settling an earlier command may have changed or removed this one (fix2 keepOthers).
     const waiting = s.outbox.get(listed.key);
     if (!waiting) continue;
+    // A repaired command may now be directly ahead of its undo. Get its answer first
+    // while the inverse is still unsent and can be removed on refusal.
+    const back = waiting.takesBack;
+    if (back && commands.some(c => c.ops.some(op => Object.hasOwn(back, op.opId) &&
+      (op.kind === 'folder.put' || op.kind === 'task.put' || op.kind === 'task.set' && op.group === 'folder')))) break;
     // A move can carry an unlink in the lead itself. Wait for its receipt before sending a later snapshot.
     if (movingExtras.size && waiting.ops.some(op => op.kind === 'task.set' && op.group === 'extra' && movingExtras.has(op.id))) break;
     // The block side waits for its task side's answer; nothing queued after it goes ahead of it.

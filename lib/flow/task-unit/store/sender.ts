@@ -41,12 +41,12 @@ function serverRepeat(s:Snapshot,id:string):TuRepeat|undefined{
   const entry=s.rows.get(rowKey('repeat',id)), row=entry?.local ? entry.local.server : entry?.value;
   return row ? row as TuRepeat : undefined;
 }
-// A move can be undone while its reply is in flight. When it was refused, neither its unsent block
-// changes nor the queued inverses of those specific ops may run. Later independent edits keep their keys.
-function refusedMove(s:Snapshot,q:Queued,now:number,rows?:TuRows){
+// A command can be undone while its reply is in flight. A final refusal cancels both halves
+// and their exact inverses, including an undo already in the queue.
+function refusedCommand(s:Snapshot,q:Queued,now:number,rows?:TuRows){
   const dropped=[...q.ops,...dropUnsentSides(s,q.cmdId,now)];
   keepOthers(s,dropped);
-  rebaseMoveExtras(s,q.key,dropped,rows?.tasks);
+  if(q.ops.some(op=>op.kind==='task.move'))rebaseMoveExtras(s,q.key,dropped,rows?.tasks);
 }
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows,trashed=trashedHere(s,batch)) {
   const folders=rows?.folders;
@@ -127,10 +127,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
   if(folders)recoverFolderCommands(s,folders,now);
   // Coalescing a title before repairing its task's placement could move its create past another queued edit.
   for(const {q,draft} of rejected)if(s.held.has(q.cmdId)){
-    if(commandResults.get(q.cmdId)?.every(r=>r.result==='rejected')){
-      if(q.ops.some(op=>op.kind==='task.move'))refusedMove(s,q,now,rows);
-      else dropUnsentSides(s,q.cmdId,now);
-    }
+    if(commandResults.get(q.cmdId)?.every(r=>r.result==='rejected'))refusedCommand(s,q,now,rows);
     if(s.held.get(q.cmdId)!==draft)continue;
     s.held.delete(q.cmdId);holdRejected(s,q,draft.reason,now,false);
     const h=s.held.get(q.cmdId);
@@ -353,7 +350,7 @@ export class Sender {
               if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
               // The envelope failed before the server could give any per-command results.
               for(const q of s.outbox.values())if(q.batchId===batch.batchId){
-                if(q.ops.some(op=>op.kind==='task.move'))refusedMove(s,q,this.p.now());
+                refusedCommand(s,q,this.p.now());
                 holdRejected(s,q,'shape',this.p.now());
               }
               s.meta.batch=null;
