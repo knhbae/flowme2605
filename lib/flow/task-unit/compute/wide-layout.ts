@@ -61,7 +61,7 @@ export type PopoverPlace = { top: number; left: number; width: number; maxHeight
  * above; when neither fits it is held inside the column (and scrolls).
  */
 export function placePopover(row: Box, column: Box, viewHeight: number, height: number,
-  o: { gap?: number; pad?: number; maxWidth?: number } = {}): PopoverPlace {
+  o: { gap?: number; pad?: number; maxWidth?: number; preferBelow?: boolean } = {}): PopoverPlace {
   const gap = o.gap ?? 6, pad = o.pad ?? 12, maxWidth = o.maxWidth ?? 420;
   const minX = column.left + pad, maxX = column.right - pad;
   const width = Math.max(0, Math.min(maxWidth, maxX - minX));
@@ -70,6 +70,10 @@ export function placePopover(row: Box, column: Box, viewHeight: number, height: 
   const maxHeight = Math.max(0, hi - lo);
   const below = row.bottom + gap;
   if (below + height <= hi) return { top: below, left, width, maxHeight, side: 'below' };
+  // A PC folder menu already scrolls. Leave the selected and preceding rows visible when the
+  // space below can show the heading and the first actions. Near the bottom keep the usual flip.
+  if (o.preferBelow && below >= lo && hi - below >= 240)
+    return { top: below, left, width, maxHeight: hi - below, side: 'below' };
   const above = row.top - gap - height;
   if (above >= lo) return { top: above, left, width, maxHeight, side: 'above' };
   return { top: Math.max(lo, hi - Math.min(height, maxHeight)), left, width, maxHeight, side: 'below' };

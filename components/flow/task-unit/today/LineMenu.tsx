@@ -138,7 +138,9 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,lead,link,
     // A first child without a box of its own (a folder row's ⋮⋮ holder, display: contents) is not the place: the row is.
     const first=row.firstElementChild,at=first && first.getClientRects().length?first:row;
     const fit=()=>{const r=at.getBoundingClientRect(),col=(row.closest('[data-tu-pane]')??document.documentElement).getBoundingClientRect();
-      setPlace(placePopover(r,col,window.innerHeight,el.scrollHeight,{maxWidth:240}));};
+      const folder=row.closest('[data-v4-layout="pc"] [data-journey-open], [data-v4-layout="pc"] [data-v14-folder-detail]');
+      setPlace(folder ? placePopover(r,col,window.innerHeight,el.scrollHeight,{maxWidth:240,preferBelow:true})
+        : placePopover(r,col,window.innerHeight,el.scrollHeight,{maxWidth:240}));};
     fit();
     window.addEventListener('resize',fit);document.addEventListener('scroll',fit,true);
     return ()=>{window.removeEventListener('resize',fit);document.removeEventListener('scroll',fit,true);};

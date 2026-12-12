@@ -6,7 +6,8 @@
 // Loaded on demand from the authoring screen; never on the first load.
 import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
-import { capPastedText, type ReadCut } from './read/line-cap';
+import { capPastedText, cutNotice, type ReadCut } from './read/line-cap';
+import { READ_LIMITS } from './read/types';
 export { cutNotice } from './read/line-cap';
 import type { FlowDraftV14 } from './types';
 
@@ -16,7 +17,7 @@ const INDENTED = /^[ \t]+\S/;
 /** A '> - ' line as the reader keeps it in the step's words: a 하위 할 일. */
 const SUB = /^- (.*)$/;
 /** Steps and 하위 할 일 in one Flow (validDraftV14). */
-const STEP_TOTAL = 500;
+const STEP_TOTAL = READ_LIMITS.steps;
 /** Codex next1 r2 B.2: a line of the step's words (a memo line) that would read back as a 하위 할 일, or as this mark itself. */
 const WORD_MARK = '메모: ';
 const NEEDS_MARK = /^(- |메모:)/;
@@ -50,13 +51,15 @@ export type PasteV14Options = {
  * screen says so (cutNotice). A paste goes into the person's own new folder, so dates counted from the paste day stay
  * (`keepTodayDates`); with the switch off no line has one, and the draft is the same as before.
  */
-export function pastedV14Read(text: string, opts: PasteV14Options = {}): { draft: FlowDraftV14 | null; cut: ReadCut | null } {
+export function pastedV14Read(text: string, opts: PasteV14Options = {}): { draft: FlowDraftV14 | null; cut: ReadCut | null; notice?: string } {
   const capped = capPastedText(String(text ?? ''));
   const draft = draftOf(capped.text, opts);
+  if (typeof draft === 'string') return {draft: null, cut: null, notice: capped.cut ? cutNotice(capped.cut) + ' ' + draft : draft};
   return { draft, cut: draft ? capped.cut : null };
 }
 
-function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | null {
+/** A string explains a recognized plan that cannot be imported. Null keeps the ordinary text path. */
+function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | string | null {
   const lines = text.split(/\r?\n/);
   const filled = lines.map((l, i) => ({ l, i })).filter(x => x.l.trim());
   if (!filled.length) return null;
@@ -71,6 +74,10 @@ function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | null {
   const plan = readPlanText(body.join('\n'), { milestones: [] },
     opts.rulesV2 ? { rulesV2: true, ...(opts.today ? { today: opts.today } : {}) } : {});
   if (title === null && !plan.milestones.length && !plan.sections.length) return null;
+  if (plan.asks.some(ask => ask.kind === 'step-limit'))
+    return `한 번에 ${STEP_TOTAL}단계까지 넣을 수 있어요. 글을 나눠서 붙여 넣어 주세요.`;
+  if (!plan.steps.length && plan.lines.some(line => line.why === 'timestamp'))
+    return '영상 챕터를 빼면 넣을 할 일이 없어요. 할 일로 넣으려면 앞의 시간을 지워 주세요.';
   const heading = title || plan.headings[0]?.name || '';
   const { draft } = planToFlowDraftV14(plan, { title: (heading.trim() || '붙여 넣은 계획').slice(0, 100), keepTodayDates: true });
   if (!draft || !draft.steps.length) return null;

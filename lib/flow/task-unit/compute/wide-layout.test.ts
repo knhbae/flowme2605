@@ -40,6 +40,15 @@ test('calendar pick: an empty day from today on gets a temporary write line; a p
 });
 
 const column = { top: 60, bottom: 900, left: 82, right: 462 };
+test('a tall PC folder menu scrolls below its row without covering the rows above', () => {
+  const row = {top: 420, bottom: 466, left: 82, right: 462};
+  const options = {maxWidth: 240, preferBelow: true};
+  const p = placePopover(row, column, 900, 501, options);
+  assert.equal(p.top, 472);
+  assert.equal(p.maxHeight, 416);
+  assert.equal(p.width, 240);
+  assert.equal(placePopover({...row, top: 720, bottom: 766}, column, 900, 501, options).side, 'above');
+});
 test('⋯ popover: right under the row, right-aligned inside the list column, never wider than the column', () => {
   const row = { top: 200, bottom: 246, left: 82, right: 462 };
   const p = placePopover(row, column, 900, 300);

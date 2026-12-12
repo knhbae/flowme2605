@@ -384,11 +384,13 @@ export default function PlanAuthoring({
   const v14StepCount = async (text: string): Promise<number> => {
     try { return (await loadPasteV14()).pastedV14Read(text).draft?.steps.length ?? 0; } catch { return 0; }
   };
-  const takeV14Text = async (text: string): Promise<boolean> => {
+  const takeV14Text = async (text: string, inEditor = false): Promise<boolean> => {
     let read: FlowDraftV14 | null = null, cut: string | null = null;
     try {
       const m = await loadPasteV14();
       const r = m.pastedV14Read(text);
+      // Keep the original text in the editor instead of reinterpreting excluded lines as tasks.
+      if (inEditor && r.notice) { setToast({message: r.notice}); return true; }
       read = r.draft;
       // 12/12: a text past 2,000 lines is read from its first lines only, and says so
       cut = r.cut ? m.cutNotice(r.cut) : null;
@@ -618,7 +620,7 @@ export default function PlanAuthoring({
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
       onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void (async () => {
         // v1.4 plan text never goes in by the older grammar (Codex next1 r1 FIX 2: 4 lines became 7 tasks)
-        if (await takeV14Text(source.text)) return;
+        if (await takeV14Text(source.text, true)) return;
         await put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
           if (next.text !== draft.text || next.anchorDate !== draft.anchorDate) updateDraft(next);
         });
@@ -632,7 +634,7 @@ export default function PlanAuthoring({
           // QA mvp-first #7: a text neither reader splits (the v1.4 one would make it one title and no step) is offered the split.
           // QA mvp-first #13: the last split's notice does not stay over the offer's buttons.
           if (PASTE_SPLIT_AI && needsSplit(text, today) && (await v14StepCount(text)) < 2) { setToast(null); setSplitOffer(text); return; }
-          if (!(await takeV14Text(text))) back();
+          if (!(await takeV14Text(text, true))) back();
         })(); else back();
       }} />;
   } else {
