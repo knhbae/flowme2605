@@ -40,7 +40,7 @@ test('오늘은 여기까지, 이어 하기: 1~99%, top-level, a day task on tod
   assert.equal(canContinue({ ...row, do_unit: 'week' as const }, today), false);
   assert.equal(canContinue({ ...row, do_date: addDays(today, -2) }, today), true);
   const to = { do_unit: 'day' as const, do_date: addDays(today, 3), do_time: null };
-  assert.deepEqual(continueOps(row, to, today, null).map(o => o.kind), ['record.put', 'task.move']);
+  assert.deepEqual(continueOps(row, to, today, null).map(o => o.kind), ['task.move', 'record.put']);
   assert.deepEqual(continueOps(row, to, today, 40).map(o => o.kind), ['task.move'], 'the day already records 40%');
 });
 

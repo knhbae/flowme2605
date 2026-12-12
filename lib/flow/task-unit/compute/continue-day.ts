@@ -39,8 +39,8 @@ export function traceNote(record: Pick<TuDayRecord, 'day' | 'percent'>, records:
   return (record.percent ?? 0) > 0 ? record.percent + '%까지' : null;
 }
 /**
- * One command: the progress is recorded on the task's day (unless that day's record already holds it), then the
- * task moves to the chosen day. The move keeps that record on the old day with where it went (moved_to), so the old day shows
+ * Move first, then record the progress on the original day (unless already recorded). A move changes the task's
+ * record version, so the inverse must undo progress before undoing the move. The old day keeps moved_to and shows
  * "↪ … 40%까지 · M/D에 이어서" and the task continues from the same progress on the new day. A goal task's number is
  * already in its day records (as of each day), so only the move goes: the earlier days keep their numbers as they are and
  * the new day carries on from the latest one (기록 종류 v3, 426be1fa).
@@ -55,8 +55,8 @@ export function continueOps(
 ): TuOp[] {
   const ops: TuOp[] = [];
   const day = row.do_date ?? today;
-  if (!numberGoal(row) && recordedOnDay !== row.percent) ops.push({ kind: 'record.put', id: row.id, base: row.seq, opId: newOpId(), at, day, percent: row.percent });
   ops.push({ kind: 'task.move', id: row.id, base: row.seq, opId: newOpId(), at, today, to, sort_key: row.sort_key });
+  if (!numberGoal(row) && recordedOnDay !== row.percent) ops.push({ kind: 'record.put', id: row.id, base: row.seq, opId: newOpId(), at, day, percent: row.percent });
   if (blocks?.length) {
     ops.push(...blocksLeftByMove({ id: row.id, status: row.status, deleted_at: row.deleted_at ?? null, ext: row.ext, do_unit: row.do_unit, do_date: row.do_date }, blocks, to, { now: at }));
   }

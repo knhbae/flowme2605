@@ -984,13 +984,19 @@ test('Round 3 P3(b): overdue, continue-day and detach moves drop the time blocks
     ]);
     await store.flush();
     const contOps = continueOps(store.getTask(contId)!, { do_unit: 'day', do_date: TOMORROW, do_time: null }, TODAY, null, CLOCK, store.getTimeBlocks!());
-    assert.deepEqual(contOps.map(o => o.kind), ['record.put', 'task.move', 'block.delete']);
+    assert.deepEqual(contOps.map(o => o.kind), ['task.move', 'record.put', 'block.delete']);
     await store.commitOps(contOps);
     await store.flush();
     assert.equal(store.getTask(contId)!.do_date, TOMORROW);
+    const trace = store.getDayRecords(contId).find(r => r.day === TODAY && !r.deleted_at)!;
+    assert.equal(trace.percent, 40);
+    assert.equal(trace.moved_to, TOMORROW);
     assert.ok(store.getTimeBlocks!().find(b => b.id === contBlkId)!.deleted_at, 'continue move drops old-day block');
     await store.undo({ firstOpId: contOps[0].opId });
     await store.flush();
+    assert.deepEqual(store.getHeld(), [], 'the server accepted the whole undo');
+    assert.equal(store.getTask(contId)!.percent, 40);
+    assert.ok(!store.getDayRecords(contId).some(r => r.day === TODAY && !r.deleted_at));
     assert.equal(store.getTask(contId)!.do_date, TODAY);
     assert.equal(store.getTimeBlocks!().find(b => b.id === contBlkId)!.deleted_at, null, 'continue undo restores block');
 

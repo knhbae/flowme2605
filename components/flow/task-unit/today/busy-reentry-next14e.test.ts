@@ -91,14 +91,15 @@ test('503 → reload → 400: the re-entered sheet shows the server date, held a
     assert.deepEqual(readBusySent(owner, storage), movedOps);
     await store2.flush().catch(() => {});
     assert.equal(store2.getHeld().length, 2, 'both refused (400)');
-    assert.equal(store2.getTask(id)!.do_date, TODAY, 'before: the refused date still shows (Codex r3 #2)');
+    assert.equal(store2.getTask(id)!.do_date, YESTERDAY, 'the server date shows even before the grace period ends');
+    assert.equal(store2.getTask(other)!.do_date, YESTERDAY, 'a move outside the sheet also rolls back immediately');
     // A sheet that is watching these ops itself leaves them to its own handler.
     assert.deepEqual(await settleBusySent(store2, new Set(movedOps), storage, clock + 60_000), { dropped: 0, recheckIn: null });
     assert.equal(store2.getHeld().length, 2);
     // A sheet in another tab may still be watching a fresh refusal: it gets BUSY_SETTLE_GRACE_MS first.
     assert.deepEqual(await settleBusySent(store2, new Set(), storage, clock + 500), { dropped: 0, recheckIn: BUSY_SETTLE_GRACE_MS - 500 });
     assert.equal(store2.getHeld().length, 2);
-    // The re-entered sheet settles it: the command is dropped and the row reads its server date again.
+    // The re-entered sheet drops just its own card. Neither date changes again.
     assert.deepEqual(await settleBusySent(store2, new Set(), storage, clock + BUSY_SETTLE_GRACE_MS), { dropped: 1, recheckIn: null });
     assert.equal(store2.getTask(id)!.do_date, YESTERDAY);
     assert.equal(store2.getTask(id)!.do_time, '09:00:00');
