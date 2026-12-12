@@ -12,6 +12,9 @@
 import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { draftBox } from '../../../../lib/flow/task-unit/authoring/drafts';
 import { CATALOG_COUNT, countMyFlows, flowEntrySubtitle } from '../../../../lib/flow/task-unit/compute/flow-hub';
+import { buildSentList } from '../../../../lib/flow/task-unit/compute/sent-list';
+import { useSentDay } from '../sent-list/use-sent-day';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import { folderAnchor } from '../../../../lib/flow/task-unit/compute/folder-screen';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -118,13 +121,18 @@ export function FolderJourneyList({
   const [folderDrop, closeDrop] = useFolderDrag(listRef, store, sort === '순서');
   const published = useMemo(() => new Set((ownedFlows ?? []).filter(f => f.published && !f.archived && !f.link).map(f => f.folderId)), [ownedFlows]);
 
-  const computedMyFlowCount = useMemo(() => {
-    if (typeof myFlowCount === 'number') return myFlowCount;
+  const sentDay = useSentDay();
+  const entry = useMemo(() => {
     const planDrafts = draftBox(safeStorage(), store.deviceId).list();
-    return countMyFlows(ownedFlows, planDrafts);
+    if (FIRST_CUT_QA) {
+      const { counts, initialTab } = buildSentList({ owned: ownedFlows, planDrafts, today, nowMs: Date.now() });
+      return { mine: counts.mine, tab: initialTab, subtitle: `내 Flow ${counts.mine} · 보낸 것 ${counts.sent}` };
+    }
+    const mine = myFlowCount ?? countMyFlows(ownedFlows, planDrafts);
+    return { mine, tab: mine > 0 ? 'mine' as const : 'examples' as const, subtitle: flowEntrySubtitle(exampleCount, mine) };
     // Re-read localStorage plan drafts when draftTick increments after Flow Hub edits.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [myFlowCount, ownedFlows, store.deviceId, draftTick]);
+  }, [myFlowCount, ownedFlows, store.deviceId, draftTick, exampleCount, today, sentDay]);
 
   const dayRecords = useMemo(
     () => tasks.flatMap(t => (!t.parent_id && t.folder_id ? store.getDayRecords(t.id) : [])),
@@ -256,9 +264,11 @@ export function FolderJourneyList({
       <div className={s.sec}>
         <span>내 폴더 {mine.length}</span>
         {onOpenFlowHub && (
-          <button type="button" className={s.secLink} data-flow-entry-top="" data-journey-my-flows={computedMyFlowCount}
-            aria-label={'Flow 열기 · ' + flowEntrySubtitle(exampleCount, computedMyFlowCount)}
-            onClick={() => onOpenFlowHub(computedMyFlowCount > 0 ? 'mine' : 'examples')}>Flow 열기 ›</button>
+          <button type="button" className={s.secLink} data-flow-entry-top="" data-journey-my-flows={entry.mine}
+            aria-label={'Flow 열기 · ' + entry.subtitle}
+            onClick={() => onOpenFlowHub(entry.tab)}>Flow 열기 ›
+            {FIRST_CUT_QA && <small style={{ display: 'block' }} data-flow-entry-sub="">{entry.subtitle}</small>}
+          </button>
         )}
       </div>
       {mine.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (

@@ -14,6 +14,7 @@ import type { RenderBlock } from '../today/DayBlock';
 import { useOptionalTaskActions, useTaskActions } from '../actions/TaskActions';
 import { FolderForm } from './FolderForm';
 import { useFlows, type FlowAccess } from '../flows/FlowContext';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 import { flushSync } from 'react-dom';
@@ -413,7 +414,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
 export function FoldersView(props:Props) {
   const {store,folders,tasks,selected,open,day,wide,newFolder,folderView}=props;
   const preview=usePreview();
-  const {removeFolder}=useTaskActions(),flows=useFlows();
+  const {removeFolder,openDetail}=useTaskActions(),flows=useFlows();
   const setFoldersVisible=flows?.setFoldersVisible;
   useEffect(()=>{
     setFoldersVisible?.(true);
@@ -422,7 +423,7 @@ export function FoldersView(props:Props) {
   const imports=flows?.imports;
   const owned=flows?.state?.flows;
   const publishedFolders=useMemo(()=>new Set(owned?.filter(flow=>flow.published&&!flow.archived&&!flow.link).map(flow=>flow.folderId)),[owned]);
-  const libraryLabel=owned?.some(flow=>flow.draft||flow.published)?'내가 낸 Flow':
+  const libraryLabel=owned?.some(flow=>(!FIRST_CUT_QA||!flow.link)&&(flow.draft||flow.published))?'내가 낸 Flow':
     imports?.some(item=>item.undone)?'가져오기 취소한 Flow':null;
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
@@ -444,7 +445,7 @@ export function FoldersView(props:Props) {
   const newAsked=useRef(newFolder);
   useEffect(()=>{if(newFolder!==newAsked.current){newAsked.current=newFolder;setForm('new');}},[newFolder]);
   const [viewSheet,setViewSheet]=useState(false),[organizing,setOrganizing]=useState(false);
-  const [flowHubOpen,setFlowHubOpen]=useState<false|'examples'|'mine'>(false),[draftTick,setDraftTick]=useState(0);
+  const [flowHubOpen,setFlowHubOpen]=useState<false|'examples'|'mine'|'auto'>(false),[draftTick,setDraftTick]=useState(0);
   const viewAsked=useRef(folderView);
   useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
   function card({item,endName,summary}:typeof list[number]) {
@@ -465,7 +466,7 @@ export function FoldersView(props:Props) {
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
       preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}
-        onOpenFlowHub={tab=>setFlowHubOpen(tab??'examples')} onOpenUndated={props.openNoDate} undatedSelected={!!props.noDate && !folder}
+        onOpenFlowHub={tab=>setFlowHubOpen(FIRST_CUT_QA?'auto':tab??'examples')} onOpenUndated={props.openNoDate} undatedSelected={!!props.noDate && !folder}
         onOpenUnfiled={props.openUnfiled} unfiledSelected={!!props.unfiled && !folder}
         side={wide?<OverdueSide store={store} today={day}/>:undefined}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
@@ -493,7 +494,7 @@ export function FoldersView(props:Props) {
     }}/>}
     {form && <FolderForm store={store} folder={form==='edit'?folder:undefined} open={open} close={()=>setForm(null)}/>}
     {preview && flowHubOpen && <Suspense fallback={null}>
-      <FlowHub store={store} today={day} flows={flows} folders={folders} tasks={tasks} initialTab={flowHubOpen}
+      <FlowHub store={store} today={day} flows={flows} folders={folders} tasks={tasks} initialTab={flowHubOpen} onOpenTask={openDetail}
         onOpenFolder={id=>open(id)}
         onDraftsChange={()=>setDraftTick(n=>n+1)}
         onClose={()=>{setFlowHubOpen(false);setDraftTick(n=>n+1);}}/>

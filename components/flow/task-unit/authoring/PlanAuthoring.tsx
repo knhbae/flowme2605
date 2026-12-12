@@ -41,10 +41,16 @@ import { SplitOfferSheet, usePasteSplitCall } from './SplitOffer';
 import s from './authoring.module.css';
 import { AskSheet } from '../ask/AskSheet';
 import { SentAsksList } from '../ask/SentAsks';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { buildSentList } from '../../../../lib/flow/task-unit/compute/sent-list';
+import { sentSource } from '../sent-list/sent-source';
+import { SentListPanel } from '../sent-list/SentListPanel';
+import { useSentDay } from '../sent-list/use-sent-day';
 import { useSheet } from '../today/sheet-focus';
 import { closeTopLayer } from '../today/back-layers';
 
 export type FlowHubTab = 'examples' | 'mine';
+const noSeries = () => undefined;
 
 // Codex next1 r1 FIX 2: v1.4 plan text (Flow 보내기's copy) and a v1.4 draft go through the v1.4 reader and the import
 // preview into a new folder (FlowSendNewFolder → flow/put-v14), both loaded only when such a text or draft shows up.
@@ -125,7 +131,8 @@ export type PlanAuthoringProps = {
   flows: FlowAccess | null;
   folders?: readonly TuFolder[];
   tasks?: readonly TuTask[];
-  initialTab?: FlowHubTab;
+  initialTab?: FlowHubTab | 'auto';
+  onOpenTask?: (id: string) => void;
   onOpenFolder?: (id: string) => void;
   onDraftsChange?: () => void;
   /** 공유 입구 (SHARE-ENTRY v1.1 2절 ④ Flow): shared list words, opened as if pasted. */
@@ -140,6 +147,7 @@ export default function PlanAuthoring({
   folders,
   tasks,
   initialTab = 'examples',
+  onOpenTask,
   onOpenFolder,
   onDraftsChange,
   initialText,
@@ -153,7 +161,7 @@ export default function PlanAuthoring({
   const deviceId = store.deviceId;
   const box = useMemo(() => draftBox(safeStorage(), deviceId), [deviceId]);
   const sources = useMemo(() => planSourceBox(safeStorage(), deviceId), [deviceId]);
-  const [hubTab, setHubTab] = useState<FlowHubTab>(initialTab);
+  const [hubTab, setHubTab] = useState(initialTab);
   const [stack, setStack] = useState<Screen[]>([{ kind: 'start' }]);
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -446,27 +454,39 @@ export default function PlanAuthoring({
     }
   }, [today]);
 
-  const myFlows = useMemo(
-    () => mergeMyFlows({
-      // 부탁 링크 are listed apart (보낸 부탁), not as Flows I made.
-      owned: flows?.state?.flows?.filter(f => !f.ask),
-      planDrafts: drafts,
-      folders: liveFolders,
-      today,
-      summarizePlan,
-    }),
-    [flows?.state?.flows, drafts, liveFolders, today, summarizePlan],
-  );
+  const sentDay = useSentDay();
+  const series = useSyncExternalStore(store.subscribe, FIRST_CUT_QA && store.getAnchorSeries || noSeries, noSeries);
+  const owned = flows?.state?.flows;
+  const sentSources = useMemo(() => {
+    if (!FIRST_CUT_QA || !flows?.links) return null;
+    const input = { store, tasks: liveTasks, folders: liveFolders, repeats, imports: flows.imports, series };
+    return new Map((owned ?? []).filter(f => f.link && !f.ask && f.published).map(f => [f.id, sentSource(f, input)]));
+  }, [owned, flows?.links, flows?.imports, store, liveTasks, liveFolders, repeats, series]);
+  const sentList = useMemo(() => {
+    if (!sentSources) return null;
+    const currentBySource = new Map((owned ?? []).filter(f => f.link && !f.archived && !f.ask)
+      .map(f => [f.folderId, sentSources.get(f.id)?.draft ?? null]));
+    return buildSentList({ owned, planDrafts: drafts, folders: liveFolders, today, nowMs: Date.now(), summarizePlan, currentBySource });
+  }, [sentSources, owned, drafts, liveFolders, today, summarizePlan, sentDay]);
+  const myFlows = useMemo(() => sentList?.drafts ?? mergeMyFlows({
+    owned: owned?.filter(f => !f.ask), planDrafts: drafts, folders: liveFolders, today, summarizePlan,
+  }), [sentList, owned, drafts, liveFolders, today, summarizePlan]);
+  const resolvedTab = sentList?.initialTab ?? (myFlows.length ? 'mine' : 'examples');
+  useEffect(() => {
+    // A tap can beat the first owner read. Resolve once without overriding an explicit tab choice.
+    if (hubTab === 'auto' && (owned || !flows?.links)) setHubTab(resolvedTab);
+  }, [hubTab, owned, flows?.links, resolvedTab]);
 
-  const openCreatedFolder = (id: string) => {
+  const openSource = (id: string, task = false) => {
     flush();
     if (typeof window !== 'undefined' && (window.history.state as { flowmePlan?: number } | null)?.flowmePlan) {
       window.history.replaceState({ ...window.history.state, flowmePlan: undefined }, '');
     }
-    onOpenFolder?.(id);
+    (task ? onOpenTask : onOpenFolder)?.(id);
     closeRef.current();
   };
 
+  const openCreatedFolder = (id: string) => openSource(id);
   const editMyFlow = (item: MyFlowItem) => {
     if (item.kind === 'plan') {
       openDraft(item.id);
@@ -574,7 +594,9 @@ export default function PlanAuthoring({
   const screen = current;
   if (screen.kind === 'start') {
     content = <FlowHubStart
-      tab={hubTab}
+      tab={hubTab === 'auto' ? resolvedTab : hubTab}
+      mineCount={sentList?.counts.mine}
+      hasPublished={!!sentList && owned?.some(f => !f.link && !!f.published)}
       onTab={setHubTab}
       catalog={catalog}
       failed={catalogFailed}
@@ -595,7 +617,9 @@ export default function PlanAuthoring({
       onPublish={publishMyFlow}
       onCopyLink={(item) => { void copyLink(item.id); }}
       onMakeAsk={flows?.links && !store.readOnly ? () => setAskOpen(true) : undefined}
-      sentAsks={flows?.links ? <SentAsksList flows={flows} today={today} readOnly={store.readOnly} onMake={() => setAskOpen(true)} /> : null}
+      sentAsks={flows?.links && sentList && sentSources ? <SentListPanel key={store.owner} model={sentList} sources={sentSources}
+        flows={flows} store={store} today={today} openSource={openSource} toast={message => showToast(message ? { message } : null)} />
+        : flows?.links ? <SentAsksList flows={flows} today={today} readOnly={store.readOnly} onMake={() => setAskOpen(true)} /> : null}
     />;
   } else if (screen.kind === 'preview' || screen.kind === 'publish') {
     const item = serverItem(screen.flowId);
@@ -750,6 +774,8 @@ function exampleMetaLine(x: CatalogItem, today: string): string {
 }
 
 export type FlowHubStartProps = {
+  mineCount?: number;
+  hasPublished?: boolean;
   tab: FlowHubTab;
   onTab: (next: FlowHubTab) => void;
   catalog: CatalogItem[] | null;
@@ -788,6 +814,8 @@ export type FlowHubStartProps = {
  * official badge/filter display when official items exist, merged draft ordering, and action wiring.
  */
 export function FlowHubStart({
+  mineCount,
+  hasPublished,
   tab,
   onTab,
   catalog,
@@ -883,7 +911,7 @@ export function FlowHubStart({
         data-flow-tab="mine"
         onClick={() => onTab('mine')}
       >
-        내 Flow <em className={s.hubSegCount} data-flow-my-count={myFlows.length}>{myFlows.length}</em>
+        내 Flow <em className={s.hubSegCount} data-flow-my-count={mineCount ?? myFlows.length}>{mineCount ?? myFlows.length}</em>
       </button>
     </div>
 
@@ -983,12 +1011,12 @@ export function FlowHubStart({
     ) : (
       <main className={s.main + ' ' + s.hubMain} data-flow-panel="mine">
         <div className={s.wrap + ' ' + s.hubWrap}>
-          <div className={s.hubSec}>
-            <span>내가 만든 Flow {myFlows.length}</span>
+          {(mineCount === undefined || myFlows.length > 0) && <div className={s.hubSec}>
+            <span>{mineCount === undefined ? '내가 만든 Flow' : '만드는 중'} {myFlows.length}</span>
             <small>최근 고친 순</small>
-          </div>
+          </div>}
 
-          {myFlows.length === 0 ? (
+          {myFlows.length === 0 ? mineCount !== undefined ? null : (
             <p className={s.empty} data-flow-my-empty="">
               아직 만든 Flow가 없어요. 위의 ‘+ 만들기’로 시작해 보세요.
             </p>
@@ -1018,7 +1046,7 @@ export function FlowHubStart({
                         <span className={s.myBadge} data-flow-status={status}>{item.published ? '공개 중' : '비공개'}</span>
                         <span className={s.chev} aria-hidden="true">›</span>
                       </div>
-                      <div className={s.myMeta}>{item.metaLine}</div>
+                      <div className={s.myMeta}>{mineCount !== undefined && item.kind === 'plan' && 'Flow에서 쓰는 계획 · '}{item.metaLine}</div>
                     </button>
                     {/* 메뉴 3차 (MENU-PLAN-v2 지우는 입구, 12/11): E249 [공개하기] (공개가 닫혀 꺼진 버튼과 안내만 보였음) and O5
                         [링크 복사] (옛 /f/<id> 주소라 운영에서 열리지 않음) are gone; 공개는 미리보기에서, 보내기는 폴더 ⋯ 'Flow로 보내기'. */}
@@ -1042,6 +1070,10 @@ export function FlowHubStart({
           )}
 
           {sentAsks}
+
+          {hasPublished && !readOnly && onOpenLibrary && (
+            <button type="button" className={s.undoneLink} onClick={onOpenLibrary}>공개한 Flow 관리 ›</button>
+          )}
 
           {undoneImportsCount > 0 && !readOnly && onOpenLibrary && (
             <button type="button" className={s.undoneLink} onClick={onOpenLibrary}>
