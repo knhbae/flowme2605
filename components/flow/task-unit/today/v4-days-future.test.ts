@@ -643,6 +643,7 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   assert.ok(!wideHtml.includes('data-v4-empty='), 'no empty day rows beside tasks');
   const wideEmpty = renderV4([], { today: '2026-11-26', start: '2026-11-26', phone: false });
   assert.ok(!wideEmpty.includes('data-v4-empty=') && wideEmpty.includes('data-wa-start'));
+  assert.ok(!wideEmpty.includes('data-v4-row="tomorrow-bar"'), 'a fresh PC list has no zero-count tomorrow link');
   assert.ok(!wideHtml.includes('28~29일 · 비어 있음') && !wideEmpty.includes('28~29일 · 비어 있음'));
   assert.ok(!wideHtml.includes('날짜 고르기') && !wideHtml.includes('data-v4-bucket-pick'));
   // 오늘 화면 정리 3 (12/5): an empty month row is not shown on PC either.

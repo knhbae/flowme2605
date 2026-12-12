@@ -513,6 +513,7 @@ export function V4Days({
     </div>;
   }
   function tomorrowRow() {
+    if (onlyStart) return null;
     if (phone) return renderRepeatHint();
     const tomorrow = addDays(L.today, 1), tb = getBlock(blocks, 'day', tomorrow);
     const titles = tb.unfiled.concat(tb.folders.flatMap(g => g.lines)).filter(l => !l.depth && l.task.status === 'open').map(l => l.task.title.trim() || '제목 없음');

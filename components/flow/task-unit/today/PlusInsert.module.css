@@ -6,6 +6,7 @@
   color: var(--v4-flow-ink); background: var(--v4-flow-bg); font-weight: 600;
 }
 .gap { line-height: 47px; border: 1.5px dashed var(--v4-flow); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gap.child { margin-inline-start: 36px; }
 .gap::before, .entry i {
   content: ''; display: inline-block; vertical-align: middle; flex: none; width: 19px; height: 19px;
   border: 2px dashed currentColor; border-radius: 50%;
