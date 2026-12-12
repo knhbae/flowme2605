@@ -19,8 +19,15 @@ test("'on' turns every 첫 판 switch on; the maker's 별명 line (LOOPA_CREATOR
   assert.equal(loopa.LOOPA_CREATOR, false);
 });
 
-test('only the exact value: anything else is off', async () => {
-  const fs = await import('node:fs'), path = await import('node:path');
-  const src = fs.readFileSync(path.join(__dirname, 'first-cut-qa.ts'), 'utf8');
-  assert.match(src, /export const FIRST_CUT_QA: boolean = process\.env\.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA === 'on';/);
+test('only the exact value, and never on Vercel or a production stage', async () => {
+  const { firstCutQaAllowed } = await import('./first-cut-qa');
+  const on = { NEXT_PUBLIC_FLOWME_FIRST_CUT_QA: 'on' };
+  assert.equal(firstCutQaAllowed(on), true);
+  for (const v of [undefined, '', 'ON', 'true', '1', 'on ']) assert.equal(firstCutQaAllowed({ NEXT_PUBLIC_FLOWME_FIRST_CUT_QA: v }), false, String(v));
+  assert.equal(firstCutQaAllowed({ ...on, FLOWME_FIRST_CUT_QA_DENY: '1' }), false, 'next.config said Vercel or production');
+  assert.equal(firstCutQaAllowed({ ...on, VERCEL: '1' }), false);
+  assert.equal(firstCutQaAllowed({ ...on, VERCEL_ENV: 'preview' }), false);
+  assert.equal(firstCutQaAllowed({ ...on, NEXT_PUBLIC_VERCEL_ENV: 'production' }), false);
+  assert.equal(firstCutQaAllowed({ ...on, FLOWME_ALPHA_STAGE: 'production' }), false);
+  assert.equal(firstCutQaAllowed({ ...on, FLOWME_ALPHA_STAGE: 'development', FLOWME_FIRST_CUT_QA_DENY: '' }), true);
 });

@@ -1,6 +1,11 @@
 import type { NextConfig } from 'next';
 import path from 'node:path';
 const nextConfig: NextConfig = {
+  // 첫 판 QA guard (총괄 12/12): decided where the build runs and written into server and browser code alike, so
+  // NEXT_PUBLIC_FLOWME_FIRST_CUT_QA=on is ignored on Vercel (VERCEL, VERCEL_ENV) or a production stage, whatever else is set.
+  env: {
+    FLOWME_FIRST_CUT_QA_DENY: process.env.VERCEL || process.env.VERCEL_ENV || process.env.FLOWME_ALPHA_STAGE === 'production' ? '1' : '',
+  },
   experimental: {
     webpackMemoryOptimizations: true,
   },
