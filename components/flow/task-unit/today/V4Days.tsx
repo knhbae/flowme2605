@@ -19,7 +19,7 @@ import {
   sectionJumpIndex, sectionJumpIndexByOrder, TODAY_SPACER_HINT, type NavStop, type NavStopKind,
 } from '../../../../lib/flow/task-unit/compute/keyboard-nav';
 import { behindOverlay, landing, onEdge, spotsOf } from '../line/line-arrows';
-import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
@@ -72,8 +72,6 @@ type Props = {
   dropTemp?: (date: string) => void;
 
   dayOptions: (date: string) => Pick<BlockOptions, 'history' | 'before'>;
-  /** D (11/23): "내일 반복 보기 ›" opens that day (its repeats are not listed). */
-  openDay?: (date: string) => void;
   /** Future View v1.2: true on phone (shows date head, "다음 달까지 n개 ›", and calendar sheet). Defaults to true. */
   phone?: boolean;
   /** Current top visible day while scrolling (used for the phone date head label). */
@@ -208,7 +206,7 @@ function useSettledHeader() {
 }
 export function V4Days({
   today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, subDays,
-  remainingToday, dayOptions, pinned, control, due, temp, reveal, dropTemp, openDay,
+  remainingToday, dayOptions, pinned, control, due, temp, reveal, dropTemp,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
   repeatHintStorage, initialDoneOpen, doneOpenStorage, ongoing = null, initialFoldOpen = false, onDayScreen, todayAfter = null, todayEnd = null,
@@ -321,26 +319,19 @@ export function V4Days({
     }
     return { all, open };
   }, [repeats, occurrences, projFrom, end, repeatEnd, today, paused]);
-  const laterRepeats = useMemo(() => {
-    const tomorrow = addDays(today, 1);
-    let tomorrowCount = 0, any = false;
-    for (const row of projectRepeats(repeats, occurrences, tomorrow, addDays(today, 7), today)) {
-      if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
-      any = true;
-      if (row.day === tomorrow && row.unit === 'day' && row.status === 'open') tomorrowCount++;
-    }
-    return { tomorrow: tomorrowCount, any };
-  }, [repeats, occurrences, today, paused]);
+  const laterRepeats = useMemo(() =>
+    projectRepeats(repeats, occurrences, addDays(today, 1), addDays(today, 7), today)
+      .some(row => !row.repeat.folder_id || !paused.has(row.repeat.folder_id)), [repeats, occurrences, today, paused]);
   // Repeat notice: visible until dismissed once (persisted on this device) or for the first 3 days.
   // Evaluated once on mount (never changes on scroll); dismissing hides in place without changing list height until next mount/tab open.
   const hintStorage = repeatHintStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const [repeatHintAllowed] = useState(() => shouldShowRepeatHint(readRepeatHintState(hintStorage), today));
   const [repeatHintDismissed, setRepeatHintDismissed] = useState(false);
   useEffect(() => {
-    if (repeatHintAllowed && laterRepeats.any) recordRepeatHintSeen(hintStorage, today);
+    if (repeatHintAllowed && laterRepeats) recordRepeatHintSeen(hintStorage, today);
     // Record first-seen day once per mount when shown; never triggers a height change.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repeatHintAllowed, laterRepeats.any]);
+  }, [repeatHintAllowed, laterRepeats]);
   // ---- One writing lock for the whole list (QA2 principle A) ----
   // The list's structure (which rows exist, their keys and order, which day is today, the folded row and its buckets
   // and due rows) is computed here as one layout. While any line in the list has focus or an IME composition
@@ -470,15 +461,8 @@ export function V4Days({
     watch(); record();
     return () => { sizes.disconnect(); rowsChanged.disconnect(); view.removeEventListener('scroll', onScroll); setHold(0); };
   }, []);
-  function goTomorrow() {
-    const view = document.querySelector<HTMLElement>(SCROLLER), tomorrow = addDays(L.today, 1);
-    const row = view?.querySelector<HTMLElement>(':scope > [data-v4-row="day/' + tomorrow + '"]');
-    if (!view || !row) return;
-    markJump(view);
-    view.scrollTo({ top: view.scrollTop + rowRect(row).top - view.getBoundingClientRect().top, behavior: 'smooth' });
-  }
   function renderRepeatHint() {
-    if (!repeatHintAllowed || !laterRepeats.any) return null;
+    if (!repeatHintAllowed || !laterRepeats) return null;
     return <div key="repeat-hint" data-v4-row="repeat-hint"
       data-v4-repeat-hint={repeatHintDismissed ? 'dismissed' : 'visible'}
       aria-hidden={repeatHintDismissed || undefined}
@@ -489,24 +473,6 @@ export function V4Days({
         tabIndex={repeatHintDismissed ? -1 : undefined} disabled={repeatHintDismissed}
         onClick={() => { dismissRepeatHint(hintStorage); setRepeatHintDismissed(true); }}>×</button>
     </div>;
-  }
-  function tomorrowRow() {
-    if (onlyStart) return null;
-    if (phone) return renderRepeatHint();
-    const tomorrow = addDays(L.today, 1), tb = getBlock(blocks, 'day', tomorrow);
-    const titles = tb.unfiled.concat(tb.folders.flatMap(g => g.lines)).filter(l => !l.depth && l.task.status === 'open').map(l => l.task.title.trim() || '제목 없음');
-    let later = 0;
-    for (const r of rows) {
-      if (r.kind === 'day' && r.date > tomorrow) later += openRoots(getBlock(blocks, 'day', r.date));
-      else if (r.kind === 'bucket') later += bucketOpenCount(r, dayOpen, periodOpen);
-    }
-    const bar = tomorrowBar(titles, laterRepeats.tomorrow, later);
-    return <Fragment key="tomorrow-bar">
-      <button type="button" data-v4-row="tomorrow-bar" className={d4.tomorrowBar} data-v4-tomorrow={bar.action}
-        onClick={() => bar.action === 'day' ? openDay?.(tomorrow) : goTomorrow()}>
-        <span className={d4.tomorrowMain}>{bar.label}</span>{bar.sub && <span className={d4.meta}>{bar.sub}</span>}</button>
-      {renderRepeatHint()}
-    </Fragment>;
   }
   /** A block's own top-level write line: its last one, never one of a block shown inside it (today holds the period rows). */
   function ownBlank(key: string, folder = '') {
@@ -977,7 +943,7 @@ export function V4Days({
     const { hideHead: hideOwnHead = false, ...blockExtra } = extra;
     const dayBefore = isToday ? <>{ongoingSection()}{extra.before}</> : extra.before;
     // Keep the blank textarea in its own task group. Only the invitation moves.
-    const invitation = !isToday ? null : empty
+    const invitation = !isToday ? null : empty && onlyStart
       ? (shown ? null : <StartLine onOpen={button => phone ? write(key, button) : openHead(key, button)} />)
       : !shown && <button type="button" className={v4.todaySpacer + ' ' + v4.navRow}
           data-v4-row={phone ? 'today-spacer' : 'today-write-spacer'} data-v4-today-spacer=""
@@ -1371,7 +1337,7 @@ export function V4Days({
     return <Fragment key={row.key}>
       {renderDay(date, false)}
       {isToday && hasUpcoming && upcomingHead()}
-      {isToday && tomorrowRow()}
+      {isToday && !onlyStart && renderRepeatHint()}
     </Fragment>;
   })}{calSheet && <PhoneCalendarSheet today={L.today} initial={calSheet.initial} mode={calSheet.mode}
     hasDot={d => rootCount(getBlock(blocks, 'day', d)) > 0} onConfirm={handleCalendarConfirm} onWriteMonth={handleWriteMonth} onClose={() => setCalSheet(null)} />}

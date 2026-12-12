@@ -756,7 +756,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {(tab!=='folders' || (wide && !noDate && !unfiled)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" {...plus.handlers} data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
               {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
-            {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" onClick={()=>setTopMenu(true)}>보기</button>}</div>
+            {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" aria-label={tab==='today' && !ttOn?'더 보기':undefined}
+              onClick={()=>setTopMenu(true)}>{tab==='today' && !ttOn?'⋯':'보기'}</button>}</div>
         </div>
         {tab==='today' && !compactTop && !wide && (overdue.total>0 || panel==='overdue' || !!migLink) && <div className={v4.r2+' '+d4.links}>{links()}</div>}
       </header>:<header className={styles.top}>
@@ -818,7 +819,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} subDays={subDays} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} reveal={reveal} dropTemp={setUnpin}
             ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection todayList store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
-            openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
+            onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}
             todayEnd={V14_UI?<MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/>:null}
             dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><BusyTodayOverdue store={store} askItems={overdue.ask} dueItems={overdue.due} tasks={tasks} folders={folders} today={today} wide={wide} openDetail={actions.openDetail}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:

@@ -403,7 +403,6 @@
   font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; text-align: start; cursor: pointer; }
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
-/* Align the menu with the first title line below the folder / progress label. */
 /* Preserve the textarea and its composition events. Older engines let the tag wrap under a full-width title. */
 .root :global([data-tu-scroll="days"] [data-v4-title-col]:has(> [data-v4-folder-tag])) {
   display: flex; flex-flow: row wrap; align-items: center; column-gap: 7px;
@@ -421,9 +420,19 @@
 .root :global([data-tu-scroll="days"] [data-v4-folder-tag] button) {
   display: block; max-width: 100%; min-height: 44px; text-align: start; color: inherit; font: inherit; overflow-wrap: anywhere;
 }
-/* Folder controls stay available via the inline name, and the original drag targets reappear on + drag. */
+/* Keep the original folder drop target at the group's start. During a + drag it floats over
+   the row's trailing controls, so showing the targets never moves a day or parent under the pointer. */
 .root:not(:has([data-plus-dragging])) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
   display: none;
+}
+.root .section[data-v4-inline-folders] :global(section[data-v4-group]) { position: relative; }
+.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
+  position: absolute; inset: 0 6px auto auto; z-index: 2; max-width: 38%;
+  background: var(--v4-flow-bg); border-radius: 10px; overflow: hidden;
+}
+.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global([data-v4-fold-tools]) .ghFold { display: none; }
+.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global([data-v4-fold-tools]) .gh .s2 {
+  min-height: 44px; padding: 0 12px; justify-content: center; color: var(--v4-flow-ink);
 }
 .clock {
   display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 9px;
