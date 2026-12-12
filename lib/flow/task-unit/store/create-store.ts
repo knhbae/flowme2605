@@ -809,7 +809,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const back=s.meta.undo[index];if(!back)return;
         // r5d (Codex r5c P1, 반복 500개): a folder delete split into TU_COMMAND_OPS pieces goes back whole, every piece (one
         // group), the folder's piece first (it holds folder.restore, so the repeats come back into a live folder).
-        const folderTarget=!!target && !('firstOpId' in target);
+        // The top undo button supplies no target. Only expand a grouped folder deletion, never a large paste.
+        const restore=back.ops[0];
+        const folderTarget=target && !('firstOpId' in target)?target:
+          !target && back.group && restore?.kind==='folder.restore' && restore.deleteBatch
+            ? {folderId:restore.id,deleteBatch:restore.deleteBatch}:null;
+        if(folderTarget && !target){
+          const folder=value<TuFolder>(s,'folder',folderTarget.folderId);
+          if(!folder?.deleted_at || folder.delete_batch!==folderTarget.deleteBatch)return;
+        }
         const entries=folderTarget && back.group?s.meta.undo.filter(e=>e.group===back.group).reverse():[back];
         if(entries.some(e=>e.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===e.firstOpId)))return;
         for(const entry of entries){
@@ -824,7 +832,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         }
         // And as 휴지통 복구 does (restoreFolder): a repeat still in the trash in this folder's batch (a piece's entry gone) comes back.
         if(folderTarget){
-          const {folderId,deleteBatch}=target as {folderId:string;deleteBatch:string};
+          const {folderId,deleteBatch}=folderTarget;
           const left=memory.getRepeats().filter(r=>r.folder_id===folderId).map(r=>value<TuRepeat>(s,'repeat',r.id))
             .filter((r):r is TuRepeat=>!!r?.deleted_at && r.delete_batch===deleteBatch);
           for(let i=0;i<left.length;i+=TU_COMMAND_OPS){

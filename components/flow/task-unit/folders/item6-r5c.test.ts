@@ -236,8 +236,8 @@ test('r5d 1 (r5c OPEN): a repeat taken away with its folder stops today even whe
   } finally { a.close(); }
 });
 
-test('r5d 2 (r5c new P1): 되돌리기 of a folder delete brings every repeat back however many commands it took (499 · 500 · 1,001), the stopped one running again', async () => {
-  for (const n of [499, 500, 1001]) {
+for (const fromTop of [false, true]) test((fromTop ? '상단' : '알림') + ' 되돌리기 restores all chunks of a folder delete including the stopped repeat', async () => {
+  for (const n of fromTop ? [500, 1001] : [499, 500, 1001]) {
     const { db, rows } = server();
     const sent: string[][] = [];
     const a = await device(db, async req => { if (req.kind === 'apply') sent.push(...req.batch.commands.map(c => c.ops.map(op => op.kind))); return db.handle('owner-6', req); });
@@ -256,7 +256,8 @@ test('r5d 2 (r5c new P1): 되돌리기 of a folder delete brings every repeat ba
       assert.equal(repeats().filter(r => r.deleted_at && r.delete_batch === batch).length, n - 1, n + ': trashed with the folder');
       assert.equal(repeats().find(r => r.id === ids[0])!.stopped_on, TODAY, n + ': the one with a record stopped');
       assert.equal(sent.length, Math.ceil((n + 1) / 500), n + ': commands the delete took');
-      await a.undo({ folderId: folder, deleteBatch: batch });
+      if (fromTop) await a.undo();
+      else await a.undo({ folderId: folder, deleteBatch: batch });
       await drain(a);
       assert.ok(!rows().folders.find(f => f.id === folder)!.deleted_at, n + ': the folder is back');
       assert.equal(repeats().filter(r => !r.deleted_at && !r.stopped_on).length, n, n + ': every repeat runs again in its folder');
