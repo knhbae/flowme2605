@@ -57,7 +57,7 @@ import { useAskDone } from './ask-done-state';
 import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
 import {
   FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
-  followDeviceStore, pendingFollowCount, rememberFollowCount, settleFollowCount, type FollowState,
+  followDeviceStore, pendingFollowCount, rememberFollowCount, settleFollowCount, withFollowStart, type FollowState,
 } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { FLOW_FIRST_ANCHOR } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { anonNotesCall } from '../loopa/notes-client';
@@ -269,7 +269,8 @@ export function PublicV14Page({
 }: PublicV14PageProps) {
   const { owner, call } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
-  const previewFlow = useMemo(() => toPreviewFlow(flow), [flow]);
+  const followEnabled = (followOpts?.on ?? FOLLOW_MY_DATE) && !ask && 'flowId' in flow;
+  const previewFlow = useMemo(() => toPreviewFlow(withFollowStart(flow, followEnabled)), [flow, followEnabled]);
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
   const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
   const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
@@ -432,7 +433,7 @@ export function PublicV14Page({
   // 부탁: one event on the day picked; the sender's 마감 is on the card, not a second event.
   const calendarFlow = useMemo(() => (askInfo ? { ...previewFlow, steps: previewFlow.steps.map(({ dueDate: _due, ...st }) => st) } : previewFlow), [askInfo, previewFlow]);
   const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off }), [calendarFlow, anchorDates, today, planUrl, off]);
-  const planText = useMemo(() => buildPublicV14PlanText(previewFlow), [previewFlow]);
+  const planText = useMemo(() => buildPublicV14PlanText(flow), [flow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
   const chainedMilestones = view.milestones.filter(m => m.isChained);

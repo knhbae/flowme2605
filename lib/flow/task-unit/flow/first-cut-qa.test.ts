@@ -31,3 +31,37 @@ test('only the exact value, and never on Vercel or a production stage', async ()
   assert.equal(firstCutQaAllowed({ ...on, FLOWME_ALPHA_STAGE: 'production' }), false);
   assert.equal(firstCutQaAllowed({ ...on, FLOWME_ALPHA_STAGE: 'development', FLOWME_FIRST_CUT_QA_DENY: '' }), true);
 });
+
+test('a plain list follows the picked day in both the calendar and the imported folder', async () => {
+  process.env.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA = 'on';
+  const { withFollowStart } = await import('./follow-sheet');
+  const { buildPublicV14Calendar } = await import('./public-v14');
+  const { FLOW_FIRST_ANCHOR } = await import('./place-v14');
+  const { planFlow } = await import('../server/flow-plan');
+  const { blankRows } = await import('../server/flow-state');
+  const flow: import('./types').FlowPublic = {
+    flowId: 'flow-test', versionId: 'version-test', number: 1, publishedAt: '2026-12-11T00:00:00Z',
+    title: '여행 준비', summary: '', authorLabel: '', anchor: 'first', source: { kind: 'mine', label: '', url: '' },
+    steps: ['여권 확인', '환전 준비'].map((title, i) => ({ id: 'step-' + i, title, description: '', completion: '', sourceUrl: '',
+      caution: '', when: { unit: 'none', offset: 0 }, time: null, dueOffset: null, subchecks: [], repeat: null })),
+  };
+  const today = '2026-12-11', start = '2026-12-14';
+  const take = (anchor: string | null) => planFlow({
+    ...blankRows(), dayMemos: [], state: 'moved', epoch: 1, cursor: 0, repeatableFlows: [],
+  }, {
+    kind: 'import.create', epoch: 1, requestId: 'request', flowId: flow.flowId, versionId: flow.versionId, today, folderName: flow.title,
+    choice: { anchor, selected: flow.steps.map(s => s.id), past: {} },
+  }, flow, Date.parse(flow.publishedAt)).rows.tasks;
+  const calendar = buildPublicV14Calendar(withFollowStart(flow), { [FLOW_FIRST_ANCHOR]: start }, today);
+  assert.equal(calendar.eventCount, 2);
+  assert.equal(calendar.text.match(/DTSTART;VALUE=DATE:20261214/g)?.length, 2);
+  assert.deepEqual(take(start).map(t => [t.title, t.do_date]), [['여권 확인', start], ['환전 준비', start]]);
+  assert.deepEqual(take(null).map(t => t.do_date), [null, null]);
+  assert.deepEqual(flow.steps.map(s => s.when.unit), ['none', 'none']);
+  assert.equal(withFollowStart(flow, false), flow);
+  const mixed = structuredClone(flow);
+  mixed.steps[0].when.unit = 'day';
+  assert.equal(withFollowStart(mixed), mixed);
+  const named = { ...flow, anchors: [{ key: 'm1', label: '기준 날' }] };
+  assert.equal(withFollowStart(named), named);
+});

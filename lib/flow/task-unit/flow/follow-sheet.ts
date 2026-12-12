@@ -5,6 +5,7 @@
  */
 import { addDays } from '../compute/dates';
 import { FIRST_CUT_QA } from './first-cut-qa';
+import { isV14Draft, type FlowDraftV14 } from './types';
 
 /** The switch for the one-button page and its sheet. Off: the page keeps its three buttons as before. */
 export const FOLLOW_MY_DATE: boolean = FIRST_CUT_QA;
@@ -15,6 +16,16 @@ export const FOLLOW_MY_DATE: boolean = FIRST_CUT_QA;
  */
 export function plainFlowOnFollowPage(flow: { anchor?: unknown; planText?: unknown; steps: readonly unknown[] }, ask: boolean, on: boolean = FOLLOW_MY_DATE): boolean {
   return on && !ask && flow.steps.length > 0 && flow.anchor !== 'last' && !(typeof flow.planText === 'string' && flow.planText);
+}
+
+/**
+ * A numbered list with no schedule has no offsets to apply to the picked day. Treat its steps as same-day
+ * on the receiving side only. In a scheduled Flow, undated steps still stay out of the calendar.
+ */
+export function withFollowStart<D extends FlowDraftV14>(flow: D, on = FOLLOW_MY_DATE): D {
+  if (!plainFlowOnFollowPage(flow, 'ask' in flow, on) || isV14Draft(flow) ||
+      flow.steps.some(s => s.when.unit !== 'none' || s.repeat || s.dueOffset !== null)) return flow;
+  return { ...flow, steps: flow.steps.map(s => ({ ...s, when: { unit: 'day', offset: 0 } })) };
 }
 
 export type FollowMethod = 'calendar' | 'app';
