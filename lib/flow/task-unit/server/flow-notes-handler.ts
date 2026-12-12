@@ -2,6 +2,7 @@ import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {FLOW_FOLLOW_COUNT,FLOW_MAKER_HIDE,FLOW_NOTES_WRITE,notesPublicOn} from '../flow/loopa';
 import {FOLLOW_MY_DATE} from '../flow/follow-sheet';
+import {hasReviewContact} from '../flow/review-contact';
 import {type FlowNotesRequest,ANON_NOTE_KINDS,MAKER_NOTE_KINDS,WRITE_NOTE_KINDS,notesRpc,readNotesReply,validNotesRequest} from './flow-notes-wire';
 import type {FlowNotesMemory} from './flow-notes-memory';
 import type {TuMemoryBackend} from './memory-backend';
@@ -47,9 +48,13 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
     const req:FlowNotesRequest=body.kind==='put'&&body.public&&!open.public?{...body,public:false}:body;
     const anon=ANON_NOTE_KINDS.has(req.kind);
     const bearer=request.headers.get('authorization')??'';
+    const fixture=memory?/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(bearer):null;
+    const signed=memory?!!fixture:/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(bearer)&&!bearer.startsWith('Bearer tu-local-fixture.');
+    if(!anon&&!signed)return Response.json({ok:false,reason:'unauthenticated'},{status:401,headers});
+    // Reject the public write before either backend can replace an existing review.
+    if(req.kind==='put'&&req.public&&hasReviewContact(req.body))
+      return Response.json({ok:false,reason:'contact'},{status:400,headers});
     if(memory){
-      const fixture=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(bearer);
-      if(!anon&&!fixture)return Response.json({ok:false,reason:'unauthenticated'},{status:401,headers});
       const repo=local?.repo??(await import('./memory-backend')).localTuBackend;
       const notes=local?.notes??(await import('./flow-notes-memory')).localFlowNotes;
       const owner=anon?null:fixture![1];
@@ -58,8 +63,6 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
       for(const id of (env.FLOWME_TU_LOCAL_PUBLIC_MAKERS??'').split(','))if(/^00000000-0000-4000-8000-[a-f0-9]{12}$/.test(id.trim()))notes.publicMakers.add(id.trim());
       return Response.json(notes.handle(repo,owner,req),{headers});
     }
-    if(!anon&&(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(bearer)||bearer.startsWith('Bearer tu-local-fixture.')))
-      return Response.json({ok:false,reason:'unauthenticated'},{status:401,headers});
     const endpoint=auth!.url,key=auth!.publishableKey;
     const {fn,args}=notesRpc(req);
     try{
