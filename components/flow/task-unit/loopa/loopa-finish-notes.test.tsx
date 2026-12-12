@@ -220,30 +220,280 @@ test('QA #3: a new device whose tasks have not arrived takes nothing off; only a
   assert.match(src, /undoneWithPublicLine\(store, publicTasks\.current, seenDone\.current\)/, 'the guard keeps what it saw across reads');
 });
 
-test('Fable P0-1 (v1.3): a line goes public only from an explicit [공개 저장]/Enter with the switch on and no open PII warning', () => {
-  const { flowLinePublic } = req('../../../../lib/flow/task-unit/flow/loopa') as typeof import('../../../../lib/flow/task-unit/flow/loopa');
-  assert.equal(flowLinePublic({ explicit: true, switchOn: true, piiOpen: false }), true);
-  assert.equal(flowLinePublic({ explicit: false, switchOn: true, piiOpen: false }), false, '✕ · a tap outside · Esc: private');
-  assert.equal(flowLinePublic({ explicit: false, switchOn: true, piiOpen: true }), false, '✕ with the PII warning open: private');
-  assert.equal(flowLinePublic({ explicit: true, switchOn: true, piiOpen: true }), false, 'never past an open warning');
-  assert.equal(flowLinePublic({ explicit: true, switchOn: false, piiOpen: false }), false);
+// Run the real component handlers with persistent hooks, as in finish-bar-ui.test.ts.
+// Only the first mount's effects are needed (the outside listener must see later switch changes).
+type Put = Extract<import('../../../../lib/flow/task-unit/server/flow-notes-wire').FlowNotesRequest, { kind: 'put' }>;
+type Props = Record<string, unknown> & {
+  onClick(): void; onChange(event: unknown): void; onKeyDown(event: unknown): void;
+  onCompositionStart(): void; onCompositionEnd(): void;
+};
+function interactive(render: () => React.ReactElement, call: import('./notes-client').FlowNotesCall) {
+  const react = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const values: unknown[] = [];
+  const effects: Array<() => void | (() => void)> = [];
+  let tree: React.ReactElement;
+  function redraw() {
+    const previous = react.H;
+    let i = 0;
+    function slot(initial: unknown) {
+      const index = i++;
+      if (!(index in values)) values[index] = typeof initial === 'function' ? initial() : initial;
+      return [values[index], (v: unknown) => { values[index] = typeof v === 'function' ? v(values[index]) : v; }];
+    }
+    react.H = {
+      useState: slot, useRef: (current: unknown) => slot({ current })[0],
+      useContext: (context: unknown) => context === FlowNotesContext ? call : context === FlowContext ? { imports } : null,
+      useCallback: (fn: unknown) => fn, useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
+      useEffect: (effect: () => void | (() => void)) => { if (!tree) effects.push(effect); }, useLayoutEffect() {},
+    };
+    try { tree = render(); } finally { react.H = previous; }
+  }
+  function find(name: string, node: unknown): Props | undefined {
+    if (Array.isArray(node)) {
+      for (const item of node) { const found = find(name, item); if (found) return found; }
+    }
+    if (!React.isValidElement<Props>(node)) return;
+    return name in node.props ? node.props : find(name, node.props.children);
+  }
+  function get(name: string) {
+    redraw();
+    const props = find(name, tree);
+    assert.ok(props, name);
+    return props;
+  }
+  redraw();
+  const listeners = new EventTarget();
+  const globals = globalThis as Record<string, unknown>;
+  const oldDocument = globals.document;
+  globals.document = listeners;
+  let cleanup: ReturnType<typeof effects[number]>[];
+  try {
+    const ref = (tree!.props as { ref?: React.RefObject<unknown> }).ref;
+    if (ref) ref.current = { contains: () => false };
+    cleanup = effects.map(run => run());
+  } finally {
+    if (oldDocument === undefined) delete globals.document; else globals.document = oldDocument;
+  }
+  function unmount() {
+    globals.document = listeners;
+    try { for (const off of cleanup.splice(0)) off?.(); }
+    finally { if (oldDocument === undefined) delete globals.document; else globals.document = oldDocument; }
+  }
+  return { get, unmount, outside: () => listeners.dispatchEvent(new Event('pointerdown')),
+    html: () => { redraw(); return renderToStaticMarkup(tree); } };
+}
+
+const settle = () => new Promise<void>(resolve => setImmediate(resolve));
+function writing(t: import('node:test').TestContext, { reject = false, offline = false } = {}) {
+  const puts: Put[] = [], notices: Snack[] = [], records: string[] = [], ends: string[] = [];
+  const s = store([task('t1')]);
+  s.commitOps = async ops => {
+    for (const op of ops) if (op.kind === 'note.put') records.push(op.values.note ?? '');
+    if (reject) { reject = false; throw new Error('synthetic write failure'); }
+  };
+  const view = interactive(() => FinishBar({
+    store: s, target: { taskId: 't1', day: DAY, title: '기출 1회 풀기', undo: { firstOpId: 'op-check' } },
+    end: how => ends.push(how), engaged() {}, notice: n => notices.push(n), initialMode: 'write',
+    loopa: { write: true, public: true },
+  }), async r => {
+    if (r.kind !== 'put') return { ok: true, notes: [] };
+    puts.push(r);
+    if (offline) return { ok: false, reason: 'unavailable' };
+    return { ok: true, id: 'n1', public: r.public };
+  });
+  t.after(view.unmount);
+  const input = () => view.get('data-v4-finish-input');
+  const key = (key: string, nativeEvent = {}) => {
+    let prevented = false;
+    input().onKeyDown({ key, nativeEvent, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  return { ...view, puts, records, notices, ends, input, key,
+    type: (value: string) => input().onChange({ currentTarget: { value } }),
+    toggle: (checked: boolean) => view.get('data-loopa-public').onChange({ currentTarget: { checked } }),
+    save: () => view.get('data-v4-finish-save'), retry: () => view.get('data-v4-finish-retry'),
+    close: () => view.get('data-v4-finish-close').onClick() };
+}
+
+test('V3: composing Enter commits only the syllable, ordinary Enter saves privately only with the switch off', async t => {
+  const b = writing(t);
+  b.type('막혔어요');
+  b.input().onCompositionStart();
+  assert.equal(b.key('Enter'), false);
+  assert.equal(b.key('Escape'), false);
+  b.input().onCompositionEnd();
+  assert.equal(b.key('Enter', { isComposing: true }), false);
+  assert.equal(b.key('Enter', { keyCode: 229 }), false);
+  assert.deepEqual(b.records, []);
+  b.toggle(true);
+  assert.equal(b.key('Enter'), true);
+  await settle();
+  assert.deepEqual([b.records, b.puts, b.ends], [[], [], []]);
+  b.toggle(false);
+  b.type('카카오 아이디 abc123');
+  assert.equal(b.key('Enter'), true);
+  await settle();
+  assert.deepEqual(b.puts, [{ kind: 'put', task: 't1', body: '카카오 아이디 abc123', public: false }]);
+  assert.deepEqual(b.ends, ['closed']);
 });
 
-test('Fable P0-1 (v1.3): in FinishBar only the 저장 button and Enter save explicitly; ✕/outside/Esc and the Flow send take the rule', () => {
-  const fs = req('node:fs') as typeof import('node:fs');
-  const path = req('node:path') as typeof import('node:path');
-  const src = fs.readFileSync(path.join(__dirname, '..', 'today', 'FinishBar.tsx'), 'utf8');
-  const dismiss = src.slice(src.indexOf('function dismiss()'), src.indexOf('function pickFeel('));
-  assert.match(dismiss, /void saveLine\(\); return;/, '✕ / Esc / swipe: an implicit save');
-  assert.doesNotMatch(dismiss, /saveLine\([^)]/);
-  assert.match(src, /!root\.current\.contains\(e\.target as Node\)\) void saveLine\(true\);/, 'a tap outside: implicit');
-  assert.equal((src.match(/saveLine\(false, true\)/g) ?? []).length, 2, 'the 저장 button and Enter only');
-  assert.match(src, /data-v4-finish-save="" disabled=\{!canSaveLine\} onClick=\{\(\) => void saveLine\(false, true\)\}/);
-  assert.match(src, /if \(!piiHold\) void saveLine\(false, true\)/);
-  assert.match(src, /const makePublic = flowLinePublic\(\{ explicit, switchOn: pubOn && pub, piiOpen: !piiKept && hasPii\(text\) \}\);/);
-  assert.match(src, /void sendFlowLine\(notesCall, text, makePublic, false, /);
-  assert.doesNotMatch(src, /sendFlowLine\(notesCall, text, pubOn && pub\)/, 'the old path (public whenever the switch was on) is gone');
+test('D2: lock the public button through partial edits and recheck on click, then publish only by button', async t => {
+  const b = writing(t);
+  b.toggle(true);
+  b.type('쉬었어요 010-1234-5678 qa@example.org');
+  assert.equal(b.save().disabled, true);
+  assert.match(b.html(), /<mark>010-1234-5678<\/mark>.*<mark>qa@example.org<\/mark>/);
+  assert.doesNotMatch(b.html(), /그대로 공개|data-loopa-pii-keep/);
+  b.type('쉬었어요 qa@example.org');
+  assert.equal(b.save().disabled, true);
+  b.save().onClick(); // even a direct invocation of the disabled handler must do nothing
+  b.key('Enter');
+  await settle();
+  assert.deepEqual([b.records, b.puts], [[], []]);
+  b.get('data-loopa-pii-strip').onClick();
+  assert.equal(b.input().value, '쉬었어요');
+  assert.equal(b.save().disabled, false);
+  assert.equal(b.save().children, '공개로 저장');
+  b.save().onClick();
+  await settle();
+  assert.deepEqual(b.puts, [{ kind: 'put', task: 't1', body: '쉬었어요', public: true }]);
+  assert.equal(writing(t).get('data-loopa-public').checked, false);
 });
+
+test('D2: a match exposed by filtering or truncation also locks the public copy', t => {
+  const b = writing(t);
+  b.toggle(true);
+  for (const value of ['qa@exam\u200bple.org', '가'.repeat(69) + '0101234567899', '가'.repeat(81) + ' 카톡: test1']) {
+    b.type(value);
+    assert.equal(b.save().disabled, true);
+    b.save().onClick();
+    assert.deepEqual(b.records, []);
+  }
+  b.type('가'.repeat(85) + ' 카톡: test1');
+  b.get('data-loopa-pii-strip').onClick();
+  assert.equal(b.input().value, '가'.repeat(85), 'removal does not cut the record to 80');
+  assert.equal(b.save().disabled, false);
+});
+
+for (const close of ['✕', 'Escape', 'outside', 'unmount', 'outside + unmount']) {
+  test('V3: ' + close + ' keeps the original line private even with the switch and warning on', async t => {
+    const b = writing(t);
+    const value = '길이 막혔어요 카톡: qa_123';
+    b.type(value); b.toggle(true);
+    assert.equal(b.save().disabled, true);
+    if (close === '✕') b.close();
+    else if (close === 'Escape') b.key('Escape');
+    else if (close === 'outside') b.outside();
+    else { if (close === 'outside + unmount') b.outside(); b.unmount(); }
+    await settle();
+    assert.deepEqual(b.records, [value]);
+    assert.deepEqual(b.puts, [{ kind: 'put', task: 't1', body: value, public: false }]);
+    assert.match(b.notices.at(-1)!.text, /나만 보이게/);
+  });
+}
+
+test('D2: local failure rechecks edited text, allows private retry, and never upgrades a failed close', async t => {
+  const b = writing(t, { reject: true });
+  b.toggle(true); b.type('첫 시도'); b.save().onClick();
+  await settle();
+  assert.equal(b.retry().children, '공개로 저장');
+  b.type('카카오:qa777');
+  assert.equal(b.retry().disabled, true);
+  b.retry().onClick(); b.key('Enter');
+  await settle();
+  assert.deepEqual(b.records, ['첫 시도']);
+  assert.deepEqual(b.puts, []);
+  b.toggle(false); b.retry().onClick();
+  await settle();
+  assert.deepEqual(b.puts, [{ kind: 'put', task: 't1', body: '카카오:qa777', public: false }]);
+
+  const closed = writing(t, { reject: true });
+  closed.toggle(true); closed.type('나만 볼 글'); closed.close();
+  await settle();
+  assert.equal(closed.get('data-loopa-public').checked, false);
+  closed.retry().onClick();
+  await settle();
+  assert.deepEqual(closed.puts.map(p => p.public), [false]);
+});
+
+test('D2: one network retry keeps the same task, body and consent, including a private contact', async t => {
+  for (const publish of [true, false]) {
+    const b = writing(t, { offline: true });
+    const body = publish ? '3주차 12-14쪽' : '전화 02-123-4567';
+    b.toggle(true); b.type(body);
+    if (publish) b.save().onClick(); else b.outside();
+    await settle();
+    assert.equal(b.notices.at(-1)?.action?.label, '다시 보내기');
+    b.notices.at(-1)!.action!.run();
+    await settle();
+    assert.deepEqual(b.puts, Array(2).fill({ kind: 'put', task: 't1', body, public: publish }));
+    assert.equal(b.notices.at(-1)?.action, undefined);
+  }
+});
+
+test('D2: re-publication checks the saved line and its preview, without overriding a hide or blocking withdrawal', async t => {
+  const line = { id: 'n1', task: 't1', flowId: FLOW, body: '막힌 곳 카톡:abc123', hidden: false, public: false };
+  const puts: Put[] = [];
+  const call: import('./notes-client').FlowNotesCall = async r => {
+    if (r.kind === 'put') { puts.push(r); return { ok: true, public: true }; }
+    return { ok: true, notes: [line] };
+  };
+  const { showFlowLine, showFlowLineWhy } = req('./MyFlowLine') as typeof import('./MyFlowLine');
+  assert.equal(await showFlowLine(call, line), false);
+  assert.match(String(await showFlowLineWhy(call, line)), /연락처/);
+  assert.equal(await showFlowLine(call, { ...line, body: '글', makerHidden: true }), false);
+  const view = interactive(() => FlowLineRow({ taskId: 't1', canPublish: true, initial: line })!, call);
+  t.after(view.unmount);
+  await settle();
+  assert.match(view.html(), /<mark>카톡:abc123<\/mark>/);
+  assert.doesNotMatch(view.html(), /그대로 공개|show-anyway/);
+  assert.equal(view.get('data-loopa-my-line-show').disabled, true);
+  view.get('data-loopa-my-line-show').onClick();
+  view.get('data-loopa-my-line-strip').onClick();
+  assert.deepEqual(puts, [], 'removing a match is not consent');
+  assert.equal(view.get('data-loopa-my-line-show').disabled, false);
+  view.get('data-loopa-my-line-show').onClick();
+  await settle();
+  assert.deepEqual(puts, [{ kind: 'put', task: 't1', body: '막힌 곳', public: true }]);
+  const row = (over: Partial<import('./notes-client').MyFlowLine>) => renderToStaticMarkup(
+    <FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" canPublish initial={{ ...line, ...over }} /></FlowNotesContext.Provider>);
+  assert.match(row({ public: true }), /data-loopa-my-line-off/);
+  assert.doesNotMatch(row({ makerHidden: true }), /data-loopa-my-line-show|data-loopa-my-line-strip/);
+});
+
+test('D2: both authenticated API backends reject a contact before writing and allow unchanged private text', async () => {
+  const seen: unknown[] = [];
+  const rpc: typeof fetch = async (_url, init) => {
+    seen.push(JSON.parse(String(init?.body)).op);
+    return Response.json({ ok: true });
+  };
+  const local = { repo: {}, notes: { handle: (_repo: unknown, _owner: string, body: unknown) => {
+    seen.push(body); return { ok: true };
+  } } } as unknown as Parameters<typeof createFlowNotesHandler>[2];
+  const switches = { write: true, public: true };
+  for (const memory of [false, true]) {
+    const token = memory ? 'Bearer tu-local-fixture.00000000-0000-4000-8000-000000000001' : 'Bearer ' + 'a'.repeat(40);
+    const handle = createFlowNotesHandler(memory ? { ...ENV, FLOWME_ALPHA_TU_BACKEND: 'memory' } : ENV, rpc, local, switches);
+    const put = { kind: 'put', task: 't1', public: true, body: '카카오: abc123' };
+    assert.equal((await handle(post(put))).status, 401);
+    const count = seen.length;
+    for (const body of ['010-1234-5678', 'qa@example.org', '카톡 ID: qa123', '카카오: abc123']) {
+      const res = await handle(post({ ...put, body }, token));
+      assert.equal(res.status, 400);
+      assert.deepEqual(await res.json(), { ok: false, reason: 'contact' });
+    }
+    assert.equal((await handle(post({ ...put, anyway: true }, token))).status, 400);
+    assert.equal(seen.length, count);
+    for (const allowed of [{ ...put, public: false }, { ...put, body: '테헤란로 12, 3주차 12-14쪽 @qa123' }]) {
+      assert.equal((await handle(post(allowed, token))).status, 200);
+      const { kind, ...rest } = allowed;
+      assert.deepEqual(seen.at(-1), memory ? allowed : { action: kind, ...rest });
+    }
+    assert.equal((await handle(post({ kind: 'unpublish', id: '00000000-0000-4000-8000-00000000a001' }, token))).status, 200);
+  }
+});
+
 test('v1.3 V6: showFlowLine puts the same body public for that task and reads the list again; no task, no call', async () => {
   const { showFlowLine } = await import('./MyFlowLine');
   const sent: unknown[] = [];
