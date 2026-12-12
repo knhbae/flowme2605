@@ -303,7 +303,8 @@ function prepareSteps(
       // If a counted step leans on an unset milestone (or no date yet), it waits rather than being filled.
       continue;
     }
-    // Undated step (when.unit === 'none')
+    // Repeats and deadline-only steps have their own placement rules, even in a week section.
+    if (s.repeat || s.dueDate || s.dueOffset != null) continue;
     const wk = stepWeekNumber(steps, i, options.sections);
     if (wk !== null) {
       if (baseDate) {
@@ -312,10 +313,7 @@ function prepareSteps(
       }
       continue;
     }
-    // Plain undated step (steps with repeat/dueDate/dueOffset keep their own e2/Q5 rules in v1.4 when unmanaged).
-    if (!s.repeat && !s.dueDate && s.dueOffset == null) {
-      fillable[i] = true;
-    }
+    fillable[i] = true;
   }
   return { ownDate, ownKind, fillable };
 }
@@ -337,6 +335,8 @@ function placeForward(
   let nextMin: string | null = null;
   for (let i = n - 1; i >= 0; i--) {
     minLater[i] = nextMin;
+    // A week inferred from a title is still an undated step, so a fixed day caps it too.
+    if (ownKind[i] === 'week' && nextMin !== null && ownDate[i]! > nextMin) ownDate[i] = nextMin;
     if (ownDate[i] !== null && (nextMin === null || ownDate[i]! < nextMin)) {
       nextMin = ownDate[i];
     }
@@ -354,8 +354,9 @@ function placeForward(
       out[i] = { id: steps[i].id, date: null, kind: 'none' };
       continue;
     }
-    let cand: string = prev === null ? startDate : addDays(prev, 1);
-    if (minLater[i] !== null && cand > minLater[i]!) cand = minLater[i]!;
+    const limit = minLater[i];
+    const cand: string = limit !== null && (prev ?? startDate) >= limit
+      ? limit : prev === null ? startDate : addDays(prev, 1);
     out[i] = { id: steps[i].id, date: cand, kind: 'filled' };
     prev = cand;
   }

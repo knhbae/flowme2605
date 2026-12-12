@@ -446,3 +446,16 @@ test('D1 resume recalculates the complete source, retaining a dated repeat and i
   assert.equal(resumed.rows.repeats[0].start_date, '2027-01-01');
   assert.deepEqual(resumed.rows.repeats[0].ends, { kind: 'count', count: 3 });
 });
+
+test('a week label cannot move a repeat or a deadline-only step, or cross a later fixed date', () => {
+  const steps = [
+    mkStep('a', '첫날'),
+    mkStep('b', '2주차 반복', undefined, { repeat: { rule: { freq: 'daily' }, count: 3, untilOffset: null } }),
+    mkStep('c', '2주차 신청', undefined, { dueOffset: 2 }),
+    mkStep('d', '다음'),
+    mkStep('e', '3주차 점검'),
+    mkStep('f', '고정', { unit: 'fixed', offset: 0, date: '2026-12-17' }),
+  ];
+  assert.deepEqual(placeFollowDates(steps, { date: START }).map(p => p.date),
+    [START, null, null, '2026-12-15', '2026-12-17', '2026-12-17']);
+});
