@@ -98,6 +98,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
           const current=mounted.current && latestMove.current===target.firstOpId;
           // The full-screen phone panel covers the shared snackbar while it is open.
           if(current){setUndo(null);setNoticeWatch(null);setNotice(preview && !screen?'':OVERDUE_SAVE_FAILED);}
+          else if(mounted.current && preview && screen)setNotice(OVERDUE_SAVE_FAILED);
           if(preview || !current)snack({text:OVERDUE_SAVE_FAILED,rejectedMoveId:target.firstOpId});
         });
         if(d4Snack && store.canUndoCommand(target))snack(d4Snack(target));

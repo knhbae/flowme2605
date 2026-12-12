@@ -8,7 +8,7 @@ import test from 'node:test';
 import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { overdueList } from '../../../../lib/flow/task-unit/compute/overdue';
+import { OVERDUE_SAVE_FAILED, overdueList } from '../../../../lib/flow/task-unit/compute/overdue';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import type { FlowPublic } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -84,6 +84,45 @@ test('screen: its own screen with ‹ 오늘 and 밀린 일 N', () => {
   assert.match(html, /data-overdue-back="">‹ 오늘</);
   assert.ok(html.includes('밀린 일 4</h2>'));
   assert.match(html, /role="dialog" aria-modal="true" aria-label="밀린 일"/);
+});
+
+test('phone screen shows a late refusal of A after moving B without closing the panel', async () => {
+  const listeners = new Set<() => void>(), committed: string[] = [];
+  let refused = '';
+  const device: TuStore = {...store, getHeld: () => [], sendState: () => 'sending',
+    subscribeStatus: fn => {listeners.add(fn); return () => listeners.delete(fn);},
+    async commitOps(ops) {committed.push(ops[0].opId);}, async discardHeld() {},
+    canUndoCommand: () => true, isRejected: ids => ids.includes(refused)};
+  // Drive the panel's own move callbacks and watcher, retaining hook state across renders.
+  const hooks = (React as unknown as {__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {H: unknown}})
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const values: unknown[] = [], refs: {current: unknown}[] = [];
+  function render() {
+    const previous = hooks.H;
+    let i = 0, r = 0;
+    hooks.H = {
+      useState(initial: unknown) {
+        const k = i++;
+        if (!(k in values)) values[k] = initial;
+        return [values[k], (v: unknown) => {values[k] = v;}];
+      },
+      useRef: (current: unknown) => refs[r++] ??= {current},
+      useCallback: (fn: unknown) => fn, useEffect: () => {}, useContext: (c: unknown) => c === PreviewContext ? true : null,
+      useSyncExternalStore: (_: unknown, read: () => unknown) => read(),
+    };
+    try {
+      const tree = OverduePanel({store: device, today: TODAY, model, screen: {onClose() {}}});
+      return tree.props.children[0].props as {notice: string; move: (items: typeof model.items, day: string) => Promise<void>};
+    } finally {hooks.H = previous;}
+  }
+  await render().move([model.items[0]], TODAY);
+  await render().move([model.items[1]], TODAY);
+  assert.equal(committed.length, 2);
+  refused = committed[0];
+  listeners.forEach(fn => fn());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(render().notice, OVERDUE_SAVE_FAILED);
+  assert.equal(listeners.size, 1);
 });
 
 test('전체 미루기 시트: 6일 · 오늘부터 / 2주 / 날짜 고르기, 바뀌는 날짜 미리보기, [6일 미루기]', () => {

@@ -51,7 +51,7 @@ export type D4BarNotice = FinishBarTarget & { n: number };
 export type D4NoticeState = { shown: D4ShownNotice | null; bar: D4BarNotice | null };
 type Shown = D4ShownNotice;
 export function rejectedMoveNotice(current: Shown | null, id: string, text: string, n: number): Shown {
-  if (current && (!current.undo || current.undo === 'last' || current.undo.firstOpId !== id))
+  if (current && !current.rejectedMoveId && (!current.undo || current.undo === 'last' || current.undo.firstOpId !== id))
     return {...current, earlierMoveError: text};
   return {n, text, rejectedMoveId: id};
 }

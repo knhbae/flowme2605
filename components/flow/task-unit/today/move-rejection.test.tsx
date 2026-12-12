@@ -36,6 +36,16 @@ test('a rejection is visible without the panel or its original snack, and only r
   assert.deepEqual(rejectedMoveNotice(shown, 'earlier', OVERDUE_SAVE_FAILED, 2).undo, shown.undo);
 });
 
+test('consecutive rejected moves show one error line', () => {
+  const first = rejectedMoveNotice(null, 'a', OVERDUE_SAVE_FAILED, 1);
+  const next = rejectedMoveNotice(first, 'b', OVERDUE_SAVE_FAILED, 2);
+  const html = renderToStaticMarkup(React.createElement(D4Snackbar, {
+    store, view: noop, today: '2026-12-12', initialShown: next,
+  }));
+  assert.equal(html.split(OVERDUE_SAVE_FAILED).length - 1, 1);
+  assert.equal(next.rejectedMoveId, 'b');
+});
+
 test('저장 상태 explains a held side edit and preserves its copyable place', () => {
   const held: TuHeldCommand = { cmdId: 'card', heldAt: 1, reason: 'move-rejected', ops: [
     { kind: 'task.set', group: 'extra', id: 't', opId: 'edit', at: 1, base: 1, value: {own_values: {place: '도서관'}} },
