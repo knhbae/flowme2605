@@ -65,7 +65,8 @@
 /* ---------- 밀린 일 (D4): 모두 선택 · 고른 것 옮기기 ▾, rows with 끝냄 · 날짜 ▾ ---------- */
 .lead { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 4px 8px; }
 .mini { min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--v4-field); font-size: 13px; font-weight: 700; color: var(--v4-ink); }
-.mini[data-primary] { background: var(--v4-acc); color: var(--v4-onacc); }
+.mini[data-primary],
+.mini[data-primary]:is(:hover, :active, :focus-visible) { background: var(--v4-acc); color: var(--v4-onacc); }
 .mini[aria-expanded="true"] { outline: 2px solid var(--v4-acc); outline-offset: -2px; }
 .mini:disabled { opacity: .5; }
 .card { margin: 0 0 8px; padding: 8px 8px 8px; border-radius: 12px; background: var(--v4-field); }

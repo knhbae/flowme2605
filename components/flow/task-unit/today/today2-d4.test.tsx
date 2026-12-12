@@ -185,6 +185,8 @@ test('밀린 일 화면 줄: 한 번짜리 일 앞에 [오늘로][날짜 빼기]
   assert.ok(html.includes('data-overdue-today="laundry"'));
   assert.match(html, /<button[^>]*data-primary=""[^>]*data-overdue-today="report"/);
   const colors = readFileSync(join(__dirname, 'TodayD4.module.css'), 'utf8');
+  assert.match(colors, /\.mini\[data-primary\]:is\(:hover, :active, :focus-visible\)\s*\{[^}]*background:\s*var\(--v4-acc\)[^}]*color:\s*var\(--v4-onacc\)/,
+    '탭 후 다음 줄에 hover가 남아도 오늘로 버튼의 배경과 글자색을 함께 유지한다');
   assert.doesNotMatch(colors, /\.cardActions\s+\.mini\s*\{[^}]*background:\s*var\(--v4-sheet\)/,
     'the card background must not override the accent behind 오늘로 while its text uses onacc');
   assert.ok(html.indexOf('data-overdue-today="report"') < html.indexOf('>끝냄<', html.indexOf('data-overdue-today="report"')), 'the two buttons come first');
