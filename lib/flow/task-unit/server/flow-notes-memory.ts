@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FLOW_NOTE_CLEARED, PUBLIC_NOTES_DAY_CAP, flowStepOf, foldsAtOnce, hasPii, type ReportReason } from '../flow/loopa';
+import { FLOW_NOTE_CLEARED, PUBLIC_NOTES_DAY_CAP, PUBLIC_NOTES_PAGE_SIZE, flowStepOf, foldsAtOnce, hasPii, type ReportReason } from '../flow/loopa';
 import { exportState } from './flow-state';
 import type { TuMemoryBackend } from './memory-backend';
 import type { FlowNotesRequest } from './flow-notes-wire';
@@ -9,7 +9,7 @@ import type { FlowNotesRequest } from './flow-notes-wire';
  * tu_flow_note_v1 · tu_flow_notes_public_v1 · tu_flow_report_v1 · tu_op_act_v1 to see the screens work on 127.0.0.1.
  * The real rules (and their 151 scenarios) live in the database; this copies what the screens can see, not every limit.
  */
-type Note = { id: string; owner: string; task: string; flowId: string; stepId: string; body: string; public: boolean;
+type Note = { id: string; owner: string; task: string; flowId: string; versionId?: string; stepId: string; body: string; public: boolean;
   hidden: boolean; kept: boolean; at: number; /** 첫 판 6 */ makerHidden: boolean; /** 첫 판 5: when it last turned public */ publicAt: number | null };
 type Report = { id: string; flowId: string; noteId: string | null; reason: ReportReason | 'auto'; body: string | null; open: boolean; hits: number; at: number };
 type Follow = { owner: string; flowId: string; counted: boolean; finished: boolean };
@@ -41,12 +41,11 @@ export class FlowNotesMemory {
     const t = this.task(repo, n.owner, n.task);
     if (!t || t.status !== 'done') return false;
     const o = this.origin(repo, n.owner, n.task);
-    const pub = repo.publishedFlow(n.flowId) as { steps?: { id: string }[] } | null;
-    return !!o && o.flowId === n.flowId && !!pub?.steps?.some(st => st.id === n.stepId);
+    return !!o && o.flowId === n.flowId && o.stepId === n.stepId && !!repo.publishedFlow(n.flowId)?.steps.some(st => st.id === n.stepId);
   }
 
   handle(repo: TuMemoryBackend, owner: string | null, r: FlowNotesRequest): Record<string, unknown> {
-    if (r.kind === 'public') return this.read(repo, r.flowId);
+    if (r.kind === 'public') return this.readPage(repo, r.flowId);
     if (r.kind === 'report') return this.report(repo, r.flowId, r.noteId, r.reason, r.body);
     if (r.kind === 'calendar') {
       if (!repo.publishedFlow(r.flowId)) return { ok: false, reason: 'not-found' };
@@ -69,9 +68,11 @@ export class FlowNotesMemory {
           const start = seoulDayStart(this.now());
           if (this.notes.filter(x => x.owner === owner && x !== n && x.publicAt !== null && x.publicAt >= start).length >= PUBLIC_NOTES_DAY_CAP) { pub = false; capped = true; }
         }
-        if (!n) { n = { id: randomUUID(), owner, task: r.task, flowId: o.flowId, stepId: o.stepId, body: r.body, public: pub, hidden: false, kept: false, at: this.now(),
+        // As tu_flow_note_source_v1: edits and late reviews also belong to the imported copy.
+        const source = { flowId: o.flowId, versionId: o.versionId, stepId: o.stepId };
+        if (!n) { n = { id: randomUUID(), owner, task: r.task, ...source, body: r.body, public: pub, hidden: false, kept: false, at: this.now(),
           makerHidden: false, publicAt: pub ? this.now() : null }; this.notes.push(n); }
-        else { if (n.body !== r.body) n.kept = false; if (pub && !n.public) n.publicAt = this.now(); Object.assign(n, { flowId: o.flowId, stepId: o.stepId, body: r.body, public: pub }); }
+        else { if (n.body !== r.body) n.kept = false; if (pub && !n.public) n.publicAt = this.now(); Object.assign(n, { ...source, body: r.body, public: pub }); }
         const warned = pub && hasPii(r.body);
         if (warned && !this.reports.some(x => x.noteId === n!.id && x.reason === 'auto' && x.open))
           this.reports.push({ id: randomUUID(), flowId: n.flowId, noteId: n.id, reason: 'auto', body: null, open: true, hits: 1, at: this.now() });
@@ -173,30 +174,42 @@ export class FlowNotesMemory {
     return this.follows.filter(f => f.flowId === flowId && f.counted && f.owner !== author && !this.operators.has(f.owner) && this.started(repo, f.owner, flowId));
   }
 
-  private read(repo: TuMemoryBackend, flowId: string): Record<string, unknown> {
-    const pub = repo.publishedFlow(flowId) as { steps?: { id: string }[] } | null;
-    if (!pub?.steps) return { ok: false, reason: 'not-found' };
+  /** The first page covers all steps. The draft continuation is per step, not yet wired into the route. */
+  readPage(repo: TuMemoryBackend, flowId: string, page?: { stepId: string; afterNote: string }): Record<string, unknown> {
+    const pub = repo.publishedFlow(flowId);
+    if (!pub?.steps || 'ask' in pub) return { ok: false, reason: 'not-found' };
     const people = this.people(repo, flowId), count = people.length, fin = people.filter(f => f.finished).length;
     const peopleOut = { any: count > 0, count: count >= 6 ? count : null, finished: count >= 6 && fin >= 3 ? fin : null };
     // 첫 판 5: 후기 show only on an invited maker's Flow.
-    if (!this.publicMakers.has(repo.flowAuthor(flowId) ?? '')) return { ok: true, flowId, notes: 0, steps: [], people: peopleOut };
+    if (!this.publicMakers.has(repo.flowAuthor(flowId) ?? '')) {
+      return page ? { ok: false, reason: 'not-found' } : { ok: true, flowId, notes: 0, steps: [], people: peopleOut };
+    }
     // Per writer and step, the newest line only; a hidden newest line hides the older ones too.
     const newest = new Map<string, Note>();
-    for (const n of this.notes.filter(x => x.flowId === flowId && x.public && this.live(repo, x)).sort((a, b) => b.at - a.at)) {
+    const live = this.notes.filter(n => n.flowId === flowId && (!page || n.stepId === page.stepId) && n.public && this.live(repo, n));
+    for (const n of live.sort((a, b) => b.at - a.at || b.id.localeCompare(a.id))) {
       const k = n.owner + '\u0000' + n.stepId;
       if (!newest.has(k)) newest.set(k, n);
     }
-    const folds = (n: Note) => this.folds(n);
-    const shown = [...newest.values()].filter(n => !n.hidden && !n.makerHidden);
-    // 첫 판 6: the maker's count leaves out what the operator hid and what a report folded.
-    const byMaker = [...newest.values()].filter(n => !n.hidden && n.makerHidden && !folds(n));
+    // Unversioned snapshots used the legacy folded reply. Versioned pages exclude reports before counting or paging.
+    const eligible = [...newest.values()].filter(n => !n.hidden && (pub.versionId || n.makerHidden ? !this.folds(n) : true));
     const steps = pub.steps.flatMap(st => {
-      const list = shown.filter(n => n.stepId === st.id).sort((a, b) => b.at - a.at);
-      const makerHidden = byMaker.filter(n => n.stepId === st.id).length;
-      if (!list.length && !makerHidden) return [];
-      return [{ id: st.id, total: list.length, notes: list.slice(0, 20).map(n => (folds(n) ? { id: n.id, month: month(n.at), folded: true } : { id: n.id, month: month(n.at), body: n.body })),
-        ...(makerHidden ? { makerHidden } : {}) }];
+      const all = eligible.filter(n => n.stepId === st.id);
+      if (!all.length) return [];
+      const list = all.filter(n => !n.makerHidden);
+      const makerHidden = all.length - list.length;
+      const start = page ? list.findIndex(n => n.id === page.afterNote) + 1 : 0;
+      if (page && !start) return []; // stale, hidden or from another step
+      const end = start + PUBLIC_NOTES_PAGE_SIZE;
+      const notes = list.slice(start, end).map(n => {
+        const item = { id: n.id, month: month(n.at) };
+        if (!pub.versionId) return this.folds(n) ? { ...item, folded: true } : { ...item, body: n.body };
+        return { ...item, body: n.body, earlierVersion: !!n.versionId && n.versionId !== pub.versionId };
+      });
+      return [{ id: st.id, total: list.length, notes, ...(makerHidden ? { makerHidden } : {}),
+        ...(end < list.length ? { nextAfter: list[end - 1].id } : {}) }];
     });
+    if (page && !steps.length) return { ok: false, reason: 'not-found' };
     return { ok: true, flowId, notes: steps.reduce((a, s) => a + s.total, 0), steps, people: peopleOut };
   }
 

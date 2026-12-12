@@ -167,8 +167,8 @@ export const PII_WARNING = '연락처·주소처럼 보이는 글이 있어요. 
 
 // ───────── (c) 끝낼 때 바: Flow 단계 찾기 ─────────
 
-export type FlowStepOrigin = { flowId: string; stepId: string; flowTitle: string; stepIndex: number; stepCount: number; stepTitle: string };
-type ImportLike = { folderId: string; undone: boolean; flow: { flowId: string; title: string; steps: readonly { id: string; title: string }[] }; items: readonly { id: string; stepId: string; parentId?: string | null }[] };
+export type FlowStepOrigin = { flowId: string; versionId?: string; stepId: string; flowTitle: string; stepIndex: number; stepCount: number; stepTitle: string };
+type ImportLike = { folderId: string; undone: boolean; flow: { flowId: string; versionId?: string; title: string; steps: readonly { id: string; title: string }[] }; items: readonly { id: string; stepId: string; parentId?: string | null }[] };
 /** The Flow step a top-level task came from (a received folder's import that is not undone), or null for my own task. */
 export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { id: string; folder_id?: string | null; parent_id?: string | null } | undefined): FlowStepOrigin | null {
   if (!imports || !task || task.parent_id || !task.folder_id) return null;
@@ -178,7 +178,8 @@ export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { i
     if (!item) continue;
     const index = run.flow.steps.findIndex(s => s.id === item.stepId);
     if (index < 0) continue;
-    return { flowId: run.flow.flowId, stepId: item.stepId, flowTitle: run.flow.title, stepIndex: index + 1, stepCount: run.flow.steps.length, stepTitle: run.flow.steps[index].title };
+    return { flowId: run.flow.flowId, ...(run.flow.versionId ? { versionId: run.flow.versionId } : {}),
+      stepId: item.stepId, flowTitle: run.flow.title, stepIndex: index + 1, stepCount: run.flow.steps.length, stepTitle: run.flow.steps[index].title };
   }
   return null;
 }
@@ -219,8 +220,14 @@ export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepInde
 
 // ───────── (d) 받는 페이지 ─────────
 
-export type PublicNote = { id: string; month: string; body?: string; folded?: true; /** folded in this browser by its own report */ mine?: true };
-export type PublicNotes = { notes: number; steps: { id: string; total: number; notes: PublicNote[]; /** 첫 판 6: hidden by the maker */ makerHidden?: number }[]; people: { any: boolean; count: number | null; finished: number | null } };
+/** F0.6.2: only true warrants '앞 판 기록'. Pre-delta replies have no flag. */
+export type PublicNote = { id: string; month: string; body?: string; earlierVersion?: boolean; folded?: true; /** folded in this browser by its own report */ mine?: true };
+export const PUBLIC_NOTES_PAGE_SIZE = 20;
+export type PublicNotes = { notes: number; steps: {
+  id: string; total: number; notes: PublicNote[]; makerHidden?: number;
+  /** Last visible note id, only when this step has another page. */
+  nextAfter?: string;
+}[]; people: { any: boolean; count: number | null; finished: number | null } };
 /** The reply of flowme_tu_flow_notes_public_v1 read strictly; anything else is null (the page then shows nothing new). */
 export function readPublicNotes(raw: unknown): PublicNotes | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -238,11 +245,15 @@ export function readPublicNotes(raw: unknown): PublicNotes | null {
       const x = n as Record<string, unknown>;
       if (typeof x.id !== 'string' || typeof x.month !== 'string' || !/^\d{4}-\d{2}$/.test(x.month)) continue;
       if (x.folded === true) notes.push({ id: x.id, month: x.month, folded: true });
-      else if (typeof x.body === 'string' && x.body.trim()) notes.push({ id: x.id, month: x.month, body: x.body.slice(0, FLOW_NOTE_MAX) });
+      else if (typeof x.body === 'string' && x.body.trim()) notes.push({ id: x.id, month: x.month, body: x.body.slice(0, FLOW_NOTE_MAX),
+        ...(typeof x.earlierVersion === 'boolean' ? { earlierVersion: x.earlierVersion } : {}) });
     }
     const makerHidden = typeof st.makerHidden === 'number' && Number.isSafeInteger(st.makerHidden) && st.makerHidden > 0 ? st.makerHidden : 0;
-    if (notes.length || makerHidden) steps.push({ id: st.id, total: typeof st.total === 'number' && st.total >= notes.length ? st.total : notes.length, notes,
-      ...(makerHidden ? { makerHidden } : {}) });
+    const total = typeof st.total === 'number' && Number.isSafeInteger(st.total) && st.total >= notes.length ? st.total : notes.length;
+    const last = notes.at(-1);
+    const more = notes.length === PUBLIC_NOTES_PAGE_SIZE && total > notes.length && last?.body && st.nextAfter === last.id;
+    if (notes.length || makerHidden) steps.push({ id: st.id, total, notes,
+      ...(makerHidden ? { makerHidden } : {}), ...(more ? { nextAfter: last.id } : {}) });
   }
   const int = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
   const count = int(p.count), finished = int(p.finished);
