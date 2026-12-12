@@ -143,6 +143,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     organizeHeldNotes(s);
     // 저장 믿음 (12/1, Codex r2): a refusal held before this rule leaves the undo history too.
     for(const h of s.held.values())if(!h.previousEpoch)forgetRejectedUndo(s,h);
+    // Older builds persisted the optimistic date alongside a refused move, even while offline.
+    if([...s.held.values()].some(h=>!h.previousEpoch && (h.reason==='move-rejected' || h.ops.some(o=>o.kind==='task.move'))))
+      reapplyPending(s,now());
     // fix4 (Codex fix3 closure P0, upgrade.json): history kept by a build before fix3 (next14d, fix2) has no sources, so
     // keepOthers cannot take out the op that would undo what the server kept for another device. It is not undoable: it
     // leaves the history here. Commands already queued go as they are.

@@ -3,6 +3,7 @@ import { organizeHeldNotes } from './held-notes';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
+import type { TuJson, TuJsonObject, TuTask } from '../model/types';
 import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
 import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../model/record-extra';
@@ -63,10 +64,56 @@ export const taskSideFailed = (results: readonly TuOpResult[]) =>
 export function dropUnsentSides(s: Snapshot, cmdId: string, now: number): TuOp[] {
   const dropped: TuOp[] = [];
   for (const [key, side] of s.outbox) if (side.after === cmdId && !side.batchId) {
+    dropped.push(...side.ops);
     if (side.absorbed?.length) holdRejected(s, side, 'move-rejected', now);
-    else { dropped.push(...side.ops); s.outbox.delete(key); }
+    else s.outbox.delete(key);
   }
   return dropped;
+}
+
+const ownFields = (v: TuJson): TuJsonObject => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+/** An extra edit carries a whole object. Replay only the fields the next edit changed relative to
+ * the refused snapshot. This also restores a removed link, and preserves a newly typed duration. */
+function withoutInherited(own: TuJson, refused: TuJson, confirmed: TuJson): TuJson {
+  const before = ownFields(refused), after = ownFields(own), next = {...ownFields(confirmed)};
+  let changed = false;
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) continue;
+    changed = true;
+    if (Object.hasOwn(after,key)) next[key] = after[key];
+    else delete next[key];
+  }
+  return !changed ? confirmed : Object.keys(next).length ? next : null;
+}
+
+/** Never rewrite assigned requests. Their receipts refer to the exact payload already sent. */
+export function rebaseMoveExtras(s: Snapshot, key: number, dropped: readonly TuOp[], incoming: readonly TuTask[] = []) {
+  const refused = new Map(dropped.flatMap(op => op.kind === 'task.set' && op.group === 'extra'
+    ? [[op.id, op.value.own_values] as const] : []));
+  if (!refused.size) return;
+  const confirmed = new Map<string, TuJson>();
+  for (const id of refused.keys()) {
+    const r = s.rows.get(rowKey('task', id));
+    const row = incoming.find(t => t.id === id) ?? (r?.local ? r.local.server : r?.value) as TuTask | null;
+    confirmed.set(id, row?.own_values ?? null);
+  }
+  const later = new Set<string>();
+  function rebase(op: TuOp): TuOp {
+    if (op.kind !== 'task.set' || op.group !== 'extra' || !refused.has(op.id)) return op;
+    const own_values = withoutInherited(op.value.own_values, refused.get(op.id)!, confirmed.get(op.id)!);
+    return {...op, value: {own_values}};
+  }
+  for (const [k,q] of s.outbox) {
+    if (k <= key || q.batchId || q.originalRetry || !q.ops.some(o => o.kind === 'task.set' && o.group === 'extra' && refused.has(o.id))) continue;
+    for (const op of q.ops) later.add(op.opId);
+    for (const id of q.absorbed ?? []) later.add(id);
+    s.outbox.set(k, {...q, ops: q.ops.map(rebase)});
+  }
+  // An undo of a later edit also contains a full snapshot from before the reply arrived.
+  s.meta.undo = s.meta.undo.map(entry => {
+    const backs = new Set(Object.entries(entry.sources ?? {}).flatMap(([id,back]) => later.has(id) ? [back] : []));
+    return backs.size ? {...entry, ops: entry.ops.map(op => backs.has(op.opId) ? rebase(op) : op)} : entry;
+  });
 }
 
 /**
@@ -427,6 +474,7 @@ export function nextBatch(
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
   const waitingCreates = new Set<string>();
+  const movingExtras = new Set<string>();
   let settled = false;
   const waitingCells = new Set<string>();
   const undone = undoneCells(s);
@@ -435,6 +483,8 @@ export function nextBatch(
     // As the queue reads now: settling an earlier command may have changed or removed this one (fix2 keepOthers).
     const waiting = s.outbox.get(listed.key);
     if (!waiting) continue;
+    // A move can carry an unlink in the lead itself. Wait for its receipt before sending a later snapshot.
+    if (movingExtras.size && waiting.ops.some(op => op.kind === 'task.set' && op.group === 'extra' && movingExtras.has(op.id))) break;
     // The block side waits for its task side's answer; nothing queued after it goes ahead of it.
     if (waiting.after && [...s.outbox.values()].some(other => other.cmdId === waiting.after)) break;
     // Its task side was held (refused, never applied): the block side goes nowhere either.
@@ -494,6 +544,9 @@ export function nextBatch(
     size = nextSize;
     count += current.ops.length;
     s.outbox.set(current.key,{...current,batchId});
+    if (current.ops.some(o => o.kind === 'task.move')) {
+      for (const op of current.ops) if (op.kind === 'task.set' && op.group === 'extra') movingExtras.add(op.id);
+    }
     createdRepeatIds(current.ops, batchCreatedRepeats);
     commands.push(command);
   }

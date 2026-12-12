@@ -5,7 +5,7 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { retryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, dropUnsentSides, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, dropUnsentSides, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, rebaseMoveExtras, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import { preloadLinkRule, snapGuardNow } from './link-rule';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
@@ -43,9 +43,10 @@ function serverRepeat(s:Snapshot,id:string):TuRepeat|undefined{
 }
 // A move can be undone while its reply is in flight. When it was refused, neither its unsent block
 // changes nor the queued inverses of those specific ops may run. Later independent edits keep their keys.
-function refusedMove(s:Snapshot,q:Queued,now:number){
-  const side=dropUnsentSides(s,q.cmdId,now);
-  keepOthers(s,[...q.ops,...side]);
+function refusedMove(s:Snapshot,q:Queued,now:number,rows?:TuRows){
+  const dropped=[...q.ops,...dropUnsentSides(s,q.cmdId,now)];
+  keepOthers(s,dropped);
+  rebaseMoveExtras(s,q.key,dropped,rows?.tasks);
 }
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows,trashed=trashedHere(s,batch)) {
   const folders=rows?.folders;
@@ -58,8 +59,12 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     const answers=commandResults.get(q.cmdId)??[];
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
-    if(!q.originalRetry && q.ops.some(op=>op.kind==='task.move') && answers.every(r=>r.result==='rejected'))refusedMove(s,q,now);
-    else if(taskSideFailed(answers))dropUnsentSides(s,q.cmdId,now);
+    // A full refusal can still be repaired under a new folder. Settle it after recovery below.
+    if(taskSideFailed(answers) && !answers.every(r=>r.result==='rejected')){
+      const side=dropUnsentSides(s,q.cmdId,now);
+      keepOthers(s,side);
+      rebaseMoveExtras(s,q.key,side,rows?.tasks);
+    }
     // fix1 P0-2 / fix3: a server that cannot read a block op's base refused it unchanged; it is settled quietly there (no hold).
     if(settleBlockAnswer(s,q,answers,now))continue;
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
@@ -121,7 +126,12 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
   if(s.meta.unconfirmedBatches?.length)s.meta.unconfirmedBatches=s.meta.unconfirmedBatches.filter(b=>b.batchId!==batch.batchId);
   if(folders)recoverFolderCommands(s,folders,now);
   // Coalescing a title before repairing its task's placement could move its create past another queued edit.
-  for(const {q,draft} of rejected)if(s.held.get(q.cmdId)===draft){
+  for(const {q,draft} of rejected)if(s.held.has(q.cmdId)){
+    if(commandResults.get(q.cmdId)?.every(r=>r.result==='rejected')){
+      if(q.ops.some(op=>op.kind==='task.move'))refusedMove(s,q,now,rows);
+      else dropUnsentSides(s,q.cmdId,now);
+    }
+    if(s.held.get(q.cmdId)!==draft)continue;
     s.held.delete(q.cmdId);holdRejected(s,q,draft.reason,now,false);
     const h=s.held.get(q.cmdId);
     if(draft.series && h)s.held.set(q.cmdId,{...h,series:true});

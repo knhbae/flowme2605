@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCommand } from '../actions/commands';
 import { overdueMoveOps, watchOverdueRejection } from '../compute/overdue';
-import { newOpId, newTaskId, newTimeBlockId } from '../model/ids';
+import { newFolderId, newOpId, newTaskId, newTimeBlockId } from '../model/ids';
+import type { TuOp } from '../model/ops';
 import type { TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
@@ -44,6 +45,118 @@ async function setup(intercept?: (req: TuRequest, fallback: () => unknown) => un
 
 const atYesterday = { do_unit: 'day' as const, do_date: yesterday, do_time: null, folder_id: null, parent_id: null, sort_key: 'M' };
 const toToday = { do_unit: 'day' as const, do_date: today, do_time: null };
+
+function rejected(req: Extract<TuRequest, {kind: 'apply'}>, reason = 'today') {
+  return { ok: true, value: {
+    epoch: 1, seq: req.batch.cursor, pullNeeded: false, conflicts: [],
+    changed: {tasks: [], folders: [], dayRecords: []},
+    results: req.batch.commands.flatMap(c => c.ops.map(op => ({opId: op.opId, result: 'rejected', reason}))),
+  }};
+}
+
+const extra = (id: string, own_values: Record<string,string>): TuOp =>
+  ({kind: 'task.set', id, opId: newOpId(), at: now, base: 0, group: 'extra', value: {own_values}});
+
+for (const mode of ['invalid', 'rejected', 'accepted', 'edited'] as const)
+test(mode + ': a later place edit and its undo must not save a refused slot duration', async () => {
+  const id = newTaskId(), block = newTimeBlockId();
+  const sent: TuOp[] = [];
+  const {store, backend} = await setup((req, fallback) => {
+    if (req.kind === 'apply') {
+      const ops = req.batch.commands.flatMap(c => c.ops);
+      sent.push(...ops);
+      if (mode !== 'accepted' && ops.some(op => op.kind === 'task.move'))
+        return mode === 'invalid' ? {ok: false, reason: 'invalid'} : rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '시간 옮기기'});
+    await store.commitOps([extra(id, {duration: '10분', place: '집'})]);
+    await store.commitOps([{kind: 'block.put', opId: newOpId(), at: now, id: block,
+      target: 'task', targetId: id, day: yesterday, start: 720, minutes: 35}]);
+    await store.flush();
+    sent.length = 0;
+    const move = overdueMoveOps(store.getTask(id)!, toToday, today, store.getTimeBlocks!());
+    await store.commitOps([...move, extra(id, {duration: '35분', place: '집'})]);
+    const watch = watchOverdueRejection(store, move.map(o => o.opId), [id, block]);
+    const edit = extra(id, {duration: mode === 'edited' ? '50분' : '35분', place: '도서관'});
+    await store.commitOps([edit]);
+    await store.flush();
+    assert.equal(await watch, mode === 'accepted' ? 'settled' : 'rejected');
+    await store.flush();
+    const previous = mode === 'accepted' ? '35분' : '10분';
+    const expected = {duration: mode === 'edited' ? '50분' : previous, place: '도서관'};
+    const wire = sent.find(op => op.opId === edit.opId);
+    assert(wire?.kind === 'task.set' && wire.group === 'extra');
+    assert.deepEqual(wire.value.own_values, expected);
+    const saved = () => backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)!;
+    assert.deepEqual(saved().own_values, expected);
+    await store.undo({firstOpId: edit.opId});
+    await store.flush();
+    assert.deepEqual(saved().own_values, {duration: previous, place: '집'});
+  } finally { store.close(); }
+});
+
+for (const twice of [false, true]) test('folder repair keeps the move, dependent and undo together, retry refused=' + twice, async () => {
+  const id = newTaskId(), block = newTimeBlockId(), folder = newFolderId();
+  const sent: TuOp[][] = [];
+  const {store} = await setup((req, fallback) => {
+    if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move' || o.kind === 'block.delete'))) {
+      sent.push(req.batch.commands.flatMap(c => c.ops));
+      if (sent.length === 1) return rejected(req, 'folder-name');
+      if (twice && sent.length === 2) return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '폴더와 함께 이동'});
+    await store.commitOps([{kind: 'block.put', opId: newOpId(), at: now, id: block,
+      target: 'task', targetId: id, day: yesterday, start: 720, minutes: 35}]);
+    await store.flush();
+    const move = overdueMoveOps(store.getTask(id)!, toToday, today, store.getTimeBlocks!());
+    const firstOpId = move[0].opId;
+    await store.commitOps([...move, {kind: 'folder.put', id: folder, opId: newOpId(), at: now, row: {title: '중복', sort_key: 'K'}}]);
+    if (twice) await store.undo({firstOpId});
+    await store.flush();
+    assert.deepEqual(sent.map(ops => ops.map(o => o.kind)), [
+      ['task.move', 'folder.put'], ['task.move'], ...(twice ? [] : [['block.delete']]),
+    ]);
+    assert.notEqual(sent[1][0].opId, firstOpId);
+    if (!twice) {
+      assert.equal(store.getTask(id)?.do_date, today);
+      assert(store.canUndoCommand({firstOpId}));
+      await store.undo({firstOpId});
+      await store.flush();
+      const back = sent.at(-1)!.find(op => op.kind === 'task.move');
+      assert.equal(back?.undoOf, sent[1][0].opId);
+    }
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    assert.equal(store.getTimeBlocks!().find(b => b.id === block)?.deleted_at, null);
+    assert.equal(store.getHeld().length, twice ? 1 : 0);
+  } finally { store.close(); }
+});
+
+for (const mode of ['invalid', 'rejected'] as const)
+test(mode + ': outside OverduePanel, keep the draft and show the confirmed date with unrelated edits', async () => {
+  const id = newTaskId();
+  const {store} = await setup((req, fallback) => {
+    if (req.kind !== 'apply' || !req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) return fallback();
+    return mode === 'invalid' ? {ok: false, reason: 'invalid'} : rejected(req);
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '날짜 변경'});
+    await store.flush();
+    const ops = overdueMoveOps(store.getTask(id)!, toToday, today);
+    await store.commitOps([...ops, {kind: 'task.set', id, opId: newOpId(), at: now, base: 0, group: 'memo', value: {memo: '초안'}}]);
+    await store.flush();
+    assert.equal(store.getHeld().length, 1);
+    assert.equal(store.getHeld()[0].ops.length, 2);
+    assert.equal(store.getTask(id)?.memo, '초안');
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    assert.equal(store.canUndoCommand({firstOpId: ops[0].opId}), false);
+  } finally { store.close(); }
+});
 
 test('a refusal with changed rows restores the server date even when row listeners fire before status listeners', async () => {
   const id = newTaskId(), other = newTaskId();
@@ -174,6 +287,33 @@ test('rejecting a linked move also rolls back the link removal generated by the 
     assert.equal(store.getHeld().length, 0);
     assert.equal(store.getTask(id)?.do_date, yesterday);
     assert.deepEqual(store.getTask(id)?.own_values, own_values);
+  } finally { store.close(); }
+});
+
+test('a later place edit keeps the original date link when the move would have removed it', async () => {
+  const id = newTaskId(), baseId = newTaskId();
+  const {store, backend} = await setup((req, fallback) => {
+    if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) return rejected(req);
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '짐 싸기'});
+    await store.putTask(baseId, {...atYesterday, title: '기준'});
+    const base = {id: baseId, gap: {months: 0, days: 0}};
+    await store.commitOps([{kind: 'task.set', group: 'extra', id, opId: newOpId(), at: now, base: 0,
+      value: {own_values: {base, place: '집'}}}]);
+    await store.flush();
+    const move = overdueMoveOps(store.getTask(id)!, toToday, today);
+    await store.commitOps(move);
+    const watch = watchOverdueRejection(store, [move[0].opId], [id]);
+    assert.deepEqual(store.getTask(id)?.own_values, {place: '집'});
+    await store.commitOps([extra(id, {place: '도서관'})]);
+    await store.flush();
+    assert.equal(await watch, 'rejected');
+    await store.flush();
+    const saved = backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)!;
+    assert.deepEqual(saved.own_values, {base, place: '도서관'});
+    assert.deepEqual(store.getTask(id)?.own_values, saved.own_values);
   } finally { store.close(); }
 });
 

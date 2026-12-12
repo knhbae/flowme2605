@@ -66,9 +66,11 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
   }
   if(claims.size)s.meta.folderRedirects=redirects;
   const retryTasks=new Set<string>(),ids=new Map<string,string>(),removedFolders=new Set<string>();
+  const commands=new Map<string,string>();
   function queue(h:Held,ops:TuOp[],unfiled:string|undefined){
     const replacements=ops.map(op=>{const opId=newOpId();ids.set(op.opId,opId);return {...op,opId};});
     const next:Queued={key:h.key,cmdId:newCmdId(),createdAt:now,ops:replacements,...(unfiled?{unfiled}:{} )};
+    commands.set(h.cmdId,next.cmdId);
     s.outbox.set(next.key,next);
   }
   for(const h of eligible){
@@ -104,8 +106,12 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
       queue(h,ops,unfiled);
     }
   }
+  // Keep the original firstOpId as the UI's undo target. Receipt references follow the replacement ops.
+  const remapSources=(sources:Record<string,string>)=>Object.fromEntries(
+    Object.entries(sources).map(([id,back])=>[ids.get(id)??id,back]));
   const correctInverse=(entry:Inverse):Inverse=>({...entry,ops:entry.ops
     .filter(o=>!(o.kind==='folder.delete' && removedFolders.has(o.id))).map(o=>redoRef(redirectedTaskFolder(o,redirects),ids)),
+    ...(entry.sources?{sources:remapSources(entry.sources)}:{}),
     ...(entry.move?{move:{...entry.move,id:ids.get(entry.move.id)??entry.move.id}}:{}),
     ...(entry.moves?{moves:entry.moves.map(m=>({...m,id:ids.get(m.id)??m.id}))}:{}),
     ...(entry.progress?{progress:entry.progress.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
@@ -113,12 +119,17 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
     ...(entry.s3?{s3:entry.s3.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
     ...(entry.ongoing?{ongoing:entry.ongoing.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{})});
   if(removedFolders.size || ids.size){
+    if(s.meta.ruleOps)s.meta.ruleOps=s.meta.ruleOps.map(id=>ids.get(id)??id);
+    if(s.meta.snapWatch)s.meta.snapWatch=s.meta.snapWatch.map(w=>({...w,opId:ids.get(w.opId)??w.opId}));
     s.meta.undo=s.meta.undo.map(e=>e.ops.some(isSeriesOp)?e:correctInverse(e)).filter(e=>e.ops.length);
     for(const [k,q] of s.outbox)if(!q.batchId && !q.ops.some(isSeriesOp)){
       const placed=redirectedOps(q.ops.filter(o=>!(o.kind==='folder.delete' && removedFolders.has(o.id))),redirects);
       const ops=placed.ops.map(o=>redoRef(o,ids));
       if(!ops.length)s.outbox.delete(k);
-      else s.outbox.set(k,{...q,ops,unfiled:placed.unfiled??q.unfiled,...(q.undoContext?{undoContext:correctInverse(q.undoContext)}:{})});
+      else s.outbox.set(k,{...q,ops,unfiled:placed.unfiled??q.unfiled,
+        ...(q.after?{after:commands.get(q.after)??q.after}:{}),
+        ...(q.takesBack?{takesBack:remapSources(q.takesBack)}:{}),
+        ...(q.undoContext?{undoContext:correctInverse(q.undoContext)}:{})});
     }
   }
 }

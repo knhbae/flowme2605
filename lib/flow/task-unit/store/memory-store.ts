@@ -117,10 +117,17 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   }
   // r4 rule 2 (Codex r3 P1-09): a held command on a series (Held.series, read when it was refused) is not shown here (its
   // rounds would show next to the ones the server kept); it waits in 저장 못 한 변경, whole.
-  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !q.series && !q.ops.some(isSeriesOp) && !q.ops.some(carriesAlarm)).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+  // Keep refused moves copyable in 저장 상태 without laying their dates or dependent fields over the server rows.
+  // Other edits in the same card (for example a memo) are still local drafts.
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !q.series && q.reason!=='move-rejected' && !q.ops.some(isSeriesOp) && !q.ops.some(carriesAlarm)).map(q=>{
+    const moved = new Set(q.ops.flatMap(op=>op.kind==='task.move'?[op.id]:[]));
+    return {...q,ops:activeHeldOps(q).filter(op=>
+      op.kind!=='task.move' && !(moved.size && (s.meta.ruleOps?.includes(op.opId) || op.kind.startsWith('block.') ||
+        op.kind==='task.set' && op.group==='extra' && moved.has(op.id))) &&
       !op.kind.startsWith('note.') &&
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
-      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
+      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))};
+  });
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }
