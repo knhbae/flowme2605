@@ -40,7 +40,8 @@ export function fixedHeadRefusal(heads:readonly FlowHead[],versions:readonly Ver
     // 첫 판 2 (runbooks/mvp-first-db-delta/link-update): a link.update may move a live link to a new unlisted 판 of the same
     // Flow whose steps have the same ids in the same order.
     const moved=update?.kind==='link.update'&&!h.archived&&!r.archived?update.versions.find(v=>v.id===r.current_version_id):undefined;
-    if(moved&&moved.flow_id===h.id&&moved.status==='published'&&linkVersion(moved)&&sameStepIds(cur!.steps,moved.steps))continue;
+    // Never an ask link, before or after (Fable P2-3, as the database: ext->'ask' is null on both).
+    if(moved&&moved.flow_id===h.id&&moved.status==='published'&&linkVersion(moved)&&!cur!.ext?.ask&&!moved.ext?.ask&&sameStepIds(cur!.steps,moved.steps))continue;
     if(r.current_version_id!==h.current_version_id)return 'link-fixed';
   }
   return null;

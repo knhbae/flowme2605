@@ -36,6 +36,7 @@ import {
   flowLinePublic, hasPii, notesPublicOn, PII_WARNING, stripPii, type FlowStepOrigin,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { flowLineText } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
+import { followDeviceStore, pendingFollowCount, settleFollowCount } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { useFlows } from '../flows/FlowContext';
 import { changeFlowLine, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
@@ -485,8 +486,11 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
       const run = flowImports?.find(r => !r.undone && r.flow.flowId === origin.flowId);
       const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
       // 첫 판 3: counted null keeps what the person chose in the follow sheet or the folder's ⋯ (a new row counts, ★9).
-      void notesCall({ kind: 'follow', flowId: origin.flowId, counted: null,
-        finished: tops.length > 0 && tops.every(t => t!.status === 'done') ? true : null }).catch(() => null);
+      // Fable P2-2: a choice the import could not send goes now instead of null (a new row would count).
+      const pending = pendingFollowCount(followDeviceStore(), origin.flowId);
+      void notesCall({ kind: 'follow', flowId: origin.flowId, counted: pending,
+        finished: tops.length > 0 && tops.every(t => t!.status === 'done') ? true : null })
+        .then(r => { if (r.ok === true) settleFollowCount(followDeviceStore(), origin.flowId, pending); }).catch(() => null);
       // The public switch starts off on every step (Gemini 12/12, replacing REQ v1.1's per-Flow memory): a switch
       // left on from step 1 would publish a private line written days later.
     }

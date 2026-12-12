@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FOLLOW_MY_DATE, calendarTookOn, followButton, followChips, followQuestion, followSpanLine, initialFollow, nextMonday, pickDate, pickMethod,
-  pickUnknown, rememberCalendarTook, rememberFollowCount, takeFollowCount,
+  pickUnknown, rememberCalendarTook, rememberFollowCount, takeFollowCount, pendingFollowCount, settleFollowCount, dropFollowCount,
 } from './follow-sheet';
 import { buildPublicV14Calendar, buildV14Choice } from './public-v14';
 import { FLOW_FIRST_ANCHOR } from './place-v14';
@@ -98,6 +98,28 @@ test('device memory: the calendar day taken, and the count choice taken once', (
   assert.equal(calendarTookOn(broken, id), null);
   rememberCalendarTook(broken, id, '2026-12-12');
   assert.equal(takeFollowCount(broken, id), null);
+});
+
+test('Fable P2-2: the count choice stays until the server takes it; the finish bar then sends it instead of null', () => {
+  const m = new Map<string, string>();
+  const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
+  const id = 'flow-00000000-0000-4000-8000-0000000e5102';
+  assert.equal(pendingFollowCount(store, id), null, 'nothing chosen: the bar sends null (a new row counts, ★9)');
+  rememberFollowCount(store, id, false);
+  // The import's follow failed: nothing settled, read again by the bar.
+  assert.equal(pendingFollowCount(store, id), false);
+  assert.equal(pendingFollowCount(store, id), false, 'reading does not take it');
+  settleFollowCount(store, id, true);
+  assert.equal(pendingFollowCount(store, id), false, 'another value sent: a newer choice stays');
+  settleFollowCount(store, id, false);
+  assert.equal(pendingFollowCount(store, id), null, 'the server took it');
+  rememberFollowCount(store, id, true);
+  dropFollowCount(store, id);
+  assert.equal(pendingFollowCount(store, id), null, "the folder's choice replaces it");
+  const broken = { getItem: () => { throw new Error('denied'); }, removeItem: () => { throw new Error('denied'); } };
+  assert.equal(pendingFollowCount(broken, id), null);
+  settleFollowCount(broken, id, false);
+  dropFollowCount(broken, id);
 });
 
 test('1d: a Flow with no named 기준 날 takes the start day; a named one ignores it', () => {

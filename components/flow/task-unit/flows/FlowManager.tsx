@@ -19,7 +19,7 @@ import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
 import {usePreview} from '../today/preview-context';
 import {anchorQuestion,readAnchorName,suggestedAnchorName} from '../flow-public/anchor-name';
 import {FLOW_FOLLOW_COUNT} from '../../../../lib/flow/task-unit/flow/loopa';
-import {FOLLOW_COUNT_FAILED} from '../../../../lib/flow/task-unit/flow/follow-sheet';
+import {FOLLOW_COUNT_FAILED,dropFollowCount,followDeviceStore} from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import {useFlowNotesCall} from '../loopa/notes-client';
 
 export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
@@ -120,7 +120,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
     if(!notes||countBusy)return;
     const next=counted===false;setCountBusy(true);
     void notes({kind:'follow',flowId:item.flow.flowId,counted:next,finished:null}).then(r=>{
-      if(r.ok===true&&typeof r.counted==='boolean'){setCounted(r.counted);say(r.counted?'따라 하는 사람 수에 다시 더했어요.':'따라 하는 사람 수에서 뺐어요. 숫자에서만 빠지고 내 폴더는 그대로예요.');}
+      if(r.ok===true&&typeof r.counted==='boolean'){dropFollowCount(followDeviceStore(),item.flow.flowId);setCounted(r.counted);say(r.counted?'따라 하는 사람 수에 다시 더했어요.':'따라 하는 사람 수에서 뺐어요. 숫자에서만 빠지고 내 폴더는 그대로예요.');}
       else say(FOLLOW_COUNT_FAILED);
     },()=>say(FOLLOW_COUNT_FAILED)).finally(()=>setCountBusy(false));
   };

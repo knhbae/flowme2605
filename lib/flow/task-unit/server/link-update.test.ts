@@ -120,4 +120,11 @@ test('the shared rule (memory backend, as the database delta): only link.update,
   assert.equal(fixedHeadRefusal([h],[cur],moveTo('v2'),{kind:'flow.publish',versions:[same]}),'link-fixed','another kind: fixed as before');
   assert.equal(fixedHeadRefusal([h],[cur],moveTo('v2')),'link-fixed');
   assert.equal(fixedHeadRefusal([h],[cur],moveTo('v2'),{kind:'link.update',versions:[{...same,ext:{}}]}),'link-fixed','the new 판 must stay unlisted');
+  // Fable P2-3: never an ask link, before or after; steps without a string id never match.
+  const ask={visibility:'unlisted',ask:{until:'2026-12-31'}} as Version['ext'];
+  assert.equal(fixedHeadRefusal([h],[{...cur,ext:ask}],moveTo('v2'),{kind:'link.update',versions:[same]}),'link-fixed','an ask link stays fixed');
+  assert.equal(fixedHeadRefusal([h],[cur],moveTo('v2'),{kind:'link.update',versions:[{...same,ext:ask}]}),'link-fixed','a link may not become an ask');
+  const noId=V1.steps.map(s=>({...s,id:undefined})) as unknown as FlowStep[];
+  assert.equal(sameStepIds(noId,noId),false);
+  assert.equal(fixedHeadRefusal([h],[v('v1',noId)],moveTo('v2'),{kind:'link.update',versions:[v('v2',noId)]}),'link-fixed');
 });

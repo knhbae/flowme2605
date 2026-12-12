@@ -12,15 +12,17 @@
  * the same in the same place.
  */
 import type { FlowDraft, FlowDraftV14 } from './types';
+import { FIRST_CUT_QA } from './first-cut-qa';
 
 /** The switch: [고친 내용 보내기] in the send sheet and the 'link.update' request. Off: the link stays fixed as before. */
-export const LINK_SAME_ADDRESS: boolean = false;
+export const LINK_SAME_ADDRESS: boolean = FIRST_CUT_QA;
 
 type Steps = readonly { id: string; title: string }[];
 
 /** The database's rule: the same ids, the same order. */
 export function sameStepIds(was: Steps, next: Steps): boolean {
-  return was.length === next.length && was.every((s, i) => s.id === next[i].id);
+  // Fable P2-3: ids must be strings on both sides (a missing id never equals another missing one), as the database.
+  return was.length === next.length && was.every((s, i) => typeof s.id === 'string' && s.id === next[i].id);
 }
 
 /** The app's rule: the database's, and no step moved to another place (the same titles, another order). */

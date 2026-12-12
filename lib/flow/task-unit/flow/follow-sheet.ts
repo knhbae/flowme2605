@@ -4,9 +4,10 @@
  * and the line under the date. Pure: the page keeps the state, the date stays on the device (never sent).
  */
 import { addDays } from '../compute/dates';
+import { FIRST_CUT_QA } from './first-cut-qa';
 
 /** The switch for the one-button page and its sheet. Off: the page keeps its three buttons as before. */
-export const FOLLOW_MY_DATE: boolean = false;
+export const FOLLOW_MY_DATE: boolean = FIRST_CUT_QA;
 
 export type FollowMethod = 'calendar' | 'app';
 export type FollowState = {
@@ -151,6 +152,22 @@ export function takeFollowCount(storage: Pick<Storage, 'getItem' | 'removeItem'>
     if (v !== null) storage?.removeItem(countKey(flowId));
     return v === '1' ? true : v === '0' ? false : null;
   } catch { return null; }
+}
+/**
+ * Fable P2-2: the choice stays on this device until the server takes it (ok), not just until it is sent: the import's
+ * 'follow' may fail (network, page left), and the finish bar's 'follow' then carries it instead of null, so a person who
+ * chose not to be counted is never counted by a new row. Read without taking; settle once the server said ok.
+ */
+export function pendingFollowCount(storage: Pick<Storage, 'getItem'> | null, flowId: string): boolean | null {
+  try { const v = storage?.getItem(countKey(flowId)) ?? null; return v === '1' ? true : v === '0' ? false : null; } catch { return null; }
+}
+/** Taken by the server: forget it (only the value sent, so a newer choice made meanwhile stays). */
+export function settleFollowCount(storage: Pick<Storage, 'getItem' | 'removeItem'> | null, flowId: string, sent: boolean | null) {
+  try { if (sent !== null && pendingFollowCount(storage, flowId) === sent) storage?.removeItem(countKey(flowId)); } catch { /* nothing kept */ }
+}
+/** The folder's ⋯ choice replaces whatever the sheet left. */
+export function dropFollowCount(storage: Pick<Storage, 'removeItem'> | null, flowId: string) {
+  try { storage?.removeItem(countKey(flowId)); } catch { /* nothing kept */ }
 }
 export const FOLLOW_COUNT_FAILED = '따라 하는 사람 수에 세지 못했어요. 단계를 끝내면 다시 세어 볼게요.';
 

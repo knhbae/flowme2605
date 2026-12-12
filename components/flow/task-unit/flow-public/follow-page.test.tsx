@@ -117,3 +117,15 @@ test('the memory fixture: counted null keeps the choice (a new row counts); the 
   assert.deepEqual(m.handle(repo, null, { kind: 'calendar', flowId: FLOW_ID }), { ok: true });
   assert.equal(m.handle(repo, author, { kind: 'stats', flowId: FLOW_ID }).calendar, 1);
 });
+
+test('Fable P2-2: the import and the finish bar both send the kept choice and forget it only on ok', () => {
+  const fs = req('node:fs') as typeof import('node:fs'), path = req('node:path') as typeof import('node:path');
+  const page = fs.readFileSync(path.join(__dirname, 'PublicV14Page.tsx'), 'utf8');
+  const bar = fs.readFileSync(path.join(__dirname, '../today/FinishBar.tsx'), 'utf8');
+  assert.match(page, /const counted = pendingFollowCount\(followStore\(\), previewFlow\.flowId\);/);
+  assert.match(page, /if \(r\.ok === true\) settleFollowCount\(followStore\(\), previewFlow\.flowId, counted\)/);
+  assert.doesNotMatch(page, /takeFollowCount\(/);
+  assert.match(bar, /const pending = pendingFollowCount\(followDeviceStore\(\), origin\.flowId\);/);
+  assert.match(bar, /kind: 'follow', flowId: origin\.flowId, counted: pending,/);
+  assert.match(bar, /if \(r\.ok === true\) settleFollowCount\(followDeviceStore\(\), origin\.flowId, pending\)/);
+});

@@ -1,3 +1,4 @@
+import { FIRST_CUT_QA } from './first-cut-qa';
 /**
  * 따라 하기 고리 A (MVP 2·3단계, REQ-v1.md v1.2.3): the switches, the assumptions taken before the user's answers, and the
  * pure rules the screens share. Everything here is off by default; with every switch off the app looks exactly as next26.
@@ -9,19 +10,19 @@
  *        보이는 일이 없게. 쓰기 스위치가 꺼져 있으면 공개도 꺼진 것으로 본다)
  */
 export const LOOPA_CREATOR: boolean = false;
-export const FLOW_NOTES_WRITE: boolean = false;
-export const FLOW_NOTES_PUBLIC: boolean = false;
+export const FLOW_NOTES_WRITE: boolean = FIRST_CUT_QA;
+export const FLOW_NOTES_PUBLIC: boolean = FIRST_CUT_QA;
 /**
  * ★9 따라 하는 사람 수 (Fable P1-1): its own switch, apart from FLOW_NOTES_WRITE. While off the bar sends no 'follow' and the
  * server refuses it, so turning the line writing on counts nobody. Turn on only with ★9 answered and a way to turn it off
  * on screen (UX-GAPS G3). When on, the bar sends it once a step is done (the DB counts from one finished step).
  */
-export const FLOW_FOLLOW_COUNT: boolean = false;
+export const FLOW_FOLLOW_COUNT: boolean = FIRST_CUT_QA;
 /**
  * 첫 판 6 만든 사람 숨기기 (REQ 3-1, 시안 11-1·12-1): the maker hides a 후기 on their own page; everyone sees
  * '만든 사람이 숨긴 후기 N개' under that step. Needs the DB delta reviews-first-cut; off until then.
  */
-export const FLOW_MAKER_HIDE: boolean = false;
+export const FLOW_MAKER_HIDE: boolean = FIRST_CUT_QA;
 /** 첫 판 5 (총괄 12/12): one account turns at most this many 후기 public a day (Asia/Seoul); the rest are saved 나만 보여요. */
 export const PUBLIC_NOTES_DAY_CAP = 5;
 

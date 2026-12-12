@@ -6,9 +6,10 @@
 // approval (AI-SPLIT-PRICE.md); until then the server answers with a fake (server/split-ai-handler).
 // Shared by the screen and the server; no network here.
 import { readPlanText } from './read/plan';
+import { FIRST_CUT_QA } from './first-cut-qa';
 
 /** Off until a provider is approved and its key is on the server. Off: no button, no route (404), nothing sent. */
-export const PASTE_SPLIT_AI: boolean = false;
+export const PASTE_SPLIT_AI: boolean = FIRST_CUT_QA;
 /** What is sent at most (characters of the text, before numbering). */
 export const SPLIT_AI_MAX_CHARS = 2000;
 /** Sentences sent at most. */

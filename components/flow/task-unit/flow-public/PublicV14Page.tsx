@@ -57,7 +57,7 @@ import { useAskDone } from './ask-done-state';
 import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
 import {
   FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
-  followDeviceStore, rememberFollowCount, takeFollowCount, type FollowState,
+  followDeviceStore, pendingFollowCount, rememberFollowCount, settleFollowCount, type FollowState,
 } from '../../../../lib/flow/task-unit/flow/follow-sheet';
 import { FLOW_FIRST_ANCHOR } from '../../../../lib/flow/task-unit/flow/place-v14';
 import { anonNotesCall } from '../loopa/notes-client';
@@ -567,11 +567,12 @@ export function PublicV14Page({
   /** After an import from this page: the count choice made in the sheet goes with 'follow' once (no row is counted until a step is done). */
   function afterImport() {
     if (!followOn || !followCountOn || !hasPublishedRecord) return;
-    const counted = takeFollowCount(followStore(), previewFlow.flowId);
+    // Fable P2-2: kept until the server takes it; a failed send leaves it for the finish bar.
+    const counted = pendingFollowCount(followStore(), previewFlow.flowId);
     if (counted === null || !followSignedCall) return;
     setFollowCountFailed(false);
     void followSignedCall({ kind: 'follow', flowId: previewFlow.flowId, counted, finished: null })
-      .then(r => { if (r.ok !== true) setFollowCountFailed(true); }, () => setFollowCountFailed(true));
+      .then(r => { if (r.ok === true) settleFollowCount(followStore(), previewFlow.flowId, counted); else setFollowCountFailed(true); }, () => setFollowCountFailed(true));
   }
   const followLines = followSheet
     ? followSpanLine({ method: followSheet.method, date: followSheet.date, eventCount: calendar.eventCount,
