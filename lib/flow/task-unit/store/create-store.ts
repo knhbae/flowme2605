@@ -146,9 +146,6 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     for(const h of refused)forgetRejectedUndo(s,h);
     // Pre-fix folder repairs kept only the replacement IDs in sources / takesBack.
     keepOthers(s,refused.flatMap(h=>h.ops));
-    // Older builds persisted the optimistic date alongside a refused move, even while offline.
-    if([...s.held.values()].some(h=>!h.previousEpoch && (h.reason==='move-rejected' || h.ops.some(o=>o.kind==='task.move'))))
-      reapplyPending(s,now());
     // fix4 (Codex fix3 closure P0, upgrade.json): history kept by a build before fix3 (next14d, fix2) has no sources, so
     // keepOthers cannot take out the op that would undo what the server kept for another device. It is not undoable: it
     // leaves the history here. Commands already queued go as they are.
@@ -165,6 +162,21 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       }
     }
   });
+  // Older builds persisted a refused move's optimistic date. Rebuilding also replays unrelated
+  // pending edits, whose decisions must be registered first, outside the IndexedDB transaction.
+  const needsReplay=(s:Snapshot)=>[...s.held.values()].some(h=>!h.previousEpoch &&
+    (h.reason==='move-rejected' || h.ops.some(o=>o.kind==='task.move')));
+  if(needsReplay(snapshot)){
+    const kinds=new Set([...snapshot.outbox.values(),...snapshot.held.values()].flatMap(q=>q.ops.map(o=>o.kind)));
+    const series=[...kinds].some(kind=>isSeriesOp({kind}));
+    const ready=await Promise.all([
+      kinds.has('task.ongoing') && import('../model/ongoing'),
+      kinds.has('task.kind') && import('../model/event'),
+      series && loadSeriesRule(),
+    ]).then(()=>true,()=>false);
+    // If a lazy chunk is unavailable offline, keep the cached edits intact for the next open.
+    if(ready)snapshot=await database.change('meta',s=>{if(needsReplay(s))reapplyPending(s,now());});
+  }
   if(database.durable && savedOld)for(const [id,e] of savedOld)journal.clear(id,e);
   if(database.durable)for(const draft of oldDayDrafts)dayDrafts.clear(draft);
   if(database.durable && !savedOld && snapshot.meta.state==='moved')for(const draft of dayDrafts.all()){
