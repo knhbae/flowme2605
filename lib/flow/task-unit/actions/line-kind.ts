@@ -136,9 +136,17 @@ export function subLineDateOps(data: Data, row: TuTask, when: SubLineWhen | null
 /**
  * G3: the day a 하위 line's 시간 goes on — its own day, else the day of the nearest task above with one (the day it shows on
  * under its task). Today when that is not a day from today on (a week, no date, a past day), as a task line's 시간 and the
- * ⋯ '시간 정하기' do. `row` is undefined for a line not saved yet.
+ * ⋯ '시간 정하기' do. Clearing time (`time === null`) keeps the child's own day even after midnight so its date is not cleared
+ * or shifted to today. `row` is undefined for a line not saved yet.
  */
-export function subTimeDay(data: Pick<TuStore, 'getTask'>, row: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date'> | undefined, parentId: string, today: string): string {
+export function subTimeDay(
+  data: Pick<TuStore, 'getTask'>,
+  row: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date'> | undefined,
+  parentId: string,
+  today: string,
+  time?: string | null,
+): string {
+  if (time === null && row && ownDated(row) && row.do_unit === 'day' && row.do_date) return row.do_date;
   let at: Pick<TuTask, 'id' | 'parent_id' | 'do_unit' | 'do_date'> | undefined = row && ownDated(row) ? { id: '', ...row } : data.getTask(parentId);
   const seen = new Set<string>();
   while (at && at.parent_id && followsParent(at) && !seen.has(at.id)) { seen.add(at.id); at = data.getTask(at.parent_id); }

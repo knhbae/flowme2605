@@ -3,6 +3,7 @@ import { noCheckStored } from '../model/event-read';
 import { periodStart } from './workspace';
 import type { TuFolder, TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
+import type { TuStore } from '../model/store-port';
 import { newOpId } from '../model/ids';
 import { isOpenOngoing } from '../model/ongoing-read';
 import { blocksLeftByMove, plannedAheadIds, type TuTimeBlock } from '../model/time-blocks';
@@ -200,4 +201,62 @@ export function overdueMoveOps(row:TuTask,when:TuWhen,today:string,blocks?:reado
     ? (when.do_unit==='none' || !when.do_date ? followParentOp(row,today,at) : ownDateOp(row,when,today,at))
     : {id:row.id,at,opId:newOpId(),base:row.seq,kind:'task.move',today,to:when,sort_key:row.sort_key};
   return [move,...dropped];
+}
+
+export const OVERDUE_SAVE_FAILED = '저장하지 못했어요. 다시 시도해 주세요.';
+
+/**
+ * Watches a committed overdue command and rolls it back (`discardHeld`) if the server rejects it,
+ * so the row returns to the server's date with no stale error. Offline / 503 waits stay queued.
+ */
+export function watchOverdueRejection(
+  store: Partial<Pick<TuStore, 'readOnly' | 'getHeld' | 'discardHeld' | 'sendState' | 'localOpState' | 'isRejected' | 'subscribeStatus' | 'subscribe'>>,
+  opIds: readonly string[],
+  entityIds: readonly string[],
+): Promise<'settled' | 'rejected'> {
+  if (!opIds.length || store.readOnly || typeof store.discardHeld !== 'function' || typeof store.subscribeStatus !== 'function') {
+    return Promise.resolve('settled');
+  }
+  const opIdSet = new Set(opIds);
+  const matchingHeld = () => (store.getHeld?.() ?? []).filter(
+    cmd => !cmd.previousEpoch && cmd.ops.some(op => opIdSet.has(op.opId)),
+  );
+  const discardMatches = async () => {
+    for (const cmd of matchingHeld()) {
+      try { await store.discardHeld!(cmd.cmdId); } catch { /* already discarded */ }
+    }
+  };
+  const check = (): 'settled' | 'rejected' | null => {
+    if (matchingHeld().length > 0 || store.isRejected?.(opIds)) return 'rejected';
+    if (typeof store.sendState !== 'function') return 'settled';
+    const st = entityIds.length ? store.sendState(entityIds) : 'sent';
+    const inFlight = typeof store.localOpState === 'function'
+      ? opIds.some(id => store.localOpState!(id) !== null)
+      : st !== 'sent';
+    if (!inFlight || st === 'sent') return 'settled';
+    return null;
+  };
+  const immediate = check();
+  if (immediate === 'rejected') return discardMatches().then(() => 'rejected' as const);
+  if (immediate === 'settled') return Promise.resolve('settled');
+  return new Promise<'settled' | 'rejected'>(resolve => {
+    let done = false;
+    let offStatus: (() => void) | undefined;
+    let offStore: (() => void) | undefined;
+    const finish = (outcome: 'settled' | 'rejected') => {
+      if (done) return;
+      done = true;
+      offStatus?.();
+      offStore?.();
+      if (outcome === 'rejected') void discardMatches().then(() => resolve('rejected'));
+      else resolve('settled');
+    };
+    const onUpdate = () => {
+      const next = check();
+      if (next) finish(next);
+    };
+    offStatus = store.subscribeStatus!(onUpdate);
+    offStore = store.subscribe?.(onUpdate);
+    onUpdate();
+  });
 }

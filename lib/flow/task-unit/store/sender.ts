@@ -339,6 +339,7 @@ export class Sender {
               }
               s.meta.batch=null;
               s.meta.stop='invalid';
+              reapplyPending(s,this.p.now());
             });
             return;
           }

@@ -256,7 +256,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
    */
   function pickTime(time: string | null) {
     const kind = currentKind();
-    if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: 'day', do_date: subTimeDay(store, savedRow(), kind.parent, localToday()), do_time: time }); return; }
+    if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: 'day', do_date: subTimeDay(store, savedRow(), kind.parent, localToday(), time), do_time: time }); return; }
     const at = ctx.place(), day = at.do_unit === 'day' && at.do_date ? at.do_date : localToday();
     if (store.getTask(id)) { reopen.id = id; reopen.panel = 'time'; reopen.at = Date.now(); }
     ctx.changePlace({ ...at, do_unit: 'day', do_date: day, do_time: time });

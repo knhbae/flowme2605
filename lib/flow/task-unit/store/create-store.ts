@@ -704,8 +704,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         organizeHeldNotes(s);
         // A rejected move's unsent block changes may run only if that move succeeded.
         for(const [key,q] of s.outbox)if(q.after===cmdId && !q.batchId)s.outbox.delete(key);
+        if(s.meta.stop==='invalid' && ![...s.held.values()].some(h=>!h.previousEpoch && !h.source))s.meta.stop=null;
         if(!item.source)reapplyPending(s,now());
       });
+      if(auto && !snapshot.meta.stop && snapshot.outbox.size)sender?.schedule();
     },
     async retrySync(){await saveSettledJournal();await sender?.retry();},
     putTask:(id,row:TuPutRow)=>commit([{...head(id),kind:'task.put',row}]),

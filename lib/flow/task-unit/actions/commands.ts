@@ -10,6 +10,8 @@ import type { TuTask, TuWhen } from '../model/types';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
 import { keptUnder, ownDated } from '../compute/subtask-own';
+import { PROGRESS_STAGE } from '../model/progress-stage';
+import { readGoal, readOwnValues, withoutTaskOnlyKeys, type TuExtraValues } from '../model/task-extra';
 import { blocksLeftByMove } from '../model/time-blocks';
 
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
@@ -43,6 +45,13 @@ export function effective(data:Data,row:TuTask){
     seen.add(root.id);const parent=data.getTask(root.parent_id);if(!parent || parent.deleted_at)throw new RangeError('원래 할 일을 찾을 수 없습니다.');root=parent;}
   return root;
 }
+function copiedOwnValues(own: unknown): TuExtraValues | null {
+  const extras = withoutTaskOnlyKeys(readOwnValues(own));
+  delete extras.item_memos;
+  const goal = PROGRESS_STAGE >= 2 ? readGoal(own) : null;
+  const values = { ...extras, ...(goal ? { goal } : {}) };
+  return Object.keys(values).length ? (values as TuExtraValues) : null;
+}
 function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_key:string,ops:TuOp[]){
   const stack=[{row,parent_id:null as string|null,sort_key}];
   const seen=new Set<string>();
@@ -53,6 +62,8 @@ function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_ke
     const id=newTaskId();
     const place=newTaskPlace({parent_id:current.parent_id,folder_id,...when,sort_key:current.sort_key});
     ops.push({...head(id),kind:'task.put',row:{...place,title:current.row.title,memo:current.row.memo,due_date:current.row.due_date}});
+    const own_values=copiedOwnValues(current.row.own_values);
+    if(own_values)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values}});
     if(ops.length>500)throw new RangeError('한 번에 복사할 수 있는 줄 수를 넘었습니다.');
     for(const child of children(data.getTasks(),current.row.id).reverse())stack.push({row:child,parent_id:id,sort_key:child.sort_key});
   }
