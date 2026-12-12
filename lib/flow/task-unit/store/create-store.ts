@@ -26,7 +26,7 @@ import { memoryDatabase, openTuDb, rowKey, type Inverse, type Snapshot, type TuD
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
-import { enqueue, freshOps, holdRejected, splitBlockSide, takesBackOf } from './outbox';
+import { dropUnsentSides, enqueue, freshOps, holdRejected, splitBlockSide, takesBackOf } from './outbox';
 import { retryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
@@ -174,6 +174,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const offLunar=onLunarLoaded(()=>memory.republishRepeats());
   preloadLunar(memory.getRepeats());
   let closed=false,writeFailed=false,lastActivity=now(),activeEdit='',editSession='';
+  const lifetime=new AbortController();
   let network:'ready'|'offline'|'auth'='ready';
   let flushing:Promise<void>|undefined;
   let sender:Sender|undefined;
@@ -380,7 +381,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const replaced=replacesHeld?s.held.get(replacesHeld):undefined;
         if(replaced && !replaced.source && !replaced.previousEpoch){
           s.held.delete(replacesHeld!);
-          for(const [key,q] of s.outbox)if(q.after===replacesHeld && !q.batchId)s.outbox.delete(key);
+          dropUnsentSides(s,replacesHeld!,now());
           reapplyPending(s,now());
         }
         // What the link rule added, for a later 다시 시도 (store/snap-guard retryWithRule works it out again).
@@ -517,7 +518,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(auto)sender?.schedule();
   }
   const api:TuActiveStore={
-    owner:options.owner,
+    owner:options.owner,closeSignal:lifetime.signal,
     get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
     localUnsentText(){
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
@@ -688,12 +689,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       });
       syncAfterInput();
     },
-    async discardHeld(cmdId,copiedText){
+    async discardHeld(cmdId,copiedText,watchedOps){
       if(!writable())throw new Error('read-only');
       if(hasPendingHeldNote(snapshot,cmdId))throw Error('pending-note');
+      let resumed=false;
       await write('local',s=>{
         const item=s.held.get(cmdId);
         if(!item)return;
+        // The generation or the card may have changed in another tab since the panel saw its op.
+        if(watchedOps && (item.previousEpoch || item.source || item.series ||
+          !item.ops.some(op=>watchedOps.has(op.opId)) ||
+          item.ops.some(op=>!watchedOps.has(op.opId) && !s.meta.ruleOps?.includes(op.opId))))return;
         if(hasPendingHeldNote(s,cmdId))throw Error('pending-note');
         if(item.copyBeforeDiscard){
           const draft=noteDraft(item);
@@ -703,9 +709,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         s.held.delete(cmdId);
         organizeHeldNotes(s);
         // A rejected move's unsent block changes may run only if that move succeeded.
-        for(const [key,q] of s.outbox)if(q.after===cmdId && !q.batchId)s.outbox.delete(key);
+        dropUnsentSides(s,cmdId,now());
+        // An invalid lookup or pull leaves the original batch assigned. Only an explicit retry can resume it.
+        if(s.meta.stop==='invalid' && s.meta.invalidApply && !s.meta.batch && !s.meta.unconfirmedBatches?.length &&
+          !item.previousEpoch && !item.source && ![...s.held.values()].some(h=>!h.previousEpoch && !h.source)){
+          s.meta.stop=null;s.meta.invalidApply=false;resumed=true;
+        }
         if(!item.source)reapplyPending(s,now());
       });
+      if(auto && resumed && snapshot.outbox.size)sender?.schedule();
     },
     async retrySync(){await saveSettledJournal();await sender?.retry();},
     putTask:(id,row:TuPutRow)=>commit([{...head(id),kind:'task.put',row}]),
@@ -892,7 +904,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       flushing=drain().finally(()=>{flushing=undefined;});
       return flushing;
     },close(){
-      if(closed)return;closed=true;clearTimeout(receiptNotice);sender?.close();for(const timer of timers.values())clearTimeout(timer);
+      if(closed)return;closed=true;lifetime.abort();clearTimeout(receiptNotice);sender?.close();for(const timer of timers.values())clearTimeout(timer);
       clearInterval(poll);tabs.close();listeners.clear();offLunar();globalThis.removeEventListener?.('online',wake);
       globalThis.removeEventListener?.('offline',offline);globalThis.removeEventListener?.('pagehide',suspend);
       globalThis.removeEventListener?.('focus',wake);globalThis.removeEventListener?.('pageshow',wake);

@@ -41,6 +41,8 @@ export type SnapWatch = { opId: string; id: string; date: string; folder: string
 export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
+  /** Only an invalid apply whose commands were moved to held can resume on discard. */
+  invalidApply?: boolean;
   unconfirmedBatches?: TuBatch[];
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;

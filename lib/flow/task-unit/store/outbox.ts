@@ -58,6 +58,17 @@ export function splitBlockSide(ops: readonly TuOp[]): [lead: TuOp[], blockSide: 
 export const taskSideFailed = (results: readonly TuOpResult[]) =>
   results.some(r => r.result === 'rejected' || r.result === 'conflict' || r.result === 'kept-other');
 
+/** Remove only unsent dependents. Older queues could merge an independent edit into a link.
+ * Its original link and the later edit cannot be separated reliably, so keep the draft for review. */
+export function dropUnsentSides(s: Snapshot, cmdId: string, now: number): TuOp[] {
+  const dropped: TuOp[] = [];
+  for (const [key, side] of s.outbox) if (side.after === cmdId && !side.batchId) {
+    if (side.absorbed?.length) holdRejected(s, side, 'move-rejected', now);
+    else { dropped.push(...side.ops); s.outbox.delete(key); }
+  }
+  return dropped;
+}
+
 /**
  * fix1 P0-2: 끝내기's emptying (block.delete with base, the slot the device saw) on its way out. It goes only for a block
  * still where the device saw it, as far as the latest server copy here says (the finish's answer brought it). A block another
@@ -146,7 +157,8 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
   if (merge && ops.length === 1 && op.kind === 'task.set') {
     const previous = [...s.outbox.values()].reverse().find(cmd=>cmd.ops.some(o=>o.id===op.id));
     const old = previous?.ops[0];
-    if (previous && !previous.batchId && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
+    // A dependent link can disappear with its refused move. A subsequent edit must survive on its own.
+    if (previous && !previous.batchId && !previous.after && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
       // An edit taking an undo's place is the person's own: no longer a 되돌리기 (keepOthers leaves it alone).
       const { takesBack: _back, ...kept } = previous;
       const combined = {...kept,unfiled,ops:[{...op,base:old.base}],absorbed:[...(previous.absorbed ?? []),...previous.ops.map(o=>o.opId)]};
@@ -426,7 +438,7 @@ export function nextBatch(
     // The block side waits for its task side's answer; nothing queued after it goes ahead of it.
     if (waiting.after && [...s.outbox.values()].some(other => other.cmdId === waiting.after)) break;
     // Its task side was held (refused, never applied): the block side goes nowhere either.
-    if (waiting.after && s.held.has(waiting.after)) { s.outbox.delete(waiting.key); continue; }
+    if (waiting.after && s.held.has(waiting.after)) { dropUnsentSides(s, waiting.after, now); continue; }
     // 끝이 있는 폴더 (store/snap-guard): a snap whose task or 기준 날 moved on elsewhere does not go; it waits for the check.
     const watched = s.meta.snapWatch?.length && waiting.ops.some(op => s.meta.snapWatch!.some(w => w.opId === op.opId));
     const guard = watched ? snapGuardNow() : null;

@@ -11,7 +11,7 @@ const read = (rel: string) => fs.readFileSync(path.resolve(__dirname, rel), 'utf
 test('G3 도구판 E102·E113: the 하위 날짜 panel’s 시간 and 날짜 정하기 save through the 하위 own-date move', () => {
   const src = read('./LineV21.tsx');
   // 시간 (and 시간 빼기) on a 하위 line: the day it shows on, that time — the own-date move with 되돌리기.
-  assert.ok(src.includes("if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: 'day', do_date: subTimeDay(store, savedRow(), kind.parent, localToday()), do_time: time }); return; }"));
+  assert.ok(src.includes("if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: 'day', do_date: subTimeDay(store, savedRow(), kind.parent, localToday(), time), do_time: time }); return; }"));
   // 날짜 정하기: the sheet starts from its own day and time; a day alone keeps the time, a changed time goes with the day.
   assert.ok(src.includes('when={sub ? ownRow ? { do_unit: ownRow.do_unit, do_date: ownRow.do_date, do_time: ownRow.do_time } : undefined'));
   assert.ok(src.includes('chooseWhen={(w, timeChanged) => sub ? subPick(w, timeChanged) : moveTo(w)}'));

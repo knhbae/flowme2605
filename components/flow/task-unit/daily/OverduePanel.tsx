@@ -1,8 +1,8 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { useCallback,useMemo, useRef,useState, useSyncExternalStore } from 'react';
+import { useCallback,useEffect,useMemo, useRef,useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
-import { nextOverdueWhen, orderOverdueWithSubtasks, overdueMoveOps, type overdueList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { nextOverdueWhen, orderOverdueWithSubtasks, OVERDUE_SAVE_FAILED, overdueMoveOps, watchOverdueRejection, type overdueList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
 import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { useOptionalTaskActions } from '../actions/TaskActions';
@@ -60,7 +60,8 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
   const flows=useFlows();
   const taskActions=useOptionalTaskActions();
   const preview=usePreview();
-  const lock=useRef(false);
+  const lock=useRef(false),mounted=useRef(true);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const subscribe=useCallback((notify:()=>void)=>{
     const rows=store.subscribe(notify),status=store.subscribeStatus(notify);return ()=>{rows();status();};
   },[store]);
@@ -87,8 +88,14 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
       const ops=build();
       if(ops.length){
         const target={firstOpId:ops[0].opId};
-        const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);
+        const opIds=ops.map(op=>op.opId),entityIds=[...new Set(ops.map(op=>op.id))];
+        const watch=startSendWatch(store,entityIds,ops[0].opId);
         await store.commitOps(checkCommand(ops));
+        void watchOverdueRejection(store,opIds,entityIds).then(outcome=>{
+          if(outcome!=='rejected')return;
+          if(preview){if(mounted.current)setNotice('');snack({text:OVERDUE_SAVE_FAILED});}
+          else if(mounted.current){setUndo(null);setNoticeWatch(null);setNotice(OVERDUE_SAVE_FAILED);}
+        });
         if(d4Snack && store.canUndoCommand(target))snack(d4Snack(target));
         else if(store.canUndoCommand(target)){setNotice(message);setUndo(target);setNoticeWatch(watch);}
         else setNotice('항목의 상태가 바뀌었습니다.');
@@ -180,6 +187,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
     undate={item=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.',
       target=>({text:item.parentId?`'${item.title.trim() || '제목 없음'}' 날짜를 뺐어요. 위 할 일을 따라가요`:undatedNotice(item.title),undo:target}))}
     done={item=>{
+      setNotice('');
       if(item.kind==='repeat'){const repeat=store.getRepeats().find(r=>r.id===item.id && !r.deleted_at);if(!repeat||!item.date)return;
         void setOccurrence(store,repeat,item.date,{status:'done',percent:100}).then(()=>snack({text:'밀린 일 '+doneText(item.title,true),undo:'last'}),()=>setNotice('저장하지 못했습니다.'));return;}
       void store.setDone(item.id,true,today).then(()=>snack({text:'밀린 일 '+doneText(item.title,true),undo:'last',redoDone:undefined}),()=>setNotice('저장하지 못했습니다.'));

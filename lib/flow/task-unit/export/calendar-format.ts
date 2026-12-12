@@ -2,7 +2,7 @@ import { addDays } from '../compute/dates';
 
 export type CalendarEvent = {
   uid: string; title: string; description?: string; day: string; time: string | null;
-  lastDay?: string; updated: string; seq: number; rule?: string; localSeries?: boolean;
+  lastDay?: string; durationMinutes?: number; updated: string; seq: number; rule?: string; localSeries?: boolean;
   extraDays?: string[]; excludedDays?: string[]; original?: {day:string;time:string|null};
   alarm?: string; label?: string;
 };
@@ -32,6 +32,10 @@ function fold(line:string) {
   parts.push(part);return parts.join('\r\n');
 }
 
+function icsDuration(minutes:number) {
+  const h=Math.floor(minutes/60), m=minutes%60;
+  return 'PT'+(h?h+'H':'')+(m?m+'M':'');
+}
 function eventLines(e:CalendarEvent) {
   const local=!!e.localSeries, param=dateParam(e.time,local);
   const lines=['BEGIN:VEVENT','UID:'+e.uid,'SEQUENCE:'+Math.min(2147483647,Math.max(0,e.seq)),'DTSTAMP:'+stamp(e.updated)];
@@ -41,6 +45,8 @@ function eventLines(e:CalendarEvent) {
     const last=e.lastDay??e.day;
     if(last<'9999-12-31')lines.push('DTEND;VALUE=DATE:'+compact(addDays(last,1)));
     else lines.push('DURATION:P'+(Math.round((Date.parse(last)-Date.parse(e.day))/86400000)+1)+'D');
+  } else if(e.durationMinutes && e.durationMinutes>0 && Number.isSafeInteger(e.durationMinutes)){
+    lines.push('DURATION:'+icsDuration(e.durationMinutes));
   }
   if(e.rule)lines.push('RRULE:'+e.rule);
   for(const [name,days] of [['RDATE',e.extraDays],['EXDATE',e.excludedDays]] as const){

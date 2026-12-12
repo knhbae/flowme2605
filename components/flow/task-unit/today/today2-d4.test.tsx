@@ -489,7 +489,7 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
   const openVal = { exists: true as const, state: 'moved' as const, epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
   const tick = (ms = 30) => new Promise(r => setTimeout(r, ms));
 
-  async function setup(owner: string) {
+  async function setup(owner: string, autoSync = false) {
     let clock = Date.parse('2026-12-06T05:00:00Z');
     let mode: 'ok' | '400' | '503' = 'ok';
     let applyCount = 0;
@@ -498,7 +498,7 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
       owner,
       database: memoryDatabase({ durable: true }),
       open: openVal,
-      autoSync: false,
+      autoSync,
       tabs: {},
       now: () => clock,
       online: () => true,
@@ -536,8 +536,14 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
 
   // ---- 조건 1~4: 400 거절 후 행 유지·버튼 재활성·재클릭 시 새 요청 200 확정 (오늘로 · 날짜 빼기 · 어제 일 모두 오늘로 · 마감 완료) ----
   {
-    const env = await setup('owner-r3-busy-400');
+    const env = await setup('owner-r3-busy-400', true);
     const { store, peer } = env;
+    // Discard clears the invalid stop. A new click uses the normal 400 ms sender, without a forced retrySync.
+    async function waitForNewApply() {
+      for (let i = 0; i < 100 && !env.getApplyCount(); i++) await tick(20);
+      await tick();
+      assert.equal(env.getApplyCount(), 1, '거절 뒤 다시 누른 요청만 한 번 전송');
+    }
     const tToday = newTaskId();
     const tUndate = newTaskId();
     const tBulk1 = newTaskId();
@@ -574,9 +580,8 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
       env.setMode('ok');
       env.resetApplyCount();
       ui.click('data-v14-ask-today', tToday);
-      await tick(80);
+      await waitForNewApply();
       ui.rerender();
-      assert.ok(env.getApplyCount() >= 1, '400 뒤 재클릭 시 새 요청이 실제로 나감');
       assert.equal(store.getTask(tToday)?.do_date, TODAY, '재클릭 200 뒤 오늘로 이동');
       await peer.flush();
       assert.equal(peer.getTask(tToday)?.do_date, TODAY, '서버에도 오늘로 저장됨');
@@ -596,9 +601,8 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
       env.setMode('ok');
       env.resetApplyCount();
       ui.click('data-v14-ask-undate', tUndate);
-      await tick(80);
+      await waitForNewApply();
       ui.rerender();
-      assert.ok(env.getApplyCount() >= 1);
       assert.equal(store.getTask(tUndate)?.do_unit, 'none');
       assert.equal(store.getTask(tUndate)?.do_date, null);
       await peer.flush();
@@ -618,9 +622,8 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
       env.setMode('ok');
       env.resetApplyCount();
       ui.click('data-v14-busy-bulk-today');
-      await tick(80);
+      await waitForNewApply();
       ui.rerender();
-      assert.ok(env.getApplyCount() >= 1);
       assert.equal(store.getTask(tBulk1)?.do_date, TODAY);
       assert.equal(store.getTask(tBulk2)?.do_date, TODAY);
       await peer.flush();
@@ -648,9 +651,8 @@ test('next14c r3 #2: 밀린 일 시트 실제 버튼 클릭 — 오늘로·날�
       env.setMode('ok');
       env.resetApplyCount();
       ui.click('data-v14-busy-due-check', tDueDated);
-      await tick(80);
+      await waitForNewApply();
       ui.rerender();
-      assert.ok(env.getApplyCount() >= 1);
       assert.equal(store.getTask(tDueDated)?.status, 'done');
       await peer.flush();
       assert.equal(peer.getTask(tDueDated)?.status, 'done', '서버에도 마감 완료 저장됨');

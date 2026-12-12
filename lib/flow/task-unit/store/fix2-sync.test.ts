@@ -24,8 +24,8 @@ function fixture() {
   const storage={getItem:(k:string)=>data.get(k) ?? null,setItem:(k:string,v:string)=>{data.set(k,v);},
     removeItem:(k:string)=>{data.delete(k);}};
   const handle=(req:TuRequest)=>server.handle(owner,req);
-  const start=(transport:TuTransport=async req=>handle(req))=>createTuStore({owner,open,database,storage,transport,
-    autoSync:false,now:()=>now,online:()=>true,wait:async()=>{}});
+  const start=(transport:TuTransport=async req=>handle(req),autoSync=false)=>createTuStore({owner,open,database,storage,transport,
+    autoSync,now:()=>now,online:()=>true,wait:async()=>{}});
   return {database,handle,start};
 }
 function gate() {
@@ -106,6 +106,112 @@ test('Fix 2 an invalid apply holds exactly its batch and never resends it after 
     assert.equal(reopened.getTask(late.id)?.title,late.row.title);
     assert.deepEqual(requests.filter(r=>r.kind==='apply').map(r=>r.batch.commands.flatMap(c=>c.ops)),[[first,second],[late]]);
   } finally {reopened.close();}
+});
+
+test('discard resumes only later queued edits in order and stops again on another invalid apply',async()=>{
+  const f=fixture(),first=put(newTaskId(),'첫 거절'),late=put(newTaskId(),'나중 1'),last=put(newTaskId(),'나중 2');
+  const sent:string[][]=[];
+  const store=await f.start(async req=>{
+    if(req.kind!=='apply')return f.handle(req);
+    sent.push(req.batch.commands.flatMap(c=>c.ops.map(op=>op.opId)));
+    return {ok:false,reason:'invalid'};
+  },true);
+  try{
+    await store.commitOps([first]);
+    await store.flush();
+    await store.commitOps([late]);
+    await store.commitOps([last]);
+    await store.flush();
+    assert.deepEqual(sent,[[first.opId]]);
+    await store.discardHeld(store.getHeld()[0].cmdId);
+    for(let n=0;n<100 && store.getHeld().length<2;n++)await new Promise(resolve=>setTimeout(resolve,20));
+    assert.deepEqual(store.getHeld().map(h=>h.ops),[[late],[last]]);
+    await store.flush();
+    assert.equal(store.getStatus().stopped,'invalid');
+    assert.deepEqual(sent,[[first.opId],[late.opId,last.opId]]);
+  }finally{store.close();}
+});
+
+test('discarding a refused move drops its dependent link but never a later edit in the same extra group',async()=>{
+  const f=fixture(), id=newTaskId();
+  let refuse=false;
+  const store=await f.start(async req=>req.kind==='apply' && refuse?{ok:false,reason:'invalid'}:f.handle(req));
+  try{
+    await store.commitOps([put(id,'이동')]);
+    await store.flush();
+    const base=store.getTask(id)!.seq;
+    await store.moveTask(id,{do_unit:'day',do_date:'2026-11-18',do_time:null},'K','2026-11-18');
+    // The link side of prepareSnaps waits for the move. Editing the place is a separate gesture.
+    await f.database.change('local',s=>{
+      const [lead]=s.outbox.values();
+      enqueue(s,[{kind:'task.set',group:'extra',base,id,opId:newOpId(),at:now,
+        value:{own_values:{base:{id:newTaskId(),gap:{months:0,days:1}}}}}],now,false,lead.cmdId);
+    });
+    await store.commitOps([{kind:'task.set',group:'extra',base,id,opId:newOpId(),at:now,value:{own_values:{place:'회의실'}}}]);
+    refuse=true;
+    await store.flush();
+    await store.discardHeld(store.getHeld()[0].cmdId);
+    refuse=false;
+    await store.flush();
+    assert.deepEqual(store.getConfirmedTask?.(id)?.own_values,{place:'회의실'});
+    assert.equal(store.getConfirmedTask?.(id)?.do_date,null);
+  }finally{store.close();}
+});
+
+test('an older queue that merged a later edit into a dependent link keeps that edit recoverable on refusal',async()=>{
+  const f=fixture(), id=newTaskId();
+  let refuse=false;
+  const store=await f.start(async req=>req.kind==='apply' && refuse?{ok:false,reason:'invalid'}:f.handle(req));
+  try{
+    await store.commitOps([put(id,'이동')]);
+    await store.flush();
+    await store.moveTask(id,{do_unit:'day',do_date:'2026-11-18',do_time:null},'K','2026-11-18');
+    const edit={kind:'task.set' as const,group:'extra' as const,base:store.getTask(id)!.seq,id,opId:newOpId(),at:now,
+      value:{own_values:{place:'보존할 장소'}}};
+    await f.database.change('local',s=>{
+      const [lead]=s.outbox.values();
+      const side=enqueue(s,[edit],now,false,lead.cmdId);
+      s.outbox.set(side.key,{...side,absorbed:[newOpId()]});
+    });
+    refuse=true;
+    await store.flush();
+    await store.discardHeld(store.getHeld().find(h=>h.ops[0].kind==='task.move')!.cmdId);
+    assert.deepEqual(store.getHeld().map(h=>h.ops),[[edit]]);
+    assert.equal(store.getTask(id)?.do_date,null);
+  }finally{store.close();}
+});
+
+test('discarding an unrelated hold cannot resume a move stopped during invalid receipt lookup',async()=>{
+  const f=fixture(),id=newTaskId(), applied:string[]=[];
+  let block=false;
+  const store=await f.start(async req=>{
+    if(req.kind==='apply' && block){
+      applied.push(req.batch.batchId);
+      return {ok:false,reason:'invalid'};
+    }
+    if(req.kind==='lookup' && block)return {ok:false,reason:'invalid'};
+    return f.handle(req);
+  });
+  try{
+    await store.commitOps([put(id,'할 일')]);
+    await store.commitOps([put(newTaskId(),'다른 보류',newFolderId())]);
+    await store.flush();
+    const [other]=store.getHeld();
+    assert.equal(other.reason,'folder-missing');
+    block=true;
+    await store.moveTask(id,{do_unit:'day',do_date:'2026-11-18',do_time:null},'K','2026-11-18');
+    await store.flush();
+    assert.equal(store.getStatus().stopped,'invalid');
+    assert.equal((await f.database.read()).meta.batch?.batchId,applied[0]);
+    await store.discardHeld(other.cmdId);
+    block=false;
+    await store.flush();
+    assert.equal(store.getStatus().stopped,'invalid');
+    assert.equal((await f.database.read()).meta.batch?.batchId,applied[0]);
+    assert.equal(store.getConfirmedTask?.(id)?.do_date,null);
+    await store.retrySync();
+    assert.equal(store.getConfirmedTask?.(id)?.do_date,'2026-11-18');
+  }finally{store.close();}
 });
 
 for (const reason of ['origin-denied','signing-config'] as const) test('server setting '+reason+' keeps the batch through reload until explicit retry',async()=>{

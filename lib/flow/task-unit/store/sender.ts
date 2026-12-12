@@ -5,7 +5,7 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { retryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, dropUnsentSides, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import { preloadLinkRule, snapGuardNow } from './link-rule';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
@@ -41,6 +41,12 @@ function serverRepeat(s:Snapshot,id:string):TuRepeat|undefined{
   const entry=s.rows.get(rowKey('repeat',id)), row=entry?.local ? entry.local.server : entry?.value;
   return row ? row as TuRepeat : undefined;
 }
+// A move can be undone while its reply is in flight. When it was refused, neither its unsent block
+// changes nor the queued inverses of those specific ops may run. Later independent edits keep their keys.
+function refusedMove(s:Snapshot,q:Queued,now:number){
+  const side=dropUnsentSides(s,q.cmdId,now);
+  keepOthers(s,[...q.ops,...side]);
+}
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows,trashed=trashedHere(s,batch)) {
   const folders=rows?.folders;
   let index=0;
@@ -52,7 +58,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     const answers=commandResults.get(q.cmdId)??[];
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
-    if(taskSideFailed(answers))for(const [key,side] of s.outbox)if(side.after===q.cmdId && !side.batchId)s.outbox.delete(key);
+    if(!q.originalRetry && q.ops.some(op=>op.kind==='task.move') && answers.every(r=>r.result==='rejected'))refusedMove(s,q,now);
+    else if(taskSideFailed(answers))dropUnsentSides(s,q.cmdId,now);
     // fix1 P0-2 / fix3: a server that cannot read a block op's base refused it unchanged; it is settled quietly there (no hold).
     if(settleBlockAnswer(s,q,answers,now))continue;
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
@@ -183,6 +190,7 @@ export class Sender {
     await this.p.write('ack',s=>{
       if(s.meta.state==='returned')return;
       if(!isSendStop(reason))keepPending(s,reason,this.p.now(),reason==='epoch-mismatch');
+      if(reason==='invalid')s.meta.invalidApply=false;
       s.meta.stop=reason;
     });
   }
@@ -335,10 +343,13 @@ export class Sender {
               if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
               // The envelope failed before the server could give any per-command results.
               for(const q of s.outbox.values())if(q.batchId===batch.batchId){
+                if(q.ops.some(op=>op.kind==='task.move'))refusedMove(s,q,this.p.now());
                 holdRejected(s,q,'shape',this.p.now());
               }
               s.meta.batch=null;
               s.meta.stop='invalid';
+              s.meta.invalidApply=true;
+              reapplyPending(s,this.p.now());
             });
             return;
           }
