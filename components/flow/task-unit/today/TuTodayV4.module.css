@@ -1016,8 +1016,8 @@
   margin: 0 16px 0 46px; padding: 0; border: 0; border-block-end: 1px solid var(--v4-line); border-radius: 0; background: none; box-sizing: border-box;
   font-size: .8125rem; line-height: 1.125rem; font-weight: 500; color: var(--v4-ink2); text-align: start; }
 .root .f3::after { content: ""; position: absolute; inset: -4px 0; }
-/* Keep the 4px hit extension in its own gap, clear of the last task. The bottom border takes 1px. */
-.root .f3[data-v4-row="periods"] { margin-block-start: 4px; }
+/* Reserve the top extension only after subtasks. Repeat lists already end in a separate write band. */
+.root :global(section:has([data-tu-sub])) + .f3[data-v4-row="periods"] { margin-block-start: 4px; }
 .root .f3[data-v4-row="periods"]::after { bottom: -5px; }
 .root .f3:active { background: var(--v4-press); }
 .root .f3 .n { font-weight: 400; color: var(--v4-ink3); }
@@ -1039,6 +1039,8 @@
 .root .section :global(section[data-v4-group]) h3.gh { display: flex; align-items: stretch; }
 .root .section :global(section[data-v4-group]) .gh > .ghGo { flex: 0 1 auto; width: auto; min-width: 56px; padding-inline-end: 12px; }
 .root .section :global(section[data-v4-group]) .gh > .ghFold { flex: none; width: 60px; margin-inline-start: auto; justify-content: flex-end; }
+/* The fold button already fills the 44px heading. Its extension must not cover the first repeat menu. */
+.root .section :global(section[data-v4-group]) .gh > .ghFold::after { inset-block: 0; }
 .root .section :global(section[data-v4-group]) .gh > .ghNone { color: var(--v4-ink3); }
 .ghName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* '폴더 없음' 화면 (시안 ③): 제목 22/30 800 ink2, 부제 13/19 ink3, 구역 머리는 1 구역(.s1), 날짜 머리는 다가오는 일의 날짜처럼 14/20 700. */

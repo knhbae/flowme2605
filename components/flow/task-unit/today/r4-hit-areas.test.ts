@@ -76,7 +76,8 @@ test('받은 링크, 알림, 내보내기, 폴더와 기록의 누르는 영역�
 test('주간 입력과 설정 제목이 이웃 버튼을 덮지 않고 PC 폴더명은 두 줄 안에 들어간다', () => {
   const v4 = css('TuTodayV4.module.css');
   const extension = -px(rule(v4, '.root .f3::after'), 'inset')[0];
-  const gap = px(rule(v4, '.root .f3[data-v4-row="periods"]'), 'margin-block-start')[0];
+  const gap = px(rule(v4, '.root :global(section:has([data-tu-sub])) + .f3[data-v4-row="periods"]'), 'margin-block-start')[0];
+  assert.equal(px(rule(v4, '.root .section :global(section[data-v4-group]) .gh > .ghFold::after'), 'inset-block')[0], 0);
   assert.ok(gap >= extension, '주간 입력이 위 행의 시간과 메뉴를 가리지 않는다');
   const bottom = -px(rule(v4, '.root .f3[data-v4-row="periods"]::after'), 'bottom')[0];
   assert.ok(px(rule(v4, '.root .f3'), 'min-height')[0] + extension + bottom - 1 >= 44);
