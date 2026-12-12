@@ -7,7 +7,7 @@ import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
 import {choiceFitsDraft,validDraft,validDraftV14} from './flow-wire';
 import {askUntil,seoulDay} from '../flow/ask';
-import {linkStepsChanged} from '../flow/link-update';
+import {linkPending,sameStepIds} from '../flow/link-update';
 /** 부탁 링크: the one step's 마감 (a full day), when it has one. */
 const askDue=(d:FlowDraft|FlowDraftV14)=>{const due=(d.steps[0] as {dueDate?:unknown}|undefined)?.dueDate;return typeof due==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(due)?due:null;};
 
@@ -83,11 +83,16 @@ function planLinkUpdate(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.update
   demand(validDraft(r.draft)||validDraftV14(r.draft)&&v14KeysFit(r.draft),'invalid');
   demand(publishable(r.draft),'source-required');
   demand(keepsV14(cur,r.draft),'v14-draft');
-  demand(!linkStepsChanged(cur.steps,r.draft.steps),'steps-changed');
+  // Never infer an old ordinal ID from a title or a position in a newly built folder.
+  demand(sameStepIds(cur.steps,r.draft.steps),'steps-changed');
+  const pending=linkPending(draftOf(cur),r.draft);
+  demand(pending,'unchanged');
+  demand(!pending.stepsChanged,'steps-changed');
+  demand(!pending.nonTextChanged,'text-only');
   const d=r.draft,versionId='fver-'+randomUUID();
   const number=1+Math.max(0,...s.versions.filter(v=>v.flow_id===h0.id).map(v=>v.number));
   p.rows.versions.push({id:versionId,flow_id:h0.id,number,status:'published',title:d.title,summary:d.summary,anchor:d.anchor,
-    source:cleanSource(d.source),author_label:d.authorLabel,steps:d.steps,ext:{...nextExt(undefined,d),visibility:'unlisted'},
+    source:cur.source,author_label:d.authorLabel,steps:d.steps,ext:{...nextExt(undefined,d),visibility:'unlisted'},
     seq:++p.to,created_at:stamp,published_at:stamp});
   p.rows.heads.push({...h0,current_version_id:versionId,seq:++p.to,updated_at:stamp});
   p.outcome.flowId=h0.id;p.outcome.versionId=versionId;

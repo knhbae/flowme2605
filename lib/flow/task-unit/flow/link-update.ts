@@ -1,18 +1,8 @@
-/**
- * 첫 판 2 · 같은 링크로 고치기 (REQ v1.3 V5): a link's 판 may move on the same address only when its steps are the same steps
- * — the same step ids in the same order — so a step's 후기, follower rows and imports keep pointing at the same step.
- * Words, days, 준비물 and the page may change. Adding, removing or reordering steps is refused ('steps-changed'); that is a
- * new link (끄고 새로). The app's plan, the memory backend and the database (runbooks/mvp-first-db-delta/link-update) keep the
- * id rule; the app also refuses an order change it can see (the same titles in another order: ids are by position,
- * folder-to-flow), which the database cannot see.
- *
- * 첫 판 2 고침 (Fable P1-1, 12/12): ids by place made "the same ids" mean only "as many steps". With the switch on, a step's
- * id is now its own line's (lineStepIds): the same line keeps its id from one 판 to the next and a new line gets a new one,
- * so the database's rule means the same steps. A link sent with place numbers keeps them only while every step title is
- * the same in the same place.
- */
-import type { FlowDraft, FlowDraftV14 } from './types';
+import { ruleLabel } from '../repeat/engine';
 import { FIRST_CUT_QA } from './first-cut-qa';
+import { offsetWords } from './projection';
+import { SOURCE_KIND_LABEL } from './source';
+import type { FlowAnchorDef, FlowDraftV14, FlowStepV14 } from './types';
 
 /** The switch: [고친 내용 보내기] in the send sheet and the 'link.update' request. Off: the link stays fixed as before. */
 export const LINK_SAME_ADDRESS: boolean = FIRST_CUT_QA;
@@ -54,61 +44,171 @@ export function lineStepId(scope: string, key: string): string {
 /** Steps sent with place numbers (step-1, step-2, …), as every link was before 첫 판 2 고침. */
 export const placeNumbered = (steps: Steps): boolean => steps.length > 0 && steps.every((s, i) => s.id === `step-${i + 1}`);
 
-/**
- * The ids of the lines going out, in the draft's order. `was`: the link's live 판, when there is one. A link with place
- * numbers keeps them while every title is the same in the same place (nothing moved under another step); otherwise each
- * line takes its own id, and the link's steps count as changed.
- */
-export function lineStepIds(scope: string, lines: readonly { key: string; title: string }[], was?: Steps | null): string[] {
-  if (was && was.length === lines.length && (was.length === 0 || placeNumbered(was)) && was.every((s, i) => s.title.trim() === lines[i].title.trim()))
-    return lines.map((_, i) => `step-${i + 1}`);
+/** Send sheets pass the original row key, including when comparing against a link created before row IDs existed. */
+export function lineStepIds(scope: string, lines: readonly { key: string; title: string }[], _was?: Steps | null): string[] {
   const seen = new Set<string>();
-  return lines.map(l => {
-    let id = lineStepId(scope, l.key);
-    for (let k = 2; seen.has(id); k++) id = lineStepId(scope, l.key + '#' + k);
+  return lines.map(line => {
+    let id = lineStepId(scope, line.key);
+    for (let k = 2; seen.has(id); k++) id = lineStepId(scope, line.key + '#' + k);
     seen.add(id);
     return id;
   });
 }
 
-/** Stable JSON: keys sorted, undefined left out, so a stored step and a freshly built one compare by value. */
-function stable(x: unknown): string {
-  if (Array.isArray(x)) return '[' + x.map(stable).join(',') + ']';
-  if (x && typeof x === 'object') {
-    const o = x as Record<string, unknown>;
-    return '{' + Object.keys(o).filter(k => o[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stable(o[k])).join(',') + '}';
+/** An old link can edit its published steps directly. Keys, order, checklist IDs and references come from that version. */
+export function legacyTitleDraft(published: FlowDraftV14, titles: Readonly<Record<string, string>>): FlowDraftV14 {
+  const { title, summary, authorLabel, source, anchor, steps, anchors, sections, page, planText } = published;
+  return {
+    title, summary, authorLabel, source, anchor,
+    steps: steps.map(step => Object.hasOwn(titles, step.id) ? { ...step, title: titles[step.id] } : step),
+    ...(anchors !== undefined && { anchors }), ...(sections !== undefined && { sections }),
+    ...(page !== undefined && { page }), ...(planText !== undefined && { planText }),
+  };
+}
+
+function stable(value: unknown): string {
+  return JSON.stringify(value ?? null, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map(k => [k, item[k]])) : item);
+}
+
+export type LinkChangeDetail = { label: string; before: string; after: string };
+export type LinkPending = {
+  changed: number; stepsChanged: boolean; nonTextChanged: boolean; old?: true; details: LinkChangeDetail[];
+};
+
+const dateUnits = { none: '', day: '일', week: '주', month: '개월', monthday: '개월' };
+function whenWords(when: FlowStepV14['when']): string {
+  if (when.unit === 'fixed') return when.date;
+  if (when.unit === 'none') return '날짜 없음';
+  if (when.offset === 0) return '기준 날 (' + (when.unit === 'monthday' ? '매달 같은 날' : dateUnits[when.unit] + ' 단위') + ')';
+  return `기준 날 ${Math.abs(when.offset)}${dateUnits[when.unit]} ${when.offset < 0 ? '전' : '후'}${when.unit === 'monthday' ? ' (매달 같은 날)' : ''}`;
+}
+
+/** Compare old generated checklist numbers to the new generated ones for display only. This cannot authorize a write. */
+function asOldNumbers(step: FlowStepV14, index: number): FlowStepV14 {
+  return {
+    ...step, id: `step-${index + 1}`,
+    subchecks: step.subchecks.map((c, j) => c.id === `check-${step.id.slice(5)}-${j + 1}`
+      ? { ...c, id: `check-${index + 1}-${j + 1}` } : c),
+  };
+}
+
+const display = (value: unknown): string => value == null || value === '' ? '없음' : String(value);
+const urls = (value: string) => value.match(/https?:\/\/[^\s<>"']+/gi) ?? [];
+const named = (defs: readonly { key: string; label: string }[] | undefined, key?: string | null) =>
+  defs?.find(d => d.key === key)?.label ?? display(key);
+const covers = { bag: '가방', walk: '걷기', car: '자동차', box: '상자' };
+function baseWords(draft: FlowDraftV14, base: FlowAnchorDef['base']): string {
+  return base ? named(draft.anchors, base.key) + ' 기준 ' + offsetWords(base) : '독립된 기준 날';
+}
+function repeatWords(repeat: FlowStepV14['repeat']): string {
+  if (!repeat) return '없음';
+  const end = repeat.untilOffset != null ? offsetWords(repeat.untilOffset) + '까지'
+    : repeat.count != null ? repeat.count + '회' : '종료일 없음';
+  const from = repeat.rule.from === 'plan' ? '정해진 날부터' : '완료한 날부터';
+  return [ruleLabel(repeat.rule), end, from].join(' · ');
+}
+
+/** Count changed places; a single step can have multiple field-level before/after details. */
+export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending | null {
+  const details: LinkChangeDetail[] = [];
+  const places = new Set<string>();
+  let nonTextChanged = false;
+  function difference(place: string, label: string, before: unknown, after: unknown, text: boolean,
+    beforeWords?: string, afterWords?: string) {
+    if (before === after || stable(before) === stable(after)) return;
+    places.add(place);
+    details.push({ label, before: beforeWords ?? display(before), after: afterWords ?? display(after) });
+    if (!text || typeof before === 'string' && typeof after === 'string' && stable(urls(before)) !== stable(urls(after))) nonTextChanged = true;
   }
-  return JSON.stringify(x ?? null);
+  difference('title', '계획 이름', was.title, next.title, true);
+  difference('summary', '한 줄 소개', was.summary, next.summary, true);
+  difference('author', '만든 사람 이름', was.authorLabel, next.authorLabel, true);
+  difference('source', '출처 종류', was.source.kind, next.source.kind, false, SOURCE_KIND_LABEL[was.source.kind], SOURCE_KIND_LABEL[next.source.kind]);
+  difference('source', '출처 이름', was.source.label, next.source.label, false);
+  difference('source', '출처 주소', was.source.url, next.source.url, false);
+  difference('anchors', '기준 날', was.anchor, next.anchor, false,
+    was.anchor === 'first' ? '첫날' : '마지막 날', next.anchor === 'first' ? '첫날' : '마지막 날');
+  // planText is executable input for placement and imports, not a page caption.
+  difference('plan', '계획 원문', was.planText, next.planText, false);
+  for (const [key, label] of [['check', '확인 안내'], ['warn', '주의할 점'], ['where', '확인할 곳'], ['left', '남은 확인']] as const) {
+    difference('page', label, was.page?.[key] ?? '', next.page?.[key] ?? '', true);
+  }
+  difference('page', '확인 날짜', was.page?.checkedOn, next.page?.checkedOn, false);
+  difference('page', '표지 그림', was.page?.cover?.kind, next.page?.cover?.kind, false,
+    was.page?.cover ? covers[was.page.cover.kind] : '없음', next.page?.cover ? covers[next.page.cover.kind] : '없음');
+  difference('page', '표지 설명', was.page?.cover?.label ?? '', next.page?.cover?.label ?? '', true);
+  for (const [key, name] of [['anchors', '이정표'], ['sections', '묶음']] as const) {
+    const a = was[key] ?? [], b = next[key] ?? [];
+    difference(key, name + ' 구성', a.map(d => d.key), b.map(d => d.key), false,
+      a.map(d => d.label).join(' → ') || '없음', b.map(d => d.label).join(' → ') || '없음');
+    for (const old of a) {
+      const row = b.find(d => d.key === old.key);
+      if (!row) continue;
+      difference(key, name + ' 이름', old.label, row.label, true);
+      if ('anchorKey' in old && 'anchorKey' in row) {
+        difference(key, name + ' 기준', old.anchorKey, row.anchorKey, false, named(was.anchors, old.anchorKey), named(next.anchors, row.anchorKey));
+      } else if (!('anchorKey' in old) && !('anchorKey' in row)) {
+        difference(key, name + ' 기준', old.base, row.base, false, baseWords(was, old.base), baseWords(next, row.base));
+      }
+    }
+  }
+  const oldFolder = placeNumbered(was.steps) && !placeNumbered(next.steps);
+  const steps = oldFolder ? next.steps.map(asOldNumbers) : next.steps;
+  const stepsChanged = linkStepsChanged(was.steps, steps);
+  const indices = new Map(steps.map((s, i) => [s.id, i]));
+  const original = new Set(was.steps.map(s => s.id));
+  // Moving a step shifts other indices too. Show the complete order once, only if common steps changed relative order.
+  const oldOrder = was.steps.filter(s => indices.has(s.id)), newOrder = steps.filter(s => original.has(s.id));
+  difference('order', '단계 순서', oldOrder.map(s => s.id), newOrder.map(s => s.id), true,
+    oldOrder.map(s => s.title).join(' → '), newOrder.map(s => s.title).join(' → '));
+  for (const [index, old] of was.steps.entries()) {
+    const i = indices.get(old.id), step = i === undefined ? undefined : steps[i];
+    const place = 'step/' + old.id, label = `${index + 1}단계`;
+    if (!step) {
+      difference(place, label + ' 삭제', old.title, '', true);
+      continue;
+    }
+    for (const [k, name] of [['title', '이름'], ['description', '설명'], ['completion', '완료 기준'], ['caution', '주의할 점']] as const) {
+      difference(place, label + ' ' + name, old[k], step[k], true);
+    }
+    difference(place, label + ' 날짜', old.when, step.when, false, whenWords(old.when), whenWords(step.when));
+    for (const [k, name] of [['sourceUrl', '출처 주소'], ['time', '시각'], ['dueDate', '마감 날짜']] as const) {
+      difference(place, label + ' ' + name, old[k], step[k], false);
+    }
+    difference(place, label + ' 마감까지 기간', old.dueOffset, step.dueOffset, false,
+      old.dueOffset != null ? offsetWords(old.dueOffset) : '없음', step.dueOffset != null ? offsetWords(step.dueOffset) : '없음');
+    difference(place, label + ' 기준 이정표', old.anchorKey, step.anchorKey, false, named(was.anchors, old.anchorKey), named(next.anchors, step.anchorKey));
+    difference(place, label + ' 묶음', old.sectionKey, step.sectionKey, false, named(was.sections, old.sectionKey), named(next.sections, step.sectionKey));
+    difference(place, label + ' 반복', old.repeat, step.repeat, false, repeatWords(old.repeat), repeatWords(step.repeat));
+    difference(place, label + ' 목표', old.goal, step.goal, false,
+      old.goal ? old.goal.target + old.goal.unit : '없음', step.goal ? step.goal.target + step.goal.unit : '없음');
+    if (linkStepsChanged(old.subchecks, step.subchecks)) nonTextChanged = true;
+    difference(place, label + ' 하위 할 일 구성', old.subchecks.map(c => c.id), step.subchecks.map(c => c.id), false,
+      old.subchecks.map(c => c.title).join(' → ') || '없음', step.subchecks.map(c => c.title).join(' → ') || '없음');
+    const checks = new Map(step.subchecks.map(c => [c.id, c.title]));
+    old.subchecks.forEach((c, j) => {
+      if (checks.has(c.id)) difference(place, `${label} 하위 할 일 ${j + 1}`, c.title, checks.get(c.id), true);
+    });
+  }
+  steps.forEach((s, i) => {
+    if (!original.has(s.id)) difference('step/' + s.id, `${i + 1}단계 추가`, '', s.title, true);
+  });
+  if (!details.length) return null;
+  return { changed: places.size, stepsChanged: stepsChanged || oldFolder, nonTextChanged, details, ...(oldFolder && { old: true as const }) };
 }
 
-type Draftish = Pick<FlowDraft, 'title' | 'summary'> & { steps: readonly unknown[]; anchors?: unknown; sections?: unknown; planText?: unknown; page?: unknown };
-/** "고친 곳 N개": each step that differs, and the title, summary, 기준 날·묶음 and the page words as one place each. */
-export function linkChangeCount(was: Draftish, next: Draftish): number {
-  let n = 0;
-  for (const k of ['title', 'summary'] as const) if ((was[k] ?? '').trim() !== (next[k] ?? '').trim()) n++;
-  if (stable(was.anchors ?? []) !== stable(next.anchors ?? []) || stable(was.sections ?? []) !== stable(next.sections ?? [])) n++;
-  if (stable(was.page ?? null) !== stable(next.page ?? null)) n++;
-  const len = Math.max(was.steps.length, next.steps.length);
-  for (let i = 0; i < len; i++) if (stable(was.steps[i]) !== stable(next.steps[i])) n++;
-  return n;
-}
-
-/** old: a link sent with place numbers whose titles changed (it can move only with every title as it was). */
-export type LinkPending = { changed: number; stepsChanged: boolean; old?: true };
-/** What the send sheet says about a live link: nothing (null) when the folder is as sent. */
-export function linkPending(was: FlowDraft | FlowDraftV14, next: FlowDraft | FlowDraftV14): LinkPending | null {
-  const changed = linkChangeCount(was, next);
-  if (!changed) return null;
-  const stepsChanged = linkStepsChanged(was.steps, next.steps);
-  return { changed, stepsChanged, ...(stepsChanged && placeNumbered(was.steps) && !placeNumbered(next.steps) ? { old: true as const } : {}) };
+export function linkChangeCount(was: FlowDraftV14, next: FlowDraftV14): number {
+  return linkPending(was, next)?.changed ?? 0;
 }
 
 export const LINK_UPDATE_COPY = {
   pending: (n: number) => `고친 곳 ${n}개를 아직 링크로 안 보냈어요`,
   send: '고친 내용 보내기',
   sent: '고친 내용을 같은 주소로 보냈어요. 이미 가져간 사람의 일정은 그대로예요.',
-  stepsChanged: '단계를 더하거나 빼거나 순서를 바꾼 계획은 같은 주소로 못 보내요. 링크를 끄고 새로 만들어 주세요.',
-  stepsChangedOld: '전에 만든 링크는 단계 이름이 모두 그대로일 때만 같은 주소로 보낼 수 있어요. 링크를 끄고 새로 만들어 주세요.',
+  stepsChanged: '단계를 추가하거나 빼거나 다른 단계로 바꾸거나 순서를 옮기면 새 링크로 보내야 해요.',
+  stepsChangedOld: '전에 만든 링크는 아래에서 원래 단계의 이름을 고칠 수 있어요.',
+  nonTextChanged: '같은 링크에는 글만 고쳐 보낼 수 있어요. 날짜나 링크, 계획 구성을 바꾸려면 새 링크로 보내 주세요.',
   fixedOn: (what: string) => `${what} 고친 뒤 [고친 내용 보내기]를 누르면 같은 주소로 나가요`,
   fixedOnSub: '이미 가져간 사람의 일정은 그대로예요. 남긴 후기도 그 단계에 그대로 있어요.',
 } as const;

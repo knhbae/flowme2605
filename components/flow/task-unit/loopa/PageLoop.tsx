@@ -9,7 +9,7 @@ import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {
   CREATOR_CHANNEL_REL, CREATOR_WARN_LEAD, CREATOR_WARN_MAX, FLOW_MAKER_HIDE, FOLDED_NOTE, MAKER_HIDE_COPY, NOTES_CHIP_FROM, REPORT_BODY_MAX, REPORT_REASONS, REPORT_SENT, REPORT_SENT_FOLDED, STEP_NOTES_SHOWN, WHAT_IS_PUBLIC_TITLE,
-  creatorLine, foldsAtOnce, makerHiddenLine, reportReasonsFor, noteMonth, ownerLine, peopleLine, readMakerHidden, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
+  appendReviewPage, creatorLine, foldsAtOnce, makerHiddenLine, reportReasonsFor, noteMonth, ownerLine, peopleLine, readMakerHidden, readOwnerStats, readPublicNotes, rememberReport, reportedHere,
   type MakerHiddenNote, type OwnerStats, type PublicNotes, type ReportReason,
 } from '../../../../lib/flow/task-unit/flow/loopa';
 import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
@@ -58,6 +58,8 @@ export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string |
 
 export type PageLoopState = {
   on: boolean;
+  flowId?: string;
+  more?: (stepId: string, afterNote: string) => Promise<boolean>;
   data: PublicNotes | null;
   stats: OwnerStats | null;
   operator: boolean;
@@ -77,31 +79,51 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
   on: boolean; flowId: string; signed: FlowNotesCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
 }): PageLoopState {
   const [data, setData] = useState<PublicNotes | null>(on ? initial : null);
-  const [stats, setStats] = useState<OwnerStats | null>(null);
-  const [operator, setOperator] = useState(false);
-  const [makerHidden, setMakerHidden] = useState<MakerHiddenNote[]>([]);
+  // Never show the previous account's numbers or moderation controls while the next read is pending.
+  const session = useMemo(() => ({ flowId, signed }), [flowId, signed, on]);
+  const [privateRead, setPrivateRead] = useState<{ session: typeof session; stats: OwnerStats | null; operator: boolean } | null>(null);
+  const stats = privateRead?.session === session ? privateRead.stats : null;
+  const operator = privateRead?.session === session && privateRead.operator;
+  const [hiddenRead, setHiddenRead] = useState<{ session: typeof session; notes: MakerHiddenNote[] } | null>(null);
+  const makerHidden = hiddenRead?.session === session ? hiddenRead.notes : [];
   const [reads, setReads] = useState(0);
   useEffect(() => {
     if (!on || !flowId) return;
     let live = true;
-    void anon({ kind: 'public', flowId }).then(r => { if (live) setData(readPublicNotes(r)); });
+    void anon({ kind: 'public', flowId }).then(r => { if (live) setData(readPublicNotes(r)); }).catch(() => { if (live) setData(null); });
     return () => { live = false; };
   }, [on, flowId, anon, reads]);
   // 첫 판 6: stats answer only the maker, so they say whose page this is.
   const maker = on && makerOn && !!signed && stats !== null;
   useEffect(() => {
-    if (!maker || !signed) { setMakerHidden([]); return; }
+    if (!maker || !signed) { setHiddenRead(null); return; }
     let live = true;
-    void signed({ kind: 'maker.hidden', flowId }).then(r => { if (live) setMakerHidden(readMakerHidden(r) ?? []); }).catch(() => null);
+    void signed({ kind: 'maker.hidden', flowId }).then(r => { if (live) setHiddenRead({ session, notes: readMakerHidden(r) ?? [] }); }).catch(() => null);
     return () => { live = false; };
-  }, [maker, signed, flowId, reads]);
+  }, [maker, signed, flowId, reads, session]);
   useEffect(() => {
-    if (!on || !flowId || !signed) { setStats(null); setOperator(false); return; }
+    if (!on || !flowId || !signed) return;
     let live = true;
-    void signed({ kind: 'stats', flowId }).then(r => { if (live) setStats(readOwnerStats(r)); }).catch(() => null);
-    void signed({ kind: 'operator' }).then(r => { if (live) setOperator(r.ok === true && r.operator === true); }).catch(() => null);
+    void signed({ kind: 'stats', flowId }).then(r => {
+      if (live) setPrivateRead(prev => ({ session, stats: readOwnerStats(r), operator: prev?.session === session && prev.operator }));
+    }).catch(() => null);
+    void signed({ kind: 'operator' }).then(r => {
+      if (live) setPrivateRead(prev => ({ session, stats: prev?.session === session ? prev.stats : null, operator: r.ok === true && r.operator === true }));
+    }).catch(() => null);
     return () => { live = false; };
-  }, [on, flowId, signed]);
+  }, [on, flowId, signed, session]);
+  const more = useCallback(async (stepId: string, afterNote: string) => {
+    if (!on || !data || !data.steps.some(s => s.id === stepId && s.nextAfter === afterNote)) return false;
+    const request = { kind: 'public' as const, flowId, stepId, afterNote };
+    const raw = await anon(request).catch(() => null);
+    const page = raw?.flowId === flowId ? readPublicNotes(raw) : null;
+    if (!page || !appendReviewPage(data, stepId, afterNote, page)) {
+      if (raw?.reason === 'not-found' || page) setReads(n => n + 1);
+      return false;
+    }
+    setData(d => d && (appendReviewPage(d, stepId, afterNote, page) ?? d));
+    return true;
+  }, [anon, data, flowId, on]);
   const fold = useCallback((noteId: string) => setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st,
     notes: st.notes.map(n => (n.id === noteId ? { id: n.id, month: n.month, folded: true as const, mine: true as const } : n)) })) })), []);
   const hide = useCallback(async (noteId: string) => {
@@ -119,11 +141,11 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
     // Read both again: the page's count and the maker's own list come from the server.
     if (hidden) setData(d => d && ({ ...d, steps: d.steps.map(st => (st.notes.some(n => n.id === noteId)
       ? { ...st, total: Math.max(0, st.total - 1), notes: st.notes.filter(n => n.id !== noteId), makerHidden: (st.makerHidden ?? 0) + 1 } : st)) }));
-    else setMakerHidden(list => list.filter(n => n.id !== noteId));
+    else setHiddenRead(read => read && ({ ...read, notes: read.notes.filter(n => n.id !== noteId) }));
     setReads(n => n + 1);
     return true;
   }, [signed, maker]);
-  return { on, data, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
+  return { on, flowId, data, more, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
 }
 
 // ───────── (d) pieces ─────────
@@ -156,6 +178,7 @@ export function PeopleAndChip({ loop }: { loop: PageLoopState }) {
 /** The lines under one step ('따라 한 사람 후기 N'): the newest open; "후기 N개 모두 보기" shows up to 3, then "더 보기" the rest. Each with 신고. */
 export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; stepId: string; onReport: (noteId: string) => void }) {
   const [shown, setShown] = useState(1);
+  const [loading, setLoading] = useState<'idle' | 'busy' | 'failed'>('idle');
   const step = loop.on ? loop.data?.steps.find(st => st.id === stepId) : undefined;
   // Gemini 12/12: a line folded by someone's report is left out for everyone else (no trace, no month); only this
   // browser, which reported it, sees '가렸어요'.
@@ -185,7 +208,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
         <li key={n.id} className={s.note} data-loopa-note={n.id}>
           <span className={s.noteText}>
             {n.folded ? <span className={s.noteFolded}>{FOLDED_NOTE}</span> : n.body}
-            {!n.folded && <small>{noteMonth(n.month)}</small>}
+            {!n.folded && <small>{noteMonth(n.month)}{n.earlierVersion && ' · 앞 판 기록'}</small>}
           </span>
           {loop.operator && !n.folded && (
             <button type="button" className={s.opHide} data-loopa-op-hide={n.id} onClick={() => void loop.hide(n.id)}>숨기기</button>
@@ -196,23 +219,53 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
         </li>
       ))}
     </ul>
-    {visible.length > shown && (
-      <button type="button" className={s.link} data-loopa-more={stepId}
-        onClick={() => setShown(shown === 1 ? STEP_NOTES_SHOWN : visible.length)}>
-        {shown === 1 ? `후기 ${total}개 모두 보기` : '더 보기'}
+    {(visible.length > shown || (step?.nextAfter && loop.more)) && (
+      <button type="button" className={s.link} data-loopa-more={stepId} disabled={loading === 'busy'}
+        onClick={async () => {
+          if (shown < visible.length) {
+            setShown(shown === 1 ? STEP_NOTES_SHOWN : visible.length);
+          } else if (step?.nextAfter && loop.more) {
+            setLoading('busy');
+            const ok = await loop.more(stepId, step.nextAfter);
+            if (ok) setShown(Infinity);
+            setLoading(ok ? 'idle' : 'failed');
+          }
+        }}>
+        {loading === 'busy' ? '읽는 중…' : shown === 1 ? `후기 ${total}개 모두 보기` : '더 보기'}
       </button>
     )}
+    {loading === 'failed' && step?.nextAfter && <p className={s.text} role="status">후기를 더 읽지 못했어요. 다시 눌러 주세요.</p>}
     {makerPart}
   </div>;
 }
 
-/** The foot row: '무엇이 공개되나', 이 Flow 신고, and the operator's 신고 목록. */
+/** Keep the plan and review reports distinct. Both review entry points use the same note id and duplicate guard. */
 export function LoopFoot({ loop, onWhat, onReportFlow, onReports }: { loop: PageLoopState; onWhat: () => void; onReportFlow: () => void; onReports: () => void }) {
+  const [target, setTarget] = useState<{ flowId: string; noteId: string | null } | null>(null);
   if (!loop.on) return null;
+  const visible = loop.data?.steps.flatMap(st => st.notes.filter(n => !n.folded && n.body)) ?? [];
+  const close = () => setTarget(null);
   return <div className={s.foot} data-loopa-foot="">
     <button type="button" className={s.link} data-loopa-what="" onClick={onWhat}>{WHAT_IS_PUBLIC_TITLE}</button>
     <button type="button" className={s.link} data-loopa-report-flow="" onClick={onReportFlow}>이 Flow 신고</button>
     {loop.operator && <button type="button" className={s.link} data-loopa-op-list="" onClick={onReports}>신고 목록</button>}
+    <button type="button" className={s.link} data-loopa-report-review="" style={{ flexBasis: '100%', textAlign: 'left' }}
+      onClick={() => loop.flowId && setTarget({ flowId: loop.flowId, noteId: null })}>문제 있는 후기 알리기</button>
+    {target && target.flowId === loop.flowId && (target.noteId
+      ? <ReportSheet loop={loop} flowId={target.flowId} noteId={target.noteId} close={close} />
+      : <div className={s.scrim} data-v4-scrim="" onClick={close}>
+          <SheetSection className={s.sheet} role="dialog" aria-modal="true" aria-label="문제 있는 후기 알리기" close={close}
+            onClick={e => e.stopPropagation()}>
+            <SheetHead title="문제 있는 후기 알리기" close={close} />
+            <div className={s.body}>
+              <p className={s.text}>{visible.length ? '알릴 후기를 골라 주세요.' : '지금 공개된 후기가 없어요.'}</p>
+              {visible.map(n => <button type="button" className={s.secondary} key={n.id} data-loopa-pick-review={n.id}
+                style={{ overflowWrap: 'anywhere', textAlign: 'left', padding: '10px 12px' }}
+                onClick={() => setTarget({ ...target, noteId: n.id })}>{n.body} <small>· {noteMonth(n.month)}{n.earlierVersion && ' · 앞 판 기록'}</small></button>)}
+              {loop.data?.steps.some(st => st.nextAfter) && <p className={s.text}>찾는 후기가 없으면 해당 단계에서 [더 보기]를 눌러 주세요.</p>}
+            </div>
+          </SheetSection>
+        </div>)}
   </div>;
 }
 
@@ -236,8 +289,8 @@ export function ReportSheet({ loop, flowId, noteId, close, storage }: {
     if (!reason || state === 'busy') return;
     setState('busy');
     const body = words.trim().slice(0, REPORT_BODY_MAX) || null;
-    const r = await loop.anon({ kind: 'report', flowId, noteId, reason, body });
-    if (r.ok === true) {
+    const r = await loop.anon({ kind: 'report', flowId, noteId, reason, body }).catch(() => null);
+    if (r?.ok === true) {
       rememberReport(store, flowId, noteId);
       if (noteId && foldsAtOnce(reason)) { loop.fold(noteId); setFoldedNow(true); }
       setState('sent');

@@ -48,6 +48,7 @@ test('(d)+(e) on: every line carries its 신고 button; a folded line shows no w
   assert.equal((html.match(/data-loopa-note="/g) ?? []).length, 1, 'the open line only');
   assert.doesNotMatch(html, /data-loopa-more|00000000a002/, 'a folded line is left out and not counted (Gemini 12/12)');
   assert.match(html, /data-loopa-report-flow="">이 Flow 신고/);
+  assert.equal(html.split('문제 있는 후기 알리기').length, 2);
   assert.match(html, /data-loopa-what="">무엇이 공개되나요\?/);
   assert.match(html, /data-loopa-people="">따라 하는 사람 7명</);
   assert.doesNotMatch(html, /data-loopa-op-hide/, 'not an operator: no 숨기기');
@@ -94,7 +95,7 @@ const sheet = (creator?: boolean, flows: unknown[] = []) => renderToStaticMarkup
       close: () => {}, ...(creator === undefined ? {} : { creator }) })),
 ).replace(/<!-- -->/g, '');
 
-test('the send sheet: off by default (no fields); on, the three fields filled from the last Flow sent', () => {
+test('the send sheet: only the nickname is filled. The other two suggestions each have a 쓰기 button', () => {
   const off = sheet();
   assert.equal(off, sheet(false));
   assert.doesNotMatch(off, /data-loopa/);
@@ -102,7 +103,15 @@ test('the send sheet: off by default (no fields); on, the three fields filled fr
   const on = sheet(true, last);
   assert.match(on, /data-loopa-creator-fields=""/);
   assert.match(on, /value="소라"[^>]*data-loopa-name=""|data-loopa-name=""[^>]*value="소라"|aria-label="별명"[^>]*value="소라"/);
-  assert.match(on, /value="https:\/\/example.org\/sora"/);
-  assert.match(on, /value="물 많이"/);
+  assert.doesNotMatch(on, /value="https:\/\/example.org\/sora"|value="물 많이"/);
+  for (const key of ['channel', 'warn']) assert.match(on, new RegExp('data-loopa-use="' + key + '"[^>]*>쓰기<'));
   assert.match(on, /별명·채널·주의할 점은 링크를 연 누구나 봐요\./);
+});
+
+test('the month marks only an older public review; folded and current reviews do not get the label', () => {
+  const initialNotes = notes(null);
+  initialNotes.steps[0].notes[0].earlierVersion = true;
+  assert.match(render({ loopa: { notes: true, initialNotes } }), /12월 · 앞 판 기록/);
+  initialNotes.steps[0].notes[0].earlierVersion = false;
+  assert.doesNotMatch(render({ loopa: { notes: true, initialNotes } }), /앞 판/);
 });

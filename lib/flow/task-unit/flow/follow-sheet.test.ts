@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   FOLLOW_MY_DATE, calendarTookOn, followButton, followChips, followQuestion, followSpanLine, initialFollow, nextMonday, pickDate, pickMethod,
-  pickUnknown, rememberCalendarTook, rememberFollowCount, takeFollowCount, pendingFollowCount, settleFollowCount, dropFollowCount,
+  pickUnknown, rememberCalendarTook, rememberFollowCount, takeFollowCount, pendingFollowCount, withFollowConsent,
 } from './follow-sheet';
 import { buildPublicV14Calendar, buildV14Choice, publicV14FitHash, publicV14HashDates } from './public-v14';
+import { ownerLine, peopleLine, readOwnerStats, readPublicNotes } from './loopa';
 import { FLOW_FIRST_ANCHOR } from './place-v14';
 import type { FlowDraftV14, FlowStepV14 } from './types';
 
@@ -82,44 +83,81 @@ test('the line under the day: count and span, what stays out; the app without a 
   assert.deepEqual(followSpanLine({ method: 'calendar', date: null, eventCount: 0, steps, undated: 0, past: 0 }), []);
 });
 
-test('device memory: the calendar day taken, and the count choice taken once', () => {
+test('calendar memory and the one-use login ticket have separate scopes; a task check never sends a device choice', () => {
   const m = new Map<string, string>();
   const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
-  const id = 'flow-00000000-0000-4000-8000-0000000e5101';
-  assert.equal(calendarTookOn(store, id), null);
+  const id = 'flow-1', version = 'fver-1';
   rememberCalendarTook(store, id, '2026-12-12');
   assert.equal(calendarTookOn(store, id), '2026-12-12');
-  assert.equal(calendarTookOn(store, 'flow-other'), null);
-  assert.equal(takeFollowCount(store, id), null);
-  rememberFollowCount(store, id, false);
-  assert.equal(takeFollowCount(store, id), false);
-  assert.equal(takeFollowCount(store, id), null, 'taken once');
-  const broken = { getItem: () => { throw new Error('denied'); }, setItem: () => { throw new Error('denied'); }, removeItem: () => {} };
-  assert.equal(calendarTookOn(broken, id), null);
-  rememberCalendarTook(broken, id, '2026-12-12');
-  assert.equal(takeFollowCount(broken, id), null);
+  m.set('flowme:follow-count:v1:' + id, '1');
+  for (const counted of [false, true]) {
+    rememberFollowCount(store, id, version, counted);
+    assert.equal(pendingFollowCount(store, id), null, 'a task check keeps the signed account choice');
+    assert.equal(takeFollowCount(store, id, 'another-version'), null);
+    assert.equal(takeFollowCount(store, 'another-flow', version), null);
+    assert.equal(takeFollowCount(store, id, version), counted);
+    assert.equal(takeFollowCount(store, id, version), null, 'login consumes it once');
+  }
+  const broken = { getItem: () => { throw Error(); }, setItem: () => { throw Error(); }, removeItem: () => { throw Error(); } };
+  rememberFollowCount(broken, id, version, false);
+  assert.equal(takeFollowCount(broken, id, version), null);
+  assert.equal(takeFollowCount(null, id, version), null);
+  rememberFollowCount(store, id, version, false);
+  assert.equal(takeFollowCount({ ...store, removeItem: broken.removeItem }, id, version), null, 'a ticket must be consumed');
+  rememberFollowCount(store, id, version, null);
+  assert.equal(takeFollowCount(store, id, version), null, 'a login with no choice clears an abandoned ticket');
+  m.set('flowme:follow-count:signin:v2:' + id + ':' + version, JSON.stringify({ at: 0, counted: true }));
+  assert.equal(takeFollowCount(store, id, version), null, 'an expired ticket cannot opt in');
 });
 
-test('Fable P2-2: the count choice stays until the server takes it; the finish bar then sends it instead of null', () => {
-  const m = new Map<string, string>();
-  const store = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
-  const id = 'flow-00000000-0000-4000-8000-0000000e5102';
-  assert.equal(pendingFollowCount(store, id), null, 'nothing chosen: the bar sends null (a new row counts, ★9)');
-  rememberFollowCount(store, id, false);
-  // The import's follow failed: nothing settled, read again by the bar.
-  assert.equal(pendingFollowCount(store, id), false);
-  assert.equal(pendingFollowCount(store, id), false, 'reading does not take it');
-  settleFollowCount(store, id, true);
-  assert.equal(pendingFollowCount(store, id), false, 'another value sent: a newer choice stays');
-  settleFollowCount(store, id, false);
-  assert.equal(pendingFollowCount(store, id), null, 'the server took it');
-  rememberFollowCount(store, id, true);
-  dropFollowCount(store, id);
-  assert.equal(pendingFollowCount(store, id), null, "the folder's choice replaces it");
-  const broken = { getItem: () => { throw new Error('denied'); }, removeItem: () => { throw new Error('denied'); } };
-  assert.equal(pendingFollowCount(broken, id), null);
-  settleFollowCount(broken, id, false);
-  dropFollowCount(broken, id);
+test('a confirmed account choice permits an import and retries preserve a later folder preference', async () => {
+  const request = { kind: 'import.create' as const, flowId: 'flow', versionId: 'v', epoch: 1, requestId: 'r', folderName: 'test',
+    choice: { anchor: null, selected: ['step'], past: {} }, today: '2026-12-13' };
+  const signal = new AbortController().signal;
+  for (const counted of [false, true]) {
+    const calls: string[] = [];
+    const take = withFollowConsent(async r => { calls.push(r.kind); return 'ok'; }, async r => {
+      calls.push('follow'); assert.deepEqual(r, { kind: 'follow', flowId: 'flow', counted, finished: null }); return { ok: true, counted };
+    }, 'flow', counted, failed => assert.equal(failed, false));
+    await take({ kind: 'list' }, signal);
+    assert.equal(await take(request, signal), 'ok');
+    assert.equal(await take(request, signal), 'ok');
+    assert.deepEqual(calls, ['list', 'follow', 'import.create', 'import.create']);
+  }
+  const failed = { ok: false, reason: 'unavailable' };
+  for (const reply of [{ ok: false }, { ok: true }, { ok: true, counted: true }, null]) {
+    const take = withFollowConsent(async () => assert.fail('unconfirmed import'), async () => {
+      if (reply === null) throw Error('offline');
+      return reply;
+    }, 'flow', false, value => assert.equal(value, true));
+    assert.deepEqual(await take(request, signal), failed);
+    assert.deepEqual(await take({ ...request, kind: 'import.again', importId: 'i', base: 1 }, signal), failed);
+  }
+  for (const missing of ['caller', 'choice', 'flow', 'aborted']) {
+    const take = withFollowConsent(async () => assert.fail(), missing === 'caller' ? null : async () => assert.fail(),
+      missing === 'flow' ? 'other' : 'flow', missing === 'choice' ? null : false, () => assert.fail());
+    assert.deepEqual(await take(request, missing === 'aborted' ? AbortSignal.abort() : signal), failed);
+  }
+  const controller = new AbortController();
+  const closed = withFollowConsent(async () => assert.fail('closed import'), async () => {
+    controller.abort();
+    return { ok: true, counted: true };
+  }, 'flow', true, () => assert.fail('closed form'));
+  assert.deepEqual(await closed(request, controller.signal), failed);
+});
+
+test('the owner sees exact zeroes and a failed calendar read; public counts start at six and finishers at three', () => {
+  const stats = { ok: true, people: 0, finished: 0, notes: 0, notesWeek: 0, calendar: 0 };
+  assert.match(ownerLine(readOwnerStats(stats)!), /따라 하는 사람 0명 · 끝까지 0명/);
+  assert.match(ownerLine(readOwnerStats(stats)!), /캘린더 파일 요청 0건/);
+  assert.match(ownerLine(readOwnerStats({ ...stats, calendar: null })!), /캘린더 파일 요청 수를 불러오지 못했어요/);
+  assert.equal(readOwnerStats({ ...stats, ok: false }), null);
+  assert.equal(readOwnerStats({ ...stats, finished: 1 }), null);
+  const publicLine = (count: number, finished: number) => peopleLine(readPublicNotes({ ok: true, steps: [], people: { count, finished } })!.people);
+  assert.equal(publicLine(0, 0), null);
+  assert.equal(publicLine(5, 5), null);
+  assert.equal(publicLine(6, 2), '따라 하는 사람 6명');
+  assert.equal(publicLine(6, 3), '따라 하는 사람 6명 · 끝까지 한 사람 3명');
 });
 
 test('QA #2: the start day of a Flow with no named 기준 날 rides the sign-in hash and comes back; nothing picked, nothing added', () => {

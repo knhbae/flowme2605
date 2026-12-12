@@ -1,7 +1,7 @@
 // 첫 판 2 고침 (Fable P1-1, 12/12): a step's id is its own line's, not its place. With the switch on, a folder or task send
 // gives each step 'step-' + a number made from the folder (task) id and the line's key, so "the same ids in the same order"
 // (the database's rule for link.update) means the same steps: Fable's scenarios (one out and one in, one swapped for
-// another, a reorder) now count as changed. A link sent with place numbers keeps them only with every title as it was.
+// another, a reorder) now count as changed. Old place numbers can only be edited on the linked version itself.
 // Switch off: step-1, step-2, … as before. Synthetic rows only.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -67,18 +67,25 @@ test("Fable's scenarios now count as changed; a title or a day change does not",
   assert.equal(sameStepIds(was.steps, reordered.steps), false, 'a reorder');
   const renamed = send([prep, { ...run, title: '달리기 30분' }, { ...stretch, memo: '천천히' }], { was: was.steps }).draft;
   assert.equal(sameStepIds(was.steps, renamed.steps), true, 'the same lines, words changed');
-  assert.deepEqual(linkPending(was, renamed), { changed: 1, stepsChanged: false });
+  assert.deepEqual(linkPending(was, renamed), { changed: 1, stepsChanged: false, nonTextChanged: false,
+    details: [{ label: '2단계 이름', before: '달리기', after: '달리기 30분' }] });
 });
 
-test('a link sent with place numbers keeps them while every title is as it was; otherwise it is changed and says so', () => {
+test('old place numbers are never reassigned to live folder rows, even replacements with exactly the same name', () => {
   const old = send([prep, run, stretch]).draft;
   assert.ok(placeNumbered(old.steps));
+  const untouched = send([prep, run, stretch], { was: old.steps }).draft;
+  assert.equal(placeNumbered(untouched.steps), false);
+  assert.equal(linkPending(old, untouched), null, 'merely opening an unchanged folder does not prompt to publish');
   const same = send([prep, run, { ...stretch, own_values: { supplies: '매트' } }], { was: old.steps }).draft;
-  assert.deepEqual(same.steps.map(s => s.id), ['step-1', 'step-2', 'step-3']);
-  assert.equal(linkPending(old, same)?.stepsChanged, false);
+  assert.equal(linkPending(old, same)?.old, true);
+  const replacement = send([prep, {...swim, title:run.title,sort_key:run.sort_key}, stretch], {was:old.steps}).draft;
+  assert.notEqual(replacement.steps[1].id,untouched.steps[1].id);
+  assert.notEqual(replacement.steps[1].id,old.steps[1].id);
   const titled = send([prep, { ...run, title: '달리기 30분' }, stretch], { was: old.steps }).draft;
   assert.equal(placeNumbered(titled.steps), false);
-  assert.deepEqual(linkPending(old, titled), { changed: 3, stepsChanged: true, old: true });
+  assert.deepEqual(linkPending(old, titled), { changed: 1, stepsChanged: true, nonTextChanged: false, old: true,
+    details: [{ label: '2단계 이름', before: '달리기', after: '달리기 30분' }] });
   assert.match(LINK_UPDATE_COPY.stepsChangedOld, /전에 만든 링크/);
   // Once a link carries line ids, a later change of words keeps them.
   assert.deepEqual(lineStepIds(F, [{ key: prep.id, title: '다른 제목' }], [{ id: lineStepId(F, prep.id), title: '준비' }]), [lineStepId(F, prep.id)]);

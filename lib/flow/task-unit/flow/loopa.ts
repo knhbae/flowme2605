@@ -9,7 +9,7 @@ import { FIRST_CUT_QA } from './first-cut-qa';
  *        .............................................. FLOW_NOTES_PUBLIC (d와 e는 이 하나로 함께 켜진다: 신고 없이 남의 글이
  *        보이는 일이 없게. 쓰기 스위치가 꺼져 있으면 공개도 꺼진 것으로 본다)
  */
-export const LOOPA_CREATOR: boolean = false;
+export const LOOPA_CREATOR: boolean = FIRST_CUT_QA;
 export const FLOW_NOTES_WRITE: boolean = FIRST_CUT_QA;
 export const FLOW_NOTES_PUBLIC: boolean = FIRST_CUT_QA;
 /**
@@ -62,10 +62,10 @@ export const NOTES_CHIP_FROM = 4;
 /** https only, one address; anything else is not taken. */
 export function channelUrl(raw: string): string | null {
   const text = raw.trim();
-  if (!text || text.length > 300) return null;
+  if (!text || text.length > 300 || /\s/.test(text) || !/^https:\/\//i.test(text)) return null;
   try {
     const u = new URL(text);
-    return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password ? u.href : null;
+    return u.protocol === 'https:' && !!u.hostname && !u.username && !u.password && u.href.length <= 300 ? u.href : null;
   } catch { return null; }
 }
 
@@ -99,10 +99,11 @@ export const CREATOR_FIELDS_NOTE = '별명·채널·주의할 점은 링크를 �
 export type CreatorFields = { name: string; channel: string; warn: string };
 export const NO_CREATOR: CreatorFields = { name: '', channel: '', warn: '' };
 
-/** What the send sheet puts into the draft: authorLabel, source {mine, '', url}, page.warn. All empty → the draft untouched. */
+/** The channel shares the source slot. Only the author's own work can use the three fields. */
 export function withCreator<T extends { authorLabel: string; source: { kind: 'mine' | 'official' | 'permission'; label: string; url: string }; page?: unknown }>(
   draft: T, fields: CreatorFields,
 ): T {
+  if (draft.source.kind !== 'mine') return draft;
   const name = fields.name.trim().slice(0, CREATOR_NAME_MAX);
   const url = channelUrl(fields.channel) ?? '';
   const warn = fields.warn.trim().slice(0, CREATOR_WARN_MAX);
@@ -111,23 +112,35 @@ export function withCreator<T extends { authorLabel: string; source: { kind: 'mi
     ...draft,
     authorLabel: name,
     source: url ? { kind: 'mine', label: '', url } : draft.source,
-    ...(warn ? { page: { check: '', warn, where: '', left: '', checkedOn: null, cover: null } } : {}),
+    ...(warn ? { page: { check: '', where: '', left: '', checkedOn: null, cover: null,
+      ...(draft.page && typeof draft.page === 'object' ? draft.page : {}), warn } } : {}),
   };
 }
 
-/** The last Flow I sent: its three values fill the sheet the next time (nothing new is stored). */
-export function lastCreatorFields(flows: readonly { link?: true; published?: { authorLabel?: string; source?: { kind?: string; url?: string }; page?: { warn?: string } | null; publishedAt?: string } | null }[] | undefined): CreatorFields {
-  let best: CreatorFields | null = null, at = '';
+type CreatorHistory = readonly { link?: true; ask?: unknown; published?: { authorLabel?: string; source?: { kind?: string; url?: string }; page?: { warn?: string } | null; publishedAt?: string } | null }[] | undefined;
+
+/** Local suggestions are separate from the draft. A link in the pasted text might be a shop, not the creator's channel. */
+export function creatorSuggestions(flows: CreatorHistory, planText = ''): CreatorFields {
+  let best = NO_CREATOR, at = '';
   for (const f of flows ?? []) {
     const p = f.published;
-    if (!f.link || !p) continue;
+    if (!f.link || f.ask || !p || p.source?.kind !== 'mine') continue;
     const when = p.publishedAt ?? '';
-    if (best && when <= at) continue;
-    const url = p.source?.kind === 'mine' ? channelUrl(p.source.url ?? '') ?? '' : '';
+    if (best !== NO_CREATOR && when <= at) continue;
+    const url = channelUrl(p.source.url ?? '') ?? '';
     best = { name: (p.authorLabel ?? '').slice(0, CREATOR_NAME_MAX), channel: url, warn: (p.page?.warn ?? '').slice(0, CREATOR_WARN_MAX) };
     at = when;
   }
-  return best ?? NO_CREATOR;
+  for (const match of planText.matchAll(/https:\/\/[^\s<>"']+/gi)) {
+    const url = channelUrl(match[0].replace(/[.,;!?)\]}]+$/, ''));
+    if (url) return { ...best, channel: url };
+  }
+  return best;
+}
+
+/** A new send remembers only the nickname, including a deliberately blank one. */
+export function lastCreatorFields(flows: CreatorHistory): CreatorFields {
+  return { ...NO_CREATOR, name: creatorSuggestions(flows).name };
 }
 
 // ───────── (e) 전화번호·주소 모양 경고 (tu_flow_pii_v1과 같은 모양을 화면에서 먼저 본다) ─────────
@@ -264,6 +277,22 @@ export function readPublicNotes(raw: unknown): PublicNotes | null {
     people: { any: p.any === true, count: count !== null && count >= 6 ? count : null, finished: count !== null && count >= 6 && finished !== null && finished >= 3 ? finished : null },
   };
 }
+/** A page is for one step. Its total replaces the old total, even when items were removed between reads. */
+export function appendReviewPage(data: PublicNotes, stepId: string, afterNote: string, page: PublicNotes): PublicNotes | null {
+  const current = data.steps.find(s => s.id === stepId);
+  const next = page.steps[0];
+  if (current?.nextAfter !== afterNote || page.steps.length !== 1 || next.id !== stepId) return null;
+  const seen = new Set(current.notes.map(n => n.id));
+  const added = next.notes.filter(n => {
+    if (n.folded || seen.has(n.id)) return false;
+    seen.add(n.id);
+    return true;
+  });
+  if (!added.length || (next.nextAfter && next.nextAfter !== added.at(-1)?.id)) return null;
+  const steps = data.steps.map(s => s === current ? { ...next, notes: [...current.notes, ...added] } : s);
+  return { ...data, steps, notes: steps.reduce((sum, s) => sum + s.total, 0) };
+}
+
 /** "따라 하는 사람 7명 · 끝까지 한 사람 2명", or null (5명 이하: nothing on the public page). */
 export function peopleLine(people: PublicNotes['people']): string | null {
   if (people.count === null) return null;
@@ -295,22 +324,20 @@ export function readMakerHidden(raw: unknown): MakerHiddenNote[] | null {
 }
 export const FOLDED_NOTE = '신고해서 가렸어요. 운영자가 확인해요.';
 
-export type OwnerStats = { people: number; finished: number; calendar: number; notes: number; notesWeek: number };
+export type OwnerStats = { people: number; finished: number; calendar: number | null; notes: number; notesWeek: number };
 export function readOwnerStats(raw: unknown): OwnerStats | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const n = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
   const people = n(r.people), finished = n(r.finished), calendar = n(r.calendar), notes = n(r.notes), notesWeek = n(r.notesWeek);
-  if (r.ok !== true || people === null || finished === null || calendar === null || notes === null || notesWeek === null) return null;
+  if (r.ok !== true || people === null || finished === null || finished > people || notes === null || notesWeek === null) return null;
   return { people, finished, calendar, notes, notesWeek };
 }
 /** The maker's own line (나만 보여요): exact numbers even under 6 (REQ v1.2). */
 export function ownerLine(s: OwnerStats): string {
-  const parts = ['내가 만든 Flow예요', `따라 하는 사람 ${s.people}명`];
-  if (s.finished > 0) parts.push(`끝까지 ${s.finished}명`);
-  parts.push('(나만 보여요)');
+  const parts = ['내가 만든 Flow예요', `따라 하는 사람 ${s.people}명`, `끝까지 ${s.finished}명`, '(나만 보여요)'];
   // 12/12 Codex: one person may take the file twice, so it is a count of requests, never people.
-  if (s.calendar > 0) parts.push(`캘린더 파일 요청 ${s.calendar}건 (사람 수와 따로 세요)`);
+  parts.push(s.calendar === null ? '캘린더 파일 요청 수를 불러오지 못했어요' : `캘린더 파일 요청 ${s.calendar}건 (사람 수와 따로 세요)`);
   if (s.notesWeek > 0) parts.push(`지난 7일 후기 ${s.notesWeek}개`);
   return parts.join(' · ');
 }
