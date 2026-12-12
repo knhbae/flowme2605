@@ -26,7 +26,7 @@ import { memoryDatabase, openTuDb, rowKey, type Inverse, type Snapshot, type TuD
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
-import { dropUnsentSides, enqueue, freshOps, holdRejected, splitBlockSide, takesBackOf } from './outbox';
+import { dropUnsentSides, enqueue, freshOps, holdRejected, keepOthers, splitBlockSide, takesBackOf } from './outbox';
 import { retryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
@@ -142,7 +142,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let snapshot=await database.change('meta',s=>{
     organizeHeldNotes(s);
     // 저장 믿음 (12/1, Codex r2): a refusal held before this rule leaves the undo history too.
-    for(const h of s.held.values())if(!h.previousEpoch)forgetRejectedUndo(s,h);
+    const refused=[...s.held.values()].filter(h=>!h.previousEpoch);
+    for(const h of refused)forgetRejectedUndo(s,h);
+    // Pre-fix folder repairs kept only the replacement IDs in sources / takesBack.
+    keepOthers(s,refused.flatMap(h=>h.ops));
     // Older builds persisted the optimistic date alongside a refused move, even while offline.
     if([...s.held.values()].some(h=>!h.previousEpoch && (h.reason==='move-rejected' || h.ops.some(o=>o.kind==='task.move'))))
       reapplyPending(s,now());

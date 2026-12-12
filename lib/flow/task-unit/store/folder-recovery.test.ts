@@ -82,6 +82,20 @@ test('a removed destination saves new tasks and existing assignments without res
     assert.equal(JSON.stringify(edit).includes('원래 글'),false);assert.equal(JSON.stringify(edit).includes('메모'),false);
   }finally{s.close();}
 });
+test('opening a pre-fix rejected folder retry removes undo by the remapped receipt even without the old ID',async()=>{
+  const f=setup(),id=newTaskId(),op=task(id,'거절된 작업',null),cmdId=newCmdId(),firstOpId=newOpId();
+  await f.database.change('meta',s=>{
+    const back:TuOp={...head(id),kind:'task.delete',base:0,deleteBatch:newCmdId()};
+    s.held.set(cmdId,{cmdId,key:1,heldAt:at,reason:'missing',ops:[op]});
+    s.meta.undo=[{firstOpId,ops:[back],sources:{[op.opId]:back.opId}}];
+  });
+  const store=await f.start();
+  try{
+    assert.equal(store.canUndoCommand({firstOpId}),false);
+    await store.undo();await store.flush();
+    assert.equal(f.requests.some(r=>r.kind==='apply'),false);
+  }finally{store.close();}
+});
 test('an unrelated nested or locally optimistic name never becomes the destination, and an earlier epoch is never retried',()=>{
   const f=setup(),real=newFolderId(),loser=newFolderId(),id=newTaskId(),s=emptySnapshot();
   f.send([folder(real)]);const root=f.rows().folders[0],nested={...root,id:newFolderId(),parent_id:real};

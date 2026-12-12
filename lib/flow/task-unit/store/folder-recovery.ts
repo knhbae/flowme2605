@@ -69,7 +69,10 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
   const commands=new Map<string,string>();
   function queue(h:Held,ops:TuOp[],unfiled:string|undefined){
     const replacements=ops.map(op=>{const opId=newOpId();ids.set(op.opId,opId);return {...op,opId};});
-    const next:Queued={key:h.key,cmdId:newCmdId(),createdAt:now,ops:replacements,...(unfiled?{unfiled}:{} )};
+    // The UI keeps the original firstOpId (even when it belonged to the removed folder.put).
+    // A final rejection must retire that target as well as the replacement receipt IDs.
+    const next:Queued={key:h.key,cmdId:newCmdId(),createdAt:now,ops:replacements,
+      absorbed:[...(h.absorbed??[]),...h.ops.map(op=>op.opId)],...(unfiled?{unfiled}:{})};
     commands.set(h.cmdId,next.cmdId);
     s.outbox.set(next.key,next);
   }

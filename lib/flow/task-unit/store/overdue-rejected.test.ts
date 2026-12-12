@@ -186,6 +186,48 @@ test(mode + ': a later place edit and its undo must not save a refused slot dura
   } finally { store.close(); }
 });
 
+for (const create of [true, false]) for (const folderFirst of [true, false])
+test('refused folder repair cannot undo a task ' + (create ? 'creation' : 'assignment') + ', folder first=' + folderFirst, async () => {
+  const id = newTaskId(), folder = newFolderId(), sent: TuOp[][] = [];
+  let armed = false;
+  const {store, database} = await setup((req, fallback) => {
+    if (armed && req.kind === 'apply') {
+      sent.push(req.batch.commands.flatMap(c => c.ops));
+      if (sent.length <= 2) return rejected(req, sent.length === 1 ? 'folder-name' : 'missing');
+    }
+    return fallback();
+  });
+  try {
+    if (!create) {
+      const prior = newFolderId();
+      await store.putFolder(prior, '기존', 'E');
+      await store.putTask(id, {...atYesterday, folder_id: prior, title: '다른 기기에서 삭제'});
+      await store.flush();
+      await database.change('meta', s => {s.meta.undo = [];});
+    }
+    const head = {id, opId: newOpId(), at: now}, folder_id = folderFirst ? folder : null;
+    const change: TuOp = create ? {...head, kind: 'task.put', row: {...atYesterday, title: '새 일', folder_id}}
+      : {...head, kind: 'task.set', group: 'folder', base: store.getTask(id)!.seq, value: {folder_id}};
+    const put: TuOp = {kind: 'folder.put', id: folder, opId: newOpId(), at: now, row: {title: '중복', sort_key: 'K'}};
+    const ops = folderFirst ? [put, change] : [change, put];
+    const firstOpId = ops[0].opId;
+    await store.commitOps(ops);
+    assert(store.canUndoCommand({firstOpId}));
+    armed = true;
+    await store.flush();
+    assert.equal(sent.length, 2);
+    assert.notEqual(sent[1][0].opId, firstOpId);
+    assert.equal(store.getHeld()[0].reason, 'missing');
+    assert.equal(store.canUndoCommand({firstOpId}), false);
+    assert.equal(store.peekUndo?.(), null);
+    assert.equal(store.isRejected?.([firstOpId]), true);
+    await assert.rejects(store.undo({firstOpId}), /되돌릴 수 없습니다/);
+    await store.undo();
+    await store.flush();
+    assert.equal(sent.length, 2);
+  } finally {store.close();}
+});
+
 for (const twice of [false, true]) test('folder repair keeps the move, dependent and undo together, retry refused=' + twice, async () => {
   const id = newTaskId(), block = newTimeBlockId(), folder = newFolderId();
   const sent: TuOp[][] = [];
