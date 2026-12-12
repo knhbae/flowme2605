@@ -817,7 +817,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onOpenPast={()=>{setCompact(false);setPast(true);}}
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} subDays={subDays} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} reveal={reveal} dropTemp={setUnpin}
-            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
+            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection todayList store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}
             todayEnd={V14_UI?<MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/>:null}

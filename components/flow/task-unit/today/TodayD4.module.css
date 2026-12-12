@@ -162,17 +162,19 @@
 .repeatBand { display: block; width: 100%; height: 12px; min-height: 12px; padding: 0; border: 0; background: none; cursor: pointer; }
 .doneFold { margin: 6px 0 0; }
 .doneFoldBody { padding: 0 2px 4px 4px; }
-.doneRow { display: flex; align-items: center; gap: 0; min-height: 44px; color: var(--v4-ink3); }
+.doneRow { display: flex; align-items: center; gap: 0; min-height: 52px; color: var(--v4-ink3); }
 .doneCheck { flex: none; display: grid; place-items: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
 .doneCheck > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--v4-flow); border: 2px solid var(--v4-flow); color: var(--v4-onacc); font-size: 12px; font-weight: 700; }
 .doneCheck:disabled { opacity: .45; cursor: default; }
-.doneMain { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; padding: 8px 12px 8px 0; border: 0; background: none; text-align: start; font: inherit; font-size: 1rem; color: var(--v4-donetx, var(--v4-ink3)); cursor: pointer; }
+.doneMain { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 44px 8px 0; border: 0; background: none; text-align: start; font: inherit; font-size: 1rem; color: var(--v4-donetx, var(--v4-ink3)); cursor: pointer; }
 .doneRepeatMark { flex: none; color: var(--v4-flow-ink); font-size: .8125rem; font-weight: 700; }
-.doneTime { flex: none; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--v4-ink3); white-space: nowrap; }
+.doneText { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.doneText .doneNote { display: block; }
 .doneTitle { overflow-wrap: anywhere; text-decoration: line-through; }
 .doneTitlePart { text-decoration: none; }
 .doneMeta { flex: none; font-size: .75rem; color: var(--v4-ink3); white-space: nowrap; }
-.doneFolder { margin-inline-start: auto; font-size: .75rem; color: var(--v4-ink3); white-space: nowrap; }
+.doneFolder { margin-inline-start: 7px; font-size: .96875rem; color: var(--v4-ink2); }
+.doneText .doneMeta { margin-inline-start: 7px; white-space: normal; }
 .doneNote { flex: 1 0 100%; min-width: 0; font-size: .8125rem; line-height: 1.35; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .donePending { flex: 1 0 100%; display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; line-height: 1.35; color: var(--v4-ink3); }
 .donePendingDot { flex: none; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--v4-ink3); box-sizing: border-box; }

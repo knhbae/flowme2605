@@ -12,14 +12,14 @@ import { createPortal } from 'react-dom';
 import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-time';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
-  buildOngoingSubtaskCreateOps, cleanSubtaskDraft, ONGOING_DETAIL_SUB, ongoingLaterSummary,
+  buildOngoingSubtaskCreateOps, cleanSubtaskDraft, ONGOING_DETAIL_SUB, nextLaterSubtask, ongoingLaterSummary,
   ongoingSubtaskProgress, ongoingSubtasks, shouldSubmitSubtaskKey, splitOngoingSubtasks, subtaskWhenLabel,
 } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
 import {
   formatPcOngoingSummary, isPcOngoingNarrow, PC_ONGOING_EXPANDED_LIMIT, pcOngoingMoreLabel,
   readPcOngoingOpen, writePcOngoingOpen,
 } from '../../../../lib/flow/task-unit/compute/pc-ongoing';
-import { bigKept, isBigOngoing, keepBig, ongoingLowerLine, ongoingMoreText, shownSubs } from '../../../../lib/flow/task-unit/compute/ongoing-row';
+import { bigKept, isBigOngoing, keepBig, ongoingListWhen, ongoingLowerLine, ongoingMoreText, shownSubs } from '../../../../lib/flow/task-unit/compute/ongoing-row';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { amountText } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
@@ -33,7 +33,7 @@ import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 
 import { deleteTaskConfirmText, followersOf } from '../../../../lib/flow/task-unit/model/task-after';
-import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import { localDayMinutes, minutesClock, taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { recordTask } from '../line/TuLine';
 import { useOptionalTaskActions } from '../actions/TaskActions';
@@ -200,8 +200,9 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
 }
 
 /** ② The list under the folded row's 하는 중 sub-head: active ones, then 잠시 멈춘 일 (kept even when every one is paused). */
-export function OngoingSection({ store, tasks, folders, today, writable = ONGOING_WRITE, limit, moreLabel = 'delta', initialExpandedSubs, storage, folderConvert }: {
+export function OngoingSection({ store, tasks, folders, today, todayList = false, writable = ONGOING_WRITE, limit, moreLabel = 'delta', initialExpandedSubs, storage, folderConvert }: {
   store: TuStore; tasks: readonly TuTask[]; folders: readonly TuFolder[]; today: string;
+  todayList?: boolean;
   /** ONGOING_WRITE: without it the list is read and recorded on, but no state change is offered. */
   writable?: boolean;
   /** today v5 (묶음 4): the open section under today shows this many active rows, then '하는 중 N개 더 ›' (접기 after). */
@@ -219,6 +220,14 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const timeBlocks = store.getTimeBlocks?.() ?? [];
+  const [nowMin, setNowMin] = useState(() => localDayMinutes(Date.now()).min);
+  useEffect(() => {
+    if (!todayList) return;
+    const refresh = () => setNowMin(localDayMinutes(Date.now()).min);
+    refresh();
+    const timer = setInterval(refresh, 60_000);
+    return () => clearInterval(timer);
+  }, [todayList, today]);
   const [record, setRecord] = useState<string | null>(null), [sheet, setSheet] = useState<string | null>(null);
   const [showPaused, setShowPaused] = useState(false), [all, setAll] = useState(false);
   // 다음 묶음 E②: one task's 하위 open at a time (this visit only: a new visit starts folded), five then '하위 N개 더'.
@@ -245,11 +254,22 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
     // 오늘 화면 정리 3 (12/5): a subtask with its own later day is on that day's list; here one line sums them up.
     const { here, later } = splitOngoingSubtasks(r.subtasks, today, timeBlocks);
     const { shown, more, canFold } = shownSubs(here, allSubs);
-    const laterText = later.length ? ongoingLaterSummary(r.subtasks, later, timeBlocks) : null;
+    const laterSub = todayList && later.length ? nextLaterSubtask(later, timeBlocks) : null;
+    const laterText = laterSub
+      ? <>{slashDay(laterSub.s.day)} {laterSub.t.title.trim() || '제목 없음'}
+          {laterSub.s.start !== null && <span className={v4.clock}>{minutesClock(laterSub.s.start)}</span>}</>
+      : later.length ? ongoingLaterSummary(r.subtasks, later, timeBlocks) : null;
     // E③: once, quietly, in the open list only; '폴더로 옮기기' asks as the menu's 폴더로 만들기 does.
     const big = expanded && !!toFolder && !store.readOnly && !r.task.origin && isBigOngoing(r.subtasks.length, r.state.started_on, today)
       && !kept.has(id) && !bigKept(prefs, id);
-    const lower = ongoingLowerLine({ subs: r.subtasks, expanded, recordedToday: r.today, progress: r.progress, due: r.task.due_date, startedOn: r.state.started_on, today });
+    const when = todayList ? ongoingListWhen(r.task, timeBlocks, today, nowMin) : null;
+    const next = !expanded && r.subtasks.find(s => s.status === 'open');
+    const plan = when?.time && r.task.do_unit === 'day' ? null : ongoingWhenLabel(r.task, today);
+    const lower = when ? [
+      next ? '다음은 ' + (next.title.trim() || '제목 없음') : plan?.text,
+      expanded && r.sub,
+      when.due && r.task.due_date !== today && when.due,
+    ].filter(Boolean).join(' · ') : ongoingLowerLine({ subs: r.subtasks, expanded, recordedToday: r.today, progress: r.progress, due: r.task.due_date, startedOn: r.state.started_on, today });
     return <Fragment key={id}>
       <div className={og.row} data-v4-ongoing={id} data-v4-ongoing-mode={r.state.mode} data-tu-drag={store.readOnly ? undefined : r.task.id}>
         {!store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
@@ -258,14 +278,20 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
           onClick={() => setRecord(id)}>{ring}</button>
         <button type="button" className={og.main} data-v4-ongoing-open="" onClick={() => setRecord(id)}>
           <span className={og.title}>{r.task.title}{r.folder && <span className={og.folder}>{r.folder}</span>}</span>
-          <span className={og.meta} data-v4-ongoing-meta=""><WhenPart task={r.task} today={today} timeBlocks={timeBlocks} />{lower}</span></button>
+          {(!when || lower) && <span className={og.meta} data-v4-ongoing-meta="">
+            {!when && <WhenPart task={r.task} today={today} timeBlocks={timeBlocks} />}{lower}</span>}
+        </button>
         <span className={og.tail}>
+          {when && (when.time || r.task.due_date === today) && <span className={og.clocks} data-soon={when.soon || r.task.due_date === today || undefined}>
+            {r.task.due_date === today && <span className={v4.clock} data-tone="due">{when.due}</span>}
+            {when.time && <span className={v4.clock} data-v4-ongoing-time="">{when.time}</span>}
+          </span>}
           {r.state.mode === 'paused' && writable && !store.readOnly && <button type="button" className={og.act} onClick={() => void send(store, pauseOngoingOp(r.task, { opId: newOpId(), at: Date.now(), today }, true),
             '다시 하는 중으로 열었어요', '“' + r.task.title + '”').catch(() => snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }))}>다시 시작</button>}
           {r.subtasks.length > 0
             ? <button type="button" className={og.fold} aria-expanded={expanded} data-v4-ongoing-fold={id}
               aria-label={(expanded ? '하위 접기 · ' : '하위 펼치기 · ') + r.task.title} onClick={() => toggleSubs(id)}><span aria-hidden="true">{expanded ? '⌃' : '⌄'}</span></button>
-            : <span className={og.foldGap} aria-hidden="true" />}
+            : !todayList && <span className={og.foldGap} aria-hidden="true" />}
           <button type="button" className={og.dots} data-v4-ongoing-menu={id} aria-label={'하는 중 메뉴 · ' + r.task.title}
             onClick={() => setSheet(id)}><span aria-hidden="true">⋯</span></button>
         </span>
@@ -285,7 +311,7 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
           {more && <button type="button" className={og.subMore} data-v4-ongoing-sub-more={id} aria-expanded="false" onClick={() => setAllSubs(true)}>{more}</button>}
           {canFold && <button type="button" className={og.subMore} data-v4-ongoing-sub-more={id} aria-expanded="true" onClick={() => setAllSubs(false)}>접기 ▴</button>}
           {laterText && (actions
-            ? <button type="button" className={og.subMore} data-v4-ongoing-sub-later={id} onClick={() => actions.openDetail(id)}>{laterText}</button>
+            ? <button type="button" className={og.subMore} data-v4-ongoing-sub-later={id} onClick={() => actions.openDetail(laterSub?.t.id ?? id)}>{laterText}</button>
             : <span className={og.subMore} data-v4-ongoing-sub-later={id}>{laterText}</span>)}
           {big && <p className={og.big} data-v4-ongoing-big={id}>
             {'일이 커졌어요 · '}<button type="button" data-v4-ongoing-big-folder="" onClick={() => toFolder?.(id)}>폴더로 옮기기</button>
@@ -300,7 +326,7 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   const moreText = moreLabel === 'all'
     ? (pcOngoingMoreLabel(active.length, limit) ?? ('하는 중 ' + active.length + '개 모두 보기 ›'))
     : ongoingMoreText(active.slice(cut).map(r => r.task));
-  return <div className={og.list} ref={listRef} data-v4-ongoing-list="">
+  return <div className={og.list} data-today-list={todayList || undefined} ref={listRef} data-v4-ongoing-list="">
     {active.slice(0, cut).map(item)}
     {cut < active.length && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="false" onClick={() => setAll(true)}>{moreText}</button>}
     {limit && all && active.length > limit && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="true" onClick={() => setAll(false)}>접기 ▴</button>}

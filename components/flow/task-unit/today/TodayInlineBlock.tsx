@@ -67,6 +67,7 @@ export type TodayInlineBlockProps = {
     blank?: boolean,
     key?: string,
     mixedItems?: readonly MixedListItem[],
+    lineTag?: ReactNode,
   ) => ReactNode;
 };
 
@@ -102,6 +103,7 @@ export function TodayInlineBlock({
 }: TodayInlineBlockProps) {
   const flows = useFlows();
   const doneStorage = v4?.doneOpenStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  const [folderTools, setFolderTools] = useState(false);
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<string>>(() => readFoldedFolders());
   const [v14ExpandedFolders, setV14ExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const [todayDoneOpen, setTodayDoneOpen] = useState<boolean>(() =>
@@ -193,16 +195,18 @@ export function TodayInlineBlock({
             aria-label={title + (unfiled ? ' 화면으로 가기' : ' 폴더로 가기')} onClick={() => openFolder(unfiled ? null : key)}>{words}</button>
         ) : <span className={nameClass}>{words}</span>}
         <button type="button" className={v4css.s2 + ' ' + v4css.ghFold} aria-expanded={!closed} data-v4-folder-fold={key}
-          aria-label={title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, key))}>
+          aria-label={title + (closed ? ' 펼치기' : ' 접기')} onClick={() => { setFolderTools(false); setFoldedFolders(old => toggleFoldedFolder(old, key)); }}>
           <span className={v4css.chev} aria-hidden="true">{closed ? '›' : '⌄'}</span>
         </button>
       </>
     );
   };
 
-  const renderMixedGroup = (items: readonly TodayGroupItem<ProjectedRepeat>[], folderId: string | null, blank: boolean) => {
+  const renderMixedGroup = (items: readonly TodayGroupItem<ProjectedRepeat>[], folderId: string | null, blank: boolean, folderTitle?: string) => {
     const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
     const place = unit === 'day' && doTime ? { ...base, do_time: doTime } : base;
+    const tag = v4 && folderTitle && <button type="button" aria-label={folderTitle + ' 폴더 도구'} aria-expanded={folderTools}
+      onClick={() => setFolderTools(shown => !shown)}>{folderTitle}</button>;
     const taskLines: TuTaskLine[] = [];
     const mixedItems: MixedListItem[] = [];
     for (const item of items) {
@@ -221,6 +225,7 @@ export function TodayInlineBlock({
               day={item.entry.day}
               occurrence={item.entry.occurrence}
               projected={item.entry}
+              folderTag={tag}
               compactMark
             />
           ),
@@ -230,7 +235,7 @@ export function TodayInlineBlock({
     const showRepeatBand = !blank && !store.readOnly && items.at(-1)?.kind === 'repeat';
     return (
       <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
-        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems)}
+        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems, tag)}
         {showRepeatBand && (
           <button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folderId ?? ''} aria-label="반복 아래에 할 일 쓰기" onMouseDown={e => e.preventDefault()} />
         )}
@@ -244,6 +249,7 @@ export function TodayInlineBlock({
       className={styles.day + (v4?.sectionClass ? ' ' + v4.sectionClass : '')}
       data-tu-day={unit === 'day' ? date : unit === 'none' ? 'none' : undefined}
       data-tu-block={unit}
+      data-v4-inline-folders={v4 && !folderTools ? '' : undefined}
       data-v4-settling={settleOn && settleNow.size ? settleNow.size : undefined}
       // 머리 3단계 v2 r1: today has no head; a block dragged out of the PC time panel lands on today's section instead.
       data-v4-drop-day={v4?.hideHead && unit === 'day' && date === today ? date : undefined}
@@ -296,7 +302,7 @@ export function TodayInlineBlock({
             v14Folded = !expanded;
             body = (
               <>
-                {plan.pinned.length > 0 && renderMixedGroup(plan.pinned.map(p => p.raw), folder.id, false)}
+                {plan.pinned.length > 0 && renderMixedGroup(plan.pinned.map(p => p.raw), folder.id, false, folder.title)}
                 <TodayFolderFoldRow
                   folder={folder}
                   count={plan.rest.length}
@@ -310,12 +316,12 @@ export function TodayInlineBlock({
                     })
                   }
                 />
-                {expanded && renderMixedGroup(plan.rest.map(r => r.raw), folder.id, writingHere)}
+                {expanded && renderMixedGroup(plan.rest.map(r => r.raw), folder.id, writingHere, folder.title)}
               </>
             );
           }
         }
-        if (!closed && !body) body = renderMixedGroup(items, folder.id, v4 ? writingHere : showBlank);
+        if (!closed && !body) body = renderMixedGroup(items, folder.id, v4 ? writingHere : showBlank, folder.title);
         const flowSmall = flowHead &&
           flows?.imports
             .filter(i => i.folderId === folder.id && !i.undone)
@@ -331,7 +337,7 @@ export function TodayInlineBlock({
         return (
         <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-group=""
           data-v4-folder-folded={closed ? '' : undefined} data-v14-today-folded={v14Folded ? '' : undefined}>
-          <div className={styles.groupHead} data-tu-folder-target={folder.id}>
+          <div className={styles.groupHead} data-tu-folder-target={folder.id} data-v4-fold-tools={!closed && !writingHere && !v14Folded ? '' : undefined}>
             <h3 className={v4 ? v4css.gh : undefined}>
               {v4 ? folderHead(folder.id, folder.title, closed, openCount, flowSmall) : <>{folder.title}{flowSmall}</>}
             </h3>
@@ -351,7 +357,7 @@ export function TodayInlineBlock({
             data-v4-folder-folded={unfiledClosed ? '' : undefined}
           >
             {planned.showUnfiledHead && (
-              <div className={styles.groupHead} data-v4-group-head="">
+              <div className={styles.groupHead} data-v4-group-head="" data-v4-fold-tools={!unfiledClosed ? '' : undefined}>
                 <h3 data-v4-unfiled-head="" className={v4 ? v4css.gh : undefined}>
                   {v4 ? folderHead(UNFILED_FOLD_KEY, '폴더 없음', unfiledClosed, planned.unfiled.items.length) : '폴더 없음'}
                 </h3>

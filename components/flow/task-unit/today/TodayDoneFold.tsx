@@ -15,7 +15,6 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
-import { AfterTail } from './after/AfterTail';
 import { openNextTask } from './after/next-task-event';
 import { openRepeatDetail, snack, SNACK_EVENT, type RepeatDetailTarget, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
@@ -130,7 +129,6 @@ export function TodayDoneFold({
 
   return (
     <div className={foldClass ?? undefined} data-v4-today-done="" data-open={open || undefined}>
-      {/* 머리 3단계 v2 (12/5): a level-1 section head '끝낸 일 1 ›' / '끝낸 일 1 ⌄' (no ✓ badge, no '접기 ▴'). */}
       <button type="button" className={v4.s1} data-v4-today-done-toggle="" data-v4-section-head="done" aria-expanded={open}
         aria-label={'오늘 끝낸 일 ' + entries.length + (open ? ' 접기' : ' 펼치기')} onClick={onToggle}>
         <span>오늘 끝낸 일</span><span className={v4.n}>{entries.length}</span>
@@ -171,25 +169,25 @@ export function TodayDoneFold({
                       data-v4-done-open={item.key}
                       onClick={() => openDetail?.(item.task.id)}
                     >
-                      {timeLabel && <span className={d4.doneTime}>{timeLabel}</span>}
-                      <span className={d4.doneTitle + (summary.partial ? ' ' + d4.doneTitlePart : '')} data-v4-done-title="">
-                        {item.task.title.trim() || '제목 없음'}
-                      </span>
-                      {summary.label && <span className={d4.doneMeta} data-v4-done-meta="">{summary.label}</span>}
-                      {item.folderTitle && (
-                        <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
-                      )}
-                      {doneNote && <span className={d4.doneNote} data-v4-done-note={item.task.id}>{doneNote}</span>}
-                      {pendingPhase && (
-                        <span className={d4.donePending} data-tu-done-pending={pendingPhase}>
-                          <i className={d4.donePendingDot} aria-hidden="true" />
-                          {pendingDoneStatusText(pendingPhase)}
+                      <span className={d4.doneText}>
+                        <span className={d4.doneTitle + (summary.partial ? ' ' + d4.doneTitlePart : '')} data-v4-done-title="">
+                          {item.task.title.trim() || '제목 없음'}
                         </span>
-                      )}
+                        {item.folderTitle && (
+                          <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
+                        )}
+                        {summary.label && <span className={d4.doneMeta} data-v4-done-meta="">{summary.label}</span>}
+                        {doneNote && <span className={d4.doneNote} data-v4-done-note={item.task.id}>{doneNote}</span>}
+                        {pendingPhase && (
+                          <span className={d4.donePending} data-tu-done-pending={pendingPhase}>
+                            <i className={d4.donePendingDot} aria-hidden="true" />
+                            {pendingDoneStatusText(pendingPhase)}
+                          </span>
+                        )}
+                      </span>
+                      {timeLabel && <span className={v4.clock} aria-label={'예정 시각 ' + timeLabel}>{timeLabel}</span>}
                     </button>
                   </div>
-                  {/* 다음 할 일 v1 (mockup ①): '→ 아이 데리고 오기 · 12:00' under a done row too. */}
-                  <AfterTail store={store} id={item.task.id} openDetail={openDetail} />
                   {/* 다음 할 일 v1 (mockup ⑤): one entry, the sheet at once (no 1·3·7일 뒤 chip step). */}
                   {showNextChips && (
                     <div className={d4.justDoneNext} data-v4-just-done-next={item.task.id}>
@@ -248,21 +246,23 @@ export function TodayDoneFold({
                   }}
                 >
                   <span className={d4.doneRepeatMark} data-v4-repeat-mark="" aria-hidden="true">↻</span>
-                  {timeLabel && <span className={d4.doneTime}>{timeLabel}</span>}
-                  <span className={d4.doneTitle + (summary.partial ? ' ' + d4.doneTitlePart : '')} data-v4-done-title="">
-                    {r.title.trim() || '제목 없음'}
-                  </span>
-                  {summary.label && <span className={d4.doneMeta} data-v4-done-meta="">{summary.label}</span>}
-                  {item.folderTitle && (
-                    <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
-                  )}
-                  {doneNote && <span className={d4.doneNote} data-v4-done-note={'rep|' + r.repeat.id + '|' + r.day}>{doneNote}</span>}
-                  {pendingPhase && (
-                    <span className={d4.donePending} data-tu-done-pending={pendingPhase}>
-                      <i className={d4.donePendingDot} aria-hidden="true" />
-                      {pendingDoneStatusText(pendingPhase)}
+                  <span className={d4.doneText}>
+                    <span className={d4.doneTitle + (summary.partial ? ' ' + d4.doneTitlePart : '')} data-v4-done-title="">
+                      {r.title.trim() || '제목 없음'}
                     </span>
-                  )}
+                    {item.folderTitle && (
+                      <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
+                    )}
+                    {summary.label && <span className={d4.doneMeta} data-v4-done-meta="">{summary.label}</span>}
+                    {doneNote && <span className={d4.doneNote} data-v4-done-note={'rep|' + r.repeat.id + '|' + r.day}>{doneNote}</span>}
+                    {pendingPhase && (
+                      <span className={d4.donePending} data-tu-done-pending={pendingPhase}>
+                        <i className={d4.donePendingDot} aria-hidden="true" />
+                        {pendingDoneStatusText(pendingPhase)}
+                      </span>
+                    )}
+                  </span>
+                  {timeLabel && <span className={v4.clock} aria-label={'예정 시각 ' + timeLabel}>{timeLabel}</span>}
                 </button>
               </div>
             );

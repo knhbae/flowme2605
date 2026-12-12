@@ -144,7 +144,7 @@ test('끝낼 때 바 (시안 ⑤): + 다음 할 일 opens the sheet at once, no 
   assert.doesNotMatch(bar(makeStore([{ ...t, parent_id: 'x' }]), true), /다음 할 일/);
 });
 
-test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; a done row shows its tail (시안 ①)', () => {
+test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; chain hints stay in detail', () => {
   const t1 = task('t1', { title: '오래전 완료', status: 'done', done_on: DAY });
   const t2 = task('t2', { title: '견적 메일 보내기', status: 'done', done_on: DAY });
   const reply = task('r', { title: '답 확인', do_date: '2026-12-08', own_values: { after: 't2' } });
@@ -166,8 +166,7 @@ test('TodayDoneFold: one "+ 다음 할 일" under the just-finished row only; a 
   assert.ok(!html.includes('data-v4-just-done-next="t1"'), 'not under an older done task');
   assert.match(html, /data-v4-just-done-open="">\+ 다음 할 일<\/button>/);
   assert.doesNotMatch(html, /1일 뒤|3일 뒤|7일 뒤|날짜 고르기/);
-  assert.match(html, /data-v4-after-tails="t2"[^>]*><button type="button" class="tail" data-v4-after-tail="next" data-v4-after-to="r"><span class="tailTitle">다음: 답 확인<\/span><span>· 12\/8<\/span><\/button>/);
-  assert.ok(!html.includes('data-v4-after-tails="t1"'), 'no link: no tail');
+  assert.doesNotMatch(html, /data-v4-after-tails|다음: 답 확인/);
   assert.match(html, /data-v4-done-item="t2" data-v4-done-kind="task"/, 'a done task row is keyed by the bare task id');
 });
 

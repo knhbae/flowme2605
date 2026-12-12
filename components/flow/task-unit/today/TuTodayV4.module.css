@@ -404,7 +404,36 @@
 .section :global([data-tu-line]) .titleColTimed textarea,
 .dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 32px; }
 /* Align the menu with the first title line below the folder / progress label. */
-.timeAbove :global([data-v4-folder-tag]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Preserve the textarea and its composition events. Older engines let the tag wrap under a full-width title. */
+.root :global([data-tu-scroll="days"] [data-v4-title-col]:has(> [data-v4-folder-tag])) {
+  display: flex; flex-flow: row wrap; align-items: center; column-gap: 7px;
+}
+.root :global([data-tu-scroll="days"] [data-v4-title-col]) :is(.timeAbove, .donePending) { flex-basis: 100%; }
+@supports (field-sizing: content) {
+  .root .section :global([data-v4-title-col]:has(> [data-v4-folder-tag]) textarea) {
+    width: auto; min-width: 1ch; max-width: 100%;
+  }
+}
+.root :global([data-tu-scroll="days"] [data-v4-folder-tag]) {
+  max-width: 100%; font-size: .96875rem; line-height: 1.375rem; font-weight: 400;
+  color: var(--v4-ink2); overflow-wrap: anywhere;
+}
+.root :global([data-tu-scroll="days"] [data-v4-folder-tag] button) {
+  display: block; max-width: 100%; min-height: 44px; text-align: start; color: inherit; font: inherit; overflow-wrap: anywhere;
+}
+/* Folder controls stay available via the inline name, and the original drag targets reappear on + drag. */
+.root:not(:has([data-plus-dragging])) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
+  display: none;
+}
+.clock {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 9px;
+  background: var(--v4-press); border-radius: 20px; color: var(--v4-ink); font-size: .96875rem;
+  font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.clock[data-tone="due"] { color: var(--v4-red); }
+.root :global([data-tu-scroll="days"] [data-row-when]) { flex-wrap: wrap; max-width: 42vw; }
+.root :global([data-tu-scroll="days"] [data-row-when] [data-tone]) { font-size: .96875rem; max-width: 100%; white-space: normal; line-height: 1.25; }
+.root :global([data-tu-scroll="days"] [data-v4-subday-parent]) { color: var(--v4-accd); }
 .mainTimed > :has(> :global([data-row-when])),
 .mainTimed > :global([data-tu-handle]) { margin-top: calc(1rem - 2px); }
 .mainTimed > button:first-child,

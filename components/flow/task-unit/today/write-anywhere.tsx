@@ -141,8 +141,10 @@ function measure(day: Element): WaLayout {
   for (const root of lines) if (!root.parent && !root.repeat) for (const sub of lines) if (sub.parent === root.id)
     root.contentBottom = Math.max(root.contentBottom ?? 0, sub.contentBottom ?? sub.glyphBottom);
   const folders = [...day.querySelectorAll<HTMLElement>('section[data-tu-folder]')].map(section => {
-    const r = (section.querySelector('[data-tu-folder-target]') ?? section).getBoundingClientRect();
-    return { id: section.dataset.tuFolder!, headTop: r.top, headBottom: r.bottom };
+    const head = section.querySelector('[data-tu-folder-target]');
+    const visible = head?.getClientRects().length;
+    const r = (visible ? head! : section).getBoundingClientRect();
+    return { id: section.dataset.tuFolder!, headTop: r.top, headBottom: visible ? r.bottom : r.top };
   });
   const repeatBands = [...day.querySelectorAll<HTMLElement>('[data-v4-repeat-band]')].flatMap(el => {
     if (!el.getClientRects().length || el.closest(NOT_TODAY_ROWS)) return [];

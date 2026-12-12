@@ -64,6 +64,7 @@ export type RepeatRowV4Props = {
   past?: boolean;
   late?: boolean;
   /** Today inline mode (11/26): show a small ↻ mark instead of the full "반복" badge. */
+  folderTag?: React.ReactNode;
   compactMark?: boolean;
   /** Optional test hooks for static rendering verification. */
   initialModal?: ModalKind | null;
@@ -77,7 +78,7 @@ function boardDateValue(day: string, today: string): string {
 }
 
 export function RepeatRowV4({
-  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false, compactMark = false,
+  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false, compactMark = false, folderTag,
   initialModal = null, initialEditing = false,
 }: RepeatRowV4Props) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -710,6 +711,7 @@ export function RepeatRowV4({
               void runExclusive(() => commitTitleText(value, occBase, repBase));
             }}
           />
+          {folderTag && <span data-v4-folder-tag="">{folderTag}</span>}
           {donePending && (
             <div className={v4css.donePending} data-tu-done-pending={donePending}>
               <i className={v4css.donePendingDot} aria-hidden="true" />

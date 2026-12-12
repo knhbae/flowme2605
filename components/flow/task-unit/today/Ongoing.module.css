@@ -120,3 +120,15 @@
 /* E③: one quiet grey line at the end of the open list. */
 .big { margin: 0; padding: 4px 16px 8px 44px; font-size: 13px; line-height: 20px; color: var(--v4-ink3); }
 .big button { min-height: 32px; padding: 0 2px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--v4-accd); text-decoration: underline; text-underline-offset: 3px; }
+
+.list[data-today-list] .row { padding: 0 4px; }
+.list[data-today-list] .main { gap: 4px; padding: 10px 4px 9px 0; }
+.list[data-today-list] .title { font-size: 1.0625rem; line-height: 1.5rem; font-weight: 500; }
+.list[data-today-list] .folder, .list[data-today-list] .meta { font-size: .96875rem; line-height: 1.375rem; font-weight: 400; color: var(--v4-ink2); }
+.list[data-today-list] .tail { align-self: stretch; align-items: flex-start; padding-top: 2px; }
+.clocks { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; align-self: flex-end; margin-block: 6px 8px; max-width: min(35vw, 12rem); }
+.clocks[data-soon] { align-self: flex-start; }
+.clocks > span { max-width: 100%; white-space: normal; line-height: 1.25; }
+.list[data-today-list] .subMain { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.list[data-today-list] .subMeta[data-v4-ongoing-sub-when] { flex: none; max-width: 38vw; padding: 6px 9px; border-radius: 20px; background: var(--v4-press); }
+.list[data-today-list] [data-v4-ongoing-sub-later] { display: flex; align-items: center; gap: 6px; justify-content: space-between; width: 100%; }
