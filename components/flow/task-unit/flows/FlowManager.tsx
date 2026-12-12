@@ -18,6 +18,9 @@ import {cleanSource,SOURCE_KIND_LABEL} from '../../../../lib/flow/task-unit/flow
 import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
 import {usePreview} from '../today/preview-context';
 import {anchorQuestion,readAnchorName,suggestedAnchorName} from '../flow-public/anchor-name';
+import {FLOW_FOLLOW_COUNT} from '../../../../lib/flow/task-unit/flow/loopa';
+import {FOLLOW_COUNT_FAILED} from '../../../../lib/flow/task-unit/flow/follow-sheet';
+import {useFlowNotesCall} from '../loopa/notes-client';
 
 export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
   {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'again'|'copy';folderId:string}|
@@ -109,6 +112,18 @@ export function pickDraft(source:FlowDraft):FlowDraft{
 function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:Props&{item:FlowImport}){
   const [anchor,setAnchor]=useState(item.anchor??today),[all,setAll]=useState(false),[past,setPast]=useState<Record<string,PastChoice>>({});
   const v4=usePreview();
+  // 첫 판 3: '따라 하는 사람 수에서 빼기' (FLOW_FOLLOW_COUNT, off). Only the person's own row; the reply says where it stands now.
+  const notes=useFlowNotesCall();
+  const [counted,setCounted]=useState<boolean|null>(null),[countBusy,setCountBusy]=useState(false);
+  const countOn=FLOW_FOLLOW_COUNT&&!!notes&&!item.undone;
+  const toggleCount=()=>{
+    if(!notes||countBusy)return;
+    const next=counted===false;setCountBusy(true);
+    void notes({kind:'follow',flowId:item.flow.flowId,counted:next,finished:null}).then(r=>{
+      if(r.ok===true&&typeof r.counted==='boolean'){setCounted(r.counted);say(r.counted?'따라 하는 사람 수에 다시 더했어요.':'따라 하는 사람 수에서 뺐어요. 숫자에서만 빠지고 내 폴더는 그대로예요.');}
+      else say(FOLLOW_COUNT_FAILED);
+    },()=>say(FOLLOW_COUNT_FAILED)).finally(()=>setCountBusy(false));
+  };
   const lines=importLines(item,store.getTasks(),store.getRepeats());
   const ref={importId:item.id,base:item.seq};
   const run=()=>show({kind:'run',folderId:item.folderId});
@@ -166,6 +181,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
       <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>{v4?(readAnchorName(globalThis.localStorage,item.id)??suggestedAnchorName(item.flow))+' 바꾸기':'기준일 바꾸기'}</button>
       <button disabled={busy} onClick={()=>void send({kind:'import.pause',...ref}).then(r=>{if(r){say('잠시 멈췄습니다. 남은 일은 폴더에서 볼 수 있습니다.');close();}})}>잠시 멈추기</button></>}
     {item.pushChoice&&<button disabled={busy} onClick={()=>void send({kind:'import.resetPush',...ref}).then(r=>{if(r)say('다음에 미룰 때 다시 묻습니다.');})}>미룰 때 다시 묻기</button>}
-    {item.canRepeat?<button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>:<p>공개가 끝나서 새 폴더로 다시 가져올 수 없습니다.</p>}</>;
+    {item.canRepeat?<button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>:<p>공개가 끝나서 새 폴더로 다시 가져올 수 없습니다.</p>}
+    {countOn&&<button disabled={countBusy} data-follow-count-toggle={counted===false?'off':'on'} onClick={toggleCount}>{counted===false?'따라 하는 사람 수에 더하기':'따라 하는 사람 수에서 빼기'}</button>}</>;
 }
 

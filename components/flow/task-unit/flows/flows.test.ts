@@ -92,6 +92,8 @@ test('folder publication and second edition take the public allowlist; private m
   item.canRepeat=false;
   assert(!html({kind:'run',folderId}).includes('한 번 더 하기'));
   const copy=html({kind:'copy',folderId});assert(copy.includes(item.flow.steps[0].title));assert(!copy.includes('?version='));
+  // 첫 판 3: no '따라 하는 사람 수' entry while FLOW_FOLLOW_COUNT is off (and no notes call is given).
+  assert(!html({kind:'run',folderId}).includes('data-follow-count-toggle'));
   // r5 rule 4: no 가져오기 되돌리기 entry on the run screen.
   assert(!html({kind:'run',folderId}).includes('가져오기 되돌리기'));
 });
