@@ -69,7 +69,13 @@ test('(c) the bar: off by default it is the next26 bar even on a Flow step; on, 
   assert.doesNotMatch(bar(undefined, true, 'write'), /data-loopa|막힌 곳/);
   const onWrite = bar({ write: true, public: false }, true, 'write');
   assert.match(onWrite, /placeholder="막힌 곳이나 바꾼 점이 있나요\? \(선택\)"/);
-  assert.match(onWrite, /maxLength="80"/);
+  // QA mvp-first #5: the box takes the whole 후기 (as 내 기록); only the copy others see is cut to 80, and the writer is told.
+  assert.ok(Number(/maxLength="(\d+)"/.exec(onWrite)?.[1]) > 80, 'not cut at 80 while typing');
+  const barSrc = (req('node:fs') as typeof import('node:fs')).readFileSync((req('node:path') as typeof import('node:path')).join(__dirname, '../today/FinishBar.tsx'), 'utf8');
+  assert.match(barSrc, /maxLength=\{recordLimit\('note'\) \* 2\}/);
+  assert.match(barSrc, /text: line\.cut \? FLOW_LINE_COPY\.shownCut : FLOW_LINE_COPY\.shown/);
+  // QA mvp-first #6: written again on a 후기 the maker hid, the notice says so (the account's list, not the put reply).
+  assert.match(barSrc, /reply\.public === true && \(await fresh\)\.some\(n => n\.id === id && n\.makerHidden\)\) notice\(\{ text: FLOW_LINE_COPY\.makerHidden \}\)/);
   assert.doesNotMatch(onWrite, /data-loopa-public/, 'write on, public off: no public switch');
   assert.doesNotMatch(bar({ write: true, public: true }), /data-loopa-public-row/, 'the switch shows while writing only');
   const pub = bar({ write: true, public: true }, true, 'write');
@@ -179,6 +185,12 @@ test('Fable P0-1: 할 일 자세히 shows my Flow line with 공개 끄기·지�
   assert.doesNotMatch(hidden, /data-loopa-my-line-off/, 'a hidden line has nothing to turn off; 지우기 stays');
   const ro = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" readOnly initial={line} /></FlowNotesContext.Provider>);
   assert.doesNotMatch(ro, /data-loopa-my-line-off|data-loopa-my-line-delete/);
+  // QA mvp-first #12: a deleted 후기 kept as a row (the maker had hidden it) shows no [다른 사람에게도 보이기]·[지우기].
+  for (const pub of [false, true]) {
+    const cleared = renderToStaticMarkup(<FlowNotesContext.Provider value={call}><FlowLineRow taskId="t1" canPublish initial={{ ...line, body: '(지운 글)', public: pub, makerHidden: true }} /></FlowNotesContext.Provider>);
+    assert.match(cleared, new RegExp(MY_LINE_COPY.cleared));
+    assert.doesNotMatch(cleared, /data-loopa-my-line-(show|off|delete)|지운 글/);
+  }
   assert.deepEqual(readMyLines({ ok: true, notes: [{ id: line.id, task: 't1', flowId: FLOW, body: 'x', public: 1, hidden: false }, { id: 3 }] }),
     [{ id: line.id, task: 't1', flowId: FLOW, body: 'x', public: false, hidden: false }]);
   assert.deepEqual(readMyLines({ ok: false, notes: [] }), []);
@@ -241,4 +253,20 @@ test('v1.3 V6: showFlowLine puts the same body public for that task and reads th
   assert.equal(await showFlowLine(call as never, { task: null, body: 'x' }), false);
   const refused = async () => ({ ok: false, reason: 'not-done' });
   assert.equal(await showFlowLine(refused as never, { task: 't9', body: 'x' }), false);
+});
+
+test('QA mvp-first #9·#10·#11: no sideways scroll, 44×44 buttons, 후기 on a Flow step (한 줄 elsewhere)', () => {
+  const fs = req('node:fs') as typeof import('node:fs'), path = req('node:path') as typeof import('node:path');
+  const read = (p: string) => fs.readFileSync(path.join(__dirname, p), 'utf8');
+  const authoring = read('../authoring/authoring.module.css');
+  assert.match(authoring, /\.chips \{ display: flex; flex-wrap: wrap;/);
+  assert.match(authoring, /\.textArea \{[^}]*white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden;/);
+  assert.match(read('../today/TuTodayV4.module.css'), /\.root \.fmenu \{[^}]*min-width: 44px;/);
+  assert.match(read('../today/TuTodayV4.module.css'), /\.root \.rt > \.fmenu \{[^}]*min-width: 44px;/);
+  assert.match(read('../flow-public/public-v14.module.css'), /\.textBtn \{\s*min-height: 44px;\s*min-width: 44px;/);
+  assert.match(read('../today/FinishBar.module.css'), /\.go \{ min-height: 44px;/);
+  assert.match(read('./loopa.module.css'), /\.link \{ min-height: 44px; min-width: 44px;/);
+  const bar = read('../today/FinishBar.tsx');
+  assert.match(bar, /if \(origin\) notice\(\{ text: '후기를 남겼어요\.', pending: '후기 보내는 중이에요'/);
+  assert.match(bar, /hasNote \? \(origin \? '후기 있음' : '한 줄 있음'\)/);
 });

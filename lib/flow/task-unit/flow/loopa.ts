@@ -51,6 +51,8 @@ export const CREATOR_NAME_MAX = 20;
 export const CREATOR_WARN_MAX = 60;
 /** REQ (c): one line, 80 characters (tu_flow_note_v1). */
 export const FLOW_NOTE_MAX = 80;
+/** The text a 후기 keeps once its writer deleted it but the row has to stay (reviews-first-cut: the maker had hidden it). */
+export const FLOW_NOTE_CLEARED = '(지운 글)';
 /** REQ (d): the newest line of a step is open; up to 3 per step, then "더 보기". Over 3 on the page, a chip under the head. */
 export const STEP_NOTES_SHOWN = 3;
 export const NOTES_CHIP_FROM = 4;
@@ -194,6 +196,8 @@ export const FLOW_LINE_COPY = {
   shown: '저장했어요 · 다른 사람에게도 보여요',
   shownCut: '저장했어요 · 다른 사람에게는 앞 80자만 보여요',
   hidden: '저장했어요 · 운영자가 숨긴 후기라 다른 사람에게는 안 보여요',
+  /** QA mvp-first #6: written again on a 후기 the maker hid (the row keeps the hide). */
+  makerHidden: '저장했어요 · 만든 사람이 숨긴 후기라 다른 사람에게는 안 보여요',
   unsendable: '후기는 내 기록에 남았어요. 쓸 수 없는 글자뿐이라 다른 사람에게는 못 보여요.',
   failedPublic: '후기는 내 기록에 남았어요. 아직 다른 사람에게 안 보여요.',
   failedPrivate: '후기는 내 기록에 남았어요. 계획 단계에는 아직 못 이었어요.',

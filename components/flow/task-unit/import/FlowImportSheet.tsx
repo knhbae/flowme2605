@@ -41,6 +41,8 @@ export type FlowImportSheetProps = {
   close: () => void;
   busy?: boolean;
   presentation?: 'modal' | 'inline';
+  /** QA mvp-first #8: the steps a split made (AI or 문단마다), listed so they can be checked before they go in. */
+  stepTitles?: readonly string[];
 };
 
 type SubSheet = 'none' | 'drop-milestone' | 'split-two' | 'extra-lines';
@@ -52,6 +54,7 @@ export function FlowImportSheet({
   close,
   busy = false,
   presentation = 'modal',
+  stepTitles,
 }: FlowImportSheetProps) {
   const [subSheet, setSubSheet] = useState<SubSheet>('none');
   const [editingMs, setEditingMs] = useState<string | null>(null);
@@ -447,6 +450,15 @@ export function FlowImportSheet({
               })}
             </div>
           )}
+        </>
+      )}
+
+      {stepTitles && stepTitles.length > 0 && (
+        <>
+          <div className="tuImp14-lab">단계 {stepTitles.length}</div>
+          <ol className="tuImp14-lns tuImp14-steps" data-imp14-step-titles="">
+            {stepTitles.map((t, i) => <li key={i} className="tuImp14-ln"><span className="tuImp14-ln-n">{t}</span></li>)}
+          </ol>
         </>
       )}
 

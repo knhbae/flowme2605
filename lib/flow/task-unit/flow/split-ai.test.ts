@@ -109,9 +109,24 @@ test('the route with the fake: ranges back, 5 a day per person, 10 s cut, wrong 
   assert.ok(Date.now() - t0 < 12_000);
 });
 
-test('the fake: order words start a step, greetings are left out, at most three sentences a step', async () => {
-  const numbered = numberedText(['안녕하세요.', '먼저 접수해요.', '사진을 찍어요.', '서류를 챙겨요.', '도장도 가져가요.', '다음 주에 시험이에요.']);
+test('the fake: a sentence is a step unless a joining word goes on from the one before (three at most); greetings are left out', async () => {
+  const numbered = numberedText(['안녕하세요.', '먼저 접수해요.', '그리고 사진을 찍어요.', '또 서류를 챙겨요.', '또 도장도 가져가요.', '다음 주에 시험이에요.']);
   assert.equal(await fakeSplitProvider.split({ prompt: '', numbered, count: 6 }, new AbortController().signal), '[[2,4],[5,5],[6,6]]');
+  // QA mvp-first #8: the brief's four sentences are four steps (공항 is one of its own).
+  const trip = numberedText(['먼저 여권을 확인해요.', '그다음에는 환전을 해요.', '출발 전날에는 짐을 싸요.', '공항에는 두 시간 전에 가요.']);
+  assert.equal(await fakeSplitProvider.split({ prompt: '', numbered: trip, count: 4 }, new AbortController().signal), '[[1,1],[2,2],[3,3],[4,4]]');
+});
+
+test('QA mvp-first #7: one line of three sentences or more that reads as one step at most is offered the split', () => {
+  assert.equal(needsSplit('먼저 여권을 확인해요. 그다음에는 환전을 해요. 출발 전날에는 짐을 싸요. 공항에는 두 시간 전에 가요.', '2026-12-12'), true);
+  assert.equal(needsSplit('운동하기. 30분.', '2026-12-12'), false, 'two sentences: as before');
+  assert.equal(needsSplit('1. 여권\n2. 환전\n3. 짐', '2026-12-12'), false, 'a list: as before');
+  const authoring = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/authoring/PlanAuthoring.tsx'), 'utf8');
+  assert.match(authoring, /setV14Listed\(true\)/, '#8: the preview after a split lists the step titles');
+  assert.match(authoring, /listSteps=\{v14Listed\}/);
+  // #13: the draft notice goes when the preview closes and when the offer opens again.
+  assert.match(authoring, /close=\{\(\) => \{ if \(v14Listed\) setToast\(null\);/);
+  assert.match(authoring, /\{ setToast\(null\); setSplitOffer\(text\); return; \}/);
 });
 
 test('the phone: [AI로 단계 나누기] sends masked sentences and makes plan text; limited and failed say so', async () => {
@@ -133,7 +148,7 @@ test('the sheet: AI first with the one-line notice; no AI button without the cal
   assert.ok(!noCall.includes('data-split-ai') && noCall.includes(SPLIT_AI_COPY.byParagraph));
   assert.ok(!renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: async () => ({ ok: true }), own: false })).includes('data-split-ai'));
   const authoring = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/authoring/PlanAuthoring.tsx'), 'utf8');
-  assert.match(authoring, /if \(PASTE_SPLIT_AI && needsSplit\(text, today\)\)/);
+  assert.match(authoring, /if \(PASTE_SPLIT_AI && needsSplit\(text, today\) && \(await v14StepCount\(text\)\) < 2\) \{ setToast\(null\); setSplitOffer\(text\)/);
   const app = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/TuApp.tsx'), 'utf8');
   assert.match(app, /const noted=PASTE_SPLIT_AI\?<PasteSplitContext\.Provider/);
 });

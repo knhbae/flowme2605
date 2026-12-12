@@ -61,8 +61,8 @@ export function onMyFlowLines(listener: () => void): () => void {
   mineListeners.add(listener);
   return () => { mineListeners.delete(listener); };
 }
-export function myFlowLinesChanged(call: FlowNotesCall) {
-  void myFlowLines(call, true).then(() => { for (const l of [...mineListeners]) l(); });
+export function myFlowLinesChanged(call: FlowNotesCall): Promise<MyFlowLine[]> {
+  return myFlowLines(call, true).then(list => { for (const l of [...mineListeners]) l(); return list; });
 }
 /** Take a line off the Flow page or delete it (할 일 자세히, the saved notice); the shared list is read again after. */
 export async function changeFlowLine(call: FlowNotesCall, kind: 'unpublish' | 'delete', id: string): Promise<boolean> {

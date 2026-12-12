@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { PUBLIC_NOTES_DAY_CAP, flowStepOf, foldsAtOnce, hasPii, type ReportReason } from '../flow/loopa';
+import { FLOW_NOTE_CLEARED, PUBLIC_NOTES_DAY_CAP, flowStepOf, foldsAtOnce, hasPii, type ReportReason } from '../flow/loopa';
 import { exportState } from './flow-state';
 import type { TuMemoryBackend } from './memory-backend';
 import type { FlowNotesRequest } from './flow-notes-wire';
@@ -90,7 +90,7 @@ export class FlowNotesMemory {
         // 첫 판 6 (Fable P1-2, as the delta reviews-first-cut): a line the maker hid stays as a row too, so writing it again
         // keeps it hidden (a new row would show it again and free a place under the day cap).
         if (n.hidden || n.makerHidden) {
-          n.body = '(지운 글)'; n.public = false;
+          n.body = FLOW_NOTE_CLEARED; n.public = false;
           for (const x of this.reports) if (x.noteId === n.id && x.reason === 'auto') x.open = false;
           return { ok: true, deleted: true, cleared: true };
         }
@@ -155,9 +155,22 @@ export class FlowNotesMemory {
     return !n.kept && this.reports.some(x => x.noteId === n.id && x.open && (x.reason === 'privacy' || x.reason === 'abuse'));
   }
 
+  /**
+   * As tu_flow_started_v1 (QA mvp-first #4): a person counts only after finishing a top task (or a repeat's day) of a live
+   * import of this Flow; importing alone is not following yet.
+   */
+  private started(repo: TuMemoryBackend, owner: string, flowId: string): boolean {
+    const s = repo.flowSnapshot(owner);
+    const ids = new Set(s.imports.filter(i => !i.flow_ref.undone && i.flow_ref.flow?.flowId === flowId).map(i => i.id));
+    if (!ids.size) return false;
+    const of = (o: unknown) => { const id = (o as { import_id?: unknown } | null)?.import_id; return typeof id === 'string' && ids.has(id); };
+    if (s.tasks.some(t => of(t.origin) && !t.parent_id && !t.deleted_at && t.status === 'done')) return true;
+    const repeats = new Set(s.repeats.filter(r => of(r.origin) && !r.deleted_at).map(r => r.id));
+    return s.occurrences.some(c => repeats.has(c.repeat_id) && c.status === 'done' && !c.deleted_at);
+  }
   private people(repo: TuMemoryBackend, flowId: string) {
     const author = repo.flowAuthor(flowId);
-    return this.follows.filter(f => f.flowId === flowId && f.counted && f.owner !== author && !this.operators.has(f.owner));
+    return this.follows.filter(f => f.flowId === flowId && f.counted && f.owner !== author && !this.operators.has(f.owner) && this.started(repo, f.owner, flowId));
   }
 
   private read(repo: TuMemoryBackend, flowId: string): Record<string, unknown> {

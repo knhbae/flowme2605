@@ -53,8 +53,10 @@ export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTask
     { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
-export function FlowSendNewFolder({ draft, store, today, close, onCreated, afterUndo, say = text => snack({ text }) }: {
+export function FlowSendNewFolder({ draft, store, today, close, onCreated, afterUndo, say = text => snack({ text }), listSteps = false }: {
   draft: FlowDraftV14;
+  /** QA mvp-first #8: a split draft lists its step titles in the preview. */
+  listSteps?: boolean;
   store: NewFolderStore;
   today: string;
   /** Back to the send sheet. */
@@ -93,6 +95,7 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, after
       close={() => { if (!busy) close(); }}
       busy={busy}
       presentation="modal"
+      stepTitles={listSteps ? draft.steps.map(s => s.title) : undefined}
     />
   );
 }

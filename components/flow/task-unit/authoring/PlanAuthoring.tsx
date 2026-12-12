@@ -181,6 +181,8 @@ export default function PlanAuthoring({
   const [v14Take, setV14Take] = useState<FlowDraftV14 | null>(null);
   // 첫 판 4: a pasted text the reader could not split waits here for [AI로 단계 나누기] or [문단마다 한 단계로].
   const [splitOffer, setSplitOffer] = useState<string | null>(null);
+  /** QA mvp-first #8: the preview after a split lists the step titles. */
+  const [v14Listed, setV14Listed] = useState(false);
   const splitCall = usePasteSplitCall();
   const [publishBusy, setPublishBusy] = useState(false);
   const screen = stack[stack.length - 1];
@@ -379,6 +381,9 @@ export default function PlanAuthoring({
   };
 
   /** Codex next1 r1 FIX 2: true when `text` is v1.4 plan text, which then opens the import preview (not the older grammar's put). */
+  const v14StepCount = async (text: string): Promise<number> => {
+    try { return (await loadPasteV14()).pastedV14Read(text).draft?.steps.length ?? 0; } catch { return 0; }
+  };
   const takeV14Text = async (text: string): Promise<boolean> => {
     let read: FlowDraftV14 | null = null, cut: string | null = null;
     try {
@@ -622,11 +627,14 @@ export default function PlanAuthoring({
     // [완성 화면] after 붙여 넣기: v1.4 plan text opens the import preview over this screen; other text goes back as before.
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
       onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })}
-      onDone={(text) => { if (screen.paste && text !== undefined) void takeV14Text(text).then((v14) => {
-        if (v14) return;
-        if (PASTE_SPLIT_AI && needsSplit(text, today)) { setSplitOffer(text); return; }
-        back();
-      }); else back(); }} />;
+      onDone={(text) => {
+        if (screen.paste && text !== undefined) void (async () => {
+          // QA mvp-first #7: a text neither reader splits (the v1.4 one would make it one title and no step) is offered the split.
+          // QA mvp-first #13: the last split's notice does not stay over the offer's buttons.
+          if (PASTE_SPLIT_AI && needsSplit(text, today) && (await v14StepCount(text)) < 2) { setToast(null); setSplitOffer(text); return; }
+          if (!(await takeV14Text(text))) back();
+        })(); else back();
+      }} />;
   } else {
     content = null;
   }
@@ -690,6 +698,7 @@ export default function PlanAuthoring({
         <SplitOfferSheet text={splitOffer} call={splitCall} close={() => { setSplitOffer(null); back(); }}
           onPlanText={async (planText, note) => {
             if (!(await takeV14Text(planText))) return false;
+            setV14Listed(true);
             setSplitOffer(null);
             setToast({ message: note });
             return true;
@@ -703,8 +712,9 @@ export default function PlanAuthoring({
             draft={v14Take}
             store={store}
             today={today}
-            close={() => setV14Take(null)}
-            onCreated={(created) => { setV14Take(null); openCreatedFolder(created.folderId); }}
+            listSteps={v14Listed}
+            close={() => { if (v14Listed) setToast(null); setV14Take(null); setV14Listed(false); }}
+            onCreated={(created) => { setV14Take(null); setV14Listed(false); openCreatedFolder(created.folderId); }}
             say={(message) => setToast({ message })}
           />
         </Suspense>

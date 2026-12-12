@@ -403,7 +403,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     failedOpRef.current = null;
     finish('closed');
     if (result.status !== 'noop' && result.written && (result.wasRetry || result.written !== result.had)) {
-      notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });
+      // QA mvp-first #11: a Flow step's line is a 후기 (switch on); other tasks keep 한 줄.
+      if (origin) notice({ text: '후기를 남겼어요.', pending: '후기 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });
+      else notice({ text: '한 줄을 남겼어요.', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(result.written) + '”' });
     }
     // (c) The same line goes to the Flow step too (flowme_tu_flow_note_v1), public only when the switch was turned on.
     if (origin && notesCall) void sendFlowLine(notesCall, text, makePublic, false, pubOn && pub && !makePublic);
@@ -416,13 +418,15 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (reply?.ok === true && typeof reply.id === 'string') {
       const id = reply.id;
       rememberFlowNote(store.owner, taskId, id);
-      myFlowLinesChanged(call);
+      const fresh = myFlowLinesChanged(call);
       // Fable P1-3: a line the operator hid stays hidden when written again; say so instead of '보여요'.
       if (reply.hidden === true) notice({ text: FLOW_LINE_COPY.hidden });
       else if (keptPrivate) notice({ text: FLOW_LINE_COPY.keptPrivate });
       // 첫 판 5: [공개로 저장] on a Flow whose maker is not invited, or past the day's cap: saved 나만 보여요, said in one line.
       else if (makePublic && reply.public !== true && reply.closed === true) notice({ text: FLOW_LINE_COPY.closed });
       else if (makePublic && reply.public !== true && reply.capped === true) notice({ text: FLOW_LINE_COPY.capped });
+      // QA mvp-first #6: the put reply names the operator's hide only; the account's list says whether the maker hid it.
+      else if (reply.public === true && (await fresh).some(n => n.id === id && n.makerHidden)) notice({ text: FLOW_LINE_COPY.makerHidden });
       else if (reply.public === true) notice({ text: line.cut ? FLOW_LINE_COPY.shownCut : FLOW_LINE_COPY.shown, action: { label: '공개 끄기', run: () => {
         void changeFlowLine(call, 'unpublish', id).then(ok => { if (!ok) notice({ text: FLOW_LINE_COPY.offFailed }); });
       } } });
@@ -634,7 +638,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     )}
     {(mode === 'write' || showInList || isErrorState) && <div className={s.row}>
           <input ref={input} className={s.line} value={draftText} placeholder={origin ? FLOW_NOTE_PLACEHOLDER : showInList ? '끝낸 한 줄 남기기 (선택)' : FINISH_NOTE_PLACEHOLDER} aria-label={origin ? '후기' : '한 줄'}
-            maxLength={origin ? FLOW_NOTE_MAX : recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
+            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input="" readOnly={saving || error === FINISH_NOTE_CONFLICT}
             onFocus={() => { if (mode === 'chips') { touch(); stopTimer(); setMode('write'); } }}
             onChange={e => { const v = e.currentTarget.value; draft.current = v; setDraftText(v); }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -659,7 +663,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     {mode === 'chips' && !isErrorState && <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
-          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '한 줄 있음' : origin ? FLOW_NOTE_PEN : '한 줄 남기기'}</button>}
+          {!showInList && <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? (origin ? '후기 있음' : '한 줄 있음') : origin ? FLOW_NOTE_PEN : '한 줄 남기기'}</button>}
           {nextTaskOffered(store, taskId, afterWrite) && (
             <button type="button" className={s.next} aria-haspopup="dialog" data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>
           )}

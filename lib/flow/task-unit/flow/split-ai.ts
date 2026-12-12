@@ -36,11 +36,17 @@ export const SPLIT_AI_COPY = {
   paragraphs: '문단마다 한 단계로 나눴어요. 확인하고 고쳐 주세요.',
 } as const;
 
-/** Whether the reader could not split this text (R8·R9): only then is AI offered. */
+/**
+ * Whether the reader could not split this text (R8·R9), or read it as one step at most while it holds three sentences or more
+ * (QA mvp-first #7: '먼저 …. 그다음 …. 출발 …. 공항 ….' on one line): only then is AI offered.
+ */
 export function needsSplit(text: string, today?: string): boolean {
   const t = String(text ?? '').trim();
   if (!t) return false;
-  return !!readPlanText(t, { milestones: [] }, { rulesV2: true, ...(today ? { today } : {}) }).noSplit;
+  const read = readPlanText(t, { milestones: [] }, { rulesV2: true, ...(today ? { today } : {}) });
+  if (read.noSplit) return true;
+  // ('출발 전날' in such a line reads as a 이정표: it does not make the line a plan.)
+  return read.steps.length <= 1 && !read.sections.length && splitSentences(t).sentences.length >= 3;
 }
 
 // A sentence ends at . ! ? 。 (not '1.' or '3.5') followed by a space, or at a line end.

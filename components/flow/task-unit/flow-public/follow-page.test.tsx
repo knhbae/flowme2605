@@ -148,3 +148,25 @@ test('QA #1: a plain numbered Flow (no 묶음, no 기준 날) opens on the one-b
   const router = (req('node:fs') as typeof import('node:fs')).readFileSync((req('node:path') as typeof import('node:path')).join(__dirname, 'PublicFlowPage.tsx'), 'utf8');
   assert.match(router, /if\(isV14Draft\(flow\)\|\|plainFlowOnFollowPage\(flow as FlowPublic,props\.ask===true\)\)return <PublicV14Page/);
 });
+
+test('QA #4: importing with the count on is not following yet; the first finished step counts (people.any too)', () => {
+  const owner = '00000000-0000-4000-8000-000000000001', author = '00000000-0000-4000-8000-000000000009';
+  const tasks: { id: string; parent_id: string | null; deleted_at: string | null; status: string; origin: { import_id: string } | null }[] = [
+    { id: 't1', parent_id: null, deleted_at: null, status: 'todo', origin: { import_id: 'imp-1' } },
+    { id: 't1-sub', parent_id: 't1', deleted_at: null, status: 'done', origin: { import_id: 'imp-1' } },
+  ];
+  const snapshot = { imports: [{ id: 'imp-1', flow_ref: { flow: { flowId: FLOW_ID }, undone: false } }], tasks, repeats: [], occurrences: [] };
+  const repo = { publishedFlow: () => ({ steps: [] }), flowAuthor: () => author, flowSnapshot: (o: string) => (o === owner ? snapshot : { imports: [], tasks: [], repeats: [], occurrences: [] }) } as unknown as Parameters<FlowNotesMemory['handle']>[0];
+  const m = new FlowNotesMemory(() => 0);
+  const people = () => (m.handle(repo, author, { kind: 'stats', flowId: FLOW_ID }) as { people: number }).people;
+  const any = () => (m.handle(repo, null, { kind: 'public', flowId: FLOW_ID }) as { people: { any: boolean } }).people.any;
+  m.handle(repo, owner, { kind: 'follow', flowId: FLOW_ID, counted: true, finished: null });
+  assert.equal(people(), 0, 'just imported');
+  assert.equal(any(), false);
+  assert.equal(people(), 0, 'a 하위 할 일 done is not a step');
+  tasks[0].status = 'done';
+  assert.equal(people(), 1, 'the first step done');
+  assert.equal(any(), true);
+  snapshot.imports[0].flow_ref.undone = true;
+  assert.equal(people(), 0, 'the import undone');
+});

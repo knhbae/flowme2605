@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { FLOW_LINE_COPY, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, PII_WARNING, hasPii, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, PII_WARNING, hasPii, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
 
@@ -17,6 +17,8 @@ export const MY_LINE_COPY = {
   head: '막힌 곳·바꾼 점',
   shown: '다른 사람에게도 보여요 (이름 없이)',
   mine: '나만 보여요',
+  /** QA mvp-first #12: deleted, kept only as a row; nothing left to show or delete. */
+  cleared: '지운 후기예요',
   hidden: '운영자가 숨겼어요',
   off: '공개 끄기',
   /** v1.3 V6: a line saved 나만 보여요 (the bar closed, or the switch left off) can be shown later from here. */
@@ -78,6 +80,12 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     setBusy(false);
     if (shown !== true) setFailed(shown);
   }
+  // QA mvp-first #12: a deleted 후기 whose row stays (the maker had hidden it) offers nothing more.
+  if (line.body === FLOW_NOTE_CLEARED) return (
+    <div className={s.myLine} data-loopa-my-line={line.id} data-cleared="">
+      <p className={s.myLineHead}><b>{MY_LINE_COPY.head}</b> · <span data-loopa-my-line-state="">{MY_LINE_COPY.cleared}</span></p>
+    </div>
+  );
   // 첫 판 6: the maker hid it on their page; the writer's own record stays.
   const state = line.hidden ? MY_LINE_COPY.hidden : line.public && line.makerHidden ? MAKER_HIDE_COPY.mine : line.public ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
   return (

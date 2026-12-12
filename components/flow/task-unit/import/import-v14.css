@@ -567,6 +567,22 @@
   line-height: 22px;
 }
 
+.tuImp14-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: imp14-step;
+}
+.tuImp14-steps .tuImp14-ln::before {
+  counter-increment: imp14-step;
+  content: counter(imp14-step) '.';
+  min-width: 22px;
+  color: var(--imp-ink2);
+}
+.tuImp14-steps .tuImp14-ln-n {
+  overflow-wrap: anywhere;
+}
+
 .tuImp14-ln-n small {
   display: block;
   font-size: 13px;

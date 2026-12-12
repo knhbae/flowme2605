@@ -20,11 +20,13 @@ export type SplitProvider={
   readonly fake?:true;
 };
 
-// A start of a step in the fake: an order word or a time word at the start of a sentence.
-const FAKE_START=/^(?:먼저|처음|첫|둘째|셋째|다음|그다음|그 다음|그리고 나서|마지막|끝으로|\d+\s*(?:주|일|월|달|시)|[월화수목금토일]요일|출발|시험|D\s*-)/;
+// A sentence that goes on from the one before in the fake: a joining word at its start (QA mvp-first #8: every other
+// sentence is a step of its own, so '공항에는 두 시간 전에 가요.' is not folded into the one before).
+const FAKE_GO_ON=/^(?:그리고(?! 나서)|또|또한|그래서|이때|특히|단,|참고로|그러면|예를 들어|덧붙여)/;
 const FAKE_SKIP=/^(?:안녕|감사|고맙|ㅎㅎ|ㅋㅋ|좋아요|화이팅)/;
 /**
- * The fake model: a step starts at an order or time word, or after three sentences; greetings are left out. Deterministic,
+ * The fake model: a sentence is a step, unless it goes on from the one before (FAKE_GO_ON, at most three a step); greetings
+ * are left out. Deterministic,
  * so screens and tests see the same split. It reads only the numbered text it is given (as a real model would).
  */
 export const fakeSplitProvider:SplitProvider={
@@ -36,7 +38,7 @@ export const fakeSplitProvider:SplitProvider={
       const n=Number(m[1]),s=m[2].trim();
       if(FAKE_SKIP.test(s))continue;
       const last=out.at(-1);
-      if(last&&last[1]===n-1&&!FAKE_START.test(s)&&last[1]-last[0]<2)last[1]=n;
+      if(last&&last[1]===n-1&&FAKE_GO_ON.test(s)&&last[1]-last[0]<2)last[1]=n;
       else out.push([n,n]);
     }
     return JSON.stringify(out);

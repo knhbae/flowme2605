@@ -21,7 +21,7 @@
 .primary { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-acc, #17171c); color: var(--v4-onacc, #ffffff); font: inherit; font-weight: 700; }
 .primary:disabled { opacity: .45; }
 .secondary { min-height: 48px; border: 1px solid var(--v4-line, #dfdfe3); border-radius: 12px; background: none; color: var(--v4-ink, #141417); font: inherit; font-weight: 600; }
-.link { min-height: 44px; padding: 0 2px; border: 0; background: none; color: var(--v4-flow-ink, #2146c2); font: inherit; font-size: 14px; font-weight: 600;
+.link { min-height: 44px; min-width: 44px; padding: 0 2px; border: 0; background: none; color: var(--v4-flow-ink, #2146c2); font: inherit; font-size: 14px; font-weight: 600;
   text-decoration: underline; text-underline-offset: 3px; }
 .status { margin: 0; font-size: 15px; color: var(--v4-flow-ink, #2146c2); }
 

@@ -618,3 +618,17 @@ test('CSS 규칙: 기존 --v4-* 토큰만 사용(새 색 없음), overflow-y: au
   assert.match(css, /\.lnAct\s*\{[^}]*min-height:\s*44px/);
   assert.match(css, /\.legacyBtn\s*\{[^}]*min-height:\s*44px/);
 });
+
+test('QA mvp-first #8: a split draft lists its step titles in the preview; other new folders do not', () => {
+  const { FlowSendNewFolder } = req('./FlowSendNewFolder') as typeof import('./FlowSendNewFolder');
+  const { pastedV14Read } = req('../../../../lib/flow/task-unit/flow/paste-v14') as typeof import('../../../../lib/flow/task-unit/flow/paste-v14');
+  const { splitPlanText } = req('../../../../lib/flow/task-unit/flow/split-ai') as typeof import('../../../../lib/flow/task-unit/flow/split-ai');
+  const draft = pastedV14Read(splitPlanText([['먼저 여권을 확인해요.'], ['그다음에는 환전을 해요.'], ['출발 전날에는 짐을 싸요.'], ['공항에는 두 시간 전에 가요.']])).draft;
+  assert.ok(draft && draft.steps.length === 4);
+  const sheet = (listSteps: boolean) => renderToStaticMarkup(React.createElement(FlowSendNewFolder, { draft: draft!, store: syntheticStore(), today: '2026-12-12',
+    close: () => {}, onCreated: () => {}, listSteps }));
+  const listed = sheet(true);
+  assert.match(listed, /data-imp14-step-titles=""/);
+  for (const t of draft!.steps.map(s => s.title)) assert.ok(listed.includes(t), t);
+  assert.doesNotMatch(sheet(false), /data-imp14-step-titles/);
+});

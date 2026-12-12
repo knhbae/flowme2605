@@ -543,7 +543,7 @@
 /* Folder page */
 .root .fpage { padding: 0 0 112px; background: var(--v4-bg); }
 .fph { padding: 0 12px 8px 16px; }
-.root .fmenu { margin-inline-start: auto; min-height: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
+.root .fmenu { margin-inline-start: auto; min-height: 44px; min-width: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
 .fps { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-block-start: 6px; font-size: 13px; color: var(--v4-ink2); }
 .root .fps a, .root .fps > button { display: inline-flex; align-items: center; min-height: 44px; padding: 0; color: var(--v4-accd); font-size: 13px; }
 .root .pastf { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 12px); min-height: 46px; margin: 4px 6px 6px; padding: 0 16px;
@@ -553,7 +553,7 @@
 /* Browser-pass fixes (tablet/PC, folder page) */
 .root .menu { word-break: keep-all; }
 .root .pop .qd > button { white-space: normal; word-break: keep-all; font-size: .8125rem; padding-inline: 4px; }
-.root .rt > .fmenu { min-height: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
+.root .rt > .fmenu { min-height: 44px; min-width: 44px; padding: 0 8px; font-size: .8125rem; color: var(--v4-ink2); }
 .root .fph { padding-top: 4px; }
 /* 자세히 in the right column: its ⋯ sits on the [달력 | 자세히] row instead of a row of its own. */
 .root .dpane .dhead { position: absolute; top: -46px; right: 6px; z-index: 2; min-height: 44px; padding: 0; background: none; }

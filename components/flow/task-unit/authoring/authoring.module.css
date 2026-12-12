@@ -60,7 +60,8 @@
 .cardCat { align-self: flex-start; font-size: .8125rem; color: var(--a-accd); background: var(--a-accbg); border-radius: 999px; padding: 0 .5rem; }
 .chev { color: var(--a-ink3); font-size: 1.125rem; }
 .more { width: 100%; border: 1px dashed var(--a-line2); border-radius: 12px; color: var(--a-accd); font-weight: 700; }
-.chips { display: flex; gap: .4rem; overflow-x: auto; padding-bottom: .25rem; scrollbar-width: none; }
+/* QA mvp-first #9: chips go onto more lines instead of scrolling sideways. */
+.chips { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .25rem; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; padding: 0 .85rem; border-radius: 999px; background: var(--a-field); border: 1px solid var(--a-line) !important; color: var(--a-ink2); font-size: .8125rem; font-weight: 700; white-space: nowrap; }
 .chip[aria-pressed="true"] { background: var(--a-acc); border-color: var(--a-acc) !important; color: var(--a-onacc); }
@@ -186,7 +187,7 @@
 .editCard { display: flex; flex-direction: column; gap: .6rem; padding: .75rem; border-radius: 16px; background: var(--a-tint); border: 1px solid var(--a-line); }
 
 /* text mode */
-.textArea { width: 100%; min-height: 55dvh; font: 400 1rem/1.7 ui-monospace, "D2Coding", "Malgun Gothic", monospace; white-space: pre; overflow-wrap: normal; overflow-x: auto; tab-size: 2; resize: vertical; background: var(--a-bg); }
+.textArea { width: 100%; min-height: 55dvh; font: 400 1rem/1.7 ui-monospace, "D2Coding", "Malgun Gothic", monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: hidden; tab-size: 2; /* QA mvp-first #9: long lines wrap */ resize: vertical; background: var(--a-bg); }
 .helpers { display: flex; flex-wrap: wrap; gap: .4rem; }
 .howTo { font-size: .8125rem; color: var(--a-ink2); }
 .howTo summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; color: var(--a-accd); font-weight: 700; }

@@ -35,7 +35,7 @@
   font-size: 16px; padding: 6px 11px; outline: none; }
 .line::placeholder { color: var(--v4-toast-in-ph, #9da3b0); opacity: 1; }
 .line:focus { border-color: var(--v4-toast-acc, #93b9ff); }
-.go { min-height: 42px; min-width: 56px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-toast-btn-bg, #82aaff); color: var(--v4-toast-btn-ink, #0b1020); font: inherit;
+.go { min-height: 44px; min-width: 56px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-toast-btn-bg, #82aaff); color: var(--v4-toast-btn-ink, #0b1020); font: inherit;
   font-size: 0.875rem; font-weight: 700; white-space: nowrap; }
 .go:disabled { opacity: .42; cursor: not-allowed; }
 .error { margin: 4px 0 0; font-size: 0.8125rem; color: var(--v4-toast-err-ink, #ffd6d9); }
