@@ -44,6 +44,8 @@ import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from
 import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
 import { DWELL_BAND_TEXT, TT_SWITCH_EVENT } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import { revealLine } from './reveal';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { reviewSourceLine, REVIEW_SOURCE_MISSING } from '../../../../lib/flow/task-unit/flow/link-update';
 import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, SNACK_EVENT, v4Part, type RepeatDetailTarget, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
@@ -600,6 +602,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     if(row.deleted_at||row.parent_id)return;
     archiveJump.current=id;
+    if (FIRST_CUT_QA && location.hash.startsWith('#editStep=')) {
+      const children = store.getTasks().filter(t => t.parent_id === id && !t.deleted_at && t.status !== 'skipped');
+      const line = reviewSourceLine(id, location.hash, children);
+      actions.openDetail(line ?? id);
+      if (!line) snack({ text: REVIEW_SOURCE_MISSING });
+      return;
+    }
     const own=ownDated(task);
     go({kind:'task',id:task.id,day:own?task.do_date:row.do_date,unit:own?task.do_unit:row.do_unit,folderId:row.folder_id});
   },[tasks,store]);

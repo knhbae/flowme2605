@@ -30,6 +30,7 @@ import { useOptionalTaskActions } from '../actions/TaskActions';
 import { addBelowTarget, TuLineList } from '../line/TuLineList';
 import { revealLine } from '../today/reveal';
 import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
+import { reviewSourceLine, REVIEW_SOURCE_MISSING } from '../../../../lib/flow/task-unit/flow/link-update';
 import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import { LINK_SAME_ADDRESS } from '../../../../lib/flow/task-unit/flow/link-update';
 import { SheetHead, SheetSection } from '../today/SheetShell';
@@ -1064,6 +1065,44 @@ export function FolderV2Detail({
   // QA r2 P2-3 (12/8): when an Enter's new line was saved past the next row (no room in the keys) the line moves there.
   const [below, setBelow] = useState<BelowLine | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const reviewed = useRef<string | null>(null);
+  useEffect(() => {
+    if (!FIRST_CUT_QA || !location.hash.startsWith('#editStep=') || reviewed.current === folder.id ||
+      new URLSearchParams(location.search).get('folderId') !== folder.id) return;
+    const root = wrapRef.current;
+    if (!root) return;
+    const line = reviewSourceLine(folder.id, location.hash, [...folderTasks, ...folderRepeats, ...folderSeries]);
+    const past = pastFold.tasks.some(t => t.id === line);
+    if (past && effectiveMode !== 'date') { onChangeViewMode('date'); return; }
+    if (past && !pastOpen) { setPastOpen(true); return; }
+    const group = effectiveMode === 'section' && bundles.find(b => b.repeats.some(r => r.repeat.id === line));
+    if (group && !openRepeatFolds.has(group.key)) {
+      setOpenRepeatFolds(old => new Set(old).add(group.key));
+      return;
+    }
+    // The waiting-series rows can mount after the rest of the folder.
+    const key = line && CSS.escape(line);
+    const selector = ['data-v14-task', 'data-v14-repeat-row', 'data-review-series'].map(k => '[' + k + '="' + key + '"]').join(',');
+    function show(row: HTMLElement | null) {
+      reviewed.current = folder.id;
+      if (!row) {
+        root!.scrollIntoView({ block: 'start' });
+        snack({ text: REVIEW_SOURCE_MISSING });
+        return;
+      }
+      row.scrollIntoView({ block: 'center' });
+      row.dataset.reviewTarget = '';
+      row.animate([{ backgroundColor: 'rgba(58, 112, 240, .20)' }, { backgroundColor: 'transparent' }], 2400);
+    }
+    const find = () => line ? root.querySelector<HTMLElement>(selector) : null;
+    let timer: number;
+    const frame = requestAnimationFrame(() => {
+      const row = find();
+      if (row || !line) show(row);
+      else timer = window.setTimeout(() => show(find()), 1000);
+    });
+    return () => { cancelAnimationFrame(frame); clearTimeout(timer); };
+  }, [folder.id, folderTasks, folderRepeats, folderSeries, bundles, openRepeatFolds, pastFold, pastOpen, effectiveMode, onChangeViewMode]);
   const belowBox = useRef<HTMLDivElement>(null);
   const shownLists = useMemo((): FolderShownRow[][] => effectiveMode === 'date'
     ? dateGroups.map(g => g.items.flatMap(i => (i.kind === 'task' ? [{ task: i.task, date: i.date }] : [])))
@@ -1873,7 +1912,7 @@ export function FolderV2Detail({
                           bundle.repeats.map(r => {
                             const ivMeta = intervalRowMeta(r.repeat, occurrences);
                             return (
-                              <div key={r.repeat.id} className={s.row + ' ' + s.rowIn}>
+                              <div key={r.repeat.id} className={s.row + ' ' + s.rowIn} data-v14-repeat-row={FIRST_CUT_QA ? r.repeat.id : undefined}>
                                 <div className={s.rowTitle}>{r.repeat.title}</div>
                                 <div className={s.rowMeta}>
                                   <span className={s.rp} data-v4-repeat-sub={ivMeta ? '' : undefined}>

@@ -16,7 +16,7 @@ export type SentAsk = { flowId: string; title: string; due: string | null; name:
   source: string; archived: boolean };
 
 /** The asks I sent (ASK-LINK 2절 5): links made with `ask`. 꺼짐: turned off, or past its last day; else 보냄. With [했어요]
- *  (ASK_DONE_WRITE) the list read carries the presses: "했어요 ✓ · 12/13" or "했어요 3명 · 12/14". Newest first; a 꺼짐 link
+ *  (ASK_DONE_WRITE) the list read carries the presses: a count of taps and the last date. Newest first; a 꺼짐 link
  *  whose task was sent again ([다시 켜기]) gives its row to the newer link. */
 export function sentAsks(flows: readonly OwnedFlow[] | undefined, today: string): SentAsk[] {
   const out: SentAsk[] = [];

@@ -1,3 +1,4 @@
+import { FIRST_CUT_QA } from './first-cut-qa';
 import { seoulDay } from './ask';
 
 /**
@@ -19,9 +20,10 @@ export type AskPressFailure = 'invalid' | 'limited' | 'not-found' | 'full' | 'un
 export type AskPressReply = { ok: true; undo: string; at: string } | { ok: true; undone: boolean } | { ok: false; reason: AskPressFailure };
 export type AskPressAction = 'done' | 'undo';
 
-/** The sent list's word: "했어요 ✓ · 12/13" for one press, "했어요 3명 · 12/14" (the last day, Seoul) for more; null for none. */
+/** The sent list's word: "했어요 ✓ · 12/13" for one press, "했어요 3회 · 12/14" (the last day, Seoul) for more; null for none. */
 export function askDoneLabel(done: AskDoneCount | null | undefined): string | null {
   if (!done || !(done.count >= 1)) return null;
+  if (FIRST_CUT_QA) return `했어요 ${done.count}회 · ${askDoneDay(done.last)}`;
   return done.count === 1 ? `했어요 ✓ · ${askDoneDay(done.last)}` : `했어요 ${done.count}명 · ${askDoneDay(done.last)}`;
 }
 

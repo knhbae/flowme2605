@@ -51,10 +51,11 @@ import { ImportFolder } from './ImportFolder';
 import '../import/import-v14.css';
 import s from './public-v14.module.css';
 import { AskReceive, askStartDay } from './AskReceive';
-import { ASK_DONE_WRITE, askOfFlow } from '../../../../lib/flow/task-unit/flow/ask';
+import { CHANGED_STEP_QA, FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { ASK_DONE_WRITE, askOfFlow, seoulDay } from '../../../../lib/flow/task-unit/flow/ask';
 import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
 import { useAskDone } from './ask-done-state';
-import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
+import { FLOW_FOLLOW_COUNT, LOOPA_CREATOR, noteMonth, notesPublicOn, type PublicNotes } from '../../../../lib/flow/task-unit/flow/loopa';
 import {
   FOLLOW_COPY, FOLLOW_COUNT_FAILED, FOLLOW_MY_DATE, calendarTookOn, followSpanLine, initialFollow, pickDate, pickMethod, pickUnknown, rememberCalendarTook,
   followDeviceStore, followTabStore, rememberFollowCount, takeFollowCount, withFollowConsent, type FollowState,
@@ -100,6 +101,13 @@ export type PublicV14PageProps = {
   /** 첫 판 1 (tests and the screen fixture): the one-button page and its sheet; default FOLLOW_MY_DATE (off). */
   follow?: { on?: boolean; count?: boolean; anon?: FlowNotesCall; signed?: FlowNotesCall | null; storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null };
 };
+
+function editionLabel(flow: PublicV14Input) {
+  if (!('number' in flow) || !Number.isSafeInteger(flow.number) || flow.number < 1 ||
+    !Number.isFinite(Date.parse(flow.publishedAt))) return null;
+  const [, month, day] = seoulDay(flow.publishedAt).split('-');
+  return '판 ' + flow.number + ' · ' + Number(month) + '월 ' + Number(day) + '일';
+}
 
 function toPreviewFlow(raw: PublicV14Input): FlowPublicV14 {
   const draft = allowlistedDraftV14(raw);
@@ -274,6 +282,7 @@ export function PublicV14Page({
   const followPlace = useMemo(() => (followEnabled ? { followDates: true } : undefined), [followEnabled]);
   const previewFlow = useMemo(() => toPreviewFlow(flow), [flow]);
   const hasPublishedRecord = isPublicKey(previewFlow.flowId) && isVersionKey(previewFlow.versionId);
+  const edition = FIRST_CUT_QA && hasPublishedRecord && editionLabel(flow);
   const [arrived] = useState(() => arrivalOf(previewFlow, initialHash));
   const askInfo = useMemo(() => (ask ? askOfFlow(previewFlow) : null), [ask, previewFlow]);
   // 따라 하기 고리 A: (a) the maker's line, (d)+(e) the lines, people and 신고 — only on a published Flow that is not an ask.
@@ -282,6 +291,9 @@ export function PublicV14Page({
   const pageSigned = usePageNotesCall(notesOn ? config : null, owner);
   const loop = usePageLoop({ on: notesOn, flowId: previewFlow.flowId, signed: loopa?.signed !== undefined ? loopa.signed : pageSigned,
     ...(loopa?.anon ? { anon: loopa.anon } : {}), initial: loopa?.initialNotes ?? null });
+  const changed = CHANGED_STEP_QA && notesOn && loop.data?.changedStep;
+  const changedStep = changed && changed.versionId === previewFlow.versionId
+    ? previewFlow.steps.find(step => step.id === changed.stepId) : null;
   const [loopSheet, setLoopSheet] = useState<{ kind: 'report'; noteId: string | null } | { kind: 'what' } | { kind: 'op' } | null>(null);
   // Only a published ask link counts presses (a draft preview has no link yet).
   const askDoneView = useAskDone(previewFlow.flowId, askDone && !!askInfo && hasPublishedRecord, pressAsk);
@@ -381,6 +393,16 @@ export function PublicV14Page({
     }
     if (got.resume) setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
   }, [previewFlow, initialHash, askInfo]);
+  useEffect(() => {
+    if (!FIRST_CUT_QA || !hasPublishedRecord) return;
+    const fit = readPublicFit(initialHash ?? window.location.hash);
+    if (!fit?.step || fit.ver !== publicFitVersion(previewFlow.versionId) ||
+      new URLSearchParams(window.location.search).get('version') !== previewFlow.versionId) return;
+    const target = document.querySelector('[data-v14-step="' + CSS.escape(fit.step) + '"]');
+    if (!target) return;
+    const id = requestAnimationFrame(() => target.scrollIntoView({ block: 'center' }));
+    return () => cancelAnimationFrame(id);
+  }, [previewFlow, initialHash, hasPublishedRecord]);
   // The plan link each event's memo starts with: this Flow's /f address on the site the visitor is on (a published Flow only).
   const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
   useEffect(() => {
@@ -668,6 +690,12 @@ export function PublicV14Page({
           <header className={s.hero}>
             <h1 className={s.title}>{view.draft.title}</h1>
             {creatorOn && <CreatorHead draft={previewFlow} />}
+            {edition && <p className={s.meta} data-flow-edition="">{edition}</p>}
+            {changed && changedStep && <div className={s.noteBox} data-changed-step={changedStep.id}>
+              <b>이번 판에 달라진 단계</b>
+              <p>{changedStep.title}</p>
+              <p>“{changed.note.body}” <small>{noteMonth(changed.note.month)} · 앞 판 기록</small></p>
+            </div>}
             {view.draft.summary && <p className={s.summary}>{view.draft.summary}</p>}
             <p className={s.meta} data-v14-summary="">{metaParts.join(' · ')}</p>
             <PeopleAndChip loop={loop} />

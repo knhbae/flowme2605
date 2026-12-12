@@ -6,11 +6,13 @@ import test from 'node:test';
 
 test('a Vercel build: next.config denies, and the switches stay off with QA on', async () => {
   process.env.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA = 'on';
+  process.env.NEXT_PUBLIC_FLOWME_CHANGED_STEP_QA = 'on';
   process.env.VERCEL = '1';
   const config = (await import('../../../../next.config')).default as { env?: Record<string, string> };
   assert.equal(config.env?.FLOWME_FIRST_CUT_QA_DENY, '1');
   // As the browser code sees it: only the written-in names (VERCEL is not one of them).
-  const { firstCutQaAllowed } = await import('./first-cut-qa');
+  const { firstCutQaAllowed, CHANGED_STEP_QA } = await import('./first-cut-qa');
+  assert.equal(CHANGED_STEP_QA, false);
   assert.equal(firstCutQaAllowed({ NEXT_PUBLIC_FLOWME_FIRST_CUT_QA: 'on', FLOWME_FIRST_CUT_QA_DENY: config.env!.FLOWME_FIRST_CUT_QA_DENY }), false);
   const loopa = await import('./loopa'), follow = await import('./follow-sheet'), link = await import('./link-update'), split = await import('./split-ai');
   assert.deepEqual([follow.FOLLOW_MY_DATE, loopa.FLOW_FOLLOW_COUNT, link.LINK_SAME_ADDRESS, loopa.FLOW_MAKER_HIDE, loopa.FLOW_NOTES_WRITE,

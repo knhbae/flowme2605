@@ -15,6 +15,7 @@
  *       version drops the whole fit and says so, since `d` and `off` may point elsewhere there.
  * Any other key, a repeated key or a malformed value: the hash is not ours and is left alone.
  */
+import { FIRST_CUT_QA } from './first-cut-qa';
 import type { FlowDraftV14 } from './types';
 
 export type PublicFit = {
@@ -30,6 +31,8 @@ export type PublicFit = {
   count: number | null;
   /** Continue into "FlowMe로 가져오기" once. */
   resume: boolean;
+  /** Calendar return only. The full version is pinned by ?version=. */
+  step?: string;
 };
 
 export const EMPTY_FIT: PublicFit = { dates: [], ver: null, off: [], offSections: [], count: null, resume: false };
@@ -80,6 +83,8 @@ export function readPublicFit(hash: string): PublicFit | null {
     } else if (key === 'c') {
       if (!/^[1-9]\d{0,3}$/.test(value)) return null;
       fit.count = Number(value);
+    } else if (FIRST_CUT_QA && key === 'step' && /^[A-Za-z0-9_-]{1,140}$/.test(value)) {
+      fit.step = value;
     } else if (key === 'i') {
       if (value !== '1') return null;
       fit.resume = true;
@@ -102,6 +107,7 @@ export function writePublicFit(fit: PublicFit): string {
   if (fit.resume) parts.push('i=1');
   // the version goes with something to carry, never alone
   if (parts.length && fit.ver && /^[0-9a-f]{8}$/.test(fit.ver)) parts.push('v=' + fit.ver);
+  if (FIRST_CUT_QA && fit.step && /^[A-Za-z0-9_-]{1,140}$/.test(fit.step)) parts.push('step=' + fit.step);
   return parts.length ? '#' + parts.join('&') : '';
 }
 

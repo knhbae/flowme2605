@@ -1,4 +1,4 @@
-import { FIRST_CUT_QA } from './first-cut-qa';
+import { CHANGED_STEP_QA, FIRST_CUT_QA } from './first-cut-qa';
 /**
  * 따라 하기 고리 A (MVP 2·3단계, REQ-v1.md v1.2.3): the switches, the assumptions taken before the user's answers, and the
  * pure rules the screens share. Everything here is off by default; with every switch off the app looks exactly as next26.
@@ -196,7 +196,7 @@ export function flowStepOf(imports: readonly ImportLike[] | undefined, task: { i
   }
   return null;
 }
-export const FLOW_NOTE_PLACEHOLDER = '막힌 곳이나 바꾼 점이 있나요? (선택)';
+export const FLOW_NOTE_PLACEHOLDER = FIRST_CUT_QA ? '어디서 막혔나요? 뭘 바꿔 보니 어땠나요?' : '막힌 곳이나 바꾼 점이 있나요? (선택)';
 export const FLOW_NOTE_PEN = '✎ 후기 남기기';
 export const FLOW_NOTE_PUBLIC_LABEL = '다른 사람에게도 보이기 (이름 없이)';
 /** Always under the switch (Gemini 12/12): '이름 없이' alone did not say how wide. */
@@ -236,7 +236,16 @@ export const flowBarSub = (o: FlowStepOrigin) => `${o.flowTitle} · ${o.stepInde
 /** F0.6.2: only true warrants '앞 판 기록'. Pre-delta replies have no flag. */
 export type PublicNote = { id: string; month: string; body?: string; earlierVersion?: boolean; folded?: true; /** folded in this browser by its own report */ mine?: true };
 export const PUBLIC_NOTES_PAGE_SIZE = 20;
-export type PublicNotes = { notes: number; steps: {
+export type ChangedStep = { versionId: string; stepId: string; note: { id: string; month: string; body: string } };
+function readChangedStep(raw: unknown): ChangedStep | undefined {
+  if (!raw || typeof raw !== 'object') return;
+  const { versionId, stepId, note } = raw as Partial<ChangedStep>;
+  if (typeof versionId !== 'string' || typeof stepId !== 'string' || !note || typeof note.id !== 'string' || !note.id
+    || typeof note.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(note.month)
+    || typeof note.body !== 'string' || !note.body.trim() || 'folded' in note || Array.from(note.body).length > FLOW_NOTE_MAX) return;
+  return { versionId, stepId, note: { id: note.id, month: note.month, body: note.body } };
+}
+export type PublicNotes = { changedStep?: ChangedStep; notes: number; steps: {
   id: string; total: number; notes: PublicNote[]; makerHidden?: number;
   /** Last visible note id, only when this step has another page. */
   nextAfter?: string;
@@ -270,7 +279,9 @@ export function readPublicNotes(raw: unknown): PublicNotes | null {
   }
   const int = (v: unknown) => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
   const count = int(p.count), finished = int(p.finished);
+  const changed = CHANGED_STEP_QA && readChangedStep(r.changedStep);
   return {
+    ...(changed && steps.some(st => st.id === changed.stepId && st.notes.length > 0) && { changedStep: changed }),
     notes: steps.reduce((a, s) => a + s.total, 0),
     steps,
     // The server cuts below 6; the page cuts again so a number under 6 never shows.

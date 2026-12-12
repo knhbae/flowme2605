@@ -24,3 +24,6 @@ export const FIRST_CUT_QA: boolean = firstCutQaAllowed({
   NEXT_PUBLIC_VERCEL_ENV: process.env.NEXT_PUBLIC_VERCEL_ENV,
   FLOWME_ALPHA_STAGE: process.env.FLOWME_ALPHA_STAGE,
 });
+
+// Requires the changed-step public read function. A normal QA build still leaves it off.
+export const CHANGED_STEP_QA = FIRST_CUT_QA && process.env.NEXT_PUBLIC_FLOWME_CHANGED_STEP_QA === 'on';

@@ -7,6 +7,7 @@ import { anchorPickOps, seriesRuleData } from '../../../../lib/flow/task-unit/co
 import { seriesFolderRows, type SeriesFolderRow } from '../../../../lib/flow/task-unit/compute/anchor-series-view';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import type { TuAnchorSeries } from '../../../../lib/flow/task-unit/model/anchor-series';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -54,7 +55,7 @@ export default function SeriesRows({ store, series, tasks, repeats, folderId, to
           </>
         );
         return (
-          <div key={r.id} className={s.row} data-v14-series={r.state}>
+          <div key={r.id} className={s.row} data-v14-series={r.state} data-review-series={FIRST_CUT_QA ? r.id : undefined}>
             <span className={s.rowCk} aria-hidden="true"><i /></span>
             {r.state === 'waiting' && r.anchorId ? (
               <button type="button" className={s.rowBodyBtn} disabled={store.readOnly} onClick={() => onOpenDate(r.anchorId!)}>{body}</button>

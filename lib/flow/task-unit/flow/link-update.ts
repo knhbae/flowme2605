@@ -47,6 +47,15 @@ export function lineStepId(scope: string, key: string): string {
   return 'step-' + String(1_000_000 + (n % 8_999_999_000_000_000));
 }
 
+/** Resolve only inside the live source. Old ordinal IDs, missing rows and collisions are ambiguous. */
+export function reviewSourceLine(scope: string, hash: string, rows: readonly { id: string }[]): string | null {
+  if (!FIRST_CUT_QA || !hash.startsWith('#editStep=')) return null;
+  const step = hash.slice('#editStep='.length);
+  const matches = rows.filter(row => lineStepId(scope, row.id) === step);
+  return matches.length === 1 ? matches[0].id : null;
+}
+export const REVIEW_SOURCE_MISSING = '이 단계에 맞는 줄을 찾지 못해 원본 처음을 열었어요.';
+
 /** Steps sent with place numbers (step-1, step-2, …), as every link was before 첫 판 2 고침. */
 export const placeNumbered = (steps: Steps): boolean => steps.length > 0 && steps.every((s, i) => s.id === `step-${i + 1}`);
 

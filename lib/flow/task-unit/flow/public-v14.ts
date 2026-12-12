@@ -7,7 +7,8 @@ import { isGoal, type TuGoal } from '../model/goal';
 import type { TuRepeatEnd, TuRepeatRule } from '../model/stage3';
 import type { TuGap } from '../model/task-base';
 import { nextOccurrence } from '../repeat/engine';
-import { isPublicKey } from '../server/flow-wire';
+import { FIRST_CUT_QA } from './first-cut-qa';
+import { isPublicKey, isVersionKey } from '../server/flow-wire';
 import { gapWords, planTextOf, ruleWords } from './folder-to-flow';
 import { FLOW_FIRST_ANCHOR, draftAnchorKeys, draftMilestoneDates, placeDraftV14, type PlaceDraftV14Options, type PlacedStepV14 } from './place-v14';
 import { flowTaskUnit, offsetDate, weekSpan } from './projection';
@@ -581,9 +582,14 @@ export function buildPublicV14Calendar(
   // Every event's memo starts with the plan: '<Flow 이름> · 계획 다시 보기' and its link (the 출처 lines stay below).
   // The link carries the fit (기준 날, lines left out) and how many events this file holds, for the way back (F3).
   const fileCount = options.planUrl && draft.title ? buildPublicV14Calendar(raw, anchorDates, today, { off, ...placeOpts }).eventCount : 0;
-  const planLines = options.planUrl && draft.title
-    ? [`${draft.title} · 계획 다시 보기`, publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null)]
-    : [];
+  const planLink = options.planUrl && draft.title
+    ? publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null) : '';
+  const [address, hash] = planLink.split('#');
+  const version = FIRST_CUT_QA && flowId !== 'draft' && isVersionKey(rawPub.versionId) ? rawPub.versionId : null;
+  const fit = version && hash ? readPublicFit('#' + hash) : null;
+  const [path, query] = address.split('?');
+  const params = new URLSearchParams(query);
+  if (version) params.set('version', version);
 
   draft.steps.forEach((step, i) => {
     const p = placed[i];
@@ -593,8 +599,9 @@ export function buildPublicV14Calendar(
     }
     const anchorKey = step.anchorKey ?? firstKey;
     const anchorDate = dates[anchorKey] ?? null;
+    const returnLink = fit ? path + '?' + params + writePublicFit({ ...fit, step: step.id }) : planLink;
     const note = [
-      ...planLines,
+      ...(returnLink ? [draft.title + ' · 계획 다시 보기', returnLink] : []),
       step.description,
       step.completion ? `완료 기준: ${step.completion}` : '',
       step.goal ? `목표: ${step.goal.target}${step.goal.unit}` : '',

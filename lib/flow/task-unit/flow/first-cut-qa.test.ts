@@ -12,6 +12,10 @@ test("'on' turns every 첫 판 switch on, including the maker's 별명 line", as
   const link = await import('./link-update');
   const split = await import('./split-ai');
   assert.equal(qa.FIRST_CUT_QA, true);
+  assert.equal(qa.CHANGED_STEP_QA, false);
+  assert.equal(loopa.FLOW_NOTE_PLACEHOLDER, '어디서 막혔나요? 뭘 바꿔 보니 어땠나요?');
+  const { askDoneLabel } = await import('./ask-done');
+  for (const count of [1, 3]) assert.equal(askDoneLabel({ count, last: '2026-12-12T16:00:00Z' }), '했어요 ' + count + '회 · 12/13');
   assert.deepEqual(
     [follow.FOLLOW_MY_DATE, loopa.FLOW_FOLLOW_COUNT, link.LINK_SAME_ADDRESS, loopa.FLOW_MAKER_HIDE, loopa.FLOW_NOTES_WRITE, loopa.FLOW_NOTES_PUBLIC,
       loopa.notesPublicOn(), split.PASTE_SPLIT_AI],

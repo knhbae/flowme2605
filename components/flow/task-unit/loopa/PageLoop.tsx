@@ -79,10 +79,16 @@ export type PageLoopState = {
   signed: PageCall | null;
   /** 첫 판 6: the signed-in maker of this Flow, with FLOW_MAKER_HIDE on. */
   maker: boolean;
+  sourcePath?: string;
+  onSource?: (path?: string) => void;
   /** The 후기 the maker hid here (only the maker reads them, dimmed, with [되살리기]). */
   makerHidden: MakerHiddenNote[];
   makerHide: (noteId: string, hide: boolean) => Promise<boolean>;
 };
+
+function clearPreview(d: PublicNotes, id: string) {
+  return d.changedStep?.note.id === id ? { changedStep: undefined } : {};
+}
 
 export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial = null, makerOn = FLOW_MAKER_HIDE }: {
   on: boolean; flowId: string; signed: PageCall | null; anon?: FlowNotesCall; initial?: PublicNotes | null; makerOn?: boolean;
@@ -93,6 +99,8 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
   const [privateRead, setPrivateRead] = useState<{ session: typeof session; stats: OwnerStats | null; operator: boolean } | null>(null);
   const stats = privateRead?.session === session ? privateRead.stats : null;
   const operator = privateRead?.session === session && privateRead.operator;
+  const [source, setSource] = useState<{ session: typeof session; path?: string }>();
+  const onSource = useCallback((path?: string) => setSource({ session, path }), [session]);
   const [hiddenRead, setHiddenRead] = useState<{ session: typeof session; notes: MakerHiddenNote[] } | null>(null);
   const makerHidden = hiddenRead?.session === session ? hiddenRead.notes : [];
   const [reads, setReads] = useState(0);
@@ -133,13 +141,13 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
     setData(d => d && (appendReviewPage(d, stepId, afterNote, page) ?? d));
     return true;
   }, [anon, data, flowId, on]);
-  const fold = useCallback((noteId: string) => setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st,
+  const fold = useCallback((noteId: string) => setData(d => d && ({ ...d, ...clearPreview(d, noteId), steps: d.steps.map(st => ({ ...st,
     notes: st.notes.map(n => (n.id === noteId ? { id: n.id, month: n.month, folded: true as const, mine: true as const } : n)) })) })), []);
   const hide = useCallback(async (noteId: string) => {
     if (!signed) return false;
     const r = await signed({ kind: 'op.act', action: 'hide', note: noteId }).catch(() => null);
     if (r?.ok !== true) return false;
-    setData(d => d && ({ ...d, steps: d.steps.map(st => ({ ...st, total: Math.max(0, st.total - (st.notes.some(n => n.id === noteId) ? 1 : 0)),
+    setData(d => d && ({ ...d, ...clearPreview(d, noteId), steps: d.steps.map(st => ({ ...st, total: Math.max(0, st.total - (st.notes.some(n => n.id === noteId) ? 1 : 0)),
       notes: st.notes.filter(n => n.id !== noteId) })).filter(st => st.notes.length) }));
     return true;
   }, [signed]);
@@ -148,13 +156,14 @@ export function usePageLoop({ on, flowId, signed, anon = anonNotesCall, initial 
     const r = await signed({ kind: 'maker.hide', note: noteId, hide: hidden }).catch(() => null);
     if (r?.ok !== true) return false;
     // Read both again: the page's count and the maker's own list come from the server.
-    if (hidden) setData(d => d && ({ ...d, steps: d.steps.map(st => (st.notes.some(n => n.id === noteId)
+    if (hidden) setData(d => d && ({ ...d, ...clearPreview(d, noteId), steps: d.steps.map(st => (st.notes.some(n => n.id === noteId)
       ? { ...st, total: Math.max(0, st.total - 1), notes: st.notes.filter(n => n.id !== noteId), makerHidden: (st.makerHidden ?? 0) + 1 } : st)) }));
     else setHiddenRead(read => read && ({ ...read, notes: read.notes.filter(n => n.id !== noteId) }));
     setReads(n => n + 1);
     return true;
   }, [signed, maker]);
-  return { on, flowId, data, more, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
+  const sourcePath = maker && source?.session === session ? source.path : undefined;
+  return { on, flowId, sourcePath, onSource, data, more, stats, operator, fold, hide, anon, signed, maker, makerHidden, makerHide };
 }
 
 // ───────── (d) pieces ─────────
@@ -208,7 +217,7 @@ async function readMakerLink(account: MakerAccount, flowId: string, signal: Abor
   return { published, draft, editPath, epoch, seq, ready, flows };
 }
 
-function MakerLink({ account, flowId }: { account: MakerAccount; flowId: string }) {
+function MakerLink({ account, flowId, onSource }: { account: MakerAccount; flowId: string; onSource: PageLoopState['onSource'] }) {
   const [read, setRead] = useState<Awaited<ReturnType<typeof readMakerLink>>>();
   const [failed, setFailed] = useState(false);
   const [copyStatus, setCopyStatus] = useState('');
@@ -220,8 +229,9 @@ function MakerLink({ account, flowId }: { account: MakerAccount; flowId: string 
     const { signal } = control;
     const again = () => setAttempt(v => v + 1);
     setFailed(false);
+    onSource?.();
     void readMakerLink(account, flowId, signal).then(value => {
-      if (!signal.aborted) setRead(value);
+      if (!signal.aborted) { setRead(value); onSource?.(value?.editPath); }
     }).catch(() => { if (!signal.aborted) setFailed(true); });
     const refresh = (event: PageTransitionEvent) => { if (event.persisted) again(); };
     window.addEventListener('pageshow', refresh);
@@ -232,7 +242,7 @@ function MakerLink({ account, flowId }: { account: MakerAccount; flowId: string 
       window.removeEventListener('pageshow', refresh);
       document.removeEventListener('visibilitychange', visible);
     };
-  }, [account, flowId, attempt]);
+  }, [account, flowId, attempt, onSource]);
   const retry = failed && <p role="alert">고친 곳을 확인하지 못했어요. <button type="button" className={s.link}
     onClick={() => setAttempt(v => v + 1)}>다시 확인</button></p>;
   if (!read) return <>{retry}<button type="button" className={s.link} data-flow-link-copy="" onClick={async () => {
@@ -267,7 +277,7 @@ export function OwnerLine({ loop }: { loop: PageLoopState }) {
   return <div className={s.owner} data-loopa-owner="">
     <p>{ownerLine(loop.stats)}</p>
     {LINK_SAME_ADDRESS ? loop.flowId && loop.signed?.account &&
-      <MakerLink key={loop.flowId + loop.signed.account.owner} account={loop.signed.account} flowId={loop.flowId} />
+      <MakerLink key={loop.flowId + loop.signed.account.owner} account={loop.signed.account} flowId={loop.flowId} onSource={loop.onSource} />
       : <p>고친 판은 새로 보내면 돼요. 이미 담은 사람의 일정은 그대로예요.</p>}
   </div>;
 }
@@ -297,6 +307,10 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
   // browser, which reported it, sees '가렸어요'.
   const visible = step?.notes.filter(n => !n.folded || n.mine) ?? [];
   // 첫 판 6: '만든 사람이 숨긴 후기 N개' for everyone; the maker also sees those 후기 dimmed, with [되살리기].
+  const edit = LINK_SAME_ADDRESS && loop.maker && loop.sourcePath && (
+    <a className={s.link} style={{ display: 'flex', alignItems: 'center' }} data-review-edit-step={stepId}
+      href={loop.sourcePath + '#editStep=' + encodeURIComponent(stepId)}>이 단계 고치기</a>
+  );
   const byMaker = step?.makerHidden ?? 0;
   const mineHidden = loop.on && loop.maker ? loop.makerHidden.filter(n => n.stepId === stepId) : [];
   if (!visible.length && !byMaker && !mineHidden.length) return null;
@@ -306,7 +320,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
     {mineHidden.length > 0 && <ul className={s.notes} aria-label={MAKER_HIDE_COPY.dimmed}>
       {mineHidden.map(n => (
         <li key={n.id} className={`${s.note} ${s.noteDim}`} data-loopa-maker-hidden-note={n.id}>
-          <span className={s.noteText}>{n.body}<small>{noteMonth(n.month)} · {MAKER_HIDE_COPY.dimmed}</small></span>
+          <span className={s.noteText}>{n.body}<small>{noteMonth(n.month)} · {MAKER_HIDE_COPY.dimmed}</small>{edit}</span>
           <button type="button" className={s.link} data-loopa-maker-restore={n.id} onClick={() => void loop.makerHide(n.id, false)}>{MAKER_HIDE_COPY.restore}</button>
         </li>
       ))}
@@ -322,6 +336,7 @@ export function StepNotes({ loop, stepId, onReport }: { loop: PageLoopState; ste
           <span className={s.noteText}>
             {n.folded ? <span className={s.noteFolded}>{FOLDED_NOTE}</span> : n.body}
             {!n.folded && <small>{noteMonth(n.month)}{n.earlierVersion && ' · 앞 판 기록'}</small>}
+            {!n.folded && edit}
           </span>
           {loop.operator && !n.folded && (
             <button type="button" className={s.opHide} data-loopa-op-hide={n.id} onClick={() => void loop.hide(n.id)}>숨기기</button>
