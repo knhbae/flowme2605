@@ -59,6 +59,15 @@
    widens its cell; it takes the width the label and the shared space give, and ends in … when longer. */
 .board:not(.inline) .cell .value { width: 0; min-width: 100%; }
 .board:not(.inline) .done { flex: none; min-width: 64px; background: var(--v4-bg, var(--flowme-surface, #fff)); }
+/* A destination stays visible even when secondary values hide. Leave room for 날짜, 반복, 더 보기 and 완료. */
+.board .cell[data-board-key="folder"] { font-weight: 700; padding-inline: 5px; max-width: 14rem;
+  box-shadow: inset 0 0 0 1px var(--v4-cbb, #82828d); }
+.board:not(.inline) .cell[data-board-key="folder"] { flex: 1 1 108px; min-width: 102px; }
+.cell[data-board-key="folder"] .name { min-width: 0; }
+@container (max-width: 370px) {
+  .board:not(.inline) .cells:has([data-board-key="folder"]) { gap: 4px; }
+  .board:not(.inline) .cells:has([data-board-key="folder"]) .cell:not([data-board-key="folder"]) { min-width: 48px; padding-inline: 4px; }
+}
 .board:not(.inline) .chips { min-height: 46px; height: auto; box-sizing: border-box; overflow: hidden; }
 .board:not(.inline) .chips > button { flex: 0 1 auto; max-width: calc(50% - 3px); }
 /* 자동 완성 (11/24): earlier titles above the buttons; one row, it never takes the buttons' place. Only its own buttons (the

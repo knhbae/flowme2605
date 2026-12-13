@@ -34,12 +34,13 @@ export function lineHint(s: LineSlot, dayWords: string | undefined, rowless: boo
  * The buttons above the keyboard for this line, in order; 완료 always comes after them. 더 보기 (11/24 19:5x, approved)
  * opens 자세히 for the line's task, so a memo line has none.
  */
-export function boardKeys(s: LineSlot): BoardKey[] {
+export function boardKeys(s: LineSlot, writingNew = false): BoardKey[] {
   if (s.kind === 'memo') return ['task'];
   if (s.kind === 'sub') return ['up', 'memo', 'date', 'more'];
-  const keys: BoardKey[] = [];
+  const keys: BoardKey[] = writingNew ? ['folder'] : [];
   if (s.above && !s.hasChildren) keys.push('sub', 'memo');
-  keys.push('folder', 'date', 'repeat', 'more');
+  if (!writingNew) keys.push('folder');
+  keys.push('date', 'repeat', 'more');
   return keys;
 }
 /** One row (with 완료, four cells at most) for three choices or fewer; two rows otherwise. */

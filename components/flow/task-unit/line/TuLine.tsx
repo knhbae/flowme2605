@@ -16,6 +16,7 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
+import { newTaskNotice } from './write-rules';
 import { registerFolderInput } from './folder-line-input';
 import { I3_WEEK_PICK } from '../v14-flag';
 import { snack, usePreview, v4Part } from '../today/preview-context';
@@ -157,6 +158,17 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const [fresh,setFresh]=useState(() => preview && justWritten.id === id && Date.now() - justWritten.at < 4000);
   /** The title when this edit began (Enter saves the title before the edit ends, so "just written" compares with this). */
   const beganWith=useRef('');
+  // Autosave can create the row while the user is still writing it.
+  const writingNew = useRef(false);
+  function announceNewTask() {
+    if (!writingNew.current) return;
+    writingNew.current = false;
+    // A folder change queues its move in the same event, just after blur.
+    queueMicrotask(() => {
+      const notice = newTaskNotice(store, id);
+      if (notice) snack(notice);
+    });
+  }
   const place = () => override.current ?? actions.place(id);
   const hideSuggest = useCallback(() => setFresh(false), []);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
@@ -173,7 +185,10 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const keys = useLineKeys({id, store, field, place,
     split: (parts, caret, entry, lines) => {
       if (!field.current || (preview && v21.current?.memoSplit(parts))) return;
+      // A multi-line paste has its own count and undo. Enter can replace the field without a blur.
+      if (lines || !parts[0].trim()) writingNew.current = false;
       actions.split(id, field.current, parts, caret, place(), entry, preview ? v21.current?.nextKind() : undefined, lines);
+      announceNewTask();
     },
     back: entry => { if (field.current) { v21.current?.off(); actions.back(id, field.current, entry); } },
     finish: entry => { if (field.current) actions.finish(id, field.current, entry); },
@@ -207,7 +222,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (store.readOnly) return;
     if (!editing.current) {
       editing.current = true;
-      beganWith.current = store.getTask(id)?.title ?? '';
+      const initial = store.getTask(id);
+      beganWith.current = initial?.title ?? '';
+      writingNew.current = preview && !initial && !nested && !startKind;
       origin.current = actions.place(id);
       keys.begin();
       actions.editing(id, true);
@@ -248,6 +265,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     actions.editing(id, false);
     // A sub-task line joins the task above; a sub-task turned back into a task leaves it (after its text is saved).
     if (preview) v21.current?.afterEnd();
+    if (!memoDone && el?.value.trim() && !el.value.includes('\n')) announceNewTask();
     override.current = null;
     pendingFolder.current = null;
     setHints([]); setTitleLimited(false); setShowBar(false); setRepeatError('');
@@ -400,7 +418,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
-    pendingFolderTitle: () => pendingFolder.current?.row.title ?? null, above, startKind, nested, board: showBar && !pastLine,
+    pendingFolderTitle: () => pendingFolder.current?.row.title ?? null, above, startKind, nested, board: showBar && !pastLine, writingNew: writingNew.current,
     place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
     maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined, blankPlaceholder,
     clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;

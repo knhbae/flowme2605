@@ -67,7 +67,7 @@ test('write line: the 폴더 panel puts the 칩 줄 in the band row above the bu
   const v21 = src('../line/LineV21.tsx');
   assert.match(v21, /folderBand = <FolderChipRow[^>]*\bband\b[^>]*keepFocus/);
   assert.match(v21, /choose=\{pickFolder\}/);
-  assert.match(v21, /const chips = physical \? chipButtons : folderBand \?\?/);
+  assert.match(v21, /const chips = folderBand \?\? \(physical \? chipButtons : panel \? null/);
   // The board's own 자동 완성 chip look stays off the folder chips.
   assert.match(src('../line/LineBoard.module.css'), /\.chips > button \{/);
 });

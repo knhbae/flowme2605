@@ -31,6 +31,15 @@ function Dot({ none }: { none: boolean }) {
   return <span className={s.dot + (none ? ' ' + s.none : '')} aria-hidden="true" data-folder-dot={none ? 'none' : undefined} />;
 }
 
+/** The same dot as the choices, including the empty ring for 폴더 없음. */
+export function FolderDestination({ folders, id, title }: { folders: readonly TuFolder[]; id: string | null; title: string | null }) {
+  return <span className={s.destination} style={fc(folderColorOf(folders, id))}>
+    <Dot none={!title} />
+    {!title && <span aria-hidden="true">📁</span>}
+    <span data-folder-destination="">{title ?? FOLDER_NONE}</span>
+  </span>;
+}
+
 /** The 칩 줄's order for a default: made once when the row opens (the chips do not move while they are pressed). */
 export function chipsFor(folders: readonly TuFolder[], tasks: readonly PickerTask[], def: string | null, opts: { noSource?: boolean } = {}): (string | null)[] {
   return chipOrder(def, recentFolders(folders, folderLastUsed(tasks), { limit: 3, skip: def, noSource: opts.noSource }));

@@ -85,6 +85,52 @@ const pickerFolders = [pf('a', '회사', 'B'), pf('b', '장보기', 'C'), pf('c'
 const pickerTasks = [{ folder_id: 'b', updated_at: '2026-11-30T09:00:00Z', deleted_at: null }, { folder_id: 'a', updated_at: '2026-11-30T08:00:00Z', deleted_at: null }];
 const texts = (html: string, attr: string) => [...html.matchAll(new RegExp('<button[^>]*' + attr + '[^>]*>(.*?)</button>', 'g'))].map(m => m[1].replace(/<[^>]+>/g, ''));
 
+function newTaskBoard(folder_id: string | null, above = false) {
+  const { TaskActionsProvider } = req('../actions/TaskActions') as typeof import('../actions/TaskActions');
+  const { LineV21 } = req('./LineV21') as typeof import('./LineV21');
+  const place = () => ({ folder_id, parent_id: null, do_unit: 'none', do_date: null });
+  const store = { getFolders: () => pickerFolders, getTasks: () => [], getTask: (id: string) => id === 'previous' ? { id } : undefined,
+    getHeld: () => [], subscribe: noop, subscribeStatus: noop } as never;
+  const ctx = { store, id: 'draft', board: true, writingNew: true, field: { current: null }, override: { current: null },
+    above: above ? 'previous' : null, place, actions: { place }, pendingFolderTitle: () => null } as never;
+  const children = React.createElement(LineV21, { ctx, handle: { current: null } });
+  return renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children }));
+}
+
+test('오늘 + 첫 버튼은 빈 원과 폴더 없음을 표시하고 폴더를 고르는 동작을 알린다', () => {
+  const html = newTaskBoard(null);
+  assert.equal(cells(html)[0], 'folder');
+  assert.match(html, /aria-label="폴더 없음, 폴더 고르기"/);
+  assert.match(html, /data-folder-dot="none"[^>]*>.*data-folder-destination="">폴더 없음<\/span>/);
+});
+
+test('폴더에서 시작한 새 줄은 위에 할 일이 있어도 첫 버튼에 해당 폴더의 색과 이름을 표시한다', () => {
+  const html = newTaskBoard('a', true);
+  assert.deepEqual(cells(html), ['folder', 'sub', 'memo', 'date', 'repeat', 'more', 'done']);
+  assert.match(html, /aria-label="회사, 폴더 고르기"/);
+  assert.match(html, /--fc-indigo.*data-folder-destination="">회사<\/span>/);
+  assert.doesNotMatch(html, /data-folder-dot="none"/);
+});
+
+test('새 할 일 알림은 해당 행을 추적하고 저장이 확인된 폴더를 읽는다', () => {
+  const { newTaskNotice } = req('./write-rules');
+  const row = { id: 'draft', title: '회의 준비', folder_id: null as string | null, parent_id: null as string | null };
+  let confirmed: typeof row | null = null;
+  const store = { getTask: () => row, getConfirmedTask: () => confirmed, getFolders: () => pickerFolders };
+  const notice = newTaskNotice(store, row.id);
+  assert.deepEqual(notice.track, [row.id]);
+  assert.doesNotMatch(notice.settled(), /넣었어요/);
+  confirmed = row;
+  assert.equal(notice.settled(), '폴더 없이 넣었어요');
+  confirmed = { ...row, folder_id: 'a' };
+  assert.equal(notice.settled(), '회사에 넣었어요');
+  row.parent_id = 'parent';
+  assert.equal(newTaskNotice(store, row.id), null);
+  row.parent_id = null;
+  row.title = '  ';
+  assert.equal(newTaskNotice(store, row.id), null);
+});
+
 test('폴더 고르기 칩 줄: [기본값 ✓] [최근] [폴더 없음] [찾기…]; ✓ only on the line’s folder', () => {
   const { FolderChipRow, chipsFor } = req('./FolderPicker') as typeof import('./FolderPicker');
   const order = chipsFor(pickerFolders, pickerTasks, 'c');

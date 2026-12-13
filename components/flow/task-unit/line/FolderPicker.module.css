@@ -12,6 +12,10 @@
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fc, var(--v4-acc, #17171c)); }
 /* 자세히·옮기기 v1 (9): 폴더 없음 is the same dot, an empty circle. */
 .dot.none { background: none; box-shadow: inset 0 0 0 1.5px var(--v4-cbb, #82828d); }
+.destination { display: flex; align-items: center; justify-content: center; gap: 4px; min-width: 0; }
+.destination > :last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.destination::after { content: ""; width: 6px; height: 6px; flex: none; margin: -3px 1px 0 2px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 /* The band above the keyboard (the write line's board): 44px hit target with compact visual pill. */
 .chips.band { padding: 0; flex: 1 1 auto; min-width: 0; }
 .band .chip { min-height: 44px; border-block: 6px solid transparent; background-clip: padding-box; }

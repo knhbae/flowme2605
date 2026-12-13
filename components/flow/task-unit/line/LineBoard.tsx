@@ -11,7 +11,7 @@ import { watchReveal } from '../today/reveal';
 import styles from './LineBoard.module.css';
 
 export type BoardItem = {
-  key: string; label: string; value?: string | null; pressed?: boolean; expanded?: boolean; disabled?: boolean;
+  key: string; label: ReactNode; ariaLabel?: string; value?: string | null; pressed?: boolean; expanded?: boolean; disabled?: boolean;
   /** The back cell of a panel ("← 날짜"). */
   back?: boolean;
   /** The key that does the same from the line (shown on the inline board, e.g. "Tab"). */
@@ -116,7 +116,7 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
     <div className={styles.grid + (rows === 1 ? ' ' + styles.one : '')} data-board-row="">
       {/* ux-eval 12/9 (real phone): the cells scroll in their own strip that ends where 완료 begins, so 완료 never sits on a cell. */}
       <div className={styles.cells} data-board-cells="">
-      {items.map(item => <button key={item.key} type="button" data-board-key={item.key} disabled={item.disabled}
+      {items.map(item => <button key={item.key} type="button" data-board-key={item.key} aria-label={item.ariaLabel} disabled={item.disabled}
         className={styles.cell + (item.back ? ' ' + styles.back : '')} aria-pressed={item.pressed} aria-expanded={item.expanded}
         aria-keyshortcuts={inline && item.hint ? item.hint.replace('Ctrl+', 'Control+').replace('⌘', 'Meta+').replace('⇧Tab', 'Shift+Tab') : undefined}
         onClick={event => item.onClick(event.currentTarget)}>

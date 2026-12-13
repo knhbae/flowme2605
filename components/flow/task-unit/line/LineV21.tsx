@@ -29,8 +29,8 @@ import { lineReturn, pendingFolder } from './line-return';
 import { TimePanel } from './TimePanel';
 import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
 // 폴더 고르기 v1 (12/1): the 폴더 panel is the shared 칩 줄, [찾기…] the 찾기 창 (FolderPicker; this part is lazy already).
-import { chipsFor, FolderChipRow, FolderFind } from './FolderPicker';
-import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
+import { chipsFor, FolderChipRow, FolderDestination, FolderFind } from './FolderPicker';
+import { FOLDER_NONE, withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
 // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
 import './line-arrows';
@@ -117,7 +117,7 @@ export type V21Context = {
   id: string; store: TuStore; row: TuTask | undefined; actions: LineActions; keys: Keys;
   field: RefObject<HTMLTextAreaElement | null>; shell: RefObject<HTMLDivElement | null>; chosenHost: RefObject<HTMLSpanElement | null>;
   override: MutableRefObject<TuPlace | null>; pendingFolderTitle: () => string | null;
-  above: string | null; startKind?: StartKind; nested: boolean; board: boolean; isEditing: () => boolean;
+  above: string | null; startKind?: StartKind; nested: boolean; board: boolean; writingNew: boolean; isEditing: () => boolean;
   place: () => TuPlace; restoreFocus: () => void; changePlace: (next: TuPlace) => void; createFolder: (title: string) => void;
   openRuleEditor: (button: HTMLButtonElement) => void; setRepeatError: (text: string) => void;
   maxDay: string | null | undefined; onAnchor: (() => void) | undefined; clearLeaving: () => void;
@@ -600,11 +600,11 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     const order = folderRow.current ??= chipsFor(folders, store.getTasks(), current);
     const live = order.filter(fid => fid === null || folders.some(f => f.id === fid && !f.deleted_at));
     const toggleFind = () => setPanel(panel === 'folder-sheet' ? 'folder' : 'folder-sheet');
-    if (physical) items = [...live.map((fid): BoardItem => ({ key: 'folder-' + (fid ?? 'none'), label: fid ? folders.find(f => f.id === fid)?.title ?? '' : '폴더 없음',
+    if (physical && panel === 'folder-sheet') items = [...live.map((fid): BoardItem => ({ key: 'folder-' + (fid ?? 'none'), label: fid ? folders.find(f => f.id === fid)?.title ?? '' : FOLDER_NONE,
         pressed: current === fid, onClick: () => pickFolder(fid) })),
       { key: 'folder-find', label: '찾기…', expanded: panel === 'folder-sheet', onClick: toggleFind }, back('폴더')];
     else {
-      // 자세히·옮기기 v1 (9): on the phone the 최근 folders are the shared 칩 줄 in the band right above the keyboard, in the
+      // 자세히·옮기기 v1 (9): tapping the destination opens the shared 칩 줄 in the
       // 자동 완성 row's place (the band keeps its height, so the list above does not move); one tap picks, 찾기… opens the
       // 찾기 창. The same chips as the timetable's write sheet and 자세히 (FolderChipRow).
       folderBand = <FolderChipRow folders={folders} order={live} value={current} band keepFocus label="폴더 고르기"
@@ -629,7 +629,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     items = [...REPEAT_CHOICES.map((c): BoardItem => ({ key: 'repeat-' + c.key, label: c.label, pressed: c.key === 'none' ? true : undefined,
       onClick: button => pickRepeat(c.key, button) })), back('반복')];
     label = '반복 고르기';
-  } else items = boardKeys(slot).map((key): BoardItem => {
+  } else items = boardKeys(slot, ctx.writingNew).map((key): BoardItem => {
     const name = BOARD_LABEL[key];
     switch (key) {
       case 'sub': return { key, label: name, onClick: () => { const t = aboveTarget(); if (t) setKind({ k: 'sub', parent: t }); } };
@@ -640,7 +640,10 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         return { key, label: name, disabled: full, value: full ? '가득 찼어요' : undefined,
           onClick: () => { if (t && !full) setKind({ k: 'memo', parent: t }); } };
       }
-      case 'folder': return { key, label: name, value: slot.folder ?? '없음', onClick: () => setPanel(physical ? 'folder-sheet' : 'folder') };
+      case 'folder': return { key, label: <FolderDestination folders={store.getFolders()} id={p.folder_id ?? null} title={slot.folder} />,
+        ariaLabel: (slot.folder ?? FOLDER_NONE) + ', 폴더 고르기',
+        // Ctrl+. then Enter keeps the keyboard's focused search. A tap leaves the caret in the line.
+        onClick: button => setPanel(physical && document.activeElement === button ? 'folder-sheet' : 'folder') };
       case 'date': return { key, label: name, value: k.k === 'sub' ? (ownRow ? dateValue(ownRow, today) : '위 할 일과 같이') : dateValue(p, today), onClick: () => setPanel('date') };
       case 'more': return { key, label: name, onClick: more };
       default: return { key, label: name, value: '안 함', onClick: () => setPanel('repeat') };
@@ -652,7 +655,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // 총괄 11/25: up to two chips; above the phone keyboard their row stays (empty or not) so the buttons never move.
   const chipButtons = suggestions.length && roomy && !panel ? suggestions.map(s => <button type="button" key={s.title} data-line-suggest="" onClick={() => pickSuggestion(s)}>
     {s.title}{s.folderId && s.folderId !== p.folder_id && folderTitle(s.folderId) ? <small>{folderTitle(s.folderId)}</small> : null}</button>) : null;
-  const chips = physical ? chipButtons : folderBand ?? (panel ? null : <>{chipButtons}</>);
+  const chips = folderBand ?? (physical ? chipButtons : panel ? null : <>{chipButtons}</>);
   return <>{asking}<LineBoard items={items} label={label} sheet={sheet} done={() => field.current?.blur()} inline={physical} doneHint={hints?.done}
     onEscape={() => ctx.restoreFocus()} chips={chips} /></>;
 }
