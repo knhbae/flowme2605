@@ -1598,7 +1598,7 @@ export function FolderV2Detail({
     // 메뉴 4차 4b-1 (MENU-R4-v1 8절, Codex QA loopa-p0 4번): inside the today screen's TaskActions a row is a line, as a
     // SubDayRows row is: [data-tu-line] for 고르기 (a tap while choosing, Ctrl/Shift click), a drop place and its marks;
     // [data-tu-drag] so a phone long press lifts it over its buttons (no swipes); the ⋮⋮ grip drags it on PC. A drop
-    // goes through the same deliver → transferTasks (rowId) as a today line: after that row, its sort_key.
+    // goes through deliver → transferTasks (rowId); in 날짜 없음 the grip can also insert before the first row.
     const asLine = !!taskActions, movable = asLine && !store.readOnly;
     return (
       <Fragment key={task.id}>

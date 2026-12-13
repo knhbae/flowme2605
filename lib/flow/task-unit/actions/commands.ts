@@ -14,7 +14,7 @@ import { PROGRESS_STAGE } from '../model/progress-stage';
 import { readGoal, readOwnValues, withoutTaskOnlyKeys, type TuExtraValues } from '../model/task-extra';
 import { blocksLeftByMove } from '../model/time-blocks';
 
-export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
+export type Destination = {rowId?:string; rowEdge?:'before'|'after'; folderId?:string|null; parentId?:string|null;
   when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
 export type TransferMode = 'move'|'copy';
 export type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'> & Partial<Pick<TuStore,'getTimeBlocks'>>;
@@ -84,15 +84,15 @@ export function copySubtask(data:Data,id:string,today=localToday()):TuOp[]{
 
 export function transferTasks(data:Data,ids:readonly string[],destination:Destination,mode:TransferMode,today=localToday()):TuOp[]{
   const all=data.getTasks().filter(visible), moving=new Set(ids);
-  const after=destination.rowId?data.getTask(destination.rowId):undefined;
-  if(destination.rowId && (!after || after.deleted_at))throw new RangeError('놓을 줄이 사라졌습니다.');
-  if(after && moving.has(after.id))return [];
-  const anchor=after && effective(data,after);
+  const target=destination.rowId?data.getTask(destination.rowId):undefined;
+  if(destination.rowId && (!target || target.deleted_at))throw new RangeError('놓을 줄이 사라졌습니다.');
+  if(target && moving.has(target.id))return [];
+  const anchor=target && effective(data,target);
   if(anchor && moving.has(anchor.id))return [];
   const groups=new Map<string,{rows:TuTask[];when:TuWhen;folder:string|null;parent:string|null}>();
-  const parentId=after?after.parent_id:destination.parentId??null;
+  const parentId=target?target.parent_id:destination.parentId??null;
   // 12/4 rule A: a day (a date place, or a top-level line on one) is where a 하위 할 일 can take a date of its own.
-  const day=destination.when ?? (after && !parentId?{do_unit:after.do_unit,do_date:after.do_date}:undefined);
+  const day=destination.when ?? (target && !parentId?{do_unit:target.do_unit,do_date:target.do_date}:undefined);
   const ownMoves:TuTask[]=[];
   for(const id of moving){
     const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
@@ -111,12 +111,26 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
   const ops:TuOp[]=[];
   for(const group of groups.values()){
     group.rows.sort(compareOrder);
-    const peers=all.filter(row=>(mode==='copy'||!moving.has(row.id)) && row.parent_id===group.parent &&
-      (group.parent!==null || (row.folder_id===group.folder && row.do_unit===group.when.do_unit && row.do_date===group.when.do_date)));
-    const {keys,reorder}=between(data,peers,after,group.rows.length);
-    ops.push(...reorder);
+    // D-07: a date/time edit keeps the line's one manual key, even while it appears in another date group.
+    const keepOrder=mode==='move' && destination.when && !target && group.rows.every(row=>row.folder_id===group.folder);
+    let keys:string[]|undefined;
+    if(!keepOrder){
+      const sameGroup=(row:TuTask)=>row.parent_id===group.parent &&
+        (group.parent!==null || (row.folder_id===group.folder && row.do_unit===group.when.do_unit && row.do_date===group.when.do_date));
+      const peers=all.filter(row=>(mode==='copy'||!moving.has(row.id)) && sameGroup(row)).sort(compareOrder);
+      const index=target?peers.findIndex(row=>row.id===target.id):-1;
+      if(target && index<0)throw new RangeError('놓을 줄이 사라졌습니다.');
+      const slot=target && destination.rowEdge==='before'?index:index+1;
+      const left=peers[slot-1], right=peers[slot];
+      // Already between these neighbors: no new key, undo entry or success message.
+      if(target && !group.parent && mode==='move' && group.rows.every(sameGroup) &&
+        (!left || compareOrder(left,group.rows[0])<0) && (!right || compareOrder(group.rows.at(-1)!,right)<0))continue;
+      const insert=insertionKeys(group.rows.length,left?.sort_key??null,peers.slice(slot),data.deviceId.slice(-2));
+      keys=insert.keys;
+      ops.push(...insert.reorder);
+    }
     for(const [index,row] of group.rows.entries()){
-      const original=effective(data,row), sort_key=keys[index];
+      const original=effective(data,row), sort_key=keys?.[index]??row.sort_key;
       const when={...group.when,do_time:group.when.do_unit==='day'?(destination.when?.do_time===undefined?original.do_time:destination.when.do_time):null};
       if(mode==='copy'){copyTree(data,row,group.folder,when,sort_key,ops,today);continue;}
       if(!row.parent_id && row.folder_id!==group.folder)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:group.folder}});

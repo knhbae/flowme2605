@@ -40,7 +40,8 @@ import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
 import { useFirstCut } from '../FirstCut';
-import { LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_UPDATE_COPY, lineStepId, linkPending, placeNumbered, resendDraft, sameStepIds, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { checkCommand, head } from '../../../../lib/flow/task-unit/actions/commands';
 import { LinkUpdateButton, LinkUpdateConfirm } from './LinkUpdateConfirm';
 import s from './FlowSend.module.css';
 import {
@@ -389,13 +390,39 @@ export function currentLinkDraft(published: Published, props: Pick<FlowSendSheet
   return resendDraft(published, core.draft);
 }
 
+/** Swap only the sent lines' existing slots. Verify the result through the same date/section sort as sending. */
+export function sentOrderKeys(published: Published, draft: FlowDraftV14 | null, input: FolderToFlowInput, deviceId?: string) {
+  const was = published.steps;
+  if (!draft || was.length !== draft.steps.length || sameStepIds(was, draft.steps) || placeNumbered(was)) return null;
+  const pending = linkPending(published, draft);
+  if (!pending?.stepsChanged || pending.changed !== 1 || pending.unsupportedChange) return null;
+  const byStep = new Map<string, TaskSendTask>();
+  for (const row of input.tasks) {
+    if (row.deleted_at || row.parent_id || row.folder_id !== input.folder.id) continue;
+    const id = lineStepId(input.folder.id, row.id);
+    if (byStep.has(id)) return null;
+    byStep.set(id, row);
+  }
+  const keys = new Map<string, string>();
+  for (const [i, step] of was.entries()) {
+    if (step.id === draft.steps[i].id) continue;
+    const row = byStep.get(step.id), slot = byStep.get(draft.steps[i].id);
+    if (!row || !slot || row.do_unit !== slot.do_unit || row.do_date !== slot.do_date) return null;
+    if (row.sort_key !== slot.sort_key) keys.set(row.id, slot.sort_key);
+  }
+  if (!keys.size) return null;
+  const tasks = input.tasks.map(t => keys.has(t.id) ? { ...t, sort_key: keys.get(t.id)! } : t);
+  const restored = currentLinkDraft(published, { ...input, tasks }, deviceId);
+  return restored && !linkPending(published, restored) ? keys : null;
+}
+
 type LinkActionsProps = {
   published: Published; draft: FlowDraftV14 | null; path: string; update?: UpdateLink;
-  editPath?: string; page?: boolean;
+  editPath?: string; page?: boolean; restoreOrder?: () => void;
 };
 
 /** Folder and public owner line share the same comparison, confirmation and copy path. */
-export function LinkChangeActions({ published, draft, path, update, editPath, page = false }: LinkActionsProps) {
+export function LinkChangeActions({ published, draft, path, update, editPath, page = false, restoreOrder }: LinkActionsProps) {
   const pending = useMemo(() => draft && linkPending(published, draft), [published, draft]);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -425,7 +452,7 @@ export function LinkChangeActions({ published, draft, path, update, editPath, pa
   return <div data-flow-link-actions={page ? 'owner' : 'folder'}
     style={{ overflowWrap: 'anywhere', margin: page ? undefined : '0 16px 8px' }}>
     {!draft && <p>{editPath || !page ? '고친 곳을 비교하지 못했어요. 원본을 다시 확인해 주세요.' : '원본을 찾지 못했어요. 링크는 계속 복사할 수 있어요.'}</p>}
-    {!sent && pending && <ChangeSummary pending={pending} />}
+    {!sent && pending && <ChangeSummary pending={pending} restoreOrder={restoreOrder} />}
     {page && placeNumbered(published.steps) && !pending?.old && <p>{LINK_UPDATE_COPY.stepsChangedOld}</p>}
     {canSend && page && <p style={{ marginTop: 8 }}>새로 여는 사람에게만 고친 계획이 보여요. 이미 담은 사람의 일정은 그대로예요.</p>}
     <div className={lp.chips} style={{ marginTop: canSend ? 8 : 0 }}>
@@ -447,8 +474,31 @@ export function SentFolderNotice({ link, update, store, folder, tasks, repeats, 
     link: FlowLink; update: UpdateLink; store: NewFolderStore; folder: FolderToFlowInput['folder']; sheetOpen: boolean;
   }) {
   const published = link.published!;
-  const draft = useMemo(() => currentLinkDraft(published, { folder, tasks, repeats, imports, sections, series }, store.deviceId),
-    [published, folder, tasks, repeats, imports, sections, series, store.deviceId]);
+  const { draft, canRestore } = useMemo(() => {
+    const input = { folder, tasks, repeats, imports, sections, series };
+    const draft = currentLinkDraft(published, input, store.deviceId);
+    return { draft, canRestore: !store.readOnly && !!sentOrderKeys(published, draft, input, store.deviceId) };
+  }, [published, folder, tasks, repeats, imports, sections, series, store.deviceId, store.readOnly]);
+  const restoring = useRef(false);
+  async function restoreOrder() {
+    if (store.readOnly || restoring.current) return;
+    const current = store.getFolders().find(f => f.id === folder.id && !f.deleted_at);
+    if (!current) return;
+    const input = { folder: current, tasks: store.getTasks(), imports, sections, repeats: store.getRepeats(), series: store.getAnchorSeries?.() };
+    const now = currentLinkDraft(published, input, store.deviceId);
+    const keys = draft && now && !linkPending(draft, now) && sentOrderKeys(published, now, input, store.deviceId);
+    if (!keys) return snack({ text: '원본이 달라졌어요. 폴더에서 다시 확인해 주세요.' });
+    restoring.current = true;
+    try {
+      const ops = checkCommand(input.tasks.filter(t => keys.has(t.id)).map(t => ({
+        ...head(t.id), kind: 'task.set', group: 'order', base: t.seq, value: { sort_key: keys.get(t.id)! },
+      })));
+      await store.commitOps(ops);
+      snack({ text: '보낸 순서로 되돌렸어요', undo: { firstOpId: ops[0].opId } });
+    } catch {
+      snack({ text: '순서를 저장하지 못했어요. 다시 시도해 주세요.' });
+    } finally { restoring.current = false; }
+  }
   // A visit is keyed by source, not by the sheet or the version. Read again after blur commits the last edit.
   const latest = useRef({ published, imports, sections, update, onOpenFolder });
   useEffect(() => { latest.current = { published, imports, sections, update, onOpenFolder }; });
@@ -486,7 +536,8 @@ export function SentFolderNotice({ link, update, store, folder, tasks, repeats, 
       }
     });
   }, [folder.id, store]);
-  return sheetOpen ? null : <LinkChangeActions key={published.versionId} published={published} draft={draft} path={link.path} update={update} />;
+  return sheetOpen ? null : <LinkChangeActions key={published.versionId} published={published} draft={draft} path={link.path} update={update}
+    restoreOrder={canRestore ? restoreOrder : undefined} />;
 }
 
 function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendCore, canSend: boolean,
@@ -565,10 +616,12 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
     pending, canUpdate, legacy, canSendUpdate, update: () => void update() };
 }
 
-export function ChangeSummary({ pending }: { pending: LinkPending }) {
+export function ChangeSummary({ pending, restoreOrder }: { pending: LinkPending; restoreOrder?: () => void }) {
   return <div className={s.noticeLine} data-flow-send-link-pending={pending.stepsChanged ? 'steps' : pending.changed}>
     {pending.stepsChanged ? (pending.old ? LINK_UPDATE_COPY.stepsChangedOld : LINK_UPDATE_COPY.stepsChanged)
       : pending.unsupportedChange ? LINK_UPDATE_COPY.unsupportedChange : LINK_UPDATE_COPY.pending(pending.changed)}
+    {restoreOrder && <button type="button" className={lp.link} style={{ display: 'block', color: 'inherit' }}
+      onClick={restoreOrder}>보낸 순서로 되돌리기</button>}
     <details data-flow-send-link-diff="" style={{ overflowWrap: 'anywhere' }}>
       <summary style={{ cursor: 'pointer', padding: '12px 0', fontWeight: 600 }}>고친 곳 보기</summary>
       {pending.details.map(({ label, before, after }, i) => <div key={i} style={{ marginBottom: 12, whiteSpace: 'pre-wrap' }}>

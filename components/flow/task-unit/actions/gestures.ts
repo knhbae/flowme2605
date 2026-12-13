@@ -53,7 +53,16 @@ export function listenGestures(scope:HTMLElement,actions:Events){
   let composing=false;
   // A repeat occurrence's drag goes to the timetable only; the list's date places are not its targets.
   const listDrop=(id:string)=>readDragId(id).kind==='task';
-  function unmark(){if(mark){delete mark.dataset.tuDrop;delete mark.dataset.tuDropLabel;}mark=null;}
+  function unmark(){if(mark){delete mark.dataset.tuDrop;delete mark.dataset.tuDropLabel;delete mark.dataset.tuDropEdge;}mark=null;}
+  function dragTarget(x:number,y:number){
+    const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
+    // The undated folder group has no date header to drop on before its first row.
+    if(hit?.target.rowId && source?.closest('[data-v14-date-group="z-undated"]')?.contains(hit.element)){
+      const {top,height}=hit.element.getBoundingClientRect();
+      hit.target.rowEdge=y<top+height/2?'before':'after';
+    }
+    return hit;
+  }
   function stop(){
     clearTimeout(hold);hold=undefined;press=null;
     if(source)delete source.dataset.tuLifted;source=null;
@@ -71,11 +80,12 @@ export function listenGestures(scope:HTMLElement,actions:Events){
   function over(x:number,y:number){
     if(!press)return;
     if(actions.view?.over?.(x,y,press.id) || !listDrop(press.id)){unmark();return;}
-    const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
+    const hit=dragTarget(x,y);
     // The lifted line's own place is not a target (it stays where it was), nor a line under it.
     const own=!!hit && (!!source && (hit.element===source || source.contains(hit.element)) || underLifted(actions.store,press.id,hit.target.rowId));
     const next=own?null:hit?.element??null;
     if(next!==mark){unmark();if(next && hit){next.dataset.tuDrop='true';if(actions.label)next.dataset.tuDropLabel=actions.label(hit.target);}mark=next;}
+    if(mark && hit?.target.rowEdge)mark.dataset.tuDropEdge=hit.target.rowEdge;
   }
   function begin(target:EventTarget|null,x:number,y:number,mouse:boolean){
     stop();
@@ -129,7 +139,7 @@ export function listenGestures(scope:HTMLElement,actions:Events){
       // A long press released where it lifted is the old long press (자세히); moved, it is a drop: on a timetable cell the
       // view commits it (D5), else a list place takes a task line.
       if(p.body && Math.hypot(x-p.liftX,y-p.liftY)<PRESS_SLOP_PX)actions.hold?.(p.id);
-      else if(!actions.view?.drop?.(x,y,p.id) && listDrop(p.id)){const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
+      else if(!actions.view?.drop?.(x,y,p.id) && listDrop(p.id)){const hit=dragTarget(x,y);
         if(hit && !(source && (hit.element===source || source.contains(hit.element))) && !underLifted(actions.store,p.id,hit.target.rowId))actions.drop(p.id,hit.target);}
       swallowed={until:Date.now()+400,id:p.id,x,y};
       // No click, mouse or focus after the touch (the title must not open for writing).

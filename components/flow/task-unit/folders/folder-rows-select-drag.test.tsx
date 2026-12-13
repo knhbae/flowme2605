@@ -204,6 +204,50 @@ function apply(rows: TuTask[], ops: readonly TuOp[]) {
 const shown = (rows: TuTask[]) => buildFolderDateGroups(rows.filter(t => t.folder_id === F && !t.parent_id && !t.deleted_at), [], [], TODAY)
   .groups.flatMap(g => g.items.map(i => (i.kind === 'task' ? i.task.id : 'repeat')));
 
+const undated = { do_unit: 'none', do_date: null } as const;
+const three = () => [task('t1', 'B', undated), task('t3', 'C', undated), task('t2', 'D', undated)];
+
+test('날짜만 바꾸면 날짜별로 보이되 수동 순서는 그대로다. 날짜를 빼면 원래 자리로 돌아온다', () => {
+  let rows = three();
+  for (const when of [{ do_unit: 'day', do_date: TODAY }, { do_unit: 'week', do_date: '2026-12-14' }, undated] as const) {
+    const ops = transferTasks(storeOf(rows), ['t3'], { when }, 'move', TODAY);
+    assert.deepEqual(ops.map(o => o.kind === 'task.move' && [o.id, o.sort_key]), [['t3', 'C']]);
+    rows = apply(rows, ops).reverse();
+    assert.deepEqual(shown(rows), when.do_date ? ['t3', 't1', 't2'] : ['t1', 't3', 't2']);
+  }
+  assert.deepEqual(transferTasks(storeOf(rows), ['t3'], { when: undated }, 'move', TODAY), []);
+  const copy = transferTasks(storeOf(rows), ['t3'], { when: undated }, 'copy', TODAY);
+  assert.ok(copy[0].kind === 'task.put' && copy[0].row.sort_key < 'B');
+});
+
+test('날짜 없음에서 손잡이로 같은 줄의 위·아래를 오가면 표시와 실제 삽입 위치가 함께 바뀐다', () => {
+  const rows = three(), h = harness(rows);
+  try {
+    Object.assign(h.target, { getBoundingClientRect: () => ({ top: 100, height: 40 }) });
+    const grip = rowOf(h.scope, 't2').all('[data-tu-grip]')[0];
+    h.scope.fire('pointerdown', { pointerType: 'mouse', button: 0, target: grip, clientX: 6, clientY: 160 });
+    for (const [y, edge] of [[132, 'after'], [105, 'before']] as const) {
+      h.win.fire('pointermove', { clientX: 60, clientY: y });
+      assert.equal(h.target.dataset.tuDropEdge, edge);
+    }
+    h.win.fire('pointerup', { clientX: 60, clientY: 105 });
+    assert.equal(h.target.dataset.tuDropEdge, undefined);
+    const [[id, dest]] = h.log.drops;
+    const moved = apply(rows, transferTasks(storeOf(rows), [id], dest, 'move', TODAY));
+    assert.deepEqual(shown(moved.reverse()), ['t1', 't2', 't3']);
+    assert.deepEqual(transferTasks(storeOf(moved), [id], dest, 'move', TODAY), [], '같은 자리에는 저장·성공 알림 없음');
+  } finally { h.restore(); }
+});
+
+test('날짜 없음 맨 위와 맨 아래로 옮기기, 이미 같은 자리인 여러 줄은 그대로 두기', () => {
+  const rows = three();
+  const first = apply(rows, transferTasks(storeOf(rows), ['t3'], { rowId: 't1', rowEdge: 'before' }, 'move', TODAY));
+  assert.deepEqual(shown(first), ['t3', 't1', 't2']);
+  assert.deepEqual(transferTasks(storeOf(first), ['t1', 't2'], { rowId: 't3' }, 'move', TODAY), []);
+  const last = apply(first, transferTasks(storeOf(first), ['t3'], { rowId: 't2', rowEdge: 'after' }, 'move', TODAY));
+  assert.deepEqual(shown(last), ['t1', 't2', 't3']);
+});
+
 test('③ 저장 (QA 4번): 폴더에서 1번을 3번에 놓으면 sort_key 하나만 바뀌고 3→1→2→4…, 새로고침(읽는 순서 바뀜) 뒤에도 같다', () => {
   const rows = nine();
   assert.deepEqual(shown(rows), ['t1', 't3', 't2', 't4', 't5', 't6', 't7', 't8', 't9']);

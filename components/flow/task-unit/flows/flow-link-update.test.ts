@@ -5,12 +5,14 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { FlowDraft, FlowPublic } from '../../../../lib/flow/task-unit/flow/types';
 import type { FlowLinks } from './FlowContext';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { folderToFlowV14 } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 process.env.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA = 'on';
-const { LinkChangeActions, sendLinkUpdate } = req('./FlowSendSheet') as typeof import('./FlowSendSheet');
+const { LinkChangeActions, sendLinkUpdate, currentLinkDraft, sentOrderKeys, SentFolderNotice } = req('./FlowSendSheet') as typeof import('./FlowSendSheet');
 const { LinkUpdateConfirm } = req('./LinkUpdateConfirm') as typeof import('./LinkUpdateConfirm');
 const source: FlowDraft = {
   title: '여행 준비', anchor: 'first', summary: '', source: { kind: 'mine', label: '', url: '' }, authorLabel: '',
@@ -26,6 +28,36 @@ const success = { ok: true as const, link: { ...link, published: { ...published,
 const render = (draft: FlowDraft | null, was = published, page = true) => renderToStaticMarkup(React.createElement(
   LinkChangeActions, { published: was, draft, page, path, update: async () => success,
     editPath: draft && page ? '/alpha?folderId=folder-source' : undefined }));
+
+test('보낸 순서로 되돌리기는 같은 줄의 순서만 다를 때 폴더 안내 안에서만 보인다', () => {
+  const folder = { id: 'folder-source', title: source.title };
+  const tasks = ['준비', '준비', '출발'].map((title, i) => ({
+    id: 'task-' + i, folder_id: folder.id, parent_id: null, title, sort_key: 'ABC'[i], do_unit: 'none',
+    do_date: null, do_time: null, due_date: null, deleted_at: null, status: 'open', own_values: null, memo: null, repeat_from: null,
+  } as TuTask));
+  const sent = { ...published, ...folderToFlowV14({ folder, tasks }, { lineIds: { was: null } }).draft } as FlowPublic;
+  const moved = tasks.map((t, i) => i === 1 ? { ...t, sort_key: '!' } : t);
+  const keys = (rows: TuTask[], was = sent) => {
+    const input = { folder, tasks: rows };
+    return sentOrderKeys(was, currentLinkDraft(was, input), input);
+  };
+  assert.deepEqual(keys(moved), new Map([['task-0', '!'], ['task-1', 'A']]), '같은 제목도 ID로만 찾는다');
+  assert.equal(keys(tasks), null);
+  assert.equal(keys(moved.slice(1)), null);
+  assert.equal(keys([...moved, { ...tasks[0], id: 'added' }]), null);
+  assert.equal(keys([{ ...moved[0], id: 'replacement' }, ...moved.slice(1)]), null);
+  assert.equal(keys([{ ...moved[0], title: '수정' }, ...moved.slice(1)]), null);
+  assert.equal(keys(moved.map((t, i) => i === 1 ? { ...t, do_unit: 'day', do_date: '2026-12-14' } : t)), null);
+  assert.equal(keys(moved, { ...sent, steps: sent.steps.map((s, i) => ({ ...s, id: 'step-' + (i + 1) })) }), null);
+  const notice = (rows: TuTask[], readOnly = false) => renderToStaticMarkup(React.createElement(SentFolderNotice, {
+    link: { ...link, steps: 3, published: sent }, update: async () => success, folder, tasks: rows, sheetOpen: false,
+    store: { readOnly, getTasks: () => rows, getFolders: () => [], getRepeats: () => [], commitOps: async () => {} },
+  }));
+  assert.match(notice(moved), /data-flow-send-link-pending="steps"[^>]*>[^<]*<button[^>]*>보낸 순서로 되돌리기/);
+  assert.doesNotMatch(notice(moved, true), /보낸 순서로/);
+  assert.doesNotMatch(notice(moved.slice(1)), /보낸 순서로/);
+  assert.doesNotMatch(render(currentLinkDraft(sent, { folder, tasks: moved }) as FlowDraft, sent), /보낸 순서로/);
+});
 
 test('revisit previews text and step dates and keeps the current link copyable', () => {
   assert.equal(render(source, published, false), '');
