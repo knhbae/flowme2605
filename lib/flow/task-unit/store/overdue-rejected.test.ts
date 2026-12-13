@@ -59,6 +59,14 @@ function rejected(req: Extract<TuRequest, {kind: 'apply'}>, reason = 'today') {
 const extra = (id: string, own_values: Record<string,string>): TuOp =>
   ({kind: 'task.set', id, opId: newOpId(), at: now, base: 0, group: 'extra', value: {own_values}});
 
+// A persisted command from an older client fails the current wire check.
+function invalidateFirstMove(database: ReturnType<typeof memoryDatabase>) {
+  return database.change('local', s => {
+    const lead = [...s.outbox.values()].find(q => q.ops[0].kind === 'task.move')!;
+    s.outbox.set(lead.key, {...lead, ops: lead.ops.map(op => op.kind === 'task.move' ? {...op, today: 'invalid'} : op)});
+  });
+}
+
 test('a move refused before send cannot pass its side duration to the next edit or its undo', async () => {
   const id = newTaskId(), block = newTimeBlockId(), sent: TuOp[] = [];
   const {store, database, backend} = await setup((req, fallback) => {
@@ -76,11 +84,7 @@ test('a move refused before send cannot pass its side duration to the next edit 
     await store.commitOps([...move, extra(id, {duration: '35분'})]);
     const edit = extra(id, {duration: '35분', place: '도서관'});
     await store.commitOps([edit]);
-    // A persisted command from an older client fails the current wire check.
-    await database.change('local', s => {
-      const lead = [...s.outbox.values()].find(q => q.ops[0].kind === 'task.move')!;
-      s.outbox.set(lead.key, {...lead, ops: lead.ops.map(op => op.kind === 'task.move' ? {...op, today: 'invalid'} : op)});
-    });
+    await invalidateFirstMove(database);
     await store.flush();
     assert.equal(store.getHeld()[0].reason, 'shape');
     assert.deepEqual(sent, [{...edit, value: {own_values: {duration: '10분', place: '도서관'}}}]);
@@ -114,14 +118,14 @@ test('a retained duplicate folder memo cannot retire the repaired move undo, eve
   } finally { store.close(); }
 });
 
-for (const queued of [false, true])
-test('outside the panel, undo never displays the refused date, second move already queued=' + queued, async () => {
+for (const mode of ['in flight', 'queued', 'refused locally'])
+test('outside the panel, undo never displays the refused date: ' + mode, async () => {
   const id = newTaskId(), tomorrow = '2026-12-08';
-  let first = true;
-  const {store, backend} = await setup(async (req, fallback) => {
+  let first = mode !== 'refused locally';
+  const {store, backend, database} = await setup(async (req, fallback) => {
     if (first && req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) {
       first = false;
-      if (!queued) await store.moveTask(id, {...toToday, do_date: tomorrow}, 'M', today);
+      if (mode === 'in flight') await store.moveTask(id, {...toToday, do_date: tomorrow}, 'M', today);
       return rejected(req);
     }
     return fallback();
@@ -130,7 +134,8 @@ test('outside the panel, undo never displays the refused date, second move alrea
     await store.putTask(id, {...atYesterday, title: '연달아 이동'});
     await store.flush();
     await store.moveTask(id, toToday, 'M', today);
-    if (queued) await store.moveTask(id, {...toToday, do_date: tomorrow}, 'M', today);
+    if (mode !== 'in flight') await store.moveTask(id, {...toToday, do_date: tomorrow}, 'M', today);
+    if (mode === 'refused locally') await invalidateFirstMove(database);
     await store.flush();
     assert.equal(store.getTask(id)?.do_date, tomorrow);
     await store.undo();

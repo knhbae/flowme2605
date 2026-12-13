@@ -9,6 +9,8 @@ export type SendWatch = {
   ids: readonly string[];
   /** The change's own first op: a rejection that comes back before the notice is read still counts. */
   firstOpId?: string;
+  /** A malformed move may leave an older, already saved command on top of undo. */
+  pendingAtStart?: true;
   /** Held commands that were there before: an older failure on the same row is not this change's. */
   heldBefore: ReadonlySet<string>;
 };
@@ -22,11 +24,13 @@ export const SEND_UNKNOWN_TEXT = '보냈지만 저장 결과를 확인하지 못
 export const SEND_FAILED_TEXT = '저장하지 못했어요';
 export const SAVE_STATUS_LABEL = '저장 상태';
 
-type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'> & Partial<Pick<TuStore, 'canUndoCommand'>>;
+type WatchStore = Pick<TuStore, 'getHeld' | 'sendState' | 'localOpState'> & Partial<Pick<TuStore, 'canUndoCommand'>>;
 
 export function startSendWatch(store: WatchStore, ids: readonly string[] | null | undefined, firstOpId?: string): SendWatch | null {
   if (!ids?.length || !store.sendState) return null;
-  return { ids: [...ids], ...(firstOpId ? { firstOpId } : {}), heldBefore: new Set(store.getHeld().map(h => h.cmdId)) };
+  return { ids: [...ids], ...(firstOpId ? { firstOpId } : {}),
+    ...(firstOpId && store.localOpState?.(firstOpId) ? { pendingAtStart: true } : {}),
+    heldBefore: new Set(store.getHeld().map(h => h.cmdId)) };
 }
 
 export function sendPhase(store: WatchStore, watch: SendWatch | null): SendPhase {
@@ -39,7 +43,7 @@ export function sendPhase(store: WatchStore, watch: SendWatch | null): SendPhase
     // A refused move retires its own undo. A different, still undoable change
     // on that row keeps its notice even if the refusal arrived after it started.
     const move = h.reason === 'move-rejected' || h.ops.some(op => op.kind === 'task.move');
-    return !(move && watch.firstOpId && store.canUndoCommand?.({ firstOpId: watch.firstOpId }));
+    return !(move && watch.pendingAtStart && watch.firstOpId && store.canUndoCommand?.({ firstOpId: watch.firstOpId }));
   });
   return failed ? 'failed' : store.sendState(watch.ids);
 }

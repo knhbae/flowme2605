@@ -4,7 +4,7 @@ import { organizeHeldNotes } from './held-notes';
 import { I3_COMMAND_PREFIX, newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
-import type { TuJson, TuJsonObject, TuRows, TuTask } from '../model/types';
+import type { TuJson, TuJsonObject, TuTask } from '../model/types';
 import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
 import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../model/record-extra';
@@ -70,14 +70,6 @@ export function dropUnsentSides(s: Snapshot, cmdId: string, now: number): TuOp[]
     else s.outbox.delete(key);
   }
   return dropped;
-}
-
-// Local wire checks and server refusals both have to settle the whole move before
-// the next command is assigned, including an inverse queued while waiting.
-export function refusedCommand(s: Snapshot, q: Queued, now: number, rows?: TuRows) {
-  const dropped = [...q.ops, ...dropUnsentSides(s, q.cmdId, now)];
-  keepOthers(s, dropped);
-  if (q.ops.some(op => op.kind === 'task.move')) rebaseMoveExtras(s, q.key, dropped, rows?.tasks);
 }
 
 const ownFields = (v: TuJson): TuJsonObject => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
@@ -160,6 +152,10 @@ export function settleBlockSide(s: Snapshot, q: Queued): Queued | null {
  */
 const basedBlock = (op: TuOp) => (op.kind === 'block.delete' || op.kind === 'block.put') && !!op.base;
 export function settleBlockAnswer(s: Snapshot, q: Queued, answers: readonly TuOpResult[], now: number): boolean {
+  // A move back to the confirmed placement after a refusal can be a noop.
+  // Only its own inverse goes. A separate block edit may still take effect.
+  if (answers.some(r => r.result === 'noop'))
+    keepOthers(s, q.ops.filter((op, i) => op.kind === 'task.move' && answers[i]?.result === 'noop'));
   if (!q.ops.some(basedBlock)) return false;
   if (!answers.length || !answers.every(r => r.result === 'rejected' && r.reason === 'shape')) return false;
   keepOthers(s, q.ops.filter(basedBlock));
@@ -578,11 +574,16 @@ export function nextBatch(
     const invalid = !current.ops.length || current.ops.length > 500 || !current.ops.every(isTuOp);
     const reason = invalid ? 'shape' : overhead + commandSize > TU_BATCH_TARGET_BYTES ? 'limit' : null;
     if (reason) {
-      if (current.ops.some(op => op.kind === 'task.move')) {
-        refusedCommand(s, current, now);
-        settled = true;
+      const move = current.ops.some(op => op.kind === 'task.move');
+      if (move) {
+        // A local refusal has no later receipt. Settle the sides and their
+        // inverses here, before assigning any subsequent snapshot or move.
+        const dropped = [...current.ops, ...dropUnsentSides(s, current.cmdId, now)];
+        keepOthers(s, dropped);
+        rebaseMoveExtras(s, current.key, dropped);
       }
       holdRejected(s,current,reason,now);
+      if (move) reapplyPending(s, now);
       continue;
     }
     const nextSize = size + commandSize + (commands.length ? 1 : 0);
