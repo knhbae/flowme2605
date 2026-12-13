@@ -60,6 +60,56 @@ test('(d)+(e) on: every line carries its 신고 button; a folded line shows no w
   }
 });
 
+test('sent Flow links to all visible reviews, not only the past week', () => {
+  const { SentCounts } = req('../sent-list/SentListPanel') as typeof import('../sent-list/SentListPanel');
+  const stats = { people: 1, finished: 0, calendar: 0, notes: 3, notesWeek: 1 };
+  const html = renderToStaticMarkup(<SentCounts stats={stats} href="/f/example" />);
+  assert.match(html, /따라 하는 사람 1명/);
+  assert.match(html, /href="\/f\/example#reviews"[^>]*>후기 3개/);
+  assert.doesNotMatch(renderToStaticMarkup(<SentCounts stats={stats} />), /href=/, 'withdrawn link');
+  assert.match(renderToStaticMarkup(<SentCounts stats={{ ...stats, notes: 0 }} href="/f/example" />), /후기 0개/);
+});
+
+test('maker hide and restore refresh the owner stats without remounting the page', async () => {
+  const { usePageLoop } = req('./PageLoop') as typeof import('./PageLoop');
+  let count = 1;
+  const signed: import('./notes-client').FlowNotesCall = async r => {
+    if (r.kind === 'stats') return { ok: true, people: 2, finished: 1, notes: count, notesWeek: count };
+    if (r.kind === 'maker.hide') count = r.hide ? 0 : 1;
+    return { ok: true, notes: [] };
+  };
+  const props = { on: true, makerOn: true, flowId: flow.flowId, signed, anon: async () => ({ ok: true, ...notes(null) }) };
+  // Persist hook state and run effects only when their dependencies change.
+  const react = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: { H: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const slots: unknown[] = [];
+  const renderLoop = () => {
+    const previous = react.H;
+    let index = 0;
+    const slot = (initial: unknown) => {
+      const i = index++;
+      if (!(i in slots)) slots[i] = initial;
+      return [slots[i], (next: unknown) => { slots[i] = typeof next === 'function' ? next(slots[i]) : next; }];
+    };
+    react.H = {
+      useState: slot, useMemo: (fn: () => unknown) => slot(fn())[0], useCallback: (fn: unknown) => fn,
+      useEffect: (fn: () => void, deps: unknown[]) => {
+        const prior = slots[index] as unknown[] | undefined;
+        slots[index++] = deps;
+        if (!prior || deps.some((d,i) => d !== prior[i])) fn();
+      },
+    };
+    try { return usePageLoop(props); } finally { react.H = previous; }
+  };
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+  renderLoop(); await flush();
+  for (const hide of [true, false]) {
+    assert.equal(await renderLoop().makerHide('note', hide), true);
+    renderLoop(); await flush();
+    assert.equal(renderLoop().stats?.notesWeek, hide ? 0 : 1);
+  }
+});
+
 test('(d) people: 5 or fewer shows no number on the page', () => {
   const html = render({ loopa: { notes: true, initialNotes: notes(null), signed: null } });
   assert.doesNotMatch(html, /data-loopa-people/);

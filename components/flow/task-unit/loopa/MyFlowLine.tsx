@@ -8,6 +8,8 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { canReview, type FirstCut } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
 import {
@@ -15,7 +17,7 @@ import {
   reviewRecord, REVIEW_LOAD_FAILED, REVIEW_PENDING, REVIEW_UNDO_MS, type ReviewChange, type ReviewLine, type ReviewTarget,
 } from '../../../../lib/flow/task-unit/flow/review-state';
 import { useFirstCut } from '../FirstCut';
-import { REVIEW_QUESTION, FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
+import { REVIEW_QUESTION, FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, flowStepOf, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
 import { REVIEW_CONTACT_WARNING, stripReviewContacts } from '../../../../lib/flow/task-unit/flow/review-contact';
 import { changeFlowLine, myFlowLines, myFlowLinesChanged, onMyFlowLines, rememberFlowNote, useFlowNotesCall, type FlowNotesCall, type MyFlowLine } from './notes-client';
 import s from './loopa.module.css';
@@ -57,12 +59,17 @@ export async function showFlowLineWhy(call: FlowNotesCall, line: PublishLine): P
   return MY_LINE_COPY.showFailed;
 }
 
+export function taskReviewTarget(row: TuTask | undefined, imports: Parameters<typeof flowStepOf>[0], cut: FirstCut): ReviewTarget | null {
+  if (!row || row.deleted_at || row.status !== 'done' || !row.done_on || !canReview(cut, flowStepOf(imports, row)?.flowId)) return null;
+  return { target: 'task', id: row.id, day: row.done_on };
+}
+
 type RowProps = {
   taskId: string; readOnly?: boolean; initial?: MyFlowLine | null; canPublish?: boolean;
-  store?: TuStore; target?: ReviewTarget;
+  store?: TuStore; target?: ReviewTarget; startWriting?: boolean;
 };
 
-export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = notesPublicOn(), store, target }: RowProps) {
+export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = notesPublicOn(), store, target, startWriting }: RowProps) {
   const question = useFirstCut().received.length ? REVIEW_QUESTION : FLOW_NOTE_PLACEHOLDER;
   const call = useFlowNotesCall();
   const [line, setLine] = useState<ReviewLine | null>(initial?.task === taskId ? initial : null);
@@ -76,6 +83,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
   const [edit, setEdit] = useState<ReviewChange | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const composing = useRef(false);
+  const openNew = useRef(startWriting);
   const day = target?.day, type = target?.target;
   useEffect(() => {
     if (!call || !taskId) return;
@@ -87,7 +95,13 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
         const row = await readReview(call, key);
         if (request !== revision) return;
         setLine(row); setLoaded(true); setPreview(null);
-        if (store) setPending(pendingReview(store.owner, key));
+        if (store) {
+          const retry = pendingReview(store.owner, key);
+          setPending(retry);
+          if (openNew.current && !readOnly && !row && !retry && !reviewRecord(store, key))
+            setEdit({ action: 'save', text: '', before: '', publish: false, prior: null });
+          openNew.current = false;
+        }
         setMessage(old => old === REVIEW_LOAD_FAILED ? '' : old);
       } catch {
         if (request === revision) { setLoaded(false); setMessage(REVIEW_LOAD_FAILED); }
@@ -96,7 +110,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     void load();
     const off = onMyFlowLines(load);
     return () => { revision++; off(); };
-  }, [call, taskId, day, type, store, reload]);
+  }, [call, taskId, day, type, store, reload, readOnly]);
   useEffect(() => {
     if (!undo) return;
     const timeout = setTimeout(() => setUndo(null), Math.max(0, undo.until - Date.now()));

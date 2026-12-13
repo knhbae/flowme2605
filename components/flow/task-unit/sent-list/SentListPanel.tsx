@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { needsNewDue, type SentAskItem, type SentFlowItem, type SentItem, type SentList } from '../../../../lib/flow/task-unit/compute/sent-list';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { askDayLabel, askDraft, askPath, seoulDay } from '../../../../lib/flow/task-unit/flow/ask';
-import { readOwnerStats } from '../../../../lib/flow/task-unit/flow/loopa';
+import { readOwnerStats, type OwnerStats } from '../../../../lib/flow/task-unit/flow/loopa';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { copyAskText } from '../ask/copy';
 import { MenuSheet, Sheet } from '../authoring/Sheets';
@@ -18,21 +18,28 @@ type Props = {
   openSource: (id: string, task?: boolean) => void; toast: (message: string) => void;
 };
 
+export function SentCounts({ stats, href }: { stats: OwnerStats; href?: string }) {
+  const reviews = `후기 ${stats.notes}개`;
+  return <>따라 하는 사람 {stats.people}명{stats.people < 6 && <small> (6명부터 공개)</small>} · {href
+    ? <a href={href + '#reviews'} target="_blank" rel="noopener noreferrer">{reviews} 보기</a>
+    : reviews}</>;
+}
+
 // No shared cache. TuApp keys FlowProvider by owner and the panel is keyed by store.owner.
 // A late answer from a previous session cannot populate the new owner's row.
-function Followers({ id }: { id: string }) {
+function FlowCounts({ id, href }: { id: string; href?: string }) {
   const call = useFlowNotesCall();
   const ref = useRef<HTMLSpanElement>(null);
-  const [result, setResult] = useState<{ call: typeof call; id: string; count: number | null }>();
+  const [result, setResult] = useState<{ call: typeof call; id: string; stats: OwnerStats | null }>();
   useEffect(() => {
     if (!call || !ref.current) return;
     let live = true;
     async function read() {
       try {
         const stats = readOwnerStats(await call!({ kind: 'stats', flowId: id }));
-        if (live) setResult({ call, id, count: stats?.people ?? null });
+        if (live) setResult({ call, id, stats });
       } catch {
-        if (live) setResult({ call, id, count: null });
+        if (live) setResult({ call, id, stats: null });
       }
     }
     const observer = new IntersectionObserver(entries => {
@@ -44,9 +51,9 @@ function Followers({ id }: { id: string }) {
     return () => { live = false; observer.disconnect(); };
   }, [call, id]);
   if (!call) return null;
-  const count = result?.call === call && result.id === id ? result.count : undefined;
-  return <span ref={ref} data-sent-followers="">{count === undefined ? '집계 중' : count === null ? '세지 못했어요' :
-    <>따라 하는 사람 {count}명{count < 6 && <small> (6명부터 다른 사람에게 보여요)</small>}</>}</span>;
+  const stats = result?.call === call && result.id === id ? result.stats : undefined;
+  return <span ref={ref} data-sent-followers="">{stats === undefined ? '집계 중' : stats === null ? '세지 못했어요' :
+    <SentCounts stats={stats} href={href} />}</span>;
 }
 
 export function SentListPanel({ model, sources, flows, store, today, openSource, toast }: Props) {
@@ -119,7 +126,7 @@ export function SentListPanel({ model, sources, flows, store, today, openSource,
         {item.kind === 'ask' ? <>했어요 {item.done?.count ?? 0}회
           {item.due && ' · ' + askDayLabel(item.due) + '까지'}
           {live && ' · ' + askDayLabel(item.until) + '까지 열려요'}</>
-          : <><Followers id={item.flowId} /><span className={s.date}>{Number(sentDay.slice(5, 7))}/{Number(sentDay.slice(8))} 보냄</span></>}
+          : <><FlowCounts id={item.flowId} href={live ? pathOf(item) : undefined} /><span className={s.date}>{Number(sentDay.slice(5, 7))}/{Number(sentDay.slice(8))} 보냄</span></>}
       </div>
       {!exists && <p className={s.meta}>원본을 찾지 못해 고치거나 다시 보낼 수 없어요.</p>}
       {showEdit && <div className={s.edit} data-sent-edit="">

@@ -14,7 +14,11 @@ import { whenLabel } from '../line/DateSheet';
 import type { WhenTarget } from '../line/LineWhenEnd';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
-import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
+import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, SNACK_EVENT, usePreview, v4Part, type Snack } from '../today/preview-context';
+import { useFirstCut } from '../FirstCut';
+import { FlowLineRow, taskReviewTarget } from '../loopa/MyFlowLine';
+import { useFlowNotesCall } from '../loopa/notes-client';
+import { PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { BlockTarget } from '../today/BlockWhenSheet';
 import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { clashToastText, findTaskTimeClashes } from '../../../../lib/flow/task-unit/compute/when-direct';
@@ -213,6 +217,23 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const dismiss=useCallback(()=>setMessage(null),[]);
   const task=tasks.find(r=>r.id===menu && !r.deleted_at);
   const menus=useLineMenu(!!menu);
+  const cut=useFirstCut(), notes=useFlowNotesCall();
+  const reviews=!preview && !!notes && PROGRESS_NOTES_WRITE && !store.readOnly && store.durable!==false;
+  const [review,setReview]=useState<{id:string;day:string;open:boolean}|null>(null);
+  const dismissReview=useCallback(()=>setReview(null),[]);
+  useEffect(()=>{
+    if(!reviews)return;
+    const checked=(event:Event)=>{
+      const finish=(event as CustomEvent<Snack>).detail?.finish;
+      if(finish && 'taskId' in finish)setReview({id:finish.taskId,day:finish.day,open:false});
+    };
+    window.addEventListener(SNACK_EVENT,checked);
+    return ()=>window.removeEventListener(SNACK_EVENT,checked);
+  },[reviews]);
+  const menuReview=reviews && taskReviewTarget(task,flows?.imports,cut);
+  const reviewed=reviews && review ? store.getTask(review.id) : undefined;
+  const target=review && reviewed?.done_on===review.day && taskReviewTarget(reviewed,flows?.imports,cut);
+  useEffect(()=>{if(review && !target)dismissReview();},[review,target,dismissReview]);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
   useEffect(()=>{
     if(!selecting)return;
@@ -400,7 +421,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     menuFrom.current=origin??null;
     const from=[lastPress.current,document.activeElement].map(el=>el instanceof Element?el.closest<HTMLElement>('[data-tu-line]'):null)
       .find(el=>el?.dataset.tuLine===id)??null;
-    setMenuAnchor(from);setMenuInPast(!!from?.closest('[data-tu-scroll="past"]'));setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
+    setMenuAnchor(from);setMenuInPast(!!from?.closest('[data-tu-scroll="past"]'));setMenu(id);setChild(null);setMemo(null);setError('');dismiss();dismissReview();}
   function choose(action:MenuAction){
     if(!task || store.readOnly)return;const id=task.id,base=task.seq;
     setMenu(null);
@@ -647,7 +668,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const closeWhen=()=>setWhenFor(null);
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,subAsk,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(baseEdit||whenFor||blockWhen||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
+    modal:!!(review?.open||baseEdit||whenFor||blockWhen||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
     detail,openDetail:(id,block)=>{if(store.getTask(id)){setMenu(null);setDetail(block?{id,block}:id);}},closeDetail:()=>setDetail(null),
     detailBlock:typeof detailTarget==='object'?detailTarget?.block:undefined,openBlockWhen:setBlockWhen,
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
@@ -690,7 +711,17 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
           store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}
           inFolder={menuFrom.current==='folder-row'}/>:
-          <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
+          <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}
+            review={menuReview?()=>{setMenu(null);setReview({...menuReview,open:true});}:undefined}/>)}
+        {review && target && (review.open?
+          <div className={sheet.overlay} onClick={dismissReview}><SheetSection close={dismissReview} className={sheet.sheet} role="dialog"
+            aria-modal="true" aria-label="후기 쓰기" onClick={e=>e.stopPropagation()}>
+            <h2>{reviewed?.title}</h2>
+            <FlowLineRow key={target.id+target.day} taskId={target.id} store={store} target={target} canPublish startWriting/>
+            <button type="button" onClick={dismissReview}>닫기</button>
+          </SheetSection></div>:
+          <Toast key={target.id} message="끝냈어요" dismiss={dismissReview}
+            extra={{label:'후기 쓰기',run:()=>setReview({...review,open:true})}}/>)}
         {current && transfer && !transfer.direct && <Suspense fallback={null}><MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           dayOnly={preview && I3_WEEK_PICK && transfer.mode==='move' && transfer.ids.some(id=>isBaseDay(store.getTask(id)))}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}

@@ -12,6 +12,7 @@
 .title span { color: var(--a-ink3); }
 .meta { font-size: .875rem; color: var(--a-ink2); margin: .25rem 0 0; }
 .meta small { font-size: .8125rem; }
+.meta a { color: var(--a-accd); font-weight: 600; text-decoration: underline; white-space: nowrap; }
 .meta:has(.date) { display: flex; flex-wrap: wrap; column-gap: .75rem; }
 .date { white-space: nowrap; }
 .edit { margin-top: .5rem; border-radius: 10px; padding: 0 .75rem; justify-content: space-between; font-size: .875rem; font-weight: 600; min-height: 44px; }

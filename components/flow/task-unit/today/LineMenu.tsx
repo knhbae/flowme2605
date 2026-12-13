@@ -18,8 +18,8 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { TwoWeekCalendar } from '../line/TwoWeekCalendar';
 import { useFreeSlots } from './free-slots';
 export type MenuAction='move'|'copy'|'child'|'memo'|'progress'|'skip'|'folder'|'delete'|'detach'|'notify';
-export function LineMenu({task,choose,close,imported=false}:{
-  task:TuTask;choose:(action:MenuAction)=>void;close:()=>void;imported?:boolean;
+export function LineMenu({task,choose,close,imported=false,review}:{
+  task:TuTask;choose:(action:MenuAction)=>void;close:()=>void;imported?:boolean;review?:()=>void;
 }){
   const original=originalLink(task.origin);
   const button=(action:MenuAction,label:string)=><button type="button" onClick={()=>choose(action)}>{label}</button>;
@@ -27,6 +27,7 @@ export function LineMenu({task,choose,close,imported=false}:{
   return <div className={styles.overlay} onClick={close}><SheetSection close={close} escape={false} className={styles.sheet} role="dialog" aria-modal="true"
     aria-label="할 일 메뉴" onClick={e=>e.stopPropagation()}>
     <h2>{task.title}</h2>
+    {review&&<button type="button" onClick={review}>후기 쓰기</button>}
     {button('move','옮기기')}{button('copy','복사')}
     {task.parent_id?<button type="button" disabled>하위 할 일 추가 <small>하위 할 일 안에는 단계를 더 넣을 수 없어요</small></button>:button('child','하위 할 일 추가')}
     {button('memo',task.memo?'메모 고치기':'메모 추가')}{button('progress','진행률')}

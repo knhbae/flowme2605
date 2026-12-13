@@ -14,8 +14,8 @@ import {
 import type { OpenNextItem } from './folder-journey-open';
 import type { FlowImport } from '../flow/api';
 import type { FlowStep } from '../flow/types';
+import { folderSummary } from './workspace';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../model/types';
-
 const TODAY = '2026-12-02'; // Wednesday: this week ends 12/6, next week 12/13
 
 function task(id: string, over: Partial<TuTask> = {}): TuTask {
@@ -139,6 +139,25 @@ test('Flow 단계 상자: 지금 단계는 열린 일이 남은 첫 단계, 다�
   const done = flowStepBox(run(), tasks.map(t => ({ ...t, status: 'done' as const })), []);
   assert.equal(done.current, null);
   assert.equal(done.next, null);
+});
+
+test('기준 날은 폴더에 남고 진행률과 남은 일에는 들어가지 않는다', () => {
+  const folder = { id: 'f', end_date: null } as TuFolder;
+  const done = ['t1','t2','t3'].map(id => task(id, { status: 'done', done_on: TODAY }));
+  const markers: TuTask['ext'][] = [{}, { event: { v: 1 } }];
+  for (const ext of markers) {
+    const base = task('발표일', { own_values: { milestone: true }, ext });
+    const s = folderSummary(folder, [...done, base], TODAY);
+    assert.deepEqual([s.rows.length, s.done, s.total, s.open.length, s.week, s.finished, s.ended], [4,3,3,0,0,true,TODAY]);
+    assert.equal(folderSummary(folder, [base], TODAY).finished, false);
+  }
+});
+
+test('가져온 기준 날 이름을 유지하고 직접 바꾼 이름을 우선한다', () => {
+  const f = { id: 'f', ext: {}, source: { import_id: 'imp' }, end_date: null } as unknown as TuFolder;
+  const flow = { ...run().flow, anchors: [{ key: 'm1', label: '발표일' }] };
+  assert.equal(folderAnchor(f, run({ flow })).name, '발표일');
+  assert.equal(folderAnchor({ ...f, ext: { baseName: '발표하는 날' } }, run({ flow })).name, '발표하는 날');
 });
 
 test('기준일 이름: 가져온 Flow는 baseName, 없으면 시작하는 날', () => {

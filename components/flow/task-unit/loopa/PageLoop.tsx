@@ -120,16 +120,21 @@ export function usePageLoop({ on, flowId, signed, readOwner = true, readOperator
     return () => { live = false; };
   }, [maker, signed, flowId, reads, session]);
   useEffect(() => {
-    if (!on || !flowId || !signed) return;
+    if (!on || !flowId || !signed || !readOwner) return;
     let live = true;
-    if (readOwner) void signed({ kind: 'stats', flowId }).then(r => {
+    void signed({ kind: 'stats', flowId }).then(r => {
       if (live) setPrivateRead(prev => ({ session, stats: readOwnerStats(r), operator: prev?.session === session && prev.operator }));
     }).catch(() => null);
-    if (readOperator) void signed({ kind: 'operator' }).then(r => {
+    return () => { live = false; };
+  }, [on, flowId, signed, session, readOwner, reads]);
+  useEffect(() => {
+    if (!on || !signed || !flowId || !readOperator) return;
+    let live = true;
+    void signed({ kind: 'operator' }).then(r => {
       if (live) setPrivateRead(prev => ({ session, stats: prev?.session === session ? prev.stats : null, operator: r.ok === true && r.operator === true }));
     }).catch(() => null);
     return () => { live = false; };
-  }, [on, flowId, signed, session, readOwner, readOperator]);
+  }, [on, flowId, signed, session, readOperator]);
   const more = useCallback(async (stepId: string, afterNote: string) => {
     if (!on || !data || !data.steps.some(s => s.id === stepId && s.nextAfter === afterNote)) return false;
     const request = { kind: 'public' as const, flowId, stepId, afterNote };
@@ -150,6 +155,7 @@ export function usePageLoop({ on, flowId, signed, readOwner = true, readOperator
     if (r?.ok !== true) return false;
     setData(d => d && ({ ...d, ...clearPreview(d, noteId), steps: d.steps.map(st => ({ ...st, total: Math.max(0, st.total - (st.notes.some(n => n.id === noteId) ? 1 : 0)),
       notes: st.notes.filter(n => n.id !== noteId) })).filter(st => st.notes.length) }));
+    setReads(n => n + 1);
     return true;
   }, [signed]);
   const makerHide = useCallback(async (noteId: string, hidden: boolean) => {
@@ -286,6 +292,15 @@ export function OwnerLine({ loop }: { loop: PageLoopState }) {
 
 /** The people line (6명부터) and, over 3 lines, the chip that goes to the first step with a line. */
 export function PeopleAndChip({ loop }: { loop: PageLoopState }) {
+  const jumped = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loop.on || !loop.data || !loop.flowId || jumped.current === loop.flowId || location.hash !== '#reviews') return;
+    const first = document.querySelector('[data-loopa-notes-head]') ?? document.querySelector('[data-loopa-step-notes]');
+    if (first) {
+      first.scrollIntoView({ block: 'center' });
+      jumped.current = loop.flowId;
+    }
+  }, [loop.on, loop.data, loop.flowId]);
   if (!loop.on || !loop.data) return null;
   const line = peopleLine(loop.data.people);
   const first = loop.data.steps[0]?.id;

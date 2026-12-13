@@ -768,3 +768,18 @@ test('F0.5.7 repeat: key by occurrence day and series even when completed late, 
   assert.deepEqual(undoneWithPublicOccurrence(s, lines, seen), [raw.id]);
   assert.deepEqual(undoneWithPublicOccurrence(s, lines, seen), []);
 });
+
+test('default menu offers the same review as the completion bar only for a finished received step', () => {
+  const { LineMenu } = req('../today/LineMenu') as typeof import('../today/LineMenu');
+  const { taskReviewTarget } = req('./MyFlowLine') as typeof import('./MyFlowLine');
+  const cut = { ...localCut, received: ['flow-x'] };
+  const row = task('t1');
+  const menu = (review?: () => void) => renderToStaticMarkup(<LineMenu task={row} choose={() => {}} close={() => {}} review={review} />);
+  assert.doesNotMatch(menu(), /후기 쓰기/);
+  assert.match(menu(() => {}), /후기 쓰기/);
+  assert.deepEqual(taskReviewTarget(row, imports, cut), { target: 'task', id: 't1', day: DAY });
+  for (const other of [task('private'), task('t1', { status: 'open' }), task('t1', { parent_id: 'p' }), task('t1', { deleted_at: DAY })])
+    assert.equal(taskReviewTarget(other, imports, cut), null);
+  assert.equal(taskReviewTarget(row, [{ ...imports[0], undone: true }], cut), null);
+  assert.equal(taskReviewTarget(row, imports, { ...cut, received: [] }), null);
+});

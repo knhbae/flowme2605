@@ -143,9 +143,8 @@ export function weekDueTasks(tasks:readonly TuTask[],viewDay:string,today:string
 }
 export function folderSummary(folder:TuFolder, tasks:readonly TuTask[],today:string) {
   const rows=tasks.filter(row=>!row.deleted_at && !row.parent_id && row.folder_id===folder.id);
-  // 일정 줄 2a: an 일정 is shown and deleted with the folder (rows), but it is not a task to finish: it never keeps the
-  // folder open, nor counts in 남은 일 / 끝낸 일 / the ring (work, total).
-  const work=rows.filter(row=>!isEventRow(row));
+  // Keep 일정 and 기준 날 in the folder for display and deletion, outside the checkable work.
+  const work=rows.filter(row=>!noCheck(row));
   const open=work.filter(row=>row.status==='open').sort((a,b)=>(a.do_date??'9999').localeCompare(b.do_date??'9999')||compareOrder(a,b));
   const ended=folder.closed_on ?? (work.length && !open.length ? work.reduce<string|null>((last,row)=>row.done_on && (!last || row.done_on>last)?row.done_on:last,null) : null);
   const monday=startOfWeek(today), sunday=addDays(monday,6);

@@ -12,6 +12,8 @@ import type { OpenNextItem } from './folder-journey-open';
 import { ruleLabel } from '../repeat/engine';
 import { stepDate } from '../flow/projection';
 import type { FlowImport } from '../flow/api';
+import type { FlowPublicV14 } from '../flow/types';
+import { planAnchorName } from '../flow/plan-anchor-name';
 import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask } from '../model/types';
 
 /** More open items than this → date groups (답 11). */
@@ -130,7 +132,8 @@ export function folderAnchor(folder: TuFolder, run?: Pick<FlowImport, 'anchor' |
   const date = run ? run.anchor : folder.end_date ?? migrated;
   const saved = imported || run ? folder.ext.baseName : folder.ext.endName;
   const name = typeof saved === 'string' ? saved.trim() : '';
-  return { name: name || (run?.flow.anchor === 'first' ? '시작하는 날' : null), date: isTuDate(date) ? date : null };
+  const original = (run?.flow as FlowPublicV14 | undefined)?.anchors?.[0]?.label.trim() || planAnchorName(run?.flow.planText);
+  return { name: name || original || (run?.flow.anchor === 'first' ? '시작하는 날' : null), date: isTuDate(date) ? date : null };
 }
 
 export type FlowStepBox = {

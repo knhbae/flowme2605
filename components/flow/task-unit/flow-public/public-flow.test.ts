@@ -13,7 +13,8 @@ import {canonicalPublic} from './canonical';
 import {choiceKey,duration,freshChoice,nextFolderName,normalizeChoice,recoverChoice,safeSource,saveChoice,suggestedAnchor} from './choices';
 import {durableRequest,importErrorText,importReceipt,placement} from './ImportFolder';
 import {PastSteps} from './PastSteps';
-import {watchFlowUser} from './Access';
+import {prepareImportWorkspace,watchFlowUser} from './Access';
+import {TuMemoryBackend} from '../../../../lib/flow/task-unit/server/memory-backend';
 import {ALPHA_AUTH_STORAGE_KEY} from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 
 Object.assign(globalThis,{React});
@@ -22,6 +23,23 @@ const {PublicFlowPage,FlowReading,OutputPreview}=req('./PublicFlowPage') as type
 const render=(c:React.ElementType,props:object)=>renderToStaticMarkup(React.createElement(c,props));
 const flowId='flow-00000000-0000-4000-8000-000000000011',versionId='fver-00000000-0000-4000-8000-000000000022';
 const today='2026-12-30';
+test('public import starts only the signed-in new workspace, once across retries',async()=>{
+  const repo=new TuMemoryBackend(), log:string[]=[];
+  const prepare=(owner:string)=>prepareImportWorkspace(request=>{
+    log.push(request.kind);
+    return Promise.resolve(repo.handle(owner,request));
+  });
+  const other=repo.handle('other',{kind:'open'});
+  await prepare('new');
+  await prepare('new');
+  assert.deepEqual(log,['open','start','open']);
+  assert.deepEqual(repo.handle('other',{kind:'open'}),other);
+  repo.noteLegacy('legacy');
+  await assert.rejects(prepare('legacy'),/not-enabled/);
+  assert.deepEqual(repo.handle('legacy',{kind:'open'}),other);
+  await assert.rejects(prepareImportWorkspace(async()=>({ok:false,reason:'unauthenticated'})),/unauthenticated/);
+  await assert.rejects(prepareImportWorkspace(async()=>({ok:true,value:{}})),/invalid/);
+});
 function step(id:string,title:string,unit:FlowStep['when']['unit'],offset:number):FlowStep{
   return {id,title,when:{unit,offset},sourceUrl:'https://example.invalid/guide',description:'작성자의 설명',completion:'준비가 끝남',
     caution:'원문 주의',subchecks:[],time:null,repeat:null,dueOffset:null};

@@ -4,7 +4,8 @@ import type { Session,SupabaseClient } from '@supabase/supabase-js';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { FlowRequest } from '../../../../lib/flow/task-unit/flow/api';
 import {onConsentBlock} from '../../../../lib/flow/task-unit/consent';
-import { createTuEndpointTransport } from '../tu-transport';
+import { isTuOpenResult } from '../../../../lib/flow/task-unit/model/wire';
+import { createTuEndpointTransport, createTuTransport, tuOpenTimeoutMs, withDeadline } from '../tu-transport';
 
 export type PrivateCall = (request:FlowRequest,signal:AbortSignal)=>Promise<unknown>;
 type Auth=Pick<SupabaseClient['auth'],'onAuthStateChange'|'getSession'>;
@@ -34,6 +35,19 @@ export function watchFlowUser(auth:Auth,events:Pick<Window,'addEventListener'|'r
   return ()=>{active=false;revision++;events.removeEventListener('focus',recheck);
     events.removeEventListener('storage',changed);subscription.unsubscribe();};
 }
+// A login can return straight to the public import, without mounting TuApp.
+// Only the start endpoint can decide whether an empty account also has legacy data.
+export async function prepareImportWorkspace(send:(request:{kind:'open'|'start'})=>Promise<unknown>){
+  const read=async(kind:'open'|'start')=>{
+    const reply=await send({kind});
+    if(!isTuOpenResult(reply))throw Error('invalid');
+    if(!reply.ok)throw Error(reply.reason);
+    return reply.value;
+  };
+  const opened=await read('open');
+  const workspace=opened.exists?opened:await read('start');
+  if(!workspace.exists||workspace.state!=='moved')throw Error('not-enabled');
+}
 export function useFlowAccess(config:AlphaAuthConfig|null){
   const [owner,setOwner]=useState<string|null>(null);
   const current=useRef<string|null>(null);
@@ -61,9 +75,14 @@ export function useFlowAccess(config:AlphaAuthConfig|null){
       return ()=>{blocked();pending?.abort();current.current=null;close();};
     }catch{current.current=null;setOwner(null);}
   },[config]);
-  const call=useCallback<PrivateCall>((request,signal)=>{
+  const call=useCallback<PrivateCall>(async(request,signal)=>{
     if(!config||!owner||current.current!==owner)throw Error('session-changed');
-    return createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>current.current===owner,fetch,{config})(request);
+    const auth=getAlphaBrowserClient(config).auth,owns=()=>current.current===owner;
+    if(request.kind==='list'){
+      const tasks=createTuTransport(auth,owner,signal,owns,fetch,config);
+      await prepareImportWorkspace(req=>withDeadline(s=>tasks(req,s),signal,tuOpenTimeoutMs));
+    }
+    return createTuEndpointTransport<FlowRequest>('/api/alpha/flows',auth,owner,signal,owns,fetch,{config})(request);
   },[config,owner]);
   return {owner,call};
 }

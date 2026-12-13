@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
-import { addDays, isTuDate, localToday, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, localToday, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
+import { folderAnchor } from '../../../../lib/flow/task-unit/compute/folder-screen';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
@@ -77,11 +78,7 @@ function nextLabel(row:TuTask,today:string) {
 function folderTiming(folder:TuFolder,run?:FlowImport) {
   const source=folder.source;
   const imported=!!source&&typeof source==='object'&&!Array.isArray(source)&&typeof source.import_id==='string';
-  const migratedAnchor=imported&&isTuDate(source.anchor_date)?source.anchor_date:null;
-  const date=run?run.anchor:folder.end_date??migratedAnchor;
-  const savedName=imported?folder.ext.baseName:folder.ext.endName;
-  const name=typeof savedName==='string'?savedName.trim():'';
-  return {imported,date,name:name||(run?.flow.anchor==='first'?'시작하는 날':null)};
+  return {imported,...folderAnchor(folder,run)};
 }
 function daysLabel(days:number,name:string|null=null,todayLabel='오늘') {
   if(days>0)return name?name+'까지 '+days+'일':days+'일 남음';
