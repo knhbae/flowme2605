@@ -68,7 +68,7 @@ test('메모리 서버가 확인한 날짜 빼기와 그대로 두기를 firstOp
   const server = new TuMemoryBackend([owner], () => at);
   const store = await createTuStore({ owner, database: memoryDatabase({ durable: true }), autoSync: false, now: () => at,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
-    tabs: {}, storage: { getItem: () => null, setItem() {}, removeItem() {} }, transport: req => server.handle(owner, req) });
+    tabs: {}, storage: { getItem: () => null, setItem() {}, removeItem() {} }, transport: async req => server.handle(owner, req) });
   try {
     const folder = newFolderId(), base = newTaskId(), direct = newTaskId(), indirect = newTaskId();
     await store.commitOps([{id:folder,opId:newOpId(),at,kind:'folder.put',row:{title:'컴활',sort_key:'A'}}]);
