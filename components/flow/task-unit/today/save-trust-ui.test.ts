@@ -78,9 +78,15 @@ test('감사 15: Ctrl/⌘+Z with nothing to undo says so instead of 되돌렸어
   const today = src('TuToday.tsx');
   const at = today.indexOf('const last=store.peekUndo?.();');
   assert.ok(at > 0);
-  const block = today.slice(at, at + 400);
+  const end = today.indexOf("window.addEventListener('keydown',key)", at);
+  assert.ok(end > at);
+  const block = today.slice(at, end);
   assert.ok(block.includes("if(store.peekUndo && !last){if(preview)snack({text:'되돌릴 변경이 없어요'});return;}"), block);
-  assert.ok(block.indexOf('되돌릴 변경이 없어요') < block.indexOf('store.undo()'));
+  const empty = block.indexOf('되돌릴 변경이 없어요');
+  const guarded = block.indexOf('if(last?.guardedDate && last.firstOpId)');
+  const ordinary = block.indexOf('store.undo()');
+  assert.ok(empty < guarded && guarded < ordinary, block);
+  assert.match(block.slice(guarded, ordinary), /m\.undoDates\(store,firstOpId,\{rows\}\)[\s\S]*?return;/);
 });
 
 test('L1 P2: 앞으로 모두에 적용 names what it carries forward on both paths', () => {
