@@ -10,7 +10,8 @@
 import { useState } from 'react';
 import '../import/import-v14.css';
 import { FlowImportSheet } from '../import/FlowImportSheet';
-import { fromFlowPublic, rereadFlowPreview, type ImportPreviewModel } from '../import/preview-model';
+import { PasteImportSheet } from '../import/PasteImportSheet';
+import { fromFlowPublic, fromPastedText, rereadFlowPreview, rereadPastePreview, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
 import { ANCHOR_SERIES_WRITE } from '../../../../lib/flow/task-unit/model/anchor-series';
@@ -46,6 +47,11 @@ export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof u
   const opened = fromFlowPublic(flow, firstChoice(draft), today, { folderName: uniqueFolderName(draft.title, folders), followDates: false });
   return rereadFlowPreview(flow, opened, today, { followDates: false }).model;
 }
+/** The preview model the paste sheet opens with (plan-shape detection + milestone date ask). */
+export function newPasteFolderModel(text: string, draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string): ImportPreviewModel {
+  const folder = { id: null, name: uniqueFolderName(draft.title, folders), color: 'slate' as const, isNew: true };
+  return fromPastedText(text, { today, folder, folderOptions: [folder] });
+}
 /** What the sheet's [N개 넣기] saves: the operations for the model as shown (its choice is read again from the Flow). */
 export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
   const read = rereadFlowPreview(previewFlowOf(draft), model, today, { followDates: false });
@@ -53,8 +59,10 @@ export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTask
     { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
-export function FlowSendNewFolder({ draft, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
+export function FlowSendNewFolder({ draft, pastedText, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
   draft: FlowDraftV14;
+  /** Pasted plan text from PlanAuthoring: opens PasteImportSheet (plan-shape detection + milestone date ask). */
+  pastedText?: string;
   /** QA mvp-first #8: a split draft lists its step titles in the preview. */
   splitNotice?: string;
   store: NewFolderStore;
@@ -68,7 +76,10 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, after
   /** Where a refusal is said (the app's snack; the Flow screen, over which it would not show, passes its own toast). */
   say?: (text: string) => void;
 }) {
-  const [model, setModel] = useState<ImportPreviewModel>(() => newFolderModel(draft, store.getFolders(), today));
+  const usePasteSheet = !!pastedText && !splitNotice;
+  const [model, setModel] = useState<ImportPreviewModel>(() =>
+    usePasteSheet ? newPasteFolderModel(pastedText!, draft, store.getFolders(), today) : newFolderModel(draft, store.getFolders(), today),
+  );
   const [busy, setBusy] = useState(false);
   async function submit(final: ImportPreviewModel) {
     if (busy) return;
@@ -86,6 +97,18 @@ export function FlowSendNewFolder({ draft, store, today, close, onCreated, after
       say(PUT_ERROR_TEXT[reason] ?? '새 폴더를 만들지 못했어요. 다시 해 주세요.');
       setBusy(false);
     }
+  }
+  if (usePasteSheet) {
+    return (
+      <PasteImportSheet
+        model={model}
+        onChange={next => setModel(rereadPastePreview(pastedText!, next, today))}
+        onSubmit={final => void submit(final)}
+        close={() => { if (!busy) close(); }}
+        busy={busy}
+        presentation="modal"
+      />
+    );
   }
   return (
     <FlowImportSheet

@@ -56,6 +56,8 @@ export type MyFlowActions = {
   /** Public pages closed for this account (draft-only, or FLOWME_ALPHA_TU_PUBLIC_LISTING off): [공개하기] is disabled and this
    *  line stays under it (Codex next8 r1 FIX 7: no click-then-toast). */
   closedLine?: string | null;
+  /** Listing is off while link publishing (link.create) is open: offer [링크 보내기] instead of disabled [공개하기]. */
+  linkOnly?: boolean;
 };
 
 /** A 내 Flow card's ›: the Flow as others will see it, with the card's own buttons below. */
@@ -76,11 +78,13 @@ export function FlowPreviewScreen({ model, actions, onBack }: { model: PublishMo
       <button type="button" className={s.secBtn} disabled={actions.editDisabled} onClick={actions.onEdit} data-flow-preview-edit="">고치기</button>
       {actions.published
         ? <button type="button" className={s.primary} onClick={actions.onCopyLink} data-flow-preview-link="">링크 복사</button>
-        : actions.closedLine
-          ? <button type="button" className={s.primary} disabled aria-describedby="flow-preview-publish-closed" data-flow-preview-publish="">공개하기</button>
-          : <button type="button" className={s.primary} onClick={actions.onPublish} data-flow-preview-publish="">공개하기</button>}
+        : actions.linkOnly
+          ? <button type="button" className={s.primary} disabled={!!actions.publishBlocked} onClick={actions.onPublish} data-flow-preview-link-send="">링크 보내기</button>
+          : actions.closedLine
+            ? <button type="button" className={s.primary} disabled aria-describedby="flow-preview-publish-closed" data-flow-preview-publish="">공개하기</button>
+            : <button type="button" className={s.primary} onClick={actions.onPublish} data-flow-preview-publish="">공개하기</button>}
     </div>
-    {!actions.published && actions.closedLine && <p id="flow-preview-publish-closed" className={s.bottomSub} data-flow-publish-closed="">{actions.closedLine}</p>}
+    {!actions.published && !actions.linkOnly && actions.closedLine && <p id="flow-preview-publish-closed" className={s.bottomSub} data-flow-publish-closed="">{actions.closedLine}</p>}
     </div>
   </>;
 }
@@ -136,17 +140,19 @@ export type PublishConfirmProps = {
   onEditWords: (() => void) | null;
   /** Renames the anchor in the draft's plan text; resolves to a message when it could not. */
   onRenameAnchor: (name: string) => Promise<string | null>;
+  /** Listing is off while link publishing (link.create) is open: confirm sends a link only, never listing/search. */
+  linkOnly?: boolean;
 };
 
 /** 공개 전 확인: phone = full screen (preview on top, facts below); wide = a box in the middle (preview left, facts right). */
-export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEditWords, onRenameAnchor }: PublishConfirmProps) {
+export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEditWords, onRenameAnchor, linkOnly = false }: PublishConfirmProps) {
   const box = useRef<HTMLElement>(null);
   // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside (full screen on a phone: no lift).
   useSheet(box, true, true);
-  return <div className={s.pubLayer} data-flow-publish-confirm="">
+  return <div className={s.pubLayer} data-flow-publish-confirm="" data-flow-publish-link-only={linkOnly ? '' : undefined}>
     <section ref={box} className={s.pubDialog} role="dialog" aria-modal="true" aria-labelledby="flow-publish-title"
       onKeyDown={(e) => { if (e.key === 'Escape' && !composingKey(e)) { e.preventDefault(); onBack(); } }}>
-      <header className={s.pubHead}><h1 id="flow-publish-title">공개 전 확인</h1>
+      <header className={s.pubHead}><h1 id="flow-publish-title">{linkOnly ? '링크 보내기' : '공개 전 확인'}</h1>
         <button type="button" className={s.pubX} aria-label="닫기" onClick={onBack}>✕</button></header>
       <div className={s.pubBody}>
         <div className={s.pubLeft}>
@@ -155,7 +161,7 @@ export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEdit
           <div className={s.pubWidePrev}><ReaderPreview model={model} note="보는 사람이 넣는 칸" /></div>
         </div>
         <div className={s.pubRight}>
-          <p className={s.prevLab}>공개 정보</p>
+          <p className={s.prevLab}>{linkOnly ? '보내는 정보' : '공개 정보'}</p>
           <dl className={s.kv} data-flow-publish-fields="">
             <dt>제목</dt><dd>{model.title || '제목 없는 Flow'}{onEditWords && <button type="button" className={s.kvEdit} onClick={onEditWords}
               aria-label="제목과 내용 고치기" data-flow-publish-edit="">고치기</button>}</dd>
@@ -165,17 +171,18 @@ export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEdit
             <dt>반복</dt><dd>{model.repeatCount ? model.repeatCount + '개' : '없음'}</dd>
             <dt>출처</dt><dd>{model.links.length ? <>고른 링크 {model.links.length}개
               <ul className={s.kvLinks}>{model.links.map((l) => <li key={l.url}>{l.label}</li>)}</ul></> : '없음'}</dd>
-            <dt>보는 사람</dt><dd>링크가 있는 누구나</dd>
+            <dt>보는 사람</dt><dd>{linkOnly ? '링크를 아는 사람만 (검색 비노출)' : '링크가 있는 누구나'}</dd>
             <dt>안 보이는 것</dt><dd>내 메모, 기록, 끝낸 날</dd>
           </dl>
-          <p className={s.pubNote}>공개하면 지금 모습으로 굳어요. 고친 뒤 다시 내면 새 판이 돼요.</p>
+          <p className={s.pubNote}>{linkOnly ? '링크를 아는 사람만 볼 수 있어요. 검색에는 안 나와요.' : '공개하면 지금 모습으로 굳어요. 고친 뒤 다시 내면 새 판이 돼요.'}</p>
           {blocked && <p className={s.pubNote} role="status" data-flow-publish-blocked="">{blocked}</p>}
         </div>
       </div>
       <footer className={s.pubFoot}>
         <button type="button" className={s.secBtn} onClick={onBack}>돌아가기</button>
-        <button type="button" className={s.primary} disabled={busy || !!blocked} onClick={onConfirm} data-flow-publish-confirm-go="">
-          {busy ? '공개하는 중…' : '확인하고 공개하기'}</button>
+        <button type="button" className={s.primary} disabled={busy || !!blocked} onClick={onConfirm} data-flow-publish-confirm-go=""
+          data-flow-publish-link-go={linkOnly ? '' : undefined}>
+          {linkOnly ? (busy ? '링크를 만드는 중…' : '링크 보내기') : (busy ? '공개하는 중…' : '확인하고 공개하기')}</button>
       </footer>
     </section>
   </div>;

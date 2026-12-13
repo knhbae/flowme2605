@@ -13,6 +13,7 @@ import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
 import { useOptionalTaskActions, useTaskActions } from '../actions/TaskActions';
 import { FolderForm } from './FolderForm';
+import { PlanEntry } from '../authoring/PlanEntry';
 import { useFlows, type FlowAccess } from '../flows/FlowContext';
 import { useFirstCut } from '../FirstCut';
 import { FolderIcon, folderColors } from './FolderIcon';
@@ -500,6 +501,8 @@ export function FoldersView(props:Props) {
   }
   return <div className={styles.foldersLayout} data-detail={!!folder || (preview && (!!props.noDate || !!props.unfiled))}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
+      {creator && !(preview && organizing) && <PlanEntry store={store} today={day} flows={flows} folders={folders} tasks={tasks}
+        onOpenTask={openDetail} onOpenFolder={id=>open(id)} onDraftsChange={()=>setDraftTick(n=>n+1)}/>}
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
       preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}

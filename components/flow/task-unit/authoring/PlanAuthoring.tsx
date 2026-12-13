@@ -56,6 +56,7 @@ const noSeries = () => undefined;
 // preview into a new folder (FlowSendNewFolder → flow/put-v14), both loaded only when such a text or draft shows up.
 const loadPasteV14 = () => import('../../../../lib/flow/task-unit/flow/paste-v14');
 const NewFolderV14 = lazy(() => import('../flows/FlowSendNewFolder').then(m => ({ default: m.FlowSendNewFolder })));
+const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 
 type Screen = { kind: 'start' } | { kind: 'example'; id: string } | { kind: 'edit' } | { kind: 'text'; paste: boolean }
   | { kind: 'preview'; flowId: string } | { kind: 'publish'; flowId: string };
@@ -137,6 +138,8 @@ export type PlanAuthoringProps = {
   onDraftsChange?: () => void;
   /** 공유 입구 (SHARE-ENTRY v1.1 2절 ④ Flow): shared list words, opened as if pasted. */
   initialText?: string;
+  /** Invited maker entry ('계획 만들기'): publish by link (link.create) only, never listing/search. */
+  linkPublishOnly?: boolean;
   onClose: () => void;
 };
 
@@ -151,6 +154,7 @@ export default function PlanAuthoring({
   onOpenFolder,
   onDraftsChange,
   initialText,
+  linkPublishOnly = false,
   onClose,
 }: PlanAuthoringProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -186,7 +190,9 @@ export default function PlanAuthoring({
   } | null>(null);
   const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
   /** A v1.4 Flow on its way into a new folder (pasted v1.4 plan text, or a v1.4 draft taken again). */
-  const [v14Take, setV14Take] = useState<FlowDraftV14 | null>(null);
+  const [v14Take, setV14Take] = useState<{ draft: FlowDraftV14; pastedText?: string } | null>(null);
+  /** Invited makers with link publishing: send a link directly for a folder just created from a plan. */
+  const [sendingFolderId, setSendingFolderId] = useState<string | null>(null);
   // 첫 판 4: a pasted text the reader could not split waits here for [AI로 단계 나누기] or [문단마다 한 단계로].
   const [splitOffer, setSplitOffer] = useState<string | null>(null);
   /** QA mvp-first #8: the preview after a split lists the step titles. */
@@ -393,20 +399,21 @@ export default function PlanAuthoring({
     try { return (await loadPasteV14()).pastedV14Read(text).draft?.steps.length ?? 0; } catch { return 0; }
   };
   const takeV14Text = async (text: string, inEditor = false): Promise<boolean> => {
-    let read: FlowDraftV14 | null = null, cut: string | null = null;
+    let read: FlowDraftV14 | null = null, cut: string | null = null, body: string | undefined;
     try {
       const m = await loadPasteV14();
       const r = m.pastedV14Read(text);
       // Keep the original text in the editor instead of reinterpreting excluded lines as tasks.
       if (inEditor && r.notice) { setToast({message: r.notice}); return true; }
       read = r.draft;
+      body = r.body;
       // 12/12: a text past 2,000 lines is read from its first lines only, and says so
       cut = r.cut ? m.cutNotice(r.cut) : null;
     } catch { read = null; }
     if (!read) return false;
     if (store.readOnly) setToast({ message: '지금은 읽기 전용이라 넣을 수 없어요.' });
     else {
-      setV14Take(read);
+      setV14Take({ draft: read, pastedText: body ?? text });
       if (cut) setToast({ message: cut });
     }
     return true;
@@ -442,6 +449,7 @@ export default function PlanAuthoring({
       start: start ? startDayLabel(start) : null,
       openFolder: () => openCreatedFolder(d.folderId),
       toDraft: flows && !store.readOnly ? () => setEditingServerFlow({ folder: folder ?? { id: d.folderId, title: '' } }) : null,
+      sendLink: creatorOn && flows?.links && !store.readOnly ? () => setSendingFolderId(d.folderId) : null,
     };
   };
 
@@ -506,7 +514,7 @@ export default function PlanAuthoring({
     if (store.readOnly || !flows) return;
     if (item.kind === 'server') {
       // A v1.4 draft keeps its 이정표 and 묶음 only through the v1.4 preview (the older sheet's pickDraft drops them).
-      if (isV14Draft(item.draftData)) setV14Take(item.draftData as unknown as FlowDraftV14);
+      if (isV14Draft(item.draftData)) setV14Take({ draft: item.draftData as unknown as FlowDraftV14 });
       else setReusingDraft(item.draftData);
       return;
     }
@@ -540,8 +548,9 @@ export default function PlanAuthoring({
   const undoneImportsCount = flows?.imports.filter((i) => i.undone).length ?? 0;
 
   // --- 내 Flow 카드, 미리보기, 공개 전 확인 (Flow 흐름 v1 1·3번) ------------------------------------------------------
+  const linkOnly = !!flows?.links && (linkPublishOnly || flows?.publishing === false);
   const serverItem = (flowId: string) => myFlows.find((m): m is Extract<MyFlowItem, { kind: 'server' }> => m.kind === 'server' && m.id === flowId) ?? null;
-  const blockedFor = (item: MyFlowItem) => publishBlock({ hasDraft: item.hasDraft, publishing: flows?.publishing !== false, readOnly: store.readOnly, canUseFlows: !!flows });
+  const blockedFor = (item: MyFlowItem) => publishBlock({ hasDraft: item.hasDraft, publishing: flows?.publishing !== false, canLink: linkOnly, readOnly: store.readOnly, canUseFlows: !!flows });
   const copyLink = async (flowId: string) => {
     if (!flows) return;
     const url = (typeof window !== 'undefined' ? window.location.origin : '') + publicFlowPath(flows.base, flowId);
@@ -564,7 +573,26 @@ export default function PlanAuthoring({
     push({ kind: 'publish', flowId: item.id });
   };
   const confirmPublish = async (flowId: string) => {
-    if (!flows?.publish || publishBusy) return;
+    if (publishBusy) return;
+    if (linkOnly && flows?.links) {
+      const item = serverItem(flowId);
+      if (!item) return;
+      setPublishBusy(true);
+      try {
+        const draftSource = item.owned.draft
+          ? (() => { const { versionId: _v, number: _n, savedAt: _s, ...data } = item.owned.draft; return data; })()
+          : item.draftData;
+        const result = await flows.links.create(item.folderId, draftSource as FlowDraft | FlowDraftV14);
+        if (!result.ok) { setToast({ message: result.message }); return; }
+        const linkFlowId = result.link.flowId;
+        afterPop.current = { message: '링크를 만들었어요. 링크를 아는 사람만 볼 수 있어요.', action: { label: '링크 복사', run: () => { void copyLink(linkFlowId); } } };
+        back();
+      } finally {
+        setPublishBusy(false);
+      }
+      return;
+    }
+    if (!flows?.publish) return;
     setPublishBusy(true);
     try {
       const result = await flows.publish(flowId);
@@ -613,7 +641,7 @@ export default function PlanAuthoring({
       onExample={openExample}
       onEditMyFlow={editMyFlow}
       onReuseMyFlow={reuseMyFlow}
-      publishing={flows?.publishing !== false}
+      publishing={!linkOnly && flows?.publishing !== false}
       onOpenMyFlow={openMyFlow}
       onPublish={publishMyFlow}
       onCopyLink={(item) => { void copyLink(item.id); }}
@@ -624,10 +652,12 @@ export default function PlanAuthoring({
     />;
   } else if (screen.kind === 'preview' || screen.kind === 'publish') {
     const item = serverItem(screen.flowId);
+    const liveLink = item ? flows?.links?.find(item.folderId) ?? null : null;
     content = item ? <FlowPreviewScreen key={'pv-' + item.id} model={publishModel(item.draftData, today)} onBack={back} actions={{
-      published: item.published, publishBlocked: blockedFor(item), editDisabled: editDisabledFor(item),
-      closedLine: flows?.publishing === false ? PUBLISH_CLOSED_LINE : null,
-      onPublish: () => publishMyFlow(item), onCopyLink: () => { void copyLink(item.id); }, onEdit: () => editMyFlow(item),
+      published: item.published || !!liveLink, publishBlocked: blockedFor(item), editDisabled: editDisabledFor(item),
+      linkOnly,
+      closedLine: flows?.publishing === false && !linkOnly ? PUBLISH_CLOSED_LINE : null,
+      onPublish: () => publishMyFlow(item), onCopyLink: () => { void copyLink(liveLink?.flowId ?? item.id); }, onEdit: () => editMyFlow(item),
     }} /> : <>
       <header className={s.top + ' ' + s.hubTop}><button type="button" className={s.hubBack} onClick={back}>‹ Flow</button></header>
       <main className={s.main}><p className={s.empty}>이 Flow를 찾지 못했어요. 목록으로 돌아가 다시 열어 주세요.</p></main></>;
@@ -675,6 +705,7 @@ export default function PlanAuthoring({
     const under = stack.length > 1 ? stack[stack.length - 2] : { kind: 'start' as const };
     content = <>{renderScreen(under.kind === 'publish' ? { kind: 'start' } : under)}
       {item && <PublishConfirm key={'pub-' + item.id} model={publishModel(item.draftData, today)} busy={publishBusy} blocked={blockedFor(item)}
+        linkOnly={linkOnly}
         onBack={back} onConfirm={() => { void confirmPublish(item.id); }} onEditWords={editDisabledFor(item) ? null : () => editMyFlow(item)}
         onRenameAnchor={(name) => renameAnchor(item.id, name)} />}</>;
   } else content = renderScreen(screen);
@@ -735,7 +766,8 @@ export default function PlanAuthoring({
       <div className={s.flowSheetHost}>
         <Suspense fallback={null}>
           <NewFolderV14
-            draft={v14Take}
+            draft={v14Take.draft}
+            pastedText={v14Take.pastedText}
             store={store}
             today={today}
             splitNotice={splitNotice}
@@ -746,6 +778,27 @@ export default function PlanAuthoring({
         </Suspense>
       </div>
     )}
+    {flows && sendingFolderId && (() => {
+      const target = liveFolders.find((f) => f.id === sendingFolderId && !f.deleted_at) ?? storeFolders.find((f) => f.id === sendingFolderId && !f.deleted_at);
+      return target ? (
+        <div className={s.flowSheetHost}>
+          <Suspense fallback={null}>
+            <LazyFlowSendSheet
+              folder={target}
+              tasks={liveTasks}
+              repeats={repeats}
+              imports={flows.imports}
+              series={series}
+              store={store}
+              today={today}
+              onOpenFolder={openCreatedFolder}
+              close={() => setSendingFolderId(null)}
+              onLinkSent={(message) => { setSendingFolderId(null); setToast({ message }); }}
+            />
+          </Suspense>
+        </div>
+      ) : null;
+    })()}
     {toast && <div className={s.toast} role="status" aria-live="polite"><span>{toast.message}</span>
       {toast.undo && <button type="button" onClick={toast.undo}>되돌리기</button>}
       {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}</div>}

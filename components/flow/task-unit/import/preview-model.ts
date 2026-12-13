@@ -1157,6 +1157,49 @@ export function fromPastedText(
   return refreshPreviewModel(baseModel);
 }
 
+/**
+ * PasteImportSheet에서 이정표 날짜·폴더·제외 줄·연도·끝낸 걸로 넣기 등을 바꿀 때마다 원문을 다시 읽어
+ * 이어진 날짜와 확인 꼬리표를 최신 상태로 맞춘다 (rereadFlowPreview의 붙여 넣기 짝).
+ */
+export function rereadPastePreview(
+  text: string,
+  next: ImportPreviewModel,
+  today: string,
+  options: { rulesV2?: boolean } = {},
+): ImportPreviewModel {
+  const milestoneDates: Record<string, string | null> = {};
+  for (const ms of next.milestones) if (!ms.base) milestoneDates[ms.key] = ms.date;
+  let read = fromPastedText(text, {
+    today,
+    folder: next.folder,
+    folderOptions: next.folderOptions,
+    milestoneDates,
+    asDone: next.importCheckedAsDone,
+    rulesV2: options.rulesV2,
+  });
+  for (const ms of read.milestones) {
+    if (!next.milestones.some((m) => m.key === ms.key)) read = applyDropMilestone(read, ms.key);
+  }
+  for (const sk of next.skippedLines) {
+    if (sk.restored) read = restoreSkippedLine(read, sk.id);
+  }
+  for (const mm of next.memoLines) {
+    if (mm.promoted) read = promoteMemoLine(read, mm.id);
+  }
+  const removedLines = new Set(next.lines.filter((l) => l.removed).map((l) => l.id));
+  const removedSections = new Set(next.sections.filter((s) => s.removed).map((s) => s.key));
+  read = {
+    ...read,
+    lines: read.lines.map((l) => (removedLines.has(l.id) ? { ...l, removed: true } : l)),
+    sections: read.sections.map((s) => (removedSections.has(s.key) ? { ...s, removed: true } : s)),
+  };
+  for (const fd of next.fixedDates) {
+    const now = read.fixedDates.find((f) => f.lineId === fd.lineId);
+    if (fd.chosen && now && now.year !== fd.year) read = applyFixedYearChange(read, fd.lineId, fd.year);
+  }
+  return refreshPreviewModel(read, next.limit.resolution);
+}
+
 /** 날짜 없는 일에 오늘 날짜를 일괄 적용할 때 쓰는 보조 함수. */
 export function moveAllUndatedToToday(
   items: readonly PostImportUndatedItem[],

@@ -51,15 +51,15 @@ export type PasteV14Options = {
  * screen says so (cutNotice). A paste goes into the person's own new folder, so dates counted from the paste day stay
  * (`keepTodayDates`); with the switch off no line has one, and the draft is the same as before.
  */
-export function pastedV14Read(text: string, opts: PasteV14Options = {}): { draft: FlowDraftV14 | null; cut: ReadCut | null; notice?: string } {
+export function pastedV14Read(text: string, opts: PasteV14Options = {}): { draft: FlowDraftV14 | null; cut: ReadCut | null; notice?: string; body?: string } {
   const capped = capPastedText(String(text ?? ''));
-  const draft = draftOf(capped.text, opts);
-  if (typeof draft === 'string') return {draft: null, cut: null, notice: capped.cut ? cutNotice(capped.cut) + ' ' + draft : draft};
-  return { draft, cut: draft ? capped.cut : null };
+  const res = draftOf(capped.text, opts);
+  if (typeof res === 'string') return {draft: null, cut: null, notice: capped.cut ? cutNotice(capped.cut) + ' ' + res : res};
+  return { draft: res?.draft ?? null, cut: res ? capped.cut : null, ...(res ? { body: res.body } : {}) };
 }
 
 /** A string explains a recognized plan that cannot be imported. Null keeps the ordinary text path. */
-function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | string | null {
+function draftOf(text: string, opts: PasteV14Options): { draft: FlowDraftV14; body: string } | string | null {
   const lines = text.split(/\r?\n/);
   const filled = lines.map((l, i) => ({ l, i })).filter(x => x.l.trim());
   if (!filled.length) return null;
@@ -71,7 +71,8 @@ function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | string | n
     title = filled[0].l.trim();
     body = lines.filter((_, i) => i !== filled[0].i);
   }
-  const plan = readPlanText(body.join('\n'), { milestones: [] },
+  const bodyText = body.join('\n');
+  const plan = readPlanText(bodyText, { milestones: [] },
     opts.rulesV2 ? { rulesV2: true, ...(opts.today ? { today: opts.today } : {}) } : {});
   if (title === null && !plan.milestones.length && !plan.sections.length) return null;
   if (plan.asks.some(ask => ask.kind === 'step-limit'))
@@ -104,12 +105,15 @@ function draftOf(text: string, opts: PasteV14Options): FlowDraftV14 | string | n
     return { step: { ...s, title }, words, all, checks, n };
   });
   return {
-    ...draft,
-    // past the Flow's 500 the '- ' lines stay words, as the reader read them
-    steps: steps.map(({ step, words, all, checks, n }) => (total > STEP_TOTAL || !checks.length ? { ...step, description: all.join('\n') } : {
-      ...step,
-      description: words.join('\n'),
-      subchecks: checks.map((title, i) => ({ id: `check-${n + 1}-${i + 1}`, title })),
-    })),
+    body: bodyText,
+    draft: {
+      ...draft,
+      // past the Flow's 500 the '- ' lines stay words, as the reader read them
+      steps: steps.map(({ step, words, all, checks, n }) => (total > STEP_TOTAL || !checks.length ? { ...step, description: all.join('\n') } : {
+        ...step,
+        description: words.join('\n'),
+        subchecks: checks.map((title, i) => ({ id: `check-${n + 1}-${i + 1}`, title })),
+      })),
+    },
   };
 }
