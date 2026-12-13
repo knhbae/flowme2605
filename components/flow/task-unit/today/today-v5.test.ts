@@ -197,3 +197,11 @@ test('QA 12/9 re-check: the list keeps its room over a closed finish bar until g
   assert.equal(listRoomFree({ scrollHeight: 2000, scrollTop: 1100, clientHeight: 800 }), 100);
   assert.equal(listRoomFree({ scrollHeight: 2000, scrollTop: 1200, clientHeight: 800 }), 0, 'at the end: keep the room');
 });
+
+test('phone save notice clears the last menu and 언제 without jumping to offscreen tasks', async () => {
+  const { lastTaskShift } = await import('./bottom-space');
+  assert.equal(lastTaskShift({ top: 612, bottom: 656 }, 790, 621), 43);
+  assert.equal(lastTaskShift({ top: 569, bottom: 613 }, 790, 621), 0, 'already clear after the first measurement');
+  assert.equal(lastTaskShift({ top: 612, bottom: 656 }, 790, 716), 0, 'normal +');
+  assert.equal(lastTaskShift({ top: 1212, bottom: 1256 }, 790, 621), 0, 'long list');
+});

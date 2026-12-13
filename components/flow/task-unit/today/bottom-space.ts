@@ -86,6 +86,7 @@ export function useFabBarLift(active: boolean): void {
       host.style.setProperty('--v4-fab-bar-top', (barHeight + 12) + 'px');
       host.setAttribute('data-v4-fab-lifted', 'true');
       holdListRoom(host, barHeight + 12);
+      revealLastTask(host);
     } else {
       host.style.removeProperty('--v4-fab-bar-top');
       host.removeAttribute('data-v4-fab-lifted');
@@ -95,6 +96,25 @@ export function useFabBarLift(active: boolean): void {
       host.removeAttribute('data-v4-fab-lifted');
     };
   }, [active, metrics.topFromBottom]);
+}
+
+/** Extra padding alone leaves an already visible last row under the lifted + until the user scrolls. */
+export function lastTaskShift(row: Pick<DOMRect, 'top' | 'bottom'>, listBottom: number, fabTop: number) {
+  if (row.top >= listBottom || row.bottom <= fabTop) return 0;
+  return Math.ceil(row.bottom - fabTop + 8);
+}
+
+function revealLastTask(host: HTMLElement) {
+  if (host.dataset.v4Layout !== 'phone' || !host.querySelector('[data-v4-snack]')) return;
+  const list = host.querySelector<HTMLElement>('[data-tu-scroll="days"]:not([hidden])');
+  const fab = host.querySelector<HTMLElement>('[data-v4-fab]');
+  if (!list || !fab?.getClientRects().length) return;
+  const today = list.querySelector('[data-v4-drop-day]');
+  const handles = today?.querySelectorAll<HTMLElement>('[data-tu-handle]:enabled, [data-tu-repeat-menu]:enabled');
+  if (!handles?.length) return;
+  const last = handles[handles.length - 1];
+  const shift = lastTaskShift(last.getBoundingClientRect(), list.getBoundingClientRect().bottom, fab.getBoundingClientRect().top);
+  if (shift) list.scrollTop += shift;
 }
 
 /** Pixels of empty room that dropping `room` px of bottom padding would remove without pulling the list down. */
