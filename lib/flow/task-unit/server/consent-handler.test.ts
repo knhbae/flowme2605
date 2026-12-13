@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {createHmac,randomBytes,randomUUID} from 'node:crypto';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {ALPHA_ENVIRONMENT_POLICY} from '../../integrated-poc/alpha-persistence/environment';
 import {acceptance,forgetSignup,rememberSignup,signupPending} from '../consent';
@@ -10,10 +10,9 @@ import {createConsentHandler,consentRefusal} from './consent-handler';
 import {localTuBackend} from './memory-backend';
 import {syntheticConsent} from './consent-memory';
 import {localMigrationMemory} from './migration-memory';
-import {rpcSignature} from './account-proof';
 
 const local={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development'};
-const on={...local,CONSENT_GATE:'on',FLOWME_ALPHA_TU_ACCOUNT_DELETE:'enabled'};
+const on={...local,CONSENT_GATE:'on'};
 const noNetwork:typeof fetch=async()=>{throw Error('external request');};
 const origin='http://localhost:3104';
 const project=ALPHA_ENVIRONMENT_POLICY.developmentProject;
@@ -64,7 +63,6 @@ test('ON: no space without both assertions, only the four allowed fields, idempo
   assert.equal((await (await tasks(req(owner,start))).json()).value.exists,true);
   assert.equal((await tasks(req(other,start))).status,403);
   assert.equal(await status(owner),'accepted');
-  assert.equal((await consent(req(owner,{kind:'cancel-signup'}))).status,403);
   assert.equal((await consent(req(owner,{kind:'lock'}))).status,403);
 });
 
@@ -77,7 +75,6 @@ test('pending may read but cannot write, negative decision is durable and preser
   const before=await pull();
   assert.equal(before.length,1);
   assert.equal((await tasks(req(owner,apply()))).status,403);
-  assert.equal((await consent(req(owner,{kind:'cancel-signup'}))).status,403);
   assert.equal((await consent(req(owner,{kind:'lock'}))).status,200);
   assert.equal(await status(owner),'locked');
   assert.equal(syntheticConsent.get(owner)?.termsVersion,null);
@@ -87,26 +84,43 @@ test('pending may read but cannot write, negative decision is durable and preser
   assert.equal(localTuBackend.accountErased(owner),false);
 });
 
-test('old source alone is existing. A stale new-account exit cannot delete it or a concurrently created space',async()=>{
+test('legacy source or a space created on another device makes an account existing',async()=>{
   const owner=id(4),source=localMigrationMemory().source.get(owner);
   assert.ok(source);assert.equal(await status(owner),'existing');
-  assert.equal((await consent(req(owner,{kind:'cancel-signup'}))).status,403);
   assert.equal(localMigrationMemory().source.get(owner),source);
   const other=id(4322);
   assert.equal(await status(other),'new');
   await createTuTasksHandler(local,noNetwork)(req(other,start));
-  assert.equal((await consent(req(other,{kind:'cancel-signup'}))).status,403);
   assert.equal(await status(other),'existing');
 });
 
-test('both new exits use approved cancellation. Closed approval leaves authentication intact',async()=>{
-  const owner=id(4330),cancel={kind:'cancel-signup'};
-  assert.equal((await createConsentHandler({...local,CONSENT_GATE:'on'},noNetwork)(req(owner,cancel))).status,403);
-  assert.equal(localTuBackend.accountErased(owner),false);
-  assert.equal((await (await consent(req(owner,cancel))).json()).state,'deleted');
-  assert.equal(localTuBackend.accountErased(owner),true);
-  assert.equal(syntheticConsent.has(owner),false);
+test('declining leaves an empty login new on re-entry, without a lock, decision or space',async()=>{
+  const owner=id(4330);
+  assert.equal(await status(owner),'new');
+  assert.equal((await consent(req(owner,{kind:'lock'}))).status,403);
   assert.equal((await tasks(req(owner,start))).status,403);
+  assert.equal((await (await tasks(req(owner,{kind:'open'}))).json()).value.exists,false);
+  assert.equal(await status(owner),'new');
+  assert.equal(localTuBackend.accountErased(owner),false);
+  assert.equal(syntheticConsent.has(owner),false);
+  assert.equal(localMigrationMemory().source.has(owner),false);
+  assert.equal((await consent(req(owner,acceptance()))).status,200);
+  assert.equal((await (await tasks(req(owner,start))).json()).value.exists,true);
+});
+
+test('old cancellation requests fail validation before any upstream call even with account erasure enabled',async()=>{
+  const owner=id(4331),body={kind:'cancel-signup'};
+  let calls=0;
+  const unexpected:typeof fetch=async()=>{calls++;throw Error('unexpected upstream call');};
+  for(const env of [local,remote]){
+    const handler=createConsentHandler({...env,CONSENT_GATE:'on',FLOWME_ALPHA_TU_ACCOUNT_DELETE:'enabled'},unexpected);
+    const response=await handler(req(owner,body,env===local?undefined:'Bearer '+randomUUID()));
+    assert.equal(response.status,400);
+    assert.equal((await response.json()).reason,'invalid');
+  }
+  assert.equal(calls,0);
+  assert.equal(localTuBackend.accountErased(owner),false);
+  assert.equal(syntheticConsent.has(owner),false);
 });
 
 test('email hint is short-lived, owner-bound, consumed and never authoritative on server',async()=>{
@@ -138,28 +152,25 @@ test('synthetic boundary and unavailable consent service fail closed before star
   assert.deepEqual(calls,Array(2).fill(['/auth/v1/user','/rest/v1/rpc/flowme_consent_v1']).flat());
 });
 
-test('cancellation only uses the signed existing account RPC with a fresh empty prepare and matching receipt',async()=>{
+test('status, acceptance and existing-user lock use only the signed consent RPC and reject unknown states',async()=>{
   const owner=id(4345),auth='Bearer '+randomUUID(),key=Buffer.from(remote.FLOWME_ALPHA_M3_SIGNING_KEY,'hex');
-  const counts={tasks:0,folders:0,repeats:0,dayMemos:0,publishedFlows:0,legacyDocuments:0};
-  const boundary={owner,session:randomUUID(),legacyRevision:-1,epoch:0,cursor:0,sourceFence:randomBytes(32).toString('hex'),counts};
-  let prepare:unknown=boundary,deleted=0;
+  const calls:string[]=[];
+  let reply='new';
   const mock:typeof fetch=async(input,init)=>{
     const path=new URL(String(input)).pathname;
     if(path==='/auth/v1/user')return Response.json({id:owner,is_anonymous:false});
-    if(path.endsWith('account_prepare_v1'))return Response.json({ok:true,value:prepare});
-    assert.equal(path,'/rest/v1/rpc/flowme_tu_account_delete_v1');
-    const {input_text,signature}=JSON.parse(String(init?.body)),body=JSON.parse(input_text);
-    assert.equal(signature,rpcSignature(key,owner,'delete',input_text));
-    assert.equal(body.confirmation,'cancel-signup');
-    deleted++;return Response.json({ok:true,value:{state:'deleted',receipt:body.receipt}});
+    assert.equal(path,'/rest/v1/rpc/flowme_consent_v1');
+    const {input_text,proof}=JSON.parse(String(init?.body));
+    assert.equal(proof,createHmac('sha256',key).update(owner+'\nflowme-consent/1\n'+input_text).digest('hex'));
+    calls.push(JSON.parse(input_text).kind);
+    return Response.json(reply);
   };
-  const send=createConsentHandler({...remote,CONSENT_GATE:'on',FLOWME_ALPHA_TU_ACCOUNT_DELETE:'enabled'},mock);
-  for(const diff of [{owner:id(4)},{epoch:1},{cursor:1},{legacyRevision:0},{counts:{...counts,folders:1}}]){
-    prepare={...boundary,...diff};
-    assert.equal((await send(req(owner,{kind:'cancel-signup'},auth))).status,403);
+  const send=createConsentHandler({...remote,CONSENT_GATE:'on'},mock);
+  for(const [body,state] of [[{kind:'status'},'new'],[acceptance(),'accepted'],[{kind:'lock'},'locked']] as const){
+    reply=state;
+    assert.deepEqual(await (await send(req(owner,body,auth))).json(),{ok:true,state});
   }
-  assert.equal(deleted,0);
-  prepare=boundary;
-  assert.equal((await send(req(owner,{kind:'cancel-signup'},auth))).status,200);
-  assert.equal(deleted,1);
+  reply='deleted';
+  assert.equal((await send(req(owner,{kind:'status'},auth))).status,503);
+  assert.deepEqual(calls,['status','accept','lock','status']);
 });

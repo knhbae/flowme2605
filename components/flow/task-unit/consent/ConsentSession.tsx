@@ -19,8 +19,8 @@ function Paper({children}:{children:React.ReactNode}){
 const contact=<b>wikiplans001@gmail.com</b>;
 export function Contact({locked,back}:{locked:boolean;back:()=>void}){
   return <Paper><h1>{locked?'이 계정은 잠가 두었어요':'지금은 가입할 수 없어요'}</h1>
-    <p>FlowMe 베타는 만 14세 이상만 쓸 수 있어요. {locked?'지금까지 쓴 내용은 지우지 않고 잠가 두었어요.':'개인공간은 만들지 않았고, 방금 로그인한 기록도 지우고 로그아웃했어요.'}</p>
-    <div className={css.note}>{locked?<>쓴 내용을 받아 두거나 지우고 싶으면 {contact}로 알려 주세요. 본인이나 보호자 요청을 확인한 뒤 처리해요.</>:<>도움이 필요하면 {contact}로 알려 주세요.</>}</div>
+    <p>FlowMe 베타는 만 14세 이상만 쓸 수 있어요. {locked?'지금까지 쓴 내용은 지우지 않고 잠가 두었어요.':'개인공간을 만들지 않고 로그아웃했어요.'}</p>
+    <div className={css.note}>{locked?<>쓴 내용을 받아 두거나 지우고 싶으면 {contact}로 알려 주세요. 본인이나 보호자 요청을 확인한 뒤 처리해요.</>:<>로그인 기록은 남아 있어요. {contact}로 삭제를 요청하면 확인 후 지워 드려요.</>}</div>
     <button className={css.secondary} onClick={back}>처음 화면으로</button>
   </Paper>;
 }
@@ -53,7 +53,7 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
     setState('loading');say('');
     void (async()=>{
       const result=await send(controller)({kind:'status'});
-      if(!current(controller)||result==='deleted')return;
+      if(!current(controller))return;
       if(result==='accepted'){forgetSignup(localStorage,owner);grant.current(false);return;}
       if(result==='new'&&signupPending(localStorage,owner,Date.now())){
         const {data}=await getAlphaBrowserClient(config).auth.getSession();
@@ -86,12 +86,8 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
     ask(false);setBusy(true);say('');
     try{
       if(action==='accept')await accept(controller,!old);
-      else if(state==='new'){
-        let deleted=false;
-        try{deleted=await send(controller)({kind:'cancel-signup'})==='deleted';}
-        catch{/* Do not claim that erasure succeeded without the server receipt. */}
-        if(current(controller))await exit(!deleted?'unconfirmed':action==='under'?'under':'cancelled');
-      }else if(old&&action==='under'){
+      else if(state==='new')await exit(action==='under'?'under':'declined');
+      else if(old&&action==='under'){
         if(await send(controller)({kind:'lock'})!=='locked')throw Error();
         if(current(controller))setState('locked');
       }else await exit('logout');

@@ -7,9 +7,9 @@ export function consentClient(config:AlphaAuthConfig,owner:string,signal:AbortSi
   const send=createTuEndpointTransport<ConsentRequest>('/api/alpha/consent',getAlphaBrowserClient(config).auth,owner,signal,isCurrent);
   return async(body:ConsentRequest)=>{
     const result=await send(body) as {ok?:boolean;state?:unknown};
-    if(result?.ok!==true || !(isConsentState(result.state)||result.state==='deleted')) throw Error('consent-unavailable');
+    if(result?.ok!==true || !isConsentState(result.state)) throw Error('consent-unavailable');
     return result.state;
   };
 }
 export const exitKey='flowme:signup:exit';
-export type Exit='under'|'locked'|'cancelled'|'logout'|'unconfirmed';
+export type Exit='under'|'declined'|'logout';

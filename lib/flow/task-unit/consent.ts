@@ -1,7 +1,7 @@
 export const TERMS_VERSION = '1판';
 export type ConsentState = 'new' | 'existing' | 'accepted' | 'locked';
 export type ConsentRequest =
-  | {kind:'status' | 'lock' | 'cancel-signup'}
+  | {kind:'status' | 'lock'}
   | {kind:'accept';ageOk:true;terms:true;termsVersion:typeof TERMS_VERSION};
 
 export function isConsentState(value:unknown):value is ConsentState {
@@ -12,7 +12,7 @@ export function isConsentRequest(value:unknown):value is ConsentRequest {
   const body=value as Partial<ConsentRequest>;
   const size=Object.keys(value).length;
   if (body.kind==='accept') return size===4 && body.ageOk===true && body.terms===true && body.termsVersion===TERMS_VERSION;
-  return size===1 && (body.kind==='status' || body.kind==='lock' || body.kind==='cancel-signup');
+  return size===1 && (body.kind==='status' || body.kind==='lock');
 }
 export const acceptance = (): ConsentRequest => ({kind:'accept',ageOk:true,terms:true,termsVersion:TERMS_VERSION});
 

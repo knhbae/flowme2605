@@ -11,7 +11,7 @@ import { updateAlphaRecoveryPassword } from '@/lib/flow/integrated-poc/alpha-aut
 import { createAlphaAccountAccess, createAlphaSessionBoundary, type AlphaSessionView, type VerifiedAlphaSession } from '@/lib/flow/integrated-poc/alpha-auth/account-access';
 import styles from './AlphaAuthPanel.module.css';
 import {ConsentFields,PolicyLinks,emptyChecks} from '../task-unit/consent/ConsentFields';
-import {exitKey,type Exit} from '../task-unit/consent/client';
+import {exitKey} from '../task-unit/consent/client';
 import {rememberSignup,forgetSignup} from '@/lib/flow/task-unit/consent';
 const ConsentSession=React.lazy(()=>import('../task-unit/consent/ConsentSession'));
 const Contact=React.lazy(()=>import('../task-unit/consent/ConsentSession').then(m=>({default:m.Contact})));
@@ -57,7 +57,7 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   const gate=config?.consentGate===true;
   const [checks,change]=useState(emptyChecks);
   const [cleared,clear]=useState<string|null>(null);
-  const [exit,setExit]=useState<Exit|null>(null);
+  const [showUnderage,setShowUnderage]=useState(false);
   const signingUp=useRef(false);
   const composing=useRef(false);
   const [privacyOpen, setPrivacyOpen] = useState(false), privacyAddress = readPrivacyContact(privacyContact);
@@ -74,16 +74,15 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   useEffect(() => { setHydrated(true); }, []);
   useEffect(()=>{
     if(!gate||callback)return;
-    let reason:Exit|null=null;
+    let reason:string|null;
     try{
       const store=tabStorage();
-      reason=store?.getItem(exitKey) as Exit|null;
+      reason=store?.getItem(exitKey)??null;
       store?.removeItem(exitKey);
     }catch{return;}
-    if(reason==='under'||reason==='locked')setExit(reason);
-    if(reason==='cancelled')setMessage('로그아웃했어요. 동의하지 않아 아무것도 남기지 않았어요.');
+    if(reason==='under')setShowUnderage(true);
+    if(reason==='declined')setMessage('로그아웃했어요. 동의하지 않아 개인공간을 만들지 않았어요.');
     if(reason==='logout')setMessage('로그아웃했어요. 쓴 내용은 그대로 남아 있어요.');
-    if(reason==='unconfirmed')setMessage('로그아웃했어요. 로그인 기록 삭제는 확인하지 못했어요. wikiplans001@gmail.com로 알려 주세요.');
   },[gate,callback]);
   const [workspaceSession, setWorkspaceSession] = useState<VerifiedAlphaSession | null>(null);
   const openedWriting = useRef(false);
@@ -377,8 +376,8 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
       void boundary.current?.load(true);
     }
   },[gate,loginOnly,cleared,view.ownerId,view.status]);
-  if(gate&&exit&&!workspaceSession)return <React.Suspense fallback={null}>
-    <Contact locked={exit==='locked'} back={()=>setExit(null)}/>
+  if(gate&&showUnderage&&!workspaceSession)return <React.Suspense fallback={null}>
+    <Contact locked={false} back={()=>setShowUnderage(false)}/>
   </React.Suspense>;
   if(gate&&config&&writingSession&&cleared!==writingSession.userId){
     const id=writingSession.userId;
