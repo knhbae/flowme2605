@@ -81,6 +81,6 @@ test('DateSheet: 미리보기에서만 해·달 버튼과 다음 주·다음 달
   const src = fs.readFileSync(path.join(__dirname, '../line/DateSheet.tsx'), 'utf8');
   assert.ok(src.includes("const YearMonthGrid = v4Part('YearMonthGrid');") && src.includes("const DateQuickChips = v4Part('DateQuickChips');"));
   assert.ok(!src.includes("from '../today/DatePick'"), 'DateSheet is on the first load: no static import of DatePick');
-  assert.ok(src.includes("{preview && <DateQuickChips today={today} keys={['next-week','next-month']}"));
+  assert.ok(src.includes("{preview && !dayOnly && <DateQuickChips today={today} keys={['next-week','next-month']}"));
   assert.ok(src.includes('{preview && ym ? <YearMonthGrid'));
 });

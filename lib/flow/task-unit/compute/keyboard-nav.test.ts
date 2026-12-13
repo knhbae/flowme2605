@@ -142,6 +142,8 @@ test('A1. stop order over a sample list covers tasks, today spacer, single empty
 
 test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no new line inserted on arrival)', () => {
   const tasks = [
+    // The populated week opens automatically. The month still has a folded keyboard stop.
+    mkTask('m1', '이달 일', { do_unit: 'month', do_date: '2026-11-01' }),
     mkTask('t1', '오늘 할 일', { do_date: TODAY }),
     mkTask('w1', '이번 주 일', { do_unit: 'week', do_date: '2026-11-23' }),
     mkTask('w2', '다음 주 일', { do_unit: 'week', do_date: '2026-11-30' }),
@@ -200,6 +202,11 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
   assert.ok(!wideHtml.includes('data-v4-nav-stop="empty-day"'));
   assert.ok(wideHtml.includes('data-v4-nav-stop="folded-period"') && wideHtml.includes('Enter로 펼치기'));
   assert.ok(!wideHtml.includes('data-v4-nav-stop="bucket-empty"'), 'an empty month row is not shown (12/5)');
+
+  for (const html of [phoneHtml, wideHtml]) {
+    assert.ok(html.includes('data-v4-nav-id="long-periods"'));
+    assert.ok(html.includes('data-tu-title="이번 주 일"') && html.includes('입력해 이번 주 안에 쓰기'));
+  }
 
   // CSS rules enforce fixed heights (height + min-height + max-height) for all nav stop row classes
   const cssPath = path.join(__dirname, '../../../../components/flow/task-unit/today/TuTodayV4.module.css');

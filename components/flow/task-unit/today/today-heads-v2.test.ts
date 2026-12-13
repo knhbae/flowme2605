@@ -542,7 +542,9 @@ test('오늘 목록은 날짜 다음에 다음 주와 이달 남은 날을 접�
     const positions = ['data-test-og', '주간 회의', 'data-v4-today-spacer', '이번 주 안에', '다가오는 일',
       '가족 점심', '다음 주 안에', '12월 안에', '이달 남은 날'].map(t => html.indexOf(t));
     assert.ok(positions.every((at, i) => at >= 0 && (!i || at > positions[i-1])), positions.join(','));
-    assert.doesNotMatch(html, /다음 주 일|전시장 정리|이번 주 일/);
+    assert.match(html, /이번 주 일/);
+    assert.doesNotMatch(html, /다음 주 일|전시장 정리/);
+    assert.doesNotMatch(renderDays(tasks, phone, {initialFoldOpen:false}).html, /이번 주 일/);
     assert.match(buttonWith(html, 'data-v4-bucket-toggle="2026-12-01"'), /이달 남은 날[^]*<span>1<\/span>/);
     const opened = renderDays(tasks, phone, {initialOpenBuckets:['2026-12-01']}).html;
     assert.equal(opened.split('전시장 정리').length, 2);

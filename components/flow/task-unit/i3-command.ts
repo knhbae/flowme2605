@@ -58,8 +58,8 @@ function resultText(store: TuStore, request: Request, receipt: DateReceipt, undo
   const name = (id: string) => request.rows.find(t => t.id === id)?.title || store.getTask(id)?.title || '시간표';
   const names = (ids: string[]) => [...new Set(ids)].map(id => '“' + name(id) + '”').join(', ');
   const parts: string[] = [];
-  if (receipt.conflicts.length) parts.push(names(receipt.conflicts) + '은 다른 기기의 변경을 유지했어요.');
-  if (receipt.rejected.length) parts.push(names(receipt.rejected) + (undo ? '을 되돌리지 못했어요.' : '을 저장하지 못해 원래대로 돌렸어요.'));
+  if (receipt.conflicts.length) parts.push('다른 기기의 변경을 유지했어요 · ' + names(receipt.conflicts));
+  if (receipt.rejected.length) parts.push((undo ? '되돌리지 못했어요 · ' : '저장하지 못해 원래대로 돌렸어요 · ') + names(receipt.rejected));
   if (parts.length) {
     if (receipt.changed.length) parts.unshift(undo ? '일부만 되돌렸어요.' : '일부만 저장했어요.');
     return {text: parts.join(' '), error: true};

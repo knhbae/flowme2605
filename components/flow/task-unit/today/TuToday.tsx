@@ -692,7 +692,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
   // 12/7: a folder row's '하위 할 일 추가' opens 자세히 at its 하위 할 일 write line.
   const subAsk=actions.subAsk && actions.subAsk.id===actions.detail?actions.subAsk.n:0;
-  const fabHidden=recordOpen || !!activeDetail || saveOpen || actions.modal || settings || !!sheet || topMenu || !!folderMove || !!conflict || panel==='overdue';
+  const fabHidden=!!actions.weekFolderId || recordOpen || !!activeDetail || saveOpen || actions.modal || settings || !!sheet || topMenu || !!folderMove || !!conflict || panel==='overdue';
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
   const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail);
   // 뒤로 (next14d 0): after the open sheets (BackGuard), the newest thing first — 고르기, 자세히, a page inside 오늘 (밀린 일·

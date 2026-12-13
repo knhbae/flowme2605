@@ -10,6 +10,7 @@ import { BaseDayTag } from '../line/BaseDayTag';
 import { flushSync } from 'react-dom';
 import { checkCommand, transferTasks, type Destination } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
 import { aheadWords, finishedHead, finishWords, FINISH_SEEN_KEY, folderFinish, folderOneTime, nextTask } from '../../../../lib/flow/task-unit/compute/folder-finish';
 import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps } from '../../../../lib/flow/task-unit/compute/base-day-move';
 import { baseDayPutOps, baseHead, folderBaseDays, MAX_BASE_DAYS } from '../../../../lib/flow/task-unit/compute/base-snap';
@@ -1852,7 +1853,7 @@ export function FolderV2Detail({
         )}
         {!head && (
           <p className={s.fheadNext} data-folder-next-task={next ? next.id : ''}>
-            {next ? <>다음 할 일 · <b>{next.title}</b>{next.do_date ? ` · ${formatV14Day(next.do_date)}` : ''}</> : '다음 할 일이 없어요'}
+            {next ? <>다음 할 일 · <b>{next.title}</b>{next.do_date ? ` · ${I3_WEEK_PICK && next.do_unit === 'week' ? todayPeriodLabel('week', next.do_date, today) : formatV14Day(next.do_date)}` : ''}</> : '다음 할 일이 없어요'}
           </p>
         )}
         {typeof folder.ext.memo === 'string' && folder.ext.memo && (
