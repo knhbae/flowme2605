@@ -98,8 +98,10 @@ test('§4 다시 하기 되돌리기: 새 폴더를 되돌리면 원래 폴더(�
   assert.match(read('folders/FolderAgain.tsx'), /afterUndo=\{afterUndo\} \/>/);
   assert.match(read('flows/FlowSendNewFolder.tsx'), /undo: \{ firstOpId: result\.firstOpId \},\s*\.\.\.\(afterUndo \? \{ afterUndo \} : \{\}\)/);
   const bar = read('today/D4Snackbar.tsx');
+  const success = bar.indexOf('store.undo(target).then(async () => {');
   const ok = bar.indexOf('s.afterUndo?.();'), fail = bar.indexOf("() => present({ text: '되돌리지 못했어요' }));", ok);
-  assert.ok(ok > 0 && fail > ok && bar.slice(ok, fail).includes('present({ text: \'되돌렸어요\''), 'called in the success branch only');
+  assert.ok(success >= 0 && ok > success && fail > ok && bar.lastIndexOf('s.afterUndo?.();') === ok, 'called in the success branch only');
+  assert.match(bar.slice(ok, fail), /present\(\{ text: s\.undoText \?\? '되돌렸어요',/);
 });
 
 test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바꾸면 맞추지 않음, 풀림 알림은 규칙과 같이 늦게', () => {
@@ -107,7 +109,7 @@ test('Codex a5fab5b5 FIX 1·2·5: 기준 날 날짜는 언제 창, 시각만 바
   const detail = read('components/flow/task-unit/folders/FolderV2Detail.tsx');
   assert.match(detail, /function openMilestoneDatePicker\(ms: V14MilestoneSummary<TuTask>\) \{\r?\n    if \(store\.readOnly\) return;\r?\n    if \(taskActions\) \{ taskActions\.openWhen\(ms\.milestone\.id\); return; \}/);
   const when = read('components/flow/task-unit/line/WhenSheet.tsx');
-  assert.match(when, /kind=\{baseDay \? '기준 날' :/);
+  assert.match(when, /kind=\{\s*baseDay\s*\?\s*'기준 날'\s*:/);
   assert.match(when, /due=\{ev \|\| baseDay \|\|/);
   const actions = read('components/flow/task-unit/actions/TaskActions.tsx');
   // next20 (G-02): the snap and its gate load with actions/follow-deliver, only while 따라가기 is on.

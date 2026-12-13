@@ -240,7 +240,7 @@ test('3차 source: [언제] for an 일정 has no 마감; folder circle, 더보�
   const when = src('../../../../components/flow/task-unit/line/WhenSheet.tsx');
   // 기준 날 합치기 (Codex 14143f4d P2-3): a moved 기준 날 has no 마감 either.
   assert.match(when, /due=\{ev \|\| (?:baseDay \|\| )?!dueAllowed\(task\) \? undefined : \{/);
-  assert.match(when, /kind=\{(?:baseDay \? '기준 날' : )?ev \? \(sub \? '하위 일정' : '일정'\)/);
+  assert.match(when, /kind=\{\s*baseDay\s*\?\s*'기준 날'\s*:\s*ev\s*\?\s*sub\s*\?\s*'하위 일정'\s*:\s*'일정'\s*:/);
   const folder = src('../../../../components/flow/task-unit/folders/FolderV2Detail.tsx');
   assert.match(folder, /data-no-check=\{rowShow\(task\)\.check \? undefined : ''\}/);
   assert.match(folder, /all\.push\(c\.id\); if \(c\.status !== 'done'\) walk\(c\.id\);/);
