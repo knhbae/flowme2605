@@ -8,7 +8,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { timetableDay } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
-  CARD_CANCEL_NOTICE, cardDurationMinutes, cardPlaceNotice, findOverlaps, isOverTimetable,
+  CARD_CANCEL_NOTICE, cardDurationMinutes, cardPlaceNotice, findOverlaps,
   overlapHintText, resolveCardDrop, snapCardStartMinutes, togglePlacingKey,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable-drag';
 import { parseTimeMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -126,7 +126,9 @@ test('drop & tap placement save through existing ttSetTime path, support 15-min 
     // 1. Cancel path: drop back on card row -> no save, task stays untimed.
     const bookEntry = model().unplaced.find(u => u.key === bookId)!;
     assert.ok(bookEntry);
-    const cancelDrop = resolveCardDrop({ commit: true, overTimetable: isOverTimetable(120, { top: 200, bottom: 700 }), minute: null });
+    const cancelDrop = resolveCardDrop(120, {
+      body: { top: 200, bottom: 700 }, gridTop: 200, startHour: 6, durationMin: 30, unknownRepeat: false,
+    });
     assert.deepEqual(cancelDrop, { action: 'cancel', notice: CARD_CANCEL_NOTICE });
     assert.equal(store.getTask(bookId)?.do_time, null);
 

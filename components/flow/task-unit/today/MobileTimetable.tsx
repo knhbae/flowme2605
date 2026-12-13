@@ -18,7 +18,7 @@ import {
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
   canStartCardPress, cardDurationLabel, cardDurationMinutes, cardEdgeScrollStep, cardPlaceNotice, cardPressMove, cardTimeRange,
-  findOverlaps, isOverTimetable, latestCardStart, overlapHintText, resolveCardDrop, snapCardStartMinutes, togglePlacingKey, TT_CARD_HOLD_MS,
+  cardSwipeFallback, findOverlaps, latestCardStart, overlapHintText, resolveCardDrop, snapCardStartMinutes, togglePlacingKey, TT_CARD_HOLD_MS,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable-drag';
 import {
   BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay,
@@ -111,7 +111,7 @@ type Swipe = { id: number; x: number; y: number; axis: 'x' | 'y' | null; cx: num
 type CardDrag = {
   key: string; entry: TtUnplaced; pid: number; x0: number; y0: number; x: number; y: number;
   lifted: boolean; armed: boolean; durationMin: number; unknownRepeat: boolean;
-  over: boolean; minute: number | null; el: HTMLElement; timer: ReturnType<typeof setTimeout>;
+  scrolling: boolean; initialLeft: number; el: HTMLElement; timer: ReturnType<typeof setTimeout>;
 };
 type CardDragView = {
   key: string; title: string; durationMin: number; x: number; y: number;
@@ -321,21 +321,21 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         : dragStartMinutes(p.lastY, grid.getBoundingClientRect().top, p.grab, p.info, live.current.startHour);
       if (at !== p.at) { p.at = at; setLift({ key: p.key, at, origin: p.origin, item: p.item, turns: !!p.dayMove }); }
     };
+    const cardTarget = (cd: CardDrag, y: number) => {
+      const body = bodyRef.current, grid = gridRef.current;
+      if (!body || !grid) return null;
+      return resolveCardDrop(y, {
+        body: body.getBoundingClientRect(), gridTop: grid.getBoundingClientRect().top, startHour: live.current.startHour,
+        durationMin: cd.durationMin, unknownRepeat: cd.unknownRepeat,
+      });
+    };
     const updateCardDrag = () => {
-      const cd = cardDragRef.current, body = bodyRef.current, grid = gridRef.current;
-      if (!cd?.lifted || !body || !grid) return;
-      const box = body.getBoundingClientRect();
-      const over = isOverTimetable(cd.y, box);
-      cd.over = over;
-      if (!over) {
-        cd.minute = null;
-        setCardDrag({ key: cd.key, title: cd.entry.title, durationMin: cd.durationMin, x: cd.x, y: cd.y, over: false, minute: null, overlapText: null });
-        return;
-      }
-      const minute = snapCardStartMinutes(cd.y, grid.getBoundingClientRect().top, live.current.startHour, cd.durationMin, { unknownRepeat: cd.unknownRepeat });
-      cd.minute = minute;
-      const overlapText = overlapHintText(findOverlaps(live.current.timed, minute, cd.durationMin, cd.key));
-      setCardDrag({ key: cd.key, title: cd.entry.title, durationMin: cd.durationMin, x: cd.x, y: cd.y, over: true, minute, overlapText });
+      const cd = cardDragRef.current;
+      if (!cd?.lifted) return;
+      const target = cardTarget(cd, cd.y);
+      const minute = target?.action === 'place' ? target.minute : null;
+      const overlapText = minute === null ? null : overlapHintText(findOverlaps(live.current.timed, minute, cd.durationMin, cd.key));
+      setCardDrag({ key: cd.key, title: cd.entry.title, durationMin: cd.durationMin, x: cd.x, y: cd.y, over: minute !== null, minute, overlapText });
     };
     const cardLoop = () => {
       const cd = cardDragRef.current, body = bodyRef.current;
@@ -449,7 +449,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       if (cd && e.pointerId === cd.pid) {
         cd.x = e.clientX; cd.y = e.clientY;
         const kind = cardPressMove(cd.lifted, cd.x - cd.x0, cd.y - cd.y0);
-        if (kind === 'scroll') { endCard(); return; }
+        if (kind === 'scroll') { clearTimeout(cd.timer); cd.scrolling = true; return; }
         if (kind === 'drag') updateCardDrag();
         return;
       }
@@ -485,13 +485,21 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const up = (e: PointerEvent) => {
       const cd = cardDragRef.current;
       if (cd && e.pointerId === cd.pid) {
-        if (!cd.lifted) { endCard(); return; }
+        if (!cd.lifted) {
+          const row = cd.el.parentElement;
+          if (cd.scrolling && row) {
+            suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;
+            const dx = cardSwipeFallback(e.clientX - cd.x0, e.clientY - cd.y0, cd.initialLeft, row.scrollLeft);
+            if (dx) row.scrollLeft += dx;
+          }
+          endCard();
+          return;
+        }
         suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;
-        const { entry, over, minute } = cd;
+        const drop = cardTarget(cd, e.clientY);
         endCard();
-        const drop = resolveCardDrop({ commit: true, overTimetable: over, minute });
-        if (drop.action === 'place') live.current.placeCard(entry, drop.minute);
-        else snack({ text: drop.notice });
+        if (drop?.action === 'place') live.current.placeCard(cd.entry, drop.minute);
+        else if (drop) snack({ text: drop.notice });
         return;
       }
       const rz = resizeRef.current;
@@ -642,9 +650,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const cd: CardDrag = {
       key: entry.key, entry, pid: e.pointerId,
       x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
-      lifted: false, armed: false, durationMin, unknownRepeat, over: false, minute: null,
+      lifted: false, armed: false, durationMin, unknownRepeat, scrolling: false, initialLeft: e.currentTarget.parentElement?.scrollLeft ?? 0,
       el: e.currentTarget,
-      timer: setTimeout(() => { if (cardDragRef.current === cd && !cd.lifted) drag.current.liftCard(cd); }, TT_CARD_HOLD_MS),
+      timer: setTimeout(() => { if (cardDragRef.current === cd && !cd.scrolling) drag.current.liftCard(cd); }, TT_CARD_HOLD_MS),
     };
     cardDragRef.current = cd;
   }
@@ -654,7 +662,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     setPlacingKey(old => togglePlacingKey(old, entry.key));
   }
   function placeCard(entry: TtUnplaced, minute: number) {
-    if (store.readOnly) return;
+    if (store.readOnly || !model.unplaced.some(u => u.key === entry.key)) return;
     close();
     setPlacingKey(null);
     const { minutes: durationMin } = cardDurationMinutes(entry);

@@ -7,7 +7,7 @@ import test from 'node:test';
 import {
   CARD_CANCEL_NOTICE, TT_CARD_EDGE_ARM_PX, TT_CARD_HOLD_MS, TT_CARD_SCROLL_SLOP_PX, TT_CARD_SNAP_MIN,
   canStartCardPress, cardDurationLabel, cardDurationMinutes, cardEdgeScrollStep, cardPlaceNotice, cardPressMove,
-  cardPressOutcome, cardTimeRange, findOverlaps, isOverTimetable, latestCardStart, overlapHintText, resolveCardDrop,
+  cardPressOutcome, cardSwipeFallback, cardTimeRange, findOverlaps, isOverTimetable, latestCardStart, overlapHintText, resolveCardDrop,
   snapCardStartMinutes, togglePlacingKey, type TimedSpan,
 } from './mobile-timetable-drag';
 import { TT_HOUR_PX } from './mobile-timetable';
@@ -52,7 +52,7 @@ test('default length: task/repeat own length if present, else 30 minutes', () =>
   assert.deepEqual(cardDurationMinutes({ kind: 'task', task: { own_values: { duration: '45분' } } }), { minutes: 45, unknownRepeat: false });
   assert.deepEqual(cardDurationMinutes({ kind: 'task', task: { own_values: { goal: { target: 40, unit: '분' } } } }), { minutes: 40, unknownRepeat: false });
 
-  assert.deepEqual(cardDurationMinutes({ kind: 'repeat', repeat: { goal: null, memo: null, own_values: null } }), { minutes: 30, unknownRepeat: true });
+  assert.deepEqual(cardDurationMinutes({ kind: 'repeat', repeat: { goal: null, memo: null } }), { minutes: 30, unknownRepeat: true });
   assert.deepEqual(cardDurationMinutes({ kind: 'repeat', repeat: { goal: null, memo: null, own_values: { duration: '1시간' } } }), { minutes: 60, unknownRepeat: false });
   assert.equal(cardDurationLabel(30), '30분');
   assert.equal(cardDurationLabel(60), '1시간');
@@ -109,17 +109,18 @@ test('cancel decision: dropping back on the card row or outside timetable cancel
   const box = { top: 220, bottom: 760 };
   // Back on card row (y < box.top)
   assert.equal(isOverTimetable(180, box), false);
-  assert.deepEqual(resolveCardDrop({ commit: true, overTimetable: false, minute: null }), { action: 'cancel', notice: CARD_CANCEL_NOTICE });
-  assert.deepEqual(resolveCardDrop({ commit: true, overTimetable: false, minute: 855 }), { action: 'cancel', notice: CARD_CANCEL_NOTICE });
+  const target = { body: box, gridTop: -160, startHour: 6, durationMin: 30, unknownRepeat: false };
+  // Last preview was in the grid, but the next event can be pointerup right over the tray.
+  assert.deepEqual(resolveCardDrop(500, target), { action: 'place', minute: 855 });
+  assert.deepEqual(resolveCardDrop(180, target), { action: 'cancel', notice: CARD_CANCEL_NOTICE });
+  assert.deepEqual(resolveCardDrop(520, target), { action: 'place', minute: 870 });
   // Below timetable (y > box.bottom)
   assert.equal(isOverTimetable(780, box), false);
-  // Pointer cancelled mid-drag even over timetable
-  assert.deepEqual(resolveCardDrop({ commit: false, overTimetable: true, minute: 855 }), { action: 'cancel', notice: CARD_CANCEL_NOTICE });
+  assert.deepEqual(resolveCardDrop(780, target), { action: 'cancel', notice: CARD_CANCEL_NOTICE });
   // Inside timetable and committed -> place
   assert.equal(isOverTimetable(220, box), true);
   assert.equal(isOverTimetable(500, box), true);
   assert.equal(isOverTimetable(760, box), true);
-  assert.deepEqual(resolveCardDrop({ commit: true, overTimetable: true, minute: 855 }), { action: 'place', minute: 855 });
 
   // Edge scroll: entering from the card row (unarmed) never scrolls up; after entering > 60px it arms.
   const entering = cardEdgeScrollStep(box.top + 10, box.top, box.bottom, false);
@@ -163,6 +164,14 @@ test('hold-vs-scroll decision: drag starts only after 0.35s hold; horizontal mov
   assert.equal(canStartCardPress({ readOnly: false, sheetOpen: false }), true);
   assert.equal(canStartCardPress({ readOnly: true, sheetOpen: false }), false);
   assert.equal(canStartCardPress({ readOnly: false, sheetOpen: true }), false);
+});
+
+test('horizontal swipes only need a fallback when the tray did not scroll natively', () => {
+  assert.equal(cardSwipeFallback(-160, 1, 0, 0), 160);
+  assert.equal(cardSwipeFallback(100, -6, 150, 150), -100);
+  assert.equal(cardSwipeFallback(-160, 1, 0, 145), 0);
+  assert.equal(cardSwipeFallback(3, 4, 0, 0), 0);
+  assert.equal(cardSwipeFallback(12, 60, 0, 0), 0);
 });
 
 test('tap path toggle: select card, switch card, tap again to cancel', () => {

@@ -43,7 +43,13 @@ export function cardPressOutcome(elapsedMs: number, dx: number, dy: number): Car
 /** Pointer-move classification for a card press: once lifted it drags; before lift >= 8px cancels to scroll. */
 export function cardPressMove(lifted: boolean, dx: number, dy: number): 'drag' | 'scroll' | 'wait' {
   if (lifted) return 'drag';
-  return Math.hypot(dx, dy) >= TT_CARD_SCROLL_SLOP_PX ? 'scroll' : 'wait';
+  return cardPressOutcome(0, dx, dy) === 'scroll' ? 'scroll' : 'wait';
+}
+
+/** A native pan normally sends pointercancel. Only finish an unhandled horizontal swipe on pointerup. */
+export function cardSwipeFallback(dx: number, dy: number, initialLeft: number, currentLeft: number): number {
+  if (initialLeft !== currentLeft || Math.abs(dx) < TT_CARD_SCROLL_SLOP_PX || Math.abs(dx) <= Math.abs(dy)) return 0;
+  return -dx;
 }
 
 /** A card press/tap may start only when writable and no bottom sheet is open. */
@@ -142,12 +148,13 @@ export type CardDropOutcome =
   | { action: 'place'; minute: number }
   | { action: 'cancel'; notice: string };
 
-/** Drop decision on pointerup/pointercancel: saves only when committed inside the timetable; otherwise cancels. */
-export function resolveCardDrop(input: { commit: boolean; overTimetable: boolean; minute: number | null }): CardDropOutcome {
-  if (input.commit && input.overTimetable && input.minute !== null) {
-    return { action: 'place', minute: input.minute };
-  }
-  return { action: 'cancel', notice: CARD_CANCEL_NOTICE };
+/** Resolve the preview and the release independently. A final move before pointerup is not guaranteed. */
+export function resolveCardDrop(y: number, target: {
+  body: { top: number; bottom: number }; gridTop: number; startHour: number; durationMin: number; unknownRepeat: boolean;
+}): CardDropOutcome {
+  if (!isOverTimetable(y, target.body)) return { action: 'cancel', notice: CARD_CANCEL_NOTICE };
+  const minute = snapCardStartMinutes(y, target.gridTop, target.startHour, target.durationMin, { unknownRepeat: target.unknownRepeat });
+  return { action: 'place', minute };
 }
 
 /**
