@@ -131,12 +131,17 @@ function readSectionDefs(folder: TuFolder, run?: FlowImport): V14SectionDef[] {
   return defs;
 }
 
-/** M1 ⑥ & M6: Folder ⋯ Menu with exact v1.4 order. Uses shared SheetHead + SheetSection. */
+/** Folder ⋯ menu. Undo is the same workspace-wide change as on 오늘 and the folder list. */
 export function FolderMenuV14Sheet({
   title,
   readOnly,
   hasBundles,
   viewMode,
+  undoLabel = null,
+  onUndo,
+  onSelect,
+  onOrganize,
+  onExportFolder,
   onRename,
   onToggleViewMode,
   onExportFlow,
@@ -152,6 +157,11 @@ export function FolderMenuV14Sheet({
   readOnly: boolean;
   hasBundles: boolean;
   viewMode: FolderV14ViewMode;
+  undoLabel?: string | null;
+  onUndo?: () => void;
+  onSelect?: () => void;
+  onOrganize?: () => void;
+  onExportFolder?: () => void;
   onRename: () => void;
   onToggleViewMode: () => void;
   onExportFlow?: () => void;
@@ -183,6 +193,13 @@ export function FolderMenuV14Sheet({
       >
         <SheetHead title={title} close={close} />
         <div className={s.sbody}>
+          {onUndo && (
+            <button type="button" className={s.mi} disabled={readOnly || undoLabel === null} data-v4-undo-last="" onClick={act(onUndo)}>
+              <V14Icon name="undo" />
+              <b style={{ overflowWrap: 'anywhere' }}>최근 변경 되돌리기{undoLabel ? ' · ' + undoLabel : ''}</b>
+              {undoLabel === null && <span>변경 없음</span>}
+            </button>
+          )}
           <button type="button" className={s.mi} disabled={readOnly} onClick={act(onRename)}>
             <V14Icon name="edit" />
             <b>이름·색·고정</b>
@@ -211,6 +228,29 @@ export function FolderMenuV14Sheet({
               <b>기준 날 정하기</b>
               <span>{baseDayCount >= MAX_BASE_DAYS ? '기준 날은 폴더마다 ' + MAX_BASE_DAYS + '개까지예요'
                 : '이삿날처럼 중요한 날을 두면, 날짜를 고른 할 일이 그날을 따라가요'}</span>
+            </button>
+          )}
+          {onSelect && (
+            <button type="button" className={s.mi} disabled={readOnly} data-v4-folder-select="" onClick={act(onSelect)}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="4" y="4" width="16" height="16" rx="3" /><path d="m8 12 3 3 5-6" />
+              </svg>
+              <b>고르기</b>
+            </button>
+          )}
+          {onOrganize && (
+            <button type="button" className={s.mi} disabled={readOnly} data-v4-organize="" onClick={act(onOrganize)}>
+              <V14Icon name="folder" />
+              <b>정리하기</b>
+              <span>폴더 순서를 바꾸거나 다른 폴더와 합쳐요.</span>
+            </button>
+          )}
+          {onExportFolder && (
+            <button type="button" className={s.mi} data-v14-menu-export-folder="" onClick={act(onExportFolder)}>
+              <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+              </svg>
+              <b>이 폴더 내보내기</b>
             </button>
           )}
           {onExportFlow && (

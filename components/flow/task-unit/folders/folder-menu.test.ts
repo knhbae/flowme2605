@@ -9,6 +9,7 @@ const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 const { FolderMenuSheet } = req('./FoldersView') as typeof import('./FoldersView');
+const { FolderMenuV14Sheet } = req('./FolderV2Detail') as typeof import('./FolderV2Detail');
 
 type Props = Parameters<typeof FolderMenuSheet>[0];
 function setup(over: Partial<Props> = {}) {
@@ -37,6 +38,38 @@ function button(node: React.ReactNode, label: string): React.ReactElement<{ onCl
   }
   return button(el.props?.children, label);
 }
+
+test('폴더 상세 ⋯는 먼저 닫히고 고르기·정리하기·내보내기·공유를 각각 실행한다', () => {
+  const calls: string[] = [];
+  const log = (name: string) => () => { calls.push(name); };
+  const props = {
+    title: '이사', readOnly: false, hasBundles: false, viewMode: 'date' as const,
+    onRename: log('rename'), onToggleViewMode: log('view'), onDelete: log('delete'), close: log('close'),
+    onSelect: log('select'), onOrganize: log('organize'), onExportFolder: log('export'), onExportFlow: log('share'),
+    undoLabel: '계약서 확인', onUndo: log('undo'),
+  };
+  const menu = FolderMenuV14Sheet(props);
+  for (const [label, action] of [['최근 변경 되돌리기 · 계약서 확인', 'undo'], ['고르기', 'select'],
+    ['정리하기', 'organize'], ['이 폴더 내보내기', 'export'], ['계획 공유하기', 'share']]) {
+    const item = button(menu, label);
+    assert.ok(item && !item.props.disabled, label);
+    item.props.onClick();
+    assert.deepEqual(calls.splice(0), ['close', action]);
+  }
+  const readOnly = FolderMenuV14Sheet({ ...props, readOnly: true });
+  for (const label of ['최근 변경 되돌리기', '고르기', '정리하기']) assert.equal(button(readOnly, label)?.props.disabled, true);
+  assert.ok(!button(readOnly, '이 폴더 내보내기')!.props.disabled);
+});
+
+test('폴더 상세 ⋯ 첫 줄은 변경이 없으면 꺼지고 제목 없는 변경은 되돌릴 수 있다', () => {
+  const noop = () => {};
+  const props = { title: '이사', readOnly: false, hasBundles: false, viewMode: 'date' as const,
+    onRename: noop, onToggleViewMode: noop, onDelete: noop, close: noop, onUndo: noop };
+  const empty = FolderMenuV14Sheet({ ...props, undoLabel: null });
+  assert.equal(button(empty, '최근 변경 되돌리기')?.props.disabled, true);
+  assert.match(textOf(empty), /^최근 변경 되돌리기변경 없음/);
+  assert.equal(button(FolderMenuV14Sheet({ ...props, undoLabel: '' }), '최근 변경 되돌리기')?.props.disabled, false);
+});
 
 test('folder menu (폴더를 연 화면 v1): 고르기 · 정리하기 · 폴더 수정 · Flow로 만들기 · 날짜 골라 쓰기 · 내보내기, then 지우기 in its own red group', () => {
   const html = renderToStaticMarkup(React.createElement(FolderMenuSheet, setup({ select: () => {}, organize: () => {} }).props));

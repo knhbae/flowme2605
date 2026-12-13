@@ -718,7 +718,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
-      <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} title={row.title} onClick={()=>openFolder(row.id)}>
+      <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} title={row.title}
+        onClick={()=>preview && !desktop && tab==='today'?openFromToday(row.id):openFolder(row.id)}>
         <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
@@ -755,9 +756,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='calendar' && calendarLabel && <span className={v4.mon} title={calendarLabel}>· {calendarLabel}</span>}
           {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} inlineSheet={false}/></div>
-            {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
+            {/* 태블릿은 바로 고르고 폰과 PC는 오늘 ⋯에서 고른다. */}
             {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
-            {/* 폴더를 연 화면 v1 (묶음 3 r2): '‹ 폴더 · ⋯' — 되돌리기 is in the 5-second notice; + 할 일 is the round button (PC: here). */}
             {/* 오늘 폴더 머리 v2 (시안 ③): the '폴더 없음' page's 고르기 (phone, tablet) → the 고르기 bar's '폴더' moves them. */}
             {unfiledOpen && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-unfiled-select="" onClick={actions.beginSelect}>고르기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
@@ -775,7 +775,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
           <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}개</small></button>)}
-        <button type="button" aria-label="되돌리기" disabled={store.readOnly} onClick={()=>void store.undo()}>↶</button>
+        <button type="button" aria-label="되돌리기" disabled={store.readOnly || !store.peekUndo?.()} onClick={()=>void store.undo()}>↶</button>
         <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} inlineSheet={false}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
@@ -904,7 +904,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       timeBlocks={timeBlocks} today={today} paused={paused} openTask={actions.openDetail} closeSheet={()=>setRecordOpen(false)}/>}
     {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} pc={desktop} titleOf={undoTitle}
       rows={tab==='today'?[
-        ...(!wide && !store.readOnly?[{key:'select',label:'고르기',onClick:actions.beginSelect}]:[]),
+        ...((!wide || desktop) && !store.readOnly?[{key:'select',label:'고르기',onClick:actions.beginSelect}]:[]),
         // 머리 3단계 v2 r1: a today folder head only folds now, so 'FM 3건 옮기기' (2+ open tasks) is here (phone ⋯, PC 보기).
         ...(store.readOnly?[]:todayFolderMoves(getBlock(projected,'day',today).folders).map(m=>({key:'move/'+m.folder.id,
           label:m.folder.title+' '+m.ids.length+'건 옮기기',onClick:()=>setFolderMove({folder:m.folder,ids:m.ids,day:today,step:'move'})}))),

@@ -53,7 +53,7 @@ type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];d
   newFolder?:number;folderMenu?:number;
   /** 정리 v1: count up when the folder list's [보기] is pressed (정리하기 · 정렬 · 끝난 폴더 보기). */
   folderView?:number;
-  /** 메뉴 2차 (G17): the folder list's ⋯ opens with '최근 변경 되돌리기 · <what>' first (null: nothing to undo). */
+  /** Folder list and detail use today's last change (null: nothing to undo, '': no title). */
   undoTitle?:()=>string|null;
   /** today2 D2: 폴더 탭 '날짜 없는 일' screen state (preview accounts only). */
   noDate?:{focusId:string|null}|null;
@@ -190,7 +190,7 @@ export function DeleteChoice({remove,cancel,count}:{remove:(withTasks:boolean)=>
       {count.stopping>0 && <small> · 기록이 있는 반복 {count.stopping}개는 멈추기만 해요</small>}</button>
     <button type="button" onClick={cancel}>취소</button></SheetSection></div>;
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
   organize?:()=>void;openExamples?:()=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
@@ -294,6 +294,11 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           readOnly={store.readOnly}
           hasBundles={hasV14Bundles}
           viewMode={v14ViewMode}
+          undoLabel={undoTitle?.() ?? null}
+          onUndo={() => void store.undo()}
+          onSelect={taskActions?.beginSelect}
+          onOrganize={organize}
+          onExportFolder={exportFolder ? () => exportFolder(folder.id) : undefined}
           onRename={edit}
           onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
           onExportFlow={flows ? () => setV14SendFlowSignal(n => n + 1) : undefined}
