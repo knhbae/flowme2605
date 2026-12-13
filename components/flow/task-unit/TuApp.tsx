@@ -138,12 +138,13 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const ownsSession = () => currentOwner.current === id;
     const canceled = () => controller.signal.aborted || !ownsSession() || erasedOwners.current.has(id);
     const auth = getAlphaBrowserClient(config).auth;
-    const transport = createTuTransport(auth, id, controller.signal, ownsSession, fetch, config);
+    const forSignal = (signal:AbortSignal) => createTuTransport(auth, id, signal, ownsSession, fetch, config);
+    const transport = forSignal(controller.signal);
     async function start() {
       setScreen({owner:id,kind:'loading'});
       let store:TuActiveStore,preview=false;
       try {
-        const opened = await withDeadline(signal => transport({kind:'open'}, signal), controller.signal, tuOpenTimeoutMs);
+        const opened = await withDeadline(signal => forSignal(signal)({kind:'open'}), controller.signal, tuOpenTimeoutMs);
         if (canceled()) return;
         if (!isTuOpenResult(opened)) throw new Error('invalid-open');
         if (!opened.ok) {
@@ -155,7 +156,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if (!result.value.exists) {
           // 11/23 (flowme_tu_start_v1): a brand-new account, with nothing here and nothing on the old screen, starts in the
           // new structure. An old-screen account, or a start that fails, keeps the move gate below as before.
-          const started = await withDeadline(signal => transport({kind:'start'}, signal), controller.signal, tuOpenTimeoutMs).catch(() => null);
+          const started = await withDeadline(signal => forSignal(signal)({kind:'start'}), controller.signal, tuOpenTimeoutMs).catch(() => null);
           if (canceled()) return;
           if (isTuOpenResult(started) && started.ok && started.value.exists && started.value.state === 'moved') result = started;
         }
