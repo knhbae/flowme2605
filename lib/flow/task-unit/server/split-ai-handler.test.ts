@@ -15,12 +15,12 @@ const post = (lines = sentences) => new Request('http://localhost:3104/api/alpha
 const message = (text: string) => ({ type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] });
 const ok = { ok: true, ranges: [[1, 2], [3, 3]], draft: true };
 const answer = JSON.stringify(ok.ranges);
-const sensitive = [key, '합성 예약', '010-1234-5678', 'qa+trip@example.invalid', '출발 12/20'];
+const sensitive = [key, '합성 예약', '010-1234-5678', 'qa+trip@example.invalid', '출발 12/20', ...SPLIT_AI_PROMPT.split('\n')];
 
 function checkPrivacy(t: TestContext) {
   const logs: string[] = [];
   for (const method of ['info', 'log', 'warn', 'error', 'debug'] as const)
-    t.mock.method(console, method, (...args: unknown[]) => logs.push(JSON.stringify(args)));
+    t.mock.method(console, method, (...args: unknown[]) => logs.push(...args.map(value => typeof value === 'string' ? value : JSON.stringify(value))));
   return async (response: Response, expected: unknown) => {
     const body = await response.text();
     const output = [body, ...response.headers.values(), ...logs].join('\n');
@@ -29,6 +29,26 @@ function checkPrivacy(t: TestContext) {
     assert.equal(response.status, 200);
     assert.deepEqual(JSON.parse(body), expected);
     return logs;
+  };
+}
+
+function checkFailure(t: TestContext) {
+  const check = checkPrivacy(t);
+  let attempts = 0;
+  return async (reply: Response | Error, cause?: string, reason = 'unavailable') => {
+    let calls = 0;
+    const fetcher: typeof fetch = async () => {
+      calls++;
+      if (reply instanceof Error) throw reply;
+      return reply;
+    };
+    const on = createPasteSplitHandler(keyed, { open: true, fetcher, now: () => 0, counter: new SplitCounter() });
+    const logs = await check(await on(post()), { ok: false, reason });
+    assert.equal(calls, 1);
+    assert.equal(logs.length, ++attempts);
+    assert.deepEqual(JSON.parse(logs.at(-1)!), {
+      event: 'paste-split', ok: false, reason, ...(cause ? { cause } : {}), sentences: 3, ms: 0, provider: 'anthropic',
+    });
   };
 }
 
@@ -65,6 +85,7 @@ test('Haiku receives only the prompt and masked numbered sentences; the sixth at
   for (let i = 0; i < 5; i++) await check(await on(post()), ok);
   const logs = await check(await on(post()), { ok: false, reason: 'limited' });
   assert.equal(logs.length, 6);
+  assert.ok(logs.every(line => !('cause' in JSON.parse(line))));
   assert.equal(requests.length, 5);
   const [request] = requests;
   assert.equal(request.url, 'https://api.anthropic.com/v1/messages');
@@ -76,44 +97,68 @@ test('Haiku receives only the prompt and masked numbered sentences; the sixth at
   assert.equal(request.headers.get('anthropic-version'), '2023-06-01');
   assert.equal(request.headers.get('content-type'), 'application/json');
   assert.deepEqual(await request.json(), {
-    model: 'claude-haiku-5-5', max_tokens: 200, system: SPLIT_AI_PROMPT,
+    model: 'claude-haiku-5-5', thinking: { type: 'disabled' }, max_tokens: 200, system: SPLIT_AI_PROMPT,
     messages: [{ role: 'user', content: '1| 합성 예약 [전화번호]\n2| 접수 [이메일]\n3| 출발 12/20' }],
   });
 });
 
-test('Haiku rejects malformed JSON, partial messages, extra blocks and invalid ranges without retrying', async t => {
+test('Haiku budgets for 50 three-digit ranges at the 2,000-character limit and accepts JSON whitespace', async t => {
   const check = checkPrivacy(t);
-  const good = message(answer);
-  const bad = [
-    new Response('{'), Response.json(null), Response.json({ ...good, stop_reason: 'max_tokens' }),
-    Response.json({ ...good, content: [...good.content, ...good.content] }),
-    Response.json({ ...good, content: [{ type: 'tool_use', text: answer }] }),
-    Response.json({ ...good, content: [{ type: 'text', text: ok.ranges }] }),
-  ];
-  for (const response of bad) {
-    const on = createPasteSplitHandler(keyed, { open: true, fetcher: async () => response, counter: new SplitCounter() });
-    await check(await on(post()), { ok: false, reason: 'unavailable' });
-  }
-  for (const raw of ['[[1,2],]', '[[1,2],[2,3]]', '[[1,4]]', '\u00a0[[1,2]]', answer + key, '설명 ' + answer]) {
-    const on = createPasteSplitHandler(keyed, { open: true, fetcher: async () => Response.json(message(raw)), counter: new SplitCounter() });
-    await check(await on(post()), { ok: false, reason: 'unsplit' });
-  }
+  const lines = Array<string>(200).fill('가'.repeat(10));
+  const ranges = Array.from({ length: 50 }, (_, i) => [151 + i, 151 + i]);
+  const raw = JSON.stringify(ranges).replaceAll(',', ', ');
+  assert.equal(raw.length, 600);
+  let budget = 0;
+  const fetcher: typeof fetch = async (url, init) => {
+    budget = (await new Request(url, init).json()).max_tokens;
+    return Response.json(message(' \t\r\n' + raw + '\n'));
+  };
+  const on = createPasteSplitHandler(keyed, { open: true, fetcher, counter: new SplitCounter() });
+  await check(await on(post(lines)), { ok: true, ranges, draft: true });
+  assert.equal(budget, 640);
 });
 
-test('Haiku 429, 500 and network errors expose no upstream details and never retry or substitute the fake', async t => {
-  const check = checkPrivacy(t);
+test('Haiku logs only a known stop reason, rejecting even a valid-looking partial answer', async t => {
+  const fail = checkFailure(t);
+  for (const stop of ['max_tokens', 'stop_sequence', 'tool_use', 'pause_turn', 'refusal', 'model_context_window_exceeded'])
+    await fail(Response.json({ ...message(answer), stop_reason: stop }), 'stop-' + stop);
+  for (const stop of [key, sensitive.join(' '), 'private_text', 'max_tokens\n' + answer])
+    await fail(Response.json({ ...message(answer), stop_reason: stop }), 'stop-unknown');
+});
+
+test('Haiku logs block count or shape without accepting other blocks or malformed messages', async t => {
+  const fail = checkFailure(t);
+  const good = message(answer);
+  await fail(Response.json({ ...good, content: [] }), 'shape-blocks-0');
+  await fail(Response.json({ ...good, content: [...good.content, ...good.content] }), 'shape-blocks-2');
+  await fail(Response.json({ ...good, content: [{ type: 'thinking', thinking: key }, ...good.content] }), 'shape-blocks-2');
+  for (const body of [
+    null, { ...good, type: 'error' }, { ...good, role: 'user' }, { ...good, stop_reason: [key] },
+    { ...good, content: null }, { ...good, content: [{ type: 'tool_use', text: answer }] },
+    { ...good, content: [{ type: 'text', text: ok.ranges }] },
+  ]) await fail(Response.json(body), 'shape-type');
+});
+
+test('Haiku parse failures keep unavailable for invalid envelopes and unsplit for rejected ranges', async t => {
+  const fail = checkFailure(t);
+  await fail(new Response('{' + key), 'parse');
+  for (const raw of ['[[1,2],]', '[[1,2],[2,3]]', '[[1,4]]', '\u00a0[[1,2]]', answer + key, '설명 ' + answer])
+    await fail(Response.json(message(raw)), 'parse', 'unsplit');
+});
+
+test('Haiku logs HTTP status and only recognized error types, never messages, arbitrary values or network details', async t => {
+  const fail = checkFailure(t);
   const detail = sensitive.join(' ');
-  for (const status of [429, 500, 0]) {
-    let calls = 0;
-    const fetcher: typeof fetch = async () => {
-      calls++;
-      if (!status) throw new Error(detail);
-      return Response.json({ ...message(answer), error: detail }, { status });
-    };
-    const on = createPasteSplitHandler(keyed, { open: true, fetcher, counter: new SplitCounter() });
-    await check(await on(post()), { ok: false, reason: 'unavailable' });
-    assert.equal(calls, 1);
-  }
+  for (const [status, type] of [
+    [400, 'invalid_request_error'], [401, 'authentication_error'], [402, 'billing_error'], [403, 'permission_error'],
+    [404, 'not_found_error'], [409, 'conflict_error'], [413, 'request_too_large'], [429, 'rate_limit_error'],
+    [500, 'api_error'], [504, 'timeout_error'], [529, 'overloaded_error'],
+  ] as const)
+    await fail(Response.json({ error: { type, message: detail }, request_id: key }, { status }), `http-${status}-${type}`);
+  for (const type of [undefined, null, ['api_error'], { type: key }, key, detail, 'private_text_error', 'api_error\n' + answer])
+    await fail(Response.json({ error: { type, message: detail } }, { status: 500 }), 'http-500');
+  await fail(new Response(detail, { status: 502 }), 'http-502');
+  await fail(new Error(detail, { cause: detail }));
 });
 
 test('the 10 s deadline reaches the Haiku fetch; abort details stay private', async t => {

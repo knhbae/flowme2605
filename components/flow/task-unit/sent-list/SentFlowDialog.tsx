@@ -3,6 +3,8 @@ import type { SentFlowItem } from '../../../../lib/flow/task-unit/compute/sent-l
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { planTextOf } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import type { FlowDraft, FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
+import { linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LinkUpdateButton } from '../flows/LinkUpdateConfirm';
 import { Sheet } from '../authoring/Sheets';
 import author from '../authoring/authoring.module.css';
 import { FlowContext, type FlowAccess, type FlowLinks } from '../flows/FlowContext';
@@ -122,8 +124,10 @@ export function SentFlowDialog({ item, mode, source, flows, today, toast, openSo
       <div className={s.actions}>
         {editing ? <button type="button" className={s.primary} disabled={busy || stale || !flows.saveDraft ||
           !draft.title.trim() || draft.steps.some(l => !l.title.trim())} onClick={() => void persist(draft)}>초안 저장</button> :
-          <button type="button" className={s.primary} disabled={busy || !!block || stale} onClick={() => void sendSaved(draft)}>
-            {item.archived ? '새 주소로 다시 보내기' : '고친 내용 보내기'}</button>}
+          item.archived ? <button type="button" className={s.primary} disabled={busy || stale} onClick={() => void sendSaved(draft)}>
+            새 주소로 다시 보내기</button> :
+          <LinkUpdateButton key={was.versionId} className={s.primary} disabled={busy || !!block || stale || !links.update}
+            pending={linkPending(was, draft)} send={() => void sendSaved(draft)}>고친 내용 보내기</LinkUpdateButton>}
       </div>
     </div>
   </Sheet>;

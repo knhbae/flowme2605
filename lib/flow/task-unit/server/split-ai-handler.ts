@@ -2,7 +2,7 @@ import {cutRpc, firstCut} from './first-cut';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {
-  PASTE_SPLIT_AI,SPLIT_AI_DAY_CAP,SPLIT_AI_MAX_CHARS,SPLIT_AI_MAX_SENTENCES,SPLIT_AI_PROMPT,SPLIT_AI_TIMEOUT_MS,numberedText,readRanges,
+  PASTE_SPLIT_AI,SPLIT_AI_DAY_CAP,SPLIT_AI_MAX_CHARS,SPLIT_AI_MAX_SENTENCES,SPLIT_AI_MAX_STEPS,SPLIT_AI_PROMPT,SPLIT_AI_TIMEOUT_MS,numberedText,readRanges,
 } from '../flow/split-ai';
 import {localFixtureOrigin} from './tasks-handler';
 
@@ -44,32 +44,57 @@ export const fakeSplitProvider:SplitProvider={
   },
 };
 
+// Only known protocol values can enter logs. Even a short, identifier-like string could contain user text.
+const HTTP_ERROR_TYPES=new Set([
+  'invalid_request_error','authentication_error','billing_error','permission_error','not_found_error','conflict_error',
+  'request_too_large','rate_limit_error','api_error','timeout_error','overloaded_error',
+]);
+const STOP_REASONS=new Set(['max_tokens','stop_sequence','tool_use','pause_turn','refusal','model_context_window_exceeded']);
+type SplitCause=`http-${number}`|`http-${number}-${string}`|`stop-${string}`|`shape-blocks-${number}`|'shape-type'|'parse';
+class SplitFailure extends Error{
+  constructor(readonly diagnostic:SplitCause){super('unavailable');}
+}
+
 function anthropicSplitProvider(apiKey:string,fetcher:typeof fetch):SplitProvider{
   return {
     name:'anthropic',
-    async split({prompt,numbered},signal){
+    async split({prompt,numbered,count},signal){
+      // Budget for up to 50 ranges like "[151, 151], " plus framing, keeping the old cap for short inputs.
+      const maxTokens=Math.max(200,40+12*Math.min(count,SPLIT_AI_MAX_STEPS));
       const response=await fetcher('https://api.anthropic.com/v1/messages',{
         method:'POST',cache:'no-store',redirect:'error',signal,
         headers:{'x-api-key':apiKey,'anthropic-version':'2023-06-01','content-type':'application/json'},
         body:JSON.stringify({
-          model:'claude-haiku-5-5',max_tokens:200,system:prompt,
+          // Haiku 5.5 defaults to adaptive thinking, which can add blocks and consume the text budget.
+          model:'claude-haiku-5-5',thinking:{type:'disabled'},max_tokens:maxTokens,system:prompt,
           messages:[{role:'user',content:numbered}],
         }),
       });
-      if(!response.ok)throw new Error('unavailable');
+      if(!response.ok){
+        const body=await response.json().catch(()=>null) as {error?:{type?:unknown}}|null;
+        const type=body?.error?.type;
+        throw new SplitFailure(typeof type==='string'&&HTTP_ERROR_TYPES.has(type)
+          ?`http-${response.status}-${type}`:`http-${response.status}`);
+      }
       // A truncated message can still contain valid-looking ranges. Accept one complete text block only.
-      const message=await response.json() as Record<string,unknown>|null;
-      if(message?.type!=='message'||message.role!=='assistant'||message.stop_reason!=='end_turn'||
-        !Array.isArray(message.content)||message.content.length!==1)throw new Error('unavailable');
+      let message:Record<string,unknown>|null;
+      try{message=await response.json();}
+      catch(e){if(e instanceof SyntaxError)throw new SplitFailure('parse');throw e;}
+      if(message?.type!=='message'||message.role!=='assistant'||typeof message.stop_reason!=='string')
+        throw new SplitFailure('shape-type');
+      const stop=message.stop_reason;
+      if(stop!=='end_turn')throw new SplitFailure(STOP_REASONS.has(stop)?`stop-${stop}`:'stop-unknown');
+      if(!Array.isArray(message.content))throw new SplitFailure('shape-type');
+      if(message.content.length!==1)throw new SplitFailure(`shape-blocks-${message.content.length}`);
       const [block]=message.content;
-      if(block?.type!=='text'||typeof block.text!=='string')throw new Error('unavailable');
+      if(block?.type!=='text'||typeof block.text!=='string')throw new SplitFailure('shape-type');
       return block.text;
     },
   };
 }
 
 type Env=Record<string,string|undefined>;
-type Log=(entry:{event:'paste-split';ok:boolean;reason?:string;sentences:number;ms:number;provider:string})=>void;
+type Log=(entry:{event:'paste-split';ok:boolean;reason?:string;cause?:SplitCause;sentences:number;ms:number;provider:string})=>void;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const notFound=()=>new Response(null,{status:404,headers});
 const MAX_BODY=12_000;
@@ -152,12 +177,17 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
     }
     // numberedText masks contacts on the server too, whatever the phone sent.
     const numbered=numberedText(body.sentences);
-    let raw:string|null=null,why='unsplit';
+    let raw:string|null=null,why='unsplit',cause:SplitCause|undefined;
     try{
       raw=await provider.split({prompt:SPLIT_AI_PROMPT,numbered,count},AbortSignal.timeout(SPLIT_AI_TIMEOUT_MS));
-    }catch(e){why=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'timeout':'unavailable';}
+    }catch(e){
+      why=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'timeout':'unavailable';
+      if(e instanceof SplitFailure)cause=e.diagnostic;
+    }
     const ranges=raw===null?null:readRanges(raw,count);
-    log({event:'paste-split',ok:!!ranges,...(ranges?{}:{reason:why}),sentences:count,ms:Math.max(0,now()-started),provider:provider.name});
+    if(raw!==null&&!ranges)cause='parse';
+    log({event:'paste-split',ok:!!ranges,...(ranges?{}:{reason:why}),...(cause?{cause}:{}),
+      sentences:count,ms:Math.max(0,now()-started),provider:provider.name});
     return Response.json(ranges?{ok:true,ranges,draft:true}:{ok:false,reason:why},{headers});
   };
 }

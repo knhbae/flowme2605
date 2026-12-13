@@ -40,7 +40,8 @@ import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
 import { useFirstCut } from '../FirstCut';
-import { LINK_SAME_ADDRESS, LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LinkUpdateButton, LinkUpdateConfirm } from './LinkUpdateConfirm';
 import s from './FlowSend.module.css';
 import {
   CREATOR_FIELDS_NOTE, CREATOR_NAME_MAX, CREATOR_WARN_MAX, NO_CREATOR, PII_WARNING, channelUrl, hasPii, lastCreatorFields,
@@ -323,21 +324,15 @@ type SendLink = {
 
 export { resendDraft };
 
-/** Public entry for the sent list. A cancellation never calls update or clears the comparison. */
-export function confirmLinkUpdate(changed: number, enabled = LINK_SAME_ADDRESS): boolean {
-  return enabled && Number.isSafeInteger(changed) && changed > 0
-    && typeof window !== 'undefined' && window.confirm(LINK_UPDATE_COPY.confirm(changed));
-}
-
 type UpdateLink = NonNullable<FlowLinks['update']>;
 type Published = NonNullable<FlowLink['published']>;
 const sendFailed = '보내지 못했어요. 기존 링크는 그대로예요. 다시 시도해 주세요.';
 
-/** Shared by the sheet, folder, maker page and saved drafts. null means cancelled. */
+/** Only called by the affirmative action of LinkUpdateConfirm. Recheck the payload before sending. */
 export async function sendLinkUpdate(published: Published, draft: FlowDraftV14, update: UpdateLink,
   toast: (message: string) => void = text => snack({ text })) {
   const pending = linkPending(published, draft);
-  if (!pending || pending.stepsChanged || pending.nonTextChanged || !confirmLinkUpdate(pending.changed, !!update)) return null;
+  if (!update || !pending || pending.stepsChanged || pending.nonTextChanged || !Number.isSafeInteger(pending.changed) || pending.changed <= 0) return null;
   try {
     const reply = await update(published.flowId, draft);
     if (!reply.ok) return reply;
@@ -434,8 +429,8 @@ export function LinkChangeActions({ published, draft, path, update, editPath, pa
     {page && placeNumbered(published.steps) && !pending?.old && <p>{LINK_UPDATE_COPY.stepsChangedOld}</p>}
     {canSend && page && <p style={{ marginTop: 8 }}>새로 여는 사람에게만 고친 계획이 보여요. 이미 담은 사람의 일정은 그대로예요.</p>}
     <div className={lp.chips} style={{ marginTop: canSend ? 8 : 0 }}>
-      {canSend && <button type="button" className={lp.primary} style={{ width: page ? '100%' : undefined, flex: page ? undefined : 1 }} disabled={busy}
-        data-flow-link-send="" onClick={() => void send()}>{LINK_UPDATE_COPY.send}</button>}
+      {canSend && <LinkUpdateButton key={published.versionId} className={lp.primary} style={{ width: page ? '100%' : undefined, flex: page ? undefined : 1 }} disabled={busy}
+        data-flow-link-send="" pending={pending} send={send}>{LINK_UPDATE_COPY.send}</LinkUpdateButton>}
       {editPath && <a className={lp.link} style={{ display: 'inline-flex', alignItems: 'center' }}
         data-flow-link-edit="" href={editPath}>계획 고치기</a>}
       <button type="button" className={lp.link} data-flow-link-copy="" onClick={() => void copy()}>링크 복사</button>
@@ -477,15 +472,17 @@ export function SentFolderNotice({ link, update, store, folder, tasks, repeats, 
       } else {
         snack({ text: '고친 내용을 링크로도 보낼까요?',
           subLink: { prefix: LINK_UPDATE_COPY.pending(pending.changed) + ' · ', label: '나중에', run: () => {} },
-          action: { label: '보내기', run: async () => {
-            const now = readDraft();
-            if (store.readOnly || !now || linkPending(draft, now)) {
-              snack({ text: '원본이 달라졌어요. 폴더에서 다시 확인해 주세요.' });
-              return;
-            }
-            const result = await sendLinkUpdate(published, draft, update);
-            if (result && !result.ok) snack({ text: result.message });
-          } } });
+          action: { label: '보내기',
+            ask: (send, close) => <LinkUpdateConfirm changed={pending.changed} send={send} close={close} />,
+            run: async () => {
+              const now = readDraft();
+              if (store.readOnly || !now || linkPending(draft, now)) {
+                snack({ text: '원본이 달라졌어요. 폴더에서 다시 확인해 주세요.' });
+                return;
+              }
+              const result = await sendLinkUpdate(published, draft, update);
+              if (result && !result.ok) snack({ text: result.message });
+            } } });
       }
     });
   }, [folder.id, store]);
@@ -686,9 +683,10 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
           ) : (
             <>
               {link.canSendUpdate && (
-                <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} disabled={link.busy} data-flow-send-link-update="" onClick={link.update}>
+                <LinkUpdateButton key={current.published?.versionId} className={`${s.btn} ${s.btnP} ${s.btnW}`} disabled={link.busy}
+                  data-flow-send-link-update="" pending={link.pending} send={link.update}>
                   {LINK_UPDATE_COPY.send}
-                </button>
+                </LinkUpdateButton>
               )}
               <a
                 className={`${s.btn} ${s.btnS} ${s.btnW}`}

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   CHECK_REJECTED_TEXT,
   extractRejectedChecks,
@@ -237,6 +237,8 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   initialShown?: D4ShownNotice | null; initialBar?: D4BarNotice | null;
 }) {
   const [shown, setShownState] = useState<Shown | null>(initialShown);
+  // A folder's send action can outlive both the folder and the timed notice that offered it.
+  const [question, setQuestion] = useState<ReactNode>(null);
   const shownRef = useRef<Shown | null>(shown);
   const setShown = (next: Shown | null | ((old: Shown | null) => Shown | null)) => {
     if (typeof next === 'function') {
@@ -382,7 +384,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     engaged={() => remember(finishEngaged(stored(), bar.day))} notice={present} />;
   // 이어진 일: the 다음 할 일 sheet (openNextTask from the bar, this notice or 자세히) lives here, in the same lazy chunk.
   const nextHost = <NextTaskHost store={store} />;
-  if (!shown) return <>{finishBar}{nextHost}</>;
+  if (!shown) return <>{finishBar}{nextHost}{question}</>;
   // r2 P1-4: a notice whose words depend on what the server did (반복 지우기) reads them once the change is sent.
   const s = shown.settled && phase === 'sent' ? { ...shown, text: shown.settled() } : shown;
   const undo = () => {
@@ -419,7 +421,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     }, () => present({ text: '되돌리지 못했어요' }));
   };
   // A change the server turned down or that waits keeps no other action; 저장 상태 shows what is kept and lets it go again.
-  const action = trouble ? { label: SAVE_STATUS_LABEL, run: openSaveStatus } : s.action;
+  const action: Snack['action'] = trouble ? { label: SAVE_STATUS_LABEL, run: openSaveStatus } : s.action;
   const canUndo = s.record ? !s.record.undo && !pending && results.includes('applied')
     // 다음 묶음 D④: the record window's notice undoes its whole session as one group.
     : !s.undo && s.undoGroup?.length ? !!store.undoGroup && phase !== 'failed' : !!s.undo && phase !== 'failed';
@@ -441,14 +443,18 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
   const alone = !!offer && s.text === offer.ask;
   const fpAlone = !!s.footprint && !!s.footprintAlone;
   const isErrorSnack = !!s.rejectedMoveId || phase === 'failed' || s.text === CHECK_REJECTED_TEXT || s.text === FINISH_SAVE_FAILED;
-  return <>{finishBar}{nextHost}<div className={d4.snack + (isErrorSnack ? ' ' + d4.snackErr : '')} role="status" aria-live="polite" data-v4-snack="" data-v4-snack-error={isErrorSnack ? 'true' : undefined} data-record-receipts={s.record ? '' : undefined}
+  return <>{finishBar}{nextHost}{question}<div className={d4.snack + (isErrorSnack ? ' ' + d4.snackErr : '')} role="status" aria-live="polite" data-v4-snack="" data-v4-snack-error={isErrorSnack ? 'true' : undefined} data-record-receipts={s.record ? '' : undefined}
     data-v4-send={s.watch ? phase : undefined} data-reward-footprint-toast={fpAlone ? '' : undefined} data-milestone={fpAlone && s.footprint?.milestone ? '' : undefined} key={s.n}>
     <div className={d4.snackBody}>
       <div className={d4.snackMain}>{fpAlone
         ? <span className={rw.fpToastRow}><span className={rw.fpMark + (s.footprint?.milestone ? ' ' + rw.fpMarkMilestone : '')} aria-hidden="true" /><span>{text}</span></span>
         : <span>{text}</span>}
         {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
-        {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}
+        {action && <><span aria-hidden="true"> · </span><button type="button" aria-haspopup={action.ask ? 'dialog' : undefined} onClick={() => {
+          setShown(null);
+          if (action.ask) setQuestion(action.ask(action.run, () => setQuestion(null)));
+          else action.run();
+        }}>{action.label}</button></>}
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}

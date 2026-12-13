@@ -11,6 +11,7 @@ req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 process.env.NEXT_PUBLIC_FLOWME_FIRST_CUT_QA = 'on';
 const { LinkChangeActions, sendLinkUpdate } = req('./FlowSendSheet') as typeof import('./FlowSendSheet');
+const { LinkUpdateConfirm } = req('./LinkUpdateConfirm') as typeof import('./LinkUpdateConfirm');
 const source: FlowDraft = {
   title: '여행 준비', anchor: 'first', summary: '', source: { kind: 'mine', label: '', url: '' }, authorLabel: '',
   steps: [{ id: 'step-9876543', title: '여권 확인', description: '', sourceUrl: '', completion: '', caution: '',
@@ -49,29 +50,74 @@ test('revisit compares without opening a sheet. Only text can be sent and the cu
   assert.doesNotMatch(render(null), /계획 고치기|고친 내용 보내기/);
 });
 
-test('G2 confirms once, sends no cancellation or date change, toasts only for the expected new version', async () => {
-  let accepted = false;
-  const asked: string[] = [], sent: string[] = [], toast: string[] = [];
+test('G2 uses a named modal with a safe keyboard start and rejects invalid change counts', () => {
+  const dialog = (changed: number) => renderToStaticMarkup(React.createElement(LinkUpdateConfirm, {
+    changed, send: assert.fail, close: assert.fail,
+  }));
+  const html = dialog(2);
+  assert.match(html, /role="dialog" aria-modal="true" aria-label="고친 곳 2개를 같은 주소에 반영할까요\?"/);
+  assert.match(html, /data-flow-link-confirm="">보내기<\/button>/);
+  assert.match(html, /data-flow-link-cancel="" data-sheet-start="">취소<\/button>/);
+  for (const n of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) assert.equal(dialog(n), '');
+});
+
+test('G2 waits for a decision, cancel and close never send, double taps send once', async () => {
+  let sends = 0, closes = 0;
+  const pending: ReturnType<typeof sendLinkUpdate>[] = [];
+  const update: NonNullable<FlowLinks['update']> = async () => { ++sends; return success; };
+  // Capture the actual handlers on the server-rendered Sheet and buttons without a browser or React internals.
+  function open() {
+    const actions = new Map<string, () => void>();
+    function visit(node: React.ReactNode) {
+      React.Children.forEach(node, child => {
+        if (!React.isValidElement<Record<string, unknown>>(child)) return;
+        const p = child.props;
+        if (typeof p.onClose === 'function') actions.set('close', p.onClose as () => void);
+        for (const key of ['confirm', 'cancel']) if ('data-flow-link-' + key in p) actions.set(key, p.onClick as () => void);
+        visit(p.children as React.ReactNode);
+      });
+    }
+    function Capture() {
+      const view = LinkUpdateConfirm({ changed: 1, send: () => pending.push(sendLinkUpdate(published, edit, update, () => {})),
+        close: () => { ++closes; } });
+      visit(view);
+      return view;
+    }
+    assert.match(renderToStaticMarkup(React.createElement(Capture)), /고친 곳 1개를 같은 주소에 반영할까요\?/);
+    return (action: string) => actions.get(action)!();
+  }
+  for (const action of ['cancel', 'close']) {
+    const click = open();
+    click(action);
+    click('confirm');
+  }
+  const click = open();
+  assert.equal(sends, 0);
+  assert.equal(closes, 2);
+  click('confirm');
+  click('confirm');
+  assert.equal(sends, 1);
+  assert.equal(closes, 3);
+  assert.equal(pending.length, 1);
+  assert.equal((await pending[0])?.ok, true);
+});
+
+test('G2 rechecks text-only changes and toasts only for the expected new version', async () => {
+  const sent: string[] = [], toast: string[] = [];
   const update: NonNullable<FlowLinks['update']> = async (id, draft) => {
     sent.push(id);
     assert.deepEqual(draft, edit);
     return success;
   };
   const send = (run = update, draft = edit) => sendLinkUpdate(published, draft, run, text => toast.push(text));
-  Object.assign(globalThis, { window: { confirm(text: string) { asked.push(text); return accepted; } } });
-  try {
-    assert.equal(await send(update, changedDay), null);
-    assert.equal(asked.length, 0);
-    assert.equal(await send(), null);
-    assert.deepEqual(asked, ['고친 곳 1개를 같은 주소에 반영할까요?']);
-    assert.equal(sent.length, 0);
-    accepted = true;
-    assert.equal((await send(async () => ({ ok: false, message: 'stale' })))?.ok, false);
-    assert.equal((await send(async () => { throw Error('offline'); }))?.ok, false);
-    assert.equal((await send(async () => ({ ok: true, link: { ...link, published } })))?.ok, false);
-    assert.equal(toast.length, 0);
-    assert.equal((await send())?.ok, true);
-    assert.deepEqual(sent, [published.flowId]);
-    assert.deepEqual(toast, ['같은 주소로 보냈어요']);
-  } finally { Reflect.deleteProperty(globalThis, 'window'); }
+  assert.equal(await send(update, changedDay), null);
+  assert.equal(await send(update, source), null);
+  assert.equal(sent.length, 0);
+  assert.equal((await send(async () => ({ ok: false, message: 'stale' })))?.ok, false);
+  assert.equal((await send(async () => { throw Error('offline'); }))?.ok, false);
+  assert.equal((await send(async () => ({ ok: true, link: { ...link, published } })))?.ok, false);
+  assert.equal(toast.length, 0);
+  assert.equal((await send())?.ok, true);
+  assert.deepEqual(sent, [published.flowId]);
+  assert.deepEqual(toast, ['같은 주소로 보냈어요']);
 });

@@ -24,7 +24,7 @@ export type Snack = {
   /** 보기: the day the change put something on. */
   view?: string;
   /** An inline action button next to the text (e.g. 앞으로 모두에 적용, 반복 자세히). */
-  action?: { label: string; run: () => void };
+  action?: { label: string; run: () => void; ask?: (run: () => void, close: () => void) => ReactNode };
   /** A second-line link (e.g. "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"). */
   subLink?: { prefix?: string; label: string; run: () => void };
   /** Optional display duration in ms (defaults to 5000). */
