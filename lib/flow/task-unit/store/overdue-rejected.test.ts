@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkCommand } from '../actions/commands';
 import { overdueMoveOps, watchOverdueRejection } from '../compute/overdue';
+import { sendPhase, startSendWatch } from '../compute/send-watch';
 import { newFolderId, newOpId, newTaskId, newTimeBlockId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuRequest } from '../model/wire';
@@ -181,6 +182,30 @@ test('the late notice follows a folder replacement receipt and leaves the newer 
     assert.equal(await watching, 'rejected');
     await store.undo({firstOpId: newer[0].opId});
     assert.equal(store.getTask(other)?.do_date, yesterday);
+  } finally { store.close(); }
+});
+
+test('a late refusal on the same row must not turn the next saved move notice into a failure', async () => {
+  const id = newTaskId();
+  let newer: ReturnType<typeof startSendWatch> = null;
+  const {store} = await setup(async (req, fallback) => {
+    if (req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move' && o.to.do_date === today))) {
+      await store.moveTask(id, {...toToday, do_date: '2026-12-08'}, 'M', today);
+      newer = startSendWatch(store, [id], store.peekUndo?.()?.firstOpId);
+      return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '같은 일 두 번 이동'});
+    await store.flush();
+    await store.moveTask(id, toToday, 'M', today);
+    const older = startSendWatch(store, [id], store.peekUndo?.()?.firstOpId);
+    await store.flush();
+    assert(newer);
+    assert.equal(sendPhase(store, older), 'failed');
+    assert.equal(sendPhase(store, newer), 'sent');
+    assert.equal(store.getTask(id)?.do_date, '2026-12-08');
   } finally { store.close(); }
 });
 

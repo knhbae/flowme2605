@@ -22,7 +22,7 @@ export const SEND_UNKNOWN_TEXT = '보냈지만 저장 결과를 확인하지 못
 export const SEND_FAILED_TEXT = '저장하지 못했어요';
 export const SAVE_STATUS_LABEL = '저장 상태';
 
-type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'>;
+type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'> & Partial<Pick<TuStore, 'canUndoCommand'>>;
 
 export function startSendWatch(store: WatchStore, ids: readonly string[] | null | undefined, firstOpId?: string): SendWatch | null {
   if (!ids?.length || !store.sendState) return null;
@@ -32,8 +32,15 @@ export function startSendWatch(store: WatchStore, ids: readonly string[] | null 
 export function sendPhase(store: WatchStore, watch: SendWatch | null): SendPhase {
   if (!watch || !store.sendState) return 'sent';
   const ids = new Set(watch.ids);
-  const failed = store.getHeld().some(h => !h.previousEpoch && h.ops.some(op =>
-    (watch.firstOpId !== undefined && op.opId === watch.firstOpId) || (!watch.heldBefore.has(h.cmdId) && ids.has(op.id))));
+  const failed = store.getHeld().some(h => {
+    if (h.previousEpoch) return false;
+    if (watch.firstOpId && h.ops.some(op => op.opId === watch.firstOpId)) return true;
+    if (watch.heldBefore.has(h.cmdId) || !h.ops.some(op => ids.has(op.id))) return false;
+    // A refused move retires its own undo. A different, still undoable change
+    // on that row keeps its notice even if the refusal arrived after it started.
+    const move = h.reason === 'move-rejected' || h.ops.some(op => op.kind === 'task.move');
+    return !(move && watch.firstOpId && store.canUndoCommand?.({ firstOpId: watch.firstOpId }));
+  });
   return failed ? 'failed' : store.sendState(watch.ids);
 }
 
