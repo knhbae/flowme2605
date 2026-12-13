@@ -181,7 +181,7 @@ export function DirectTimePicker({
                     if (typeErr) setTypeErr('');
                   }}
                   onKeyDown={e => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
                       e.preventDefault();
                       applyTyped();
                     }

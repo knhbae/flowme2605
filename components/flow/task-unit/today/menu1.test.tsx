@@ -35,7 +35,7 @@ function withStorage<T>(run: (data: Map<string, string>) => T): T {
   try { return run(data); } finally { if (before) g.localStorage = before; else delete g.localStorage; }
 }
 
-test('줄 ⋯: the seven rare rows and 예전 글에서 보기 · 이어 하기 are gone; 12 places + 아래에 할 일 추가 stay', () => {
+test('줄 ⋯: 드문 동작은 자세히에 두고 2주 달력과 아래에 할 일 추가를 보여 준다', () => {
   const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: task('t'), folderName: '이사 준비' }));
   const rows = [...html.matchAll(/data-v4-menu-row="([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(rows, ['child', 'folder-pick', 'below', 'delete']);
@@ -43,10 +43,11 @@ test('줄 ⋯: the seven rare rows and 예전 글에서 보기 · 이어 하기 
     assert.ok(!html.includes(word), word);
   const tiles = [...html.matchAll(/data-v4-menu-tile="([^"]+)"/g)].map(m => m[1]);
   const chips = (html.slice(html.indexOf('data-v4-menu-group="date"'), html.indexOf('data-v4-menu-group="change"')).match(/<button/g) ?? []).length;
-  // 자세히 › + 4 tiles + 4 date chips + 하위 할 일 추가 + 폴더 바꾸기 + 지우기 = 12, + 아래에 할 일 추가 (waits for the phone check).
+  // 오늘, 내일, 14일, 달력에서 더 먼 날.
   assert.equal(tiles.length, 4);
-  assert.equal(chips, 4);
-  assert.equal(1 + tiles.length + chips + rows.length, 13);
+  assert.equal(chips, 17);
+  assert.equal((html.match(/data-when-day="/g) ?? []).length, 14);
+  assert.equal(1 + tiles.length + chips + rows.length, 26);
   assert.ok(html.includes('>안 함<'), "the tile says '안 함'");
 });
 

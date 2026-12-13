@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TuTask } from '../model/types';
+import type { TuRepeat } from '../model/stage3';
 import {
   calendarDayAria,
   clashBusyText,
@@ -9,6 +10,7 @@ import {
   DIRECT_HOURS,
   DIRECT_MINUTES,
   findClashes,
+  findTaskTimeClashes,
   frequentTimes,
   isCalendarDayDisabled,
   monthGridDays,
@@ -98,6 +100,24 @@ test('r1 frequentTimes: last 30 days top 4 (chronological) + next free slot, exc
   assert.deepEqual(empty, [{ min: 840, time: '14:00', source: 'free' }]);
 });
 
+test('r1 counts 30 local dates by placement stamp, including future appointments set recently', () => {
+  const placed = (id: string, do_time: string, t: number) => makeTask({
+    id, title: '일', do_time, groups: { when: { t, s: 1, d: 'local' } },
+  });
+  const times = frequentTimes({
+    today: TODAY, tasks: [
+      placed('old', '08:00', new Date(2026, 10, 9, 23, 59).getTime()),
+      placed('first', '09:00', new Date(2026, 10, 10).getTime()),
+      placed('future', '10:00', new Date(2026, 11, 10).getTime()),
+      { ...placed('plan', '15:00', new Date(2026, 11, 9).getTime()), do_date: '2027-01-01' },
+    ], timeBlocks: [
+      { day: TODAY, start_min: 300, at_ms: new Date(2026, 10, 9).getTime(), deleted_at: null },
+      { day: '2027-01-01', start_min: 600, at_ms: new Date(2026, 11, 8).getTime(), deleted_at: null },
+    ],
+  });
+  assert.deepEqual(times.map(slot => slot.time), ['09:00', '10:00', '15:00']);
+});
+
 test('r1 hours/minutes layout and direct numeric time parser', () => {
   assert.deepEqual(DIRECT_HOURS.slice(0, 6), [6, 7, 8, 9, 10, 11]);
   assert.deepEqual(DIRECT_HOURS.slice(-6), [0, 1, 2, 3, 4, 5]);
@@ -140,6 +160,24 @@ test('r1 live overlap calculation, digit josa (자료 16과), multi-clash wordin
   const moved = timedSpansOnDay({ tasks: [prep, { ...data, do_time: '17:00:00' }], day: TODAY, today: TODAY });
   assert.equal(clashRowText(findClashes(moved, 900, 30, 'prep')), '');
   assert.equal(clashBusyText(findClashes(moved, 1020, 30, 'data')), '비어 있어요');
+});
+
+test('r1 row and toast use repeat duration and refresh on pause or a repeat-only update', () => {
+  const tasks = [makeTask({ id: 't', title: '자료 16', do_time: '15:00' })];
+  const repeat: TuRepeat = {
+    id: 'r', title: '회의', start_date: TODAY, time: '14:00', rule: { freq: 'daily' }, ends: { kind: 'none' },
+    memo: null, folder_id: 'f', checklist: [], notify_off: false, own_values: { duration: '1시간 30분' },
+    created_at: '', updated_at: '', deleted_at: null, delete_batch: null, origin: null, groups: {}, ext: {},
+    stopped_on: null, prev_repeat_id: null, seq: 1,
+  };
+  let repeats = [repeat];
+  const store = { getTasks: () => tasks, getRepeats: () => repeats };
+  const clashes = (paused?: Set<string>) => findTaskTimeClashes(store, 't', TODAY, '15:00', null, TODAY, paused);
+  assert.equal(clashRowText(clashes()), '회의와 같은 시간');
+  assert.deepEqual(clashes(new Set(['f'])), []);
+  assert.equal(clashToastText(clashes()), '회의와 같은 시간이에요.');
+  repeats = [{ ...repeat, own_values: { duration: '1시간' } }];
+  assert.deepEqual(clashes(), []);
 });
 
 test('r4 2-week calendar strip, month grid paging, and past-date rule (tappable only for undone tasks)', () => {

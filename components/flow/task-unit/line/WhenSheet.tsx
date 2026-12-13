@@ -78,7 +78,7 @@ export function suggestedTimes(free: readonly number[]): string[] {
 /** Up to 3 quick time chips; if the task already has a time not in the free list, include it in chronological order. */
 export function timeChipList(free: readonly number[], current: string | null): string[] {
   const base = suggestedTimes(free);
-  const list = base.length ? [...base] : [...WHEN_TIMES];
+  const list = [...base];
   if (current && !list.includes(current)) {
     list.splice(0, 1, current);
     list.sort((a, b) => a.localeCompare(b));
@@ -208,7 +208,7 @@ export function WhenSheet({
   /** A timetable slot keeps its day. The choices exclude its current start and respect its length. */
   block?: { times: readonly string[]; adjustments: ReactNode };
   /** 'due': opened from the red ~M/D, so the 마감 line is open and in view. */
-  part?: 'due';
+  part?: WhenTarget['part'];
   /** Test hooks for initial disclosure state. */
   initialOwnOpen?: boolean;
   initialMoreTimeOpen?: boolean;
@@ -216,7 +216,7 @@ export function WhenSheet({
   initialMonthOpen?: boolean;
 }) {
   const [own, setOwn] = useState(initialOwnOpen);
-  const [dueOpen, setDueOpen] = useState(part === 'due' || !!due?.value);
+  const [dueOpen, setDueOpen] = useState(part === 'due' || (part !== 'today' && !!due?.value));
   const dueRef = useRef<HTMLDivElement>(null);
   const dueInputRef = useRef<HTMLInputElement>(null);
   const dueEdit = useRef<DueEdit | null>(null);
@@ -253,7 +253,7 @@ export function WhenSheet({
       () => dueSaveSeq.current === seq,
     ).then(ok => {
       if (!ok && dueSaveSeq.current === seq) dueEdit.current = null;
-      if (ok && closeOnSuccess) setDueOpen(false);
+      if (ok && closeOnSuccess && dueSaveSeq.current === seq) setDueOpen(false);
     });
   };
 
@@ -293,13 +293,9 @@ export function WhenSheet({
               직접
             </button>
           </div>
-          {own && (
+          {own && directTime && (
             <DirectTimePicker
-              frequent={directTime?.frequent ?? []}
-              spans={directTime?.spans ?? []}
-              durationMin={directTime?.durationMin ?? 30}
-              selfTaskId={directTime?.selfTaskId}
-              selfSpanId={directTime?.selfSpanId}
+              {...directTime}
               currentValue={timeLine.value}
               initialMoreOpen={initialMoreTimeOpen}
               initialTypeOpen={initialTypeTimeOpen}
@@ -308,6 +304,19 @@ export function WhenSheet({
                 timeLine.choose(t);
               }}
             />
+          )}
+          {own && !directTime && (
+            <form className={w.own} onSubmit={e => {
+              e.preventDefault();
+              const value = new FormData(e.currentTarget).get('time');
+              if (typeof value === 'string' && /^\d\d:\d\d$/.test(value)) {
+                setOwn(false);
+                timeLine.choose(value);
+              }
+            }}>
+              <input name="time" type="time" aria-label="시간 직접 적기" defaultValue={timeLine.value ?? ''} />
+              <button type="submit" className={w.chip}>확인</button>
+            </form>
           )}
           {timeNote && <p className={w.note} data-when-time-note="">{timeNote}</p>}
         </>
@@ -408,8 +417,7 @@ export function WhenSheet({
             마감<span>{due.value ? slash(due.value) : '없음'}</span>
           </button>
         )}
-        {due && dueOpen && (
-          <div ref={dueRef} className={w.sec} data-when-due="">
+        {due && dueOpen && <div ref={dueRef} className={w.sec} data-when-due="">
             <p className={w.line}>
               {/* WebKit may expose text. Chromium emits change for each digit, even a zero-padded partial year or day. */}
               <input
@@ -465,7 +473,7 @@ export function WhenSheet({
               )}
             </p>
           </div>
-        )}
+        }
 
         {repeat && (
           <details className={w.extra}>
@@ -570,8 +578,8 @@ export function TaskWhenSheet({
   }, [daySpans, targetDay, today, nowMin, durationMin, task]);
 
   const frequent = useMemo(
-    () => frequentTimes({ tasks: liveTasks, timeBlocks, today, nextFreeMin: free.more[0] ?? null }),
-    [liveTasks, timeBlocks, today, free.more],
+    () => frequentTimes({ tasks, timeBlocks, today, nextFreeMin: free.more[0] ?? null }),
+    [tasks, timeBlocks, today, free.more],
   );
 
   if (!task) return null;
@@ -628,6 +636,7 @@ export function TaskWhenSheet({
             if (day) apply({ do_unit: 'day', do_date: day, do_time: null });
             return;
           }
+          if (t === currentClock) { close(); return; }
           apply({ do_unit: 'day', do_date: targetDay, do_time: t });
         },
       };
@@ -694,7 +703,7 @@ export function TaskWhenSheet({
               : '할 일'
       }
       close={close}
-      part={!ev && part === 'due' ? part : undefined}
+      part={!ev ? part : undefined}
       confirmDates={confirmDates}
       dates={[]}
       calendar={{
@@ -739,18 +748,14 @@ export function TaskWhenSheet({
         selfTaskId: task.id,
       }}
       alarm={alarmProp}
-      due={
-        ev || baseDay || !dueAllowed(task)
-          ? undefined
-          : {
-              value: task.due_date ?? null,
-              set: d =>
-                write(
-                  { ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
-                  d ? '마감을 ' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '로 정했어요' : '마감을 뺐어요',
-                ),
-            }
-      }
+      due={ev || baseDay || !dueAllowed(task) ? undefined : {
+        value: task.due_date ?? null,
+        set: d =>
+          write(
+            { ...head(), kind: 'task.set', group: 'due', value: { due_date: d } },
+            d ? '마감을 ' + Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)) + '로 정했어요' : '마감을 뺐어요',
+          ),
+      }}
       more={moreChips}
       initialOwnOpen={initialOwnOpen}
       initialMoreTimeOpen={initialMoreTimeOpen}

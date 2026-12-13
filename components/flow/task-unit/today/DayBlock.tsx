@@ -3,7 +3,7 @@ import { useFlows } from '../flows/FlowContext';
 import { RepeatOccurrenceRow } from '../repeat/RepeatList';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
-import { originalWhen } from '../flows/run-model';
+import { originalWhen, pausedFolders } from '../flows/run-model';
 import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
 // G-02: from subtask-own (first load), so subtask-date.ts and the screens' helpers stay in the lazy parts.
 import { otherDaySubtasksLabel, ownDatedSubtasks, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
@@ -259,7 +259,8 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
     const doneNote=task?.status==='done' ? resolvedDoneNoteLine(store,'task',id,task.done_on) : null;
     // r1-direct-time: live overlap label ('회의 준비와 같은 시간') calculated on render on both rows.
     const clashNote=preview && task && task.status==='open' && task.do_unit==='day' && task.do_date && task.do_time && typeof store.getTasks==='function'
-      ? clashRowText(findTaskTimeClashes(store, id, task.do_date, task.do_time, task.own_values, today))
+      ? clashRowText(findTaskTimeClashes(store, id, task.do_date, task.do_time, task.own_values, today,
+          pausedFolders(store.getFolders?.() ?? [], flows?.imports ?? [])))
       : '';
     if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !otherDayLabel && !subParentLabel && !doneNote && !clashNote) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>

@@ -1,7 +1,7 @@
 // The small part of the PC time grid rules that a list line needs (its time label). TuLine is on the first load, so it
 // imports only this file; the rest of the grid rules (time-grid.ts) load with the preview-only PcTimePanel.
 import { goalKind } from '../model/goal';
-import { readExtra, readGoal } from '../model/task-extra';
+import { readExtra, readGoal, resolveRepeatExtras } from '../model/task-extra';
 import { minutesClock, taskSlots, type TuTimeBlock } from '../model/time-blocks';
 import type { TuTask } from '../model/types';
 
@@ -138,4 +138,38 @@ export function formatTaskListTimeLabel(
   const todaySlots = taskSlots(task, list, today);
   const summary = formatSlotStarts(todaySlots.map(s => s.start));
   return summary ? `오늘 ${summary}` : null;
+}
+
+/**
+ * Resolves a repeat occurrence's duration:
+ * 1. Time goal (`분` or `시간`) takes precedence (`목표 N분`/`목표 N시간`).
+ * 2. Effective `own_values.duration` via `resolveRepeatExtras(repeat, occurrence)` (occurrence override > repeat template).
+ * 3. Legacy `"걸리는 시간:"` memo line fallback when no `own_values.duration` is set.
+ */
+export function readRepeatDuration(
+  goal: { target: number; unit: string } | null | undefined,
+  memo: string | null | undefined,
+  repeat?: { own_values?: unknown } | null,
+  occurrence?: { ext?: { own_values?: unknown } | null } | null,
+): DurationInfo {
+  if (goal && goalKind(goal) === 'time') {
+    const minutes = goal.unit === '시간' ? Math.round(goal.target * 60) : Math.round(goal.target);
+    if (Number.isFinite(minutes) && minutes > 0) {
+      return { kind: 'goal', minutes, label: `목표 ${goal.target}${goal.unit}` };
+    }
+  }
+  const extraDuration = resolveRepeatExtras(repeat, occurrence).duration ?? null;
+  if (extraDuration !== null) {
+    const parsed = parseDurationMinutes(extraDuration);
+    if (parsed !== null) {
+      return { kind: 'duration', minutes: parsed, raw: extraDuration };
+    }
+    return { kind: 'unknown', raw: extraDuration };
+  }
+  const raw = /^걸리는 시간:[ \t]*(\S.*?)[ \t]*$/m.exec(memo ?? '')?.[1] ?? null;
+  const parsed = parseDurationMinutes(raw);
+  if (parsed !== null && raw !== null) {
+    return { kind: 'duration', minutes: parsed, raw };
+  }
+  return { kind: 'unknown', raw };
 }

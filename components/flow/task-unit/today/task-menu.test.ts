@@ -52,7 +52,7 @@ function skeleton(html: string) {
   if (!html.includes('data-v4-menu-kind="repeat"')) assert.ok(!words.includes('이번은 안 함'), '이번은 안 함 is a repeat round\'s word');
 }
 
-test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 기록하기 · 안 함 · 메모, 옮기기 chips, 폴더 바꾸기 · 아래에 할 일 추가', () => {
+test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 기록하기 · 안 함 · 메모, 2주 달력, 폴더 바꾸기 · 아래에 할 일 추가', () => {
   const t = task('t', '업체 견적 받기');
   const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: t, folderName: '이사 준비' }));
   skeleton(html);
@@ -62,7 +62,9 @@ test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 
   assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
   for (const w of ['끝내기', '기록하기', '안 함', '메모']) assert.ok(group(html, 'tiles').includes('>' + w + '<'), w);
   const date = group(html, 'date');
-  assert.ok(date.includes('>옮기기<') && ['오늘', '내일', '다음 주', '날짜 고르기'].every(w => date.includes('>' + w + '<')));
+  assert.match(date, />날짜<.*>오늘<.*>내일<.*2주 달력.*달력에서 더 먼 날/);
+  assert.equal(keys(date, 'data-when-day').length, 14);
+  assert.ok(keys(date, 'data-when-day').includes('2026-12-09'));
   // 메뉴 정리 1차 (MENU-PLAN-v2, 12/10) changed this on purpose: the rare rows went to 자세히's text-button row (menu1.test.tsx).
   assert.deepEqual(keys(group(html, 'lead'), 'data-v4-menu-row'), ['child']);
   assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['folder-pick', 'below']);
@@ -88,7 +90,8 @@ test('하위: 하위 badge, "하위 할 일 · 위 제목", the 언제 day chips
   assert.ok(html.includes('>하위</span>') && html.includes('하위 할 일 · 보고서 초안'));
   assert.ok(!html.includes('날짜는 위를 따라요'));
   const date = group(html, 'date');
-  assert.ok(['>언제<', '>오늘<', '>내일<', '>다음 주<', '>날짜 고르기<'].every(w => date.includes(w)), '언제 · 오늘 · 내일 · 다음 주 · 날짜 고르기');
+  assert.match(date, />언제<.*>오늘<.*>내일<.*2주 달력.*달력에서 더 먼 날/);
+  assert.equal(keys(date, 'data-when-day').length, 14);
   assert.ok(!date.includes('aria-pressed="true"'), 'a following one: no chip pressed');
   assert.ok(!html.includes('data-v4-sub-time-group'), 'without a store there is no 시간 정하기');
   assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
@@ -169,12 +172,13 @@ test('반복 회차: rule badge, 끝내기 · 기록하기 · 이번은 안 함 
   assert.ok(group(menu, 'danger').includes('오늘부터 안 나와요. 지난 기록은 남아요') && group(menu, 'danger').includes('반복을 휴지통으로 보내요'));
 });
 
-test('PC: the same order as a 240px popover beside the row (날짜 고르기 as an icon); the timetable slot still sits under the head', () => {
+test('PC: 240px popover beside the row keeps the same order and exposes both weeks', () => {
   const t = task('t', '업체 견적 받기');
   const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: t, folderName: '이사 준비', anchor: {} as Element }));
   skeleton(html);
   assert.match(html, /data-v4-pop="below"/);
-  assert.match(html, /aria-label="날짜 고르기" title="날짜 고르기"[^>]*><svg/);
+  assert.equal(keys(group(html, 'date'), 'data-when-day').length, 14);
+  assert.match(html, /data-when-day="2026-12-09" aria-label="12월 9일 \(수\)"/);
   const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'LineMenu.tsx'), 'utf8') as string;
   assert.ok(src.includes('placePopover(r,col,window.innerHeight,el.scrollHeight,{maxWidth:240})'));
 });

@@ -527,7 +527,7 @@ test('an open task with neither date nor folder still has a place: 폴더 탭 �
   assert.doesNotMatch(src, /그 밖 \{otherRows\}개/, '설정 no longer shows 그 밖 N개 in the new screens');
   assert.match(src, /panel==='month'\?periodPanel\('month'\):<>\{periodPanel\('year'\)\}\{render\(none\)\}<\/>/, 'the 그 밖 panel still preserves 올해 안에 (year)');
   const menu = readFileSync(new URL('./today/LineMenu.tsx', import.meta.url), 'utf8');
-  assert.ok(menu.includes("label:root?'옮기기':'언제',chips}"), '메뉴 2차: a top-level task keeps 옮기기; a subtask has one 언제 group');
+  assert.ok(menu.includes("root?'날짜':'언제'") && menu.includes('<TwoWeekCalendar'), '일반 날짜와 하위 언제에 같은 달력을 쓴다');
   assert.match(menu, /key:'folder-pick',label:'폴더 바꾸기'/);
 });
 

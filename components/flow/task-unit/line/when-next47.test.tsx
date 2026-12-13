@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { notificationDefaults, notificationPlan } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -264,9 +265,14 @@ test('r2 sub-task clear time (2 taps): unified order, 시간 빼기 clears time+
     assert.ok(html.indexOf('data-when-alarm=""') < html.indexOf('data-when-chip="due"'));
 
     // Tap 2: tap '시간 빼기' -> saves at once via existing transferTasks
+    const reminders = () => notificationPlan(TODAY, store.getTasks(), 0, notificationDefaults)
+      .filter(n => n.taskId === sameDaySubId && n.kind === 'timed');
+    assert.deepEqual(reminders().map(n => n.time), ['14:50']);
     taps++;
     const clearOps = transferTasks(store, [sameDaySubId], { when: { do_unit: 'day', do_date: TODAY, do_time: null } }, 'move', TODAY);
+    assert.deepEqual(clearOps.map(op => op.kind), ['task.move']);
     await store.commitOps(clearOps);
+    assert.deepEqual(reminders(), []);
     assert.equal(taps, 2);
     assert.equal(store.getTask(sameDaySubId)?.do_time, null);
     assert.equal(store.getTask(sameDaySubId)?.do_date, TODAY);
@@ -281,6 +287,7 @@ test('r2 sub-task clear time (2 taps): unified order, 시간 빼기 clears time+
 
     // ⋯ menu uses unified '시간 빼기' (not '시간만 지우기') and clearSubTimeOps works
     await store.undo({ firstOpId: clearOps[0].opId });
+    assert.deepEqual(reminders().map(n => n.time), ['14:50']);
     const subRow = store.getTask(sameDaySubId)!;
     const menuHtml = renderToStaticMarkup(
       <LineMenuV4

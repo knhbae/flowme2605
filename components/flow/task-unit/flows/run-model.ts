@@ -14,7 +14,7 @@ export function originalWhen(when:FlowStep['when']){
   return Math.abs(when.offset)+unit+(when.offset<0?' 전':' 뒤');
 }
 export function pausedFolders(folders:readonly TuFolder[],imports:readonly FlowImport[]){
-  const result=new Set(folders.filter(f=>!!f.ext.flow_paused_at).map(f=>f.id));
+  const result=new Set(folders.filter(f=>!!f.ext?.flow_paused_at).map(f=>f.id));
   for(const item of imports)if(item.pausedAt&&!item.undone)result.add(item.folderId);
   return result;
 }

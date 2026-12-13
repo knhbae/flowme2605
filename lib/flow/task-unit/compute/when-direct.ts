@@ -4,9 +4,9 @@ import type { TuStore } from '../model/store-port';
 import { clockMinutes, minutesClock, type TuTimeBlock } from '../model/time-blocks';
 import type { TuTask } from '../model/types';
 import { projectRepeats } from '../repeat/projection';
-import { addDays, endOfMonth, isTuDate, startOfWeek, weekday } from './dates';
-import { readTaskDuration } from './line-time';
-import { ownDated } from './subtask-own';
+import { addDays, endOfMonth, localToday, startOfWeek, weekday } from './dates';
+import { readRepeatDuration, readTaskDuration } from './line-time';
+import { liveParentAndRoot, ownDated } from './subtask-own';
 import { gwaWa } from './today-d4';
 
 /** Daytime 06–23 first, then 00–05 on the bottom row (r1-direct-time.html). */
@@ -47,27 +47,15 @@ export type FrequentTimeSlot = {
 type FrequentTask = Pick<TuTask, 'deleted_at' | 'do_unit' | 'do_date' | 'do_time'> &
   Partial<Pick<TuTask, 'updated_at' | 'created_at' | 'groups'>>;
 type FrequentBlock = Pick<TuTimeBlock, 'deleted_at' | 'day' | 'start_min'> &
-  Partial<Pick<TuTimeBlock, 'updated_at'>>;
+  Partial<Pick<TuTimeBlock, 'updated_at' | 'at_ms'>>;
 
-function recentStamp(
-  day: string | null | undefined,
-  updatedAt: string | undefined,
-  whenMs: number | undefined,
-  fromDay: string,
-  today: string,
-): string | null {
-  if (day && isTuDate(day) && day >= fromDay && day <= today) {
-    return typeof whenMs === 'number' && Number.isFinite(whenMs)
-      ? 't:' + String(Math.floor(whenMs)).padStart(15, '0')
-      : 'd:' + day;
-  }
-  if (typeof whenMs === 'number' && Number.isFinite(whenMs)) {
-    const whenDay = new Date(whenMs).toISOString().slice(0, 10);
-    return whenDay >= fromDay ? 't:' + String(Math.floor(whenMs)).padStart(15, '0') : null;
-  }
-  const upd = updatedAt?.slice(0, 10);
-  if (upd && isTuDate(upd) && upd >= fromDay) return 'd:' + upd;
-  return null;
+// Count the last actual placement of each surviving task/block, not its scheduled day
+// or an unrelated title edit. Older snapshots may have no per-field clock.
+function recentStamp(ms: number | undefined, fallback: string | undefined, fromDay: string, today: string) {
+  const date = new Date(ms ?? fallback ?? '');
+  if (!Number.isFinite(date.getTime())) return null;
+  const day = localToday(date);
+  return day >= fromDay && day <= today ? date.getTime() : null;
 }
 
 /**
@@ -85,10 +73,10 @@ export function frequentTimes(input: {
 }): FrequentTimeSlot[] {
   const limit = input.limit ?? 4;
   const windowDays = input.windowDays ?? 30;
-  const fromDay = addDays(input.today, -windowDays);
-  const stats = new Map<number, { count: number; last: string }>();
+  const fromDay = addDays(input.today, 1 - windowDays);
+  const stats = new Map<number, { count: number; last: number }>();
 
-  const bump = (min: number, stamp: string) => {
+  const bump = (min: number, stamp: number) => {
     const cur = stats.get(min);
     if (cur) {
       cur.count += 1;
@@ -102,17 +90,17 @@ export function frequentTimes(input: {
     if (t.deleted_at) continue;
     const min = clockMinutes(t.do_time);
     if (min === null) continue;
-    const stamp = recentStamp(t.do_date, t.updated_at ?? t.created_at, t.groups?.when?.t, fromDay, input.today);
-    if (stamp) bump(min, stamp);
+    const stamp = recentStamp(t.groups?.when?.t, t.updated_at || t.created_at, fromDay, input.today);
+    if (stamp !== null) bump(min, stamp);
   }
   for (const b of input.timeBlocks ?? []) {
     if (b.deleted_at || !Number.isInteger(b.start_min) || b.start_min < 0 || b.start_min >= 1440) continue;
-    const stamp = recentStamp(b.day, b.updated_at, undefined, fromDay, input.today);
-    if (stamp) bump(b.start_min, stamp);
+    const stamp = recentStamp(b.at_ms, b.updated_at, fromDay, input.today);
+    if (stamp !== null) bump(b.start_min, stamp);
   }
 
   const top = [...stats.entries()]
-    .sort((a, b) => b[1].count - a[1].count || b[1].last.localeCompare(a[1].last) || a[0] - b[0])
+    .sort((a, b) => b[1].count - a[1].count || b[1].last - a[1].last || a[0] - b[0])
     .slice(0, limit)
     .map(([min]) => min)
     .sort((a, b) => a - b);
@@ -123,6 +111,11 @@ export function frequentTimes(input: {
     out.push({ min: nextFree, time: minutesClock(nextFree), source: 'free' });
   }
   return out;
+}
+
+function repeatMinutes(repeat: TuRepeat, occurrence?: TuOccurrence | null) {
+  const info = readRepeatDuration(repeat.goal, repeat.memo, repeat, occurrence);
+  return info.kind === 'unknown' ? 30 : info.minutes;
 }
 
 export type TimedSpan = {
@@ -150,17 +143,7 @@ export function timedSpansOnDay(input: {
   const byId = new Map<string, TuTask>();
   for (const t of tasks) if (!t.deleted_at) byId.set(t.id, t);
 
-  const liveAncestor = (t: TuTask): TuTask | null => {
-    let cur: TuTask | undefined = t;
-    const seen = new Set<string>();
-    while (cur && cur.parent_id) {
-      if (seen.has(cur.id)) return null;
-      seen.add(cur.id);
-      cur = byId.get(cur.parent_id);
-      if (!cur || cur.deleted_at) return null;
-    }
-    return cur ?? null;
-  };
+  const liveAncestor = (t: TuTask) => liveParentAndRoot(byId, t)?.root;
 
   const out: TimedSpan[] = [];
   for (const t of tasks) {
@@ -208,7 +191,7 @@ export function timedSpansOnDay(input: {
         id: 'rep|' + occ.repeat.id + '|' + day,
         title: occ.title.trim() || '제목 없음',
         startMin,
-        minutes: 30,
+        minutes: repeatMinutes(occ.repeat, occ.occurrence),
       });
     }
   }
@@ -226,21 +209,37 @@ export function findClashes(
   const len = Math.max(1, durationMin);
   const hit: TimedSpan[] = [];
   const seen = new Set<string>();
-  const ordered = [...spans].sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id));
+  const ordered = spans.filter(s => s.startMin < startMin + len && startMin < s.startMin + Math.max(1, s.minutes))
+    .sort((a, b) => a.startMin - b.startMin || a.id.localeCompare(b.id));
   for (const s of ordered) {
     if (excludeTaskId && s.taskId === excludeTaskId) continue;
     if (excludeId && s.id === excludeId) continue;
-    if (s.startMin < startMin + len && startMin < s.startMin + Math.max(1, s.minutes)) {
-      const key = s.taskId ?? s.id;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      hit.push(s);
-    }
+    const key = s.taskId ?? s.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    hit.push(s);
   }
   return hit;
 }
 
-/** Convenience helper reading directly from a TuStore snapshot. */
+// The row pill, its caption and the toast all read the same immutable store snapshots.
+// Build one day per snapshot instead of scanning every task on each subscribed row.
+type DayInput = Parameters<typeof timedSpansOnDay>[0];
+const daysByTasks = new WeakMap<DayInput['tasks'], Map<string, { input: DayInput; spans: TimedSpan[] }>>();
+function daySnapshot(input: DayInput) {
+  let days = daysByTasks.get(input.tasks);
+  if (!days) daysByTasks.set(input.tasks, days = new Map());
+  const hit = days.get(input.day);
+  const prev = hit?.input;
+  if (hit && prev && prev.today === input.today && prev.repeats === input.repeats
+      && prev.occurrences === input.occurrences && prev.timeBlocks === input.timeBlocks
+      && (prev.paused === input.paused || (prev.paused?.size === input.paused?.size
+          && [...(input.paused ?? [])].every(id => prev.paused?.has(id))))) return hit.spans;
+  const spans = timedSpansOnDay(input);
+  days.set(input.day, { input, spans });
+  return spans;
+}
+
 export function findTaskTimeClashes(
   store: Pick<TuStore, 'getTasks'> & Partial<Pick<TuStore, 'getTimeBlocks' | 'getRepeats' | 'getOccurrences'>>,
   taskId: string,
@@ -252,11 +251,11 @@ export function findTaskTimeClashes(
 ): TimedSpan[] {
   const startMin = clockMinutes(time);
   if (startMin === null) return [];
-  const spans = timedSpansOnDay({
+  const spans = daySnapshot({
     tasks: store.getTasks(),
-    timeBlocks: store.getTimeBlocks?.() ?? [],
-    repeats: store.getRepeats?.() ?? [],
-    occurrences: store.getOccurrences?.() ?? [],
+    timeBlocks: store.getTimeBlocks?.(),
+    repeats: store.getRepeats?.(),
+    occurrences: store.getOccurrences?.(),
     paused,
     day,
     today,

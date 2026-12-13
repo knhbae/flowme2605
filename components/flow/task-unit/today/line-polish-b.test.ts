@@ -20,7 +20,7 @@ Object.assign(globalThis, { React });
 
 const { TuLine } = req('../line/TuLine') as typeof import('../line/TuLine');
 const { LineWhenEnd } = req('../line/LineWhenEnd') as typeof import('../line/LineWhenEnd');
-const { TaskWhenSheet, suggestedTimes } = req('../line/WhenSheet') as typeof import('../line/WhenSheet');
+const { TaskWhenSheet, suggestedTimes, timeChipList } = req('../line/WhenSheet') as typeof import('../line/WhenSheet');
 const { freeSlotsOn } = req('./free-slots') as typeof import('./free-slots');
 const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
@@ -296,6 +296,8 @@ test('오늘 빈 시간은 걸리는 시간과 겹치는 칸을 빼고 15시가 
   assert.deepEqual(suggestedTimes(free(30, 8 * 60)), ['09:00','10:00','15:00']);
   assert.deepEqual(suggestedTimes(free(30, 23 * 60)), ['23:30']);
   assert.deepEqual(suggestedTimes(free(60, 23 * 60)), []);
+  assert.deepEqual(timeChipList([], null), []);
+  assert.deepEqual(timeChipList([], '10:30'), ['10:30']);
 });
 
 test('언제에서 시간 다음에 날짜가 보이고 마감·반복은 접힌다. 날짜와 시간은 기존 이동 경로를 쓴다', () => {
@@ -305,29 +307,31 @@ test('언제에서 시간 다음에 날짜가 보이고 마감·반복은 접힌
     detail:()=>{}, pick:()=>{}, move:(value:unknown)=>sent.push(value),
   };
   const html = renderToStaticMarkup(React.createElement(TaskWhenSheet, props));
-  assert.match(html, /오늘 빈 시간.*>직접<.*>날짜<.*>오늘<.*>내일<.*이번 주 다른 날.*data-when-chip="due" aria-expanded="false".*<details><summary>반복/);
+  assert.match(html, /오늘 빈 시간.*>직접<.*>날짜<.*>오늘<.*>내일<.*2주 달력.*data-when-chip="due" aria-expanded="false".*<details><summary>반복/);
   assert.doesNotMatch(html, /시간 빼기|마감 날짜/);
   const due = renderToStaticMarkup(React.createElement(TaskWhenSheet, {...props,part:'due'}));
   assert.match(due, /마감 날짜/);
   const sheet = renderTree(TaskWhenSheet, props) as React.ReactElement<React.ComponentProps<typeof import('../line/WhenSheet').WhenSheet>>;
   assert.ok(sheet);
-  const { time, dates, today } = sheet.props;
-  assert.ok(today && 'choose' in time);
+  const { time, calendar } = sheet.props;
+  assert.ok(calendar && 'choose' in time);
   time.choose('15:00');
-  dates.find(c => c.key === 'tomorrow')!.run();
   const tomorrow = addDays(day, 1);
+  calendar.onPickDay(tomorrow);
   const monday = startOfWeek(day);
-  assert.deepEqual(today.week.map(c => c.key), Array.from({ length:7 }, (_, i) => addDays(monday,i)).filter(d => d !== day && d !== tomorrow));
-  today.week[0].run();
+  assert.deepEqual([...html.matchAll(/data-when-day="([^"]+)"/g)].map(m => m[1]),
+    Array.from({ length:14 }, (_, i) => addDays(monday,i)));
+  const wednesday = addDays(monday, 9);
+  calendar.onPickDay(wednesday);
   assert.deepEqual(sent, ['close',{do_unit:'day',do_date:day,do_time:'15:00'},'close',{do_unit:'day',do_date:tomorrow},
-    'close',{do_unit:'day',do_date:today.week[0].key}]);
+    'close',{do_unit:'day',do_date:wednesday}]);
 });
 
 function dueInput(value: string | null, saved: (string | null)[]) {
   const { WhenSheet } = req('../line/WhenSheet') as typeof import('../line/WhenSheet');
   const tree = renderTree(WhenSheet, {
     title: '자료 16', kind: '할 일', dates: [], time: { note: '' }, part: 'due', close: () => {},
-    due: { value, set: d => saved.push(d) },
+    due: { value, set: d => { saved.push(d); } },
   });
   return findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '마감 날짜')[0];
 }

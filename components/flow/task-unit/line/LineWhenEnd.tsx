@@ -10,6 +10,8 @@ import { clashRowText, findTaskTimeClashes } from '../../../../lib/flow/task-uni
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { useFlows } from '../flows/FlowContext';
+import { pausedFolders } from '../flows/run-model';
 import { RowWhen } from './RowWhen';
 import { checkless, eventEnd, isEvent } from '../../../../lib/flow/task-unit/model/event-read';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
@@ -36,11 +38,13 @@ export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, op
 }) {
   const today = localToday(), when = { id, do_unit: at.do_unit, do_date: at.do_date, do_time: at.do_time ?? null };
   // r1-direct-time: recalculate overlap on render so both rows reflect it and clear when either moves.
+  const imports = useFlows()?.imports;
   const canClash = !!row && row.status === 'open' && at.do_unit === 'day' && !!at.do_date && !!at.do_time && typeof store.getTasks === 'function';
   const subClash = useCallback((fn: () => void) => (canClash && typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), [canClash, store]);
   const readClash = useCallback(
-    () => (canClash ? clashRowText(findTaskTimeClashes(store, id, at.do_date!, at.do_time, row?.own_values, today)) : ''),
-    [canClash, store, id, at.do_date, at.do_time, row?.own_values, today],
+    () => (canClash ? clashRowText(findTaskTimeClashes(store, id, at.do_date!, at.do_time, row?.own_values, today,
+      pausedFolders(store.getFolders?.() ?? [], imports ?? []))) : ''),
+    [canClash, store, id, at.do_date, at.do_time, row?.own_values, today, imports],
   );
   const clashNote = useSyncExternalStore(subClash, readClash, readClash);
   // A 하위 할 일 whose one time piece ahead is on this list's day reads the time only ('14:00', not '수 14:00').

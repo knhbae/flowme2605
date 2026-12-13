@@ -30,6 +30,7 @@ import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
 // 기록 종류 v3 (preview accounts): the record sheet and the menu's 여기까지 row load only for them.
 const RecordSheetFor = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordSheetFor })));
 import v4 from '../today/TuTodayV4.module.css';
+import {pausedFolders} from '../flows/run-model';
 import {useFlows} from '../flows/FlowContext';
 import { I3_WEEK_PICK, V14_UI } from '../v14-flag';
 import type { BaseDateEdit } from '../line/BaseDateChange';
@@ -343,9 +344,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const todayNow=localToday();
     const isClearTime=!!prevSingle && d.when?.do_unit==='day' && d.when.do_date===prevSingle.do_date && d.when.do_time===null && !!prevSingle.do_time;
     const isSetTime=!!prevSingle && d.when?.do_unit==='day' && !!d.when.do_date && !!d.when.do_time
-      && ((prevSingle.do_unit==='day' && prevSingle.do_date===d.when.do_date) || (!!prevSingle.parent_id && prevSingle.do_unit==='none'));
+      && ((prevSingle.do_unit==='day' && prevSingle.do_date===d.when.do_date) || prevSingle.do_unit==='none');
     const setClashes=isSetTime && prevSingle && d.when?.do_date && d.when.do_time
-      ? findTaskTimeClashes(store,prevSingle.id,d.when.do_date,d.when.do_time,prevSingle.own_values,todayNow)
+      ? findTaskTimeClashes(store,prevSingle.id,d.when.do_date,d.when.do_time,prevSingle.own_values,todayNow,pausedFolders(folders,flows?.imports??[]))
       : [];
     const accountTimedOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
     const clearHadAlarm=isClearTime && !!prevSingle && accountTimedOn && !prevSingle.notify_off;

@@ -233,7 +233,8 @@ test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내�
   assert.ok(!html.includes('시간 정하기') && !html.includes('>옮기기<'));
   assert.equal(html.split('data-v4-menu-group="date"').length - 1, 1, 'one group');
   assert.deepEqual(at(html, 'data-v4-sub-time'), ['10:00', '12:00', 'pick'], 'the task’s day free hours (09:00 and 11:00 are taken), 시간 고르기');
-  assert.deepEqual(at(html, 'data-v4-sub-day'), ['today', 'tomorrow', 'next-week', 'pick']);
+  assert.deepEqual(at(html, 'data-when-chip'), ['today', 'tomorrow', 'pick']);
+  assert.equal(at(html, 'data-when-day').length, 14);
   assert.equal(html.split('>내일<').length - 1, 1, "'내일' once");
   assert.ok(html.includes('>빈 10:00<') && html.includes('>시간 고르기<'));
   assert.ok(html.indexOf('data-v4-sub-time-group') < html.indexOf('data-v4-sub-day-group'), 'times first, then days');
@@ -245,8 +246,8 @@ test('완료 기준 4: a subtask’s ⋯ menu — "하위 할 일 · 위 · 내�
   const own = { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' };
   const ownHtml = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: own, parentTitle: '보고서 초안', store: fakeStore([parent, own]), ownTime: () => {} }));
   assert.ok(ownHtml.includes('하위 할 일 · 보고서 초안 · 오늘 14:00'));
-  assert.ok(ownHtml.includes('data-v4-sub-time="clear"') && ownHtml.includes('>시간만 지우기<'));
-  assert.ok(ownHtml.includes('data-v4-sub-day="today" aria-pressed="true"'), 'its own day is pressed');
+  assert.ok(ownHtml.includes('data-v4-sub-time="clear"') && ownHtml.includes('>시간 빼기<'));
+  assert.ok(ownHtml.includes('data-when-chip="today" aria-pressed="true"'), 'its own day is pressed');
   assert.ok(!html.includes('aria-pressed="true"'), 'a following one: no day pressed');
   const { clearSubTimeOps } = req('./LineMenu') as typeof import('./LineMenu');
   for (const day of [DAY, NEXT]) {
@@ -264,10 +265,10 @@ test('12/8 d5 해제 ("시간해제가 안되었음"): own day or time → 시�
   const sub = mkTask('s', '1단계 범위 적기', { parent_id: 'p', do_unit: 'none', do_date: null });
   const base = { choose: () => {}, when: () => {}, close: () => {}, today: DAY, nextWeek: '2026-12-07', dayLabel: '11월 30일 월요일' };
   const menu = (task: TuTask) => renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task, parentTitle: '보고서 초안', store: fakeStore([parent, task]), ownTime: () => {} }));
-  assert.ok(!at(menu(sub), 'data-v4-sub-time').includes('follow'), 'a following one has nothing to release');
+  assert.ok(!at(menu(sub), 'data-when-chip').includes('follow'), 'a following one has nothing to release');
   for (const own of [{ ...sub, do_unit: 'day' as const, do_date: NEXT }, { ...sub, do_unit: 'day' as const, do_date: DAY, do_time: '14:00:00' }]) {
     const html = menu(own);
-    assert.equal(at(html, 'data-v4-sub-time').at(-1), 'follow', 'the last chip of 시간 정하기');
+    assert.equal(at(html, 'data-when-chip').at(-1), 'follow', 'the last chip under the calendar');
     assert.ok(html.includes('>위 할 일 날짜 따르기<'), '메뉴 정리 1차 바로 바꿀 말');
   }
   const s = await realStore();
