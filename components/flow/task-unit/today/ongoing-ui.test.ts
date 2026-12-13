@@ -201,8 +201,8 @@ test('월 단위 일이 없으면 주 단위 일 아래에 빈 월 입력을 반
     blocks: buildTaskBlocks([week], [], day), render: navRender(makeStore([week])), repeats: [], occurrences: [], paused: new Set<string>(),
     memoDays: new Set<string>(), remainingToday: 0, dayOptions: () => ({}), phone: true,
     ongoing: { count: 1, body: React.createElement('div', null, '자동차 보험 등록') } }));
-  // today v5: 하는 중 left the box, so a lone week reads as it did without 하는 중. 머리 3단계 v2: '이번 주 안에 · 1 ›'.
-  assert.match(folded, /data-v4-fold-only="">이번 주 안에 · <span>1<\/span><\/span>[^]*?›/);
+  // A week with a task now opens on entry. Its heading still counts only that week's rows.
+  assert.match(folded, /aria-expanded="true" data-v4-fold-close=""><span data-v4-fold-only="">이번 주 안에 · <span>1<\/span>/);
   assert.doesNotMatch(folded, /월 안에 · /);
 
   const withMonth = open([week, task('m', '11월 정산', { do_unit: 'month', do_date: '2026-11-01' })]);

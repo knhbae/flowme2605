@@ -14,6 +14,13 @@ export type TuJournalEntry = { text: string; caret: number; base: number; at: nu
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};
 export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected' | 'unknown';
+/** Results of one date command, after restoring the rows that did not apply. */
+export type DateReceipt = { changed: string[]; conflicts: string[]; rejected: string[] };
+export type DateGuard = {
+  rows: readonly TuTask[];
+  validate?: () => boolean;
+  queued: (cmdId: string) => void;
+};
 export type TuWaitingNote = { opId: string; target: 'task' | 'repeat'; id: string; day: string; text: string };
 export type TuSendState = 'sending' | 'waiting' | 'unknown' | 'sent';
 export type TuHeldNoteState = 'sending' | 'waiting' | null;
@@ -148,10 +155,11 @@ export interface TuStore {
   /** Split, merge, paste and folder creation share one local transaction, split into wire commands of at most 500 ops. */
   /** replacesHeld (next22 FIX 1d): a refused command this one carries whole; it leaves 저장 못 한 변경 in the same write as
    *  this one enters the queue, so the device never holds both (or neither). */
-  commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput, options?: { replacesHeld?: string }): Promise<void>;
+  commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput, options?: { replacesHeld?: string; dateGuard?: DateGuard }): Promise<void>;
   /** Independent wire commands, each with its own inverse, committed in one local transaction. */
   keepLegacyNote(op: TuOp): Promise<void>;
   commitRecordCommands(commands: readonly TuOp[][]): Promise<string[]>;
+  getDateReceipt?(cmdId: string): DateReceipt | undefined;
   getCommandReceipt(cmdId: string): CommandReceipt | undefined;
   canUndoCommand(target:TuCommandUndoTarget):boolean;
   /** today-v4 D (11/23): the rows the next plain undo() would touch, for "최근 변경 되돌리기 · 제목". Read only.
@@ -167,5 +175,7 @@ export interface TuStore {
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */
   noteInput(id: string, entry: TuJournalEntry, composing?: boolean): void;
+  /** Persist the current line locally while keeping its editor and journal available on failure. */
+  finishLineEdit?(id: string): Promise<void>;
   endEdit(id: string): void;
 }

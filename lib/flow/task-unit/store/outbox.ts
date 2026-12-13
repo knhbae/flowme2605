@@ -182,7 +182,12 @@ export function keepOthers(s: Snapshot, ops: readonly TuOp[]) {
     const gone = backs(e.sources);
     if (!gone.size) return [e];
     const left = e.ops.filter(back => !gone.has(back.opId));
-    return left.length ? [{ ...e, ops: left }] : [];
+    if (!left.length) return [];
+    if (e.dateGuard && !e.dateGuard.together) {
+      const ids = new Set(left.map(op => op.id));
+      return [{...e, ops: left, dateGuard: {...e.dateGuard, seen: e.dateGuard.seen.filter(t => ids.has(t.id))}}];
+    }
+    return [{ ...e, ops: left }];
   });
   for (const [key, q] of s.outbox) {
     if (q.batchId) continue;
@@ -205,7 +210,7 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
     const previous = [...s.outbox.values()].reverse().find(cmd=>cmd.ops.some(o=>o.id===op.id));
     const old = previous?.ops[0];
     // A dependent link can disappear with its refused move. A subsequent edit must survive on its own.
-    if (previous && !previous.batchId && !previous.after && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
+    if (previous && !previous.dateGuard && !previous.batchId && !previous.after && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
       // An edit taking an undo's place is the person's own: no longer a 되돌리기 (keepOthers leaves it alone).
       const { takesBack: _back, ...kept } = previous;
       const combined = {...kept,unfiled,ops:[{...op,base:old.base}],absorbed:[...(previous.absorbed ?? []),...previous.ops.map(o=>o.opId)]};
@@ -483,6 +488,9 @@ export function nextBatch(
     // As the queue reads now: settling an earlier command may have changed or removed this one (fix2 keepOthers).
     const waiting = s.outbox.get(listed.key);
     if (!waiting) continue;
+    // A checked date command must see the receipts of earlier edits (including an IME create).
+    // Keep the envelope independent too, so invalid cannot roll back an unrelated command.
+    if (waiting.dateGuard && commands.length) break;
     // A repaired command may now be directly ahead of its undo. Get its answer first
     // while the inverse is still unsent and can be removed on refusal.
     const back = waiting.takesBack;
@@ -504,7 +512,7 @@ export function nextBatch(
     }
     const checked = guard ? guard.snapsBeforeSend(s, waiting, keepOthers) : waiting;
     // fix1 P0-2: emptying a block someone else moved since does not go.
-    const q = checked && settleBlockSide(s, checked);
+    const q = checked?.dateGuard ? checked : checked && settleBlockSide(s, checked);
     if (q !== waiting) settled = true;
     if (!q) continue;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
@@ -554,6 +562,7 @@ export function nextBatch(
     }
     createdRepeatIds(current.ops, batchCreatedRepeats);
     commands.push(command);
+    if (current.dateGuard) break;
   }
   // A block whose emptying will not go shows the server's copy again (and its place in the timetable).
   if (settled) reapplyPending(s, now);

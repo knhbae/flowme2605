@@ -11,16 +11,18 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { dueAllowed, isBaseDay, isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { readBase, readDueBase } from '../../../../lib/flow/task-unit/model/task-base';
 import { followed, withBase } from '../../../../lib/flow/task-unit/compute/base-snap';
 import { snack } from '../today/preview-context';
 import { D4Sheet } from '../today/D4Parts';
+import { I3_WEEK_PICK } from '../v14-flag';
 import w from './WhenSheet.module.css';
 
 export type WhenChip = { key: string; label: string; on?: boolean; run: () => void };
 export const WHEN_TIMES = ['09:00', '11:00', '15:00'] as const;
 const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
 
-export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateAction, time, alarm, due, more, part }: {
+export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateAction, confirmDates, time, alarm, due, more, part }: {
   title: string; kind: string;
   /** A repeat round: what a change here touches, and 원래대로 when this round differs. */
   scope?: { text: string; restore?: () => void };
@@ -30,6 +32,7 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
   dateNote?: string;
   /** A link after the note ([날짜 고정]). */
   dateAction?: { label: string; run: () => void };
+  confirmDates?: boolean;
   /** null: the row cannot take a time where it is (a week or month row); the line says why. */
   time: { value: string | null; choose: (t: string | null) => void } | { note: string };
   alarm?: { text: string; toggle?: { on: boolean; run: () => void } } | null;
@@ -87,7 +90,7 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
         {(more?.length || (due && !dueOpen)) ? <div className={w.sec}><span className={w.head}>더</span><div className={w.chips}>
           {due && !dueOpen && chip({ key: 'due', label: '+ 마감', run: () => setDueOpen(true) })}
           {more?.map(chip)}</div></div> : null}
-        <p className={w.foot}>✓ 고르는 즉시 저장돼요 · 알림 줄에서 되돌리기</p>
+        <p className={w.foot}>{confirmDates ? '날짜를 바꾼 뒤 알림 줄에서 되돌릴 수 있어요.' : '✓ 고르는 즉시 저장돼요 · 알림 줄에서 되돌리기'}</p>
       </div>
     </D4Sheet>
   );
@@ -112,6 +115,8 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
   const day = task.do_unit === 'day' ? task.do_date : null;
   // 끝이 있는 폴더 v1.2 (A′): a task set to a 기준 날 says so ("이삿날 7일 전 · 따라가요"); [날짜 고정] takes the link off.
   const follows = followed(tasks, task);
+  const confirmDates = I3_WEEK_PICK && baseDay && tasks.some(row => !row.deleted_at && row.id !== id && row.folder_id === task.folder_id &&
+    (readBase(row.own_values)?.id === id || readDueBase(row.own_values)?.id === id));
   const on = (unit: string, date: string) => task.do_unit === unit && task.do_date === date;
   const write = (op: TuOp, text: string) => {
     if (store.readOnly) return;
@@ -123,13 +128,14 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
   // A 하위 할 일 whose time is pieces on the timetable (B 1단계) keeps them there; the line says where they are.
   const pieces = sub ? allTaskSlots(task, store.getTimeBlocks?.() ?? []).filter(s => s.day >= today) : [];
   return <WhenSheet title={task.title.trim() || '제목 없음'} kind={baseDay ? '기준 날' : ev ? (sub ? '하위 일정' : '일정') : sub ? '하위 할 일' : '할 일'} close={close} part={ev ? undefined : part}
-    dateNote={follows ? follows.words + ' · 따라가요' : undefined}
+    confirmDates={confirmDates}
+    dateNote={[follows ? follows.words + ' · 따라가요' : '', confirmDates ? '날짜를 바꾸면 따라오는 할 일도 옮길지 물어요.' : ''].filter(Boolean).join(' ')}
     dateAction={follows && !store.readOnly ? { label: '날짜 고정', run: () => write({ ...head(), kind: 'task.set', group: 'extra',
       value: { own_values: withBase(task.own_values, null) } } as TuOp, '날짜를 고정했어요 · 기준 날이 움직여도 그대로예요') } : undefined}
     dates={[
       { key: 'today', label: '오늘', on: on('day', today), run: () => move({ do_unit: 'day', do_date: today }) },
       { key: 'tomorrow', label: '내일', on: on('day', addDays(today, 1)), run: () => move({ do_unit: 'day', do_date: addDays(today, 1) }) },
-      { key: 'next-week', label: '다음 주', on: on('week', nextWeek), run: () => move({ do_unit: 'week', do_date: nextWeek }) },
+      ...(I3_WEEK_PICK && baseDay ? [] : [{ key: 'next-week', label: '다음 주', on: on('week', nextWeek), run: () => move({ do_unit: 'week', do_date: nextWeek }) }]),
       { key: 'pick', label: '달력 ›', run: () => { close(); pick(); } },
       { key: 'none', label: sub ? '위 할 일 날짜 따르기' : '날짜 빼기', on: task.do_unit === 'none', run: () => move({ do_unit: 'none', do_date: null }) },
     ]}

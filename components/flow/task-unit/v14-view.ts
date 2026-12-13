@@ -26,6 +26,7 @@ import { sectionNames } from '../../../lib/flow/task-unit/flow/section-names';
 import type { FlowSectionDef } from '../../../lib/flow/task-unit/flow/types';
 import { dueSoonStatus, formatV14Day, type V14DueStatus } from './due-status';
 import { belowPlan } from './line/split-merge';
+import { I3_WEEK_PICK } from './v14-flag';
 
 export { dueSoonStatus, formatV14Day, repeatStopDay, type V14DueStatus };
 const WEEKDAYS_KO = '월화수목금토일';
@@ -1204,6 +1205,11 @@ export type V14PastFoldSummary<T extends V14TaskLike = V14TaskLike> = {
   tasks: T[];
 };
 
+export function folderDateUnit(task: Pick<V14TaskLike, 'do_unit' | 'do_date'>, date: string | null) {
+  if (!date) return 'none';
+  return I3_WEEK_PICK && task.do_unit === 'week' && task.do_date === date ? 'week' : 'day';
+}
+
 export function buildFolderDateGroups<T extends V14TaskLike, R extends V14RepeatLike>(
   folderTasks: readonly T[],
   folderRepeats: readonly R[],
@@ -1283,7 +1289,9 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
     // 일정 줄 2a (Codex FIX 15): an 일정 is never 지난 날짜 (밀림). One running through today sits with today's; one that is
     // over goes under '지난 일정', apart from late work. Its pill shows its span (rowWhen).
     const ev = isEventRow(t), evEnd = ev ? eventEnd(t as unknown as Parameters<typeof eventEnd>[0]) ?? effDate : null;
-    const late = !ev && !!effDate && isTuDate(effDate) && effDate < today && (!due || due < today);
+    const groupDay = !ev && !res.linked && isTuDate(effDate) && folderDateUnit(t, effDate) === 'week'
+      ? periodEnd('week', effDate) : effDate;
+    const late = !ev && !!groupDay && isTuDate(groupDay) && groupDay < today && (!due || due < today);
     const b = readTaskBase(t.own_values);
     const bNode = b ? byId.get(b.id) : undefined;
     const gapLabel = res.linked && b && bNode ? formatGapLabel(bNode.title, b.gap) : null;
@@ -1291,7 +1299,7 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
     const sectionLabel = sec ? sectionLabels?.get(sec) ?? sec : null;
     const bucket = ev && effDate && isTuDate(effDate) && effDate < today
       ? (evEnd && evEnd >= today ? bucketForDate(today, false, false) : { key: '0-past-event', label: '지난 일정', late: false })
-      : bucketForDate(effDate, res.waiting, late);
+      : bucketForDate(groupDay, res.waiting, late);
     pushRow(
       bucket.key,
       bucket.label,

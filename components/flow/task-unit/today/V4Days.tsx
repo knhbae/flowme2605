@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal, flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isEventRow } from '../../../../lib/flow/task-unit/model/event-read';
+import { I3_WEEK_PICK } from '../v14-flag';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
@@ -209,7 +210,7 @@ export function V4Days({
   remainingToday, dayOptions, pinned, control, due, temp, reveal, dropTemp,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
-  repeatHintStorage, initialDoneOpen, doneOpenStorage, ongoing = null, initialFoldOpen = false, onDayScreen, todayAfter = null, todayEnd = null,
+  repeatHintStorage, initialDoneOpen, doneOpenStorage, ongoing = null, initialFoldOpen, onDayScreen, todayAfter = null, todayEnd = null,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
@@ -299,8 +300,8 @@ export function V4Days({
   // Future View v1.2: calendar sheet opened from the phone date head or a bucket's [날짜 고르기].
   const [calSheet, setCalSheet] = useState<{ mode: PhoneCalendarMode; initial: string } | null>(initialCalSheet);
   // This week stays by the writing line. Month/year tasks remain separate from dated month buckets.
-  const [foldOpen, setFoldOpen] = useState(initialFoldOpen);
-  const [longOpen, setLongOpen] = useState(initialFoldOpen);
+  const [weekChoice, setWeekChoice] = useState<{ key: string; open: boolean } | null>(null);
+  const [longOpen, setLongOpen] = useState(initialFoldOpen ?? false);
   const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
   // 오늘 화면 정리 2 — D3: this year's 올해 안에 tasks join the folded row when there are any.
   const yearKey = blockKey('year', periodStart('year', today));
@@ -393,6 +394,10 @@ export function V4Days({
     || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty
     || frozen.current.expandedBucketGroupMap !== expandedBucketGroupMap) frozen.current = layoutNow;
   const L = frozen.current;
+  const shownWeek = periodStart('week', L.today);
+  const foldOpen = weekChoice?.key === shownWeek ? weekChoice.open
+    : initialFoldOpen ?? (I3_WEEK_PICK && (L.weekAll > 0 || L.dueWeek.length > 0));
+  const setFoldOpen = useCallback((open: boolean) => setWeekChoice({ key: shownWeek, open }), [shownWeek]);
   // Keep real later days, periods and explicit calendar selections reachable.
   // A fresh list needs only one invitation to write, on today.
   const onlyStart = L.emptyWrite && !ongoing?.count && !memoDays.has(L.today) && !subDays?.has(blockKey('day', L.today))

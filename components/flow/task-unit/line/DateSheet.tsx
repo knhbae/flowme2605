@@ -67,8 +67,8 @@ export function whenLabel(when:TuWhen){
   if(when.do_unit==='year')return day.slice(0,4)+'년 안에';
   return dayLabel(day)+(when.do_time?' '+when.do_time.slice(0,5):'');
 }
-export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor,calendarOpen=false,commitTimeOnly=false}:{
-  startTomorrow?:boolean;calendarOpen?:boolean;
+export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor,calendarOpen=false,commitTimeOnly=false,dayOnly=false}:{
+  startTomorrow?:boolean;calendarOpen?:boolean;dayOnly?:boolean;
   /**
    * The sheet edits a task's own day (PropertyBar, LineV21, MoveSheet): a time changed alone is saved on that day (blur,
    * 확인, 시간 없음). Off where the day is still to be chosen (이어 하기 preset to tomorrow, 밀린 일, 폴더 계획 넣기): the time
@@ -107,6 +107,7 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
     if(result.commit)chooseWhen?.(result.commit.when,result.commit.timeChanged);
   }
   function pick(do_unit:TuWhen['do_unit'],do_date:string|null){
+    if(dayOnly && do_unit!=='day' && do_unit!=='none')return;
     if(do_date&&maxDay&&do_date>maxDay)return;
     const picked=pickWhenValue(timeRef.current,do_unit,do_date);
     chooseWhen?.(picked.when,picked.timeChanged);choose?.(do_date);
@@ -124,13 +125,13 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
       {!!timeState.time && <button type="button" onMouseDown={e=>e.preventDefault()} onClick={clearTime}>시간 없음</button>}
     </div>}
     {!due && !hasDay && <p>날짜를 고르면 이 시간으로 저장돼요</p>}
-    <div>{!due && <><button type="button" disabled={!!maxDay&&week>maxDay} onClick={()=>pick('week',week)}>이번 주 안에</button>
+    <div>{!due && !dayOnly && <><button type="button" disabled={!!maxDay&&week>maxDay} onClick={()=>pick('week',week)}>이번 주 안에</button>
       <button type="button" disabled={!!maxDay&&addDays(week,7)>maxDay} onClick={()=>pick('week',addDays(week,7))}>다음 주 안에</button></>}
       <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>달력</button>
-      <button type="button" onClick={()=>pick('none',null)}>{due?'마감일 없음':'날짜 없음'}</button></div>
+      <button type="button" onClick={()=>pick('none',null)}>{due?'마감일 없음':dayOnly?'날짜 빼기':'날짜 없음'}</button></div>
     {expanded && <>
       {startTomorrow && <button type="button" disabled={!!maxDay&&today>maxDay} onClick={()=>pick('day',today)}>오늘</button>}
-      {preview && <DateQuickChips today={today} keys={['next-week','next-month']} maxDay={maxDay} value={!when||when.do_unit==='day'?value:null}
+      {preview && !dayOnly && <DateQuickChips today={today} keys={['next-week','next-month']} maxDay={maxDay} value={!when||when.do_unit==='day'?value:null}
         onPick={day=>{setMonth(day.slice(0,7)+'-01');pick('day',day);}}/>}
       <div className={styles.month}><button type="button" aria-label="지난달 보기" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>
         {preview?<button type="button" data-dp-ym-title="" aria-expanded={ym} aria-label={month.slice(0,4)+'년 '+Number(month.slice(5,7))+'월, 해와 달 고르기'}
@@ -145,7 +146,7 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
             onClick={()=>pick('day',day)}>{i+1}</button>;
         })}
       </div>}
-      {!due && <div><button type="button" disabled={!!maxDay&&month>maxDay} onClick={()=>pick('month',month)}>{month.slice(0,7)===today.slice(0,7)?'이번 달 안에':Number(month.slice(5,7))+'월 안에'}</button>
+      {!due && !dayOnly && <div><button type="button" disabled={!!maxDay&&month>maxDay} onClick={()=>pick('month',month)}>{month.slice(0,7)===today.slice(0,7)?'이번 달 안에':Number(month.slice(5,7))+'월 안에'}</button>
         <button type="button" disabled={!!maxDay&&month.slice(0,4)+'-01-01'>maxDay} onClick={()=>pick('year',month.slice(0,4)+'-01-01')}>{month.slice(0,4)===today.slice(0,4)?'올해 안에':month.slice(0,4)+'년 안에'}</button></div>}
     </>}
     {maxDay&&maxDay<'9999-12-31'&&<p>{dayLabel(addDays(maxDay,1))}부터는 기준일 뒤라 고를 수 없어요. {onAnchor&&<button type="button" onClick={onAnchor}>기준일 바꾸기 ›</button>}</p>}

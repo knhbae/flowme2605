@@ -16,6 +16,8 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
+import { registerFolderInput } from './folder-line-input';
+import { I3_WEEK_PICK } from '../v14-flag';
 import { snack, usePreview, v4Part } from '../today/preview-context';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { parentDoneSnack } from '../actions/parent-done-snack';
@@ -136,6 +138,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const field = useRef<HTMLTextAreaElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const editing = useRef(false);
+  const finishingFolder = useRef(false);
+  const folderSave = useRef<Promise<void> | null>(null);
+  const forgetFolderInput = useRef<(() => void) | null>(null);
   const finishingForRepeat=useRef(false);
   const origin = useRef<TuPlace | null>(null);
   const override = useRef<TuPlace | null>(null);
@@ -181,6 +186,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
 
   useLayoutEffect(() => { if (field.current) return observeText(field.current); }, []);
   useLayoutEffect(() => () => {
+    forgetFolderInput.current?.();
     if (editing.current) {
       editing.current = false;
       keys.end();
@@ -205,12 +211,30 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       origin.current = actions.place(id);
       keys.begin();
       actions.editing(id, true);
+      const page = I3_WEEK_PICK && preview && field.current?.closest('[data-v14-folder-page]');
+      if (page) forgetFolderInput.current = registerFolderInput(page, finishForFolder);
     }
     setShowBar(true);
     setFresh(false);
   }
+  function finishForFolder(): Promise<void> {
+    if (folderSave.current) return folderSave.current;
+    const el = field.current;
+    if (!editing.current || !el) return Promise.resolve();
+    finishingFolder.current = true;
+    const save = keys.settleFolderTitle(el).then(() => {
+      if (field.current === el && editing.current) end();
+    }).catch(error => {
+      if (el.isConnected) el.focus({ preventScroll: true });
+      throw error;
+    }).finally(() => { folderSave.current = null; finishingFolder.current = false; });
+    folderSave.current = save;
+    return save;
+  }
   function end() {
     if (!editing.current) return;
+    forgetFolderInput.current?.();
+    forgetFolderInput.current = null;
     lastEditEnd.id = id; lastEditEnd.at = Date.now();
     const el = field.current;
     if (el) keys.prepareEnd(el);
@@ -397,7 +421,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const writeTap = !row && !store.readOnly ? writeLineTap(field, () => document.activeElement) : undefined;
   return <div ref={shell} className={styles.line} data-tu-line={id} data-tu-sub={preview && props.parent_id ? '' : undefined}
     data-event={rowEvent ? '' : undefined} data-event-heading={row && isHeading(row) ? '' : undefined} data-event-past={eventPast ? '' : undefined} onBlur={event => {
-    if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
+    if (editing.current && !finishingForRepeat.current && !finishingFolder.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) {
+      if (forgetFolderInput.current && event.relatedTarget instanceof Element && event.relatedTarget.closest('[data-v4-folder-menu-open]')) {
+        void finishForFolder().catch(() => snack({ text: '입력한 줄을 저장하지 못했어요. 다시 눌러 주세요.' }));
+      } else end();
+    }
   }}>
     <div className={styles.main + (preview ? ' ' + v4.main5 + (pctNote ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' && !rowEvent ? ' ' + styles.complete : row?.status==='skipped' && !rowEvent?' '+styles.skipped:'')}
       data-v4-done={preview && row?.status === 'done' ? '' : undefined}

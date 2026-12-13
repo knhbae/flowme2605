@@ -229,6 +229,12 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     if (ancestor.deleted_at !== null) ancestors.push(revive(ancestor));
     ancestor = ancestor.parent_id ? ctx.getTask?.(ancestor.parent_id) : undefined;
   }
+  // A date operation made against an earlier version must not restore a tombstone.
+  // This also covers the linked-date fields of the same command and its inverse.
+  if ((op.kind === 'task.move' || op.kind === 'task.set' && (op.group === 'due' || op.group === 'extra')) &&
+      ((row.deleted_at && row.seq > op.base) || ancestors.some(t => (ctx.getTask?.(t.id)?.seq ?? 0) > op.base))) {
+    return {result: 'kept-other'};
+  }
   const revived = row.deleted_at !== null || ancestors.length > 0;
   const current = row.deleted_at !== null ? revive(row) : row;
   const revival: Partial<TuDecision> = { ...(current !== row ? {row: current} : {}), ...(ancestors.length ? {ancestors} : {}) };

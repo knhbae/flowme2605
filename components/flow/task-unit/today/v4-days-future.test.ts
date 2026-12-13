@@ -706,7 +706,7 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.ok(!html.includes('data-v4-past-btn='), 'A1 (today v5): 지난 날 is in ⋯');
 
   // A2 (머리 3단계 v2): one fold mark at the right end (› / ⌄), bare numbers everywhere, no ▾ after folder names
-  assert.ok(/이번 주 안에 · <span>1<\/span><\/span>[^]*?›/.test(html), 'A2: 이번 주 안에 · 1 ›');
+  assert.match(html, /aria-expanded="true" data-v4-fold-close=""><span data-v4-fold-only="">이번 주 안에 · <span>1<\/span>/);
   assert.ok(html.includes('다음 주 안에') && !html.includes('>1개<'), 'A2: 다음 주 안에 uses bare count without 개');
   assert.ok(/12월 남은 날<\/span><span aria-hidden="true">·<\/span><span>1<\/span>/.test(html), 'A2: collapsed bucket · 1 ›');
   assert.ok(!html.includes('▾'), 'A2: no ▾ left');

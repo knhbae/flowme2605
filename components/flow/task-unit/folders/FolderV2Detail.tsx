@@ -8,7 +8,7 @@ import { checkless, eventEnd, isEventRow, isHeading, rowMark, rowShow } from '..
 import { EventCalendar, eventSlotClass, BaseDayIcon, baseSlotClass } from '../line/EventMark';
 import { BaseDayTag } from '../line/BaseDayTag';
 import { flushSync } from 'react-dom';
-import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
+import { checkCommand, transferTasks, type Destination } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { aheadWords, finishedHead, finishWords, FINISH_SEEN_KEY, folderFinish, folderOneTime, nextTask } from '../../../../lib/flow/task-unit/compute/folder-finish';
 import { BASEDAY_MOVES_OPEN, baseDayPlan, baseDayPlanOps } from '../../../../lib/flow/task-unit/compute/base-day-move';
@@ -51,6 +51,7 @@ import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
 import {
   applyGap,
   buildFolderDateGroups,
+  folderDateUnit,
   buildOwnValuesPatch,
   buildSectionGroups,
   classifyOverdueAndDueWaiting,
@@ -90,6 +91,11 @@ import { FolderWriteLine, freshWrite } from './FolderWriteLine';
 import { settleSections, wantSection } from './section-queue';
 import { REWARD_V1 } from '../reward-flag';
 import { FolderFootprintBox } from '../reward/FolderFootprint';
+import { I3_WEEK_PICK } from '../v14-flag';
+import type { BaseDateEdit } from '../line/BaseDateChange';
+const BaseDateChange = lazy(() => import('../line/BaseDateChange'));
+const FallbackWhen = lazy(() => import('../line/WhenSheet').then(m => ({ default: m.TaskWhenSheet })));
+const FallbackCalendar = lazy(() => import('../line/DateSheet').then(m => ({ default: m.DateSheet })));
 
 // Flow 보내기 F2 (G-02): load the send sheet and folder-to-flow only when opened, never on the first load.
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
@@ -140,6 +146,8 @@ export function FolderMenuV14Sheet({
   undoLabel = null,
   onUndo,
   onSelect,
+  onWeekSelect,
+  weekPickCount,
   onOrganize,
   onExportFolder,
   onRename,
@@ -160,6 +168,8 @@ export function FolderMenuV14Sheet({
   undoLabel?: string | null;
   onUndo?: () => void;
   onSelect?: () => void;
+  onWeekSelect?: () => void;
+  weekPickCount?: number;
   onOrganize?: () => void;
   onExportFolder?: () => void;
   onRename: () => void;
@@ -228,6 +238,13 @@ export function FolderMenuV14Sheet({
               <b>기준 날 정하기</b>
               <span>{baseDayCount >= MAX_BASE_DAYS ? '기준 날은 폴더마다 ' + MAX_BASE_DAYS + '개까지예요'
                 : '이삿날처럼 중요한 날을 두면, 날짜를 고른 할 일이 그날을 따라가요'}</span>
+            </button>
+          )}
+          {onWeekSelect && (
+            <button type="button" className={s.mi} disabled={readOnly || weekPickCount === 0} data-v14-menu-week-pick="" onClick={act(onWeekSelect)}>
+              <EventCalendar size={20} />
+              <b>이번 주 할 일 고르기</b>
+              {weekPickCount !== undefined && <span>{weekPickCount ? '날짜 없는 일 ' + weekPickCount + '개' : '고를 일이 없어요'}</span>}
             </button>
           )}
           {onSelect && (
@@ -987,6 +1004,9 @@ export function FolderV2Detail({
   const [collapsedBundles, setCollapsedBundles] = useState<ReadonlySet<string>>(() => new Set());
   const [openRepeatFolds, setOpenRepeatFolds] = useState<ReadonlySet<string>>(() => new Set());
   const [dateSheetMsId, setDateSheetMsId] = useState<string | null>(null);
+  const [chooseBase, setChooseBase] = useState(false);
+  const [fallbackCalendar, setFallbackCalendar] = useState(false);
+  const [baseEdit, setBaseEdit] = useState<BaseDateEdit | null>(null);
   const [dateInput, setDateInput] = useState('');
   // 이어진 날짜 are all or nothing (model/task-base touchesDateLink): a move past 500 changes is refused before it starts.
   const [moveRefused, setMoveRefused] = useState(false);
@@ -1199,6 +1219,16 @@ export function FolderV2Detail({
   // G (다음 묶음 ①, 12/8): the page's own write line at the top of the list; its task shows there while it is written.
   const [write, setWrite] = useState(() => freshWrite(folder.id));
   if (write.folder !== folder.id) setWrite(freshWrite(folder.id));
+  const weekPicking = taskActions?.weekFolderId === folder.id;
+  useLayoutEffect(() => {
+    if (!weekPicking) return;
+    setBelow(null);
+    setWrite(prior => store.getTask(prior.id) ? freshWrite(folder.id) : prior);
+    const frame = requestAnimationFrame(() => {
+      wrapRef.current?.querySelector('[data-v14-date-group="z-undated"]')?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [weekPicking, store, folder.id]);
   const folderEmpty = !folderTasks.some(t => t.id !== write.id) && folderRepeats.length === 0;
 
   // Codex a5fab5b5 FIX 1 (v1.2 '이정표 날짜 창은 뺀다'): a 기준 날's day is changed in the 언제 창 like any 일정 line; its
@@ -1206,14 +1236,26 @@ export function FolderV2Detail({
   function openMilestoneDatePicker(ms: V14MilestoneSummary<TuTask>) {
     if (store.readOnly) return;
     if (taskActions) { taskActions.openWhen(ms.milestone.id); return; }
+    setFallbackCalendar(false);
     setDateInput(ms.date ?? today);
     setMoveRefused(false);
     setDateSheetMsId(ms.milestone.id);
   }
 
+  function changeBaseWhen(id: string, when: NonNullable<Destination['when']>) {
+    if (store.readOnly) return;
+    if (taskActions) { taskActions.changeBaseWhen(id, when); return; }
+    try {
+      const ops = transferTasks(store, [id], { when }, 'move');
+      if (ops.length) setBaseEdit({ rows: tasks, ops, ids: [id] });
+      setDateSheetMsId(null);
+    } catch (err) { snack({ text: err instanceof RangeError ? err.message : '기준 날을 바꾸지 못했어요.' }); }
+  }
+
   // keepTasks: the 기준 날 sheet's [할 일은 그대로 두기] (folder mockup); with BASEDAY_MOVES_OPEN off only the linked ones move.
   async function applyMilestoneDateChange(milestoneId: string, nextDate: string | null, keepTasks = false) {
     if (store.readOnly) return;
+    if (I3_WEEK_PICK) { changeBaseWhen(milestoneId, { do_unit: nextDate ? 'day' : 'none', do_date: nextDate }); return; }
     const plan = planMilestoneMove(folderTasks, folderRepeats, milestoneId, nextDate, today);
     if (!plan) return;
     const at = Date.now();
@@ -1626,7 +1668,7 @@ export function FolderV2Detail({
     const openDetail = onOpenTask ?? taskActions?.openDetail;
     // 일정 줄 2a: an 일정 has no check but keeps its pill (purple, rowWhen tone 'event'); only an 이정표 keeps its words.
     const whenView = !isDone && (!flag || isEventRow(task)) && !opts.waiting && opts.date !== undefined
-      ? rowWhen({ event: isEventRow(task) ? { end: eventEnd(task) } : null, do_unit: opts.date ? 'day' : 'none', do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
+      ? rowWhen({ event: isEventRow(task) ? { end: eventEnd(task) } : null, do_unit: folderDateUnit(task, opts.date), do_date: opts.date, do_time: opts.date && opts.date === task.do_date ? task.do_time : null,
         due_date: task.due_date, status: task.status }, { unit: 'none', date: null }, opts.time ?? null, today) : null;
     // 알림 icon only for an exception (rowAlarmIcon): a timed row muted on its own shows the bell with a slash.
     const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
@@ -1793,7 +1835,12 @@ export function FolderV2Detail({
         ) : head && (
           <button type="button" className={s.fheadBase} data-folder-base-head={head.kind}
             aria-label={head.label + ' · 남은 할 일 ' + leftCount + ' · 날짜 바꾸기'}
-            onClick={() => { const m = milestones.find(x => x.milestone.id === head.id); if (m) openMilestoneDatePicker(m); }}>
+            onClick={() => {
+              if (store.readOnly) return;
+              if (I3_WEEK_PICK && baseDays.length > 1) { setChooseBase(true); return; }
+              const m = milestones.find(x => x.milestone.id === head.id);
+              if (m) openMilestoneDatePicker(m);
+            }}>
             <EventCalendar />
             <span className={s.fheadBaseTx}>
               <b>{head.label}</b>{head.kind !== 'undated' && <> · {formatV14Day(head.date)}</>}
@@ -1833,7 +1880,7 @@ export function FolderV2Detail({
       )}
 
       {/* G① 폴더 맨 위 입력줄 ('이사 준비에 할 일 쓰기'; 빈 폴더는 첫 줄 + 붙여 넣기 안내) */}
-      {!store.readOnly && !isTuDate(folder.closed_on) && (
+      {!weekPicking && !store.readOnly && !isTuDate(folder.closed_on) && (
         <FolderWriteLine key={folder.id} store={store} folder={folder} rows={folderTasks} empty={folderEmpty} write={write} setWrite={setWrite} />
       )}
 
@@ -2131,6 +2178,21 @@ export function FolderV2Detail({
       )}
 
       {/* 이정표 날짜 고르기 시트 */}
+      {chooseBase && <div className={s.scrim} data-v4-scrim="" onClick={() => setChooseBase(false)}>
+        <SheetSection close={() => setChooseBase(false)} className={s.sheet} role="dialog" aria-modal="true"
+          aria-label="기준 날 고르기" data-folder-base-picker="" data-v4-sheet="" onClick={e => e.stopPropagation()}>
+          <SheetHead title="기준 날 고르기" close={() => setChooseBase(false)} />
+          <div className={s.sbody}>{baseDays.map(base => <button key={base.id} type="button" className={s.fheadBase}
+            onClick={() => {
+              setChooseBase(false);
+              const ms = milestones.find(m => m.milestone.id === base.id);
+              if (ms) openMilestoneDatePicker(ms);
+            }}>
+            <EventCalendar /><span className={s.fheadBaseTx}><b>{base.title.trim() || '기준 날'}</b>
+              <small>{base.date ? formatV14Day(base.date) : '날짜 없음'}</small></span><V14Icon name="go" size={16} />
+          </button>)}</div>
+        </SheetSection>
+      </div>}
       {addBase && (
         <div className={s.scrim} data-v4-scrim="" onClick={() => setAddBase(null)}>
           <SheetSection close={() => setAddBase(null)} className={s.sheet + ' ' + s.sheetHasFoot} role="dialog" aria-modal="true"
@@ -2153,7 +2215,20 @@ export function FolderV2Detail({
           </SheetSection>
         </div>
       )}
-      {activeDateMs && (
+      {baseEdit && <Suspense fallback={null}><BaseDateChange key={baseEdit.ops[0].opId} edit={baseEdit} store={store} close={() => setBaseEdit(null)} /></Suspense>}
+      {I3_WEEK_PICK && activeDateMs && <Suspense fallback={null}>
+        {fallbackCalendar ? <div className={s.scrim} data-v4-scrim="" onClick={() => setDateSheetMsId(null)}>
+          <SheetSection close={() => setDateSheetMsId(null)} className={s.sheet} role="dialog" aria-modal="true" aria-label="기준 날 날짜"
+            data-v4-sheet="" onClick={e => e.stopPropagation()}>
+            <SheetHead title={activeDateMs.milestone.title + ' · 날짜'} close={() => setDateSheetMsId(null)} />
+            <FallbackCalendar dayOnly calendarOpen commitTimeOnly when={activeDateMs.milestone} value={activeDateMs.date}
+              chooseWhen={when => changeBaseWhen(activeDateMs.milestone.id, when)} />
+          </SheetSection></div>
+        : <FallbackWhen store={store} id={activeDateMs.milestone.id} close={() => setDateSheetMsId(null)}
+            pick={() => { setDateSheetMsId(activeDateMs.milestone.id); setFallbackCalendar(true); }}
+            move={when => changeBaseWhen(activeDateMs.milestone.id, when)} detail={() => onOpenTask?.(activeDateMs.milestone.id)} />}
+      </Suspense>}
+      {!I3_WEEK_PICK && activeDateMs && (
         <div className={s.scrim} data-v4-scrim="" onClick={() => setDateSheetMsId(null)}>
           <SheetSection
             close={() => setDateSheetMsId(null)}

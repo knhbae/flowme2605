@@ -23,10 +23,12 @@ import { UnderSheet } from './UnderSheet';
 // 묶음 3 Codex r1 FIX 3: 폴더 (and 날짜, through TaskActions) show what changes first, like 하위로.
 import { MoveConfirmSheet } from './MoveConfirmSheet';
 import { chosenFolderPreview, type UnderPreview } from './under-pick';
+import { weekPickPeriod } from './week-pick';
 
-export function SelectBarV2({ store, selected, setSelected, order, cancel, moveDate }: {
+export function SelectBarV2({ store, selected, setSelected, order, cancel, moveDate, weekMove }: {
   store: TuStore; selected: ReadonlySet<string>; setSelected: (next: Set<string>) => void; order: () => string[];
   cancel: () => void; moveDate: (ids: string[]) => void;
+  weekMove?: (ids:string[],period:ReturnType<typeof weekPickPeriod>)=>void;
 }) {
   const [step, setStep] = useState<'bar' | 'folder' | 'sub'>('bar');
   // 일정 줄 (Codex 3차 FIX 3, 원칙 C): 지우기 with 일정 under the chosen ones asks like one line's 지우기 (how many kept).
@@ -35,6 +37,7 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
   // Codex 4차 FIX 5 (G-02): the sheet and its keep command load when first asked for.
   const [eventKit, setEventKit] = useState<typeof import('./EventDeleteSheet') | null>(null);
   const [error, setError] = useState('');
+  const [displayDay, setDisplayDay] = useState(localToday);
   const [confirm, setConfirm] = useState<{ preview: UnderPreview; go: () => Promise<void> } | null>(null);
   const allFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
@@ -64,18 +67,30 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
   const liveNow = useRef(liveIds);
   liveNow.current = liveIds;
   const allTop = ids.every(id => !store.getTask(id)?.parent_id);
-  const n = bar.count;
+  const n = weekMove ? selected.size : bar.count;
+  const period = weekMove ? weekPickPeriod(displayDay) : null;
+  const toggleAll = () => setSelected(allOn ? new Set() : new Set(order()));
 
   return <div data-tu-action-bar="" data-tu-select-v2={step}>
     <div className={s.top} role="region" aria-label="고르기">
       <b aria-live="polite">{n + '개 고름'}</b>
-      {step === 'bar' && <button type="button" data-v2-all="" onClick={() => setSelected(allOn ? new Set() : new Set(order()))}>{allOn ? '모두 해제' : '모두 고르기'}</button>}
+      {step === 'bar' && <button type="button" data-v2-all="" onClick={toggleAll}>{allOn ? '모두 해제' : '모두 고르기'}</button>}
       <button type="button" data-v2-cancel="" onClick={cancel}>취소</button>
     </div>
     {/* Codex 합친 후보 r2 FIX 2: while 하위로 or the 폴더 preview is open the bar steps aside, so it never covers the
         preview's one button (phone 390: the bar from y 791 sat over the button at 780~828). */}
-    {step !== 'sub' && !confirm && <div className={s.bar} role="toolbar" aria-label="고른 할 일">
+    {step !== 'sub' && !confirm && <div className={s.bar} role="toolbar" aria-label="고른 할 일" data-week-actions={weekMove ? '' : undefined}>
       <b className={s.count}>{n}개 고름</b>
+      {period && weekMove && <>
+        <button type="button" className={s.wideAll} onClick={toggleAll}>{allOn ? '모두 해제' : '모두 고르기'}</button>
+        <button type="button" data-v2-act="week" disabled={!n || store.readOnly} onClick={() => {
+          const day=localToday(), current=weekPickPeriod(day);
+          if(current.label!==period.label){
+            setDisplayDay(day);setError('날짜가 바뀌었어요. 기간을 확인하고 다시 눌러 주세요.');return;
+          }
+          setError('');weekMove(ids,current);
+        }}>{period.label}</button>
+      </>}
       <button type="button" data-v2-act="date" disabled={!bar.enabled.date || store.readOnly} title={bar.why ?? undefined}
         onClick={() => moveDate(ids)}><span aria-hidden="true">📅</span>날짜</button>
       {bar.subsOnly

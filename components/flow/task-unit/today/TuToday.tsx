@@ -52,7 +52,8 @@ import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
 import { markDonePop } from './done-count';
 import v4 from './TuTodayV4.module.css';
-import { V14_UI } from '../v14-flag';
+import { I3_WEEK_PICK, V14_UI } from '../v14-flag';
+import { FlowHints, todayBaseHints } from './FlowHints';
 import { SHARE_TARGET_ON } from '../../../../lib/flow/integrated-poc/share-target/switch';
 import { REWARD_V1 } from '../reward-flag';
 
@@ -78,10 +79,6 @@ const DueWaitingFold = v4Part('DueWaitingFold');
 const BusyTodayOverdue = v4Part('BusyTodayOverdue');
 // 보상 장치 v1 (2026-12-05, gated behind REWARD_V1).
 const TodayTraceBar = v4Part('TodayTraceBar'), TodayBaselineSetting = v4Part('TodayBaselineSetting'), BackGuard = v4Part('BackGuard');
-function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
-  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
-  return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
-}
 const NO_BLOCKS:readonly TuTimeBlock[]=[];
 type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
@@ -161,6 +158,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const overdue=useOverdue(store,today,paused,V14_UI && preview);
   const calendarFolders=useMemo(()=>{const runs=new Map(flows?.imports.filter(i=>!i.undone&&i.anchor).map(i=>[i.folderId,i.anchor]));return runs.size?folders.map(f=>runs.has(f.id)?{...f,end_date:runs.get(f.id)??null}:f):folders;},[folders,flows?.imports]);
   const nextFlows=useMemo(()=>upcomingFlows(folders,tasks,repeats,occurrences,today,paused),[folders,tasks,repeats,occurrences,today,paused]);
+  const showTopHints=preview && V14_UI && I3_WEEK_PICK;
+  const baseHints=useMemo(()=>showTopHints?todayBaseHints(folders,tasks,today,paused):[],[showTopHints,folders,tasks,today,paused]);
   const flowRuns=useMemo(()=>new Map(flows?.imports.filter(i=>!i.undone).map(i=>[i.folderId,i])),[flows?.imports]);
   const flowRepeatBlocks=useMemo(()=>{
     const blocks=new Map<string,ReturnType<typeof projectRepeats>>();
@@ -821,6 +820,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {render(getBlock(projected,'day',dayScreen),{showBlank:true,showGroupMove:true,history:history.get(dayScreen),
             v4:{head:null,hideHead:true,headClass:v4.dh,onHead:()=>{},foldDone:true,foldClass:v4.donef,sectionClass:v4.section}})}</div>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn || !!(preview && !wide && dayScreen)}>
+          {showTopHints && (baseHints.length>0 || nextFlows.length>0) && <FlowHints rows={nextFlows} bases={baseHints} openFolder={openFromToday} go={go}/>}
           {(tasks.length>0 || repeats.length>0 || dayMemos.length>0) && preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
@@ -831,9 +831,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} subDays={subDays} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} reveal={reveal} dropTemp={setUnpin}
             ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection todayList store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             onDayScreen={wide?undefined:openDayScreen}
-            todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}
+            todayAfter={<>{!showTopHints && !wide && nextFlows.length>0 && <FlowHints rows={nextFlows} go={go}/>}
+              {V14_UI && <DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/>}</>}
             todayEnd={V14_UI?<MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/>:null}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><BusyTodayOverdue store={store} askItems={overdue.ask} dueItems={overdue.due} tasks={tasks} folders={folders} today={today} wide={wide} openDetail={actions.openDetail}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><BusyTodayOverdue store={store} askItems={overdue.ask} dueItems={overdue.due} tasks={tasks} folders={folders} today={today} wide={wide} openDetail={actions.openDetail}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{!showTopHints && wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),

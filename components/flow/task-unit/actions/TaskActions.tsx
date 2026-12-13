@@ -4,10 +4,11 @@ import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, copySubtask, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import { baseFollow } from '../../../../lib/flow/task-unit/model/event-read';
+import { baseFollow, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
 import { linkNoticeNow } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
@@ -26,7 +27,9 @@ import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
 const RecordSheetFor = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordSheetFor })));
 import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
-import { V14_UI } from '../v14-flag';
+import { I3_WEEK_PICK, V14_UI } from '../v14-flag';
+import type { BaseDateEdit } from '../line/BaseDateChange';
+const BaseDateChange = lazy(() => import('../line/BaseDateChange'));
 import { REWARD_V1 } from '../reward-flag';
 // F6 할 일에서 Flow 보내기 (preview accounts, V14_UI): the send sheet and its draft builder load only when it opens (G-02).
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
@@ -71,11 +74,13 @@ type Notice={text:string;folderDelete?:TuFolderUndoTarget;undo?:TuCommandUndoTar
   deletes?:readonly string[]};
 /** 'folder-row': opened from a folder page row (12/7), which is not a write line: '하위 할 일 추가' goes to 자세히 there. */
 type MenuFrom='folder-row';
+type WeekSelection = {folderId:string; rows:()=>TuTask[]};
 type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
   /** The 자세히 asked to start a 하위 할 일 (id, a number unique to the ask); TaskDetail's subAsk. */
   subAsk:{id:string;n:number}|null;
   removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
   beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void;
+  beginWeekSelect:(scope:WeekSelection)=>void;endWeekSelect:(folderId:string)=>void;weekFolderId:string|null;
   /** A menu, move or progress sheet is open (the today-v4 + button hides). */
   modal:boolean;
   /** today-v4 (V11-2): the task shown in 자세히, and what that page does through the same paths as the menu. */
@@ -87,6 +92,7 @@ type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;mem
   moveWhen:(id:string,quick:QuickWhen)=>void;pickFolder:(id:string)=>void;
   /** 핵심 줄 A (Codex FIX 1): the [언제] 알약 opens the 언제 창; 'due' from the red ~M/D (its 마감 line open). */
   openWhen:(id:string,part?:'due')=>void;
+  changeBaseWhen:(id:string,when:NonNullable<Destination['when']>)=>void;
   /** 다음 묶음 E③: the 하는 중 nudge '폴더로 옮기기' asks as the menu's 폴더로 만들기 does. */
   folderConvert?:(id:string)=>void;
   /** 다른 할 일 아래로 from anywhere (the menu, 자세히): the 결정 #7 notice for a task with subtasks, else the pick sheet. */
@@ -142,7 +148,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
   const [confirmMove,setConfirmMove]=useState<{t:Transfer;d:Destination}|null>(null);
+  const [baseEdit,setBaseEdit]=useState<BaseDateEdit|null>(null);
   const [transfer,setTransfer]=useState<Transfer|null>(null),[selecting,setSelecting]=useState(false),[selected,setSelected]=useState<ReadonlySet<string>>(new Set());
+  const [week,setWeek]=useState<WeekSelection|null>(null);
+  const weekScope=useRef<WeekSelection|null>(null);
+  const pickedRows=useRef(new Map<string,TuTask>());
+  const endWeekSelect=useCallback((folderId:string)=>{
+    if(weekScope.current?.folderId!==folderId)return;
+    weekScope.current=null;pickedRows.current.clear();setWeek(null);setSelecting(false);setSelected(new Set());
+    setTransfer(null);setConfirmMove(null);setError('');
+  },[]);
   const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0),[record,setRecord]=useState<string|null>(null);
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
@@ -173,22 +188,36 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     el.addEventListener('tu-open-when',on);return ()=>el.removeEventListener('tu-open-when',on);},[store]);
   // 옮기기 v2: the lines on screen, top to bottom (Shift ranges, a drag of chosen lines, 모두 고르기).
   const lineOrder=()=>{const seen=new Set<string>();
+    const eligible=week?new Set(week.rows().map(row=>row.id)):null;
     for(const el of scope.current?.querySelectorAll<HTMLElement>('[data-tu-line]')??[]){const id=el.dataset.tuLine,row=id?store.getTask(id):undefined;
-      if(id && row && !row.deleted_at && el.getClientRects().length)seen.add(id);}
+      if(id && row && !row.deleted_at && (!eligible||eligible.has(id)) && el.getClientRects().length)seen.add(id);}
+    if(eligible)for(const id of eligible)seen.add(id);
     return [...seen];};
+  function selectMany(next:Set<string>){
+    if(week){
+      const before=pickedRows.current, eligible=new Map(week.rows().map(row=>[row.id,row]));
+      const after=new Map<string,TuTask>();
+      for(const id of next){const row=before.get(id)??eligible.get(id);if(row)after.set(id,row);}
+      pickedRows.current=after;setSelected(new Set(after.keys()));
+    }else setSelected(next);
+  }
   const dismiss=useCallback(()=>setMessage(null),[]);
   const task=tasks.find(r=>r.id===menu && !r.deleted_at);
   const menus=useLineMenu(!!menu);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
   useEffect(()=>{
     if(!selecting)return;
-    const update=()=>{for(const button of scope.current?.querySelectorAll<HTMLElement>('[data-tu-select-line]')??[]){
-      button.setAttribute('aria-pressed',String(selected.has(button.closest<HTMLElement>('[data-tu-line]')?.dataset.tuLine??'')));
+    const update=()=>{const eligible=week?new Set(week.rows().map(row=>row.id)):null;
+      for(const button of scope.current?.querySelectorAll<HTMLElement>('[data-tu-select-line]')??[]){
+      const id=button.closest<HTMLElement>('[data-tu-line]')?.dataset.tuLine??'';
+      button.setAttribute('aria-pressed',String(selected.has(id)));
+      if(eligible&&!eligible.has(id)&&!selected.has(id))button.setAttribute('aria-disabled','true');
+      else button.removeAttribute('aria-disabled');
     }};
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
-  },[selecting,selected]);
-  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);setEventAsk(null);setFlowSend(null);anchor.current=null;}
+  },[selecting,selected,week,tasks]);
+  function cancel(){weekScope.current=null;pickedRows.current.clear();setWeek(null);setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);setFolderAsk(null);setEventAsk(null);setFlowSend(null);anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string},ops:readonly TuOp[])=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -224,12 +253,36 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
    * and does not snap: its dates follow the server's 기준일 rule, which v1.2 does not change (memo, FOLDER-FINITE-v1 v1.2).
    */
   function deliver(t:Transfer,d:Destination){
+    const target=d.rowId?store.getTask(d.rowId):null;
+    const when=d.when??(target && !target.parent_id?target:null);
+    if(preview && I3_WEEK_PICK && t.mode==='move' && when && t.ids.some(id=>isBaseDay(store.getTask(id)))){
+      if(when.do_unit!=='day' && when.do_unit!=='none'){
+        snack({text:'기준 날은 하루를 고르거나 날짜를 뺄 수 있어요.'});return;
+      }
+      // A pre-v1.4 import may still use its server anchor edit. Keep that owner's date limit.
+      for(const id of t.ids){
+        const row=store.getTask(id),limit=row && flows?.limit(row);
+        if(row && limit && when.do_date && when.do_date>limit){
+          flows?.move(row,{do_unit:when.do_unit,do_date:when.do_date,do_time:when.do_time??null});return;
+        }
+      }
+      try{
+        const ops=transferTasks(store,t.ids,d,'move');
+        if(ops.length)setBaseEdit({rows:tasks,ops,ids:d.rowId?[...t.ids,d.rowId]:t.ids});
+        setWhenFor(null);cancel();
+      }catch(e){snack({text:e instanceof RangeError?e.message:'기준 날을 바꾸지 못했어요.'});}
+      return;
+    }
     if(!baseFollow()){deliverNow(t,d,null);return;}
     if(followKit){deliverNow(t,d,followKit.followSnap(store,t,d));return;}
     void import('./follow-deliver').then(m=>{followKit=m;deliverNow(t,d,m.followSnap(store,t,d));},()=>deliverNow(t,d,null));
   }
   /** snap: the notice's words for the move (a snap, or a 기준 날's followers) and the snapped task's link (add). */
   function deliverNow(t:Transfer,d:Destination,snap:FollowSnap|null){
+    if(week && t.mode==='move' && d.when){
+      void saveWeekSelection(t.ids,d,whenLabel({...d.when,do_time:d.when.do_time??null}),snap);
+      return;
+    }
     if(flows&&t.mode==='move'){
       const dest=d.rowId?store.getTask(d.rowId):undefined;
       const when=d.when??dest;
@@ -394,7 +447,30 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     flushSync(()=>setMenu(null));
     flushSync(()=>{setDetail(id);setSubAsk(old=>({id,n:Math.max(Date.now(),(old?.n??0)+1)}));});
   }
-  function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
+  async function saveWeekSelection(ids:readonly string[],destination:Destination,label:string,snap:FollowSnap|null=null){
+    const selection=weekScope.current;
+    if(!selection || busy.current || store.readOnly || !ids.length)return;
+    busy.current=true;
+    try{
+      const rows=ids.map(id=>pickedRows.current.get(id)).filter((row):row is TuTask=>!!row);
+      const {submitI3}=await import('../i3-command');
+      if(selection!==weekScope.current || rows.length!==ids.length)return;
+      const eligible=new Set(selection.rows().map(row=>row.id));
+      const unavailable=rows.filter(row=>!eligible.has(row.id));
+      if(unavailable.length){setError('고른 뒤 바뀐 일 · '+unavailable.map(row=>row.title).join(', '));return;}
+      const date=destination.when?.do_date;
+      if(date && rows.some(row=>{const limit=flows?.limit(row);return !!limit && date>limit;})){
+        setError('폴더의 기준일 안에서 날짜를 골라 주세요.');return;
+      }
+      const ops=transferTasks(store,ids,destination,'move');
+      snap?.add?.(ops);
+      const saved=await submitI3(store,{rows,ops,text:label+' · '+ids.length+'개 옮겼어요',
+        validate:()=>{const live=new Set(selection.rows().map(row=>row.id));return rows.every(row=>live.has(row.id));}});
+      if(saved && selection===weekScope.current)cancel();
+    }catch(error){setError(error instanceof RangeError?error.message:'저장하지 못했어요. 다시 눌러 주세요.');}
+    finally{busy.current=false;}
+  }
+  function toggle(id:string){const next=new Set(selected);if(!next.delete(id))next.add(id);selectMany(next);}
   // 옮기기 v2 (PC): Ctrl (Cmd) click adds or drops a line, Shift click adds the range; never on a line being written.
   const modifierPick=(e:{target:EventTarget|null;shiftKey:boolean;ctrlKey:boolean;metaKey:boolean})=>{
     if(!preview || store.readOnly || !(e.shiftKey || e.ctrlKey || e.metaKey) || !(e.target instanceof Element) || transfer || menu)return null;
@@ -408,13 +484,15 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const picked=modifierPick(e);
     if(picked){
       e.preventDefault();e.stopPropagation();
+      if(week && !selected.has(picked) && !lineOrder().includes(picked))return;
       const next=pickWithModifiers(selecting?selected:new Set(),selecting?anchor.current:null,lineOrder(),picked,{shift:e.shiftKey,toggle:e.ctrlKey || e.metaKey});
-      anchor.current=next.anchor;setSelecting(true);setSelected(next.selected);return;
+      anchor.current=next.anchor;setSelecting(true);selectMany(next.selected);return;
     }
     if(transfer?.direct){
       const hit=dropTarget(e.target,store);if(!hit)return;
       e.preventDefault();e.stopPropagation();deliver(transfer,hit.target);return;
     }
+    if(week && e.target.closest('[data-v14-repeat-row],[data-v14-ms-menu-open]')){e.preventDefault();e.stopPropagation();return;}
     if(selecting){
       const id=e.target.closest<HTMLElement>('[data-tu-line]')?.dataset.tuLine;if(!id || !store.getTask(id))return;
       e.preventDefault();e.stopPropagation();toggle(id);
@@ -440,7 +518,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const el=scope.current;if(!el)return;
     return listenGestures(el,{store,lift:setLifted,
       // 옮기기 v2 (preview): chosen lines can still be dragged, all of them together; otherwise choosing stops gestures.
-      active:()=>{const {selecting:on,...open}=live.current;return !store.readOnly && !Object.values(open).some(Boolean) && (preview || !on);},
+      active:()=>{const {selecting:on,...open}=live.current;return !weekScope.current && !store.readOnly && !Object.values(open).some(Boolean) && (preview || !on);},
       drop:(id,d)=>act.current.deliver({ids:dragIds(id,chosen.current,act.current.lineOrder()),mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
       done:id=>act.current.swipeDone(id),
       ...(preview && kit?{view:kit.dragView(el,store,id=>dragIds(id,chosen.current).length),
@@ -504,21 +582,25 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const closeWhen=()=>setWhenFor(null);
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,subAsk,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(whenFor||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
+    modal:!!(baseEdit||whenFor||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>askDelete(id),
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
+    beginWeekSelect:next=>{if(I3_WEEK_PICK && preview && !store.readOnly){cancel();weekScope.current=next;setWeek(next);setSelecting(true);}},
+    endWeekSelect,weekFolderId:week?.folderId??null,
+    changeBaseWhen:(id,when)=>deliver({ids:[id],mode:'move',direct:false},{when}),
     moveWhen,openWhen:(id,part)=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setWhenFor({id,part});}},moveUnder,flowSendCount,sendFlow,
     ...(ONGOING_WRITE?{toOngoing}:{}),...(preview?{continueTask:(id:string)=>{if(store.getTask(id) && !store.readOnly){setMenu(null);setContinuing(id);}}}:{}),pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
     folderConvert:id=>{const t=store.getTask(id);if(!t || t.deleted_at || store.readOnly)return;setMenu(null);
       if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,t),'폴더로 만들었습니다.');}}}>
-    <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
+    <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined} data-tu-week-pick={week?.folderId}
       data-tu-picking={transfer?.direct || undefined} data-tu-move-v2={preview || undefined}
       onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
       {children}
-      {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={setSelected} order={lineOrder}
+      {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={selectMany} order={lineOrder}
+        weekMove={week?(ids,period)=>void saveWeekSelection(ids,{when:{do_unit:'week',do_date:period.start,do_time:null}},period.label):undefined}
         cancel={cancel} moveDate={ids=>start(ids,'move',true)}/>}
       {(transfer?.direct || !preview && (selecting || lifted)) && <div className={styles.tools} data-tu-action-bar="" role="region" aria-label="줄 조작">
         {transfer?.direct?<span>놓을 자리를 눌러 주세요.</span>:lifted?<span>놓을 자리에서 손을 떼세요.</span>:<>
@@ -537,6 +619,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           inFolder={menuFrom.current==='folder-row'}/>:
           <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <Suspense fallback={null}><MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
+          dayOnly={preview && I3_WEEK_PICK && transfer.mode==='move' && transfer.ids.some(id=>isBaseDay(store.getTask(id)))}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})}
           choose={when=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{when}}):deliver(transfer,{when})}
@@ -567,6 +650,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {folderPick && <Suspense fallback={null}><FolderFind folders={folders} tasks={tasks} value={store.getTask(folderPick)?.folder_id??null} title="폴더 바꾸기" sub="날짜는 그대로예요."
           store={store} anchor={wide && menuAnchor instanceof HTMLElement?menuAnchor:null} close={()=>setFolderPick(null)}
           pick={folderId=>{const id=folderPick;setFolderPick(null);if(store.getTask(id))deliver({ids:[id],mode:'move',direct:false},{folderId});}}/></Suspense>}
+        {baseEdit && <Suspense fallback={null}><BaseDateChange key={baseEdit.ops[0].opId} store={store} edit={baseEdit} close={()=>setBaseEdit(null)}/></Suspense>}
         {whenFor && <TaskWhenSheet store={store} id={whenFor.id} part={whenFor.part} close={closeWhen} detail={()=>setDetail(whenFor.id)}
           pick={()=>moveWhen(whenFor.id,'pick')} move={when=>deliver({ids:[whenFor.id],mode:'move',direct:false},{when})}/>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}

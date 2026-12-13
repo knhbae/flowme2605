@@ -4,7 +4,8 @@
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
-import { dueAllowed } from '../../../../lib/flow/task-unit/model/event-read';
+import { dueAllowed, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
+import { I3_WEEK_PICK } from '../v14-flag';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -258,6 +259,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     const kind = currentKind();
     if (kind.k === 'sub') { setPanel(null); subDate({ do_unit: 'day', do_date: subTimeDay(store, savedRow(), kind.parent, localToday(), time), do_time: time }); return; }
     const at = ctx.place(), day = at.do_unit === 'day' && at.do_date ? at.do_date : localToday();
+    if (I3_WEEK_PICK && isBaseDay(savedRow())) { moveTo({ do_unit: 'day', do_date: day, do_time: time }); return; }
     if (store.getTask(id)) { reopen.id = id; reopen.panel = 'time'; reopen.at = Date.now(); }
     ctx.changePlace({ ...at, do_unit: 'day', do_date: day, do_time: time });
   }
@@ -491,6 +493,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // ---- the board ----
   function moveTo(when: TuWhen) {
     setPanel(null);
+    if (I3_WEEK_PICK && isBaseDay(savedRow())) { taskActions.changeBaseWhen(id, when); return; }
     ctx.changePlace({ ...ctx.place(), ...when });
   }
   /** G3: 날짜 정하기 on a 하위 line — a day alone keeps its time (a task's rule); a changed time in the sheet goes with it. */
@@ -565,12 +568,13 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   const today = localToday(), slot = slotNow(true);
   // 12/4 rule A: a saved 하위 line with a date of its own shows that date (else '위 할 일과 같이').
   const saved = row && !row.deleted_at ? store.getTask(id) : undefined;
+  const dayOnly = I3_WEEK_PICK && isBaseDay(saved);
   const ownRow = k.k === 'sub' && saved && !saved.deleted_at && saved.parent_id === k.parent && ownDated(saved) ? saved : null;
   const back = (title: string): BoardItem => ({ key: 'back', label: '← ' + title, back: true, onClick: () => { setPanel(null); ctx.restoreFocus(); } });
   let items: BoardItem[], label = '이 줄에서 할 수 있는 것', sheet: React.ReactNode = null, folderBand: React.ReactNode = null;
   if (panel === 'date' || panel === 'date-sheet' || panel === 'time') {
     const sub = k.k === 'sub';
-    items = [...dateChoices(today, sub, dueAllowed(saved)).map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
+    items = [...dateChoices(today, sub, !dayOnly && dueAllowed(saved)).filter(c => !dayOnly || c.key !== 'next-week').map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
       value: c.key === 'time' ? p.do_time?.slice(0, 5) ?? '없음' : undefined,
       pressed: c.key === 'pick' || c.key === 'time' ? undefined : sub ? (ownRow ? c.key !== 'same' && dateChoiceOn(c, ownRow) : c.key === 'same') : dateChoiceOn(c, p),
       expanded: c.key === 'pick' ? panel === 'date-sheet' : c.key === 'time' ? panel === 'time' : undefined, onClick: () => pickDate(c) })), back('날짜')];
@@ -586,11 +590,11 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     label = '날짜 고르기';
     // G3 (E113): a 하위 line's sheet starts from its own day and time, so its time field is that time and is saved.
     if (panel === 'date-sheet') sheet = <>
-      <DateSheet commitTimeOnly value={sub ? ownRow?.do_date ?? null : p.do_date}
+      <DateSheet commitTimeOnly dayOnly={dayOnly} value={sub ? ownRow?.do_date ?? null : p.do_date}
         when={sub ? ownRow ? { do_unit: ownRow.do_unit, do_date: ownRow.do_date, do_time: ownRow.do_time } : undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
         maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={(w, timeChanged) => sub ? subPick(w, timeChanged) : moveTo(w)} />
       {/* 저장 규칙이 거절하는 선택지는 내놓지 않는다: 일정·기준 날에는 마감이 없다 (event-read dueAllowed). */}
-      {dueAllowed(saved) && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
+      {!dayOnly && dueAllowed(saved) && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
     const folders = store.getFolders(), current = p.folder_id ?? null;
     const order = folderRow.current ??= chipsFor(folders, store.getTasks(), current);

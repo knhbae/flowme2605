@@ -1,3 +1,5 @@
+import { changedDates, dateCheck, staleDates } from './date-guard';
+import type { DateGuard } from '../model/store-port';
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { LINK_RULE_RETRY_TEXT, linkNoticeNow, linkRuleNow, loadLinkRule, preloadLinkRule, snapGuardNow, touchesLinkRow, writesDateLink } from './link-rule';
@@ -259,7 +261,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
-    const stateChanged=snapshot.meta.state!==s.meta.state || !equal(snapshot.meta.recordReceipts,s.meta.recordReceipts);
+    const stateChanged=snapshot.meta.state!==s.meta.state || !equal(snapshot.meta.recordReceipts,s.meta.recordReceipts) || !equal(snapshot.meta.dateReceipts,s.meta.dateReceipts);
     if(snapshot.meta.batch?.batchId!==s.meta.batch?.batchId)watchReceipt(s.meta.batch);
     snapshot=s;
     if(pending.size){
@@ -308,7 +310,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       const failed=localToken?pending.get(localToken):undefined;
       if(localToken)pending.delete(localToken);
       if(failed)show(snapshot,false,new Set(failed.ops.map(op=>op.id)));
-      writeFailed=true;refreshStatus();throw e;
+      if (!(e instanceof Error && e.message === 'date-changed')) writeFailed=true;
+      refreshStatus();throw e;
     }
   }
   const stopTimer=(id:string)=>{clearTimeout(timers.get(id));timers.delete(id);};
@@ -330,7 +333,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
     return droppedOwnKeys(prior,next).length>0;
   }
-  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void,replacesHeld?:string){
+  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string,track?:(cmdId:string)=>void,replacesHeld?:string,guard?:DateGuard){
     if(!writable())throw new Error('read-only');
     if(!asked.length)throw new RangeError('command size');
     // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
@@ -386,17 +389,25 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(planned.length+(journalCreate?1:0)>TU_COMMAND_OPS && (planned.some(isSeriesOp) || touchesDateLink(planned,id=>memory.getTask(id)?.own_values)))
       throw new RangeError('linked-too-many');
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
+    if (guard) {
+      if (planned.length > TU_COMMAND_OPS) throw new RangeError('linked-too-many');
+      if (changedDates(guard.rows, memory.getTask).length || guard.validate?.() === false) throw new Error('date-changed');
+    }
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
     const token=Symbol();
     const generation=snapshot.meta.generation;
     if(input){stopTimer(input.id);consumed.set(input.id,input.entry);}
-    pending.set(token,{ops});
-    show(snapshot,false,new Set(ops.map(op=>op.id)));
+    if (!guard) {
+      pending.set(token,{ops});
+      show(snapshot,false,new Set(ops.map(op=>op.id)));
+    }
     let trackedId='';
     try{
       let checkedCommand:{opId:string;ids:string[]}|null=null;
       await write('local',s=>{
         checkedCommand=null;trackedId='';
+        if (guard && (s.meta.generation !== generation || guard.validate?.() === false ||
+          changedDates(guard.rows, id => value<TuTask>(s, 'task', id)).length)) throw new Error('date-changed');
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
         // next22 FIX 1d: the refused command this one carries goes in this same write (as 버리기 would: what was queued
         // behind it goes too, and the view is read again without it before this one is laid on).
@@ -416,6 +427,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         for(let i=0;i<changes.length;i+=TU_COMMAND_OPS){
           const chunk=changes.slice(i,i+TU_COMMAND_OPS);
           checkNoteCapacity(s,chunk);
+          const guardIds = guard && new Set([...guard.rows.map(t => t.id), ...chunk.filter(op => op.kind.startsWith('task.')).map(op => op.id)]);
+          const before = guardIds && dateCheck(s, guardIds, chunk);
           const top=s.meta.undo.at(-1);
           const tracked=logUndo
             ? applyTrackedCheck(s,chunk,()=>applyLocal(s,chunk,now(),logUndo,edit))
@@ -428,6 +441,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // 끝이 있는 폴더 (store/snap-guard): a snap is watched; a first one goes after its move.
           // This device's own change of a watched task or its 기준 날 is the new premise.
           if(s.meta.snapWatch)s.meta.snapWatch=s.meta.snapWatch.filter(w=>!chunk.some(op=>op.id===w.id||op.id===w.base));
+          if (before && guardIds) {
+            // One command even with timetable deletes or an automatically calculated link change.
+            const q = enqueue(s, chunk, now(), false);
+            s.outbox.set(q.key, {...q, dateGuard: before});
+            trackedId = q.cmdId;
+            if (entry && entry !== top) entry.dateGuard = dateCheck(s, guardIds, chunk);
+            continue;
+          }
           const snapSplit=rule && !chunk.some(isSeriesOp) ? snapGuardNow()?.prepareSnaps(s,chunk) : null;
           const split=chunk.some(isSeriesOp)?null:snapSplit ?? splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
@@ -444,8 +465,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(input && equal(consumed.get(input.id),input.entry))consumed.delete(input.id);
       refreshStatus();
     }
+    if (guard && trackedId) guard.queued(trackedId);
     if(track && trackedId)track(trackedId);
-    if(unlinked && logUndo && notice)notice.announceUnlink(unlinked,asked[0].opId);
+    if(!guard && unlinked && logUndo && notice)notice.announceUnlink(unlinked,asked[0].opId);
     syncAfterInput();
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});
@@ -810,7 +832,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getCommandReceipt:id=>snapshot.meta.recordReceipts?.[id] ?? (snapshot.held.has(id)?'rejected':
       (snapshot.meta.batch?.batchId===lateBatchId && snapshot.meta.batch?.commands.some(c=>c.cmdId===id)) ||
         snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
-    commitOps:(ops,input,opts)=>commit(ops,input,true,undefined,undefined,opts?.replacesHeld), canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
+    getDateReceipt:id=>snapshot.meta.dateReceipts?.[id],
+    commitOps:(ops,input,opts)=>commit(ops,input,true,undefined,undefined,opts?.replacesHeld,opts?.dateGuard), canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))],...(last.firstOpId?{firstOpId:last.firstOpId}:{})}:null;},
     peekLocalCheck:()=>writable()?lastCheck:null,
     async undo(target,onQueued){
@@ -832,6 +855,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
             entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
         }
         const back=s.meta.undo[index];if(!back)return;
+        if (back.dateGuard && (staleDates(s, back.dateGuard, false).length ||
+          [...s.outbox.values()].some(q => q.dateGuard && (q.undoContext?.firstOpId === back.firstOpId ||
+            q.ops.some(op => op.opId === back.firstOpId))))) return;
         // r5d (Codex r5c P1, 반복 500개): a folder delete split into TU_COMMAND_OPS pieces goes back whole, every piece (one
         // group), the folder's piece first (it holds folder.restore, so the repeats come back into a live folder).
         // The top undo button supplies no target. Only expand a grouped folder deletion, never a large paste.
@@ -851,7 +877,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
           // undo what the server kept for another device).
           const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(entry,ops)};s.outbox.set(q.key,q);
-          if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
+          if (entry.dateGuard) {
+            s.outbox.set(q.key, {...q, dateGuard: entry.dateGuard, undoContext: {...entry, ops: []}});
+          }
+          else if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
             s.outbox.set(q.key,{...q,undoContext:{...entry,ops:[]},...(onQueued?{trackReceipt:true}:{})});
           queuedId??=q.cmdId;
         }
@@ -930,6 +959,12 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           timers.delete(id);if(!closed)background(saveInput(id,entry,session));
         },400));
       }
+    },async finishLineEdit(id){
+      if(!writable())throw new Error('read-only');
+      stopTimer(id);
+      const entry=journal.entries().get(id);
+      if(entry)await saveInput(id,entry,activeEdit===id?editSession:undefined);
+      else await inputWrites.get(id)?.promise;
     },endEdit,flush(){
       if(closed)return Promise.resolve();
       if(flushing)return flushing;

@@ -1,4 +1,5 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
+import { recordDateResult, staleDates } from './date-guard';
 import { recoverFolderCommands } from './folder-recovery';
 import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
@@ -57,6 +58,19 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
   const rejected:{q:Queued;draft:Held}[]=[];
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
+    if (q.dateGuard) {
+      recordDateResult(s, q, answers);
+      // A partial reply never leaves an inverse for the rows kept elsewhere. Rebuild below
+      // overlays unrelated pending edits on the server copy, without replaying our failed dates.
+      const lost = q.ops.filter((_, i) => answers[i]?.result !== 'applied');
+      keepOthers(s, lost);
+      if (lost.length) rebaseMoveExtras(s, q.key, lost, rows?.tasks);
+      if (q.undoContext?.firstOpId && answers.some(a => a.result === 'applied')) {
+        s.meta.undo = s.meta.undo.filter(e => e.firstOpId !== q.undoContext!.firstOpId);
+      }
+      s.outbox.delete(q.key);
+      continue;
+    }
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
     // A full refusal can still be repaired under a new folder. Settle it after recovery below.
@@ -311,6 +325,41 @@ export class Sender {
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
       const batch=assigned.meta.batch;
       if(!batch)break;
+      const guarded = [...assigned.outbox.values()].find(q => q.batchId === batch.batchId && q.dateGuard);
+      if (guarded) {
+        // Also run after reconnect or a lost reply. lookup above always takes precedence:
+        // never reinterpret a command that already has a receipt as a stale selection.
+        await this.pull();
+        if (this.closed) return;
+        state = await this.p.read();
+        if (state.meta.stop || state.meta.state !== 'moved') return;
+        if (state.meta.batch?.batchId !== batch.batchId) continue;
+        const stale = staleDates(state, guarded.dateGuard!, true);
+        if (stale.length) {
+          state = await this.p.write('ack', s => {
+            const q = s.outbox.get(guarded.key);
+            if (s.meta.batch?.batchId !== batch.batchId || !q?.dateGuard || q.batchId !== batch.batchId) return;
+            const blocked = new Set(staleDates(s, q.dateGuard, true));
+            if (!blocked.size) return;
+            // Never separate a link graph or its timetable from its move.
+            const lost = q.ops.filter(op => q.dateGuard!.together || blocked.has(op.id));
+            const rest = q.ops.filter(op => !lost.includes(op));
+            if (rest.length && lost.length) {
+              keepOthers(s, lost);
+              s.outbox.set(q.key, {...q, batchId: undefined, ops: rest,
+                dateGuard: {...q.dateGuard, seen: q.dateGuard.seen.filter(t => !blocked.has(t.id))},
+                skippedDates: [...(q.skippedDates ?? []), ...blocked]});
+            } else {
+              recordDateResult(s, q, q.ops.map(op => ({opId: op.opId, result: 'kept-other'})));
+              refusedCommand(s, q, this.p.now());
+              s.outbox.delete(q.key);
+            }
+            s.meta.batch = null;
+            reapplyPending(s, this.p.now());
+          });
+          continue;
+        }
+      }
       let receipt:TuOpResult[] | undefined;
       let raw:unknown;
       try {raw=await this.request({kind:'apply',batch});}
@@ -328,6 +377,8 @@ export class Sender {
         if(receipt) {await this.pull({batch,results:receipt});}
         else {
           if(this.closed || (await this.p.read()).meta.state==='returned')return;
+          // Re-enter through lookup and the date check before any replay.
+          if (guarded) throw new Error('date receipt pending');
           raw=await this.request({kind:'apply',batch});
         }
       }
@@ -351,13 +402,19 @@ export class Sender {
               // The envelope failed before the server could give any per-command results.
               for(const q of s.outbox.values())if(q.batchId===batch.batchId){
                 refusedCommand(s,q,this.p.now());
-                holdRejected(s,q,'shape',this.p.now());
+                if (q.dateGuard) {
+                  recordDateResult(s, q, []);
+                  s.outbox.delete(q.key);
+                } else holdRejected(s,q,'shape',this.p.now());
               }
               s.meta.batch=null;
-              s.meta.stop='invalid';
-              s.meta.invalidApply=true;
+              if (!guarded) {
+                s.meta.stop='invalid';
+                s.meta.invalidApply=true;
+              }
               reapplyPending(s,this.p.now());
             });
+            if (guarded) continue;
             return;
           }
           await this.fail(raw.reason);

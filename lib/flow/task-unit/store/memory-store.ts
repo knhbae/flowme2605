@@ -109,11 +109,15 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   for (const task of rows.tasks) putValue(s,'task',task.id,task,false);
   for (const f of rows.folders) putValue(s,'folder',f.id,f,false);
   for (const r of rows.dayRecords) putValue(s,'record',r.task_id+'|'+r.day,r,false);
+  if (s.meta.keptDates?.length) {
+    const open = new Set(conflicts.filter(c => c.grp === 'when' && !c.resolved_at).map(c => c.entity_id));
+    s.meta.keptDates = s.meta.keptDates.filter(id => open.has(id));
+  }
   for (const c of conflicts) {
     putValue(s,'conflict',c.id,c,false);
     const other = c.other.find(o=>o.d===s.meta.deviceId);
     const task = value<TuTask>(s,'task',c.entity_id);
-    if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
+    if (task && other && !(c.grp === 'when' && s.meta.keptDates?.includes(c.entity_id))) putValue(s,'task',task.id,{...task,...other.v},true);
   }
   // r4 rule 2 (Codex r3 P1-09): a held command on a series (Held.series, read when it was refused) is not shown here (its
   // rounds would show next to the ones the server kept); it waits in 저장 못 한 변경, whole.
@@ -132,7 +136,13 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
       op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))};
   });
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
-  for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
+  for (const cmd of pending) for (const op of cmd.ops) {
+    if ('dateGuard' in cmd && cmd.dateGuard && op.kind.startsWith('task.')) {
+      const t = value<TuTask>(s, 'task', op.id);
+      if (!t || t.deleted_at || t.parent_id && value<TuTask>(s, 'task', t.parent_id)?.deleted_at) continue;
+    }
+    localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
+  }
 }
 export function reapplyPending(s:Snapshot,now:number) {
   const conflicts = [...s.rows.values()].flatMap(r=>r.kind==='conflict' ? [r.value as TuConflict] : []);

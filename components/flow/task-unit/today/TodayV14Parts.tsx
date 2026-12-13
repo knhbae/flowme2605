@@ -22,8 +22,8 @@ import {
   shouldCollapseBusyToday,
   type BusyTodayTab,
 } from '../../../../lib/flow/task-unit/compute/busy-today';
-import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
-import { dueLateLabel, overdueMoveOps, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { addDays, localToday, startOfWeek, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { dueLateLabel, overdueList, overdueMoveOps, overdueWay, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
 import { rewardStorage } from '../../../../lib/flow/task-unit/compute/reward';
 import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { isLargeTextScale, observeLargeTextScale } from '../../../../lib/flow/task-unit/compute/time-block-ui';
@@ -38,6 +38,8 @@ import { V14Icon } from '../v14-icons';
 import { RowWhen } from '../line/RowWhen';
 import { rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
 import { useOptionalTaskActions } from '../actions/TaskActions';
+import { I3_WEEK_PICK } from '../v14-flag';
+import { submitI3 } from '../i3-command';
 import s from '../v14-ui.module.css';
 import v4 from './TuTodayV4.module.css';
 
@@ -969,6 +971,7 @@ export async function settleBusySent(
 export type BusyTodayToast = {
   text: string;
   undo?: { firstOpId: string; entityIds?: readonly string[] };
+  undoConfirmed?: () => void;
   error?: boolean;
   duration?: number;
 };
@@ -996,6 +999,7 @@ export type BusyTodayOverdueProps = {
   initialOpen?: boolean;
   initialTab?: BusyTodayTab;
   initialToast?: BusyTodayToast | null;
+  currentDay?: () => string;
 };
 
 /**
@@ -1019,6 +1023,7 @@ export function BusyTodayOverdue({
   initialOpen = false,
   initialTab,
   initialToast = null,
+  currentDay = localToday,
 }: BusyTodayOverdueProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLButtonElement>(null);
@@ -1075,6 +1080,9 @@ export function BusyTodayOverdue({
   const total = yCount + dCount;
   const collapsed = shouldCollapseBusyToday(yCount, dCount, largeText);
   const chipLabel = busyTodayChipLabel(yCount, dCount);
+  const monday = I3_WEEK_PICK && weekday(today) === 1;
+  const weekEntries = monday ? yesterdayEntries.filter(e => e.row.do_unit === 'week') : [];
+  const [expandedWeek, setExpandedWeek] = useState<string | null>(null);
 
   const [sheetOpen, setSheetOpen] = useState(initialOpen);
   const wasOpenRef = useRef(initialOpen);
@@ -1187,6 +1195,11 @@ export function BusyTodayOverdue({
   async function actMove(row: TuTask, how: 'today' | 'undate', inSheet: boolean, sourceTab: BusyTodayTab) {
     if (store.readOnly || pendingIdsRef.current.has(row.id)) return;
     if (how === 'undate' && !canUndateTask(row)) return;
+    if (monday && sourceTab === 'yest' && row.do_unit === 'week') {
+      const entry = yesterdayEntries.find(e => e.row.id === row.id);
+      if (entry) await moveMonday([entry], how, inSheet);
+      return;
+    }
     const when: TuWhen = how === 'today'
       ? { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null }
       : { do_unit: 'none', do_date: null, do_time: null };
@@ -1297,6 +1310,10 @@ export function BusyTodayOverdue({
   async function actBulkToday() {
     const eligible = yesterdayEntries.filter(e => !pendingIdsRef.current.has(e.row.id));
     if (store.readOnly || !eligible.length) return;
+    if (monday) {
+      await moveMonday(eligible, 'period', true);
+      return;
+    }
     const allOps = eligible.flatMap(({ row }) => {
       const when: TuWhen = { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null };
       return overdueMoveOps(row, when, today, store.getTimeBlocks?.());
@@ -1383,13 +1400,72 @@ export function BusyTodayOverdue({
     clearPending(ids);
   }
 
+  async function moveMonday(entries: typeof yesterdayEntries, how: 'today' | 'undate' | 'period', inSheet: boolean) {
+    if (store.readOnly || !entries.length || entries.some(e => pendingIdsRef.current.has(e.row.id))) return;
+    const rows = entries.map(e => e.row);
+    const blocks = store.getTimeBlocks?.();
+    const ops = rows.flatMap(row => {
+      const when: TuWhen = how === 'undate' ? { do_unit: 'none', do_date: null, do_time: null }
+        : how === 'period' && row.do_unit === 'week' ? { do_unit: 'week', do_date: startOfWeek(today), do_time: null }
+        : { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null };
+      return overdueMoveOps(row, when, today, blocks);
+    });
+    const ids = rows.map(row => row.id);
+    const weeks = how === 'period' ? rows.filter(row => row.do_unit === 'week').length : 0;
+    const days = rows.length - weeks;
+    const text = how === 'undate' ? `할 일 ${rows.length}개의 날짜를 뺐어요.`
+      : [weeks && `${weeks}개를 이번 주로`, days && `${days}개를 오늘로`].filter(Boolean).join(', ') + ' 옮겼어요.';
+    addPending(entries.map(e => ({ id: e.row.id, sourceTab: 'yest', phase: 'sending', yEntry: e })));
+    await submitI3(store, {
+      rows, ops, text,
+      validate: () => {
+        if (currentDay() !== today) return false;
+        const list = overdueList(store.getTasks(), today, [], true, store.getTimeBlocks?.());
+        const ask = new Set(list.items.filter(item => overdueWay(item) === 'ask').map(item => item.id));
+        return ids.every(id => ask.has(id));
+      },
+      onPhase: phase => updatePendingPhase(ids, phase),
+      onSettled: () => clearPending(ids),
+      notice: message => {
+        if (inSheet && mountedRef.current && sheetOpenRef.current) {
+          pushToast({ text: message.text, error: message.error, undoConfirmed: message.undo, duration: BUSY_TODAY_BULK_TOAST_MS });
+        }
+      },
+    });
+  }
+
+  function renderYesterday(inSheet: boolean) {
+    if (!weekEntries.length) return yesterdayEntries.map(e => renderYesterdayRow(e, inSheet));
+    const expanded = expandedWeek === today;
+    const pending = weekEntries.find(e => pendingById.has(e.row.id));
+    const locked = store.readOnly || !!pending;
+    return <>
+      <div className={s.askRow + ' ' + v4.weekAsk} data-i3-week-ask={weekEntries.length}>
+        <button type="button" className={s.askText} aria-expanded={expanded} data-i3-week-toggle=""
+          onClick={() => setExpandedWeek(expanded ? null : today)}>
+          <span>지난주 안에 · {weekEntries.length}개 <span aria-hidden="true">{expanded ? '⌄' : '›'}</span></span>
+          {pending && <span className={s.busyRowStatus} role="status">{pendingById.get(pending.row.id)?.phase === 'waiting' ? '연결되면 저장돼요' : '저장 중'}</span>}
+        </button>
+        <div className={s.askBt}>
+          <button type="button" className={s.btn + ' ' + s.btnS + ' ' + s.btnSm} disabled={locked} data-i3-roll-week=""
+            onClick={() => void moveMonday(weekEntries, 'period', inSheet)}>이번 주로</button>
+          <button type="button" className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm} disabled={locked} data-i3-undate-week=""
+            onClick={() => void moveMonday(weekEntries, 'undate', inSheet)}>날짜 빼기</button>
+        </div>
+      </div>
+      {expanded && weekEntries.map(e => renderYesterdayRow(e, inSheet))}
+      {yesterdayEntries.filter(e => e.row.do_unit !== 'week').map(e => renderYesterdayRow(e, inSheet))}
+    </>;
+  }
+
   function renderYesterdayRow(entry: { item: typeof askItems[number]; row: TuTask }, inSheet: boolean) {
     const { item, row } = entry;
     const pending = pendingById.get(row.id);
     const rowLocked = store.readOnly || !!pending;
     const isSub = !!row.parent_id;
-    const indented = !inSheet && isSub && !!item.groupedUnderParent;
     const parent = row.parent_id ? (store.getTask(row.parent_id) ?? byId.get(row.parent_id)) : undefined;
+    const sameGroup = !weekEntries.length || (parent?.do_unit === 'week') === (row.do_unit === 'week');
+    const indented = !inSheet && isSub && !!item.groupedUnderParent && sameGroup;
     const parentId = item.parentId ?? row.parent_id;
     const parentTitle = item.parentTitle ?? parent?.title ?? '';
     const folder = row.folder_id ? folderById.get(row.folder_id) : undefined;
@@ -1558,7 +1634,7 @@ export function BusyTodayOverdue({
       <div className={s.sbody} data-v14-busy-list={tab}>
         {tab === 'yest'
           ? (yesterdayEntries.length
-              ? yesterdayEntries.map(e => renderYesterdayRow(e, true))
+              ? renderYesterday(true)
               : <p className={s.busyEmpty}>어제 못 한 일이 없어요.</p>)
           : (lateDueEntries.length
               ? lateDueEntries.map(t => renderLateDueRow(t, true))
@@ -1573,12 +1649,17 @@ export function BusyTodayOverdue({
         >
           <span className={s.busyToastMsg}>{sheetToast.text}</span>
           <span className={s.busyToastActs}>
-            {sheetToast.undo && (
+            {(sheetToast.undo || sheetToast.undoConfirmed) && (
               <button
                 type="button"
                 className={s.busyToastUndo}
                 data-v14-busy-toast-undo=""
-                onClick={() => void runSheetUndo(sheetToast.undo!)}
+                onClick={() => {
+                  if (sheetToast.undoConfirmed) {
+                    setSheetToast(null);
+                    sheetToast.undoConfirmed();
+                  } else if (sheetToast.undo) void runSheetUndo(sheetToast.undo);
+                }}
               >
                 되돌리기
               </button>
@@ -1636,7 +1717,7 @@ export function BusyTodayOverdue({
             <div className={s.askHead} data-v14-busy-heading="">
               <b>{busyTodayInlineHeading(yCount, dCount)}</b>
             </div>
-            {yesterdayEntries.map(e => renderYesterdayRow(e, false))}
+            {renderYesterday(false)}
             {lateDueEntries.map(t => renderLateDueRow(t, false))}
           </section>
           <div className={v4.askSep} data-v14-ask-sep="" aria-hidden="true" />

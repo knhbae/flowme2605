@@ -51,6 +51,29 @@ const headOf = (html: string, date: string) => {
   return html.slice(html.indexOf('<h2>', at), html.indexOf('</h2>', at) + 5).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 };
 
+test('I3 오늘의 이번 주 안에는 일이 있는 주만 기본으로 펼치고 폴더는 일요일까지 이번 주로 표시한다', () => {
+  const { buildFolderDateGroups, folderDateUnit } = req('../v14-view') as typeof import('../v14-view');
+  const monday = '2026-11-30';
+  const weekly = task('week', '항공권 고르기', { do_date: monday, do_unit: 'week' });
+  const oneDay = task('day', '하루 일', { do_date: monday, do_unit: 'day' });
+  const groups = (today: string) => buildFolderDateGroups([weekly, oneDay], [], [], today).groups;
+  assert.equal(groups('2026-11-29')[0].key, '2-next-week');
+  for (const day of ['2026-12-01', '2026-12-06']) {
+    assert.deepEqual(groups(day).map(g => [g.key, g.items.map(r => r.date)]), [['0-late', [monday]], ['1-this-week', [monday]]]);
+    const row = groups(day)[1].items[0];
+    assert.equal(row.kind === 'task' && row.task.id, weekly.id);
+  }
+  assert.equal(groups('2026-12-07').length, 1);
+  assert.equal(groups('2026-12-07')[0].key, '0-late');
+  assert.equal(folderDateUnit(weekly, monday), 'week');
+  for (const phone of [true, false]) {
+    const loaded = days([weekly], { phone });
+    assert.match(loaded, /aria-expanded="true" data-v4-fold-close=""/);
+    assert.match(loaded, /항공권 고르기/);
+    assert.doesNotMatch(days([oneDay], { phone }), /aria-expanded="true" data-v4-fold-close=""/);
+  }
+});
+
 test('① 날짜 머리: "7일 (월)", 다른 달이면 "1월 2일 (토)" (폰·PC 같은 규칙)', () => {
   const tasks = [task('a', '책 B', { do_date: '2026-12-07' }), task('b', '신년 준비', { do_date: '2027-01-02' })];
   for (const phone of [true, false]) {

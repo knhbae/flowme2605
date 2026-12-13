@@ -6,6 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { transferTasks, type Destination } from '../../../../lib/flow/task-unit/actions/commands';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 
@@ -23,9 +25,36 @@ const {
   pickWhenValue,
 } = req('./DateSheet') as typeof import('./DateSheet');
 const { MoveSheet } = req('../today/MoveSheet') as typeof import('../today/MoveSheet');
+const { TaskWhenSheet } = req('./WhenSheet') as typeof import('./WhenSheet');
+const { default: BaseDateChange } = req('./BaseDateChange') as typeof import('./BaseDateChange');
 
 const DAY = '2026-11-25';
 const NEXT_DAY = '2026-11-26';
+
+test('기준 날 달력에는 하루와 날짜 빼기만 있고 기간 칩은 없다', () => {
+  const html = renderToStaticMarkup(<DateSheet dayOnly calendarOpen value={DAY} when={{do_unit:'day',do_date:DAY,do_time:null}} />);
+  assert.match(html, /날짜 빼기/);
+  assert.match(html, /11월 25일/);
+  assert.doesNotMatch(html, /이번 주 안에|다음 주 안에|달 안에|올해 안에|년 안에/);
+});
+
+test('기준 날 언제 창과 연결된 할 일 선택 창의 조작 항목', () => {
+  const base = {id:'base',title:'필기',do_unit:'day',do_date:DAY,folder_id:'exam',status:'open',own_values:{milestone:true}} as TuTask;
+  const follower = {...base,id:'card',title:'수험표',own_values:{base:{id:'base',gap:{months:0,days:-2}}}};
+  const rows = [base, follower];
+  const store = {getTasks:()=>rows,subscribe:()=>()=>{}} as unknown as TuStore;
+  const html = renderToStaticMarkup(<TaskWhenSheet store={store} id="base" close={()=>{}} move={()=>{}} detail={()=>{}} pick={()=>{}}/>);
+  assert.match(html, /필기 · 언제/);
+  assert.match(html, /data-when-chip="today"/);
+  assert.match(html, /data-when-chip="pick"/);
+  assert.match(html, /날짜 빼기/);
+  assert.doesNotMatch(html, /data-when-chip="next-week"/);
+  const confirmation = renderToStaticMarkup(<BaseDateChange store={store} close={()=>{}} edit={{ids:['base'],rows,ops:[{
+    kind:'task.move',id:'base',opId:'change',at:1,base:1,today:DAY,to:{do_unit:'none',do_date:null,do_time:null},sort_key:'A',
+  }]}}/>);
+  assert.match(confirmation, /data-i3-base-confirm/);
+  for (const label of ['수험표', '날짜 기다림', '같이 옮기기', '할 일은 그대로 두기']) assert.ok(confirmation.includes(label), label);
+});
 
 function findDateSheetElement(node: ReactNode): ReactElement<Parameters<typeof DateSheet>[0]> | null {
   if (!node || typeof node !== 'object') return null;

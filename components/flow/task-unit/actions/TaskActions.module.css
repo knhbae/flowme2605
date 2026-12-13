@@ -1,4 +1,6 @@
 .scope{display:contents}
+.scope[data-tu-week-pick] :global([data-tu-line]:has([data-tu-select-line][aria-disabled="true"])){opacity:.58}
+.scope[data-tu-week-pick] :global([data-v14-date-group="z-undated"]){scroll-margin-block-start:4.5rem}
 .tools,.error{position:fixed;z-index:18;inset-inline:0;margin-inline:auto;max-width:38rem;padding:.45rem .75rem;display:flex;align-items:center;gap:.45rem;justify-content:center;background:var(--flowme-surface,#fff);color:var(--flowme-text,#20241f);box-shadow:0 2px 12px #0002;border-radius:.75rem}
 .tools{top:max(.45rem,env(safe-area-inset-top));pointer-events:auto}
 .tools:has(:only-child){pointer-events:none}

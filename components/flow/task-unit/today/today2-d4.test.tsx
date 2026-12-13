@@ -51,6 +51,118 @@ function fakeStore(tasks: TuTask[], repeats: TuRepeat[] = [], occurrences: TuOcc
 }
 const preview = (node: React.ReactElement) => renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true }, node));
 
+test('I3 월요일에는 원래 개수로 접고 날짜가 지난 주 단위 줄만 한 번 묶는다', () => {
+  const monday = '2026-12-14';
+  const week = (id: string) => task(id, id, { do_unit: 'week', do_date: '2026-12-07' });
+  const rows = [week('항공권'), week('숙소'), task('세탁', '세탁', { do_date: '2026-12-13' }),
+    { ...week('마감 있음'), due_date: '2026-12-18' }];
+  const split = (tasks: TuTask[], day: string) => splitOverdue(overdueList(tasks, day), () => null, new Set());
+  const view = (tasks: TuTask[], largeText = false, initialOpen = false) => {
+    const { ask, due } = split(tasks, monday);
+    return preview(React.createElement(BusyTodayOverdue, { store: fakeStore(tasks), tasks, folders,
+      today: monday, askItems: ask, dueItems: due, largeText, initialOpen }));
+  };
+  const inline = view(rows);
+  assert.match(inline, /data-v14-busy-inline="3"/);
+  assert.match(inline, /지난주 안에 · 2개/);
+  assert.doesNotMatch(inline, /data-v14-ask-row="항공권"|data-v14-ask-row="숙소"/);
+  assert.match(inline, /data-v14-ask-row="세탁"/);
+  assert.match(view(rows.slice(0, 2), true), /data-v14-busy-counts="2:0"/);
+  const sheet = view([...rows, week('지도')], false, true);
+  assert.match(sheet, /data-v14-busy-counts="4:0"/);
+  assert.equal(sheet.match(/data-i3-week-ask="3"/g)?.length, 1);
+  const tuesday = split(rows, '2026-12-15');
+  assert.equal(tuesday.ask.length, 0);
+  assert.deepEqual(tuesday.items.map(i => i.id).sort(), ['항공권', '숙소', '세탁'].sort());
+});
+
+test('I3 오늘 상단은 폴더마다 가까운 기준 날 하나를 읽고 두 폴더만 열어 준다', () => {
+  const { todayBaseHints, FlowHints } = req('./FlowHints') as typeof import('./FlowHints');
+  const today = '2026-12-14';
+  const base = (id: string, name: string, f: string, day: string | null) => task(id, name, {
+    folder_id: f, do_unit: day ? 'day' : 'none', do_date: day, own_values: { milestone: true },
+  });
+  const list = ['면접', '여행', '이사', '러닝', '보관', '일시정지'].map(id => folder(id, id));
+  list[4].closed_on = today;
+  const bases = todayBaseHints(list, [
+    base('a1', '필기', '면접', today), base('a2', '실기', '면접', '2027-01-17'), base('a0', '신청', '면접', '2026-11-30'),
+    base('b', '출발', '여행', '2026-12-17'), base('c', '입주', '이사', '2026-12-18'), base('d', '훈련', '러닝', null),
+    base('e', '보관됨', '보관', today), base('f', '일시정지됨', '일시정지', today),
+  ], today, new Set(['일시정지']));
+  assert.deepEqual(bases.map(b => [b.folderId, b.head.label]), [['면접', '오늘이 필기'], ['여행', '출발 D-3']]);
+  const next = (folderId: string) => ({ id: '다음' + folderId, title: '다음' + folderId, day: '2026-12-16',
+    unit: 'day' as const, kind: 'task' as const, folderId, folderTitle: folderId });
+  let opened = '';
+  const view = FlowHints({ rows: [next('면접'), next('러닝')], bases, go() {}, openFolder(id) { opened = id; } });
+  const html = renderToStaticMarkup(view);
+  assert.doesNotMatch(html, /다음면접/);
+  assert.match(html, /다음러닝/);
+  const buttons = React.Children.toArray(view.props.children).filter(React.isValidElement) as React.ReactElement<{
+    'data-i3-base-hint'?: string; onClick(): void;
+  }>[];
+  buttons.find(b => b.props['data-i3-base-hint'] === '면접')!.props.onClick();
+  assert.equal(opened, '면접');
+  assert.equal(todayBaseHints(list, [base('past', '필기', '면접', today)], '2026-12-15', new Set()).length, 0);
+});
+
+test('I3 정리 창의 묶음·개별·혼합 이동은 같은 ID에 저장하고 한 번에 되돌린다', async () => {
+  const { TuMemoryBackend } = await import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = await import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = await import('../../../../lib/flow/task-unit/store/idb');
+  const { newTaskId } = await import('../../../../lib/flow/task-unit/model/ids');
+  const monday = '2026-12-14', lastWeek = '2026-12-07', sunday = '2026-12-13';
+  const owner = 'i3-monday', backend = new TuMemoryBackend([owner]);
+  const store = await createTuStore({ owner, database: memoryDatabase({ durable: true }), tabs: {}, autoSync: false,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    transport: async req => backend.handle(owner, req) });
+  const ids = Array.from({ length: 4 }, () => newTaskId());
+  let ui: ReturnType<typeof mountBusySheet> | undefined;
+  try {
+    for (const [i, id] of ids.entries()) await store.putTask(id, { title: '할 일 ' + (i + 1), folder_id: null,
+      do_unit: i < 2 ? 'week' : 'day', do_date: i < 2 ? lastWeek : sunday, do_time: i < 2 ? null : '10:30', sort_key: 'ABCD'[i] });
+    await store.flush();
+    let clockDay = monday;
+    ui = mountBusySheet(store, monday, { currentDay: () => clockDay });
+    const settle = async (pred: () => boolean) => {
+      for (let n = 0; n < 100; n++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+        await store.flush();
+        if (pred()) return;
+      }
+      assert.fail('정리 명령 응답을 받지 못했습니다.');
+    };
+    const dates = () => ids.map(id => {
+      const { do_unit, do_date, do_time } = store.getTask(id)!;
+      return [do_unit, do_date, do_time];
+    });
+    const original = dates();
+    const clickAndUndo = async (attr: string, expected: (string | null)[][], id?: string) => {
+      ui!.click(attr, id);
+      await settle(() => !!ui!.find('data-v14-busy-toast-undo'));
+      assert.deepEqual(dates(), expected);
+      ui!.click('data-v14-busy-toast-undo');
+      await settle(() => JSON.stringify(dates()) === JSON.stringify(original));
+      assert.deepEqual(dates(), original);
+    };
+    ui.click('data-i3-week-toggle');
+    ui.rerender();
+    assert.ok(ui.find('data-v14-ask-row', ids[0]));
+    assert.ok(ui.find('data-v14-ask-row', ids[1]));
+    await clickAndUndo('data-v14-ask-today', [['day', monday, null], ...original.slice(1)], ids[0]);
+    await clickAndUndo('data-i3-undate-week', [['none', null, null], ['none', null, null], ...original.slice(2)]);
+    await clickAndUndo('data-i3-roll-week', [['week', monday, null], ['week', monday, null], ...original.slice(2)]);
+    await clickAndUndo('data-v14-busy-bulk-today', [['week', monday, null], ['week', monday, null],
+      ['day', monday, original[2][2]], ['day', monday, original[3][2]]]);
+    clockDay = '2026-12-15';
+    ui.click('data-i3-roll-week');
+    await settle(() => ui!.textOf(ui!.find('data-v14-busy-toast')).includes('다시 골라'));
+    assert.deepEqual(dates(), original);
+  } finally {
+    ui?.unmount();
+    store.close();
+  }
+});
+
 // s1a: two one-off tasks from 12/3 (no due), one late due (12/2), one Flow step from 12/3.
 const report = task('report', '분기 보고서 표 정리');
 const laundry = task('laundry', '세탁소 맡기기', { folder_id: 'f-home' });
@@ -320,7 +432,7 @@ test('next14c 2차 C (바쁜 오늘): 임계치(보통 4 / 150% 2), 한쪽 0 칩
 function mountBusySheet(
   store: TuStore,
   today: string,
-  options: { wide?: boolean; initialOpen?: boolean; initialTab?: 'yest' | 'over' } = {},
+  options: { wide?: boolean; initialOpen?: boolean; initialTab?: 'yest' | 'over'; currentDay?: () => string } = {},
 ) {
   const hooks = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } })
     .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
@@ -349,6 +461,7 @@ function mountBusySheet(
       folders,
       today,
       wide: options.wide ?? true,
+      currentDay: options.currentDay ?? (() => today),
       largeText: false,
       initialOpen: options.initialOpen ?? true,
       initialTab: options.initialTab ?? 'yest',

@@ -75,6 +75,7 @@ function stripNewlines(el: HTMLTextAreaElement): boolean {
 
 export function createLineInput(options: () => Options) {
   let composing = false;
+  let settlingFolderTitle = false;
   let pendingBreak = false;
   let afterComposition: (()=>void)|undefined;
   let entry: TuJournalEntry | undefined;
@@ -206,6 +207,31 @@ export function createLineInput(options: () => Options) {
     },
     begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; pendingBreak = false; store.beginEdit(id); },
     prepareEnd,
+    /** Blur can deliver compositionend and the last input in separate events (notably on mobile). */
+    async settleFolderTitle(el: HTMLTextAreaElement) {
+      settlingFolderTitle = true;
+      pendingBreak = false;
+      try {
+        if (composing) {
+          await new Promise<void>((resolve, reject) => {
+            const done = () => { clearTimeout(timer); resolve(); };
+            const timer = setTimeout(() => {
+              el.removeEventListener('compositionend', done);
+              reject(new Error('한글 입력을 마친 뒤 다시 눌러 주세요.'));
+            }, 1500);
+            el.addEventListener('compositionend', done, { once: true });
+            el.blur();
+          });
+        } else el.blur();
+        await new Promise<void>(resolve => setTimeout(resolve, 0));
+        if (composing || !el.isConnected) throw new Error('입력 중인 줄을 확인해 주세요.');
+        if (!keepHeld(el)) finalizeSingleLine(el, false);
+        if (!store.finishLineEdit) throw new Error('입력한 줄을 저장하지 못했어요.');
+        const text = el.value;
+        await store.finishLineEdit(id);
+        if (composing || text !== el.value) throw new Error('입력 중인 줄을 확인해 주세요.');
+      } finally { settlingFolderTitle = false; }
+    },
     end() { prepareEnd(field.current); store.endEdit(id); entry = undefined; },
     /** Ends an IME composition in the app's eyes and records the field's current text (today-v4 commit before a move). */
     commitComposition(el: HTMLTextAreaElement) {
@@ -226,7 +252,7 @@ export function createLineInput(options: () => Options) {
     compositionEnd(el: HTMLTextAreaElement) {
       composing = false;
       // Held lines (P0-3) are lines, not a break typed in the composition: the input below puts them in again.
-      const shouldBreak = !held.has(id) && (pendingBreak || /[\r\n]/.test(el.value));
+      const shouldBreak = !settlingFolderTitle && !held.has(id) && (pendingBreak || /[\r\n]/.test(el.value));
       pendingBreak = false;
       if (!store.readOnly && shouldBreak) stripNewlines(el);
       input(el, false);

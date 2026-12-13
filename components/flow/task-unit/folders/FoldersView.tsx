@@ -25,7 +25,9 @@ import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-uni
 import { usePreview, snack, v4Part } from '../today/preview-context';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
-import { V14_FOLDER_ARCHIVE, V14_UI } from '../v14-flag';
+import { I3_WEEK_PICK, V14_FOLDER_ARCHIVE, V14_UI } from '../v14-flag';
+import { weekPickRows } from '../actions/week-pick';
+import { finishFolderInput } from '../line/folder-line-input';
 import { readTaskSection } from '../v14-view';
 import { archiveFolderOp, isFolderArchived } from './folder-archive';
 import type { FolderV14ViewMode } from './FolderV2Detail';
@@ -206,7 +208,29 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const [baseDaySignal,setBaseDaySignal]=useState(0);
   const taskActions=useOptionalTaskActions();
   const menuAsked=useRef(folderMenu);
-  useEffect(()=>{if(folderMenu!==menuAsked.current){menuAsked.current=folderMenu;setMenu(true);}},[folderMenu]);
+  // Let the editor initiate blur once its compositionend listener is installed, including on WebKit.
+  useEffect(()=>{
+    if(!I3_WEEK_PICK || !preview || !V14_UI)return;
+    const down=(event:PointerEvent)=>{
+      if(event.target instanceof Element && event.target.closest('[data-v4-folder-menu-open]') &&
+        document.activeElement?.matches('textarea[data-tu-title]') && detail.current?.contains(document.activeElement))event.preventDefault();
+    };
+    document.addEventListener('pointerdown',down,true);
+    return ()=>document.removeEventListener('pointerdown',down,true);
+  },[preview]);
+  useEffect(()=>{
+    if(folderMenu===menuAsked.current)return;
+    menuAsked.current=folderMenu;
+    const page=detail.current;
+    if(!I3_WEEK_PICK || !preview || !V14_UI || !page){setMenu(true);return;}
+    let current=true;
+    void finishFolderInput(page).then(()=>{if(current && detail.current===page)setMenu(true);},()=>{
+      if(current)snack({text:'입력한 줄을 저장하지 못했어요. 다시 눌러 주세요.'});
+    });
+    return ()=>{current=false;};
+  },[folderMenu,folder.id,preview]);
+  const endWeekSelect=taskActions?.endWeekSelect;
+  useEffect(()=>()=>endWeekSelect?.(folder.id),[folder.id,endWeekSelect]);
   const flows=useFlows();
   const run=flows?.imports.find(i=>i.folderId===folder.id&&!i.undone);
   const ownedFlow=flows?.state?.flows.find(f=>f.folderId===folder.id&&!f.archived&&!!f.draft);
@@ -297,6 +321,11 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           undoLabel={undoTitle?.() ?? null}
           onUndo={() => void store.undo()}
           onSelect={taskActions?.beginSelect}
+          weekPickCount={I3_WEEK_PICK ? weekPickRows(store.getTasks(),folder.id).length : undefined}
+          onWeekSelect={I3_WEEK_PICK && taskActions && !archived ? () => {
+            setV14ViewMode('date');
+            taskActions.beginWeekSelect({folderId:folder.id, rows:()=>weekPickRows(store.getTasks(),folder.id)});
+          } : undefined}
           onOrganize={organize}
           onExportFolder={exportFolder ? () => exportFolder(folder.id) : undefined}
           onRename={edit}

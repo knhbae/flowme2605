@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, isBaseDay, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
+import { I3_WEEK_PICK } from '../v14-flag';
 import { placePopover, type PopoverPlace } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 
@@ -292,7 +293,7 @@ export function LineMenuV4({task,choose,when,close,today,nextWeek,dayLabel,ancho
   // gives it that date as its own and it stays under its task. A following one shows no chip pressed.
   const own=root || !followsParent(task);
   const chips=quickChips({today:own&&task.do_unit==='day'&&task.do_date===today,tomorrow:own&&task.do_unit==='day'&&task.do_date===tomorrowDay,
-    'next-week':own&&task.do_unit==='week'&&task.do_date===nextWeek},when);
+    'next-week':own&&task.do_unit==='week'&&task.do_date===nextWeek},when).filter(c=>!I3_WEEK_PICK || !isBaseDay(task) || c.key!=='next-week');
   // 메뉴 2차: a subtask's day and time are one '언제' group (SubWhenGroup); its time line not under the timetable's own
   // '빈 시간에 놓기' row, nor for a done or skipped one.
   const subWhen=!root && store && ownTime && !pastNote;
