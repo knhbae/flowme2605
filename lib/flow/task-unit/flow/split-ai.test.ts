@@ -136,6 +136,7 @@ test('the phone: [AI로 단계 나누기] sends masked sentences and makes plan 
   assert.ok('text' in ok && ok.text.startsWith('● 붙여 넣은 계획\n제주'));
   assert.ok(!sent.join(' ').includes('010-1234'));
   assert.deepEqual(await aiSplitText(async () => ({ ok: false, reason: 'limited' }), PROSE), { failed: SPLIT_AI_COPY.limited });
+  assert.deepEqual(await aiSplitText(async () => ({ ok: false, reason: 'unsplit' }), PROSE), { failed: SPLIT_AI_COPY.failed });
   assert.deepEqual(await aiSplitText(async () => ({ ok: true, ranges: [[1, 9]] }), PROSE), { failed: SPLIT_AI_COPY.failed });
   assert.deepEqual(await aiSplitText(async () => { throw Error('offline'); }, PROSE), { failed: SPLIT_AI_COPY.failed });
 });

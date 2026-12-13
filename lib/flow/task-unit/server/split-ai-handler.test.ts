@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test, { type TestContext } from 'node:test';
-import { SPLIT_AI_PROMPT } from '../flow/split-ai';
+import { SPLIT_AI_PROMPT, maskContacts, needsSplit, numberedText, readRanges, splitSentences } from '../flow/split-ai';
+import cases from './__fixtures__/split-ai-ko.json';
 import { createPasteSplitHandler, SplitCounter } from './split-ai-handler';
 
 const key = randomUUID();
@@ -15,7 +16,10 @@ const post = (lines = sentences) => new Request('http://localhost:3104/api/alpha
 const message = (text: string) => ({ type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] });
 const ok = { ok: true, ranges: [[1, 2], [3, 3]], draft: true };
 const answer = JSON.stringify(ok.ranges);
-const sensitive = [key, '합성 예약', '010-1234-5678', 'qa+trip@example.invalid', '출발 12/20', ...SPLIT_AI_PROMPT.split('\n')];
+// The response may legitimately match a numbered example. No example (or answer) belongs in the log.
+const promptLines = SPLIT_AI_PROMPT.split('\n');
+const sensitive = [key, '합성 예약', '010-1234-5678', 'qa+trip@example.invalid', '출발 12/20',
+  ...promptLines.filter(line => !line.startsWith('[['))];
 
 function checkPrivacy(t: TestContext) {
   const logs: string[] = [];
@@ -25,7 +29,7 @@ function checkPrivacy(t: TestContext) {
     const body = await response.text();
     const output = [body, ...response.headers.values(), ...logs].join('\n');
     assert.ok(!sensitive.some(value => output.includes(value)), 'no key or input in response, headers or console');
-    assert.ok(!logs.join('').includes(answer), 'no model answer in logs');
+    assert.ok(![answer, ...promptLines].some(value => logs.join('').includes(value)), 'no model answer or prompt in logs');
     assert.equal(response.status, 200);
     assert.deepEqual(JSON.parse(body), expected);
     return logs;
@@ -144,6 +148,51 @@ test('Haiku parse failures keep unavailable for invalid envelopes and unsplit fo
   await fail(new Response('{' + key), 'parse');
   for (const raw of ['[[1,2],]', '[[1,2],[2,3]]', '[[1,4]]', '\u00a0[[1,2]]', answer + key, '설명 ' + answer])
     await fail(Response.json(message(raw)), 'parse', 'unsplit');
+});
+
+test('one range covering 3+ sentences is unsplit without a retry, distinct from malformed JSON', async t => {
+  const fail = checkFailure(t);
+  await fail(Response.json(message(' \n[[1, 3]]\t')), 'single-range', 'unsplit');
+});
+
+test('synthetic Korean reference ranges round-trip through the masked request and response policy (no model)', async () => {
+  assert.equal(new Set(cases.map(c => c.id)).size, cases.length);
+  for (const { id, text, expected, fallback } of cases) {
+    const { sentences: lines, cut } = splitSentences(text);
+    assert.ok(needsSplit(text, '2026-12-13') && !cut, id);
+    assert.deepEqual(readRanges(expected, lines.length), expected, id);
+    const requests: Request[] = [];
+    const on = createPasteSplitHandler(keyed, {
+      open: true, counter: new SplitCounter(), log: () => {},
+      fetcher: async (url, init) => {
+        requests.push(new Request(url, init));
+        return Response.json(message(JSON.stringify(expected)));
+      },
+    });
+    const reply = await (await on(post(lines.map(maskContacts)))).json();
+    assert.equal(requests.length, 1, id);
+    const { system, messages } = await requests[0].json();
+    assert.equal(system, SPLIT_AI_PROMPT);
+    assert.deepEqual(messages, [{ role: 'user', content: numberedText(lines) }], id);
+    assert.deepEqual(reply, fallback ? { ok: false, reason: 'unsplit' } : { ok: true, ranges: expected, draft: true }, id);
+  }
+});
+
+test('only a full single range of at least three sentences falls back, even at the input limit', async () => {
+  let raw = '', calls = 0;
+  const on = createPasteSplitHandler(local, {
+    open: true, counter: new SplitCounter(), log: () => {},
+    provider: { name: 'stub', async split() { calls++; return raw; } },
+  });
+  const send = async (n: number, ranges: readonly (readonly number[])[]) => {
+    raw = JSON.stringify(ranges);
+    return (await on(post(Array<string>(n).fill('문장.')))).json();
+  };
+  for (const [n, ranges] of [[2, [[1, 2]]], [4, [[1, 3]]], [4, [[2, 4]]], [4, [[1, 3], [4, 4]]]] as const)
+    assert.deepEqual(await send(n, ranges), { ok: true, ranges, draft: true });
+  assert.deepEqual(await send(200, [[1, 200]]), { ok: false, reason: 'unsplit' });
+  assert.deepEqual(await send(3, [[1, 3]]), { ok: false, reason: 'limited' });
+  assert.equal(calls, 5);
 });
 
 test('Haiku logs HTTP status and only recognized error types, never messages, arbitrary values or network details', async t => {

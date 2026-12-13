@@ -50,7 +50,7 @@ const HTTP_ERROR_TYPES=new Set([
   'request_too_large','rate_limit_error','api_error','timeout_error','overloaded_error',
 ]);
 const STOP_REASONS=new Set(['max_tokens','stop_sequence','tool_use','pause_turn','refusal','model_context_window_exceeded']);
-type SplitCause=`http-${number}`|`http-${number}-${string}`|`stop-${string}`|`shape-blocks-${number}`|'shape-type'|'parse';
+type SplitCause=`http-${number}`|`http-${number}-${string}`|`stop-${string}`|`shape-blocks-${number}`|'shape-type'|'parse'|'single-range';
 class SplitFailure extends Error{
   constructor(readonly diagnostic:SplitCause){super('unavailable');}
 }
@@ -184,8 +184,13 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
       why=e instanceof Error&&(e.name==='TimeoutError'||e.name==='AbortError')?'timeout':'unavailable';
       if(e instanceof SplitFailure)cause=e.diagnostic;
     }
-    const ranges=raw===null?null:readRanges(raw,count);
+    let ranges=raw===null?null:readRanges(raw,count);
     if(raw!==null&&!ranges)cause='parse';
+    // A valid range can still leave the entire passage unchanged. Keep the original and offer paragraph splitting.
+    if(count>=3&&ranges?.length===1&&ranges[0][0]===1&&ranges[0][1]===count){
+      cause='single-range';
+      ranges=null;
+    }
     log({event:'paste-split',ok:!!ranges,...(ranges?{}:{reason:why}),...(cause?{cause}:{}),
       sentences:count,ms:Math.max(0,now()-started),provider:provider.name});
     return Response.json(ranges?{ok:true,ranges,draft:true}:{ok:false,reason:why},{headers});
