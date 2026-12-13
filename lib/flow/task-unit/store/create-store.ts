@@ -55,6 +55,7 @@ export interface TuStoreOptions {
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
+  sendWatchKey?(firstOpId:string):number|undefined;
   localUnsentText():LocalText[];
   flush():Promise<void>;
   close():void;
@@ -679,6 +680,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       const entries=snapshot.meta.undo;
       const entry=target==='last'?entries.at(-1):entries[commandUndoIndex(snapshot,target)];
       return entry?[...new Set(entry.ops.map(op=>op.id))]:null;
+    },
+    sendWatchKey(firstOpId){
+      for(const q of snapshot.outbox.values())
+        if(q.ops.some(op=>op.opId===firstOpId) || q.absorbed?.includes(firstOpId))return q.key;
+      // The panel starts its watch before commit. Never treat an older saved
+      // undo left on top by a malformed move as a new command.
+      if(snapshot.meta.undo.some(e=>e.firstOpId===firstOpId))return undefined;
+      return snapshot.meta.serial+1;
     },
     localOpState(opId){
       for(const q of [...snapshot.outbox.values(),...snapshot.held.values()])

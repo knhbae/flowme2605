@@ -3,6 +3,7 @@ import { noteKey, type RecordNote, occurrenceKey,preferences, type Stage3Tables,
 import { decide, type TuDecisionContext } from '../model/conflict';
 import { gateRecordOpForSend } from '../model/record-extra';
 import type { TuDecision, TuMoveEffect } from '../model/conflict';
+import { groupValue } from '../model/groups';
 import type { TuOp } from '../model/ops';
 import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
@@ -152,8 +153,16 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     }
     const undo = cmd.undoContext && effects.size ? refresh(cmd.undoContext) : cmd.undoContext;
     const result = localOp(s,op,now,undo,'dateGuard' in cmd && !!cmd.dateGuard);
-    if (op.kind === 'task.move' && !op.undoOf && result.effect && cmd.key > (refused.get(op.id) ?? Infinity)
-        && !s.outbox.get(cmd.key)?.batchId) effects.set(op.opId, result.effect);
+    if (op.kind !== 'task.move' || op.undoOf || cmd.key <= (refused.get(op.id) ?? Infinity)
+        || s.outbox.get(cmd.key)?.batchId) continue;
+    if (result.effect) effects.set(op.opId, result.effect);
+    else if (result.result === 'noop') {
+      // A return to the confirmed day has no effect to replay. Until the
+      // receipt retires its inverse, undo must leave that placement intact.
+      const row = value<TuTask>(s, 'task', op.id);
+      if (row) effects.set(op.opId, {prev: {...groupValue(row, 'when'), sort_key: row.sort_key, first_date: row.first_date},
+        postponed: false, record_prev: null});
+    }
   }
   if (effects.size) {
     s.meta.undo = s.meta.undo.map(refresh);

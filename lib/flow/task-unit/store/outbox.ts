@@ -576,6 +576,9 @@ export function nextBatch(
     if (reason) {
       const move = current.ops.some(op => op.kind === 'task.move');
       if (move) {
+        // Rebase against confirmed values. An earlier edit in this batch may
+        // still change them, including a place that the move merely copied.
+        if (commands.length) break;
         // A local refusal has no later receipt. Settle the sides and their
         // inverses here, before assigning any subsequent snapshot or move.
         const dropped = [...current.ops, ...dropUnsentSides(s, current.cmdId, now)];

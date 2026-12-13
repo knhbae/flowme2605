@@ -95,6 +95,38 @@ test('a move refused before send cannot pass its side duration to the next edit 
   } finally { store.close(); }
 });
 
+for (const split of [false, true])
+test('a local refusal keeps an earlier unsent place through save, reopen and undo, split=' + split, async () => {
+  const id = newTaskId();
+  const {store, database, backend} = await setup();
+  try {
+    await store.putTask(id, {...atYesterday, title: '이동 전에 쓴 장소'});
+    await store.commitOps([extra(id, {duration: '10분', place: '집'})]);
+    if (split) await store.commitOps([{kind: 'block.put', opId: newOpId(), at: now, id: newTimeBlockId(),
+      target: 'task', targetId: id, day: yesterday, start: 720, minutes: 35}]);
+    await store.flush();
+
+    await store.commitOps([extra(id, {duration: '10분', place: '회사'})]);
+    const move = overdueMoveOps(store.getTask(id)!, toToday, today, store.getTimeBlocks!());
+    await store.commitOps([...move, extra(id, {duration: '35분', place: '회사'})]);
+    const edit = extra(id, {duration: '50분', place: '회사'});
+    await store.commitOps([edit]);
+    await invalidateFirstMove(database);
+    await store.flush();
+    const saved = () => backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.own_values;
+    assert.deepEqual(saved(), {duration: '50분', place: '회사'});
+    store.close();
+    const reopened = await createTuStore({owner, database, autoSync: false, tabs: {}, now: () => now,
+      transport: async req => backend.handle(owner, req), wait: async () => {}});
+    try {
+      assert.deepEqual(reopened.getTask(id)?.own_values, saved());
+      await reopened.undo({firstOpId: edit.opId});
+      await reopened.flush();
+      assert.deepEqual(saved(), {duration: '10분', place: '회사'});
+    } finally { reopened.close(); }
+  } finally { store.close(); }
+});
+
 test('a retained duplicate folder memo cannot retire the repaired move undo, even on reopen', async () => {
   const id = newTaskId(), folder = newFolderId(), firstOpId = newOpId();
   const {store, database} = await setup((req, fallback) => req.kind === 'apply' &&
@@ -164,6 +196,36 @@ test('returning to the original date after refusal leaves no phantom undo for a 
   } finally { store.close(); }
 });
 
+for (const queued of [false, true])
+test('undo while the return move awaits a noop never shows the refused day, queued=' + queued, async () => {
+  const id = newTaskId();
+  let back: TuOp[] = [], during: string | null | undefined;
+  const {store} = await setup(async (req, fallback) => {
+    if (req.kind !== 'apply' || !req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) return fallback();
+    if (!back.length) {
+      back = overdueMoveOps(store.getTask(id)!, {...toToday, do_date: yesterday}, today);
+      await store.commitOps(back);
+      if (queued) await store.undo({firstOpId: back[0].opId});
+      return rejected(req);
+    }
+    if (req.batch.commands.some(c => c.ops.some(o => o.opId === back[0].opId))) {
+      if (!queued) await store.undo({firstOpId: back[0].opId});
+      during = store.getTask(id)?.do_date;
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '원래 날짜로 다시 이동'});
+    await store.flush();
+    await store.moveTask(id, toToday, 'M', today);
+    await store.flush();
+    assert.equal(during, yesterday);
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    assert.equal(store.getHeld().length, 1);
+    assert.equal(store.canUndoCommand({firstOpId: back[0].opId}), false);
+  } finally { store.close(); }
+});
+
 test('the late notice follows a folder replacement receipt and leaves the newer move undo alone', async () => {
   const id = newTaskId(), other = newTaskId(), folder = newFolderId();
   let attempt = 0;
@@ -211,6 +273,51 @@ test('a late refusal on the same row must not turn the next saved move notice in
     assert.equal(sendPhase(store, older), 'failed');
     assert.equal(sendPhase(store, newer), 'sent');
     assert.equal(store.getTask(id)?.do_date, '2026-12-08');
+  } finally { store.close(); }
+});
+
+test('an overdue watch started before commit keeps the second move notice when an earlier drag fails', async () => {
+  const id = newTaskId();
+  let refuse = true;
+  const {store, backend} = await setup((req, fallback) => {
+    if (refuse && req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) {
+      refuse = false;
+      return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '밀린 일의 새 이동'});
+    await store.flush();
+    await store.moveTask(id, {...toToday, do_date: '2026-12-05'}, 'K', today);
+    const prior = startSendWatch(store, [id], store.peekUndo?.()?.firstOpId);
+    const ops = overdueMoveOps(store.getTask(id)!, toToday, today);
+    const watch = startSendWatch(store, [id], ops[0].opId);
+    await store.commitOps(checkCommand(ops));
+    const result = watchOverdueRejection(store, ops.map(o => o.opId), [id]);
+    await store.flush();
+    assert.equal(await result, 'settled');
+    assert.equal(backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.do_date, today);
+    assert.equal(store.canUndoCommand({firstOpId: ops[0].opId}), true);
+    assert.equal(sendPhase(store, prior), 'failed');
+    assert.equal(sendPhase(store, watch), 'sent');
+  } finally { store.close(); }
+});
+
+test('a malformed move cannot borrow the pending memo undo to claim success', async () => {
+  const id = newTaskId();
+  const {store} = await setup();
+  try {
+    await store.putTask(id, {...atYesterday, title: '저장 전'});
+    await store.flush();
+    await store.setMemo(id, '유지할 메모');
+    await store.moveTask(id, {do_unit: 'day', do_date: today} as never, 'K', today);
+    const watch = startSendWatch(store, store.commandIds?.('last'), store.peekUndo?.()?.firstOpId);
+    await store.flush();
+    assert.equal(store.getHeld()[0].reason, 'shape');
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    assert.equal(store.getTask(id)?.memo, '유지할 메모');
+    assert.equal(sendPhase(store, watch), 'failed');
   } finally { store.close(); }
 });
 
