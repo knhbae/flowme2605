@@ -79,7 +79,7 @@ const BusyTodayOverdue = v4Part('BusyTodayOverdue');
 // 보상 장치 v1 (2026-12-05, gated behind REWARD_V1).
 const TodayTraceBar = v4Part('TodayTraceBar'), TodayBaselineSetting = v4Part('TodayBaselineSetting'), BackGuard = v4Part('BackGuard');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
-  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
+  const links=rows.map(row=><button type="button" className={v4.f3+' '+v4.flowHint} key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
 }
 const NO_BLOCKS:readonly TuTimeBlock[]=[];
