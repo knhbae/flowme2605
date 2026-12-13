@@ -2,7 +2,7 @@ import {createHmac} from 'node:crypto';
 import {consentEnabled,readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {canonicalJson} from '../../integrated-poc/alpha-persistence/json';
-import {isConsentRequest,isConsentState,type ConsentRequest} from '../consent';
+import {CONSENT_LOCKED,CONSENT_PREVIEW_HEADER,CONSENT_REQUIRED,isConsentRequest,isConsentState,type ConsentRequest} from '../consent';
 import {localFixtureOrigin} from './fixture-origin';
 import {readTuJson} from './validate-batch';
 import {uuid} from './account-proof';
@@ -10,7 +10,7 @@ import {uuid} from './account-proof';
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
 const failure=(status:number,reason:string)=>Response.json({ok:false,reason},{status,headers});
-const denied=()=>failure(403,'consent-required');
+const denied=(locked=false)=>locked?failure(CONSENT_LOCKED,'consent-locked'):failure(CONSENT_REQUIRED,'consent-required');
 const unavailable=()=>failure(503,'unavailable');
 
 async function resolveConsent(env:Env, request:Request, body:ConsentRequest, fetcher:typeof fetch){
@@ -31,7 +31,12 @@ async function resolveConsent(env:Env, request:Request, body:ConsentRequest, fet
     const response=await fetcher(config.url+path,{method:payload?'POST':'GET',cache:'no-store',redirect:'error',signal,
       headers:{apikey:config.publishableKey,Authorization:auth,'Content-Type':'application/json'},
       ...(payload?{body:JSON.stringify(payload)}:{})});
-    if(!response.ok)throw response;
+    // Only the identity check can signal an expired login. A failed signed
+    // RPC (including grants or key drift) must not trigger a token refresh.
+    if(!response.ok){
+      if(payload)throw Error('consent-rpc');
+      throw response;
+    }
     return response.json();
   };
   const user=await call('/auth/v1/user');
@@ -51,7 +56,7 @@ function failed(error:unknown) {
 
 export function createConsentHandler(env:Env,fetcher:typeof fetch=fetch) {
   return async(request:Request)=>{
-    if(!consentEnabled(env))return new Response(null,{status:404,headers});
+    if(!consentEnabled(env))return new Response(null,{status:404,headers:{...headers,'X-FlowMe-Consent':'off'}});
     try{
       if(request.method!=='POST'||new URL(request.url).search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
         return failure(400,'invalid');
@@ -59,17 +64,24 @@ export function createConsentHandler(env:Env,fetcher:typeof fetch=fetch) {
       if(!isConsentRequest(body))return failure(400,'invalid');
       const state=await resolveConsent(env,request,body,fetcher);
       if(state instanceof Response)return state;
-      if((body.kind==='accept'&&state!=='accepted')||(body.kind==='lock'&&state!=='locked'))return denied();
+      if(body.kind==='accept'&&state!=='accepted')return denied(state==='locked');
+      if(body.kind==='lock'&&state!=='locked')return failure(409,'decision-conflict');
       return Response.json({ok:true,state},{headers});
     }catch(error){return failed(error);}
   };
 }
 
 // No body reads, identity lookup or new upstream dependency when the switch is off.
-export async function consentRefusal(env:Env,request:Request,fetcher:typeof fetch=fetch):Promise<Response|null>{
+export async function consentRefusal(env:Env,request:Request,fetcher:typeof fetch=fetch,
+  access:'account'|'preview-read'='account'):Promise<Response|null>{
   if(!consentEnabled(env))return null;
   try{
     const state=await resolveConsent(env,request,{kind:'status'},fetcher);
-    return state instanceof Response?state:state==='accepted'?null:denied();
+    if(state instanceof Response)return state;
+    if(state==='accepted')return null;
+    // Only the three read operations used by the existing-account sheet may opt in.
+    // A client header alone cannot exempt a write, an export or a locked account.
+    if(state==='existing' && access==='preview-read' && request.headers.get(CONSENT_PREVIEW_HEADER)==='1')return null;
+    return denied(state==='locked');
   }catch(error){return failed(error);}
 }

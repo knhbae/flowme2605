@@ -140,6 +140,8 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
   return async(request:Request)=>{
     if(opts.open===false||env.FLOWME_ALPHA_TU!=='enabled')return notFound();
     const bearer=request.headers.get('authorization')??'';
+    const refused=await consentRefusal(env,request,fetcher);
+    if(refused)return refused;
     if(!open){
       const config=readAlphaAuthConfig(env);
       if(!config||env.FLOWME_ALPHA_TU_BACKEND==='memory'||!alphaRequestOrigin(config,request)
@@ -148,8 +150,6 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
     const apiKey=env.ANTHROPIC_API_KEY?.trim();
     const provider=opts.provider??(apiKey?anthropicSplitProvider(apiKey,fetcher):fakeSplitProvider);
-    const refused=await consentRefusal(env,request,fetcher);
-    if(refused)return refused;
     if(provider.fake&&(env.FLOWME_ALPHA_STAGE!=='development'||env.FLOWME_ALPHA_HOSTING||env.VERCEL||env.VERCEL_ENV))
       return Response.json({ok:false,reason:'unavailable'},{headers});
     const auth=memory?null:readAlphaAuthConfig(env);

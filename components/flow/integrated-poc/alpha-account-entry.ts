@@ -1,3 +1,4 @@
+import {ConsentBlocked,checkConsentResponse} from '../../../lib/flow/task-unit/consent';
 import type {VerifiedAlphaSession} from '../../../lib/flow/integrated-poc/alpha-auth/account-access';
 
 type Link={href:string;label:string};
@@ -37,13 +38,14 @@ export async function readAccountEntry(identity:VerifiedAlphaSession,scope:Abort
       const response=await request('/api/alpha/account',{headers:{Authorization:'Bearer '+identity.accessToken,
         'X-Flowme-Owner':identity.userId,'X-Flowme-Entry-Version':'2'},cache:'no-store',credentials:'same-origin',redirect:'error',signal:controller.signal});
       controller.signal.throwIfAborted();
+      checkConsentResponse(identity.userId,response.status);
       if(response.status===401)return 'unauthenticated';
       if(response.status===204)return null;
       if(!response.ok)throw Error('unavailable');
       const data=await response.json(); // Keep the same deadline while the response body is arriving.
       controller.signal.throwIfAborted();
       return accountNotice(data,identity.userId);
-    }catch{scope.throwIfAborted();}
+    }catch(error){if(error instanceof ConsentBlocked)throw error;scope.throwIfAborted();}
     finally{clearTimeout(timer);scope.removeEventListener('abort',cancel);controller.abort();}
   }
   return null;

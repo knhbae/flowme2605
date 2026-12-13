@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient, Session } from '@supabase/supabase-js';
+import {onConsentBlock} from '@/lib/flow/task-unit/consent';
 import { ALPHA_AUTH_STORAGE_KEY, hasAlphaAuthFragment, readAlphaCallback, type AlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
 import { getAlphaBrowserClient } from '@/lib/flow/integrated-poc/alpha-auth/browser-client';
 import { isConfirmedAlphaLogout } from '@/lib/flow/integrated-poc/alpha-auth/logout';
@@ -57,6 +58,7 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   const gate=config?.consentGate===true;
   const [checks,change]=useState(emptyChecks);
   const [cleared,clear]=useState<string|null>(null);
+  const allowedOwner=useRef<string|null>(null);
   const [showUnderage,setShowUnderage]=useState(false);
   const signingUp=useRef(false);
   const composing=useRef(false);
@@ -129,7 +131,7 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         const nextOwner = !suppressSession.current && session && !session.user.is_anonymous ? session.user.id : null;
         const ownerChanged = nextOwner !== acceptedOwner.current;
         acceptedSession.current = null;
-        if (ownerChanged || !nextOwner) { clear(null); change(emptyChecks); connection.bind(null, null); setWorkspaceSession(null); setWorkspaceOwner(null); }
+        if (ownerChanged || !nextOwner) { allowedOwner.current=null;clear(null); change(emptyChecks); connection.bind(null, null); setWorkspaceSession(null); setWorkspaceOwner(null); }
         if (nextOwner !== acceptedOwner.current) {
           epoch.current++; setPassword(''); setConfirm(''); setEmail(''); setBusy(false);
           recoveringOwner.current = null;
@@ -149,6 +151,10 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         if(loginOnly){
           if(recoveringOwner.current===ownerId||gate)connection.bind(ownerId,null);
           else window.location.replace(landing.current);
+          return;
+        }
+        if(gate&&allowedOwner.current!==ownerId){
+          connection.bind(ownerId,null);
           return;
         }
         // Same-owner token refresh must not unmount unsaved personal editors.
@@ -370,6 +376,12 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   // On the pre-TU page a first, confirmed signup uses its original open RPC.
   // Never auto-create a second workspace for a returning TU user.
   const requestedOpen=useRef<string|null>(null);
+  useEffect(()=>onConsentBlock(id=>{
+    if(id!==acceptedOwner.current||loginOnly)return;
+    allowedOwner.current=null;
+    if(!gate){window.location.reload();return;}
+    clear(null);
+  }),[gate,loginOnly]);
   useEffect(()=>{
     if(gate&&!loginOnly&&cleared&&view.ownerId===cleared&&view.status==='new-account'&&requestedOpen.current===cleared){
       requestedOpen.current=null;
@@ -385,7 +397,15 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
       <ConsentSession key={id} config={config} owner={id} startTu={loginOnly} onAccepted={fresh=>{
         if(acceptedOwner.current!==id||suppressSession.current)return;
         if(loginOnly)window.location.replace(landing.current);
-        else {requestedOpen.current=fresh?id:null;clear(id);}
+        else {
+          const session=acceptedSession.current,connection=boundary.current;
+          if(!session||session.userId!==id||!connection)return;
+          requestedOpen.current=fresh?id:null;
+          allowedOwner.current=id;
+          connection.bind(id,createAlphaAccountAccess(config,session,writing?.request??fetch));
+          clear(id);
+          void connection.load();
+        }
       }}/>
     </React.Suspense>;
   }

@@ -1,3 +1,5 @@
+import {ConsentBlocked,onConsentBlock} from '../../../lib/flow/task-unit/consent';
+import {createTuEndpointTransport} from './tu-transport';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
@@ -86,4 +88,41 @@ test('the open request has a client deadline: a late reply becomes an unreachabl
   const leaving=withDeadline(signal=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('session-changed')))),scope.signal,1000);
   scope.abort();
   await assert.rejects(leaving,(error:unknown)=>error instanceof Error&&!(error instanceof CannotReachServer)&&error.message==='session-changed');
+});
+
+test('an outbox body never leaves on 428/423, even after a genuine 401 or a prior permit',async()=>{
+  for(const status of [428,423]){
+    let refresh=0;
+    const auth={getSession:async()=>session('fixture'),refreshSession:async()=>{refresh++;return session('renewed');}} as unknown as Auth;
+    const calls:string[]=[],blocks:unknown[]=[];
+    const off=onConsentBlock((owner,error)=>blocks.push([owner,error.locked]));
+    const codes=[204,200,status,401,status,204,status];
+    const send=createTuEndpointTransport('/api/alpha/tasks',auth,'synthetic-owner',new AbortController().signal,()=>true,async(_,init)=>{
+      calls.push(init!.method!);
+      const code=codes.shift()!;
+      if(init?.method==='HEAD'){assert.equal(init.body,undefined);return new Response(null,{status:code});}
+      assert.equal(JSON.parse(String(init?.body)).kind,'apply');
+      return Response.json({ok:code===200},{status:code});
+    });
+    try{
+      const batch={kind:'apply',batch:{local:'대기'}};
+      await send(batch);
+      for(let i=0;i<3;i++)await assert.rejects(send(batch),ConsentBlocked);
+      assert.deepEqual(calls,['HEAD','POST','HEAD','HEAD','HEAD','HEAD','POST']);
+      assert.equal(refresh,1);
+      assert.deepEqual(blocks,Array(3).fill(['synthetic-owner',status===423]));
+    }finally{off();}
+  }
+});
+
+test('an offline or invalid preflight never falls through to an upload',async()=>{
+  const auth={getSession:async()=>session('fixture')} as unknown as Auth;
+  for(const code of [200,404,503]){
+    let requests=0;
+    const send=createTuEndpointTransport('/api/alpha/tasks',auth,'synthetic-owner',new AbortController().signal,()=>true,async(_,init)=>{
+      requests++;assert.equal(init?.method,'HEAD');return new Response(null,{status:code});
+    });
+    await assert.rejects(send({kind:'apply'}),CannotReachServer);
+    assert.equal(requests,1);
+  }
 });

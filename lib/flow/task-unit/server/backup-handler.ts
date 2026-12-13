@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
 import { localFixtureOrigin } from './tasks-handler';
@@ -25,6 +26,8 @@ export function createBackupHandler(env:Env,fetcher:typeof fetch=fetch,local?: (
     if(!/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization)||(memory?!match:authorization.startsWith('Bearer tu-local-fixture.')))return failure(401,'unauthenticated');
     const body=await readTuJson(request);
     if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!('kind' in body)||body.kind!=='backup')return failure(400,'invalid');
+    const refused=await consentRefusal(env,request,fetcher);
+    if(refused)return refused;
     // 읽기 수준 게이트 (Codex r4 FIX 1): the same floor as /api/alpha/tasks. An app below it cannot read a backup holding
     // 시간 조각 or the new fields (its file check stops with invalid-response), so it waits like its other requests and
     // keeps showing the newer-build notice; after a reload it downloads the whole backup. A trimmed "compatible" backup was

@@ -1,3 +1,27 @@
+export const CONSENT_PREVIEW_HEADER = 'X-FlowMe-Consent-Preview';
+export const CONSENT_REQUIRED = 428;
+export const CONSENT_LOCKED = 423;
+
+export class ConsentBlocked extends Error {
+  constructor(readonly locked:boolean) {
+    super(locked ? 'consent-locked' : 'consent-required');
+  }
+}
+
+// Per-tab notifications are for closing UI and senders, never for granting access.
+type Listener=(owner:string,block:ConsentBlocked)=>void;
+const listeners=new Set<Listener>();
+export function onConsentBlock(listener:Listener) {
+  listeners.add(listener);
+  return ()=>{listeners.delete(listener);};
+}
+export function checkConsentResponse(owner:string,status:number) {
+  if(status!==CONSENT_REQUIRED && status!==CONSENT_LOCKED)return;
+  const block=new ConsentBlocked(status===CONSENT_LOCKED);
+  for(const listener of listeners)listener(owner,block);
+  throw block;
+}
+
 export const TERMS_VERSION = '1판';
 export type ConsentState = 'new' | 'existing' | 'accepted' | 'locked';
 export type ConsentRequest =

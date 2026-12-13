@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
 import { closedCut, localCut, readCut, type FirstCut } from '../flow/first-cut';
@@ -64,6 +65,10 @@ export function createFirstCutHandler(env: Env, fetcher: typeof fetch = fetch, l
     if (env.FLOWME_ALPHA_TU_BACKEND === 'memory' ? !localFixtureOrigin(env, url, request) : !auth || !alphaRequestOrigin(auth, request)) return missing();
     const bearer = request.headers.get('authorization') ?? '';
     const body = await request.text().then(text => text.length <= 256 ? JSON.parse(text) : null).catch(() => null);
+    if(body?.kind==='account'||body?.kind==='status'){
+      const refused=await consentRefusal(env,request,fetcher);
+      if(refused)return refused;
+    }
     if (body?.kind === 'status') {
       const state = await readScope(env, fetcher, bearer, 'status', null, local);
       if (!state || typeof state !== 'object' || !('enabled' in state && 'ai' in state && 'invited' in state)

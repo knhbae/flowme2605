@@ -122,10 +122,8 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
     let body: unknown;
     try { const text = await request.text(); if (text.length > 4096) return fail('invalid', 400); body = JSON.parse(text); } catch { return fail('invalid', 400); }
     if (!validPushRequest(body)) return fail('invalid', 400);
-    if(body.kind!=='state'){
-      const refused=await consentRefusal(env,request,fetcher);
-      if(refused)return refused;
-    }
+    const refused=await consentRefusal(env,request,fetcher);
+    if(refused)return refused;
     const publicKey = env.FLOWME_ALPHA_PUSH_PUBLIC_KEY && key.test(env.FLOWME_ALPHA_PUSH_PUBLIC_KEY) ? env.FLOWME_ALPHA_PUSH_PUBLIC_KEY : null;
     try {
       if (memory && fixture) {

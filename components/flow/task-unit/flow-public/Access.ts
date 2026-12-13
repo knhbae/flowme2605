@@ -3,6 +3,7 @@ import { ALPHA_AUTH_STORAGE_KEY,type AlphaAuthConfig } from '../../../../lib/flo
 import type { Session,SupabaseClient } from '@supabase/supabase-js';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { FlowRequest } from '../../../../lib/flow/task-unit/flow/api';
+import {onConsentBlock} from '../../../../lib/flow/task-unit/consent';
 import { createTuEndpointTransport } from '../tu-transport';
 
 export type PrivateCall = (request:FlowRequest,signal:AbortSignal)=>Promise<unknown>;
@@ -49,11 +50,15 @@ export function useFlowAccess(config:AlphaAuthConfig|null){
           consentClient(config,id,control.signal,()=>!control.signal.aborted)({kind:'status'})
         ).catch(()=>null).then(state=>{
           if(control.signal.aborted)return;
+          if(state==='locked')window.location.replace('/alpha');
           current.current=state==='accepted'?id:null;
           setOwner(current.current);
         });
       });
-      return ()=>{pending?.abort();current.current=null;close();};
+      const blocked=onConsentBlock((id)=>{
+        if(id===current.current)window.location.replace('/alpha');
+      });
+      return ()=>{blocked();pending?.abort();current.current=null;close();};
     }catch{current.current=null;setOwner(null);}
   },[config]);
   const call=useCallback<PrivateCall>((request,signal)=>{

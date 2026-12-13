@@ -1,3 +1,4 @@
+import { ConsentBlocked } from '../consent';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { finishNoteOp } from '../compute/finish-prompt';
@@ -524,4 +525,30 @@ test('held note lock: (1) offline compare-save refuses discardHeld and keeps out
     assert.ok(store.getHeld().some(h=>h.ops[0]?.kind==='note.put' && h.ops[0].values.note==='다시 거절될 수정문'));
     assert.equal(server.inspectBackup(owner).rows.recordNotes?.find(r=>r.target_id===t4),undefined);
   } finally {reply.release();store.close();}
+});
+
+test('a consent refusal retires the sender and preserves the exact batch until a confirmed session reopens',async()=>{
+  for(const locked of [false,true]){
+    const f=fixture(),requests:string[]=[];
+    const op=put(newTaskId(),'기다리는 수정');
+    const store=await f.start(async request=>{requests.push(request.kind);throw new ConsentBlocked(locked);});
+    await store.commitOps([op]);
+    await store.flush();
+    const blocked=await f.database.read();
+    assert.deepEqual(blocked.meta.batch?.commands[0].ops,[op]);
+    assert.equal(blocked.outbox.size,1);
+    assert.equal(blocked.held.size,0);
+    await store.flush();await store.retrySync();
+    assert.deepEqual(requests,['apply']);
+    assert.deepEqual((await f.database.read()).outbox,blocked.outbox);
+    store.close();
+    if(!locked){
+      const resumed=await f.start(async request=>{
+        if(request.kind==='apply')assert.deepEqual(request.batch,blocked.meta.batch);
+        return f.handle(request);
+      });
+      try{await resumed.flush();assert.equal((await f.database.read()).outbox.size,0);}
+      finally{resumed.close();}
+    }
+  }
 });

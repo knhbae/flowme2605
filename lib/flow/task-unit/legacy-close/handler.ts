@@ -1,3 +1,4 @@
+import {consentRefusal} from '../server/consent-handler';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {localFixtureOrigin} from '../server/tasks-handler';
@@ -25,6 +26,8 @@ export function createLegacyOriginalHandler(env:Env,fetcher:typeof fetch=fetch,f
     const auth=request.headers.get('authorization');if(!auth||!/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(auth))return deny('unauthenticated',401);
     const body=await readTuJson(request);
     if(!body||typeof body!=='object'||Object.keys(body).length!==1||!('kind' in body)||body.kind!=='original')return deny('invalid',400);
+    const refused=await consentRefusal(env,request,fetcher,'preview-read');
+    if(refused)return refused;
     try{
       let raw:string|null,owner:string;
       if(memory){

@@ -37,10 +37,9 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
     if (memory ? !fixture : authorization.startsWith('Bearer tu-local-fixture.')) return failure('unauthenticated',401);
     const body = await readTuRequest(request);
     if (!body) return failure('invalid',400);
-    if (body.kind === 'start' || body.kind === 'apply') {
-      const refused = await consentRefusal(env, request, fetcher);
-      if (refused) return refused;
-    }
+    const denied = await consentRefusal(env, request, fetcher,
+      body.kind === 'open' || body.kind === 'pull' ? 'preview-read' : 'account');
+    if (denied) return denied;
     // 읽기 수준 게이트: an app below the floor, or a link / block write before its switch, waits (503 keeps the outbox).
     const gate = readTuReadGate(env), level = tuReadLevel(request.headers);
     const refused = tuGateRefusal(gate, level, body);

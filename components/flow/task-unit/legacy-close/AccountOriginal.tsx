@@ -1,4 +1,5 @@
 'use client';
+import {useConsent} from '../consent/use-consent';
 import {lazy as lazyGate,Suspense as PendingGate} from 'react';
 const ConsentSession=lazyGate(()=>import('../consent/ConsentSession'));
 
@@ -45,9 +46,9 @@ export function OriginalDocuments({owner,config,current}:{owner:string;config:Co
 /** Manually enrolled accounts have no migration archive. The existing text-export
  * read returns the owner's original, including its raw JSON for older formats. */
 export function AccountOriginal({config}:{config:Config|null}){
-  const [accepted,setAccepted]=useState<string|null>(null);
   const [owner,setOwner]=useState<string|null|undefined>(undefined);
   const live=useRef<string|null>(null),current=useRef(()=>live.current).current;
+  const {pending,setAccepted}=useConsent(owner,config?.consentGate);
   useEffect(()=>{
     if(!config)return;
     try{
@@ -55,7 +56,7 @@ export function AccountOriginal({config}:{config:Config|null}){
       return ()=>{live.current=null;close();};
     }catch{setOwner(null);}
   },[config]);
-  if(config?.consentGate&&owner&&owner!==accepted)return <PendingGate fallback={<p>계정 확인 중…</p>}>
+  if(pending&&config&&owner)return <PendingGate fallback={<p>계정 확인 중…</p>}>
     <ConsentSession key={owner} config={config} owner={owner} onAccepted={fresh=>{
       if(live.current!==owner)return;
       if(fresh)window.location.replace('/alpha');

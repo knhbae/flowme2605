@@ -2,7 +2,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {getAlphaBrowserClient} from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type {AlphaAuthConfig} from '../../../../lib/flow/integrated-poc/alpha-auth/config';
-import {acceptance,forgetSignup,signupPending,type ConsentState} from '../../../../lib/flow/task-unit/consent';
+import {acceptance,ConsentBlocked,onConsentBlock,forgetSignup,signupPending,type ConsentState} from '../../../../lib/flow/task-unit/consent';
 import {isTuOpenResult} from '../../../../lib/flow/task-unit/model/wire';
 import {createTuTransport} from '../tu-transport';
 import {ConsentFields,emptyChecks,Layer} from './ConsentFields';
@@ -37,9 +37,15 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
   grant.current=onAccepted;
   const current=(controller:AbortController)=>!controller.signal.aborted&&controller===active.current;
   const send=(controller:AbortController)=>consentClient(config,owner,controller.signal,()=>current(controller));
+  // Other tabs receive only an invalidation. They must pull their own signed status.
+  const channel=useRef<BroadcastChannel|null>(null);
+  function changed(){
+    try{channel.current?.postMessage('changed');}catch{/* focus/online also check */}
+  }
   async function accept(controller:AbortController,fresh:boolean){
     if(await send(controller)(acceptance())!=='accepted'||!current(controller))throw Error();
     forgetSignup(localStorage,owner);
+    changed();
     if(fresh&&startTu){
       const start=createTuTransport(getAlphaBrowserClient(config).auth,owner,controller.signal,()=>current(controller));
       const result=await start({kind:'start'});
@@ -51,6 +57,9 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
     const controller=new AbortController();
     active.current=controller;
     setState('loading');say('');
+    const unwatch=onConsentBlock((id,block)=>{
+      if(id===owner&&block.locked&&current(controller))setState('locked');
+    });
     void (async()=>{
       const result=await send(controller)({kind:'status'});
       if(!current(controller))return;
@@ -64,9 +73,45 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
         forgetSignup(localStorage,owner);
       }
       setState(result);
-    })().catch(()=>{if(current(controller))setState('failed');});
-    return ()=>controller.abort();
+    })().catch(error=>{
+      if(current(controller))setState(error instanceof ConsentBlocked&&error.locked?'locked':'failed');
+    });
+    return ()=>{unwatch();controller.abort();};
   },[owner,config,retry]);
+
+  useEffect(()=>{
+    const controller=active.current;
+    if(!controller||!current(controller)||state==='locked')return;
+    let disposed=false,checking=false,again=false;
+    const refresh=async()=>{
+      if(disposed||!current(controller)||busy||state==='loading')return;
+      if(checking){again=true;return;}
+      checking=true;
+      try{
+        const result=await send(controller)({kind:'status'});
+        if(disposed||!current(controller))return;
+        if(result==='accepted'){forgetSignup(localStorage,owner);grant.current(false);}
+        else setState(previous=>previous==='locked'?'locked':result);
+      }catch{/* A failed status pull never releases the queue. */}
+      finally{checking=false;if(again){again=false;void refresh();}}
+    };
+    const visible=()=>{if(!document.hidden)void refresh();};
+    try{
+      channel.current=new BroadcastChannel('flowme:consent:'+owner);
+      channel.current.onmessage=refresh;
+    }catch{/* optional, including private browsing */}
+    window.addEventListener('online',refresh);
+    window.addEventListener('focus',refresh);
+    window.addEventListener('pageshow',refresh);
+    document.addEventListener('visibilitychange',visible);
+    return ()=>{
+      disposed=true;channel.current?.close();channel.current=null;
+      window.removeEventListener('online',refresh);
+      window.removeEventListener('focus',refresh);
+      window.removeEventListener('pageshow',refresh);
+      document.removeEventListener('visibilitychange',visible);
+    };
+  },[state,owner,config,retry,busy]);
 
   const old=state==='existing';
   async function exit(reason:Exit){
@@ -89,7 +134,7 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
       else if(state==='new')await exit(action==='under'?'under':'declined');
       else if(old&&action==='under'){
         if(await send(controller)({kind:'lock'})!=='locked')throw Error();
-        if(current(controller))setState('locked');
+        if(current(controller)){changed();setState('locked');}
       }else await exit('logout');
     }catch{
       if(current(controller))say('처리를 확인하지 못했어요. 다시 시도해 주세요.');

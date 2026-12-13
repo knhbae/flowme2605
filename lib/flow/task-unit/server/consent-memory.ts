@@ -8,15 +8,15 @@ export const syntheticConsent=cache.flowmeSyntheticConsent??=new Map<string,Reco
 
 // Only after loopback, development, fixture bearer and memory backend checks.
 export function memoryConsent(owner:string, request:ConsentRequest) {
+  const prior=syntheticConsent.get(owner);
+  if(prior) return prior.ageOk?'accepted':'locked';
   const legacy=localMigrationMemory().source.has(owner);
   const open=localTuBackend.handle(owner,{kind:'open'});
   if(!open.ok || !open.value || !('exists' in open.value)) return null;
   const exists=legacy || open.value.exists;
-  const prior=syntheticConsent.get(owner);
-  if(prior) return prior.ageOk?'accepted':'locked';
   if(request.kind==='status') return exists?'existing':'new';
   const ageOk=request.kind==='accept';
-  if(!ageOk && (request.kind!=='lock'||!exists))return null;
+  if(!ageOk && !exists)return 'new';
   syntheticConsent.set(owner,{accountId:owner,ageOk,termsVersion:ageOk?TERMS_VERSION:null,recordedAt:new Date().toISOString()});
   return ageOk?'accepted':'locked';
 }

@@ -1,3 +1,4 @@
+import { ConsentBlocked } from '../consent';
 import type { TuBatch, TuOpResult } from '../model/ops';
 import { recordDateResult, settleDateOps, staleCommand } from './date-guard';
 import { recoverFolderCommands } from './folder-recovery';
@@ -187,6 +188,9 @@ export class Sender {
         await this.p.lead(()=>this.cycle());
       } while(this.requested && !this.closed && this.p.online());
     } catch(err) {
+      // The consent UI opens a fresh store after server confirmation. Do not
+      // retry, park, unassign or acknowledge the original batch in this one.
+      if(err instanceof ConsentBlocked){this.close();return;}
       if(!this.closed && !(err instanceof TerminalReply)) {
         this.p.network(err instanceof AuthenticationRequired ? 'auth' : 'offline');
         this.requested=true;retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);
@@ -362,14 +366,15 @@ export class Sender {
       let receipt:TuOpResult[] | undefined;
       let raw:unknown;
       try {raw=await this.request({kind:'apply',batch});}
-      catch {
+      catch (error) {
+        if(error instanceof ConsentBlocked)throw error;
         if(this.closed)return;
         this.p.network('offline');
         for(const delay of [1500,3000]){
           await this.p.wait(delay);
           if(this.closed)return;
           try{receipt=await this.lookup(batch);}catch(e){
-            if(e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
+            if(e instanceof ConsentBlocked || e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
           }
           if(receipt)break;
         }

@@ -1,4 +1,5 @@
 'use client';
+import {useConsent} from '../consent/use-consent';
 import {lazy as lazyGate,Suspense as PendingGate} from 'react';
 const ConsentSession=lazyGate(()=>import('../consent/ConsentSession'));
 
@@ -110,10 +111,10 @@ function ReaderBody({config,owner,current}:{config:Config;owner:string;current:(
     <p><a href="/alpha">오늘 열기</a></p></>;
 }
 export function LegacyReader({config}:{config:AlphaAuthConfig|null}){
-  const [accepted,setAccepted]=useState<string|null>(null);
   const hadOwner=useRef(false);
   const [owner,setOwner]=useState<string|null|undefined>(undefined),live=useRef<string|null>(null);
   const current=useRef(()=>live.current).current;
+  const {pending,setAccepted}=useConsent(owner,config?.consentGate);
   useEffect(()=>{
     if(!config)return;
     try{
@@ -129,7 +130,7 @@ export function LegacyReader({config}:{config:AlphaAuthConfig|null}){
     }
     catch{setOwner(null);}
   },[config]);
-  if(config?.consentGate&&owner&&owner!==accepted)return <PendingGate fallback={<p>계정 확인 중…</p>}>
+  if(pending&&config&&owner)return <PendingGate fallback={<p>계정 확인 중…</p>}>
     <ConsentSession key={owner} config={config} owner={owner} onAccepted={fresh=>{
       if(live.current!==owner)return;
       if(fresh)window.location.replace('/alpha');

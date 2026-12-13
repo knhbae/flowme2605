@@ -1,3 +1,14 @@
+import {createSpaceHandler} from '../../integrated-poc/alpha-server/space-handler';
+import {createLegacyOriginalHandler} from '../legacy-close/handler';
+import {createBackupHandler} from './backup-handler';
+import {createMigrationHandler} from './migration-handler';
+import {createAccountHandler} from './account-handler';
+import {createFirstCutHandler} from './first-cut';
+import {createFlowHandler} from './flow-handler';
+import {createFlowNotesHandler} from './flow-notes-handler';
+import {createPasteSplitHandler} from './split-ai-handler';
+import {createTuPushHandler} from './push-handler';
+import {accountEntry} from './account-entry';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createHmac,randomBytes,randomUUID} from 'node:crypto';
@@ -53,34 +64,45 @@ test('ON: no space without both assertions, only the four allowed fields, idempo
     {...acceptance(),accountId:other},{...acceptance(),birthdate:'not-collected'},{kind:'lock',owner}]){
     assert.equal((await consent(req(owner,body))).status,400);
   }
-  assert.equal((await tasks(req(owner,start))).status,403);
-  assert.equal((await (await tasks(req(owner,{kind:'open'}))).json()).value.exists,false);
+  assert.equal((await tasks(req(owner,start))).status,428);
+  assert.equal((await tasks(req(owner,{kind:'open'}))).status,428);
   assert.equal((await consent(req(owner,acceptance()))).status,200);
   const row=syntheticConsent.get(owner)!;
   assert.deepEqual(row,{accountId:owner,ageOk:true,termsVersion:'1판',recordedAt:new Date(row.recordedAt).toISOString()});
   assert.equal((await consent(req(owner,acceptance()))).status,200);
   assert.equal(syntheticConsent.get(owner),row);
   assert.equal((await (await tasks(req(owner,start))).json()).value.exists,true);
-  assert.equal((await tasks(req(other,start))).status,403);
+  assert.equal((await tasks(req(other,start))).status,428);
   assert.equal(await status(owner),'accepted');
-  assert.equal((await consent(req(owner,{kind:'lock'}))).status,403);
+  assert.equal((await consent(req(owner,{kind:'lock'}))).status,409);
 });
 
-test('pending may read but cannot write, negative decision is durable and preserves the original data',async()=>{
-  const owner=id(4320);
-  const seed=createTuTasksHandler(local,noNetwork);
-  await seed(req(owner,start));await seed(req(owner,apply()));
-  const pull=async()=> (await (await tasks(req(owner,{kind:'pull',cursor:0,max:500}))).json()).value.rows.tasks;
+test('only the existing account sheet can preview, a lock closes every path without changing rows',async()=>{
+  const owner=id(4320),off=createTuTasksHandler(local,noNetwork);
+  await off(req(owner,start));await off(req(owner,apply()));
+  const preview=(body:unknown)=>{
+    const r=req(owner,body);r.headers.set('X-FlowMe-Consent-Preview','1');return r;
+  };
+  const pull={kind:'pull',cursor:0,max:500};
+  const before=(await (await off(req(owner,pull))).json()).value.rows.tasks;
   assert.equal(await status(owner),'existing');
-  const before=await pull();
   assert.equal(before.length,1);
-  assert.equal((await tasks(req(owner,apply()))).status,403);
+  assert.deepEqual((await (await tasks(preview(pull))).json()).value.rows.tasks,before);
+  assert.equal((await tasks(preview(start))).status,428);
+  assert.equal((await tasks(preview(apply()))).status,428);
+  assert.equal((await tasks(req(owner,pull))).status,428);
   assert.equal((await consent(req(owner,{kind:'lock'}))).status,200);
   assert.equal(await status(owner),'locked');
   assert.equal(syntheticConsent.get(owner)?.termsVersion,null);
-  assert.equal((await consent(req(owner,acceptance()))).status,403);
-  assert.equal((await tasks(req(owner,apply()))).status,403);
-  assert.deepEqual(await pull(),before);
+  assert.equal((await consent(req(owner,acceptance()))).status,423);
+  for(const body of [start,{kind:'open'},pull,{kind:'lookup',batchId:newBatchId()},apply()]){
+    const result=await tasks(preview(body));
+    assert.equal(result.status,423);
+    assert.deepEqual(await result.json(),{ok:false,reason:'consent-locked'});
+  }
+  assert.deepEqual((await (await off(req(owner,pull))).json()).value.rows.tasks,before);
+  assert.equal((await (await off(req(owner,apply()))).json()).ok,true);
+  assert.equal(await status(owner),'locked');
   assert.equal(localTuBackend.accountErased(owner),false);
 });
 
@@ -97,9 +119,9 @@ test('legacy source or a space created on another device makes an account existi
 test('declining leaves an empty login new on re-entry, without a lock, decision or space',async()=>{
   const owner=id(4330);
   assert.equal(await status(owner),'new');
-  assert.equal((await consent(req(owner,{kind:'lock'}))).status,403);
-  assert.equal((await tasks(req(owner,start))).status,403);
-  assert.equal((await (await tasks(req(owner,{kind:'open'}))).json()).value.exists,false);
+  assert.equal((await consent(req(owner,{kind:'lock'}))).status,409);
+  assert.equal((await tasks(req(owner,start))).status,428);
+  assert.equal((await tasks(req(owner,{kind:'open'}))).status,428);
   assert.equal(await status(owner),'new');
   assert.equal(localTuBackend.accountErased(owner),false);
   assert.equal(syntheticConsent.has(owner),false);
@@ -132,7 +154,7 @@ test('email hint is short-lived, owner-bound, consumed and never authoritative o
   assert.equal(signupPending(storage,owner,499),false);
   assert.equal(signupPending(storage,owner,3600500),false);
   assert.equal(signupPending(storage,id(4336),501),false);
-  assert.equal((await tasks(req(owner,start))).status,403);
+  assert.equal((await tasks(req(owner,start))).status,428);
   forgetSignup(storage,owner);
   assert.equal(signupPending(storage,owner,501),false);
 });
@@ -173,4 +195,67 @@ test('status, acceptance and existing-user lock use only the signed consent RPC 
   reply='deleted';
   assert.equal((await send(req(owner,{kind:'status'},auth))).status,503);
   assert.deepEqual(calls,['status','accept','lock','status']);
+});
+
+test('every personal endpoint checks the same live status before accessing data',async()=>{
+  const owner=id(4360);
+  const env={...on,FLOWME_ALPHA_TU_PUBLIC:'enabled',FLOWME_ALPHA_TU_LEGACY_CLOSE:'approved',
+    FLOWME_TU_FIXTURE_LEGACY_CLOSE:'approved-expired-reference'};
+  await createTuTasksHandler(local,noNetwork)(req(owner,start));
+  const calls:[(r:Request)=>Promise<Response>,string[]][]=[
+    [createAccountHandler(env,noNetwork),['prepare','text','delete']],
+    [createBackupHandler(env,noNetwork),['backup']],
+    [createLegacyOriginalHandler(env,noNetwork),['original']],
+    [createMigrationHandler(env,noNetwork),['source','info','archive','changes']],
+    [createFirstCutHandler(env,noNetwork),['account','status']],
+    [createFlowHandler(env,noNetwork),['list']],
+    [createFlowNotesHandler(env,noNetwork,undefined,{write:true,public:true}),['mine']],
+    [createTuPushHandler(env,noNetwork),['state']],
+    [createPasteSplitHandler(env,{open:true,fetcher:noNetwork}),['split']],
+  ];
+  for(const expected of [428,423]){
+    if(expected===423)await consent(req(owner,{kind:'lock'}));
+    for(const [handle,kinds] of calls)for(const kind of kinds){
+      const request=req(owner,{kind});
+      request.headers.set('host',new URL(origin).host);
+      const response=await handle(request);
+      assert.equal(response.status,expected,kind);
+      assert.deepEqual(await response.json(),{ok:false,reason:expected===423?'consent-locked':'consent-required'});
+    }
+    const entry=req(owner,{});entry.headers.set('X-Flowme-Owner',owner);
+    assert.equal((await accountEntry(entry,env,noNetwork)).status,expected);
+  }
+});
+
+test('old editor reads and creates reach only fixed endpoints after a live server check',async()=>{
+  const owner=id(4361),auth='Bearer '+randomUUID(),events:string[]=[];
+  let state='locked';
+  const mock:typeof fetch=async input=>{
+    const path=new URL(String(input)).pathname;
+    events.push(path);
+    return Response.json(path==='/auth/v1/user'?{id:owner,is_anonymous:false}:path.endsWith('flowme_consent_v1')?state:[]);
+  };
+  const handle=createSpaceHandler({...remote,CONSENT_GATE:'on'},mock);
+  for(const path of ['/rest/v1/flowme_alpha_accounts?select=account','/rest/v1/rpc/flowme_alpha_open_account_v1',
+    '/rest/v1/rpc/flowme_alpha_social_open_v1','/rest/v1/rpc/flowme_alpha_social_read_v1',
+    '/rest/v1/rpc/flowme_alpha_read_probe_v2','/rest/v1/rpc/flowme_alpha_read_full_v2']){
+    for(const [result,code] of [['existing',428],['locked',423],['accepted',200]] as const){
+      state=result;events.length=0;
+      assert.equal((await handle(req(owner,{path},auth))).status,code);
+      assert.deepEqual(events,['/auth/v1/user','/rest/v1/rpc/flowme_consent_v1',...(code===200?[path.split('?')[0]]:[])]);
+    }
+  }
+  events.length=0;
+  assert.equal((await handle(req(owner,{path:'/rest/v1/rpc/unlisted'},auth))).status,400);
+  assert.deepEqual(events,[]);
+});
+
+test('only identity failures signal auth, a denied consent RPC never requests token refresh',async()=>{
+  const owner=id(4362);
+  for(const identity of [false,true]){
+    const mock:typeof fetch=async input=>!identity&&String(input).endsWith('/user')?
+      Response.json({id:owner,is_anonymous:false}):new Response(null,{status:403});
+    const result=await createTuTasksHandler({...remote,CONSENT_GATE:'on'},mock)(req(owner,start,'Bearer '+randomUUID()));
+    assert.equal(result.status,identity?401:503);
+  }
 });

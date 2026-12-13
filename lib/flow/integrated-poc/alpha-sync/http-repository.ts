@@ -1,3 +1,5 @@
+import {spaceRequest} from '../alpha-auth/space-request';
+import {checkConsentResponse} from '../../task-unit/consent';
 import {noteWritingPhase} from '../writing-ack';
 import {ALPHA_REA_WRITING_PROFILE,isWritingSubmission,type WritingOperation} from '../alpha-persistence/rea-writing-edit';
 import { createAlphaAccountAccess, createAlphaReaAccountAccess, createAlphaOrderedAccountAccess, createAlphaMemoAccountAccess, type AlphaAccountAccess, type VerifiedAlphaSession } from '../alpha-auth/account-access';
@@ -135,6 +137,7 @@ function createHttpRepository<Space extends AlphaSpace=ProgramPrivateSpace>(inpu
       if (!user || user.id !== session.userId || user.is_anonymous) return { ok: false, reason: 'unauthenticated' };
       dispatch?.(); // Before fetch: a thrown/aborted POST still has an unknown outcome.
       const response = await request(endpoint, { method: 'POST', headers: { Authorization: headers.Authorization, 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(endpoint === '/api/alpha/creator' ? ALPHA_CREATOR_REQUEST_BUDGET.browserMs : 15000) });
+      checkConsentResponse(session.userId,response.status);
       const decodeStart=performance.now();const result: unknown = await response.json();noteWritingPhase('ack-decode-receipt-await',decodeStart);
       if (programShape(result, ['ok', 'reason']) && result.ok === false && errors.includes(result.reason as AlphaError)) return result as AlphaResult<never>;
       if (!response.ok) return { ok: false, reason: response.status === 401 || response.status === 403 ? 'unauthenticated' : 'unavailable' };
@@ -147,7 +150,7 @@ function createHttpRepository<Space extends AlphaSpace=ProgramPrivateSpace>(inpu
   let readFrame: 'v2' | 'v1' = options.social && options.readProbe && !typed ? 'v2' : 'v1', lastTokens: AlphaReadTokens | null = null;
   const socialCall = (name: string) => {
     const headers = { apikey: config.publishableKey, Authorization: `Bearer ${session.accessToken}`, 'Content-Type': 'application/json' };
-    return request(`${config.url}/rest/v1/rpc/${name}`, { method: 'POST', headers, body: '{}', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
+    return spaceRequest(config,session.userId,request,'/rest/v1/rpc/'+name, { method: 'POST', headers, body: '{}', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000) });
   };
   return {
     wasNotSubmitted: command => !typed && submission?.bytes === canonicalJson(command) && !submission.dispatched,

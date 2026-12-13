@@ -1,3 +1,4 @@
+import {spaceRequest} from './space-request';
 import {noteWritingPhase} from '../writing-ack';
 import type {ProgramPrivateSpace} from '../contract';
 import type {ReaStoredSpace} from '../rea-stored-text';
@@ -113,7 +114,7 @@ function createAccountAccess<Space extends AlphaSpace>(inputConfig:AlphaAuthConf
       const identity: unknown = await user.json();
       if (!identity || typeof identity !== 'object' || !('id' in identity) || identity.id !== session.userId || ('is_anonymous' in identity && identity.is_anonymous)) return { ok: false, reason: 'session-expired' };
       const path = open ? '/rest/v1/rpc/flowme_alpha_open_account_v1' : '/rest/v1/flowme_alpha_accounts?select=account';
-      const result = await request(`${config.url}${path}`, { method: open ? 'POST' : 'GET', headers, ...(open ? { body: '{}' } : {}), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) });
+      const result = await spaceRequest(config,session.userId,request,path, { method: open ? 'POST' : 'GET', headers, ...(open ? { body: '{}' } : {}), cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000) });
       if (!result.ok) return { ok: false, reason: result.status === 401 || result.status === 403 ? 'session-expired' : 'unavailable' };
       const decodeStart=performance.now();const value: unknown = await result.json();noteWritingPhase('ack-decode-account-await',decodeStart);
       if (!open && Array.isArray(value) && value.length === 0) return { ok: true, account: null };
@@ -122,7 +123,7 @@ function createAccountAccess<Space extends AlphaSpace>(inputConfig:AlphaAuthConf
       if(!legacy)return {ok:false,reason:'invalid'};
       // Public references are validated against the server's owner-filtered graph,
       // never synthesized from a malformed private payload or another account.
-      const contextResponse = await request(`${config.url}/rest/v1/rpc/flowme_alpha_social_read_v1`, {
+      const contextResponse = await spaceRequest(config,session.userId,request,'/rest/v1/rpc/flowme_alpha_social_read_v1', {
         method: 'POST', headers, body: '{}', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
       if (!contextResponse.ok) return { ok: false, reason: contextResponse.status === 401 || contextResponse.status === 403 ? 'session-expired' : 'invalid' };

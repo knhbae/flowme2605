@@ -1,4 +1,5 @@
 'use client';
+import {useConsent} from './consent/use-consent';
 import type {PushCall} from './settings/push-client';
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
 import { lazy,Suspense,useCallback,useEffect, useMemo, useRef, useState } from 'react';
@@ -69,8 +70,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
    *  off, the Flow tab shows 공개하기 closed as for a draft-only account. */
   flowListing?:boolean}) {
   const [signedOwner,setOwner] = useState<string|null|undefined>(undefined);
-  const [accepted,setAccepted]=useState<string|null>(null);
-  const pending=config?.consentGate && signedOwner && accepted!==signedOwner;
+  const {pending,setAccepted}=useConsent(signedOwner,config?.consentGate);
   const owner=pending?undefined:signedOwner;
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
@@ -121,7 +121,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         const id = session?.user.id;
         if(!checkLogin(id))return;
         if(id&&erasedOwners.current.has(id))try{removeOwnerSession(window.localStorage,id);}catch{/* The confirmed cleanup screen can retry local storage. */}
-        if(config.consentGate&&currentOwner.current!==id)setAccepted(null);
+        if(currentOwner.current!==id)setAccepted(null);
         currentOwner.current = id && !erasedOwners.current.has(id) && session?.access_token && !session.user.is_anonymous ? id : null;
         setOwner(currentOwner.current);
       }).data.subscription;
@@ -272,7 +272,11 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   const notes=useMemo(()=>notesForCopies(notesRequest,canReadMine),[notesRequest,canReadMine]);
   if(pending&&signedOwner&&config)return <Suspense fallback={<TuOpening signedIn/>}>
     <ConsentSession key={signedOwner} owner={signedOwner} config={config}
-      onAccepted={()=>{if(currentOwner.current===signedOwner)setAccepted(signedOwner);}}/>
+      onAccepted={()=>{
+        if(currentOwner.current!==signedOwner)return;
+        setScreen({owner:signedOwner,kind:'loading'});
+        setAccepted(signedOwner);
+      }}/>
   </Suspense>;
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}

@@ -1,3 +1,4 @@
+import {CONSENT_LOCKED,CONSENT_REQUIRED} from '../consent';
 import {createMigrationHandler} from './migration-handler';
 
 const headers={'Cache-Control':'private, no-store'};
@@ -13,7 +14,7 @@ export async function accountEntry(request:Request,env:Record<string,string|unde
   readHeaders.set('Content-Type','application/json');
   const infoRequest=new Request(request.url,{method:'POST',headers:readHeaders,body:JSON.stringify({kind:'info'})});
   const response=await createMigrationHandler(env,fetcher,undefined,{accountCheck:true})(infoRequest,owner);
-  if(!response.ok)return empty(response.status);
+  if(!response.ok)return response.status===CONSENT_LOCKED||response.status===CONSENT_REQUIRED?response:empty(response.status);
   const info=(await response.json()).value;
   if(!Number.isSafeInteger(info?.epoch)||info.epoch<0||!Number.isSafeInteger(info.cursor)||info.cursor<0||
     !(info.id===null||typeof info.id==='string'&&info.id.length>0))return empty(503);

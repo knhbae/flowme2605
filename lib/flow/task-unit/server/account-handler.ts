@@ -42,7 +42,8 @@ export function createAccountHandler(env:Env,fetcher:typeof fetch=fetch,fixture?
       requireAccount(memory||config,'unavailable');requireAccount(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(config!,request),'origin-denied');
       const body=await readTuJson(request,4096);requireAccount(object(body),'invalid');
       const mode=body.kind;
-      if(mode==='delete'){
+      // A signed erasure receipt can outlive the login. It contains no workspace data.
+      if(mode!=='status'){
         const refused=await consentRefusal(env,request,fetcher);
         if(refused)return refused;
       }

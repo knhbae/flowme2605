@@ -4,7 +4,7 @@ import {getAlphaBrowserClient} from '../../../../lib/flow/integrated-poc/alpha-a
 import {isTuOpenResult,isTuPullResult} from '../../../../lib/flow/task-unit/model/wire';
 import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {TuTask} from '../../../../lib/flow/task-unit/model/types';
-import {createTuEndpointTransport,createTuTransport} from '../tu-transport';
+import {createTuEndpointTransport} from '../tu-transport';
 import {readOriginal,originalText} from '../../../../lib/flow/task-unit/legacy-close/original';
 import css from './Consent.module.css';
 
@@ -14,11 +14,11 @@ type Item={id:string;title:string;time:string;memo?:string|null;done?:boolean};
 // start an empty workspace just to paint this list.
 async function read(config:AlphaAuthConfig,owner:string,signal:AbortSignal) {
   const auth=getAlphaBrowserClient(config).auth;
-  const transport=createTuTransport(auth,owner,signal,()=>!signal.aborted);
+  const transport=createTuEndpointTransport('/api/alpha/tasks',auth,owner,signal,()=>!signal.aborted,fetch,true);
   const opened=await transport({kind:'open'});
   if(!isTuOpenResult(opened)||!opened.ok)throw Error();
   if(!opened.value.exists || opened.value.state!=='moved'){
-    const get=createTuEndpointTransport('/api/alpha/tasks/legacy',auth,owner,signal,()=>!signal.aborted);
+    const get=createTuEndpointTransport('/api/alpha/tasks/legacy',auth,owner,signal,()=>!signal.aborted,fetch,true);
     const result=await get({kind:'original'}) as {ok:boolean;value?:{raw:string;owner:string}};
     if(!result?.ok || result.value?.owner!==owner)throw Error();
     const source=readOriginal(result.value.raw,owner);
