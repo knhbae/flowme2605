@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import type { ReviewTarget } from '../../../../lib/flow/task-unit/flow/review-state';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 
 /**
@@ -8,6 +9,10 @@ import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flo
 export type FlowNotesCall = (request: FlowNotesRequest) => Promise<Record<string, unknown>>;
 export const FlowNotesContext = createContext<FlowNotesCall | null>(null);
 export const useFlowNotesCall = () => useContext(FlowNotesContext);
+
+export type ReviewEntry = ReviewTarget & { open: boolean };
+export const ReviewEntryContext = createContext<((entry: ReviewEntry | null) => void) | null>(null);
+export const useReviewEntry = () => useContext(ReviewEntryContext);
 
 /** Makers still need stats and moderation without a copy. Scope the mine cache to the current eligibility. */
 export function notesForCopies(send: FlowNotesCall, canReadMine: boolean): FlowNotesCall {

@@ -14,10 +14,10 @@ import { whenLabel } from '../line/DateSheet';
 import type { WhenTarget } from '../line/LineWhenEnd';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
-import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, SNACK_EVENT, usePreview, v4Part, type Snack } from '../today/preview-context';
+import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import { useFirstCut } from '../FirstCut';
-import { FlowLineRow, taskReviewTarget } from '../loopa/MyFlowLine';
-import { useFlowNotesCall } from '../loopa/notes-client';
+import { FlowLineRow, repeatReviewTarget, taskReviewTarget } from '../loopa/MyFlowLine';
+import { ReviewEntryContext, useFlowNotesCall, type ReviewEntry } from '../loopa/notes-client';
 import { PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { BlockTarget } from '../today/BlockWhenSheet';
 import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -219,20 +219,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const menus=useLineMenu(!!menu);
   const cut=useFirstCut(), notes=useFlowNotesCall();
   const reviews=!preview && !!notes && PROGRESS_NOTES_WRITE && !store.readOnly && store.durable!==false;
-  const [review,setReview]=useState<{id:string;day:string;open:boolean}|null>(null);
+  const [review,setReview]=useState<ReviewEntry|null>(null);
   const dismissReview=useCallback(()=>setReview(null),[]);
-  useEffect(()=>{
-    if(!reviews)return;
-    const checked=(event:Event)=>{
-      const finish=(event as CustomEvent<Snack>).detail?.finish;
-      if(finish && 'taskId' in finish)setReview({id:finish.taskId,day:finish.day,open:false});
-    };
-    window.addEventListener(SNACK_EVENT,checked);
-    return ()=>window.removeEventListener(SNACK_EVENT,checked);
-  },[reviews]);
   const menuReview=reviews && taskReviewTarget(task,flows?.imports,cut);
-  const reviewed=reviews && review ? store.getTask(review.id) : undefined;
-  const target=review && reviewed?.done_on===review.day && taskReviewTarget(reviewed,flows?.imports,cut);
+  const reviewed=review?.target==='task'?store.getTask(review.id):undefined;
+  const readRepeat=()=>review?.target==='repeat'?store.getRepeats().find(r=>r.id===review.id):undefined;
+  const readRound=()=>review?.target==='repeat'?store.getOccurrences().find(o=>o.repeat_id===review.id && o.day===review.day):undefined;
+  const repeat=useSyncExternalStore(store.subscribe,readRepeat,readRepeat);
+  const round=useSyncExternalStore(store.subscribe,readRound,readRound);
+  const target=reviews && review && (review.target==='repeat'?repeatReviewTarget(repeat,round,flows?.imports,cut):
+    reviewed?.done_on===review.day && taskReviewTarget(reviewed,flows?.imports,cut));
   useEffect(()=>{if(review && !target)dismissReview();},[review,target,dismissReview]);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
   useEffect(()=>{
@@ -690,7 +686,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         if(selecting && e.pointerType==='touch' && e.target.closest('[data-tu-select-line]'))return;
         if(selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e))e.preventDefault();
       }}>
-      {children}
+      <ReviewEntryContext.Provider value={reviews?setReview:null}>{children}</ReviewEntryContext.Provider>
       {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={selectMany} order={lineOrder}
         weekMove={week?(ids,period)=>void saveWeekSelection(ids,{when:{do_unit:'week',do_date:period.start,do_time:null}},period.label):undefined}
         cancel={cancel} moveDate={ids=>start(ids,'move',true)}/>}
@@ -716,11 +712,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {review && target && (review.open?
           <div className={sheet.overlay} onClick={dismissReview}><SheetSection close={dismissReview} className={sheet.sheet} role="dialog"
             aria-modal="true" aria-label="후기 쓰기" onClick={e=>e.stopPropagation()}>
-            <h2>{reviewed?.title}</h2>
+            <h2>{round?.title_snapshot || repeat?.title || reviewed?.title}</h2>
             <FlowLineRow key={target.id+target.day} taskId={target.id} store={store} target={target} canPublish startWriting/>
             <button type="button" onClick={dismissReview}>닫기</button>
           </SheetSection></div>:
-          <Toast key={target.id} message="끝냈어요" dismiss={dismissReview}
+          <Toast key={target.id+target.day} message="끝냈어요" dismiss={dismissReview}
             extra={{label:'후기 쓰기',run:()=>setReview({...review,open:true})}}/>)}
         {current && transfer && !transfer.direct && <Suspense fallback={null}><MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           dayOnly={preview && I3_WEEK_PICK && transfer.mode==='move' && transfer.ids.some(id=>isBaseDay(store.getTask(id)))}

@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import { canReview, type FirstCut } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
@@ -62,6 +63,13 @@ export async function showFlowLineWhy(call: FlowNotesCall, line: PublishLine): P
 export function taskReviewTarget(row: TuTask | undefined, imports: Parameters<typeof flowStepOf>[0], cut: FirstCut): ReviewTarget | null {
   if (!row || row.deleted_at || row.status !== 'done' || !row.done_on || !canReview(cut, flowStepOf(imports, row)?.flowId)) return null;
   return { target: 'task', id: row.id, day: row.done_on };
+}
+
+export function repeatReviewTarget(row: TuRepeat | undefined, occurrence: TuOccurrence | undefined,
+  imports: Parameters<typeof flowStepOf>[0], cut: FirstCut): ReviewTarget | null {
+  if (!row || row.deleted_at || occurrence?.repeat_id !== row.id || occurrence.deleted_at || occurrence.status !== 'done'
+    || !canReview(cut, flowStepOf(imports, row)?.flowId)) return null;
+  return { target: 'repeat', id: row.id, day: occurrence.day };
 }
 
 type RowProps = {

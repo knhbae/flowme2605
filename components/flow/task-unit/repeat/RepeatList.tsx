@@ -9,6 +9,9 @@ import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { detachOccurrence, getDraft, remainingEnd, setOccurrence, shiftedRule, splitSeries, stopSeries } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule,nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import {useFlows} from '../flows/FlowContext';
+import { useFirstCut } from '../FirstCut';
+import { repeatReviewTarget } from '../loopa/MyFlowLine';
+import { useReviewEntry } from '../loopa/notes-client';
 import {originalWhen} from '../flows/run-model';
 import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
@@ -37,6 +40,8 @@ export function RepeatOccurrenceRow(props:RowProps){
 }
 function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday(),projected,past=false,late=false}:RowProps){
   const preview=false;
+  const offerReview=useReviewEntry(),cut=useFirstCut(),flows=useFlows();
+  const review=offerReview && repeatReviewTarget(repeat,occurrence,flows?.imports,cut);
   const [edit,setEdit]=useState<Edit|null>(null),[scope,setScope]=useState<Scope|null>(null);
   const [value,setValue]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const lock=useRef(false);
@@ -54,6 +59,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
     finally{lock.current=false;setBusy(false);}
   }
   function open(kind:Edit){
+    if(kind==='menu')offerReview?.(null);
     setEdit(kind);setError('');setScope(null);seen.current=seenSeq(occurrence);
     if(kind==='title')setValue(view.title);
     if(kind==='time')setValue(view.time?.slice(0,5)??'');
@@ -98,7 +104,11 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
   const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':!goalRow && view.percent && view.percent<100?view.percent+'%':'';
   const editName=options.find(([key])=>key===edit)?.[1]??'반복 할 일';
   const mark=<button type="button" className={styles.mark} data-record-wait={goalRow?'o'+repeat.id+'/'+day:undefined} data-tu-check="" aria-label={taskActionLabel(view.title, view.status === 'done' ? '끝냄 취소' : '끝내기')} aria-pressed={view.status==='done'} disabled={disabled}
-    onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='done'?'open':'done',percent:view.status==='done'?0:100}))}>{view.status==='done'?'✓':''}</button>;
+    onClick={()=>void run(async()=>{
+      const done=view.status!=='done';
+      await setOccurrence(store,repeat,day,{status:done?'done':'open',percent:done?100:0});
+      if(done && repeat.folder_id)offerReview?.({target:'repeat',id:repeat.id,day,open:false});
+    })}>{view.status==='done'?'✓':''}</button>;
   return <div className={styles.occ} data-tu-repeat={repeat.id} data-tu-occ-day={day} data-tu-occ-status={view.status}>
     <div className={styles.line}>
       {goalRow?<Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled}/></Suspense>:mark}
@@ -117,6 +127,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
     {memos.all && <p className={styles.memo}>{memos.all}</p>}
     {memos.once && <p className={styles.memo} data-tu-repeat-memo-once="">이번만 · {memos.once}</p>}
     {edit==='menu' && <RepeatDialog title="반복 할 일" close={close}><div className={styles.menu}>
+      {review && <button type="button" disabled={disabled} onClick={()=>{close();offerReview({...review,open:true});}}>후기 쓰기</button>}
       {/* Past view: 자세히 first, then the note that sends date changes to 밀린 일 (the same order as other past rows). */}
       {options.map(([key,name],i)=><Fragment key={key}><button type="button" disabled={disabled} onClick={()=>open(key)}>{name}</button>
         {preview && past && i===0 && <p data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={()=>{close();openOverdue();}}>밀린 일 열기 ›</button></p>}</Fragment>)}

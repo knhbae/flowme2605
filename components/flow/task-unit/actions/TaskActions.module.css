@@ -9,6 +9,7 @@
 .scope :global([data-tu-drop="true"]){outline:2px solid var(--flowme-action,#326a57);outline-offset:-2px;}
 .scope :global([data-tu-lifted="true"]){background:var(--flowme-surface,#fff);box-shadow:0 3px 12px #263b3029;z-index:2;transform:translateY(-2px);}
 .scope[data-tu-picking] :global([data-tu-place]),.scope[data-tu-picking] :global([data-tu-line]){cursor:crosshair}
+@media(max-width:699px){.scope :global([data-tu-actions-modal]) > :global([data-tu-toast]){bottom:calc(55px + env(safe-area-inset-bottom))}}
 @media(min-width:700px){.scope :global([data-tu-actions-modal]) [role=dialog]:not([data-flow-send-sheet]){margin:auto;border-radius:12px;width:min(440px,90vw)}}
 /* 옮기기 v2 */
 .scope[data-tu-move-v2] :global([data-tu-lifted="true"]){background:none;box-shadow:none;transform:none;opacity:.35}

@@ -15,6 +15,7 @@ import { normalizedFolder } from './FolderSheet';
 import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
+import { useReviewEntry } from '../loopa/notes-client';
 import { useLineKeys } from './use-line-keys';
 import { newTaskNotice } from './write-rules';
 import { registerFolderInput } from './folder-line-input';
@@ -115,6 +116,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
   const flows=useFlows();
+  const offerReview = useReviewEntry();
   const preview = usePreview();
   const row = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const doneSendSub = useCallback((notify: () => void) => (preview && row?.status === 'done' && store.sendState ? store.subscribeStatus(notify) : () => {}), [preview, row?.status, store]);
@@ -414,7 +416,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead
           // (다음 묶음 C①: a 하위 할 일 too; its last one asks to end the task above — in the notice when the freed time keeps it quiet).
           void store.setDone(id, done, day).then(() => {
-            if (!preview && done && flows && row.folder_id) snack({ text: '끝냈어요', finish: { taskId: id, day } });
+            if (done && row.folder_id) offerReview?.({ target: 'task', id, day, open: false });
             if (preview && title.trim()) snack(subDoneSnack(store, id, done, parentDoneSnack(store, id, title, done, { text: doneText(title, done), ...(freed ? { sub: freed } : {}), undo: 'last', redoDone: done ? id : undefined,
             ...(done ? { finish: quiet ? { quiet: true } as const : { taskId: id, day } } : {}) }))); }); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>

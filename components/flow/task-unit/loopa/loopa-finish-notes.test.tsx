@@ -783,3 +783,15 @@ test('default menu offers the same review as the completion bar only for a finis
   assert.equal(taskReviewTarget(row, [{ ...imports[0], undone: true }], cut), null);
   assert.equal(taskReviewTarget(row, imports, { ...cut, received: [] }), null);
 });
+
+test('a repeated Flow step uses the finished occurrence’s scheduled day, even when checked later', () => {
+  const { repeatReviewTarget } = req('./MyFlowLine') as typeof import('./MyFlowLine');
+  const cut = { ...localCut, received: ['flow-x'] };
+  const repeat = { id: 't1', folder_id: 'f1', deleted_at: null } as import('../../../../lib/flow/task-unit/model/stage3').TuRepeat;
+  const occurrence = { repeat_id: 't1', day: DAY, done_on: '2026-12-13', status: 'done', deleted_at: null } as import('../../../../lib/flow/task-unit/model/stage3').TuOccurrence;
+  assert.deepEqual(repeatReviewTarget(repeat, occurrence, imports, cut), { target: 'repeat', id: 't1', day: DAY });
+  assert.equal(repeatReviewTarget(repeat, { ...occurrence, status: 'open' }, imports, cut), null);
+  assert.equal(repeatReviewTarget(repeat, { ...occurrence, repeat_id: 'other' }, imports, cut), null);
+  assert.equal(repeatReviewTarget(repeat, { ...occurrence, deleted_at: DAY }, imports, cut), null);
+  assert.equal(repeatReviewTarget(repeat, occurrence, [], cut), null);
+});
