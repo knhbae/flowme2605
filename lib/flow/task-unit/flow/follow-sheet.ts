@@ -112,14 +112,15 @@ export const FOLLOW_COPY = {
   goApp: '할 일 목록에 넣기',
   waiting: (n: number) => `날짜 없이 ${n}단계가 '날짜 기다림'에 들어가요`,
   // 6-3
-  doneTitle: '캘린더 파일을 열었어요',
-  doneAdd: (n: number) => `'추가'를 누르면 일정 ${n}개가 들어가요.`,
+  doneTitle: '캘린더에 일정 추가하기',
+  doneAdd: (n: number) => `캘린더에서 '추가'를 누르면 일정 ${n}개가 들어가요.`,
   again: '파일 다시 받기',
-  inApp: '유튜브·카톡 앱 안에서는 파일이 안 열릴 수 있어요.',
+  inApp: '앱 안에서는 파일이 안 열릴 수 있어요.',
+  safariHint: '아래 버튼으로 주소를 복사한 뒤 Safari 주소창에 붙여 넣어 주세요.',
   safari: 'Safari에서 열기',
   otherBrowser: '다른 브라우저로 열기',
   memo: '일정 메모의 주소로 이 계획을 다시 볼 수 있어요.',
-  took: (day: string) => `${monthDay(day)}에 캘린더 파일을 받았어요`,
+  took: (day: string) => `${monthDay(day)}에 캘린더 파일을 요청했어요`,
 } as const;
 
 /** The question: the 기준 날's own name ("시험 날이 언제예요?"), or "언제 시작해요?" for a Flow with none. */

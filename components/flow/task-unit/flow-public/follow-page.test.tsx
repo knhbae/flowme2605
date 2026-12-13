@@ -5,16 +5,20 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { initialFollow, pickUnknown } from '../../../../lib/flow/task-unit/flow/follow-sheet';
+import { FOLLOW_COPY, initialFollow, pickUnknown } from '../../../../lib/flow/task-unit/flow/follow-sheet';
+import { FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { closedCut } from '../../../../lib/flow/task-unit/flow/first-cut';
+import { buildPublicV14Calendar } from '../../../../lib/flow/task-unit/flow/public-v14';
 import { createFlowNotesHandler } from '../../../../lib/flow/task-unit/server/flow-notes-handler';
 import { FlowNotesMemory } from '../../../../lib/flow/task-unit/server/flow-notes-memory';
 import { notesRpc, validNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 import { ALPHA_ENVIRONMENT_POLICY } from '../../../../lib/flow/integrated-poc/alpha-persistence/environment';
-import { FLOW_ID, flow, loadPublicV14Page } from './ext-s1-fixture';
+import { FLOW_ID, flow, loadPublicV14Page, step, unfold } from './ext-s1-fixture';
 
 const { PublicV14Page } = loadPublicV14Page();
 const req = createRequire(__filename);
 const { FollowSheet, CalendarDoneSheet } = req('./FollowSheet') as typeof import('./FollowSheet');
+const { FirstCutContext } = req('../FirstCut') as typeof import('../FirstCut');
 const TODAY = '2026-12-12';
 const PHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)';
 const render = (props: Partial<Parameters<typeof PublicV14Page>[0]> = {}) =>
@@ -67,8 +71,12 @@ test('the sheet: the 기준 날 question, two ways, the count check only for the
   assert.match(sheet({ anchorLabel: null }), /언제 시작해요\?[\s\S]*data-follow-chip="today"[\s\S]*data-follow-chip="monday"/);
 });
 
-test('6-3: [파일 다시 받기]; in an in-app browser the way out comes first ([Safari에서 열기] on an iPhone)', () => {
-  const props = { eventCount: 7, hint: '오른쪽 위 ⋯', status: null, onAgain: () => {}, onElsewhere: () => {}, close: () => {} };
+test('6-3: offer Safari before a download and before retry, without claiming the file opened', () => {
+  const state = initialFollow({ phone: true, returning: false, date: '2027-01-17' });
+  const first = sheet({ state, onSafari: async () => true });
+  assert.match(first, /data-follow-safari.*data-follow-go="calendar"/);
+  assert.doesNotMatch(sheet({ state }), /data-follow-safari/);
+  const props = { eventCount: 7, hint: '오른쪽 위 ⋯', status: null, onAgain: () => {}, onElsewhere: async () => true, close: () => {} };
   const plain = html(React.createElement(CalendarDoneSheet, { ...props, inApp: false, iphone: true }));
   assert.match(plain, /&#x27;추가&#x27;를 누르면 일정 7개가 들어가요/);
   assert.match(plain, /data-follow-again=""[^>]*>파일 다시 받기</);
@@ -76,7 +84,68 @@ test('6-3: [파일 다시 받기]; in an in-app browser the way out comes first 
   const inApp = html(React.createElement(CalendarDoneSheet, { ...props, inApp: true, iphone: true }));
   assert.ok(inApp.indexOf('data-follow-safari') < inApp.indexOf('data-follow-again'), 'Safari first');
   assert.match(inApp, /data-follow-safari=""[^>]*>Safari에서 열기</);
+  assert.match(inApp, /주소를 복사한 뒤 Safari 주소창/);
+  assert.doesNotMatch(inApp + plain + FOLLOW_COPY.took(TODAY), /열었어요|받았어요/);
+  assert.match(FOLLOW_COPY.took(TODAY), /요청했어요/);
   assert.match(html(React.createElement(CalendarDoneSheet, { ...props, inApp: true, iphone: false })), /data-follow-safari=""[^>]*>다른 브라우저로 열기</);
+});
+
+const planUrl = 'https://example.org/f/' + FLOW_ID;
+function calendarReturn() {
+  assert.equal(FIRST_CUT_QA, false);
+  const off = { steps: new Set(['s-invite']), sections: new Set<string>() };
+  const cal = buildPublicV14Calendar(flow, { m1: '2027-03-14' }, TODAY, { planUrl, off, firstCut: true, followDates: true });
+  const url = unfold(cal.text).split('\r\n').find(l => l.startsWith('URL:') && l.endsWith('step=s-cake'))!.slice(4);
+  assert.equal(new URL(url).search, '');
+  const hash = new URL(url).hash;
+  return (current: typeof flow, initialHash = hash) => html(
+    <FirstCutContext.Provider value={{ ...closedCut, visitor: true }}>
+      <PublicV14Page flow={current} today={TODAY} initialHash={initialHash} />
+    </FirstCutContext.Provider>);
+}
+
+test('runtime visitor with build QA off: the calendar target keeps its day, exclusions and count', () => {
+  const page = calendarReturn()(flow);
+  assert.match(page, /data-v14-step="s-cake" data-v14-step-date="2027-03-13"/);
+  assert.match(page, /data-v14-step-off="1" data-v14-step="s-invite"/);
+  assert.match(page, /1개 빼고 일정 2개/);
+  assert.doesNotMatch(page, /최신 판|다시 맞춰/);
+});
+
+test('runtime visitor with build QA off: current-only reader keeps the same step after link.update and explains the fallback', () => {
+  const arrive = calendarReturn();
+  const current = { ...flow, versionId: 'fver-12345678-1111-4111-8111-111111111111', number: 3 };
+  const page = arrive(current);
+  assert.match(page, /판 3 ·/);
+  assert.match(page, /최신 판을 열었어요/);
+  assert.match(page, /data-v14-step="s-cake" data-v14-step-date="2027-03-13"/);
+  assert.match(page, /data-v14-step-off="1" data-v14-step="s-invite"/);
+  assert.doesNotMatch(page, /다시 맞춰/);
+  const plain = '#d=2027-03-14&off=2&v=00000000';
+  for (const hash of [plain, plain + '&version=' + flow.versionId + '&step=missing']) {
+    const stale = arrive(current, hash);
+    assert.match(stale, /다시 맞춰/);
+    assert.doesNotMatch(stale, /data-v14-step-off="1"|2027-03-13/);
+  }
+});
+
+test('V2 컴활: D1 includes each weekly task once, retaining its end in the memo and other deadlines as events', () => {
+  const exam = { ...flow, steps: [-21, 0, 7, -10, -7, -3, -1].map((offset, i) =>
+    step('s-' + i, '할 일 ' + i, offset, { dueOffset: i === 1 || i === 2 ? offset + 6 : null })) };
+  const dates = { m1: '2027-01-17' };
+  const options = { planUrl, firstCut: true, followDates: true };
+  const cal = buildPublicV14Calendar(exam, dates, TODAY, options);
+  const text = unfold(cal.text);
+  assert.equal(cal.eventCount, 7);
+  assert.equal(text.match(/BEGIN:VEVENT/g)?.length, 7);
+  assert.equal(text.match(/&c=7&/g)?.length, 14);
+  assert.match(text, /DTSTART;VALUE=DATE:20270116/);
+  assert.match(text, /마감: 2027-01-23/);
+  assert.match(text, /마감: 2027-01-30/);
+  assert.doesNotMatch(text, /SUMMARY:마감:|BEGIN:VALARM/);
+  assert.equal(buildPublicV14Calendar(exam, dates, TODAY).eventCount, 9);
+  const explicit = { ...exam, steps: [step('one', '제출', 0, { dueOffset: 2 })] };
+  assert.equal(buildPublicV14Calendar(explicit, dates, TODAY, options).eventCount, 2);
 });
 
 const ORIGIN = 'http://localhost:3104', PROJECT = ALPHA_ENVIRONMENT_POLICY.developmentProject;
