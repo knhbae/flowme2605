@@ -159,7 +159,7 @@ export type FlowSendRow = {
   done: boolean;
 };
 export type FlowSendIssueWhy =
-  /** More than 3 이정표: the 4th on go as ordinary rows (with their own day). */
+  /** More than 3 이정표: the 4th on go as ordinary rows without their private days. */
   | 'milestone-limit'
   /** More than 8 묶음 with rows on: the 9th on go without a 묶음. */
   | 'section-limit'
@@ -344,9 +344,26 @@ function uniqueBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<strin
   return map;
 }
 
+// takeV14 stores a repeat counted only at its end as an ordinary repeat. It keeps the
+// projected end (none while waiting), but no series or anchor id. Never infer a new end.
+function endOnly(step: FlowStepV14): boolean {
+  return !!step.anchorKey && step.repeat?.untilOffset != null && (step.when.unit === 'none' || step.when.unit === 'fixed');
+}
+
+function sameProjectedEnd(step: FlowStepV14, row: Row, anchors: Map<string, AnchorInfo>): boolean {
+  const anchor = anchors.get(step.anchorKey ?? ''), end = row.repeat?.ends;
+  const offset = step.repeat?.untilOffset;
+  if (!anchor || !end || offset == null || row.series) return false;
+  if (!anchor.date) return end.kind === 'none';
+  if (end.kind !== 'until') return false;
+  try { return end.date === offsetDate(anchor.date, offset); }
+  catch { return false; } // A moved milestone can put the old offset outside the supported calendar.
+}
+
 // putV14Ops writes the folder and all its rows together. A later replacement cannot
 // inherit an ordinal, even if it has the same title, sort key and schedule.
-function legacyPasteRows(folder: FolderToFlowInput['folder'], rows: Row[], draft: FlowDraftV14, anchors: Map<string, AnchorInfo>) {
+function legacyPasteRows(folder: FolderToFlowInput['folder'], rows: Row[], draft: FlowDraftV14,
+  anchorByRow: Map<string, AnchorInfo>, anchorByKey: Map<string, AnchorInfo>) {
   const result = new Map<string, FlowStepV14>();
   if (!folder.created_at || !pasteNumbered(draft.steps)) return result;
   const original = rows.filter(row => (row.task ?? row.series ?? row.repeat)?.created_at === folder.created_at);
@@ -354,15 +371,15 @@ function legacyPasteRows(folder: FolderToFlowInput['folder'], rows: Row[], draft
   // Repeats have no sort key. Only a unique rule with the same title and anchor
   // can be put back in its published position. Ignore the local projection date.
   const signature = (title: string, rule: TuRepeatRule, anchor?: string) => stable([title, sameRule(rule), anchor]);
-  const repeatKey = (step: FlowStepV14) => signature(step.title, step.repeat!.rule, step.anchorKey);
+  const repeatKey = (step: FlowStepV14) => signature(step.title, step.repeat!.rule, endOnly(step) ? undefined : step.anchorKey);
   const repeats = uniqueBy(draft.steps.filter(step => step.repeat), repeatKey);
   const definitions = uniqueBy(original.filter(row => !row.task), row =>
-    signature(row.title, row.series?.definition.rule ?? row.repeat!.rule, anchors.get(row.series?.anchor_task_id ?? '')?.key));
+    signature(row.title, row.series?.definition.rule ?? row.repeat!.rule, anchorByRow.get(row.series?.anchor_task_id ?? '')?.key));
   for (const step of draft.steps) {
     if (step.repeat) {
       const key = repeatKey(step);
       const row = definitions.get(key);
-      if (row && repeats.get(key) === step) result.set(row.key, step);
+      if (row && repeats.get(key) === step && (!endOnly(step) || sameProjectedEnd(step, row, anchorByKey))) result.set(row.key, step);
     } else {
       const rank = (draft.anchors?.length ?? 0) + Number(step.id.slice(1)) - 1;
       const row = slots.get(rank.toString(36).padStart(8, '0'));
@@ -574,7 +591,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   const pastedRepeats = new Map<FlowStepV14, Row>();
   if (pasted) {
     const byStep = new Map(pasted.steps.map(step => [step.id, step]));
-    const legacy = legacyPasteRows(input.folder, rows, pasted, anchorByRow);
+    const legacy = legacyPasteRows(input.folder, rows, pasted, anchorByRow, anchorByKey);
     for (const row of rows) {
       const step = byStep.get(pasteStepId(folderId, row.series?.id ?? row.key)) ?? legacy.get(row.key);
       if (!step) continue;
@@ -812,7 +829,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       const w = g ? whenOfGap(g) ?? (start.anchor.date && row.date ? { unit: 'day' as const, offset: daysBetween(start.anchor.date, row.date) } : null) : null;
       if (w) { out.when = w; out.anchorKey = start.anchor.key; } else issue('uncounted-link', row.key);
     }
-    const localStart = r && original?.when.unit === 'none';
+    // An unmatched paste (e.g. a renamed or ambiguous ordinal repeat) has no proof
+    // that its start day was ever public. A copied undated Flow also starts locally.
+    const localStart = r && (pasted ? !original || original.when.unit === 'none' : row.from?.when?.unit === 'none');
     if (out.when.unit === 'none' && row.date && !lunar && !localStart) { fixedStart = row.date; out.when = { unit: 'fixed', offset: 0, date: fixedDate(row.date, fixed) }; }
     const due = t ? follow(t, 'due_base') : null;
     if (due && (!out.anchorKey || out.anchorKey === due.anchor.key)) {
@@ -843,7 +862,10 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
         fixedStart = null;
       } else if (out.when.unit === 'none') out.when = { unit: 'day', offset: 0 };
     }
-    if (r) out.count = countOf(r);
+    if (r && original && endOnly(original) && sameProjectedEnd(original, row, anchorByKey)) {
+      out.anchorKey = original.anchorKey;
+      out.untilOffset = original.repeat!.untilOffset;
+    } else if (r) out.count = countOf(r);
     // ±30 days: a calendar day this close to an 이정표 date shows when it was; '이정표에 잇기' sends it as D-N instead.
     const fixedDays = [fixedStart, fixedDue].filter((d): d is string => !!d);
     if (fixedDays.length) {

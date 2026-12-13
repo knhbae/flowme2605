@@ -587,6 +587,77 @@ test('next53b: 넣기 전 확인에서 적용한 내용만 성공한 버전과 �
   assert.equal(box.markInserted(localDraft, 'folder-2', applied), false);
 });
 
+for (const dated of [false, true]) {
+  test('next53c: 끝만 시험일에 연결한 반복은 고침 없이 다시 열고 하위 할 일만 고쳐 보낸다 · 날짜 ' + dated, () => {
+    for (const start of ['', '1/12부터 ']) {
+      const { selected, stable, input, compare } = pastedFolder(
+        '● 계획\n이정표: 시험일\n시험일 전날 확인\n> - 신분증\n' + start + '매일 준비 (시험일 전날까지)', dated);
+      assert.equal(selected.steps[1].anchorKey, 'm1');
+      assert.deepEqual(selected.steps[1].repeat?.untilOffset, { months: 0, days: -1 });
+      for (const published of [selected, stable]) {
+        const payload = buildSendPayload(folderToFlowV14({ ...input, folder: input.folders[0] }, { lineIds: folderLinkIds(published) }));
+        assert.doesNotMatch(JSON.stringify(payload), /12-13|12\/13부터|09-09|9\/9부터/);
+        assert.equal(compare(published), null);
+        const pending = compare(published, input.tasks.map(t => t.parent_id ? { ...t, title: '수험표' } : t));
+        assert.equal(pending?.changed, 1);
+        assert.ok(!pending?.stepsChanged && !pending?.unsupportedChange);
+      }
+      input.repeats[0].ends = { kind: 'count', count: 4 };
+      assert.ok(compare(selected));
+      assert.ok(compare(stable)?.unsupportedChange);
+    }
+  });
+}
+
+test('next53c: 이름을 바꾸거나 식별할 수 없는 예전 반복에 개인 시작일을 붙이지 않는다', () => {
+  for (const duplicate of [false, true]) {
+    const { selected, input, compare } = pastedFolder('● 여행\n이정표: 출국일\n출국일 당일 출발\n매일 점검' + (duplicate ? '\n매일 점검' : ''), true);
+    if (!duplicate) input.repeats[0].title = '아침 점검';
+    const payload = buildSendPayload(folderToFlowV14({ ...input, folder: input.folders[0] }, { lineIds: folderLinkIds(selected) }));
+    assert.ok(compare(selected)?.stepsChanged);
+    assert.ok(payload.draft.steps.filter(s => s.repeat).every(s => s.when.unit === 'none' && !s.id.startsWith('p')));
+    assert.doesNotMatch(JSON.stringify(payload), /12-13|12\/13부터/);
+  }
+});
+
+test('next53c: 가져온 폴더를 다시 보낼 때도 날짜 없는 반복의 개인 시작일과 기록은 제외한다', () => {
+  const { selected, input } = pastedFolder('● 여행\n이정표: 출국일\n출국일 당일 출발\n매일 점검\n> - 여권', true);
+  const folder = input.folders[0], repeat = input.repeats[0];
+  const imports = [{ folderId: folder.id, undone: false, flow: selected as FlowDraft, items: [
+    { id: repeat.id, kind: 'repeat' as const, stepId: selected.steps[1].id, createdSeq: 1 },
+  ] }];
+  const repeats = [{ ...repeat, memo: '개인 메모', checklist: repeat.checklist.map(c => ({ ...c, memo: '개인 기록' })) }];
+  const payload = buildSendPayload(folderToFlowV14({ folder, tasks: input.tasks, repeats, imports }, { lineIds: folderLinkIds(null) }));
+  assert.doesNotMatch(JSON.stringify(payload), /12-13|12\/13부터|개인 메모|개인 기록/);
+  assert.equal(payload.draft.steps.find(s => s.repeat)?.subchecks[0].title, '여권');
+});
+
+test('next53c: 같은 시각에 저장된 다른 탭의 본문과 넣음 표시는 늦은 자동 저장이 지우지 않는다', () => {
+  let raw = '';
+  const storage = { getItem: () => raw, setItem: (_: string, next: string) => { raw = next; } };
+  const a = draftBox(storage, 'device'), b = draftBox(storage, 'device');
+  assert.ok(a.save(localDraft));
+  const other = { ...localDraft, text: '다른 탭의 글', updatedAt: 3 };
+  assert.ok(b.save(other));
+  assert.equal(a.save({ ...localDraft, text: '늦은 저장', updatedAt: 3 }), false);
+  assert.ok(b.markInserted(other, 'folder-1'));
+  assert.equal(a.save(other), false);
+  assert.deepEqual(a.get(other.id), { ...other, insertedFolderId: 'folder-1' });
+});
+
+test('next53c: 같은 탭의 이어 쓰기는 허용하고, 이전 판에서 예약한 저장은 시각이 더 늦어도 거절한다', () => {
+  let raw = '';
+  const storage = { getItem: () => raw, setItem: (_: string, next: string) => { raw = next; } };
+  const a = draftBox(storage, 'device'), b = draftBox(storage, 'device');
+  assert.ok(a.save(localDraft));
+  const first = { ...localDraft, text: '첫 수정', updatedAt: 3 };
+  assert.ok(a.save(first, localDraft));
+  const second = { ...first, text: '이어 쓰기' };
+  assert.ok(a.save(second, first));
+  assert.equal(b.save({ ...first, text: '이전 판의 예약 저장', updatedAt: 4 }, first), false);
+  assert.deepEqual(a.get(first.id), second);
+});
+
 test('next53: 폴더 고친 날은 현지 날짜를 쓴다', () => {
   const store = stubStore();
   const render = (iso: string) => renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children:

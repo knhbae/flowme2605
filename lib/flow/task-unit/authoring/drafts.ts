@@ -42,13 +42,19 @@ export function newDraftId(): string {
 export type DraftBox = {
   list(): PlanDraft[];
   get(id: string): PlanDraft | null;
-  /** A delayed save cannot replace a newer draft in another tab. */
-  save(draft: PlanDraft): boolean;
+  /** Autosave supplies the version it edited, or null for a new draft. */
+  save(draft: PlanDraft, previous?: PlanDraft | null): boolean;
   markInserted(draft: PlanDraft, folderId: string, applied?: PlanDraft): boolean;
   remove(id: string): boolean;
 };
 
 type Stored = { ok: true; rows: unknown[] } | { ok: false };
+
+function sameDraft(a: PlanDraft, b: PlanDraft): boolean {
+  return a.id === b.id && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt &&
+    a.insertedFolderId === b.insertedFolderId && a.text === b.text && a.anchorDate === b.anchorDate &&
+    a.from === b.from && JSON.stringify(a.on) === JSON.stringify(b.on) && JSON.stringify(a.picks) === JSON.stringify(b.picks);
+}
 
 export function draftBox(storage: DraftStorage | null | undefined, deviceId: string): DraftBox {
   const key = draftKey(deviceId);
@@ -80,10 +86,15 @@ export function draftBox(storage: DraftStorage | null | undefined, deviceId: str
   return {
     list: () => drafts().sort((a, b) => b.updatedAt - a.updatedAt),
     get: (id) => drafts().find((d) => d.id === id) ?? null,
-    save(draft) {
+    save(draft, previous) {
       const stored = read();
       if (!stored.ok) return false;
-      if (stored.rows.some(row => isDraft(row) && row.id === draft.id && row.updatedAt > draft.updatedAt)) return false;
+      const current = stored.rows.find((row): row is PlanDraft => isDraft(row) && row.id === draft.id);
+      // Equal clocks do not identify a version. A put can also change the flag without advancing the clock.
+      if (current && sameDraft(current, draft)) return true;
+      if (previous === null && current) return false;
+      if (previous && (!current || !sameDraft(current, previous))) return false;
+      if (current && (current.updatedAt > draft.updatedAt || (previous === undefined && current.updatedAt === draft.updatedAt))) return false;
       const rows = stored.rows.filter((row) => !(isDraft(row) && row.id === draft.id));
       rows.push(draft);
       return write(rows);
@@ -94,10 +105,7 @@ export function draftBox(storage: DraftStorage | null | undefined, deviceId: str
       const index = stored.rows.findIndex(row => isDraft(row) && row.id === draft.id);
       const row = stored.rows[index];
       // A second tab may have edited or removed this draft while the put was saving.
-      if (!isDraft(row) || applied.id !== draft.id || row.insertedFolderId !== draft.insertedFolderId ||
-        row.updatedAt !== draft.updatedAt || row.text !== draft.text ||
-        row.anchorDate !== draft.anchorDate || row.from !== draft.from || row.createdAt !== draft.createdAt ||
-        JSON.stringify(row.on) !== JSON.stringify(draft.on) || JSON.stringify(row.picks) !== JSON.stringify(draft.picks)) return false;
+      if (!isDraft(row) || applied.id !== draft.id || !sameDraft(row, draft)) return false;
       stored.rows[index] = { ...row, ...applied, insertedFolderId: folderId };
       return write(stored.rows);
     },

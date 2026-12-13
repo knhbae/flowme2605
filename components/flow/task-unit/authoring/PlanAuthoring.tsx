@@ -265,22 +265,23 @@ export default function PlanAuthoring({
 
   // Autosave: shortly after each change, and at once when the page is hidden or the screen closes.
   const pending = useRef<PlanDraft | null>(null);
-  const opened = useRef<PlanDraft | null>(null);
+  const lastSaved = useRef<PlanDraft | null>(null);
   const flush = useCallback(() => {
     const d = pending.current;
     if (!d) return;
     pending.current = null;
     if (isBlankPlanText(d.text)) return;
-    const ok = box.save(d);
+    const ok = box.save(d, lastSaved.current?.id === d.id ? lastSaved.current : null);
     setSaveState(ok ? 'saved' : 'failed');
     if (ok) {
+      lastSaved.current = d;
       setDrafts(box.list());
       notifyDraftsChange.current?.();
     }
   }, [box]);
   useEffect(() => {
     // Merely reopening a draft must not write it back over changes made in a second tab.
-    if (!draft || draft === opened.current || draft.insertedFolderId) return;
+    if (!draft || draft === lastSaved.current || draft.insertedFolderId) return;
     pending.current = draft;
     const timer = setTimeout(flush, 250);
     return () => clearTimeout(timer);
@@ -296,7 +297,9 @@ export default function PlanAuthoring({
   const markInserted = (source: PlanDraft, folderId: string, applied = source) => {
     if (pending.current === source) pending.current = null;
     const saved = box.markInserted(source, folderId, applied);
-    setDraft(current => current === source ? { ...applied, insertedFolderId: folderId } : current);
+    const inserted = { ...applied, insertedFolderId: folderId };
+    if (saved && lastSaved.current === source) lastSaved.current = inserted;
+    setDraft(current => current === source ? inserted : current);
     if (saved) { setDrafts(box.list()); notifyDraftsChange.current?.(); }
     else setSaveState('failed');
   };
@@ -321,7 +324,7 @@ export default function PlanAuthoring({
     flush();
     const d = box.get(id);
     if (!d) { setDrafts(box.list()); notifyDraftsChange.current?.(); return; }
-    opened.current = d;
+    lastSaved.current = d;
     setDraft(d);
     setSaveState('saved');
     const pasted = pastedV14Read(d.text);
