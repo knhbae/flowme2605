@@ -4,6 +4,15 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import fs from 'node:fs';
+import path from 'node:path';
+import { sentSource } from '../sent-list/sent-source';
+import { isMilestone } from '../../../../lib/flow/task-unit/model/task-base';
+import { linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { draftBox, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
+import { mergeMyFlows } from '../../../../lib/flow/task-unit/compute/flow-hub';
+import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
+import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -365,4 +374,150 @@ test('server link.create works when FLOWME_ALPHA_TU_PUBLIC_LISTING is OFF, while
   assert.deepEqual(saved?.steps, parsed.draft.steps);
   assert.equal((await post({ kind: 'flow.publish', confirmed: true, epoch: 1, requestId: 'req-pub-1',
     flowId: value.flowId, base: value.flows[0].seq })).status, 404);
+});
+
+const seeds = path.join(__dirname, 'fixtures', 'seed-flows');
+const rawPlan = fs.readFileSync(path.join(seeds, '02-sqld-2w.txt'), 'utf8').replace(/\r\n/g, '\n');
+const localDraft: PlanDraft = { id: 'sample', text: rawPlan, from: null, anchorDate: null, picks: {}, on: [], createdAt: 1, updatedAt: 2 };
+
+function pastedFolder(text: string, dated = false, omitFirst = false) {
+  const { draft, body } = pastedV14Read(text);
+  assert.ok(draft && body);
+  const store = stubStore();
+  let preview = newPasteFolderModel(body, draft, [], TODAY);
+  if (dated) preview = rereadPastePreview(body, updateMilestoneDate(preview, 'm1', '2028-09-10'), TODAY);
+  if (omitFirst) preview = toggleLineRemoved(preview, draft.steps[0].id);
+  const put = newFolderOps(store, draft, preview, TODAY);
+  const owner = '00000000-0000-4000-8000-000000000001';
+  const repo = new TuMemoryBackend([owner]);
+  const reply = repo.handle(owner, { kind: 'apply', batch: {
+    schema: 'flowme-tu-batch/1', batchId: newBatchId(), deviceId: newDeviceId(), epoch: 1, cursor: 0,
+    commands: [{ cmdId: newCmdId(), ops: put.ops as never }],
+  } });
+  assert.ok(reply.ok);
+  const { folders, tasks, repeats, anchorSeries } = repo.flowSnapshot(owner);
+  const selected = selectedPasteDraft(draft, preview);
+  const stable = selectedPasteDraft(draft, preview, put);
+  const input = { store, folders, tasks, repeats, series: anchorSeries, imports: [] };
+  const compare = (published = selected, rows = tasks) => {
+    const owned: OwnedFlow = { folderId: put.folderId, id: 'link', seq: 1, link: true, archived: false, draft: null,
+      published: { ...published as FlowDraft, number: 1, flowId: 'link', versionId: 'one', publishedAt: new Date().toISOString() } };
+    const current = sentSource(owned, { ...input, tasks: rows })?.draft;
+    assert.ok(current);
+    return linkPending(published, current);
+  };
+  return { compare, selected, stable, input, put };
+}
+
+for (const file of fs.readdirSync(seeds).filter(f => f.endsWith('.txt'))) {
+  test('next53: 보낸 직후 변경 없음, 제목과 하위 할 일 수정은 표시 ' + file, () => {
+    for (const dated of [false, true]) {
+      const { compare, stable, input } = pastedFolder(fs.readFileSync(path.join(seeds, file), 'utf8'), dated);
+      assert.equal(compare(), null);
+      assert.equal(compare(stable), null);
+      const first = input.tasks.find(t => !t.parent_id && !isMilestone(t.own_values))!;
+      const child = input.tasks.find(t => t.parent_id)!;
+      for (const row of [first, child]) {
+        const changed = input.tasks.map(t => t.id === row.id ? { ...t, title: '새 이름' } : t);
+        assert.ok(compare(undefined, changed));
+        assert.equal(compare(stable, changed)?.changed, 1);
+      }
+    }
+  });
+}
+
+for (const text of [
+  '● 시각\n이정표: 시험일\n시험일 1주 전 10:30 접수\n시험일 당일 시험',
+  '● 마감만 지정\n이정표: 시험일\n시험일 전날까지 서류 접수',
+  '● 달력\n12/26 개인 일정\n12/31 마감',
+  '● 소요 시간\n이정표: 시험일\n시험일 전날 신청\n> 안내\n> 걸리는 시간: 15분',
+]) {
+  test('next53: 개인 일정으로 옮겨도 보낸 내용 유지 ' + text.split('\n')[0], () => {
+    for (const dated of [false, true]) {
+      const { compare, stable } = pastedFolder(text, dated);
+      assert.equal(compare(stable), null);
+      assert.equal(compare(), null);
+    }
+  });
+}
+
+test('next53: 날짜를 기다리는 반복도 원래 묶음과 순서에 남는다', () => {
+  for (const dated of [false, true]) {
+    const { compare, stable } = pastedFolder('● 공부\n이정표: 시험일\n묶음: 준비 · 이정표 시험일\n시험일 1주 전 계획\n시험일 3일 전부터 매일 준비\n시험일 전날 점검', dated);
+    assert.equal(compare(stable), null);
+  }
+});
+
+test('next53: 사본에 붙은 폴더 번호는 고침에서 빼고 나중에 바꾼 이름은 표시한다', () => {
+  const { compare, stable, input } = pastedFolder(rawPlan);
+  const folder = input.folders[0];
+  folder.title = stable.title + ' 2';
+  assert.equal(compare(stable), null);
+  folder.title = '고쳐 쓴 계획';
+  folder.updated_at = new Date(Date.parse(folder.created_at) + 60000).toISOString();
+  assert.equal(compare(stable)?.changed, 1);
+});
+
+test('next53: 일부만 넣은 계획도 원래 단계와 대조한다', () => {
+  const { compare, stable } = pastedFolder(rawPlan, false, true);
+  assert.equal(compare(), null);
+  assert.equal(compare(stable), null);
+});
+
+test('next53: 같은 제목의 교체, 순서 변경, 삭제, 추가, 메모 변경을 구분하고 개인 메모를 보내지 않는다', () => {
+  const { input, stable, compare } = pastedFolder('● 신청\n이정표: 마감\n마감 전날 신청하기\n> 안내문\n마감 당일 확인하기');
+  const [first, second] = input.tasks.filter(t => !isMilestone(t.own_values)).sort((a, b) => a.sort_key.localeCompare(b.sort_key));
+  const change = (patch: Partial<typeof first>) => input.tasks.map(t => t === first ? { ...t, ...patch } : t);
+  assert.equal(compare(stable), null);
+  assert.ok(compare(stable, change({ id: 'replacement' }))?.stepsChanged);
+  assert.ok(compare(stable, change({ sort_key: second.sort_key + 'V' }))?.stepsChanged);
+  assert.ok(compare(stable, input.tasks.filter(t => t !== first))?.stepsChanged);
+  assert.ok(compare(stable, [...input.tasks, { ...first, id: 'new' }])?.stepsChanged);
+  const memo = compare(stable, change({ memo: '내 계좌번호' }));
+  assert.equal(memo?.changed, 1);
+  assert.doesNotMatch(JSON.stringify(memo), /내 계좌번호/);
+});
+
+test('next53: 성공한 버전만 넣음으로 표시하고, 아직 넣지 않은 글은 보존한다', () => {
+  let raw = '';
+  const box = draftBox({ getItem: () => raw, setItem: (_, next) => { raw = next; } }, 'device');
+  assert.ok(box.save(localDraft));
+  const other = { ...localDraft, id: 'other' };
+  assert.ok(box.save(other));
+  assert.ok(box.markInserted(localDraft, 'folder-1'));
+  assert.equal(box.get(localDraft.id)?.insertedFolderId, 'folder-1');
+  assert.equal(box.get(localDraft.id)?.text, rawPlan);
+  assert.deepEqual(box.get(other.id), other);
+  const newer = { ...localDraft, text: rawPlan + '\n추가한 일', updatedAt: 3 };
+  assert.ok(box.save(newer));
+  assert.equal(box.markInserted(localDraft, 'folder-2'), false);
+  assert.deepEqual(box.get(localDraft.id), newer);
+});
+
+test('next53: 만드는 중 카드는 완성 화면과 같은 제목과 할 일 수를 보여 준다', () => {
+  const { summarizePlanDraft } = req('./PlanAuthoring') as typeof import('./PlanAuthoring');
+  const [card] = mergeMyFlows({ today: TODAY, planDrafts: [localDraft], summarizePlan: d => summarizePlanDraft(d, TODAY) });
+  const { draft } = pastedV14Read(rawPlan);
+  assert.equal(card.title, draft!.title);
+  assert.equal(card.stepCount, draft!.steps.length);
+});
+
+test('next53: 폴더 고친 날은 현지 날짜를 쓴다', () => {
+  const store = stubStore();
+  const render = (iso: string) => renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children:
+    React.createElement(FoldersView, {
+      store, folders: [{ id: 'folder-1', title: '정리', ext: {}, updated_at: iso } as TuFolder],
+      tasks: [], day: '2026-12-14', blocks: buildTaskBlocks([], []), selected: null, open() {}, render: () => null, wide: false, search() {},
+    }) }));
+  const tz = process.env.TZ;
+  try {
+    process.env.TZ = 'Asia/Seoul';
+    assert.match(render('2026-12-13T20:49:00Z'), /오늘 고침/);
+    assert.match(render('2026-12-12T15:00:00Z'), /12월 13일 고침/);
+    process.env.TZ = 'America/Los_Angeles';
+    assert.match(render('2026-12-14T01:00:00Z'), /12월 13일 고침/);
+  } finally {
+    if (tz === undefined) delete process.env.TZ;
+    else process.env.TZ = tz;
+  }
 });

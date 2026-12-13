@@ -1,6 +1,6 @@
 import { planSendOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
-import { folderToFlowV14, type FolderToFlowOptions } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
+import { folderLinkIds, folderToFlowV14, type FolderToFlowOptions } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import { taskToFlowV14, type TaskToFlowOptions } from '../../../../lib/flow/task-unit/flow/task-to-flow';
 import { LINK_UPDATE_COPY, linkPending, placeNumbered, resendDraft } from '../../../../lib/flow/task-unit/flow/link-update';
 import type { FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
@@ -23,9 +23,9 @@ export function sentSource(flow: OwnedFlow, input: Inputs): SentSource | undefin
   const was = flow.published;
   if (!was || (!folder && !task)) return;
   const ids = new Map(was.steps.map(step => [step.id, step]));
-  const lines = { was: was.steps };
+  const lines = folderLinkIds(was);
   const excluded = (rows: { key: string; stepId: string | null }[]) => {
-    if (placeNumbered(was.steps)) return [];
+    if (lines.pasted || placeNumbered(was.steps)) return [];
     const created = new Map([...tasks, ...repeats, ...series ?? []].map(row => [row.id, row.created_at]));
     return rows.filter(r => r.stepId && !ids.has(r.stepId) &&
       !(Date.parse(created.get(r.key) ?? '') > Date.parse(was.publishedAt))).map(r => r.key);

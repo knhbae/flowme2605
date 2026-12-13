@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { validDraftV14 } from '../server/flow-wire';
-import { folderToFlowV14, type FlowSendTask } from './folder-to-flow';
+import { folderLinkIds, folderToFlowV14, type FlowSendTask } from './folder-to-flow';
 import {
   LINK_SAME_ADDRESS, LINK_UPDATE_COPY, lineStepId, lineStepIds, linkPending, linkStepsChanged, placeNumbered, sameStepIds,
 } from './link-update';
@@ -36,7 +36,9 @@ test('off: the switch is off and a send without lineIds numbers by place, as bef
   assert.deepEqual(send([prep, run, stretch]).draft.steps.map(s => s.id), ['step-1', 'step-2', 'step-3']);
   const sheet = fs.readFileSync(path.join(__dirname, '../../../../components/flow/task-unit/flows/FlowSendSheet.tsx'), 'utf8');
   assert.match(sheet, /const editable = useFirstCut\(\)\.creator/);
-  assert.match(sheet, /folderToFlowV14\(input, editable \? \{ \.\.\.options, lineIds: \{ was: liveSteps \} \} : options\)/);
+  assert.match(sheet, /folderToFlowV14\(input, editable \? \{ \.\.\.options, lineIds: folderLinkIds\(published\) \} : options\)/);
+  const live = send([prep, run, stretch], { was: null }).draft;
+  assert.deepEqual(folderLinkIds(live), { was: live.steps, pasted: undefined });
   assert.match(sheet, /taskToFlowV14\(\{ task, tasks, imports \}, editable \? \{ \.\.\.options, lineIds: \{ was: liveSteps \} \} : options\)/);
 });
 

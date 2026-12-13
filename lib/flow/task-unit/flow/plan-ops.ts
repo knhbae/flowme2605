@@ -55,6 +55,9 @@ export function stepSupplies(description:string|null|undefined,editingPlan=false
   return null;
 }
 const withoutLine=(words:string,line:RegExp)=>words.replace(line,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n');
+export function stepMemo(words:string,duration:string|null):string{
+  return duration?withoutLine(words,DURATION_LINE):words;
+}
 
 // movedSeries lives in ./moved-series (shared with 가져오기, server/flow-import.ts); re-exported here for the authoring
 // screen and its tests. authoring/to-flow-draft.ts movedRepeat mirrors it for the sheet (authoring/preview/past-repeat.test.ts).
@@ -129,7 +132,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     // 12/1 r6: a series with no day in its span goes in as a task with no date (projection emptySeries); its time joins the note.
     const words=step.repeat&&!date?datelessMemo(step):step.description;
     const duration=stepDuration(words),supplies=stepSupplies(words,r.editingPlan);
-    let memo=duration?words.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):words;
+    let memo=stepMemo(words,duration);
     if(supplies)memo=withoutLine(memo,SUPPLIES_LINE);
     ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:memo||null,folder_id:folderId,parent_id:null,
       do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,sort_key:rank(index)}});tasks++;placed++;

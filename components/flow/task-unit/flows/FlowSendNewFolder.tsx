@@ -13,6 +13,7 @@ import { FlowImportSheet } from '../import/FlowImportSheet';
 import { PasteImportSheet } from '../import/PasteImportSheet';
 import { activeLinesOf, fromFlowPublic, fromPastedText, rereadFlowPreview, rereadPastePreview, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
+import { pasteStepId } from '../../../../lib/flow/task-unit/flow/link-update';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
 import { ANCHOR_SERIES_WRITE } from '../../../../lib/flow/task-unit/model/anchor-series';
 import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
@@ -53,11 +54,17 @@ export function newPasteFolderModel(text: string, draft: FlowDraftV14, folders: 
   return fromPastedText(text, { today, folder, folderOptions: [folder] });
 }
 /** Only the steps the maker kept. Never send the dated placement or the folder's other data. */
-export function selectedPasteDraft(draft: FlowDraftV14, model: ImportPreviewModel): FlowDraftV14 {
+export function selectedPasteDraft(draft: FlowDraftV14, model: ImportPreviewModel,
+  put?: Pick<ReturnType<typeof putV14Ops>, 'folderId' | 'stepRows'>): FlowDraftV14 {
   const ids = new Set(activeLinesOf(model).map(line => line.id));
-  const steps = draft.steps.filter(st => ids.has(st.id));
+  const steps = draft.steps.filter(st => ids.has(st.id)).map(st => {
+    if (!put) return st;
+    const row = put.stepRows.get(st.id);
+    if (!row) throw { reason: 'invalid' };
+    return { ...st, id: pasteStepId(put.folderId, row) };
+  });
   if (steps.length !== ids.size) throw { reason: 'invalid' };
-  if (steps.length === draft.steps.length) return draft;
+  if (!put && steps.length === draft.steps.length) return draft;
   const used = new Set(steps.map(st => st.sectionKey));
   return { ...draft, steps, ...(draft.sections ? { sections: draft.sections.filter(section => used.has(section.key)) } : {}) };
 }
@@ -68,10 +75,11 @@ export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTask
     { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
 }
 
-export function FlowSendNewFolder({ draft, pastedText, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
+export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
   draft: FlowDraftV14;
   /** Pasted plan text from PlanAuthoring: opens PasteImportSheet (plan-shape detection + milestone date ask). */
   pastedText?: string;
+  confirmInsert?: () => boolean;
   /** QA mvp-first #8: a split draft lists its step titles in the preview. */
   splitNotice?: string;
   store: NewFolderStore;
@@ -93,10 +101,11 @@ export function FlowSendNewFolder({ draft, pastedText, store, today, close, onCr
   async function submit(final: ImportPreviewModel) {
     if (busy) return;
     if (store.readOnly) { say(PUT_ERROR_TEXT['read-only']); return; }
+    if (confirmInsert && !confirmInsert()) return;
     setBusy(true);
     try {
-      const selectedPlan = usePasteSheet ? selectedPasteDraft(draft, final) : undefined;
-      const { ops, ...result } = newFolderOps(store, draft, final, today);
+      const { ops, stepRows, ...result } = newFolderOps(store, draft, final, today);
+      const selectedPlan = usePasteSheet ? selectedPasteDraft(draft, final, { ...result, stepRows }) : undefined;
       await store.commitOps(ops);
       const folderName = final.folder.name.trim();
       onCreated({ ...result, folderName }, selectedPlan);
