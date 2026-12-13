@@ -1,7 +1,7 @@
 'use client';
 import type {PushCall} from './settings/push-client';
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
-import { useCallback,useEffect, useRef, useState } from 'react';
+import { useCallback,useEffect, useMemo, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
 import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountRemovalResult';
 import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
@@ -27,7 +27,7 @@ import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api
 import { FirstCutContext, useRuntimeCut } from './FirstCut';
 import { FIRST_CUT_QA } from '../../../lib/flow/task-unit/flow/first-cut-qa';
 import type { FlowNotesRequest } from '../../../lib/flow/task-unit/server/flow-notes-wire';
-import { FlowNotesContext,type FlowNotesCall } from './loopa/notes-client';
+import { FlowNotesContext,notesForCopies,type FlowNotesCall } from './loopa/notes-client';
 
 import { PasteSplitContext,type PasteSplitCall } from './authoring/SplitOffer';
 import { FlowLineUndoGuard } from './loopa/MyFlowLine';
@@ -263,6 +263,8 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     return reply&&typeof reply==='object'&&typeof (reply as {ok?:unknown}).ok==='boolean'?reply as Record<string,unknown>:{ok:false,reason:'unavailable'};
   },[config,owner]);
   const cut=useRuntimeCut(config,ready&&flows&&flowLinks?owner:null);
+  const canReadMine=FIRST_CUT_QA||cut.received.length>0;
+  const notes=useMemo(()=>notesForCopies(notesRequest,canReadMine),[notesRequest,canReadMine]);
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;
@@ -285,8 +287,8 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the
     // draft editor; the server allows only drafts, for that account's own settings). Other accounts: no Flow, as before.
     // Fable P0-2: FlowLineUndoGuard takes a public line off the page however its check goes back on this device.
-    const reviews=flows&&flowLinks&&(FIRST_CUT_QA||cut.creator||cut.received.length>0);
-    const notedOnly=<FlowNotesContext.Provider value={reviews?notesRequest:null}>
+    const reviews=flows&&flowLinks&&(cut.creator||canReadMine);
+    const notedOnly=<FlowNotesContext.Provider value={reviews?notes:null}>
       {reviews&&<FlowLineUndoGuard store={screen.store}/>}{workspace}</FlowNotesContext.Provider>;
     const noted=<PasteSplitContext.Provider value={cut.ai?splitRequest:null}>{notedOnly}</PasteSplitContext.Provider>;
     return flows||screen.preview?<FirstCutContext.Provider value={cut}><FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush} publishing={flows&&flowListing&&cut.creator} links={flows&&flowLinks} preview={screen.preview}>{noted}</FlowProvider></FirstCutContext.Provider>:workspace;}

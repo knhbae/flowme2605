@@ -9,6 +9,11 @@ export type FlowNotesCall = (request: FlowNotesRequest) => Promise<Record<string
 export const FlowNotesContext = createContext<FlowNotesCall | null>(null);
 export const useFlowNotesCall = () => useContext(FlowNotesContext);
 
+/** Makers still need stats and moderation without a copy. Scope the mine cache to the current eligibility. */
+export function notesForCopies(send: FlowNotesCall, canReadMine: boolean): FlowNotesCall {
+  return body => body.kind === 'mine' && !canReadMine ? Promise.resolve({ ok: true, notes: [] }) : send(body);
+}
+
 const failed = { ok: false, reason: 'unavailable' } as const;
 /** The calls without sign-in (the receiving page's read and 신고): no token, no cookie. */
 export async function anonNotesCall(request: FlowNotesRequest, fetcher: typeof fetch = fetch): Promise<Record<string, unknown>> {

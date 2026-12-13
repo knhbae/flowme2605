@@ -37,6 +37,25 @@ const snack: Snack = { text: '“기출 1회 풀기”를 끝냈어요', undo: '
 const imports = [{ folderId: 'f1', undone: false, flow: { flowId: 'flow-x', title: '컴활 2급 3주', steps: [{ id: 's1', title: '개념' }, { id: 's2', title: '기출 1회 풀기' }] },
   items: [{ id: 't1', stepId: 's2' }] }];
 
+test('no received copies: skip only mine, and do not reuse the empty list after importing', async () => {
+  const { notesForCopies, myFlowLines } = req('./notes-client') as typeof import('./notes-client');
+  const calls: string[] = [];
+  const send: import('./notes-client').FlowNotesCall = async body => {
+    calls.push(body.kind);
+    return body.kind === 'mine' ? { ok: true, notes: [{ id: 'n1', flowId: 'flow-x', body: '후기' }] } : { ok: true };
+  };
+  const creator = notesForCopies(send, false);
+  for (let i = 0; i < 5; i++) assert.deepEqual(await creator({ kind: 'mine' }), { ok: true, notes: [] });
+  assert.deepEqual(await myFlowLines(creator), []);
+  await creator({ kind: 'stats', flowId: 'flow-x' });
+  await creator({ kind: 'delete', id: 'n1' });
+  assert.deepEqual(calls, ['stats', 'delete']);
+  const received = notesForCopies(send, true);
+  assert.equal((await myFlowLines(received))[0].id, 'n1');
+  assert.deepEqual(await myFlowLines(notesForCopies(send, false)), []);
+  assert.deepEqual(calls, ['stats', 'delete', 'mine']);
+});
+
 test('(c) planFinishBar: the day turned off keeps a plain check quiet, a Flow step still asks (only when flowStep says so)', () => {
   const dayOff = memStorage();
   dayOff.setItem('flowme:tu-finish-bar:v1:owner-1', JSON.stringify({ day: DAY, ignores: 3, off: true }));
