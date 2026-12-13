@@ -13,7 +13,8 @@ import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/recor
 import type { TodayDoneEntry } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
-import { REPEAT_SCOPE } from '../../../../lib/flow/task-unit/repeat/scope-flag';
+import { useFirstCut } from '../FirstCut';
+import { isRepeatScopeEnabled } from '../../../../lib/flow/task-unit/repeat/scope-flag';
 import { RepeatScopeSheet } from '../repeat/RepeatScopeSheet';
 import { activeSeriesFor, buildOccurrenceEditOp, occurrenceThisOnlyDiff } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -52,6 +53,7 @@ export function TodayDoneFold({
   onOpenRepeatDetail,
   justFinishedTaskId,
 }: TodayDoneFoldProps) {
+  const scopeFeatureOn = isRepeatScopeEnabled(useFirstCut());
   const [timing, setTiming] = useState<{key:string; base:number} | null>(null);
   const [liveJustFinished, setLiveJustFinished] = useState<string | null>(null);
   const activeJustFinished = justFinishedTaskId !== undefined ? justFinishedTaskId : liveJustFinished;
@@ -213,7 +215,7 @@ export function TodayDoneFold({
             }
             const r = item.entry;
             const liveRep = store.getRepeats().find(rep => rep.id === r.repeat.id) ?? r.repeat;
-            const timed = REPEAT_SCOPE && !!r.time && r.unit === 'day' && !store.readOnly &&
+            const timed = scopeFeatureOn && !!r.time && r.unit === 'day' && !store.readOnly &&
               !liveRep.deleted_at && !liveRep.stopped_on && !!r.occurrence && !r.occurrence.deleted_at;
             const deletedRepeat = Boolean(liveRep.deleted_at);
             const summary = occurrenceDoneSummary(r.repeat, r.occurrence);

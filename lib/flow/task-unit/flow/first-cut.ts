@@ -3,6 +3,7 @@ import { FIRST_CUT_QA } from './first-cut-qa';
 /** A browser gets only its own capabilities and the ids of eligible copies it already owns. */
 export type FirstCut = {
   creator: boolean;
+  repeatScope?: boolean;
   operator?: boolean;
   ai: boolean;
   visitor: boolean;
@@ -18,5 +19,6 @@ export function readCut(value: unknown): FirstCut {
   const x = value as FirstCut;
   if (typeof x.creator !== 'boolean' || typeof x.visitor !== 'boolean' || typeof x.ai !== 'boolean'
       || !Array.isArray(x.received) || !x.received.every(id => typeof id === 'string')) return closedCut;
-  return { creator: x.creator, operator: x.operator === true, ai: x.creator && x.ai, visitor: x.visitor, received: x.received };
+  return { creator: x.creator, operator: x.operator === true, ai: x.creator && x.ai, visitor: x.visitor, received: x.received,
+    ...(x.creator && x.repeatScope === true && {repeatScope: true}) };
 }

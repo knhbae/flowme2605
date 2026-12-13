@@ -5,7 +5,7 @@ import { closedCut, localCut, readCut, type FirstCut } from '../flow/first-cut';
 import { FIRST_CUT_QA } from '../flow/first-cut-qa';
 import { isPublicKey } from './flow-wire';
 import type { TuMemoryBackend } from './memory-backend';
-import { localFixtureOrigin } from './tasks-handler';
+import { localFixtureOrigin } from './fixture-origin';
 
 type Env = Record<string, string | undefined>;
 type Scope = 'account' | 'flow' | 'status';
@@ -26,6 +26,13 @@ export async function cutRpc(env: Env, fetcher: typeof fetch, bearer: string, fn
     });
     return res.ok ? await res.json() as unknown : null;
   } catch { return null; }
+}
+
+/** Read the signed-in maker's own flag only. QA shortcuts and client-supplied owners never grant writes. */
+export async function repeatScopeAllowed(env: Env, fetcher: typeof fetch, bearer: string): Promise<boolean> {
+  if (!bearer || env.NEXT_PUBLIC_REPEAT_SCOPE !== 'on' || env.FLOWME_ALPHA_TU !== 'enabled'
+      || env.FLOWME_ALPHA_TU_PUBLIC !== 'enabled') return false;
+  return (await cutRpc(env, fetcher, bearer, 'flowme_tu_repeat_scope_enabled_v1', {})) === true;
 }
 
 async function readScope(env: Env, fetcher: typeof fetch, bearer: string, scope: Scope, target: string | null, local?: TuMemoryBackend) {
@@ -78,6 +85,9 @@ export function createFirstCutHandler(env: Env, fetcher: typeof fetch = fetch, l
     const target = body?.kind === 'flow' && isPublicKey(body.flowId) ? body.flowId : null;
     if (!target && (body?.kind !== 'account' || !bearer)) return missing();
     const cut = await firstCut(env, fetcher, bearer, target, local);
+    if (!target && cut.creator && await repeatScopeAllowed(env, fetcher, bearer)) {
+      return Response.json({ ...cut, repeatScope: true }, { headers });
+    }
     return Response.json(cut, { headers });
   };
 }

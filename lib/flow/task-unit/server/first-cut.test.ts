@@ -57,6 +57,31 @@ test('account, visitor and operator are separate. No switch response cache or ow
   assert.deepEqual(await firstCut(env, async () => Response.json({ creator: true }), bearer), closedCut);
 });
 
+test('repeat permission follows the current account only and is not implied by AI or supplied by the client', async () => {
+  let allowed = true, checks = 0;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith('/flowme_tu_firstcut_v1')) {
+      return Response.json({ ...closedCut, creator: true, ai: true });
+    }
+    checks++;
+    assert.ok(String(url).endsWith('/flowme_tu_repeat_scope_enabled_v1'));
+    assert.equal(new Headers(init?.headers).get('authorization'), bearer);
+    assert.equal(init?.body, '{}');
+    return Response.json(allowed);
+  };
+  const account = () => request({kind:'account', repeatScope:true, owner:randomUUID()});
+  const on = createFirstCutHandler({...env, NEXT_PUBLIC_REPEAT_SCOPE:'on'}, fetcher);
+  assert.equal((await (await createFirstCutHandler(env,fetcher)(account())).json()).repeatScope, undefined);
+  assert.equal((await (await on(request({kind:'flow',flowId:flow},''))).json()).repeatScope, undefined);
+  assert.equal(checks, 0);
+  assert.equal((await (await on(account())).json()).repeatScope, true);
+  allowed = false;
+  const after = await (await on(account())).json();
+  assert.equal(after.repeatScope, undefined);
+  assert.equal(after.ai, true);
+  assert.equal(checks, 2);
+});
+
 test('public and maker operations reject closed addresses and stale tabs before the notes RPC', async () => {
   let enabled = true, creator = false;
   const writes: string[] = [];

@@ -38,7 +38,7 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/consent'|'/api/alp
       path==='/api/alpha/flows'?kind!=='list':
       path==='/api/alpha/tasks/push'?kind!=='state':
       path==='/api/alpha/tasks/account'?kind==='delete':
-      path==='/api/alpha/flow-notes'||path==='/api/alpha/paste-split';
+      path==='/api/alpha/tasks/repeat-scope'||path==='/api/alpha/flow-notes'||path==='/api/alpha/paste-split';
     if(upload && (!config || config.consentGate)){
       checkOwner();
       let permit:Response;

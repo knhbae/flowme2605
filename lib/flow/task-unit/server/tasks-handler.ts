@@ -5,6 +5,7 @@ import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
 import { TU_REQUEST_MAX_BYTES } from '../model/limits';
 import { knownTuReply,isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
+import { repeatScopeAllowed } from './first-cut';
 import { repeatScopeCommand, signedScopeRpc } from './repeat-scope';
 import { signTuBatch } from './proof';
 import { seriesWriteOpen, readTuReadGate, seriesReadOpen, tuGateRefusal, tuReadLevel } from './read-gate';
@@ -67,6 +68,7 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch, mo
       const user = await auth.json() as {id?: unknown; is_anonymous?: unknown} | null;
       if (!user || typeof user.id !== 'string' || !uuid.test(user.id) || user.is_anonymous) return failure('unauthenticated',401);
       if (body.kind === 'repeat-scope') {
+        if (!await repeatScopeAllowed(env, fetcher, authorization)) return failure('not-enabled', 403);
         const key = env.FLOWME_ALPHA_M3_SIGNING_KEY;
         if (!key || !/^[0-9a-f]{64}$/.test(key)) return failure('signing-config',503);
         const {path, args} = signedScopeRpc(user.id, body, key);
@@ -74,6 +76,7 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch, mo
         if (!rpc.ok) return upstreamFailure(rpc.status);
         const reply = await rpc.json();
         if (reply?.ok === false && typeof reply.reason === 'string') {
+          if (reply.reason === 'not-enabled') return failure('not-enabled', 403);
           return Response.json({ok:false, reason:reply.reason}, {headers, status:reply.reason === 'unauthenticated' ? 401 : 409});
         }
         if (reply?.ok !== true || !Number.isSafeInteger(reply.value?.seq) || reply.value.epoch !== body.input.epoch ||

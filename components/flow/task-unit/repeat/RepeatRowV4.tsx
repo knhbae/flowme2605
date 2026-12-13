@@ -48,6 +48,7 @@ import s from './RepeatEdit.module.css';
 import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { WhenSheet } from '../line/WhenSheet';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
+import { useFirstCut } from '../FirstCut';
 import { isRepeatScopeEnabled } from '../../../../lib/flow/task-unit/repeat/scope-flag';
 import { RepeatScopeSheet, type RepeatScopeOptions } from './RepeatScopeSheet';
 
@@ -71,7 +72,7 @@ export type RepeatRowV4Props = RepeatScopeOptions & {
   /** Optional test hooks for static rendering verification. */
   initialModal?: ModalKind | null;
   initialEditing?: boolean;
-  /** next49: override REPEAT_SCOPE flag (default: REPEAT_SCOPE, which defaults to OFF). */
+  /** Test the build switch independently of the required account permission. */
   repeatScope?: boolean;
 };
 
@@ -85,6 +86,7 @@ export function RepeatRowV4({
   store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false, compactMark = false, folderTag,
   initialModal = null, initialEditing = false, repeatScope, initialScope = 'one', scopeTransport, onScopeSplit,
 }: RepeatRowV4Props) {
+  const scopeFeatureOn = isRepeatScopeEnabled(useFirstCut(), repeatScope);
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const subStatus = useCallback((fn: () => void) => (typeof store.subscribeStatus === 'function' ? store.subscribeStatus(fn) : () => {}), [store]);
@@ -289,7 +291,7 @@ export function RepeatRowV4({
     const pendingTitle = el && !titleComposingRef.current ? clipTuText(cleanInput(el.value), TU_TITLE_LIMIT) : view.title;
     const titleChanged = Boolean(pendingTitle.trim()) && pendingTitle !== view.title;
     if (nextTime === currentShort && !titleChanged) {
-      if (isRepeatScopeEnabled(repeatScope)) setModal(null);
+      if (scopeFeatureOn) setModal(null);
       setBoardPanel(null);
       return;
     }
@@ -302,12 +304,12 @@ export function RepeatRowV4({
     const repBase = timeRepeatBaseRef.current;
     await store.commitOps([op]);
     setBoardPanel(null);
-    if (isRepeatScopeEnabled(repeatScope)) setModal(null);
+    if (scopeFeatureOn) setModal(null);
     showOnceNotice(nextTime !== currentShort ? 'time' : 'title', op.opId, repBase, series.id);
   }
 
   async function detachToDay(targetDay: string) {
-    if (isRepeatScopeEnabled(repeatScope) && view.status === 'done') return;
+    if (scopeFeatureOn && view.status === 'done') return;
     const ops = detachOps(
       store,
       liveRepeat,
@@ -919,7 +921,6 @@ export function RepeatRowV4({
       )}
 
       {modal === 'when' && (() => {
-        const scopeFeatureOn = isRepeatScopeEnabled(repeatScope);
         const showScopePicker = scopeFeatureOn && !pastRule && !series.stopped_on && !store.readOnly && !series.rule.period_only;
         if (!showScopePicker) {
           return (

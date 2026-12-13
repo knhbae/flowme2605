@@ -5,6 +5,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { closedCut } from '../../../../lib/flow/task-unit/flow/first-cut';
 import { isRepeatScopeEnabled, REPEAT_SCOPE } from '../../../../lib/flow/task-unit/repeat/scope-flag';
 
 const req = createRequire(__filename);
@@ -12,6 +13,11 @@ req.extensions['.css'] = (m) => { m.exports = {}; };
 Object.assign(globalThis, { React });
 
 const { RepeatRowV4 } = req('./RepeatRowV4') as typeof import('./RepeatRowV4');
+
+const { FirstCutContext } = req('../FirstCut') as typeof import('../FirstCut');
+const invited = { ...closedCut, creator: true, repeatScope: true };
+const renderInvited = (row: React.ReactElement) =>
+  renderToStaticMarkup(<FirstCutContext.Provider value={invited}>{row}</FirstCutContext.Provider>);
 
 const R1_ID = 'repeat-11111111-1111-4111-8111-111111111111';
 const TODAY = '2026-12-09';
@@ -96,15 +102,26 @@ function makeStore(repeats: TuRepeat[], occurrences: TuOccurrence[] = []): TuSto
 
 test('REPEAT_SCOPE feature flag defaults to OFF (false)', () => {
   assert.equal(REPEAT_SCOPE, false);
-  assert.equal(isRepeatScopeEnabled(), false);
-  assert.equal(isRepeatScopeEnabled(true), true);
-  assert.equal(isRepeatScopeEnabled(false), false);
+  assert.equal(isRepeatScopeEnabled(invited), false);
+  assert.equal(isRepeatScopeEnabled(invited, true), true);
+  assert.equal(isRepeatScopeEnabled({ ...invited, creator: false }, true), false);
+});
+
+test('ON without the account flag keeps the same time sheet even for a maker with AI', () => {
+  const repeat = makeRepeat();
+  const store = makeStore([repeat]);
+  const row = (enabled: boolean) => <RepeatRowV4 store={store} repeat={repeat} day={TODAY} today={TODAY}
+    initialModal="when" repeatScope={enabled} />;
+  const old = renderInvited(row(false));
+  assert.equal(renderToStaticMarkup(row(true)), old);
+  assert.equal(renderToStaticMarkup(<FirstCutContext.Provider value={{ ...closedCut, creator: true, ai: true }}>
+    {row(true)}</FirstCutContext.Provider>), old);
 });
 
 test('REPEAT_SCOPE OFF (default): repeat time sheet preserves exact legacy UI without 이번만/이번부터 picker', () => {
   const r1 = makeRepeat();
   const store = makeStore([r1]);
-  const html = renderToStaticMarkup(
+  const html = renderInvited(
     <RepeatRowV4 store={store} repeat={r1} day={TODAY} today={TODAY} initialModal="when" />,
   );
   assert.match(html, /산책 · 언제/);
@@ -122,7 +139,7 @@ test('REPEAT_SCOPE ON (default scope=one): shows 이번만/이번부터 segmente
   const occMon = makeOcc('2026-12-07', { status: 'done', percent: 100, done_on: '2026-12-07' });
   const occTue = makeOcc('2026-12-08', { status: 'done', percent: 100, done_on: '2026-12-08' });
   const store = makeStore([r1], [occMon, occTue]);
-  const html = renderToStaticMarkup(
+  const html = renderInvited(
     <RepeatRowV4 store={store} repeat={r1} day={TODAY} today={TODAY} initialModal="when" repeatScope />,
   );
 
@@ -146,7 +163,7 @@ test('REPEAT_SCOPE ON (scope=future): hides dates, highlights future open days, 
   const occTue = makeOcc('2026-12-08', { status: 'done', percent: 100, done_on: '2026-12-08' });
   const occThuOnce = makeOcc('2026-12-10', { status: 'open', time: '11:00' });
   const store = makeStore([r1], [occMon, occTue, occThuOnce]);
-  const html = renderToStaticMarkup(
+  const html = renderInvited(
     <RepeatRowV4
       store={store}
       repeat={r1}
@@ -176,7 +193,7 @@ test('REPEAT_SCOPE ON (done today + scope=future): keeps done today unaffected a
   const r1 = makeRepeat();
   const occDoneToday = makeOcc('2026-12-09', { status: 'done', percent: 100, done_on: '2026-12-09' });
   const store = makeStore([r1], [occDoneToday]);
-  const html = renderToStaticMarkup(
+  const html = renderInvited(
     <RepeatRowV4
       store={store}
       repeat={r1}
@@ -198,7 +215,7 @@ test('REPEAT_SCOPE ON (exhausted count=1 series done today): disables time chips
   const r1 = makeRepeat({ start_date: TODAY, ends: { kind: 'count', count: 1 } });
   const occDoneToday = makeOcc(TODAY, { status: 'done', percent: 100, done_on: TODAY });
   const store = makeStore([r1], [occDoneToday]);
-  const html = renderToStaticMarkup(
+  const html = renderInvited(
     <RepeatRowV4
       store={store}
       repeat={r1}
@@ -221,13 +238,13 @@ test('REPEAT_SCOPE ON: shows 원래대로 restore button under 이번만 when ro
   const occOnce = makeOcc(TODAY, { time: '10:00' });
   const store = makeStore([r1], [occOnce]);
 
-  const htmlOne = renderToStaticMarkup(
+  const htmlOne = renderInvited(
     <RepeatRowV4 store={store} repeat={r1} day={TODAY} today={TODAY} occurrence={occOnce} initialModal="when" repeatScope initialScope="one" />,
   );
   assert.match(htmlOne, /data-when-restore/);
   assert.match(htmlOne, /원래대로/);
 
-  const htmlFuture = renderToStaticMarkup(
+  const htmlFuture = renderInvited(
     <RepeatRowV4 store={store} repeat={r1} day={TODAY} today={TODAY} occurrence={occOnce} initialModal="when" repeatScope initialScope="future" />,
   );
   assert.doesNotMatch(htmlFuture, /data-when-restore/);
@@ -236,7 +253,7 @@ test('REPEAT_SCOPE ON: shows 원래대로 restore button under 이번만 when ro
 test('REPEAT_SCOPE ON: hides scope picker for read-only or stopped/past repeats', () => {
   const stopped = makeRepeat({ stopped_on: TODAY });
   const store = makeStore([stopped]);
-  const html = renderToStaticMarkup(
+  const html = renderInvited(
     <RepeatRowV4 store={store} repeat={stopped} day={TODAY} today={TODAY} initialModal="when" repeatScope />,
   );
   assert.doesNotMatch(html, /data-repeat-scope-picker/);
