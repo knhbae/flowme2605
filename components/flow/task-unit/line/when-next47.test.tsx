@@ -432,9 +432,10 @@ test('fold-in (a): WhenSheet deadline input re-syncs to store updates and restor
   assert.equal(fakeInput.value, '2026-12-28');
 
   // 3. WhenSheet renders the due input with the store's current value when opened
-  const html = renderToStaticMarkup(
+  const renderDeadline = (part?: 'due') => renderToStaticMarkup(
     <WhenSheet
       title="보고서"
+      part={part}
       kind="할 일"
       close={() => {}}
       dates={[]}
@@ -442,7 +443,12 @@ test('fold-in (a): WhenSheet deadline input re-syncs to store updates and restor
       due={{ value: '2026-12-20', set: async () => false }}
     />,
   );
+  const html = renderDeadline();
   assert.match(html, /type="date"[^>]*value="2026-12-20"/);
+  assert.match(html, /data-when-sheet=""[^>]*tabindex="-1"[^>]*data-sheet-start=""/i);
+  const targeted = renderDeadline('due');
+  assert.doesNotMatch(targeted, /data-sheet-start/);
+  assert.match(targeted, /data-when-sheet="due"[\s\S]*type="date"[^>]*value="2026-12-20"/);
 });
 
 test('fold-in (b): 390px 15-row phone list keeps + FAB and the last two rows ⋯ apart (same section & across folder boundary)', async () => {

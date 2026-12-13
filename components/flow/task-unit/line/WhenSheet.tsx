@@ -331,7 +331,9 @@ export function WhenSheet({
 
   return (
     <D4Sheet title={title + ' · 언제'} label={title + ' 언제'} close={close}>
-      <div className={w.box} data-when-sheet={part ?? ''}>
+      {/* Focusing the first field scrolls Chromium's date editor into view even with preventScroll.
+          Only an explicit deadline tap should open this sheet below the time controls. */}
+      <div className={w.box} data-when-sheet={part ?? ''} tabIndex={-1} data-sheet-start={part === 'due' ? undefined : ''}>
         <p className={w.kind}>{kind}</p>
         {scope && (
           <p className={w.scope} data-when-scope="">
