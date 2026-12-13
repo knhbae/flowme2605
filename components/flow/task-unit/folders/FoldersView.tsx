@@ -208,15 +208,16 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const [baseDaySignal,setBaseDaySignal]=useState(0);
   const taskActions=useOptionalTaskActions();
   const menuAsked=useRef(folderMenu);
-  // Let the editor initiate blur once its compositionend listener is installed, including on WebKit.
+  // Keep the title focused until the editor installs its compositionend listener.
+  // Cancel the mouse focus change, since preventing touch pointerdown also loses the click in WebKit.
   useEffect(()=>{
     if(!I3_WEEK_PICK || !preview || !V14_UI)return;
-    const down=(event:PointerEvent)=>{
+    const down=(event:MouseEvent)=>{
       if(event.target instanceof Element && event.target.closest('[data-v4-folder-menu-open]') &&
         document.activeElement?.matches('textarea[data-tu-title]') && detail.current?.contains(document.activeElement))event.preventDefault();
     };
-    document.addEventListener('pointerdown',down,true);
-    return ()=>document.removeEventListener('pointerdown',down,true);
+    document.addEventListener('mousedown',down,true);
+    return ()=>document.removeEventListener('mousedown',down,true);
   },[preview]);
   useEffect(()=>{
     if(folderMenu===menuAsked.current)return;
