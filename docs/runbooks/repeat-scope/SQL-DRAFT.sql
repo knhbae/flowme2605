@@ -11,6 +11,23 @@ begin
        select from pg_attribute where attrelid='flowme_private.alpha_command_signing_keys_v1'::regclass
        and attname='secret_key' and atttypid='bytea'::regtype and not attisdropped)
     then raise exception 'HOLD prerequisites'; end if;
+  foreach sig in array array['tu_firstcut_v1','tu_flow_public_makers_v1'] loop
+    if not exists(select from pg_class c where c.oid=to_regclass('flowme_private.'||sig)
+      and c.relkind='r' and c.relrowsecurity and c.relforcerowsecurity
+      and c.relowner=(select proowner from pg_proc where oid=to_regprocedure('public.flowme_tu_firstcut_v1(text,text)'))
+      and not exists(select from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) x where x.grantee<>c.relowner)
+      and not exists(select from pg_attribute where attrelid=c.oid and attacl is not null)
+      and not exists(select from pg_policy where polrelid=c.oid)
+      and not exists(select from pg_trigger where tgrelid=c.oid and not tgisinternal))
+      then raise exception 'HOLD first-cut table or ACL %',sig; end if;
+  end loop;
+  if not exists(select from pg_constraint k join pg_attribute a on a.attrelid=k.conrelid
+      where k.conrelid='flowme_private.tu_flow_public_makers_v1'::regclass and k.contype='p'
+        and k.conkey=array[a.attnum] and a.attname='owner_id' and a.atttypid='uuid'::regtype)
+    then raise exception 'HOLD maker primary key'; end if;
+  if exists(select from pg_attribute where attrelid='flowme_private.tu_flow_public_makers_v1'::regclass
+      and attname='repeat_scope' and not attisdropped)
+    then raise exception 'HOLD existing repeat_scope'; end if;
   foreach sig in array array['accounts','ops','repeats','occurrences','record_notes','tasks','time_blocks','anchor_series','alarm_log'] loop
     if not exists(select from pg_class where oid=to_regclass('flowme_private.tu_'||sig||'_v1') and relrowsecurity
       and (relforcerowsecurity or sig in ('record_notes','time_blocks','anchor_series'))
@@ -19,6 +36,7 @@ begin
       then raise exception 'HOLD table or RLS %',sig; end if;
   end loop;
   for item in select * from (values
+      ('public.flowme_tu_firstcut_v1(text,text)','4dab64c15bf47ccbb683c71f7c571895'),
       ('flowme_private.tu_keys_internal_v1(jsonb,text[],text[])','b50d2e6e883efbb35df0fa243a286336'),
       ('flowme_private.tu_text_internal_v1(jsonb,integer,integer)','1a78ac6da32a9c5a97209258cb0db2ee'),
       ('flowme_private.tu_uint_internal_v1(jsonb)','7eb52aa3ec9153d7b13df02314b53567'),
@@ -38,10 +56,40 @@ begin
   end loop;
   select count(*) into total from pg_proc f join pg_namespace ns on ns.oid=f.pronamespace
     where (ns.nspname='flowme_private' and f.proname='tu_repeat_scope_v1')
-       or (ns.nspname='public' and f.proname in ('flowme_tu_repeat_split_scope_v1','flowme_tu_repeat_split_scope_undo_v1'));
+       or (ns.nspname='public' and f.proname in ('flowme_tu_repeat_scope_enabled_v1','flowme_tu_repeat_split_scope_v1','flowme_tu_repeat_split_scope_undo_v1'));
   if total<>0 then raise exception 'HOLD unexpected function count %',total; end if;
 end
 $guard$;
+
+do $target$
+begin
+  if (select count(*) from flowme_private.tu_flow_public_makers_v1) <> 1
+     or not exists (select from flowme_private.tu_firstcut_v1 where singleton and enabled and ai)
+     or not exists (
+       select from flowme_private.tu_flow_public_makers_v1 m
+       join flowme_private.tu_accounts_v1 a using (owner_id)
+       join auth.users u on u.id=m.owner_id
+       where a.state='moved' and u.is_anonymous is false and u.deleted_at is null
+         and (u.banned_until is null or u.banned_until <= now())
+     ) then raise exception 'HOLD expected one active first-cut test maker'; end if;
+end
+$target$;
+-- A maker invitation alone must not opt in this account or future invitees.
+alter table flowme_private.tu_flow_public_makers_v1 add column repeat_scope boolean not null default false;
+
+-- Never accept an owner parameter. This returns only the current user's own capability.
+create function public.flowme_tu_repeat_scope_enabled_v1()
+returns boolean language sql stable security definer set search_path = '' set row_security = off
+as $enabled$
+  select flowme_private.live_session_v1() is true and exists (
+    select from flowme_private.tu_flow_public_makers_v1 m
+    join flowme_private.tu_accounts_v1 a using (owner_id)
+    cross join flowme_private.tu_firstcut_v1 c
+    where m.owner_id=auth.uid() and m.repeat_scope and a.state='moved' and c.singleton and c.enabled
+  );
+$enabled$;
+revoke all on function public.flowme_tu_repeat_scope_enabled_v1() from public,anon,authenticated,service_role;
+grant execute on function public.flowme_tu_repeat_scope_enabled_v1() to authenticated;
 
 -- One account lock, one receipt. The public functions pin the signed domain.
 -- The normal paginated pull is the only source of rows for IndexedDB and sibling tabs.
@@ -108,6 +156,8 @@ begin
   select * into acc from flowme_private.tu_accounts_v1 where owner_id=actor for update;
   if not found or acc.state<>'moved' then return '{"ok":false,"reason":"not-enabled"}'; end if;
   if flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}'; end if;
+  -- Recheck after waiting for the owner lock, before receipts, replays or any data changes.
+  if public.flowme_tu_repeat_scope_enabled_v1() is not true then return '{"ok":false,"reason":"not-enabled"}'; end if;
   if acc.epoch<>(req->>'epoch')::bigint then return '{"ok":false,"reason":"epoch-mismatch"}'; end if;
   select * into prior from flowme_private.tu_ops_v1 where owner_id=actor and op_id=op_key;
   if found then
@@ -379,6 +429,25 @@ begin
        select from pg_attribute where attrelid='flowme_private.alpha_command_signing_keys_v1'::regclass
        and attname='secret_key' and atttypid='bytea'::regtype and not attisdropped)
     then raise exception 'HOLD prerequisites'; end if;
+  foreach sig in array array['tu_firstcut_v1','tu_flow_public_makers_v1'] loop
+    if not exists(select from pg_class c where c.oid=to_regclass('flowme_private.'||sig)
+      and c.relkind='r' and c.relrowsecurity and c.relforcerowsecurity
+      and c.relowner=(select proowner from pg_proc where oid=to_regprocedure('public.flowme_tu_firstcut_v1(text,text)'))
+      and not exists(select from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) x where x.grantee<>c.relowner)
+      and not exists(select from pg_attribute where attrelid=c.oid and attacl is not null)
+      and not exists(select from pg_policy where polrelid=c.oid)
+      and not exists(select from pg_trigger where tgrelid=c.oid and not tgisinternal))
+      then raise exception 'HOLD first-cut table or ACL %',sig; end if;
+  end loop;
+  if not exists(select from pg_constraint k join pg_attribute a on a.attrelid=k.conrelid
+      where k.conrelid='flowme_private.tu_flow_public_makers_v1'::regclass and k.contype='p'
+        and k.conkey=array[a.attnum] and a.attname='owner_id' and a.atttypid='uuid'::regtype)
+    then raise exception 'HOLD maker primary key'; end if;
+  if not exists(select from pg_attribute a join pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+      where a.attrelid='flowme_private.tu_flow_public_makers_v1'::regclass and a.attname='repeat_scope'
+        and a.atttypid='boolean'::regtype and a.attnotnull and not a.attisdropped
+        and pg_get_expr(d.adbin,d.adrelid)='false')
+    then raise exception 'HOLD repeat_scope column'; end if;
   foreach sig in array array['accounts','ops','repeats','occurrences','record_notes','tasks','time_blocks','anchor_series','alarm_log'] loop
     if not exists(select from pg_class where oid=to_regclass('flowme_private.tu_'||sig||'_v1') and relrowsecurity
       and (relforcerowsecurity or sig in ('record_notes','time_blocks','anchor_series'))
@@ -387,6 +456,7 @@ begin
       then raise exception 'HOLD table or RLS %',sig; end if;
   end loop;
   for item in select * from (values
+      ('public.flowme_tu_firstcut_v1(text,text)','4dab64c15bf47ccbb683c71f7c571895'),
       ('flowme_private.tu_keys_internal_v1(jsonb,text[],text[])','b50d2e6e883efbb35df0fa243a286336'),
       ('flowme_private.tu_text_internal_v1(jsonb,integer,integer)','1a78ac6da32a9c5a97209258cb0db2ee'),
       ('flowme_private.tu_uint_internal_v1(jsonb)','7eb52aa3ec9153d7b13df02314b53567'),
@@ -406,23 +476,28 @@ begin
   end loop;
   select count(*) into total from pg_proc f join pg_namespace ns on ns.oid=f.pronamespace
     where (ns.nspname='flowme_private' and f.proname='tu_repeat_scope_v1')
-       or (ns.nspname='public' and f.proname in ('flowme_tu_repeat_split_scope_v1','flowme_tu_repeat_split_scope_undo_v1'));
-  if total<>3 then raise exception 'HOLD unexpected function count %',total; end if;
+       or (ns.nspname='public' and f.proname in ('flowme_tu_repeat_scope_enabled_v1','flowme_tu_repeat_split_scope_v1','flowme_tu_repeat_split_scope_undo_v1'));
+  if total<>4 then raise exception 'HOLD unexpected function count %',total; end if;
   for item in select * from (values
-      ('flowme_private.tu_repeat_scope_v1(text,text,boolean)','7dd60e2cfedc8a3ff65adb40e1b8dd23'),
+      ('public.flowme_tu_repeat_scope_enabled_v1()','0af5e0e9f9ab0f1789ed34c431c70234'),
+      ('flowme_private.tu_repeat_scope_v1(text,text,boolean)','f6f6373143e44433ebdf052be47ca490'),
       ('public.flowme_tu_repeat_split_scope_v1(text,text)','ac992f2a9ab8aa964c814ee5e545fd38'),
       ('public.flowme_tu_repeat_split_scope_undo_v1(text,text)','bb8fc81536427ea5b78d0c6bad6a38a8')
     ) k(fn,h) loop
     select * into p from pg_proc where oid=to_regprocedure(item.fn);
-    if not found or md5(replace(p.prosrc,chr(13),''))<>item.h or p.prosecdef<>(item.fn like 'flowme_private.%')
-      or p.prorettype<>'jsonb'::regtype or not coalesce('search_path=""'=any(p.proconfig),false)
+    if not found or md5(replace(p.prosrc,chr(13),''))<>item.h or p.prosecdef<>(item.fn like 'flowme_private.%' or item.fn='public.flowme_tu_repeat_scope_enabled_v1()')
+      or p.proowner<>(select proowner from pg_proc where oid=to_regprocedure('public.flowme_tu_firstcut_v1(text,text)'))
+      or p.prorettype<>(case when item.fn='public.flowme_tu_repeat_scope_enabled_v1()' then 'boolean' else 'jsonb' end)::regtype or not coalesce('search_path=""'=any(p.proconfig),false)
       or (p.prosecdef and not coalesce('row_security=off'=any(p.proconfig),false))
       or not has_function_privilege('authenticated',p.oid,'execute')
       or has_function_privilege('anon',p.oid,'execute') or has_function_privilege('service_role',p.oid,'execute')
       or exists(select from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x
-         where x.grantee not in (p.proowner,'authenticated'::regrole::oid))
+         where x.grantee not in (p.proowner,'authenticated'::regrole::oid) or (x.grantee<>p.proowner and x.is_grantable))
       then raise exception 'HOLD function or ACL %', item.fn; end if;
   end loop;
 end
 $guard$;
+do $off$ begin
+  if exists(select from flowme_private.tu_flow_public_makers_v1 where repeat_scope) then raise exception 'HOLD expected all off'; end if;
+end $off$;
 commit;
