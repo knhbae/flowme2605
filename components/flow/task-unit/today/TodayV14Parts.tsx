@@ -1658,6 +1658,7 @@ export function BusyTodayOverdue({
                 onClick={() => {
                   if (sheetToast.undoConfirmed) {
                     setSheetToast(null);
+                    snack({text: '', dismissAction: sheetToast.undoConfirmed});
                     sheetToast.undoConfirmed();
                   } else if (sheetToast.undo) void runSheetUndo(sheetToast.undo);
                 }}

@@ -110,7 +110,13 @@ for (const close of [false,true]) test('I3 부분 복원 실패를 ' + (close ? 
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', {configurable:true, value:events});
   t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window'); });
-  events.addEventListener(SNACK_EVENT, e => snacks.push((e as CustomEvent).detail.text));
+  let action: (() => void) | undefined;
+  events.addEventListener(SNACK_EVENT, e => {
+    const message = (e as CustomEvent<import('./preview-context').Snack>).detail;
+    if (message.dismissAction === action && action) action = undefined;
+    if (message.action) action = message.action.run;
+    snacks.push(message.text);
+  });
   const rows = ['a','b','c','d'].map((id, i) => task(id, id, i < 2
     ? {do_unit:'week', do_date:'2026-12-07'} : {do_date:'2026-12-13'}));
   const store = fakeStore(rows);
@@ -124,7 +130,9 @@ for (const close of [false,true]) test('I3 부분 복원 실패를 ' + (close ? 
   t.after(() => ui.unmount());
   ui.click('data-v14-busy-bulk-today');
   await new Promise(resolve => setImmediate(resolve));
+  assert.ok(action);
   ui.click('data-v14-busy-toast-undo');
+  assert.equal(action, undefined);
   if (close) ui.click('data-v14-busy-close');
   await new Promise(resolve => setImmediate(resolve));
   const sheet = ui.textOf(ui.find('data-v14-busy-toast'));

@@ -17,7 +17,8 @@ const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
 const { ConflictPick } = req('./ConflictPick') as typeof import('./ConflictPick');
 const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
 const { ALARM_PRIVACY, ALARM_MORNING_SUB, ALARM_QUIET_SUB } = req('../settings/AlarmSettings') as typeof import('../settings/AlarmSettings');
-const { PreviewContext, SNACK_EVENT, undoLast } = req('./preview-context') as typeof import('./preview-context');
+const { PreviewContext, SNACK_EVENT } = req('./preview-context') as typeof import('./preview-context');
+const { undoLast } = req('./undo-last') as typeof import('./undo-last');
 
 const here = path.dirname(__filename);
 const src = (file: string) => readFileSync(path.join(here, file), 'utf8').replace(/\r\n/g, '\n');

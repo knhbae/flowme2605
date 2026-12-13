@@ -321,6 +321,10 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
     const on = (e: Event) => {
       const s = (e as CustomEvent<Snack>).detail;
       if (!s) return;
+      if (s.dismissAction) {
+        setShown(current => current?.action?.run === s.dismissAction ? null : current);
+        return;
+      }
       if (s.rejectedMoveId) {
         setShown(rejectedMoveNotice(shownRef.current, s.rejectedMoveId, s.text, ++n.current));
         return;

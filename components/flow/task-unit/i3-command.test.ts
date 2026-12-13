@@ -10,7 +10,8 @@ import { createTuStore } from '../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../lib/flow/task-unit/store/idb';
 import { overdueMoveOps } from '../../../lib/flow/task-unit/compute/overdue';
 import { submitI3, undoDates } from './i3-command';
-import { SNACK_EVENT, undoLast } from './today/preview-context';
+import { SNACK_EVENT } from './today/preview-context';
+import { undoLast } from './today/undo-last';
 
 const today = '2026-12-13', monday = '2026-12-14', owner = 'i3-synthetic';
 const when = {do_unit: 'week' as const, do_date: monday, do_time: null};

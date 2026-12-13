@@ -10,7 +10,8 @@ import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/t
 import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { monthDay, movedText, movingText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { snack, undoLast } from './preview-context';
+import { snack } from './preview-context';
+import { undoLast } from './undo-last';
 import { SheetHead, useSheetClose } from './SheetShell';
 import d4 from './TodayD4.module.css';
 

@@ -29,7 +29,8 @@ async function scenario(root,kind,t){
   const {createTuStore}=lib('store/create-store');
   const {memoryDatabase}=lib('store/idb');
   const {TuMemoryBackend}=lib('server/memory-backend');
-  const {PreviewContext,SNACK_EVENT,snack,undoLast}=ui('today/preview-context');
+  const {PreviewContext,SNACK_EVENT,snack}=ui('today/preview-context');
+  const undoLast=fs.existsSync(file('undo-last.ts')) ? ui('today/undo-last').undoLast : undefined;
   const notices=[],ops=[],results=[],history=[],network=[];
   const server=new TuMemoryBackend([owner],()=>now);
   let counter=0,clock=now,local;
