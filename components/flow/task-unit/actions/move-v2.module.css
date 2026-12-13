@@ -28,6 +28,7 @@
 .over { z-index: 25 !important; }
 .bar .wideAll { display: none; }
 .bar[data-week-actions] { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bar[data-week-actions] .error { position: absolute; bottom: calc(100% + 8px); width: max-content; max-width: calc(100% - 24px); box-sizing: border-box; }
 .bar[data-week-actions] button { min-width: 0; overflow-wrap: anywhere; }
 .bar[data-week-actions] [data-v2-act="week"] { grid-column: 1 / -1; justify-content: center; background: var(--v4-tint,#f3f3f5); font-size: 1rem; }
 @media (min-width: 700px) {

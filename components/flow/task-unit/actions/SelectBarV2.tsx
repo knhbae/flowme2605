@@ -110,8 +110,9 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
           if (ask.events) void import('./EventDeleteSheet').then(m => { setEventKit(m); if (sameSelection(ask, liveNow.current())) setEventAsk(ask); }, () => setError('저장하지 못했어요. 다시 해 주세요.')); else void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>
       <span className={s.hint}>Shift 범위 · Ctrl(Cmd) 추가</span>
+      {weekMove && error && <p role="alert" className={s.error}>{error}</p>}
     </div>}
-    {error && <p role="alert" className={s.error}>{error}</p>}
+    {error && (!weekMove || step === 'sub' || confirm) && <p role="alert" className={s.error}>{error}</p>}
     {eventAsk && eventKit && <eventKit.EventDeleteSheet title={titles(eventAsk.ids)[0] ?? ''} count={eventAsk.ids.length} events={eventAsk.events} escape close={() => setEventAsk(null)}
       keep={() => { const ask = eventAsk; setEventAsk(null); void commit(() => eventKit.deleteKeepingEvents(store, ask.ids), selectSnackText('delete', titles(ask.ids)) + ' · 일정 ' + ask.events + '개는 남겼어요', DELETE_SUB); }}
       all={() => { const ask = eventAsk; setEventAsk(null); void commit(() => deleteChosenOps(store, ask.ids), selectSnackText('delete', titles(ask.ids)), DELETE_SUB); }} />}
