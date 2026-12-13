@@ -323,6 +323,28 @@ test('언제에서 시간 다음에 날짜가 보이고 마감·반복은 접힌
     'close',{do_unit:'day',do_date:today.week[0].key}]);
 });
 
+test('언제 마감은 WebKit의 입력 중인 날짜를 덮어쓰지 않고 완성된 날짜만 전달한다', () => {
+  const { WhenSheet } = req('../line/WhenSheet') as typeof import('../line/WhenSheet');
+  const saved: (string | null)[] = [];
+  const field = (value: string | null) => {
+    const tree = renderTree(WhenSheet, {
+      title: '자료 16', kind: '할 일', dates: [], time: { note: '' }, part: 'due', close: () => {},
+      due: { value, set: d => saved.push(d) },
+    });
+    return findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '마감 날짜')[0];
+  };
+  const input = field(null);
+  assert.equal(input.props.value, undefined, 'React must not restore the saved value after each key');
+  const change = input.props.onChange as (event: { target: { value: string } }) => void;
+  const date = '2026-12-11';
+  for (let i = 1; i < date.length; i++) change({ target: { value: date.slice(0, i) } });
+  change({ target: { value: '2026-02-30' } });
+  assert.deepEqual(saved, []);
+  change({ target: { value: date } });
+  assert.deepEqual(saved, [date]);
+  assert.equal(field(date).props.defaultValue, date);
+});
+
 test('2. 시간 위치(미리보기, 핵심 줄 A): 제목 오른쪽 [언제] 알약, 제목 전체 폭, 시간 유무와 무관한 왼쪽 정렬, 비미리보기 무변경', () => {
   // 핵심 줄 A: on the real today, so the pill is a live button (a past day's line shows it as a plain label).
   const day = localToday();

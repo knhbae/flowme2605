@@ -5,7 +5,7 @@
 // and offers 원래대로 when this round differs. Lazy (v4-parts): never on the first load.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
-import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, isTuDate, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -123,7 +123,10 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
           마감<span>{due.value ? slash(due.value) : '없음'}</span></button>}
         {due && dueOpen && <div ref={dueRef} className={w.sec} data-when-due="">{!today && <span className={w.head}>마감</span>}
           <p className={w.line}>
-            <input type="date" aria-label="마감 날짜" value={due.value ?? ''} onChange={e => { if (/^\d{4}-\d\d-\d\d$/.test(e.target.value)) due.set(e.target.value); }} />
+            {/* WebKit can expose date as text. Leave partial keystrokes in the field until a real date is ready. */}
+            <input type="date" aria-label="마감 날짜" defaultValue={due.value ?? ''}
+              onChange={e => { if (isTuDate(e.target.value)) due.set(e.target.value); }}
+              onBlur={e => { if (!isTuDate(e.target.value)) e.target.value = due.value ?? ''; }} />
             {due.value && <span className={w.dueWord}>~{slash(due.value)}</span>}
             {due.value && <button type="button" className={w.link} onClick={() => { due.set(null); setDueOpen(false); }}>마감 빼기</button>}
           </p></div>}

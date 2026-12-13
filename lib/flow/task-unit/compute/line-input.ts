@@ -105,7 +105,7 @@ export function lineShortcut(e: ShortcutKey, s: { kind: LineKind; canSub: boolea
 }
 /** Labels keep their words together at large text (no-break spaces). */
 export const BOARD_LABEL: Record<BoardKey, string> = {
-  sub: '→ 하위로', up: '← 위로', memo: '메모', task: '할 일로', folder: '폴더', date: '날짜', repeat: '반복', more: '더 보기',
+  sub: '→ 하위로', up: '← 위로', memo: '메모로 전환', task: '할 일로', folder: '폴더', date: '날짜', repeat: '반복', more: '더 보기',
 };
 /** Enter on an empty line goes one step out: 하위 · 메모 → 할 일, a folder's line → out of the folder, then writing ends. */
 export function emptyEnter(s: LineSlot): 'to-task' | 'leave-folder' | 'finish' {

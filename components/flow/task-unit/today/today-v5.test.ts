@@ -166,6 +166,17 @@ test('ux-eval 12/9 A-T2: with the phone + shown, the list and a day screen leave
   assert.ok(css.indexOf(room![0]) > css.indexOf(plain), 'it wins over the plain rule');
 });
 
+test('폰 오늘 목록의 마지막 메뉴는 저장 안내가 없을 때도 + 왼쪽에 놓인다', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const fab = css.match(/\.root \.fab5 \{ position: fixed; right: (\d+)px;[^}]*width: (\d+)px;/);
+  const row = css.match(/[^{}]*\[data-v4-layout="phone"\][^{}]*\[data-v4-drop-day\][^{}]*:nth-last-child\(1 of [^{}]*\{[^{}]*margin-inline-end: (\d+)px;/);
+  assert.ok(fab && row, 'reserve horizontal space on the last row even at scrollTop 0');
+  assert.match(row[0], /data-tu-line/);
+  assert.match(row[0], /data-v4-repeat-row/);
+  assert.doesNotMatch(row[0], /data-v4-snack|data-v4-fab-lifted/);
+  assert.ok(Number(row[1]) >= Number(fab[1]) + Number(fab[2]) + 8);
+});
+
 test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks quiet by colour; dark settings fields; the summary row shrinks', () => {
   const verbs = new Map<string, string | undefined>();
   const render: RenderBlock = (block, options = {}) => {

@@ -31,6 +31,13 @@ test('줄 쓰기 v2.1 board: 완료 is always last; one row of buttons (it scrol
   assert.match(memo, /할 일로/);
 });
 
+test('편집 도구는 일반 줄과 하위 줄의 메모 변환 동작을 메모로 전환으로 표시한다', () => {
+  for (const kind of ['task', 'sub'] as const) {
+    const html = board(boardKeys({ kind, above: true, folder: null }));
+    assert.match(html, /data-board-key="memo"[^>]*><span[^>]*>메모로 전환<\/span>/);
+  }
+});
+
 test('ux-eval 12/9 real phone: the cells scroll in their own strip; 완료 sits after it and covers no cell', () => {
   const html = board(['date', 'time', 'memo', 'detail']);
   const strip = html.indexOf('data-board-cells=""'), done = html.indexOf('data-board-key="done"');
