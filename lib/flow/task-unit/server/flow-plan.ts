@@ -83,11 +83,11 @@ function planLinkUpdate(s:Snapshot,p:Plan,r:Extract<FlowWrite,{kind:'link.update
   demand(validDraft(r.draft)||validDraftV14(r.draft)&&v14KeysFit(r.draft),'invalid');
   demand(publishable(r.draft),'source-required');
   demand(keepsV14(cur,r.draft),'v14-draft');
-  // Keep the identity and text-only checks here even for direct writes that skip the send sheet.
+  // Enforce the same ID order and field allowlist on direct writes. Keep the original refusal code for older clients.
   demand(sameStepIds(cur.steps,r.draft.steps),'steps-changed');
   const pending=linkPending(draftOf(cur),r.draft);
   demand(pending,'unchanged');
-  demand(!pending.nonTextChanged,'text-only');
+  demand(!pending.unsupportedChange,'text-only');
   demand(!pending.stepsChanged,'steps-changed');
   const d=r.draft,versionId='fver-'+randomUUID();
   const number=1+Math.max(0,...s.versions.filter(v=>v.flow_id===h0.id).map(v=>v.number));

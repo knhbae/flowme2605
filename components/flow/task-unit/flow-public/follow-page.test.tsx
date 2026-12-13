@@ -98,6 +98,7 @@ function calendarReturn() {
   const url = unfold(cal.text).split('\r\n').find(l => l.startsWith('URL:') && l.endsWith('step=s-cake'))!.slice(4);
   assert.equal(new URL(url).search, '');
   const hash = new URL(url).hash;
+  assert.match(hash, /&offIds=s-invite&/);
   return (current: typeof flow, initialHash = hash) => html(
     <FirstCutContext.Provider value={{ ...closedCut, visitor: true }}>
       <PublicV14Page flow={current} today={TODAY} initialHash={initialHash} />
@@ -127,6 +128,28 @@ test('runtime visitor with build QA off: current-only reader keeps the same step
     assert.match(stale, /다시 맞춰/);
     assert.doesNotMatch(stale, /data-v14-step-off="1"|2027-03-13/);
   }
+});
+
+test('old calendar positions and new IDs both return to the edited day and keep the correct exclusion', () => {
+  const current = { ...flow, versionId: 'fver-12345678-1111-4111-8111-111111111111', number: flow.number + 1,
+    steps: flow.steps.map(s => s.id === 's-cake' ? { ...s, when: { unit: 'day' as const, offset: -2 } } : s) };
+  const arrive = calendarReturn();
+  const legacy = '#d=2027-03-14&off=2&c=2&v=00000000&version=' + flow.versionId + '&step=s-cake';
+  for (const page of [arrive(current), arrive(current, legacy)]) {
+    assert.match(page, /판 3 ·/);
+    assert.match(page, /data-v14-step="s-cake" data-v14-step-date="2027-03-12"/);
+    assert.match(page, /data-v14-step-off="1" data-v14-step="s-invite"/);
+    assert.match(page, /1개 빼고 일정 2개/);
+  }
+  const file = (v: typeof flow) => unfold(buildPublicV14Calendar(v, { m1: '2027-03-14' }, TODAY, {
+    planUrl, firstCut: true, followDates: true, off: { steps: new Set(['s-invite']), sections: new Set() },
+  }).text);
+  const before = file(flow), after = file(current);
+  assert.match(before, /DTSTART;VALUE=DATE:20270313/);
+  assert.match(after, /DTSTART;VALUE=DATE:20270312/);
+  assert.deepEqual(after.match(/^UID:.+/gm), before.match(/^UID:.+/gm));
+  assert.deepEqual(before.match(/^SEQUENCE:.+/gm), ['SEQUENCE:2', 'SEQUENCE:2']);
+  assert.deepEqual(after.match(/^SEQUENCE:.+/gm), ['SEQUENCE:3', 'SEQUENCE:3']);
 });
 
 test('V2 컴활: D1 includes each weekly task once, retaining its end in the memo and other deadlines as events', () => {

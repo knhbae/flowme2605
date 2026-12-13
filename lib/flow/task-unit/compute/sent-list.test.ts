@@ -21,7 +21,7 @@ const original = folderToFlowV14({ folder, tasks: [task] }, { lineIds: { was: nu
 const edited = folderToFlowV14({ folder, tasks: [{ ...task, title: '공원 두 바퀴 걷기', memo: '나만 보는 메모' }] },
   { lineIds: { was: original.steps } }).draft;
 const renamedStep = { label: '1단계 이름', before: '공원 걷기', after: '공원 두 바퀴 걷기' };
-const renameOnly = { changed: 1, stepsChanged: false, nonTextChanged: false, details: [renamedStep] };
+const renameOnly = { changed: 1, stepsChanged: false, unsupportedChange: false, details: [renamedStep] };
 
 function link(id: string, publishedAt = first, data: FlowDraftV14 = original): OwnedFlow {
   // The owner read carries v1.4 fields under the plain FlowPublic type (server/flow-state).
@@ -176,7 +176,7 @@ test('공개본과 초안이 한 행에 있어도 중복 없이 변경 수와 �
   const { sent } = buildSentList({ ...clock, owned: [live], currentBySource });
   assert.equal(sent[0].kind, 'flow');
   // Replacing a stable ID removes the old step and adds another, even if both titles match.
-  assert.deepEqual(sent[0].pending, { changed: 2, stepsChanged: true, nonTextChanged: false, details: [
+  assert.deepEqual(sent[0].pending, { changed: 2, stepsChanged: true, unsupportedChange: false, details: [
     { label: '1단계 삭제', before: '공원 걷기', after: '없음' },
     { label: '1단계 추가', before: '없음', after: '공원 걷기' },
   ] });
@@ -210,6 +210,7 @@ test('보내기와 비교가 같은 줄 제외·단계 ID를 쓰고, 비공개 �
   const withChange = sentSource(flow, { ...input, tasks: [{ ...input.tasks[0], title: edited.steps[0].title }, input.tasks[1]] });
   assert.deepEqual(withChange?.draft, edited);
   assert.equal(sameAddressBlock(original, edited), null);
+  assert.equal(sameAddressBlock(original, { ...original, steps: [{ ...original.steps[0], when: { unit: 'day', offset: 2 } }] }), null);
   assert.ok(sameAddressBlock(original, { ...original, steps: [{ ...original.steps[0], time: '11:00' }] }));
   assert.equal(sentSource(flow, { ...input, folders: [] }), undefined);
 });

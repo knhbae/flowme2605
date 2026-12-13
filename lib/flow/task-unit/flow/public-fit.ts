@@ -8,7 +8,7 @@
  *   d   the 기준 날 (yyyy-mm-dd), one per independent 기준 날 in the draft's order, '.'-joined, '_' for one not picked
  *       (trailing ones dropped): one 기준 날 reads as before, `d=2027-02-27`; two read `d=2027-02-27.2027-03-10` or `d=_.2027-03-10`
  *   off left-out lines: 1-based positions in the published draft's steps; `s<n>` a whole 단계 (1-based in sections).
- *       A published Flow version never changes, so the positions stay put; `v` says which version they belong to.
+ *   offIds first-cut calendar links only: dot-separated step IDs, including every member of an excluded section.
  *   c   how many events the calendar file carried (only in the memo link: "N개 넣었던 계획")
  *   i   open "FlowMe로 가져오기" once on arrival (after the in-app browser hand-off or signing in); dropped on read
  *   v   the version the fit was made on: the first 8 hex of its version id (Codex 5f749037 FIX 1). A page showing another
@@ -27,6 +27,7 @@ export type PublicFit = {
   off: number[];
   /** 1-based 단계 positions left out whole (sorted, unique). */
   offSections: number[];
+  offIds?: string[];
   /** Events the calendar file carried when this address went into its memo. */
   count: number | null;
   /** Continue into "FlowMe로 가져오기" once. */
@@ -46,6 +47,9 @@ const MAX_DATES = 3;
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_POS = 500;
+const STEP_ID = /^[A-Za-z0-9_-]{1,140}$/;
+// Keep the old limit for ordinary fits. A full calendar can exclude up to 500 public step IDs.
+const MAX_CALENDAR_HASH = 2000 + MAX_POS * 141;
 
 function realDate(v: string): boolean {
   if (!DATE.test(v)) return false;
@@ -58,7 +62,8 @@ const uniqSorted = (xs: number[]) => [...new Set(xs)].sort((a, b) => a - b);
 
 /** The fit an address hash names, or null when the hash is empty or not ours. */
 export function readPublicFit(hash: string, enabled = FIRST_CUT_QA): PublicFit | null {
-  if (typeof hash !== 'string' || !hash.startsWith('#') || hash.length < 2 || hash.length > 2000) return null;
+  if (typeof hash !== 'string' || !hash.startsWith('#') || hash.length < 2 || hash.length > MAX_CALENDAR_HASH) return null;
+  if (hash.length > 2000 && !(enabled && hash.includes('offIds='))) return null;
   const fit: PublicFit = { ...EMPTY_FIT, dates: [], off: [], offSections: [] };
   const seen = new Set<string>();
   for (const part of hash.slice(1).split('&')) {
@@ -81,12 +86,16 @@ export function readPublicFit(hash: string, enabled = FIRST_CUT_QA): PublicFit |
         if (!m || Number(m[2]) > MAX_POS) return null;
         (m[1] ? fit.offSections : fit.off).push(Number(m[2]));
       }
+    } else if (enabled && key === 'offIds') {
+      const ids = value.split('.');
+      if (ids.length > MAX_POS || !ids.every(id => STEP_ID.test(id)) || new Set(ids).size !== ids.length) return null;
+      fit.offIds = ids;
     } else if (key === 'c') {
       if (!/^[1-9]\d{0,3}$/.test(value)) return null;
       fit.count = Number(value);
     } else if (enabled && key === 'version' && new RegExp('^' + PUBLIC_VERSION + '$').test(value)) {
       fit.version = value;
-    } else if (enabled && key === 'step' && /^[A-Za-z0-9_-]{1,140}$/.test(value)) {
+    } else if (enabled && key === 'step' && STEP_ID.test(value)) {
       fit.step = value;
     } else if (key === 'i') {
       if (value !== '1') return null;
@@ -94,6 +103,7 @@ export function readPublicFit(hash: string, enabled = FIRST_CUT_QA): PublicFit |
     } else return null;
   }
   if ((fit.step || fit.version) && (!fit.step || !fit.version || fit.ver !== publicFitVersion(fit.version))) return null;
+  if (fit.offIds && (!fit.step || !fit.count || seen.has('off') || fit.offIds.includes(fit.step))) return null;
   fit.off = uniqSorted(fit.off);
   fit.offSections = uniqSorted(fit.offSections);
   return fit;
@@ -105,24 +115,39 @@ export function writePublicFit(fit: PublicFit, enabled = FIRST_CUT_QA): string {
   const dates = fit.dates.slice(0, MAX_DATES).map(d => (d && realDate(d) ? d : null));
   while (dates.length && dates[dates.length - 1] === null) dates.pop();
   if (dates.length) parts.push('d=' + dates.map(d => d ?? '_').join('.'));
-  const off = [...uniqSorted(fit.off).map(String), ...uniqSorted(fit.offSections).map(n => 's' + n)];
-  if (off.length) parts.push('off=' + off.join('.'));
+  const calendar = enabled && fit.version && fit.step && fit.ver === publicFitVersion(fit.version)
+    && new RegExp('^' + PUBLIC_VERSION + '$').test(fit.version) && STEP_ID.test(fit.step);
+  if (calendar && fit.offIds?.length && fit.offIds.length <= MAX_POS && fit.offIds.every(id => STEP_ID.test(id))) {
+    parts.push('offIds=' + fit.offIds.join('.'));
+  } else {
+    const off = [...uniqSorted(fit.off).map(String), ...uniqSorted(fit.offSections).map(n => 's' + n)];
+    if (off.length) parts.push('off=' + off.join('.'));
+  }
   if (fit.count && fit.count > 0) parts.push('c=' + Math.floor(fit.count));
   if (fit.resume) parts.push('i=1');
   // the version goes with something to carry, never alone
   if (parts.length && fit.ver && /^[0-9a-f]{8}$/.test(fit.ver)) parts.push('v=' + fit.ver);
-  if (enabled && fit.version && fit.step && fit.ver === publicFitVersion(fit.version)
-    && new RegExp('^' + PUBLIC_VERSION + '$').test(fit.version) && /^[A-Za-z0-9_-]{1,140}$/.test(fit.step)) {
+  if (calendar) {
     parts.push('version=' + fit.version, 'step=' + fit.step);
   }
   return parts.length ? '#' + parts.join('&') : '';
 }
 
 /** Step ids and 단계 keys a fit leaves out of this draft (positions past the end are ignored). */
-export function fitOffSets(draft: Pick<FlowDraftV14, 'steps' | 'sections'>, fit: Pick<PublicFit, 'off' | 'offSections'>): {
+export function fitOffSets(draft: Pick<FlowDraftV14, 'steps' | 'sections'>, fit: Pick<PublicFit, 'off' | 'offSections' | 'offIds'>): {
   steps: Set<string>; sections: Set<string>;
 } {
   const sections = new Set<string>();
+  if (fit.offIds) {
+    const excluded = new Set(fit.offIds);
+    const steps = new Set(draft.steps.filter(s => excluded.has(s.id)).map(s => s.id));
+    // Reconstruct a whole-section check only if every current member was excluded by ID.
+    for (const sec of draft.sections ?? []) {
+      const members = draft.steps.filter(s => s.sectionKey === sec.key);
+      if (members.length && members.every(s => steps.has(s.id))) sections.add(sec.key);
+    }
+    return { steps, sections };
+  }
   for (const n of fit.offSections) {
     const sec = draft.sections?.[n - 1];
     if (sec) sections.add(sec.key);

@@ -68,8 +68,20 @@ test("Fable's scenarios now count as changed; a title or a day change does not",
   assert.equal(sameStepIds(was.steps, reordered.steps), false, 'a reorder');
   const renamed = send([prep, { ...run, title: '달리기 30분' }, { ...stretch, memo: '천천히' }], { was: was.steps }).draft;
   assert.equal(sameStepIds(was.steps, renamed.steps), true, 'the same lines, words changed');
-  assert.deepEqual(linkPending(was, renamed), { changed: 1, stepsChanged: false, nonTextChanged: false,
+  assert.deepEqual(linkPending(was, renamed), { changed: 1, stepsChanged: false, unsupportedChange: false,
     details: [{ label: '2단계 이름', before: '달리기', after: '달리기 30분' }] });
+});
+
+test('a folder date edit keeps line IDs, but a date that reorders the published steps still blocks sending', () => {
+  const first = { ...prep, do_unit: 'day' as const, do_date: '2027-01-02' };
+  const second = { ...run, do_unit: 'day' as const, do_date: '2027-01-04' };
+  const was = send([first, second], { was: null }).draft;
+  const change = (do_date: string) => send([first, { ...second, do_date }], { was: was.steps }).draft;
+  const earlier = change('2027-01-03');
+  assert.equal(sameStepIds(was.steps, earlier.steps), true);
+  assert.deepEqual(linkPending(was, earlier), { changed: 1, stepsChanged: false, unsupportedChange: false,
+    details: [{ label: '2단계 날짜', before: '기준 날 2일 후', after: '기준 날 1일 후' }] });
+  assert.equal(linkPending(was, change('2027-01-01'))?.stepsChanged, true);
 });
 
 test('old place numbers are never reassigned to live folder rows, even replacements with exactly the same name', () => {
@@ -85,7 +97,7 @@ test('old place numbers are never reassigned to live folder rows, even replaceme
   assert.notEqual(replacement.steps[1].id,old.steps[1].id);
   const titled = send([prep, { ...run, title: '달리기 30분' }, stretch], { was: old.steps }).draft;
   assert.equal(placeNumbered(titled.steps), false);
-  assert.deepEqual(linkPending(old, titled), { changed: 1, stepsChanged: true, nonTextChanged: false, old: true,
+  assert.deepEqual(linkPending(old, titled), { changed: 1, stepsChanged: true, unsupportedChange: false, old: true,
     details: [{ label: '2단계 이름', before: '달리기', after: '달리기 30분' }] });
   assert.match(LINK_UPDATE_COPY.stepsChangedOld, /전에 만든 링크/);
   // Once a link carries line ids, a later change of words keeps them.

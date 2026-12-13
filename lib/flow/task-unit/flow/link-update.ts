@@ -77,7 +77,7 @@ function stable(value: unknown): string {
 
 export type LinkChangeDetail = { label: string; before: string; after: string };
 export type LinkPending = {
-  changed: number; stepsChanged: boolean; nonTextChanged: boolean; old?: true; details: LinkChangeDetail[];
+  changed: number; stepsChanged: boolean; unsupportedChange: boolean; old?: true; details: LinkChangeDetail[];
 };
 
 const dateUnits = { none: '', day: '일', week: '주', month: '개월', monthday: '개월' };
@@ -117,13 +117,13 @@ function repeatWords(repeat: FlowStepV14['repeat']): string {
 export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending | null {
   const details: LinkChangeDetail[] = [];
   const places = new Set<string>();
-  let nonTextChanged = false;
-  function difference(place: string, label: string, before: unknown, after: unknown, text: boolean,
+  let unsupportedChange = false;
+  function difference(place: string, label: string, before: unknown, after: unknown, editable: boolean,
     beforeWords?: string, afterWords?: string) {
     if (before === after || stable(before) === stable(after)) return;
     places.add(place);
     details.push({ label, before: beforeWords ?? display(before), after: afterWords ?? display(after) });
-    if (!text || typeof before === 'string' && typeof after === 'string' && stable(urls(before)) !== stable(urls(after))) nonTextChanged = true;
+    if (!editable || typeof before === 'string' && typeof after === 'string' && stable(urls(before)) !== stable(urls(after))) unsupportedChange = true;
   }
   difference('title', '계획 이름', was.title, next.title, true);
   difference('summary', '한 줄 소개', was.summary, next.summary, true);
@@ -178,18 +178,19 @@ export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending 
     for (const [k, name] of [['title', '이름'], ['description', '설명'], ['completion', '완료 기준'], ['caution', '주의할 점']] as const) {
       difference(place, label + ' ' + name, old[k], step[k], true);
     }
-    difference(place, label + ' 날짜', old.when, step.when, false, whenWords(old.when), whenWords(step.when));
-    for (const [k, name] of [['sourceUrl', '출처 주소'], ['time', '시각'], ['dueDate', '마감 날짜']] as const) {
-      difference(place, label + ' ' + name, old[k], step[k], false);
-    }
-    difference(place, label + ' 마감까지 기간', old.dueOffset, step.dueOffset, false,
+    // Only the step's dates. Changing a clock time, repeat, reference or anchor definition still needs a new link.
+    difference(place, label + ' 날짜', old.when, step.when, true, whenWords(old.when), whenWords(step.when));
+    difference(place, label + ' 마감 날짜', old.dueDate, step.dueDate, true);
+    difference(place, label + ' 마감까지 기간', old.dueOffset, step.dueOffset, true,
       old.dueOffset != null ? offsetWords(old.dueOffset) : '없음', step.dueOffset != null ? offsetWords(step.dueOffset) : '없음');
+    difference(place, label + ' 출처 주소', old.sourceUrl, step.sourceUrl, false);
+    difference(place, label + ' 시각', old.time, step.time, false);
     difference(place, label + ' 기준 이정표', old.anchorKey, step.anchorKey, false, named(was.anchors, old.anchorKey), named(next.anchors, step.anchorKey));
     difference(place, label + ' 묶음', old.sectionKey, step.sectionKey, false, named(was.sections, old.sectionKey), named(next.sections, step.sectionKey));
     difference(place, label + ' 반복', old.repeat, step.repeat, false, repeatWords(old.repeat), repeatWords(step.repeat));
     difference(place, label + ' 목표', old.goal, step.goal, false,
       old.goal ? old.goal.target + old.goal.unit : '없음', step.goal ? step.goal.target + step.goal.unit : '없음');
-    if (linkStepsChanged(old.subchecks, step.subchecks)) nonTextChanged = true;
+    if (linkStepsChanged(old.subchecks, step.subchecks)) unsupportedChange = true;
     difference(place, label + ' 하위 할 일 구성', old.subchecks.map(c => c.id), step.subchecks.map(c => c.id), false,
       old.subchecks.map(c => c.title).join(' → ') || '없음', step.subchecks.map(c => c.title).join(' → ') || '없음');
     const checks = new Map(step.subchecks.map(c => [c.id, c.title]));
@@ -201,7 +202,7 @@ export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending 
     if (!original.has(s.id)) difference('step/' + s.id, `${i + 1}단계 추가`, '', s.title, true);
   });
   if (!details.length) return null;
-  return { changed: places.size, stepsChanged: stepsChanged || old, nonTextChanged, details, ...(old && { old: true as const }) };
+  return { changed: places.size, stepsChanged: stepsChanged || old, unsupportedChange, details, ...(old && { old: true as const }) };
 }
 
 export function linkChangeCount(was: FlowDraftV14, next: FlowDraftV14): number {
@@ -216,7 +217,7 @@ export const LINK_UPDATE_COPY = {
   sent: '고친 내용을 같은 주소로 보냈어요. 이미 가져간 사람의 일정은 그대로예요.',
   stepsChanged: '단계를 추가하거나 빼거나 다른 단계로 바꾸거나 순서를 옮기면 새 링크로 보내야 해요.',
   stepsChangedOld: '전에 만든 링크는 순서로만 단계를 구분해요. 후기가 다른 단계에 붙을 수 있어 단계 이름을 바꿀 수 없어요. 기존 링크는 그대로 열려요.',
-  nonTextChanged: '같은 링크에는 글만 고쳐 보낼 수 있어요. 날짜나 링크, 계획 구성을 바꾸려면 새 링크로 보내 주세요.',
+  unsupportedChange: '같은 주소로는 글과 단계 날짜만 고쳐 보낼 수 있어요. 다른 변경은 새 링크로 보내 주세요.',
   fixedOn: (what: string) => `${what} 고친 뒤 [고친 내용 보내기]를 누르면 같은 주소로 나가요`,
   fixedOnSub: '이미 가져간 사람의 일정은 그대로예요. 남긴 후기도 그 단계에 그대로 있어요.',
 } as const;

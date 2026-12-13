@@ -41,7 +41,7 @@ function client(backend:TuMemoryBackend,open:boolean,who=owner){
   };
 }
 
-test('the switch is off; step identity, non-text changes and the changed places are reported separately', () => {
+test('the switch is off; step identity, unsupported changes and changed places are reported separately', () => {
   assert.equal(LINK_SAME_ADDRESS,false);
   const edited=[step(1,'원서 접수'),step(2,'기출 풀기',5),step(3,'오답 노트')];
   assert.equal(sameStepIds(V1.steps,edited),true);
@@ -54,12 +54,12 @@ test('the switch is off; step identity, non-text changes and the changed places 
   assert.equal(linkChangeCount(V1,draft(edited,'새 제목')),3,'the title is one place');
   assert.equal(linkPending(V1,V1),null,'nothing changed: nothing to say');
   assert.deepEqual(linkPending(V1,draft([...V1.steps,step(4,'모의고사')])),{
-    changed:1,stepsChanged:true,nonTextChanged:false,details:[{label:'4단계 추가',before:'없음',after:'모의고사'}]});
-  assert.deepEqual(linkPending(V1,draft(edited)),{changed:2,stepsChanged:false,nonTextChanged:true,details:[
+    changed:1,stepsChanged:true,unsupportedChange:false,details:[{label:'4단계 추가',before:'없음',after:'모의고사'}]});
+  assert.deepEqual(linkPending(V1,draft(edited)),{changed:2,stepsChanged:false,unsupportedChange:false,details:[
     {label:'1단계 이름',before:'접수',after:'원서 접수'},{label:'2단계 날짜',before:'기준 날 2일 후',after:'기준 날 5일 후'}]});
 });
 
-test('text-only covers page words, including a new caution, and preserves reference IDs and schedules', () => {
+test('allow text and step dates but preserve reference IDs, times, repeats and anchor definitions', () => {
   const page={warn:'',check:'',left:'',where:'',checkedOn:null,cover:null};
   const rich:FlowDraftV14={...V1,anchors:[{key:'m1',label:'시험일'},{key:'m2',label:'다음 시험',base:{key:'m1',months:1,days:0}}],
     sections:[{key:'s1',label:'준비',anchorKey:'m1'}],
@@ -68,8 +68,9 @@ test('text-only covers page words, including a new caution, and preserves refere
   for(const next of [{...rich,authorLabel:'소라',summary:'소개',page:{...page,warn:'접수 전 확인하세요.'}},
     {...rich,anchors:[{...rich.anchors![0],label:'첫 시험'},rich.anchors![1]]},
     {...rich,sections:[{...rich.sections![0],label:'서류 준비'}]},
+    edit({when:{unit:'fixed',offset:0,date:'2026-12-24'}}),edit({dueDate:'12-31'}), edit({dueOffset:3}),
     edit({description:'새 설명',completion:'받았으면 끝',caution:'원본 지참',subchecks:[{id:'c1',title:'증명사진'}]})]) {
-    assert.equal(linkPending(rich,next)?.nonTextChanged,false);
+    assert.equal(linkPending(rich,next)?.unsupportedChange,false);
     assert.equal(linkPending(rich,next)?.stepsChanged,false);
   }
   const forbidden:FlowDraftV14[]=[
@@ -78,15 +79,14 @@ test('text-only covers page words, including a new caution, and preserves refere
     {...rich,anchors:[...rich.anchors!].reverse()}, {...rich,sections:[]},
     {...rich,anchors:[rich.anchors![0],{...rich.anchors![1],base:{key:'m1',months:2,days:0}}]},
     {...rich,sections:[{...rich.sections![0],anchorKey:'m2'}]},
-    edit({when:{unit:'fixed',offset:0,date:'2026-12-24'}}), edit({time:'14:00'}),edit({dueDate:'12-31'}),
-    edit({dueOffset:3}), edit({repeat:{rule:{freq:'daily'},count:5,untilOffset:null}}),
+    edit({time:'14:00'}), edit({repeat:{rule:{freq:'daily'},count:5,untilOffset:null}}),
     edit({goal:{target:3,unit:'잔'}}),edit({anchorKey:'m2'}),edit({sectionKey:undefined}),
     edit({subchecks:[]}),edit({subchecks:[{id:'c2',title:'사진'}]}),edit({sourceUrl:'https://example.com'}),
     edit({description:'링크: https://example.com/step'}),
   ];
-  for(const next of forbidden) assert.equal(linkPending(rich,next)?.nonTextChanged,true,JSON.stringify(next));
+  for(const next of forbidden) assert.equal(linkPending(rich,next)?.unsupportedChange,true,JSON.stringify(next));
   const checks=edit({subchecks:[{id:'c1',title:'사진'},{id:'c2',title:'신분증'}]});
-  assert.equal(linkPending(checks,edit({subchecks:[{id:'c1',title:'신분증'},{id:'c2',title:'사진'}]}))?.nonTextChanged,true);
+  assert.equal(linkPending(checks,edit({subchecks:[{id:'c1',title:'신분증'},{id:'c2',title:'사진'}]}))?.unsupportedChange,true);
 });
 
 test('ordinal names cannot be reassigned even with a direct request using the original step IDs',async()=>{
@@ -112,6 +112,36 @@ test('off (the default): link.update is 404 and nothing moves', async () => {
   assert.equal(backend.flowSnapshot(owner).versions.length,1);
 });
 
+test('date-only updates publish in place and never reschedule an existing copy', async () => {
+  const backend=new TuMemoryBackend([owner,taker]),send=client(backend,true);
+  const made=await send({kind:'link.create',sourceId:folderIn(backend),draft:V1});
+  const flowId=made.value.flowId!,first=made.value.flows.find(f=>f.id===flowId)!;
+  const take=await client(backend,true,taker)({kind:'import.create',flowId,versionId:first.published!.versionId,
+    choice:{anchor:'2027-01-01',selected:V1.steps.map(s=>s.id),past:{}},folderName:'내 사본',today:'2026-12-12'});
+  assert.equal(take.status,200);
+  const before=backend.flowSnapshot(taker);
+  assert.equal(before.tasks.find(t=>t.title==='접수')?.do_date,'2027-01-02');
+  const edited=draft([step(1,'접수',0),...V1.steps.slice(1)]);
+  const up=await send({kind:'link.update',flowId,base:first.seq,draft:edited});
+  assert.equal(up.status,200,JSON.stringify(up.reply));
+  const fresh=backend.publishedFlow(flowId)!;
+  assert.equal(fresh.number,2);
+  assert.notEqual(fresh.versionId,first.published!.versionId);
+  assert.deepEqual(fresh.steps,edited.steps);
+  const after=backend.flowSnapshot(taker);
+  assert.deepEqual(after.tasks,before.tasks);
+  assert.deepEqual(after.imports,before.imports);
+  assert.equal(after.imports[0].flow_ref.flow.steps[0].when.offset,1);
+  const base=up.value.flows.find(f=>f.id===flowId)!.seq;
+  const fixed:FlowDraftV14={...edited,steps:[{...edited.steps[0],when:{unit:'fixed',offset:0,date:'2027-01-02'},dueDate:'2027-01-04'},...edited.steps.slice(1)]};
+  const fixedResult=await send({kind:'link.update',flowId,base,draft:fixed});
+  assert.equal(fixedResult.status,200,JSON.stringify(fixedResult.reply));
+  assert.deepEqual(backend.publishedFlow(flowId)?.steps,fixed.steps);
+  const reordered=await send({kind:'link.update',flowId,base:fixedResult.value.flows[0].seq,draft:{...fixed,steps:[...fixed.steps].reverse()}});
+  assert.equal(reordered.reply?.reason,'steps-changed');
+  assert.equal(backend.publishedFlow(flowId)?.number,3);
+});
+
 test('on: the same address shows the new 판; someone who took it keeps their copy; steps changed or a link turned off are refused', async () => {
   const backend=new TuMemoryBackend([owner,taker]),folder=folderIn(backend);
   const send=client(backend,true);
@@ -124,8 +154,8 @@ test('on: the same address shows the new 판; someone who took it keeps their co
   assert.equal(take.status,200,JSON.stringify(take.reply));
 
   for(const [forbidden,reason] of [
-    [V1,'unchanged'],[draft([step(1,'접수',4),...V1.steps.slice(1)]),'text-only'],
-    [draft([step(1,'원서 접수',4),...V1.steps.slice(1)]),'text-only'],
+    [V1,'unchanged'],[draft([{...step(1,'접수',4),time:'14:00'},...V1.steps.slice(1)]),'text-only'],
+    [draft([step(2,'기출 풀기',4),step(1,'접수'),V1.steps[2]]),'steps-changed'],
     [{...V1,source:{kind:'official',label:'시험',url:'https://example.com'}},'text-only'],
     [{...V1,steps:V1.steps.map((s,i)=>({...s,id:'step-'+(1_234_567+i)}))},'steps-changed'],
     [draft([...V1.steps].reverse()),'steps-changed'],[draft(V1.steps.slice(1)),'steps-changed'],

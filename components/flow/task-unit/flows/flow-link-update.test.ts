@@ -27,7 +27,7 @@ const render = (draft: FlowDraft | null, was = published, page = true) => render
   LinkChangeActions, { published: was, draft, page, path, update: async () => success,
     editPath: draft && page ? '/alpha?folderId=folder-source' : undefined }));
 
-test('revisit compares without opening a sheet. Only text can be sent and the current link stays copyable', () => {
+test('revisit previews text and step dates and keeps the current link copyable', () => {
   assert.equal(render(source, published, false), '');
   assert.match(render(source), /href="\/alpha\?folderId=folder-source"[^>]*>계획 고치기/);
   assert.doesNotMatch(render(source), /data-flow-link-send/);
@@ -39,8 +39,11 @@ test('revisit compares without opening a sheet. Only text can be sent and the cu
     assert.match(notice, /링크 복사/);
     const date = render(changedDay, published, page);
     assert.match(date, /1단계 날짜/);
-    assert.match(date, /글만 고쳐/);
-    assert.doesNotMatch(date, /data-flow-link-send/);
+    assert.match(date, /기준 날 1일 후[\s\S]*기준 날 2일 후/);
+    assert.match(date, /data-flow-link-send/);
+    const blocked = render({ ...changedDay, steps: [{ ...changedDay.steps[0], time: '14:00' }] }, published, page);
+    assert.match(blocked, /글과 단계 날짜만/);
+    assert.doesNotMatch(blocked, /data-flow-link-send/);
     assert.match(date, /링크 복사/);
   }
   const legacy = render(edit, { ...published, steps: [{ ...source.steps[0], id: 'step-1' }] });
@@ -108,7 +111,7 @@ test('G2 waits for a decision, cancel and close never send, double taps send onc
   await Promise.all(pending);
 });
 
-test('G2 rechecks text-only changes and toasts only for the expected new version', async () => {
+test('G2 rechecks allowed changes and toasts only for the expected new version', async () => {
   const sent: string[] = [], toast: string[] = [];
   const update: NonNullable<FlowLinks['update']> = async (id, draft) => {
     sent.push(id);
@@ -116,7 +119,7 @@ test('G2 rechecks text-only changes and toasts only for the expected new version
     return success;
   };
   const send = (run = update, draft = edit) => sendLinkUpdate(published, draft, run, text => toast.push(text));
-  assert.equal(await send(update, changedDay), null);
+  assert.equal(await send(update, { ...changedDay, steps: [{ ...changedDay.steps[0], time: '14:00' }] }), null);
   assert.equal(await send(update, source), null);
   assert.equal(sent.length, 0);
   assert.equal((await send(async () => ({ ok: false, message: 'stale' })))?.ok, false);
@@ -126,4 +129,11 @@ test('G2 rechecks text-only changes and toasts only for the expected new version
   assert.equal((await send())?.ok, true);
   assert.deepEqual(sent, [published.flowId]);
   assert.deepEqual(toast, ['같은 주소로 보냈어요']);
+  assert.equal((await send(async () => success, changedDay))?.ok, false, 'the reply must include the date edit');
+  const dateResult = await send(async (_, draft) => {
+    assert.deepEqual(draft, changedDay);
+    return { ok: true, link: { ...link, published: { ...published, ...changedDay, number: 2, versionId: 'v2' } } };
+  }, changedDay);
+  assert.equal(dateResult?.ok, true);
+  assert.equal(toast.length, 2);
 });

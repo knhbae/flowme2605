@@ -332,7 +332,7 @@ const sendFailed = '보내지 못했어요. 기존 링크는 그대로예요. �
 export async function sendLinkUpdate(published: Published, draft: FlowDraftV14, update: UpdateLink,
   toast: (message: string) => void = text => snack({ text })) {
   const pending = linkPending(published, draft);
-  if (!update || !pending || pending.stepsChanged || pending.nonTextChanged || !Number.isSafeInteger(pending.changed) || pending.changed <= 0) return null;
+  if (!update || !pending || pending.stepsChanged || pending.unsupportedChange || !Number.isSafeInteger(pending.changed) || pending.changed <= 0) return null;
   try {
     const reply = await update(published.flowId, draft);
     if (!reply.ok) return reply;
@@ -421,7 +421,7 @@ export function LinkChangeActions({ published, draft, path, update, editPath, pa
     setCopied(await defaultCopyText(url) ? '복사했어요' : '주소를 길게 눌러 복사해 주세요. ' + url);
   }
   if (!page && (sent || (!pending && draft))) return null;
-  const canSend = !sent && !!pending && !pending.stepsChanged && !pending.nonTextChanged && !!update;
+  const canSend = !sent && !!pending && !pending.stepsChanged && !pending.unsupportedChange && !!update;
   return <div data-flow-link-actions={page ? 'owner' : 'folder'}
     style={{ overflowWrap: 'anywhere', margin: page ? undefined : '0 16px 8px' }}>
     {!draft && <p>{editPath || !page ? '고친 곳을 비교하지 못했어요. 원본을 다시 확인해 주세요.' : '원본을 찾지 못했어요. 링크는 계속 복사할 수 있어요.'}</p>}
@@ -466,7 +466,7 @@ export function SentFolderNotice({ link, update, store, folder, tasks, repeats, 
       const draft = readDraft();
       const pending = draft && linkPending(published, draft);
       if (!pending) return;
-      if (pending.stepsChanged || pending.nonTextChanged) {
+      if (pending.stepsChanged || pending.unsupportedChange) {
         snack({ text: LINK_UPDATE_COPY.pending(pending.changed),
           ...(onOpenFolder && { action: { label: '고친 곳 보기', run: () => onOpenFolder(folder.id) } }) });
       } else {
@@ -535,7 +535,7 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
   const legacy = !!published && placeNumbered(published.steps);
   const payload = useMemo(() => published ? resendDraft(published, core.draft) : null, [published, core.draft]);
   const pending = useMemo(() => published && payload ? linkPending(published, payload) : null, [payload, published]);
-  const canSendUpdate = canSend && !!pending && !pending.stepsChanged && !pending.nonTextChanged;
+  const canSendUpdate = canSend && !!pending && !pending.stepsChanged && !pending.unsupportedChange;
   async function update() {
     if (!links?.update || !published || busy || !canSendUpdate || !payload) return;
     setBusy(true);
@@ -568,7 +568,7 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
 export function ChangeSummary({ pending }: { pending: LinkPending }) {
   return <div className={s.noticeLine} data-flow-send-link-pending={pending.stepsChanged ? 'steps' : pending.changed}>
     {pending.stepsChanged ? (pending.old ? LINK_UPDATE_COPY.stepsChangedOld : LINK_UPDATE_COPY.stepsChanged)
-      : pending.nonTextChanged ? LINK_UPDATE_COPY.nonTextChanged : LINK_UPDATE_COPY.pending(pending.changed)}
+      : pending.unsupportedChange ? LINK_UPDATE_COPY.unsupportedChange : LINK_UPDATE_COPY.pending(pending.changed)}
     <details data-flow-send-link-diff="" style={{ overflowWrap: 'anywhere' }}>
       <summary style={{ cursor: 'pointer', padding: '12px 0', fontWeight: 600 }}>고친 곳 보기</summary>
       {pending.details.map(({ label, before, after }, i) => <div key={i} style={{ marginBottom: 12, whiteSpace: 'pre-wrap' }}>

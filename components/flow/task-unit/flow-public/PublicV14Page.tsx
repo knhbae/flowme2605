@@ -11,7 +11,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
-import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { inAppBrowser, openElsewhereHint, type InAppBrowser } from '../../../../lib/flow/task-unit/flow/in-app-browser';
 import {
   allowlistedDraftV14,
@@ -240,7 +240,7 @@ export function writeFitHash(
 export const STALE_FIT_NOTE = '계획이 새 판으로 바뀌어서, 전에 맞춘 날짜와 뺀 줄은 지웠어요. 다시 맞춰 주세요.';
 
 /** Public reads expose only the current edition. A calendar return names the full edition and
- *  a step. link.update preserves step IDs and their order, so the line positions still apply.
+ *  a step. New files carry excluded IDs. For old files link.update still guarantees identical ID order.
  *  A plain fit with a stale short tag has no such target and must still be discarded. */
 function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined, enabled: boolean) {
   const fit = hash ? readPublicFit(hash, enabled) : null;
@@ -298,9 +298,9 @@ export function PublicV14Page({
   const pageSigned = usePageNotesCall(notesOn && (account.creator || account.operator) ? config : null, owner);
   const loop = usePageLoop({ on: notesOn, makerOn: visitor, readOwner: !!loopa?.signed || account.creator, readOperator: !!loopa?.signed || account.operator, flowId: previewFlow.flowId, signed: loopa?.signed !== undefined ? loopa.signed : pageSigned,
     ...(loopa?.anon ? { anon: loopa.anon } : {}), initial: loopa?.initialNotes ?? null });
+  // Use the published source, never the edition date or an author's personal channel, for the verification line.
+  const official = notesOn && previewFlow.source.kind === 'official' && previewFlow.source.url;
   const changed = CHANGED_STEP_QA && notesOn && loop.data?.changedStep;
-  const changedStep = changed && changed.versionId === previewFlow.versionId
-    ? previewFlow.steps.find(step => step.id === changed.stepId) : null;
   const [loopSheet, setLoopSheet] = useState<{ kind: 'report'; noteId: string | null } | { kind: 'what' } | { kind: 'op' } | null>(null);
   // Only a published ask link counts presses (a draft preview has no link yet).
   const askDoneView = useAskDone(previewFlow.flowId, askDone && !!askInfo && hasPublishedRecord, pressAsk);
@@ -481,6 +481,8 @@ export function PublicV14Page({
   }
 
   const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off, followPlace), [previewFlow, anchorDates, today, off, followPlace]);
+  const changedStep = changed && changed.versionId === previewFlow.versionId
+    ? view.groups.flatMap(group => group.steps).find(item => item.step.id === changed.stepId) : null;
   // 부탁: one event on the day picked; the sender's 마감 is on the card, not a second event.
   const calendarFlow = useMemo(() => (askInfo ? { ...previewFlow, steps: previewFlow.steps.map(({ dueDate: _due, ...st }) => st) } : previewFlow), [askInfo, previewFlow]);
   const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off, firstCut: visitor, ...followPlace }), [calendarFlow, anchorDates, today, planUrl, off, followPlace, visitor]);
@@ -583,8 +585,12 @@ export function PublicV14Page({
   }, [followOn, hasPublishedRecord, previewFlow.flowId]);
   function openFollow() {
     setStatus(null);
-    setFollowSheet(initialFollow({ phone: !pc, returning: returned !== null || tookOn !== null, date: anchorDates[followKey] ?? null }));
+    setFollowSheet(initialFollow({ phone: !pc, signedIn: !!owner, returning: returned !== null || tookOn !== null, date: anchorDates[followKey] ?? null }));
   }
+  // Auth can finish after the sheet opens. A deliberate calendar selection still wins.
+  useEffect(() => {
+    if (owner) setFollowSheet(f => f && !f.methodByHand ? { ...f, method: 'app', autoSwitched: false } : f);
+  }, [owner]);
   function followDate(date: string) {
     setMilestoneDate(followKey, date);
     setFollowSheet(f => f && pickDate(f, date));
@@ -699,15 +705,22 @@ export function PublicV14Page({
             <h1 className={s.title}>{view.draft.title}</h1>
             {creatorOn && <CreatorHead draft={previewFlow} />}
             {edition && <p className={s.meta} data-flow-edition="">{edition}</p>}
-            {changed && changedStep && <div className={s.noteBox} data-changed-step={changedStep.id}>
+            {changed && changedStep && <div className={s.noteBox} data-changed-step={changedStep.step.id}>
               <b>이번 판에 달라진 단계</b>
-              <p>{changedStep.title}</p>
+              <p>{[changedStep.dateLabel || changedStep.relativeLabel, changedStep.dueLabel, changedStep.step.title].filter(Boolean).join(' · ')}</p>
               <p>“{changed.note.body}” <small>{noteMonth(changed.note.month)} · 앞 판 기록</small></p>
             </div>}
             {view.draft.summary && <p className={s.summary}>{view.draft.summary}</p>}
             <p className={s.meta} data-v14-summary="">{metaParts.join(' · ')}</p>
             <PeopleAndChip loop={loop} />
-            {creatorOn && view.draft.source.kind === 'mine' && view.draft.source.url ? null : view.draft.source.url ? (
+            {official ? (
+              <p className={s.meta} data-v14-official="">
+                <a className={s.sourceLink} href={official} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+                  공식 안내 보기{view.draft.source.label && ' · ' + view.draft.source.label} ↗
+                </a>
+                {isTuDate(flow.page?.checkedOn) && <> · 확인일 <time dateTime={flow.page.checkedOn}>{flow.page.checkedOn}</time></>}
+              </p>
+            ) : creatorOn && view.draft.source.kind === 'mine' && view.draft.source.url ? null : view.draft.source.url ? (
               <a
                 className={s.sourceLink}
                 href={view.draft.source.url}

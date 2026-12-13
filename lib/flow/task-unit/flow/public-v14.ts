@@ -586,11 +586,14 @@ export function buildPublicV14Calendar(
   // Every event's memo starts with the plan: '<Flow 이름> · 계획 다시 보기' and its link (the 출처 lines stay below).
   // The link carries the fit (기준 날, lines left out) and how many events this file holds, for the way back (F3).
   const fileCount = options.planUrl && draft.title ? buildPublicV14Calendar(raw, anchorDates, today, { off, ...placeOpts }).eventCount : 0;
-  const planLink = options.planUrl && draft.title
-    ? publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null) : '';
-  const [address, hash] = planLink.split('#');
   const version = (options.firstCut ?? FIRST_CUT_QA) && flowId !== 'draft' && isVersionKey(rawPub.versionId) ? rawPub.versionId : null;
-  const fit = version && hash ? readPublicFit('#' + hash, true) : null;
+  const fit = version && fileCount ? {
+    dates: rootDates(draft, anchorDates), ver: publicFitVersion(version), version, count: fileCount, resume: false,
+    off: [], offSections: [], offIds: draft.steps.filter(step => isOffStep(off, step)).map(step => step.id),
+  } : null;
+  const planLink = !fit && options.planUrl && draft.title
+    ? publicV14PlanLink(options.planUrl, raw, anchorDates, off, fileCount || null) : '';
+  const address = options.planUrl?.split('#')[0] ?? '';
   const [path, query] = address.split('?');
   const params = new URLSearchParams(query);
   // An obsolete ?version= would 404 after a same-address update. Keep the full ID with the fit instead.
@@ -604,8 +607,8 @@ export function buildPublicV14Calendar(
     }
     const anchorKey = step.anchorKey ?? firstKey;
     const anchorDate = dates[anchorKey] ?? null;
-    const returnLink = fit && version
-      ? path + (params.size ? '?' + params : '') + writePublicFit({ ...fit, version, step: step.id }, true) : planLink;
+    const returnLink = fit
+      ? path + (params.size ? '?' + params : '') + writePublicFit({ ...fit, step: step.id }, true) : planLink;
     // R1 represents N주차 by its first and last day. D1 exports one event on the first
     // day and keeps the end in its memo. Leave other deadlines and the classic export alone.
     const weekEnd = options.followDates && !step.repeat && p.date && step.when.unit === 'day'

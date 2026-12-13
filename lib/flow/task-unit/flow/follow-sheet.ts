@@ -73,9 +73,9 @@ export type FollowState = {
   counted: boolean;
 };
 
-/** First choice as the app does now (12/10 바깥 연결): a phone that comes for the first time → calendar; a PC or one coming back → the app. */
-export function initialFollow(o: { phone: boolean; returning: boolean; date: string | null }): FollowState {
-  return { date: o.date, unknown: false, method: o.phone && !o.returning ? 'calendar' : 'app', methodByHand: false, autoSwitched: false, counted: true };
+/** Only a signed-out first visit on a phone starts on the calendar. */
+export function initialFollow(o: { phone: boolean; signedIn?: boolean; returning: boolean; date: string | null }): FollowState {
+  return { date: o.date, unknown: false, method: o.phone && !o.signedIn && !o.returning ? 'calendar' : 'app', methodByHand: false, autoSwitched: false, counted: true };
 }
 
 export function pickDate(s: FollowState, date: string): FollowState {

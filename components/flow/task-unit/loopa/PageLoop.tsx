@@ -379,8 +379,8 @@ export function LoopFoot({ loop, onWhat, onReportFlow, onReports }: { loop: Page
     <button type="button" className={s.link} data-loopa-what="" onClick={onWhat}>{WHAT_IS_PUBLIC_TITLE}</button>
     <button type="button" className={s.link} data-loopa-report-flow="" onClick={onReportFlow}>이 Flow 신고</button>
     {loop.operator && <button type="button" className={s.link} data-loopa-op-list="" onClick={onReports}>신고 목록</button>}
-    <button type="button" className={s.link} data-loopa-report-review="" style={{ flexBasis: '100%', textAlign: 'left' }}
-      onClick={() => loop.flowId && setTarget({ flowId: loop.flowId, noteId: null })}>문제 있는 후기 알리기</button>
+    {visible.length > 0 && <button type="button" className={s.link} data-loopa-report-review="" style={{ flexBasis: '100%', textAlign: 'left' }}
+      onClick={() => loop.flowId && setTarget({ flowId: loop.flowId, noteId: null })}>문제 있는 후기 알리기</button>}
     {target && target.flowId === loop.flowId && (target.noteId
       ? <ReportSheet loop={loop} flowId={target.flowId} noteId={target.noteId} close={close} />
       : <div className={s.scrim} data-v4-scrim="" onClick={close}>

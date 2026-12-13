@@ -45,7 +45,7 @@ export function LinkUpdateButton({ pending, send, ...button }: ButtonHTMLAttribu
   pending: LinkPending | null; send: () => void;
 }) {
   const [asked, setAsked] = useState<{ comparison: string; tap?: Tap } | null>(null);
-  const allowed = !!pending && !pending.stepsChanged && !pending.nonTextChanged && Number.isSafeInteger(pending.changed)
+  const allowed = !!pending && !pending.stepsChanged && !pending.unsupportedChange && Number.isSafeInteger(pending.changed)
     && pending.changed > 0 && !button.disabled;
   if (asked && (!allowed || asked.comparison !== JSON.stringify(pending))) setAsked(null);
   return <>

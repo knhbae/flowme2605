@@ -72,13 +72,13 @@ export function sentSource(flow: OwnedFlow, input: Inputs): SentSource | undefin
   }
 }
 
-// Do not send a structural or schedule edit from this entry, even on an older send sheet.
+// Recheck the same restrictions when sending a saved draft.
 export function sameAddressBlock(was: FlowDraftV14, next: FlowDraftV14) {
   const pending = linkPending(was, next);
   if (!pending) return '이미 보낸 내용과 같아요.';
   if (pending.stepsChanged || (placeNumbered(was.steps) && was.steps.some((s, i) => s.title !== next.steps[i].title))) {
-    return '단계가 달라졌어요. 기존 링크를 유지하려면 글만 고쳐 주세요.';
+    return pending.old ? LINK_UPDATE_COPY.stepsChangedOld : LINK_UPDATE_COPY.stepsChanged;
   }
-  if (pending.nonTextChanged) return LINK_UPDATE_COPY.nonTextChanged;
+  if (pending.unsupportedChange) return LINK_UPDATE_COPY.unsupportedChange;
   return null;
 }

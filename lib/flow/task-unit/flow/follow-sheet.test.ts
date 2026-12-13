@@ -40,11 +40,18 @@ test('chips: a named 기준 날 gets [날짜 고르기] [아직 몰라요]; a st
     ['pick', '날짜 고르기', null], ['unknown', '아직 몰라요', null]], 'a chip day picked: the pick chip keeps its words');
 });
 
-test('first choice: a phone the first time → calendar; a PC or one coming back → the app', () => {
-  assert.equal(initialFollow({ phone: true, returning: false, date: null }).method, 'calendar');
+test('a signed-out first phone visit starts on the calendar, desktop and return visits in the app', () => {
+  assert.equal(initialFollow({ phone: true, signedIn: false, returning: false, date: null }).method, 'calendar');
   assert.equal(initialFollow({ phone: false, returning: false, date: null }).method, 'app');
   assert.equal(initialFollow({ phone: true, returning: true, date: null }).method, 'app');
   assert.equal(initialFollow({ phone: true, returning: false, date: null }).counted, true, '★9: counted by default');
+});
+
+test('a signed-in first phone visit starts in the app and respects a manual calendar choice', () => {
+  const first = initialFollow({ phone: true, signedIn: true, returning: false, date: null });
+  assert.equal(first.method, 'app');
+  assert.equal(pickDate(pickUnknown(first), '2027-01-17').method, 'app');
+  assert.equal(pickDate(pickMethod(first, 'calendar'), '2027-01-17').method, 'calendar');
 });
 
 test('아직 몰라요 moves the calendar to the app and says so; a day brings the calendar back unless the app was picked by hand after', () => {
