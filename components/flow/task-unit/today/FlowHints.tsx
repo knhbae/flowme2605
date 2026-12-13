@@ -29,11 +29,12 @@ export function FlowHints({ rows, go, bases = [], openFolder }: {
   openFolder?: (id: string) => void;
 }) {
   const remaining = rows.filter(row => !bases.some(base => base.folderId === row.folderId));
-  const links = remaining.map(row => <button type="button" key={row.folderId} onClick={() => go(row)}>
+  const hintClass = v4.f3 + ' ' + v4.flowHint;
+  const links = remaining.map(row => <button type="button" className={hintClass} key={row.folderId} onClick={() => go(row)}>
     {row.folderTitle} · {row.late ? '밀린 일' : '다음'}: {shortDayWithWeekday(row.day)} {row.title}
   </button>);
   return <div aria-label={bases.length ? '기준 날과 다음 Flow 할 일' : '다음 Flow 할 일'}>
-    {bases.map(({ folderId, folderTitle, head }) => <button key={folderId} className={v4.baseHint} type="button"
+    {bases.map(({ folderId, folderTitle, head }) => <button key={folderId} className={hintClass + ' ' + v4.baseHint} type="button"
       aria-label={head.label + ' · ' + folderTitle + ' 폴더 열기'} data-i3-base-hint={folderId} onClick={() => openFolder?.(folderId)}>
       {head.n === 0 && '오늘이 '}<span>{head.title}</span>{head.n > 0 && ' D-' + head.n}
     </button>)}
