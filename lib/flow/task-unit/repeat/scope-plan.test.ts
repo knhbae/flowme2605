@@ -399,6 +399,36 @@ test('future exceptions D > S: preserves once-time override, updates memo-only o
   assert.deepEqual(r2Note?.fields, {});
 });
 
+test('occ.put sync marks alone do not keep a time exception alive, but user data does', () => {
+  const day = '2026-12-09';
+  const textMarks = { pin: { s: 0 }, time: { s: 12, d: 'dev-a' }, record: { s: 12, d: 'dev-a' } };
+  const once = makeOcc(day, { time: '11:00', seq: 12, ext: { recVer: 0, textMarks } });
+  const base = { repeat: makeRepeat(), day, newTime: '09:30', newRepeatId: R2_ID };
+  for (const [occ, notes, kind] of [
+    [once, [], 'drop-time-only'],
+    [once, [makeNote(R1_ID, day, '내 기록', 13)], 'carry'],
+    [{ ...once, ext: { ...once.ext, notify_off: true } }, [], 'carry'],
+    [{ ...once, amount: 0 }, [], 'carry'],
+  ] as const) {
+    const plan = planRepeatScopeSplit({ ...base, occurrences: [occ], recordNotes: notes });
+    assert.equal(plan.status, 'split');
+    assert.equal(plan.occurrenceActions[0].kind, kind);
+  }
+});
+
+test('moving an early completion across a completion-anchored split would change the calendar', () => {
+  const repeat = makeRepeat({ start_date: '2026-12-03', rule: { freq: 'daily', interval: 3 }, ends: { kind: 'count', count: 6 } });
+  const early = makeOcc('2026-12-15', { status: 'done', percent: 100, done_on: '2026-12-06' });
+  const params = { repeat, occurrences: [early], day: '2026-12-12', newTime: '09:30', newRepeatId: R2_ID };
+  assert.deepEqual(planRepeatScopeSplit(params), { status: 'rejected', reason: 'completion-anchor' });
+  const planned = planRepeatScopeSplit({ ...params, repeat: { ...repeat, rule: { ...repeat.rule, from: 'plan' } } });
+  assert.equal(planned.status, 'split');
+  assert.equal(planned.carriedDoneCount, 1);
+  const first = planRepeatScopeSplit({ ...params, day: repeat.start_date, occurrences: [{ ...early, done_on: '2026-11-30' }] });
+  assert.equal(first.status, 'split');
+  assert.deepEqual(first.newSeriesEnds, repeat.ends);
+});
+
 test('count & until series, completion-anchored interval count, start_date split, period_only rejection, noop, and newTime=null', () => {
   // count series: 5 daily occurrences starting 12/07, split on 12/09 -> 2 elapsed, 3 remaining
   const rCount = makeRepeat({ ends: { kind: 'count', count: 5 } });

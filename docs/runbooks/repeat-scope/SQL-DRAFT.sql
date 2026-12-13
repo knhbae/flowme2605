@@ -65,7 +65,7 @@ declare
   src text; dst text; lineage text[]; tapped date; boundary date; desired time;
   done boolean; has_record boolean; drop_time boolean; prior_ver bigint;
   rule_json jsonb; new_ends jsonb; cap int; lo int; hi int; mid int; last_day date;
-  anchor date; stride int; completed int; n_occ int := 0; n_note int := 0; n_task int := 0;
+  anchor date; stride int; n_occ int := 0; n_note int := 0; n_task int := 0;
   expected bigint; actual bigint; newer boolean; reason text; result_name text := 'applied';
   relinks jsonb := '[]'; anchors jsonb := '[]';
 begin
@@ -95,7 +95,9 @@ begin
       if not flowme_private.tu_text_internal_v1(req->'undoRequestId',1,120) or req->>'undoRequestId' !~ token_pattern then return invalid; end if;
     else
       src := req->>'repeatId'; dst := req->>'newRepeatId';
-      if src is null or dst is null or src=dst or src !~ repeat_pattern or dst !~ repeat_pattern
+      -- Migration preserves the source line ID. Only the destination must be a fresh repeat UUID.
+      if not flowme_private.tu_text_internal_v1(req->'repeatId',1,160) or src !~ '[^[:space:]]'
+        or dst is null or src=dst or dst !~ repeat_pattern
         or not flowme_private.tu_uint_internal_v1(req->'baseSeq') or not flowme_private.tu_uint_internal_v1(req->'occBaseSeq')
         or req->>'day' is null or not flowme_private.tu_date_internal_v1(req->'day')
         or (req->>'newTime') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then return invalid; end if;
@@ -169,26 +171,28 @@ begin
       if to_char(r."time",'HH24:MI') is not distinct from to_char(desired,'HH24:MI')
          and (occ.status is distinct from 'open' or to_char(occ."time",'HH24:MI') is not distinct from to_char(desired,'HH24:MI'))
         then result_name:='noop'; exit validate_split; end if;
+      -- A completion-anchored calendar is recomputed from the rows of each repeat.
+      -- Removing its anchor mid-series can resurrect old rounds and truncate the new schedule.
+      if r.rule ? 'interval' and r.rule->>'from' is distinct from 'plan' and exists (
+        select from flowme_private.tu_occurrences_v1 where owner_id=actor and repeat_id=any(lineage)
+          and status='done' and deleted_at is null and day>=boundary
+          and (repeat_id<>src or boundary<>r.start_date))
+        then reason:='completion-anchor'; exit validate_split; end if;
       if (select count(*) from flowme_private.tu_repeats_v1 where owner_id=actor and deleted_at is null) +
          (select count(*) from flowme_private.tu_anchor_series_v1 a where a.owner_id=actor and a.deleted_at is null
            and not exists(select from flowme_private.tu_repeats_v1 p where p.owner_id=actor and p.id=a.projection_id and p.deleted_at is null))>=5000
         then reason:='limit'; exit validate_split; end if;
       new_ends := r.ends;
-      if r.ends->>'kind'='count' then
+      if r.ends->>'kind'='count' and boundary>r.start_date then
         -- Find the first cap admitting this date using the actual alarm calendar, not a second calendar.
-        -- Its predicate is elapsed + completed < cap. Future completions move with R2, so refund those.
+        -- Its predicate is elapsed + completed < cap. A split at start keeps the whole count.
         cap := (r.ends->>'count')::int; lo:=1; hi:=cap;
         while lo<hi loop
           mid:=lo+(hi-lo)/2;
           if flowme_private.tu_alarm_day_check_v1(actor,jsonb_set(rule_json,'{ends,count}',to_jsonb(mid)),boundary,false)
             then hi:=mid; else lo:=mid+1; end if;
         end loop;
-        completed:=0;
-        if r.rule ? 'interval' and r.rule->>'from' is distinct from 'plan' then
-          select count(*) into completed from flowme_private.tu_occurrences_v1 where owner_id=actor and repeat_id=src
-            and day>=boundary and status='done' and deleted_at is null;
-        end if;
-        new_ends := jsonb_set(r.ends,'{count}',to_jsonb(cap-lo+1+completed));
+        new_ends := jsonb_set(r.ends,'{count}',to_jsonb(cap-lo+1));
       end if;
     end validate_split;
 
@@ -213,7 +217,7 @@ begin
           or occ.done_kind is not null or occ.done_on is not null or occ.done_item_ids<>'[]';
         drop_time:=occ.day=tapped and not has_record and coalesce((occ.ext->>'recVer')::bigint,prior_ver)=0
           and occ.title_snapshot=r.title and nullif(occ.memo,'') is not distinct from nullif(r.memo,'')
-          and (occ.ext-'version'-'recVer')='{}' and not exists(select from flowme_private.tu_record_notes_v1
+          and (occ.ext-'version'-'recVer'-'textMarks')='{}' and not exists(select from flowme_private.tu_record_notes_v1
             where owner_id=actor and target_type='repeat' and target_id=any(lineage) and day=occ.day and deleted_at is null);
         -- Keep the source row and its logical version. The trigger respects a version naming this write.
         s:=s+1;
@@ -405,7 +409,7 @@ begin
        or (ns.nspname='public' and f.proname in ('flowme_tu_repeat_split_scope_v1','flowme_tu_repeat_split_scope_undo_v1'));
   if total<>3 then raise exception 'HOLD unexpected function count %',total; end if;
   for item in select * from (values
-      ('flowme_private.tu_repeat_scope_v1(text,text,boolean)','ffc7e999aacc97ec5b540dbcc2b1e5c6'),
+      ('flowme_private.tu_repeat_scope_v1(text,text,boolean)','7dd60e2cfedc8a3ff65adb40e1b8dd23'),
       ('public.flowme_tu_repeat_split_scope_v1(text,text)','ac992f2a9ab8aa964c814ee5e545fd38'),
       ('public.flowme_tu_repeat_split_scope_undo_v1(text,text)','bb8fc81536427ea5b78d0c6bad6a38a8')
     ) k(fn,h) loop

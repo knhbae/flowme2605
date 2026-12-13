@@ -217,7 +217,13 @@ test('repeat scope requires an enabled, current, owner-bound request and a domai
   assert.equal((await local(send(split,{...headers,origin:'https://example.invalid'}))).status,400);
   assert.equal((await local(send(split,{...headers,'X-FlowMe-TU-Read':'3'}))).status,503);
   assert.equal((await local(req(split,fixture,url,headers))).status,401);
-  for(const input of [split,undo]){
+  // Migrated repeats keep the original document line ID. Only the destination is newly minted.
+  const migrated = {...split,repeatId:'synthetic-repeat-line'};
+  for(const repeatId of [null, 1, '', '   ', 'x'.repeat(161), 'bad\0id', '\ud800']){
+    assert.equal((await local(send({...split,repeatId}))).status,400);
+  }
+  assert.equal((await local(send({...split,newRepeatId:migrated.repeatId}))).status,400);
+  for(const input of [split,migrated,undo]){
     const rpc:string[]=[];
     const handler=createTuTasksHandler(on,async(path,init)=>{
       if(String(path).endsWith('/auth/v1/user'))return Response.json(fakeUser);
@@ -228,6 +234,6 @@ test('repeat scope requires an enabled, current, owner-bound request and a domai
       return Response.json({ok:true,value:{result:'applied',epoch:7,seq:44}});
     },'repeat-scope');
     assert.equal((await handler(send(input))).status,200);
-    assert.deepEqual(rpc,[input===split?'flowme_tu_repeat_split_scope_v1':'flowme_tu_repeat_split_scope_undo_v1']);
+    assert.deepEqual(rpc,[input!==undo?'flowme_tu_repeat_split_scope_v1':'flowme_tu_repeat_split_scope_undo_v1']);
   }
 });

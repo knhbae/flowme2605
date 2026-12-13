@@ -12,6 +12,7 @@ export type RepeatTimeScope = 'one' | 'future';
 
 export type RepeatScopePlanRejectReason =
   | 'ambiguous'
+  | 'completion-anchor'
   | 'missing'
   | 'deleted'
   | 'period-only'
@@ -277,6 +278,14 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
     };
   }
 
+  // Moving the completion that sets the interval would restart the old calendar
+  // and could also project the new one before the split. A whole-series move keeps its grid.
+  if (repeat.rule.interval && repeat.rule.from !== 'plan' && liveLineageOccs.some(o =>
+    o.status === 'done' && o.day >= effectiveSplitDay &&
+    (o.repeat_id !== repeat.id || effectiveSplitDay !== repeat.start_date))) {
+    return { status: 'rejected', reason: 'completion-anchor' };
+  }
+
   // Remaining ends for R2
   let newSeriesEnds: TuRepeatEnd;
   if (repeat.ends.kind === 'none') {
@@ -300,9 +309,6 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
     list.push(n);
     liveNotesByDay.set(n.day, list);
   }
-
-  const hasLiveNote = (repeatId: string, d: string): boolean =>
-    (liveNotesByDay.get(d) ?? []).some(n => n.target_id === repeatId);
 
   // Partition occurrences: < effectiveSplitDay stay untouched on R1; >= effectiveSplitDay are classified
   let keptPastCount = 0;
@@ -339,8 +345,8 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
       recordVersion(winner) === 0 &&
       winner.title_snapshot === repeat.title &&
       trimMemo(winner.memo) === trimMemo(repeat.memo) &&
-      Object.keys(winner.ext).every(k => k === 'version' || k === 'recVer') &&
-      !hasLiveNote(winner.repeat_id, d);
+      Object.keys(winner.ext).every(k => k === 'version' || k === 'recVer' || k === 'textMarks') &&
+      !liveNotesByDay.has(d);
 
     if (isTimeOnlyOnSplitDay) {
       occurrenceActions.push({

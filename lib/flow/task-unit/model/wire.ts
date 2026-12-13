@@ -65,6 +65,7 @@ const array = (check: Check): Check => x => Array.isArray(x) && x.every(check);
 const str = (max: number, min = 0): Check => x => typeof x === 'string' && !/[\0\uD800-\uDFFF]/u.test(x) &&
   x.length <= max * 2 && [...x].length >= min && [...x].length <= max;
 const id: Check = x => str(160, 1)(x) && typeof x === 'string' && /\S/.test(x);
+export { id as isTuEntityId };
 const token = str(160, 1);
 const dev = str(64, 1);
 const title = (max: number, min = 0): Check => x => str(max, min)(x) && typeof x === 'string' && !/[\r\n]/.test(x);

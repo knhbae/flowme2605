@@ -1,10 +1,11 @@
 import { createHmac } from 'node:crypto';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
+import { isTuEntityId } from '../model/wire';
 import { isTuDate } from '../compute/dates';
 import { REPEAT_SCOPE_SCHEMA, REPEAT_SCOPE_UNDO_SCHEMA } from '../repeat/scope-client';
 
 const token = (v: unknown) => typeof v === 'string' && /^[\w-]{1,120}$/.test(v);
-const repeat = (v: unknown) => typeof v === 'string' && /^repeat-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
+const newRepeat = (v: unknown) => typeof v === 'string' && /^repeat-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const nat = (v: unknown) => Number.isSafeInteger(v) && Number(v) >= 0;
 
 export function repeatScopeCommand(raw: unknown) {
@@ -17,7 +18,7 @@ export function repeatScopeCommand(raw: unknown) {
       !token(input.deviceId) || String(input.deviceId).length > 64 || !token(input.requestId) ||
       !nat(input.clientAt) || ('cursor' in input && !nat(input.cursor))) return null;
   if (undo ? !token(input.undoRequestId) :
-      input.schema !== REPEAT_SCOPE_SCHEMA || !repeat(input.repeatId) || !repeat(input.newRepeatId) ||
+      input.schema !== REPEAT_SCOPE_SCHEMA || !isTuEntityId(input.repeatId) || !newRepeat(input.newRepeatId) ||
       input.repeatId === input.newRepeatId || !nat(input.baseSeq) || !nat(input.occBaseSeq) ||
       typeof input.day !== 'string' || !isTuDate(input.day) ||
       !(input.newTime === null || (typeof input.newTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(input.newTime)))) return null;

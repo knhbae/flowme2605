@@ -80,6 +80,13 @@ export function RepeatScopeSheet({store,series,occurrence,day,today,title,clock,
     }
   }
 
+  function splitError(reason: string) {
+    if (reason === 'completion-anchor') return '미리 끝낸 회차가 있어 이후 일정이 달라질 수 있어요. ‘이번만’을 선택해 주세요.';
+    if (reason === 'no-future') return '앞으로 바꿀 날이 없어요.';
+    if (reason === 'exists') return PROMOTE_CONFLICT_NOTICE;
+    return '이 회차는 앞으로 바꾸기를 할 수 없어요.';
+  }
+
   async function commitScopeSplit(nextTime: string | null) {
     const plan = planRepeatScopeSplit({
       repeat: series,
@@ -93,7 +100,7 @@ export function RepeatScopeSheet({store,series,occurrence,day,today,title,clock,
       newTime: nextTime,
     });
     if (plan.status === 'rejected') {
-      setError(plan.reason === 'no-future' ? '앞으로 바꿀 날이 없어요.' : '이 회차는 앞으로 바꾸기를 할 수 없어요.');
+      setError(splitError(plan.reason));
       return;
     }
     if (plan.status === 'noop') {
@@ -127,7 +134,7 @@ export function RepeatScopeSheet({store,series,occurrence,day,today,title,clock,
     }
     if (res.value.result === 'rejected') {
       await store.flush?.();
-      setError(res.value.reason === 'exists' ? PROMOTE_CONFLICT_NOTICE : '바꿀 수 없는 회차예요.');
+      setError(splitError(res.value.reason));
       return;
     }
     close();
