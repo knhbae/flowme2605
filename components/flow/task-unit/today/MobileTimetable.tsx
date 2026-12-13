@@ -5,7 +5,7 @@
 // title · time (no circle; a done one dimmed with ✓), a block's sheet ([끝내기 · 다른 날로 · 기록하기 · 자세히] · 다른 시간으로 바꾸기 ·
 // 시간 더 잡기 · 시간 해제) and the 0.45 s long press that lifts a block to move it. Preview accounts on a phone only, loaded with the
 // preview parts (v4-parts); every change is a PC time grid command.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { createPortal, flushSync } from 'react-dom';
 import { LIFT_VIBRATE_MS, LONG_PRESS_MS } from '../../../../lib/flow/task-unit/actions/move-v2';
@@ -16,6 +16,10 @@ import {
   layoutTimetable, minuteY, nextFreeSlot, pressMove, swipeAxis, swipeDayStep, swipeFollowPx, timetableDay, ttDayLabel, ttDayShort,
   TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type EdgeHold, type TtPlaced, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import {
+  canStartCardPress, cardDurationLabel, cardDurationMinutes, cardEdgeScrollStep, cardPlaceNotice, cardPressMove, cardTimeRange,
+  findOverlaps, isOverTimetable, latestCardStart, overlapHintText, resolveCardDrop, snapCardStartMinutes, togglePlacingKey, TT_CARD_HOLD_MS,
+} from '../../../../lib/flow/task-unit/compute/mobile-timetable-drag';
 import {
   BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay,
   dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, isLargeTextScale, observeLargeTextScale, resizeDurationMinutesSnapped, slotFractionLabel,
@@ -83,6 +87,7 @@ export type MobileTimetableProps = {
   nowMinutes?: number;
   initialSheet?: TtSheet | null;
   initialPickingExtraTaskId?: string | null;
+  initialPlacingKey?: string | null;
   largeText?: boolean;
 };
 
@@ -102,6 +107,16 @@ type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number
 type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number; moved: boolean };
 /** 12/8 날 넘기기: a finger on the empty grid — where it went down, its direction once decided, and a sample ~60 ms old (the flick's speed). */
 type Swipe = { id: number; x: number; y: number; axis: 'x' | 'y' | null; cx: number; t: number; sx: number; st: number };
+/** next48: long-press (0.35s) drag of a '시간 없음' card onto the timetable (15-min snap, overlap hint, drop-back cancel). */
+type CardDrag = {
+  key: string; entry: TtUnplaced; pid: number; x0: number; y0: number; x: number; y: number;
+  lifted: boolean; armed: boolean; durationMin: number; unknownRepeat: boolean;
+  over: boolean; minute: number | null; el: HTMLElement; timer: ReturnType<typeof setTimeout>;
+};
+type CardDragView = {
+  key: string; title: string; durationMin: number; x: number; y: number;
+  over: boolean; minute: number | null; overlapText: string | null;
+};
 
 const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The grid lets go of a swipe that did not turn the day: back to its place (sliding when asked). */
@@ -119,7 +134,7 @@ function slideIn(grid: HTMLElement | null, from: -1 | 1) {
   grid.animate?.([{ transform: `translateX(${from * 40}px)`, opacity: 0.4 }, { transform: 'none', opacity: 1 }], { duration: 180, easing: 'ease-out' });
 }
 
-export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null, largeText: largeTextProp }: MobileTimetableProps) {
+export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null, initialPlacingKey = null, largeText: largeTextProp }: MobileTimetableProps) {
   const [measuredLarge, setMeasuredLarge] = useState(() => largeTextProp ?? isLargeTextScale());
   const largeText = largeTextProp ?? measuredLarge;
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
@@ -150,9 +165,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   /** 12/8: the lifted block's finger at the left (-1) or right (1) edge, where holding turns the day. */
   const [edge, setEdge] = useState<-1 | 0 | 1>(0);
   const [resizing, setResizing] = useState<{ key: string; minutes: number } | null>(null);
+  const [placingKey, setPlacingKey] = useState<string | null>(initialPlacingKey);
+  const [cardDrag, setCardDrag] = useState<CardDragView | null>(null);
   const [inset, setInset] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null), bodyRef = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null), inputRef = useRef<HTMLInputElement>(null);
   const composing = useRef(false), suppressUntil = useRef(0), pressRef = useRef<Press | null>(null), resizeRef = useRef<ResizeDrag | null>(null);
+  const cardDragRef = useRef<CardDrag | null>(null);
   const swipeRef = useRef<Swipe | null>(null), slideFrom = useRef<-1 | 0 | 1>(0);
 
   const model = useMemo(() => timetableDay({
@@ -166,6 +184,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const ongoingWaiting = useMemo(() => ongoingCandidates(tasks, day, today, timeBlocks), [tasks, day, today, timeBlocks]);
   const ongoingAll = useMemo(() => ongoingCandidates(tasks, day, today, timeBlocks, { includePlaced: true }), [tasks, day, today, timeBlocks]);
   const adr = adrSummary(day, model.unplaced, period.week, period.month, ongoingWaiting);
+  const extraWaiting = period.week.length + period.month.length + ongoingWaiting.length;
+  const placingEntry = useMemo(() => (placingKey ? model.unplaced.find(u => u.key === placingKey) ?? null : null), [placingKey, model.unplaced]);
   const folderTitle = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim() || TT_NO_FOLDER])), [folders]);
   const folderName = (id: string | null) => (id ? folderTitle.get(id) ?? null : null);
   const folderLabels = (id: string | null) => folderDisplayLabels(id, folders);
@@ -173,8 +193,13 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const f = id ? folders.find(row => row.id === id && !row.deleted_at) : undefined;
     return f ? (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1] : NO_FOLDER_COLOR;
   };
-  const live = useRef({ startHour, day, today, store, setDay });
-  live.current = { startHour, day, today, store, setDay };
+  const live = useRef({ startHour, day, today, store, setDay, timed: model.timed, placeCard: (_entry: TtUnplaced, _minute: number) => {} });
+  live.current.startHour = startHour;
+  live.current.day = day;
+  live.current.today = today;
+  live.current.store = store;
+  live.current.setDay = setDay;
+  live.current.timed = model.timed;
 
   // The now line moves every minute.
   useEffect(() => {
@@ -194,7 +219,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const openOnDay = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (shownDay.current !== day) {
-      shownDay.current = day; cancelDoneReveal(); setPickingExtra(null);
+      shownDay.current = day; cancelDoneReveal(); setPickingExtra(null); setPlacingKey(null);
       setSheet(openOnDay.current ? { kind: 'block', key: openOnDay.current } : null);
       openOnDay.current = null;
     }
@@ -263,13 +288,14 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     return () => { vv?.removeEventListener('resize', update); vv?.removeEventListener('scroll', update); };
   }, [sheet?.kind]);
 
-  async function commit(res: TtResult | TtDropResult): Promise<boolean> {
+  async function commit(res: TtResult | (TtDropResult & { subTone?: 'warn' })): Promise<boolean> {
     if (!res.ok) { if (res.message) snack({ text: res.message }); return false; }
     try {
       await store.commitOps(res.ops);
       const sub = 'sub' in res && res.sub ? { sub: res.sub } : {};
+      const subTone = 'subTone' in res && res.subTone ? { subTone: res.subTone } : {};
       if ('snack' in res && res.snack) snack(res.snack());
-      else if (res.text) snack({ text: res.text, ...sub, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
+      else if (res.text) snack({ text: res.text, ...sub, ...subTone, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
       return true;
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
@@ -277,10 +303,13 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     }
   }
 
-  // ---- long press: 0.45 s still lifts a block (buzz); time blocks snap to 5 min, main/repeat blocks snap to 30 min ----
-  const drag = useRef<{ end: (keepLift?: boolean) => void; lifted: (p: Press) => void }>({ end: () => {}, lifted: () => {} });
+  // ---- long press: 0.45 s still lifts a block (buzz); 0.35 s still lifts a '시간 없음' card (15-min snap) ----
+  const drag = useRef<{ end: (keepLift?: boolean) => void; lifted: (p: Press) => void; endCard: () => void; liftCard: (cd: CardDrag) => void }>({
+    end: () => {}, lifted: () => {}, endCard: () => {}, liftCard: () => {},
+  });
   useEffect(() => {
     let frame = 0;
+    let cardFrame = 0;
     const place = () => {
       const p = pressRef.current, grid = gridRef.current;
       if (!p?.lifted || !grid) return;
@@ -291,6 +320,41 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           )
         : dragStartMinutes(p.lastY, grid.getBoundingClientRect().top, p.grab, p.info, live.current.startHour);
       if (at !== p.at) { p.at = at; setLift({ key: p.key, at, origin: p.origin, item: p.item, turns: !!p.dayMove }); }
+    };
+    const updateCardDrag = () => {
+      const cd = cardDragRef.current, body = bodyRef.current, grid = gridRef.current;
+      if (!cd?.lifted || !body || !grid) return;
+      const box = body.getBoundingClientRect();
+      const over = isOverTimetable(cd.y, box);
+      cd.over = over;
+      if (!over) {
+        cd.minute = null;
+        setCardDrag({ key: cd.key, title: cd.entry.title, durationMin: cd.durationMin, x: cd.x, y: cd.y, over: false, minute: null, overlapText: null });
+        return;
+      }
+      const minute = snapCardStartMinutes(cd.y, grid.getBoundingClientRect().top, live.current.startHour, cd.durationMin, { unknownRepeat: cd.unknownRepeat });
+      cd.minute = minute;
+      const overlapText = overlapHintText(findOverlaps(live.current.timed, minute, cd.durationMin, cd.key));
+      setCardDrag({ key: cd.key, title: cd.entry.title, durationMin: cd.durationMin, x: cd.x, y: cd.y, over: true, minute, overlapText });
+    };
+    const cardLoop = () => {
+      const cd = cardDragRef.current, body = bodyRef.current;
+      if (!cd?.lifted || !body) { cardFrame = 0; return; }
+      const box = body.getBoundingClientRect();
+      const edgeScroll = cardEdgeScrollStep(cd.y, box.top, box.bottom, cd.armed);
+      cd.armed = edgeScroll.armed;
+      if (edgeScroll.step) {
+        body.scrollTop += edgeScroll.step;
+        updateCardDrag();
+      }
+      cardFrame = requestAnimationFrame(cardLoop);
+    };
+    const endCard = () => {
+      const cd = cardDragRef.current;
+      if (cd) clearTimeout(cd.timer);
+      cardDragRef.current = null;
+      cancelAnimationFrame(cardFrame); cardFrame = 0;
+      setCardDrag(null);
     };
     const loop = () => {
       const p = pressRef.current, body = bodyRef.current;
@@ -367,8 +431,28 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         window.getSelection()?.removeAllRanges();
         if (!frame) frame = requestAnimationFrame(loop);
       },
+      endCard,
+      liftCard: cd => {
+        cd.lifted = true;
+        clearTimeout(cd.timer);
+        setPlacingKey(null);
+        setPickingExtra(null);
+        try { cd.el.setPointerCapture(cd.pid); } catch { /* ignore capture failure */ }
+        try { navigator.vibrate?.(LIFT_VIBRATE_MS); } catch { /* no vibration here */ }
+        window.getSelection()?.removeAllRanges();
+        updateCardDrag();
+        if (!cardFrame) cardFrame = requestAnimationFrame(cardLoop);
+      },
     };
     const move = (e: PointerEvent) => {
+      const cd = cardDragRef.current;
+      if (cd && e.pointerId === cd.pid) {
+        cd.x = e.clientX; cd.y = e.clientY;
+        const kind = cardPressMove(cd.lifted, cd.x - cd.x0, cd.y - cd.y0);
+        if (kind === 'scroll') { endCard(); return; }
+        if (kind === 'drag') updateCardDrag();
+        return;
+      }
       const rz = resizeRef.current;
       if (rz) {
         const dy = e.clientY - rz.startY;
@@ -394,11 +478,22 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       if (p.dayMove) liftedEl(p.key)?.style.setProperty('--tt-dx', swipeFollowPx(e.clientX - p.x) + 'px');
       place();
     };
-    // Once lifted or resizing, the finger moves the block, not the page; a sideways swipe is the timetable's too.
+    // Once lifted or resizing, the finger moves the block or card, not the page; a sideways swipe is the timetable's too.
     const touchMove = (e: TouchEvent) => {
-      if ((pressRef.current?.lifted || resizeRef.current?.moved || swipeRef.current?.axis === 'x') && e.cancelable) e.preventDefault();
+      if ((pressRef.current?.lifted || resizeRef.current?.moved || swipeRef.current?.axis === 'x' || cardDragRef.current?.lifted) && e.cancelable) e.preventDefault();
     };
     const up = (e: PointerEvent) => {
+      const cd = cardDragRef.current;
+      if (cd && e.pointerId === cd.pid) {
+        if (!cd.lifted) { endCard(); return; }
+        suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;
+        const { entry, over, minute } = cd;
+        endCard();
+        const drop = resolveCardDrop({ commit: true, overTimetable: over, minute });
+        if (drop.action === 'place') live.current.placeCard(entry, drop.minute);
+        else snack({ text: drop.notice });
+        return;
+      }
       const rz = resizeRef.current;
       if (rz) {
         resizeRef.current = null;
@@ -440,6 +535,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const cancel = () => {
       resizeRef.current = null; setResizing(null);
       if (swipeRef.current) { swipeRef.current = null; settleGrid(gridRef.current, true); }
+      endCard();
       end();
     };
     window.addEventListener('pointermove', move);
@@ -537,6 +633,39 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     close();
     if (!await commit(res)) { wm.draft = text; wm.written = null; }
   }
+  function pressCard(e: ReactPointerEvent<HTMLButtonElement>, entry: TtUnplaced) {
+    if (!e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!canStartCardPress({ readOnly: store.readOnly, sheetOpen: !!sheet })) return;
+    drag.current.end();
+    drag.current.endCard();
+    const { minutes: durationMin, unknownRepeat } = cardDurationMinutes(entry);
+    const cd: CardDrag = {
+      key: entry.key, entry, pid: e.pointerId,
+      x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY,
+      lifted: false, armed: false, durationMin, unknownRepeat, over: false, minute: null,
+      el: e.currentTarget,
+      timer: setTimeout(() => { if (cardDragRef.current === cd && !cd.lifted) drag.current.liftCard(cd); }, TT_CARD_HOLD_MS),
+    };
+    cardDragRef.current = cd;
+  }
+  function tapCard(entry: TtUnplaced) {
+    if (Date.now() < suppressUntil.current || store.readOnly) return;
+    setPickingExtra(null);
+    setPlacingKey(old => togglePlacingKey(old, entry.key));
+  }
+  function placeCard(entry: TtUnplaced, minute: number) {
+    if (store.readOnly) return;
+    close();
+    setPlacingKey(null);
+    const { minutes: durationMin } = cardDurationMinutes(entry);
+    const overlaps = findOverlaps(model.timed, minute, durationMin, entry.key);
+    const res = ttSetTime(store, subjectOf(entry), day, minute, today, 'place');
+    if (!res.ok) { void commit(res); return; }
+    const notice = cardPlaceNotice({ title: entry.title, startMin: minute, durationMin, overlaps, baseText: res.text });
+    void commit({ ...res, text: notice.text, sub: notice.sub, subTone: notice.warn ? 'warn' : undefined });
+  }
+  live.current.placeCard = placeCard;
+
   function place(entry: TtUnplaced, at: number) {
     close();
     void commit(ttSetTime(store, subjectOf(entry), day, at, today, 'place'));
@@ -545,8 +674,17 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     close();
     void commit(ttSetTime(store, { kind: 'task', task }, day, at, today, 'place', { forceBlock }));
   }
-  function pickSlot(at: number) {
+  function pickSlot(at: number, e?: ReactMouseEvent<HTMLButtonElement>) {
     if (Date.now() < suppressUntil.current || store.readOnly) return;
+    if (placingEntry) {
+      const { minutes: durationMin, unknownRepeat } = cardDurationMinutes(placingEntry);
+      const rect = gridRef.current?.getBoundingClientRect();
+      const minute = e && e.clientY > 0 && rect && rect.height > 0
+        ? snapCardStartMinutes(e.clientY, rect.top, startHour, durationMin, { unknownRepeat })
+        : Math.max(startHour * 60, Math.min(latestCardStart(durationMin, unknownRepeat), at));
+      placeCard(placingEntry, minute);
+      return;
+    }
     if (pickingExtra) {
       const task = pickingExtra;
       setPickingExtra(null);
@@ -618,13 +756,15 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   }
   const isOngoing = (item: TtTimed) => item.kind === 'task' && !item.done && isOpenOngoing(item.task);
 
-  // Esc closes a sheet (keeping what was written), never mid-composition.
+  // Esc cancels an active card drag, closes a sheet (keeping what was written), or clears tap-to-place mode.
   useEffect(() => {
-    if (!sheet) return;
+    if (!sheet && !placingKey && !cardDrag) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || isImeComposing(e, composing.current)) return;
       e.preventDefault();
-      dismiss();
+      if (cardDragRef.current) { drag.current.endCard(); return; }
+      if (sheet) { dismiss(); return; }
+      if (placingKey) setPlacingKey(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -944,14 +1084,77 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         <button type="button" className={s.pickbarBtn} data-v4-tt-pickbar-cancel="" onClick={() => setPickingExtra(null)}>취소</button>
       </div>
     )}
-    {/* v5: '시간 없음 N · 이번 주 안에 N ›' with the first titles in grey (mockup .adr); it opens the candidates. */}
-    <button type="button" className={s.adr} data-v4-tt-adr="" onClick={() => openPick(null)}>
-      <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span><span className={s.adrGo} aria-hidden="true">›</span></button>
+    {/* next48: horizontal '시간 없음' card tray (0.35s long-press drag onto timetable, or tap card -> tap slot). */}
+    {model.unplaced.length > 0 ? (
+      <section className={s.tray} aria-label="시간 없는 할 일" data-v4-tt-tray="">
+        <div className={s.trayHead} data-v4-tt-tray-head="">
+          {cardDrag ? (
+            <p><b>{cardDrag.title}</b>여기로 돌아와 놓으면 취소</p>
+          ) : placingEntry ? (
+            <>
+              <p><b>{placingEntry.title}</b>넣을 자리를 누르세요</p>
+              <button type="button" className={s.trayLink} data-v4-tt-unpick="" onClick={() => setPlacingKey(null)}>취소</button>
+            </>
+          ) : (
+            <>
+              <p><b>시간 없음 {model.unplaced.length}</b>끌거나 눌러서 넣어요</p>
+              <button type="button" className={s.trayLink} data-v4-tt-adr="" onClick={() => openPick(null)}>
+                {extraWaiting > 0 ? `그 외 ${extraWaiting} ›` : '전체 ›'}
+              </button>
+            </>
+          )}
+        </div>
+        <div className={s.trayList} data-v4-tt-tray-list="">
+          {model.unplaced.map(u => {
+            const { minutes } = cardDurationMinutes(u);
+            const durLabel = cardDurationLabel(minutes);
+            const isPressed = placingEntry?.key === u.key;
+            const isLifted = cardDrag?.key === u.key;
+            return (
+              <button key={u.key} type="button"
+                className={[s.pill, isLifted && s.pillLifted].filter(Boolean).join(' ')}
+                data-v4-tt-card={u.key}
+                aria-pressed={isPressed}
+                disabled={store.readOnly}
+                style={{ '--fc': folderColor(u.folderId) } as CSSProperties}
+                aria-label={`${u.title}${u.kind === 'repeat' ? ' 반복' : ''}, ${durLabel}. 길게 눌러 시간표로 끌거나 누른 뒤 시간표 자리를 누르세요`}
+                onPointerDown={e => pressCard(e, u)}
+                onContextMenu={e => e.preventDefault()}
+                onClick={() => tapCard(u)}>
+                <svg className={s.pillGrip} viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />
+                </svg>
+                <span className={s.pillTitle}>{u.title}{u.kind === 'repeat' ? ' ↻' : ''}</span>
+                <small className={s.pillDur}>{durLabel}</small>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    ) : (
+      /* v5: '시간 없음 0 · 이번 주 안에 N ›' when no untimed day tasks wait; opens the candidates. */
+      <button type="button" className={s.adr} data-v4-tt-adr="" onClick={() => openPick(null)}>
+        <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span><span className={s.adrGo} aria-hidden="true">›</span></button>
+    )}
     <div ref={bodyRef} className={s.body} data-v4-tt-body="" data-v4-tt-space={barCut || barMetrics.space || undefined}
       style={barCut ? { marginBottom: barCut } : undefined} onPointerDown={startSwipe}>
-      <div ref={gridRef} className={s.grid} style={{ height: gridHeight(startHour) }} data-v4-tt-grid="" data-v4-tt-start={startHour}>
-        {slots.map(m => <Slot key={m} m={m} startHour={startHour} target={m === target}
-          onPick={() => pickSlot(m)} />)}
+      <div ref={gridRef} className={[s.grid, placingEntry && s.gridPlacing].filter(Boolean).join(' ')}
+        style={{ height: gridHeight(startHour) }} data-v4-tt-grid="" data-v4-tt-start={startHour}
+        data-v4-tt-placing={placingEntry ? placingEntry.key : undefined}
+        aria-label={placingEntry ? '오늘 시간표, 넣을 자리를 누르세요' : undefined}>
+        {slots.map(m => <Slot key={m} m={m} startHour={startHour} target={m === target} placing={!!placingEntry}
+          onPick={e => pickSlot(m, e)} />)}
+        {cardDrag?.over && cardDrag.minute !== null && (
+          <div className={[s.dropSlot, cardDrag.overlapText && s.dropSlotWarn].filter(Boolean).join(' ')}
+            data-v4-tt-drop-slot="" data-v4-tt-overlap={cardDrag.overlapText ?? undefined}
+            style={{
+              top: minuteY(cardDrag.minute, startHour) + 1,
+              height: Math.max(14, Math.round(minuteY(Math.min(DAY_MINUTES, cardDrag.minute + cardDrag.durationMin), startHour) - minuteY(cardDrag.minute, startHour) - 2)),
+            }}
+            aria-hidden="true">
+            {cardDrag.overlapText && <span className={s.dropSlotLabel}>{cardDrag.overlapText}</span>}
+          </div>
+        )}
         {Array.from({ length: 24 - startHour }, (_, i) => startHour + i).map(h =>
           <div key={'h' + h} className={s.hour} style={{ top: minuteY(h * 60, startHour) }} aria-hidden="true">{String(h).padStart(2, '0')}</div>)}
         {day === today && nowMin >= startHour * 60 && <div className={s.now} data-v4-tt-now="" style={{ top: minuteY(nowMin, startHour) }} />}
@@ -1011,7 +1214,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             aria-label={`${item.title}${subLabel ? ' · ' + subLabel : ''}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
             onPointerDown={e => pressBlock(e, item)}
             onContextMenu={e => e.preventDefault()}
-            onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
+            onClick={e => {
+              if (Date.now() < suppressUntil.current) return;
+              if (placingEntry) { pickSlot(item.startMin, e as unknown as ReactMouseEvent<HTMLButtonElement>); return; }
+              setSheet({ kind: 'block', key: item.key });
+            }}
             onKeyDown={e => {
               // Enter / Space on the block itself opens its sheet (끝내기 is its first row); IME keys are not the block's.
               if (!blockKeyOpens({ key: e.key, target: e.target, currentTarget: e.currentTarget, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) return;
@@ -1053,6 +1260,27 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       data-v4-tt-edge={edge < 0 ? 'prev' : 'next'} style={{ top: bodyTop, bottom: barCut }}>
       <span>{edge < 0 ? '‹' : '›'}<br />{ttDayShort(addDays(day, edge))}</span></div>}
     {lift && lift.origin !== day && <div className={s.dayTo} role="status" data-v4-tt-dayto={day} style={{ top: bodyTop + 8 }}>{ttDayShort(day)}로</div>}
+    {cardDrag && (
+      <div className={[s.dragFloat, !cardDrag.over ? s.dragFloatOff : cardDrag.overlapText ? s.dragFloatWarn : ''].filter(Boolean).join(' ')}
+        role="status" aria-live="polite" data-v4-tt-drag-float=""
+        data-v4-tt-drag-state={!cardDrag.over ? 'cancel' : cardDrag.overlapText ? 'overlap' : 'place'}
+        style={{
+          left: Math.min((typeof window !== 'undefined' ? window.innerWidth : 400) - 200, Math.max(8, cardDrag.x - 60)),
+          top: Math.max(8, cardDrag.y - 92),
+        }}>
+        {cardDrag.over && cardDrag.minute !== null ? (
+          <>
+            <b>{cardTimeRange(cardDrag.minute, cardDrag.durationMin)}</b>
+            <small>{cardDrag.overlapText ?? cardDrag.title}</small>
+          </>
+        ) : (
+          <>
+            <b>{cardDrag.title}</b>
+            <small>여기서 놓으면 취소</small>
+          </>
+        )}
+      </div>
+    )}
     {shown && <>
       <div className={s.scrim} data-v4-tt-scrim="" onClick={dismiss} />
       {/* Parts rules v1.3 (2-1): the shared shell — ✕ at the top right and a swipe down (Esc is handled above). It rides on
@@ -1070,7 +1298,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   </div>;
 }
 
-function Slot({ m, startHour, target, onPick }: { m: number; startHour: number; target: boolean; onPick: () => void }) {
-  return <button type="button" tabIndex={-1} className={[s.slot, m % 60 ? s.half : '', target ? s.target : ''].filter(Boolean).join(' ')}
+function Slot({ m, startHour, target, placing = false, onPick }: { m: number; startHour: number; target: boolean; placing?: boolean; onPick: (e: ReactMouseEvent<HTMLButtonElement>) => void }) {
+  return <button type="button" tabIndex={placing ? 0 : -1} className={[s.slot, m % 60 ? s.half : '', target ? s.target : ''].filter(Boolean).join(' ')}
     style={{ top: minuteY(m, startHour) }} data-v4-tt-slot={hm(m)} aria-label={`${hm(m)} 빈칸`} onClick={onPick} />;
 }

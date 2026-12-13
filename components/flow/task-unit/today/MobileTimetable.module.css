@@ -1,8 +1,8 @@
 /* 모바일 시간표 (mockup style-mockup/mobile-timetable-v1.html v8), on the today-v4 tokens. 30 minutes = 40px. */
-.root { --tt-now: var(--v4-now, #c0261a); --tt-fld-ink: var(--v4-ink2, #5b5c66); position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
+.root { --tt-now: var(--v4-now, #c0261a); --tt-fld-ink: var(--v4-ink2, #5b5c66); --tt-warn: #9a5a00; --tt-warn-bg: #fdf0ccd9; --tt-warn-ink: #6e4100; position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
 @media (prefers-color-scheme: dark) {
   /* r2: desaturated red token for now line; folder text keeps >= 4.5:1 contrast on dark #1b1b21 blocks. */
-  .root { --tt-now: var(--v4-now, #e06c65); --tt-fld-ink: #b4b4be; }
+  .root { --tt-now: var(--v4-now, #e06c65); --tt-fld-ink: #b4b4be; --tt-warn: #f2c47a; --tt-warn-bg: rgb(154 90 0 / 35%); --tt-warn-ink: #ffd27a; }
 }
 .nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
 /* Accessibility (Batch 6): >= 44x44 touch target on phone timetable controls. */
@@ -202,3 +202,30 @@
 .wgo { flex: none; min-width: 44px; min-height: 44px; padding: 0 14px; border: 0; border-radius: 8px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit; font-weight: 700; }
 /* B 1단계 '이 할 일의 다른 시간' (mockup B ①). */
 .othersLab { margin: 6px 0 2px; font-size: .75rem; font-weight: 600; color: var(--v4-ink3); }
+
+/* next48: '시간 없음' horizontal card tray above the timetable (long-press 0.35s drag or tap-to-place). */
+.tray { flex: none; border-bottom: 1px solid var(--v4-line); padding: 0 0 8px; }
+.trayHead { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 16px 4px; font-size: .875rem; color: var(--v4-ink2); }
+.trayHead p { flex: 1; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trayHead b { color: var(--v4-ink); font-weight: 600; margin-right: 6px; }
+.trayLink { flex: none; min-height: 44px; margin: -8px -4px -8px 0; padding: 0 8px; border: 0; background: none; font: inherit; font-size: .875rem; font-weight: 600; color: var(--v4-flow); }
+.trayList { display: flex; gap: 8px; overflow-x: auto; padding: 2px 16px 4px; scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-x; }
+.trayList::-webkit-scrollbar { display: none; }
+.pill { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 12px 6px 8px; border-radius: 12px; background: var(--v4-bg); border: 1px solid var(--v4-line); box-shadow: 0 1px 2px var(--v4-shadow); font: inherit; font-size: .9375rem; font-weight: 500; color: var(--v4-ink); touch-action: pan-x; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: grab; }
+.pill:disabled { opacity: .45; cursor: default; }
+.pill[aria-pressed="true"] { border-color: var(--v4-flow); box-shadow: inset 0 0 0 1.5px var(--v4-flow); color: var(--v4-flow); }
+.pillLifted { opacity: .35; }
+.pillGrip { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--v4-ink3); stroke-width: 3; stroke-linecap: round; }
+.pillTitle { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pillDur { font-size: .8125rem; color: var(--v4-ink2); font-weight: 400; font-variant-numeric: tabular-nums; }
+.gridPlacing { cursor: copy; }
+.gridPlacing .slot { background: repeating-linear-gradient(color-mix(in srgb, var(--v4-flow) 6%, transparent) 0 20px, transparent 20px 40px); }
+.gridPlacing .block { pointer-events: none; }
+.dropSlot { position: absolute; left: 3px; right: 3px; z-index: 5; border: 2px dashed var(--v4-flow); background: color-mix(in srgb, var(--v4-flow) 14%, transparent); border-radius: 8px; pointer-events: none; overflow: hidden; padding: 2px 8px; }
+.dropSlotWarn { border-color: var(--tt-warn); background: var(--tt-warn-bg); }
+.dropSlotLabel { display: block; font-size: .75rem; font-weight: 700; color: var(--tt-warn-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dragFloat { position: fixed; z-index: 25; pointer-events: none; background: var(--v4-toast, #1a1a1f); color: var(--v4-on-toast, #ffffff); border-radius: 12px; padding: 8px 12px; box-shadow: 0 8px 20px rgb(20 20 23 / 28%); font-size: .9375rem; line-height: 1.35; max-width: 240px; font-variant-numeric: tabular-nums; }
+.dragFloat b { display: block; font-size: 1rem; font-weight: 700; }
+.dragFloat small { display: block; font-size: .8125rem; color: var(--v4-toast-sub, #d7dce5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dragFloatWarn small { color: #ffd27a; font-weight: 600; }
+.dragFloatOff { background: var(--v4-ink2, #5b5c66); }

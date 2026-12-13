@@ -461,7 +461,7 @@ export function D4Snackbar({ store, view, today, showDoneList, initialShown = nu
         }}>{action.label}</button></>}
         {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}
         {offer && alone && <><span aria-hidden="true"> · </span><button type="button" data-v4-follow-move="" onClick={() => moveTogether(offer)}>같이 옮기기</button></>}</div>
-      {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
+      {s.sub && <div className={d4.snackSub + (s.subTone === 'warn' ? ' ' + d4.snackSubWarn : '')} data-v4-snack-warn={s.subTone === 'warn' ? 'true' : undefined}>{s.sub}</div>}
       {s.earlierMoveError && <div className={d4.snackSub}>{s.earlierMoveError}</div>}
       {fpAlone && s.extraFootprints?.map(efp => (
         <div key={efp.folderId} className={d4.snackSub + ' ' + rw.fpToastSub} data-reward-footprint-line="" data-milestone={efp.milestone ? '' : undefined}>

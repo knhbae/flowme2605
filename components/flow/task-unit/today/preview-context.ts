@@ -19,6 +19,8 @@ export const SNACK_EVENT = 'flowme:v4-snack';
 export type RecordSubmission = { note: boolean; firstOpId: string; cmdId?: string };
 export type Snack = {
   text: string; sub?: string;
+  /** Optional tone for the second line (`sub`): `'warn'` highlights overlap hints in amber. */
+  subTone?: 'warn';
   /** Only replace the undo for this move, even if the reply came after another notice. */
   rejectedMoveId?: string;
   /** 보기: the day the change put something on. */

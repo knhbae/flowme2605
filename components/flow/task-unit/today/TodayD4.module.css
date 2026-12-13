@@ -11,6 +11,7 @@
 .snackMain button { min-height: 44px; padding: 0 4px; background: none; font: inherit; font-weight: 700; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
 .snackUndo { flex: none; min-height: 44px; padding: 0 8px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-sub, #d7dce5); }
 .snackSub { margin-top: 2px; font-size: 13px; color: var(--v4-toast-sub, #d7dce5); overflow-wrap: anywhere; }
+.snackSubWarn { color: #ffd27a; font-weight: 600; }
 .snackSubLink { min-height: 44px; padding: 0 4px; background: none; font: inherit; font-weight: 700; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
 .snackErr .snackMain button, .snackErr .snackSubLink { color: var(--v4-toast-err-act, #ff9da4); }
 .snackErr .snackSub, .snackErr .snackUndo { color: var(--v4-toast-err-ink, #ffd6d9); }
