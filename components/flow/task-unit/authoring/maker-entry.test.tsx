@@ -14,9 +14,9 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { newBatchId, newCmdId, newDeviceId } from '../../../../lib/flow/task-unit/model/ids';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
-import { linksOpen, listingOpen, memoryFlow } from '../../../../lib/flow/task-unit/server/flow-handler';
+import { createFlowHandler, linksOpen, listingOpen } from '../../../../lib/flow/task-unit/server/flow-handler';
 import { publishBlock, publishModel, PUBLISH_CLOSED_LINE } from './publish-model';
-import { rereadPastePreview, updateMilestoneDate } from '../import/preview-model';
+import { rereadPastePreview, toggleLineRemoved, updateMilestoneDate } from '../import/preview-model';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = (m) => { m.exports = {}; };
@@ -31,7 +31,7 @@ const { FoldersView } = req('../folders/FoldersView') as typeof import('../folde
 const { FlowPreviewScreen, PublishConfirm } = req('./FlowPublishScreens') as typeof import('./FlowPublishScreens');
 const { PlanScreen } = req('./PlanScreen') as typeof import('./PlanScreen');
 const { PasteImportSheet } = req('../import/PasteImportSheet') as typeof import('../import/PasteImportSheet');
-const { newFolderOps, newPasteFolderModel } = req('../flows/FlowSendNewFolder') as typeof import('../flows/FlowSendNewFolder');
+const { newFolderOps, newPasteFolderModel, selectedPasteDraft } = req('../flows/FlowSendNewFolder') as typeof import('../flows/FlowSendNewFolder');
 
 const TODAY = '2026-12-13';
 
@@ -65,7 +65,7 @@ function stubStore(): TuStore {
 function stubFlows(over: Partial<import('../flows/FlowContext').FlowAccess> = {}): import('../flows/FlowContext').FlowAccess {
   return {
     base: '/f',
-    state: { epoch: 1, flows: [], imports: [] },
+    state: { epoch: 1, cursor: 0, flows: [], imports: [], folderNames: [], dayCounts: {} },
     imports: [],
     setFoldersVisible: () => {},
     openLibrary: () => {},
@@ -122,7 +122,7 @@ test('FoldersView (폴더 tab): shows one 계획 만들기 button above the fold
       React.createElement(FirstCutContext.Provider, { value: { ...closedCut, creator } },
         React.createElement(FlowContext.Provider, { value: flows },
           React.createElement(PreviewContext.Provider, { value: preview },
-            React.createElement(TaskActionsProvider, { store },
+            React.createElement(TaskActionsProvider, { store, children:
               React.createElement(FoldersView, {
                 store,
                 folders: [],
@@ -134,7 +134,7 @@ test('FoldersView (폴더 tab): shows one 계획 만들기 button above the fold
                 render: () => null,
                 wide: false,
                 search: () => {},
-              }))))),
+              }) })))),
     );
 
   // Non-maker sees nothing new (neither preview=false nor preview=true).
@@ -286,6 +286,14 @@ test('PasteImportSheet wiring: detects plan shape, asks milestone date once, res
   assert.equal(withDate.milestones[0].date, '2027-06-15');
   assert.deepEqual(withDate.lines.map((l) => l.date), ['2027-05-18', '2027-06-14', '2027-06-15']);
 
+  const plan = selectedPasteDraft(parsed.draft, withDate);
+  assert.deepEqual(plan, parsed.draft);
+  assert.ok(!JSON.stringify(plan).includes('2027-06-15'));
+  assert.equal(publishModel(plan, TODAY).anchorName, '시험일');
+  const removed = selectedPasteDraft(plan, toggleLineRemoved(withDate, plan.steps[0].id));
+  assert.deepEqual(removed.steps, plan.steps.slice(1));
+  assert.doesNotMatch(JSON.stringify(removed), /historyexam|목표 급수/);
+
   // Submitting builds valid putV14Ops
   const put = newFolderOps(stubStore(), parsed.draft, withDate, TODAY);
   assert.equal(put.milestones, 1);
@@ -293,7 +301,7 @@ test('PasteImportSheet wiring: detects plan shape, asks milestone date once, res
   assert.ok(put.ops.length > 0);
 });
 
-test('server link.create works when FLOWME_ALPHA_TU_PUBLIC_LISTING is OFF, while listingOpen stays false', () => {
+test('server link.create works when FLOWME_ALPHA_TU_PUBLIC_LISTING is OFF, while listingOpen stays false', async () => {
   const env = {
     FLOWME_ALPHA_TU: 'enabled',
     FLOWME_ALPHA_TU_PUBLIC: 'enabled',
@@ -321,6 +329,7 @@ test('server link.create works when FLOWME_ALPHA_TU_PUBLIC_LISTING is OFF, while
   const applied = repo.handle(owner, {
     kind: 'apply',
     batch: {
+      schema: 'flowme-tu-batch/1',
       batchId: newBatchId(),
       deviceId: newDeviceId(),
       epoch: 1,
@@ -330,15 +339,30 @@ test('server link.create works when FLOWME_ALPHA_TU_PUBLIC_LISTING is OFF, while
   });
   assert.equal(applied.ok, true);
 
-  const created = memoryFlow(repo, owner, {
+  const handler = createFlowHandler({ ...env, FLOWME_ALPHA_TU_BACKEND: 'memory', FLOWME_ALPHA_STAGE: 'development',
+    FLOWME_TU_DATES_WRITE: 'on', FLOWME_TU_MIN_READ: '3' }, async () => { throw Error('local only'); }, repo);
+  const post = (body: unknown) => handler(new Request('http://localhost:3104/api/alpha/flows', {
+    method: 'POST', headers: { authorization: 'Bearer tu-local-fixture.' + owner, 'content-type': 'application/json', 'x-flowme-tu-read': '4' },
+    body: JSON.stringify(body),
+  }));
+  const create = {
     kind: 'link.create',
     requestId: 'req-link-1',
     epoch: 1,
     sourceId: put.folderId,
-    draft: parsed.draft,
-    firstCut: true,
-  }, Date.now(), true, false, true);
-  assert.ok(created.flowId, 'link.create succeeded');
-  const flow = created.flows.find((f) => f.id === created.flowId);
-  assert.ok(flow && flow.link && flow.published, 'created an unlisted link Flow');
+    draft: selectedPasteDraft(parsed.draft, model),
+  };
+  repo.firstCut.enabled = true;
+  assert.equal((await post({ ...create, firstCut: true })).status, 404);
+  assert.equal((await post(create)).status, 404, 'a pasted maker draft still needs an invitation without the client marker');
+  assert.equal(repo.flowSnapshot(owner).heads.length, 0);
+  repo.firstCut.makers.add(owner);
+  const response = await post({ ...create, firstCut: true });
+  assert.equal(response.status, 200);
+  const { value } = await response.json();
+  const saved = repo.flowSnapshot(owner).versions.find(v => v.flow_id === value.flowId);
+  assert.equal(saved?.ext?.visibility, 'unlisted');
+  assert.deepEqual(saved?.steps, parsed.draft.steps);
+  assert.equal((await post({ kind: 'flow.publish', confirmed: true, epoch: 1, requestId: 'req-pub-1',
+    flowId: value.flowId, base: value.flows[0].seq })).status, 404);
 });

@@ -11,7 +11,7 @@ import { useState } from 'react';
 import '../import/import-v14.css';
 import { FlowImportSheet } from '../import/FlowImportSheet';
 import { PasteImportSheet } from '../import/PasteImportSheet';
-import { fromFlowPublic, fromPastedText, rereadFlowPreview, rereadPastePreview, type ImportPreviewModel } from '../import/preview-model';
+import { activeLinesOf, fromFlowPublic, fromPastedText, rereadFlowPreview, rereadPastePreview, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
 import { ANCHOR_SERIES_WRITE } from '../../../../lib/flow/task-unit/model/anchor-series';
@@ -52,6 +52,15 @@ export function newPasteFolderModel(text: string, draft: FlowDraftV14, folders: 
   const folder = { id: null, name: uniqueFolderName(draft.title, folders), color: 'slate' as const, isNew: true };
   return fromPastedText(text, { today, folder, folderOptions: [folder] });
 }
+/** Only the steps the maker kept. Never send the dated placement or the folder's other data. */
+export function selectedPasteDraft(draft: FlowDraftV14, model: ImportPreviewModel): FlowDraftV14 {
+  const ids = new Set(activeLinesOf(model).map(line => line.id));
+  const steps = draft.steps.filter(st => ids.has(st.id));
+  if (steps.length !== ids.size) throw { reason: 'invalid' };
+  if (steps.length === draft.steps.length) return draft;
+  const used = new Set(steps.map(st => st.sectionKey));
+  return { ...draft, steps, ...(draft.sections ? { sections: draft.sections.filter(section => used.has(section.key)) } : {}) };
+}
 /** What the sheet's [N개 넣기] saves: the operations for the model as shown (its choice is read again from the Flow). */
 export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
   const read = rereadFlowPreview(previewFlowOf(draft), model, today, { followDates: false });
@@ -70,7 +79,7 @@ export function FlowSendNewFolder({ draft, pastedText, store, today, close, onCr
   /** Back to the send sheet. */
   close: () => void;
   /** After the folder is in: the send sheet closes and opens it. */
-  onCreated: (result: PutV14Result & { folderName: string }) => void;
+  onCreated: (result: PutV14Result & { folderName: string }, selectedPlan?: FlowDraftV14) => void;
   /** After its 되돌리기 took the new folder away (끝이 있는 폴더 [다시 하기]: back to the folder it came from). */
   afterUndo?: () => void;
   /** Where a refusal is said (the app's snack; the Flow screen, over which it would not show, passes its own toast). */
@@ -86,10 +95,11 @@ export function FlowSendNewFolder({ draft, pastedText, store, today, close, onCr
     if (store.readOnly) { say(PUT_ERROR_TEXT['read-only']); return; }
     setBusy(true);
     try {
+      const selectedPlan = usePasteSheet ? selectedPasteDraft(draft, final) : undefined;
       const { ops, ...result } = newFolderOps(store, draft, final, today);
       await store.commitOps(ops);
       const folderName = final.folder.name.trim();
-      onCreated({ ...result, folderName });
+      onCreated({ ...result, folderName }, selectedPlan);
       snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId },
         ...(afterUndo ? { afterUndo } : {}) });
     } catch (e) {
@@ -101,6 +111,7 @@ export function FlowSendNewFolder({ draft, pastedText, store, today, close, onCr
   if (usePasteSheet) {
     return (
       <PasteImportSheet
+        planDraft={draft}
         model={model}
         onChange={next => setModel(rereadPastePreview(pastedText!, next, today))}
         onSubmit={final => void submit(final)}

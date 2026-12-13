@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { createRequire } from 'node:module';
 import { readPlanText } from '../../../../lib/flow/task-unit/flow/read/plan';
 import { buildPreview } from '../../../../lib/flow/task-unit/flow/read/preview';
 import { pastedV14Read } from '../../../../lib/flow/task-unit/flow/paste-v14';
@@ -15,10 +14,8 @@ import { validDraftV14 } from '../../../../lib/flow/task-unit/server/flow-wire';
 import { putV14Ops } from '../../../../lib/flow/task-unit/flow/put-v14';
 import { buildTakeChoiceV14, fromPastedText, rereadPastePreview, updateMilestoneDate } from '../import/preview-model';
 
-const req = createRequire(__filename);
-req.extensions['.css'] = (m) => { m.exports = {}; };
-
-const SEED_DIR = 'D:\\flowme-claude-scratch\\planning\\20261117-talk\\seed-topics\\flows';
+// Frozen parser fixtures. The app does not load these examples.
+const SEED_DIR = path.join(__dirname, 'fixtures', 'seed-flows');
 const TODAY = '2026-12-13';
 const MILESTONE_DATE = '2027-06-15';
 

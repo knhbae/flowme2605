@@ -53,6 +53,7 @@ export type MyFlowActions = {
   onCopyLink: () => void;
   onEdit: () => void;
   editDisabled: boolean;
+  editLabel?: string;
   /** Public pages closed for this account (draft-only, or FLOWME_ALPHA_TU_PUBLIC_LISTING off): [공개하기] is disabled and this
    *  line stays under it (Codex next8 r1 FIX 7: no click-then-toast). */
   closedLine?: string | null;
@@ -66,7 +67,7 @@ export function FlowPreviewScreen({ model, actions, onBack }: { model: PublishMo
     <header className={s.top + ' ' + s.hubTop}>
       <button type="button" className={s.hubBack} onClick={onBack}>‹ Flow</button>
       <h1 className={s.hubTitle}>미리보기</h1>
-      <span className={s.pubStatus} data-flow-status={actions.published ? 'published' : 'private'}>{actions.published ? '공개 중' : '비공개'}</span>
+      <span className={s.pubStatus} data-flow-status={actions.published ? 'published' : 'private'}>{actions.published ? actions.linkOnly ? '링크 공유 중' : '공개 중' : '비공개'}</span>
     </header>
     <main className={s.main + ' ' + s.hubMain} data-flow-preview="">
       <div className={s.wrap}>
@@ -75,7 +76,7 @@ export function FlowPreviewScreen({ model, actions, onBack }: { model: PublishMo
       </div>
     </main>
     <div className={s.bottom}><div className={s.bottomIn + ' ' + s.two}>
-      <button type="button" className={s.secBtn} disabled={actions.editDisabled} onClick={actions.onEdit} data-flow-preview-edit="">고치기</button>
+      <button type="button" className={s.secBtn} disabled={actions.editDisabled} onClick={actions.onEdit} data-flow-preview-edit="">{actions.editLabel ?? '고치기'}</button>
       {actions.published
         ? <button type="button" className={s.primary} onClick={actions.onCopyLink} data-flow-preview-link="">링크 복사</button>
         : actions.linkOnly
@@ -142,10 +143,11 @@ export type PublishConfirmProps = {
   onRenameAnchor: (name: string) => Promise<string | null>;
   /** Listing is off while link publishing (link.create) is open: confirm sends a link only, never listing/search. */
   linkOnly?: boolean;
+  pastedPlan?: boolean;
 };
 
 /** 공개 전 확인: phone = full screen (preview on top, facts below); wide = a box in the middle (preview left, facts right). */
-export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEditWords, onRenameAnchor, linkOnly = false }: PublishConfirmProps) {
+export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEditWords, onRenameAnchor, linkOnly = false, pastedPlan = false }: PublishConfirmProps) {
   const box = useRef<HTMLElement>(null);
   // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside (full screen on a phone: no lift).
   useSheet(box, true, true);
@@ -169,10 +171,10 @@ export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEdit
             {model.anchorName && <><dt>기준일 이름</dt><AnchorField key={model.anchorName} name={model.anchorName} editable={model.anchorEditable} onRename={onRenameAnchor} /></>}
             <dt>단계·할 일</dt><dd>{model.stepCount}단계 · 할 일 {model.taskCount}개</dd>
             <dt>반복</dt><dd>{model.repeatCount ? model.repeatCount + '개' : '없음'}</dd>
-            <dt>출처</dt><dd>{model.links.length ? <>고른 링크 {model.links.length}개
-              <ul className={s.kvLinks}>{model.links.map((l) => <li key={l.url}>{l.label}</li>)}</ul></> : '없음'}</dd>
+            {pastedPlan ? <><dt>함께 보내는 내용</dt><dd>계획에 적은 메모, 하위 할 일, 주의 사항, 출처</dd></> : <><dt>출처</dt><dd>{model.links.length ? <>고른 링크 {model.links.length}개
+              <ul className={s.kvLinks}>{model.links.map((l) => <li key={l.url}>{l.label}</li>)}</ul></> : '없음'}</dd></>}
             <dt>보는 사람</dt><dd>{linkOnly ? '링크를 아는 사람만 (검색 비노출)' : '링크가 있는 누구나'}</dd>
-            <dt>안 보이는 것</dt><dd>내 메모, 기록, 끝낸 날</dd>
+            <dt>안 보이는 것</dt><dd>{pastedPlan ? '내가 고른 기준 날, 기록, 끝낸 날' : '내 메모, 기록, 끝낸 날'}</dd>
           </dl>
           <p className={s.pubNote}>{linkOnly ? '링크를 아는 사람만 볼 수 있어요. 검색에는 안 나와요.' : '공개하면 지금 모습으로 굳어요. 고친 뒤 다시 내면 새 판이 돼요.'}</p>
           {blocked && <p className={s.pubNote} role="status" data-flow-publish-blocked="">{blocked}</p>}

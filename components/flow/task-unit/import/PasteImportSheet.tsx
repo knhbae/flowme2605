@@ -8,6 +8,7 @@
  * - Flow 모양 감지 + 한도(이정표 4+, 묶음 9+, 500줄 넘음) 처리
  * - 몸통만 밀리고 주 버튼은 아래에 고정
  */
+import type { FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { useState } from 'react';
 import {
   activeLinesOf,
@@ -37,6 +38,8 @@ import { ExtraLinesSheet } from './ExtraLinesSheet';
 import { DropMilestoneSheet, LimitWarningBanner, SplitTwoSheet } from './LimitResolveSheet';
 
 export type PasteImportSheetProps = {
+  /** A plan that goes into a new folder. Only its parsed steps can be placed or shared. */
+  planDraft?: FlowDraftV14;
   model: ImportPreviewModel;
   onChange: (next: ImportPreviewModel) => void;
   onSubmit: (finalModel: ImportPreviewModel) => void;
@@ -106,6 +109,7 @@ function PasteRow({
 
 export function PasteImportSheet({
   model,
+  planDraft,
   onChange,
   onSubmit,
   close,
@@ -125,7 +129,8 @@ export function PasteImportSheet({
   const checkedCount = activeLines.filter((l) => l.checked).length;
   const activeMemo = model.memoLines.filter((m) => !m.promoted);
   const activeSkipped = model.skippedLines.filter((s) => !s.restored);
-  const hasExtra = checkedCount > 0 || activeMemo.length > 0 || activeSkipped.length > 0;
+  const hasExtra = !planDraft && (checkedCount > 0 || activeMemo.length > 0 || activeSkipped.length > 0);
+  const steps = new Map(planDraft?.steps.map(st => [st.id, st]));
   const hasChecks = activeLines.some((l) => l.checks.length > 0);
   const dotColor = importFolderColor(model.folder.color);
 
@@ -191,13 +196,13 @@ export function PasteImportSheet({
           <span>
             <b>할 일 {model.limit.activeLineCount}개</b> · {folderSummary}
           </span>
-          <button
+          {!planDraft && <button
             type="button"
             className="tuImp14-cntAct"
             onClick={() => setFolderPickerOpen((v) => !v)}
           >
             폴더 바꾸기
-          </button>
+          </button>}
         </div>
       )}
       {!submitState.enabled && submitState.reason && (
@@ -236,7 +241,8 @@ export function PasteImportSheet({
         onPickSplitTwo={() => setSubSheet('split-two')}
       />
 
-      {!isFlowShape && (
+      {planDraft && !isFlowShape && <p className="tuImp14-note">{folderSummary} 넣어요.</p>}
+      {!isFlowShape && !planDraft && (
         <div className="tuImp14-cnt">
           <span>
             <b>할 일 {model.limit.activeLineCount}개</b> · 넣을 폴더
@@ -275,7 +281,7 @@ export function PasteImportSheet({
         </div>
       )}
 
-      {isFlowShape ? (
+      {isFlowShape && (
         <>
           {model.milestones.length > 0 && (
             <>
@@ -415,16 +421,22 @@ export function PasteImportSheet({
             </>
           )}
         </>
-      ) : (
+      )}
+      {planDraft && activeSkipped.length > 0 && <p className="tuImp14-note">안 넣은 줄 {activeSkipped.length}개 · 돌아가서 원문을 확인해 주세요.</p>}
+      {(!isFlowShape || planDraft) && (
         <div className="tuImp14-lns" data-imp14-paste-list="">
-          {activeLines.map((line) => (
-            <PasteRow
-              key={line.id}
-              line={line}
-              today={model.today}
-              onRemove={() => onChange(toggleLineRemoved(model, line.id))}
-            />
-          ))}
+          {activeLines.map((line) => {
+            const step = steps.get(line.id);
+            return <div key={line.id}>
+              <PasteRow line={line} today={model.today}
+                onRemove={() => onChange(toggleLineRemoved(model, line.id))} />
+              {step && (step.description || step.subchecks.length > 0) && <details className="tuImp14-note">
+                <summary>메모와 하위 할 일 보기</summary>
+                <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{step.description}</div>
+                {step.subchecks.map(check => <div key={check.id}>· {check.title}</div>)}
+              </details>}
+            </div>;
+          })}
           {activeLines.length === 0 && (
             <p className="tuImp14-note">남아 있는 할 일이 없어요.</p>
           )}

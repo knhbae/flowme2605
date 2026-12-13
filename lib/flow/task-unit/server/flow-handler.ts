@@ -101,8 +101,8 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       if(body.kind==='link.update'||body.kind==='flow.publish'||body.kind==='link.create'&&!body.ask){
         if(!linksOpen(env))return notFound();
         cut=linkUpdateOpen||(await firstCut(env,fetcher,auth,null,local)).creator;
-        // Preserve next32 fixed links. Even without the marker, refuse first-cut line IDs and creator channels.
-        if(!cut&&(body.kind!=='link.create'||body.firstCut||body.draft.steps.some(s=>/^step-[1-9]\d{6,}$/.test(s.id))
+        // Preserve next32 fixed links. Maker-only IDs include the plan reader's p1…pN and first-cut folder IDs, even without the marker.
+        if(!cut&&(body.kind!=='link.create'||body.firstCut||body.draft.steps.some(s=>/^(?:step-[1-9]\d{6,}|p[1-9]\d*)$/.test(s.id))
           ||body.draft.source.kind==='mine'&&body.draft.source.url))return notFound();
       }
       if(body.kind==='import.create'&&body.firstCut){

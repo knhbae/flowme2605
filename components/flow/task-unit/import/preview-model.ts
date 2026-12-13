@@ -902,7 +902,7 @@ const checkOf = (code: CheckCode, reason?: string): PreviewCheck => ({ code, rea
 const MOVED_NOTE = (from: string) => `시작일(${Number(from.slice(5, 7))}/${Number(from.slice(8, 10))})이 지나서 오늘로 넣어요`;
 
 /** Flow 단계 하나의 이어짐 꼬리표 ('이사 전날', '이사 2주 전', '이사가 있는 주'). */
-function flowLinkTag(label: string, when: FlowStepV14['when']): string | null {
+export function flowLinkTag(label: string, when: FlowStepV14['when']): string | null {
   if (when.unit === 'fixed' || when.unit === 'none') return null;
   if (when.unit === 'day') return formatGapLabel(label, { months: 0, days: when.offset });
   if (when.unit === 'monthday') return formatGapLabel(label, { months: when.offset, days: 0 });

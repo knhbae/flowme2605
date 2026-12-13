@@ -4,8 +4,9 @@ import { parsePlan, planKindOf, setKind } from '../../../../lib/flow/task-unit/a
 import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { phaseRows, publicPlan, publicTimeline, summaryLine } from '../../../../lib/flow/task-unit/flow/public-plan';
 import { cleanSource } from '../../../../lib/flow/task-unit/flow/source';
-import type { FlowDraft } from '../../../../lib/flow/task-unit/flow/types';
+import { isV14Draft, type FlowDraft, type FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { suggestedAnchorName } from '../flow-public/anchor-name';
+import { flowLinkTag } from '../import/preview-model';
 import { relative } from '../flow-public/choices';
 
 export type PreviewRow = { key: string; when: string; title: string; count: number };
@@ -38,7 +39,7 @@ function safeUrl(url: string): string | null {
 }
 
 /** The links that go public: the source the author picked (공식 자료 · 허락받은 자료) and each step's own link, once each. */
-export function publishLinks(draft: Pick<FlowDraft, 'source' | 'steps'>): PublishLink[] {
+export function publishLinks(draft: Pick<FlowDraftV14, 'source' | 'steps'>): PublishLink[] {
   const out: PublishLink[] = [];
   const seen = new Set<string>();
   const add = (url: string | null, label: string) => {
@@ -52,10 +53,24 @@ export function publishLinks(draft: Pick<FlowDraft, 'source' | 'steps'>): Publis
   return out;
 }
 
-export function publishModel(draft: FlowDraft, today: string): PublishModel {
+/** The link is the plan, without the maker's chosen dates or private folder rows. */
+export function publishModel(draft: FlowDraftV14, today: string): PublishModel {
   const repeatCount = draft.steps.filter((st) => !!st.repeat).length;
   const author = draft.authorLabel.trim();
   const links = publishLinks(draft);
+  if (isV14Draft(draft)) {
+    const anchors = draft.anchors ?? [];
+    const rows = draft.steps.map(st => {
+      const label = anchors.find(a => a.key === st.anchorKey)?.label ?? anchors[0]?.label ?? '기준일';
+      const when = st.when.unit === 'fixed' ? st.when.date : flowLinkTag(label, st.when) ?? '날짜 없음';
+      return { key: st.id, when, title: st.title, count: 1 + st.subchecks.length };
+    });
+    return {
+      title: draft.title, summary: draft.summary, author, links, rows, repeatCount,
+      meta: '할 일 ' + rows.length + '개', stepCount: rows.length, taskCount: rows.length,
+      anchorName: anchors.filter(a => !a.base).map(a => a.label).join(' · '), anchorEditable: false,
+    };
+  }
   const text = typeof draft.planText === 'string' && draft.planText.trim() ? draft.planText : null;
   if (text) {
     try {
@@ -78,10 +93,10 @@ export function publishModel(draft: FlowDraft, today: string): PublishModel {
       };
     } catch { /* a text the engine cannot read is shown from its steps */ }
   }
-  const anchorName = draft.steps.some((st) => st.when.unit !== 'none') ? suggestedAnchorName(draft) : '';
+  const anchorName = draft.steps.some((st) => st.when.unit !== 'none') ? suggestedAnchorName(draft as FlowDraft) : '';
   const rows = draft.steps.map((st) => ({
     key: st.id,
-    when: anchorName ? relative(st.when).replace(/기준일/g, anchorName) : '',
+    when: st.when.unit === 'fixed' ? st.when.date : anchorName ? relative(st.when).replace(/기준일/g, anchorName) : '',
     title: st.title,
     count: 1 + st.subchecks.length,
   }));
