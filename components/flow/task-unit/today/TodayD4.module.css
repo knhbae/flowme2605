@@ -15,6 +15,11 @@
 .snackErr .snackMain button, .snackErr .snackSubLink { color: var(--v4-toast-err-act, #ff9da4); }
 .snackErr .snackSub, .snackErr .snackUndo { color: var(--v4-toast-err-ink, #ffd6d9); }
 .snackBar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--v4-toast-acc); transform-origin: left; animation: d4bar 5s linear forwards; }
+/* The selection toolbar can wrap. Keep notices below the phone's selection count, clear of either toolbar. */
+:global(body:has([data-tu-select-v2])) .snack { top: calc(64px + env(safe-area-inset-top)); bottom: auto; }
+@media (min-width: 700px) {
+  :global(body:has([data-tu-select-v2])) .snack { top: max(12px, env(safe-area-inset-top)); }
+}
 /* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
    pressed and covers nothing in the sheet (Codex 12/1 FIX 2). */
 :global(body:has([data-v4-tt-wrow])) .snack { z-index: 32; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
