@@ -66,40 +66,46 @@ test('G2 waits for a decision, cancel and close never send, double taps send onc
   const pending: ReturnType<typeof sendLinkUpdate>[] = [];
   const update: NonNullable<FlowLinks['update']> = async () => { ++sends; return success; };
   // Capture the actual handlers on the server-rendered Sheet and buttons without a browser or React internals.
-  function open() {
-    const actions = new Map<string, () => void>();
+  const tap = { detail: 1, clientX: 90, clientY: 802, timeStamp: 100 };
+  function open(openedBy?: typeof tap) {
+    const actions = new Map<string, (event: typeof tap) => void>();
     function visit(node: React.ReactNode) {
       React.Children.forEach(node, child => {
         if (!React.isValidElement<Record<string, unknown>>(child)) return;
         const p = child.props;
         if (typeof p.onClose === 'function') actions.set('close', p.onClose as () => void);
-        for (const key of ['confirm', 'cancel']) if ('data-flow-link-' + key in p) actions.set(key, p.onClick as () => void);
+        for (const key of ['confirm', 'cancel']) if ('data-flow-link-' + key in p) actions.set(key, p.onClick as (event: typeof tap) => void);
         visit(p.children as React.ReactNode);
       });
     }
     function Capture() {
-      const view = LinkUpdateConfirm({ changed: 1, send: () => pending.push(sendLinkUpdate(published, edit, update, () => {})),
+      const view = LinkUpdateConfirm({ changed: 1, openedBy, send: () => pending.push(sendLinkUpdate(published, edit, update, () => {})),
         close: () => { ++closes; } });
       visit(view);
       return view;
     }
     assert.match(renderToStaticMarkup(React.createElement(Capture)), /고친 곳 1개를 같은 주소에 반영할까요\?/);
-    return (action: string) => actions.get(action)!();
+    return (action: string, event = tap) => actions.get(action)!(event);
   }
   for (const action of ['cancel', 'close']) {
     const click = open();
     click(action);
     click('confirm');
   }
-  const click = open();
+  const click = open(tap);
+  click('confirm', { ...tap, timeStamp: 240, clientX: 94 });
   assert.equal(sends, 0);
   assert.equal(closes, 2);
-  click('confirm');
-  click('confirm');
+  click('confirm', { ...tap, timeStamp: 650 });
+  click('confirm', { ...tap, timeStamp: 710 });
   assert.equal(sends, 1);
   assert.equal(closes, 3);
   assert.equal(pending.length, 1);
   assert.equal((await pending[0])?.ok, true);
+  open(tap)('confirm', { ...tap, detail: 0, timeStamp: 150 });
+  open(tap)('confirm', { ...tap, clientY: 700, timeStamp: 180 });
+  assert.equal(sends, 3);
+  await Promise.all(pending);
 });
 
 test('G2 rechecks text-only changes and toasts only for the expected new version', async () => {

@@ -701,6 +701,7 @@ function LinkDoneSheet({ link, unit, task, note, copyText, close }: {
                 type="button"
                 className={`${s.btn} ${s.btnTx} ${s.btnW} ${s.btnDanger}`}
                 data-flow-send-link-off=""
+                disabled={link.busy}
                 onClick={() => setAsking(true)}
               >
                 링크 끄기
