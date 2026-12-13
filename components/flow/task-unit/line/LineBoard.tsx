@@ -24,6 +24,13 @@ export function nextCell(index: number, key: string, count: number, columns: num
   if (!step) return null;
   return Math.max(0, Math.min(count - 1, index + step));
 }
+export function shouldHoldBoardFocus(target: Element, pointerType?: string): boolean {
+  if (target.closest('input, textarea, select, label')) return false;
+  // Sheet buttons rely on native clicks. WebKit drops the click if touch pointerdown is
+  // cancelled on a folder result. The following mousedown still keeps the input focused.
+  if (pointerType === 'touch' && target.closest('[data-folder-row], [data-folder-recent]')) return false;
+  return !!target.closest('button');
+}
 export function LineBoard({ items, label, done, sheet, reveal = true, inline = false, doneHint, onEscape, chips }: {
   items: readonly BoardItem[]; label: string; done: () => void;
   /** A larger picker (날짜·마감 정하기, 다른 폴더) shown above the board. */
@@ -103,11 +110,10 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
     if (next === null) { if (event.key === 'Enter' || event.key === ' ') byKeys.current = true; return; }
     event.preventDefault(); byKeys.current = true; cells[next].focus();
   };
-  const keepFocus = (event: SyntheticEvent) => {
+  const keepFocus = (event: SyntheticEvent & { pointerType?: string }) => {
     byKeys.current = false;
     const target = event.target instanceof Element ? event.target : null;
-    if (!target || target.closest('input, textarea, select, label')) return;
-    if (target.closest('button')) event.preventDefault();
+    if (target && shouldHoldBoardFocus(target, event.pointerType)) event.preventDefault();
   };
   return <div ref={bar} className={styles.board + (inline ? ' ' + styles.inline : '')} role="group" aria-label={label} data-tu-line-board=""
     data-rows={rows} data-board-inline={inline ? '' : undefined} onPointerDown={keepFocus} onMouseDown={keepFocus} onKeyDown={keyDown}>

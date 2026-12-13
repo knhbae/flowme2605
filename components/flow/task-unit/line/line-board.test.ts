@@ -8,12 +8,26 @@ import { BOARD_LABEL, boardKeys } from '../../../../lib/flow/task-unit/compute/l
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
-const { LineBoard, nextCell } = req('./LineBoard') as typeof import('./LineBoard');
+const { LineBoard, nextCell, shouldHoldBoardFocus } = req('./LineBoard') as typeof import('./LineBoard');
 const noop = () => {};
 const board = (keys: string[]) => renderToStaticMarkup(React.createElement(LineBoard, {
   label: '이 줄에서 할 수 있는 것', done: noop,
   items: keys.map(key => ({ key, label: BOARD_LABEL[key as keyof typeof BOARD_LABEL] ?? key, value: key === 'date' ? '오늘' : undefined, onClick: noop })) }));
 const cells = (html: string) => [...html.matchAll(/data-board-key="([^"]+)"/g)].map(m => m[1]);
+
+test('폴더 찾기에서 터치한 결과와 최근 폴더는 클릭까지 이어지고 mousedown은 입력 포커스를 지킨다', () => {
+  const inside = (...matches: string[]) => ({
+    closest: (selector: string) => selector.split(',').some(s => matches.includes(s.trim())) ? {} : null,
+  } as unknown as Element);
+  for (const attr of ['[data-folder-row]', '[data-folder-recent]']) {
+    const label = inside('button', attr);
+    assert.equal(shouldHoldBoardFocus(label, 'touch'), false);
+    assert.equal(shouldHoldBoardFocus(label, 'mouse'), true);
+    assert.equal(shouldHoldBoardFocus(label), true);
+  }
+  assert.equal(shouldHoldBoardFocus(inside('button', '[data-folder-chip]'), 'touch'), true);
+  assert.equal(shouldHoldBoardFocus(inside('input'), 'touch'), false);
+});
 
 test('줄 쓰기 v2.1 board: 완료 is always last; one row of buttons (it scrolls sideways, 총괄 11/25)', () => {
   const after = board(boardKeys({ kind: 'task', above: true, folder: null }));
