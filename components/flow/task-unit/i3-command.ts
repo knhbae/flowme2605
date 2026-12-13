@@ -13,7 +13,8 @@ type Request = {
   validate?: () => boolean;
   onPhase?: (phase: 'sending' | 'waiting') => void;
   onSettled?: (success: boolean) => void;
-  notice?: (message: Notice) => void;
+  /** Return true when the open sheet has handled this notice exclusively. */
+  notice?: (message: Notice) => boolean;
 };
 type Feedback = Pick<Request, 'rows' | 'notice' | 'onPhase'> & { text?: string };
 const undoMs = 5000;
@@ -21,7 +22,7 @@ const failed = '저장하지 못했어요. 다시 시도해 주세요.';
 const stale = '바뀐 일이 있어요. 확인하고 다시 골라 주세요.';
 
 function announce(request: Feedback, message: Notice) {
-  request.notice?.(message);
+  if (request.notice?.(message)) return;
   snack({text: message.text, duration: message.undo ? undoMs : message.error ? 8000 : 5000,
     ...(message.undo ? { action: { label: '되돌리기', run: message.undo } } : {})});
 }

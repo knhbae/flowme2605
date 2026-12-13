@@ -17,7 +17,7 @@ const { SaveSheet } = req('./SaveSheet') as typeof import('./SaveSheet');
 const { ConflictPick } = req('./ConflictPick') as typeof import('./ConflictPick');
 const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
 const { ALARM_PRIVACY, ALARM_MORNING_SUB, ALARM_QUIET_SUB } = req('../settings/AlarmSettings') as typeof import('../settings/AlarmSettings');
-const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+const { PreviewContext, SNACK_EVENT, undoLast } = req('./preview-context') as typeof import('./preview-context');
 
 const here = path.dirname(__filename);
 const src = (file: string) => readFileSync(path.join(here, file), 'utf8').replace(/\r\n/g, '\n');
@@ -74,19 +74,17 @@ test('1회차 2절 1·2: notices wait for the server; the bar and the notice ste
   assert.ok(src('TuToday.tsx').includes('window.addEventListener(OPEN_SAVE_STATUS_EVENT,open)'));
 });
 
-test('감사 15: Ctrl/⌘+Z with nothing to undo says so instead of 되돌렸어요', () => {
-  const today = src('TuToday.tsx');
-  const at = today.indexOf('const last=store.peekUndo?.();');
-  assert.ok(at > 0);
-  const end = today.indexOf("window.addEventListener('keydown',key)", at);
-  assert.ok(end > at);
-  const block = today.slice(at, end);
-  assert.ok(block.includes("if(store.peekUndo && !last){if(preview)snack({text:'되돌릴 변경이 없어요'});return;}"), block);
-  const empty = block.indexOf('되돌릴 변경이 없어요');
-  const guarded = block.indexOf('if(last?.guardedDate && last.firstOpId)');
-  const ordinary = block.indexOf('store.undo()');
-  assert.ok(empty < guarded && guarded < ordinary, block);
-  assert.match(block.slice(guarded, ordinary), /m\.undoDates\(store,firstOpId,\{rows\}\)[\s\S]*?return;/);
+test('감사 15: Ctrl/⌘+Z with nothing to undo says so instead of 되돌렸어요', async t => {
+  assert.ok(src('TuToday.tsx').includes('void undoLast(store,preview)'));
+  const events = new EventTarget(), messages: string[] = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {configurable:true, value:events});
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window'); });
+  events.addEventListener(SNACK_EVENT, e => messages.push((e as CustomEvent).detail.text));
+  const undo = t.mock.fn(async () => {});
+  await undoLast(fakeStore({peekUndo: () => null, undo}), true);
+  assert.equal(undo.mock.callCount(), 0);
+  assert.deepEqual(messages, ['되돌릴 변경이 없어요']);
 });
 
 test('L1 P2: 앞으로 모두에 적용 names what it carries forward on both paths', () => {

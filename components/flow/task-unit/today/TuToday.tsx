@@ -46,7 +46,7 @@ import { DWELL_BAND_TEXT, TT_SWITCH_EVENT } from '../../../../lib/flow/task-unit
 import { revealLine } from './reveal';
 import { useFirstCut } from '../FirstCut';
 import { reviewSourceLine, REVIEW_SOURCE_MISSING } from '../../../../lib/flow/task-unit/flow/link-update';
-import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, SNACK_EVENT, v4Part, type RepeatDetailTarget, type Snack } from './preview-context';
+import { loadV4Parts, OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, SNACK_EVENT, undoLast, v4Part, type RepeatDetailTarget, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import { SheetHead, SheetSection } from './SheetShell';
@@ -645,18 +645,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       if(event.defaultPrevented || event.isComposing || event.key.toLowerCase()!=='z' || !(event.ctrlKey||event.metaKey) || event.altKey || event.shiftKey)return;
       if(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"], [role="dialog"]'))return;
       event.preventDefault();if(store.readOnly)return;
-      // 12/1 감사 15: with nothing to undo the shortcut says so (the 보기 menu says '변경 없음' the same way).
-      const last=store.peekUndo?.();
-      if(store.peekUndo && !last){if(preview)snack({text:'되돌릴 변경이 없어요'});return;}
-      if(last?.guardedDate && last.firstOpId){
-        const firstOpId=last.firstOpId;
-        const rows=last.ids.flatMap(id=>store.getTask(id)??[]);
-        void import('../i3-command').then(m=>m.undoDates(store,firstOpId,{rows}),
-          ()=>snack({text:'되돌리지 못했어요'}));
-        return;
-      }
-      void store.undo().then(()=>{if(preview)snack({text:'되돌렸어요',pending:'되돌리는 중이에요',...(last?{track:last.ids}:{})});},
-        ()=>{if(preview)snack({text:'되돌리지 못했어요'});});
+      void undoLast(store,preview);
     };
     window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   },[store,wide]);

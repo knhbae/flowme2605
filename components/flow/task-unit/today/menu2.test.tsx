@@ -280,6 +280,8 @@ test('폴더 목록: 되돌리기 is the first row of its ⋯ (보기·되돌리
   assert.ok(today.includes('aria-label="폴더 목록 메뉴" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>⋯</button>'));
   assert.ok(today.includes('undoTitle={preview?undoTitle:undefined}'));
   const view = src('components/flow/task-unit/folders/FoldersView.tsx');
-  assert.ok(view.includes('undoLabel={props.undoTitle?.() ?? null} onUndo={()=>{setViewSheet(false);void store.undo();}}'));
+  assert.ok(view.includes('undoLabel={props.undoTitle?.() ?? null} onUndo={()=>{setViewSheet(false);void undoLast(store);}}'));
+  assert.ok(view.includes('onUndo={() => void undoLast(store)}'));
+  assert.ok(src('components/flow/task-unit/today/D4Parts.tsx').includes('close(); void undoLast(store);'));
   assert.ok(view.includes('initialTab={flowHubOpen}'), 'the one Flow button opens on 내 Flow when there is one');
 });

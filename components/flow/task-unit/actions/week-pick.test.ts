@@ -31,6 +31,39 @@ const tasks=[task('항공권'),task('숙소',{due_date:'2026-12-18',own_values:{
   task('하는 중',{ext:{ongoing:{mode:'active',started_on:'2026-12-01',active_since:'2026-12-01'}}}),
   task('기다림',{own_values:{base:{id:'기준 날',gap}}})];
 
+for (const weekly of [false, true]) test((weekly ? '주' : '일반') + ' 고르기에서 두 행의 터치 시작을 취소하지 않고 클릭으로 선택한다', t => {
+  const {TaskActionsProvider} = req('./TaskActions') as typeof import('./TaskActions');
+  const {PreviewContext} = req('../today/preview-context') as typeof import('../today/preview-context');
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'Element');
+  class Target {
+    constructor(readonly dataset: {tuLine:string}) {}
+    closest(selector:string) { return ['[data-tu-line]', '[data-tu-select-line]'].includes(selector) ? this : null; }
+  }
+  Object.defineProperty(globalThis, 'Element', {configurable:true, value:Target});
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'Element', previous); else Reflect.deleteProperty(globalThis, 'Element'); });
+  const data = store(tasks), rows = weekPickRows(tasks, 'f');
+  let count = 0;
+  function Capture() {
+    const {value,children} = TaskActionsProvider({store:data,children:null}).props;
+    if (!value.selecting) {
+      if (weekly) value.beginWeekSelect({folderId:'f',rows:()=>rows});
+      else value.beginSelect();
+    } else {
+      count = value.selected.size;
+      if (count === 2) return null;
+      const target = new Target({tuLine:rows[count].id});
+      const event = {target, pointerType:'touch', preventDefault:t.mock.fn(), stopPropagation:t.mock.fn()};
+      children.props.onPointerDownCapture(event);
+      assert.equal(event.preventDefault.mock.callCount(), 0);
+      children.props.onClickCapture(event);
+      assert.equal(event.stopPropagation.mock.callCount(), 1);
+    }
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(PreviewContext.Provider,{value:true},React.createElement(Capture)));
+  assert.equal(count, 2);
+});
+
 test('주간 모두는 이 폴더의 날짜 없는 할 일과 마감만 있는 일을 고른다', () => {
   const chosen=weekPickRows(tasks,'f');
   assert.deepEqual(chosen.map(r=>r.id),['항공권','숙소']);

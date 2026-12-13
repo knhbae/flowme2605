@@ -22,7 +22,7 @@ import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { folderPagePlan } from '../../../../lib/flow/task-unit/compute/tabs-v4';
 import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
-import { usePreview, snack, v4Part } from '../today/preview-context';
+import { usePreview, snack, undoLast, v4Part } from '../today/preview-context';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
 import { I3_WEEK_PICK, V14_FOLDER_ARCHIVE, V14_UI } from '../v14-flag';
@@ -320,7 +320,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           hasBundles={hasV14Bundles}
           viewMode={v14ViewMode}
           undoLabel={undoTitle?.() ?? null}
-          onUndo={() => void store.undo()}
+          onUndo={() => void undoLast(store)}
           onSelect={taskActions?.beginSelect}
           weekPickCount={I3_WEEK_PICK ? weekPickRows(store.getTasks(),folder.id).length : undefined}
           onWeekSelect={I3_WEEK_PICK && taskActions && !archived ? () => {
@@ -516,7 +516,7 @@ export function FoldersView(props:Props) {
       </>}
     </section>
     {preview && viewSheet && <FolderViewSheet readOnly={store.readOnly} sort={sort} completed={completed}
-      undoLabel={props.undoTitle?.() ?? null} onUndo={()=>{setViewSheet(false);void store.undo();}}
+      undoLabel={props.undoTitle?.() ?? null} onUndo={()=>{setViewSheet(false);void undoLast(store);}}
       hasCompleted={list.some(row=>row.summary.finished || row.summary.ended)}
       onOrganize={()=>{setViewSheet(false);open(null);setOrganizing(true);}}
       onSort={label=>{setSort(label);setViewSheet(false);}}

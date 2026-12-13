@@ -20,7 +20,7 @@ req.extensions['.css'] = (m) => { m.exports = cssNames; };
 const { YesterdayAsk, LateDueRows, MissedRepeatsBanner, BusyTodayOverdue } = req('./TodayV14Parts') as typeof import('./TodayV14Parts');
 const { OverduePanel } = req('../daily/OverduePanel') as typeof import('../daily/OverduePanel');
 const { useOverdue } = req('../daily/overdue-core') as typeof import('../daily/overdue-core');
-const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+const { PreviewContext, SNACK_EVENT } = req('./preview-context') as typeof import('./preview-context');
 const { missedRepeatLineText, planMissedRepeats, undatedNotice } = req('../v14-view') as typeof import('../v14-view');
 
 function task(id: string, title: string, over: Partial<TuTask> = {}): TuTask {
@@ -103,6 +103,33 @@ test('I3 오늘 상단은 폴더마다 가까운 기준 날 하나를 읽고 두
   buttons.find(b => b.props['data-i3-base-hint'] === '면접')!.props.onClick();
   assert.equal(opened, '면접');
   assert.equal(todayBaseHints(list, [base('past', '필기', '면접', today)], '2026-12-15', new Set()).length, 0);
+});
+
+for (const close of [false,true]) test('I3 부분 복원 실패를 ' + (close ? '정리 창을 닫으면 화면에' : '열린 정리 창에만') + ' 한 번 알린다', async t => {
+  const events = new EventTarget(), snacks: string[] = [];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {configurable:true, value:events});
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window'); });
+  events.addEventListener(SNACK_EVENT, e => snacks.push((e as CustomEvent).detail.text));
+  const rows = ['a','b','c','d'].map((id, i) => task(id, id, i < 2
+    ? {do_unit:'week', do_date:'2026-12-07'} : {do_date:'2026-12-13'}));
+  const store = fakeStore(rows);
+  store.commitOps = async (_ops, _input, opts) => opts?.i3?.queued('move');
+  store.undo = async (_target, queued) => queued?.('undo');
+  store.canUndoCommand = () => true;
+  store.getHeld = () => [];
+  store.getStatus = () => ({state:'saved',count:0});
+  store.getDateReceipt = id => ({changed:rows.map(r=>r.id),conflicts:[],rejected:id==='undo'?['c']:[]});
+  const ui = mountBusySheet(store, '2026-12-14');
+  t.after(() => ui.unmount());
+  ui.click('data-v14-busy-bulk-today');
+  await new Promise(resolve => setImmediate(resolve));
+  ui.click('data-v14-busy-toast-undo');
+  if (close) ui.click('data-v14-busy-close');
+  await new Promise(resolve => setImmediate(resolve));
+  const sheet = ui.textOf(ui.find('data-v14-busy-toast'));
+  assert.equal(sheet.includes('일부만 되돌렸어요'), !close);
+  assert.equal(snacks.filter(text=>text.includes('일부만 되돌렸어요')).length, close ? 1 : 0);
 });
 
 test('I3 정리 창의 묶음·개별·혼합 이동은 같은 ID에 저장하고 한 번에 되돌린다', async () => {

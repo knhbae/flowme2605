@@ -1,4 +1,5 @@
 import { createContext, createElement, lazy, Suspense, useContext, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 /** True only inside the test-account "today-v4" preview. */
 export const PreviewContext = createContext(false);
 export const usePreview = () => useContext(PreviewContext);
@@ -54,6 +55,28 @@ export type Snack = {
 export const OPEN_SAVE_STATUS_EVENT = 'flowme:v4-open-save-status';
 export function openSaveStatus() { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_SAVE_STATUS_EVENT)); }
 export function snack(s: Snack) { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<Snack>(SNACK_EVENT, { detail: s })); }
+
+/** Menus and Ctrl+Z must watch the same guarded undo through its last receipt. */
+export async function undoLast(store: TuStore, reportOrdinary = false) {
+  const last = store.peekUndo?.();
+  if (store.peekUndo && !last) {
+    if (reportOrdinary) snack({text: '되돌릴 변경이 없어요'});
+    return;
+  }
+  if (last?.guardedDate && last.firstOpId) {
+    const rows = last.ids.flatMap(id => store.getTask(id) ?? []);
+    const {firstOpId} = last;
+    return import('../i3-command').then(m => m.undoDates(store, firstOpId, {rows}),
+      () => snack({text: '되돌리지 못했어요'}));
+  }
+  try {
+    await store.undo();
+    if (reportOrdinary) snack({text: '되돌렸어요', pending: '되돌리는 중이에요', ...(last ? {track: last.ids} : {})});
+  } catch {
+    if (reportOrdinary) snack({text: '되돌리지 못했어요'});
+  }
+}
+
 /** D: 끝낸 일 보기 (보기·되돌리기 menu). Off: done lines leave the list after a moment; on: they stay in place. */
 export const ShowDoneContext = createContext(false);
 export const useShowDone = () => useContext(ShowDoneContext);

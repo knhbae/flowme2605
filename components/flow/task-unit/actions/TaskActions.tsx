@@ -626,7 +626,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       onPointerDownCapture={e=>{
         if(!(e.target instanceof Element) || !e.target.closest('[data-tu-line]'))return;
         // WebKit needs the native tap to synthesize the click captured above.
-        if(week && e.pointerType==='touch' && e.target.closest('[data-tu-select-line]'))return;
+        if(selecting && e.pointerType==='touch' && e.target.closest('[data-tu-select-line]'))return;
         if(selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e))e.preventDefault();
       }}>
       {children}

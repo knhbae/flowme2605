@@ -10,6 +10,7 @@ import { createTuStore } from '../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../lib/flow/task-unit/store/idb';
 import { overdueMoveOps } from '../../../lib/flow/task-unit/compute/overdue';
 import { submitI3, undoDates } from './i3-command';
+import { SNACK_EVENT, undoLast } from './today/preview-context';
 
 const today = '2026-12-13', monday = '2026-12-14', owner = 'i3-synthetic';
 const when = {do_unit: 'week' as const, do_date: monday, do_time: null};
@@ -52,7 +53,7 @@ async function devices(t: TestContext) {
   const noticesOf = () => notices.at(-1)!;
   const req = () => ({
     rows: ids.map(id => a.getTask(id)!), ops: transferTasks(a, ids, {when}, 'move', today),
-    text: '두 건 저장', notice: (m: typeof notices[number]) => notices.push(m),
+    text: '두 건 저장', notice: (m: typeof notices[number]) => { notices.push(m); return false; },
   });
   return {a,b,ids,folder,req,notices,noticesOf,sent,hook,db};
 }
@@ -274,6 +275,30 @@ for (const late of [false, true]) test('I3 Monday undo: full timetable ' + (late
   assert.equal(sent.length,late?4:2);
   assert(b.getTimeBlocks?.().find(x=>x.id===slot.id)?.deleted_at);
   if (!late) assert.deepEqual([task,week].map(id=>b.getTask(id)?.do_date),[monday,monday]);
+});
+
+for (const shortcut of [false, true]) test('I3 ' + (shortcut ? 'Ctrl+Z' : 'menu') + ' reports a late block refusal only after the final receipt', async t => {
+  const {a,b,slot,save,hook,task,week} = await mondayBlock(t);
+  await save(); await a.flush(); await b.flush();
+  const messages: string[] = [], events = new EventTarget();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {configurable:true, value:events});
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else Reflect.deleteProperty(globalThis, 'window'); });
+  events.addEventListener(SNACK_EVENT, e => messages.push((e as CustomEvent).detail.text));
+  hook.apply = async r => {
+    if (r.batch.commands[0].ops[0].kind !== 'block.put') return;
+    delete hook.apply;
+    assert.deepEqual(messages, []);
+    await b.commitOps([480,540,600,660].map(start => ({...slot,id:newTimeBlockId(),opId:newOpId(),start})));
+    await b.flush();
+  };
+  await undoLast(a, shortcut);
+  assert.deepEqual(messages, []);
+  await a.flush(); await b.flush();
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0], '되돌리지 못했어요 · “숙소”, “항공권”, “시간표” 일부만 되돌렸어요.');
+  assert.deepEqual([task,week].map(id=>b.getTask(id)?.do_date), [today,'2026-12-07']);
+  assert(b.getTimeBlocks?.().find(x=>x.id===slot.id)?.deleted_at);
 });
 
 for (const late of [false, true]) test('I3 Monday undo: peer changes another row ' + (late ? 'after' : 'before') + ' final read', async t => {

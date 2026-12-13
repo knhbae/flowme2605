@@ -10,7 +10,7 @@ import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/t
 import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { monthDay, movedText, movingText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { snack } from './preview-context';
+import { snack, undoLast } from './preview-context';
 import { SheetHead, useSheetClose } from './SheetShell';
 import d4 from './TodayD4.module.css';
 
@@ -73,7 +73,7 @@ export function TopMenu({ store, close, pc, titleOf, rows }: {
 }) {
   const last = titleOf(), can = !store.readOnly && last !== null;
   // Review 11/23: the menu is 보기; 되돌리기 is its first row (still findable after the 5 s notice is gone).
-  const undoRow = <button type="button" className={d4.item} disabled={!can} data-v4-undo-last="" onClick={() => { close(); void store.undo(); }}>
+  const undoRow = <button type="button" className={d4.item} disabled={!can} data-v4-undo-last="" onClick={() => { close(); void undoLast(store); }}>
     <span>최근 변경 되돌리기{last ? ' · ' + last : ''}</span>{can ? pc && <span className={d4.meta}>Ctrl+Z</span> : <span className={d4.meta}>변경 없음</span>}</button>;
   return <D4Sheet title="보기·되돌리기" close={close}>{undoRow}
     {rows?.map(row => row.pressed === undefined

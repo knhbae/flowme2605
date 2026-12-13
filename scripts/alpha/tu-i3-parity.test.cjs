@@ -29,7 +29,7 @@ async function scenario(root,kind,t){
   const {createTuStore}=lib('store/create-store');
   const {memoryDatabase}=lib('store/idb');
   const {TuMemoryBackend}=lib('server/memory-backend');
-  const {PreviewContext,SNACK_EVENT,snack}=ui('today/preview-context');
+  const {PreviewContext,SNACK_EVENT,snack,undoLast}=ui('today/preview-context');
   const notices=[],ops=[],results=[],history=[],network=[];
   const server=new TuMemoryBackend([owner],()=>now);
   let counter=0,clock=now,local;
@@ -76,7 +76,7 @@ async function scenario(root,kind,t){
   const block=(targetId,start,day=sunday)=>({kind:'block.put',opId:newOpId(),id:newTimeBlockId(),at:now,target:'task',targetId,day,start,minutes:60});
   const ctrlZ=()=>{
     const key=bind(file('TuToday.tsx'),'const key=(event:KeyboardEvent)=>{',"\n    window.addEventListener('keydown',key)",'key',
-      {store:a,preview:true,wide:false,snack});
+      {store:a,preview:true,wide:false,snack,undoLast});
     key({key:'z',ctrlKey:true,preventDefault(){}});
   };
   let sheet;

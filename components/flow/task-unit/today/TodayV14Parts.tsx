@@ -1427,9 +1427,10 @@ export function BusyTodayOverdue({
       onPhase: phase => updatePendingPhase(ids, phase),
       onSettled: () => clearPending(ids),
       notice: message => {
-        if (inSheet && mountedRef.current && sheetOpenRef.current) {
-          pushToast({ text: message.text, error: message.error, undoConfirmed: message.undo, duration: BUSY_TODAY_BULK_TOAST_MS });
-        }
+        if (!inSheet || !mountedRef.current || !sheetOpenRef.current) return false;
+        pushToast({ text: message.text, error: message.error, undoConfirmed: message.undo, duration: BUSY_TODAY_BULK_TOAST_MS });
+        // Keep the five-second undo available if the sheet closes after a move.
+        return !!message.error && !message.undo;
       },
     });
   }
