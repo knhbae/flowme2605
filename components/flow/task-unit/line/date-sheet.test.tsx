@@ -39,7 +39,12 @@ test('기준 날 달력에는 하루와 날짜 빼기만 있고 기간 칩은 �
 });
 
 test('기준 날 언제 창과 연결된 할 일 선택 창의 조작 항목', () => {
-  const base = {id:'base',title:'필기',do_unit:'day',do_date:DAY,folder_id:'exam',status:'open',own_values:{milestone:true}} as TuTask;
+  const base: TuTask = {
+    id:'base', title:'필기', folder_id:'exam', parent_id:null, sort_key:'A', status:'open', percent:0, memo:null,
+    do_unit:'day', do_date:DAY, do_time:null, due_date:null, done_on:null, deleted_at:null, delete_batch:null,
+    ext:{}, own_values:{milestone:true}, repeat_from:null, origin:null, seq:1, groups:{}, first_date:null, wait_since:null,
+    moved_by_hand:false, notify_off:false, postpone_count:0, created_at:DAY, updated_at:DAY,
+  };
   const follower = {...base,id:'card',title:'수험표',own_values:{base:{id:'base',gap:{months:0,days:-2}}}};
   const rows = [base, follower];
   const store = {getTasks:()=>rows,subscribe:()=>()=>{}} as unknown as TuStore;

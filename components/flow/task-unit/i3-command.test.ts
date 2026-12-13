@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { transferTasks } from '../../../lib/flow/task-unit/actions/commands';
@@ -14,7 +14,7 @@ const today = '2026-12-13', monday = '2026-12-14', owner = 'i3-synthetic';
 const when = {do_unit: 'week' as const, do_date: monday, do_time: null};
 const foreign = {do_unit: 'day' as const, do_date: '2026-12-19', do_time: null};
 const now = Date.parse(today + 'T04:00Z');
-async function devices(t: test.TestContext) {
+async function devices(t: TestContext) {
   const db = new TuMemoryBackend([owner], () => now);
   const opened = db.handle(owner, {kind:'open'});
   assert(opened.ok);
