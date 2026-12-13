@@ -1,13 +1,13 @@
 // 핵심 줄 A (12/9 사용자 승인, 시안 ux-eval/core-row v3.3): what a row's [언제] 알약 at the right end says.
 // One rule for every list: the pill holds only the time, or the date when the list does not already say it. Repeat and
 // alarm are separate icons beside it (not in it). A row with no date shows a faint '달력 +' that opens 언제; a row whose
-// date the list already says (오늘 화면의 날짜만 있는 줄) leaves the place empty (12/9 총괄 rule, Codex FIX 5).
+// date the list already says leaves the place empty. LineWhenEnd offers '언제' there for editable tasks on today's list.
 // 마감 (12/9 총괄 rule, Codex FIX 4; 2차 FIX 2): the pill shows the time; the due, however far, goes left of it as red
 // '~12/11'. With nothing else to show, the due is the pill itself (red).
 // Pure, and small: the line on the first load (line/TuLine) reads it.
 import { addDays, daysBetween, isTuDate, startOfWeek } from './dates';
 
-export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty' | 'event';
+export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty' | 'event' | 'prompt';
 export type RowWhenView = { label: string; tone: RowWhenTone; aria: string; due?: { label: string; aria: string } };
 /** event: the row is an 일정 (model/event-read), with the last day of a 여러 날 일정 (null for one day). */
 type Row = { do_unit: string; do_date: string | null; do_time: string | null; due_date?: string | null; status: string; event?: { end: string | null } | null };

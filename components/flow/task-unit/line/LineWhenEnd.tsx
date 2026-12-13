@@ -4,19 +4,22 @@
 // The pill holds the time, or the date where the list does not say it (a 하위 할 일's own day or time pieces too); a near
 // 마감 red '~M/D' left of it; '달력 +' only on a row with no date. Its first tap opens the 언제 창 (TaskActions, by askWhen).
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { rowAlarmIcon, rowWhen, type RowWhenList } from '../../../../lib/flow/task-unit/compute/row-when';
+import { rowAlarmIcon, rowWhen, type RowWhenList, type RowWhenView } from '../../../../lib/flow/task-unit/compute/row-when';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { RowWhen } from './RowWhen';
-import { eventEnd, isEvent } from '../../../../lib/flow/task-unit/model/event-read';
+import { checkless, eventEnd, isEvent } from '../../../../lib/flow/task-unit/model/event-read';
+import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 
 type At = Pick<TuTask, 'do_unit' | 'do_date' | 'parent_id'> & { do_time?: string | null; due_date?: string | null };
 
 /** Asks the TaskActions around `from` for the 언제 창; false: none took it. */
-export function askWhen(from: Element, id: string, part?: 'due'): boolean {
+export function askWhen(from: Element, id: string, part?: WhenTarget['part']): boolean {
   return !from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id, part } }));
 }
+
+export type WhenTarget = { id: string; part?: 'due' | 'today' };
 
 export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, openDay }: {
   store: TuStore; id: string; row: TuTask | undefined; at: At; list: RowWhenList | null;
@@ -36,9 +39,15 @@ export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, op
   const shown = at.parent_id ? own ?? (at.do_unit !== 'none' && at.do_time ? at.do_time.slice(0, 5) : null) : time;
   // 일정 줄 2a: an 일정's pill is purple (its span when it runs over days), never a 마감 or a '달력 +'.
   const event = row && isEvent(row) ? { end: eventEnd(row) } : null;
-  const view = rowWhen({ ...when, due_date: at.due_date ?? null, status: row?.status ?? 'open', event }, list, shown, today);
+  const usual = rowWhen({ ...when, due_date: at.due_date ?? null, status: row?.status ?? 'open', event }, list, shown, today);
+  const offer = row?.status === 'open' && !store.readOnly && !past && !at.parent_id && !shown && !at.do_time
+    && list?.unit === 'day' && list.date === today && at.do_unit === 'day' && at.do_date === today
+    && !checkless(row) && !isOpenOngoing(row);
+  const view: RowWhenView | null = offer
+    ? { label: '언제', tone: 'prompt', aria: row.title + ' 언제 정하기', due: usual?.tone === 'due' ? usual : undefined }
+    : usual;
   const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
   const alarm = row ? rowAlarmIcon({ open: row.status === 'open', timed: at.do_unit === 'day' && !!at.do_time, muted: row.notify_off, accountOn: timedOn }) : null;
   return <RowWhen view={view} icons={alarm ? [alarm] : []} disabled={store.readOnly}
-    onOpen={past ? undefined : (part, from) => { if (!row || !askWhen(from, id, part)) openDay(); }} />;
+    onOpen={past ? undefined : (part, from) => { if (!row || !askWhen(from, id, part ?? (offer ? 'today' : undefined))) openDay(); }} />;
 }

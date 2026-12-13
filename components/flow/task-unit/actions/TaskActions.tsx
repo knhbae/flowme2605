@@ -11,6 +11,7 @@ import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { whenLabel } from '../line/DateSheet';
+import type { WhenTarget } from '../line/LineWhenEnd';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
@@ -163,7 +164,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
-  const [detail,setDetail]=useState<string|null>(null),[whenFor,setWhenFor]=useState<{id:string;part?:'due'}|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const [detail,setDetail]=useState<string|null>(null),[whenFor,setWhenFor]=useState<WhenTarget|null>(null),[continuing,setContinuing]=useState<string|null>(null);
   const [subAsk,setSubAsk]=useState<{id:string;n:number}|null>(null),menuFrom=useRef<MenuFrom|null>(null);
   // An ask belongs to the 자세히 it opened: another task's 자세히 (or none) drops it.
   useEffect(()=>{setSubAsk(old=>old && old.id!==detail?null:old);},[detail]);
@@ -184,7 +185,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const scope=useRef<HTMLDivElement>(null),busy=useRef(false),anchor=useRef<string|null>(null);
   // 핵심 줄 A (Codex FIX 1): a [언제] 알약 inside (TuLine, which cannot reach this context) asks for the 언제 창 (askWhen).
   useEffect(()=>{const el=scope.current;if(!el)return;
-    const on=(e:Event)=>{const d=(e as CustomEvent<{id:string;part?:'due'}>).detail;if(store.readOnly||!store.getTask(d.id))return;
+    const on=(e:Event)=>{const d=(e as CustomEvent<WhenTarget>).detail;if(store.readOnly||!store.getTask(d.id))return;
       e.preventDefault();e.stopPropagation();setMenu(null);setWhenFor({id:d.id,part:d.part});};
     el.addEventListener('tu-open-when',on);return ()=>el.removeEventListener('tu-open-when',on);},[store]);
   // 옮기기 v2: the lines on screen, top to bottom (Shift ranges, a drag of chosen lines, 모두 고르기).

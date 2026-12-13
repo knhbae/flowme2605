@@ -15,4 +15,5 @@ button.pill::before, button.due::before { content: ""; position: absolute; inset
 /* 일정 줄 2a: light purple face, no border (시안 v3.3 '일정 표시' X). */
 .pill[data-tone="event"] { background: #efe7fb; color: #5b34a3; }
 .pill[data-tone="empty"] { background: none; color: #b3b7be; padding: 0 6px; }
+.pill[data-tone="prompt"] { background: transparent; border: 1px solid #dfe1e4; color: #686c72; padding: 0 8px; }
 .pill svg { width: 17px; height: 17px; }

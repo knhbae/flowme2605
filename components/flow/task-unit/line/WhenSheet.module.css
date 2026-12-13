@@ -15,6 +15,16 @@
 .dueWord { color: #b13a22; font-weight: 600; }
 .note { margin: 0; font-size: 13px; color: var(--v4-ink3); }
 .foot { margin: 0; font-size: 12px; color: var(--v4-ink3); }
+.fold { display: flex; gap: 10px; align-items: center; min-height: 44px; padding: 0; border: 0; border-top: 1px solid var(--v4-line);
+  color: var(--v4-ink); background: none; font: inherit; font-size: 15px; cursor: pointer; }
+.fold span { margin-left: auto; color: var(--v4-ink2); }
+.fold::after, .chip[aria-expanded]::after { content: ''; display: inline-block; width: 7px; height: 7px; margin: 0 5px 3px 9px;
+  border: solid var(--v4-ink2); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.fold::after { margin-left: auto; }
+.fold:has(span)::after { margin-left: 0; }
+.fold::-webkit-details-marker { display: none; }
+.extra[open] > .fold::after, .fold[aria-expanded="true"]::after, .chip[aria-expanded="true"]::after { transform: rotate(225deg); margin-bottom: -3px; }
+.extra + .extra, .fold + .extra { margin-top: -14px; }
 .followList { list-style: none; padding: 0; margin: 6px 0; }
 .followList li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 6px 0; overflow-wrap: anywhere; }
 .followList small { color: var(--v4-ink3); }

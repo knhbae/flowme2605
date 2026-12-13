@@ -7,7 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
-import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import type { RecordView } from '../../../../lib/flow/task-unit/compute/record-kind';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -19,6 +19,9 @@ req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 
 const { TuLine } = req('../line/TuLine') as typeof import('../line/TuLine');
+const { LineWhenEnd } = req('../line/LineWhenEnd') as typeof import('../line/LineWhenEnd');
+const { TaskWhenSheet, suggestedTimes } = req('../line/WhenSheet') as typeof import('../line/WhenSheet');
+const { freeSlotsOn } = req('./free-slots') as typeof import('./free-slots');
 const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
 const { RecordSlot, OccurrenceRecord } = req('./record/RecordSlots') as typeof import('./record/RecordSlots');
@@ -265,6 +268,61 @@ test('1b. 메타 줄 두 가지 형태("35% · 3일째" / "20% → 35% · 3일�
   assert.ok(!nonPreviewHtml.includes('data-v4-record-meta='), 'non-preview does not emit preview record meta');
 });
 
+test('오늘 일반 줄에만 언제가 보이고 기존 마감 입구와 정해 둔 시간은 유지된다', () => {
+  const day = localToday();
+  const render = (over: Partial<TuTask>, readOnly = false) => {
+    const row = mkTask('a', '책 반납', { do_date:day, ...over });
+    return renderToStaticMarkup(React.createElement(LineWhenEnd, {
+      store:{ ...makeStore([row]), readOnly }, id:row.id, row, at:row, list:{unit:'day',date:day},
+      time:row.do_time, subSlots:null, past:false, openDay:()=>{},
+    }));
+  };
+  assert.match(render({ due_date:day }), /data-row-due=.*data-tone="prompt"/);
+  assert.match(render({ do_time:'13:00' }), /data-tone="plain".*>13:00<\/button>/);
+  for (const row of [{status:'done'}, {status:'skipped'}, {parent_id:'p'}, {own_values:{milestone:true}},
+    {ext:{event:{v:1}}}, {do_date:'2099-12-31'}, {do_unit:'week'}] as Partial<TuTask>[]) {
+    assert.doesNotMatch(render(row), /data-tone="prompt"/);
+  }
+  assert.doesNotMatch(render({}, true), /언제 정하기/);
+});
+
+test('오늘 빈 시간은 걸리는 시간과 겹치는 칸을 빼고 15시가 비었을 때만 추천한다', () => {
+  const free = (minutes: number, nowMin: number) => freeSlotsOn({
+    tasks:[mkTask('b', '약속', {do_time:'15:30'})], repeats:[], occurrences:[], paused:new Set(),
+    day:TODAY, today:TODAY, nowMin, minutes,
+  }).more;
+  assert.deepEqual(suggestedTimes(free(30, 13 * 60)), ['14:00','15:00','16:00']);
+  assert.deepEqual(suggestedTimes(free(60, 13 * 60)), ['14:00','16:00','17:00']);
+  assert.deepEqual(suggestedTimes(free(30, 8 * 60)), ['09:00','10:00','15:00']);
+  assert.deepEqual(suggestedTimes(free(30, 23 * 60)), ['23:30']);
+  assert.deepEqual(suggestedTimes(free(60, 23 * 60)), []);
+});
+
+test('언제에서 시간 다음에 날짜가 보이고 마감·반복은 접힌다. 날짜와 시간은 기존 이동 경로를 쓴다', () => {
+  const day = localToday(), row = mkTask('a', '책 반납', {do_date:day, due_date:day});
+  const sent: unknown[] = [], props = {
+    store:makeStore([row]), id:row.id, part:'today' as const, close:()=>sent.push('close'),
+    detail:()=>{}, pick:()=>{}, move:(value:unknown)=>sent.push(value),
+  };
+  const html = renderToStaticMarkup(React.createElement(TaskWhenSheet, props));
+  assert.match(html, /오늘 빈 시간.*>직접<.*>날짜<.*>오늘<.*>내일<.*이번 주 다른 날.*data-when-chip="due" aria-expanded="false".*<details><summary>반복/);
+  assert.doesNotMatch(html, /시간 빼기|마감 날짜/);
+  const due = renderToStaticMarkup(React.createElement(TaskWhenSheet, {...props,part:'due'}));
+  assert.match(due, /마감 날짜/);
+  const sheet = renderTree(TaskWhenSheet, props) as React.ReactElement<React.ComponentProps<typeof import('../line/WhenSheet').WhenSheet>>;
+  assert.ok(sheet);
+  const { time, dates, today } = sheet.props;
+  assert.ok(today && 'choose' in time);
+  time.choose('15:00');
+  dates.find(c => c.key === 'tomorrow')!.run();
+  const tomorrow = addDays(day, 1);
+  const monday = startOfWeek(day);
+  assert.deepEqual(today.week.map(c => c.key), Array.from({ length:7 }, (_, i) => addDays(monday,i)).filter(d => d !== day && d !== tomorrow));
+  today.week[0].run();
+  assert.deepEqual(sent, ['close',{do_unit:'day',do_date:day,do_time:'15:00'},'close',{do_unit:'day',do_date:tomorrow},
+    'close',{do_unit:'day',do_date:today.week[0].key}]);
+});
+
 test('2. 시간 위치(미리보기, 핵심 줄 A): 제목 오른쪽 [언제] 알약, 제목 전체 폭, 시간 유무와 무관한 왼쪽 정렬, 비미리보기 무변경', () => {
   // 핵심 줄 A: on the real today, so the pill is a live button (a past day's line shows it as a plain label).
   const day = localToday();
@@ -290,12 +348,14 @@ test('2. 시간 위치(미리보기, 핵심 줄 A): 제목 오른쪽 [언제] �
   assert.ok(!singleHtml.includes('data-v4-time-above=""'));
   assert.ok(singleHtml.indexOf('>12:30</button>') > singleHtml.indexOf('<textarea'));
 
-  // Untimed line uses the exact same data-v4-title-col wrapper (same left edge); dated today, its pill place stays empty
-  // (12/9 총괄 rule, Codex FIX 5: '달력 +' only on a row with no date).
+  // A standalone line outside today's list still has no prompt.
   const untimedHtml = renderLine(untimed, true);
   assert.ok(untimedHtml.includes('data-v4-title-col=""'));
   assert.ok(!untimedHtml.includes('data-v4-time-above=""'));
   assert.ok(!untimedHtml.includes('data-row-when'));
+  const todayHtml = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(TuLine, { id: untimed.id, store, actions: actionsFor(untimed), listUnit: 'day', listDay: day })));
+  assert.match(todayHtml, /data-tone="prompt" aria-label="이메일 답장 언제 정하기">언제<\/button>/);
 
   // Non-preview line is strictly unchanged: no titleCol/timeAbove, plain HH:MM after textarea, and 35% kept
   const nonPreviewRange = renderLine(timedRange, false);

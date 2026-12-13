@@ -442,6 +442,7 @@
 .clock[data-tone="due"] { color: var(--v4-red); }
 .root :global([data-tu-scroll="days"] [data-row-when]) { flex-wrap: wrap; max-width: 42vw; }
 .root :global([data-tu-scroll="days"] [data-row-when] [data-tone]) { font-size: .96875rem; max-width: 100%; white-space: normal; line-height: 1.25; }
+.root :global([data-tu-scroll="days"] [data-row-when] [data-tone="prompt"]) { font-size: .84375rem; }
 .root :global([data-tu-scroll="days"] [data-v4-subday-parent]) { color: var(--v4-accd); }
 .mainTimed > :has(> :global([data-row-when])),
 .mainTimed > :global([data-tu-handle]) { margin-top: calc(1rem - 2px); }
