@@ -205,7 +205,11 @@
 
 /* next48: '시간 없음' horizontal card tray above the timetable (long-press 0.35s drag or tap-to-place). */
 .tray { flex: none; border-bottom: 1px solid var(--v4-line); padding: 0 0 8px; }
-.trayHead { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 16px 4px; font-size: .875rem; color: var(--v4-ink2); }
+.trayHead { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 16px 4px; font-size: .875rem; color: var(--v4-ink2); }
+.traySummary { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 8px; width: 100%; min-height: 44px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; }
+.traySummary b { grid-column: 1 / -1; grid-row: 1; padding-right: 48px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trayAll { grid-area: 1 / 2; justify-self: end; font-weight: 600; color: var(--v4-flow); }
+.trayHint { font-size: .8125rem; }
 .trayHead p { flex: 1; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .trayHead b { color: var(--v4-ink); font-weight: 600; margin-right: 6px; }
 .trayLink { flex: none; min-height: 44px; margin: -8px -4px -8px 0; padding: 0 8px; border: 0; background: none; font: inherit; font-size: .875rem; font-weight: 600; color: var(--v4-flow); }

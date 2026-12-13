@@ -184,7 +184,6 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const ongoingWaiting = useMemo(() => ongoingCandidates(tasks, day, today, timeBlocks), [tasks, day, today, timeBlocks]);
   const ongoingAll = useMemo(() => ongoingCandidates(tasks, day, today, timeBlocks, { includePlaced: true }), [tasks, day, today, timeBlocks]);
   const adr = adrSummary(day, model.unplaced, period.week, period.month, ongoingWaiting);
-  const extraWaiting = period.week.length + period.month.length + ongoingWaiting.length;
   const placingEntry = useMemo(() => (placingKey ? model.unplaced.find(u => u.key === placingKey) ?? null : null), [placingKey, model.unplaced]);
   const folderTitle = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim() || TT_NO_FOLDER])), [folders]);
   const folderName = (id: string | null) => (id ? folderTitle.get(id) ?? null : null);
@@ -1104,12 +1103,10 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
               <button type="button" className={s.trayLink} data-v4-tt-unpick="" onClick={() => setPlacingKey(null)}>취소</button>
             </>
           ) : (
-            <>
-              <p><b>시간 없음 {model.unplaced.length}</b>끌거나 눌러서 넣어요</p>
-              <button type="button" className={s.trayLink} data-v4-tt-adr="" onClick={() => openPick(null)}>
-                {extraWaiting > 0 ? `그 외 ${extraWaiting} ›` : '전체 ›'}
-              </button>
-            </>
+            <button type="button" className={s.traySummary} data-v4-tt-adr="" onClick={() => openPick(null)}>
+              <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span>
+              <span className={s.trayAll}>전체 ›</span><span className={s.trayHint}>끌거나 눌러서 넣어요</span>
+            </button>
           )}
         </div>
         <div className={s.trayList} data-v4-tt-tray-list="">
@@ -1206,7 +1203,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           const titleEl = <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>
             {item.kind === 'task' && priority.showTail && <AfterGridTail store={store} task={item.task} minutes={minutes} place="mark" />}
             {item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>;
-          return <div key={item.key} role="button" tabIndex={0}
+          // While placing, only the underlying slots take input, including over a block or its resize handle.
+          return <div key={item.key} role="button" tabIndex={0} inert={!!placingEntry}
             className={[
               s.block, minutes < 45 && s.short, priority.expandHit && s.shortHit, item.done && s.done, faint && s.faint, band && s.band,
               pressKey === item.key && s.pressing, (lifted || activeResize) && s.lifted,
@@ -1222,11 +1220,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             aria-label={`${item.title}${subLabel ? ' · ' + subLabel : ''}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
             onPointerDown={e => pressBlock(e, item)}
             onContextMenu={e => e.preventDefault()}
-            onClick={e => {
-              if (Date.now() < suppressUntil.current) return;
-              if (placingEntry) { pickSlot(item.startMin, e as unknown as ReactMouseEvent<HTMLButtonElement>); return; }
-              setSheet({ kind: 'block', key: item.key });
-            }}
+            onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
             onKeyDown={e => {
               // Enter / Space on the block itself opens its sheet (끝내기 is its first row); IME keys are not the block's.
               if (!blockKeyOpens({ key: e.key, target: e.target, currentTarget: e.currentTarget, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) return;

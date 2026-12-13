@@ -78,6 +78,8 @@ test('MobileTimetable renders horizontal 시간 없음 card tray with own length
     assert.match(html, /data-v4-tt-tray=""/);
     assert.match(html, /시간 없음 2/);
     assert.match(html, /끌거나 눌러서 넣어요/);
+    assert.match(html, /data-v4-tt-adr=""[^>]*><b>시간 없음 2 · 이번 주 안에 0<\/b>/);
+    assert.match(html, />전체 ›<\/span>/);
     assert.match(html, new RegExp(`data-v4-tt-card="${bookId}"`));
     assert.match(html, /책 반납<\/span><small[^>]*>30분<\/small>/, 'task without duration defaults to 30분');
     assert.match(html, /보고서 정리<\/span><small[^>]*>1시간<\/small>/, 'task with own duration shows 1시간');
@@ -94,6 +96,7 @@ test('MobileTimetable renders horizontal 시간 없음 card tray with own length
     assert.match(placingHtml, /data-v4-tt-unpick=""[^>]*>취소<\/button>/);
     assert.match(placingHtml, new RegExp(`data-v4-tt-card="${bookId}"[^>]*aria-pressed="true"`));
     assert.match(placingHtml, new RegExp(`data-v4-tt-placing="${bookId}"`));
+    assert.match(placingHtml, new RegExp(`inert=""[^>]*data-v4-tt-block="${draftId}"`), 'block controls yield to the slot during placement');
   } finally {
     store.close();
   }
