@@ -756,24 +756,35 @@ test('Round 3 FIX 1: 5-min snap, resize handle, and ±5m chips apply ONLY to tim
   assert.ok(!gridHtml.includes('data-v4-tt-resize="r3-main"'), 'phone representative time block has NO resize handle');
   assert.ok(!gridHtml.includes(`data-v4-tt-resize="${repKey}"`), 'phone repeat occurrence has NO resize handle');
 
-  // Phone block sheet: ±5분 chips ONLY on time block
-  const sheetBlock = renderToStaticMarkup(React.createElement(MobileTimetable, {
+  // The menu has no length chips. The shared time picker keeps ±5분 ONLY on a time block.
+  const menuBlock = renderToStaticMarkup(React.createElement(MobileTimetable, {
     store, tasks: [mainTask], repeats: [rep], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, initialSheet: { kind: 'block', key: blkKey },
   })).replace(/<!-- -->/g, '');
-  assert.ok(sheetBlock.includes('data-v4-tt-adj="len:-5"') && sheetBlock.includes('data-v4-tt-adj="len:5"'), 'block sheet has ±5분 chips');
+  assert.doesNotMatch(menuBlock, /data-v4-tt-adj/);
 
-  const sheetMain = renderToStaticMarkup(React.createElement(MobileTimetable, {
+  const menuMain = renderToStaticMarkup(React.createElement(MobileTimetable, {
     store, tasks: [mainTask], repeats: [rep], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, initialSheet: { kind: 'block', key: 'r3-main' },
   })).replace(/<!-- -->/g, '');
-  assert.ok(sheetMain.includes('data-v4-tt-adj="len:-30"') && sheetMain.includes('data-v4-tt-adj="len:30"'), 'main sheet keeps ±30분 chips');
-  assert.ok(!sheetMain.includes('data-v4-tt-adj="len:-5"') && !sheetMain.includes('data-v4-tt-adj="len:5"'), 'main sheet has NO ±5분 chips');
+  assert.doesNotMatch(menuMain, /data-v4-tt-adj/);
 
-  const sheetRep = renderToStaticMarkup(React.createElement(MobileTimetable, {
+  // A repeat keeps the existing one-round time action.
+  const menuRep = renderToStaticMarkup(React.createElement(MobileTimetable, {
     store, tasks: [mainTask], repeats: [rep], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, nowMinutes: 10 * 60, initialSheet: { kind: 'block', key: repKey },
   })).replace(/<!-- -->/g, '');
+  assert.doesNotMatch(menuRep, /data-v4-tt-adj/);
+  const { BlockWhenSheet } = req('./BlockWhenSheet') as typeof import('./BlockWhenSheet');
+  const when = (key: string) => renderToStaticMarkup(React.createElement(BlockWhenSheet, {
+    store: { ...store, getFolders: () => [], getRepeats: () => [rep] }, target: { key, day: TODAY }, today: TODAY, close: () => {},
+  }));
+  const sheetBlock = when(blkKey), sheetMain = when(mainTask.id), sheetRep = when(repKey);
+  assert.match(sheetBlock, /이 칸만 바뀌어요/);
+  assert.match(sheetRep, /이번 회차만 바뀌어요/);
+  assert.ok(sheetBlock.includes('data-v4-tt-adj="len:-5"') && sheetBlock.includes('data-v4-tt-adj="len:5"'), 'block sheet has ±5분 chips');
+  assert.ok(sheetMain.includes('data-v4-tt-adj="len:-30"') && sheetMain.includes('data-v4-tt-adj="len:30"'), 'main sheet keeps ±30분 chips');
+  assert.ok(!sheetMain.includes('data-v4-tt-adj="len:-5"') && !sheetMain.includes('data-v4-tt-adj="len:5"'), 'main sheet has NO ±5분 chips');
   assert.ok(sheetRep.includes('data-v4-tt-adj="len:-30"') && sheetRep.includes('data-v4-tt-adj="len:30"'), 'repeat sheet keeps ±30분 chips');
   assert.ok(!sheetRep.includes('data-v4-tt-adj="len:-5"') && !sheetRep.includes('data-v4-tt-adj="len:5"'), 'repeat sheet has NO ±5분 chips');
 

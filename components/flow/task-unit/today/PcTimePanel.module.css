@@ -666,6 +666,7 @@
 }
 .blockActs {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 8px;
 }
@@ -1137,6 +1138,22 @@
   color: var(--tg-tip-sub);
   font-variant-numeric: tabular-nums;
 }
+.retime, .length > summary {
+  min-height: 44px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.retime {
+  width: 100%;
+  margin-bottom: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
+}
+.length > summary { line-height: 44px; }
 .extraBtn {
   width: 100%;
   min-height: 34px;

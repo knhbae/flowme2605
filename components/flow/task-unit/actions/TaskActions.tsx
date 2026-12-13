@@ -15,6 +15,7 @@ import type { WhenTarget } from '../line/LineWhenEnd';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
+import type { BlockTarget } from '../today/BlockWhenSheet';
 import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -56,6 +57,7 @@ import styles from './TaskActions.module.css';
 // 다른 날 이어 하기 (preview accounts only): loaded from the shared v4-parts chunk; non-interactive overlay while loading.
 const ContinueSheet = v4Part('ContinueSheet', <div className={sheet.overlay} aria-busy="true" />);
 const TaskWhenSheet = v4Part('TaskWhenSheet');
+const BlockWhenSheet = v4Part('BlockWhenSheet');
 // 옮기기 v2 (preview accounts): the [고르기] bars load with the preview parts.
 const SelectBarV2 = v4Part('SelectBarV2');
 // G-02 (Codex combined r4/r5): the ⋯ menus (both screens) are not on the first load. useLineMenu fetches their module while
@@ -86,7 +88,8 @@ type Controls={openMenu:(id:string,from?:MenuFrom)=>void;childOf:string|null;mem
   /** A menu, move or progress sheet is open (the today-v4 + button hides). */
   modal:boolean;
   /** today-v4 (V11-2): the task shown in 자세히, and what that page does through the same paths as the menu. */
-  detail:string|null;openDetail:(id:string)=>void;closeDetail:()=>void;
+  detail:string|null;openDetail:(id:string,block?:BlockTarget)=>void;closeDetail:()=>void;
+  detailBlock?:BlockTarget;openBlockWhen:(block:BlockTarget)=>void;
   setPercentFor:(id:string,percent:number)=>void;transfer:(id:string,mode:TransferMode)=>void;remove:(id:string)=>void;
   /** 폴더 고르기 v1: 자세히 '폴더' moves the task straight to the folder picked (the same path as 옮기기 '다른 폴더로'). */
   toFolder:(id:string,folderId:string|null)=>void;
@@ -164,7 +167,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
-  const [detail,setDetail]=useState<string|null>(null),[whenFor,setWhenFor]=useState<WhenTarget|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const [detailTarget,setDetail]=useState<string|{id:string;block:BlockTarget}|null>(null),[whenFor,setWhenFor]=useState<WhenTarget|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const detail=typeof detailTarget==='string'?detailTarget:detailTarget?.id??null;
+  const [blockWhen,setBlockWhen]=useState<BlockTarget|null>(null);
   const [subAsk,setSubAsk]=useState<{id:string;n:number}|null>(null),menuFrom=useRef<MenuFrom|null>(null);
   // An ask belongs to the 자세히 it opened: another task's 자세히 (or none) drops it.
   useEffect(()=>{setSubAsk(old=>old && old.id!==detail?null:old);},[detail]);
@@ -393,7 +398,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     // Codex 4차 FIX 5 (G-02): the sheet, its keep command and its notice come in one module on first use.
     loadEventKit().then(m=>{if(preview)setEventAsk(id);else void deleteKeeping(m,id);},()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
-  const goneDetail=(id:string)=>()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);};
+  const goneDetail=(id:string)=>()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>(typeof old==='string'?old:old?.id)===id?null:old);};
   function deleteNow(id:string){return run(()=>batchTasks(store,[id],'delete'),deletedText(id)).then(goneDetail(id));}
   function deleteKeeping(m:NonNullable<typeof eventKit>,id:string){return run(()=>m.deleteKeepingEvents(store,id),m.keptDeleteText(store,id)).then(goneDetail(id));}
   // F6 (mockup flow-task-send-v2 ①, 기획 §4–5): offered for a top task with live 하위 할 일 (preview accounts, V14_UI, Flow
@@ -609,8 +614,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const closeWhen=()=>setWhenFor(null);
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,subAsk,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(baseEdit||whenFor||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
-    detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
+    modal:!!(baseEdit||whenFor||blockWhen||menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick||folderAsk||eventAsk||flowSend),
+    detail,openDetail:(id,block)=>{if(store.getTask(id)){setMenu(null);setDetail(block?{id,block}:id);}},closeDetail:()=>setDetail(null),
+    detailBlock:typeof detailTarget==='object'?detailTarget?.block:undefined,openBlockWhen:setBlockWhen,
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>askDelete(id),
@@ -683,6 +689,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           store={store} anchor={wide && menuAnchor instanceof HTMLElement?menuAnchor:null} close={()=>setFolderPick(null)}
           pick={folderId=>{const id=folderPick;setFolderPick(null);if(store.getTask(id))deliver({ids:[id],mode:'move',direct:false},{folderId});}}/></Suspense>}
         {baseEdit && <Suspense fallback={null}><BaseDateChange key={baseEdit.ops[0].opId} store={store} edit={baseEdit} close={()=>setBaseEdit(null)}/></Suspense>}
+        {blockWhen && <BlockWhenSheet store={store} target={blockWhen} today={localToday()} close={()=>setBlockWhen(null)}/>}
         {whenFor && <TaskWhenSheet store={store} id={whenFor.id} part={whenFor.part} close={closeWhen} detail={()=>setDetail(whenFor.id)}
           pick={()=>moveWhen(whenFor.id,'pick')} move={when=>deliver({ids:[whenFor.id],mode:'move',direct:false},{when},true)}/>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}

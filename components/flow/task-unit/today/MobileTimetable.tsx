@@ -2,7 +2,7 @@
 // 모바일 시간표 (11/30 사용자 승인, style-mockup/mobile-timetable-v1.html v8; today-v5 r2 item 5, 12/1): the phone 오늘 tab's
 // [시간표] view — one day on a 30-minute grid from 06:00, the row '시간 없음 N · 이번 주 안에 N ›' (its candidates open the shared
 // 할 일 메뉴 with '오늘 빈 시간에 놓기' on top), an empty slot's sheet (+ 새 할 일 쓰기 · 시간 없는 할 일), blocks of folder bar ·
-// title · time (no circle; a done one dimmed with ✓), a block's sheet ([끝내기 · 다른 날로 · 기록하기 · 자세히] · 시작·길이 ±30분 ·
+// title · time (no circle; a done one dimmed with ✓), a block's sheet ([끝내기 · 다른 날로 · 기록하기 · 자세히] · 다른 시간으로 바꾸기 ·
 // 시간 더 잡기 · 시간 해제) and the 0.45 s long press that lifts a block to move it. Preview accounts on a phone only, loaded with the
 // preview parts (v4-parts); every change is a PC time grid command.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -13,8 +13,8 @@ import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   bandColor, blockKeyOpens, canLiftBlock, defaultWriteFolder, otherSlots, dragStartMinutes, edgeDaySide, edgeHold, edgeScrollStep, gridHeight, gridStartHour, hm,
-  layoutTimetable, minuteY, nextBlockLength, nextFreeSlot, nextLength, pressMove, shiftedStart, swipeAxis, swipeDayStep, swipeFollowPx, timetableDay, ttDayLabel, ttDayShort,
-  TT_ADJUST_MIN, TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type EdgeHold, type TtPlaced, type TtTimed, type TtUnplaced,
+  layoutTimetable, minuteY, nextFreeSlot, pressMove, swipeAxis, swipeDayStep, swipeFollowPx, timetableDay, ttDayLabel, ttDayShort,
+  TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type EdgeHold, type TtPlaced, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
   BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, blockPriorityParts, canPlaceBlockOnDay,
@@ -45,7 +45,7 @@ import { useBottomBarMetrics } from './bottom-space';
 import { placeMenuTop } from './TimetablePlaceRow';
 import { adrSummary, ongoingCandidates, periodCandidates, timetableBarCut, timetableScrollForClipped } from './timetable-v5';
 import { keyboardInset } from './reveal';
-import { TT_FOLDER_GONE, ttClearTime, ttDayMoveKind, ttDetachOnce, ttFinish, ttLength, ttMoveDay, ttOwnTime, ttSetTime, ttUncheck, ttWrite, type TtDropResult, type TtResult, type TtSubject } from './timetable-actions';
+import { TT_FOLDER_GONE, subjectOf, ttClearTime, ttDayMoveKind, ttDetachOnce, ttFinish, ttLength, ttMoveDay, ttOwnTime, ttSetTime, ttUncheck, ttWrite, type TtDropResult, type TtResult, type TtSubject } from './timetable-actions';
 import { TT_ONCE_TWICE, TT_PROGRESS_STEPS, ttDayAria, ttDayChips, ttDayPickable, ttDotDay, ttMonthTitle, ttMonthWeeks, ttMovedText, ttOnceText, ttOnceTwice,
   ttProgressSavedText, ttRepeatProgressOp } from './tt-day-move';
 import { monthOf, shiftMonth } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -92,9 +92,6 @@ export { revealDoneRow };
 const EMPTY_BLOCKS: readonly TuTimeBlock[] = [];
 const NO_FOLDER_COLOR = 'var(--fc-slate, #5f6470)';
 const nowMinutesOf = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
-const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
-  ? { kind: 'task', task: e.task, baseSeq: e.task.seq, block: 'block' in e ? e.block : undefined }
-  : { kind: 'repeat', repeat: e.repeat, day: e.day, occurrence: e.occurrence, baseSeq: seenSeq(e.occurrence) };
 
 type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number; at: number; x: number; y: number; lastY: number; grab: number; lifted: boolean; timer: ReturnType<typeof setTimeout>;
   /** 12/8 끌던 블록을 옆 날로: the day the press began on and the day the finger is over now, the block as drawn (it is drawn on the
@@ -657,13 +654,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const dur = blockDurationMinutes(item.durationInfo), end = Math.min(DAY_MINUTES, item.startMin + dur);
     const subject = subjectOf(item), ro = store.readOnly;
     const isBlockSlot = item.kind === 'task' && item.slotKind === 'block';
-    const startTo = (d: number) => shiftedStart(item.startMin, d, item.durationInfo, startHour);
-    const lenTo = (d: number) => isBlockSlot
-      ? nextBlockLength(dur, d, item.startMin)
-      : nextLength(item.durationInfo, d, item.startMin);
-    const adjustChips = isBlockSlot
-      ? ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분'], ['len', -5, '길이 −5분'], ['len', 5, '길이 +5분']] as const)
-      : ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const);
+    const target = { key: item.key, day };
     const ongoing = isOngoing(item);
     // 기록하기 (다른 날로 v1.2–v1.3): a task block records through the list ⋯'s 기록하기 window (RecordSheetFor); a repeat block
     // through the repeat row's 진행률 sheet (a repeat with a goal records by its ring, so it has none, as in the row's menu).
@@ -676,7 +667,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     // occurrence only); a 하는 중 records first (기록하기, it does not end there).
     const dayMove = ttDayMoveKind(item, day, today);
     const detail = item.kind === 'task'
-      ? (actions ? () => { close(); actions.openDetail(item.task.id); } : null)
+      ? (actions ? () => { close(); actions.openDetail(item.task.id, item.done ? undefined : target); } : null)
       : () => {
         close();
         const series = activeSeriesFor(item.repeat, store.getRepeats(), store.getOccurrences(), day);
@@ -719,14 +710,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {detail && tile('detail', '≡', '자세히', detail)}
       </div>
       {!item.done && slotTotal > 1 && !(ongoing && item.kind === 'task') && <p className={s.sub} data-v4-tt-done-note="">끝내면 할 일 하나라서 다른 칸도 함께 끝나요</p>}
-      {!item.done && <div className={`${s.chips} ${s.adjust}`} data-v4-tt-adjust="">
-        {adjustChips.map(([k, d, label]) => {
-          const next = k === 'start' ? startTo(d) : lenTo(d);
-          return <button key={k + d} type="button" className={s.chip} data-v4-tt-adj={k + ':' + d} disabled={ro || next === null}
-            onClick={() => { if (next !== null) void commit(k === 'start' ? ttSetTime(store, subject, day, next, today, 'shift') : ttLength(store, subject, next)); }}>{label}</button>;
-        })}
-      </div>}
       <div className={s.acts}>
+        {!item.done && actions && <button type="button" className={s.act} data-v4-tt-act="retime" disabled={ro}
+          onClick={() => { close(); actions.openBlockWhen(target); }}>
+          다른 시간으로 바꾸기<small>빈 시간 · 직접 입력 · 길이 조절</small>
+        </button>}
         {/* B 1단계 '시간 더 잡기' (mockup B ②): another block on any day — the form below (day chips · start · length). */}
         {!item.done && item.kind === 'task' && (
           <button type="button" className={s.act} data-v4-tt-act="extra" disabled={ro}

@@ -790,6 +790,14 @@ test('v5 r2: a circle at the block’s right on mouse hover finishes it (일 · 
   assert.deepEqual(acts, [['done', '끝냄'], ['unplace', '시간 해제'], ['line', '원래 줄로 가기']]);
   assert.ok(!pop.includes('지우기'), 'no delete on the time grid');
   assert.ok(pop.includes('data-v4-duration-chip='), '걸리는 시간 chips stay under the actions');
+  const opened: { key: string; day: string }[] = [];
+  const withWhen = statefulPanel({ ...props, initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 't1',
+    onBlockWhen: target => opened.push(target) });
+  const picker = findEls(withWhen(), el => el.props['data-v4-block-act'] === 'retime');
+  assert.equal(picker.length, 1);
+  (picker[0].props.onClick as () => void)();
+  assert.deepEqual(opened, [{ key: 't1', day: TODAY }]);
+  assert.equal(findEls(withWhen(), el => el.props['data-v4-duration-pop'] === 't1').length, 0);
 
   // Repeat block menu (this occurrence): same three actions with the drag tip under them
   const repPop = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false }, initialRepeatTipKey: 'rep|r1|2026-11-25' }));

@@ -352,6 +352,7 @@ export function TaskDetail(props: TaskDetailProps) {
   }, [taskId]);
 
   const actions = useOptionalTaskActions();
+  const detailBlock = actions?.detail === taskId ? actions.detailBlock : undefined;
   const notesCall = useFlowNotesCall(), cut = useFirstCut();
   const imports = useFlows()?.imports;
   const subscribeRow = useCallback(
@@ -2084,6 +2085,11 @@ export function TaskDetail(props: TaskDetailProps) {
       {/* 3. 언제: 날짜·시간 (반복: 반복 규칙과 끝), 마감, 걸리는 시간 */}
       {head('언제', 'when')}
       <div className={v4.dsec} data-v4-dsec="when">
+        {detailBlock && actions && row?.status === 'open' && <button type="button" className={v4.drow}
+          data-v4-detail-row="block-time" disabled={store.readOnly} onClick={() => actions.openBlockWhen(detailBlock)}>
+          {label('이 칸 시간', 'cal')}
+          <span className={v4.dval}>다른 시간으로 바꾸기</span><span aria-hidden="true">›</span>
+        </button>}
         {isRepeat ? (
           <>
             <button type="button" className={v4.drow} data-v4-detail-row="when" aria-expanded={openSec === 'when'}

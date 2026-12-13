@@ -11,7 +11,7 @@ import {
 import { buildTimetableWrite } from '../../../../lib/flow/task-unit/actions/mobile-timetable-commands';
 import { gridDropKind, readDragId } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
-import { hm, TT_NO_FOLDER, type TtTimed } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { hm, TT_NO_FOLDER, type TtTimed, type TtUnplaced } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DETACH_NOTICE } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { OWN_TIME_SUB, ownDateOp, ownTimeText } from '../../../../lib/flow/task-unit/compute/subtask-date';
@@ -33,6 +33,10 @@ import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 export type TtSubject =
   | { kind: 'task'; task: TuTask; baseSeq?: number; block?: TuTimeBlock }
   | { kind: 'repeat'; repeat: TuRepeat; day: string; occurrence?: TuOccurrence; baseSeq?: number };
+export const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
+  ? { kind: 'task', task: e.task, baseSeq: e.task.seq, block: 'block' in e ? e.block : undefined }
+  : { kind: 'repeat', repeat: e.repeat, day: e.day, occurrence: e.occurrence, baseSeq: seenSeq(e.occurrence) };
+
 /** ok: commit ops, then show text (no text: the sheet shows the change itself). undo: the notice offers 되돌리기. */
 /** finish (시간표 v5): a block's 끝내기 is one check on this device, so its notice may become the 끝낸 일 바 (FinishBar). */
 export type TtResult = { ok: true; ops: TuOp[]; text: string; undo: boolean; redoDone?: string; finish?: Snack['finish'] } | { ok: false; message?: string };

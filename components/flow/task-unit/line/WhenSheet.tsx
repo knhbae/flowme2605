@@ -3,7 +3,7 @@
 // the same window on every list (오늘, 폴더, 하위 할 일, 반복 회차). 날짜 · 시간 · 알림 · 마감 lines, each choice saved at once
 // through the paths that already wrote them (되돌리기 on the snack). A repeat round says what a change touches (이번 회차만)
 // and offers 원래대로 when this round differs. Lazy (v4-parts): never on the first load.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -39,12 +39,15 @@ export function suggestedTimes(free: readonly number[]): string[] {
 
 function FreeChips({ today, choose }: { today: TodayChoices; choose: (t: string) => void }) {
   const free = useFreeSlots(today.store, today.day, today.day, today.minutes);
-  const times = suggestedTimes(free?.more ?? []);
+  return <TimeChoices times={suggestedTimes(free?.more ?? [])} choose={choose} />;
+}
+
+function TimeChoices({ times, choose }: { times: readonly string[]; choose: (t: string) => void }) {
   return times.length ? <>{times.map(t => chip({ key: t, label: t, run: () => choose(t) }))}</>
     : <span className={w.note}>남은 빈 시간이 없어요</span>;
 }
 
-export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateAction, confirmDates, time, alarm, due, more, part, today }: {
+export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateAction, confirmDates, time, alarm, due, more, part, today, block }: {
   title: string; kind: string;
   /** A repeat round: what a change here touches, and 원래대로 when this round differs. */
   scope?: { text: string; restore?: () => void };
@@ -63,6 +66,8 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
   more?: readonly WhenChip[];
   /** Only the outline button on today's list offers free time first. */
   today?: TodayChoices;
+  /** A timetable slot keeps its day. The choices exclude its current start and respect its length. */
+  block?: { times: readonly string[]; adjustments: ReactNode };
   /** 'due': opened from the red ~M/D, so the 마감 line is open and in view. */
   part?: 'due';
 }) {
@@ -82,9 +87,9 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
     const v = ownRef.current?.value ?? '';
     if (timeLine && /^\d\d:\d\d$/.test(v)) { timeLine.choose(v); setOwn(false); }
   };
-  const timeSection = <div className={w.sec}><span className={w.head}>{today ? '오늘 빈 시간' : '시간'}</span>
+  const timeSection = <div className={w.sec}><span className={w.head}>{today ? '오늘 빈 시간' : block ? '빈 시간' : '시간'}</span>
     {timeLine ? <div className={w.chips}>
-      {today ? <FreeChips today={today} choose={timeLine.choose} /> : <>
+      {block ? <TimeChoices times={block.times} choose={timeLine.choose} /> : today ? <FreeChips today={today} choose={timeLine.choose} /> : <>
         {chip({ key: 'no-time', label: '시간 빼기', on: !timeLine.value, run: () => timeLine.choose(null) })}
         {WHEN_TIMES.map(t => chip({ key: t, label: t, on: timeLine.value === t, run: () => timeLine.choose(t) }))}
         {timeLine.value && !(WHEN_TIMES as readonly string[]).includes(timeLine.value) && chip({ key: 'now', label: timeLine.value, on: true, run: () => setOwn(true) })}
@@ -102,14 +107,15 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
         {scope && <p className={w.scope} data-when-scope="">{scope.text}
           {scope.restore && <button type="button" className={w.link} data-when-restore="" onClick={scope.restore}>원래대로</button>}</p>}
         {today && timeSection}
-        <div className={w.sec}><span className={w.head}>날짜</span><div className={w.chips}>
+        {!block && <div className={w.sec}><span className={w.head}>날짜</span><div className={w.chips}>
           {(today ? dates.slice(0, 2) : dates).map(chip)}
           {today && <button type="button" className={w.chip} aria-expanded={weekOpen} onClick={() => setWeekOpen(o => !o)}>이번 주 다른 날</button>}
         </div>
           {today && weekOpen && <div className={w.chips} role="group" aria-label="이번 주 다른 날">{today.week.map(chip)}</div>}
           {dateNote && <p className={w.note} data-when-follow={dateAction ? '' : undefined}>{dateNote}
-            {dateAction && <button type="button" className={w.link} data-when-pin="" onClick={dateAction.run}>{dateAction.label}</button>}</p>}</div>
+            {dateAction && <button type="button" className={w.link} data-when-pin="" onClick={dateAction.run}>{dateAction.label}</button>}</p>}</div>}
         {!today && timeSection}
+        {block && <details className={w.extra}><summary className={w.fold}>시간 세부 조절</summary>{block.adjustments}</details>}
         {alarm && !today && <div className={w.sec} data-when-alarm=""><span className={w.head}>알림</span>
           <p className={w.line}>{alarm.text}{alarm.toggle && <button type="button" className={w.link} aria-pressed={alarm.toggle.on}
             onClick={alarm.toggle.run}>{alarm.toggle.on ? '끄기' : '켜기'}</button>}</p></div>}

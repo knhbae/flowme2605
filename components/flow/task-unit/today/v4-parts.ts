@@ -7,6 +7,7 @@ export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';
 // 핵심 줄 A (Codex FIX 1): the 언제 창 a row's [언제] 알약 opens.
 export { TaskWhenSheet } from '../line/WhenSheet';
+export { BlockWhenSheet } from './BlockWhenSheet';
 export { LineWhenEnd } from '../line/LineWhenEnd';
 export { RepeatDetail } from '../repeat/RepeatDetail';
 export { RepeatDetailHost } from '../repeat/RepeatDetailHost';

@@ -84,11 +84,15 @@ test('블록 시트 (다른 날로 v1.3): one 동작 줄 [끝내기 · 다른 �
   assert.match(html, /<div class="tiles" data-v4-tt-tiles="" role="group" aria-label="동작">/);
   assert.match(html, /data-v4-tt-act="date" data-v4-tt-move="task"><i aria-hidden="true">→<\/i>다른 날로<\/button>/);
   const at = (k: string) => html.indexOf(`data-v4-tt-act="${k}"`);
-  assert.ok(at('done') < at('date') && at('date') < at('record') && at('record') < at('detail') && at('detail') < html.indexOf('data-v4-tt-adjust') && at('detail') < at('extra'),
-    'v1.2: 끝내기 · 다른 날로 · 기록하기 · 자세히, then the time chips and the rows');
+  assert.deepEqual([...html.matchAll(/data-v4-tt-act="([^"]+)"/g)].map(m => m[1]),
+    ['done', 'date', 'record', 'detail', 'retime', 'extra', 'unplace']);
+  assert.ok(at('detail') < at('retime') && at('retime') < at('extra'));
+  assert.match(html, /다른 시간으로 바꾸기/);
+  assert.doesNotMatch(html, /data-v4-tt-adj=/);
   assert.doesNotMatch(html, /data-v4-tt-act="line"/, 'no 목록에서 보기 row');
   assert.ok(!html.includes('다른 날로 옮기기<small>'), 'the old row is gone (the tile replaces it)');
   assert.doesNotMatch(sheet([{ ...t, status: 'done', done_on: DAY }], [], 't'), /data-v4-tt-act="date/, 'a done block: no move');
+  assert.doesNotMatch(sheet([{ ...t, status: 'done', done_on: DAY }], [], 't'), /data-v4-tt-act="retime"/);
   // Without TaskActions there is no 자세히 to open, but 다른 날로 does not need the list's sheet any more.
   const bare = sheet([t], [], 't', false);
   assert.match(bare, /data-v4-tt-act="date"/);

@@ -48,6 +48,7 @@ import { revealDoneRow, type DoneRevealTarget } from './done-reveal';
 import { ttOwnTime, ttWrite } from './timetable-actions';
 import { altDropAddsBlock, staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { MoreTimeForm } from './MoreTimeForm';
+import type { BlockTarget } from './BlockWhenSheet';
 import { allDayShown, inlineKey, ongoingCandidates, slotAt } from './timetable-v5';
 import { ownDatedTimedOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { bandColor, numberSlots, subtaskLook } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
@@ -304,7 +305,8 @@ export type PcTimePanelProps = {
   monthCalendar: ReactNode;
   hasDetail?: boolean;
   onOpenDetail?: () => void;
-  onOpenTaskDetail?: (taskId: string) => void;
+  onOpenTaskDetail?: (taskId: string, block?: BlockTarget) => void;
+  onBlockWhen?: (block: BlockTarget) => void;
   /** Item #5: clicking the folder name at the top of a block popover opens that folder. */
   onOpenFolder?: (folderId: string) => void;
   /** 원래 줄로 가기: shows that day in the list (TuToday's jump), then the block's line gets the caret. */
@@ -335,7 +337,7 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
 
 export function PcTimePanel({
   store, tasks, repeats, occurrences, paused, today, monthCalendar,
-  hasDetail = false, onOpenDetail, onOpenTaskDetail, onOpenFolder, onShowDay, modalOpen = false,
+  hasDetail = false, onOpenDetail, onOpenTaskDetail, onBlockWhen, onOpenFolder, onShowDay, modalOpen = false,
   initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialPopoverMoreOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow, largeText: largeTextProp,
 }: PcTimePanelProps) {
   const [measuredLarge, setMeasuredLarge] = useState(() => largeTextProp ?? isLargeTextScale());
@@ -1119,6 +1121,8 @@ export function PcTimePanel({
     day: string;
     startMin: number;
     startY: number;
+    /** Chromium can route a tap at the center of a short block to its bottom handle. */
+    onTouchTap?: () => void;
   }) => {
     const { task, block, rep, day, startMin, startY } = opts;
     if (store.readOnly || (!task && !rep)) return;
@@ -1177,6 +1181,10 @@ export function PcTimePanel({
       const didMove = moved;
       const finalMin = lastMin;
       cleanup();
+      if (!didMove && opts.onTouchTap) {
+        opts.onTouchTap();
+        return;
+      }
       swallowClickUntil = Date.now() + 300;
       window.addEventListener('click', onSwallowClick, true);
       setTimeout(() => window.removeEventListener('click', onSwallowClick, true), 350);
@@ -1800,6 +1808,11 @@ export function PcTimePanel({
                             colIndex,
                           }));
                         };
+                        const openRepMenu = () => {
+                          setPopover(null);
+                          setDonePopover(null);
+                          setRepeatTip(old => (old?.key === item.id ? null : { key: item.id, top: Math.max(4, item.top), colIndex }));
+                        };
                         const repSelected = donePopover?.key === item.id;
                         const repCanResize = isBlockResizable(item, store.readOnly);
                         const repResizing = resize?.taskId === item.id;
@@ -1849,15 +1862,7 @@ export function PcTimePanel({
                                 grabOffsetY: e.clientY - rect.top,
                               });
                             }}
-                            onClick={() => {
-                              if (item.done) {
-                                openRepDone();
-                                return;
-                              }
-                              setPopover(null);
-                              setDonePopover(null);
-                              setRepeatTip(old => (old?.key === item.id ? null : { key: item.id, top: Math.max(4, item.top), colIndex }));
-                            }}>
+                            onClick={item.done ? openRepDone : openRepMenu}>
                             {doneMark}
                             {(() => {
                               const title = item.done ? <><span className={s.blockTitleText}>{item.title}</span> ↻</> : <>{item.title} ↻</>;
@@ -1887,6 +1892,7 @@ export function PcTimePanel({
                                   e.preventDefault();
                                   startPointerResize({
                                     rep: { repeat: item.repeat, day: item.day, occurrence: item.occurrence, title: item.title },
+                                    onTouchTap: e.pointerType === 'touch' && repeatTip?.key !== item.id ? openRepMenu : undefined,
                                     day: item.day,
                                     startMin: item.startMin,
                                     startY: e.clientY,
@@ -2093,6 +2099,7 @@ export function PcTimePanel({
                                 startPointerResize({
                                   task: item.task,
                                   block: item.block,
+                                  onTouchTap: e.pointerType === 'touch' && popover?.blockKey !== item.id ? openOnTap : undefined,
                                   day: d,
                                   startMin: item.startMin,
                                   startY: e.clientY,
@@ -2200,6 +2207,9 @@ export function PcTimePanel({
               const popFolder = folderLabelsOf(popTask.folder_id);
               const isMulti = popover.slotTotal > 1 || !!popover.faint;
               const popMinutes = popBlock ? popBlock.minutes : popInfo.kind === 'duration' ? popInfo.minutes : null;
+              const target = { key: popover.blockKey, day: popover.day };
+              const canRecord = recordsInOngoing(popTask, id => store.getTask(id));
+              const canFinish = !isOpenOngoing(popTask);
               return (
               <div className={s.pop} role="dialog" aria-label="블록 메뉴" data-v4-duration-pop={popover.blockKey}
                 style={{
@@ -2219,11 +2229,11 @@ export function PcTimePanel({
                 <div className={s.blockActs} role="group" aria-label="블록 동작" data-v4-block-acts="">
                   {/* v5 r2: a 하는 중 task does not end from the grid; its first action records today. fix1 P1-5: a 하위 할 일 of a
                       하는 중 records too (the window above, with it chosen) and still ends here. */}
-                  {recordsInOngoing(popTask, id => store.getTask(id)) && (
+                  {canRecord && (
                     <button type="button" data-v4-block-act="record" disabled={store.readOnly}
                       onClick={() => { closeMenus(); setRecordId(popTask.id); }}>기록하기</button>
                   )}
-                  {!isOpenOngoing(popTask) && (
+                  {canFinish && (
                     <button type="button" data-v4-block-act="done" disabled={store.readOnly || checkless(popTask)}
                       title={popover.slotTotal > 1 ? '할 일 하나라서 다른 칸도 함께 끝나요' : undefined}
                       onClick={() => void finishTaskBlock(popTask.id)}>끝냄</button>
@@ -2238,14 +2248,16 @@ export function PcTimePanel({
                         target.block ? { kind: 'block', block: target.block } : { kind: 'main', day: target.day, baseSeq: target.baseSeq },
                       );
                     }}>{isMulti ? '이 칸 시간 해제' : '시간 해제'}</button>
-                  <button type="button" data-v4-block-act="line"
-                    onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popTask.do_date ?? popover.day })}>원래 줄로 가기</button>
+                  {!(canRecord && canFinish && onOpenTaskDetail && onBlockWhen) && <button type="button" data-v4-block-act="line"
+                    onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popTask.do_date ?? popover.day })}>원래 줄로 가기</button>}
                   {/* 12/4 피드백: 시간표에서 제목·메모·장소를 바로 고치는 길. 끝낸 블록의 자세히와 같은 창을 연다. */}
                   {onOpenTaskDetail && (
                     <button type="button" data-v4-block-act="detail"
-                      onClick={() => { const id = popTask.id; closeMenus(); onOpenTaskDetail(id); }}>자세히</button>
+                      onClick={() => { closeMenus(); onOpenTaskDetail(popTask.id, target); }}>자세히</button>
                   )}
                 </div>
+                {onBlockWhen && !popover.moreOpen && <button type="button" className={s.retime} data-v4-block-act="retime"
+                  disabled={store.readOnly} onClick={() => { closeMenus(); onBlockWhen(target); }}>다른 시간으로 바꾸기</button>}
                 {/* B 1단계 '＋ 시간 더 잡기' (mockup B ⑥): a subtask too; the form opens in the popover (day · start · length). */}
                 {!popover.faint && !popover.moreOpen && (
                   <button type="button" className={s.extraBtn} data-v4-block-extra="" disabled={store.readOnly}
@@ -2280,6 +2292,8 @@ export function PcTimePanel({
                       {popover.slotTotal > 1 ? ` (${popover.slotIndex}/${popover.slotTotal})` : ''}
                       {' · '}{popBlock ? '이 칸 길이' : '걸리는 시간'} · 지금: {popInfo.kind === 'duration' ? popInfo.raw : (popInfo.raw ?? '없음')}
                     </p>
+                    <details className={s.length} open={popover.customOpen || !onBlockWhen}>
+                    <summary>{popBlock ? '이 칸 길이 조절' : '걸리는 시간 바꾸기'}</summary>
                     <div className={s.chips} role="group" aria-label="걸리는 시간 고르기">
                       {durationChips.map(chip => {
                         const pastMidnight = isDurationChipExceedingMidnight(popover.startMin, chip);
@@ -2364,6 +2378,7 @@ export function PcTimePanel({
                         {popover.error && <div className={s.customErr} role="alert" data-v4-duration-error="">{popover.error}</div>}
                       </div>
                     )}
+                    </details>
                   </>
                 )}
                 {isImportedFlowTask(popTask) && (
@@ -2538,6 +2553,8 @@ export function PcTimePanel({
                         onClick={() => openRepeatOccurrence(rep.repeat.id, rep.day)}>반복 자세히</button>
                     )}
                   </div>
+                  {onBlockWhen && <button type="button" className={s.retime} data-v4-block-act="retime" disabled={store.readOnly}
+                    onClick={() => { closeMenus(); onBlockWhen({ key: rep.id, day: rep.day }); }}>다른 시간으로 바꾸기</button>}
                   <p className={s.popNote} data-v4-repeat-tip="">{tip}</p>
                 </div>
               );

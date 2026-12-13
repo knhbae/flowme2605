@@ -4,7 +4,7 @@
 // 고르기') and a subtask's ⋯ '시간 정하기' ('빈 14:00 · 빈 15:00'). The same input and rules as the timetable's own row
 // (MobileTimetable model → freeHourSlots / freeHalfHours), so the values match. Lazy (loaded with those parts only).
 import { useMemo, useSyncExternalStore } from 'react';
-import { gridStartHour, timetableDay } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { gridStartHour, timetableDay, type TtTimed } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -34,12 +34,16 @@ export function freeSlotsOn(input: {
 }): FreeSlots {
   const { timed } = timetableDay({ tasks: input.tasks, repeats: input.repeats, occurrences: input.occurrences, paused: input.paused,
     day: input.day, today: input.today, timeBlocks: input.timeBlocks });
-  const others = input.selfKey ? timed.filter(t => t.key !== input.selfKey) : timed;
-  const onToday = input.day === input.today, startHour = gridStartHour(timed);
+  return freeSlotsFor(timed, input.day, input.today, input.nowMin, input.minutes, input.selfKey);
+}
+
+export function freeSlotsFor(timed: readonly TtTimed[], day: string, today: string, nowMin: number, minutes: number, selfKey?: string | null): FreeSlots {
+  const others = selfKey ? timed.filter(t => t.key !== selfKey) : timed;
+  const onToday = day === today, startHour = gridStartHour(timed);
   return {
-    label: (onToday ? '오늘' : monthDay(input.day)) + ' 빈 시간에 놓기:',
-    slots: freeHourSlots(others, onToday, input.nowMin, input.minutes),
-    more: freeHalfHours(others, onToday, input.nowMin, input.minutes, startHour),
+    label: (onToday ? '오늘' : monthDay(day)) + ' 빈 시간에 놓기:',
+    slots: freeHourSlots(others, onToday, nowMin, minutes),
+    more: freeHalfHours(others, onToday, nowMin, minutes, startHour),
   };
 }
 
@@ -47,6 +51,12 @@ const EMPTY_BLOCKS: readonly TuTimeBlock[] = [];
 const nowMinutes = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 /** freeSlotsOn on the store, with the workspace's paused Flow folders left out as the timetable leaves them; null: no day. */
 export function useFreeSlots(store: TuStore, day: string | null, today: string, minutes: number, selfKey: string | null = null): FreeSlots | null {
+  const timed = useTimedDay(store, day, today);
+  return useMemo(() => day && timed ? freeSlotsFor(timed, day, today, nowMinutes(), minutes, selfKey) : null,
+    [timed, day, today, minutes, selfKey]);
+}
+
+export function useTimedDay(store: TuStore, day: string | null, today: string) {
   const all = useWorkspaceTasks(store);
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -59,6 +69,6 @@ export function useFreeSlots(store: TuStore, day: string | null, today: string, 
     const paused = pausedFolders(folders, imports ?? []);
     const tasks = visibleTasks(all, paused);
     const shown = paused.size ? repeats.filter(r => !r.folder_id || !paused.has(r.folder_id)) : repeats;
-    return freeSlotsOn({ tasks, repeats: shown, occurrences, paused, timeBlocks, day, today, nowMin: nowMinutes(), minutes, selfKey });
-  }, [all, folders, repeats, occurrences, timeBlocks, imports, day, today, minutes, selfKey]);
+    return timetableDay({ tasks, repeats: shown, occurrences, paused, timeBlocks, day, today }).timed;
+  }, [all, folders, repeats, occurrences, timeBlocks, imports, day, today]);
 }

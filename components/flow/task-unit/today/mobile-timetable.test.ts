@@ -120,19 +120,25 @@ test('write sheet: ‹ back, time range, input + [넣기], the shared 칩 줄 �
   assert.ok(tag(html, 'data-v4-tt-wrow').includes('--fc:var(--fc-slate, #5f6470)'), 'the input bar shows the chosen folder’s colour');
 });
 
-test('block sheet: the 동작 줄 [끝내기 · 다른 날로 · 기록하기 · 자세히], then ±30 chips in one row, 시간 해제 (no 목록에서 보기, no 내일로); 하는 중 → 기록하기 first; a future repeat offers 자세히', () => {
+test('block menu keeps the action row and 시간 해제. The ±30 controls live in 언제', () => {
   const html = render(sampleTasks(), [], { initialSheet: { kind: 'block', key: 't2' } });
   assert.ok(html.includes('<h3>추가 작업 확인하기</h3>') && html.includes('<p class="sub">14:00–14:30</p>'), 'the folder is the link above, not repeated under the title');
   assert.ok(html.includes('data-v4-tt-sheet-folder'), 'the folder link');
   assert.ok(!html.includes('목록에서 보기') && !html.includes('기록·진행률·폴더는 여기서'), '자세히 and the folder link cover it (v1.2)');
-  assert.match(html, /class="chips adjust" data-v4-tt-adjust=""/, 'the four chips share one row');
-  for (const label of ['시작 −30분', '시작 +30분', '길이 +30분', '오늘 목록에는 남아요'])
-    assert.ok(html.includes(label), label);
+  assert.ok(html.includes('오늘 목록에는 남아요'));
+  assert.doesNotMatch(html, /data-v4-tt-adjust/);
+  const { BlockWhenSheet } = req('./BlockWhenSheet') as typeof import('./BlockWhenSheet');
+  const when = renderToStaticMarkup(React.createElement(BlockWhenSheet, {
+    store: fakeStore(sampleTasks(), [], [{ ...work, ext: {} }]), target: { key: 't2', day: DAY }, today: '2026-11-29', close: () => {},
+  }));
+  assert.match(when, /class="chips adjust" data-v4-tt-adjust=""/);
+  for (const label of ['시작 −30분', '시작 +30분', '길이 +30분', '시간 세부 조절', '직접']) assert.ok(when.includes(label), label);
+  assert.ok(when.indexOf('data-when-chip="15:00"') > 0 && when.indexOf('data-when-chip="15:00"') < when.indexOf('시간 세부 조절'));
+  assert.doesNotMatch(when, /data-when-chip="(14:00|no-time|tomorrow)"/);
   const tiles = [...html.matchAll(/class="tile" data-v4-tt-act="([^"]+)"[^>]*><i aria-hidden="true">[^<]*<\/i>([^<]+)</g)].map(m => [m[1], m[2]]);
   // No TaskActions here, so no 자세히 (timetable-date-move.test.ts renders all four).
   assert.deepEqual(tiles, [['done', '끝내기'], ['date', '다른 날로'], ['record', '기록하기']], 'the 동작 줄 as planned (다른 날로 v1.2)');
-  assert.ok(html.indexOf('data-v4-tt-act="done"') < html.indexOf('data-v4-tt-adjust'), '끝내기 comes before the time chips');
-  assert.ok(tag(html, 'data-v4-tt-adj="len:-30"').includes('disabled'), 'a 30-minute block cannot be shorter');
+  assert.ok(tag(when, 'data-v4-tt-adj="len:-30"').includes('disabled'), 'a 30-minute block cannot be shorter');
   assert.ok(!html.includes('내일로'));
   const done = render(sampleTasks(), [], { initialSheet: { kind: 'block', key: 't1' } });
   assert.ok(done.includes('>끝냄 취소<') && !done.includes('시작 −30분') && !done.includes('시간 해제'), 'a done block only reopens');
