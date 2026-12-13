@@ -148,6 +148,9 @@ test('the sheet: AI first with the one-line notice; no AI button without the cal
   const on = renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, own: true, call: async () => ({ ok: true }) }));
   assert.ok(on.indexOf('data-split-ai') < on.indexOf('data-split-paragraph'));
   assert.ok(on.includes(SPLIT_AI_COPY.consent));
+  assert.match(SPLIT_AI_COPY.consent, /단계.*글을 Anthropic의 AI에 보내요/);
+  assert.match(SPLIT_AI_COPY.consent, /FlowMe는 로그에 원문을 남기지 않아요/);
+  assert.doesNotMatch(SPLIT_AI_COPY.consent, /저장되지 않고|[\r\n]/);
   const noCall = renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: null }));
   assert.ok(!noCall.includes('data-split-ai') && noCall.includes(SPLIT_AI_COPY.byParagraph));
   assert.ok(!renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: async () => ({ ok: true }), own: false })).includes('data-split-ai'));

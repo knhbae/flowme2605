@@ -24,7 +24,7 @@ export const SPLIT_AI_COPY = {
   head: '단계로 나눌 곳을 못 찾았어요',
   ai: 'AI로 단계 나누기',
   /** The notice is the consent: pressing the button is agreeing (REQ (b), one line under the button). */
-  consent: '글이 AI 회사로 보내져 단계 초안만 받아 와요. 저장되지 않고, 전화번호·이메일은 가리고 보내요.',
+  consent: '단계를 나누려고 글을 Anthropic의 AI에 보내요. FlowMe는 로그에 원문을 남기지 않아요.',
   cut: `앞 ${SPLIT_AI_MAX_CHARS.toLocaleString('en-US')}자만 보내요.`,
   byParagraph: '문단마다 한 단계로',
   keep: '그대로 두기',
