@@ -23,7 +23,7 @@ import {
   initialAnchorDates,
   NO_OFF,
   publicV14FitHash,
-  publicV14HashDates,
+  publicV14FitDates,
   type PublicV14Input,
   type PublicV14Off,
 } from '../../../../lib/flow/task-unit/flow/public-v14';
@@ -52,7 +52,7 @@ import '../import/import-v14.css';
 import s from './public-v14.module.css';
 import { AskReceive, askStartDay } from './AskReceive';
 import { useFirstCut, useRuntimeCut } from '../FirstCut';
-import { CHANGED_STEP_QA, FIRST_CUT_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
+import { CHANGED_STEP_QA } from '../../../../lib/flow/task-unit/flow/first-cut-qa';
 import { ASK_DONE_WRITE, askOfFlow, seoulDay } from '../../../../lib/flow/task-unit/flow/ask';
 import type { AskPressAction, AskPressReply } from '../../../../lib/flow/task-unit/flow/ask-done';
 import { useAskDone } from './ask-done-state';
@@ -239,20 +239,24 @@ export function writeFitHash(
 /** Codex 5f749037 FIX 1: the fit came from another version of this Flow; the page drops it and says so. */
 export const STALE_FIT_NOTE = '계획이 새 판으로 바뀌어서, 전에 맞춘 날짜와 뺀 줄은 지웠어요. 다시 맞춰 주세요.';
 
-/** What an arrival hash puts on the page: the 기준 날 (every independent one), the lines left out, and the memo link's
- *  "넣었던" note. A fit made on another version (its 'v' differs) puts nothing there but the one-time sign-in mark. */
-function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined, enabled = FIRST_CUT_QA) {
+/** Public reads expose only the current edition. A calendar return names the full edition and
+ *  a step. link.update preserves step IDs and their order, so the line positions still apply.
+ *  A plain fit with a stale short tag has no such target and must still be discarded. */
+function arrivalOf(previewFlow: FlowPublicV14, hash: string | undefined, enabled: boolean) {
   const fit = hash ? readPublicFit(hash, enabled) : null;
   if (!fit) return null;
   const mine = publicFitVersion(previewFlow.versionId);
-  if ((fit.version && fit.version !== previewFlow.versionId) || (fit.ver && mine && fit.ver !== mine)) return { dates: [], off: NO_OFF, returned: null, resume: fit.resume, stale: true };
-  const dates = publicV14HashDates(hash!, previewFlow);
+  const changed = fit.version ? fit.version !== previewFlow.versionId : !!(fit.ver && mine && fit.ver !== mine);
+  const step = fit.step && previewFlow.steps.some(s => s.id === fit.step) ? fit.step : null;
+  if (changed && !step) return { fit, dates: [], off: NO_OFF, returned: null, step, stale: true, note: STALE_FIT_NOTE };
+  const dates = publicV14FitDates(fit.dates, previewFlow);
   const sets = fitOffSets(previewFlow, fit);
   return {
     dates,
     off: { steps: sets.steps, sections: sets.sections } as PublicV14Off,
     returned: fit.count ? { date: dates[0]?.date ?? null, count: fit.count } : null,
-    resume: fit.resume,
+    fit, step,
+    note: changed ? '이전 판은 볼 수 없어 최신 판을 열었어요. 고른 날짜와 뺀 항목은 그대로예요.' : null,
     stale: false,
   };
 }
@@ -319,8 +323,9 @@ export function PublicV14Page({
   const [pc, setPc] = useState(() => userAgent !== undefined && !phoneUserAgent(userAgent));
   const [editingAnchor, setEditingAnchor] = useState<string | null>(initialEditingAnchor);
   const [sheet, setSheet] = useState<PublicV14Sheet>(() =>
-    initialSheet !== 'none' || !arrived?.resume ? initialSheet : inAppBrowser(userAgent) ? 'elsewhere' : 'login');
-  const [status, setStatus] = useState<string | null>(() => (arrived?.stale ? STALE_FIT_NOTE : null));
+    initialSheet !== 'none' || !arrived?.fit.resume ? initialSheet : inAppBrowser(userAgent) ? 'elsewhere' : 'login');
+  const [status, setStatus] = useState<string | null>(arrived?.note ?? null);
+  const [returnStep, setReturnStep] = useState(arrived?.step ?? null);
   const [importModel, setImportModel] = useState<ImportPreviewModel | null>(() =>
     initialSheet === 'import'
       ? buildV14ImportHandoff(
@@ -377,34 +382,32 @@ export function PublicV14Page({
   // mark (F1 hand-off, F2 sign-in return), which is dropped from the address as soon as it is read.
   useEffect(() => {
     if (initialHash !== undefined) return;
-    const hash = window.location.hash;
-    const got = arrivalOf(previewFlow, hash, visitor);
+    const got = arrivalOf(previewFlow, window.location.hash, visitor);
     if (!got) return;
+    setReturnStep(got.step);
+    if (got.note) setStatus(got.note);
     if (got.stale) {
       // another version's fit: off the address, and said once
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
-      setStatus(STALE_FIT_NOTE);
     }
     // 부탁: the day filled from the 마감 is only a default, so a day in '#d=' (picked here before) takes its place.
     if (got.dates.length) setAnchorDates(prev => withArrivalDates(askInfo
       ? Object.fromEntries(Object.entries(prev).filter(([k]) => !got.dates.some(h => h.key === k))) : prev, got.dates));
     if (got.off.steps.size || got.off.sections.size) setOff(got.off);
     if (got.returned) setReturned(got.returned);
-    if (got.resume && !got.stale) {
+    if (got.fit.resume && !got.stale) {
       window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search
-        + writePublicFit({ ...readPublicFit(hash, visitor)!, resume: false }, visitor));
+        + writePublicFit({ ...got.fit, resume: false }, visitor));
     }
-    if (got.resume) setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
-  }, [previewFlow, initialHash, askInfo]);
+    if (got.fit.resume) setSheet(prev => (prev !== 'none' ? prev : inAppBrowser(window.navigator.userAgent) ? 'elsewhere' : 'login'));
+  }, [previewFlow, initialHash, askInfo, visitor]);
   useEffect(() => {
-    if (!visitor || !hasPublishedRecord) return;
-    const fit = readPublicFit(initialHash ?? window.location.hash, visitor);
-    if (!fit?.step || fit.version !== previewFlow.versionId) return;
-    const target = document.querySelector('[data-v14-step="' + CSS.escape(fit.step) + '"]');
+    if (!visitor || !hasPublishedRecord || !returnStep) return;
+    const target = document.querySelector('[data-v14-step="' + CSS.escape(returnStep) + '"]');
     if (!target) return;
     const id = requestAnimationFrame(() => target.scrollIntoView({ block: 'center' }));
     return () => cancelAnimationFrame(id);
-  }, [previewFlow, initialHash, hasPublishedRecord]);
+  }, [visitor, hasPublishedRecord, returnStep]);
   // The plan link each event's memo starts with: this Flow's /f address on the site the visitor is on (a published Flow only).
   const [planUrl, setPlanUrl] = useState<string | undefined>(undefined);
   useEffect(() => {
@@ -413,7 +416,7 @@ export function PublicV14Page({
     const path = '/f/' + previewFlow.flowId;
     const local = visitor && window.location.pathname === '/alpha' + path;
     setPlanUrl(window.location.origin + (local ? '/alpha' : '') + path + publicPlaceQuery(window.location.search, !!askInfo));
-  }, [hasPublishedRecord, previewFlow.flowId, askInfo]);
+  }, [hasPublishedRecord, previewFlow.flowId, askInfo, visitor]);
 
   // Gemini 비평 12/10: in an in-app browser the "다른 브라우저로 열기" help is open from the start (UA string only).
   const [inApp, setInApp] = useState<InAppBrowser | null>(() => inAppBrowser(userAgent));
@@ -480,7 +483,7 @@ export function PublicV14Page({
   const view = useMemo(() => buildPublicV14View(previewFlow, anchorDates, today, off, followPlace), [previewFlow, anchorDates, today, off, followPlace]);
   // 부탁: one event on the day picked; the sender's 마감 is on the card, not a second event.
   const calendarFlow = useMemo(() => (askInfo ? { ...previewFlow, steps: previewFlow.steps.map(({ dueDate: _due, ...st }) => st) } : previewFlow), [askInfo, previewFlow]);
-  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off, firstCut: visitor, ...followPlace }), [calendarFlow, anchorDates, today, planUrl, off, followPlace]);
+  const calendar = useMemo(() => buildPublicV14Calendar(calendarFlow, anchorDates, today, { planUrl, off, firstCut: visitor, ...followPlace }), [calendarFlow, anchorDates, today, planUrl, off, followPlace, visitor]);
   const planText = useMemo(() => buildPublicV14PlanText(flow), [flow]);
 
   const rootMilestones = view.milestones.filter(m => !m.isChained);
@@ -513,7 +516,7 @@ export function PublicV14Page({
     try {
       const safeName = (view.draft.title || 'flow').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_');
       downloadIcs(`${safeName}.ics`, calendar.text, 'text/calendar;charset=utf-8');
-      setStatus(`일정 ${calendar.eventCount}개의 달력 파일을 받았어요.`);
+      setStatus(`일정 ${calendar.eventCount}개의 캘린더 파일을 요청했어요.`);
     } catch {
       setStatus('달력 파일을 받지 못했어요. 다시 눌러 주세요.');
     }
@@ -1046,12 +1049,13 @@ export function PublicV14Page({
       {followOn && followSheet && (
         <FollowSheet title={view.draft.title} stepCount={view.summary.stepCount - view.summary.offCount} anchorLabel={followLabel} today={today}
           state={followSheet} lines={followLines} eventCount={calendar.eventCount} signedIn={!!owner} countOn={followCountOn && hasPublishedRecord}
+          onSafari={inApp && iphone ? copyText : undefined} status={status}
           onDate={followDate} onUnknown={followUnknown} onMethod={m => setFollowSheet(f => f && pickMethod(f, m))}
           onCounted={on => setFollowSheet(f => f && { ...f, counted: on })} onGo={followGo} close={() => setFollowSheet(null)} />
       )}
       {followOn && calendarDone && (
         <CalendarDoneSheet eventCount={calendar.eventCount} inApp={inApp !== null} iphone={iphone} hint={openElsewhereHint(inApp)} status={status}
-          onAgain={() => { takeCalendarFile(false); }} onElsewhere={() => void handleCopyAddress()} close={() => setCalendarDone(false)} />
+          onAgain={() => { takeCalendarFile(false); }} onElsewhere={copyText} close={() => setCalendarDone(false)} />
       )}
 
       {sheet === 'copy-fallback' && (

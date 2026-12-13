@@ -536,7 +536,11 @@ export function publicV14DateHash(raw: PublicV14Input, anchorDates: Readonly<Rec
 
 /** Every 기준 날 a fit hash names, each with its key (independent 기준 날 in the draft's order). */
 export function publicV14HashDates(hash: string, raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string }[] {
-  const dates = readPublicFit(hash)?.dates ?? [];
+  return publicV14FitDates(readPublicFit(hash)?.dates ?? [], raw);
+}
+
+/** Use the dates already accepted by the page's runtime switch, including calendar fragments. */
+export function publicV14FitDates(dates: readonly (string | null)[], raw: Pick<FlowDraftV14, 'anchors'>): { key: string; date: string }[] {
   const roots = (raw.anchors ?? []).filter(a => !a.base);
   if (!roots.length) return dates[0] && isTuDate(dates[0]) ? [{ key: FLOW_FIRST_ANCHOR, date: dates[0] }] : [];
   return roots.flatMap((a, i) => (dates[i] && isTuDate(dates[i]!) ? [{ key: String(a.key), date: dates[i]! }] : []));
@@ -602,8 +606,14 @@ export function buildPublicV14Calendar(
     const anchorDate = dates[anchorKey] ?? null;
     const returnLink = fit && version
       ? path + (params.size ? '?' + params : '') + writePublicFit({ ...fit, version, step: step.id }, true) : planLink;
+    // R1 represents N주차 by its first and last day. D1 exports one event on the first
+    // day and keeps the end in its memo. Leave other deadlines and the classic export alone.
+    const weekEnd = options.followDates && !step.repeat && p.date && step.when.unit === 'day'
+      && step.when.offset >= 0 && step.when.offset % 7 === 0 && step.dueOffset === step.when.offset + 6
+      ? p.dueDate : null;
     const note = [
       ...(returnLink ? [draft.title + ' · 계획 다시 보기', returnLink] : []),
+      weekEnd ? '마감: ' + weekEnd : '',
       step.description,
       step.completion ? `완료 기준: ${step.completion}` : '',
       step.goal ? `목표: ${step.goal.target}${step.goal.unit}` : '',
@@ -670,7 +680,7 @@ export function buildPublicV14Calendar(
       unit,
       date: p.date,
       time: unit === 'day' ? step.time : null,
-      dueDate: p.dueDate,
+      dueDate: weekEnd ? null : p.dueDate,
       description: note, url,
       caution: step.caution,
       sourceUrl,

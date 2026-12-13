@@ -9,8 +9,29 @@ import { FOLLOW_COPY, followButton, followChips, followQuestion, type FollowMeth
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import s from './public-v14.module.css';
 
-export function FollowSheet({ title, stepCount, anchorLabel, today, state, lines, eventCount, signedIn, countOn, onDate, onUnknown, onMethod, onCounted, onGo, close }: {
+type CopyAddress = (address: string) => Promise<boolean>;
+
+function BrowserHandoff({ iphone, hint, onCopy }: { iphone: boolean; hint?: string; onCopy: CopyAddress }) {
+  const [result, setResult] = useState<{ address: string; copied: boolean } | null>(null);
+  async function copy() {
+    const address = window.location.href;
+    setResult({ address, copied: await onCopy(address).catch(() => false) });
+  }
+  return (<>
+    <p className={s.modalText} data-follow-inapp="">{FOLLOW_COPY.inApp} {iphone ? FOLLOW_COPY.safariHint : hint}</p>
+    <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} data-follow-safari="" onClick={() => void copy()}>
+      {iphone ? FOLLOW_COPY.safari : FOLLOW_COPY.otherBrowser}
+    </button>
+    {result && <p className={s.statusLine} role="status">{result.copied
+      ? `주소를 복사했어요. ${iphone ? 'Safari' : '다른 브라우저'} 주소창에 붙여 넣어 주세요.`
+      : '자동 복사가 안 돼요. 아래 주소를 길게 눌러 직접 복사해 주세요.'}</p>}
+    {result && !result.copied && <input aria-label="직접 복사할 주소" readOnly value={result.address} onFocus={e => e.currentTarget.select()} />}
+  </>);
+}
+
+export function FollowSheet({ title, stepCount, anchorLabel, today, state, lines, eventCount, signedIn, countOn, onDate, onUnknown, onMethod, onCounted, onGo, close, onSafari, status }: {
   title: string; stepCount: number; anchorLabel: string | null; today: string; state: FollowState; lines: string[]; eventCount: number;
+  onSafari?: CopyAddress; status?: string | null;
   signedIn: boolean; countOn: boolean;
   onDate: (date: string) => void; onUnknown: () => void; onMethod: (m: FollowMethod) => void; onCounted: (on: boolean) => void; onGo: () => void; close: () => void;
 }) {
@@ -18,6 +39,7 @@ export function FollowSheet({ title, stepCount, anchorLabel, today, state, lines
   const dateId = useId();
   const chips = followChips({ named: !!anchorLabel, today, picked: state.date });
   const go = followButton(state, signedIn, eventCount);
+  const safari = state.method === 'calendar' && !go.disabled && onSafari;
   const pressed = (key: string, date: string | null) =>
     key === 'unknown' ? state.unknown : key === 'pick' ? !!state.date && !chips.some(c => c.date === state.date) : !!date && state.date === date;
   return (
@@ -60,7 +82,9 @@ export function FollowSheet({ title, stepCount, anchorLabel, today, state, lines
               <span>{FOLLOW_COPY.count}<small>{FOLLOW_COPY.countSub}</small></span>
             </label>
           )}
-          <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} disabled={go.disabled} data-follow-go={state.method} onClick={onGo}>{go.label}</button>
+          {safari && <BrowserHandoff key={state.date} iphone onCopy={safari} />}
+          {status && <p className={s.statusLine} role="status">{status}</p>}
+          <button type="button" className={`${s.btn} ${safari ? s.btnS : s.btnP} ${s.btnW}`} disabled={go.disabled} data-follow-go={state.method} onClick={onGo}>{go.label}</button>
         </div>
       </SheetSection>
     </div>
@@ -69,7 +93,7 @@ export function FollowSheet({ title, stepCount, anchorLabel, today, state, lines
 
 /** 장면 6-3: the web cannot know whether '추가' was pressed, so this stays with [파일 다시 받기]; in an in-app browser, Safari first. */
 export function CalendarDoneSheet({ eventCount, inApp, iphone, hint, status, onAgain, onElsewhere, close }: {
-  eventCount: number; inApp: boolean; iphone: boolean; hint: string; status: string | null; onAgain: () => void; onElsewhere: () => void; close: () => void;
+  eventCount: number; inApp: boolean; iphone: boolean; hint: string; status: string | null; onAgain: () => void; onElsewhere: CopyAddress; close: () => void;
 }) {
   return (
     <div className={s.modalScrim} data-v4-scrim="" onClick={close}>
@@ -78,9 +102,7 @@ export function CalendarDoneSheet({ eventCount, inApp, iphone, hint, status, onA
         <SheetHead title={FOLLOW_COPY.doneTitle} close={close} />
         <div className={s.modalBody}>
           <p className={s.modalText}>{FOLLOW_COPY.doneAdd(eventCount)}</p>
-          {inApp && <p className={s.modalText} data-follow-inapp="">{FOLLOW_COPY.inApp} {hint}</p>}
-          {/* The in-app browser cannot be left from a page: the button copies the address for Safari (or another browser). */}
-          {inApp && <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} data-follow-safari="" onClick={onElsewhere}>{iphone ? FOLLOW_COPY.safari : FOLLOW_COPY.otherBrowser}</button>}
+          {inApp && <BrowserHandoff iphone={iphone} hint={hint} onCopy={onElsewhere} />}
           <button type="button" className={`${s.btn} ${inApp ? s.btnS : s.btnP} ${s.btnW}`} data-follow-again="" onClick={onAgain}>{FOLLOW_COPY.again}</button>
           <p className={s.followLine}>{FOLLOW_COPY.memo}</p>
           {status && <p className={s.statusLine} role="status">{status}</p>}
