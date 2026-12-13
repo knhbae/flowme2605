@@ -5,7 +5,7 @@
 // and offers 원래대로 when this round differs. Lazy (v4-parts): never on the first load.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
-import { addDays, isTuDate, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, isTuDueDate, localToday, MAX_DUE_DATE, MIN_DUE_DATE, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -24,6 +24,18 @@ import w from './WhenSheet.module.css';
 export type WhenChip = { key: string; label: string; on?: boolean; run: () => void };
 export const WHEN_TIMES = ['09:00', '11:00', '15:00'] as const;
 const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+
+// Native date controls zero-pad a single digit before the user has finished the segment.
+// A leading zero clears the native value until the next key. Larger digits (e.g. day 5)
+// complete the segment on their own because no second digit would fit.
+type DueEdit = { digits: string; before: string };
+function incompleteDuePart(edit: DueEdit, value: string) {
+  if (!edit.before && edit.digits.at(-2) === '0') return false;
+  const key = edit.digits.at(-1);
+  const day = value.slice(8), month = value.slice(5, 7);
+  return (day !== edit.before.slice(8) && day === '0' + key && Number(day) <= 3)
+    || (month !== edit.before.slice(5, 7) && month === '01' && key === '1');
+}
 
 type TodayChoices = { store: TuStore; day: string; minutes: number; week: WhenChip[] };
 const chip = (c: WhenChip) => <button key={c.key} type="button" className={w.chip} aria-pressed={c.on ? 'true' : 'false'}
@@ -75,6 +87,7 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
   const [dueOpen, setDueOpen] = useState(part === 'due' || (!today && !!due?.value));
   const [weekOpen, setWeekOpen] = useState(false);
   const dueRef = useRef<HTMLDivElement>(null);
+  const dueEdit = useRef<DueEdit | null>(null);
   const ownRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (part !== 'due') return;
@@ -123,10 +136,34 @@ export function WhenSheet({ title, kind, scope, close, dates, dateNote, dateActi
           마감<span>{due.value ? slash(due.value) : '없음'}</span></button>}
         {due && dueOpen && <div ref={dueRef} className={w.sec} data-when-due="">{!today && <span className={w.head}>마감</span>}
           <p className={w.line}>
-            {/* WebKit can expose date as text. Leave partial keystrokes in the field until a real date is ready. */}
-            <input type="date" aria-label="마감 날짜" defaultValue={due.value ?? ''}
-              onChange={e => { if (isTuDate(e.target.value)) due.set(e.target.value); }}
-              onBlur={e => { if (!isTuDate(e.target.value)) e.target.value = due.value ?? ''; }} />
+            {/* WebKit may expose text. Chromium emits change for each digit, even a zero-padded partial year or day. */}
+            <input type="date" aria-label="마감 날짜" min={MIN_DUE_DATE} max={MAX_DUE_DATE} defaultValue={due.value ?? ''}
+              onPointerDown={() => { dueEdit.current = null; }}
+              onKeyDown={e => {
+                if (e.currentTarget.type !== 'date' || e.nativeEvent.isComposing) return;
+                if (/^\d$/.test(e.key)) {
+                  dueEdit.current = { digits: (dueEdit.current?.digits ?? '') + e.key, before: e.currentTarget.value };
+                }
+                else if (e.key === 'Enter') e.currentTarget.blur();
+                else if (e.key === 'Escape') { dueEdit.current = null; e.currentTarget.value = due.value ?? ''; }
+                else if (['ArrowUp', 'ArrowDown', 'Backspace', 'Delete'].includes(e.key)) dueEdit.current = null;
+              }}
+              onChange={e => {
+                const value = e.target.value;
+                if (!isTuDueDate(value)) return;
+                // Leave typed month/day changes local until confirmation so e.g. 03/15 is one undo step.
+                const edit = dueEdit.current;
+                if (edit && !edit.digits.endsWith(value.slice(0, 4)) && edit.digits !== value.replaceAll('-', '')) return;
+                dueEdit.current = null;
+                if (value !== due.value) due.set(value);
+              }}
+              onBlur={e => {
+                const value = e.target.value, edit = dueEdit.current;
+                dueEdit.current = null;
+                if (!isTuDueDate(value) || (edit && incompleteDuePart(edit, value))) {
+                  e.target.value = due.value ?? '';
+                } else if (edit && value !== due.value) due.set(value);
+              }} />
             {due.value && <span className={w.dueWord}>~{slash(due.value)}</span>}
             {due.value && <button type="button" className={w.link} onClick={() => { due.set(null); setDueOpen(false); }}>마감 빼기</button>}
           </p></div>}

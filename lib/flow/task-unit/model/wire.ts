@@ -3,7 +3,7 @@ import { isItemMemo } from './item-memo';
 import { BLOCK_ID, validBlockSpan } from './time-blocks';
 import { isRecordValues } from './record-extra';
 import { isAmount, isAmountDelta, isGoal } from './goal';
-import { isTuDate, weekday } from '../compute/dates';
+import { isTuDate, isTuDueDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
 import { TU_MEMO_LIMIT, TU_TITLE_LIMIT } from './limits';
 import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
@@ -70,6 +70,7 @@ const dev = str(64, 1);
 const title = (max: number, min = 0): Check => x => str(max, min)(x) && typeof x === 'string' && !/[\r\n]/.test(x);
 const order = str(200, 1);
 const date = nullable(isTuDate);
+const dueWrite = nullable(isTuDueDate);
 const time: Check = x => typeof x === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(x);
 const stamp: Check = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(x) && Number.isFinite(Date.parse(x));
 const unit = oneOf('none', 'day', 'week', 'month', 'year');
@@ -193,9 +194,10 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'stage3.undo':return fields(x,{...opHead,undoOf:token});
     case 'task.put':
       return fields(x, {...opHead, row: row => fields(row, {title: title(TU_TITLE_LIMIT), do_unit: unit, sort_key: order},
-        {memo: nullable(str(TU_MEMO_LIMIT)), parent_id: nullable(id), folder_id: nullable(id), do_date: date, do_time: nullable(time), due_date: date}) && validWhen(row)});
+        {memo: nullable(str(TU_MEMO_LIMIT)), parent_id: nullable(id), folder_id: nullable(id), do_date: date, do_time: nullable(time), due_date: dueWrite}) && validWhen(row)});
     case 'task.set':
-      return fields(x, {...opHead, base: nat, group: g => g !== 'when', value: v => validGroup(x.group, v)});
+      return fields(x, {...opHead, base: nat, group: g => g !== 'when',
+        value: v => x.group === 'due' ? fields(v, {due_date: dueWrite}) : validGroup(x.group, v)});
     case 'task.move':
       return fields(x, {...opHead, base: nat, today: isTuDate, to: when, sort_key: order}, {undoOf: token});
     case 'task.kind': {

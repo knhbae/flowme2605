@@ -177,6 +177,15 @@ test('폰 오늘 목록의 마지막 메뉴는 저장 안내가 없을 때도 + 
   assert.ok(Number(row[1]) >= Number(fab[1]) + Number(fab[2]) + 8);
 });
 
+test('마지막 하위 줄 뒤에 형제나 상위 목록의 다른 줄이 있으면 + 여백을 두지 않는다', () => {
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const rule = css.match(/[^{}]*\[data-v4-drop-day\][^{}]*\{\s*margin-inline-end: 80px;/)?.[0] ?? '';
+  // A child list follows its parent as a sibling. Count it when selecting the last row,
+  // then exclude descendants of any earlier list, including an expanded folder's pinned items.
+  assert.match(rule, /:nth-last-child\(1 of :has\(\[data-tu-handle\]:enabled, \[data-tu-repeat-menu\]:enabled\)\)/);
+  assert.match(rule, /:not\(\[data-tu-place\]:has\(~ \* :is\(\[data-tu-handle\], \[data-tu-repeat-menu\]\):enabled\) \*\)/);
+});
+
 test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks quiet by colour; dark settings fields; the summary row shrinks', () => {
   const verbs = new Map<string, string | undefined>();
   const render: RenderBlock = (block, options = {}) => {

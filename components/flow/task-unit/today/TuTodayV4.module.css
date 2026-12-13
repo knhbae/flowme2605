@@ -1086,11 +1086,13 @@
 .root .ufPage .s1.ufFirst { margin-top: 0; border-block-start: 0; }
 .ufDate { margin: 0; padding: 14px 16px 0; font-size: 0.875rem; line-height: 1.25rem; font-weight: 700; color: var(--v4-ink); }
 
-/* Keep the last menu and 언제 left of the phone + (16px inset + 56px button + 8px gap).
-   Ignore blank write lines and collapsed groups. Keep the same width while a sheet hides the +. */
+/* Keep only the final menu and 언제 left of the phone + (16px inset + 56px button + 8px gap).
+   A nested list follows its parent as a sibling. Count it in the last-child check, and
+   skip its descendants if any enclosing list has another row or list after it. */
 .root :global([data-v4-layout="phone"] [data-tu-scroll="days"] [data-v4-drop-day]
   > section:nth-last-child(1 of section:has([data-tu-handle]:enabled, [data-tu-repeat-menu]:enabled))
-  :nth-last-child(1 of [data-tu-line]:has([data-tu-handle]:enabled), [data-v4-repeat-row]) > div:first-child) {
+  :is([data-tu-line], [data-v4-repeat-row]):nth-last-child(1 of :has([data-tu-handle]:enabled, [data-tu-repeat-menu]:enabled)):not([data-tu-place]:has(~ * :is([data-tu-handle], [data-tu-repeat-menu]):enabled) *)
+  > div:first-child) {
   margin-inline-end: 80px;
 }
 

@@ -17,6 +17,14 @@ export function isTuDate(value: unknown): value is string {
   const date = noon(value);
   return Number.isFinite(date.getTime()) && format(date) === value;
 }
+
+/** Bounds for new deadline writes only. Existing rows and other calendar dates remain readable. */
+export const MIN_DUE_DATE = '2000-01-01';
+export const MAX_DUE_DATE = '2100-12-31';
+export function isTuDueDate(value: unknown): value is string {
+  return isTuDate(value) && value >= MIN_DUE_DATE && value <= MAX_DUE_DATE;
+}
+
 function calendar(date: string): Date {
   if (!isTuDate(date)) throw new RangeError('date');
   return noon(date);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newTaskId } from './ids';
 import { keyBetween, rekey, compareOrder } from './sort-key';
 import { TU_ASK_GROUPS, TU_GROUP_FIELDS, TU_LATER_GROUPS } from './groups';
-import type { TuBatch, TuPutOp } from './ops';
+import type { TuBatch, TuOp, TuPutOp } from './ops';
 import { decide } from './conflict';
 import { isTuApplyResult, isTuBatch, isTuLookupResult, isTuOpenResult, isTuPullResult, isTuRequest, isTuTask } from './wire';
 
@@ -53,6 +53,20 @@ test('U-02/03 dense insertions, rekey boundaries and ordering', () => {
 const put: TuPutOp = {opId:'one',kind:'task.put',id:newTaskId(),at:1,row:{title:'제목',do_unit:'day',do_date:'2028-02-29',sort_key:'M'}};
 const batch: TuBatch = {schema:'flowme-tu-batch/1',epoch:1,cursor:0,deviceId:'dev',batchId:'batch',commands:[{cmdId:'cmd',ops:[put]}]};
 const withOp = (op: unknown) => ({...batch,commands:[{cmdId:'cmd',ops:[op]}]});
+test('마감 연도 제한은 생성·수정 요청에만 적용하고 기존 행과 일반 날짜는 읽는다', () => {
+  const row = decide(undefined,put,'dev',1,null).row!;
+  for (const due_date of ['0002-01-31','0202-12-11','1999-12-31','2101-01-01','2027-02-29',null,'2000-01-01','2028-02-29','2100-12-31']) {
+    const allowed = due_date === null || ['2000-01-01','2028-02-29','2100-12-31'].includes(due_date);
+    const create = {...put,row:{...put.row,due_date}};
+    const edit: TuOp = {opId:'edit',kind:'task.set',at:2,id:put.id,base:1,group:'due',value:{due_date}};
+    for (const op of [create,edit]) {
+      assert.equal(isTuBatch(withOp(op)),allowed,op.kind+' '+due_date);
+      assert.equal(decide(op === create ? undefined : row,op,'dev',2,null).result !== 'rejected',allowed);
+    }
+  }
+  assert.ok(isTuTask({...row,due_date:'0002-01-31'}));
+  assert.ok(isTuBatch(withOp({...put,row:{...put.row,do_date:'1999-12-31'}})));
+});
 test('U-04 closed nested wire request and operation schemas bound all batches', () => {
   assert.ok(isTuBatch(batch));
   for (const bad of [

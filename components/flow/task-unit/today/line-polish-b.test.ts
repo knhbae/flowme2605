@@ -323,17 +323,18 @@ test('언제에서 시간 다음에 날짜가 보이고 마감·반복은 접힌
     'close',{do_unit:'day',do_date:today.week[0].key}]);
 });
 
-test('언제 마감은 WebKit의 입력 중인 날짜를 덮어쓰지 않고 완성된 날짜만 전달한다', () => {
+function dueInput(value: string | null, saved: (string | null)[]) {
   const { WhenSheet } = req('../line/WhenSheet') as typeof import('../line/WhenSheet');
+  const tree = renderTree(WhenSheet, {
+    title: '자료 16', kind: '할 일', dates: [], time: { note: '' }, part: 'due', close: () => {},
+    due: { value, set: d => saved.push(d) },
+  });
+  return findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '마감 날짜')[0];
+}
+
+test('언제 마감은 WebKit의 입력 중인 날짜를 덮어쓰지 않고 완성된 날짜만 전달한다', () => {
   const saved: (string | null)[] = [];
-  const field = (value: string | null) => {
-    const tree = renderTree(WhenSheet, {
-      title: '자료 16', kind: '할 일', dates: [], time: { note: '' }, part: 'due', close: () => {},
-      due: { value, set: d => saved.push(d) },
-    });
-    return findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '마감 날짜')[0];
-  };
-  const input = field(null);
+  const input = dueInput(null, saved);
   assert.equal(input.props.value, undefined, 'React must not restore the saved value after each key');
   const change = input.props.onChange as (event: { target: { value: string } }) => void;
   const date = '2026-12-11';
@@ -342,7 +343,61 @@ test('언제 마감은 WebKit의 입력 중인 날짜를 덮어쓰지 않고 완
   assert.deepEqual(saved, []);
   change({ target: { value: date } });
   assert.deepEqual(saved, [date]);
-  assert.equal(field(date).props.defaultValue, date);
+  assert.equal(dueInput(date, saved).props.defaultValue, date);
+});
+
+test('마감 연도 입력 도중 Chromium이 보낸 change는 저장하거나 되돌리기 기록에 넣지 않는다', () => {
+  for (const prior of [null, '2027-01-31']) {
+    const saved: (string | null)[] = [];
+    const input = dueInput(prior, saved).props;
+    const target = { type: 'date', value: '' };
+    const change = input.onChange as (event: { target: typeof target }) => void;
+    const blur = input.onBlur as typeof change;
+    for (const value of ['0002-01-31', '0020-01-31', '0202-01-31', '1999-12-31', '2101-01-01', '']) {
+      target.value = value;
+      change({ target });
+      assert.deepEqual(saved, [], value);
+      blur({ target });
+      assert.equal(target.value, prior ?? '');
+    }
+    for (const year of ['0002', '0020', '0202', '2028']) {
+      target.value = year + '-01-31';
+      change({ target });
+    }
+    assert.deepEqual(saved, ['2028-01-31']);
+  }
+});
+
+test('기존 마감의 월·일을 키로 고칠 때 첫 자리와 중간 날짜는 저장하지 않는다', () => {
+  const prior = '2027-01-31', saved: (string | null)[] = [];
+  const input = dueInput(prior, saved).props;
+  const field = { type: 'date', value: prior };
+  const change = input.onChange as (e: {target: typeof field}) => void;
+  const keyDown = input.onKeyDown as (e: {key: string; currentTarget: typeof field; nativeEvent: object}) => void;
+  const blur = input.onBlur as typeof change;
+  const type = (key: string, value: string) => {
+    keyDown?.({key, currentTarget: field, nativeEvent: {}});
+    field.value = value;
+    change({target: field});
+  };
+  type('2', '2027-01-02');
+  assert.deepEqual(saved, []);
+  blur({target: field});
+  assert.deepEqual(saved, []);
+  assert.equal(field.value, prior);
+  type('0', '');
+  type('3', '2027-03-31');
+  type('1', '2027-03-01');
+  assert.deepEqual(saved, []);
+  type('5', '2027-03-15');
+  blur({target: field});
+  assert.deepEqual(saved, ['2027-03-15']);
+  type('0', '');
+  type('2', '2027-03-02');
+  blur({target: field});
+  type('5', '2027-03-05');
+  blur({target: field});
+  assert.deepEqual(saved, ['2027-03-15', '2027-03-02', '2027-03-05']);
 });
 
 test('2. 시간 위치(미리보기, 핵심 줄 A): 제목 오른쪽 [언제] 알약, 제목 전체 폭, 시간 유무와 무관한 왼쪽 정렬, 비미리보기 무변경', () => {
