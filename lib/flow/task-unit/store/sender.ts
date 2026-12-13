@@ -7,7 +7,7 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { retryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, dropUnsentSides, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, rebaseMoveExtras, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
+import { canReplayBatch, completeReceipt, dropUnsentSides, enqueue, heldDraft, holdRejected, keepOthers, keepPending, nextBatch, rebaseMoveExtras, refusedCommand, resumeUnconfirmedBatch, resolveQueuedRepeatBases, settleBlockAnswer, supersedeHeld, taskSideFailed } from './outbox';
 import { preloadLinkRule, snapGuardNow } from './link-rule';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { seriesFirst, seriesRefusalNow } from './series-rule';
@@ -42,13 +42,6 @@ function trashedHere(s:Snapshot,batch:TuBatch):ReadonlySet<string>{
 function serverRepeat(s:Snapshot,id:string):TuRepeat|undefined{
   const entry=s.rows.get(rowKey('repeat',id)), row=entry?.local ? entry.local.server : entry?.value;
   return row ? row as TuRepeat : undefined;
-}
-// A command can be undone while its reply is in flight. A final refusal cancels both halves
-// and their exact inverses, including an undo already in the queue.
-function refusedCommand(s:Snapshot,q:Queued,now:number,rows?:TuRows){
-  const dropped=[...q.ops,...dropUnsentSides(s,q.cmdId,now)];
-  keepOthers(s,dropped);
-  if(q.ops.some(op=>op.kind==='task.move'))rebaseMoveExtras(s,q.key,dropped,rows?.tasks);
 }
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,rows?:TuRows,trashed=trashedHere(s,batch)) {
   const folders=rows?.folders;
@@ -127,7 +120,9 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
           s.meta.syncNotice={id:answer.opId,kind:'repeat-kept',taskId:op.id};
       }
       // fix2 (reply59): what the server kept for another device is out of reach of 되돌리기 (its undo, and a queued one).
-      keepOthers(s,q.ops.filter((_,i)=>answers[i]?.result==='kept-other'));
+      // Returning to the confirmed date after a refusal can be a noop. It has no move effect to undo.
+      keepOthers(s,q.ops.filter((op,i)=>answers[i]?.result==='kept-other' ||
+        op.kind==='task.move' && answers[i]?.result==='noop'));
       if(q.unfiled){
         const i=q.ops.findIndex(o=>o.id===q.unfiled && (o.kind==='task.put' || o.kind==='task.set' && o.group==='folder'));
         if(i>=0 && ['applied','noop','revived'].includes(answers[i]?.result))

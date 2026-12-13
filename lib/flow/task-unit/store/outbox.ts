@@ -4,7 +4,7 @@ import { organizeHeldNotes } from './held-notes';
 import { I3_COMMAND_PREFIX, newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
-import type { TuJson, TuJsonObject, TuTask } from '../model/types';
+import type { TuJson, TuJsonObject, TuRows, TuTask } from '../model/types';
 import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
 import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../model/record-extra';
@@ -70,6 +70,14 @@ export function dropUnsentSides(s: Snapshot, cmdId: string, now: number): TuOp[]
     else s.outbox.delete(key);
   }
   return dropped;
+}
+
+// Local wire checks and server refusals both have to settle the whole move before
+// the next command is assigned, including an inverse queued while waiting.
+export function refusedCommand(s: Snapshot, q: Queued, now: number, rows?: TuRows) {
+  const dropped = [...q.ops, ...dropUnsentSides(s, q.cmdId, now)];
+  keepOthers(s, dropped);
+  if (q.ops.some(op => op.kind === 'task.move')) rebaseMoveExtras(s, q.key, dropped, rows?.tasks);
 }
 
 const ownFields = (v: TuJson): TuJsonObject => v && typeof v === 'object' && !Array.isArray(v) ? v : {};
@@ -498,6 +506,7 @@ export function nextBatch(
   const batchCreatedRepeats = new Set<string>();
   const waitingCreates = new Set<string>();
   const movingExtras = new Set<string>();
+  const moving = new Set<string>();
   let settled = false;
   const waitingCells = new Set<string>();
   const undone = undoneCells(s);
@@ -509,6 +518,8 @@ export function nextBatch(
     // A checked date command must see the receipts of earlier edits (including an IME create).
     // Keep the envelope independent too, so invalid cannot roll back an unrelated command.
     if (waiting.dateGuard && commands.length) break;
+    // The next move's local undo needs the actual placement left by this one.
+    if (moving.size && waiting.ops.some(op => op.kind === 'task.move' && moving.has(op.id))) break;
     // A repaired command may now be directly ahead of its undo. Get its answer first
     // while the inverse is still unsent and can be removed on refusal.
     const back = waiting.takesBack;
@@ -567,6 +578,10 @@ export function nextBatch(
     const invalid = !current.ops.length || current.ops.length > 500 || !current.ops.every(isTuOp);
     const reason = invalid ? 'shape' : overhead + commandSize > TU_BATCH_TARGET_BYTES ? 'limit' : null;
     if (reason) {
+      if (current.ops.some(op => op.kind === 'task.move')) {
+        refusedCommand(s, current, now);
+        settled = true;
+      }
       holdRejected(s,current,reason,now);
       continue;
     }
@@ -576,7 +591,10 @@ export function nextBatch(
     count += current.ops.length;
     s.outbox.set(current.key,{...current,batchId});
     if (current.ops.some(o => o.kind === 'task.move')) {
-      for (const op of current.ops) if (op.kind === 'task.set' && op.group === 'extra') movingExtras.add(op.id);
+      for (const op of current.ops) {
+        if (op.kind === 'task.move') moving.add(op.id);
+        if (op.kind === 'task.set' && op.group === 'extra') movingExtras.add(op.id);
+      }
     }
     createdRepeatIds(current.ops, batchCreatedRepeats);
     commands.push(command);

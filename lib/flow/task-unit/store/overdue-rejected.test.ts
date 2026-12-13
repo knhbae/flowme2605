@@ -58,6 +58,152 @@ function rejected(req: Extract<TuRequest, {kind: 'apply'}>, reason = 'today') {
 const extra = (id: string, own_values: Record<string,string>): TuOp =>
   ({kind: 'task.set', id, opId: newOpId(), at: now, base: 0, group: 'extra', value: {own_values}});
 
+test('a move refused before send cannot pass its side duration to the next edit or its undo', async () => {
+  const id = newTaskId(), block = newTimeBlockId(), sent: TuOp[] = [];
+  const {store, database, backend} = await setup((req, fallback) => {
+    if (req.kind === 'apply') sent.push(...req.batch.commands.flatMap(c => c.ops));
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '이전 버전에서 이동'});
+    await store.commitOps([extra(id, {duration: '10분'})]);
+    await store.commitOps([{kind: 'block.put', opId: newOpId(), at: now, id: block,
+      target: 'task', targetId: id, day: yesterday, start: 720, minutes: 35}]);
+    await store.flush();
+    sent.length = 0;
+    const move = overdueMoveOps(store.getTask(id)!, toToday, today, store.getTimeBlocks!());
+    await store.commitOps([...move, extra(id, {duration: '35분'})]);
+    const edit = extra(id, {duration: '35분', place: '도서관'});
+    await store.commitOps([edit]);
+    // A persisted command from an older client fails the current wire check.
+    await database.change('local', s => {
+      const lead = [...s.outbox.values()].find(q => q.ops[0].kind === 'task.move')!;
+      s.outbox.set(lead.key, {...lead, ops: lead.ops.map(op => op.kind === 'task.move' ? {...op, today: 'invalid'} : op)});
+    });
+    await store.flush();
+    assert.equal(store.getHeld()[0].reason, 'shape');
+    assert.deepEqual(sent, [{...edit, value: {own_values: {duration: '10분', place: '도서관'}}}]);
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    await store.undo({firstOpId: edit.opId});
+    await store.flush();
+    assert.deepEqual(backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.own_values, {duration: '10분'});
+  } finally { store.close(); }
+});
+
+test('a retained duplicate folder memo cannot retire the repaired move undo, even on reopen', async () => {
+  const id = newTaskId(), folder = newFolderId(), firstOpId = newOpId();
+  const {store, database} = await setup((req, fallback) => req.kind === 'apply' &&
+    req.batch.commands.some(c => c.ops.some(o => o.kind === 'folder.put')) ? rejected(req, 'folder-name') : fallback());
+  try {
+    await store.putTask(id, {...atYesterday, title: '폴더와 이동'});
+    await store.flush();
+    await store.commitOps([{kind: 'folder.put', id: folder, opId: firstOpId, at: now,
+      row: {title: '중복', sort_key: 'K', memo: '남길 글'}}, ...overdueMoveOps(store.getTask(id)!, toToday, today)]);
+    await store.flush();
+    assert.equal(store.getTask(id)?.do_date, today);
+    assert.equal(store.canUndoCommand({firstOpId}), true);
+    store.close();
+    const reopened = await createTuStore({owner, database, autoSync: false, online: () => false, tabs: {}, now: () => now});
+    try {
+      await reopened.undo({firstOpId});
+      assert.equal(reopened.getTask(id)?.do_date, yesterday);
+      const kept = reopened.getHeld()[0].ops[0];
+      assert(kept.kind === 'folder.put' && kept.row.memo === '남길 글');
+    } finally { reopened.close(); }
+  } finally { store.close(); }
+});
+
+for (const queued of [false, true])
+test('outside the panel, undo never displays the refused date, second move already queued=' + queued, async () => {
+  const id = newTaskId(), tomorrow = '2026-12-08';
+  let first = true;
+  const {store, backend} = await setup(async (req, fallback) => {
+    if (first && req.kind === 'apply' && req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move'))) {
+      first = false;
+      if (!queued) await store.moveTask(id, {...toToday, do_date: tomorrow}, 'M', today);
+      return rejected(req);
+    }
+    return fallback();
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '연달아 이동'});
+    await store.flush();
+    await store.moveTask(id, toToday, 'M', today);
+    if (queued) await store.moveTask(id, {...toToday, do_date: tomorrow}, 'M', today);
+    await store.flush();
+    assert.equal(store.getTask(id)?.do_date, tomorrow);
+    await store.undo();
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    await store.flush();
+    assert.equal(backend.inspectMigration(owner).rows.tasks.find(t => t.id === id)?.do_date, yesterday);
+  } finally { store.close(); }
+});
+
+test('returning to the original date after refusal leaves no phantom undo for a server noop', async () => {
+  const id = newTaskId();
+  let back: TuOp[] = [];
+  const {store} = await setup(async (req, fallback) => {
+    if (req.kind !== 'apply' || !req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move' && o.to.do_date === today))) return fallback();
+    back = overdueMoveOps(store.getTask(id)!, {...toToday, do_date: yesterday}, today);
+    await store.commitOps(back);
+    return rejected(req);
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '원래 날짜로'});
+    await store.flush();
+    await store.moveTask(id, toToday, 'M', today);
+    await store.flush();
+    assert.equal(store.getTask(id)?.do_date, yesterday);
+    assert.equal(store.canUndoCommand({firstOpId: back[0].opId}), false);
+  } finally { store.close(); }
+});
+
+test('the late notice follows a folder replacement receipt and leaves the newer move undo alone', async () => {
+  const id = newTaskId(), other = newTaskId(), folder = newFolderId();
+  let attempt = 0;
+  let newer: TuOp[] = [];
+  const {store} = await setup(async (req, fallback) => {
+    if (req.kind !== 'apply' || !req.batch.commands.some(c => c.ops.some(o => o.kind === 'task.move' && o.id === id))) return fallback();
+    if (++attempt === 1) return rejected(req, 'folder-name');
+    newer = overdueMoveOps(store.getTask(other)!, toToday, today);
+    await store.commitOps(newer);
+    return rejected(req);
+  });
+  try {
+    await store.putTask(id, {...atYesterday, title: '먼저 이동'});
+    await store.putTask(other, {...atYesterday, title: '다음 이동'});
+    await store.flush();
+    const ops = overdueMoveOps(store.getTask(id)!, toToday, today);
+    await store.commitOps([...ops, {kind: 'folder.put', id: folder, opId: newOpId(), at: now, row: {title: '중복', sort_key: 'K'}}]);
+    const watching = watchOverdueRejection(store, [ops[0].opId], [id]);
+    await store.flush();
+    assert.equal(attempt, 2);
+    assert.equal(await watching, 'rejected');
+    await store.undo({firstOpId: newer[0].opId});
+    assert.equal(store.getTask(other)?.do_date, yesterday);
+  } finally { store.close(); }
+});
+
+test('a copy-only move-rejected card remains visible in save status after a newer extra is saved', async () => {
+  const id = newTaskId();
+  const {store, database} = await setup();
+  try {
+    await store.putTask(id, {...atYesterday, title: '기기에 보관'});
+    await store.flush();
+    await database.change('local', s => {
+      s.held.set('draft', {cmdId: 'draft', key: ++s.meta.serial, heldAt: now, reason: 'move-rejected',
+        ops: [extra(id, {place: '남길 장소'})]});
+    });
+    await store.commitOps([extra(id, {duration: '10분'})]);
+    await store.flush();
+    assert.equal(store.getHeld()[0].reason, 'move-rejected');
+    assert.deepEqual(store.getStatus(), {state: 'failed', count: 1});
+    assert.equal(store.getHasUnsent(), true);
+    await store.discardHeld('draft');
+    assert.equal(store.getStatus().state, 'saved');
+  } finally { store.close(); }
+});
+
 test('a legacy edit merged into a refused move side remains copyable but cannot be sent on its own', async () => {
   const id = newTaskId(), block = newTimeBlockId(), sent: TuOp[] = [];
   const {store, database} = await setup((req, fallback) => {

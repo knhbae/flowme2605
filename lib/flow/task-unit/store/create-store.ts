@@ -232,8 +232,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const nextHeld=[...snapshot.held.values()].sort((a,b)=>a.key-b.key);
     const changedHeld=!equal(held,nextHeld);
     if(changedHeld)held=nextHeld;
+    // A later extra snapshot cannot certify that a copy-only move draft's text was saved.
+    const heldCount=held.filter(h=>h.reason==='move-rejected' || h.source || activeHeldOps(h).length || noteDraft(h)).length;
     let next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || dayDrafts.failed || !!snapshot.meta.stop,
-      held.filter(h=>h.source || activeHeldOps(h).length || noteDraft(h)).length,memory.getConflicts().length,online(),
+      heldCount,memory.getConflicts().length,online(),
       [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
     if(isSendStop(snapshot.meta.stop))next.stopped=snapshot.meta.stop;
     if(snapshot.meta.unconfirmedBatches?.length)next.unconfirmed=snapshot.meta.unconfirmedBatches.reduce((n,b)=>n+b.commands.length,0);
@@ -245,7 +247,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const noticeChanged=notice?.id!==nextNotice?.id;
     if(noticeChanged)notice=nextNotice;
     const stagedDetailCount=readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage).length;
-    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||stagedDetailCount||nextHeld.some(h=>h.source||activeHeldOps(h).length||noteDraft(h))||writeFailed||journal.failed||dayDrafts.failed);
+    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||stagedDetailCount||heldCount||writeFailed||journal.failed||dayDrafts.failed);
     const changedUnsent=nextUnsent!==unsent;unsent=nextUnsent;
     const heldMode=heldNoteMode();
     const nextHeldPending=[...snapshot.outbox.values()]
@@ -680,7 +682,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     },
     localOpState(opId){
       for(const q of [...snapshot.outbox.values(),...snapshot.held.values()])
-        if(q.ops.some(op=>op.opId===opId))return 'queued';
+        if(q.ops.some(op=>op.opId===opId) || q.absorbed?.includes(opId))return 'queued';
       for(const p of pending.values())if(p.ops.some(op=>op.opId===opId))return 'pending';
       return null;
     },

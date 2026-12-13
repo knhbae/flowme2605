@@ -2,7 +2,7 @@ import { redirectedTaskFolder } from './folder-recovery';
 import { noteKey, type RecordNote, occurrenceKey,preferences, type Stage3Tables,type S3Kind,type TuRepeat,type TuOccurrence,type TuDayMemo,type TuPreferenceRow } from '../model/stage3';
 import { decide, type TuDecisionContext } from '../model/conflict';
 import { gateRecordOpForSend } from '../model/record-extra';
-import type { TuDecision } from '../model/conflict';
+import type { TuDecision, TuMoveEffect } from '../model/conflict';
 import type { TuOp } from '../model/ops';
 import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
@@ -125,9 +125,12 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   // A refused folder assignment is also only a draft if another device deleted the task:
   // replaying task.set on a tombstone would make it appear live again.
   // Other edits in the same card (for example a memo) are still local drafts.
+  const refused = new Map<string, number>();
   const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt && !q.series && q.reason!=='move-rejected' && !q.ops.some(isSeriesOp) && !q.ops.some(carriesAlarm)).map(q=>{
     const moved = new Set(q.ops.flatMap(op=>op.kind==='task.move'?[op.id]:[]));
-    return {...q,ops:activeHeldOps(q).filter(op=>
+    const active = activeHeldOps(q);
+    for (const op of active) if (op.kind === 'task.move') refused.set(op.id, Math.min(q.key, refused.get(op.id) ?? Infinity));
+    return {...q,ops:active.filter(op=>
       !(op.kind==='task.set' && op.group==='folder' && value<TuTask>(s,'task',op.id)?.deleted_at) &&
       op.kind!=='task.move' && !(moved.size && (s.meta.ruleOps?.includes(op.opId) || op.kind.startsWith('block.') ||
         op.kind==='task.set' && op.group==='extra' && moved.has(op.id))) &&
@@ -135,13 +138,29 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
       op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))};
   });
+  // A second move may have captured the rejected placement as its starting point.
+  // Replay gives its actual prior date, order and record, even for an already queued undo.
+  const effects = new Map<string, TuMoveEffect>();
+  const refresh = (entry: Inverse): Inverse => entry.moves?.some(m => effects.has(m.id))
+    ? {...entry, moves: entry.moves.map(m => ({...m, effect: effects.get(m.id) ?? m.effect}))}
+    : entry;
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) {
     if ('dateGuard' in cmd && cmd.dateGuard && op.kind.startsWith('task.')) {
       const t = value<TuTask>(s, 'task', op.id);
       if (!t || t.deleted_at || t.parent_id && value<TuTask>(s, 'task', t.parent_id)?.deleted_at) continue;
     }
-    localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined,'dateGuard' in cmd && !!cmd.dateGuard);
+    const undo = cmd.undoContext && effects.size ? refresh(cmd.undoContext) : cmd.undoContext;
+    const result = localOp(s,op,now,undo,'dateGuard' in cmd && !!cmd.dateGuard);
+    if (op.kind === 'task.move' && !op.undoOf && result.effect && cmd.key > (refused.get(op.id) ?? Infinity)
+        && !s.outbox.get(cmd.key)?.batchId) effects.set(op.opId, result.effect);
+  }
+  if (effects.size) {
+    s.meta.undo = s.meta.undo.map(refresh);
+    for (const [key,q] of s.outbox) if (!q.batchId && q.undoContext) {
+      const undoContext = refresh(q.undoContext);
+      if (undoContext !== q.undoContext) s.outbox.set(key, {...q, undoContext});
+    }
   }
 }
 export function reapplyPending(s:Snapshot,now:number) {

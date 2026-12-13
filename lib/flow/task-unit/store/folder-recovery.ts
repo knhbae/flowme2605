@@ -102,7 +102,11 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
     s.held.delete(h.cmdId);
     if(create){
       removedFolders.add(create.id);
-      if(keepProperties){const cmdId=newCmdId();s.held.set(cmdId,{...h,key:++s.meta.serial,cmdId,ops:[create]});}
+      if(keepProperties){
+        // The original IDs now identify the repaired command, including its undo on reopen.
+        const cmdId=newCmdId();
+        s.held.set(cmdId,{cmdId,key:++s.meta.serial,reason:h.reason,heldAt:h.heldAt,ops:[{...create,opId:newOpId()}]});
+      }
     }
     if(ops.length){
       for(const op of ops)if(op.kind==='task.put')retryTasks.add(op.id);
