@@ -74,8 +74,12 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   useEffect(() => { setHydrated(true); }, []);
   useEffect(()=>{
     if(!gate||callback)return;
-    const store=tabStorage(),reason=store?.getItem(exitKey) as Exit|null;
-    store?.removeItem(exitKey);
+    let reason:Exit|null=null;
+    try{
+      const store=tabStorage();
+      reason=store?.getItem(exitKey) as Exit|null;
+      store?.removeItem(exitKey);
+    }catch{return;}
     if(reason==='under'||reason==='locked')setExit(reason);
     if(reason==='cancelled')setMessage('로그아웃했어요. 동의하지 않아 아무것도 남기지 않았어요.');
     if(reason==='logout')setMessage('로그아웃했어요. 쓴 내용은 그대로 남아 있어요.');
@@ -364,16 +368,25 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   }
   const signedIn = !!view.ownerId && !logoutPending;
   const writingSession = workspaceSession && signedIn && mode !== 'new-password' && !recoveryBlocked && callbackPhase === 'ready' ? workspaceSession : null;
+  // On the pre-TU page a first, confirmed signup uses its original open RPC.
+  // Never auto-create a second workspace for a returning TU user.
+  const requestedOpen=useRef<string|null>(null);
+  useEffect(()=>{
+    if(gate&&!loginOnly&&cleared&&view.ownerId===cleared&&view.status==='new-account'&&requestedOpen.current===cleared){
+      requestedOpen.current=null;
+      void boundary.current?.load(true);
+    }
+  },[gate,loginOnly,cleared,view.ownerId,view.status]);
   if(gate&&exit&&!workspaceSession)return <React.Suspense fallback={null}>
     <Contact locked={exit==='locked'} back={()=>setExit(null)}/>
   </React.Suspense>;
   if(gate&&config&&writingSession&&cleared!==writingSession.userId){
     const id=writingSession.userId;
     return <React.Suspense fallback={<p role="status">{statuses.checking}</p>}>
-      <ConsentSession key={id} config={config} owner={id} startTu={loginOnly} onAccepted={()=>{
+      <ConsentSession key={id} config={config} owner={id} startTu={loginOnly} onAccepted={fresh=>{
         if(acceptedOwner.current!==id||suppressSession.current)return;
         if(loginOnly)window.location.replace(landing.current);
-        else clear(id);
+        else {requestedOpen.current=fresh?id:null;clear(id);}
       }}/>
     </React.Suspense>;
   }
@@ -386,8 +399,8 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
       :<AlphaWorkspace key={workspaceSession.userId} config={config} session={workspaceSession} email={accountEmail} onSignOut={signOut} pmWriting={appWriting?'v11-pm/1':undefined} nativeAuthoringEnabled={nativeAuthoringEnabled} readProbe={readProbe} privacyContact={privacyContact} />;
   } else legacy = <main className={styles.page}>
     {/* F6-B1 (11/9, 방향 B): navy on top (the 흐름 마크 and wordmark, one sentence, a Flow 실), the sign-in on a paper sheet. */}
-    <header className={styles.header}><a href="/alpha" className={styles.brand}><ProgramFlowMark className={styles.brandMark} />FlowMe</a>
-      <p className={styles.tagline}>해 본 사람의 계획을<br /><span>내 일정으로.</span></p>{LOGIN_THREAD}</header>
+    <header className={styles.header} data-consent-signup={gate&&mode==='signup'||undefined}><a href="/alpha" className={styles.brand}><ProgramFlowMark className={styles.brandMark} />FlowMe</a>
+      <p className={styles.tagline}>해 본 사람의 계획을<br /><span>내 일정으로.</span></p>{!(gate&&mode==='signup')&&LOGIN_THREAD}</header>
     <section className={styles.panel} aria-labelledby="alpha-heading">
       {!config ? <><h1 id="alpha-heading">지금은 로그인할 수 없습니다</h1><p>잠시 뒤 다시 시도해 주세요.</p></>
         : logoutPending ? <><h1 id="alpha-heading">로그아웃 확인이 필요합니다</h1><button disabled={busy} onClick={() => void signOut()}>로그아웃 다시 시도</button></>

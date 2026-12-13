@@ -56,7 +56,11 @@ export function AccountOriginal({config}:{config:Config|null}){
     }catch{setOwner(null);}
   },[config]);
   if(config?.consentGate&&owner&&owner!==accepted)return <PendingGate fallback={<p>계정 확인 중…</p>}>
-    <ConsentSession key={owner} config={config} owner={owner} onAccepted={()=>{if(live.current===owner)setAccepted(owner);}}/>
+    <ConsentSession key={owner} config={config} owner={owner} onAccepted={fresh=>{
+      if(live.current!==owner)return;
+      if(fresh)window.location.replace('/alpha');
+      else setAccepted(owner);
+    }}/>
   </PendingGate>;
   return <main className="tuMigration"><h1>예전 글</h1>
     {config&&owner?<OriginalDocuments key={owner} owner={owner} config={config} current={current}/>:

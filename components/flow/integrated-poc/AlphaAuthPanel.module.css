@@ -41,3 +41,7 @@
 .panel .privacy { display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; margin: 12px 0 0; color: var(--flowme-b-muted); font-size: 14px; line-height: 1.5; }
 .panel .privacy > svg { flex: none; }
 .panel .privacyMore { width: auto; min-height: 44px; padding: 0 8px; background: transparent; color: var(--flowme-b-primary-strong); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.header[data-consent-signup] { padding-top:max(22px,env(safe-area-inset-top));padding-bottom:22px; }
+.header[data-consent-signup] .brand { font-size:26px;min-height:38px; }
+.header[data-consent-signup] .brandMark { width:32px;height:32px; }
+.header[data-consent-signup] .tagline { font-size:17px;margin-top:6px; }

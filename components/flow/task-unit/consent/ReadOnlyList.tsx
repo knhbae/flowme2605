@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import type {AlphaAuthConfig} from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {getAlphaBrowserClient} from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import {isTuOpenResult,isTuPullResult} from '../../../../lib/flow/task-unit/model/wire';
+import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {TuTask} from '../../../../lib/flow/task-unit/model/types';
 import {createTuEndpointTransport,createTuTransport} from '../tu-transport';
 import {readOriginal,originalText} from '../../../../lib/flow/task-unit/legacy-close/original';
@@ -33,8 +34,9 @@ async function read(config:AlphaAuthConfig,owner:string,signal:AbortSignal) {
     if(page.value.next<=cursor)throw Error();
     cursor=page.value.next;
   }
+  const today=localToday();
   return [...tasks.values()].filter(t=>!t.deleted_at).sort((a,b)=>a.sort_key.localeCompare(b.sort_key))
-    .map((t):Item=>({id:t.id,title:t.title,memo:t.memo,time:[t.do_date,t.do_time?.slice(0,5)].filter(Boolean).join(' ')||'언제',done:t.status==='done'}));
+    .map((t):Item=>({id:t.id,title:t.title,memo:t.memo,time:[t.do_date===today?null:t.do_date,t.do_time?.slice(0,5)].filter(Boolean).join(' ')||'언제',done:t.status==='done'}));
 }
 
 export function ReadOnlyList({owner,config,edit}:{owner:string;config:AlphaAuthConfig;edit:()=>void}){

@@ -25,7 +25,7 @@ export function Contact({locked,back}:{locked:boolean;back:()=>void}){
   </Paper>;
 }
 
-type Props={owner:string;config:AlphaAuthConfig;onAccepted:()=>void;startTu?:boolean};
+type Props={owner:string;config:AlphaAuthConfig;onAccepted:(fresh:boolean)=>void;startTu?:boolean};
 // Key this component by owner. Auth changes retire both the view and the in-flight token.
 export default function ConsentSession({owner,config,onAccepted,startTu=true}:Props){
   const [checks,change]=useState(emptyChecks);
@@ -45,7 +45,7 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
       const result=await start({kind:'start'});
       if(!isTuOpenResult(result)||!result.ok||!result.value.exists)throw Error();
     }
-    if(current(controller))grant.current();
+    if(current(controller))grant.current(fresh);
   }
   useEffect(()=>{
     const controller=new AbortController();
@@ -54,9 +54,14 @@ export default function ConsentSession({owner,config,onAccepted,startTu=true}:Pr
     void (async()=>{
       const result=await send(controller)({kind:'status'});
       if(!current(controller)||result==='deleted')return;
-      if(result==='accepted'){forgetSignup(localStorage,owner);grant.current();return;}
+      if(result==='accepted'){forgetSignup(localStorage,owner);grant.current(false);return;}
       if(result==='new'&&signupPending(localStorage,owner,Date.now())){
-        await accept(controller,true);return;
+        const {data}=await getAlphaBrowserClient(config).auth.getSession();
+        if(!current(controller)||data.session?.user.id!==owner)throw Error();
+        if(data.session.user.app_metadata?.provider==='email'){
+          await accept(controller,true);return;
+        }
+        forgetSignup(localStorage,owner);
       }
       setState(result);
     })().catch(()=>{if(current(controller))setState('failed');});
