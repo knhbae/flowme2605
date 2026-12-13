@@ -151,7 +151,7 @@ test('the command is the [고르기] bar’s own (subChosenOps → organize nest
   const src = fs.readFileSync(path.join(__dirname, 'under-pick.ts'), 'utf8');
   assert.ok(src.includes('const ops = subChosenOps(data, ids, targetId, today);'), 'no new op');
   const bar = fs.readFileSync(path.join(__dirname, 'SelectBarV2.tsx'), 'utf8');
-  assert.ok(bar.includes("{step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}"), 'the bar’s 하위로 goes through the same sheet');
+  assert.ok(bar.includes("{step === 'sub' && <UnderSheet store={store} ids={ids} currentIds={atTap} close={() => setStep('bar')} done={cancel} />}"), 'the bar’s 하위로 goes through the same sheet');
 
   // On a real store: the task goes under, keeps its date and time (rule A), leaves its folder, and 되돌리기 puts all of it back.
   const owner = 'under-synthetic', now = Date.parse(DAY + 'T03:00:00Z');

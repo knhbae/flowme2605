@@ -7,7 +7,7 @@ import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 
 export function weekPickRows(tasks: readonly TuTask[], folderId: string): TuTask[] {
   const byId = rowsById(tasks);
-  return tasks.filter(row => row.folder_id === folderId && !row.deleted_at && !row.parent_id &&
+  return tasks.filter(row => row.folder_id === folderId && !row.deleted_at && !row.delete_batch && !row.parent_id &&
     row.status === 'open' && row.do_unit === 'none' && !row.do_date && !row.repeat_from &&
     !noCheckStored(row) && !isOpenOngoing(row) && readLink(byId, row).kind !== 'linked');
 }

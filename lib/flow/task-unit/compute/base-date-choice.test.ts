@@ -3,7 +3,7 @@ import test from 'node:test';
 import { newFolderId, newOpId, newTaskId } from '../model/ids';
 import type { TuMoveOp, TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
-import { baseDateChoice, keepBaseDateOps } from './base-date-choice';
+import { baseDateChoice } from './base-date-choice';
 import { linkRuleOps } from './linked-dates';
 import { transferTasks } from '../actions/commands';
 import { TuMemoryBackend } from '../server/memory-backend';
@@ -29,22 +29,17 @@ const move = (date: string | null): TuMoveOp => ({ kind: 'task.move', id: 'writt
   base: 1, sort_key: 'written', to: { do_unit: date ? 'day' : 'none', do_date: date, do_time: null } });
 
 for (const date of ['2026-12-22', null]) {
-  test((date ? '기준 날 옮기기' : '기준 날 날짜 빼기') + '에서 직접·간접 날짜와 마감을 미리 보고 같은 명령에서 같이 옮기거나 연결만 푼다', () => {
+  test((date ? '기준 날 옮기기' : '기준 날 날짜 빼기') + '에서 직접·간접 날짜와 마감을 미리 보고 같은 명령에서 연결을 보존하며 같이 옮긴다', () => {
     const ops = [move(date)];
     const plan = baseDateChoice(tasks, ops);
     assert.deepEqual(plan.followers.map(row => row.id), ['ticket', 'print', 'reminder', 'badge']);
-    assert.deepEqual([...plan.direct], [['ticket', ['base']], ['badge', ['due_base']]]);
     assert.deepEqual(plan.changes.map(change => [change.id, change.field, change.date]), [
       ['ticket', 'do', date && '2026-12-20'], ['badge', 'due', date], ['print', 'do', date && '2026-12-19'], ['reminder', 'due', date && '2026-12-19'],
     ]);
     const follow = linkRuleOps(ops, tasks, today, 1, true);
     assert.deepEqual(follow.map(op => [op.id, op.kind === 'task.move' ? op.to.do_date : op.kind === 'task.set' && op.group === 'due' && op.value.due_date]),
       plan.changes.map(change => [change.id, change.date]));
-    const unlinks = keepBaseDateOps(plan.rows, plan.direct, 1);
-    assert.deepEqual(unlinks.map(op => op.kind === 'task.set' && op.group === 'extra' && op.value.own_values), [
-      { place: '시험장', due_base: link('practical', -1) }, { base: link('practical', -2) },
-    ]);
-    assert.deepEqual(linkRuleOps([...ops, ...unlinks], tasks, today, 1, true), []);
+    assert.ok(!follow.some(op => op.kind === 'task.set' && op.group === 'extra'));
     const extra = row('new', '2026-12-20', { base: link('written', 0) });
     assert.notEqual(baseDateChoice([...tasks, extra], ops).membership, plan.membership);
   });
@@ -62,7 +57,7 @@ test('하루와 날짜 빼기만 허용하고 시간만 바꾸거나 연결이 �
   assert.equal(baseDateChoice(tasks.slice(0, 2), [move(null)]).followers.length, 0);
 });
 
-test('메모리 서버가 확인한 날짜 빼기와 그대로 두기를 firstOpId 한 번으로 되돌린다', async () => {
+test('메모리 서버가 확인한 기준 날과 연결된 날짜 빼기를 firstOpId 한 번으로 되돌린다', async () => {
   const owner = '00000000-0000-4000-8000-000000000012';
   const at = Date.parse(today + 'T00:00Z');
   const server = new TuMemoryBackend([owner], () => at);
@@ -80,13 +75,12 @@ test('메모리 서버가 확인한 날짜 빼기와 그대로 두기를 firstOp
     await store.retrySync();
     const ops = transferTasks(store, [base], { when: { do_unit: 'none', do_date: null } }, 'move', today);
     const plan = baseDateChoice(store.getTasks(), ops);
-    ops.push(...keepBaseDateOps(plan.rows, plan.direct));
     let sent = '';
     await store.commitOps(ops, undefined, { dateGuard: { rows: plan.rows, queued: id => { sent = id; } } });
     await store.retrySync();
-    assert.deepEqual(store.getDateReceipt?.(sent), { changed: [base, direct], conflicts: [], rejected: [] });
-    assert.deepEqual([base, direct, indirect].map(id => store.getTask(id)!.do_date), [null, '2026-12-18', '2026-12-17']);
-    assert.equal(store.getTask(direct)!.own_values, null);
+    assert.deepEqual(store.getDateReceipt?.(sent), { changed: [base, direct, indirect], conflicts: [], rejected: [] });
+    assert.deepEqual([base, direct, indirect].map(id => store.getTask(id)!.do_date), [null, null, null]);
+    assert.deepEqual(store.getTask(direct)!.own_values, { base: link(base, -2) });
     let undone = '';
     await store.undo({ firstOpId: ops[0].opId }, id => { undone = id; });
     await store.retrySync();

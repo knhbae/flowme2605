@@ -15,11 +15,12 @@ type Request = {
   onSettled?: (success: boolean) => void;
   notice?: (message: Notice) => void;
 };
+type Feedback = Pick<Request, 'rows' | 'notice' | 'onPhase'> & { text?: string };
 const undoMs = 5000;
 const failed = '저장하지 못했어요. 다시 시도해 주세요.';
 const stale = '바뀐 일이 있어요. 확인하고 다시 골라 주세요.';
 
-function announce(request: Request, message: Notice) {
+function announce(request: Feedback, message: Notice) {
   request.notice?.(message);
   snack({text: message.text, duration: message.undo ? undoMs : message.error ? 8000 : 5000,
     ...(message.undo ? { action: { label: '되돌리기', run: message.undo } } : {})});
@@ -27,7 +28,7 @@ function announce(request: Request, message: Notice) {
 
 // Status subscriptions outlive the selection bar and the organize sheet. A missing receipt
 // (including a 503 or a dropped connection) is never treated as an acknowledgement.
-function watch(store: TuStore, cmdId: string, request: Request, finish: (result: DateReceipt) => void) {
+function watch(store: TuStore, cmdId: string, request: Feedback, finish: (result: DateReceipt) => void) {
   let waiting = false;
   const ids = request.rows.map(t => t.id);
   const check = () => {
@@ -54,20 +55,22 @@ function watch(store: TuStore, cmdId: string, request: Request, finish: (result:
   if (store.getStatus().stopped) void store.retrySync().catch(() => {});
 }
 
-function resultText(store: TuStore, request: Request, receipt: DateReceipt, undo: boolean) {
+function resultText(store: TuStore, request: Feedback, receipt: DateReceipt, undo: boolean) {
   const name = (id: string) => request.rows.find(t => t.id === id)?.title || store.getTask(id)?.title || '시간표';
   const names = (ids: string[]) => [...new Set(ids)].map(id => '“' + name(id) + '”').join(', ');
   const parts: string[] = [];
+  if (receipt.revived?.length) parts.push('삭제한 일이 서버에서 되살아났어요. 확인해 주세요 · ' + names(receipt.revived));
   if (receipt.conflicts.length) parts.push('다른 기기의 변경을 유지했어요 · ' + names(receipt.conflicts));
   if (receipt.rejected.length) parts.push((undo ? '되돌리지 못했어요 · ' : '저장하지 못해 원래대로 돌렸어요 · ') + names(receipt.rejected));
   if (parts.length) {
     if (receipt.changed.length) parts.unshift(undo ? '일부만 되돌렸어요.' : '일부만 저장했어요.');
     return {text: parts.join(' '), error: true};
   }
-  return {text: undo ? '되돌렸어요.' : request.text};
+  if (!receipt.changed.length) return {text: undo ? '되돌리지 못했어요. 바뀐 일이 없어요.' : '저장된 변경이 없어요.', error: true};
+  return {text: undo ? '되돌렸어요.' : request.text ?? '저장했어요.'};
 }
 
-async function undoDates(store: TuStore, firstOpId: string, request: Request) {
+export async function undoDates(store: TuStore, firstOpId: string, request: Feedback) {
   let cmdId: string | undefined;
   try {
     await store.undo({firstOpId}, id => { cmdId = id; });
@@ -95,7 +98,9 @@ export async function submitI3(store: TuStore, request: Request): Promise<boolea
     await store.commitOps(checkCommand(ops), undefined, {dateGuard: {rows, validate, queued: id => { cmdId = id; }}});
     if (!cmdId) throw new Error('not-queued');
   } catch (e) {
-    const text = e instanceof RangeError && e.message === 'linked-too-many'
+    const text = e instanceof RangeError && e.message === 'date-link-edit'
+      ? '기준 날과 연결된 일이 있어요. 해당 줄에서 날짜를 바꿔 주세요.'
+      : e instanceof RangeError && e.message === 'linked-too-many'
       ? '연결된 일까지 500건을 넘었어요. 더 적게 골라 주세요.'
       : e instanceof RangeError && e.message.startsWith('한 번에') ? e.message
       : e instanceof Error && e.message === 'date-changed' ? stale : failed;

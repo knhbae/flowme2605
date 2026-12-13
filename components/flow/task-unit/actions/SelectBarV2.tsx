@@ -5,7 +5,7 @@
 // carries 되돌리기 (store.undo of that command). 지우기 asks nothing: the tasks go to 복구함.
 // 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 ("N개를 폴더로 옮기기 · 날짜는 그대로예요"), imported Flow folders left
 // out as before; a folder made there takes the chosen lines at once.
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { freezeDeleteAsk, sameSelection, type DeleteAsk } from '../../../../lib/flow/task-unit/actions/delete-ask';
 import {
@@ -42,8 +42,26 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
   const allFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const busy = useRef(false);
-  const ids = order().filter(id => selected.has(id));
-  for (const id of selected) if (!ids.includes(id)) ids.push(id);
+  // Re-read the list for delayed confirmations too. Selection is never a source of extra rows.
+  const liveIds = () => order().filter(id => {
+    const row = store.getTask(id);
+    return selected.has(id) && row && !row.deleted_at && !row.delete_batch;
+  });
+  const ids = liveIds();
+  function atTap() {
+    const current = liveIds();
+    const dropped = selected.size - current.length;
+    if (dropped > 0) {
+      setSelected(new Set(current));
+      snack({text: dropped + '개는 다른 기기에서 바뀌어 뺐어요'});
+    }
+    return current;
+  }
+  useEffect(() => {
+    if (busy.current) return;
+    const current = atTap();
+    if (!current.length) { setStep('bar'); setConfirm(null); setEventAsk(null); }
+  }, [tasks, selected]);
   const bar = selectBar(store, ids);
   const titles = (list: readonly string[]) => list.map(id => store.getTask(id)?.title ?? '');
   const allOn = (() => { const all = order(); return all.length > 0 && all.every(id => selected.has(id)); })();
@@ -62,12 +80,11 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     } catch { setError('저장하지 못했어요. 다시 해 주세요.'); } finally { busy.current = false; }
   }
 
-  const liveIds = () => ids.filter(id => { const r = store.getTask(id); return !!r && !r.deleted_at; });
   // The selection as of the latest draw, for a 창 that finishes loading after the press.
   const liveNow = useRef(liveIds);
-  liveNow.current = liveIds;
+  liveNow.current = atTap;
   const allTop = ids.every(id => !store.getTask(id)?.parent_id);
-  const n = weekMove ? selected.size : bar.count;
+  const n = bar.count;
   const period = weekMove ? weekPickPeriod(displayDay) : null;
   const toggleAll = () => setSelected(allOn ? new Set() : new Set(order()));
 
@@ -88,24 +105,26 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
           if(current.label!==period.label){
             setDisplayDay(day);setError('날짜가 바뀌었어요. 기간을 확인하고 다시 눌러 주세요.');return;
           }
-          setError('');weekMove(ids,current);
+          const live = atTap();
+          if (live.length) { setError(''); weekMove(live, current); }
         }}>{period.label}</button>
       </>}
       <button type="button" data-v2-act="date" disabled={!bar.enabled.date || store.readOnly} title={bar.why ?? undefined}
-        onClick={() => moveDate(ids)}><span aria-hidden="true">📅</span>날짜</button>
+        onClick={() => moveDate(atTap())}><span aria-hidden="true">📅</span>날짜</button>
       {bar.subsOnly
         // 12/4 rule A (mockup subtask-rule-a-v2 s9): only 하위 할 일 chosen — 날짜 · 끝냄 · 지우기.
         ? <button type="button" data-v2-act="done" disabled={!bar.enabled.done || store.readOnly}
           // 12/4 rule A: a task it ends with 하위 할 일 still open (not chosen) gets one notice with [같이 끝내기].
-          onClick={() => void commit(() => doneChosenOps(store, ids, localToday()), selectSnackText('done', titles(ids)), undefined,
-            (ops, base) => chosenDoneSnack(store, ids, ops, base))}><span aria-hidden="true">✓</span>끝냄</button>
+          onClick={() => { const ids = atTap(); if (ids.length) void commit(() => doneChosenOps(store, ids, localToday()), selectSnackText('done', titles(ids)), undefined,
+            (ops, base) => chosenDoneSnack(store, ids, ops, base)); }}><span aria-hidden="true">✓</span>끝냄</button>
         : <>
-          <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
+          <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); if (atTap().length) setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
           <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly}
-            onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
+            onClick={() => { setError(''); if (atTap().length) setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
         </>}
       <button type="button" className={s.del} data-v2-act="delete" disabled={!bar.enabled.delete || store.readOnly}
-        onClick={() => { const ask = freezeDeleteAsk(store.getTasks(), liveIds());
+        onClick={() => { const ids = atTap(); if (!ids.length) return;
+          const ask = freezeDeleteAsk(store.getTasks(), ids);
           // Opened only if the selection is still the one pressed on (it may change while the 창 loads).
           if (ask.events) void import('./EventDeleteSheet').then(m => { setEventKit(m); if (sameSelection(ask, liveNow.current())) setEventAsk(ask); }, () => setError('저장하지 못했어요. 다시 해 주세요.')); else void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB); }}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>
@@ -114,19 +133,25 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     </div>}
     {error && (!weekMove || step === 'sub' || confirm) && <p role="alert" className={s.error}>{error}</p>}
     {eventAsk && eventKit && <eventKit.EventDeleteSheet title={titles(eventAsk.ids)[0] ?? ''} count={eventAsk.ids.length} events={eventAsk.events} escape close={() => setEventAsk(null)}
-      keep={() => { const ask = eventAsk; setEventAsk(null); void commit(() => eventKit.deleteKeepingEvents(store, ask.ids), selectSnackText('delete', titles(ask.ids)) + ' · 일정 ' + ask.events + '개는 남겼어요', DELETE_SUB); }}
-      all={() => { const ask = eventAsk; setEventAsk(null); void commit(() => deleteChosenOps(store, ask.ids), selectSnackText('delete', titles(ask.ids)), DELETE_SUB); }} />}
-    {step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}
+      keep={() => { const ask = eventAsk; setEventAsk(null); if (!sameSelection(ask, atTap())) return; void commit(() => eventKit.deleteKeepingEvents(store, ask.ids), selectSnackText('delete', titles(ask.ids)) + ' · 일정 ' + ask.events + '개는 남겼어요', DELETE_SUB); }}
+      all={() => { const ask = eventAsk; setEventAsk(null); if (!sameSelection(ask, atTap())) return; void commit(() => deleteChosenOps(store, ask.ids), selectSnackText('delete', titles(ask.ids)), DELETE_SUB); }} />}
+    {step === 'sub' && <UnderSheet store={store} ids={ids} currentIds={atTap} close={() => setStep('bar')} done={cancel} />}
     {confirm && <MoveConfirmSheet title={n + '개를 폴더로 옮기기'} preview={confirm.preview} go={confirm.go} close={() => setConfirm(null)} />}
     {step === 'folder' && <FolderFind folders={allFolders} tasks={tasks} title={n + '개를 폴더로 옮기기'} sub="날짜는 그대로예요." noSource allowNone={allTop}
       store={store} anchor={typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-v2-act="folder"]')}
       close={() => setStep('bar')}
       pick={(folderId, made) => {
         setStep('bar');
-        const go = folderId === null
-          ? () => commit(() => transferTasks(store, ids, { folderId: null }, 'move'), selectSnackText('folder', titles(ids), '폴더 없음'))
-          : () => commit(() => folderChosenOps(store, ids, folderId, localToday()),
-            selectSnackText('folder', titles(ids), made?.title ?? store.getFolders().find(f => f.id === folderId)?.title ?? ''));
+        const ids = atTap();
+        if (!ids.length) return;
+        const go = async () => {
+          const live = new Set(liveNow.current());
+          const kept = ids.filter(id => live.has(id));
+          if (!kept.length) return;
+          const name = folderId === null ? '폴더 없음' : made?.title ?? store.getFolders().find(f => f.id === folderId)?.title ?? '';
+          await commit(() => folderId === null ? transferTasks(store, kept, { folderId: null }, 'move')
+            : folderChosenOps(store, kept, folderId, localToday()), selectSnackText('folder', titles(kept), name));
+        };
         let preview: UnderPreview;
         try { preview = chosenFolderPreview(store, ids, folderId, made?.title); } catch { void go(); return; }
         setConfirm({ preview, go: async () => { setConfirm(null); await go(); } });

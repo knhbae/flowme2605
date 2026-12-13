@@ -292,15 +292,7 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
   }
   // BASE_FOLLOW off: a date changing moves no task that counts from it.
   if (moved.size && follow) {
-    // Follow the graph that will survive this command. Filtering out a detached row *after* traversal
-    // would still move its children and their deadlines through an edge the user just removed.
-    const graph = new Map(byId);
-    for (const op of [...planned, ...out]) {
-      if (op.kind !== 'task.set' || op.group !== 'extra') continue;
-      const row = graph.get(op.id);
-      if (row) graph.set(op.id, { ...row, own_values: op.value.own_values });
-    }
-    const changes = linkedDateChanges(graph, moved, revived).filter(c => !gone.has(c.id) && !ownSet.has(c.id) &&
+    const changes = linkedDateChanges(byId, moved, revived).filter(c => !gone.has(c.id) && !ownSet.has(c.id) &&
       !(c.field === 'do' ? commandMoves.has(c.id) : commandDue.has(c.id)) && !(drops.get(c.id)?.has(c.field === 'do' ? 'base' : 'due_base')));
     out.push(...linkedChangeOps(byId, changes, today, at));
   }

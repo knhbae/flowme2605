@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { overdueList, splitOverdue } from '../../../../lib/flow/task-unit/compute/overdue';
+import { overdueMoveOps, overdueList, splitOverdue } from '../../../../lib/flow/task-unit/compute/overdue';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 
@@ -1071,4 +1071,28 @@ test('2건 칩은 루트 16px에서 제목만 24px로 바꿔도 나타나고 제
   title.px = 24;
   deliver(title, 'attributes');
   assert.deepEqual(collapsed, [false, true, false]);
+});
+
+test('I3 Monday without week rows sends byte-identical next39 bulk ops including its block', t=>{
+  const monday='2026-12-14', sunday='2026-12-13';
+  const rows=['a','b','c','d'].map(id=>task(id,id,{do_date:sunday,do_time:'10:00',folder_id:null}));
+  const store=fakeStore(rows);
+  const slot={id:'block-1',target_type:'task' as const,target_id:'a',day:sunday,start_min:720,minutes:60,deleted_at:null,
+    at_ms:1,device_id:'peer',seq:2,created_at:sunday,updated_at:sunday};
+  store.getTimeBlocks=()=>[slot];
+  let sent:Parameters<TuStore['commitOps']>|undefined;
+  store.commitOps=async (...args)=>{sent=args;throw new Error('capture only');};
+  const ui=mountBusySheet(store,monday);
+  try{
+    let n=0;
+    t.mock.method(globalThis.crypto,'randomUUID',()=>String(++n).padStart(36,'0'));
+    t.mock.method(Date,'now',()=>1797200000000);
+    const expected=rows.flatMap(row=>overdueMoveOps(row,{do_unit:'day',do_date:monday,do_time:row.do_time},monday,[slot]));
+    n=0;
+    ui.click('data-v14-busy-bulk-today');
+    assert.ok(sent);
+    assert.equal(sent.length,1,'existing commitOps path without a date guard');
+    assert.equal(JSON.stringify(sent[0]),JSON.stringify(expected));
+    assert.equal(expected.filter(op=>op.kind==='block.delete').length,1);
+  }finally{ui.unmount();}
 });

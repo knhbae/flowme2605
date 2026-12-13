@@ -1,5 +1,5 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
-import { recordDateResult, staleDates } from './date-guard';
+import { recordDateResult, staleCommand } from './date-guard';
 import { recoverFolderCommands } from './folder-recovery';
 import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
@@ -59,13 +59,14 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
     if (q.dateGuard) {
-      recordDateResult(s, q, answers);
       // A partial reply never leaves an inverse for the rows kept elsewhere. Rebuild below
       // overlays unrelated pending edits on the server copy, without replaying our failed dates.
       const lost = q.ops.filter((_, i) => answers[i]?.result !== 'applied');
+      if (lost.length || q.skippedDates?.length) lost.push(...dropUnsentSides(s, q.cmdId, now));
+      recordDateResult(s, q, answers);
       keepOthers(s, lost);
       if (lost.length) rebaseMoveExtras(s, q.key, lost, rows?.tasks);
-      if (q.undoContext?.firstOpId && answers.some(a => a.result === 'applied')) {
+      if (q.undoContext?.firstOpId) {
         s.meta.undo = s.meta.undo.filter(e => e.firstOpId !== q.undoContext!.firstOpId);
       }
       s.outbox.delete(q.key);
@@ -74,7 +75,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
     // A full refusal can still be repaired under a new folder. Settle it after recovery below.
-    if(taskSideFailed(answers) && !answers.every(r=>r.result==='rejected')){
+    const missedMove = answers.some((answer,i) => q.ops[i]?.kind === 'task.move' && answer.result !== 'applied');
+    if((missedMove || taskSideFailed(answers)) && !answers.every(r=>r.result==='rejected')){
       const side=dropUnsentSides(s,q.cmdId,now);
       keepOthers(s,side);
       rebaseMoveExtras(s,q.key,side,rows?.tasks);
@@ -334,12 +336,12 @@ export class Sender {
         state = await this.p.read();
         if (state.meta.stop || state.meta.state !== 'moved') return;
         if (state.meta.batch?.batchId !== batch.batchId) continue;
-        const stale = staleDates(state, guarded.dateGuard!, true);
+        const stale = staleCommand(state, guarded);
         if (stale.length) {
           state = await this.p.write('ack', s => {
             const q = s.outbox.get(guarded.key);
             if (s.meta.batch?.batchId !== batch.batchId || !q?.dateGuard || q.batchId !== batch.batchId) return;
-            const blocked = new Set(staleDates(s, q.dateGuard, true));
+            const blocked = new Set(staleCommand(s, q));
             if (!blocked.size) return;
             // Never separate a link graph or its timetable from its move.
             const lost = q.ops.filter(op => q.dateGuard!.together || blocked.has(op.id));
@@ -350,8 +352,8 @@ export class Sender {
                 dateGuard: {...q.dateGuard, seen: q.dateGuard.seen.filter(t => !blocked.has(t.id))},
                 skippedDates: [...(q.skippedDates ?? []), ...blocked]});
             } else {
-              recordDateResult(s, q, q.ops.map(op => ({opId: op.opId, result: 'kept-other'})));
               refusedCommand(s, q, this.p.now());
+              recordDateResult(s, q, q.ops.map(op => ({opId: op.opId, result: 'kept-other'})));
               s.outbox.delete(q.key);
             }
             s.meta.batch = null;

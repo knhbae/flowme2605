@@ -17,6 +17,7 @@ import { eventMarker } from './event-read';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
+  orderChanged?: true;
   postponed: boolean;
   record_prev: TuDayRecord | null;
   undone_by?: string;
@@ -279,11 +280,12 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     if (foreign || (conflict && groupMark?.d !== deviceId)) {
       return recordConflict('when', {do_unit: prev.do_unit, do_date: prev.do_date, do_time: prev.do_time});
     }
-    const sameBucket = current.do_unit === prev.do_unit && current.do_date === prev.do_date;
-    const keepOrder = sameBucket && changedByOther(current.groups.order, op.base, deviceId);
-    const nextPrev = keepOrder ? {...prev, sort_key: current.sort_key} : prev;
-    const writeOrder = !sameBucket || (!keepOrder && nextPrev.sort_key !== current.sort_key);
-    const decision = write('when', {...nextPrev, postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
+    // A pure date edit owns no order change. Leave both the current key and its writer intact.
+    const {sort_key, ...placement} = prev;
+    const writeOrder = !!effect.orderChanged && !changedByOther(current.groups.order, op.base, deviceId)
+      && sort_key !== current.sort_key;
+    const decision = write('when', {...placement, ...(writeOrder ? {sort_key} : {}),
+      postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
     decision.undoneOpId = op.undoOf;
     // A move made before 모델 v2 had ended 하는 중; its undo makes it 하는 중 again (unless it already is). A v2 move keeps
     // the marker, so its undo leaves it as it is (SQL: the same rule in tu_operation_internal_v1, 20261201120000).
@@ -320,6 +322,7 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     return write(group, op.value, group === 'parent');
   }
   const effect = previousPlacement(current);
+  if (moveSortKey !== current.sort_key) effect.orderChanged = true;
   const record = moveRecord(current, op, mark, stamp, ctx, effect);
   const writeOrder = !sameMoveBucket || (!keepMoveOrder && moveSortKey !== current.sort_key);
   const moved = write('when', {...op.to, sort_key: moveSortKey!, first_date: current.first_date ?? op.to.do_date,

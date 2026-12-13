@@ -2,13 +2,14 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as nextTick } from 'node:timers/promises';
 import { transferTasks } from '../../../lib/flow/task-unit/actions/commands';
-import { newOpId, newTaskId, newFolderId } from '../../../lib/flow/task-unit/model/ids';
+import { newTimeBlockId, newOpId, newTaskId, newFolderId } from '../../../lib/flow/task-unit/model/ids';
 import type { TuRequest } from '../../../lib/flow/task-unit/model/wire';
 import type { TuOp } from '../../../lib/flow/task-unit/model/ops';
 import { TuMemoryBackend } from '../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../lib/flow/task-unit/store/idb';
-import { submitI3 } from './i3-command';
+import { overdueMoveOps } from '../../../lib/flow/task-unit/compute/overdue';
+import { submitI3, undoDates } from './i3-command';
 
 const today = '2026-12-13', monday = '2026-12-14', owner = 'i3-synthetic';
 const when = {do_unit: 'week' as const, do_date: monday, do_time: null};
@@ -53,7 +54,7 @@ async function devices(t: TestContext) {
     rows: ids.map(id => a.getTask(id)!), ops: transferTasks(a, ids, {when}, 'move', today),
     text: '두 건 저장', notice: (m: typeof notices[number]) => notices.push(m),
   });
-  return {a,b,ids,folder,req,notices,noticesOf,sent,hook};
+  return {a,b,ids,folder,req,notices,noticesOf,sent,hook,db};
 }
 
 test('I3 one command, deadline retained, undo by firstOpId ignores a later unrelated edit and runs only once', async t => {
@@ -181,4 +182,152 @@ test('I3 undo 503 waits and a rejected inverse never reports success or removes 
   await a.retrySync();
   assert.match(noticesOf().text,/되돌리지 못/);
   assert.deepEqual(ids.map(k=>a.getTask(k)!.do_date),[monday,monday]);
+});
+
+async function mondayBlock(t: TestContext) {
+  const world = await devices(t);
+  const {a,b,ids,sent,req} = world;
+  const [task,week] = ids;
+  const sunday = {do_unit:'day' as const,do_date:today,do_time:'10:00'};
+  await a.moveTask(task,sunday,'A',today);
+  await a.moveTask(week,{...when,do_date:'2026-12-07'},'B',today);
+  const slot = {kind:'block.put' as const, id:newTimeBlockId(), opId:newOpId(), at:now, target:'task' as const,
+    targetId:task, day:today, start:720, minutes:60};
+  await a.commitOps([slot]);
+  await a.flush(); await b.flush();
+  const rows=ids.map(id=>a.getTask(id)!);
+  const ops=rows.flatMap(row=>overdueMoveOps(row,row.id===week?when:{...sunday, do_date:monday},monday,a.getTimeBlocks?.()));
+  assert.deepEqual(ops.map(op=>op.kind),['task.move','block.delete','task.move']);
+  sent.length=0;
+  return {...world,task,week,slot,sunday,save:()=>submitI3(a,{...req(),rows,ops})};
+}
+
+test('I3 Monday conflict with block: only the applied week can be undone after partial apply', async t=>{
+  const {a,b,task,week,sunday,save,sent,hook,noticesOf}=await mondayBlock(t);
+  hook.apply=async()=>{
+    delete hook.apply;
+    await b.moveTask(task,{...sunday,do_time:'11:00'},'A',today);await b.flush();
+  };
+  await save(); await a.flush();
+  assert.deepEqual(sent.map(ops=>ops.map(op=>op.kind)),[['task.move','task.move']]);
+  assert.equal(a.getTimeBlocks?.()[0].deleted_at,null);
+  assert.deepEqual(a.peekUndo?.()?.ids,[week]);
+  assert.match(noticesOf().text,/일부.*항공권/);
+  noticesOf().undo!(); await nextTick(); await a.flush();
+  assert.deepEqual(sent[1].map(op=>op.id),[week]);
+  assert.equal(a.getTask(week)?.do_date,'2026-12-07');
+  assert.equal(a.getTask(task)?.do_time?.slice(0,5),'11:00');
+  assert.equal(noticesOf().text,'되돌렸어요.');
+});
+
+test('I3 Monday move and inverse wait for separate based block receipts',async t=>{
+  const {a,save,sent,notices,noticesOf,hook}=await mondayBlock(t);
+  hook.apply=async r=>{
+    if(r.batch.commands[0].ops[0].kind==='block.delete')assert.equal(notices.length,0);
+  };
+  await save(); await a.flush();
+  assert.deepEqual(sent.map(ops=>ops.map(op=>op.kind)),[['task.move','task.move'],['block.delete']]);
+  const base={day:today,start:720,minutes:60};
+  assert.deepEqual(sent[1][0].kind==='block.delete' && sent[1][0].base,base);
+  assert.ok(noticesOf().undo);
+  noticesOf().undo!(); await nextTick(); await a.flush();
+  assert.deepEqual(sent.slice(2).map(ops=>ops.map(op=>op.kind)),[['task.move','task.move'],['block.put']]);
+  assert.deepEqual(sent[3][0].kind==='block.put' && sent[3][0].base,base);
+  assert.equal(a.getTimeBlocks?.()[0]?.deleted_at,null);
+  assert.equal(noticesOf().text,'되돌렸어요.');
+});
+
+for(const late of [false,true])test('I3 resized block survives '+(late?'after':'before')+' final read and has no inverse',async t=>{
+  const {a,b,save,sent,slot,hook,noticesOf}=await mondayBlock(t);
+  const resize=async()=>{
+    await b.commitOps([{...slot,opId:newOpId(),minutes:90}]);await b.flush();
+  };
+  if(late) hook.apply=async r=>{
+    if(r.batch.commands[0].ops[0].kind==='block.delete'){delete hook.apply;await resize();}
+  };
+  else await resize();
+  await save();await a.flush();await a.flush();
+  assert.equal(sent.some(ops=>ops.some(op=>op.kind==='block.delete')),late);
+  assert.equal(a.getTimeBlocks?.()[0]?.minutes,90);
+  assert.equal(noticesOf().error,true);
+  assert.ok(!a.peekUndo?.()?.ids.includes(slot.id));
+  noticesOf().undo!();await nextTick();await a.flush();
+  assert.equal(sent.flat().some(op=>op.kind==='block.put'),false);
+  assert.equal(a.getTimeBlocks?.()[0]?.minutes,90);
+});
+
+test('I3 order-only edit after final undo read keeps the peer key and order mark',async t=>{
+  const {a,b,ids,req,hook,noticesOf}=await devices(t);
+  await submitI3(a,req());await a.flush();await b.flush();
+  const id=ids[0];
+  hook.apply=async()=>{
+    delete hook.apply;
+    await b.commitOps([{kind:'task.set',id,group:'order',base:b.getTask(id)!.seq,at:now,opId:newOpId(),value:{sort_key:'Z'}}]);
+    await b.flush();
+  };
+  noticesOf().undo!();await nextTick();await a.flush();
+  assert.equal(a.getTask(id)?.do_date,null);
+  assert.equal(a.getTask(id)?.sort_key,'Z');
+  assert.deepEqual(a.getTask(id)?.groups.order,b.getTask(id)?.groups.order);
+});
+
+for(const key of [true,false])test('I3 stale undo via '+(key?'Ctrl+Z':'5s')+' fails without a write and frees the older undo',async t=>{
+  const {a,b,ids,req,sent,noticesOf}=await devices(t);
+  const older=a.peekUndo?.()?.firstOpId;
+  const request=req();
+  await submitI3(a,request);await a.flush();await b.flush();
+  const last=a.peekUndo?.()!;
+  assert.equal(last.guardedDate,true);
+  await b.deleteTasks([ids[0]]);await b.flush();await a.flush();
+  if(key)await undoDates(a,last.firstOpId!,request);
+  else {noticesOf().undo!();await nextTick();}
+  await a.flush();
+  assert.match(noticesOf().text,/되돌리지 못/);
+  assert.equal(noticesOf().error,true);
+  assert.equal(sent.length,1);
+  assert.equal(a.peekUndo?.()?.firstOpId,older);
+});
+
+for (const result of ['revived','noop'] as const) test('I3 '+result+' receipt cannot claim a successful write or retain an inverse',async t=>{
+  const {a,req,hook,db,noticesOf}=await devices(t);
+  const request=req();
+  hook.apply=async r=>{
+    const reply=db.handle(owner,r);
+    assert(reply.ok);
+    for(const answer of (reply.value as {results:{result:string}[]}).results)answer.result=result;
+    return reply;
+  };
+  await submitI3(a,request);await a.flush();
+  assert.equal(noticesOf().error,true);
+  assert.match(noticesOf().text,result==='revived'?/서버에서 되살아났어요/:/변경이 없어요/);
+  assert.equal(noticesOf().undo,undefined);
+  assert.equal(a.canUndoCommand({firstOpId:request.ops[0].opId}),false);
+});
+
+test('I3 date guard refuses a full extra object before any local or remote write',async t=>{
+  const {a,req,ids,sent,noticesOf}=await devices(t);
+  const request=req();
+  request.ops.push({kind:'task.set',group:'extra',id:ids[0],opId:newOpId(),at:now,
+    base:a.getTask(ids[0])!.seq,value:{own_values:{place:'여행지'}}});
+  assert.equal(await submitI3(a,request),false);
+  await a.flush();
+  assert.equal(noticesOf().error,true);
+  assert.equal(sent.length,0);
+  assert.equal(a.getTask(ids[0])?.own_values,null);
+  assert.equal(a.getTask(ids[0])?.do_date,null);
+});
+
+test('I3 a refused delayed undo drops only that entry when a newer move overlaps',async t=>{
+  const {a,req,ids,noticesOf,sent}=await devices(t);
+  const older=a.peekUndo?.()?.firstOpId;
+  await submitI3(a,req());await a.flush();
+  const undo=noticesOf().undo!;
+  await a.moveTask(ids[0],foreign,'A',today);await a.flush();
+  const newer=a.peekUndo?.()?.firstOpId;
+  undo();await nextTick();await a.flush();
+  assert.equal(noticesOf().error,true);
+  assert.equal(sent.length,2);
+  assert.equal(a.peekUndo?.()?.firstOpId,newer);
+  await a.undo();await a.flush();
+  assert.equal(a.peekUndo?.()?.firstOpId,older);
 });

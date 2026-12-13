@@ -14,8 +14,8 @@ import { UNDER_SHOWN, underCandidates, underCommand, underPreview, underQuestion
 import { UNDER_BLOCK, UNDER_LABEL, underBlocked } from './under-words';
 import u from './UnderSheet.module.css';
 
-export function UnderSheet({ store, ids, close, done, escape = false, initialTarget = null }: {
-  store: TuStore; ids: readonly string[]; close: () => void;
+export function UnderSheet({ store, ids, currentIds, close, done, escape = false, initialTarget = null }: {
+  store: TuStore; ids: readonly string[]; currentIds?: () => string[]; close: () => void;
   /** After the move was saved (the [고르기] bar clears its choice); default: close. */
   done?: () => void;
   /** TaskActions already closes its sheets on Esc. */
@@ -38,7 +38,9 @@ export function UnderSheet({ store, ids, close, done, escape = false, initialTar
     if (!chosen || busy || store.readOnly) return;
     setError('');
     let command;
-    try { command = underCommand(store, ids, chosen, localToday()); } catch (e) { setError(e instanceof RangeError ? e.message : '옮기지 못했어요.'); return; }
+    const live = currentIds?.() ?? ids;
+    if (!live.length) return;
+    try { command = underCommand(store, live, chosen, localToday()); } catch (e) { setError(e instanceof RangeError ? e.message : '옮기지 못했어요.'); return; }
     if (!command) { setError('그 할 일 아래로는 넣을 수 없어요.'); return; }
     setBusy(true);
     try {

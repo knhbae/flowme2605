@@ -197,7 +197,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(week){
       const before=pickedRows.current, eligible=new Map(week.rows().map(row=>[row.id,row]));
       const after=new Map<string,TuTask>();
-      for(const id of next){const row=before.get(id)??eligible.get(id);if(row)after.set(id,row);}
+      for(const id of next){const row=eligible.get(id);if(row)after.set(id,before.get(id)??row);}
       pickedRows.current=after;setSelected(new Set(after.keys()));
     }else setSelected(next);
   }
@@ -246,13 +246,34 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     }
     finally{busy.current=false;}
   }
-  /**
-   * 끝이 있는 폴더 v1.2 (A′): a day picked for one task in a folder holding a 기준 날 snaps it to that 기준 날
-   * (actions/follow-deliver, loaded only while baseFollow() is on — next20: off, G-02). A received v1.4 folder snaps the same
-   * way (flows.move answers false for it). A folder received before v1.4 (server anchor, import.move) keeps flows.move first
-   * and does not snap: its dates follow the server's 기준일 rule, which v1.2 does not change (memo, FOLDER-FINITE-v1 v1.2).
-   */
+  function remaining(ids:readonly string[]){
+    const live=new Set(lineOrder());
+    const kept=ids.filter(id=>live.has(id));
+    if(kept.length<ids.length){
+      selectMany(new Set(kept));
+      snack({text:(ids.length-kept.length)+'개는 다른 기기에서 바뀌어 뺐어요'});
+      if(!kept.length)cancel();
+    }
+    return kept;
+  }
+  // A date picker can outlive its first selected row. Trim both the picker and
+  // the confirmation, including when the final row leaves while either is open.
+  useEffect(()=>{
+    if(!transfer?.confirm || busy.current)return;
+    const ids=remaining(transfer.ids);
+    if(!ids.length || ids.length===transfer.ids.length)return;
+    setTransfer({...transfer,ids});
+    setConfirmMove(old=>old?{...old,t:{...old.t,ids}}:null);
+  },[tasks,transfer]);
   function deliver(t:Transfer,d:Destination){
+    if(t.confirm){
+      t={...t,ids:remaining(t.ids)};
+      if(!t.ids.length)return;
+    }
+    if(week && t.mode==='move' && d.when){
+      void saveWeekSelection(t.ids,d,whenLabel({...d.when,do_time:d.when.do_time??null}));
+      return;
+    }
     const target=d.rowId?store.getTask(d.rowId):null;
     const when=d.when??(target && !target.parent_id?target:null);
     if(preview && I3_WEEK_PICK && t.mode==='move' && when && t.ids.some(id=>isBaseDay(store.getTask(id)))){
@@ -279,10 +300,6 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   }
   /** snap: the notice's words for the move (a snap, or a 기준 날's followers) and the snapped task's link (add). */
   function deliverNow(t:Transfer,d:Destination,snap:FollowSnap|null){
-    if(week && t.mode==='move' && d.when){
-      void saveWeekSelection(t.ids,d,whenLabel({...d.when,do_time:d.when.do_time??null}),snap);
-      return;
-    }
     if(flows&&t.mode==='move'){
       const dest=d.rowId?store.getTask(d.rowId):undefined;
       const when=d.when??dest;
@@ -447,23 +464,22 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     flushSync(()=>setMenu(null));
     flushSync(()=>{setDetail(id);setSubAsk(old=>({id,n:Math.max(Date.now(),(old?.n??0)+1)}));});
   }
-  async function saveWeekSelection(ids:readonly string[],destination:Destination,label:string,snap:FollowSnap|null=null){
+  async function saveWeekSelection(ids:readonly string[],destination:Destination,label:string){
     const selection=weekScope.current;
     if(!selection || busy.current || store.readOnly || !ids.length)return;
     busy.current=true;
     try{
-      const rows=ids.map(id=>pickedRows.current.get(id)).filter((row):row is TuTask=>!!row);
       const {submitI3}=await import('../i3-command');
-      if(selection!==weekScope.current || rows.length!==ids.length)return;
-      const eligible=new Set(selection.rows().map(row=>row.id));
-      const unavailable=rows.filter(row=>!eligible.has(row.id));
-      if(unavailable.length){setError('고른 뒤 바뀐 일 · '+unavailable.map(row=>row.title).join(', '));return;}
+      if(selection!==weekScope.current)return;
+      ids=remaining(ids);
+      if(!ids.length)return;
+      const rows=ids.map(id=>pickedRows.current.get(id)).filter((row):row is TuTask=>!!row);
+      if(rows.length!==ids.length)return;
       const date=destination.when?.do_date;
       if(date && rows.some(row=>{const limit=flows?.limit(row);return !!limit && date>limit;})){
         setError('폴더의 기준일 안에서 날짜를 골라 주세요.');return;
       }
       const ops=transferTasks(store,ids,destination,'move');
-      snap?.add?.(ops);
       const saved=await submitI3(store,{rows,ops,text:label+' · '+ids.length+'개 옮겼어요',
         validate:()=>{const live=new Set(selection.rows().map(row=>row.id));return rows.every(row=>live.has(row.id));}});
       if(saved && selection===weekScope.current)cancel();

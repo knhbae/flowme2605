@@ -12,7 +12,10 @@ export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
 export type Queued = TuCommand & {
   dateGuard?: import('./date-guard').DateCheck;
-  skippedDates?: string[];key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[];
+  /** A date's block side publishes one combined receipt under the lead command id. */
+  dateLead?: { cmdId: string; receipt?: import('../model/store-port').DateReceipt };
+  skippedDates?: string[];
+  key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[];
   /** 시간 조각 (Codex int-20261202b P1): this command carries the block side of one change whose task side is the command
    * with this cmdId. It is sent only once that command is answered, and dropped when its task side was not applied. */
   after?:string;
@@ -28,7 +31,7 @@ export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackRece
   /** Held again after 다시 시도 sent its originals: the next 다시 시도 goes fresh (held-retry.ts). */
   originalTried?:boolean};
 type MoveEntry={id:string;effect:TuMoveEffect};
-export type Inverse = {dateGuard?: import('./date-guard').DateCheck; ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
+export type Inverse = {dateCommand?: string; dateGuard?: import('./date-guard').DateCheck; ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
   /** fix3: each op of the command → the op here that takes it back (keepOthers removes by op id). */
   sources?:Record<string,string>;
   s3?:{opId:string;effect:S3Effect}[];

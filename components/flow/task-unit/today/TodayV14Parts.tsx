@@ -704,7 +704,7 @@ function kickStoppedSync(store: Partial<Pick<TuStore, 'getStatus' | 'retrySync'>
 
 /**
  * Watches a single committed busy-today command (or undo) until the server produces a definitive result:
- * - 'confirmed': applied / revived / noop with no rejection or conflict
+ * - 'confirmed': applied / noop with no rejection or conflict
  * - 'rejected': 400 / server rejected (held)
  * - 'conflict': server returned a date/field conflict or kept-other
  * On 503 / offline ('waiting' / 'unknown'), notifies `onPhase('waiting')` and keeps watching without ever sending
@@ -790,7 +790,7 @@ export function watchBusyCommand(
     if (hasConflict) return 'conflict';
 
     const sn = store.getSyncNotice?.();
-    if (sn && sn.kind === 'kept-other' && opIdSet.size > 0 && opIdSet.has(sn.id)) return 'conflict';
+    if (sn && (sn.kind === 'kept-other' || sn.kind === 'revived') && opIdSet.size > 0 && opIdSet.has(sn.id)) return 'conflict';
 
     return 'confirmed';
   };
@@ -1310,7 +1310,7 @@ export function BusyTodayOverdue({
   async function actBulkToday() {
     const eligible = yesterdayEntries.filter(e => !pendingIdsRef.current.has(e.row.id));
     if (store.readOnly || !eligible.length) return;
-    if (monday) {
+    if (monday && eligible.some(e => e.row.do_unit === 'week')) {
       await moveMonday(eligible, 'period', true);
       return;
     }

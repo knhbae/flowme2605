@@ -648,6 +648,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       // 12/1 감사 15: with nothing to undo the shortcut says so (the 보기 menu says '변경 없음' the same way).
       const last=store.peekUndo?.();
       if(store.peekUndo && !last){if(preview)snack({text:'되돌릴 변경이 없어요'});return;}
+      if(last?.guardedDate && last.firstOpId){
+        const firstOpId=last.firstOpId;
+        const rows=last.ids.flatMap(id=>store.getTask(id)??[]);
+        void import('../i3-command').then(m=>m.undoDates(store,firstOpId,{rows}),
+          ()=>snack({text:'되돌리지 못했어요'}));
+        return;
+      }
       void store.undo().then(()=>{if(preview)snack({text:'되돌렸어요',pending:'되돌리는 중이에요',...(last?{track:last.ids}:{})});},
         ()=>{if(preview)snack({text:'되돌리지 못했어요'});});
     };

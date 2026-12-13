@@ -58,7 +58,8 @@ test('기준 날 언제 창과 연결된 할 일 선택 창의 조작 항목', (
     kind:'task.move',id:'base',opId:'change',at:1,base:1,today:DAY,to:{do_unit:'none',do_date:null,do_time:null},sort_key:'A',
   }]}}/>);
   assert.match(confirmation, /data-i3-base-confirm/);
-  for (const label of ['수험표', '날짜 기다림', '같이 옮기기', '할 일은 그대로 두기']) assert.ok(confirmation.includes(label), label);
+  assert.doesNotMatch(confirmation, /할 일은 그대로 두기|연결이 풀려요/);
+  for (const label of ['수험표', '날짜 기다림', '같이 옮기기', '취소']) assert.ok(confirmation.includes(label), label);
 });
 
 function findDateSheetElement(node: ReactNode): ReactElement<Parameters<typeof DateSheet>[0]> | null {

@@ -1,3 +1,4 @@
+import { inverseCheck, type DateCheck } from './date-guard';
 import { redirectedOps } from './folder-recovery';
 import { organizeHeldNotes } from './held-notes';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
@@ -183,11 +184,10 @@ export function keepOthers(s: Snapshot, ops: readonly TuOp[]) {
     if (!gone.size) return [e];
     const left = e.ops.filter(back => !gone.has(back.opId));
     if (!left.length) return [];
-    if (e.dateGuard && !e.dateGuard.together) {
-      const ids = new Set(left.map(op => op.id));
-      return [{...e, ops: left, dateGuard: {...e.dateGuard, seen: e.dateGuard.seen.filter(t => ids.has(t.id))}}];
-    }
-    return [{ ...e, ops: left }];
+    if (!e.dateGuard) return [{ ...e, ops: left }];
+    const sources = Object.fromEntries(Object.entries(e.sources ?? {}).filter(([, back]) => !gone.has(back)));
+    return [{...e, ops: left, sources, moves: e.moves?.filter(move => !ids.has(move.id)),
+      dateGuard: inverseCheck(e.dateGuard, left)}];
   });
   for (const [key, q] of s.outbox) {
     if (q.batchId) continue;
@@ -196,6 +196,22 @@ export function keepOthers(s: Snapshot, ops: readonly TuOp[]) {
     const left = q.ops.filter(back => !gone.has(back.opId));
     if (left.length) s.outbox.set(key, { ...q, ops: left }); else s.outbox.delete(key);
   }
+}
+
+/** One local edit and one final notice. Neither the move nor its inverse shares a
+ * wire command with the blocks that depend on its receipt. */
+export function enqueueDate(s: Snapshot, ops: readonly TuOp[], now: number, guard: DateCheck, undo?: Inverse) {
+  const split = splitBlockSide(ops);
+  const lead = enqueue(s, split?.[0] ?? ops, now, false);
+  const back = undo && takesBackOf(undo, ops);
+  s.outbox.set(lead.key, {...lead, dateGuard: guard,
+    ...(undo ? {takesBack: back, undoContext: {...undo, ops: []}} : {})});
+  if (split) {
+    const side = enqueue(s, split[1], now, false, lead.cmdId);
+    s.outbox.set(side.key, {...side, dateGuard: {seen: [], edges: [], together: false},
+      dateLead: {cmdId: lead.cmdId}, ...(undo ? {takesBack: back} : {})});
+  }
+  return lead.cmdId;
 }
 
 export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true, after?: string): Queued {

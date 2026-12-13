@@ -84,3 +84,40 @@ test('주간 지정 명령의 500개 한도를 저장 전에 확인한다',()=>{
   assert.equal(transferTasks(data,ids.slice(0,500),dest,'move').length,500);
   assert.throws(()=>transferTasks(data,ids,dest,'move'),/한 번에/);
 });
+
+for(const action of ['week','date','delete','folder']) test('folder-move-after-select filters '+action+' at the final tap',async t=>{
+  const rows = [task('항공권'),task('숙소')];
+  const data = store(rows);
+  let selected = new Set(rows.map(r=>r.id));
+  const applied:string[] = [], messages:string[] = [];
+  const events = new EventTarget();
+  const previous=Object.getOwnPropertyDescriptor(globalThis,'window');
+  Object.defineProperty(globalThis,'window',{configurable:true,value:events});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'window',previous);else Reflect.deleteProperty(globalThis,'window');});
+  const {SNACK_EVENT}=req('../today/preview-context') as typeof import('../today/preview-context');
+  events.addEventListener(SNACK_EVENT, e=>messages.push((e as CustomEvent).detail.text));
+  data.commitOps=async ops=>{applied.push(...ops.map(op=>op.id));};
+  const take=(ids:string[])=>{applied.push(...ids);};
+  let tap:()=>unknown=()=>assert.fail('missing action');
+  let stage=0;
+  function Capture(){
+    const bar=SelectBarV2({store:data,selected,setSelected:s=>{selected=s;},
+      order:()=>weekPickRows(rows,'f').map(r=>r.id),cancel:()=>{},moveDate:take,weekMove:take});
+    const button=buttons(bar).find(b=>b.props['data-v2-act']===action);
+    if(action!=='folder'){tap=button!.props.onClick;return null;}
+    // Open the real picker and confirm sheet before sync changes the folder.
+    const parts=React.Children.toArray(bar.props.children).filter(React.isValidElement) as React.ReactElement<{
+      pick?:(id:null)=>void;go?:()=>Promise<void>}>[];
+    if(stage===0){stage++;button!.props.onClick();}
+    else if(stage===1){stage++;parts.find(p=>p.props.pick)!.props.pick!(null);}
+    else tap=parts.find(p=>p.props.go)!.props.go!;
+    return null;
+  }
+  renderToStaticMarkup(React.createElement(Capture));
+  assert.deepEqual(applied,[]);
+  rows[1]={...rows[1],folder_id:'other',seq:2};
+  await tap();
+  assert.deepEqual([...selected],['항공권']);
+  assert.deepEqual([...new Set(applied)],['항공권']);
+  assert.ok(messages.includes('1개는 다른 기기에서 바뀌어 뺐어요'));
+});

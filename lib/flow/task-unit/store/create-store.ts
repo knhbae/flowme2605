@@ -1,4 +1,4 @@
-import { changedDates, dateCheck, staleDates } from './date-guard';
+import { changedDates, dateCheck, inverseCheck, staleDates } from './date-guard';
 import type { DateGuard } from '../model/store-port';
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
@@ -7,7 +7,7 @@ import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { folderRepeatOps } from '../repeat/stop-day';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
-import { finishFreedOps, isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
+import { blockSeen, finishFreedOps, isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { isSeriesOp } from '../model/anchor-series';
 import { loadSeriesRule, seriesFirst, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
@@ -28,7 +28,7 @@ import { memoryDatabase, openTuDb, rowKey, type Inverse, type Snapshot, type TuD
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
-import { dropUnsentSides, enqueue, freshOps, holdRejected, keepOthers, splitBlockSide, takesBackOf } from './outbox';
+import { dropUnsentSides, enqueue, enqueueDate, freshOps, holdRejected, keepOthers, splitBlockSide, takesBackOf } from './outbox';
 import { retryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
@@ -341,6 +341,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // The rule loads apart (store/link-rule, G-02). Before it has loaded, only a command on a link's rows waits for it; if
     // it cannot be loaded that command alone is refused, nothing changed (Codex int-v14 r2 FIX 3). Any other command goes on
     // at once: the rule would add nothing to it.
+    const observedBlocks = guard ? memory.getTimeBlocks?.() ?? [] : [];
     const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
     let rule=linkRuleNow();
     // 끝이 있는 폴더 (store/snap-guard): a snap (a link written next to a move) waits for it too: the snap check comes with it.
@@ -391,6 +392,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
     if (guard) {
       if (planned.length > TU_COMMAND_OPS) throw new RangeError('linked-too-many');
+      // An I3 date gesture must never write a stale snapshot of the task's other fields.
+      if (planned.some(op => op.kind === 'task.set' && op.group === 'extra')) throw new RangeError('date-link-edit');
+      planned = planned.map(op => {
+        if (op.kind !== 'block.delete' || op.base) return op;
+        const slot = observedBlocks.find(b => b.id === op.id && !b.deleted_at);
+        if (!slot) throw new Error('date-changed');
+        return {...op, base: blockSeen(slot)};
+      });
       if (changedDates(guard.rows, memory.getTask).length || guard.validate?.() === false) throw new Error('date-changed');
     }
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
@@ -442,11 +451,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // This device's own change of a watched task or its 기준 날 is the new premise.
           if(s.meta.snapWatch)s.meta.snapWatch=s.meta.snapWatch.filter(w=>!chunk.some(op=>op.id===w.id||op.id===w.base));
           if (before && guardIds) {
-            // One command even with timetable deletes or an automatically calculated link change.
-            const q = enqueue(s, chunk, now(), false);
-            s.outbox.set(q.key, {...q, dateGuard: before});
-            trackedId = q.cmdId;
-            if (entry && entry !== top) entry.dateGuard = dateCheck(s, guardIds, chunk);
+            trackedId = enqueueDate(s, chunk, now(), before);
+            if (entry && entry !== top) {
+              entry.dateGuard = inverseCheck(dateCheck(s, guardIds, chunk), entry.ops);
+              entry.dateCommand = trackedId;
+            }
             continue;
           }
           const snapSplit=rule && !chunk.some(isSeriesOp) ? snapGuardNow()?.prepareSnaps(s,chunk) : null;
@@ -834,7 +843,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
     getDateReceipt:id=>snapshot.meta.dateReceipts?.[id],
     commitOps:(ops,input,opts)=>commit(ops,input,true,undefined,undefined,opts?.replacesHeld,opts?.dateGuard), canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
-    peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))],...(last.firstOpId?{firstOpId:last.firstOpId}:{})}:null;},
+    peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))],...(last.firstOpId?{firstOpId:last.firstOpId}:{}),...(last.dateGuard?{guardedDate:true}:{})}:null;},
     peekLocalCheck:()=>writable()?lastCheck:null,
     async undo(target,onQueued){
       if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
@@ -846,6 +855,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         let index=s.meta.undo.length-1;
         if(target && 'firstOpId' in target){
           index=commandUndoIndex(s,target);
+          if (index < 0) {
+            // A superseded date gesture is no longer a valid undo, even through a later shortcut.
+            s.meta.undo = s.meta.undo.filter(e => !e.dateGuard || e.firstOpId !== target.firstOpId);
+          }
         }else if(target){
           const {folderId,deleteBatch}=target;
           const folder=value<TuFolder>(s,'folder',folderId);
@@ -855,9 +868,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
             entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
         }
         const back=s.meta.undo[index];if(!back)return;
-        if (back.dateGuard && (staleDates(s, back.dateGuard, false).length ||
-          [...s.outbox.values()].some(q => q.dateGuard && (q.undoContext?.firstOpId === back.firstOpId ||
-            q.ops.some(op => op.opId === back.firstOpId))))) return;
+        if (back.dateGuard) {
+          const pending = [...s.outbox.values()].some(q => q.dateGuard && (q.cmdId === back.dateCommand ||
+            q.dateLead?.cmdId === back.dateCommand || q.ops.some(op => op.opId === back.firstOpId)));
+          if (pending || staleDates(s, back.dateGuard, false).length) {
+            s.meta.undo = s.meta.undo.filter(entry => entry !== back);
+            return;
+          }
+        }
         // r5d (Codex r5c P1, 반복 500개): a folder delete split into TU_COMMAND_OPS pieces goes back whole, every piece (one
         // group), the folder's piece first (it holds folder.restore, so the repeats come back into a live folder).
         // The top undo button supplies no target. Only expand a grouped folder deletion, never a large paste.
@@ -872,15 +890,28 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const entries=folderTarget && back.group?s.meta.undo.filter(e=>e.group===back.group).reverse():[back];
         if(entries.some(e=>e.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===e.firstOpId)))return;
         for(const entry of entries){
-          const ops=freshOps(entry.ops,now());
+          const ops=freshOps(entry.ops,now()).map(op => {
+            if (op.kind !== 'task.move' || !op.undoOf) return op;
+            const original = entry.moves?.find(m => m.id === op.undoOf);
+            if (!original || original.effect.orderChanged) return op;
+            // The v1 wire format requires a key, even for date-only inverses.
+            return {...op, sort_key: value<TuTask>(s, 'task', op.id)?.sort_key ?? op.sort_key};
+          });
           applyLocal(s,ops,now(),false);
           // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
           // undo what the server kept for another device).
-          const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(entry,ops)};s.outbox.set(q.key,q);
           if (entry.dateGuard) {
-            s.outbox.set(q.key, {...q, dateGuard: entry.dateGuard, undoContext: {...entry, ops: []}});
+            queuedId = enqueueDate(s, ops, now(), entry.dateGuard, entry);
+            continue;
           }
-          else if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
+          const split=ops.some(op=>op.kind==='task.move') && !ops.some(isSeriesOp) ? splitBlockSide(ops) : null;
+          const takesBack=takesBackOf(entry,ops);
+          const q={...enqueue(s,split?.[0]??ops,now(),false),takesBack};s.outbox.set(q.key,q);
+          if(split){
+            const side=enqueue(s,split[1],now(),false,q.cmdId);
+            s.outbox.set(side.key,{...side,takesBack});
+          }
+          if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
             s.outbox.set(q.key,{...q,undoContext:{...entry,ops:[]},...(onQueued?{trackReceipt:true}:{})});
           queuedId??=q.cmdId;
         }
@@ -894,10 +925,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
             applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
           }
         }
-        if(!onQueued)s.meta.undo=s.meta.undo.filter(e=>!entries.includes(e));
+        if(!onQueued || back.dateGuard)s.meta.undo=s.meta.undo.filter(e=>!entries.includes(e));
       });
       if(queuedId)onQueued?.(queuedId);
-      if(target && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');
+      if((target || onQueued) && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');
       if(auto)sender?.schedule();
     },
     // 기록 한곳 (12/8 D): one notice takes back every command of a record window opening, newest first, in one local

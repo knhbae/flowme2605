@@ -230,6 +230,11 @@ export function createLineInput(options: () => Options) {
         const text = el.value;
         await store.finishLineEdit(id);
         if (composing || text !== el.value) throw new Error('입력 중인 줄을 확인해 주세요.');
+        // The journal has already created each held line. End on the first line only,
+        // so neither prepareEnd nor an unmount can journal the pasted tail again.
+        if (held.delete(id)) el.value = text.split(/\r?\n/, 1)[0];
+        entry = undefined;
+        settled = el.value;
       } finally { settlingFolderTitle = false; }
     },
     end() { prepareEnd(field.current); store.endEdit(id); entry = undefined; },
