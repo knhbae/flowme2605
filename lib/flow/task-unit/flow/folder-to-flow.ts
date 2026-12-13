@@ -66,7 +66,7 @@ import { readLinks } from '../model/task-links';
 import type { TuFolder, TuRepeat, TuTask } from '../model/types';
 import { occurrencesBetween } from '../repeat/engine';
 import type { FlowImport } from './api';
-import { lineStepIds, pasteStepId } from './link-update';
+import { lineStepIds, pasteNumbered, pasteStepId } from './link-update';
 import { sectionNames } from './section-names';
 import { planAnchorName } from './plan-anchor-name';
 import { stepDuration, stepMemo } from './plan-ops';
@@ -82,9 +82,10 @@ export type FlowSendTask = Pick<TuTask, 'id' | 'folder_id' | 'parent_id' | 'titl
   | 'due_date' | 'deleted_at' | 'own_values' | 'repeat_from'> & {
   /** F6 (12/5, user option A): read only to mark a row 끝냄 on this device (FlowSendRow.done); never reaches the draft. */
   status?: TuTask['status'];
+  created_at?: TuTask['created_at'];
 };
 export type FlowSendRepeat = Pick<TuRepeat, 'id' | 'folder_id' | 'title' | 'memo' | 'time' | 'checklist' | 'rule' | 'start_date' | 'ends'
-  | 'stopped_on' | 'deleted_at'> & { goal?: TuRepeat['goal']; own_values?: TuRepeat['own_values'] };
+  | 'stopped_on' | 'deleted_at'> & { goal?: TuRepeat['goal']; own_values?: TuRepeat['own_values']; created_at?: TuRepeat['created_at'] };
 export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'> &
   Partial<Pick<FlowStep, 'when' | 'dueOffset' | 'repeat'>>;
 /** FlowState.imports items fit this as they are. */
@@ -333,6 +334,46 @@ export function folderLinkIds(published?: FlowDraftV14 | null) {
   return { was, pasted };
 }
 
+/** A duplicate key cannot identify the row a review belongs to. */
+function uniqueBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string, T | null> {
+  const map = new Map<string, T | null>();
+  for (const item of items) {
+    const key = keyOf(item);
+    map.set(key, map.has(key) ? null : item);
+  }
+  return map;
+}
+
+// putV14Ops writes the folder and all its rows together. A later replacement cannot
+// inherit an ordinal, even if it has the same title, sort key and schedule.
+function legacyPasteRows(folder: FolderToFlowInput['folder'], rows: Row[], draft: FlowDraftV14, anchors: Map<string, AnchorInfo>) {
+  const result = new Map<string, FlowStepV14>();
+  if (!folder.created_at || !pasteNumbered(draft.steps)) return result;
+  const original = rows.filter(row => (row.task ?? row.series ?? row.repeat)?.created_at === folder.created_at);
+  const slots = uniqueBy(original.filter(row => row.task), row => row.sortKey);
+  // Repeats have no sort key. Only a unique rule with the same title and anchor
+  // can be put back in its published position. Ignore the local projection date.
+  const signature = (title: string, rule: TuRepeatRule, anchor?: string) => stable([title, sameRule(rule), anchor]);
+  const repeatKey = (step: FlowStepV14) => signature(step.title, step.repeat!.rule, step.anchorKey);
+  const repeats = uniqueBy(draft.steps.filter(step => step.repeat), repeatKey);
+  const definitions = uniqueBy(original.filter(row => !row.task), row =>
+    signature(row.title, row.series?.definition.rule ?? row.repeat!.rule, anchors.get(row.series?.anchor_task_id ?? '')?.key));
+  for (const step of draft.steps) {
+    if (step.repeat) {
+      const key = repeatKey(step);
+      const row = definitions.get(key);
+      if (row && repeats.get(key) === step) result.set(row.key, step);
+    } else {
+      const rank = (draft.anchors?.length ?? 0) + Number(step.id.slice(1)) - 1;
+      const row = slots.get(rank.toString(36).padStart(8, '0'));
+      // Retain the slot for display. linkPending blocks any ordinal title change,
+      // including direct writes, before a new version can carry the old reviews.
+      if (row) result.set(row.key, step);
+    }
+  }
+  return result;
+}
+
 /** The send of one folder (see the contract at the top). */
 export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowOptions = {}): FlowSendResult {
   const folderId = input.folder.id;
@@ -424,6 +465,18 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   }
   const anchorByRow = new Map(anchors.map(a => [a.rowId, a]));
   const anchorByKey = new Map(anchors.map(a => [a.key, a]));
+  // An overflow milestone is sent as an ordinary step. Neither its date nor a
+  // date computed from it may become a fixed calendar day in the public plan.
+  const overflow = new Set(milestoneRows.slice(FLOW_V14_LIMITS.anchors).map(t => t.id));
+  const fromOverflow = (id?: string | null) => {
+    if (!overflow.size) return false;
+    for (let depth = 0; id && depth <= BASE_DEPTH_LIMIT; depth++) {
+      if (overflow.has(id)) return true;
+      if (anchorByRow.has(id)) break;
+      id = readBase(byId.get(id)?.own_values)?.id;
+    }
+    return false;
+  };
 
   /** Up the base chain (this folder only) to an 이정표: the gaps on the way. */
   const follow = (t: FlowSendTask, kind: 'base' | 'due_base'): { anchor: AnchorInfo; gaps: TuGap[] } | null => {
@@ -477,9 +530,10 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const checks = childTitles(t.id);
     const o = mineOf(t.id, title, checks);
     const unit = t.do_unit;
-    const date = dateOf(t);
+    const date = fromOverflow(t.id) ? null : dateOf(t);
+    const hideDue = overflow.has(t.id) || fromOverflow(readDueBase(t.own_values)?.id);
     rows.push({
-      key: t.id, task: t, repeat: null, series: null, title, sortKey: t.sort_key, date, due: isTuDate(t.due_date) ? t.due_date : null,
+      key: t.id, task: t, repeat: null, series: null, title, sortKey: t.sort_key, date, due: !hideDue && isTuDate(t.due_date) ? t.due_date : null,
       time: unit === 'day' ? clockOf(t.do_time) : null, period: unit === 'week' || unit === 'month', folderSection: readSection(t.own_values),
       checks, goal: goalOf(readGoal(t.own_values)), from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(t.memo, t.own_values, o.from),
     });
@@ -490,7 +544,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     const x = seriesOfRepeat.get(r.id) ?? null, bound = x?.anchor_task_id && anchorByRow.has(x.anchor_task_id) ? x : null;
     const o = mineOf(r.id, title, checks, seriesStep(x));
     rows.push({
-      key: r.id, task: null, repeat: r, series: bound, title, sortKey: '', date: isTuDate(r.start_date) ? r.start_date : null, due: null,
+      key: r.id, task: null, repeat: r, series: bound, title, sortKey: '', date: !fromOverflow(x?.anchor_task_id) && isTuDate(r.start_date) ? r.start_date : null, due: null,
       time: clockOf(r.time), period: false, folderSection: readSection(r.own_values), checks, goal: goalOf(r.goal),
       from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(r.memo, r.own_values, o.from),
     });
@@ -520,14 +574,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   const pastedRepeats = new Map<FlowStepV14, Row>();
   if (pasted) {
     const byStep = new Map(pasted.steps.map(step => [step.id, step]));
+    const legacy = legacyPasteRows(input.folder, rows, pasted, anchorByRow);
     for (const row of rows) {
-      let step = byStep.get(pasteStepId(folderId, row.series?.id ?? row.key));
-      if (!step && row.task && /^[0-9a-z]{8}$/.test(row.sortKey)) {
-        const index = parseInt(row.sortKey, 36) - (pasted.anchors?.length ?? 0) + 1;
-        const old = byStep.get('p' + index);
-        // Pre-existing links have only ordinal p1, p2, ... . Never infer a rename or a move from a title.
-        if (index > 0 && index <= FLOW_V14_LIMITS.steps && old?.title === row.title) step = old;
-      }
+      const step = byStep.get(pasteStepId(folderId, row.series?.id ?? row.key)) ?? legacy.get(row.key);
       if (!step) continue;
       pastedRows.set(row.key, step);
       // Repeat definitions have neither a folder sort key nor the pasted section.
@@ -763,7 +812,8 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       const w = g ? whenOfGap(g) ?? (start.anchor.date && row.date ? { unit: 'day' as const, offset: daysBetween(start.anchor.date, row.date) } : null) : null;
       if (w) { out.when = w; out.anchorKey = start.anchor.key; } else issue('uncounted-link', row.key);
     }
-    if (out.when.unit === 'none' && row.date && !lunar) { fixedStart = row.date; out.when = { unit: 'fixed', offset: 0, date: fixedDate(row.date, fixed) }; }
+    const localStart = r && original?.when.unit === 'none';
+    if (out.when.unit === 'none' && row.date && !lunar && !localStart) { fixedStart = row.date; out.when = { unit: 'fixed', offset: 0, date: fixedDate(row.date, fixed) }; }
     const due = t ? follow(t, 'due_base') : null;
     if (due && (!out.anchorKey || out.anchorKey === due.anchor.key)) {
       const g = gapOf(due.gaps, due.anchor.date, row.due);

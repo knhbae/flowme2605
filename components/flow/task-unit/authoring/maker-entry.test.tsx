@@ -8,9 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { sentSource } from '../sent-list/sent-source';
 import { isMilestone } from '../../../../lib/flow/task-unit/model/task-base';
-import { linkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { linkPending, reviewSourceLine } from '../../../../lib/flow/task-unit/flow/link-update';
+import { folderLinkIds, folderToFlowV14 } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import { draftBox, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
-import { mergeMyFlows } from '../../../../lib/flow/task-unit/compute/flow-hub';
+import { formatPlanDraftTime, mergeMyFlows } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { createRequire } from 'node:module';
@@ -41,6 +42,7 @@ const { FlowPreviewScreen, PublishConfirm } = req('./FlowPublishScreens') as typ
 const { PlanScreen } = req('./PlanScreen') as typeof import('./PlanScreen');
 const { PasteImportSheet } = req('../import/PasteImportSheet') as typeof import('../import/PasteImportSheet');
 const { newFolderOps, newPasteFolderModel, selectedPasteDraft } = req('../flows/FlowSendNewFolder') as typeof import('../flows/FlowSendNewFolder');
+const { buildSendPayload, sentOrderKeys } = req('../flows/FlowSendSheet') as typeof import('../flows/FlowSendSheet');
 
 const TODAY = '2026-12-13';
 
@@ -502,6 +504,89 @@ test('next53: 만드는 중 카드는 완성 화면과 같은 제목과 할 일 
   assert.equal(card.stepCount, draft!.steps.length);
 });
 
+test('next53b: 같은 자리에 같은 이름으로 새로 만든 일은 기존 순번 링크의 후기를 이어받지 않는다', () => {
+  const { input, selected, compare } = pastedFolder('● 신청\n서류 접수\n확인하기');
+  const [first, second] = input.tasks;
+  const replacement = { ...first, id: 'new', created_at: new Date(Date.parse(first.created_at) + 1000).toISOString() };
+  assert.ok(compare(selected, [replacement, second])?.stepsChanged);
+  const newer = { ...replacement, memo: '개인 기록', title: '새로 접수' };
+  assert.ok(compare(selected, [newer, second])?.stepsChanged);
+  assert.equal(reviewSourceLine(input.folders[0].id, '#editStep=p1', input.tasks, true), null);
+});
+
+test('next53b: 예전 단계명 변경은 한 곳으로 표시하고 같은 주소로의 전송은 막는다', () => {
+  const { input, selected, compare } = pastedFolder('● 신청\n서류 접수\n확인하기');
+  const renamed = compare(selected, [{ ...input.tasks[0], title: '온라인 접수' }, input.tasks[1]]);
+  assert.equal(renamed?.changed, 1);
+  assert.ok(renamed?.old && renamed.stepsChanged);
+  const direct = structuredClone(selected);
+  direct.steps[0].title = '온라인 접수';
+  assert.ok(linkPending(selected, direct)?.stepsChanged);
+});
+
+test('next53b: 기존 순번 링크의 반복은 날짜 결정 전후에도 같은 자리이며 교체는 감지한다', () => {
+  for (const dated of [false, true]) {
+    const { selected, input, compare } = pastedFolder('● 공부\n이정표: 시험일\n묶음: 준비 · 이정표 시험일\n시험일 1주 전 계획\n시험일 3일 전부터 매일 준비\n시험일 전날 점검', dated);
+    assert.equal(compare(selected), null);
+    assert.ok(input.series?.[0]);
+    input.series[0].created_at = new Date(Date.parse(input.folders[0].created_at) + 1000).toISOString();
+    assert.ok(compare(selected)?.stepsChanged);
+  }
+});
+
+test('next53b: 기준 날과 무관한 매일 반복에 내가 넣은 날이 붙지 않는다', () => {
+  const { selected, stable, compare } = pastedFolder('● 여행\n이정표: 출국일\n출국일 당일 출발\n매일 점검하기', true);
+  assert.equal(compare(stable), null);
+  assert.equal(compare(selected), null);
+});
+
+test('next53b: 폴더 보내기에서 네 번째 기준 날과 그날에 연결한 일도 실제 날짜·메모·완료 기록은 내보내지 않는다', () => {
+  const { input } = pastedFolder('● 여행\n이정표: 출국일\n출국일 당일 출발\n> - 확인', true);
+  const folder = input.folders[0];
+  const [ms, start] = input.tasks;
+  const more = [1, 2, 3].map(n => ({ ...ms, id: 'extra-' + n, title: '다른 기준 ' + n, do_date: '2029-09-0' + n }));
+  const linked = { ...start, id: 'linked', title: '입국', do_date: more[2].do_date, memo: '개인 메모',
+    status: 'done' as const, done_on: '2029-10-05', percent: 100, own_values: { base: { id: more[2].id, gap: { months: 0, days: 0 } } } };
+  const built = folderToFlowV14({ folder, tasks: [...input.tasks, ...more, linked] }, { lineIds: folderLinkIds(null) });
+  assert.ok(built.issues.some(i => i.why === 'milestone-limit'));
+  const payload = buildSendPayload(built);
+  assert.doesNotMatch(JSON.stringify(payload), /09-03|9\/3 |09-10|9\/10 |개인 메모|done_on|percent|2029-|extra-3/);
+  assert.equal(payload.draft.steps.find(s => s.title === '입국')?.when.unit, 'none');
+  assert.equal(payload.draft.steps.find(s => s.title === '출발')?.subchecks[0].title, '확인');
+});
+
+test('next53b: 새 링크의 순서 복원과 후기에서 같은 행을 찾는다', () => {
+  const { input, stable } = pastedFolder('● 신청\n서류 접수\n확인하기');
+  const [a, b] = input.tasks, folder = input.folders[0];
+  const tasks = [{ ...a, sort_key: b.sort_key }, { ...b, sort_key: a.sort_key }];
+  const live = { ...stable as FlowDraft, flowId: 'link', number: 1, versionId: 'one', publishedAt: folder.created_at };
+  const draft = folderToFlowV14({ folder, tasks }, { lineIds: folderLinkIds(live) }).draft;
+  assert.equal(reviewSourceLine(folder.id, '#editStep=' + live.steps[0].id, tasks, true), a.id);
+  assert.equal(sentOrderKeys(live, draft, { folder, tasks })?.get(a.id), a.sort_key);
+});
+
+test('next53b: 다른 탭이 고친 초안은 늦은 자동 저장이나 같은 시각의 넣음 표시로 덮지 않는다', () => {
+  let raw = '';
+  const box = draftBox({ getItem: () => raw, setItem: (_, next) => { raw = next; } }, 'device');
+  const other = { ...localDraft, anchorDate: '2027-01-02', picks: { test: 'first' } };
+  assert.ok(box.save(other));
+  assert.equal(box.markInserted(localDraft, 'folder-1'), false);
+  const newer = { ...other, text: '아직 넣지 않은 글', updatedAt: 3 };
+  assert.ok(box.save(newer));
+  assert.equal(box.save(localDraft), false);
+  assert.deepEqual(box.get(other.id), newer);
+});
+
+test('next53b: 넣기 전 확인에서 적용한 내용만 성공한 버전과 함께 저장한다', () => {
+  let raw = '';
+  const box = draftBox({ getItem: () => raw, setItem: (_, next) => { raw = next; } }, 'device');
+  assert.ok(box.save(localDraft));
+  const applied = { ...localDraft, text: '선택한 내용', anchorDate: '2027-01-02', updatedAt: 3 };
+  assert.ok(box.markInserted(localDraft, 'folder-1', applied));
+  assert.deepEqual(box.get(localDraft.id), { ...applied, insertedFolderId: 'folder-1' });
+  assert.equal(box.markInserted(localDraft, 'folder-2', applied), false);
+});
+
 test('next53: 폴더 고친 날은 현지 날짜를 쓴다', () => {
   const store = stubStore();
   const render = (iso: string) => renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children:
@@ -516,6 +601,8 @@ test('next53: 폴더 고친 날은 현지 날짜를 쓴다', () => {
     assert.match(render('2026-12-12T15:00:00Z'), /12월 13일 고침/);
     process.env.TZ = 'America/Los_Angeles';
     assert.match(render('2026-12-14T01:00:00Z'), /12월 13일 고침/);
+    assert.equal(formatPlanDraftTime(Date.parse('2026-12-14T01:00:00Z'), '2026-12-14', Date.parse('2026-12-14T09:00:00Z')), '어제 고침');
+    assert.equal(formatPlanDraftTime(NaN, '2026-12-14', Date.now()), '최근 고침');
   } finally {
     if (tz === undefined) delete process.env.TZ;
     else process.env.TZ = tz;

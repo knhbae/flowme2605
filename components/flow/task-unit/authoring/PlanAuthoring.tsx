@@ -265,6 +265,7 @@ export default function PlanAuthoring({
 
   // Autosave: shortly after each change, and at once when the page is hidden or the screen closes.
   const pending = useRef<PlanDraft | null>(null);
+  const opened = useRef<PlanDraft | null>(null);
   const flush = useCallback(() => {
     const d = pending.current;
     if (!d) return;
@@ -278,7 +279,8 @@ export default function PlanAuthoring({
     }
   }, [box]);
   useEffect(() => {
-    if (!draft || draft.insertedFolderId) return;
+    // Merely reopening a draft must not write it back over changes made in a second tab.
+    if (!draft || draft === opened.current || draft.insertedFolderId) return;
     pending.current = draft;
     const timer = setTimeout(flush, 250);
     return () => clearTimeout(timer);
@@ -291,10 +293,10 @@ export default function PlanAuthoring({
   }, [flush]);
 
   // Only tag the version submitted to the store. Saving the flag must not replay a stale autosave.
-  const markInserted = (source: PlanDraft, folderId: string) => {
+  const markInserted = (source: PlanDraft, folderId: string, applied = source) => {
     if (pending.current === source) pending.current = null;
-    const saved = box.markInserted(source, folderId);
-    setDraft(current => current === source ? { ...source, insertedFolderId: folderId } : current);
+    const saved = box.markInserted(source, folderId, applied);
+    setDraft(current => current === source ? { ...applied, insertedFolderId: folderId } : current);
     if (saved) { setDrafts(box.list()); notifyDraftsChange.current?.(); }
     else setSaveState('failed');
   };
@@ -319,6 +321,7 @@ export default function PlanAuthoring({
     flush();
     const d = box.get(id);
     if (!d) { setDrafts(box.list()); notifyDraftsChange.current?.(); return; }
+    opened.current = d;
     setDraft(d);
     setSaveState('saved');
     const pasted = pastedV14Read(d.text);
@@ -390,7 +393,7 @@ export default function PlanAuthoring({
   };
   // One put per example or draft until it is undone: a second tap cannot run another put whose refusal would hide 되돌리기.
   /** commit: writes the plan as it went in (the choices of 넣기 전 확인, 계획 시작을 이번 주로) — called only once the put succeeded. */
-  const put = async (key: string, request: PlanImport, source: WorkingPlan, example: CatalogItem | null, commit: (next: WorkingPlan) => void) => {
+  const put = async (key: string, request: PlanImport, source: WorkingPlan, example: CatalogItem | null, commit: (next: WorkingPlan, folderId: string) => void) => {
     if (puttingRef.current || doneRef.current.some((d) => d.key === key)) return;
     if (!flows || store.readOnly) {
       setToast({ message: store.readOnly ? '지금은 읽기 전용이라 넣을 수 없어요.' : '지금은 넣을 수 없어요. 앱을 다시 열어 주세요.' });
@@ -400,8 +403,7 @@ export default function PlanAuthoring({
     setPutting(true);
     try {
       const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, editingPlan: true, ...(request.keep ? { keep: request.keep } : {}) }, planPutOps);
-      commit(source);
-      if (draft && key === 'ed:' + draft.id && draft.text === source.text && draft.anchorDate === source.anchorDate) markInserted(draft, result.folderId);
+      commit(source, result.folderId);
       // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
       setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);
       // The text that went in, under the new folder: a later 공개 of that folder can send it as planText (plan-source.ts).
@@ -706,8 +708,9 @@ export default function PlanAuthoring({
         // v1.4 plan text never goes in by the older grammar (Codex next1 r1 FIX 2: 4 lines became 7 tasks)
         if (showPaste(pastedV14Read(source.text), draft)) return;
         if (!confirmCopy(draft)) return;
-        void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
-          if (next.text !== draft.text || next.anchorDate !== draft.anchorDate) updateDraft(next);
+        void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next, folderId) => {
+          // The preview may have changed the date or choices. Commit them only to the submitted version.
+          markInserted(draft, folderId, next === draft ? draft : { ...draft, ...next, updatedAt: Date.now() });
         });
       }} />;
   } else if (screen.kind === 'text' && draft) {

@@ -40,7 +40,7 @@ import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import { useFlows, type FlowLink, type FlowLinks } from './FlowContext';
 import { useFirstCut } from '../FirstCut';
-import { LINK_UPDATE_COPY, lineStepId, linkPending, placeNumbered, resendDraft, sameStepIds, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
+import { LINK_UPDATE_COPY, lineStepId, linkPending, pasteNumbered, pasteStepId, placeNumbered, resendDraft, sameStepIds, type LinkPending } from '../../../../lib/flow/task-unit/flow/link-update';
 import { checkCommand, head } from '../../../../lib/flow/task-unit/actions/commands';
 import { LinkUpdateButton, LinkUpdateConfirm } from './LinkUpdateConfirm';
 import s from './FlowSend.module.css';
@@ -393,13 +393,14 @@ export function currentLinkDraft(published: Published, props: Pick<FlowSendSheet
 /** Swap only the sent lines' existing slots. Verify the result through the same date/section sort as sending. */
 export function sentOrderKeys(published: Published, draft: FlowDraftV14 | null, input: FolderToFlowInput, deviceId?: string) {
   const was = published.steps;
-  if (!draft || was.length !== draft.steps.length || sameStepIds(was, draft.steps) || placeNumbered(was)) return null;
+  if (!draft || was.length !== draft.steps.length || sameStepIds(was, draft.steps) || placeNumbered(was) || pasteNumbered(was)) return null;
   const pending = linkPending(published, draft);
   if (!pending?.stepsChanged || pending.changed !== 1 || pending.unsupportedChange) return null;
   const byStep = new Map<string, TaskSendTask>();
+  const idFor = folderLinkIds(published).pasted ? pasteStepId : lineStepId;
   for (const row of input.tasks) {
     if (row.deleted_at || row.parent_id || row.folder_id !== input.folder.id) continue;
-    const id = lineStepId(input.folder.id, row.id);
+    const id = idFor(input.folder.id, row.id);
     if (byStep.has(id)) return null;
     byStep.set(id, row);
   }
@@ -453,7 +454,7 @@ export function LinkChangeActions({ published, draft, path, update, editPath, pa
     style={{ overflowWrap: 'anywhere', margin: page ? undefined : '0 16px 8px' }}>
     {!draft && <p>{editPath || !page ? '고친 곳을 비교하지 못했어요. 원본을 다시 확인해 주세요.' : '원본을 찾지 못했어요. 링크는 계속 복사할 수 있어요.'}</p>}
     {!sent && pending && <ChangeSummary pending={pending} restoreOrder={restoreOrder} />}
-    {page && placeNumbered(published.steps) && !pending?.old && <p>{LINK_UPDATE_COPY.stepsChangedOld}</p>}
+    {page && (placeNumbered(published.steps) || pasteNumbered(published.steps)) && !pending?.old && <p>{LINK_UPDATE_COPY.stepsChangedOld}</p>}
     {canSend && page && <p style={{ marginTop: 8 }}>새로 여는 사람에게만 고친 계획이 보여요. 이미 담은 사람의 일정은 그대로예요.</p>}
     <div className={lp.chips} style={{ marginTop: canSend ? 8 : 0 }}>
       {canSend && <LinkUpdateButton key={published.versionId} className={lp.primary} style={{ width: page ? '100%' : undefined, flex: page ? undefined : 1 }} disabled={busy}
@@ -583,7 +584,7 @@ function useSendLink(links: FlowLinks | undefined, sourceId: string, core: SendC
   // 첫 판 2: the link's 판 against what the sheet would send now (null: nothing changed, or the switch is off).
   const canUpdate = !!links?.update && !!current && !current.ask && !!current.published;
   const published = canUpdate ? current?.published : undefined;
-  const legacy = !!published && placeNumbered(published.steps);
+  const legacy = !!published && (placeNumbered(published.steps) || pasteNumbered(published.steps));
   const payload = useMemo(() => published ? resendDraft(published, core.draft) : null, [published, core.draft]);
   const pending = useMemo(() => published && payload ? linkPending(published, payload) : null, [payload, published]);
   const canSendUpdate = canSend && !!pending && !pending.stepsChanged && !pending.unsupportedChange;

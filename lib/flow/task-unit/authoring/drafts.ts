@@ -42,9 +42,9 @@ export function newDraftId(): string {
 export type DraftBox = {
   list(): PlanDraft[];
   get(id: string): PlanDraft | null;
-  /** Saves (inserts or replaces) one draft. false when the browser refused it or the stored list could not be read. */
+  /** A delayed save cannot replace a newer draft in another tab. */
   save(draft: PlanDraft): boolean;
-  markInserted(draft: PlanDraft, folderId: string): boolean;
+  markInserted(draft: PlanDraft, folderId: string, applied?: PlanDraft): boolean;
   remove(id: string): boolean;
 };
 
@@ -83,18 +83,22 @@ export function draftBox(storage: DraftStorage | null | undefined, deviceId: str
     save(draft) {
       const stored = read();
       if (!stored.ok) return false;
+      if (stored.rows.some(row => isDraft(row) && row.id === draft.id && row.updatedAt > draft.updatedAt)) return false;
       const rows = stored.rows.filter((row) => !(isDraft(row) && row.id === draft.id));
       rows.push(draft);
       return write(rows);
     },
-    markInserted(draft, folderId) {
+    markInserted(draft, folderId, applied = draft) {
       const stored = read();
       if (!stored.ok) return false;
       const index = stored.rows.findIndex(row => isDraft(row) && row.id === draft.id);
       const row = stored.rows[index];
       // A second tab may have edited or removed this draft while the put was saving.
-      if (!isDraft(row) || row.updatedAt !== draft.updatedAt || row.text !== draft.text) return false;
-      stored.rows[index] = { ...row, insertedFolderId: folderId };
+      if (!isDraft(row) || applied.id !== draft.id || row.insertedFolderId !== draft.insertedFolderId ||
+        row.updatedAt !== draft.updatedAt || row.text !== draft.text ||
+        row.anchorDate !== draft.anchorDate || row.from !== draft.from || row.createdAt !== draft.createdAt ||
+        JSON.stringify(row.on) !== JSON.stringify(draft.on) || JSON.stringify(row.picks) !== JSON.stringify(draft.picks)) return false;
+      stored.rows[index] = { ...row, ...applied, insertedFolderId: folderId };
       return write(stored.rows);
     },
     remove(id) {

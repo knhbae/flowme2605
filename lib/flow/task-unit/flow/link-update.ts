@@ -2,7 +2,7 @@ import { ruleLabel } from '../repeat/engine';
 import { FIRST_CUT_QA } from './first-cut-qa';
 import { offsetWords } from './projection';
 import { SOURCE_KIND_LABEL } from './source';
-import type { FlowAnchorDef, FlowDraftV14, FlowStepV14 } from './types';
+import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowStepV14 } from './types';
 
 /** The switch: [고친 내용 보내기] in the send sheet and the 'link.update' request. Off: the link stays fixed as before. */
 export const LINK_SAME_ADDRESS: boolean = FIRST_CUT_QA;
@@ -61,6 +61,10 @@ export const REVIEW_SOURCE_MISSING = '이 단계에 맞는 줄을 찾지 못해 
 
 /** Steps sent with place numbers (step-1, step-2, …), as every link was before 첫 판 2 고침. */
 export const placeNumbered = (steps: Steps): boolean => steps.length > 0 && steps.every((s, i) => s.id === `step-${i + 1}`);
+
+/** Earlier pasted plans kept the reader's ordinals, including gaps from unchecked steps. */
+export const pasteNumbered = (steps: Steps): boolean => steps.length > 0 &&
+  steps.every(s => /^p[1-9]\d*$/.test(s.id) && Number(s.id.slice(1)) <= FLOW_V14_LIMITS.steps);
 
 /** Send sheets pass the original row key, including when comparing against a link created before row IDs existed. */
 export function lineStepIds(scope: string, lines: readonly { key: string; title: string }[], _was?: Steps | null): string[] {
@@ -163,7 +167,8 @@ export function linkPending(was: FlowDraftV14, next: FlowDraftV14): LinkPending 
   const oldFolder = placeNumbered(was.steps) && !placeNumbered(next.steps);
   const steps = oldFolder ? next.steps.map(asOldNumbers) : next.steps;
   // Ordinals alone cannot prove that a rename is the same task. This also covers a direct write reusing old IDs.
-  const old = oldFolder || (placeNumbered(was.steps) && was.steps.some((s, i) => s.title !== steps[i]?.title));
+  const old = oldFolder || ((placeNumbered(was.steps) || pasteNumbered(was.steps)) &&
+    was.steps.some((s, i) => s.title !== steps[i]?.title));
   const stepsChanged = linkStepsChanged(was.steps, steps);
   const indices = new Map(steps.map((s, i) => [s.id, i]));
   const original = new Set(was.steps.map(s => s.id));

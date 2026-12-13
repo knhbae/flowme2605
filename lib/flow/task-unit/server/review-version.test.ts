@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { readPublicNotes } from '../flow/loopa';
+import { pasteStepId } from '../flow/link-update';
 import type { FlowDraft, FlowStep } from '../flow/types';
 import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
@@ -21,7 +22,7 @@ const draft = (title: string): FlowDraft => ({
   steps: [step('step-1000001', '접수', 0), step('step-1000002', title, 1)],
 });
 
-function fixture(count: number, repeating = false) {
+function fixture(count: number, repeating = false, paste?: 'ordinal' | 'stable') {
   const writers = Array.from({ length: count }, () => randomUUID());
   const at = Date.UTC(2026, 11, 12, 6);
   const repo = new TuMemoryBackend([maker, ...writers], () => at);
@@ -37,20 +38,27 @@ function fixture(count: number, repeating = false) {
   const run = (owner: string, body: Record<string, unknown>) =>
     memoryFlow(repo, owner, { requestId: randomUUID(), epoch: 1, ...body }, at);
   const sourceId = newFolderId();
+  const ids = paste === 'ordinal' ? ['p1', 'p3'] : paste === 'stable'
+    ? [pasteStepId(sourceId, 'a'), pasteStepId(sourceId, 'b')] : ['step-1000001', 'step-1000002'];
   apply(maker, { kind: 'folder.put', id: sourceId, opId: newOpId(), at, row: { title: '시험', sort_key: 'A' } });
   const plan = (title: string) => {
     const data = draft(title);
+    data.steps.forEach((step, i) => { step.id = ids[i]; });
     if (repeating) data.steps[0].repeat = { rule: { freq: 'daily' }, untilOffset: null, count: 5 };
     return data;
   };
   const first = run(maker, { kind: 'link.create', sourceId, draft: plan('기출 풀기') });
   const flowId = first.flowId!;
-  const update = () => run(maker, { kind: 'link.update', flowId, base: first.flows[0].seq, draft: plan('기출 두 회 풀기') });
+  const update = (title = '기출 두 회 풀기', description = '') => {
+    const next = plan(title);
+    next.steps[1].description = description;
+    return run(maker, { kind: 'link.update', flowId, base: first.flows[0].seq, draft: next });
+  };
   const take = (owner: string) => {
     const versionId = repo.publishedFlow(flowId)!.versionId;
     const copy = run(owner, { kind: 'import.create', flowId, versionId, folderName: '내 시험', today,
-      choice: { anchor: today, selected: ['step-1000001', 'step-1000002'], past: {} } }).imports[0];
-    const task = copy.items.find(i => i.stepId === 'step-1000002')!.id;
+      choice: { anchor: today, selected: ids, past: {} } }).imports[0];
+    const task = copy.items.find(i => i.stepId === ids[1])!.id;
     const check = (done: boolean) => {
       const base = repo.flowSnapshot(owner).tasks.find(t => t.id === task)!.seq;
       apply(owner, { kind: 'task.set', group: 'done', id: task, opId: newOpId(), at, base,
@@ -65,6 +73,29 @@ function fixture(count: number, repeating = false) {
   };
   const read = () => notes.handle(repo, null, { kind: 'public', flowId });
   return { writers, repo, notes, first, flowId, update, take, read, apply };
+}
+
+for (const kind of ['ordinal', 'stable'] as const) {
+  test('next53b: 같은 주소의 ' + kind + ' 링크를 고쳐도 가져간 일정과 후기는 원래 단계에 남는다', () => {
+    const { writers: [b], repo, take, update, read, flowId } = fixture(1, false, kind);
+    const body = '한 번 더 풀었어요';
+    const id = take(b).put(body);
+    const before = structuredClone(repo.flowSnapshot(b));
+    const original = repo.publishedFlow(flowId)!;
+    if (kind === 'ordinal') {
+      assert.throws(() => update(), /steps-changed/);
+      assert.deepEqual(repo.publishedFlow(flowId), original);
+    }
+    const title = kind === 'ordinal' ? original.steps[1].title : '기출 두 회 풀기';
+    assert.equal(update(title, '기출 문제를 먼저 보세요').flowId, flowId);
+    const live = repo.publishedFlow(flowId)!;
+    assert.notEqual(live.versionId, original.versionId);
+    assert.equal(live.steps[1].description, '기출 문제를 먼저 보세요');
+    assert.equal(live.steps[1].id, original.steps[1].id);
+    assert.deepEqual(repo.flowSnapshot(b), before);
+    assert.deepEqual(readPublicNotes(read())!.steps, [{ id: live.steps[1].id, total: 1,
+      notes: [{ id, month: '2026-12', body, earlierVersion: true }] }]);
+  });
 }
 
 test('F0.5.8 accepts exactly one target, validates the day and passes the occurrence to the write RPC', () => {
