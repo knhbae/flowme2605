@@ -186,7 +186,7 @@ test('Codex r2: screens with their own undo drop a refused step and never take b
   assert.ok(src('FinishBar.tsx').includes("{!store.readOnly && phase !== 'failed' && <button type=\"button\" className={s.undo}"));
 });
 
-test('next14c #1: SaveSheet lives outside <header> and phone + hides while detail, save sheet, folder finder, or repeat history is open', () => {
+test('next14c #1: SaveSheet lives outside <header> and phone + hides during week selection and while detail, save sheet, folder finder, or repeat history is open', () => {
   const badgeOnly = renderToStaticMarkup(React.createElement(SaveBadge, { store: fakeStore(), open: true, setOpen: () => {}, inlineSheet: false }));
   assert.ok(!badgeOnly.includes('data-tu-save-sheet'), 'inlineSheet={false} keeps the sheet out of the header');
   const modalHtml = renderToStaticMarkup(React.createElement(SaveSheet, { store: fakeStore(), open: true, setOpen: () => {}, choose: () => {} }));
@@ -195,7 +195,7 @@ test('next14c #1: SaveSheet lives outside <header> and phone + hides while detai
   const closedHtml = renderToStaticMarkup(React.createElement(SaveSheet, { store: fakeStore(), open: false, setOpen: () => {}, choose: () => {} }));
   assert.equal(closedHtml, '');
   const today = src('TuToday.tsx');
-  assert.match(today, /const fabHidden=recordOpen \|\| !!activeDetail \|\| saveOpen \|\| actions\.modal \|\| settings \|\| !!sheet \|\| topMenu \|\| !!folderMove \|\| !!conflict \|\| panel==='overdue';/);
+  assert.match(today, /const fabHidden=!!actions\.weekFolderId \|\| recordOpen \|\| !!activeDetail \|\| saveOpen \|\| actions\.modal \|\| settings \|\| !!sheet \|\| topMenu \|\| !!folderMove \|\| !!conflict \|\| panel==='overdue';/);
   assert.match(today, /\{preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className=\{v4\.fab5\}/);
   const css = src('TuTodayV4.module.css');
   assert.match(css, /:global\(body:has\([^)]*\[data-folder-find-layer\][^)]*\[data-v4-detail-page\][^)]*\[data-v4-repeat-history\][^)]*\[data-tu-save-sheet\][^)]*\)\) \.root \.fab5 \{ display: none; \}/);
