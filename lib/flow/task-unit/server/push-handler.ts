@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 // /api/alpha/tasks/push — the morning summary switch (step 1, approved 11/23). Preview accounts only (their own
 // settings.ui_preview, read on the server). Real backend: the flowme_tu_push_* RPCs and the morning-push Edge Function.
 // Synthetic backend (FLOWME_ALPHA_TU_BACKEND=memory, local only): an in-memory list, and a test send that is recorded.
@@ -121,6 +122,10 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
     let body: unknown;
     try { const text = await request.text(); if (text.length > 4096) return fail('invalid', 400); body = JSON.parse(text); } catch { return fail('invalid', 400); }
     if (!validPushRequest(body)) return fail('invalid', 400);
+    if(body.kind!=='state'){
+      const refused=await consentRefusal(env,request,fetcher);
+      if(refused)return refused;
+    }
     const publicKey = env.FLOWME_ALPHA_PUSH_PUBLIC_KEY && key.test(env.FLOWME_ALPHA_PUSH_PUBLIC_KEY) ? env.FLOWME_ALPHA_PUSH_PUBLIC_KEY : null;
     try {
       if (memory && fixture) {

@@ -1,4 +1,8 @@
 'use client';
+import {lazy as lazyGate,Suspense as PendingGate} from 'react';
+const ConsentLogin=lazyGate(()=>import('../../integrated-poc/AlphaAuthPanel').then(m=>({default:m.AlphaAuthPanel})));
+const ConsentSession=lazyGate(()=>import('../consent/ConsentSession'));
+
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import type {AlphaAuthConfig} from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import {getAlphaBrowserClient} from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
@@ -107,13 +111,18 @@ function ReaderBody({config,owner,current}:{config:Config;owner:string;current:(
     <p><a href="/alpha">오늘 열기</a></p></>;
 }
 export function LegacyReader({config}:{config:AlphaAuthConfig|null}){
+  const [accepted,setAccepted]=useState<string|null>(null);
   const [owner,setOwner]=useState<string|null|undefined>(undefined),live=useRef<string|null>(null);
   const current=useRef(()=>live.current).current;
   useEffect(()=>{
     if(!config)return;
-    try{const close=watchFlowUser(getAlphaBrowserClient(config).auth,window,id=>{live.current=id;setOwner(id);});return ()=>{live.current=null;close();};}
+    try{const close=watchFlowUser(getAlphaBrowserClient(config).auth,window,id=>{if(id!==live.current)setAccepted(null);live.current=id;setOwner(id);});return ()=>{live.current=null;close();};}
     catch{setOwner(null);}
   },[config]);
+  if(config?.consentGate&&owner&&owner!==accepted)return <PendingGate fallback={<p>계정 확인 중…</p>}>
+    <ConsentSession key={owner} config={config} owner={owner} onAccepted={()=>{if(live.current===owner)setAccepted(owner);}}/>
+  </PendingGate>;
+  if(config?.consentGate&&owner===null)return <PendingGate fallback={<p>로그인 확인 중…</p>}><ConsentLogin config={config} loginOnly/></PendingGate>;
   return <main className="tuMigration"><h1>예전 글</h1><p>옛 화면에서는 새 글을 쓰거나 고칠 수 없습니다.</p>
     {!config?<p>로그인을 연결하지 못했습니다. 잠시 뒤 다시 열어 주세요.</p>:owner===undefined?<p>로그인을 확인하고 있습니다.</p>:
       owner?<ReaderBody key={owner} owner={owner} current={current} config={config}/>:<Login config={config}/>}</main>;

@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import {createHash,createHmac} from 'node:crypto';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
@@ -95,6 +96,10 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level),seriesOpen=datesOpen&&seriesWriteOpen(gate,level);
       if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body,datesOpen),'invalid');
+      if(body.kind!=='list'){
+        const refused=await consentRefusal(env,request,fetcher);
+        if(refused)return refused;
+      }
       if(body.kind==='link.create'&&!linksOpen(env)||body.kind==='flow.publish'&&!listingOpen(env))return notFound();
       // 첫 판 2: the same-address edit has its own switch on top of the link route.
       let cut=linkUpdateOpen;

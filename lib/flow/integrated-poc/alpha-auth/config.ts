@@ -1,6 +1,10 @@
 import { ALPHA_ENVIRONMENT_POLICY, validateAlphaDevelopmentEnvironment } from '../alpha-persistence/environment';
 
-export type AlphaAuthConfig = { stage: 'development' | 'test' | 'preview'; url: string; publishableKey: string; redirectUrl: string;
+export function consentEnabled(env: Record<string, string | undefined>) {
+  return ['on','enabled','1'].includes(env.CONSENT_GATE?.toLowerCase() ?? '');
+}
+
+export type AlphaAuthConfig = { consentGate?: true; stage: 'development' | 'test' | 'preview'; url: string; publishableKey: string; redirectUrl: string;
   hosting?: typeof ALPHA_ENVIRONMENT_POLICY.renderTrialHosting | typeof ALPHA_ENVIRONMENT_POLICY.cloudflareLaptopHosting
     | typeof ALPHA_ENVIRONMENT_POLICY.vercelHosting;
   tunnelOrigin?: string; capacity?: typeof ALPHA_ENVIRONMENT_POLICY.renderTrialCapacity };
@@ -26,7 +30,7 @@ export function readAlphaAuthConfig(env: Record<string, string | undefined>): Al
   if (!validateAlphaDevelopmentEnvironment({ stage, projectRef: env.FLOWME_ALPHA_PROJECT_REF,
     databaseUrl: url, authUrl: url, storageUrl: url, redirectUrl, ...(hosting ? { hosting } : {}),
     ...(cloudflare ? { tunnelOrigin } : {}) })) return null;
-  return { stage: stage as AlphaAuthConfig['stage'], url, publishableKey, redirectUrl,
+  return { ...(consentEnabled(env) ? {consentGate:true as const} : {}), stage: stage as AlphaAuthConfig['stage'], url, publishableKey, redirectUrl,
     ...(hosting ? { hosting: hosting as AlphaAuthConfig['hosting'], capacity: ALPHA_ENVIRONMENT_POLICY.renderTrialCapacity } : {}),
     ...(cloudflare ? { tunnelOrigin } : {}) };
 }

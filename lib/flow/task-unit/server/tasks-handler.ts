@@ -1,3 +1,5 @@
+import {localFixtureOrigin} from './fixture-origin';
+import {consentRefusal} from './consent-handler';
 import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
@@ -17,20 +19,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const localOwner = /^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/;
 const validReply = {apply:isTuApplyResult, open:isTuOpenResult, start:isTuOpenResult, lookup:isTuLookupResult, pull:isTuPullResult};
 
-export function localFixtureOrigin(env: Env, url: URL, request: Request): boolean {
-  if (env.FLOWME_ALPHA_STAGE !== 'development' || env.FLOWME_ALPHA_HOSTING || env.VERCEL_ENV === 'production' ||
-      url.protocol !== 'http:' || !['127.0.0.1','localhost'].includes(url.hostname)) return false;
-  const h = request.headers;
-  // Next can materialize its Request URL with localhost while the browser used the loopback IP.
-  const host = h.get('host') ?? url.host;
-  const suffix = url.port ? ':' + url.port : '';
-  if (host !== 'localhost' + suffix && host !== '127.0.0.1' + suffix) return false;
-  return (!h.has('origin') || h.get('origin') === 'http://' + host) &&
-    (!h.has('x-forwarded-host') || h.get('x-forwarded-host') === host) &&
-    (!h.has('x-forwarded-proto') || h.get('x-forwarded-proto') === 'http') &&
-    (!h.has('x-forwarded-for') || h.get('x-forwarded-for')!.split(',').every(ip => ['::1','127.0.0.1','::ffff:127.0.0.1'].includes(ip.trim()))) &&
-    !h.has('forwarded');
-}
+export {localFixtureOrigin} from './fixture-origin';
 
 export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
   return async (request: Request): Promise<Response> => {
@@ -48,6 +37,10 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
     if (memory ? !fixture : authorization.startsWith('Bearer tu-local-fixture.')) return failure('unauthenticated',401);
     const body = await readTuRequest(request);
     if (!body) return failure('invalid',400);
+    if (body.kind === 'start' || body.kind === 'apply') {
+      const refused = await consentRefusal(env, request, fetcher);
+      if (refused) return refused;
+    }
     // 읽기 수준 게이트: an app below the floor, or a link / block write before its switch, waits (503 keeps the outbox).
     const gate = readTuReadGate(env), level = tuReadLevel(request.headers);
     const refused = tuGateRefusal(gate, level, body);

@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import { createHmac } from 'node:crypto';
 import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
@@ -30,6 +31,10 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
     if(!authorization||!/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization))return bad('unauthenticated',401);
     const body=await readTuJson(request);
     if(!validMigrationRequest(body))return bad('invalid',400);
+    if(!['source','info','archive','changes'].includes(body.kind)){
+      const refused=await consentRefusal(env,request,fetcher);
+      if(refused)return refused;
+    }
     // 11/23: with the old screen closed no account goes back to it, whatever its return window says. Moving forward stays.
     if(body.kind==='return'&&oldScreenClosed(env))return bad('return-closed',409);
     // 시간 조각 (Codex r2 FIX 3): a return and the re-move after it hard-delete the tasks, and the FK takes their blocks.

@@ -1,4 +1,7 @@
 'use client';
+import {lazy as lazyGate,Suspense as PendingGate} from 'react';
+const ConsentSession=lazyGate(()=>import('../consent/ConsentSession'));
+
 import {useEffect,useRef,useState} from 'react';
 import {getAlphaBrowserClient} from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type {AlphaAuthConfig} from '../../../../lib/flow/integrated-poc/alpha-auth/config';
@@ -42,15 +45,19 @@ export function OriginalDocuments({owner,config,current}:{owner:string;config:Co
 /** Manually enrolled accounts have no migration archive. The existing text-export
  * read returns the owner's original, including its raw JSON for older formats. */
 export function AccountOriginal({config}:{config:Config|null}){
+  const [accepted,setAccepted]=useState<string|null>(null);
   const [owner,setOwner]=useState<string|null|undefined>(undefined);
   const live=useRef<string|null>(null),current=useRef(()=>live.current).current;
   useEffect(()=>{
     if(!config)return;
     try{
-      const close=watchFlowUser(getAlphaBrowserClient(config).auth,window,id=>{live.current=id;setOwner(id);});
+      const close=watchFlowUser(getAlphaBrowserClient(config).auth,window,id=>{if(id!==live.current)setAccepted(null);live.current=id;setOwner(id);});
       return ()=>{live.current=null;close();};
     }catch{setOwner(null);}
   },[config]);
+  if(config?.consentGate&&owner&&owner!==accepted)return <PendingGate fallback={<p>계정 확인 중…</p>}>
+    <ConsentSession key={owner} config={config} owner={owner} onAccepted={()=>{if(live.current===owner)setAccepted(owner);}}/>
+  </PendingGate>;
   return <main className="tuMigration"><h1>예전 글</h1>
     {config&&owner?<OriginalDocuments key={owner} owner={owner} config={config} current={current}/>:
       config&&owner===undefined?<p role="status">로그인을 확인하고 있습니다.</p>:<a href="/alpha/login">FlowMe 로그인</a>}

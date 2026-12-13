@@ -10,6 +10,11 @@ import { clearAlphaLogoutViewStorage, dropAlphaLogoutViewOwner, keepAlphaLogoutV
 import { updateAlphaRecoveryPassword } from '@/lib/flow/integrated-poc/alpha-auth/recovery-password';
 import { createAlphaAccountAccess, createAlphaSessionBoundary, type AlphaSessionView, type VerifiedAlphaSession } from '@/lib/flow/integrated-poc/alpha-auth/account-access';
 import styles from './AlphaAuthPanel.module.css';
+import {ConsentFields,PolicyLinks,emptyChecks} from '../task-unit/consent/ConsentFields';
+import {exitKey,type Exit} from '../task-unit/consent/client';
+import {rememberSignup,forgetSignup} from '@/lib/flow/task-unit/consent';
+const ConsentSession=React.lazy(()=>import('../task-unit/consent/ConsentSession'));
+const Contact=React.lazy(()=>import('../task-unit/consent/ConsentSession').then(m=>({default:m.Contact})));
 import { AlphaWorkspace,AlphaWorkspaceLegacyWriting } from './AlphaWorkspace';
 import { AlphaOfficialActorsProvider } from './AlphaOfficialActors';
 import {createAlphaLegacyWritingTransport} from '@/lib/flow/integrated-poc/alpha-sync/legacy-writing-transport';
@@ -49,6 +54,12 @@ function authError(code?: string) {
 }
 
 export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writing, appWriting=false, nativeAuthoringEnabled=false, readProbe=false, privacyContact }: { config: AlphaAuthConfig | null; callback?: boolean; loginOnly?:boolean; writing?: AlphaAuthenticatedWritingPorts;appWriting?:boolean;nativeAuthoringEnabled?:boolean;readProbe?:boolean;privacyContact?:string }) {
+  const gate=config?.consentGate===true;
+  const [checks,change]=useState(emptyChecks);
+  const [cleared,clear]=useState<string|null>(null);
+  const [exit,setExit]=useState<Exit|null>(null);
+  const signingUp=useRef(false);
+  const composing=useRef(false);
   const [privacyOpen, setPrivacyOpen] = useState(false), privacyAddress = readPrivacyContact(privacyContact);
   const [view, setView] = useState(initial), [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [confirm, setConfirm] = useState('');
@@ -61,6 +72,15 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   // controlled inputs, so the fields stay locked until the form is live.
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => { setHydrated(true); }, []);
+  useEffect(()=>{
+    if(!gate||callback)return;
+    const store=tabStorage(),reason=store?.getItem(exitKey) as Exit|null;
+    store?.removeItem(exitKey);
+    if(reason==='under'||reason==='locked')setExit(reason);
+    if(reason==='cancelled')setMessage('로그아웃했어요. 동의하지 않아 아무것도 남기지 않았어요.');
+    if(reason==='logout')setMessage('로그아웃했어요. 쓴 내용은 그대로 남아 있어요.');
+    if(reason==='unconfirmed')setMessage('로그아웃했어요. 로그인 기록 삭제는 확인하지 못했어요. wikiplans001@gmail.com로 알려 주세요.');
+  },[gate,callback]);
   const [workspaceSession, setWorkspaceSession] = useState<VerifiedAlphaSession | null>(null);
   const openedWriting = useRef(false);
   const [workspaceOwner, setWorkspaceOwner] = useState<string | null>(null);
@@ -106,7 +126,7 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         const nextOwner = !suppressSession.current && session && !session.user.is_anonymous ? session.user.id : null;
         const ownerChanged = nextOwner !== acceptedOwner.current;
         acceptedSession.current = null;
-        if (ownerChanged || !nextOwner) { connection.bind(null, null); setWorkspaceSession(null); setWorkspaceOwner(null); }
+        if (ownerChanged || !nextOwner) { clear(null); change(emptyChecks); connection.bind(null, null); setWorkspaceSession(null); setWorkspaceOwner(null); }
         if (nextOwner !== acceptedOwner.current) {
           epoch.current++; setPassword(''); setConfirm(''); setEmail(''); setBusy(false);
           recoveringOwner.current = null;
@@ -124,7 +144,7 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         } catch { setMessage('브라우저에 복구 상태를 보관하지 못했습니다. 이 화면에서 작업을 마쳐 주세요.'); }
         if (ownerChanged || recovery) setMode(recoveringOwner.current === ownerId ? 'new-password' : 'login');
         if(loginOnly){
-          if(recoveringOwner.current===ownerId)connection.bind(ownerId,null);
+          if(recoveringOwner.current===ownerId||gate)connection.bind(ownerId,null);
           else window.location.replace(landing.current);
           return;
         }
@@ -140,6 +160,7 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         // The SDK's internal redirectType is not part of its public return type.
         if (callbackGate.current === 'pending' && event === 'PASSWORD_RECOVERY') callbackRecoveryToken.current = session?.access_token ?? null;
         if (event === 'USER_UPDATED' && session?.user.id === connection.snapshot().ownerId) return;
+        if(gate&&signingUp.current&&event==='SIGNED_IN')return;
         accept(session, event === 'PASSWORD_RECOVERY');
       });
       unsubscribe = () => subscription.data.subscription.unsubscribe();
@@ -197,10 +218,11 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
     return () => { disposed = true; mounted.current = false; epoch.current++; connection.bind(null, null); unsubscribe(); window.removeEventListener('storage', onStorage); };
   }, [config, callback, loginOnly]);
 
-  function changeMode(next: Mode) { epoch.current++; setMode(next); setMessage(''); setPassword(''); setConfirm(''); setBusy(false); }
+  function changeMode(next: Mode) { change(emptyChecks); composing.current=false;epoch.current++; setMode(next); setMessage(''); setPassword(''); setConfirm(''); setBusy(false); }
   async function submit(event: React.FormEvent) {
     event.preventDefault(); const sdk = client.current;
     if (!sdk || !config || busy || !ready || logoutPending || recoveryBlocked || callbackGate.current !== 'ready') return;
+    if(gate&&(composing.current||mode==='signup'&&(!checks.age||!checks.terms)))return;
     if (mode === 'new-password' && (!view.ownerId || recoveringOwner.current !== view.ownerId)) return;
     if ((mode === 'signup' || mode === 'new-password') && password !== confirm) { setMessage('두 비밀번호가 일치하지 않습니다.'); return; }
     const current = ++epoch.current; setBusy(true); setMessage('');
@@ -231,6 +253,21 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
       }
       // FC5 review 2: a new attempt never returns to an earlier Google attempt's place.
       forgetProgramReturn(tabStorage());
+      if(gate&&mode==='signup'){
+        // The SDK can emit SIGNED_IN before signUp resolves. Wait for the actual
+        // returned id before resuming the login or a PKCE callback in another tab.
+        signingUp.current=true;
+        forgetSignup(localStorage);
+        try{
+          const {data,error}=await sdk.auth.signUp({email:email.trim(),password,options:{emailRedirectTo:config.redirectUrl}});
+          if(error){setMessage(authError(error.code));return;}
+          if(data.user?.id&&data.user.identities?.length!==0)rememberSignup(localStorage,data.user.id,Date.now());
+          if(data.session)window.location.replace(loginOnly?'/alpha':window.location.pathname);
+          else setMessage('이메일이 발송 가능한 계정이면 확인 링크가 도착합니다. 요청한 브라우저에서 열어 주세요.');
+          setPassword('');setConfirm('');change(emptyChecks);
+        }finally{signingUp.current=false;}
+        return;
+      }
       const result = mode === 'signup' ? await sdk.auth.signUp({ email: email.trim(), password, options: { emailRedirectTo: config.redirectUrl } })
         : mode === 'reset' ? await sdk.auth.resetPasswordForEmail(email.trim(), { redirectTo: config.redirectUrl })
         : await sdk.auth.signInWithPassword({ email: email.trim(), password });
@@ -327,6 +364,19 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
   }
   const signedIn = !!view.ownerId && !logoutPending;
   const writingSession = workspaceSession && signedIn && mode !== 'new-password' && !recoveryBlocked && callbackPhase === 'ready' ? workspaceSession : null;
+  if(gate&&exit&&!workspaceSession)return <React.Suspense fallback={null}>
+    <Contact locked={exit==='locked'} back={()=>setExit(null)}/>
+  </React.Suspense>;
+  if(gate&&config&&writingSession&&cleared!==writingSession.userId){
+    const id=writingSession.userId;
+    return <React.Suspense fallback={<p role="status">{statuses.checking}</p>}>
+      <ConsentSession key={id} config={config} owner={id} startTu={loginOnly} onAccepted={()=>{
+        if(acceptedOwner.current!==id||suppressSession.current)return;
+        if(loginOnly)window.location.replace(landing.current);
+        else clear(id);
+      }}/>
+    </React.Suspense>;
+  }
   let legacy: React.ReactNode;
   if (config && workspaceSession && workspaceOwner === workspaceSession.userId && signedIn
     && mode !== 'new-password' && !recoveryBlocked && callbackPhase === 'ready') {
@@ -360,21 +410,25 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         </> : <>
           <h1 id="alpha-heading">{headings[mode]}</h1>
           {google && mode === 'login' && <button className={styles.secondary} disabled={!ready || busy} onClick={() => void signInGoogle()}>Google로 계속</button>}
-          <form onSubmit={event => void submit(event)}>
+          <form onSubmit={event => void submit(event)}
+            onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}}
+            onKeyDown={event=>{if(gate&&event.key==='Enter'&&(composing.current||event.nativeEvent.isComposing||event.keyCode===229))event.preventDefault();}}>
             {mode !== 'new-password' && <label>이메일<input name="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} disabled={busy || !hydrated} /></label>}
             {mode !== 'reset' && <label>{mode === 'new-password' ? '새 비밀번호' : '비밀번호'}<input name="password" type="password" autoComplete={mode === 'login' ? 'current-password' : 'new-password'} required minLength={mode === 'login' ? 1 : 8} value={password} onChange={e => setPassword(e.target.value)} disabled={busy || !hydrated} /></label>}
             {(mode === 'signup' || mode === 'new-password') && <label>비밀번호 확인<input name="confirmPassword" type="password" autoComplete="new-password" required minLength={8} value={confirm} onChange={e => setConfirm(e.target.value)} disabled={busy || !hydrated} /></label>}
-            <button type="submit" disabled={!ready || busy}>{busy ? '확인 중…' : mode === 'reset' ? '복구 이메일 요청' : headings[mode]}</button>
+            {gate&&mode==='signup'&&<ConsentFields value={checks} onChange={change} variant="email" disabled={!hydrated||busy}/>}
+            <button type="submit" disabled={!ready || busy || gate&&mode==='signup'&&(!checks.age||!checks.terms)}>{busy ? '확인 중…' : mode === 'reset' ? '복구 이메일 요청' : gate&&mode==='signup'?'가입하기':headings[mode]}</button>
           </form>
           <nav className={styles.actions} aria-label="로그인 방법">
             {mode === 'login' ? <><button className={styles.link} disabled={busy} onClick={() => changeMode('signup')}>이메일로 가입</button><button className={styles.link} disabled={busy} onClick={() => changeMode('reset')}>비밀번호 찾기</button></>
               : mode === 'new-password' ? <button className={styles.link} disabled={busy} onClick={() => void signOut()}>로그아웃</button>
               : <button className={styles.link} disabled={busy} onClick={() => changeMode('login')}>로그인으로 돌아가기</button>}
           </nav>
+          {gate&&mode==='login'&&<PolicyLinks/>}
         </>}
       {(!recoveryBlocked && callbackPhase === 'ready' || logoutPending || !config) && <div className={styles.status} role="status" aria-live="polite">{message || statuses[view.status] || ''}</div>}
       {/* R7: what is stored and who sees it, under the sign-in, once the server names the contact address. */}
-      {privacyAddress && <p className={styles.privacy}><ProgramIcon name="info" size={16} /><span>저장과 공개 안내</span><button type="button" className={styles.privacyMore} aria-label="저장과 공개 안내 자세히" onClick={() => setPrivacyOpen(true)}>자세히</button></p>}
+      {!gate&&privacyAddress && <p className={styles.privacy}><ProgramIcon name="info" size={16} /><span>저장과 공개 안내</span><button type="button" className={styles.privacyMore} aria-label="저장과 공개 안내 자세히" onClick={() => setPrivacyOpen(true)}>자세히</button></p>}
     </section>
     {privacyOpen && privacyAddress && <AlphaPrivacyNotice contact={privacyAddress} onClose={() => setPrivacyOpen(false)} />}
   </main>;

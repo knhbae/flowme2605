@@ -39,8 +39,21 @@ export function useFlowAccess(config:AlphaAuthConfig|null){
   useEffect(()=>{
     if(!config)return;
     try{
-      const close=watchFlowUser(getAlphaBrowserClient(config).auth,window,id=>{current.current=id;setOwner(id);});
-      return ()=>{current.current=null;close();};
+      let pending:AbortController|undefined;
+      const close=watchFlowUser(getAlphaBrowserClient(config).auth,window,id=>{
+        pending?.abort();
+        if(!config.consentGate||!id){current.current=id;setOwner(id);return;}
+        if(id!==current.current){current.current=null;setOwner(null);}
+        const control=pending=new AbortController();
+        void import('../consent/client').then(({consentClient})=>
+          consentClient(config,id,control.signal,()=>!control.signal.aborted)({kind:'status'})
+        ).catch(()=>null).then(state=>{
+          if(control.signal.aborted)return;
+          current.current=state==='accepted'?id:null;
+          setOwner(current.current);
+        });
+      });
+      return ()=>{pending?.abort();current.current=null;close();};
     }catch{current.current=null;setOwner(null);}
   },[config]);
   const call=useCallback<PrivateCall>((request,signal)=>{

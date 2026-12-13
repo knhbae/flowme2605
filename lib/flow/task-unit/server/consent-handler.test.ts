@@ -1,0 +1,165 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
+import {ALPHA_ENVIRONMENT_POLICY} from '../../integrated-poc/alpha-persistence/environment';
+import {acceptance,forgetSignup,rememberSignup,signupPending} from '../consent';
+import {newBatchId,newCmdId,newDeviceId,newOpId,newTaskId} from '../model/ids';
+import {createTuTasksHandler} from './tasks-handler';
+import {createConsentHandler,consentRefusal} from './consent-handler';
+import {localTuBackend} from './memory-backend';
+import {syntheticConsent} from './consent-memory';
+import {localMigrationMemory} from './migration-memory';
+import {rpcSignature} from './account-proof';
+
+const local={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development'};
+const on={...local,CONSENT_GATE:'on',FLOWME_ALPHA_TU_ACCOUNT_DELETE:'enabled'};
+const noNetwork:typeof fetch=async()=>{throw Error('external request');};
+const origin='http://localhost:3104';
+const project=ALPHA_ENVIRONMENT_POLICY.developmentProject;
+const remote={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_ENABLED:'development-only',
+  FLOWME_ALPHA_PROJECT_REF:project,FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',
+  FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',FLOWME_ALPHA_M3_SIGNING_KEY:randomBytes(32).toString('hex'),
+  FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_'+randomUUID()};
+const id=(n:number)=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const req=(owner:string,body:unknown,auth='Bearer tu-local-fixture.'+owner)=>new Request(origin+'/api/alpha/consent',
+  {method:'POST',headers:{authorization:auth,origin,'content-type':'application/json'},body:JSON.stringify(body)});
+const consent=createConsentHandler(on,noNetwork);
+const tasks=createTuTasksHandler(on,noNetwork);
+const status=async(owner:string)=>(await (await consent(req(owner,{kind:'status'}))).json()).state;
+const start={kind:'start'};
+function apply(){
+  return {kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,batchId:newBatchId(),deviceId:newDeviceId(),cursor:0,
+    commands:[{cmdId:newCmdId(),ops:[{kind:'task.put',opId:newOpId(),id:newTaskId(),at:Date.now(),
+      row:{title:'합성 할 일',do_unit:'day',do_date:'2099-04-19',sort_key:'K'}}]}]}};
+}
+
+test('OFF and unset preserve auth config, direct start/open/apply and no consent RPC',async()=>{
+  for(const [i,value] of [undefined,'off','0'].entries()){
+    const env={...local,CONSENT_GATE:value},owner=id(4300+i);
+    assert.deepEqual(readAlphaAuthConfig({...remote,CONSENT_GATE:value}),readAlphaAuthConfig(remote));
+    assert.equal(readAlphaAuthConfig({...remote,CONSENT_GATE:value})?.consentGate,undefined);
+    const handler=createTuTasksHandler(env,noNetwork);
+    assert.equal((await createConsentHandler(env,noNetwork)(req(owner,acceptance()))).status,404);
+    assert.equal(await consentRefusal(env,req(owner,start),noNetwork),null);
+    for(const body of [start,{kind:'open'},apply()])assert.equal((await (await handler(req(owner,body))).json()).ok,true);
+    assert.equal(syntheticConsent.has(owner),false);
+  }
+});
+
+test('ON: no space without both assertions, only the four allowed fields, idempotent replay, no other owner',async()=>{
+  const owner=id(4310),other=id(4311);
+  assert.equal(await status(owner),'new');
+  for(const body of [{kind:'accept'},{...acceptance(),ageOk:false},{...acceptance(),terms:false},{...acceptance(),termsVersion:'2판'},
+    {...acceptance(),accountId:other},{...acceptance(),birthdate:'not-collected'},{kind:'lock',owner}]){
+    assert.equal((await consent(req(owner,body))).status,400);
+  }
+  assert.equal((await tasks(req(owner,start))).status,403);
+  assert.equal((await (await tasks(req(owner,{kind:'open'}))).json()).value.exists,false);
+  assert.equal((await consent(req(owner,acceptance()))).status,200);
+  const row=syntheticConsent.get(owner)!;
+  assert.deepEqual(row,{accountId:owner,ageOk:true,termsVersion:'1판',recordedAt:new Date(row.recordedAt).toISOString()});
+  assert.equal((await consent(req(owner,acceptance()))).status,200);
+  assert.equal(syntheticConsent.get(owner),row);
+  assert.equal((await (await tasks(req(owner,start))).json()).value.exists,true);
+  assert.equal((await tasks(req(other,start))).status,403);
+  assert.equal(await status(owner),'accepted');
+  assert.equal((await consent(req(owner,{kind:'cancel-signup'}))).status,403);
+  assert.equal((await consent(req(owner,{kind:'lock'}))).status,403);
+});
+
+test('pending may read but cannot write, negative decision is durable and preserves the original data',async()=>{
+  const owner=id(4320);
+  const seed=createTuTasksHandler(local,noNetwork);
+  await seed(req(owner,start));await seed(req(owner,apply()));
+  const pull=async()=> (await (await tasks(req(owner,{kind:'pull',cursor:0,max:500}))).json()).value.rows.tasks;
+  assert.equal(await status(owner),'existing');
+  const before=await pull();
+  assert.equal(before.length,1);
+  assert.equal((await tasks(req(owner,apply()))).status,403);
+  assert.equal((await consent(req(owner,{kind:'cancel-signup'}))).status,403);
+  assert.equal((await consent(req(owner,{kind:'lock'}))).status,200);
+  assert.equal(await status(owner),'locked');
+  assert.equal(syntheticConsent.get(owner)?.termsVersion,null);
+  assert.equal((await consent(req(owner,acceptance()))).status,403);
+  assert.equal((await tasks(req(owner,apply()))).status,403);
+  assert.deepEqual(await pull(),before);
+  assert.equal(localTuBackend.accountErased(owner),false);
+});
+
+test('old source alone is existing. A stale new-account exit cannot delete it or a concurrently created space',async()=>{
+  const owner=id(4),source=localMigrationMemory().source.get(owner);
+  assert.ok(source);assert.equal(await status(owner),'existing');
+  assert.equal((await consent(req(owner,{kind:'cancel-signup'}))).status,403);
+  assert.equal(localMigrationMemory().source.get(owner),source);
+  const other=id(4322);
+  assert.equal(await status(other),'new');
+  await createTuTasksHandler(local,noNetwork)(req(other,start));
+  assert.equal((await consent(req(other,{kind:'cancel-signup'}))).status,403);
+  assert.equal(await status(other),'existing');
+});
+
+test('both new exits use approved cancellation. Closed approval leaves authentication intact',async()=>{
+  const owner=id(4330),cancel={kind:'cancel-signup'};
+  assert.equal((await createConsentHandler({...local,CONSENT_GATE:'on'},noNetwork)(req(owner,cancel))).status,403);
+  assert.equal(localTuBackend.accountErased(owner),false);
+  assert.equal((await (await consent(req(owner,cancel))).json()).state,'deleted');
+  assert.equal(localTuBackend.accountErased(owner),true);
+  assert.equal(syntheticConsent.has(owner),false);
+  assert.equal((await tasks(req(owner,start))).status,403);
+});
+
+test('email hint is short-lived, owner-bound, consumed and never authoritative on server',async()=>{
+  const map=new Map<string,string>();
+  const storage={setItem:(k:string,v:string)=>map.set(k,v),getItem:(k:string)=>map.get(k)??null,removeItem:(k:string)=>map.delete(k)} as unknown as Storage;
+  const owner=id(4335);
+  rememberSignup(storage,owner,500);
+  assert.equal(signupPending(storage,owner,501),true);
+  assert.equal(signupPending(storage,owner,499),false);
+  assert.equal(signupPending(storage,owner,3600500),false);
+  assert.equal(signupPending(storage,id(4336),501),false);
+  assert.equal((await tasks(req(owner,start))).status,403);
+  forgetSignup(storage,owner);
+  assert.equal(signupPending(storage,owner,501),false);
+});
+
+test('synthetic boundary and unavailable consent service fail closed before start or apply',async()=>{
+  const owner=id(4340);
+  const bad=req(owner,acceptance());bad.headers.set('origin','https://example.invalid');
+  assert.equal((await consent(bad)).status,400);
+  assert.equal((await consent(req(owner,acceptance(),'Bearer '+randomUUID()))).status,401);
+  const calls:string[]=[];
+  const mock:typeof fetch=async input=>{
+    const url=new URL(String(input));calls.push(url.pathname);
+    return Response.json(url.pathname==='/auth/v1/user'?{id:owner,is_anonymous:false}:{state:'accepted'});
+  };
+  const handler=createTuTasksHandler({...remote,CONSENT_GATE:'on'},mock);
+  for(const body of [start,apply()])assert.equal((await handler(req(owner,body,'Bearer '+randomUUID()))).status,503);
+  assert.deepEqual(calls,Array(2).fill(['/auth/v1/user','/rest/v1/rpc/flowme_consent_v1']).flat());
+});
+
+test('cancellation only uses the signed existing account RPC with a fresh empty prepare and matching receipt',async()=>{
+  const owner=id(4345),auth='Bearer '+randomUUID(),key=Buffer.from(remote.FLOWME_ALPHA_M3_SIGNING_KEY,'hex');
+  const counts={tasks:0,folders:0,repeats:0,dayMemos:0,publishedFlows:0,legacyDocuments:0};
+  const boundary={owner,session:randomUUID(),legacyRevision:-1,epoch:0,cursor:0,sourceFence:randomBytes(32).toString('hex'),counts};
+  let prepare:unknown=boundary,deleted=0;
+  const mock:typeof fetch=async(input,init)=>{
+    const path=new URL(String(input)).pathname;
+    if(path==='/auth/v1/user')return Response.json({id:owner,is_anonymous:false});
+    if(path.endsWith('account_prepare_v1'))return Response.json({ok:true,value:prepare});
+    assert.equal(path,'/rest/v1/rpc/flowme_tu_account_delete_v1');
+    const {input_text,signature}=JSON.parse(String(init?.body)),body=JSON.parse(input_text);
+    assert.equal(signature,rpcSignature(key,owner,'delete',input_text));
+    assert.equal(body.confirmation,'cancel-signup');
+    deleted++;return Response.json({ok:true,value:{state:'deleted',receipt:body.receipt}});
+  };
+  const send=createConsentHandler({...remote,CONSENT_GATE:'on',FLOWME_ALPHA_TU_ACCOUNT_DELETE:'enabled'},mock);
+  for(const diff of [{owner:id(4)},{epoch:1},{cursor:1},{legacyRevision:0},{counts:{...counts,folders:1}}]){
+    prepare={...boundary,...diff};
+    assert.equal((await send(req(owner,{kind:'cancel-signup'},auth))).status,403);
+  }
+  assert.equal(deleted,0);
+  prepare=boundary;
+  assert.equal((await send(req(owner,{kind:'cancel-signup'},auth))).status,200);
+  assert.equal(deleted,1);
+});

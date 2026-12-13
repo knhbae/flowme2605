@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
 import {canonicalJson} from '../../integrated-poc/alpha-persistence/json';
@@ -41,6 +42,10 @@ export function createAccountHandler(env:Env,fetcher:typeof fetch=fetch,fixture?
       requireAccount(memory||config,'unavailable');requireAccount(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(config!,request),'origin-denied');
       const body=await readTuJson(request,4096);requireAccount(object(body),'invalid');
       const mode=body.kind;
+      if(mode==='delete'){
+        const refused=await consentRefusal(env,request,fetcher);
+        if(refused)return refused;
+      }
       if(mode==='prepare')requireAccount(exact(body,['kind','exportChoice'])&&(body.exportChoice==='downloaded'||body.exportChoice==='skip'),'invalid');
       else if(mode==='text')requireAccount(exact(body,['kind'])||(exact(body,['kind','proof'])&&typeof body.proof==='string'),'invalid');
       else if(mode==='delete')requireAccount(exact(body,['kind','proof','confirmation'])&&body.confirmation==='지우기'&&typeof body.proof==='string','invalid');

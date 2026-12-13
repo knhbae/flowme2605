@@ -1,3 +1,4 @@
+import {consentRefusal} from '@/lib/flow/task-unit/server/consent-handler';
 import { createAlphaWritingRoute } from '@/lib/flow/integrated-poc/alpha-server/writing-route';
 
 export const runtime = 'nodejs';
@@ -8,5 +9,7 @@ export async function GET(request: Request): Promise<Response> {
   return accountEntry(request, process.env);
 }
 export async function POST(request: Request): Promise<Response> {
+  const refused=await consentRefusal(process.env,request);
+  if(refused)return refused;
   return createAlphaWritingRoute(process.env)(request);
 }

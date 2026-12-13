@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import {cutRpc, firstCut} from './first-cut';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
@@ -147,6 +148,8 @@ export function createPasteSplitHandler(env:Env,opts:{provider?:SplitProvider;op
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory';
     const apiKey=env.ANTHROPIC_API_KEY?.trim();
     const provider=opts.provider??(apiKey?anthropicSplitProvider(apiKey,fetcher):fakeSplitProvider);
+    const refused=await consentRefusal(env,request,fetcher);
+    if(refused)return refused;
     if(provider.fake&&(env.FLOWME_ALPHA_STAGE!=='development'||env.FLOWME_ALPHA_HOSTING||env.VERCEL||env.VERCEL_ENV))
       return Response.json({ok:false,reason:'unavailable'},{headers});
     const auth=memory?null:readAlphaAuthConfig(env);

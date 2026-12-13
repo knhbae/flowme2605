@@ -1,7 +1,7 @@
 'use client';
 import type {PushCall} from './settings/push-client';
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
-import { useCallback,useEffect, useMemo, useRef, useState } from 'react';
+import { lazy,Suspense,useCallback,useEffect, useMemo, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
 import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountRemovalResult';
 import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
@@ -34,6 +34,7 @@ import { FlowLineUndoGuard } from './loopa/MyFlowLine';
 import styles from './today/TuToday.module.css';
 import {OLD_SCREEN_CLOSED_GATE,closedBookmarkTarget,useOldScreenClosed} from './old-screen';
 
+const ConsentSession=lazy(()=>import('./consent/ConsentSession'));
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
 
@@ -67,7 +68,10 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   /** 공개 Flow 올리기 (FLOWME_ALPHA_TU_PUBLIC_LISTING, default off; the server refuses flow.publish by the same switch):
    *  off, the Flow tab shows 공개하기 closed as for a draft-only account. */
   flowListing?:boolean}) {
-  const [owner,setOwner] = useState<string|null|undefined>(undefined);
+  const [signedOwner,setOwner] = useState<string|null|undefined>(undefined);
+  const [accepted,setAccepted]=useState<string|null>(null);
+  const pending=config?.consentGate && signedOwner && accepted!==signedOwner;
+  const owner=pending?undefined:signedOwner;
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
   const [retry,setRetry] = useState(0);
@@ -117,6 +121,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         const id = session?.user.id;
         if(!checkLogin(id))return;
         if(id&&erasedOwners.current.has(id))try{removeOwnerSession(window.localStorage,id);}catch{/* The confirmed cleanup screen can retry local storage. */}
+        if(config.consentGate&&currentOwner.current!==id)setAccepted(null);
         currentOwner.current = id && !erasedOwners.current.has(id) && session?.access_token && !session.user.is_anonymous ? id : null;
         setOwner(currentOwner.current);
       }).data.subscription;
@@ -265,6 +270,10 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   const cut=useRuntimeCut(config,ready&&flows&&flowLinks?owner:null);
   const canReadMine=FIRST_CUT_QA||cut.received.length>0;
   const notes=useMemo(()=>notesForCopies(notesRequest,canReadMine),[notesRequest,canReadMine]);
+  if(pending&&signedOwner&&config)return <Suspense fallback={<TuOpening signedIn/>}>
+    <ConsentSession key={signedOwner} owner={signedOwner} config={config}
+      onAccepted={()=>{if(currentOwner.current===signedOwner)setAccepted(signedOwner);}}/>
+  </Suspense>;
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;

@@ -1,3 +1,4 @@
+import {consentRefusal} from './consent-handler';
 import {firstCut} from './first-cut';
 import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
 import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
@@ -39,6 +40,10 @@ export function createFlowNotesHandler(env:Env,fetcher:typeof fetch=fetch,local?
     try{const text=await request.text();if(text.length<=MAX_BODY)body=JSON.parse(text);}catch{body=null;}
     if(!validNotesRequest(body))return runtime?notFound():Response.json({ok:false,reason:'invalid'},{status:400,headers});
     const bearer=request.headers.get('authorization')??'';
+    if(!ANON_NOTE_KINDS.has(body.kind)){
+      const refused=await consentRefusal(env,request,fetcher);
+      if(refused)return refused;
+    }
     // Production RPCs recheck the exact target (including task, occurrence and note ids) inside the transaction.
     const byFlow=ANON_NOTE_KINDS.has(body.kind)||body.kind==='follow';
     const cut=runtime?await firstCut(env,fetcher,bearer,byFlow&&'flowId' in body?body.flowId:null,local?.repo):null;
