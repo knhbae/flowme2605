@@ -33,7 +33,7 @@ import type { WhenTarget } from './LineWhenEnd';
 import { TwoWeekCalendar, type CalendarExtraChip } from './TwoWeekCalendar';
 import w from './WhenSheet.module.css';
 
-export type WhenChip = { key: string; label: string; on?: boolean; run: () => void };
+export type WhenChip = { key: string; label: string; on?: boolean; disabled?: boolean; run: () => void };
 export const WHEN_TIMES = ['09:00', '11:00', '15:00'] as const;
 const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
 
@@ -61,6 +61,7 @@ const chip = (c: WhenChip) => (
     className={w.chip}
     aria-pressed={c.on ? 'true' : 'false'}
     data-when-chip={c.key}
+    disabled={c.disabled}
     onClick={c.run}
   >
     {c.label}
@@ -86,9 +87,9 @@ export function timeChipList(free: readonly number[], current: string | null): s
   return list;
 }
 
-function TimeChoices({ times, current, choose }: { times: readonly string[]; current?: string | null; choose: (t: string) => void }) {
+function TimeChoices({ times, current, disabled, choose }: { times: readonly string[]; disabled?: boolean; current?: string | null; choose: (t: string) => void }) {
   return times.length ? (
-    <>{times.map(t => chip({ key: t, label: t, on: current === t, run: () => choose(t) }))}</>
+    <>{times.map(t => chip({ key: t, label: t, on: current === t, disabled, run: () => choose(t) }))}</>
   ) : (
     <span className={w.note}>남은 빈 시간이 없어요</span>
   );
@@ -155,6 +156,8 @@ export async function applyDueCommit(
 export function WhenSheet({
   title,
   kind,
+  scopePicker,
+  hideDates,
   scope,
   close,
   dates,
@@ -179,6 +182,8 @@ export function WhenSheet({
 }: {
   title: string;
   kind: string;
+  scopePicker?: ReactNode;
+  hideDates?: boolean;
   /** A repeat round: what a change here touches, and 원래대로 when this round differs. */
   scope?: { text: string; restore?: () => void };
   close: () => void;
@@ -192,7 +197,7 @@ export function WhenSheet({
   dateAction?: { label: string; run: () => void };
   confirmDates?: boolean;
   /** null: the row cannot take a time where it is (a week or month row); the line says why. */
-  time: { value: string | null; choose: (t: string | null) => void } | { note: string };
+  time: { value: string | null; choose: (t: string | null) => void; disabled?: boolean } | { note: string };
   /** Extra note under the time chips (e.g., extra timetable blocks). */
   timeNote?: string;
   /** Heading for the time section ('오늘 빈 시간' / '빈 시간' / '시간'). */
@@ -259,7 +264,7 @@ export function WhenSheet({
 
   const timeLine = 'choose' in time ? time : null;
   const heading = timeHeading ?? (block ? '빈 시간' : '시간');
-  const shownTimes = block ? block.times : quickTimes ?? WHEN_TIMES;
+  const shownTimes: readonly string[] = block ? block.times : quickTimes ?? (scopePicker ? ['08:30', '09:30', '19:00'] : WHEN_TIMES);
 
   // Unified order (r2 + r4): 시간 (with '시간 빼기' right of the heading) → 날짜 → 알림 → 마감 → 더.
   const timeSection = (
@@ -271,6 +276,7 @@ export function WhenSheet({
             type="button"
             className={w.link}
             data-when-chip="no-time"
+            disabled={timeLine.disabled}
             onClick={() => timeLine.choose(null)}
           >
             시간 빼기
@@ -280,20 +286,21 @@ export function WhenSheet({
       {timeLine ? (
         <>
           <div className={w.chips}>
-            <TimeChoices times={shownTimes} current={timeLine.value} choose={t => timeLine.choose(t)} />
-            {!block && !quickTimes && timeLine.value && !(WHEN_TIMES as readonly string[]).includes(timeLine.value) &&
-              chip({ key: 'now', label: timeLine.value, on: true, run: () => setOwn(true) })}
+            <TimeChoices times={shownTimes} disabled={timeLine.disabled} current={timeLine.value} choose={t => timeLine.choose(t)} />
+            {!block && !quickTimes && timeLine.value && !shownTimes.includes(timeLine.value) &&
+              chip({ key: 'now', disabled: timeLine.disabled, label: timeLine.value, on: true, run: () => setOwn(true) })}
             <button
               type="button"
               className={w.chip}
               data-when-chip="own"
+              disabled={timeLine.disabled}
               aria-expanded={own}
               onClick={() => setOwn(o => !o)}
             >
               직접
             </button>
           </div>
-          {own && directTime && (
+          {own && !timeLine.disabled && directTime && (
             <DirectTimePicker
               {...directTime}
               currentValue={timeLine.value}
@@ -305,7 +312,7 @@ export function WhenSheet({
               }}
             />
           )}
-          {own && !directTime && (
+          {own && !timeLine.disabled && !directTime && (
             <form className={w.own} onSubmit={e => {
               e.preventDefault();
               const value = new FormData(e.currentTarget).get('time');
@@ -335,6 +342,7 @@ export function WhenSheet({
           Only an explicit deadline tap should open this sheet below the time controls. */}
       <div className={w.box} data-when-sheet={part ?? ''} tabIndex={-1} data-sheet-start={part === 'due' ? undefined : ''}>
         <p className={w.kind}>{kind}</p>
+        {scopePicker}
         {scope && (
           <p className={w.scope} data-when-scope="">
             {scope.text}
@@ -348,7 +356,7 @@ export function WhenSheet({
 
         {timeSection}
 
-        {!block && (calendar || dates.length > 0 || dateNote) && (
+        {!block && !hideDates && (calendar || dates.length > 0 || dateNote) && (
           <div className={w.sec} data-when-section="date">
             <span className={w.head}>날짜</span>
             {calendar ? (

@@ -85,3 +85,28 @@
   font: inherit; font-size: 16px; font-variant-numeric: tabular-nums;
 }
 .err { margin: 0; font-size: 14px; color: var(--v4-red, #a62e1b); }
+
+/* next49: repeat '이번만 / 이번부터' segmented control + week preview strip (r7-repeat-scope.html) */
+.scopeWrap { display: flex; flex-direction: column; gap: 10px; }
+.scopeSeg { display: flex; gap: 4px; padding: 3px; border-radius: 26px; background: var(--v4-soft, #f3f3f5); }
+.scopeBtn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 12px;
+  border: 0; border-radius: 23px; background: transparent; color: var(--v4-ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.scopeBtn[aria-pressed="true"] { background: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); }
+.scopeBtn:disabled { opacity: 0.4; cursor: default; }
+.scopeCheck { font-weight: 700; }
+.scopeEffect { margin: 0; font-size: 14px; line-height: 1.5; color: var(--v4-ink); }
+.weekStrip { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.weekDay { display: flex; flex-direction: column; align-items: center; padding: 6px 0 7px; border-radius: 12px;
+  font-size: 13px; line-height: 1.35; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
+.weekWd { font-weight: 600; color: var(--v4-ink); }
+.weekNum { font-size: 12px; }
+.weekMk { height: 18px; display: grid; place-items: center; color: #2a55dc; font-weight: 700; }
+.weekTime { font-size: 12px; font-weight: 600; color: var(--v4-ink); white-space: nowrap; }
+.weekDone .weekTime { color: var(--v4-ink3); font-weight: 400; }
+.weekOff { opacity: 0.45; }
+.weekHit { background: #e6edff; }
+.weekHit .weekTime { color: #2a55dc; font-weight: 700; }
+.weekLegend { margin: 0; display: flex; gap: 14px; align-items: center; font-size: 13px; color: var(--v4-ink3); }
+.weekSwatch { display: inline-block; width: 12px; height: 12px; border-radius: 4px; background: #e6edff; margin-right: 6px; vertical-align: -2px; }
+.weekLegendMark { color: #2a55dc; font-weight: 700; margin-right: 4px; }
+.chip:disabled { opacity: 0.4; cursor: default; }
