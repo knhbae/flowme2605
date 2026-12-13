@@ -105,16 +105,16 @@
   padding: 0 0 20px;
 }
 
-.mobileHidden {
-  display: none;
-}
-
 .previewPane {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+.mobileHidden {
+  display: none;
 }
 
 .previewHead {

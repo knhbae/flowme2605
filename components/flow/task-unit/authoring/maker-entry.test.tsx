@@ -448,6 +448,16 @@ test('next53: 날짜를 기다리는 반복도 원래 묶음과 순서에 남는
   }
 });
 
+test('next53: 사본에 붙은 폴더 번호는 고침에서 빼고 나중에 바꾼 이름은 표시한다', () => {
+  const { compare, stable, input } = pastedFolder(rawPlan);
+  const folder = input.folders[0];
+  folder.title = stable.title + ' 2';
+  assert.equal(compare(stable), null);
+  folder.title = '고쳐 쓴 계획';
+  folder.updated_at = new Date(Date.parse(folder.created_at) + 60000).toISOString();
+  assert.equal(compare(stable)?.changed, 1);
+});
+
 test('next53: 일부만 넣은 계획도 원래 단계와 대조한다', () => {
   const { compare, stable } = pastedFolder(rawPlan, false, true);
   assert.equal(compare(), null);

@@ -98,7 +98,7 @@ export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> &
   };
 };
 export type FolderToFlowInput = {
-  folder: Pick<TuFolder, 'id' | 'title'> & { ext?: TuFolder['ext'] | null };
+  folder: Pick<TuFolder, 'id' | 'title'> & Partial<Pick<TuFolder, 'created_at' | 'updated_at'>> & { ext?: TuFolder['ext'] | null };
   tasks: readonly FlowSendTask[];
   repeats?: readonly FlowSendRepeat[];
   imports?: readonly FlowSendOrigin[];
@@ -949,8 +949,12 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   if (steps.length > FLOW_V14_LIMITS.steps || subchecks > SUBCHECK_TOTAL) issue('step-limit');
 
   const draftAnchors: FlowAnchorDef[] = anchors.map(a => ({ key: a.key, label: a.label, ...(a.base ? { base: { ...a.base } } : {}) }));
+  // A new paste can have a private folder name (including the automatic ' 2' suffix).
+  // Only a subsequent edit of the folder can change the title of the published plan.
+  const { created_at, updated_at } = input.folder;
+  const title = pasted && created_at && created_at === updated_at ? pasted.title : input.folder.title;
   const draft: FlowDraftV14 = {
-    title: oneLine(options.title ?? input.folder.title, 100) || '이름 없는 Flow',
+    title: oneLine(options.title ?? title, 100) || '이름 없는 Flow',
     summary: block(options.summary, 20000),
     authorLabel: oneLine(options.authorLabel, 100),
     source: { kind: 'mine', label: '', url: '' },
