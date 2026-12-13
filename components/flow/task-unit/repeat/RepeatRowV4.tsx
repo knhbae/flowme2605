@@ -49,30 +49,14 @@ import { RowWhen, rowAlarmIcon, type RowIcon } from '../line/RowWhen';
 import { WhenSheet } from '../line/WhenSheet';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 import { isRepeatScopeEnabled } from '../../../../lib/flow/task-unit/repeat/scope-flag';
-import {
-  formatRepeatScopeEffect,
-  formatRepeatScopeNotice,
-  planRepeatScopeSplit,
-  planRepeatWeekPreview,
-  type RepeatScopeSplitPlan,
-  type RepeatTimeScope,
-} from '../../../../lib/flow/task-unit/repeat/scope-plan';
-import {
-  buildRepeatScopeSplitRequest,
-  buildRepeatScopeUndoRequest,
-  executeRepeatScopeSplit,
-  executeRepeatScopeUndo,
-  type RepeatScopeSplitResponse,
-  type RepeatScopeTransport,
-} from '../../../../lib/flow/task-unit/repeat/scope-client';
-import { RepeatScopePicker } from './RepeatScopePicker';
+import { RepeatScopeSheet, type RepeatScopeOptions } from './RepeatScopeSheet';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
 
 type ModalKind = 'menu' | 'promote' | 'move' | 'progress' | 'stop' | 'delete' | 'when';
 type BoardPanel = 'date' | 'time' | null;
 
-export type RepeatRowV4Props = {
+export type RepeatRowV4Props = RepeatScopeOptions & {
   store: TuStore;
   repeat: TuRepeat;
   day: string;
@@ -89,12 +73,6 @@ export type RepeatRowV4Props = {
   initialEditing?: boolean;
   /** next49: override REPEAT_SCOPE flag (default: REPEAT_SCOPE, which defaults to OFF). */
   repeatScope?: boolean;
-  /** next49: optional initial scope for tests ('one' | 'future'). */
-  initialScope?: RepeatTimeScope;
-  /** next49: optional RPC transport for '이번부터' split & undo. */
-  scopeTransport?: RepeatScopeTransport;
-  /** next49: optional callback after '이번부터' RPC finishes. */
-  onScopeSplit?: (response: RepeatScopeSplitResponse, plan: RepeatScopeSplitPlan) => void;
 };
 
 function boardDateValue(day: string, today: string): string {
@@ -141,7 +119,6 @@ export function RepeatRowV4({
   const goalRow = !!liveRepeat.goal && (view.status === 'open' || view.status === 'done');
 
   const [modal, setModal] = useState<ModalKind | null>(initialModal);
-  const [timeScope, setTimeScope] = useState<RepeatTimeScope>(initialScope);
   const [editingLine, setEditingLine] = useState(initialEditing);
   const [boardPanel, setBoardPanel] = useState<BoardPanel>(null);
   const [memoOpen, setMemoOpen] = useState(false);
@@ -327,94 +304,6 @@ export function RepeatRowV4({
     setBoardPanel(null);
     if (isRepeatScopeEnabled(repeatScope)) setModal(null);
     showOnceNotice(nextTime !== currentShort ? 'time' : 'title', op.opId, repBase, series.id);
-  }
-
-  async function commitScopeSplit(nextTime: string | null) {
-    const plan = planRepeatScopeSplit({
-      repeat: series,
-      allRepeats: repeats,
-      occurrences: allOccurrences,
-      tasks: store.getTasks(),
-      recordNotes: store.getRecordNotes?.() ?? [],
-      timeBlocks: store.getTimeBlocks?.() ?? [],
-      anchorSeries: store.getAnchorSeries?.() ?? [],
-      day,
-      newTime: nextTime,
-    });
-    if (plan.status === 'rejected') {
-      setError(plan.reason === 'no-future' ? '앞으로 바꿀 날이 없어요.' : '이 회차는 앞으로 바꾸기를 할 수 없어요.');
-      return;
-    }
-    if (plan.status === 'noop') {
-      setModal(null);
-      return;
-    }
-    const transport = scopeTransport ?? store.repeatScope;
-    const account = store.account;
-    if (!transport || !account || account.state !== 'moved' || store.getHasUnsent()) {
-      setError('동기화를 마친 뒤 다시 시도해 주세요.');
-      return;
-    }
-    const req = buildRepeatScopeSplitRequest({
-      epoch: account.epoch,
-      cursor: account.cursor,
-      deviceId: store.deviceId,
-      repeatId: series.id,
-      newRepeatId: plan.newRepeatId,
-      baseSeq: timeRepeatBaseRef.current,
-      occBaseSeq: timeBaseRef.current,
-      day,
-      newTime: plan.newTime,
-    });
-    const res = await executeRepeatScopeSplit(req, transport);
-    if (store.closeSignal?.aborted) return;
-    onScopeSplit?.(res, plan);
-    if (!res.ok) {
-      await store.flush?.();
-      setError('저장 여부를 확인하지 못했어요. 동기화 후 시간을 확인해 주세요.');
-      return;
-    }
-    if (res.value.result === 'rejected') {
-      await store.flush?.();
-      setError(res.value.reason === 'exists' ? PROMOTE_CONFLICT_NOTICE : '바꿀 수 없는 회차예요.');
-      return;
-    }
-    setModal(null);
-    if (res.value.result === 'noop') return;
-    const appliedVal = res.value;
-    await store.flush?.();
-    if (store.closeSignal?.aborted) return;
-    const notice = formatRepeatScopeNotice({
-      day,
-      today,
-      newTime: plan.newTime,
-      effectiveSplitDay: appliedVal.effectiveSplitDay,
-      dayWasDone: appliedVal.dayWasDone,
-      doneCount: plan.keptPastDoneCount + plan.carriedDoneCount,
-      preservedOnceCount: plan.preservedOnceFutureCount,
-    });
-    snack({
-      text: notice.text,
-      sub: (store.account?.cursor ?? 0) < appliedVal.seq ? '저장했어요. 동기화되면 화면에 반영돼요.' : notice.sub,
-      duration: 9000,
-      action: {
-        label: '되돌리기',
-        run: () => {
-          const undoReq = buildRepeatScopeUndoRequest({
-            epoch: appliedVal.epoch,
-            deviceId: store.deviceId,
-            cursor: store.account?.cursor,
-            undoRequestId: req.requestId,
-          });
-          void executeRepeatScopeUndo(undoReq, transport).then(async u => {
-            await store.flush?.();
-            if (store.closeSignal?.aborted) return;
-            snack({ text: !u.ok ? '되돌리기 결과를 확인하지 못했어요.'
-              : u.value.result === 'applied' ? '되돌렸어요.' : '변경된 내용이 있어 되돌리지 않았어요.' });
-          }).catch(() => snack({ text: '되돌리기 결과를 확인하지 못했어요.' }));
-        },
-      },
-    });
   }
 
   async function detachToDay(targetDay: string) {
@@ -855,7 +744,6 @@ export function RepeatRowV4({
             onOpen={view.unit === 'day' ? () => {
               timeBaseRef.current = seenSeq(occurrence);
               timeRepeatBaseRef.current = series.seq;
-              setTimeScope('one');
               finishLineEditing();
               setModal('when');
             } : undefined}
@@ -1053,62 +941,16 @@ export function RepeatRowV4({
               more={pastRule ? [] : [{ key: 'detail', label: '반복 자세히 ›', run: () => { closeModal(); openRepeatDetail({ repeatId: series.id, day }); } }]} />
           );
         }
-        const weekPreview = planRepeatWeekPreview({
-          series,
-          allRepeats: repeats,
-          occurrences: allOccurrences,
-          day,
-          scope: timeScope,
-          today,
-        });
-        const scopeEffectText = formatRepeatScopeEffect({
-          day,
-          today,
-          scope: timeScope,
-          preview: weekPreview,
-        });
-        return (
-          <WhenSheet
-            title={view.title}
-            kind={'반복 회차 · ' + ruleLabel(series.rule) + ' · ' + groupTitle('day', day)}
-            close={closeModal}
-            scopePicker={<>
-              {error && <p role="alert" className={s.rowErr}>{error}</p>}
-              <RepeatScopePicker
-                title={view.title}
-                scope={timeScope}
-                onChange={next => { setError(''); setTimeScope(next); }}
-                effectText={scopeEffectText}
-                preview={weekPreview}
-                disabled={busy}
-              />
-            </>}
-            scope={timeScope === 'one' && diff.time ? {
-              text: ONCE_TAG + ' ' + (view.time ? view.time.slice(0, 5) : '시간 없음') + ' · 다른 날은 ' + (series.time ? series.time.slice(0, 5) : '시간 없음') + ' 그대로예요',
-              restore: () => void runExclusive(() => commitTimePick(series.time?.slice(0, 5) ?? null)),
-            } : undefined}
-            hideDates={timeScope === 'future' || past || view.status !== 'open'}
-            dates={past ? [] : [
-              { key: 'tomorrow', label: '내일로', run: () => void runExclusive(() => detachToDay(addDays(day, 1))) },
-              { key: 'pick', label: '다른 날 ›', run: () => { setModal(null); setEditingLine(true); setBoardPanel('date'); } },
-            ]}
-            dateNote="다른 날로 옮기면 이번 회차만 반복에서 떼어 일반 할 일이 돼요"
-            time={timeScope === 'future'
-              ? {
-                  value: series.time?.slice(0, 5) ?? null,
-                  disabled: busy || !weekPreview.hasFutureTarget,
-                  choose: t => void runExclusive(() => commitScopeSplit(t)),
-                }
-              : {
-                  value: view.time?.slice(0, 5) ?? null,
-                  disabled: busy,
-                  choose: t => void runExclusive(() => commitTimePick(t)),
-                }}
-            alarm={{ text: !view.time ? '시간을 정한 회차만 알려요' : repeatAlarm === 'alarm-off' || liveRepeat.notify_off || occurrence?.ext?.notify_off === true
-              ? '이 회차는 알리지 않아요' : view.time.slice(0, 5) + '에 맞춰 알려요' }}
-            more={[{ key: 'detail', label: '반복 자세히 ›', run: () => { closeModal(); openRepeatDetail({ repeatId: series.id, day }); } }]}
-          />
-        );
+        return <RepeatScopeSheet store={store} series={series} day={day} today={today} title={view.title}
+          occurrence={occurrence} clock={view.time?.slice(0, 5) ?? null} initialScope={initialScope}
+          scopeTransport={scopeTransport} onScopeSplit={onScopeSplit} close={() => setModal(null)}
+          onTime={commitTimePick} restoreTime={diff.time}
+          dates={past || view.status !== 'open' ? [] : [
+            { key: 'tomorrow', label: '내일로', run: () => void runExclusive(() => detachToDay(addDays(day, 1))) },
+            { key: 'pick', label: '다른 날 ›', run: () => { setModal(null); setEditingLine(true); setBoardPanel('date'); } },
+          ]}
+          muted={repeatAlarm === 'alarm-off' || liveRepeat.notify_off || occurrence?.ext?.notify_off === true}
+          openDetail={() => { closeModal(); openRepeatDetail({ repeatId: series.id, day }); }} />;
       })()}
 
       {modal === 'promote' && confirmInfo && (

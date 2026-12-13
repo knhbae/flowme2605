@@ -189,3 +189,6 @@
 
 .recordLink { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 16px 0 46px;
   font-size: .96875rem; color: var(--v4-acc); text-align: start; }
+
+.doneTime { min-height: 44px; margin-right: 44px; padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+.doneMain:has(+ .doneTime) { padding-right: 4px; }

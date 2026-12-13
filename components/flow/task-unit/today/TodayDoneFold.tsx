@@ -13,7 +13,9 @@ import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/recor
 import type { TodayDoneEntry } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
-import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
+import { REPEAT_SCOPE } from '../../../../lib/flow/task-unit/repeat/scope-flag';
+import { RepeatScopeSheet } from '../repeat/RepeatScopeSheet';
+import { activeSeriesFor, buildOccurrenceEditOp, occurrenceThisOnlyDiff } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { openNextTask } from './after/next-task-event';
 import { openRepeatDetail, snack, SNACK_EVENT, type RepeatDetailTarget, type Snack } from './preview-context';
@@ -50,6 +52,7 @@ export function TodayDoneFold({
   onOpenRepeatDetail,
   justFinishedTaskId,
 }: TodayDoneFoldProps) {
+  const [timing, setTiming] = useState<{key:string; base:number} | null>(null);
   const [liveJustFinished, setLiveJustFinished] = useState<string | null>(null);
   const activeJustFinished = justFinishedTaskId !== undefined ? justFinishedTaskId : liveJustFinished;
   const subStatus = useCallback((fn: () => void) => (typeof store.subscribeStatus === 'function' ? store.subscribeStatus(fn) : () => {}), [store]);
@@ -210,6 +213,8 @@ export function TodayDoneFold({
             }
             const r = item.entry;
             const liveRep = store.getRepeats().find(rep => rep.id === r.repeat.id) ?? r.repeat;
+            const timed = REPEAT_SCOPE && !!r.time && r.unit === 'day' && !store.readOnly &&
+              !liveRep.deleted_at && !liveRep.stopped_on && !!r.occurrence && !r.occurrence.deleted_at;
             const deletedRepeat = Boolean(liveRep.deleted_at);
             const summary = occurrenceDoneSummary(r.repeat, r.occurrence);
             const doneNote = resolvedDoneNoteLine(store, 'repeat', r.repeat.id, r.day, r.occurrence?.ext);
@@ -262,8 +267,27 @@ export function TodayDoneFold({
                       </span>
                     )}
                   </span>
-                  {timeLabel && <span className={v4.clock} aria-label={'예정 시각 ' + timeLabel}>{timeLabel}</span>}
+                  {!timed && timeLabel && <span className={v4.clock} aria-label={'예정 시각 ' + timeLabel}>{timeLabel}</span>}
                 </button>
+                {timed && <button type="button" className={d4.doneTime} aria-haspopup="dialog"
+                  aria-label={taskActionLabel(r.title, '시간 ' + timeLabel)}
+                  onClick={() => setTiming({key:item.key,base:r.occurrence!.seq})}>
+                  <span className={v4.clock}>{timeLabel}</span>
+                </button>}
+                {timed && timing?.key === item.key && <RepeatScopeSheet store={store} series={liveRep}
+                  occurrence={r.occurrence} day={r.day} today={today} title={r.title} clock={timeLabel} dates={[]}
+                  restoreTime={occurrenceThisOnlyDiff(liveRep,r.occurrence).time}
+                  muted={liveRep.notify_off || r.occurrence?.ext?.notify_off === true}
+                  close={() => setTiming(null)}
+                  openDetail={() => { setTiming(null); openRepDetail({repeatId:liveRep.id,day:r.day}); }}
+                  onTime={async value => {
+                    if (value !== timeLabel) {
+                      const op = buildOccurrenceEditOp(liveRep,r.day,{time:value},r.occurrence,timing.base);
+                      await store.commitOps([op]);
+                      snack({text:'이번 회차 시간만 바꿨어요.',undo:{firstOpId:op.opId}});
+                    }
+                    setTiming(null);
+                  }} />}
               </div>
             );
           })}
