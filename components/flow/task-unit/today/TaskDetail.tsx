@@ -1085,6 +1085,31 @@ export function TaskDetail(props: TaskDetailProps) {
     }
   };
 
+  // Match the row menus. A task keeps partial progress, a repeat changes only the displayed occurrence.
+  const skipped = (isRepeat ? occDesc : taskRow)?.status === 'skipped';
+  const skipDisabled = isRepeat ? occDisabled : store.readOnly || busy;
+  const toggleSkip = async () => {
+    if (skipDisabled) return;
+    const status = skipped ? 'open' : 'skipped';
+    setError('');
+    setBusy(true);
+    try {
+      const op: TuOp = taskRow ? {
+        kind: 'task.set', id: taskRow.id, base: taskRow.seq, opId: newOpId(), at: Date.now(), group: 'done',
+        value: { status, percent: taskRow.percent === 100 ? 0 : taskRow.percent, done_on: null },
+      } : buildOccurrenceEditOp(occOwner!, effectiveDay, { status, percent: 0 }, occurrence);
+      await store.commitOps([op]);
+      snack({
+        text: skipped ? '다시 하기로 했어요.' : isRepeat ? '이번은 안 하기로 했어요.' : '안 하기로 했어요.',
+        undo: { firstOpId: op.opId },
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // ---------- Repeat occurrence-scoped handlers (occ.put with base) ----------
   const toggleRepeatDone = async () => {
     if (!occOwner || !occRecordView || !occDesc || occDisabled) return;
@@ -2041,10 +2066,14 @@ export function TaskDetail(props: TaskDetailProps) {
             : <button type="button" className={v4.dcheck} aria-pressed={checkDone}
               {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
               data-tu-check="" aria-label={taskActionLabel(taskTitleDraft, checkDone ? '끝냄 취소' : '끝내기')}
-              disabled={store.readOnly} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>
+              disabled={store.readOnly || busy} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>
           )}
           {titleInput}
           {checkStatusShown && <span className={v4.dstatus} data-v4-check-status="">{checkStatusText}</span>}
+          {(isRepeat || !checkless(taskRow)) && (
+            <button type="button" className={dd.act} data-v4-detail-skip="" aria-pressed={skipped}
+              disabled={skipDisabled} onClick={toggleSkip}>{skipped ? '다시 하기' : isRepeat ? '이번은 안 함' : '안 함'}</button>
+          )}
         </div>
         {badges && <div className={dd.badges} data-v4-detail-badges="">{badges}</div>}
       </div>

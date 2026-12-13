@@ -375,6 +375,63 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
   assert.ok(repeatDetailSrc.includes('<TaskDetail'));
 });
 
+test('자세히의 안 함과 다시 하기는 줄 메뉴처럼 진행률을 보존하고 완료일을 지운다', async () => {
+  for (const [status, percent, next, kept] of [
+    ['open', 38, 'skipped', 38], ['done', 100, 'skipped', 0], ['skipped', 38, 'open', 38],
+  ] as const) {
+    const task = mkTask(newTaskId(), '산책', { status, percent, done_on: status === 'done' ? TODAY : null });
+    const store = makeMockStore({ tasks: [task] });
+    const tree = renderTree(TaskDetail, { store, id: task.id, today: TODAY, backLabel: '오늘' });
+    const skip = findElements(tree, el => 'data-v4-detail-skip' in el.props)[0];
+    assert.ok(skip);
+    assert.equal(skip.props.children, status === 'skipped' ? '다시 하기' : '안 함');
+    await (skip.props.onClick as () => Promise<void>)();
+    assert.equal(store.committed.length, 1);
+    const [[op]] = store.committed;
+    assert.ok(isTuOp(op) && op.kind === 'task.set');
+    assert.deepEqual([op.id, op.base, op.group], [task.id, task.seq, 'done']);
+    assert.deepEqual(op.value, { status: next, percent: kept, done_on: null });
+  }
+});
+
+test('반복 자세히의 이번은 안 함과 다시 하기는 해당 날짜만 바꾸고 각각 되돌릴 수 있다', async () => {
+  await withFixture(async ({ store, requests }) => {
+    const id = newTaskId();
+    await createFromLine(store, id, draftFromLine(store, id, '산책', {
+      do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'J', folder_id: null, parent_id: null,
+    }, TODAY));
+    await store.flush();
+    const repeat = store.getRepeats()[0];
+    const button = () => findElements(renderTree(TaskDetail, {
+      kind: 'repeat', store, repeatId: repeat.id, day: DAY2, today: TODAY, close: () => {},
+    }), el => 'data-v4-detail-skip' in el.props)[0];
+    const sent: string[] = [];
+    for (const [label, status] of [['이번은 안 함', 'skipped'], ['다시 하기', 'open']] as const) {
+      const skip = button();
+      assert.ok(skip);
+      assert.equal(skip.props.children, label);
+      const base = occurrenceOf(store, repeat.id, DAY2)?.seq ?? 0;
+      requests.length = 0;
+      await (skip.props.onClick as () => Promise<void>)();
+      await store.flush();
+      const ops = requests.flatMap(r => r.kind === 'apply' ? r.batch.commands.flatMap(c => c.ops) : []);
+      assert.equal(ops.length, 1);
+      const [op] = ops;
+      assert.ok(op.kind === 'occ.put');
+      assert.deepEqual([op.id, op.day, op.base, op.value], [repeat.id, DAY2, base, { status, percent: 0 }]);
+      assert.equal(occurrenceOf(store, repeat.id, DAY2)?.status, status);
+      assert.equal(occurrenceOf(store, repeat.id, TODAY), undefined);
+      assert.equal(store.getRepeats().length, 1);
+      sent.push(op.opId);
+    }
+    for (const expected of ['skipped', undefined]) {
+      await store.undo({ firstOpId: sent.pop()! });
+      await store.flush();
+      assert.equal(occurrenceOf(store, repeat.id, DAY2)?.status, expected);
+    }
+  });
+});
+
 test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.put(base 포함), 앞으로 칸(목표 포함)은 repeat.split(base 포함)을 생성한다', async () => {
   await withFixture(async ({ store, requests }) => {
     const folderId = newFolderId();
@@ -1790,7 +1847,13 @@ test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열�
       tree = render(TaskDetail, props, false);
       const dateInput = findElements(tree, el => el.type === 'input' && el.props.type === 'date')[0];
       assert.ok(dateInput);
-      (dateInput.props.onChange as (e: unknown) => void)({ target: { value: DAY2 } });
+      // A valid intermediate choice must not advance the first editable day or cut away the 27th.
+      (dateInput.props.onChange as (e: unknown) => void)({ target: { value: '2026-11-28' } });
+      tree = render(TaskDetail, props, false);
+      const corrected = findElements(tree, el => el.type === 'input' && el.props.type === 'date')[0];
+      assert.equal(corrected.props.min, TODAY);
+      assert.equal(corrected.props.value, '2026-11-28');
+      (corrected.props.onChange as (e: unknown) => void)({ target: { value: DAY2 } });
       tree = render(TaskDetail, props, false);
       assert.equal(store.getRepeats().filter(r => r.prev_repeat_id === orig.id).length, 0, 'a typed date is not saved before 적용');
       const apply = findElements(tree, el => el.type === 'button' && 'data-v4-rsec-when-apply' in el.props)[0];
