@@ -735,3 +735,25 @@ test('multi-split lineage heals legacy orphaned future detached occurrence from 
   const projected = projectRepeats(nextState.repeats, nextState.occurrences, '2026-12-09', '2026-12-15', '2026-12-09');
   assert.ok(!projected.some(p => p.day === '2026-12-14'));
 });
+
+test('a completed tap never overwrites the following day’s explicit override', () => {
+  const repeat=makeRepeat(), occurrences=[
+    makeOcc('2026-12-09',{status:'done',percent:100,done_on:'2026-12-09'}),
+    makeOcc('2026-12-10',{time:'10:30'}),
+  ];
+  const plan=planRepeatScopeSplit({repeat,occurrences,day:'2026-12-09',newTime:'19:00'});
+  assert.equal(plan.status,'split');
+  const action=plan.occurrenceActions[0];
+  assert.equal(action.kind,'carry');
+  assert.equal(action.carriedTime,'10:30');
+  const preview=planRepeatWeekPreview({series:repeat,allRepeats:[repeat],occurrences,day:'2026-12-09',today:'2026-12-09',scope:'future'});
+  assert.equal(preview.items.find(x=>x.day==='2026-12-10')?.affected,false);
+});
+
+test('ambiguous live lineage rows are never discarded', () => {
+  const old=makeRepeat({id:R2_ID,stopped_on:'2026-12-09'});
+  const repeat=makeRepeat({prev_repeat_id:R2_ID});
+  const occurrences=[makeOcc('2026-12-11',{repeat_id:R2_ID,memo:'기존 기록'}),makeOcc('2026-12-11',{memo:'새 기록'})];
+  assert.deepEqual(planRepeatScopeSplit({repeat,allRepeats:[old,repeat],occurrences,day:'2026-12-09',newTime:'09:30'}),
+    {status:'rejected',reason:'ambiguous'});
+});

@@ -38,7 +38,7 @@ import { applyLocal,commandUndoIndex,forgetOldSettingsUndo,forgetRejectedUndo,re
 import { localOpText,readOwnerStagedDetailOps,type LocalText } from './returned-recovery';
 
 export interface TuStoreOptions {
-  owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
+  owner:string; repeatScope?:TuStore['repeatScope']; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
   indexedDB?:IDBFactory; storage?:TuStorage; tabs?:TabOptions;
   now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>;
   autoSync?:boolean; persist?:()=>Promise<boolean>;
@@ -571,7 +571,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(auto)sender?.schedule();
   }
   const api:TuActiveStore={
-    owner:options.owner,closeSignal:lifetime.signal,
+    owner:options.owner,closeSignal:lifetime.signal,repeatScope:options.repeatScope,
     get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
     localUnsentText(){
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));

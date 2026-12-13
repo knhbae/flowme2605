@@ -10,7 +10,7 @@ type GateConfig = Pick<AlphaAuthConfig, 'consentGate'>;
 type Auth = Pick<SupabaseClient['auth'], 'getSession' | 'refreshSession'>;
 const unauthenticated = {ok:false,reason:'unauthenticated'} as const;
 
-export function createTuEndpointTransport<T>(path:'/api/alpha/consent'|'/api/alpha/tasks'|'/api/alpha/tasks/migration'|'/api/alpha/tasks/backup'|'/api/alpha/flows'|'/api/alpha/tasks/account'|'/api/alpha/tasks/legacy'|'/api/alpha/tasks/push'|'/api/alpha/flow-notes'|'/api/alpha/paste-split'|'/api/alpha/first-cut',auth:Auth,owner:string,signal:AbortSignal,
+export function createTuEndpointTransport<T>(path:'/api/alpha/consent'|'/api/alpha/tasks'|'/api/alpha/tasks/repeat-scope'|'/api/alpha/tasks/migration'|'/api/alpha/tasks/backup'|'/api/alpha/flows'|'/api/alpha/tasks/account'|'/api/alpha/tasks/legacy'|'/api/alpha/tasks/push'|'/api/alpha/flow-notes'|'/api/alpha/paste-split'|'/api/alpha/first-cut',auth:Auth,owner:string,signal:AbortSignal,
   isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch,{config,preview=false}:{config?:GateConfig;preview?:boolean}={}) {
   function checkOwner() {
     if (signal.aborted || !isCurrentOwner()) throw new Error('session-changed');

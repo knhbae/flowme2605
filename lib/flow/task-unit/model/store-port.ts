@@ -61,6 +61,9 @@ export type TuUnsubscribe = () => void;
  * Reads return stable snapshots between changes (useSyncExternalStore).
  */
 export interface TuStore {
+  readonly repeatScope?: import('../repeat/scope-client').RepeatScopeTransport;
+  readonly account?: {epoch:number;cursor:number;state:string};
+  flush?(): Promise<void>;
   readonly owner: string;
   /** End pending command watches when this account's store closes. */
   readonly closeSignal?: AbortSignal;

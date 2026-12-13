@@ -161,47 +161,42 @@ export function buildRepeatScopeUndoRequest(params: {
   return req;
 }
 
-export function createHttpRepeatScopeTransport(
-  endpoint: string = REPEAT_SCOPE_ENDPOINT,
-  fetchImpl: typeof fetch = globalThis.fetch,
-): RepeatScopeTransport {
-  async function post<Req, Res>(body: Req): Promise<Res> {
-    if (typeof fetchImpl !== 'function') {
-      return { ok: false, reason: 'unavailable' } as unknown as Res;
-    }
-    try {
-      const response = await fetchImpl(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify(body),
-      });
-      const parsed = (await response.json()) as unknown;
-      if (parsed && typeof parsed === 'object' && 'ok' in parsed) {
-        return parsed as Res;
-      }
-      return { ok: false, reason: 'unavailable' } as unknown as Res;
-    } catch {
-      return { ok: false, reason: 'unavailable' } as unknown as Res;
-    }
-  }
+type ScopeRequest = RepeatScopeSplitRequest | RepeatScopeUndoRequest;
 
+// Use the same owner-bound, token-refreshing endpoint transport as other task writes.
+// A lost answer gets one retry of the identical request, including both generated IDs.
+export function repeatScopeTransport(send: (req: ScopeRequest) => Promise<unknown>): RepeatScopeTransport {
+  async function post(req: ScopeRequest) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const reply = await send(req) as RepeatScopeSplitResponse | RepeatScopeUndoResponse;
+        if (reply?.ok === false) return reply;
+        if (reply?.ok && reply.value?.epoch === req.epoch && Number.isSafeInteger(reply.value.seq) &&
+            (req.schema === REPEAT_SCOPE_SCHEMA
+              ? ['applied', 'noop', 'rejected'].includes(reply.value.result) &&
+                (reply.value.result === 'rejected' || ('oldRepeatId' in reply.value && reply.value.oldRepeatId === req.repeatId &&
+                  (reply.value.result === 'noop' || reply.value.newRepeatId === req.newRepeatId)))
+              : ['applied', 'kept-other', 'rejected'].includes(reply.value.result))) return reply;
+      } catch { /* The first attempt may already have committed. */ }
+    }
+    return { ok: false, reason: 'unavailable' } as const;
+  }
   return {
-    split: request => post<RepeatScopeSplitRequest, RepeatScopeSplitResponse>(request),
-    undo: request => post<RepeatScopeUndoRequest, RepeatScopeUndoResponse>(request),
+    split: req => post(req) as Promise<RepeatScopeSplitResponse>,
+    undo: req => post(req) as Promise<RepeatScopeUndoResponse>,
   };
 }
 
 export async function executeRepeatScopeSplit(
   request: RepeatScopeSplitRequest,
-  transport: RepeatScopeTransport = createHttpRepeatScopeTransport(),
+  transport: RepeatScopeTransport,
 ): Promise<RepeatScopeSplitResponse> {
   return transport.split(request);
 }
 
 export async function executeRepeatScopeUndo(
   request: RepeatScopeUndoRequest,
-  transport: RepeatScopeTransport = createHttpRepeatScopeTransport(),
+  transport: RepeatScopeTransport,
 ): Promise<RepeatScopeUndoResponse> {
   return transport.undo(request);
 }

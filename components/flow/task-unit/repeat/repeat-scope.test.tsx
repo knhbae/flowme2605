@@ -134,6 +134,8 @@ test('REPEAT_SCOPE ON (default scope=one): shows 이번만/이번부터 segmente
   // Week strip highlights only today
   assert.match(html, /data-week-day="2026-12-09" data-affected="true"/);
   assert.match(html, /data-week-day="2026-12-10" data-affected="false"/);
+  assert.match(html, /data-when-chip="09:30"/);
+  assert.match(html, /data-when-chip="19:00"/);
   // Dates section stays visible under 이번만
   assert.match(html, /내일로/);
 });
@@ -210,7 +212,7 @@ test('REPEAT_SCOPE ON (exhausted count=1 series done today): disables time chips
   );
 
   assert.match(html, /앞으로 바꿀 날이 없어요\./);
-  assert.match(html, /data-when-chip="09:00" disabled=""/);
+  assert.match(html, /data-when-chip="09:30" disabled=""/);
   assert.match(html, /data-when-chip="own" disabled=""/);
 });
 

@@ -13,6 +13,8 @@ import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-au
 import {ALPHA_AUTH_STORAGE_KEY,type AlphaAuthConfig} from '../../../lib/flow/integrated-poc/alpha-auth/config';
 import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
 import { isTuOpenResult, type TuOpenResult } from '../../../lib/flow/task-unit/model/wire';
+import { REPEAT_SCOPE } from '../../../lib/flow/task-unit/repeat/scope-flag';
+import { repeatScopeTransport, REPEAT_SCOPE_ENDPOINT } from '../../../lib/flow/task-unit/repeat/scope-client';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
 import { openTuDb } from '../../../lib/flow/task-unit/store/idb';
 import { acceptOpen } from '../../../lib/flow/task-unit/store/sync-state';
@@ -140,6 +142,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const auth = getAlphaBrowserClient(config).auth;
     const forSignal = (signal:AbortSignal) => createTuTransport(auth, id, signal, ownsSession, fetch, config);
     const transport = forSignal(controller.signal);
+    const repeatScope = REPEAT_SCOPE ? repeatScopeTransport(req =>
+      createTuEndpointTransport(REPEAT_SCOPE_ENDPOINT, auth, id,
+        AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), ownsSession, fetch, {config})(req)) : undefined;
     async function start() {
       setScreen({owner:id,kind:'loading'});
       let store:TuActiveStore,preview=false;
@@ -176,7 +181,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           if (!canceled()) setScreen({owner:id,kind:'eligible'});
           return;
         }
-        store = await createTuStore({owner:id,open:result.value,transport,notify:snack});
+        store = await createTuStore({owner:id,open:result.value,transport,repeatScope,notify:snack});
         // The account metadata arrives before its first rows. Do not flash an empty
         // workspace during the initial pull. Cached lists remain available immediately.
         if (preview && store.account.cursor < result.value.seq && !store.getTasks().length) {
@@ -193,7 +198,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if(canceled())return;
         // When unsure, the old screen. The remembered flag serves only a device that is actually offline.
         preview=previewFromAnswer(localStore(),id,deviceOffline()?{kind:'offline'}:{kind:'unsure'},true);
-        store = await createTuStore({owner:id,transport,notify:snack});
+        store = await createTuStore({owner:id,transport,repeatScope,notify:snack});
       }
       if (canceled()) { store.close(); return; }
       if(store.account.state==='returned'){active=store;setScreen({owner:id,kind:'returned',store});return;}

@@ -5,9 +5,10 @@ import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
 import { TU_REQUEST_MAX_BYTES } from '../model/limits';
 import { knownTuReply,isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
+import { repeatScopeCommand, signedScopeRpc } from './repeat-scope';
 import { signTuBatch } from './proof';
-import { readTuReadGate, seriesReadOpen, tuGateRefusal, tuReadLevel } from './read-gate';
-import { readTuRequest } from './validate-batch';
+import { seriesWriteOpen, readTuReadGate, seriesReadOpen, tuGateRefusal, tuReadLevel } from './read-gate';
+import { readTuJson, readTuRequest } from './validate-batch';
 import { streamedJson } from './streamed-json';
 
 type Env = Record<string, string | undefined>;
@@ -21,9 +22,10 @@ const validReply = {apply:isTuApplyResult, open:isTuOpenResult, start:isTuOpenRe
 
 export {localFixtureOrigin} from './fixture-origin';
 
-export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
+export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch, mode: 'tasks' | 'repeat-scope' = 'tasks') {
   return async (request: Request): Promise<Response> => {
-    if (env.FLOWME_ALPHA_TU !== 'enabled') return new Response(null, {status:404, headers});
+    const scope = mode === 'repeat-scope';
+    if (env.FLOWME_ALPHA_TU !== 'enabled' || (scope && (env.NEXT_PUBLIC_REPEAT_SCOPE !== 'on' || env.FLOWME_ALPHA_TU_BACKEND === 'memory'))) return new Response(null, {status:404, headers});
     const url = new URL(request.url);
     const memory = env.FLOWME_ALPHA_TU_BACKEND === 'memory';
     const config = memory ? null : readAlphaAuthConfig(env);
@@ -35,17 +37,19 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
     if (!authorization || !/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization)) return failure('unauthenticated',401);
     const fixture = localOwner.exec(authorization);
     if (memory ? !fixture : authorization.startsWith('Bearer tu-local-fixture.')) return failure('unauthenticated',401);
-    const body = await readTuRequest(request);
+    const body = scope ? repeatScopeCommand(await readTuJson(request, 4096)) : await readTuRequest(request);
     if (!body) return failure('invalid',400);
     const denied = await consentRefusal(env, request, fetcher,
       body.kind === 'open' || body.kind === 'pull' ? 'preview-read' : 'account');
     if (denied) return denied;
     // 읽기 수준 게이트: an app below the floor, or a link / block write before its switch, waits (503 keeps the outbox).
     const gate = readTuReadGate(env), level = tuReadLevel(request.headers);
-    const refused = tuGateRefusal(gate, level, body);
+    const refused = body.kind === 'repeat-scope'
+      ? level < gate.minRead ? 'read-level' : !seriesWriteOpen(gate, level) ? 'series-off' : null
+      : tuGateRefusal(gate, level, body);
     if (refused) return Response.json({ok:false, reason:'unavailable'}, {status:503, headers:{...headers, 'X-FlowMe-TU-Gate':refused}});
     try {
-      if (memory && fixture) {
+      if (memory && fixture && body.kind !== 'repeat-scope') {
         const {localTuBackend} = await import('./memory-backend');
         // The synthetic old-screen owners must be known before a start decides (they are registered lazily).
         if (body.kind === 'start') (await import('./migration-memory')).localMigrationMemory();
@@ -62,6 +66,21 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
       if (!auth.ok) return upstreamFailure(auth.status);
       const user = await auth.json() as {id?: unknown; is_anonymous?: unknown} | null;
       if (!user || typeof user.id !== 'string' || !uuid.test(user.id) || user.is_anonymous) return failure('unauthenticated',401);
+      if (body.kind === 'repeat-scope') {
+        const key = env.FLOWME_ALPHA_M3_SIGNING_KEY;
+        if (!key || !/^[0-9a-f]{64}$/.test(key)) return failure('signing-config',503);
+        const {path, args} = signedScopeRpc(user.id, body, key);
+        const rpc = await call(path, args);
+        if (!rpc.ok) return upstreamFailure(rpc.status);
+        const reply = await rpc.json();
+        if (reply?.ok === false && typeof reply.reason === 'string') {
+          return Response.json({ok:false, reason:reply.reason}, {headers, status:reply.reason === 'unauthenticated' ? 401 : 409});
+        }
+        if (reply?.ok !== true || !Number.isSafeInteger(reply.value?.seq) || reply.value.epoch !== body.input.epoch ||
+            !(body.undo ? ['applied','kept-other','rejected'] : ['applied','noop','rejected']).includes(reply.value.result))
+          return failure('unavailable',503);
+        return Response.json(reply,{headers});
+      }
       let args: object;
       switch (body.kind) {
         case 'open': case 'start': args = {}; break;

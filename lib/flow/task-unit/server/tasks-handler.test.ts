@@ -200,3 +200,34 @@ test('start on the synthetic backend: a new owner gets an account, a migration s
   assert.equal(open(old).value?.exists,false);
   assert.deepEqual(db.handle(existing,{kind:'start'}),db.handle(existing,{kind:'open'}));
 });
+
+test('repeat scope requires an enabled, current, owner-bound request and a domain-specific proof', async () => {
+  const base = {deviceId:newDeviceId(), requestId:newOpId(), epoch:7, clientAt:Date.now(), cursor:42};
+  const split = {...base,schema:'flowme-tu-repeat-scope/1',repeatId:'repeat-'+randomUUID(),newRepeatId:'repeat-'+randomUUID(),
+    day:'2026-12-09',newTime:'09:30',baseSeq:12,occBaseSeq:0};
+  const undo = {...base,schema:'flowme-tu-repeat-scope-undo/1',requestId:newOpId(),undoRequestId:base.requestId};
+  const url=endpoint+'/repeat-scope', headers={origin,'X-FlowMe-TU-Read':'4'};
+  const on={...env,NEXT_PUBLIC_REPEAT_SCOPE:'on',FLOWME_ALPHA_OLD_SCREEN:'closed',FLOWME_TU_MIN_READ:'4',
+    FLOWME_TU_SERIES_READ:'on',FLOWME_TU_SERIES_WRITE:'on'};
+  const send=(body:unknown,h=headers)=>req(body,authorization,url,h);
+  assert.equal((await createTuTasksHandler(env,noNetwork,'repeat-scope')(send(split))).status,404);
+  const local=createTuTasksHandler(on,noNetwork,'repeat-scope');
+  assert.equal((await local(send({...split,newTime:'24:00'}))).status,400);
+  assert.equal((await local(send({...split,owner}))).status,400);
+  assert.equal((await local(send(split,{...headers,origin:'https://example.invalid'}))).status,400);
+  assert.equal((await local(send(split,{...headers,'X-FlowMe-TU-Read':'3'}))).status,503);
+  assert.equal((await local(req(split,fixture,url,headers))).status,401);
+  for(const input of [split,undo]){
+    const rpc:string[]=[];
+    const handler=createTuTasksHandler(on,async(path,init)=>{
+      if(String(path).endsWith('/auth/v1/user'))return Response.json(fakeUser);
+      rpc.push(String(path).split('/').at(-1)!);
+      const {request_text,proof}=JSON.parse(String(init?.body));
+      assert.equal(request_text,canonicalJson(input));
+      assert.equal(proof,createHmac('sha256',Buffer.from(key,'hex')).update(owner+'\n'+input.schema+'\n'+request_text).digest('hex'));
+      return Response.json({ok:true,value:{result:'applied',epoch:7,seq:44}});
+    },'repeat-scope');
+    assert.equal((await handler(send(input))).status,200);
+    assert.deepEqual(rpc,[input===split?'flowme_tu_repeat_split_scope_v1':'flowme_tu_repeat_split_scope_undo_v1']);
+  }
+});

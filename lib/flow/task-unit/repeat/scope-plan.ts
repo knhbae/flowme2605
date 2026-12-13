@@ -1,7 +1,7 @@
 import { addDays, isTuDate, startOfWeek, weekday } from '../compute/dates';
 import type { TuAnchorSeries } from '../model/anchor-series';
 import { newRepeatId } from '../model/ids';
-import type { RecordNote, TuOccurrence, TuRepeat, TuRepeatEnds } from '../model/stage3';
+import type { RecordNote, TuOccurrence, TuRepeat, TuRepeatEnd } from '../model/stage3';
 import type { TuTimeBlock } from '../model/time-blocks';
 import type { TuJsonObject, TuTask } from '../model/types';
 import { occurrenceHasRecord, recordVersion, rowVersion, withVersion, withoutVersion } from '../model/version';
@@ -11,6 +11,7 @@ import { resolveRepeatOccurrence } from './projection';
 export type RepeatTimeScope = 'one' | 'future';
 
 export type RepeatScopePlanRejectReason =
+  | 'ambiguous'
   | 'missing'
   | 'deleted'
   | 'period-only'
@@ -82,10 +83,10 @@ export type RepeatScopeSplitPlan =
       dayWasDone: boolean;
       oldTime: string | null;
       newTime: string | null;
-      oldSeriesEnds: TuRepeatEnds;
+      oldSeriesEnds: TuRepeatEnd;
       oldSeriesStoppedOn: string;
       newSeriesStartDate: string;
-      newSeriesEnds: TuRepeatEnds;
+      newSeriesEnds: TuRepeatEnd;
       occurrenceActions: PlannedOccurrenceAction[];
       relinkTasks: PlannedTaskRelink[];
       carryNotes: PlannedNoteCarry[];
@@ -127,13 +128,6 @@ function isValidTimeInput(time: string | null): boolean {
 function trimMemo(text: string | null | undefined): string | null {
   const t = (text ?? '').trim();
   return t ? t : null;
-}
-
-function hasNonEmptyOwnValues(ext: TuJsonObject | null | undefined): boolean {
-  const ov = ext?.own_values;
-  if (!ov || typeof ov !== 'object') return false;
-  if (Array.isArray(ov)) return ov.length > 0;
-  return Object.keys(ov).length > 0;
 }
 
 function collectLineageIds(repeat: TuRepeat, allRepeats: readonly TuRepeat[]): string[] {
@@ -224,7 +218,7 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
   if (!isTuDate(day)) return { status: 'rejected', reason: 'invalid-day' };
   if (!isValidTimeInput(newTime)) return { status: 'rejected', reason: 'invalid-time' };
 
-  if (day < repeat.start_date || (repeat.stopped_on && day >= repeat.stopped_on)) {
+  if (day < repeat.start_date || repeat.stopped_on) {
     return { status: 'rejected', reason: 'invalid-day' };
   }
 
@@ -238,6 +232,7 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
   const dayCandidates = liveLineageOccs
     .filter(o => o.day === day)
     .sort((a, b) => compareOccurrencePriority(a, b, repeat.id));
+  if (dayCandidates.length > 1) return { status: 'rejected', reason: 'ambiguous' };
   const dayOcc = dayCandidates[0];
 
   const scheduledRepeat = intervalSchedule(repeat, occurrences);
@@ -247,13 +242,13 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
 
   if (dayOcc && dayOcc.status === 'done') {
     dayWasDone = true;
-    const nextDay = nextOccurrence(scheduledRepeat, addDays(day, 1));
+    const nextDay = day === '9999-12-31' ? null : nextOccurrence(scheduledRepeat, addDays(day, 1));
     if (!nextDay) return { status: 'rejected', reason: 'no-future' };
     effectiveSplitDay = nextDay;
   } else {
     dayWasDone = false;
     const scheduledOnDay = occurrencesBetween(scheduledRepeat, day, day).includes(day);
-    if (!dayOcc && !scheduledOnDay) {
+    if (!scheduledOnDay) {
       return { status: 'rejected', reason: 'unscheduled' };
     }
     effectiveSplitDay = day;
@@ -283,7 +278,7 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
   }
 
   // Remaining ends for R2
-  let newSeriesEnds: TuRepeatEnds;
+  let newSeriesEnds: TuRepeatEnd;
   if (repeat.ends.kind === 'none') {
     newSeriesEnds = { kind: 'none' };
   } else if (repeat.ends.kind === 'until') {
@@ -295,7 +290,7 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
   }
 
   const nextRepeatId = input.newRepeatId ?? newRepeatId();
-  const oldSeriesEnds: TuRepeatEnds = { kind: 'until', date: addDays(effectiveSplitDay, -1) };
+  const oldSeriesEnds: TuRepeatEnd = { kind: 'until', date: addDays(effectiveSplitDay, -1) };
 
   // Live repeat record notes across lineage
   const liveNotesByDay = new Map<string, RecordNote[]>();
@@ -333,18 +328,18 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
 
   const sortedFutureDays = [...futureByDay.keys()].sort();
   for (const d of sortedFutureDays) {
+    if (futureByDay.get(d)!.length > 1) return { status: 'rejected', reason: 'ambiguous' };
     const candidates = futureByDay.get(d)!.sort((a, b) => compareOccurrencePriority(a, b, repeat.id));
     const winner = candidates[0];
 
     const hasRecord = occurrenceHasRecord(winner);
     const isTimeOnlyOnSplitDay =
-      d === effectiveSplitDay &&
+      d === day &&
       !hasRecord &&
       recordVersion(winner) === 0 &&
       winner.title_snapshot === repeat.title &&
       trimMemo(winner.memo) === trimMemo(repeat.memo) &&
-      !hasNonEmptyOwnValues(winner.ext) &&
-      winner.ext?.notify_off !== true &&
+      Object.keys(winner.ext).every(k => k === 'version' || k === 'recVer') &&
       !hasLiveNote(winner.repeat_id, d);
 
     if (isTimeOnlyOnSplitDay) {
@@ -362,7 +357,7 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
         if (winner.status === 'done') carriedDoneCount++;
         else if (winner.status === 'skipped') carriedSkippedCount++;
         else carriedDetachedCount++;
-      } else if (d === effectiveSplitDay) {
+      } else if (d === day) {
         carriedTime = normNewTime;
       } else if (normalizeClock(winner.time) !== normOldTime) {
         carriedTime = normalizeClock(winner.time);
@@ -387,7 +382,8 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
           t =>
             !t.deleted_at &&
             t.id === winner.detached_task_id &&
-            t.repeat_from?.repeat_id === winner.repeat_id &&
+            typeof t.repeat_from === 'object' && t.repeat_from !== null && !Array.isArray(t.repeat_from) &&
+            t.repeat_from.repeat_id === winner.repeat_id &&
             t.repeat_from?.day === d,
         );
         if (linkedTask) {
@@ -406,6 +402,7 @@ export function planRepeatScopeSplit(input: PlanRepeatScopeSplitInput): RepeatSc
   const carryNotes: PlannedNoteCarry[] = [];
   for (const d of [...liveNotesByDay.keys()].sort()) {
     if (d < effectiveSplitDay) continue;
+    if (liveNotesByDay.get(d)!.length > 1) return { status: 'rejected', reason: 'ambiguous' };
     const winner = liveNotesByDay.get(d)!.sort((a, b) => compareNotePriority(a, b, repeat.id))[0];
     carryNotes.push({
       sourceRepeatId: winner.target_id,
@@ -812,7 +809,8 @@ export function undoRepeatScopeSplitLocal(
       t =>
         t.id === rt.taskId &&
         !t.deleted_at &&
-        t.repeat_from?.repeat_id === rt.toRepeatId &&
+        typeof t.repeat_from === 'object' && t.repeat_from !== null && !Array.isArray(t.repeat_from) &&
+        t.repeat_from.repeat_id === rt.toRepeatId &&
         t.repeat_from?.day === rt.day,
     );
     if (idx >= 0) {
@@ -967,7 +965,7 @@ export function planRepeatWeekPreview(input: {
 
   let effectiveStartDay: string | null;
   if (dayDone) {
-    effectiveStartDay = nextOccurrence(scheduledSeries, addDays(day, 1));
+    effectiveStartDay = day === '9999-12-31' ? null : nextOccurrence(scheduledSeries, addDays(day, 1));
   } else {
     const onDay = scheduledSet.has(day) || Boolean(targetResolved.occurrence && !targetResolved.occurrence.deleted_at);
     effectiveStartDay = onDay ? day : nextOccurrence(scheduledSeries, day);
@@ -1005,7 +1003,7 @@ export function planRepeatWeekPreview(input: {
       if (status === 'virtual') {
         affected = true;
       } else if (status === 'open') {
-        if (d === effectiveStartDay) {
+        if (d === day) {
           affected = true;
         } else if (onceTime && time !== seriesClock) {
           affected = false;

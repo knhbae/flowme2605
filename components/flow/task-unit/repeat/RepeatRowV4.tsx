@@ -312,6 +312,7 @@ export function RepeatRowV4({
     const pendingTitle = el && !titleComposingRef.current ? clipTuText(cleanInput(el.value), TU_TITLE_LIMIT) : view.title;
     const titleChanged = Boolean(pendingTitle.trim()) && pendingTitle !== view.title;
     if (nextTime === currentShort && !titleChanged) {
+      if (isRepeatScopeEnabled(repeatScope)) setModal(null);
       setBoardPanel(null);
       return;
     }
@@ -324,6 +325,7 @@ export function RepeatRowV4({
     const repBase = timeRepeatBaseRef.current;
     await store.commitOps([op]);
     setBoardPanel(null);
+    if (isRepeatScopeEnabled(repeatScope)) setModal(null);
     showOnceNotice(nextTime !== currentShort ? 'time' : 'title', op.opId, repBase, series.id);
   }
 
@@ -347,8 +349,15 @@ export function RepeatRowV4({
       setModal(null);
       return;
     }
+    const transport = scopeTransport ?? store.repeatScope;
+    const account = store.account;
+    if (!transport || !account || account.state !== 'moved' || store.getHasUnsent()) {
+      setError('동기화를 마친 뒤 다시 시도해 주세요.');
+      return;
+    }
     const req = buildRepeatScopeSplitRequest({
-      epoch: 1,
+      epoch: account.epoch,
+      cursor: account.cursor,
       deviceId: store.deviceId,
       repeatId: series.id,
       newRepeatId: plan.newRepeatId,
@@ -357,19 +366,24 @@ export function RepeatRowV4({
       day,
       newTime: plan.newTime,
     });
-    const res = await executeRepeatScopeSplit(req, scopeTransport);
+    const res = await executeRepeatScopeSplit(req, transport);
+    if (store.closeSignal?.aborted) return;
     onScopeSplit?.(res, plan);
     if (!res.ok) {
-      setError('저장하지 못했어요. 다시 시도해 주세요.');
+      await store.flush?.();
+      setError('저장 여부를 확인하지 못했어요. 동기화 후 시간을 확인해 주세요.');
       return;
     }
     if (res.value.result === 'rejected') {
+      await store.flush?.();
       setError(res.value.reason === 'exists' ? PROMOTE_CONFLICT_NOTICE : '바꿀 수 없는 회차예요.');
       return;
     }
     setModal(null);
     if (res.value.result === 'noop') return;
     const appliedVal = res.value;
+    await store.flush?.();
+    if (store.closeSignal?.aborted) return;
     const notice = formatRepeatScopeNotice({
       day,
       today,
@@ -381,7 +395,7 @@ export function RepeatRowV4({
     });
     snack({
       text: notice.text,
-      sub: notice.sub,
+      sub: (store.account?.cursor ?? 0) < appliedVal.seq ? '저장했어요. 동기화되면 화면에 반영돼요.' : notice.sub,
       duration: 9000,
       action: {
         label: '되돌리기',
@@ -389,19 +403,22 @@ export function RepeatRowV4({
           const undoReq = buildRepeatScopeUndoRequest({
             epoch: appliedVal.epoch,
             deviceId: store.deviceId,
+            cursor: store.account?.cursor,
             undoRequestId: req.requestId,
           });
-          void executeRepeatScopeUndo(undoReq, scopeTransport).then(u => {
-            snack({
-              text: u.ok && u.value.result === 'applied' ? '되돌렸어요.' : '다른 기기에서 바뀌어 되돌리지 않았어요.',
-            });
-          });
+          void executeRepeatScopeUndo(undoReq, transport).then(async u => {
+            await store.flush?.();
+            if (store.closeSignal?.aborted) return;
+            snack({ text: !u.ok ? '되돌리기 결과를 확인하지 못했어요.'
+              : u.value.result === 'applied' ? '되돌렸어요.' : '변경된 내용이 있어 되돌리지 않았어요.' });
+          }).catch(() => snack({ text: '되돌리기 결과를 확인하지 못했어요.' }));
         },
       },
     });
   }
 
   async function detachToDay(targetDay: string) {
+    if (isRepeatScopeEnabled(repeatScope) && view.status === 'done') return;
     const ops = detachOps(
       store,
       liveRepeat,
@@ -1015,7 +1032,7 @@ export function RepeatRowV4({
 
       {modal === 'when' && (() => {
         const scopeFeatureOn = isRepeatScopeEnabled(repeatScope);
-        const showScopePicker = scopeFeatureOn && !pastRule && !disabled && !series.rule.period_only;
+        const showScopePicker = scopeFeatureOn && !pastRule && !series.stopped_on && !store.readOnly && !series.rule.period_only;
         if (!showScopePicker) {
           return (
             <WhenSheet title={view.title} kind={'반복 회차 · ' + ruleLabel(series.rule) + ' · ' + groupTitle('day', day)} close={closeModal}
@@ -1055,7 +1072,8 @@ export function RepeatRowV4({
             title={view.title}
             kind={'반복 회차 · ' + ruleLabel(series.rule) + ' · ' + groupTitle('day', day)}
             close={closeModal}
-            scopePicker={
+            scopePicker={<>
+              {error && <p role="alert" className={s.rowErr}>{error}</p>}
               <RepeatScopePicker
                 title={view.title}
                 scope={timeScope}
@@ -1064,12 +1082,12 @@ export function RepeatRowV4({
                 preview={weekPreview}
                 disabled={busy}
               />
-            }
+            </>}
             scope={timeScope === 'one' && diff.time ? {
               text: ONCE_TAG + ' ' + (view.time ? view.time.slice(0, 5) : '시간 없음') + ' · 다른 날은 ' + (series.time ? series.time.slice(0, 5) : '시간 없음') + ' 그대로예요',
               restore: () => void runExclusive(() => commitTimePick(series.time?.slice(0, 5) ?? null)),
             } : undefined}
-            hideDates={timeScope === 'future'}
+            hideDates={timeScope === 'future' || past || view.status !== 'open'}
             dates={past ? [] : [
               { key: 'tomorrow', label: '내일로', run: () => void runExclusive(() => detachToDay(addDays(day, 1))) },
               { key: 'pick', label: '다른 날 ›', run: () => { setModal(null); setEditingLine(true); setBoardPanel('date'); } },
@@ -1078,11 +1096,12 @@ export function RepeatRowV4({
             time={timeScope === 'future'
               ? {
                   value: series.time?.slice(0, 5) ?? null,
-                  disabled: !weekPreview.hasFutureTarget,
+                  disabled: busy || !weekPreview.hasFutureTarget,
                   choose: t => void runExclusive(() => commitScopeSplit(t)),
                 }
               : {
                   value: view.time?.slice(0, 5) ?? null,
+                  disabled: busy,
                   choose: t => void runExclusive(() => commitTimePick(t)),
                 }}
             alarm={{ text: !view.time ? '시간을 정한 회차만 알려요' : repeatAlarm === 'alarm-off' || liveRepeat.notify_off || occurrence?.ext?.notify_off === true
