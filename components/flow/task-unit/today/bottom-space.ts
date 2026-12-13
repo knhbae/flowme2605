@@ -2,7 +2,7 @@
 // 시간표 v5 + next14 #7/#8: measures active bottom-docked bars (FinishBar / D4Snackbar), excluding hidden and
 // top-positioned notices. Reused by MobileTimetable (shrink visible scroll area -> 0px overlap) and D4Snackbar
 // (lift the phone '+' FAB above bottom snackbars via --v4-fab-bar-top without adding first-load JS).
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { measureBottomBarLayout, type BottomBarBox, type BottomBarMetrics } from './timetable-v5';
 
 const BARS = '[data-v4-finish-bar], [data-v4-snack]';
@@ -77,16 +77,27 @@ export function useBottomBarSpace(): number {
  */
 export function useFabBarLift(active: boolean): void {
   const metrics = useBottomBarMetrics();
+  const restoreList = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => () => {
+    restoreList.current?.();
+    restoreList.current = undefined;
+  }, []);
   useLayoutEffect(() => {
     if (typeof document === 'undefined') return;
     const host = document.querySelector<HTMLElement>('[data-tu-workspace]') ?? document.documentElement;
     if (!host) return;
     const barHeight = active ? readBottomBarMetrics().topFromBottom : 0;
+    const showingSnack = barHeight > 0 && host.querySelector('[data-v4-snack]');
+    if (!showingSnack) {
+      restoreList.current?.();
+      restoreList.current = undefined;
+    }
     if (barHeight > 0) {
       host.style.setProperty('--v4-fab-bar-top', (barHeight + 12) + 'px');
       host.setAttribute('data-v4-fab-lifted', 'true');
       holdListRoom(host, barHeight + 12);
-      revealLastTask(host);
+      // A second measurement of the same notice must not replace the original scroll position.
+      if (showingSnack) restoreList.current ??= revealLastTask(host);
     } else {
       host.style.removeProperty('--v4-fab-bar-top');
       host.removeAttribute('data-v4-fab-lifted');
@@ -105,7 +116,7 @@ export function lastTaskShift(row: Pick<DOMRect, 'top' | 'bottom'>, listBottom: 
 }
 
 function revealLastTask(host: HTMLElement) {
-  if (host.dataset.v4Layout !== 'phone' || !host.querySelector('[data-v4-snack]')) return;
+  if (host.dataset.v4Layout !== 'phone') return;
   const list = host.querySelector<HTMLElement>('[data-tu-scroll="days"]:not([hidden])');
   const fab = host.querySelector<HTMLElement>('[data-v4-fab]');
   if (!list || !fab?.getClientRects().length) return;
@@ -114,7 +125,21 @@ function revealLastTask(host: HTMLElement) {
   if (!handles?.length) return;
   const last = handles[handles.length - 1];
   const shift = lastTaskShift(last.getBoundingClientRect(), list.getBoundingClientRect().bottom, fab.getBoundingClientRect().top);
-  if (shift) list.scrollTop += shift;
+  if (shift) return shiftListForSnack(list, shift);
+}
+
+/** Ignore the scroll event from our own shift. Any later movement gives the user control, even if they scroll back. */
+export function shiftListForSnack(list: Pick<HTMLElement, 'scrollTop' | 'addEventListener' | 'removeEventListener'>, shift: number) {
+  const before = list.scrollTop;
+  list.scrollTop += shift;
+  const raised = list.scrollTop;
+  let scrolled = false;
+  const track = () => { if (list.scrollTop !== raised) scrolled = true; };
+  list.addEventListener('scroll', track);
+  return () => {
+    list.removeEventListener('scroll', track);
+    if (!scrolled && list.scrollTop === raised) list.scrollTop = before;
+  };
 }
 
 /** Pixels of empty room that dropping `room` px of bottom padding would remove without pulling the list down. */

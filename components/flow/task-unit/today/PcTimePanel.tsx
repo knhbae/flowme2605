@@ -1121,8 +1121,9 @@ export function PcTimePanel({
     day: string;
     startMin: number;
     startY: number;
+    pointerId: number;
     /** Chromium can route a tap at the center of a short block to its bottom handle. */
-    onTouchTap?: () => void;
+    onTap?: () => void;
   }) => {
     const { task, block, rep, day, startMin, startY } = opts;
     if (store.readOnly || (!task && !rep)) return;
@@ -1141,21 +1142,12 @@ export function PcTimePanel({
       ? initialDurationMin
       : (pxDeltaToResizeMinutes(startMin, initialDurationMin, 0, DEFAULT_HOUR_PX) ?? initialDurationMin);
     let moved = false;
-    let swallowClickUntil = 0;
 
     setPopover(null);
     setDonePopover(null);
     setRepeatTip(null);
     setDropChoice(null);
     setResize({ taskId: resizeKey, title, day, startMin, durationMin: lastMin, baseSeq, baseDuration, block });
-
-    const onSwallowClick = (ev: MouseEvent) => {
-      if (Date.now() <= swallowClickUntil) {
-        ev.preventDefault();
-        ev.stopPropagation();
-      }
-      window.removeEventListener('click', onSwallowClick, true);
-    };
 
     const cleanup = () => {
       setResize(null);
@@ -1166,6 +1158,7 @@ export function PcTimePanel({
     };
 
     const onMove = (e: PointerEvent) => {
+      if (e.pointerId !== opts.pointerId) return;
       if (e.cancelable) e.preventDefault();
       const dy = e.clientY - startY;
       if (Math.abs(dy) >= 2) moved = true;
@@ -1177,21 +1170,29 @@ export function PcTimePanel({
       setResize({ taskId: resizeKey, title, day, startMin, durationMin: nextMin, baseSeq, baseDuration, block });
     };
 
-    const onUp = () => {
-      const didMove = moved;
-      const finalMin = lastMin;
+    const onUp = (up: PointerEvent) => {
+      if (up.pointerId !== opts.pointerId) return;
       cleanup();
-      if (!didMove && opts.onTouchTap) {
-        opts.onTouchTap();
+      // Chromium may hit-test the release click against the newly opened menu. WebKit may
+      // send no click at all. A fresh press always starts a new gesture, even with the same id.
+      const guard = new AbortController();
+      const stop = () => { guard.abort(); clearTimeout(expiry); };
+      const expiry = setTimeout(stop, 1000);
+      const capture = { capture: true, signal: guard.signal };
+      window.addEventListener('pointerdown', stop, capture);
+      window.addEventListener('click', click => {
+        if (!click.detail || ('pointerId' in click && click.pointerId !== up.pointerId)) return;
+        click.preventDefault();
+        click.stopPropagation();
+        stop();
+      }, capture);
+      if (!moved) {
+        opts.onTap?.();
         return;
       }
-      swallowClickUntil = Date.now() + 300;
-      window.addEventListener('click', onSwallowClick, true);
-      setTimeout(() => window.removeEventListener('click', onSwallowClick, true), 350);
-      if (!didMove) return;
-      if (block) void commitResizeBlock(block, finalMin);
-      else if (task) void commitResize(task.id, baseSeq, finalMin, baseDuration);
-      else void commitRepeatResize(rep!.repeat.id, rep!.day, baseSeq, finalMin);
+      if (block) void commitResizeBlock(block, lastMin);
+      else if (task) void commitResize(task.id, baseSeq, lastMin, baseDuration);
+      else void commitRepeatResize(rep!.repeat.id, rep!.day, baseSeq, lastMin);
     };
 
     const onCancel = () => { cleanup(); };
@@ -1892,7 +1893,8 @@ export function PcTimePanel({
                                   e.preventDefault();
                                   startPointerResize({
                                     rep: { repeat: item.repeat, day: item.day, occurrence: item.occurrence, title: item.title },
-                                    onTouchTap: e.pointerType === 'touch' && repeatTip?.key !== item.id ? openRepMenu : undefined,
+                                    onTap: repeatTip?.key !== item.id ? openRepMenu : undefined,
+                                    pointerId: e.pointerId,
                                     day: item.day,
                                     startMin: item.startMin,
                                     startY: e.clientY,
@@ -2099,7 +2101,8 @@ export function PcTimePanel({
                                 startPointerResize({
                                   task: item.task,
                                   block: item.block,
-                                  onTouchTap: e.pointerType === 'touch' && popover?.blockKey !== item.id ? openOnTap : undefined,
+                                  onTap: popover?.blockKey !== item.id ? openOnTap : undefined,
+                                  pointerId: e.pointerId,
                                   day: d,
                                   startMin: item.startMin,
                                   startY: e.clientY,
@@ -2210,6 +2213,9 @@ export function PcTimePanel({
               const target = { key: popover.blockKey, day: popover.day };
               const canRecord = recordsInOngoing(popTask, id => store.getTask(id));
               const canFinish = !isOpenOngoing(popTask);
+              const linkTitle = canRecord && canFinish && !!onOpenTaskDetail && !!onBlockWhen;
+              const showLine = () => goToLine({ kind: 'task', id: popTask.id, day: popTask.do_date ?? popover.day });
+              const title = popTask.title.trim() || '제목 없음';
               return (
               <div className={s.pop} role="dialog" aria-label="블록 메뉴" data-v4-duration-pop={popover.blockKey}
                 style={{
@@ -2223,6 +2229,11 @@ export function PcTimePanel({
                     style={{ '--fc': folderTintOf(popTask.folder_id) } as CSSProperties}
                     onClick={() => { closeMenus(); onOpenFolder?.(popTask.folder_id!); }}>
                     <i aria-hidden="true" /><span>{folderOpenLabel(popFolder.path)}</span><span aria-hidden="true">›</span>
+                  </button>
+                )}
+                {linkTitle && (
+                  <button type="button" className={s.popFolder} data-v4-pop-line={popTask.id} onClick={showLine}>
+                    <span>{title}</span><span>원래 줄로 가기 <span aria-hidden="true">›</span></span>
                   </button>
                 )}
                 {/* 블록 동작 (11/30 + T3): 끝냄(기록하기) · 시간 해제(이 칸 시간 빼기) · 원래 줄로 가기 (+ 한 칸 더 놓기). */}
@@ -2248,8 +2259,7 @@ export function PcTimePanel({
                         target.block ? { kind: 'block', block: target.block } : { kind: 'main', day: target.day, baseSeq: target.baseSeq },
                       );
                     }}>{isMulti ? '이 칸 시간 해제' : '시간 해제'}</button>
-                  {!(canRecord && canFinish && onOpenTaskDetail && onBlockWhen) && <button type="button" data-v4-block-act="line"
-                    onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popTask.do_date ?? popover.day })}>원래 줄로 가기</button>}
+                  {!linkTitle && <button type="button" data-v4-block-act="line" onClick={showLine}>원래 줄로 가기</button>}
                   {/* 12/4 피드백: 시간표에서 제목·메모·장소를 바로 고치는 길. 끝낸 블록의 자세히와 같은 창을 연다. */}
                   {onOpenTaskDetail && (
                     <button type="button" data-v4-block-act="detail"
@@ -2282,15 +2292,15 @@ export function PcTimePanel({
                     }} />
                 ) : popInfo.kind === 'goal' ? (
                   <>
-                    <p><b>{popTask.title.trim() || '제목 없음'}</b> · 시간 목표</p>
+                    <p>{!linkTitle && <><b>{title}</b> · </>}시간 목표</p>
                     <div className={s.popGoal} data-v4-duration-goal="">{popInfo.label}</div>
                   </>
                 ) : (
                   <>
                     <p>
-                      <b>{popTask.title.trim() || '제목 없음'}</b>
+                      {!linkTitle && <b>{title}</b>}
                       {popover.slotTotal > 1 ? ` (${popover.slotIndex}/${popover.slotTotal})` : ''}
-                      {' · '}{popBlock ? '이 칸 길이' : '걸리는 시간'} · 지금: {popInfo.kind === 'duration' ? popInfo.raw : (popInfo.raw ?? '없음')}
+                      {(!linkTitle || popover.slotTotal > 1) && ' · '}{popBlock ? '이 칸 길이' : '걸리는 시간'} · 지금: {popInfo.kind === 'duration' ? popInfo.raw : (popInfo.raw ?? '없음')}
                     </p>
                     <details className={s.length} open={popover.customOpen || !onBlockWhen}>
                     <summary>{popBlock ? '이 칸 길이 조절' : '걸리는 시간 바꾸기'}</summary>

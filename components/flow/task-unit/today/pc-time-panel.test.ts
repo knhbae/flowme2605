@@ -940,6 +940,64 @@ const v5Props = (tasks: TuTask[], committed: unknown[] = [], over: Partial<Param
 });
 const ONGOING_EXT = { ongoing: { mode: 'active', started_on: '2026-11-20', active_since: '2026-11-20' } };
 
+test('a resize tap opens the menu without clicking through to 끝냄 or 이 칸 시간 해제', () => {
+  const tasks = [mkTask('t', '공지 초안', { do_time: '13:30', own_values: { duration: '1시간' } })];
+  const repeats = [mkRepeat('r', '아침 독서', '13:30')];
+  const props = v5Props(tasks, [], { repeats });
+  props.store.getTimeBlocks = () => [{
+    id: 'b', target_type: 'task', target_id: 't', day: TODAY, start_min: 600, minutes: 60,
+    at_ms: 1, device_id: 'device-1', seq: 1, created_at: '', updated_at: '', deleted_at: null,
+  }];
+  const original = globalThis.window;
+  try {
+    for (const key of ['t', 'blk|b', 'rep|r|' + TODAY]) {
+      for (const pointerType of ['touch', 'mouse']) {
+        // Chromium retargets click to a newly mounted command. WebKit can omit click entirely.
+        for (const hasClick of [true, false]) {
+          const events = new EventTarget();
+          Object.assign(globalThis, { window: events });
+          const render = statefulPanel(props);
+          const handle = findEls(render(), el => el.props['data-v4-resize-handle'] === key)[0];
+          const point = { pointerId: 2, pointerType, clientY: 605, button: 0 };
+          (handle.props.onPointerDown as (e: unknown) => void)({ ...point, preventDefault() {}, stopPropagation() {} });
+          events.dispatchEvent(Object.assign(new Event('pointerup'), point));
+          const command = key === 'blk|b' ? 'unplace' : 'done';
+          assert.ok(findEls(render(), el => el.props['data-v4-block-act'] === command).length, key);
+          const click = (detail: number) => events.dispatchEvent(Object.assign(new Event('click', { cancelable: true }), point, { detail }));
+          assert.equal(click(0), true, 'keyboard activation');
+          if (hasClick) assert.equal(click(1), false, key + ': the opening tap must not activate ' + command);
+          events.dispatchEvent(Object.assign(new Event('pointerdown'), point));
+          assert.equal(click(1), true, 'the next deliberate tap works immediately, even with a reused pointer id');
+        }
+      }
+    }
+  } finally {
+    if (original === undefined) Reflect.deleteProperty(globalThis, 'window');
+    else globalThis.window = original;
+  }
+});
+
+test('doing subtask: its title takes the user back to the list without adding an eighth command', () => {
+  const tasks = [
+    mkTask('p', '발표 준비', { ext: ONGOING_EXT } as Partial<TuTask>),
+    mkTask('c', '자료 검토', { parent_id: 'p', do_time: '13:30' }),
+  ];
+  const shown: string[] = [];
+  const render = statefulPanel(v5Props(tasks, [], {
+    initialPopoverTaskId: 'c', onOpenTaskDetail() {}, onBlockWhen() {}, onShowDay: day => shown.push(day),
+  }));
+  const menu = findEls(render(), el => el.props['data-v4-duration-pop'] === 'c')[0];
+  const commands = findEls(menu, el => !!el.props['data-v4-block-act'] || 'data-v4-block-extra' in el.props || el.type === 'summary');
+  assert.deepEqual(commands.map(el => el.props['data-v4-block-act'] ?? el.type),
+    ['record', 'done', 'unplace', 'detail', 'retime', 'button', 'summary']);
+  const title = findEls(menu, el => el.props['data-v4-pop-line'] === 'c')[0];
+  assert.ok(title);
+  assert.match(renderToStaticMarkup(title), /자료 검토.*원래 줄로 가기/);
+  (title.props.onClick as () => void)();
+  assert.deepEqual(shown, [TODAY]);
+  assert.equal(findEls(render(), el => el.props['data-v4-duration-pop'] === 'c').length, 0);
+});
+
 test('v5 PC empty slot: a click opens a one-line write there; Enter saves a task at that day and time, Esc cancels, Enter while composing only confirms', async () => {
   const committed: unknown[] = [];
   const render = statefulPanel(v5Props([], committed));

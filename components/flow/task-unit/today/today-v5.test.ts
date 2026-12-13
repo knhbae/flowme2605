@@ -205,3 +205,33 @@ test('phone save notice clears the last menu and 언제 without jumping to offsc
   assert.equal(lastTaskShift({ top: 612, bottom: 656 }, 790, 716), 0, 'normal +');
   assert.equal(lastTaskShift({ top: 1212, bottom: 1256 }, 790, 621), 0, 'long list');
 });
+
+test('dismissed save notice restores only its own list movement', async () => {
+  const { shiftListForSnack } = await import('./bottom-space');
+  const list = Object.assign(new EventTarget(), { scrollTop: 0 });
+  const scroll = (top: number) => {
+    list.scrollTop = top;
+    list.dispatchEvent(new Event('scroll'));
+  };
+  for (const [start, shift] of [[0, 135], [24, 43]]) {
+    list.scrollTop = start;
+    const dismiss = shiftListForSnack(list, shift);
+    assert.equal(list.scrollTop, start + shift);
+    list.dispatchEvent(new Event('scroll'));
+    dismiss();
+    assert.equal(list.scrollTop, start);
+  }
+  const moved = shiftListForSnack(list, 43);
+  scroll(15);
+  moved();
+  assert.equal(list.scrollTop, 15);
+  const returned = shiftListForSnack(list, 43);
+  scroll(30);
+  scroll(58);
+  returned();
+  assert.equal(list.scrollTop, 58, 'user scrolled away and back');
+  const pending = shiftListForSnack(list, 43);
+  list.scrollTop = 70;
+  pending();
+  assert.equal(list.scrollTop, 70, 'scroll event still pending');
+});
