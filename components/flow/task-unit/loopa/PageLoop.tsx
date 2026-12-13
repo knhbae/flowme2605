@@ -58,7 +58,7 @@ export function usePageNotesCall(config: AlphaAuthConfig | null, owner: string |
     if (!config || !owner) return null;
     const call: PageCall = async (request: FlowNotesRequest) => {
       const reply = await createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes', getAlphaBrowserClient(config).auth, owner,
-        new AbortController().signal, () => true)(request);
+        new AbortController().signal, () => true, fetch, {config})(request);
       return reply && typeof reply === 'object' && typeof (reply as { ok?: unknown }).ok === 'boolean' ? reply as Record<string, unknown> : { ok: false, reason: 'unavailable' };
     };
     call.account = { config, owner };

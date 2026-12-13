@@ -85,7 +85,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
       return res.json();
     }
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
-    const send=createTuEndpointTransport<ErasureRequest>('/api/alpha/tasks/account',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    const send=createTuEndpointTransport<ErasureRequest>('/api/alpha/tasks/account',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner,fetch,{config});
     return send(body);
   },[accountDeletion,config,owner]);
   const freeze=useCallback((id:string)=>{erasedOwners.current.add(id);if(liveStore.current?.owner===id)liveStore.current.store.close();},[]);
@@ -138,12 +138,12 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const ownsSession = () => currentOwner.current === id;
     const canceled = () => controller.signal.aborted || !ownsSession() || erasedOwners.current.has(id);
     const auth = getAlphaBrowserClient(config).auth;
-    const transport = createTuTransport(auth, id, controller.signal, ownsSession);
+    const transport = createTuTransport(auth, id, controller.signal, ownsSession, fetch, config);
     async function start() {
       setScreen({owner:id,kind:'loading'});
       let store:TuActiveStore,preview=false;
       try {
-        const opened = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'open'}), controller.signal, tuOpenTimeoutMs);
+        const opened = await withDeadline(signal => transport({kind:'open'}, signal), controller.signal, tuOpenTimeoutMs);
         if (canceled()) return;
         if (!isTuOpenResult(opened)) throw new Error('invalid-open');
         if (!opened.ok) {
@@ -155,7 +155,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if (!result.value.exists) {
           // 11/23 (flowme_tu_start_v1): a brand-new account, with nothing here and nothing on the old screen, starts in the
           // new structure. An old-screen account, or a start that fails, keeps the move gate below as before.
-          const started = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'start'}), controller.signal, tuOpenTimeoutMs).catch(() => null);
+          const started = await withDeadline(signal => transport({kind:'start'}, signal), controller.signal, tuOpenTimeoutMs).catch(() => null);
           if (canceled()) return;
           if (isTuOpenResult(started) && started.ok && started.value.exists && started.value.state === 'moved') result = started;
         }
@@ -225,7 +225,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   },[remembered,owner,config]);
   const migrationTransport=useCallback((signal:AbortSignal)=>{
     if(!config||!owner||owner!==currentOwner.current)throw Error('session-changed');
-    return createTuEndpointTransport<MigrationRequest>('/api/alpha/tasks/migration',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    return createTuEndpointTransport<MigrationRequest>('/api/alpha/tasks/migration',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner,fetch,{config});
   },[config,owner]);
   const backup=useCallback((signal:AbortSignal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
@@ -234,7 +234,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   },[config,owner]);
   const pushRequest=useCallback<PushCall>(async(body,signal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
-    const send=createTuEndpointTransport<PushRequest>('/api/alpha/tasks/push',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    const send=createTuEndpointTransport<PushRequest>('/api/alpha/tasks/push',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner,fetch,{config});
     return await send(body) as PushReply;
   },[config,owner]);
   // Morning summary (preview): when the new screen opens, a subscription on this browser that the server does not hold
@@ -248,7 +248,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   },[ready,readyPreview,pushRequest,owner]);
   const flowRequest=useCallback<FlowTransport>(async(body,signal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
-    const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner,fetch,{config});
     const result=await request(body) as FlowReply;
     if(!result||typeof result.ok!=='boolean'||result.ok&&(!Array.isArray(result.value?.flows)||!Array.isArray(result.value.imports)))throw Error('invalid-flow-response');
     return result;
@@ -256,14 +256,14 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   // 따라 하기 고리 A (c): the signed-in call for a Flow step's line; only while FLOW_NOTES_WRITE is on and links open.
   const notesRequest=useCallback<FlowNotesCall>(async body=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
-    const send=createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes',getAlphaBrowserClient(config).auth,owner,new AbortController().signal,()=>currentOwner.current===owner);
+    const send=createTuEndpointTransport<FlowNotesRequest>('/api/alpha/flow-notes',getAlphaBrowserClient(config).auth,owner,new AbortController().signal,()=>currentOwner.current===owner,fetch,{config});
     const reply=await send(body);
     return reply&&typeof reply==='object'&&typeof (reply as {ok?:unknown}).ok==='boolean'?reply as Record<string,unknown>:{ok:false,reason:'unavailable'};
   },[config,owner]);
   // 첫 판 4: the signed-in call for [AI로 단계 나누기]; given only while PASTE_SPLIT_AI is on.
   const splitRequest=useCallback<PasteSplitCall>(async body=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
-    const send=createTuEndpointTransport<Parameters<PasteSplitCall>[0]>('/api/alpha/paste-split',getAlphaBrowserClient(config).auth,owner,new AbortController().signal,()=>currentOwner.current===owner);
+    const send=createTuEndpointTransport<Parameters<PasteSplitCall>[0]>('/api/alpha/paste-split',getAlphaBrowserClient(config).auth,owner,new AbortController().signal,()=>currentOwner.current===owner,fetch,{config});
     const reply=await send(body);
     return reply&&typeof reply==='object'&&typeof (reply as {ok?:unknown}).ok==='boolean'?reply as Record<string,unknown>:{ok:false,reason:'unavailable'};
   },[config,owner]);

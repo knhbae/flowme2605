@@ -1,9 +1,8 @@
 import {ConsentBlocked,onConsentBlock} from '../../../lib/flow/task-unit/consent';
-import {createTuEndpointTransport} from './tu-transport';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { CannotReachServer, createTuTransport, withDeadline } from './tu-transport';
+import { CannotReachServer, createTuEndpointTransport, createTuTransport, withDeadline } from './tu-transport';
 
 type Auth = Parameters<typeof createTuTransport>[0];
 const session = (access_token: string, id = 'synthetic-owner') => ({
@@ -90,7 +89,7 @@ test('the open request has a client deadline: a late reply becomes an unreachabl
   await assert.rejects(leaving,(error:unknown)=>error instanceof Error&&!(error instanceof CannotReachServer)&&error.message==='session-changed');
 });
 
-test('an outbox body never leaves on 428/423, even after a genuine 401 or a prior permit',async()=>{
+test('ON rechecks after a permit or a 401 and honors 428/423 on HEAD and POST',async()=>{
   for(const status of [428,423]){
     let refresh=0;
     const auth={getSession:async()=>session('fixture'),refreshSession:async()=>{refresh++;return session('renewed');}} as unknown as Auth;
@@ -103,7 +102,7 @@ test('an outbox body never leaves on 428/423, even after a genuine 401 or a prio
       if(init?.method==='HEAD'){assert.equal(init.body,undefined);return new Response(null,{status:code});}
       assert.equal(JSON.parse(String(init?.body)).kind,'apply');
       return Response.json({ok:code===200},{status:code});
-    });
+    },{config:{consentGate:true}});
     try{
       const batch={kind:'apply',batch:{local:'대기'}};
       await send(batch);
@@ -124,5 +123,68 @@ test('an offline or invalid preflight never falls through to an upload',async()=
     });
     await assert.rejects(send({kind:'apply'}),CannotReachServer);
     assert.equal(requests,1);
+  }
+});
+
+const edit = {kind:'apply' as const, batch:{
+  schema:'flowme-tu-batch/1' as const,epoch:1,deviceId:'device',batchId:'batch',cursor:0,
+  commands:[{cmdId:'cmd',ops:[{kind:'task.put' as const,id:'task',opId:'op',at:1,row:{title:'대기',sort_key:'K',do_unit:'none' as const,do_date:null}}]}],
+}};
+
+test('OFF starts and sends the same queued edit after a token refresh without waiting for HEAD',async()=>{
+  let refreshes=0;
+  const auth={getSession:async()=>session('fixture'),refreshSession:async()=>{refreshes++;return session('renewed');}} as unknown as Auth;
+  const bodies:string[]=[];
+  const send=createTuTransport(auth,'synthetic-owner',new AbortController().signal,()=>true,async(_,init)=>{
+    assert.equal(init?.method,'POST');
+    bodies.push(String(init?.body));
+    return bodies.length===2 ? Response.json({ok:false,reason:'unauthenticated'},{status:401}) : Response.json({ok:true});
+  },{});
+  await send({kind:'start'});
+  await send(edit);
+  assert.equal(refreshes,1);
+  assert.deepEqual(bodies,[JSON.stringify({kind:'start'}),JSON.stringify(edit),JSON.stringify(edit)]);
+});
+
+test('an OFF tab stops on a live POST refusal without refreshing or sending twice',async()=>{
+  for(const status of [428,423]){
+    const auth={getSession:async()=>session('fixture'),refreshSession:async()=>assert.fail('unexpected refresh')} as unknown as Auth;
+    const calls:string[]=[];
+    const send=createTuTransport(auth,'synthetic-owner',new AbortController().signal,()=>true,async(_,init)=>{
+      calls.push(init!.method!);
+      return new Response(null,{status});
+    },{});
+    await assert.rejects(send(edit),(error:unknown)=>error instanceof ConsentBlocked && error.locked===(status===423));
+    assert.deepEqual(calls,['POST']);
+  }
+});
+
+test('ON checks every attempt before sending an edit, including the refreshed token',async()=>{
+  const auth={getSession:async()=>session('fixture'),refreshSession:async()=>session('renewed')} as unknown as Auth;
+  const calls:string[]=[];
+  const send=createTuTransport(auth,'synthetic-owner',new AbortController().signal,()=>true,async(_,init)=>{
+    calls.push(init!.method!);
+    if(init?.method==='HEAD')return new Response(null,{status:calls.length===1?204:428});
+    return Response.json({ok:false,reason:'unauthenticated'},{status:401});
+  },{consentGate:true});
+  await assert.rejects(send(edit),ConsentBlocked);
+  assert.deepEqual(calls,['HEAD','POST','HEAD']);
+});
+
+test('other OFF uploads also bypass HEAD and their ON preflight still fails closed',async()=>{
+  const auth={getSession:async()=>session('fixture')} as unknown as Auth;
+  for(const [path,kind] of [
+    ['/api/alpha/tasks/migration','commit'],['/api/alpha/tasks/push','set'],
+    ['/api/alpha/tasks/account','delete'],['/api/alpha/flows','link.create'],
+    ['/api/alpha/flow-notes','put'],['/api/alpha/paste-split',undefined],
+  ] as const){
+    const calls:string[]=[];
+    const request=(config:{consentGate?:true})=>createTuEndpointTransport(path,auth,'synthetic-owner',new AbortController().signal,()=>true,async(_,init)=>{
+      calls.push(init!.method!);
+      return init?.method==='HEAD'?new Response(null,{status:503}):Response.json({ok:true});
+    },{config})(kind ? {kind} : {sentences:['할 일'],own:true});
+    assert.deepEqual(await request({}),{ok:true});
+    await assert.rejects(request({consentGate:true}),CannotReachServer);
+    assert.deepEqual(calls,['POST','HEAD']);
   }
 });

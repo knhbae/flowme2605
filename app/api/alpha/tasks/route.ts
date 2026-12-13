@@ -8,7 +8,7 @@ export async function POST(request: Request): Promise<Response> {
   return createTuTasksHandler(process.env)(request);
 }
 
-// A tab loaded before a switch must check with the live server before uploading a batch.
+// Gated clients check before uploading. OFF clients go directly to POST.
 // No batch, DB dependency or session round trip when OFF. POST always checks independently.
 export async function HEAD(request: Request): Promise<Response> {
   const refused = await consentRefusal(process.env, request);

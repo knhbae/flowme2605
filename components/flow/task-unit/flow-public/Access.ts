@@ -63,7 +63,7 @@ export function useFlowAccess(config:AlphaAuthConfig|null){
   },[config]);
   const call=useCallback<PrivateCall>((request,signal)=>{
     if(!config||!owner||current.current!==owner)throw Error('session-changed');
-    return createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>current.current===owner)(request);
+    return createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>current.current===owner,fetch,{config})(request);
   },[config,owner]);
   return {owner,call};
 }
