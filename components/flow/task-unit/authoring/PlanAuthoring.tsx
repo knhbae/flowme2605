@@ -69,6 +69,18 @@ const PLAN_KIND_LABEL: Record<string, string> = {
   none: '순서만',
 };
 
+/** Only the maker screen loads both readers. The folder list only needs a count of drafts. */
+export function summarizePlanDraft(d: PlanDraft, today: string) {
+  try {
+    const pasted = pastedV14Read(d.text).draft;
+    if (pasted) return { title: pasted.title, kindLabel: pasted.anchors?.length ? '기준 날' : '순서만', stepCount: pasted.steps.length };
+    const view = buildPlanView(d.text, { today, anchorDate: d.anchorDate, on: d.on, picks: d.picks });
+    return { kindLabel: PLAN_KIND_LABEL[view.kind] ?? '순서만', stepCount: view.includedCount };
+  } catch {
+    return { kindLabel: '순서만', stepCount: 0 };
+  }
+}
+
 function safeStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
 }
@@ -458,14 +470,7 @@ export default function PlanAuthoring({
     };
   };
 
-  const summarizePlan = useCallback((d: PlanDraft) => {
-    try {
-      const view = buildPlanView(d.text, { today, anchorDate: d.anchorDate, on: d.on, picks: d.picks });
-      return { kindLabel: PLAN_KIND_LABEL[view.kind] ?? '순서만', stepCount: view.includedCount };
-    } catch {
-      return { kindLabel: '순서만', stepCount: 0 };
-    }
-  }, [today]);
+  const summarizePlan = useCallback((d: PlanDraft) => summarizePlanDraft(d, today), [today]);
 
   const creatorOn = useFirstCut().creator;
   const sentDay = useSentDay();

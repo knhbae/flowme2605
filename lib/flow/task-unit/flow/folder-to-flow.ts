@@ -69,6 +69,7 @@ import type { FlowImport } from './api';
 import { lineStepIds, pasteStepId } from './link-update';
 import { sectionNames } from './section-names';
 import { planAnchorName } from './plan-anchor-name';
+import { stepDuration, stepMemo } from './plan-ops';
 import { planWordLine } from './paste-v14';
 import { offsetDate, stepDate, weekSpan } from './projection';
 import { readPlanText } from './read/plan';
@@ -515,6 +516,8 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   // The paste sheet publishes the selected text in writing order. putV14Ops places milestones
   // first and keeps the original (even non-contiguous) step index in each task's sort key.
   const pastedRows = new Map<string, FlowStepV14>();
+  const pastedSections = sectionNames(pasted ?? {});
+  const pastedRepeats = new Map<FlowStepV14, Row>();
   if (pasted) {
     const byStep = new Map(pasted.steps.map(step => [step.id, step]));
     for (const row of rows) {
@@ -525,7 +528,13 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
         // Pre-existing links have only ordinal p1, p2, ... . Never infer a rename or a move from a title.
         if (index > 0 && index <= FLOW_V14_LIMITS.steps && old?.title === row.title) step = old;
       }
-      if (step) pastedRows.set(row.key, step);
+      if (!step) continue;
+      pastedRows.set(row.key, step);
+      // Repeat definitions have neither a folder sort key nor the pasted section.
+      if (!row.task) {
+        pastedRepeats.set(step, row);
+        if (!row.folderSection && step.sectionKey) row.folderSection = pastedSections.get(step.sectionKey) ?? null;
+      }
     }
   }
 
@@ -552,7 +561,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   // flow-a1 #2 (12/7): a folder put in from a 매년 달력 plan counts from no date: its days go as calendar days (below).
   const calendarOrigin = !!effectiveOrigin?.calendar;
   const shape: FlowSendShape = !rows.length ? 'empty' : anchors.length ? 'milestones'
-    : calendarOrigin ? 'undated' : (hasTaskDates || hasOriginRepeatDates) ? 'dates' : 'undated';
+    : calendarOrigin || (pasted && !pasted.anchors?.length) ? 'undated' : (hasTaskDates || hasOriginRepeatDates) ? 'dates' : 'undated';
   const originBasis: FlowSendBasis | null = hasDatedOrigin ? effectiveOrigin!.anchor : null;
   const suggestedBasis: FlowSendBasis | null = shape === 'dates' ? (originBasis ?? 'first') : shape === 'undated' ? 'none' : null;
   const basis: FlowSendBasis | null = shape === 'dates'
@@ -658,6 +667,9 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   };
   const place = (row: Row): Placed => {
     const out: Placed = { when: { unit: 'none', offset: 0 }, dueOffset: null, untilOffset: null, count: null, kind: 'none', near: null, linkable: false, linked: false };
+    const original = pastedRows.get(row.key);
+    const fixedDate = (day: string, was?: string) => was?.length === 10 ? day : md(day);
+    const fixed = original?.when.unit === 'fixed' ? original.when.date : undefined;
     const r = row.repeat, lunar = r?.rule.calendar === 'lunar';
     // 날짜 미정 일정 보관 (FLOW-A2-SPEC 2-1): the rule as stored, the gap from its 이정표 and its count or end; the days placed
     // now (and the 이정표's date) stay home. take-v14 reads it back into the same series.
@@ -675,7 +687,12 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     if (basis === 'none') {
       // A one-off keeps its actual year and whole period. The existing importer places a still-open window on
       // the receiver's today. A seasonal repeat uses the coming season; an annual day is carried by the rule itself.
-      if (calendarOrigin && !lunar && !(r && r.rule.freq === 'yearly' && !r.rule.interval)) {
+      if (original && !lunar) {
+        // A calendar day in the published text keeps its precision. Never add a private placement day.
+        if (fixed && row.date) out.when = { unit: 'fixed', offset: 0, date: fixedDate(row.date, fixed) };
+        if (original.dueDate && row.due) out.dueDate = fixedDate(row.due, original.dueDate);
+        if (out.when.unit === 'fixed' || out.dueDate) out.kind = 'fixed';
+      } else if (calendarOrigin && !lunar && !(r && r.rule.freq === 'yearly' && !r.rule.interval)) {
         if (row.date) out.when = { unit: 'fixed', offset: 0, date: r ? md(row.date) : row.date };
         if (!r) {
           const end = row.due ?? (row.period && row.task ? periodEnd(row.task.do_unit, row.date) : null);
@@ -746,7 +763,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       const w = g ? whenOfGap(g) ?? (start.anchor.date && row.date ? { unit: 'day' as const, offset: daysBetween(start.anchor.date, row.date) } : null) : null;
       if (w) { out.when = w; out.anchorKey = start.anchor.key; } else issue('uncounted-link', row.key);
     }
-    if (out.when.unit === 'none' && row.date && !lunar) { fixedStart = row.date; out.when = { unit: 'fixed', offset: 0, date: md(row.date) }; }
+    if (out.when.unit === 'none' && row.date && !lunar) { fixedStart = row.date; out.when = { unit: 'fixed', offset: 0, date: fixedDate(row.date, fixed) }; }
     const due = t ? follow(t, 'due_base') : null;
     if (due && (!out.anchorKey || out.anchorKey === due.anchor.key)) {
       const g = gapOf(due.gaps, due.anchor.date, row.due);
@@ -759,11 +776,15 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       if (own?.date && row.due) out.dueOffset = daysBetween(own.date, row.due);
       else issue('two-anchors', row.key);
     }
-    if (out.dueOffset === null && row.due) { fixedDue = row.due; out.dueDate = md(row.due); }
+    if (out.dueOffset === null && row.due) { fixedDue = row.due; out.dueDate = fixedDate(row.due, original?.dueDate); }
     // FLOW-A2-SPEC 2-2 (새로 보내는 링크): a one-off with only a 마감 after its 이정표 starts on that 이정표 (day 0), so the
     // receiver is not asked. One taken from a step that left its start open (an old link, or one sent so) goes open again,
     // whatever start the receiver picked then: their day never reaches the next person.
-    if (!r && out.dueOffset !== null && gapDays(out.dueOffset) > 0) {
+    if (!start && original?.when.unit === 'none' && original.dueOffset != null && out.dueOffset !== null) {
+      // The local start chosen for a deadline-only step belongs to the maker.
+      out.when = { unit: 'none', offset: 0 };
+      fixedStart = null;
+    } else if (!r && out.dueOffset !== null && gapDays(out.dueOffset) > 0) {
       const f = row.from;
       // r4 rule 9 (Codex r3 P1-13): a row with no Flow step behind it keeps its start day; a copy into my own folder cannot
       // be told from a row made by hand, so its open start is not kept (ITEM6-REPORT, 뺀 범위).
@@ -811,16 +832,20 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
   // Folder order is code point order of sort_key (compareOrder), never localeCompare: keys use all printable ASCII, where
   // locale order differs (Codex sim-loopa 12/11 P0 1: six undated lines went out 3·4·5·1·6·2).
   const byCode = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0);
-  const sorted = [...rows].sort((a, b) => {
+  const sorted = rows.filter(r => r.task || !pastedRows.has(r.key)).sort((a, b) => {
     if (pasted) return byCode(a.sortKey, b.sortKey) || byCode(a.key, b.key);
     const pa = position(a), pb = position(b);
     return pa[0] - pb[0] || byCode(pa[1], pb[1]) || pa[2] - pb[2] || byCode(a.sortKey, b.sortKey) || byCode(a.key, b.key);
+  });
+  if (pastedRepeats.size) pasted?.steps.forEach((step, index) => {
+    const repeat = pastedRepeats.get(step);
+    if (repeat) sorted.splice(index, 0, repeat);
   });
   for (const r of sorted) if (r.folderSection && !folderSections.includes(r.folderSection)) folderSections.push(r.folderSection);
   const isOn = (r: Row) => !rowsOff.has(r.key) && !(r.folderSection && sectionsOff.has(r.folderSection));
   const sending = folderSections.filter(k => sorted.some(r => r.folderSection === k && isOn(r)));
   if (sending.length > FLOW_V14_LIMITS.sections) issue('section-limit');
-  const originalSections = new Map([...sectionNames(pasted ?? {})].map(([key, name]) => [name, key]));
+  const originalSections = new Map([...pastedSections].map(([key, name]) => [name, key]));
   const sectionKeyOf = new Map(sending.slice(0, FLOW_V14_LIMITS.sections).map((k, i) =>
     [k, originalSections.get(k) ?? (pasted ? 'new' : 's') + (i + 1)]));
   const groupOf = (r: Row) => (r.folderSection ? sectionKeyOf.get(r.folderSection) ?? null : null);
@@ -876,6 +901,8 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     if (on) {
       const n = steps.length + 1;
       const original = pastedRows.get(row.key);
+      // A task awaiting its milestone cannot store a clock until it has a day (take-v14).
+      if (original?.time && timeOk && row.task?.do_unit === 'none' && p.anchorKey && p.anchorKey === original.anchorKey) step.time = original.time;
       stepId = original?.id ?? (lineIds ? lineIds[n - 1] : `step-${n}`);
       step.id = stepId;
       step.subchecks = row.checks.map((title, i) => ({ id: original?.subchecks[i]?.id ?? `check-${lineIds ? stepId!.slice(5) : n}-${i + 1}`, title }));
@@ -886,12 +913,16 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       const words = row.from ? null : wordsOf.get(row.key) ?? null;
       // Never opt a personal memo into a link. Restore only the already published words.
       const memo = row.task?.memo ?? row.repeat?.memo ?? row.series?.definition.memo;
-      if (original?.description && original.description === memo) add(original.description);
+      const duration = original && row.task ? stepDuration(original.description) : null;
+      const publicMemo = original && stepMemo(original.description, duration);
+      const sameMemo = original && publicMemo && publicMemo === memo;
+      const sameDuration = duration && values.some(v => v.kind === 'duration' && v.on && v.text === duration);
+      if (sameMemo) add(sameDuration ? original.description : publicMemo);
       if (row.from?.description) add(block(row.from.description, 20000));
       else if (words?.shared) for (const l of block(words.shared, 2000).split('\n')) add(l);
       for (const kind of ['supplies', 'duration', 'memo', 'place', 'cost', 'links'] as const) {
         const v = values.find(x => x.kind === kind && x.on);
-        if (!v) continue;
+        if (!v || (kind === 'duration' && sameMemo && sameDuration)) continue;
         if (kind === 'supplies') add(`준비물: ${v.text}`);
         else if (kind === 'duration') add(`걸리는 시간: ${v.text}`);
         else if (kind === 'memo') add(v.text);

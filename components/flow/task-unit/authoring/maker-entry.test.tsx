@@ -426,6 +426,28 @@ for (const file of fs.readdirSync(seeds).filter(f => f.endsWith('.txt'))) {
   });
 }
 
+for (const text of [
+  '● 시각\n이정표: 시험일\n시험일 1주 전 10:30 접수\n시험일 당일 시험',
+  '● 마감만 지정\n이정표: 시험일\n시험일 전날까지 서류 접수',
+  '● 달력\n12/26 개인 일정\n12/31 마감',
+  '● 소요 시간\n이정표: 시험일\n시험일 전날 신청\n> 안내\n> 걸리는 시간: 15분',
+]) {
+  test('next53: 개인 일정으로 옮겨도 보낸 내용 유지 ' + text.split('\n')[0], () => {
+    for (const dated of [false, true]) {
+      const { compare, stable } = pastedFolder(text, dated);
+      assert.equal(compare(stable), null);
+      assert.equal(compare(), null);
+    }
+  });
+}
+
+test('next53: 날짜를 기다리는 반복도 원래 묶음과 순서에 남는다', () => {
+  for (const dated of [false, true]) {
+    const { compare, stable } = pastedFolder('● 공부\n이정표: 시험일\n묶음: 준비 · 이정표 시험일\n시험일 1주 전 계획\n시험일 3일 전부터 매일 준비\n시험일 전날 점검', dated);
+    assert.equal(compare(stable), null);
+  }
+});
+
 test('next53: 일부만 넣은 계획도 원래 단계와 대조한다', () => {
   const { compare, stable } = pastedFolder(rawPlan, false, true);
   assert.equal(compare(), null);
@@ -463,7 +485,8 @@ test('next53: 성공한 버전만 넣음으로 표시하고, 아직 넣지 않�
 });
 
 test('next53: 만드는 중 카드는 완성 화면과 같은 제목과 할 일 수를 보여 준다', () => {
-  const [card] = mergeMyFlows({ today: TODAY, planDrafts: [localDraft] });
+  const { summarizePlanDraft } = req('./PlanAuthoring') as typeof import('./PlanAuthoring');
+  const [card] = mergeMyFlows({ today: TODAY, planDrafts: [localDraft], summarizePlan: d => summarizePlanDraft(d, TODAY) });
   const { draft } = pastedV14Read(rawPlan);
   assert.equal(card.title, draft!.title);
   assert.equal(card.stepCount, draft!.steps.length);

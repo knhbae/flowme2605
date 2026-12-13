@@ -155,7 +155,7 @@ test('the sheet: AI first with the one-line notice; no AI button without the cal
   assert.ok(!noCall.includes('data-split-ai') && noCall.includes(SPLIT_AI_COPY.byParagraph));
   assert.ok(!renderToStaticMarkup(React.createElement(SplitOfferSheet, { ...props, call: async () => ({ ok: true }), own: false })).includes('data-split-ai'));
   const authoring = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/authoring/PlanAuthoring.tsx'), 'utf8');
-  assert.match(authoring, /if \(splitCall && needsSplit\(text, today\) && \(await v14StepCount\(text\)\) < 2\) \{ setToast\(null\); setSplitOffer\(text\)/);
+  assert.match(authoring, /if \(splitCall && needsSplit\(text, today\) && \(pasted\.draft\?\.steps\.length \?\? 0\) < 2\) \{ setToast\(null\); setSplitOffer\(text\)/);
   const app = fs.readFileSync(require.resolve('../../../../components/flow/task-unit/TuApp.tsx'), 'utf8');
   assert.match(app, /<PasteSplitContext\.Provider value=\{cut\.ai\?splitRequest:null\}/);
 });

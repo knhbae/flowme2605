@@ -1,7 +1,6 @@
 // Flow 한곳 정리 1단계 (FLOW-HUB-v1.md): pure calculations for the Flow entry card,
 // merged "내 Flow" list (server Flow drafts + device plan drafts), and official/catalog filtering.
 import { daysBetween, localToday } from './dates';
-import { pastedV14Read } from '../flow/paste-v14';
 import { seoulDate } from './folder-journey';
 import { slashDay } from './today-d4';
 import {
@@ -20,6 +19,7 @@ import type { TuFolder } from '../model/types';
 export { CATALOG_COUNT, OFFICIAL_FILTER };
 
 export type PlanDraftSummary = {
+  title?: string;
   kindLabel: string;
   stepCount: number;
 };
@@ -190,11 +190,7 @@ export function mergeMyFlows(input: {
   }
 
   for (const draft of input.planDrafts ?? []) {
-    const pasted = pastedV14Read(draft.text).draft;
-    const title = pasted?.title ?? planDraftTitle(draft.text);
-    const { kindLabel, stepCount } = pasted
-      ? { kindLabel: pasted.anchors?.length ? '기준 날' : '순서만', stepCount: pasted.steps.length }
-      : summarize(draft);
+    const { title = planDraftTitle(draft.text), kindLabel, stepCount } = summarize(draft);
     const metaParts = [
       draft.insertedFolderId && folderTitles.has(draft.insertedFolderId) ? '폴더에 넣음' : formatPlanDraftTime(draft.updatedAt, input.today, nowMs),
       kindLabel,

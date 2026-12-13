@@ -34,7 +34,7 @@ import { nextOccurrence, occurrencesBetween } from '../repeat/engine';
 import { choiceFitsDraft } from '../server/flow-wire';
 import { movedSeries } from './moved-series';
 import { canPickPast, draftAnchorKeys, draftMilestoneDates, earlyDraft, placeDraftV14 } from './place-v14';
-import { stepDuration } from './plan-ops';
+import { stepDuration, stepMemo } from './plan-ops';
 import { datelessMemo, flowTaskUnit, offsetDate, stepStart, weekSpan } from './projection';
 import { sectionNames } from './section-names';
 import type { FlowDraftV14, FlowOffset, FlowStep, FlowStepV14, TakeChoiceV14 } from './types';
@@ -199,7 +199,7 @@ export function takeV14(draft: FlowDraftV14, choice: TakeChoiceV14, today: strin
     const dueGap = !dateless && link && due === p.dueDate ? gapOfDue(step) : null;
     const words = dateless ? datelessMemo(step) : step.description;
     const duration = stepDuration(words);
-    const memo = duration ? words.replace(/^걸리는 시간:[ \t]*\S.*$/gm, '').replace(/^\n+|\n+$/g, '').replace(/\n{2,}/g, '\n') : words;
+    const memo = stepMemo(words, duration);
     const ref = 's:' + step.id;
     rows.push({
       kind: 'task', ref, stepId: step.id, anchorKey: null, parentRef: null, title: step.title, memo: memo || null,

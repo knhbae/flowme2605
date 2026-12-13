@@ -443,9 +443,9 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       <button type="button" disabled={store.readOnly} onClick={askDelete}>폴더 지우기</button></div>
     </header>
     {sendLink && flowSheet && !store.readOnly && <Suspense fallback={null}>
-      <FlowSendSheet folder={folder} store={store} today={day} tasks={tasks} repeats={store.getRepeats()}
+      <div className={v4.root}><FlowSendSheet folder={folder} store={store} today={day} tasks={tasks} repeats={store.getRepeats()}
         imports={flows.imports} series={store.getAnchorSeries?.()} close={()=>setFlowSheet(false)}
-        onOpenFolder={id=>{setFlowSheet(false);open(id);}}/>
+        onOpenFolder={id=>{setFlowSheet(false);open(id);}}/></div>
     </Suspense>}
     {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
     {deleting && <DeleteChoice count={deleteCount()} remove={withTasks=>void remove(withTasks)} cancel={()=>setDeleting(false)}/>}
