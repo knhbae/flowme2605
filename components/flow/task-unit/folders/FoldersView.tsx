@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
-import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, isTuDate, localToday, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
@@ -35,6 +35,7 @@ import { archiveFolderOp, isFolderArchived } from './folder-archive';
 import type { FolderV14ViewMode } from './FolderV2Detail';
 // Flow 한곳 정리 1단계 (preview accounts only): the Flow hub screen and its 99 examples load only when opened,
 // so non-preview accounts load the exact same files and preview folder list stays fast.
+const FlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 const FlowHub = lazy(() => import('../authoring/PlanAuthoring'));
 // 정리 v1 & 여정판 1단계 (preview accounts only): loaded lazily inside the shared v4-parts chunk.
 const OrganizeMode = v4Part('OrganizeMode', <div aria-busy="true" />);
@@ -235,6 +236,9 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const endWeekSelect=taskActions?.endWeekSelect;
   useEffect(()=>()=>endWeekSelect?.(folder.id),[folder.id,endWeekSelect]);
   const flows=useFlows();
+  const creator=useFirstCut().creator;
+  const linkPublishOnly=flows?.publishing === false;
+  const sendLink=linkPublishOnly && creator && !!flows?.links;
   const run=flows?.imports.find(i=>i.folderId===folder.id&&!i.undone);
   const ownedFlow=flows?.state?.flows.find(f=>f.folderId===folder.id&&!f.archived&&!!f.draft);
   const {date:end,name:endName,imported}=folderTiming(folder,run);
@@ -432,12 +436,17 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.total}개 중 {summary.done}개 끝냄</p>}
       {!!folder.source && <p>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
       {flows&&imported&&<p><button disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'} onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<button onClick={()=>flows.openRun(folder.id,'copy')}>출처 보기</button>}</p>}
-      <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 보내기</button>
+      <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>sendLink ? setFlowSheet(true) : flows.startDraft(folder.id)}>Flow로 보내기</button>
       {imported&&<button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id)}>가져온 Flow 옵션</button>}</>}<button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
       <button type="button" disabled={store.readOnly} onClick={()=>setDatePicker(!datePicker)}>＋ 날짜</button>
       {exportFolder&&<button type="button" onClick={()=>exportFolder(folder.id)}>이 폴더 내보내기</button>}
       <button type="button" disabled={store.readOnly} onClick={askDelete}>폴더 지우기</button></div>
     </header>
+    {sendLink && flowSheet && !store.readOnly && <Suspense fallback={null}>
+      <FlowSendSheet folder={folder} store={store} today={day} tasks={tasks} repeats={store.getRepeats()}
+        imports={flows.imports} series={store.getAnchorSeries?.()} close={()=>setFlowSheet(false)}
+        onOpenFolder={id=>{setFlowSheet(false);open(id);}}/>
+    </Suspense>}
     {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
     {deleting && <DeleteChoice count={deleteCount()} remove={withTasks=>void remove(withTasks)} cancel={()=>setDeleting(false)}/>}
     <FolderRepeats store={store} folderId={folder.id} today={day}/>
@@ -487,6 +496,7 @@ export function FoldersView(props:Props) {
   const viewAsked=useRef(folderView);
   useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
   function card({item,endName,summary}:typeof list[number]) {
+    const updated=localToday(new Date(item.updated_at));
     return <button type="button" key={item.id} className={styles.folderCard} aria-current={folder?.id===item.id?'true':undefined}
       data-tu-folder-target={item.id} onClick={()=>open(item.id)}>
       <FolderIcon icon={item.icon??(item.source?'flow':'folder')} color={item.color}/>
@@ -494,7 +504,7 @@ export function FoldersView(props:Props) {
       {!!item.source && <small>가져온 Flow</small>}{publishedFolders.has(item.id)&&<small>공개 중</small>}{summary.late>0 && <small>밀린 일 {summary.late}개</small>}
       <small>{summary.finished || summary.ended?'끝남'+(summary.ended?' · '+shortDay(summary.ended):''):item.end_date || item.source?
         (summary.remainingDays!==null?daysLabel(summary.remainingDays,endName,'오늘 끝남')+' · ':'')+summary.total+'개 중 '+summary.done+'개 끝냄':
-        '이번 주 남은 일 '+summary.week+'개 · '+(item.updated_at.startsWith(day)?'오늘 고침':shortDay(item.updated_at.slice(0,10))+' 고침')}</small>
+        '이번 주 남은 일 '+summary.week+'개 · '+(updated===day?'오늘 고침':shortDay(updated)+' 고침')}</small>
       {summary.open[0] && <small>{nextLabel(summary.open[0],day)}</small>}</span>
       {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.total} color={item.color}/>}
     </button>;

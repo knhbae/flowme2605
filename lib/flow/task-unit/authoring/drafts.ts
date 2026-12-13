@@ -12,6 +12,8 @@ export type PlanDraft = {
   picks: Record<string, string>;
   /** The example it started from, if any. */
   from: string | null;
+  /** Keep the writing after a successful put. Another copy needs confirmation. */
+  insertedFolderId?: string;
   createdAt: number;
   updatedAt: number;
 };
@@ -42,6 +44,7 @@ export type DraftBox = {
   get(id: string): PlanDraft | null;
   /** Saves (inserts or replaces) one draft. false when the browser refused it or the stored list could not be read. */
   save(draft: PlanDraft): boolean;
+  markInserted(draft: PlanDraft, folderId: string): boolean;
   remove(id: string): boolean;
 };
 
@@ -83,6 +86,16 @@ export function draftBox(storage: DraftStorage | null | undefined, deviceId: str
       const rows = stored.rows.filter((row) => !(isDraft(row) && row.id === draft.id));
       rows.push(draft);
       return write(rows);
+    },
+    markInserted(draft, folderId) {
+      const stored = read();
+      if (!stored.ok) return false;
+      const index = stored.rows.findIndex(row => isDraft(row) && row.id === draft.id);
+      const row = stored.rows[index];
+      // A second tab may have edited or removed this draft while the put was saving.
+      if (!isDraft(row) || row.updatedAt !== draft.updatedAt || row.text !== draft.text) return false;
+      stored.rows[index] = { ...row, insertedFolderId: folderId };
+      return write(stored.rows);
     },
     remove(id) {
       const stored = read();

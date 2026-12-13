@@ -41,7 +41,7 @@ const rank = (n: number) => n.toString(36).padStart(8, '0');
  * a task.kind set to 'event' right after its own_values, in the same command (the server takes it on an 이정표 since
  * 20261210110000).
  */
-export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids = defaultIds, opts: { series?: boolean; baseDay?: boolean } = {}): { ops: TuOp[] } & PutV14Result {
+export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids = defaultIds, opts: { series?: boolean; baseDay?: boolean } = {}): { ops: TuOp[]; stepRows: Map<string, string> } & PutV14Result {
   const name = r.folderName.trim();
   if (!validDraftV14(r.draft) || !isTuDate(r.today) || !name || name.length > 100 || /[\r\n]/.test(name)) throw new PlanPutError('invalid');
   if (current.folders.some(f => !f.deleted_at && !f.parent_id && normalizedFolderTitle(f.title) === normalizedFolderTitle(name))) throw new PlanPutError('folder-name');
@@ -60,10 +60,13 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
   const folderId = ids.folder();
   const ops: TuOp[] = [{ ...head(folderId), kind: 'folder.put', row: { title: name, sort_key: rank(current.folders.length) } }];
   const rowIds = new Map(take.rows.map(row => [row.ref, row.kind === 'repeat' ? ids.repeat() : row.kind === 'series' ? (ids.series ?? newSeriesId)() : ids.task()]));
+  // Keep the source step → local row association out of the operations and the public draft.
+  const stepRows = new Map<string, string>();
   const idOf = (ref: string) => { const id = rowIds.get(ref); if (!id) throw new PlanPutError('invalid'); return id; };
   let tasks = 0, repeats = 0, placed = 0, waiting = 0;
   for (const row of take.rows) {
     const id = idOf(row.ref);
+    if (row.stepId && (row.kind !== 'task' || !row.parentRef)) stepRows.set(row.stepId, id);
     if (row.kind === 'series') {
       ops.push({ ...head(id), kind: 'series.put', base: 0, row: seriesDraftOf(row, folderId, idOf, null) });
       if (!row.projectionRef) { placed++; waiting++; }
@@ -96,6 +99,6 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
   // command and its one 되돌리기 would take back only a part. Refused before anything is written; never split.
   try { checkCommand(ops); } catch { throw new PlanPutError('too-big'); }
   return {
-    ops, folderId, firstOpId: ops[0].opId, affected: take.steps, placed, tasks, repeats, doneSkipped: take.doneSkipped, milestones: take.milestones,
+    ops, stepRows, folderId, firstOpId: ops[0].opId, affected: take.steps, placed, tasks, repeats, doneSkipped: take.doneSkipped, milestones: take.milestones,
   };
 }

@@ -47,11 +47,14 @@ export function lineStepId(scope: string, key: string): string {
   return 'step-' + String(1_000_000 + (n % 8_999_999_000_000_000));
 }
 
+/** Pasted plans use the reader's p namespace, with the same stable hash as a folder send. */
+export const pasteStepId = (scope: string, key: string) => 'p' + lineStepId(scope, key).slice(5);
+
 /** Resolve only inside the live source. Old ordinal IDs, missing rows and collisions are ambiguous. */
 export function reviewSourceLine(scope: string, hash: string, rows: readonly { id: string }[], enabled = FIRST_CUT_QA): string | null {
   if (!enabled || !hash.startsWith('#editStep=')) return null;
   const step = hash.slice('#editStep='.length);
-  const matches = rows.filter(row => lineStepId(scope, row.id) === step);
+  const matches = rows.filter(row => (step.startsWith('p') ? pasteStepId : lineStepId)(scope, row.id) === step);
   return matches.length === 1 ? matches[0].id : null;
 }
 export const REVIEW_SOURCE_MISSING = '이 단계에 맞는 줄을 찾지 못해 원본 처음을 열었어요.';

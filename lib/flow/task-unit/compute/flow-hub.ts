@@ -1,6 +1,7 @@
 // Flow 한곳 정리 1단계 (FLOW-HUB-v1.md): pure calculations for the Flow entry card,
 // merged "내 Flow" list (server Flow drafts + device plan drafts), and official/catalog filtering.
-import { daysBetween } from './dates';
+import { daysBetween, localToday } from './dates';
+import { pastedV14Read } from '../flow/paste-v14';
 import { seoulDate } from './folder-journey';
 import { slashDay } from './today-d4';
 import {
@@ -123,8 +124,9 @@ export function formatPublishedTime(publishedAt: string | null | undefined): str
 }
 
 export function formatPlanDraftTime(updatedAt: number, today: string, nowMs: number): string {
-  const day = seoulDate(updatedAt);
-  if (!day) return '최근 고침';
+  const date = new Date(updatedAt);
+  if (!Number.isFinite(+date)) return '최근 고침';
+  const day = localToday(date);
   const diff = daysBetween(day, today);
   if (diff <= 0) {
     const min = Math.max(0, Math.round((nowMs - updatedAt) / 60000));
@@ -188,10 +190,13 @@ export function mergeMyFlows(input: {
   }
 
   for (const draft of input.planDrafts ?? []) {
-    const title = planDraftTitle(draft.text);
-    const { kindLabel, stepCount } = summarize(draft);
+    const pasted = pastedV14Read(draft.text).draft;
+    const title = pasted?.title ?? planDraftTitle(draft.text);
+    const { kindLabel, stepCount } = pasted
+      ? { kindLabel: pasted.anchors?.length ? '기준 날' : '순서만', stepCount: pasted.steps.length }
+      : summarize(draft);
     const metaParts = [
-      formatPlanDraftTime(draft.updatedAt, input.today, nowMs),
+      draft.insertedFolderId && folderTitles.has(draft.insertedFolderId) ? '폴더에 넣음' : formatPlanDraftTime(draft.updatedAt, input.today, nowMs),
       kindLabel,
       stepCount > 0 ? `${stepCount}단계` : null,
     ].filter((part): part is string => !!part);

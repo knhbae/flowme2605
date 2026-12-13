@@ -9,7 +9,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import {
-  folderToFlowV14,
+  folderLinkIds, folderToFlowV14,
   gapWords,
   planTextCheck,
   type FlowSendBasis,
@@ -382,7 +382,7 @@ export function currentLinkDraft(published: Published, props: Pick<FlowSendSheet
   'folder' | 'tasks' | 'imports' | 'sections' | 'series' | 'repeats' | 'taskId'>, deviceId?: string) {
   const { folder, tasks, imports, taskId } = props;
   const options = selection(published.flowId);
-  const lineIds = { was: published.steps };
+  const lineIds = folderLinkIds(published);
   const task = taskId && tasks.find(t => t.id === taskId && !t.deleted_at);
   const core = task ? taskToFlowV14({ task, tasks, imports }, { ...options as TaskToFlowOptions, lineIds })
     : folder ? folderToFlowV14({ ...props, folder, origin: sourceOrigin(folder.id, deviceId) }, { ...options, lineIds }) : null;
@@ -1074,9 +1074,9 @@ function FolderSendSheet({
   // Baseline (all sections on) keeps section labels visible even after a user toggles a section off.
   const baseResult = useMemo(() => folderToFlowV14(input, {}), [input]);
   // 첫 판 2 고침 (LINK_SAME_ADDRESS): each step carries its own line's id; the link's live 판 says whether place numbers stay.
-  const liveSteps = editable ? flowAccess?.links?.find(folder.id)?.published?.steps ?? null : null;
-  const built = useMemo(() => folderToFlowV14(input, editable ? { ...options, lineIds: { was: liveSteps } } : options),
-    [input, options, liveSteps, editable]);
+  const published = editable ? flowAccess?.links?.find(folder.id)?.published : null;
+  const built = useMemo(() => folderToFlowV14(input, editable ? { ...options, lineIds: folderLinkIds(published) } : options),
+    [input, options, published, editable]);
   // (a): the three values go in the draft only (authorLabel, source, page.warn); with the switch off it is `built` as is.
   const result = useMemo(() => (showCreator ? { ...built, draft: withCreator(built.draft, creatorFields.fields) } : built), [showCreator, built, creatorFields.fields]);
   const textCheck = useMemo(() => planTextCheck(result.draft, result.planText), [result.draft, result.planText]);

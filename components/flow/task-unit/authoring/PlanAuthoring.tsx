@@ -20,6 +20,7 @@ import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc
 import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import { cutNotice, pastedV14Read } from '../../../../lib/flow/task-unit/flow/paste-v14';
 import { mergeMyFlows, selectCatalogView, type MyFlowItem } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { planAnchorName } from '../../../../lib/flow/task-unit/flow/plan-anchor-name';
@@ -52,9 +53,7 @@ import { closeTopLayer } from '../today/back-layers';
 export type FlowHubTab = 'examples' | 'mine';
 const noSeries = () => undefined;
 
-// Codex next1 r1 FIX 2: v1.4 plan text (Flow 보내기's copy) and a v1.4 draft go through the v1.4 reader and the import
-// preview into a new folder (FlowSendNewFolder → flow/put-v14), both loaded only when such a text or draft shows up.
-const loadPasteV14 = () => import('../../../../lib/flow/task-unit/flow/paste-v14');
+// Load the v1.4 import sheet only when a plan is ready to preview.
 const NewFolderV14 = lazy(() => import('../flows/FlowSendNewFolder').then(m => ({ default: m.FlowSendNewFolder })));
 const LazyFlowSendSheet = lazy(() => import('../flows/FlowSendSheet'));
 
@@ -191,7 +190,7 @@ export default function PlanAuthoring({
   } | null>(null);
   const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
   /** A v1.4 Flow on its way into a new folder (pasted v1.4 plan text, or a v1.4 draft taken again). */
-  const [v14Take, setV14Take] = useState<{ draft: FlowDraftV14; pastedText?: string } | null>(null);
+  const [v14Take, setV14Take] = useState<{ draft: FlowDraftV14; pastedText?: string; source?: PlanDraft } | null>(null);
   /** Invited makers with link publishing: send a link directly for a folder just created from a plan. */
   const [sendingFolderId, setSendingFolderId] = useState<string | null>(null);
   // 첫 판 4: a pasted text the reader could not split waits here for [AI로 단계 나누기] or [문단마다 한 단계로].
@@ -267,7 +266,7 @@ export default function PlanAuthoring({
     }
   }, [box]);
   useEffect(() => {
-    if (!draft) return;
+    if (!draft || draft.insertedFolderId) return;
     pending.current = draft;
     const timer = setTimeout(flush, 250);
     return () => clearTimeout(timer);
@@ -279,8 +278,22 @@ export default function PlanAuthoring({
     return () => { window.removeEventListener('pagehide', flush); document.removeEventListener('visibilitychange', hide); flush(); };
   }, [flush]);
 
+  // Only tag the version submitted to the store. Saving the flag must not replay a stale autosave.
+  const markInserted = (source: PlanDraft, folderId: string) => {
+    if (pending.current === source) pending.current = null;
+    const saved = box.markInserted(source, folderId);
+    setDraft(current => current === source ? { ...source, insertedFolderId: folderId } : current);
+    if (saved) { setDrafts(box.list()); notifyDraftsChange.current?.(); }
+    else setSaveState('failed');
+  };
+  const confirmCopy = (source: PlanDraft) => {
+    const stored = box.get(source.id);
+    const folderId = source.insertedFolderId ?? (stored?.text === source.text ? stored.insertedFolderId : undefined);
+    const inserted = folderId && store.getFolders().find(f => f.id === folderId && !f.deleted_at);
+    return !inserted || window.confirm('이미 ‘' + inserted.title + '’ 폴더에 넣었어요. 새 폴더에 한 번 더 넣을까요?');
+  };
   const updateDraft = useCallback((next: WorkingPlan) => {
-    setDraft((d) => (d ? { ...d, ...next, updatedAt: Date.now() } : d));
+    setDraft((d) => (d ? { ...d, ...next, insertedFolderId: undefined, updatedAt: Date.now() } : d));
   }, []);
 
   const startNew = () => {
@@ -296,7 +309,11 @@ export default function PlanAuthoring({
     if (!d) { setDrafts(box.list()); notifyDraftsChange.current?.(); return; }
     setDraft(d);
     setSaveState('saved');
-    push({ kind: 'edit' });
+    const pasted = pastedV14Read(d.text);
+    if (pasted.draft || pasted.notice) {
+      push({ kind: 'text', paste: true });
+      showPaste(pasted, d);
+    } else push({ kind: 'edit' });
   };
   const openExample = (id: string) => {
     const item = catalog?.find((x) => x.id === id);
@@ -372,6 +389,7 @@ export default function PlanAuthoring({
     try {
       const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, editingPlan: true, ...(request.keep ? { keep: request.keep } : {}) }, planPutOps);
       commit(source);
+      if (draft && key === 'ed:' + draft.id && draft.text === source.text && draft.anchorDate === source.anchorDate) markInserted(draft, result.folderId);
       // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
       setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);
       // The text that went in, under the new folder: a later 공개 of that folder can send it as planText (plan-source.ts).
@@ -395,27 +413,15 @@ export default function PlanAuthoring({
     }
   };
 
-  /** Codex next1 r1 FIX 2: true when `text` is v1.4 plan text, which then opens the import preview (not the older grammar's put). */
-  const v14StepCount = async (text: string): Promise<number> => {
-    try { return (await loadPasteV14()).pastedV14Read(text).draft?.steps.length ?? 0; } catch { return 0; }
-  };
-  const takeV14Text = async (text: string, inEditor = false): Promise<boolean> => {
-    let read: FlowDraftV14 | null = null, cut: string | null = null, body: string | undefined;
-    try {
-      const m = await loadPasteV14();
-      const r = m.pastedV14Read(text);
-      // Keep the original text in the editor instead of reinterpreting excluded lines as tasks.
-      if (inEditor && r.notice) { setToast({message: r.notice}); return true; }
-      read = r.draft;
-      body = r.body;
-      // 12/12: a text past 2,000 lines is read from its first lines only, and says so
-      cut = r.cut ? m.cutNotice(r.cut) : null;
-    } catch { read = null; }
+  // Text entry and a reopened draft use exactly the same preview, including the original notes.
+  const showPaste = ({ draft: read, notice, body, cut }: ReturnType<typeof pastedV14Read>, source?: PlanDraft) => {
+    if (source && notice) { setToast({ message: notice }); return true; }
     if (!read) return false;
     if (store.readOnly) setToast({ message: '지금은 읽기 전용이라 넣을 수 없어요.' });
     else {
-      setV14Take({ draft: read, pastedText: linkPublishOnly && creatorOn ? body : undefined });
-      if (cut) setToast({ message: cut });
+      flush();
+      setV14Take({ draft: read, source, pastedText: linkPublishOnly && creatorOn ? body : undefined });
+      if (cut) setToast({ message: cutNotice(cut) });
     }
     return true;
   };
@@ -427,13 +433,11 @@ export default function PlanAuthoring({
     const text = sharedText.current;
     sharedText.current = undefined;
     if (!text || !text.trim()) return;
-    void takeV14Text(text).then((v14) => {
-      if (v14) return;
-      const now = Date.now();
-      setDraft({ id: newDraftId(), text, anchorDate: null, on: [], picks: {}, from: null, createdAt: now, updatedAt: now });
-      setSaveState('new');
-      push({ kind: 'edit' });
-    });
+    if (showPaste(pastedV14Read(text))) return;
+    const now = Date.now();
+    setDraft({ id: newDraftId(), text, anchorDate: null, on: [], picks: {}, from: null, createdAt: now, updatedAt: now });
+    setSaveState('new');
+    push({ kind: 'edit' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -450,7 +454,7 @@ export default function PlanAuthoring({
       start: start ? startDayLabel(start) : null,
       openFolder: () => openCreatedFolder(d.folderId),
       toDraft: flows && !store.readOnly ? () => setEditingServerFlow({ folder: folder ?? { id: d.folderId, title: '' } }) : null,
-      sendLink: linkPublishOnly && creatorOn && flows?.links && !store.readOnly ? () => setSendingFolderId(d.folderId) : null,
+      sendLink: linkOnly && !store.readOnly ? () => setSendingFolderId(d.folderId) : null,
     };
   };
 
@@ -692,24 +696,27 @@ export default function PlanAuthoring({
   } else if (screen.kind === 'edit' && draft) {
     content = <PlanScreen key={'ed-' + draft.id} mode="edit" plan={draft} today={today} saveState={saveState} onChange={updateDraft}
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
-      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void (async () => {
+      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => {
+        flush();
         // v1.4 plan text never goes in by the older grammar (Codex next1 r1 FIX 2: 4 lines became 7 tasks)
-        if (await takeV14Text(source.text, true)) return;
-        await put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
+        if (showPaste(pastedV14Read(source.text), draft)) return;
+        if (!confirmCopy(draft)) return;
+        void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
           if (next.text !== draft.text || next.anchorDate !== draft.anchorDate) updateDraft(next);
         });
-      })(); }} />;
+      }} />;
   } else if (screen.kind === 'text' && draft) {
     // [완성 화면] after 붙여 넣기: v1.4 plan text opens the import preview over this screen; other text goes back as before.
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
-      onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })}
+      onChange={(text) => { if (text !== draft.text) updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks }); }}
       onDone={(text) => {
-        if ((screen.paste || linkPublishOnly) && text !== undefined) void (async () => {
+        if ((screen.paste || linkPublishOnly) && text !== undefined) {
+          const pasted = pastedV14Read(text);
           // QA mvp-first #7: a text neither reader splits (the v1.4 one would make it one title and no step) is offered the split.
           // QA mvp-first #13: the last split's notice does not stay over the offer's buttons.
-          if (splitCall && needsSplit(text, today) && (await v14StepCount(text)) < 2) { setToast(null); setSplitOffer(text); return; }
-          if (!(await takeV14Text(text, true))) back();
-        })(); else back();
+          if (splitCall && needsSplit(text, today) && (pasted.draft?.steps.length ?? 0) < 2) { setToast(null); setSplitOffer(text); return; }
+          if (!showPaste(pasted, draft)) back();
+        } else back();
       }} />;
   } else {
     content = null;
@@ -774,7 +781,7 @@ export default function PlanAuthoring({
       <Sheet title={SPLIT_AI_COPY.head} onClose={() => { setSplitOffer(null); back(); }}>
         <SplitOfferSheet key={splitOffer} text={splitOffer} own={draft?.from ? false : undefined} call={splitCall} close={() => { setSplitOffer(null); back(); }}
           onPlanText={async (planText, note) => {
-            if (!(await takeV14Text(planText))) return false;
+            if (!showPaste(pastedV14Read(planText))) return false;
             setSplitNotice(note);
             setSplitOffer(null);
             return true;
@@ -787,11 +794,13 @@ export default function PlanAuthoring({
           <NewFolderV14
             draft={v14Take.draft}
             pastedText={v14Take.pastedText}
+            confirmInsert={() => !v14Take.source || confirmCopy(v14Take.source)}
             store={store}
             today={today}
             splitNotice={splitNotice}
             close={() => { if (splitNotice) setToast(null); setV14Take(null); setSplitNotice(undefined); }}
             onCreated={(created, selectedPlan) => {
+              if (v14Take.source) markInserted(v14Take.source, created.folderId);
               setV14Take(null);
               setSplitNotice(undefined);
               if (linkOnly && selectedPlan) push({ kind: 'pasted', folderId: created.folderId, plan: selectedPlan });
