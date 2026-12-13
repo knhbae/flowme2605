@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openTuDb, type Snapshot, type WriteKind } from './idb';
+import { requestWorkspaceRecheck,openTuDb, type Snapshot, type WriteKind } from './idb';
 import { enqueue } from './outbox';
 import { applyLocal } from './undo';
 import { newOpId, newTaskId } from '../model/ids';
@@ -21,6 +21,11 @@ function fakeIndexedDB(){
           const table=draft.get(name)!;
           const write=(fn:()=>void)=>{if(ended)return;fn();if(--failAfter===0)tx.abort();};
           return {
+            get(key:string){
+              const req={result:undefined as unknown,onsuccess:()=>{}};
+              queueMicrotask(()=>{req.result=table.get(JSON.stringify(key));req.onsuccess();});
+              return req;
+            },
             getAll(){
               const req={result:[] as unknown[],onsuccess:()=>{}};
               queueMicrotask(()=>{req.result=[...table.values()];req.onsuccess();});
@@ -73,4 +78,17 @@ test('U-27–29 production transaction adapter rolls back rows, outbox, held and
     if(kind==='pull'){assert.equal(after.meta.cursor,8);assert.equal(after.rows.size,0);}
   }
   db.close();
+});
+
+test('a second tab requests a fresh open without touching rows, queued operations or earlier stop reasons',async()=>{
+  const fake=fakeIndexedDB();
+  const db=await openTuDb('synthetic-recheck',fake.factory);
+  try{
+    await db.change('local',s=>{s.meta.state='moved';s.meta.epoch=1;applyLocal(s,[op],0,true);enqueue(s,[op],0);});
+    for(const stop of [null,'not-enabled','invalid','origin-denied','signing-config']){
+      const before=await db.change('meta',s=>{s.meta.stop=stop;});
+      await requestWorkspaceRecheck('synthetic-recheck',fake.factory);
+      assert.deepEqual(await db.read(),{...before,meta:{...before.meta,stop:stop??'not-enabled'}});
+    }
+  }finally{db.close();}
 });

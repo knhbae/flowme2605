@@ -96,10 +96,11 @@ function diff<K,V>(store: IDBObjectStore, before: Map<K,V>, after: Map<K,V>, key
   for (const [k,v] of before) if (!after.has(k)) store.delete(key(k,v));
   for (const [k,v] of after) if (v !== before.get(k)) store.put(encode(v));
 }
-export async function openTuDb(owner: string, factory: IDBFactory): Promise<TuDatabase> {
+async function openDevice(owner:string,factory:IDBFactory,create:boolean) {
   const db = await new Promise<IDBDatabase>((resolve,reject) => {
     const req = factory.open('flowme-tu-'+owner,1);
     req.onupgradeneeded = () => {
+      if(!create){req.transaction?.abort();return;}
       const v = req.result;
       v.createObjectStore('rows',{keyPath:['kind','id']});
       v.createObjectStore('outbox',{keyPath:'key',autoIncrement:true});
@@ -110,6 +111,34 @@ export async function openTuDb(owner: string, factory: IDBFactory): Promise<TuDa
     req.onerror = () => reject(req.error);
   });
   db.onversionchange = () => db.close();
+  return db;
+}
+
+/**
+ * An already-running sender, including a pre-consent client, understands
+ * 'not-enabled' on a moved workspace: it must open again before any upload.
+ * A successful open clears that pause. Never replace a different stop, create
+ * a workspace or load any personal rows just to request this recheck.
+ */
+export async function requestWorkspaceRecheck(owner:string,factory:IDBFactory) {
+  const db=await openDevice(owner,factory,false);
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction('meta','readwrite');
+      tx.oncomplete=()=>resolve();
+      tx.onabort=()=>reject(tx.error??Error('workspace recheck aborted'));
+      const meta=tx.objectStore('meta');
+      const state=meta.get('state'),stop=meta.get('stop');
+      stop.onsuccess=()=>{
+        if(state.result?.value==='moved' && stop.result?.value==null)
+          meta.put({key:'stop',value:'not-enabled'});
+      };
+    });
+  }finally{db.close();}
+}
+
+export async function openTuDb(owner: string, factory: IDBFactory): Promise<TuDatabase> {
+  const db=await openDevice(owner,factory,true);
   function transaction(work?: (s:Snapshot)=>void): Promise<Snapshot> {
     return new Promise((resolve,reject) => {
       const tx = db.transaction([...TABLES], work ? 'readwrite' : 'readonly');
