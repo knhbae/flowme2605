@@ -21,6 +21,7 @@ import { TuLineList, type LineGroup, type MixedListItem } from '../line/TuLineLi
 import { usePreview, useShowDone, v4Part, type RepeatDetailTarget } from './preview-context';
 import { RecordMeta } from './RecordMeta';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { clashRowText, findTaskTimeClashes } from '../../../../lib/flow/task-unit/compute/when-direct';
 import d4 from './TodayD4.module.css';
 import { EVENT_ROW_READ } from '../../../../lib/flow/task-unit/model/event-read';
 import { dayEventBand, todayBlockWithEvents } from '../../../../lib/flow/task-unit/compute/event-day';
@@ -256,8 +257,13 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
     const flatParent=flat && task?.parent_id ? store.getTask(task.parent_id) : undefined;
     const subParentLabel=flatParent && !flatParent.deleted_at ? subtaskTail(flatParent.title) : null;
     const doneNote=task?.status==='done' ? resolvedDoneNoteLine(store,'task',id,task.done_on) : null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !otherDayLabel && !subParentLabel && !doneNote) return null;
+    // r1-direct-time: live overlap label ('회의 준비와 같은 시간') calculated on render on both rows.
+    const clashNote=preview && task && task.status==='open' && task.do_unit==='day' && task.do_date && task.do_time && typeof store.getTasks==='function'
+      ? clashRowText(findTaskTimeClashes(store, id, task.do_date, task.do_time, task.own_values, today))
+      : '';
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !otherDayLabel && !subParentLabel && !doneNote && !clashNote) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
+      {clashNote && <span className={d4.clashNote} data-v4-time-clash="">{clashNote}</span>}
       {doneNote && <span className={d4.doneNote} data-v4-done-note={id}>{doneNote}</span>}
       {subParentLabel && (openTaskDetail && flatParent
         ? <button type="button" className={d4.periodTag} data-v4-sub-parent={flatParent.id} onClick={() => openTaskDetail(flatParent.id)}>{subParentLabel} ›</button>

@@ -17,6 +17,7 @@ import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import type { BlockTarget } from '../today/BlockWhenSheet';
 import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { clashToastText, findTaskTimeClashes } from '../../../../lib/flow/task-unit/compute/when-direct';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { isOpenOngoing, ONGOING_WRITE } from '../../../../lib/flow/task-unit/model/ongoing-read';
@@ -338,12 +339,43 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const stays=t.mode==='move' && !d.parentId?staysNote(ownSubsLeft(store.getTasks(),t.ids,to?{do_unit:to.do_unit,do_date:to.do_date??null}:undefined)):null;
     // 12/4 rule A (mockup s4): one 하위 할 일 put on a day keeps its task — "견적 받기를 12/5 금요일로 옮겼어요".
     const lone=t.ids.length===1 && !!store.getTask(t.ids[0])?.parent_id && !d.parentId && !(d.rowId && store.getTask(d.rowId)?.parent_id);
+    const prevSingle=t.ids.length===1 && t.mode==='move'?store.getTask(t.ids[0]):undefined;
+    const todayNow=localToday();
+    const isClearTime=!!prevSingle && d.when?.do_unit==='day' && d.when.do_date===prevSingle.do_date && d.when.do_time===null && !!prevSingle.do_time;
+    const isSetTime=!!prevSingle && d.when?.do_unit==='day' && !!d.when.do_date && !!d.when.do_time
+      && ((prevSingle.do_unit==='day' && prevSingle.do_date===d.when.do_date) || (!!prevSingle.parent_id && prevSingle.do_unit==='none'));
+    const setClashes=isSetTime && prevSingle && d.when?.do_date && d.when.do_time
+      ? findTaskTimeClashes(store,prevSingle.id,d.when.do_date,d.when.do_time,prevSingle.own_values,todayNow)
+      : [];
+    const accountTimedOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
+    const clearHadAlarm=isClearTime && !!prevSingle && accountTimedOn && !prevSingle.notify_off;
+    const clearPrevClock=isClearTime && prevSingle?.do_time?prevSingle.do_time.slice(0,5):'';
+    const clearParent=isClearTime && prevSingle?.parent_id?store.getTask(prevSingle.parent_id):undefined;
+    const clearParentName=clearParent && !clearParent.deleted_at?(clearParent.title.trim()||'제목 없음'):null;
     void run(()=>{
       const ops=transferTasks(store,t.ids,d,t.mode);
       snap?.add?.(ops);
       return ops;
     },prefix+action,
       (target,ops)=>{
+        if(isClearTime && prevSingle){
+          const title=prevSingle.title.trim()||'제목 없음';
+          const stay=clearParentName?clearParentName+' 아래에 그대로 있어요.':prevSingle.do_date===todayNow?'오늘 목록에 그대로 있어요.':'날짜는 그대로예요.';
+          return {
+            text:title+' 시간을 뺐어요.',
+            sub:(clearHadAlarm && clearPrevClock?clearPrevClock+' 알림도 껐어요. ':'')+stay,
+            undo:target,
+            ...(clearHadAlarm && clearPrevClock?{undoText:'되돌렸어요 · '+clearPrevClock+' 알림도 다시 켰어요'}:{}),
+          };
+        }
+        if(isSetTime && prevSingle && d.when?.do_time){
+          const clock=d.when.do_time.slice(0,5);
+          return {
+            text:clock+'에 하기로 했어요.',
+            sub:setClashes.length?clashToastText(setClashes):(prevSingle.title.trim()||'제목 없음'),
+            undo:target,
+          };
+        }
         const dropped=ops.filter(op=>op.kind==='block.delete').length;
         const droppedNote=dropped>0?`나눠 둔 시간 ${dropped}개는 뺐어요`:null;
         const onDay=lone?day ?? (to?.do_unit==='day' && t.mode==='move'?to.do_date??null:null):null;
@@ -650,7 +682,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && menus && (preview?<menus.LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && menus && (preview?<menus.LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} choose={chooseV4} when={quickWhen}
+          pickDay={d=>{setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when:{do_unit:'day',do_date:d}},true);if(preview && fromEditing.current)followLine(task.id,'day',d);}}
+          maxDay={flows?flows.limit(task):null} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
           store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}

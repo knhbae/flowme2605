@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { checkless, isBaseDay, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
-import { I3_WEEK_PICK } from '../v14-flag';
+import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { placePopover, type PopoverPlace } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 
@@ -16,6 +15,7 @@ import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/tas
 import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { TwoWeekCalendar } from '../line/TwoWeekCalendar';
 import { useFreeSlots } from './free-slots';
 export type MenuAction='move'|'copy'|'child'|'memo'|'progress'|'skip'|'folder'|'delete'|'detach'|'notify';
 export function LineMenu({task,choose,close,imported=false}:{
@@ -184,7 +184,7 @@ export function quickChips(pressed:Partial<Record<QuickWhen,boolean>>,pick:(q:Qu
 }
 
 /** What commits a subtask's own day and time (TaskActions: one command, a notice with 되돌리기). */
-export type OwnTimeCommit=(make:()=>TuOp[],notice:{text:string;sub:string})=>void;
+export type OwnTimeCommit=(make:()=>TuOp[],notice:{text:string;sub:string;undoText?:string})=>void;
 /** '위를 따르기' (12/8 use check d5, "시간해제가 안되었음"): the subtask's own day and time go; it follows its task again. */
 export function subFollowOps(store:Pick<TuStore,'getTask'>,id:string,today:string):TuOp[]{
   const cur=store.getTask(id);
@@ -203,8 +203,8 @@ export function clearSubTimeOps(store:Pick<TuStore,'getTask'>,id:string,today:st
  * 날짜 고르기 (TaskActions gives it that day as its own) and, with its own day or time, '위 할 일 날짜 따르기' (back under its
  * task). A time chip and 시간 빼기 go through '따로 정하기' (ownDateOp); the task above stays where it is.
  */
-function SubWhenGroup({store,task,today,commit,chips,times}:{store:TuStore;task:TuTask;today:string;commit:OwnTimeCommit;
-  chips:MenuDateSpec['chips'];
+function SubWhenGroup({store,task,today,commit,onPickDay,parentTitle,maxDay,times}:{store:TuStore;task:TuTask;today:string;commit:OwnTimeCommit;
+  onPickDay:(day:string)=>void;parentTitle:string|null;maxDay?:string|null;
   /** false: no time line (a done or skipped one, or under the timetable's own '빈 시간에 놓기' row). */
   times:boolean}){
   const at=subPlaceOf(task,id=>store.getTask(id)),day=at?.do_unit==='day' && at.do_date && at.do_date>=today?at.do_date:today;
@@ -215,21 +215,39 @@ function SubWhenGroup({store,task,today,commit,chips,times}:{store:TuStore;task:
   const chip=(min:number)=><button type="button" key={min} data-v4-sub-time={hm(min)} disabled={ro} onClick={()=>put(day,hm(min))}>빈 {hm(min)}</button>;
   // 시간 빼기: only a subtask with its own day and time (one that follows its task has no time of its own).
   const timed=!followsParent(task) && task.do_unit==='day' && !!task.do_date && !!task.do_time;
-  const quick=new Map(chips.map(c=>[c.key,c]));
+  const accountOn=(store.getSettings?.() as {notifications?:{timed?:unknown}}|undefined)?.notifications?.timed!==false;
+  const own=!followsParent(task);
+  const clearTime=()=>{
+    const prevClock=task.do_time?.slice(0,5)??'';
+    const hadAlarm=timed && accountOn && !task.notify_off && !!prevClock;
+    const stayText=parentTitle?parentTitle+' 아래에 그대로 있어요.':'날짜는 그대로예요.';
+    commit(()=>clearSubTimeOps(store,task.id,today),{
+      text:(task.title.trim()||'제목 없음')+' 시간을 뺐어요.',
+      sub:(hadAlarm?prevClock+' 알림도 껐어요. ':'')+stayText,
+      ...(hadAlarm?{undoText:'되돌렸어요 · '+prevClock+' 알림도 다시 켰어요'}:{}),
+    });
+  };
   return <div data-v4-menu-group="date" data-v4-sub-when="">
     <div className={v4.qlabel} id={qid}>언제<span className={m.qnote}>이 하위만 따로 정해져요</span></div>
     {times && (!!free?.slots.length || !!free?.more.length || timed) && <div className={v4.qd} role="group" aria-labelledby={qid} data-v4-sub-time-group="">
       {free?.slots.map(chip)}
       {!!free?.more.length && <button type="button" data-v4-sub-time="pick" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>시간 고르기</button>}
-      {timed && <button type="button" data-v4-sub-time="clear" disabled={ro}
-        onClick={()=>commit(()=>clearSubTimeOps(store,task.id,today),{text:'시간을 뺐어요',sub:'“'+task.title+'” · 날짜는 그대로예요'})}>시간만 지우기</button>}
+      {timed && <button type="button" data-v4-sub-time="clear" disabled={ro} onClick={clearTime}>시간 빼기</button>}
     </div>}
     {times && open && free && <div className={m.subMore} role="group" aria-label="시간 고르기" data-v4-sub-time-more="">{free.more.map(chip)}</div>}
-    <div className={v4.qd} role="group" aria-labelledby={qid} data-v4-sub-day-group="">
-      {[...quick.values()].map(c=><button type="button" key={c.key} data-v4-sub-day={c.key} aria-pressed={c.key==='pick'?undefined:!!c.pressed} disabled={c.disabled}
-        className={c.key==='pick'?m.pick:undefined} onClick={c.onClick}>{c.label}</button>)}
-      {!followsParent(task) && <button type="button" data-v4-sub-time="follow" disabled={ro}
-        onClick={()=>commit(()=>subFollowOps(store,task.id,today),{text:'위 할 일의 날짜를 따라요',sub:'“'+task.title+'”'})}>위 할 일 날짜 따르기</button>}
+    <div className={m.calWrap} data-v4-sub-day-group="">
+      <TwoWeekCalendar
+        today={today}
+        selectedDay={own && task.do_unit==='day'?task.do_date:null}
+        allowPast={task.status!=='done'}
+        maxDay={maxDay}
+        disabled={ro}
+        extraChips={!followsParent(task)?[{
+          key:'follow',label:'위 할 일 날짜 따르기',disabled:ro,
+          run:()=>commit(()=>subFollowOps(store,task.id,today),{text:'위 할 일의 날짜를 따라요',sub:'“'+task.title+'”'}),
+        }]:undefined}
+        onPickDay={onPickDay}
+      />
     </div>
   </div>;
 }
@@ -259,9 +277,11 @@ function MovedBand(){
 
 export type LineMenuChoice=MenuAction|'done'|'below'|'detail'|'under'|'folderPick';
 /** today-v4 preview menu for an ordinary task and a 하위 할 일 (묶음 5 skeleton). */
-export function LineMenuV4({task,choose,when,close,today,nextWeek,dayLabel,anchor=null,pastNote,folderName=null,parentTitle=null,store,ownTime,inFolder=false}:{
-  task:TuTask;choose:(action:LineMenuChoice)=>void;when:(quick:QuickWhen)=>void;close:()=>void;
-  today:string;nextWeek:string;dayLabel:string;
+export function LineMenuV4({task,choose,when,pickDay,maxDay=null,close,today,dayLabel,anchor=null,pastNote,folderName=null,parentTitle=null,store,ownTime,inFolder=false}:{
+  task:TuTask;choose:(action:LineMenuChoice)=>void;when:(quick:QuickWhen)=>void;
+  /** r4-calendar-same-place: moves the task directly to any date picked on the 2-week/month calendar. */
+  pickDay?:(day:string)=>void;maxDay?:string|null;close:()=>void;
+  today:string;nextWeek?:string;dayLabel:string;
   /** V12-3: opened from the past view: a note and a link to 밀린 일 instead of the date row. */
   pastNote?:()=>void;
   /** Wide screens (V10-9): the row the menu belongs to; the menu opens beside it, inside its column. */
@@ -292,15 +312,30 @@ export function LineMenuV4({task,choose,when,close,today,nextWeek,dayLabel,ancho
   // 12/4 rule A (mockup subtask-rule-a-v2): a 하위 할 일 gets the same day chips; through TaskActions (transferTasks) a chip
   // gives it that date as its own and it stays under its task. A following one shows no chip pressed.
   const own=root || !followsParent(task);
-  const chips=quickChips({today:own&&task.do_unit==='day'&&task.do_date===today,tomorrow:own&&task.do_unit==='day'&&task.do_date===tomorrowDay,
-    'next-week':own&&task.do_unit==='week'&&task.do_date===nextWeek},when).filter(c=>!I3_WEEK_PICK || !isBaseDay(task) || c.key!=='next-week');
-  // 메뉴 2차: a subtask's day and time are one '언제' group (SubWhenGroup); its time line not under the timetable's own
-  // '빈 시간에 놓기' row, nor for a done or skipped one.
+  const handlePickDay=(d:string)=>{
+    if(own && task.do_unit==='day' && task.do_date===d){close();return;}
+    if(pickDay){pickDay(d);return;}
+    if(d===today)when('today');
+    else if(d===tomorrowDay)when('tomorrow');
+    else when('pick');
+  };
+  // 메뉴 2차 + r4-calendar-same-place: both normal and subtask ⋯ menus show the shared 2-week calendar in place.
   const subWhen=!root && store && ownTime && !pastNote;
   const date:MenuDateSpec|React.ReactNode=pastNote
     ?<p className={v4.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={pastNote}>밀린 일 열기 ›</button></p>
-    :subWhen?<SubWhenGroup store={store} task={task} today={today} commit={ownTime} chips={chips} times={!top && !done && !skipped}/>
-    :{label:root?'옮기기':'언제',chips};
+    :subWhen?<SubWhenGroup store={store} task={task} today={today} commit={ownTime} onPickDay={handlePickDay} parentTitle={parentTitle} maxDay={maxDay} times={!top && !done && !skipped}/>
+    :<div data-v4-menu-group="date">
+      <div className={v4.qlabel}>{root?'날짜':'언제'}</div>
+      <div className={m.calWrap}>
+        <TwoWeekCalendar
+          today={today}
+          selectedDay={own && task.do_unit==='day'?task.do_date:null}
+          allowPast={task.status!=='done'}
+          maxDay={maxDay}
+          onPickDay={handlePickDay}
+        />
+      </div>
+    </div>;
   // calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out.
   const below:MenuRowSpec|null=pastNote?null:{key:'below',label:'아래에 할 일 추가',sub:'같은 단계에 새 줄이 생겨요',glyph:menuIcons.below,onClick:go('below')};
   // 다음 묶음 A①·G⑥ (12/8): '하위 할 일 추가' is the first row under the tiles; on a folder row '아래에 할 일 추가' right under it.

@@ -33,6 +33,8 @@ export type Snack = {
   duration?: number;
   /** What 되돌리기 undoes: one command, or the last change (store.undo() with no target). None: no 되돌리기. */
   undo?: { firstOpId: string } | 'last';
+  /** Custom text shown after 되돌리기 succeeds (default '되돌렸어요'). */
+  undoText?: string;
   record?: { undo: boolean; parts: RecordSubmission[] };
   /** 기록 한곳 (12/8): 되돌리기 takes back all these commands together (store.undoGroup), or none. Give `track`. */
   undoGroup?: readonly { firstOpId: string }[];

@@ -7,7 +7,7 @@
 // Pure, and small: the line on the first load (line/TuLine) reads it.
 import { addDays, daysBetween, isTuDate, startOfWeek } from './dates';
 
-export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty' | 'event' | 'prompt';
+export type RowWhenTone = 'plain' | 'once' | 'due' | 'empty' | 'event' | 'prompt' | 'warn';
 export type RowWhenView = { label: string; tone: RowWhenTone; aria: string; due?: { label: string; aria: string } };
 /** event: the row is an 일정 (model/event-read), with the last day of a 여러 날 일정 (null for one day). */
 type Row = { do_unit: string; do_date: string | null; do_time: string | null; due_date?: string | null; status: string; event?: { end: string | null } | null };

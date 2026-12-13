@@ -3,8 +3,10 @@
 // signed-out first load carries none of it (Codex FIX 8, G-02); TuLine passes what it already knows.
 // The pill holds the time, or the date where the list does not say it (a 하위 할 일's own day or time pieces too); a near
 // 마감 red '~M/D' left of it; '달력 +' only on a row with no date. Its first tap opens the 언제 창 (TaskActions, by askWhen).
+import { useCallback, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { rowAlarmIcon, rowWhen, type RowWhenList, type RowWhenView } from '../../../../lib/flow/task-unit/compute/row-when';
+import { clashRowText, findTaskTimeClashes } from '../../../../lib/flow/task-unit/compute/when-direct';
 import { allTaskSlots, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -33,6 +35,14 @@ export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, op
   openDay: () => void;
 }) {
   const today = localToday(), when = { id, do_unit: at.do_unit, do_date: at.do_date, do_time: at.do_time ?? null };
+  // r1-direct-time: recalculate overlap on render so both rows reflect it and clear when either moves.
+  const canClash = !!row && row.status === 'open' && at.do_unit === 'day' && !!at.do_date && !!at.do_time && typeof store.getTasks === 'function';
+  const subClash = useCallback((fn: () => void) => (canClash && typeof store.subscribe === 'function' ? store.subscribe(fn) : () => {}), [canClash, store]);
+  const readClash = useCallback(
+    () => (canClash ? clashRowText(findTaskTimeClashes(store, id, at.do_date!, at.do_time, row?.own_values, today)) : ''),
+    [canClash, store, id, at.do_date, at.do_time, row?.own_values, today],
+  );
+  const clashNote = useSyncExternalStore(subClash, readClash, readClash);
   // A 하위 할 일 whose one time piece ahead is on this list's day reads the time only ('14:00', not '수 14:00').
   const ahead = subSlots && list?.date ? allTaskSlots(when, store.getTimeBlocks?.() ?? []).filter(s => s.day >= today) : [];
   const own = ahead.length === 1 && ahead[0].day === list?.date ? minutesClock(ahead[0].start) : subSlots;
@@ -43,9 +53,12 @@ export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, op
   const offer = row?.status === 'open' && !store.readOnly && !past && !at.parent_id && !shown && !at.do_time
     && list?.unit === 'day' && list.date === today && at.do_unit === 'day' && at.do_date === today
     && !checkless(row) && !isOpenOngoing(row);
-  const view: RowWhenView | null = offer
+  const baseView: RowWhenView | null = offer
     ? { label: '언제', tone: 'prompt', aria: row.title + ' 언제 정하기', due: usual?.tone === 'due' ? usual : undefined }
     : usual;
+  const view: RowWhenView | null = baseView && clashNote && baseView.tone === 'plain'
+    ? { ...baseView, tone: 'warn', aria: baseView.aria + ', ' + clashNote }
+    : baseView;
   const timedOn = (store.getSettings?.() as { notifications?: { timed?: unknown } } | undefined)?.notifications?.timed !== false;
   const alarm = row ? rowAlarmIcon({ open: row.status === 'open', timed: at.do_unit === 'day' && !!at.do_time, muted: row.notify_off, accountOn: timedOn }) : null;
   return <RowWhen view={view} icons={alarm ? [alarm] : []} disabled={store.readOnly}

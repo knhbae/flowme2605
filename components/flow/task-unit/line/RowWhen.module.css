@@ -10,6 +10,7 @@
 span.pill, span.due { cursor: default; }
 button.pill::before, button.due::before { content: ""; position: absolute; inset: -6px 0; }
 .pill[data-tone="once"] { background: #fdf0cc; color: #7a4a08; }
+.pill[data-tone="warn"] { background: var(--v4-latebg, #fdf0cc); color: var(--v4-late, #7a4a08); }
 .pill[data-tone="due"], .due { background: #fbe6e1; color: #b13a22; }
 .due { background: none; padding: 0 2px; }
 /* 일정 줄 2a: light purple face, no border (시안 v3.3 '일정 표시' X). */

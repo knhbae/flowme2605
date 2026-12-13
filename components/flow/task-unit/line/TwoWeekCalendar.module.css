@@ -1,0 +1,51 @@
+/* Shared 2-week calendar strip + in-place month calendar (r4-calendar-same-place). */
+.wrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.quick { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  flex: 1 0 auto; min-height: 44px; padding: 6px 14px;
+  border: 1px solid var(--v4-line, #dfdfe3); border-radius: 22px;
+  background: var(--v4-bg, #ffffff); color: var(--v4-ink, #141417);
+  font: inherit; font-size: 15.5px; font-weight: 500; font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.chip[aria-pressed="true"] {
+  border-color: var(--v4-acc, #17171c); background: var(--v4-acc, #17171c); color: var(--v4-onacc, #ffffff);
+  font-weight: 600;
+}
+.chip:disabled { opacity: 0.38; cursor: default; }
+.stripBox, .monthBox { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.range { margin: 0; font-size: 15px; color: var(--v4-ink2, #5b5c66); font-variant-numeric: tabular-nums; }
+.monHead { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.monHead b { font-size: 16.5px; font-weight: 700; color: var(--v4-ink, #141417); }
+.monNav {
+  min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none;
+  color: var(--v4-ink2, #5b5c66); font: inherit; font-size: 20px; cursor: pointer;
+}
+.grid {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px; text-align: center;
+}
+.wd { font-size: 14px; line-height: 28px; color: var(--v4-ink3, #666770); }
+.day {
+  position: relative; min-width: 0; min-height: 44px; padding: 0;
+  border: 0; border-radius: 12px;
+  background: var(--v4-field, #f3f3f5); color: var(--v4-ink, #141417);
+  font: inherit; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.day[aria-pressed="true"] {
+  background: var(--v4-acc, #17171c); color: var(--v4-onacc, #ffffff); font-weight: 600;
+}
+.day:disabled { opacity: 0.34; cursor: default; background: transparent; }
+.today::after {
+  content: ""; position: absolute; bottom: 5px; left: 50%;
+  width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: currentColor;
+}
+.foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.link {
+  min-height: 44px; padding: 0 4px; border: 0; background: none;
+  color: var(--v4-ink2, #5b5c66); font: inherit; font-size: 15px;
+  text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+}
+.link[aria-pressed="true"] { color: var(--v4-ink, #141417); font-weight: 700; }
+.link:disabled { opacity: 0.38; cursor: default; }

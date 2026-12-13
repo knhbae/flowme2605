@@ -175,6 +175,25 @@ export function TodayInlineBlock({
   useEffect(() => { onHasDoneRows?.(hasDoneRows); }, [hasDoneRows, onHasDoneRows]);
   const hasAnyFolder = planned.namedFolders.length > 0 || doneItems.some(d => d.folderTitle !== null);
 
+  // Fold-in (b): when the last open section holds only 1 visible row, mark the previous open section
+  // so phone CSS keeps both of the last two rows' ⋯ clear of the + button even across folder boundaries.
+  const openSectionCounts: { key: string; rows: number }[] = [];
+  for (const g of planned.namedFolders) {
+    const writingHere = !!v4 && v4.writeFolder === g.folder.id;
+    const closed = !!v4 && foldedFolders.has(g.folder.id) && !writingHere;
+    if (closed) continue;
+    const rows = g.lines.length + g.repeats.length;
+    if (rows > 0) openSectionCounts.push({ key: g.folder.id, rows });
+  }
+  const unfiledClosedTop = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
+  if (!unfiledClosedTop && planned.unfiled.items.length > 0) {
+    const unfiledRows = planned.unfiled.items.reduce((n, it) => n + (it.kind === 'task' ? it.lines.length : 1), 0);
+    if (unfiledRows > 0) openSectionCounts.push({ key: UNFILED_FOLD_KEY, rows: unfiledRows });
+  }
+  const tailPrevKey = openSectionCounts.length >= 2 && openSectionCounts.at(-1)!.rows === 1
+    ? openSectionCounts.at(-2)!.key
+    : null;
+
   // 오늘 폴더 머리 v2 (12/8, mockup today-folder-head-v2, replaces 12/5's fold-only head): the name goes to that folder's page
   // (폴더 탭, as 다른 날 화면's '폴더 열기'); the ⌄ / › at the right end folds (44px to press). '폴더 없음' works the same and
   // opens the '폴더 없음' page, its words one tone lighter. `key` is the folder id (UNFILED_FOLD_KEY for 폴더 없음).
@@ -336,6 +355,7 @@ export function TodayInlineBlock({
             });
         return (
         <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-group=""
+          data-v4-tail-prev={tailPrevKey === folder.id ? '' : undefined}
           data-v4-folder-folded={closed ? '' : undefined} data-v14-today-folded={v14Folded ? '' : undefined}>
           <div className={styles.groupHead} data-tu-folder-target={folder.id} data-v4-fold-tools={!closed && !writingHere && !v14Folded ? '' : undefined}>
             <h3 className={v4 ? v4css.gh : undefined}>

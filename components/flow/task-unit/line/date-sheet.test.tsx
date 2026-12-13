@@ -31,7 +31,7 @@ const { default: BaseDateChange } = req('./BaseDateChange') as typeof import('./
 const DAY = '2026-11-25';
 const NEXT_DAY = '2026-11-26';
 
-test('하위 할 일의 직접 정한 시각만 ⋯ → 시간만 지우기로 안내한다', () => {
+test('하위 할 일은 언제 창에서 바로 시간 빼기를 제공하고, 추가 시간표 칸만 시간표 안내를 남긴다', () => {
   const sheet = (time: string | null, status = 'open') => {
     const row = { id:'sub', parent_id:'parent', title:'자료', status, do_unit:'day', do_date:'2099-11-25', do_time:time };
     const store = { getTasks:()=>[row], subscribe:()=>()=>{}, getTimeBlocks:()=>[
@@ -39,9 +39,11 @@ test('하위 할 일의 직접 정한 시각만 ⋯ → 시간만 지우기로 �
     ] } as unknown as TuStore;
     return renderToStaticMarkup(<TaskWhenSheet store={store} id="sub" close={()=>{}} move={()=>{}} detail={()=>{}} pick={()=>{}}/>);
   };
-  assert.match(sheet('15:00'), /15:00 · 16:00 · 시간을 빼려면 ⋯ → 시간만 지우기/);
+  assert.match(sheet('15:00'), /data-when-chip="no-time">시간 빼기<\/button>/);
+  assert.match(sheet('15:00'), /시간을 빼면 알림도 꺼져요\./);
+  assert.match(sheet('15:00'), /16:00 · 시간표에서 바꿔요/);
   assert.match(sheet(null), /16:00 · 시간표에서 바꿔요/);
-  assert.doesNotMatch(sheet('15:00','done'), /시간만 지우기/);
+  assert.doesNotMatch(sheet('15:00','done'), /시간만 지우기|시간 빼기/);
 });
 
 test('기준 날 달력에는 하루와 날짜 빼기만 있고 기간 칩은 없다', () => {
