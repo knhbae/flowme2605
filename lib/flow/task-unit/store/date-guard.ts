@@ -2,7 +2,7 @@ import type { TuOp, TuOpResult } from '../model/ops';
 import type { DateReceipt } from '../model/store-port';
 import { hasDateLink, isMilestone, readBase, readDueBase } from '../model/task-base';
 import type { TuTask, TuFolder } from '../model/types';
-import { sameSlot, type TuTimeBlock } from '../model/time-blocks';
+import { sameSlot, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../model/time-blocks';
 import { rowKey, type Queued, type Snapshot, type StoredRow } from './idb';
 
 /** Local metadata only. Nothing is added to the wire operation or to own_values. */
@@ -13,7 +13,7 @@ export type DateCheck = { seen: Seen[]; edges: string[]; together: boolean; inve
  * including their own links (in fields), not followers outside the applied set. */
 export function inverseCheck(check: DateCheck, ops: readonly TuOp[]): DateCheck {
   const ids = new Set(ops.filter(op => op.kind.startsWith('task.')).map(op => op.id));
-  return {seen: check.seen.filter(row => ids.has(row.id)), edges: [], together: check.together, inverse: true};
+  return {seen: check.seen.filter(row => ids.has(row.id)), edges: [], together: true, inverse: true};
 }
 const seen = (t: TuTask): Seen => ({
   id: t.id, seq: t.seq,
@@ -74,22 +74,73 @@ export function staleDates(s: Snapshot, check: DateCheck, server: boolean): stri
   });
 }
 
-/** A block that moved or was resized while waiting for its task stays put. */
+/** Check all the restores before sending even the first half of an undo. Repeat the
+ * check just before the block command in case a slot changed during the round trip. */
 export function staleCommand(s: Snapshot, q: Queued) {
   const stale = staleDates(s, q.dateGuard!, true);
-  for (const op of q.ops) {
+  const side = q.dateGuard?.inverse && !q.dateLead
+    ? [...s.outbox.values()].find(other => other.dateLead?.cmdId === q.cmdId) : undefined;
+  const ops = side ? [...q.ops, ...side.ops] : q.ops;
+  const counts = new Map<string, number>();
+  if (ops.some(op => op.kind === 'block.put')) {
+    for (const row of s.rows.values()) {
+      if (row.kind !== 'timeBlock') continue;
+      const b = read(row, true) as TuTimeBlock | null;
+      if (!b || b.deleted_at || b.target_type !== 'task') continue;
+      const key = b.target_id + '|' + b.day;
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  for (const op of ops) {
     if (op.kind !== 'block.delete' && op.kind !== 'block.put') continue;
     const b = read(s.rows.get(rowKey('timeBlock', op.id)), true) as TuTimeBlock | undefined;
     if (!b || !op.base || !sameSlot(b, op.base) || !!b.deleted_at !== (op.kind === 'block.put')) stale.push(op.id);
+    if (op.kind === 'block.put') {
+      const key = op.targetId + '|' + op.day;
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      if (count > TIME_BLOCK_LIMITS.perDay) stale.push(op.id);
+    }
   }
   return stale;
+}
+
+/** A late conflict can land beside an applied move. Keep the slots of the applied
+ * rows, never touch a losing row's slots, and publish one result for the gesture. */
+export function settleDateOps(s: Snapshot, q: Queued, answers: readonly TuOpResult[]) {
+  const lost = q.ops.filter((op, i) => {
+    const result = answers[i]?.result;
+    // An unchanged companion can still be required by the inverse.
+    if (result === 'noop' && (op.kind === 'series.put' || op.kind === 'block.delete')) return false;
+    return result !== 'applied';
+  });
+  const side = [...s.outbox.values()].find(other => other.dateLead?.cmdId === q.cmdId);
+  if (side) {
+    const applied = new Set(q.ops.flatMap((op, i) => {
+      const result = answers[i]?.result;
+      const ready = result === 'applied' || (q.dateGuard?.inverse && result === 'noop');
+      return op.kind === 'task.move' && ready ? [op.id] : [];
+    }));
+    const ops = side.ops.filter(op => {
+      const owner = op.kind === 'block.put' ? op.targetId :
+        (s.rows.get(rowKey('timeBlock', op.id))?.value as TuTimeBlock | undefined)?.target_id;
+      if (owner && applied.has(owner)) return true;
+      lost.push(op);
+      return false;
+    });
+    if (ops.length) s.outbox.set(side.key, {...side, ops});
+    else s.outbox.delete(side.key);
+  }
+  recordDateResult(s, q, answers);
+  return lost;
 }
 
 /** Keep a small command-specific receipt, including for a sender in a different tab. */
 export function recordDateResult(s: Snapshot, q: Queued, answers: readonly TuOpResult[]) {
   const prior = q.dateLead?.receipt;
   const receipt: DateReceipt = {changed: [...prior?.changed ?? []],
-    conflicts: [...prior?.conflicts ?? [], ...q.skippedDates ?? []], rejected: [...prior?.rejected ?? []]};
+    conflicts: [...prior?.conflicts ?? [], ...q.skippedDates ?? []], rejected: [...prior?.rejected ?? []],
+    ...(prior?.revived ? {revived: [...prior.revived]} : {})};
   const keptDates = new Set(s.meta.keptDates);
   for (const [i, op] of q.ops.entries()) {
     const answer = answers[i];
@@ -100,7 +151,7 @@ export function recordDateResult(s: Snapshot, q: Queued, answers: readonly TuOpR
       s.meta.syncNotice = {id: op.opId, kind: 'revived', taskId: op.id};
     } else if (answer.result !== 'noop') {
       receipt.conflicts.push(op.id);
-      if (answer.result === 'conflict' && op.kind === 'task.move') keptDates.add(op.id);
+      if (answer.result === 'conflict' && op.kind === 'task.move' && answer.conflictId) keptDates.add(answer.conflictId);
     }
   }
   if (keptDates.size) s.meta.keptDates = [...keptDates];

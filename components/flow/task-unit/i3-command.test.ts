@@ -256,6 +256,62 @@ for(const late of [false,true])test('I3 resized block survives '+(late?'after':'
   assert.equal(a.getTimeBlocks?.()[0]?.minutes,90);
 });
 
+for (const late of [false, true]) test('I3 Monday undo: full timetable ' + (late ? 'at restore' : 'before send') + ' fails the entire gesture', async t => {
+  const {a,b,task,week,slot,save,sent,hook,noticesOf} = await mondayBlock(t);
+  await save(); await a.flush(); await b.flush();
+  const fill = async () => {
+    await b.commitOps([480,540,600,660].map(start=>({...slot,id:newTimeBlockId(),opId:newOpId(),start})));
+    await b.flush();
+  };
+  if (late) hook.apply = async r => {
+    if (r.batch.commands[0].ops[0].kind === 'block.put') {delete hook.apply;await fill();}
+  };
+  else await fill();
+  noticesOf().undo!(); await nextTick(); await a.flush(); await b.flush();
+  assert.equal(noticesOf().error,true);
+  assert.match(noticesOf().text,/^되돌리지 못했어요.*항공권.*숙소/);
+  assert.equal(noticesOf().undo,undefined);
+  assert.equal(sent.length,late?4:2);
+  assert(b.getTimeBlocks?.().find(x=>x.id===slot.id)?.deleted_at);
+  if (!late) assert.deepEqual([task,week].map(id=>b.getTask(id)?.do_date),[monday,monday]);
+});
+
+for (const late of [false, true]) test('I3 Monday undo: peer changes another row ' + (late ? 'after' : 'before') + ' final read', async t => {
+  const {a,b,task,week,slot,save,sent,hook,noticesOf} = await mondayBlock(t);
+  await save(); await a.flush(); await b.flush();
+  const change = async () => {await b.moveTask(week,foreign,'B',monday);await b.flush();};
+  if (late) hook.apply = async () => {delete hook.apply;await change();};
+  else await change();
+  noticesOf().undo!(); await nextTick(); await a.flush(); await b.flush();
+  assert.equal(noticesOf().error,true);
+  assert.match(noticesOf().text,/숙소/);
+  assert.equal(b.getTask(week)?.do_date,foreign.do_date);
+  // A stale read cancels all of it. A conflict after the read must not strand
+  // the block of a day the server actually moved back.
+  assert.equal(b.getTask(task)?.do_date,late?today:monday);
+  assert.equal(!!b.getTimeBlocks?.().find(x=>x.id===slot.id)?.deleted_at,!late);
+  assert.equal(sent.length,late?4:2);
+  if (late) assert.equal(sent[3][0].kind,'block.put');
+});
+
+test('I3 Monday undo retains the paired restore after a noop block receipt', async t => {
+  const {a,slot,save,hook,db,sent,noticesOf} = await mondayBlock(t);
+  hook.apply=async r=>{
+    if(r.batch.commands[0].ops[0].kind !== 'block.delete')return;
+    delete hook.apply;
+    const reply=db.handle(owner,r);
+    assert(reply.ok);
+    (reply.value as {results:{result:string}[]}).results[0].result='noop';
+    return reply;
+  };
+  await save();await a.flush();
+  assert(a.peekUndo?.()?.ids.includes(slot.id));
+  noticesOf().undo!();await nextTick();await a.flush();
+  assert.equal(sent.at(-1)?.[0].kind,'block.put');
+  assert.equal(a.getTimeBlocks?.().find(x=>x.id===slot.id)?.deleted_at,null);
+  assert.equal(noticesOf().text,'되돌렸어요.');
+});
+
 test('I3 order-only edit after final undo read keeps the peer key and order mark',async t=>{
   const {a,b,ids,req,hook,noticesOf}=await devices(t);
   await submitI3(a,req());await a.flush();await b.flush();

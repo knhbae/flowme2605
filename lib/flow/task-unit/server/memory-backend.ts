@@ -6,6 +6,7 @@ import {FlowError,askProjected,blankRows,fixedHeadRefusal,type FlowHead,type Imp
 import type {FlowOutcome} from '../flow/api';
 import { noteKey, occurrenceKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
+import { I3_COMMAND_PREFIX } from '../model/ids';
 import { decide, type TuDecision, type TuMoveEffect } from '../model/conflict';
 import type { ProgressEffect } from '../model/progress';
 import type { ResolutionEffect } from '../model/resolution';
@@ -257,6 +258,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     [...a.conflicts.values()].find(c => c.entity_id === op.id && c.grp === group && c.resolved_at === null) : undefined;
   const decided = decide(a.tasks.get(op.kind === 'conflict.resolve' && conflict ? conflict.entity_id : op.id),
     run, batch.deviceId, now, conflict, {
+      i3: cmdId.startsWith(I3_COMMAND_PREFIX),
       seq: ++a.seq, taskCount: a.tasks.size, folderCount: a.folders.size,
       getS3:<K extends S3Kind>(kind:K,key:string)=>a.s3.get(s3Key(kind,key)) as Stage3Tables[K]|undefined,
       getOccurrences:function*(id){for(const row of a.s3.values())if('repeat_id' in row && row.repeat_id===id)yield row;},

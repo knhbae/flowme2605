@@ -36,7 +36,7 @@ export function putValue(s:Snapshot,kind:Kind,id:string,row:RowValue,local:boole
   const server = old?.local ? old.local.server : old?.value ?? null;
   s.rows.set(key,{kind,id,value:row,local:local ? {server} : null});
 }
-export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuDecision {
+export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse,i3=false): TuDecision {
   // Disk queues can predate note.put. A bundled snapshot must never enter the value overlay on reopen.
   if (!gateRecordOpForSend(op,true)) return {result:'noop'};
   op=redirectedTaskFolder(op,s.meta.folderRedirects);
@@ -60,7 +60,7 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuD
       .filter(r=>r.task_id===id&&!r.deleted_at&&r.day>day&&r.amount!=null).sort((x,y)=>x.day.localeCompare(y.day)),
     tasks:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]),
     folders:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='folder'?[r.value as TuFolder]:[]),
-    optimistic:true,getConflict:id=>value<TuConflict>(s,'conflict',id),
+    optimistic:true,i3,getConflict:id=>value<TuConflict>(s,'conflict',id),
     getOpenConflict:(id,grp)=>Array.from(s.rows.values()).flatMap(r=>r.kind==='conflict'?[r.value as TuConflict]:[]).find(c=>c.entity_id===id && c.grp===grp && !c.resolved_at),
     getResolution:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.resolutions??[]).findLast(r=>r.opId===id),
     getProgress:opId=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.progress??[]).findLast(p=>p.opId===opId),
@@ -110,14 +110,14 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   for (const f of rows.folders) putValue(s,'folder',f.id,f,false);
   for (const r of rows.dayRecords) putValue(s,'record',r.task_id+'|'+r.day,r,false);
   if (s.meta.keptDates?.length) {
-    const open = new Set(conflicts.filter(c => c.grp === 'when' && !c.resolved_at).map(c => c.entity_id));
+    const open = new Set(conflicts.filter(c => c.grp === 'when' && !c.resolved_at).map(c => c.id));
     s.meta.keptDates = s.meta.keptDates.filter(id => open.has(id));
   }
   for (const c of conflicts) {
     putValue(s,'conflict',c.id,c,false);
     const other = c.other.find(o=>o.d===s.meta.deviceId);
     const task = value<TuTask>(s,'task',c.entity_id);
-    if (task && other && !(c.grp === 'when' && s.meta.keptDates?.includes(c.entity_id))) putValue(s,'task',task.id,{...task,...other.v},true);
+    if (task && other && !(c.grp === 'when' && s.meta.keptDates?.includes(c.id))) putValue(s,'task',task.id,{...task,...other.v},true);
   }
   // r4 rule 2 (Codex r3 P1-09): a held command on a series (Held.series, read when it was refused) is not shown here (its
   // rounds would show next to the ones the server kept); it waits in 저장 못 한 변경, whole.
@@ -141,7 +141,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
       const t = value<TuTask>(s, 'task', op.id);
       if (!t || t.deleted_at || t.parent_id && value<TuTask>(s, 'task', t.parent_id)?.deleted_at) continue;
     }
-    localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
+    localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined,'dateGuard' in cmd && !!cmd.dateGuard);
   }
 }
 export function reapplyPending(s:Snapshot,now:number) {

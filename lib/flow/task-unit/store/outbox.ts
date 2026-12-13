@@ -1,7 +1,7 @@
 import { inverseCheck, type DateCheck } from './date-guard';
 import { redirectedOps } from './folder-recovery';
 import { organizeHeldNotes } from './held-notes';
-import { newBatchId, newCmdId, newOpId } from '../model/ids';
+import { I3_COMMAND_PREFIX, newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
 import type { TuJson, TuJsonObject, TuTask } from '../model/types';
@@ -203,12 +203,14 @@ export function keepOthers(s: Snapshot, ops: readonly TuOp[]) {
 export function enqueueDate(s: Snapshot, ops: readonly TuOp[], now: number, guard: DateCheck, undo?: Inverse) {
   const split = splitBlockSide(ops);
   const lead = enqueue(s, split?.[0] ?? ops, now, false);
+  lead.cmdId = lead.cmdId.replace(/^cmd-/, I3_COMMAND_PREFIX);
   const back = undo && takesBackOf(undo, ops);
   s.outbox.set(lead.key, {...lead, dateGuard: guard,
     ...(undo ? {takesBack: back, undoContext: {...undo, ops: []}} : {})});
   if (split) {
     const side = enqueue(s, split[1], now, false, lead.cmdId);
-    s.outbox.set(side.key, {...side, dateGuard: {seen: [], edges: [], together: false},
+    s.outbox.set(side.key, {...side, cmdId: side.cmdId.replace(/^cmd-/, I3_COMMAND_PREFIX),
+      dateGuard: {seen: [], edges: [], together: true, inverse: !!undo},
       dateLead: {cmdId: lead.cmdId}, ...(undo ? {takesBack: back} : {})});
   }
   return lead.cmdId;

@@ -155,7 +155,7 @@ export interface TuStore {
   /** Split, merge, paste and folder creation share one local transaction, split into wire commands of at most 500 ops. */
   /** replacesHeld (next22 FIX 1d): a refused command this one carries whole; it leaves 저장 못 한 변경 in the same write as
    *  this one enters the queue, so the device never holds both (or neither). */
-  commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput, options?: { replacesHeld?: string; dateGuard?: DateGuard }): Promise<void>;
+  commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput, options?: { replacesHeld?: string; i3?: DateGuard }): Promise<void>;
   /** Independent wire commands, each with its own inverse, committed in one local transaction. */
   keepLegacyNote(op: TuOp): Promise<void>;
   commitRecordCommands(commands: readonly TuOp[][]): Promise<string[]>;

@@ -17,7 +17,8 @@ import { eventMarker } from './event-read';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
-  orderChanged?: true;
+  /** Only I3 moves record ownership of the order field. */
+  orderChanged?: boolean;
   postponed: boolean;
   record_prev: TuDayRecord | null;
   undone_by?: string;
@@ -38,6 +39,7 @@ export type TuDecisionContext = Stage3Context & {
   getConflict?:(id:string)=>TuConflict|undefined;
   getOpenConflict?:(id:string,group:TuAskGroup)=>TuConflict|undefined;
   optimistic?:boolean;
+  i3?:boolean;
   getRecord?: (id: string, day: string) => TuDayRecord | undefined;
   /** 기록 종류 v3: the latest record of this task on or before the day that holds a number (a one-off task carries it). */
   getLastRecord?: (id: string, day: string) => TuDayRecord | undefined;
@@ -232,7 +234,7 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   }
   // A date operation made against an earlier version must not restore a tombstone.
   // This also covers the linked-date fields of the same command and its inverse.
-  if ((op.kind === 'task.move' || op.kind === 'task.set' && (op.group === 'due' || op.group === 'extra')) &&
+  if (ctx.i3 && (op.kind === 'task.move' || op.kind === 'task.set' && (op.group === 'due' || op.group === 'extra')) &&
       ((row.deleted_at && row.seq > op.base) || ancestors.some(t => (ctx.getTask?.(t.id)?.seq ?? 0) > op.base))) {
     return {result: 'kept-other'};
   }
@@ -280,12 +282,17 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     if (foreign || (conflict && groupMark?.d !== deviceId)) {
       return recordConflict('when', {do_unit: prev.do_unit, do_date: prev.do_date, do_time: prev.do_time});
     }
-    // A pure date edit owns no order change. Leave both the current key and its writer intact.
-    const {sort_key, ...placement} = prev;
-    const writeOrder = !!effect.orderChanged && !changedByOther(current.groups.order, op.base, deviceId)
-      && sort_key !== current.sort_key;
-    const decision = write('when', {...placement, ...(writeOrder ? {sort_key} : {}),
-      postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
+    const sameBucket = current.do_unit === prev.do_unit && current.do_date === prev.do_date;
+    const keepOrder = sameBucket && changedByOther(current.groups.order, op.base, deviceId);
+    let nextPrev = keepOrder ? {...prev, sort_key: current.sort_key} : prev;
+    let writeOrder = !sameBucket || (!keepOrder && nextPrev.sort_key !== current.sort_key);
+    if (ctx.i3) {
+      // Only the I3 inverse can opt out of restoring the original order across buckets.
+      writeOrder = !!effect.orderChanged && !changedByOther(current.groups.order, op.base, deviceId)
+        && prev.sort_key !== current.sort_key;
+      if (!writeOrder) nextPrev = {...prev, sort_key: current.sort_key};
+    }
+    const decision = write('when', {...nextPrev, postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
     decision.undoneOpId = op.undoOf;
     // A move made before 모델 v2 had ended 하는 중; its undo makes it 하는 중 again (unless it already is). A v2 move keeps
     // the marker, so its undo leaves it as it is (SQL: the same rule in tu_operation_internal_v1, 20261201120000).
@@ -322,7 +329,7 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     return write(group, op.value, group === 'parent');
   }
   const effect = previousPlacement(current);
-  if (moveSortKey !== current.sort_key) effect.orderChanged = true;
+  if (ctx.i3) effect.orderChanged = moveSortKey !== current.sort_key;
   const record = moveRecord(current, op, mark, stamp, ctx, effect);
   const writeOrder = !sameMoveBucket || (!keepMoveOrder && moveSortKey !== current.sort_key);
   const moved = write('when', {...op.to, sort_key: moveSortKey!, first_date: current.first_date ?? op.to.do_date,

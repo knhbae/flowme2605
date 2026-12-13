@@ -440,7 +440,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const before = guardIds && dateCheck(s, guardIds, chunk);
           const top=s.meta.undo.at(-1);
           const tracked=logUndo
-            ? applyTrackedCheck(s,chunk,()=>applyLocal(s,chunk,now(),logUndo,edit))
+            ? applyTrackedCheck(s,chunk,()=>applyLocal(s,chunk,now(),logUndo,edit,!!guard))
             : (applyLocal(s,chunk,now(),logUndo,edit),null);
           const entry=s.meta.undo.at(-1);
           if(group && entry && entry!==top)entry.group=group;
@@ -842,7 +842,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       (snapshot.meta.batch?.batchId===lateBatchId && snapshot.meta.batch?.commands.some(c=>c.cmdId===id)) ||
         snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
     getDateReceipt:id=>snapshot.meta.dateReceipts?.[id],
-    commitOps:(ops,input,opts)=>commit(ops,input,true,undefined,undefined,opts?.replacesHeld,opts?.dateGuard), canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
+    commitOps:(ops,input,opts)=>commit(ops,input,true,undefined,undefined,opts?.replacesHeld,opts?.i3), canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))],...(last.firstOpId?{firstOpId:last.firstOpId}:{}),...(last.dateGuard?{guardedDate:true}:{})}:null;},
     peekLocalCheck:()=>writable()?lastCheck:null,
     async undo(target,onQueued){
@@ -855,7 +855,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         let index=s.meta.undo.length-1;
         if(target && 'firstOpId' in target){
           index=commandUndoIndex(s,target);
-          if (index < 0) {
+          if (index < 0 && s.meta.undo.some(e => e.dateGuard && e.firstOpId === target.firstOpId)) {
             // A superseded date gesture is no longer a valid undo, even through a later shortcut.
             s.meta.undo = s.meta.undo.filter(e => !e.dateGuard || e.firstOpId !== target.firstOpId);
           }
@@ -890,27 +890,23 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const entries=folderTarget && back.group?s.meta.undo.filter(e=>e.group===back.group).reverse():[back];
         if(entries.some(e=>e.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===e.firstOpId)))return;
         for(const entry of entries){
-          const ops=freshOps(entry.ops,now()).map(op => {
-            if (op.kind !== 'task.move' || !op.undoOf) return op;
-            const original = entry.moves?.find(m => m.id === op.undoOf);
-            if (!original || original.effect.orderChanged) return op;
-            // The v1 wire format requires a key, even for date-only inverses.
-            return {...op, sort_key: value<TuTask>(s, 'task', op.id)?.sort_key ?? op.sort_key};
-          });
-          applyLocal(s,ops,now(),false);
-          // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
-          // undo what the server kept for another device).
           if (entry.dateGuard) {
+            const ops = freshOps(entry.ops, now()).map(op => {
+              if (op.kind !== 'task.move' || !op.undoOf) return op;
+              const original = entry.moves?.find(m => m.id === op.undoOf);
+              if (!original || original.effect.orderChanged) return op;
+              // The v1 wire format requires a key, even for date-only inverses.
+              return {...op, sort_key: value<TuTask>(s, 'task', op.id)?.sort_key ?? op.sort_key};
+            });
+            applyLocal(s, ops, now(), false, undefined, true);
             queuedId = enqueueDate(s, ops, now(), entry.dateGuard, entry);
             continue;
           }
-          const split=ops.some(op=>op.kind==='task.move') && !ops.some(isSeriesOp) ? splitBlockSide(ops) : null;
-          const takesBack=takesBackOf(entry,ops);
-          const q={...enqueue(s,split?.[0]??ops,now(),false),takesBack};s.outbox.set(q.key,q);
-          if(split){
-            const side=enqueue(s,split[1],now(),false,q.cmdId);
-            s.outbox.set(side.key,{...side,takesBack});
-          }
+          const ops=freshOps(entry.ops,now());
+          applyLocal(s,ops,now(),false);
+          // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
+          // undo what the server kept for another device).
+          const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(entry,ops)};s.outbox.set(q.key,q);
           if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
             s.outbox.set(q.key,{...q,undoContext:{...entry,ops:[]},...(onQueued?{trackReceipt:true}:{})});
           queuedId??=q.cmdId;
@@ -928,7 +924,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(!onQueued || back.dateGuard)s.meta.undo=s.meta.undo.filter(e=>!entries.includes(e));
       });
       if(queuedId)onQueued?.(queuedId);
-      if((target || onQueued) && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');
+      if(target && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');
       if(auto)sender?.schedule();
     },
     // 기록 한곳 (12/8 D): one notice takes back every command of a record window opening, newest first, in one local

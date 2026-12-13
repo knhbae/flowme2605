@@ -10,7 +10,7 @@ import { snack } from '../today/preview-context';
 import { dayLabel } from './DateSheet';
 import w from './WhenSheet.module.css';
 
-export type BaseDateEdit = { rows: readonly TuTask[]; ops: TuOp[]; ids: readonly string[] };
+export type BaseDateEdit = { rows: readonly TuTask[]; ops: TuOp[]; ids: readonly string[]; saveSeries?: () => void };
 
 /** The same pending command for the 언제 chips, calendar, and clearing a base day. */
 export default function BaseDateChange({ store, edit, close }: { store: TuStore; edit: BaseDateEdit; close: () => void }) {
@@ -23,6 +23,16 @@ export default function BaseDateChange({ store, edit, close }: { store: TuStore;
     setSaving(true);
     try {
       const rows = edit.rows.filter(row => edit.ids.includes(row.id) || plan.rows.includes(row));
+      // A series carries a mandatory series.put even when its projection is unchanged.
+      // Keep the original move, notice and undo together, after the same confirmation.
+      if (store.getAnchorSeries?.().some(s => !s.deleted_at && rows.some(row => row.id === s.anchor_task_id))) {
+        if (edit.saveSeries) edit.saveSeries();
+        else {
+          await store.commitOps(edit.ops);
+          snack({ text: '기준 날을 바꿨어요.', undo: { firstOpId: edit.ops[0].opId } });
+        }
+        return;
+      }
       await submitI3(store, {
         ops: edit.ops, rows,
         validate: () => baseDateChoice(store.getTasks(), edit.ops).membership === plan.membership,

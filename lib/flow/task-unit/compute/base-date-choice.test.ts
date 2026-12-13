@@ -76,7 +76,7 @@ test('메모리 서버가 확인한 기준 날과 연결된 날짜 빼기를 fir
     const ops = transferTasks(store, [base], { when: { do_unit: 'none', do_date: null } }, 'move', today);
     const plan = baseDateChoice(store.getTasks(), ops);
     let sent = '';
-    await store.commitOps(ops, undefined, { dateGuard: { rows: plan.rows, queued: id => { sent = id; } } });
+    await store.commitOps(ops, undefined, { i3: { rows: plan.rows, queued: id => { sent = id; } } });
     await store.retrySync();
     assert.deepEqual(store.getDateReceipt?.(sent), { changed: [base, direct, indirect], conflicts: [], rejected: [] });
     assert.deepEqual([base, direct, indirect].map(id => store.getTask(id)!.do_date), [null, null, null]);

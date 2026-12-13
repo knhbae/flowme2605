@@ -141,7 +141,7 @@ export function rejectedOpIds(s:Snapshot):Set<string> {
   for(const h of s.held.values())if(!h.previousEpoch){for(const op of h.ops)ids.add(op.opId);for(const id of h.absorbed ?? [])ids.add(id);}
   return ids;
 }
-export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boolean,edit?:string) {
+export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boolean,edit?:string,i3=false) {
   const inverse:Inverse = {ops:[],...(logUndo?{firstOpId:ops[0]?.opId}:{}),...(edit?{edit}:{})};
   const detached=new Map<string,string>();
   for(const op of ops)if(op.kind==='occ.put'&&op.value.status==='detached'&&op.value.detached_task_id)
@@ -164,7 +164,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);
       if(batch)back.deleteBatch=batch;
     }
-    const result=localOp(s,op,now);
+    const result=localOp(s,op,now,undefined,i3);
     // A series put the save carried unchanged (its seq stands for the read, 규칙 10) goes back as the same row too: the undo of
     // that 이정표's date must name the series again, or the server refuses it whole (Codex r1 FIX 6).
     const keep=result.result!=='noop' || op.kind==='series.put' && back?.kind==='series.put';

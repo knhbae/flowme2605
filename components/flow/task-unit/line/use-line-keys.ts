@@ -76,6 +76,7 @@ function stripNewlines(el: HTMLTextAreaElement): boolean {
 export function createLineInput(options: () => Options) {
   let composing = false;
   let settlingFolderTitle = false;
+  let savingPaste: TuJournalEntry | undefined;
   let pendingBreak = false;
   let afterComposition: (()=>void)|undefined;
   let entry: TuJournalEntry | undefined;
@@ -132,6 +133,9 @@ export function createLineInput(options: () => Options) {
   }
 
   function prepareEnd(target?: HTMLTextAreaElement | null) {
+    // An unmount can end the editor while the folder menu is saving. Reuse that
+    // exact journal entry (including its timestamp), even after React clears the ref.
+    if (savingPaste && entry === savingPaste) return;
     const el = target ?? field.current;
     const wasComposing = composing;
     composing = false;
@@ -225,14 +229,25 @@ export function createLineInput(options: () => Options) {
         } else el.blur();
         await new Promise<void>(resolve => setTimeout(resolve, 0));
         if (composing || !el.isConnected) throw new Error('입력 중인 줄을 확인해 주세요.');
-        if (!keepHeld(el)) finalizeSingleLine(el, false);
         if (!store.finishLineEdit) throw new Error('입력한 줄을 저장하지 못했어요.');
+        const multiline = keepHeld(el);
+        if (!multiline) finalizeSingleLine(el, false);
         const text = el.value;
-        await store.finishLineEdit(id);
+        if (multiline) {
+          held.delete(id);
+          savingPaste = entry;
+        }
+        try {
+          await store.finishLineEdit(id);
+        } catch (error) {
+          // A failed transaction leaves the same input available for a retry.
+          if (multiline && text === el.value) held.add(id);
+          throw error;
+        } finally {
+          savingPaste = undefined;
+        }
         if (composing || text !== el.value) throw new Error('입력 중인 줄을 확인해 주세요.');
-        // The journal has already created each held line. End on the first line only,
-        // so neither prepareEnd nor an unmount can journal the pasted tail again.
-        if (held.delete(id)) el.value = text.split(/\r?\n/, 1)[0];
+        if (multiline) el.value = text.split(/\r?\n/, 1)[0];
         entry = undefined;
         settled = el.value;
       } finally { settlingFolderTitle = false; }

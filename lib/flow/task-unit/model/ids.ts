@@ -11,6 +11,8 @@ export const newTaskId = () => 'task-' + uuid();
 export const newFolderId = () => 'folder-' + uuid();
 export const newOpId = () => 'op-' + uuid();
 export const newCmdId = () => 'cmd-' + uuid();
+// The wire already treats cmdId as an opaque token. No new field on a task or operation.
+export const I3_COMMAND_PREFIX = 'cmd-i3-';
 export const newBatchId = () => 'batch-' + uuid();
 export const newDeviceId = () => 'device-' + uuid();
 export const newConflictId = () => 'conflict-' + uuid();

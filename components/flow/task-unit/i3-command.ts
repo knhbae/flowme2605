@@ -58,6 +58,10 @@ function watch(store: TuStore, cmdId: string, request: Feedback, finish: (result
 function resultText(store: TuStore, request: Feedback, receipt: DateReceipt, undo: boolean) {
   const name = (id: string) => request.rows.find(t => t.id === id)?.title || store.getTask(id)?.title || '시간표';
   const names = (ids: string[]) => [...new Set(ids)].map(id => '“' + name(id) + '”').join(', ');
+  if (undo && receipt.rejected.length) {
+    const unit = names([...request.rows.map(row => row.id), ...receipt.rejected]);
+    return {text: '되돌리지 못했어요 · ' + unit + (receipt.changed.length ? ' 일부만 되돌렸어요.' : ''), error: true};
+  }
   const parts: string[] = [];
   if (receipt.revived?.length) parts.push('삭제한 일이 서버에서 되살아났어요. 확인해 주세요 · ' + names(receipt.revived));
   if (receipt.conflicts.length) parts.push('다른 기기의 변경을 유지했어요 · ' + names(receipt.conflicts));
@@ -95,7 +99,7 @@ export async function submitI3(store: TuStore, request: Request): Promise<boolea
     }
     if (validate?.() === false) throw new Error('date-changed');
     request.onPhase?.('sending');
-    await store.commitOps(checkCommand(ops), undefined, {dateGuard: {rows, validate, queued: id => { cmdId = id; }}});
+    await store.commitOps(checkCommand(ops), undefined, {i3: {rows, validate, queued: id => { cmdId = id; }}});
     if (!cmdId) throw new Error('not-queued');
   } catch (e) {
     const text = e instanceof RangeError && e.message === 'date-link-edit'

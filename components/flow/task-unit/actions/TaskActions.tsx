@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, copySubtask, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import { readBase, readDueBase } from '../../../../lib/flow/task-unit/model/task-base';
 import { baseFollow, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
 import { linkNoticeNow } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -265,7 +266,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setTransfer({...transfer,ids});
     setConfirmMove(old=>old?{...old,t:{...old.t,ids}}:null);
   },[tasks,transfer]);
-  function deliver(t:Transfer,d:Destination){
+  function deliver(t:Transfer,d:Destination,baseSheet=false){
     if(t.confirm){
       t={...t,ids:remaining(t.ids)};
       if(!t.ids.length)return;
@@ -274,11 +275,17 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       void saveWeekSelection(t.ids,d,whenLabel({...d.when,do_time:d.when.do_time??null}));
       return;
     }
-    const target=d.rowId?store.getTask(d.rowId):null;
-    const when=d.when??(target && !target.parent_id?target:null);
-    if(preview && I3_WEEK_PICK && t.mode==='move' && when && t.ids.some(id=>isBaseDay(store.getTask(id)))){
+    const when=d.when;
+    if(baseSheet && preview && I3_WEEK_PICK && t.mode==='move' && when && t.ids.some(id=>isBaseDay(store.getTask(id)))){
       if(when.do_unit!=='day' && when.do_unit!=='none'){
         snack({text:'기준 날은 하루를 고르거나 날짜를 뺄 수 있어요.'});return;
+      }
+      // A repeating anchor with no follow-up question takes the original sender
+      // and 5-second notice directly, without even preparing a second set of ops.
+      if(store.getAnchorSeries?.().some(s=>!s.deleted_at && s.anchor_task_id && t.ids.includes(s.anchor_task_id))
+        && !tasks.some(row=>!row.deleted_at && [readBase(row.own_values),readDueBase(row.own_values)]
+          .some(link=>link && t.ids.includes(link.id)))){
+        deliverLegacy(t,d);return;
       }
       // A pre-v1.4 import may still use its server anchor edit. Keep that owner's date limit.
       for(const id of t.ids){
@@ -289,11 +296,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       }
       try{
         const ops=transferTasks(store,t.ids,d,'move');
-        if(ops.length)setBaseEdit({rows:tasks,ops,ids:d.rowId?[...t.ids,d.rowId]:t.ids});
+        if(ops.length)setBaseEdit({rows:tasks,ops,ids:t.ids,saveSeries:()=>deliverLegacy(t,d)});
         setWhenFor(null);cancel();
       }catch(e){snack({text:e instanceof RangeError?e.message:'기준 날을 바꾸지 못했어요.'});}
       return;
     }
+    deliverLegacy(t,d);
+  }
+  function deliverLegacy(t:Transfer,d:Destination){
     if(!baseFollow()){deliverNow(t,d,null);return;}
     if(followKit){deliverNow(t,d,followKit.followSnap(store,t,d));return;}
     void import('./follow-deliver').then(m=>{followKit=m;deliverNow(t,d,m.followSnap(store,t,d));},()=>deliverNow(t,d,null));
@@ -606,14 +616,19 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
     beginWeekSelect:next=>{if(I3_WEEK_PICK && preview && !store.readOnly){cancel();weekScope.current=next;setWeek(next);setSelecting(true);}},
     endWeekSelect,weekFolderId:week?.folderId??null,
-    changeBaseWhen:(id,when)=>deliver({ids:[id],mode:'move',direct:false},{when}),
+    changeBaseWhen:(id,when)=>deliver({ids:[id],mode:'move',direct:false},{when},true),
     moveWhen,openWhen:(id,part)=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setWhenFor({id,part});}},moveUnder,flowSendCount,sendFlow,
     ...(ONGOING_WRITE?{toOngoing}:{}),...(preview?{continueTask:(id:string)=>{if(store.getTask(id) && !store.readOnly){setMenu(null);setContinuing(id);}}}:{}),pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted,
     folderConvert:id=>{const t=store.getTask(id);if(!t || t.deleted_at || store.readOnly)return;setMenu(null);
       if(preview && kit)setFolderAsk(id);else void run(()=>convertToFolder(store,t),'폴더로 만들었습니다.');}}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined} data-tu-week-pick={week?.folderId}
       data-tu-picking={transfer?.direct || undefined} data-tu-move-v2={preview || undefined}
-      onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
+      onPointerDownCapture={e=>{
+        if(!(e.target instanceof Element) || !e.target.closest('[data-tu-line]'))return;
+        // WebKit needs the native tap to synthesize the click captured above.
+        if(week && e.pointerType==='touch' && e.target.closest('[data-tu-select-line]'))return;
+        if(selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e))e.preventDefault();
+      }}>
       {children}
       {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={selectMany} order={lineOrder}
         weekMove={week?(ids,period)=>void saveWeekSelection(ids,{when:{do_unit:'week',do_date:period.start,do_time:null}},period.label):undefined}
@@ -638,7 +653,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           dayOnly={preview && I3_WEEK_PICK && transfer.mode==='move' && transfer.ids.some(id=>isBaseDay(store.getTask(id)))}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})}
-          choose={when=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{when}}):deliver(transfer,{when})}
+          choose={when=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{when}}):deliver(transfer,{when},true)}
           chooseFolder={folderId=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{folderId}}):deliver(transfer,{folderId})}/></Suspense>}
         {preview && kit && confirmMove && (()=>{
           const {t,d}=confirmMove;
@@ -668,7 +683,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           pick={folderId=>{const id=folderPick;setFolderPick(null);if(store.getTask(id))deliver({ids:[id],mode:'move',direct:false},{folderId});}}/></Suspense>}
         {baseEdit && <Suspense fallback={null}><BaseDateChange key={baseEdit.ops[0].opId} store={store} edit={baseEdit} close={()=>setBaseEdit(null)}/></Suspense>}
         {whenFor && <TaskWhenSheet store={store} id={whenFor.id} part={whenFor.part} close={closeWhen} detail={()=>setDetail(whenFor.id)}
-          pick={()=>moveWhen(whenFor.id,'pick')} move={when=>deliver({ids:[whenFor.id],mode:'move',direct:false},{when})}/>}
+          pick={()=>moveWhen(whenFor.id,'pick')} move={when=>deliver({ids:[whenFor.id],mode:'move',direct:false},{when},true)}/>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}
         {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}
         {/* 부품 규칙 시트: the menu, move and 진행률 sheets are held by the shell (focus, Tab inside, on the keyboard). */}

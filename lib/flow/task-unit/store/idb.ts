@@ -57,7 +57,7 @@ export type Meta = {
   /** store/snap-guard retryWithRule: the opIds the link rule added to queued commands (a 다시 시도 works them out again). */
   ruleOps?:string[];
   dateReceipts?: Record<string,import('../model/store-port').DateReceipt>;
-  /** Date conflicts still open for review, displayed at the kept date. */
+  /** I3 conflict IDs still open for review, displayed at the kept date. */
   keptDates?: string[];
   recordReceipts?:Record<string,CommandReceipt>;
   folderRedirects?:Record<string,string|null>;

@@ -1,5 +1,5 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
-import { recordDateResult, staleCommand } from './date-guard';
+import { recordDateResult, settleDateOps, staleCommand } from './date-guard';
 import { recoverFolderCommands } from './folder-recovery';
 import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
@@ -61,9 +61,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     if (q.dateGuard) {
       // A partial reply never leaves an inverse for the rows kept elsewhere. Rebuild below
       // overlays unrelated pending edits on the server copy, without replaying our failed dates.
-      const lost = q.ops.filter((_, i) => answers[i]?.result !== 'applied');
-      if (lost.length || q.skippedDates?.length) lost.push(...dropUnsentSides(s, q.cmdId, now));
-      recordDateResult(s, q, answers);
+      const lost = settleDateOps(s, q, answers);
       keepOthers(s, lost);
       if (lost.length) rebaseMoveExtras(s, q.key, lost, rows?.tasks);
       if (q.undoContext?.firstOpId) {
@@ -75,8 +73,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
     // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
     // A full refusal can still be repaired under a new folder. Settle it after recovery below.
-    const missedMove = answers.some((answer,i) => q.ops[i]?.kind === 'task.move' && answer.result !== 'applied');
-    if((missedMove || taskSideFailed(answers)) && !answers.every(r=>r.result==='rejected')){
+    if(taskSideFailed(answers) && !answers.every(r=>r.result==='rejected')){
       const side=dropUnsentSides(s,q.cmdId,now);
       keepOthers(s,side);
       rebaseMoveExtras(s,q.key,side,rows?.tasks);
@@ -353,7 +350,7 @@ export class Sender {
                 skippedDates: [...(q.skippedDates ?? []), ...blocked]});
             } else {
               refusedCommand(s, q, this.p.now());
-              recordDateResult(s, q, q.ops.map(op => ({opId: op.opId, result: 'kept-other'})));
+              recordDateResult(s, q, q.dateGuard.inverse ? [] : q.ops.map(op => ({opId: op.opId, result: 'kept-other'})));
               s.outbox.delete(q.key);
             }
             s.meta.batch = null;
