@@ -64,9 +64,11 @@
   box-shadow: inset 0 0 0 1px var(--v4-cbb, #82828d); }
 .board:not(.inline) .cell[data-board-key="folder"] { flex: 1 1 108px; min-width: 102px; }
 .cell[data-board-key="folder"] .name { min-width: 0; }
+/* Keep 날짜 없음 readable beside the wider folder button, including at 360px. */
+.board:not(.inline) .cells:has([data-board-key="folder"]) .cell[data-board-key="date"] { padding-inline: 2px; }
 @container (max-width: 370px) {
   .board:not(.inline) .cells:has([data-board-key="folder"]) { gap: 4px; }
-  .board:not(.inline) .cells:has([data-board-key="folder"]) .cell:not([data-board-key="folder"]) { min-width: 48px; padding-inline: 4px; }
+  .board:not(.inline) .cells:has([data-board-key="folder"]) .cell:is([data-board-key="repeat"], [data-board-key="more"]) { min-width: 48px; padding-inline: 4px; }
 }
 .board:not(.inline) .chips { min-height: 46px; height: auto; box-sizing: border-box; overflow: hidden; }
 .board:not(.inline) .chips > button { flex: 0 1 auto; max-width: calc(50% - 3px); }
