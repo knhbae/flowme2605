@@ -887,6 +887,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     return <>
       <h3>{list ? '시간 없는 할 일' : `${hm(at)}에 놓을 할 일`}</h3>
       <p className={s.sub}>{list ? '고르면 할 일 메뉴에서 빈 시간에 놓을 수 있어요' : '고르면 30분으로 들어갑니다'}</p>
+      {list && hasAny && <p className={s.sub}>직접 끌려면 ‘목록’에서 할 일 제목을 길게 누르세요.</p>}
       <button type="button" className={s.pick + ' ' + s.pickWrite} data-v4-tt-write={at ?? ''} onClick={() => openWrite(at ?? freeSlot(), true)}>
         <span className={s.dot} aria-hidden="true" />+ 새 할 일 쓰기{at !== null ? ` · ${hm(at)}` : ''}</button>
       {model.unplaced.length > 0 && <div className={s.gl} data-v4-tt-group="none">{dayName} · 시간 없음</div>}

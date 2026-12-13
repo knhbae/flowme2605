@@ -275,7 +275,7 @@ export function OngoingSection({ store, tasks, folders, today, todayList = false
         {!store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
         {/* 다음 묶음 D①: the circle, the title and the lower line open the record window; ⌄ and ⋯ sit apart on the right. */}
         <button type="button" className={og.ring} aria-label={'기록 남기기 · ' + r.task.title} disabled={store.readOnly}
-          onClick={() => setRecord(id)}>{ring}</button>
+          onClick={() => setRecord(id)}>{ring}<span className={og.recordLabel} aria-hidden="true">기록</span></button>
         <button type="button" className={og.main} data-v4-ongoing-open="" onClick={() => setRecord(id)}>
           <span className={og.title}>{r.task.title}{r.folder && <span className={og.folder}>{r.folder}</span>}</span>
           {(!when || lower) && <span className={og.meta} data-v4-ongoing-meta="">

@@ -441,6 +441,8 @@ test('v5 row: 시간 없음 N · 이번 주 안에 N (· 11월 안에 N · 하�
   assert.deepEqual(groups, ['none', 'ongoing', 'week', 'month']);
   assert.deepEqual([...sheet.matchAll(/data-v4-tt-candidate="([^"]+)"/g)].map(m => m[1]), ['d1', 'o1', 'w1', 'm1'], 'each candidate opens the 할 일 메뉴');
   assert.ok(sheet.includes('>오늘 · 시간 없음<') && sheet.includes('>이번 주 안에<') && sheet.includes('>11월 안에<') && sheet.includes('>하는 중<'));
+  assert.match(sheet, /‘목록’에서 할 일 제목을 길게 누르세요/);
+  assert.doesNotMatch(render(tasks, [], { initialSheet: { kind: 'pick', at: 900 } }), /길게 누르세요/);
   const empty = render([mkTask('a', '다 놓인 일', { do_time: '10:00' })]).replace(/<!-- -->/g, '');
   assert.ok(empty.includes('<b>시간 없음 0 · 이번 주 안에 0</b>'));
   // The candidate opens the shared menu with the row on top (TaskActions' openMenu), not a sheet of its own.

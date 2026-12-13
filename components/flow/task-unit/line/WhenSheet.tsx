@@ -139,7 +139,9 @@ export function TaskWhenSheet({ store, id, part, close, move, pick, detail }: {
       { key: 'pick', label: '달력 ›', run: () => { close(); pick(); } },
       { key: 'none', label: sub ? '위 할 일 날짜 따르기' : '날짜 빼기', on: task.do_unit === 'none', run: () => move({ do_unit: 'none', do_date: null }) },
     ]}
-    time={pieces.length ? { note: '시간표에 잡아 둔 시간 ' + pieces.map(s => minutesClock(s.start)).join(' · ') + ' · 시간표에서 바꿔요' }
+    time={pieces.length ? { note: '시간표에 잡아 둔 시간 ' + pieces.map(s => minutesClock(s.start)).join(' · ')
+      + (task.status === 'open' && !store.readOnly && pieces.some(s => s.kind === 'main')
+        ? ' · 시간을 빼려면 ⋯ → 시간만 지우기' : ' · 시간표에서 바꿔요') }
       : task.do_unit === 'day' || task.do_unit === 'none'
       ? { value: day ? task.do_time?.slice(0, 5) ?? null : null, choose: t => { if (t || day) move({ do_unit: 'day', do_date: day ?? today, do_time: t }); } }
       : { note: '하루를 고르면 시간을 정할 수 있어요' }}

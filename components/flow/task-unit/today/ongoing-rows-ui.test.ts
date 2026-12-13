@@ -45,6 +45,7 @@ test('D①: one line per task; circle, title and lower line open the record wind
   assert.ok(t.includes('|발표 자료 만들기|하위 1/3 · 다음: 초안 · 오늘 60%|'), t);
   assert.ok(t.includes('|책 한 권 읽기|오늘 기록 없음|'), t);
   assert.match(html, /aria-label="기록 남기기 · 발표 자료 만들기"/);
+  assert.equal((html.match(/<\/svg><span[^>]*aria-hidden="true">기록<\/span><\/button>/g) ?? []).length, 2);
   assert.equal((html.match(/data-v4-ongoing-open=""/g) ?? []).length, 2, 'the title and lower line are one button that opens the window');
   assert.match(html, /aria-expanded="false"[^>]*data-v4-ongoing-fold="p"|data-v4-ongoing-fold="p"[^>]*aria-expanded="false"/);
   assert.doesNotMatch(html, /data-v4-ongoing-fold="r"/, 'no 하위: no ⌄ (its place stays empty)');
