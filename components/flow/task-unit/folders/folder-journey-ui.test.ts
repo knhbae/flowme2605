@@ -91,6 +91,28 @@ test('왼쪽 목록은 허브 기본 카드 순서로 열린 폴더만 보이고
   }
 });
 
+test('왼쪽 목록 끝에는 지금 보고 있는 보관·완료 폴더만 잠시 남긴다', () => {
+  const { FolderRail } = req('./FoldersView') as typeof import('./FoldersView');
+  const folders = [mkFolder('a', '독서'), mkFolder('b', '운동'), mkFolder('c', '보관', { closed_on: TODAY }),
+    mkFolder('d', '삭제', { deleted_at: '2026-11-24T00:00:00Z' })];
+  const done = mkTask('t', 'a', '반납', { status: 'done', done_on: TODAY });
+  for (const preview of [false, true]) {
+    const rail = (selected: string | null, tasks = [done], items = folders) => {
+      const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: preview },
+        React.createElement(FolderRail, { folders: items, tasks, repeats: [], day: TODAY, selected, open: () => {} })));
+      return [...html.matchAll(/<button[^>]*data-tu-folder-target="([^"]+)"[^>]*>/g)]
+        .map(m => m[1] + (m[0].includes('aria-current="page"') ? '*' : ''));
+    };
+    assert.deepEqual(rail('a', [mkTask('t', 'a', '반납')]), ['a*', 'b']);
+    assert.deepEqual(rail('a'), ['b', 'a*'], '마지막 할 일을 끝내면 맨 뒤로');
+    assert.deepEqual(rail('c'), ['b', 'c*']);
+    assert.deepEqual(rail('c', [], [folders[2]]), ['c*'], '기본 목록이 비어도 선택 표시');
+    assert.deepEqual(rail('b'), ['b*']);
+    assert.deepEqual(rail(null), ['b']);
+    assert.deepEqual(rail('d'), ['b'], '삭제된 폴더 제외');
+  }
+});
+
 test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝남 한 줄, 끝난 일 접힘, 빈 폴더 안내', () => {
   const folders = [
     mkFolder('f1', '회사 일', { pinned: true }),

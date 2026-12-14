@@ -524,7 +524,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(next!=='folders'){setNoDate(null);setUnfiled(false);}
     if(next==='folders' && (wide || tab==='folders')){setFolderId(null);setNoDate(null);setUnfiled(false);}
   }
-  const openFolder=useCallback((id:string|null)=>{setFolderBack(null);setNoDate(null);setUnfiled(false);setFolderId(id);setTab('folders');},[]);
+  const openFolder=useCallback((id:string|null,back:number|null=null)=>{setFolderBack(back);setNoDate(null);setUnfiled(false);setFolderId(id);setTab('folders');},[]);
+  // Switching folders, 다시 하기 and its 되돌리기 share the original return point. The hub ends that trip.
+  const openInFolders=useCallback((id:string|null)=>openFolder(id,id===null?null:folderBack),[openFolder,folderBack]);
   const openNoDate=useCallback((focusId:string|null=null)=>{setFolderId(null);setUnfiled(false);setFolderBack(null);setNoDate({focusId});setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
   /** 오늘 폴더 머리 v2 (12/8): the '폴더 없음' page (the folder list's '폴더 없음 N' row, the today head's name). */
   const openUnfiled=useCallback(()=>{setFolderId(null);setNoDate(null);setUnfiled(true);setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
@@ -720,7 +722,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <FolderRail folders={folders} tasks={allTasks} repeats={allRepeats} day={today} selected={tab==='folders'?folderId:null}
-        open={tab==='today'?openFromToday:openFolder}/>}
+        open={tab==='today'?openFromToday:tab==='folders'?openInFolders:openFolder}/>}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
@@ -845,7 +847,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
       {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
         backToToday={wide && folderBack!==null?backToToday:undefined}
-        unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+        unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openInFolders} render={render}/>}
     </div>
     {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}

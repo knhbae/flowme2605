@@ -462,8 +462,13 @@ export function FolderRail({folders,tasks,repeats,day,selected,open}:Pick<Props,
     const {mine,following}=journeyCards({folders,tasks,repeats,today:day},imports);
     return [...mine,...following].map(card=>card.folder);
   },[preview,folders,tasks,repeats,day,imports]);
-  if(!rows.length)return null;
-  return <div className={styles.railFolders}>{rows.map(row=><button type="button" key={row.id}
+  // A finished folder can leave the hub's default list while its detail is still open.
+  const extra=selected && !rows.some(row=>row.id===selected)?folders.find(row=>row.id===selected && !row.deleted_at):undefined;
+  const visible=extra?[...rows,extra]:rows;
+  const current=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{current.current?.scrollIntoView({block:'nearest'});},[selected,extra?.id]);
+  if(!visible.length)return null;
+  return <div className={styles.railFolders}>{visible.map(row=><button type="button" key={row.id} ref={selected===row.id?current:undefined}
     data-tu-folder-target={row.id} title={row.title} aria-current={selected===row.id?'page':undefined} onClick={()=>open(row.id)}>
     <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>)}</div>;
 }

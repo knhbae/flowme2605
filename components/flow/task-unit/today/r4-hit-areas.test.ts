@@ -85,14 +85,21 @@ test('주간 입력과 설정 제목이 이웃 버튼을 덮지 않고 왼쪽 �
   assert.match(css('TuToday.module.css'), /\.railFolders button > span \{[^}]*white-space:nowrap;[^}]*overflow:hidden;[^}]*text-overflow:ellipsis/);
 });
 
-test('왼쪽 폴더는 오늘에서만 보던 자리로 돌아간다. 폴더를 다시 고르면 이전 복귀 위치를 지운다', () => {
+test('오늘에서 들어온 뒤 왼쪽 목록에서 폴더를 바꿔도 처음 보던 자리로 돌아간다', () => {
   const src = css('TuToday.tsx');
   const rail = src.slice(src.indexOf('<nav className={styles.rail}'), src.indexOf('className={styles.railSettings}'));
-  assert.match(rail, /open=\{tab==='today'\?openFromToday:openFolder\}/);
+  assert.ok(rail.includes("open={tab==='today'?openFromToday:tab==='folders'?openInFolders:openFolder}"));
   assert.ok(rail.indexOf('<FolderRail') < rail.indexOf('>찾기</button>'));
-  const open = src.slice(src.indexOf('const openFolder='), src.indexOf('const openNoDate='));
-  assert.match(open, /\{setFolderBack\(null\);/);
+  assert.ok(src.includes("if(target.kind==='folder')openFolder(target.id)"), '찾기에서 열면 새로 시작');
   assert.ok(src.includes("next==='folders' && (wide || tab==='folders')"));
+});
+
+test('폰에서도 다시 하기와 되돌리기는 오늘 복귀 위치를 이어받고, 허브로 나오면 지운다', () => {
+  const src = css('TuToday.tsx');
+  const view = src.slice(src.indexOf('<FoldersView '), src.indexOf('render={render}/>', src.indexOf('<FoldersView ')));
+  assert.ok(view.includes('open={openInFolders}'));
+  assert.ok(src.includes('openFolder(id,id===null?null:folderBack)'));
+  assert.ok(src.includes('back:number|null=null)=>{setFolderBack(back)'));
 });
 
 test('예시 찾기와 부탁 입력 안내는 두 테마에서 배경 대비가 4.5 이상이다', () => {
