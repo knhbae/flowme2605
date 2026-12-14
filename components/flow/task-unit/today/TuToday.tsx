@@ -16,7 +16,7 @@ import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } 
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, foldDueTasks, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, weekDueTasks, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { isOpenOngoing, todayListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { calendarListTasks, isOpenOngoing, todayListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
 import { RepeatList } from '../repeat/RepeatList';
@@ -378,6 +378,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return buildTaskBlocks(base?(pin?base.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):base):display,folders);},[allTasks,tasks,listed,display,folders,paused,pin]);
   const placedToday=useMemo(()=>preview?placedTodayIds(listed,timeBlocks,today):undefined,[preview,listed,timeBlocks,today]);
   const projected=useMemo(()=>buildTaskBlocks(display,folders,today,placedToday),[display,folders,today,placedToday]);
+  // 메뉴 나무 v2 ② (Codex r2): the 캘린더 lists a finished 하는 중 on the day it was finished (calendarListTasks), and counts from that list.
+  const calendarBlocks=useMemo(()=>{
+    if(!preview||tab!=='calendar')return projected;
+    const rows=calendarListTasks(tasks),shown=pin?rows.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):rows;
+    return buildTaskBlocks(shown,folders,today,placedTodayIds(rows,timeBlocks,today));
+  },[preview,tab,projected,tasks,pin,folders,today,timeBlocks]);
   // today-v4 hides empty days, so a later task must not wait for scrolling: the list reaches the last dated task (up to two years).
   const v4End=useMemo(()=>{
     if(!preview)return range.to;
@@ -861,7 +867,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
-      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}
+      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={calendarBlocks} render={render}
         board={preview && desktop?at=><PcTimePanel mode="range" rangeView={at.view} onRange={at.range} day={at.day} select={at.select} folder={at.folder} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
           onOpenTaskDetail={actions.openDetail} onBlockWhen={actions.openBlockWhen} onOpenFolder={id=>openFolder(id)} onShowDay={at.show}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove} monthCalendar={null}/>:undefined}/>}

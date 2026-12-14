@@ -677,9 +677,10 @@ export function PcTimePanel({
   const daySet = useMemo(() => new Set(days), [days]);
   // 'range': the picked day is always in view (a day picked on 달·년 or the right column brings its page), and a page turned
   // here picks the day it lands on, so the right column and new items never belong to a day the board is not showing.
+  // Codex ② r2: also when 주 becomes 3일 (or back): the new view's page must hold the picked day.
   useEffect(() => { if (range && pickedDay && !gridDays(gridView ?? 'week', anchor).includes(pickedDay)) setAnchor(pickedDay); },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pick moves the page; a page turn reports below
-    [range, pickedDay]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new pick or view moves the page; a page turn reports below
+    [range, pickedDay, gridView]);
   const turnedTo = useRef(anchor);
   useEffect(() => {
     if (!range || turnedTo.current === anchor) return;

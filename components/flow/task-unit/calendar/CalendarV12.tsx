@@ -27,7 +27,8 @@ import v4 from '../today/TuTodayV4.module.css';
 import cal from './CalendarV12.module.css';
 import { CalendarWriteDay } from './calendar-write';
 import { readCalendarRange, writeCalendarRange, type CalendarRangeView } from '../../../../lib/flow/task-unit/compute/time-grid';
-import { calendarDoneCount, doneCountLabel } from '../../../../lib/flow/task-unit/compute/calendar-done';
+import { calendarBlockRows, calendarDoneCount, doneCountLabel, type CalendarListInput } from '../../../../lib/flow/task-unit/compute/calendar-done';
+import { calendarListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
 
 const WD = '월화수목금토일';
 // 폰 달력 날짜 누르기 (12/2 사용자 피드백, GEMINI-REVIEW-PHONE-CALENDAR-TAP): below 700px (the same line as the menus' wide
@@ -104,14 +105,20 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const setAnnual = (on: boolean) => setRange(on ? 'year' : 'month');
   // ②b: '끝낸 기록' lives here — how many were finished in the month, the picked day's week and the board's days, counted on
   // the days the 캘린더 lists them (calendarDoneCount), so every count has its rows on the days it covers.
-  const doneIn = (from: string, to: string) => doneCountLabel(calendarDoneCount(index.days, repeats, occurrences, from, to, scope, today));
+  // One list (Codex ② r2): the rows of a day or period row and every 'N개 끝냄' come from calendarBlockRows over the same blocks.
+  const listInput: CalendarListInput = useMemo(() => ({ blocks, storeTasks: store.getTasks?.() ?? tasks, timeBlocks: store.getTimeBlocks?.() ?? [],
+    repeats, occurrences, folderId: scope, today, hidden: hiddenFolders }),
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- tasks stands for the store's tasks and time blocks changing
+  [blocks, store, tasks, repeats, occurrences, scope, today, hiddenFolders]);
+  const doneIn = (from: string, to: string) => doneCountLabel(calendarDoneCount(listInput, from, to));
   // The top bar shares its row with the save state: this year's months go without the year.
   useEffect(() => { onLabel?.(annual ? year + '년' : (year === today.slice(0, 4) ? '' : year + '년 ') + month + '월'); }, [onLabel, annual, year, month, today]);
   useEffect(() => () => onLabel?.(''), [onLabel]);
   useEffect(() => { setPeriodOpen(false); }, [day, scope]);
 
   // Day marks: the same rows as before (tasks on the day, a deadline-only task on today, repeats), now four kinds.
-  const index = useMemo(() => calendarIndex(tasks, today, scope, false), [tasks, today, scope]);
+  // The day marks read the 캘린더's list too (a finished 하는 중 marks the day it was finished).
+  const index = useMemo(() => calendarIndex(calendarListTasks(tasks), today, scope, false), [tasks, today, scope]);
   const grid = useMemo(() => monthGrid(day), [day]);
   // Codex 4차 2–4: the 일정 of each shown day, by the one rule (eventsOn); calendarIndex holds 할 일 only.
   const events = useMemo(() => eventsOn(tasks, grid[0], grid[grid.length - 1], scope), [tasks, grid, scope]);
@@ -246,7 +253,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const daySubTasks = dayIndexed.filter(t => !!t.parent_id);
   const open = roots.filter(line => line.task.status === 'open').length + daySubTasks.filter(t => t.status === 'open').length;
   const weekBlock = getBlock(blocks, 'week', periodStart('week', day), scope), monthBlock = getBlock(blocks, 'month', periodStart('month', day), scope);
-  const weekCount = rootCount(weekBlock), monthCount = rootCount(monthBlock);
+  // A period row lists its tasks and its weekly / monthly repeats (the same rows its count reads).
+  const weekCount = calendarBlockRows(listInput, 'week', periodStart('week', day)).length, monthCount = calendarBlockRows(listInput, 'month', periodStart('month', day)).length;
   const { week: weekLabel, month: monthLabel } = periodLabels(day, today);
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
   // 2번 + Rule A: a day with an own-dated subtask, a repeat, or a 이번 주·이번 달 task is not empty.
@@ -312,15 +320,15 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
         (filled || marked || writing === day || phone) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: only, showBlank: true, showGroupMove: true,
           blankPlaceholder: placeholder, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
           onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section, ...phoneHead } })}</CalendarWriteDay.Provider>}
-      {!past && writing !== day && weekCount + monthCount > 0 && <>
+      {writing !== day && weekCount + monthCount > 0 && <>
         <button type="button" className={cal.period} aria-expanded={periodOpen} data-v12-period="" onClick={() => setPeriodOpen(!periodOpen)}>
           <span>{weekCount > 0 && <>{weekLabel} <b>{weekCount}</b></>}{weekCount > 0 && monthCount > 0 && ' · '}{monthCount > 0 && <>{monthLabel} <b>{monthCount}</b></>}</span>
           <span aria-hidden="true">{periodOpen ? '접기 ▴' : '›'}</span></button>
         {periodOpen && <>
           {weekCount > 0 && render(weekBlock, { folderId: only, showBlank: false, v4: { head: periodHead(weekLabel, weekCount), headClass: v4.dh, onHead: () => {},
-            foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+            foldDone: !past, foldClass: v4.donef, sectionClass: v4.section } })}
           {monthCount > 0 && render(monthBlock, { folderId: only, showBlank: false, v4: { head: periodHead(monthLabel, monthCount), headClass: v4.dh, onHead: () => {},
-            foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+            foldDone: !past, foldClass: v4.donef, sectionClass: v4.section } })}
         </>}</>}
     </div>
   </div>;

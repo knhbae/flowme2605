@@ -1,27 +1,66 @@
 // 메뉴 나무 v2 ②b (12/14): '끝낸 기록' moves to the 캘린더 — a past day shows its done items, and the week, month and board
 // heads say how many were finished in that span.
-// Codex ② r1 P1-4: one day key for both. A done item is counted on the day the 캘린더 lists it (its day mark and the day's
-// list: a task's 할 날 incl. own-dated sub-tasks, a repeat occurrence's day), never on a done day the list does not show, so
-// a 12/1 count always has rows on 12/1.
+// Codex ② r1 P1-4 + r2 1: ONE function says which rows the 캘린더 lists in a block (a day, or a week / month period row),
+// and every count is read from it, so a count always has its rows where it says. The rows are the same sources the list
+// draws: the block's top lines (blocks built from calendarListTasks: a finished 하는 중 is on the day it was finished),
+// the stand-alone 하위 and time-block rows (SubDayRows), and the repeat rows of that unit (RepeatList / calRepeats).
+import { addDays, endOfMonth, startOfWeek } from './dates';
+import { getBlock, periodStart, type TaskBlocks } from './workspace';
+import { ownDatedOn } from './subtask-date';
+import { blockRowsOn } from '../model/time-block-ops';
 import { projectRepeats } from '../repeat/projection';
 import type { TuTask } from '../model/types';
 import type { TuOccurrence, TuRepeat } from '../model/stage3';
+import type { TuTimeBlock } from '../model/time-blocks';
+
+export type CalendarListInput = {
+  /** The blocks the 캘린더's list draws (calendarListTasks → buildTaskBlocks). */
+  blocks: TaskBlocks;
+  /** The store's tasks and time blocks, as SubDayRows reads them. */
+  storeTasks: readonly TuTask[];
+  timeBlocks: readonly TuTimeBlock[];
+  repeats: readonly TuRepeat[];
+  occurrences: readonly TuOccurrence[];
+  folderId: string | null;
+  today: string;
+  /** Folders whose open rows are hidden (paused); done rows always show. */
+  hidden?: ReadonlySet<string>;
+};
+export type CalendarRow = { kind: 'task' | 'sub' | 'repeat'; id: string; done: boolean };
+
+/** The rows the 캘린더 lists in one block: a day (unit 'day') or a period row (its first day). */
+export function calendarBlockRows(input: CalendarListInput, unit: 'day' | 'week' | 'month', date: string): CalendarRow[] {
+  const { blocks, storeTasks, timeBlocks, repeats, occurrences, folderId, today, hidden } = input;
+  const block = getBlock(blocks, unit, date, folderId);
+  const lines = [...block.unfiled, ...block.folders.flatMap(group => group.lines)];
+  const rows: CalendarRow[] = lines.filter(line => !line.depth).map(line => ({ kind: 'task', id: line.task.id, done: line.task.status === 'done' }));
+  const shown = new Set(lines.map(line => line.task.id)), seen = new Set<string>();
+  const subs = [...ownDatedOn(storeTasks, unit, date, shown), ...(unit === 'day' ? blockRowsOn(storeTasks, timeBlocks, date, shown) : [])];
+  for (const sub of subs) {
+    if (seen.has(sub.task.id) || (folderId && (sub.root.folder_id ?? sub.task.folder_id) !== folderId)) continue;
+    seen.add(sub.task.id);
+    rows.push({ kind: 'sub', id: sub.task.id, done: sub.task.status === 'done' });
+  }
+  for (const row of projectRepeats(repeats, occurrences, date, date, today)) {
+    if (row.unit !== unit || row.status === 'detached' || row.status === 'skipped') continue;
+    if (folderId && row.repeat.folder_id !== folderId) continue;
+    if (row.status === 'open' && row.repeat.folder_id && hidden?.has(row.repeat.folder_id)) continue;
+    rows.push({ kind: 'repeat', id: row.repeat.id + '|' + row.day, done: row.status === 'done' });
+  }
+  return rows;
+}
 
 /**
- * Done rows the 캘린더 lists on days in [from, to]. `days` is the 캘린더's own index (calendarIndex(tasks, today, folderId,
- * false).days, the rows behind its day marks and lists); repeats use the same folder filter.
+ * Done rows the 캘린더 lists in [from, to]: every day in it, and every week / month period row whose whole period lies in it
+ * (a week's '이번 주 안에' counts in that week and in a month holding all of it; never in a 3일 span or a part of it).
  */
-export function calendarDoneCount(days: ReadonlyMap<string, readonly TuTask[]>, repeats: readonly TuRepeat[], occurrences: readonly TuOccurrence[],
-  from: string, to: string, folderId: string | null, today: string): number {
+export function calendarDoneCount(input: CalendarListInput, from: string, to: string): number {
   let count = 0;
-  for (const [date, rows] of days) {
-    if (date < from || date > to) continue;
-    for (const row of rows) if (row.status === 'done') count++;
-  }
-  for (const row of projectRepeats(repeats, occurrences, from, to, today)) {
-    if (row.unit !== 'day' || row.status !== 'done' || row.day < from || row.day > to) continue;
-    if (folderId && row.repeat.folder_id !== folderId) continue;
-    count++;
+  const add = (unit: 'day' | 'week' | 'month', date: string) => { for (const row of calendarBlockRows(input, unit, date)) if (row.done) count++; };
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    add('day', d);
+    if (startOfWeek(d) === d && addDays(d, 6) <= to) add('week', d);
+    if (periodStart('month', d) === d && endOfMonth(d) <= to) add('month', d);
   }
   return count;
 }

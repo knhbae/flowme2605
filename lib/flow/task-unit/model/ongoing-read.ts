@@ -67,6 +67,20 @@ export function todayListTasks(tasks: readonly TuTask[], today: string): readonl
   return out;
 }
 /**
+ * The 캘린더's list (메뉴 나무 v2 ②, Codex r2): the same as todayListTasks, except that a finished 하는 중 is listed on the day
+ * it was finished (any day, not only today), since it has no single day of its own. An open 하는 중 stays off the days.
+ * The 캘린더's rows and its 'N개 끝냄' counts both come from this (calendar-done.ts).
+ */
+export function calendarListTasks(tasks: readonly TuTask[]): readonly TuTask[] {
+  if (!tasks.some(row => ongoingOf(row))) return tasks;
+  const out: TuTask[] = [];
+  for (const row of tasks) {
+    if (!ongoingOf(row)) out.push(row);
+    else if (row.status === 'done' && row.done_on) out.push({ ...row, do_unit: 'day', do_date: row.done_on, do_time: null });
+  }
+  return out;
+}
+/**
  * 여기까지 on a 하는 중 task (총괄 11/30): the day is closed as a partial end (the day record keeps done_kind 'partial'), but the
  * task stays 하는 중 and open; only 끝내기 finishes it. Its percent follows that day's number over the goal (the task's own percent
  * when there is no goal). An ordinary task is unchanged. (SQL: the same rule in tu_operation_internal_v1, 20261130120000.)

@@ -10,8 +10,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import {
   CALENDAR_RANGE_STORAGE_KEY, migratePcPanelPref, PC_PANEL_STORAGE_KEY, readCalendarRange, readPcPanelPref, writeCalendarRange,
 } from '../../../../lib/flow/task-unit/compute/time-grid';
-import { calendarDoneCount, doneCountLabel } from '../../../../lib/flow/task-unit/compute/calendar-done';
-import { calendarIndex } from '../../../../lib/flow/task-unit/compute/workspace';
+import { calendarBlockRows, calendarDoneCount, doneCountLabel, type CalendarListInput } from '../../../../lib/flow/task-unit/compute/calendar-done';
+import { calendarListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -77,43 +77,67 @@ test('②a: a stored 달 (or 3일·주) on 오늘 opens 일, keeps 접기, and m
   assert.doesNotMatch(panel, /VIEW_TABS/);
 });
 
-const mkRepeat = (id: string, title: string, folderId: string | null = null): TuRepeat => ({
-  id, title, memo: null, folder_id: folderId, time: null, checklist: [], rule: { freq: 'daily' }, start_date: '2026-11-01', ends: { kind: 'none' },
+const mkRepeat = (id: string, title: string, folderId: string | null = null, rule: Record<string, unknown> = { freq: 'daily' }): TuRepeat => ({
+  id, title, memo: null, folder_id: folderId, time: null, checklist: [], rule, start_date: '2026-11-01', ends: { kind: 'none' },
   notify_off: false, stopped_on: null, prev_repeat_id: null, goal: null, seq: 1, created_at: '', updated_at: '', deleted_at: null,
   ext: {}, delete_batch: null, origin: null, groups: {},
 } as unknown as TuRepeat);
 const mkOcc = (repeatId: string, day: string, doneOn: string): TuOccurrence => ({
-  id: 'occ-' + repeatId + day, repeat_id: repeatId, day, status: 'done', percent: 100, time: null, done_on: doneOn, title_snapshot: '물 마시기',
+  id: 'occ-' + repeatId + day, repeat_id: repeatId, day, status: 'done', percent: 100, time: null, done_on: doneOn, title_snapshot: '반복',
   done_item_ids: [], detached_task_id: null, memo: null, ext: {}, at_ms: 0, device_id: 'd', seq: 1, created_at: '', updated_at: '', deleted_at: null,
 } as unknown as TuOccurrence);
 
-test('Codex ② r1 P1-4: a done count and the past-day list read the same day — the day the 캘린더 lists the item', () => {
-  // Due 11/30, finished on 12/1: the list shows both on 11/30, so 11/30 counts them and December does not.
+test('Codex ② r1 P1-4 + r2: every count is the number of done rows the 캘린더 lists, from one function', () => {
+  const T = '2026-12-14';
+  const ongoing = { ongoing: { mode: 'active', started_on: '2026-11-30', active_since: '2026-11-30' } };
   const tasks = [
+    // Due 11/30, finished 12/1: listed (and counted) on 11/30.
     mkTask('a', '서류 내기', { do_date: '2026-11-30', status: 'done', done_on: '2026-12-01' }),
     mkTask('b', '창문 닦기', { do_date: '2026-12-02', status: 'done', done_on: '2026-12-02', folder_id: 'folder-clean' }),
     mkTask('c', '날짜 없이 끝냄', { do_unit: 'none', do_date: null, status: 'done', done_on: '2026-12-02' }),
     mkTask('d', '남은 일', { do_date: '2026-12-02' }),
+    // A 하는 중 planned 11/30 and finished 12/14: it has no single day, so it is listed where it was finished.
+    mkTask('e', '발표 준비', { do_date: '2026-11-30', status: 'done', done_on: T, ext: ongoing }),
+    // An open 하는 중 is on no day.
+    mkTask('f', '책 읽기', { do_date: '2026-12-02', ext: ongoing }),
   ];
-  const repeats = [mkRepeat('rep-water', '물 마시기')];
-  const occurrences = [mkOcc('rep-water', '2026-11-30', '2026-12-01')];
-  const count = (from: string, to: string, folder: string | null = null) =>
-    calendarDoneCount(calendarIndex(tasks, '2026-12-14', folder, false).days, repeats, occurrences, from, to, folder, '2026-12-14');
-  assert.equal(count('2026-11-30', '2026-11-30'), 2, 'task + repeat counted on 11/30, where they are listed');
-  assert.equal(count('2026-12-01', '2026-12-01'), 0, '12/1 lists nothing, counts nothing');
-  assert.equal(count('2026-12-01', '2026-12-31'), 1, 'December: only the 12/2 task (a dateless done task is on no day)');
-  assert.equal(count('2026-12-01', '2026-12-31', 'folder-clean'), 1);
-  assert.equal(count('2026-11-01', '2026-12-31', 'folder-clean'), 1, 'folder filter: the unfiled repeat is out');
+  const repeats = [mkRepeat('rep-water', '물 마시기'), mkRepeat('rep-week', '주 2번 운동', null, { freq: 'weekly', period_only: true }),
+    mkRepeat('rep-month', '달마다 정산', null, { freq: 'monthly', period_only: true })];
+  const occurrences = [mkOcc('rep-water', '2026-11-30', '2026-12-01'), mkOcc('rep-week', '2026-12-14', T), mkOcc('rep-month', '2026-12-01', T)];
+  const listed = calendarListTasks(tasks);
+  const folders = [{ id: 'folder-clean', title: '주말 대청소', deleted_at: null, sort_key: 'F' }] as never[];
+  const input = (folderId: string | null = null): CalendarListInput => ({ blocks: buildTaskBlocks(listed, folders), storeTasks: tasks, timeBlocks: [],
+    repeats, occurrences, folderId, today: T });
+  const rows = (unit: 'day' | 'week' | 'month', date: string, folderId: string | null = null) => calendarBlockRows(input(folderId), unit, date);
+  const doneIds = (unit: 'day' | 'week' | 'month', date: string) => rows(unit, date).filter(r => r.done).map(r => r.id).sort();
+  const count = (from: string, to: string, folderId: string | null = null) => calendarDoneCount(input(folderId), from, to);
+  // Each case: the count equals the done rows the list holds in that span.
+  assert.deepEqual(doneIds('day', '2026-11-30'), ['a', 'rep-water|2026-11-30']);
+  assert.equal(count('2026-11-30', '2026-11-30'), 2);
+  assert.deepEqual(doneIds('day', '2026-12-01'), []);
+  assert.deepEqual(doneIds('day', T), ['e'], 'the finished 하는 중 is on 12/14');
+  assert.ok(!rows('day', '2026-11-30').some(r => r.id === 'e'), '…and not on 11/30');
+  assert.ok(!rows('day', '2026-12-02').some(r => r.id === 'f'), 'an open 하는 중 is on no day');
+  assert.deepEqual(doneIds('week', T), ['rep-week|2026-12-14'], 'the weekly repeat is in its week row');
+  assert.deepEqual(doneIds('month', '2026-12-01'), ['rep-month|2026-12-01'], 'the monthly repeat is in its month row');
+  assert.equal(count(T, '2026-12-20'), 2, 'this week: the 하는 중 (12/14) + the weekly repeat (week row starts 12/14)');
+  assert.equal(count('2026-12-01', '2026-12-31'), 4, 'December: 12/2 task, 하는 중, weekly and monthly repeats');
+  assert.equal(count('2026-11-01', '2026-11-30'), 2, 'November: the two rows listed on 11/30, not the 하는 중');
+  assert.equal(count('2026-12-01', '2026-12-31', 'folder-clean'), 1, 'folder filter: the same rows, that folder only');
+  assert.equal(count(T, '2026-12-16'), 1, 'a 3일 span holds no whole week: only the 하는 중 day row');
+  assert.equal(count('2026-11-30', '2026-12-06'), 3, 'the week of 11/30: its days only, the December row is not inside it');
   assert.equal(doneCountLabel(2), '2개 끝냄');
   assert.equal(doneCountLabel(0), '');
-  // The 캘린더 itself: 12/1 shows no December count from the 11/30 rows; 11/30's week has them.
-  const html = (d: string) => renderToStaticMarkup(React.createElement(CalendarV12, { ...calendarProps(d, tasks), repeats, occurrences }));
-  assert.match(html('2026-12-01'), /data-v12-done-month="">12월 1개 끝냄</);
-  assert.match(html('2026-11-30'), /data-v12-done-week="">11월 30일 주 3개 끝냄</);
-  // One rule: the head counts come from the 캘린더's own index (the rows behind its marks and lists).
+  // The 캘린더 itself reads the same function for its heads and its period rows.
+  const html = (d: string) => renderToStaticMarkup(React.createElement(CalendarV12, { ...calendarProps(d, tasks), blocks: buildTaskBlocks(listed, folders), folders, repeats, occurrences }));
+  assert.match(html('2026-12-01'), /data-v12-done-month="">12월 4개 끝냄</);
+  assert.match(html('2026-11-30'), /data-v12-done-week="">11월 30일 주 3개 끝냄</, '11/30 two + 12/2 one');
+  assert.match(html('2026-12-15'), /data-v12-done-week="">이번 주 2개 끝냄</);
   const src = readFileSync(join(__dirname, 'CalendarV12.tsx'), 'utf8');
-  assert.match(src, /calendarDoneCount\(index\.days, repeats, occurrences, from, to, scope, today\)/);
-  assert.doesNotMatch(src, /completedHistoryItems/);
+  assert.match(src, /calendarDoneCount\(listInput, from, to\)/);
+  assert.match(src, /calendarBlockRows\(listInput, 'week', periodStart\('week', day\)\)\.length/);
+  assert.match(src, /calendarIndex\(calendarListTasks\(tasks\), today, scope, false\)/);
+  assert.match(readFileSync(join(__dirname, '../today/TuToday.tsx'), 'utf8'), /const rows=calendarListTasks\(tasks\)/);
 });
 
 const calendarProps = (day: string, tasks: TuTask[], calls: { foldDone?: boolean }[] = []) => ({
@@ -201,12 +225,16 @@ test('Codex ② r1 P1-2/P1-3: the board shows the picked day\'s page and only th
   assert.ok(week.includes('창문 닦기') && week.includes('자료 목차') && week.includes('점심 약속'), 'every folder without a filter');
   const three = render({ day: '2026-12-12', rangeView: '3day' });
   assert.ok(three.includes('data-v4-col-head="2026-12-12"'));
+  // Codex ② r2: 주 → 3일 with 12/17 picked shows the 3 days from 12/17 (the page follows the view as well as the pick).
+  const three17 = render({ day: '2026-12-17', rangeView: '3day' });
+  assert.ok(three17.includes('data-v4-col-head="2026-12-17"') && !three17.includes('data-v4-col-head="2026-12-14"'));
   const clean = render({ day: '2026-12-12', folder: { id: 'folder-clean', title: '주말 대청소' } });
   assert.ok(clean.includes('창문 닦기'));
   assert.ok(!clean.includes('자료 목차') && !clean.includes('점심 약속'), 'other folders\' blocks are not shown, so they cannot be dragged');
   // A page turned on the board picks the day it lands on; the empty slot's line goes into the picked folder.
   const src = readFileSync(join(__dirname, '../today/PcTimePanel.tsx'), 'utf8');
   assert.match(src, /if \(pickDay && pickedDay !== anchor\) pickDay\(anchor\);/);
+  assert.match(src, /\[range, pickedDay, gridView\]\);/, 'a view change also brings the picked day into the page');
   assert.match(src, /const res = slotWrite\(store, \{ \.\.\.at, text \}, mode === 'range' \? onlyFolder : null\);/);
 });
 
