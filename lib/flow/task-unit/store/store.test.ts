@@ -515,6 +515,46 @@ test('next59: publish guards cover a parent, both sides of a move and unsent imp
   });
 });
 
+test('next59b: publishing sees a silent rename from another tab during an unrelated save backoff',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  const f=fixture(),x=newFolderId(),y=newFolderId(),z=newFolderId();
+  let fail=false,attempts=0;
+  const a=await f.start({autoSync:true,transport:async req=>{
+    if(fail && req.kind==='apply'){attempts++;return {ok:false,reason:'unavailable'};}
+    return f.server.handle(owner,req);
+  }});
+  t.after(()=>a.close());
+  for(const [i,id] of [x,y,z].entries())await a.putFolder(id,'폴더'+i,'K'+i);
+  await a.flush();
+  fail=true;
+  await a.updateFolder(x,{title:'재시도 대기'});await a.flush();
+  const retry=(await f.database.read()).meta.sendRetry;
+  assert.equal(retry?.at,now+1500);
+  const b=await f.start();
+  const rename=b.updateFolder(y,{title:'새 이름'});
+  b.close(); // The transaction commits without broadcasting its completion.
+  await rename;
+  await a.flush();
+  assert.equal(a.getFolders().find(row=>row.id===y)?.title,'폴더1');
+  assert.equal((await f.database.read()).outbox.size,2);
+  assert.equal(a.getHasUnsent(y),false);
+  assert.equal(await a.hasUnsentForPublish(y),true);
+  assert.equal(await a.hasUnsentForPublish(z),false);
+  assert.equal(attempts,1);
+  assert.deepEqual((await f.database.read()).meta.sendRetry,retry);
+});
+
+test('next59b: a clean tab blocks publishing if the shared queue cannot be read',async t=>{
+  await using(async(f,s)=>{
+    const id=newFolderId();
+    await s.putFolder(id,'저장된 폴더','K1');await s.flush();
+    assert.equal(s.getHasUnsent(),false);
+    assert.equal(await s.hasUnsentForPublish(id),false);
+    t.mock.method(f.database,'read',async()=>{throw Error('read failed');});
+    assert.equal(await s.hasUnsentForPublish(id),true);
+  });
+});
+
 test('U-32 missing receipt resends identical batch; known receipt pulls rows before dequeue',async()=>{
   for(const found of [false,true]){
     const f=fixture(), seen:TuBatch[]=[],during:string[]=[];

@@ -60,6 +60,7 @@ export interface TuActiveStore extends TuStore {
   sendWatchKey?(firstOpId:string):number|undefined;
   localUnsentText():LocalText[];
   flush():Promise<void>;
+  hasUnsentForPublish(folderId?:string):Promise<boolean>;
   close():void;
 }
 const equal=(a:unknown,b:unknown)=>a===b || JSON.stringify(a)===JSON.stringify(b);
@@ -575,6 +576,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(activeEdit===id){activeEdit='';editSession='';memory.end(lastWrite);}
     if(auto)sender?.schedule();
   }
+  function hasUnsent(s:Snapshot,folderId?:string){
+    let unreadable=false;
+    const staged=readOwnerStagedDetailOps(options.owner,s.meta.deviceId,storage,()=>{unreadable=true;});
+    const lines=journal.entries();
+    if(writeFailed || unreadable || journal.failed || dayDrafts.failed || dayDrafts.all().length)return true;
+    if(!s.outbox.size && !s.held.size && !lines.size && !pending.size && !staged.length)return false;
+    return !folderId || folderHasUnsent(folderId,s,lines,pending.values(),staged);
+  }
   const api:TuActiveStore={
     owner:options.owner,closeSignal:lifetime.signal,repeatScope:options.repeatScope,seriesWrite:options.seriesWrite,
     get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
@@ -599,13 +608,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent(folderId){
-      if(!folderId)return unsent;
-      let unreadable=false;
-      const staged=readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage,()=>{unreadable=true;});
-      const lines=journal.entries();
-      if(writeFailed || unreadable || journal.failed || dayDrafts.failed || dayDrafts.all().length)return true;
-      return folderHasUnsent(folderId,snapshot,lines,pending.values(),staged);
+    getHasUnsent:folderId=>folderId?hasUnsent(snapshot,folderId):unsent,
+    async hasUnsentForPublish(folderId){
+      // A deferred flush need not refresh this tab, and a closing writer can miss its broadcast.
+      try{
+        const current=await database.read();
+        return !database.durable || !storage || !writable() || current.meta.state!=='moved' ||
+          current.meta.epoch!==snapshot.meta.epoch || hasUnsent(current,folderId);
+      }catch{return true;}
     },
     getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getAnchorSeries:memory.getAnchorSeries,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
     // r6 (Codex r5 9): the server's copy of a task under this device's change (local.server), or the row as the server sent it.
