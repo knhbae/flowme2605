@@ -10,7 +10,6 @@ import { localOp, value } from './memory-store';
 import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 import { localToday } from '../compute/dates';
 import { ongoingUndoOp } from '../model/ongoing-wire';
-import { eventMarker } from '../model/event-read';
 import { isTimeBlockOp, timeBlockInverse, type TuTimeBlock } from '../model/time-blocks';
 import { isSeriesOp, seriesOps, type TuAnchorSeries } from '../model/anchor-series';
 
@@ -113,9 +112,10 @@ function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, 
   }
   if (!row) return;
   if(op.kind==='task.ongoing')return ongoingUndoOp(op,row,now,h.opId,localToday());
-  // 일정 줄 2a: the undo of 할 일 ↔ 일정 sets the kind back to what the row was (its end too).
-  if(op.kind==='task.kind'){if(op.action!=='set')return;const was=eventMarker(row.ext);
-    return {...h,kind:'task.kind',base:row.seq,action:'set',to:was?'event':'task',...(was?.end?{end:was.end}:{})};}
+  // 일정 줄 (event-fix 20261215, Codex P0): the undo of 할 일 ↔ 일정 (or of an end) is the kind's receipt undo. It lands only
+  // while the switch is on the server and the kind is what it left; its command is all or nothing, so the 마감 and 끝냄 it
+  // carries back never land over another device's newer change.
+  if(op.kind==='task.kind')return op.action==='set'?{...h,kind:'task.kind',base:row.seq,action:'undo',undoOf:op.opId}:undefined;
   switch(op.kind) {
     case 'record.put':return {...h,kind:'record.put',base:op.base,day:op.day,percent:row.percent,undoOf:op.opId};
     case 'task.set': return {...h,kind:'task.set',group:op.group,value:groupValue(row,op.group),base:row.seq} as TuOp;
@@ -170,8 +170,9 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     const keep=result.result!=='noop' || op.kind==='series.put' && back?.kind==='series.put';
     if (back && keep && result.result!=='rejected'){
       if(isSeriesOp(back))last.unshift(back);
-      // 일정 줄 (Codex 3차 FIX 1): 일정 → 할 일 goes back first, so a 마감 the same undo puts back lands on a 할 일.
-      else if(back.kind==='task.kind' && back.action==='set' && back.to==='task')kindFirst.unshift(back);
+      // 일정 줄 (Codex 3차 FIX 1): the kind goes back first, so a 마감 the same undo puts back lands on a 할 일, and a refused
+      // kind undo refuses the rest before it is read.
+      else if(back.kind==='task.kind')kindFirst.unshift(back);
       else inverse.ops.unshift(back);
       // fix3: which op each undo op takes back (outbox keepOthers, by op id).
       (inverse.sources??={})[op.opId]=back.opId;
@@ -181,6 +182,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     if(op.kind==='record.put' && result.progressEffect)(inverse.progress??=[]).push({opId:op.opId,id:op.id,device:s.meta.deviceId,effect:result.progressEffect});
     if(op.kind==='conflict.resolve' && result.resolutionEffect)(inverse.resolutions??=[]).push({opId:op.opId,effect:result.resolutionEffect});
     if(op.kind==='task.ongoing' && result.ongoingEffect)(inverse.ongoing??=[]).push({opId:op.opId,id:op.id,effect:result.ongoingEffect});
+    if(op.kind==='task.kind' && result.kindEffect)(inverse.kinds??=[]).push({opId:op.opId,id:op.id,effect:result.kindEffect});
   }
   inverse.ops.unshift(...kindFirst);
   inverse.ops.push(...last);

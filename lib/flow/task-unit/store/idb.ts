@@ -37,6 +37,8 @@ export type Inverse = {dateCommand?: string; dateGuard?: import('./date-guard').
   s3?:{opId:string;effect:S3Effect}[];
   progress?:{opId:string;id:string;device:string;effect:ProgressEffect}[];
   resolutions?:{opId:string;effect:ResolutionEffect}[];
+  /** 일정 줄 (event-fix 20261215): this device's task.kind effects (its receipt undo reads them before the server answers). */
+  kinds?:{opId:string;id:string;effect:import('../model/event').TuKindEffect}[];
   /** '하는 중' 1단계: this device's task.ongoing effects (its undo reads them before the server answers). */
   ongoing?:{opId:string;id:string;effect:import('../model/ongoing-read').TuOngoingEffect}[];
   /** r5d: one change split into TU_COMMAND_OPS pieces: every piece's entry has the same group (a folder delete's 되돌리기 takes all). */
@@ -53,6 +55,8 @@ export type Meta = {
   unconfirmedBatches?: TuBatch[];
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
+  /** 일정 줄 (event-fix 20261215): the last 할 일 ↔ 일정 command the server refused and the store dropped (store/sender). */
+  kindStale?:{id:string;taskId:string};
   snapWatch?:SnapWatch[];
   /** store/snap-guard rule 1: tasks a pull changed, checked for an old link once it is complete. */
   linkCheck?:string[];

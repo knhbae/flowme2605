@@ -115,7 +115,9 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
       // A block another device moved stays where it is, quietly (fix1 P0-2, fix3): no notice for an emptying or a restore
       // that did not happen.
       for(const [i,answer] of answers.entries())if((answer.result==='kept-other'&&!q.ops[i]?.kind.startsWith('block.'))||answer.result==='revived'){
-        s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
+        // 일정 줄 (event-fix P2): a kind (an end) another device changed first says so as a refused switch does.
+        if(q.ops[i]?.kind==='task.kind')s.meta.kindStale={id:answer.opId,taskId:q.ops[i].id};
+        else s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
       }
       // 12/8 (반복 지울지 멈출지): a repeat this device took to the trash that the server stopped instead, for a record this
       // device had not read (another device wrote it): one line says so (repeat/stop-day REPEAT_KEPT_NOTICE). r2 P1-3: what
@@ -148,6 +150,14 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     s.held.delete(q.cmdId);holdRejected(s,q,draft.reason,now,false);
     const h=s.held.get(q.cmdId);
     if(draft.series && h)s.held.set(q.cmdId,{...h,series:true});
+    // 일정 줄 (event-fix 20261215, Codex P0): a refused 할 일 ↔ 일정 command (a switch, an end, or their 되돌리기) is not
+    // kept for 다시 시도. The server refused it because the row changed on another device (its 마감, 끝냄 or kind); sent again
+    // on the newer row it would write over that change. It is dropped (the rebuild after this shows the row as the server
+    // has it) and the store says KIND_STALE_TEXT once (create-store).
+    if(h && q.ops.some(op=>op.kind==='task.kind')){
+      s.held.delete(q.cmdId);
+      s.meta.kindStale={id:q.ops[0].opId,taskId:q.ops[0].id};
+    }
   }
   if(s.held.size && (rejected.some(({draft})=>noteDraft(draft)) || batch.commands.some(c=>c.ops.some(op=>op.kind.startsWith('note.')))))organizeHeldNotes(s);
 }

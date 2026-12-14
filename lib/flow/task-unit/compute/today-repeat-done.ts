@@ -264,7 +264,8 @@ export function planTodayDoneItems<R extends TodayRepeatLike>(params: {
   for (const g of params.doneFolders) {
     const fRank = folderRank.get(g.folder.id) ?? unfiledRank;
     for (const line of g.lines) {
-      if (line.depth) continue;
+      // 일정 줄 (event-fix P1-2): an 일정 is never 끝낸 일, even one an older app or a stale device stored as done.
+      if (line.depth || isEventRow(line.task)) continue;
       const time = shortHm(line.task.do_time);
       indexed.push({
         entry: { kind: 'task', key: line.task.id, task: line.task, folderTitle: g.folder.title, time },
@@ -276,7 +277,7 @@ export function planTodayDoneItems<R extends TodayRepeatLike>(params: {
     }
   }
   for (const line of params.doneUnfiled) {
-    if (line.depth) continue;
+    if (line.depth || isEventRow(line.task)) continue;
     const time = shortHm(line.task.do_time);
     indexed.push({
       entry: { kind: 'task', key: line.task.id, task: line.task, folderTitle: null, time },

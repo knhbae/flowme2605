@@ -1,8 +1,9 @@
-import { localToday } from '../compute/dates';
+import { addDays, daysBetween, localToday } from '../compute/dates';
 import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import { normalizedFolderTitle } from '../model/folders';
-import { isEventStored, noCheckStored } from '../model/event-read';
+import { eventMarker, isEventStored, noCheckStored } from '../model/event-read';
+import { isMilestone } from '../model/task-base';
 import type { TuOp } from '../model/ops';
 import type { TuStore } from '../model/store-port';
 import { compareOrder, keyBetween } from '../model/sort-key';
@@ -66,6 +67,14 @@ function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_ke
     if(row.parent_id && ownDated(current.row))ops.push({...head(id),kind:'task.move',base:0,today,to:whenOf(current.row),sort_key:current.sort_key});
     const own_values=copiedOwnValues(current.row.own_values);
     if(own_values)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values}});
+    // 일정 줄 (event-fix P1-6): a copied 일정 stays an 일정, a 여러 날 one keeping its length from the copy's start.
+    const ev=isMilestone(current.row.own_values)?null:eventMarker(current.row.ext);
+    if(ev){
+      const at=row.parent_id && ownDated(current.row)?whenOf(current.row):when;
+      const len=ev.end && current.row.do_unit==='day' && current.row.do_date && ev.end>current.row.do_date?daysBetween(current.row.do_date,ev.end):0;
+      const end=len>0 && at.do_unit==='day' && at.do_date?addDays(at.do_date,len):undefined;
+      ops.push({...head(id),kind:'task.kind',base:0,action:'set',to:'event',...(end?{end}:{})});
+    }
     if(ops.length>500)throw new RangeError('한 번에 복사할 수 있는 줄 수를 넘었습니다.');
     for(const child of children(data.getTasks(),current.row.id).reverse())stack.push({row:child,parent_id:id,sort_key:child.sort_key});
   }

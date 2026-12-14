@@ -550,6 +550,9 @@ export function TaskDetail(props: TaskDetailProps) {
   useEffect(() => {
     if (!isRepeat && !taskTitleEditingRef.current && row) setTaskTitleDraft(row.title);
   }, [isRepeat, row?.title, row]);
+  // 일정 줄 (event-fix P1-6): 복사 of an 일정 carries task.kind; its decision loads with the 자세히 (G-02: 일정 rows only).
+  const eventShown = !isRepeat && !!row && rowMark(row) === 'event';
+  useEffect(() => { if (eventShown) void import('../../../../lib/flow/task-unit/model/event').catch(() => {}); }, [eventShown]);
 
   useEffect(() => {
     if (isRepeat) return;
@@ -1641,6 +1644,8 @@ export function TaskDetail(props: TaskDetailProps) {
   const chips = detailChips({
     kind: detailKind, readOnly: readOnlyAll, subtasksShown,
     dueShown: !!taskRow?.due_date || dueShownOpen, noDue: !dueOk, repeatFrom: !!taskRow?.repeat_from,
+    // 일정 줄 (event-fix P1-6): an 일정 has no 반복 here (반복 일정 is 2b); saving one made a repeat of a 할 일.
+    noRepeat: !!taskRow && rowMark(taskRow) === 'event',
     kindChip: !showRecordRow && !kindBoxOpen && !kindDisabled,
     emptyExtras: chipExtra, extrasLocked: isRepeat && !repeatExtrasWrite,
     hasLink: LINKS_WRITE
@@ -2381,7 +2386,7 @@ export function TaskDetail(props: TaskDetailProps) {
           {/* 메뉴 정리 1차 (MENU-PLAN-v2, 12/10): the line ⋯'s rare actions as one row of text buttons (it wraps). 하위: 다른 할 일
               아래로 · 따로 떼어 내기. '알리지 않기' is the 알림 switch above, '끝난 뒤 할 일 잇기' the '+ 이어진 일' chip. */}
           <div className={dd.endRow} role="group" aria-label="이 할 일로 더 하기" data-v4-detail-more="">
-            {root && taskRow && actions?.toOngoing && ongoingMenuNote(taskRow, today) !== null && (
+            {root && taskRow && actions?.toOngoing && ongoingMenuNote(taskRow, today) !== null && rowMark(taskRow) !== 'event' && (
               <button type="button" className={dd.endTxt} data-v4-detail-ongoing="" disabled={store.readOnly}
                 onClick={() => { actions.closeDetail(); actions.toOngoing?.(taskId); }}>하는 중으로</button>
             )}

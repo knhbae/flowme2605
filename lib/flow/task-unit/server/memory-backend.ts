@@ -37,6 +37,7 @@ type Receipt = {
   progressEffect?:ProgressEffect;device?:string;undone?:boolean;
   resolutionEffect?:ResolutionEffect;s3Effect?:S3Effect;
   ongoingEffect?:TuOngoingEffect;
+  kindEffect?:import('../model/event').TuKindEffect;
 };
 type Account = {
   erasedImportRows?:Record<string,unknown>[];flowHeads?:FlowHead[];flowVersions?:Version[];flowImports?:ImportRow[];flowReceipts?:Map<string,{hash:string;outcome:FlowOutcome}>;
@@ -280,6 +281,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
         return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone,seq:r.seq,result:r.answer.result}:undefined;
       },
       getOngoing:id=>{const r=a.ops.get(id);return r?.ongoingEffect?{id:r.entity,device:r.device,result:r.answer.result,effect:r.ongoingEffect,undone:r.undone}:undefined;},
+      getKind:id=>{const r=a.ops.get(id);return r?.kindEffect?{id:r.entity,device:r.device,result:r.answer.result,effect:r.kindEffect,undone:r.undone}:undefined;},
       ongoingAllowed:a.ongoingAllowed!==false,
       getMove: id => {
         const r = a.ops.get(id);
@@ -331,14 +333,14 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     const original = a.ops.get(decision.undoneOpId)!;
     a.ops.set(decision.undoneOpId, { ...original, effect: {...original.effect!, undone_by: op.opId} });
   }
-  const undone=decision.undoneProgress??decision.undoneResolution??decision.undoneS3??decision.undoneOngoing;
+  const undone=decision.undoneProgress??decision.undoneResolution??decision.undoneS3??decision.undoneOngoing??decision.undoneKind;
   if(undone){
     const prior=a.ops.get(undone)!;
     a.ops.set(undone,{...prior,undone:true,undoneBy:op.opId});
   }
   a.updatedAt=new Date(now).toISOString();
   a.ops.set(op.opId, {payload,batchId:batch.batchId,cmdId,epoch:batch.epoch,serverAt:a.updatedAt,seq:a.seq,answer,entity:op.id,effect:decision.effect,manualBefore,
-    s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,ongoingEffect:decision.ongoingEffect,device:batch.deviceId});
+    s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,ongoingEffect:decision.ongoingEffect,kindEffect:decision.kindEffect,device:batch.deviceId});
   return answer;
 }
 
@@ -500,7 +502,7 @@ export class TuMemoryBackend {
         const payload=JSON.parse(r.payload);
         const resolution=r.resolutionEffect;
         const noteBefore=r.s3Effect?.entries.find(e=>e.kind==='recordNote')?.before as import('../model/stage3').RecordNote|undefined;
-        const effect=r.ongoingEffect?{...r.ongoingEffect}:noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true,
+        const effect=r.kindEffect?{action:'set',before:r.kindEffect.before,after:r.kindEffect.after}:r.ongoingEffect?{...r.ongoingEffect}:noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true,
           ...(r.s3Effect.stopped?{stopped:r.s3Effect.stopped}:{})}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
           :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
         return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,

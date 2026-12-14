@@ -53,6 +53,12 @@ export function baseDayExt(milestone: boolean, write = baseDayWrite()): TuJsonOb
 }
 
 export type TuEvent = { v: 1; end?: string };
+/**
+ * 할 일 ↔ 일정 that did not land (event-fix 20261215, Codex P0): the server refused the switch or its 되돌리기 because the row
+ * changed on another device (its 마감, 끝냄 or kind). The store drops that command (no 다시 시도: resent on a newer row it
+ * would write over the other change) and says this once; the row shows as the server has it.
+ */
+export const KIND_STALE_TEXT = '다른 기기에서 바뀌었어요';
 
 /** Send gate (first path, store/outbox.ts): with the write switch off a command holding task.kind waits in the outbox, whole. */
 export function gateKindOpForSend(op: TuOp, writeKind = EVENT_ROW_WRITE): TuOp | null {

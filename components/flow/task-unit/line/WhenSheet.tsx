@@ -21,7 +21,7 @@ import { dueAllowed, EVENT_ROW_WRITE, eventEnd, isBaseDay, isEventRow } from '..
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
-import type { TuHeldCommand, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { readBase, readDueBase } from '../../../../lib/flow/task-unit/model/task-base';
 import { allTaskSlots, minutesClock, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
@@ -44,11 +44,8 @@ const EMPTY_FOLDERS: readonly TuFolder[] = [];
 const EMPTY_REPEATS: readonly TuRepeat[] = [];
 const EMPTY_OCCURRENCES: readonly TuOccurrence[] = [];
 const EMPTY_BLOCKS: readonly TuTimeBlock[] = [];
-const EMPTY_HELD: readonly TuHeldCommand[] = [];
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'] as const;
 const EVENT_SPAN_MAX = 366;
-export const KIND_STALE_FALLBACK = '다른 기기에서 바뀌었어요';
-
 /** Formats an 일정 end date chip as '12/27 (일)'. */
 export function formatEventEndChip(day: string): string {
   return `${Number(day.slice(5, 7))}/${Number(day.slice(8, 10))} (${WEEKDAYS[weekday(day) - 1]})`;
@@ -70,116 +67,130 @@ export function isValidEventEndDay(
   return endDay > startDay && endDay <= addDays(startDay, limit);
 }
 
-/** True when an error from commitOps reports a stale task.kind rejection ('exists'). */
-export function isStaleKindError(err: unknown, staleText = KIND_STALE_FALLBACK): boolean {
-  if (err instanceof Error && (err.message === 'exists' || err.message === staleText)) return true;
-  return typeof err === 'object' && err !== null && (err as { reason?: unknown }).reason === 'exists';
+/** Said when what the switch needs could not load (offline, never loaded before): nothing changed. */
+export const KIND_OFFLINE_TEXT = '연결되면 바꿀 수 있어요';
+type KindNotice = { text: string; sub?: string; undo?: { firstOpId: string } };
+type EventModule = typeof import('../../../../lib/flow/task-unit/model/event');
+const loadEvent = () => import('../../../../lib/flow/task-unit/model/event');
+/**
+ * event-fix P1-5 (Codex: offline, the row's own code failed to load and the page fell into the chunk reload): everything a
+ * switch shows next is loaded before anything is saved — the decision (model/event) and what a 할 일 row draws that an 일정
+ * row does not (the write line LineV21, the record ring). The 언제 창 starts this as it opens (preloadKindSwitch); a load
+ * that fails (offline, never loaded) is caught here and said quietly, never thrown to the page (store/chunk rules untouched,
+ * menu ① adds the offline decision there).
+ */
+const kindParts = () => Promise.all([loadEvent(), import('./LineV21'), import('../today/record/RecordSlots')]).then(([m]) => m);
+let kindPartsLoad: Promise<EventModule> | null = null;
+export function preloadKindSwitch(): Promise<EventModule | null> {
+  kindPartsLoad ??= kindParts().catch(error => { kindPartsLoad = null; throw error; });
+  return kindPartsLoad.catch(() => null);
 }
 
-/** Finds a held command rejected as stale ('exists') among watched task.kind op IDs. */
-export function findStaleKindHeld(
-  held: readonly TuHeldCommand[],
-  watchedOpIds: ReadonlySet<string>,
-): TuHeldCommand | null {
-  if (!watchedOpIds.size) return null;
-  for (const h of held) {
-    if (h.previousEpoch || h.reason !== 'exists') continue;
-    if (h.ops.some(op => op.kind === 'task.kind' && watchedOpIds.has(op.opId))) return h;
-  }
-  return null;
-}
-
-/** Handles a server-rejected stale task.kind command: announces KIND_STALE_FALLBACK and discards the stale overlay so the row shows as it now is. */
-export async function handleStaleKindHeld(args: {
-  store: TuStore;
-  held: readonly TuHeldCommand[];
-  watchedOpIds: Set<string>;
-  handledCmdIds: Set<string>;
-  notify?: (s: { text: string }) => void;
-}): Promise<boolean> {
-  if (!args.watchedOpIds.size) return false;
-  const stale = findStaleKindHeld(args.held, args.watchedOpIds);
-  if (!stale || args.handledCmdIds.has(stale.cmdId)) return false;
-  args.handledCmdIds.add(stale.cmdId);
-  const opIds = new Set(stale.ops.map(op => op.opId));
-  for (const opId of opIds) args.watchedOpIds.delete(opId);
-  (args.notify ?? snack)({ text: KIND_STALE_FALLBACK });
-  if (!args.store.readOnly && typeof args.store.discardHeld === 'function') {
-    await args.store.discardHeld(stale.cmdId, undefined, opIds).catch(() => {});
-  }
-  return true;
-}
-
-/** Dynamically loads model/event and commits 할 일 ↔ 일정, announcing the snack with 되돌리기 or failure/stale text. */
+/**
+ * 할 일 ↔ 일정 (event-fix 20261215). The ops come from the row as the store holds it now. The notice says what changed and
+ * what the switch took off (P1-3: '마감·완료 표시를 뺐어요'); its 되돌리기 (and the 언제 창's own strip) is the receipt undo,
+ * one command with the 마감 and 끝냄 it took (store/undo.ts). A switch the server refuses later (another device changed the
+ * row) is dropped by the store, which says KIND_STALE_TEXT (store/sender). 할 일로 바꾸기 never puts a 마감 back.
+ */
 export async function commitKindSwitch(args: {
   store: TuStore;
   id: string;
   toEvent: boolean;
-  onCommitted?: (opIds: readonly string[]) => void;
-  notify?: (s: { text: string; undo?: { firstOpId: string } }) => void;
+  onCommitted?: (done: { firstOpId: string; text: string; sub?: string }) => void;
+  notify?: (s: KindNotice) => void;
 }): Promise<boolean> {
   const notify = args.notify ?? snack;
   if (args.store.readOnly) return false;
   const cur = args.store.getTask(args.id);
   if (!cur || cur.deleted_at) return false;
-  const evMod = await import('../../../../lib/flow/task-unit/model/event');
+  const evMod = await preloadKindSwitch();
+  if (!evMod) { notify({ text: KIND_OFFLINE_TEXT }); return false; }
   const fresh = args.store.getTask(args.id);
   if (!fresh || fresh.deleted_at) return false;
+  // The screen offered the switch for the kind it showed; the row may have changed since (a pull while it was open).
+  if (!!evMod.eventMarker(fresh.ext) === args.toEvent) { notify({ text: evMod.KIND_STALE_TEXT }); return false; }
   const h = () => ({ opId: newOpId(), at: Date.now() });
   const ops = args.toEvent ? evMod.toEventOps(fresh, h) : evMod.toTaskOps(fresh, h);
+  const text = args.toEvent ? '일정으로 바꿨어요' : '할 일로 바꿨어요';
+  const sub = args.toEvent ? evMod.toEventLossText(fresh) ?? undefined : undefined;
   try {
     await args.store.commitOps(ops);
-    args.onCommitted?.(ops.map(op => op.opId));
-    notify({
-      text: args.toEvent ? '일정으로 바꿨어요' : '할 일로 바꿨어요',
-      undo: { firstOpId: ops[0].opId },
-    });
-    return true;
-  } catch (err) {
-    notify({
-      text: isStaleKindError(err, evMod.KIND_STALE_TEXT)
-        ? evMod.KIND_STALE_TEXT
-        : '저장하지 못했어요. 다시 시도해 주세요.',
-    });
+  } catch {
+    notify({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     return false;
   }
+  args.onCommitted?.({ firstOpId: ops[0].opId, text, ...(sub ? { sub } : {}) });
+  notify({ text, ...(sub ? { sub } : {}), undo: { firstOpId: ops[0].opId } });
+  return true;
 }
 
-/** Dynamically loads model/event and sets or clears an 일정's end day (`end = null` → 같은 날). */
+/** An 일정's end (`end = null` → 같은 날), sent only while the row is still an 일정 (P1-7). */
 export async function commitEventEnd(args: {
   store: TuStore;
   id: string;
   end: string | null;
-  onCommitted?: (opIds: readonly string[]) => void;
-  notify?: (s: { text: string; undo?: { firstOpId: string } }) => void;
+  onCommitted?: (done: { firstOpId: string; text: string }) => void;
+  notify?: (s: KindNotice) => void;
 }): Promise<boolean> {
   const notify = args.notify ?? snack;
   if (args.store.readOnly) return false;
   const cur = args.store.getTask(args.id);
   if (!cur || cur.deleted_at || cur.do_unit !== 'day' || !cur.do_date) return false;
-  const evMod = await import('../../../../lib/flow/task-unit/model/event');
+  const evMod = await preloadKindSwitch();
+  if (!evMod) { notify({ text: KIND_OFFLINE_TEXT }); return false; }
   const fresh = args.store.getTask(args.id);
   if (!fresh || fresh.deleted_at || fresh.do_unit !== 'day' || !fresh.do_date) return false;
-  if (args.end !== null && !isValidEventEndDay(fresh.do_date, args.end, evMod.EVENT_SPAN_LIMIT)) {
-    return false;
-  }
+  // Another device made it a 할 일 (maybe with a 마감) while the 끝 was being picked: an end would make it an 일정 again.
+  if (!evMod.eventMarker(fresh.ext)) { notify({ text: evMod.KIND_STALE_TEXT }); return false; }
+  if (args.end !== null && !isValidEventEndDay(fresh.do_date, args.end, evMod.EVENT_SPAN_LIMIT)) return false;
   const op = evMod.kindOp(fresh, 'event', { opId: newOpId(), at: Date.now() }, args.end ?? undefined);
+  const text = args.end ? '기간을 ' + eventSpanText(fresh.do_date, args.end) + '로 정했어요' : '하루 일정으로 바꿨어요';
   try {
     await args.store.commitOps([op]);
-    args.onCommitted?.([op.opId]);
-    notify({
-      text: args.end ? '기간을 ' + eventSpanText(fresh.do_date, args.end) + '로 정했어요' : '하루 일정으로 바꿨어요',
-      undo: { firstOpId: op.opId },
-    });
-    return true;
-  } catch (err) {
-    notify({
-      text: isStaleKindError(err, evMod.KIND_STALE_TEXT)
-        ? evMod.KIND_STALE_TEXT
-        : '저장하지 못했어요. 다시 시도해 주세요.',
-    });
+  } catch {
+    notify({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     return false;
   }
+  args.onCommitted?.({ firstOpId: op.opId, text });
+  notify({ text, undo: { firstOpId: op.opId } });
+  return true;
+}
+
+/**
+ * P1-4: a 여러 날 일정's start moved in the 언제 창 keeps its length (the end moves with it), in one command: the move, then
+ * the kind with the new end (SQL reads the ops in order, so the end is checked against the new start). 날짜 빼기 drops the
+ * end. 되돌리기 takes both back together.
+ */
+export async function commitEventStart(args: {
+  store: TuStore;
+  id: string;
+  to: { do_unit: 'day'; do_date: string } | { do_unit: 'none'; do_date: null };
+  notify?: (s: KindNotice) => void;
+}): Promise<boolean> {
+  const notify = args.notify ?? snack;
+  if (args.store.readOnly) return false;
+  const evMod = await preloadKindSwitch();
+  if (!evMod) { notify({ text: KIND_OFFLINE_TEXT }); return false; }
+  const row = args.store.getTask(args.id);
+  const end = row && evMod.eventMarker(row.ext)?.end;
+  if (!row || row.deleted_at || !end) return false;
+  const days = row.do_unit === 'day' && row.do_date && end > row.do_date
+    ? Math.round((Date.parse(end + 'T00:00:00Z') - Date.parse(row.do_date + 'T00:00:00Z')) / 86400000) : 0;
+  const nextEnd = args.to.do_unit === 'day' && days > 0 ? addDays(args.to.do_date, days) : undefined;
+  const at = Date.now();
+  const ops: TuOp[] = [
+    { kind: 'task.move', id: row.id, opId: newOpId(), at, base: row.seq, to: { ...args.to, do_time: args.to.do_unit === 'day' ? row.do_time : null },
+      sort_key: row.sort_key, today: localToday() } as TuOp,
+    evMod.kindOp(row, 'event', { opId: newOpId(), at }, nextEnd),
+  ];
+  try {
+    await args.store.commitOps(ops);
+  } catch {
+    notify({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    return false;
+  }
+  notify({ text: nextEnd ? '기간을 ' + eventSpanText(args.to.do_date!, nextEnd) + '로 옮겼어요' : '날짜를 뺐어요 · 소제목이 됐어요', undo: { firstOpId: ops[0].opId } });
+  return true;
 }
 
 // Native date controls zero-pad a single digit before the user has finished the segment.
@@ -343,6 +354,8 @@ export function WhenSheet({
   eventEnd?: {
     startDay: string;
     value: string | null;
+    /** A stored end that is not after the start (an older app moved it): nothing reads as chosen; 같은 날 clears it. */
+    stale?: boolean;
     disabled?: boolean;
     set: (end: string | null) => Promise<boolean | void> | boolean | void;
   };
@@ -370,7 +383,9 @@ export function WhenSheet({
   due?: { value: string | null; set: (d: string | null) => Promise<boolean | void> | boolean | void };
   more?: readonly WhenChip[];
   /** Last section ('종류'): quiet link button to switch 할 일 ↔ 일정. Omitted for 기준 날, read-only, or switch off. */
-  kindSwitch?: { label: string; disabled?: boolean; run: () => void };
+  kindSwitch?: { label: string; disabled?: boolean; run: () => void;
+    /** The switch just made here: what it did and its 되돌리기, on the first tap (event-fix P1-3). */
+    done?: { text: string; sub?: string; undo: () => void } };
   /** A timetable slot keeps its day. The choices exclude its current start and respect its length. */
   block?: { times: readonly string[]; adjustments: ReactNode };
   /** 'due': opened from the red ~M/D, so the 마감 line is open and in view. */
@@ -553,11 +568,11 @@ export function WhenSheet({
           type="button"
           className={w.chip}
           data-when-chip="same-day"
-          aria-pressed={!eventEndProp.value ? 'true' : 'false'}
+          aria-pressed={!eventEndProp.value && !eventEndProp.stale ? 'true' : 'false'}
           disabled={eventEndProp.disabled}
           onClick={() => {
             setEndOpen(false);
-            if (eventEndProp.value) void eventEndProp.set(null);
+            if (eventEndProp.value || eventEndProp.stale) void eventEndProp.set(null);
           }}
         >
           같은 날
@@ -811,6 +826,12 @@ export function WhenSheet({
             >
               {kindSwitch.label}
             </button>
+            {kindSwitch.done && (
+              <p className={w.note} role="status" data-when-kind-done="">
+                {kindSwitch.done.text}{kindSwitch.done.sub ? ' · ' + kindSwitch.done.sub : ''}
+                <button type="button" className={w.link} data-when-kind-undo="" onClick={kindSwitch.done.undo}>되돌리기</button>
+              </p>
+            )}
           </div>
         )}
 
@@ -865,27 +886,18 @@ export function TaskWhenSheet({
   const getRepeats = () => (typeof store.getRepeats === 'function' ? store.getRepeats() : EMPTY_REPEATS);
   const getOccurrences = () => (typeof store.getOccurrences === 'function' ? store.getOccurrences() : EMPTY_OCCURRENCES);
   const getBlocks = () => (typeof store.getTimeBlocks === 'function' ? store.getTimeBlocks() : EMPTY_BLOCKS);
-  const subStatus = (fn: () => void) => (typeof store.subscribeStatus === 'function' ? store.subscribeStatus(fn) : () => {});
-  const getHeld = () => (typeof store.getHeld === 'function' ? store.getHeld() : EMPTY_HELD);
   const folders = useSyncExternalStore(store.subscribe, getFolders, getFolders);
   const repeats = useSyncExternalStore(store.subscribe, getRepeats, getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, getOccurrences, getOccurrences);
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
-  const held = useSyncExternalStore(subStatus, getHeld, getHeld);
-  const watchedKindOps = useRef(new Set<string>());
-  const handledStaleCmds = useRef(new Set<string>());
   const kindBusy = useRef(false);
+  // P1-3: the last switch's own 되돌리기, in the sheet (the workspace notice under it needs the sheet closed first).
+  const [kindDone, setKindDone] = useState<{ firstOpId: string; text: string; sub?: string } | null>(null);
   const flows = useFlows();
   const task = tasks.find(t => t.id === id && !t.deleted_at);
   useEffect(() => { if (!task) close(); }, [task, close]);
-  useEffect(() => {
-    void handleStaleKindHeld({
-      store,
-      held,
-      watchedOpIds: watchedKindOps.current,
-      handledCmdIds: handledStaleCmds.current,
-    });
-  }, [held, store]);
+  // P1-5: what a switch needs loads as the sheet opens (online, as a rule), so a switch made offline later finds it.
+  useEffect(() => { if (eventWrite && !store.readOnly) void preloadKindSwitch(); }, [eventWrite, store]);
 
   const today = todayOverride ?? localToday();
   const nextWeek = addDays(startOfWeek(today), 7);
@@ -990,12 +1002,19 @@ export function TaskWhenSheet({
   const quickTimes = canEditTime ? timeChipList(free.more, currentClock) : undefined;
   const timeHeading = ev ? '시간' : !currentClock && targetDay === today ? '오늘 빈 시간' : '시간';
 
+  // P1-4: a 여러 날 일정 (an end stored) moves with its end; anything else moves as before.
+  const storedEnd = ev && eventWrite ? (task.ext?.event as { end?: unknown } | undefined)?.end : undefined;
+  const moveStart = (to: { do_unit: 'day'; do_date: string } | { do_unit: 'none'; do_date: null }) => {
+    if (typeof storedEnd !== 'string') { apply(to); return; }
+    close();
+    void commitEventStart({ store, id, to });
+  };
   const calendarExtraChips: CalendarExtraChip[] = [
     {
       key: 'none',
       label: sub ? '위 할 일 날짜 따르기' : '날짜 빼기',
       on: task.do_unit === 'none',
-      run: () => apply({ do_unit: 'none', do_date: null }),
+      run: () => moveStart({ do_unit: 'none', do_date: null }),
     },
   ];
 
@@ -1030,17 +1049,24 @@ export function TaskWhenSheet({
         ...(ev ? [] : [{ key: 'ongoing', label: '+ 며칠 계속 ›', run: () => { close(); detail(); } }]),
       ];
 
-  const watchKind = (opIds: readonly string[]) => {
-    for (const opId of opIds) watchedKindOps.current.add(opId);
+  const undoKind = () => {
+    const done = kindDone;
+    if (!done || store.readOnly) return;
+    setKindDone(null);
+    void store.undo({ firstOpId: done.firstOpId }).then(
+      () => snack({ text: '되돌렸어요' }),
+      () => snack({ text: '이 작업은 되돌릴 수 없습니다.' }),
+    );
   };
   const canWriteEvent = eventWrite && !store.readOnly;
   const kindSwitch = !isBaseDay(task) && canWriteEvent
     ? {
         label: ev ? '할 일로 바꾸기' : '일정으로 바꾸기',
+        done: kindDone ? { text: kindDone.text, sub: kindDone.sub, undo: undoKind } : undefined,
         run: () => {
           if (kindBusy.current) return;
           kindBusy.current = true;
-          void commitKindSwitch({ store, id, toEvent: !ev, onCommitted: watchKind }).finally(() => { kindBusy.current = false; });
+          void commitKindSwitch({ store, id, toEvent: !ev, onCommitted: setKindDone }).finally(() => { kindBusy.current = false; });
         },
       }
     : undefined;
@@ -1048,11 +1074,13 @@ export function TaskWhenSheet({
     ? {
         startDay: day,
         value: eventEnd(task),
+        // An end an older app left on or before the start: neither 같은 날 nor a date is shown as chosen (P1-4).
+        stale: typeof storedEnd === 'string' && !eventEnd(task),
         disabled: store.readOnly,
         set: (end: string | null) => {
           if (kindBusy.current) return Promise.resolve(false);
           kindBusy.current = true;
-          return commitEventEnd({ store, id, end, onCommitted: watchKind }).finally(() => { kindBusy.current = false; });
+          return commitEventEnd({ store, id, end, onCommitted: setKindDone }).finally(() => { kindBusy.current = false; });
         },
       }
     : undefined;
@@ -1091,7 +1119,7 @@ export function TaskWhenSheet({
             close();
             return;
           }
-          apply({ do_unit: 'day', do_date: picked });
+          moveStart({ do_unit: 'day', do_date: picked });
         },
       }}
       dateNote={[

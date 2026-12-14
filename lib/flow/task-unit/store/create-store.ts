@@ -12,7 +12,7 @@ import { isSeriesOp } from '../model/anchor-series';
 import { loadSeriesRule, seriesFirst, seriesRuleNow, touchesSeries } from './series-rule';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import { EVENT_ROW_WRITE } from '../model/event-read';
-import { endsEvent } from '../model/event-read';
+import { endsEvent, KIND_STALE_TEXT } from '../model/event-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,hasPendingHeldNote,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
 import type { TuDayMemo } from '../model/stage3';
@@ -216,6 +216,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let heldPending='';
   let status:TuSaveStatus={state:'saved',count:0};
   const initialNotice=snapshot.meta.syncNotice?.id;
+  // 일정 줄 (event-fix 20261215): a 할 일 ↔ 일정 command the server refused (store/sender dropped it) is said once, as the
+  // workspace notice; one from before this store opened is not said again.
+  let kindStaleSeen=snapshot.meta.kindStale?.id;
   let notice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
   const auto=options.autoSync!==false;
   let unsent=false;
@@ -249,6 +252,12 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(next.state==='saved' && dayDrafts.all().length)next={state:'memo-draft',count:dayDrafts.all().length};
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
+    const kindStale=snapshot.meta.kindStale;
+    if(kindStale && kindStale.id!==kindStaleSeen){
+      kindStaleSeen=kindStale.id;
+      // After the screen's own notice for the change (one notice at a time: this one is left on screen).
+      if(typeof window!=='undefined')setTimeout(()=>window.dispatchEvent(new CustomEvent('flowme:v4-snack',{detail:{text:KIND_STALE_TEXT}})),40);
+    }
     if(noticeChanged)notice=nextNotice;
     const stagedDetailCount=readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage).length;
     const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||stagedDetailCount||heldCount||writeFailed||journal.failed||dayDrafts.failed);
@@ -938,7 +947,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           // A 되돌리기 knows which op each of its ops takes back (fix3, by op id: outbox keepOthers takes out the one that would
           // undo what the server kept for another device).
           const q={...enqueue(s,ops,now(),false),takesBack:takesBackOf(entry,ops)};s.outbox.set(q.key,q);
-          if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing)
+          if(onQueued || entry.moves||entry.move||entry.progress||entry.resolutions||entry.s3||entry.ongoing||entry.kinds)
             s.outbox.set(q.key,{...q,undoContext:{...entry,ops:[]},...(onQueued?{trackReceipt:true}:{})});
           queuedId??=q.cmdId;
         }
@@ -984,6 +993,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           if(back.resolutions)context.resolutions=[...(context.resolutions??[]),...back.resolutions];
           if(back.s3)context.s3=[...(context.s3??[]),...back.s3];
           if(back.ongoing)context.ongoing=[...(context.ongoing??[]),...back.ongoing];
+          if(back.kinds)context.kinds=[...(context.kinds??[]),...back.kinds];
         }
         if(!all.length)return;
         // fix2 (reply71): a part the window saved more than once goes back to its first value in one op. An undo the server
@@ -993,7 +1003,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           : op.kind==='block.put'||op.kind==='block.delete' ? `block:${op.id}` : op.kind==='folder.set' ? `folder:${op.id}` : null;
         const firstValue=all.filter((op,i)=>{const k=slot(op);return !k || !all.slice(i+1).some(o=>slot(o)===k);});
         const q={...enqueue(s,firstValue,now(),false),takesBack};
-        s.outbox.set(q.key,context.moves||context.progress||context.resolutions||context.s3||context.ongoing?{...q,undoContext:context}:q);
+        s.outbox.set(q.key,context.moves||context.progress||context.resolutions||context.s3||context.ongoing||context.kinds?{...q,undoContext:context}:q);
         s.meta.undo=s.meta.undo.filter(entry=>!taken.has(entry));
       });
       if(auto)sender?.schedule();

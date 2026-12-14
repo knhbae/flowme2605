@@ -120,6 +120,7 @@ test('3차 FIX 1: the device\'s 되돌리기 of a switch takes the kind back bef
   const row = value<TuTask>(s, 'task', id)!;
   applyLocal(s, toEventOps(row, () => ({ opId: newOpId(), at: now + 1 })), now + 1, true);
   const undo = s.meta.undo.at(-1)!.ops;
-  assert.deepEqual(undo.map(o => o.kind === 'task.kind' ? 'kind:' + (o as { to: string }).to : o.kind + ':' + (o as { group?: string }).group),
-    ['kind:task', 'task.set:due']);
+  // event-fix 20261215 (Codex P0): the kind goes back by its receipt (action 'undo'), still first in the command.
+  assert.deepEqual(undo.map(o => o.kind === 'task.kind' ? 'kind:' + (o as { action: string }).action : o.kind + ':' + (o as { group?: string }).group),
+    ['kind:undo', 'task.set:due']);
 });

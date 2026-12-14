@@ -1,4 +1,5 @@
 import { isOpenOngoing } from '../model/ongoing-read';
+import { isEventRow } from '../model/event-read';
 import { compareOrder } from '../model/sort-key';
 import { minutesClock, type TuTimeBlock } from '../model/time-blocks';
 import type { TuFolder, TuTask, TuUnit } from '../model/types';
@@ -128,7 +129,9 @@ export function buildTaskBlocks(tasks:readonly TuTask[], folders:readonly TuFold
       if (!sub) continue;
       for (let i = sub.length - 1; i >= 0; i--) {
         const child = sub[i];
-        if (child.status !== 'skipped') {
+        // 일정 줄 (event-fix P2): an 일정 under a task is shown but never counted (rowShow counts: 할 일 only).
+        const counted = child.status !== 'skipped' && !isEventRow(child);
+        if (counted) {
           subTotal++;
           if (child.status === 'done') subDone++;
         }
@@ -136,7 +139,7 @@ export function buildTaskBlocks(tasks:readonly TuTask[], folders:readonly TuFold
         // Own-dated subtasks on another day/period are folded out and counted into otherDaySubtasks.
         if (!ownDated(child) || (child.do_unit === unit && child.do_date === date)) {
           stack.push({ task: child, depth: line.depth + 1 });
-        } else if (child.status !== 'skipped') {
+        } else if (counted) {
           otherDay++;
         }
       }

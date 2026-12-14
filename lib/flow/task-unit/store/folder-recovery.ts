@@ -124,7 +124,8 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
     ...(entry.progress?{progress:entry.progress.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
     ...(entry.resolutions?{resolutions:entry.resolutions.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
     ...(entry.s3?{s3:entry.s3.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
-    ...(entry.ongoing?{ongoing:entry.ongoing.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{})});
+    ...(entry.ongoing?{ongoing:entry.ongoing.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
+    ...(entry.kinds?{kinds:entry.kinds.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{})});
   if(removedFolders.size || ids.size){
     if(s.meta.ruleOps)s.meta.ruleOps=s.meta.ruleOps.map(id=>ids.get(id)??id);
     if(s.meta.snapWatch)s.meta.snapWatch=s.meta.snapWatch.map(w=>({...w,opId:ids.get(w.opId)??w.opId}));

@@ -32,6 +32,8 @@ export type ChipInput = {
   noDue?: boolean;
   /** Made from a repeat (반복에서 만든 일): its 반복 row shows instead. */
   repeatFrom: boolean;
+  /** No '+ 반복' (an 일정: 반복 일정 waits for 2b). */
+  noRepeat?: boolean;
   /** The '목표 / 기록 종류' chip (a check task whose 기록 row and choices are folded). */
   kindChip: boolean;
   /** The extra keys without a value (장소 · 비용 · 준비물; 걸리는 시간 always has its row under 언제). */
@@ -59,7 +61,7 @@ export function detailChips(i: ChipInput): Chip[] {
   if (root && !i.subtasksShown) out.push({ key: 'sub', label: '하위 할 일' });
   if ((i.kind === 'task' || i.kind === 'sub' || i.kind === 'ongoing') && !i.dueShown && !i.noDue) out.push({ key: 'due', label: '마감' });
   // 하는 중 has no '+ 반복' (mockup 3절); a subtask cannot repeat on its own.
-  if (i.kind === 'task' && !i.repeatFrom) out.push({ key: 'repeat', label: '반복' });
+  if (i.kind === 'task' && !i.repeatFrom && !i.noRepeat) out.push({ key: 'repeat', label: '반복' });
   if (i.kindChip) out.push({ key: 'kind', label: '목표 / 기록 종류' });
   if (!i.extrasLocked) for (const key of i.emptyExtras) if (key !== 'duration') out.push({ key, label: EXTRA_LABEL[key] ?? key });
   if (i.afterChip) out.push({ key: 'after', label: '이어진 일' });

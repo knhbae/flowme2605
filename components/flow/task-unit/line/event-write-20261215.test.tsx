@@ -31,9 +31,7 @@ const {
   commitEventEnd,
   commitKindSwitch,
   eventSpanText,
-  findStaleKindHeld,
   formatEventEndChip,
-  handleStaleKindHeld,
   isValidEventEndDay,
 } = req('./WhenSheet') as typeof import('./WhenSheet');
 const { LineWhenEnd } = req('./LineWhenEnd') as typeof import('./LineWhenEnd');
@@ -208,6 +206,7 @@ test('2. Switch to 일정 on a done task with 마감: op order, folder progress 
     assert.equal(ok, true);
     assert.equal(snacks.length, 1);
     assert.equal(snacks[0].text, '일정으로 바꿨어요');
+    assert.equal((snacks[0] as { sub?: string }).sub, '마감·완료 표시를 뺐어요', 'event-fix P1-3: the notice says what it took off');
     assert.ok(snacks[0].undo?.firstOpId, 'undo strip targets the switch command');
 
     const switched = store.getTask(taskId)!;
@@ -540,58 +539,30 @@ test('6. Stale switch (another device set 마감/끝냄 after base) surfaces KIN
     assert.equal(bReply.ok, true);
 
     // Device A switches from its stale screen (before pulling B's 마감)
-    const watched = new Set<string>();
-    const snacks: { text: string; undo?: { firstOpId: string } }[] = [];
-    const committed = await commitKindSwitch({
-      store: storeA,
-      id,
-      toEvent: true,
-      onCommitted: opIds => { for (const opId of opIds) watched.add(opId); },
-      notify: s => snacks.push(s),
-    });
+    const snacks: { text: string; sub?: string; undo?: { firstOpId: string } }[] = [];
+    const committed = await commitKindSwitch({ store: storeA, id, toEvent: true, notify: s => snacks.push(s) });
     assert.equal(committed, true);
     assert.equal(snacks[0].text, '일정으로 바꿨어요');
+    assert.equal(snacks[0].sub, undefined, 'A saw no 마감 or 끝냄: nothing to say was taken off');
 
-    // Sync with server: decideKind rejects with 'exists'; store holds the rejected command
+    // event-fix 20261215 (Codex P0): the server refuses it ('exists'); the store drops it (no 다시 시도) and the row shows B's
     await storeA.flush();
-    const staleHeld = findStaleKindHeld(storeA.getHeld(), watched);
-    assert.ok(staleHeld, 'held list carries the stale task.kind command with reason exists');
-    assert.equal(staleHeld!.reason, 'exists');
+    assert.equal(storeA.getHeld().length, 0, 'a refused 할 일 ↔ 일정 command is not kept for 다시 시도');
+    assert.equal(storeA.getTask(id)?.due_date, '2026-12-28', "A sees device B's 마감");
+    assert.equal(isEventRow(storeA.getTask(id)!), false, 'row stays a 할 일');
     assert.equal(KIND_STALE_TEXT, '다른 기기에서 바뀌었어요');
 
-    // TaskWhenSheet's stale handler surfaces KIND_STALE_TEXT and discards the stale overlay so the sheet shows B's row
-    const staleAlerts: { text: string }[] = [];
-    const handled = new Set<string>();
-    assert.equal(
-      await handleStaleKindHeld({
-        store: storeA,
-        held: storeA.getHeld(),
-        watchedOpIds: watched,
-        handledCmdIds: handled,
-        notify: s => staleAlerts.push(s),
-      }),
-      true,
-    );
-    assert.equal(staleAlerts.length, 1);
-    assert.equal(staleAlerts[0].text, KIND_STALE_TEXT);
-    assert.equal(findStaleKindHeld(storeA.getHeld(), watched), null);
-    assert.equal(storeA.getTask(id)?.due_date, '2026-12-28', 'sheet sees device B\'s 마감');
-    assert.equal(isEventRow(storeA.getTask(id)!), false, 'row stays a 할 일');
+    // A screen offering the switch for the kind it showed: the row is already that kind now → KIND_STALE_TEXT, nothing sent
+    const stale: { text: string }[] = [];
+    assert.equal(await commitKindSwitch({ store: storeA, id, toEvent: false, notify: s => stale.push(s) }), false);
+    assert.equal(stale[0].text, KIND_STALE_TEXT);
 
-    // Fake store whose commitOps rejects immediately: 'exists' -> KIND_STALE_TEXT; generic error -> retry message
+    // Fake store whose commitOps rejects immediately → the retry words
     const rowNow = storeA.getTask(id)!;
-    const makeFailingStore = (err: unknown): TuStore => ({
-      ...storeA,
-      readOnly: false,
-      getTask: (tid: string) => (tid === id ? rowNow : undefined),
-      commitOps: async () => { throw err; },
-    });
-    const staleNotices: { text: string }[] = [];
-    assert.equal(await commitKindSwitch({ store: makeFailingStore(new Error('exists')), id, toEvent: true, notify: s => staleNotices.push(s) }), false);
-    assert.equal(staleNotices[0].text, KIND_STALE_TEXT);
-
+    const failing: TuStore = { ...storeA, readOnly: false, getTask: (tid: string) => (tid === id ? rowNow : undefined),
+      commitOps: async () => { throw new Error('quota'); } };
     const errNotices: { text: string }[] = [];
-    assert.equal(await commitKindSwitch({ store: makeFailingStore(new Error('quota')), id, toEvent: true, notify: s => errNotices.push(s) }), false);
+    assert.equal(await commitKindSwitch({ store: failing, id, toEvent: true, notify: s => errNotices.push(s) }), false);
     assert.equal(errNotices[0].text, '저장하지 못했어요. 다시 시도해 주세요.');
   } finally {
     storeA.close();

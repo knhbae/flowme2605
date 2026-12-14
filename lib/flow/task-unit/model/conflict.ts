@@ -14,6 +14,7 @@ import { isTuOp } from './wire';
 import { keepOngoingOpen, readOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing-read';
 import { laterDecide } from './op-registry';
 import { eventMarker } from './event-read';
+import { isMilestone } from './task-base';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
@@ -50,6 +51,8 @@ export type TuDecisionContext = Stage3Context & {
   getMove?: (opId: string) => TuPriorMove | undefined;
   /** '하는 중' 1단계: a task.ongoing receipt (its undo reads it). */
   getOngoing?: (opId: string) => {id:string;device?:string;result:TuOutcome;effect:TuOngoingEffect;undone?:boolean}|undefined;
+  /** 일정 줄 (event-fix 20261215): a task.kind receipt (its undo reads it, model/event.ts). */
+  getKind?: (opId: string) => import('./event').TuKindReceipt | undefined;
   /** Server only: false when the account may not write 하는 중 (not a today-v4 preview account). */
   ongoingAllowed?: boolean;
   taskCount?: number;
@@ -67,10 +70,18 @@ export type TuDecision = {
   progressEffect?:ProgressEffect; undoneProgress?:string;
   resolutionEffect?:ResolutionEffect; undoneResolution?:string;
   ongoingEffect?:TuOngoingEffect; undoneOngoing?:string;
+  kindEffect?:import('./event').TuKindEffect; undoneKind?:string;
 };
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const taskId = new RegExp('^task-' + uuid + '$');
 const rejected = (reason: TuRejectReason): TuDecision => ({ result: 'rejected', reason });
+/** SQL 20261215100000 (tu_operation_internal_v1): 끝냄 or 진행률 on an 일정 (not a 기준 날) is refused. */
+export function eventDoneRefused(op: TuOp, row: TuTask): boolean {
+  if (!eventMarker(row.ext) || isMilestone(row.own_values)) return false;
+  if (op.kind === 'record.put') return op.end !== 'open';
+  if (op.kind !== 'task.set' || op.group !== 'done') return false;
+  return op.value.status !== 'open' || !!op.value.percent || op.value.done_on !== null;
+}
 
 export function normalizeTuTime(v:string | null): string | null {
   if (v === null) return null;
@@ -215,6 +226,9 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if (op.kind === 'task.restore' && row.deleted_at === null) return {result: 'noop'};
   // 일정 줄 (Codex 3차 FIX 2, 원칙 A): an 일정 has no 마감 (SQL: the same refusal in tu_operation_internal_v1).
   if (op.kind === 'task.set' && op.group === 'due' && op.value.due_date && eventMarker(row.ext)) return rejected('shape');
+  // event-fix 20261215 (Codex P1, SQL 20261215100000): nor 끝냄 or 진행률. A device that still shows it as a 할 일 (it has not
+  // read the switch yet) is refused here; only the open, 0 % value (a switch's own op) goes through. A 기준 날 keeps its rule.
+  if (eventDoneRefused(op, row)) return rejected('shape');
   if (op.kind === 'task.set' && op.group === 'parent') {
     const reason = checkParent(op.id, op.value.parent_id, ctx);
     if (reason) return rejected(reason);
