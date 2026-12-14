@@ -177,6 +177,7 @@ export function planTodayGroups<R extends TodayRepeatLike>(params: {
   openRepeats: readonly R[];
   folders: readonly TuFolder[];
   writeFolder?: string | null;
+  editingDraft?: string | null;
   standalone?: readonly StandaloneDayRow[];
   today?: string;
   blocks?: readonly TuTimeBlock[];
@@ -202,10 +203,13 @@ export function planTodayGroups<R extends TodayRepeatLike>(params: {
     const hm = minutesClock(b.start_min);
     if (hm < (starts.get(b.target_id) ?? '24:00')) starts.set(b.target_id, hm);
   }
-  for (const g of params.folderGroups) {
-    if (g.lines.length) section(g.folder).all.push(...bundleTaskLines(g.lines));
+  function addTasks(lines: readonly TuTaskLine[], folder?: TuFolder) {
+    for (const item of bundleTaskLines(lines)) {
+      if (item.key !== params.editingDraft) section(folder).all.push(item);
+    }
   }
-  unfiled.all.push(...bundleTaskLines(params.unfiledLines));
+  for (const g of params.folderGroups) addTasks(g.lines, g.folder);
+  addTasks(params.unfiledLines);
   for (const entry of params.standalone ?? []) {
     const { task, root, slotText } = entry;
     bucket(root.folder_id ?? task.folder_id).all.push({

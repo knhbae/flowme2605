@@ -284,7 +284,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;
   }
-  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: React.ReactNode) {
+  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: React.ReactNode, onDraft?: (id: string | null) => void) {
     const roots: string[] = [];
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
@@ -297,7 +297,10 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
-      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
+      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => {
+        onDraft?.(id && !roots.includes(id) ? id : null);
+        editing(id, base);
+      }} renderAfter={id => <>{notice(id)}
           {preview && !flat && !v4?.todayFoldDone && !v4?.flatFolders && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
           {kids(id, 1)}</>} />;
     // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더' (every line below), which opens there.

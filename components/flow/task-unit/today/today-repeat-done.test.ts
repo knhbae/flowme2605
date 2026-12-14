@@ -1025,13 +1025,15 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
 
   try {
     const folderId = newFolderId();
+    const otherFolder = newFolderId();
     const taskAId = newTaskId();
     const repeatBId = newRepeatId();
     const taskCId = newTaskId();
     await store.commitOps([
       { kind: 'folder.put', id: folderId, opId: newOpId(), at: clock, row: { title: '업무', sort_key: 'a' } },
+      { kind: 'folder.put', id: otherFolder, opId: newOpId(), at: clock, row: { title: '건강', sort_key: 'b' } },
       { kind: 'task.put', id: taskAId, opId: newOpId(), at: clock + 1, row: { title: '09시 일반 A', do_unit: 'day', do_date: TODAY, do_time: '09:00', folder_id: folderId, parent_id: null, sort_key: 'a' } },
-      { kind: 'repeat.put', id: repeatBId, opId: newOpId(), at: clock + 2, row: { title: '10시 반복 B', memo: null, folder_id: folderId, time: '10:00', checklist: [], rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, notify_off: false } },
+      { kind: 'repeat.put', id: repeatBId, opId: newOpId(), at: clock + 2, row: { title: '10시 반복 B', memo: null, folder_id: otherFolder, time: '10:00', checklist: [], rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, notify_off: false } },
       { kind: 'task.put', id: taskCId, opId: newOpId(), at: clock + 3, row: { title: '11시 일반 C', do_unit: 'day', do_date: TODAY, do_time: '11:00', folder_id: folderId, parent_id: null, sort_key: 'c' } },
     ]);
     await store.flush();
@@ -1075,11 +1077,13 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
     const inspectMixed = (dayTree: React.ReactNode) => {
       const inlineEl = dayTree as React.ReactElement<React.ComponentProps<typeof TodayInlineBlock>>;
       const tree = inlineHarness.render(inlineEl.props);
-      const lists = findElements(tree, el => el.type === TuLineList);
-      assert.equal(lists.length, 1, 'all tasks and repeats in the folder share ONE TuLineList');
-      const listEl = lists[0];
+      const timed = findElements(tree, el => el.props?.['data-v4-timed'] === '');
+      const childKeys = React.Children.toArray(timed).map(c => (c as React.ReactElement).key);
+      const editor = timed.find(el => el.key === taskCId);
+      assert.ok(editor, 'the timed section containing C keeps C’s own key');
+      const listEl = findElements(editor, el => el.type === TuLineList)[0];
       const renderedList = listHarness.render(listEl.props as React.ComponentProps<typeof TuLineList>) as React.ReactElement<{ children: React.ReactElement[] }>;
-      const childKeys = React.Children.toArray(renderedList.props.children).map(c => (c as React.ReactElement).key);
+      assert.deepEqual(renderedList.props.children.map(c => c.key), [taskCId], 'the editor stays under the same keyed list');
       const doneFold = findElements(tree, el => el.type === TodayDoneFold)[0];
       const doneEntries = (doneFold?.props.entries ?? []) as Array<{ key: string }>;
       const section = tree as React.ReactElement<{
@@ -1089,7 +1093,7 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
       return { listKey: listEl.key, childKeys, doneKeys: doneEntries.map(e => e.key), section };
     };
 
-    // 1. Initial render: A, B, C inside ONE TuLineList keyed by folder id; child keys are stable ids (never indices).
+    // 1. A and C belong to one folder. B in another folder must not split or merge C's editor when it settles.
     const before = inspectMixed(dayHarness.render(makeProps()));
     assert.equal(before.listKey, 'f-' + folderId);
     assert.deepEqual(before.childKeys, ['.$' + taskAId, '.$rep|' + repeatBId + '|' + TODAY, '.$' + taskCId]);
@@ -1185,7 +1189,14 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
     const persistedC = server.inspectBackup(owner).rows.tasks.find(t => t.id === taskCId);
     assert.equal(persistedC?.title, '한글 조합 완료', 'full composed text saved to backend');
 
-    // 6. Verify TodayInlineBlock never uses list index keys ("t-") in renderMixedGroup and keeps unfiled wrapped in a stable section key
+    // 6. A saved draft made under C stays in its editor until blur, then joins the untimed list exactly once.
+    const draft = mkTask('draft', '새 줄', { folder_id: folderId });
+    const params = { folders: store.getFolders(), unfiledLines: [], openRepeats: [],
+      folderGroups: [{ folder: store.getFolders().find(f => f.id === folderId)!, lines: [{ task: draft, depth: 0 }] }] };
+    assert.deepEqual(planTodayGroups({ ...params, editingDraft: draft.id }).namedFolders, []);
+    assert.deepEqual(planTodayGroups(params).namedFolders.flatMap(g => g.items.map(it => it.key)), [draft.id]);
+
+    // 7. The unfiled list keeps a stable section key.
     const inlineBlockSrc = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
     assert.ok(!inlineBlockSrc.includes("'t-' + idx"), 'no index-based chunk keys in TodayInlineBlock');
     assert.ok(inlineBlockSrc.includes('key="unfiled-group"'), 'unfiled group keeps stable wrapper key when showUnfiledHead flips');

@@ -73,6 +73,7 @@ export type TodayInlineBlockProps = {
     key?: string,
     mixedItems?: readonly MixedListItem[],
     lineTag?: ReactNode,
+    onDraft?: (id: string | null) => void,
   ) => ReactNode;
 };
 
@@ -110,6 +111,9 @@ export function TodayInlineBlock({
   const flows = useFlows();
   const doneStorage = v4?.doneOpenStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<string>>(() => readFoldedFolders());
+  // Enter under a timed row creates an untimed draft. Its editor owns it until blur,
+  // even after the first save would otherwise also show it in the untimed folder.
+  const [timedDraft, setTimedDraft] = useState<string | null>(null);
   const [v14ExpandedFolders, setV14ExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const [todayDoneOpen, setTodayDoneOpen] = useState<boolean>(() =>
     v4?.initialDoneOpen !== undefined ? v4.initialDoneOpen : readTodayDoneOpen(doneStorage, today),
@@ -164,6 +168,7 @@ export function TodayInlineBlock({
   const subs = useSubDayRows({ store, unit, date: subDay ? date : null, today, folderId: scope, openDetail: openTaskDetail, ...subDay });
   const planned = planTodayGroups({
     today, blocks: subs.blocks,
+    editingDraft: timedDraft,
     standalone: subs.rows.filter(s => s.task.status !== 'done'),
     unfiledLines: splitUnfiled.open,
     folderGroups: splitFolders.map(g => ({ folder: g.folder, lines: g.open })),
@@ -183,31 +188,19 @@ export function TodayInlineBlock({
   useEffect(() => { onHasDoneRows?.(hasDoneRows); }, [hasDoneRows, onHasDoneRows]);
   const hasAnyFolder = planned.namedFolders.length > 0 || doneItems.some(d => d.folderTitle !== null);
 
-  // A list owns a single insertion place. Keep adjacent timed rows together only while
-  // their folder matches, so Enter, drag and the row tag still use the right folder.
+  // Keep each timed tree keyed by its root. Merging adjacent runs by folder would
+  // remount the active editor when an intervening row settles into the done list.
   const closedFolder = (id: string) => !!v4 && foldedFolders.has(id) && v4.writeFolder !== id;
   const unfiledClosed = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
-  const timed: { key: string; folder: TuFolder | null; items: Item[]; first: boolean }[] = [];
+  const timed = planned.timed.filter(({ folder }) => !(folder ? closedFolder(folder.id) : unfiledClosed));
   const seenFolders = new Set<string>();
-  for (const { item, folder } of planned.timed) {
-    if (folder ? closedFolder(folder.id) : unfiledClosed) continue;
-    const last = timed.at(-1);
-    if (last && last.folder === folder) {
-      last.items.push(item);
-    } else {
-      const id = folder?.id ?? UNFILED_FOLD_KEY;
-      const first = !seenFolders.has(id);
-      seenFolders.add(id);
-      timed.push({ key: 'timed-' + (first ? id : item.key), folder, items: [item], first });
-    }
-  }
   const remaining = planned.namedFolders.filter(g => g.items.length || v4?.writeFolder === g.folder.id || closedFolder(g.folder.id));
   const remainingIds = new Set(remaining.map(g => g.folder.id));
   const showUnfiled = planned.unfiled.items.length > 0 || showBlank || unfiledClosed;
 
   // Fold-in (b): when the last open section holds only 1 visible row, mark the previous open section
   // so phone CSS keeps both of the last two rows' ⋯ clear of the + button even across folder boundaries.
-  const openSectionCounts = timed.map(g => ({ key: g.key, rows: rowCount(g.items) }));
+  const openSectionCounts = timed.map(({ item }) => ({ key: item.key, rows: rowCount([item]) }));
   for (const g of remaining) {
     if (closedFolder(g.folder.id)) continue;
     const rows = rowCount(g.items);
@@ -248,7 +241,7 @@ export function TodayInlineBlock({
     );
   };
 
-  const renderMixedGroup = (items: readonly TodayGroupItem<ProjectedRepeat>[], folderId: string | null, blank: boolean, folderTitle?: string) => {
+  const renderMixedGroup = (items: readonly Item[], folderId: string | null, blank: boolean, folderTitle?: string) => {
     const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
     const place = unit === 'day' && doTime ? { ...base, do_time: doTime } : base;
     const tag = v4 && folderTitle && (openFolder && folderId
@@ -284,7 +277,8 @@ export function TodayInlineBlock({
     const showRepeatBand = !blank && !store.readOnly && items.at(-1)?.kind === 'repeat';
     return (
       <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
-        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems, tag)}
+        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems, tag,
+          items[0]?.time ? setTimedDraft : undefined)}
         {showRepeatBand && (
           <button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folderId ?? ''} aria-label="반복 아래에 할 일 쓰기" onMouseDown={e => e.preventDefault()} />
         )}
@@ -327,16 +321,18 @@ export function TodayInlineBlock({
       )}
       {before}
       {subs.rows.some(s => s.task.status === 'done') && subs.render(subs.rows.filter(s => s.task.status === 'done'))}
-      {timed.map(({ key, folder, items, first }) => {
+      {timed.map(({ item, folder }) => {
         // A timed-only folder still needs one + drop target. Otherwise it lives with the untimed rows.
-        const head = first && (folder ? !remainingIds.has(folder.id) : planned.showUnfiledHead && !showUnfiled);
+        const id = folder?.id ?? UNFILED_FOLD_KEY;
+        const head = !seenFolders.has(id) && (folder ? !remainingIds.has(id) : planned.showUnfiledHead && !showUnfiled);
+        seenFolders.add(id);
         return (
-          <section key={key} data-v4-group="" data-v4-timed="" data-v4-tail-prev={tailPrevKey === key ? '' : undefined}
+          <section key={item.key} data-v4-group="" data-v4-timed="" data-v4-tail-prev={tailPrevKey === item.key ? '' : undefined}
             data-tu-folder={head ? folder?.id : undefined}>
             {head && <div data-v4-fold-tools="" data-tu-folder-target={folder?.id} data-v4-group-head={folder ? undefined : ''}>
-              <h3 className={v4css.gh}>{folderHead(folder?.id ?? UNFILED_FOLD_KEY, folder?.title ?? '폴더 없음', false, 0)}</h3>
+              <h3 className={v4css.gh}>{folderHead(id, folder?.title ?? '폴더 없음', false, 0)}</h3>
             </div>}
-            {renderMixedGroup(items, folder?.id ?? scope, false, folder?.title)}
+            {renderMixedGroup([item], folder?.id ?? scope, false, folder?.title)}
           </section>
         );
       })}
