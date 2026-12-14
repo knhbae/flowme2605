@@ -1,6 +1,6 @@
 # Alpha 운영
 
-12/9부터 Vercel에서 운영한다. 12/15 새벽 1시 10분 기준 운영판은 고리 시험 작은 수정 `083347b0`(배포 `dpl_7q4rnbFYTD2x8NN3niWBYiqiMSej`, `1nckzj93z`, BUILD `6tLp9ayfRStSUOdatMF6w`), 앱 복귀 대상은 메뉴 ① `311ac409`(`dpl_ANpjGz6jmsesjwoTthaUWAti1bXx`, `jiope81cm`, BUILD `gvpYUaLSsEj5hupsZKVV5`)다. 되돌리기: `vercel promote dpl_ANpjGz6jmsesjwoTthaUWAti1bXx --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-loopfix-deploy`다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
+12/9부터 Vercel에서 운영한다. 12/15 새벽 2시 20분 기준 운영판은 12/15 통합판 `094f5b4d`(배포 `dpl_2EdVZC9gZy6QnS3bs84KsyW45rpE`, `bdzvvykqp`, BUILD `d4Lq8tXPNeko6vUGMLioY`), 앱 복귀 대상은 고리 시험 작은 수정 `083347b0`(`dpl_7q4rnbFYTD2x8NN3niWBYiqiMSej`, `1nckzj93z`, BUILD `6tLp9ayfRStSUOdatMF6w`)다. 되돌리기: `vercel promote dpl_7q4rnbFYTD2x8NN3niWBYiqiMSej --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-int1215-deploy`다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
 
 ## 12/12 운영 기준
 
@@ -9,7 +9,8 @@
 - 운영 DB 변경은 총괄이 판단한다. **사용자 자료 삭제, 새 권한·역할 부여, 되돌리기 시험이 없는 변경**에만 사전 승인을 받는다. 백업 뒤 적용하고 지문과 복귀 절차를 기록해 사용자에게 알린다. 실데이터 접근 승인은 별도다.
 - 첫 판 DB 변경 3건을 적용했고 지문 8개가 일치했다. 첫 판 스위치는 꺼져 있고 초대 목록은 비어 있다. 후기 공개를 켤 때 체크 취소 시 비공개로 돌리는 처리를 적용한다.
 - 12/13 00:05에 미리보기 계정의 알림 발송을 켤 예정이다. 서버 점검 뒤 시험 알림, 아침 8시 요약, 시작 10분 전 알림이 실제 기기에 한 번씩 오는지 확인한다. 문제가 생기면 낮에 끄고 그날은 다시 켜지 않는다.
-- 일정 줄은 읽기만 가능하다. 12/10에 적용한 SQL은 다시 실행하지 않는다. 일정 전용 요약 SQL은 12/14 22:51에 운영에 적용했다(지문 `13166dcc`, 되돌리기 `runbooks/event-summary-20261217/rollback.sql`). 쓰기는 고친 쓰기 판이 검토를 통과한 뒤 켠다.
+- 일정 줄은 읽기만 가능하다. 12/10에 적용한 SQL은 다시 실행하지 않는다. 일정 전용 요약 SQL은 12/14 22:51에 운영에 적용했다(지문 `13166dcc`, 되돌리기 `runbooks/event-summary-20261217/rollback.sql`). 쓰기 판 `ec25ec67`은 READY다. 사용자에게 알리고 시험 계정 두 기기 확인 뒤 켠다.
+- 12/15 새벽 운영 DB 3건(총괄 판단, 백업·지문·되돌리기 SQL은 `db-backups/20261215-*`). 01:17 일정 끝냄·기록·종류 되돌리기 막기(`op_internal` `c1a98e30`, `kind_op` `269a1da3`). 01:40께 날짜만 되돌릴 때 순서(`tu_edit_internal_v1` `40c317a4`). 01:48 후기 판 순번(전역 시퀀스와 트리거, 함수 `44254566`·`c0a7b910`·`a6a7caf0`).
 
 근거는 `facts/FACTS-NOW.md`와 12/12 결정록, `runbooks/alarm-send-on-20261213.md`다. 아래 1~7절은 PC 운영 당시의 기록이다.
 
