@@ -1,6 +1,6 @@
 # Alpha 운영
 
-12/9부터 Vercel에서 운영한다. 12/14 밤 10시 기준 운영판은 12/14 통합판 `ba819afb`(배포 `dpl_3o7hvSZu8Mh11ZMLzmnGrzFvNrFh`, `mwbawbp9t`, BUILD `m4qoHfq0IToR2-QaTaYQm`), 앱 복귀 대상은 폴더 화면 1차 `9943fc1b`(`rb2oj3mxq`, BUILD `wFgzNhIMn0Ho3OZ4R-QRg`)다. 되돌리기: `vercel promote <rb2oj3mxq 주소> --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-int1214-deploy`다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
+12/9부터 Vercel에서 운영한다. 12/14 밤 11시 15분 기준 운영판은 메뉴 ① `311ac409`(배포 `dpl_ANpjGz6jmsesjwoTthaUWAti1bXx`, `jiope81cm`, BUILD `gvpYUaLSsEj5hupsZKVV5`), 앱 복귀 대상은 12/14 통합판 `ba819afb`(`dpl_3o7hvSZu8Mh11ZMLzmnGrzFvNrFh`, `mwbawbp9t`, BUILD `m4qoHfq0IToR2-QaTaYQm`)다. 되돌리기: `vercel promote dpl_3o7hvSZu8Mh11ZMLzmnGrzFvNrFh --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-menu1-deploy`다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
 
 ## 12/12 운영 기준
 
@@ -9,7 +9,7 @@
 - 운영 DB 변경은 총괄이 판단한다. **사용자 자료 삭제, 새 권한·역할 부여, 되돌리기 시험이 없는 변경**에만 사전 승인을 받는다. 백업 뒤 적용하고 지문과 복귀 절차를 기록해 사용자에게 알린다. 실데이터 접근 승인은 별도다.
 - 첫 판 DB 변경 3건을 적용했고 지문 8개가 일치했다. 첫 판 스위치는 꺼져 있고 초대 목록은 비어 있다. 후기 공개를 켤 때 체크 취소 시 비공개로 돌리는 처리를 적용한다.
 - 12/13 00:05에 미리보기 계정의 알림 발송을 켤 예정이다. 서버 점검 뒤 시험 알림, 아침 8시 요약, 시작 10분 전 알림이 실제 기기에 한 번씩 오는지 확인한다. 문제가 생기면 낮에 끄고 그날은 다시 켜지 않는다.
-- 일정 줄은 읽기만 가능하다. 12/10에 적용한 SQL은 다시 실행하지 않는다. 12/17경 일정 전용 요약 SQL을 적용·검증한 뒤 쓰기를 켤지 정한다.
+- 일정 줄은 읽기만 가능하다. 12/10에 적용한 SQL은 다시 실행하지 않는다. 일정 전용 요약 SQL은 12/14 22:51에 운영에 적용했다(지문 `13166dcc`, 되돌리기 `runbooks/event-summary-20261217/rollback.sql`). 쓰기는 고친 쓰기 판이 검토를 통과한 뒤 켠다.
 
 근거는 `facts/FACTS-NOW.md`와 12/12 결정록, `runbooks/alarm-send-on-20261213.md`다. 아래 1~7절은 PC 운영 당시의 기록이다.
 
