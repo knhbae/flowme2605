@@ -88,15 +88,28 @@ test('PcTimePanel default is 3일 and expanded; renders mockup wording, blocks, 
     today: TODAY,
     monthCalendar: React.createElement('div', { 'data-test-month-cal': 'true' }, '월 달력'),
     nowMinutes: 14 * 60 + 20,
+    // 메뉴 나무 v2 ②a: 3일·주 are the 캘린더 board's (mode 'range'); 오늘 is '일' only (below).
+    mode: 'range', rangeView: '3day',
   }));
 
-  // Default: 3일 view, expanded
+  // The board: 3일 view, never folded, no view tabs or 접기 of its own (the 캘린더 head has [3일 · 주 · 달 · 년]).
   assert.ok(html.includes('data-v4-time-panel="3day"'));
+  assert.ok(html.includes('data-v4-time-mode="range"'));
   assert.ok(html.includes('data-v4-side-folded="false"'));
-  assert.ok(html.includes('data-v4-time-view="3day" aria-pressed="true"'));
-  for (const label of ['일', '3일', '주', '달']) assert.ok(html.includes('>' + label + '<'));
-  assert.ok(html.includes('⟩ 접기<kbd>T</kbd>'));
+  assert.ok(!html.includes('data-v4-time-view='));
+  assert.ok(!html.includes('⟩ 접기<kbd>T</kbd>'));
   assert.ok(html.includes('11월 25일 수 ~ 27일 금'));
+
+  // 오늘's right column: 그날 시간, the day only, with 접기 and no other views.
+  const todayHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats, occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 14 * 60 + 20, initialPref: { view: 'day', folded: false },
+  }));
+  assert.ok(todayHtml.includes('data-v4-time-panel="day"'));
+  assert.ok(todayHtml.includes('data-v4-time-mode="today"'));
+  assert.ok(todayHtml.includes('>그날 시간<'));
+  assert.ok(todayHtml.includes('⟩ 접기<kbd>T</kbd>'));
+  for (const label of ['3일', '주', '달']) assert.ok(!todayHtml.includes('>' + label + '<'), label);
 
   // All-day row
   assert.ok(html.includes('종일'));
@@ -132,14 +145,14 @@ test('PcTimePanel folded handle, month view, duration chips popover ("지금: �
     initialPref: { view: '3day', folded: true },
   }));
   assert.ok(foldedHtml.includes('data-v4-side-folded="true"'));
-  assert.ok(foldedHtml.includes('<b>⟨</b>시간 칸 · T'));
+  assert.ok(foldedHtml.includes('<b>⟨</b>그날 시간 · T'));
 
   // Month view renders existing monthCalendar unchanged
   const monthHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
     ...baseProps,
     initialPref: { view: 'month', folded: false },
   }));
-  assert.ok(monthHtml.includes('data-v4-time-view="month" aria-pressed="true"'));
+  assert.ok(monthHtml.includes('data-v4-time-panel="month"'));
   assert.ok(monthHtml.includes('data-test-month-cal="true"'));
 
   // Duration popover: no duration -> "지금: 없음" + [30분][1시간][2시간]

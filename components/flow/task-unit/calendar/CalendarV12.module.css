@@ -132,3 +132,14 @@
   min-height: 48px; margin-right: 4px; padding: 0; border: 0; border-radius: 12px; background: none; font: inherit;
   font-size: 1.625rem; font-weight: 400; line-height: 1; color: var(--v4-accd); }
 .headSplit > .headAdd:active { background: var(--v4-press); }
+
+/* 메뉴 나무 v2 ②a·②b (12/14): the PC range board ([3일 · 주] time grid in the middle, the picked day on the right) and the
+   'N개 끝냄' counts on the week / month / board heads. */
+.boardRange { font-size: .8125rem; font-weight: 600; color: var(--v4-flow, #2b7d52); padding: 0 8px; }
+.doneLine { margin: 4px 16px 0; font-size: .8125rem; font-weight: 600; color: var(--v4-flow, #2b7d52); }
+.boardHost { display: flex; flex-direction: column; min-height: 0; }
+@media (min-width: 1100px) {
+  .wrap[data-v12-calendar="board"] { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, .9fr); align-items: stretch; overflow: hidden; }
+  .wrap[data-v12-calendar="board"] > section { overflow: hidden; height: 100%; }
+  .wrap[data-v12-calendar="board"] > .dayPanel { border-top: 0; border-left: 1px solid var(--v4-line); margin-top: 0; min-height: 100%; overflow: auto; }
+}

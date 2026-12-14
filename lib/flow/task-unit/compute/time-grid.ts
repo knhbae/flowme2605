@@ -24,7 +24,13 @@ export type DurationChip = (typeof DURATION_CHIPS)[number];
 export const RECENT_DURATIONS_STORAGE_KEY = 'flowme:v4:recent-durations:v1';
 export const RECENT_DURATIONS_LIMIT = 20;
 export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
-export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
+// 메뉴 나무 v2 ②a (12/14): 오늘's right column shows that day only ('일'); 3일·주·달 live on the 캘린더 board.
+export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: 'day', folded: false };
+/** The 캘린더 board's view on PC (3일 · 주 · 달 · 년), kept apart from 오늘's right column. */
+export type CalendarRangeView = '3day' | 'week' | 'month' | 'year';
+export const CALENDAR_RANGE_STORAGE_KEY = 'flowme:v4:calendar-range:v1';
+export const DEFAULT_CALENDAR_RANGE: CalendarRangeView = 'week';
+const RANGE_VIEWS: readonly CalendarRangeView[] = ['3day', 'week', 'month', 'year'];
 export const REPEAT_DRAG_TIP = '↻ 끌면 이번 회차 시간만 바뀌어요 · 아래 끝을 끌면 길이';
 /** A repeat block without a length handle (a time goal such as 목표 40분): the tip leaves out the length part. */
 export const REPEAT_DRAG_TIP_NO_RESIZE = '↻ 끌면 이번 회차 시간만 바뀌어요';
@@ -268,7 +274,7 @@ export function layoutDayBlocks<T extends { id: string; startMin: number; durati
   return out;
 }
 
-/** Reads PC right-panel view & folded preference from localStorage (defaults to 3일 + expanded). */
+/** Reads PC right-panel view & folded preference from localStorage as stored (defaults to 일 + expanded). */
 export function readPcPanelPref(storage: Pick<Storage, 'getItem'> | undefined): PcPanelPref {
   try {
     const raw = storage?.getItem(PC_PANEL_STORAGE_KEY);
@@ -281,6 +287,39 @@ export function readPcPanelPref(storage: Pick<Storage, 'getItem'> | undefined): 
   } catch {
     return { ...DEFAULT_PC_PANEL_PREF };
   }
+}
+
+/**
+ * 메뉴 나무 v2 ②a: 오늘's right column reads '일' whatever was stored. A browser that kept 3일·주·달 there moves that choice
+ * once to the 캘린더 board (only if the board has none yet) and stores '일' back, so an old value never opens a view
+ * 오늘 no longer has. Folded stays as it was.
+ */
+export function migratePcPanelPref(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined): PcPanelPref {
+  const stored = readPcPanelPref(storage);
+  if (stored.view === 'day') return stored;
+  const pref: PcPanelPref = { view: 'day', folded: stored.folded };
+  try {
+    if (storage) { // a non-'일' view can only come from a stored value
+      if (storage.getItem(CALENDAR_RANGE_STORAGE_KEY) === null) storage.setItem(CALENDAR_RANGE_STORAGE_KEY, JSON.stringify({ view: stored.view }));
+      storage.setItem(PC_PANEL_STORAGE_KEY, JSON.stringify(pref));
+    }
+  } catch { /* Private mode or full storage: 오늘 still opens '일' (in memory). */ }
+  return pref;
+}
+
+/** The 캘린더 board's stored view; '주' when none or unreadable. */
+export function readCalendarRange(storage: Pick<Storage, 'getItem'> | undefined): CalendarRangeView {
+  try {
+    const raw = storage?.getItem(CALENDAR_RANGE_STORAGE_KEY);
+    const view = raw ? (JSON.parse(raw) as { view?: unknown } | null)?.view : null;
+    return RANGE_VIEWS.includes(view as CalendarRangeView) ? view as CalendarRangeView : DEFAULT_CALENDAR_RANGE;
+  } catch {
+    return DEFAULT_CALENDAR_RANGE;
+  }
+}
+
+export function writeCalendarRange(storage: Pick<Storage, 'setItem'> | undefined, view: CalendarRangeView): void {
+  try { storage?.setItem(CALENDAR_RANGE_STORAGE_KEY, JSON.stringify({ view })); } catch { /* in memory only */ }
 }
 
 /** Saves PC right-panel view & folded preference to localStorage safely. */

@@ -11,7 +11,7 @@ import {
   DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, dropChoicePosition, exceedsMidnight, FLIP_HOLD_MS, FLIP_REPEAT_MS, FLOW_DRAG_TIP, formatDurationMinutes, gridFlipEdge, formatTimeMinutes, GRID_END_HOUR,
   GRID_START_HOUR, gridDays, gridRangeLabel, INITIAL_SCROLL_TOP_MARGIN_PX, initialGridScrollTop, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
-  pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
+  pxToSnappedMinutes, migratePcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
   recordRecentDuration, REPEAT_CROSS_DAY_TIP, REPEAT_DRAG_TIP, REPEAT_DRAG_TIP_NO_RESIZE, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
   stepDurationMinutes, timeToPx, writePcPanelPref,
   type DurationInfo, type PcPanelPref, type PcSideView,
@@ -61,12 +61,6 @@ import s from './PcTimePanel.module.css';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const WEEKDAY_KO = '월화수목금토일';
-const VIEW_TABS: readonly { key: PcSideView; label: string }[] = [
-  { key: 'day', label: '일' },
-  { key: '3day', label: '3일' },
-  { key: 'week', label: '주' },
-  { key: 'month', label: '달' },
-];
 const HOURS = Array.from({ length: GRID_END_HOUR - GRID_START_HOUR + 1 }, (_, i) => GRID_START_HOUR + i);
 
 // In-memory fallback when localStorage is blocked (e.g. private mode) across mount/unmount when 자세히 swaps in.
@@ -82,17 +76,18 @@ function loadDurationHistory(): string[] {
   return memoryDurationHistory ? [...memoryDurationHistory] : [];
 }
 
+// 메뉴 나무 v2 ②a: 오늘's right column is '일' only; a stored 3일·주·달 moves to the 캘린더 board (migratePcPanelPref).
 function loadPref(): PcPanelPref {
   if (typeof localStorage !== 'undefined') {
     try {
       if (localStorage.getItem(PC_PANEL_STORAGE_KEY) !== null) {
-        const pref = readPcPanelPref(localStorage);
+        const pref = migratePcPanelPref(localStorage);
         memoryPref = pref;
         return pref;
       }
     } catch { /* fallback below */ }
   }
-  return memoryPref ? { ...memoryPref } : readPcPanelPref(typeof localStorage !== 'undefined' ? localStorage : undefined);
+  return memoryPref ? { ...memoryPref, view: 'day' } : migratePcPanelPref(typeof localStorage !== 'undefined' ? localStorage : undefined);
 }
 
 function savePref(pref: PcPanelPref) {
@@ -312,6 +307,15 @@ export type PcTimePanelProps = {
   /** 원래 줄로 가기: shows that day in the list (TuToday's jump), then the block's line gets the caret. */
   onShowDay?: (day: string) => void;
   modalOpen?: boolean;
+  /**
+   * 메뉴 나무 v2 ②a (12/14): 'today' is 오늘's right column (그날 시간, the day only; `initialPref` still sets the view in
+   * tests); 'range' is the 캘린더 board, the same grid and drag for 3일 or 주 (`rangeView`), with no fold, tabs or 자세히.
+   * In 'range' a column head shows that day (`onShowDay`).
+   */
+  mode?: 'today' | 'range';
+  rangeView?: '3day' | 'week';
+  /** 'range': the first and last day in view, each time they change (the 캘린더 head counts what was finished in them). */
+  onRange?: (from: string, to: string) => void;
   /** Test hooks (optional). */
   initialPref?: PcPanelPref;
   initialPopoverTaskId?: string | null;
@@ -336,7 +340,7 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
 }
 
 export function PcTimePanel({
-  store, tasks, repeats, occurrences, paused, today, monthCalendar,
+  store, tasks, repeats, occurrences, paused, today, monthCalendar, mode = 'today', rangeView = 'week', onRange,
   hasDetail = false, onOpenDetail, onOpenTaskDetail, onBlockWhen, onOpenFolder, onShowDay, modalOpen = false,
   initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialPopoverMoreOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow, largeText: largeTextProp,
 }: PcTimePanelProps) {
@@ -344,7 +348,11 @@ export function PcTimePanel({
   const largeText = largeTextProp ?? measuredLarge;
   const getBlocks = useCallback(() => store.getTimeBlocks?.() ?? EMPTY_BLOCKS, [store]);
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
-  const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? loadPref());
+  const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? (mode === 'range' ? { view: rangeView, folded: false } : loadPref()));
+  const range = mode === 'range';
+  // The view and fold this panel draws: the board's own view in 'range', the stored (or test) pref in 'today'.
+  const view: PcSideView = range ? rangeView : pref.view;
+  const folded = range ? false : pref.folded;
   const [durationHistory, setDurationHistory] = useState<string[]>(() => (
     initialRecentDurations ? [...initialRecentDurations] : loadDurationHistory()
   ));
@@ -507,14 +515,14 @@ export function PcTimePanel({
   // next14c #7 (Gemini 3a): keep top clearance for the 08:00 label's upward overhang (including 150% font scale).
   useLayoutEffect(() => {
     const el = scrollerRef.current;
-    if (!el || pref.folded || pref.view === 'month') return;
+    if (!el || folded || view === 'month') return;
     if (!scrolledOnce.current) {
       scrolledOnce.current = true;
       const lbl = el.querySelector<HTMLElement>('[data-v4-hour-label="' + DEFAULT_SCROLL_HOUR + '"]');
       const overhang = lbl ? Math.ceil(Math.max(0, -lbl.offsetTop, lbl.offsetHeight / 2)) + 6 : INITIAL_SCROLL_TOP_MARGIN_PX;
       el.scrollTop = initialGridScrollTop(DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, Math.max(INITIAL_SCROLL_TOP_MARGIN_PX, overhang));
     }
-  }, [pref.folded, pref.view]);
+  }, [folded, view]);
 
   const updatePref = useCallback((next: PcPanelPref | ((old: PcPanelPref) => PcPanelPref)) => {
     setPref(old => {
@@ -558,6 +566,7 @@ export function PcTimePanel({
         setHoveredKey(null);
         return;
       }
+      if (range) return; // the 캘린더 board does not fold
       if (!shouldTogglePcPanelKey({
         key: e.key,
         code: e.code,
@@ -575,7 +584,7 @@ export function PcTimePanel({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [modalOpen, toggleFold]);
+  }, [modalOpen, toggleFold, range]);
 
   // Dismiss the block menus (duration popover, done popover, repeat block menu, drop choice) on pointerdown outside.
   // 시간표 블록 정리 (11/30): the repeat tip became a menu with actions, so it no longer fades after 3 seconds.
@@ -613,9 +622,11 @@ export function PcTimePanel({
     return true;
   };
 
-  const gridView = pref.view === 'month' ? null : pref.view;
+  const gridView = view === 'month' ? null : view;
   const days = useMemo(() => (gridView ? gridDays(gridView, anchor) : []), [gridView, anchor]);
   const daySet = useMemo(() => new Set(days), [days]);
+  const rangeFrom = days[0], rangeTo = days[days.length - 1];
+  useEffect(() => { if (rangeFrom && rangeTo) onRange?.(rangeFrom, rangeTo); }, [onRange, rangeFrom, rangeTo]);
 
   // Partition tasks (main do_time + tu_time_blocks_v1) and repeat occurrences into all-day chips and timed blocks per visible day.
   const { allDayByDay, timedByDay } = useMemo(() => {
@@ -1476,7 +1487,7 @@ export function PcTimePanel({
 
   // Listen for dragging a list line in [data-tu-scroll="days"] onto the time grid.
   useEffect(() => {
-    if (pref.folded || pref.view === 'month' || store.readOnly) return;
+    if (folded || view === 'month' || store.readOnly) return;
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || !(e.target instanceof Element)) return;
       const scroller = e.target.closest('[data-tu-scroll="days"]');
@@ -1526,12 +1537,12 @@ export function PcTimePanel({
     const list = document.querySelector('[data-tu-scroll="days"]');
     list?.setAttribute('data-v4-grid-drop', '');
     return () => { document.removeEventListener('pointerdown', onDown, true); list?.removeAttribute('data-v4-grid-drop'); };
-  }, [pref.folded, pref.view, store, startPointerDrag, today]);
+  }, [folded, view, store, startPointerDrag, today]);
 
   // Folded state: narrow vertical handle on the right edge (mockup §3).
-  if (pref.folded) {
+  if (folded) {
     return <button type="button" className={s.handle} data-v4-side-folded="true"
-      aria-label="시간 칸 펼치기 (T)" onClick={toggleFold}><b>⟨</b>시간 칸 · T</button>;
+      aria-label="그날 시간 펼치기 (T)" onClick={toggleFold}><b>⟨</b>그날 시간 · T</button>;
   }
 
   const totalHeight = (GRID_END_HOUR - GRID_START_HOUR) * DEFAULT_HOUR_PX;
@@ -1588,26 +1599,19 @@ export function PcTimePanel({
     void pickDurationChip(popTask.id, popover.baseSeq, parsed.label, popover.baseDuration);
   };
 
-  return <div ref={panelRef} className={s.panel} data-v4-time-panel={pref.view} data-v4-side-folded="false">
-    <div className={s.sbar}>
-      <div className={s.seg} role="group" aria-label="시간 칸 보기">
-        {VIEW_TABS.map(t => (
-          <button key={t.key} type="button" data-v4-time-view={t.key}
-            aria-pressed={pref.view === t.key}
-            onClick={() => { setPopover(null); setDonePopover(null); setRepeatTip(null); updatePref(old => ({ ...old, view: t.key })); }}>
-            {t.label}
-          </button>
-        ))}
-      </div>
+  return <div ref={panelRef} className={s.panel + (range ? ' ' + s.board : '')} data-v4-time-panel={view} data-v4-time-mode={mode} data-v4-side-folded="false">
+    {/* 메뉴 나무 v2 ②a: 오늘 shows that day only (그날 시간); 3일·주·달 are the 캘린더 board's, which brings its own head. */}
+    {!range && <div className={s.sbar}>
+      <b className={s.sbarTitle} data-v4-time-title="">그날 시간</b>
       {hasDetail && onOpenDetail && (
         <button type="button" className={s.detailBtn} data-v4-open-detail="" onClick={onOpenDetail}>자세히</button>
       )}
-      <button type="button" className={s.fold} data-v4-side-fold="" aria-label="시간 칸 접기 (T)" onClick={toggleFold}>
+      <button type="button" className={s.fold} data-v4-side-fold="" aria-label="그날 시간 접기 (T)" onClick={toggleFold}>
         ⟩ 접기<kbd>T</kbd>
       </button>
-    </div>
+    </div>}
 
-    {pref.view === 'month' ? (
+    {view === 'month' ? (
       <div className={s.monthHost} data-v4-month-view="">{monthCalendar}</div>
     ) : (
       <>
@@ -1630,9 +1634,16 @@ export function PcTimePanel({
         <div className={s.headGrid} style={{ '--cols': colsCount } as CSSProperties}>
           <span />
           {days.map(d => (
-            <div key={d} className={s.wh + (d === today ? ' ' + s.whToday : '')} data-v4-col-head={d}>
-              {WEEKDAY_KO[weekday(d) - 1]}<b>{Number(d.slice(8))}</b>
-            </div>
+            range && onShowDay ? (
+              <button type="button" key={d} className={s.wh + ' ' + s.whPick + (d === today ? ' ' + s.whToday : '')} data-v4-col-head={d}
+                aria-label={Number(d.slice(5, 7)) + '월 ' + Number(d.slice(8)) + '일 보기'} onClick={() => onShowDay(d)}>
+                {WEEKDAY_KO[weekday(d) - 1]}<b>{Number(d.slice(8))}</b>
+              </button>
+            ) : (
+              <div key={d} className={s.wh + (d === today ? ' ' + s.whToday : '')} data-v4-col-head={d}>
+                {WEEKDAY_KO[weekday(d) - 1]}<b>{Number(d.slice(8))}</b>
+              </div>
+            )
           ))}
           <span className={s.adLabel}>종일
             {/* v5: 2 rows a day, then '+N'; opened, 접기 here folds every day back. */}

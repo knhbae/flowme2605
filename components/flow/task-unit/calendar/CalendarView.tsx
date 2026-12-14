@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState, type ComponentProps } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
@@ -19,7 +19,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 
 type Props={hiddenFolders?:ReadonlySet<string>;day:string;today:string;select:(date:string)=>void;tasks:readonly TuTask[];folders:readonly TuFolder[];blocks:TaskBlocks;render:RenderBlock;repeats:readonly TuRepeat[];occurrences:readonly TuOccurrence[]};
 /** today-v4 preview accounts get the calendar-v1 tab (CalendarV12); everyone else keeps this one unchanged. */
-export function CalendarView(props:Props & {store?:TuStore;onLabel?:(label:string)=>void}) {
+export function CalendarView(props:Props & {store?:TuStore;onLabel?:(label:string)=>void;board?:ComponentProps<typeof CalendarV12>['board']}) {
   const preview=usePreview();
   return preview && props.store?<CalendarV12 {...props} store={props.store}/>:<CalendarClassic {...props}/>;
 }

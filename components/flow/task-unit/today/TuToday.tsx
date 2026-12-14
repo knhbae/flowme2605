@@ -861,7 +861,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
-      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
+      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}
+        board={preview && desktop?(view,show,range)=><PcTimePanel mode="range" rangeView={view} onRange={range} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
+          onOpenTaskDetail={actions.openDetail} onBlockWhen={actions.openBlockWhen} onOpenFolder={id=>openFolder(id)} onShowDay={show}
+          modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove} monthCalendar={null}/>:undefined}/>}
       {tab==='folders' && <FoldersView folderDrawer={folderDrawer} newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
         backToToday={wide && folderBack!==null?backToToday:undefined}
         unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide,rename}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openInFolders} render={render}/>}
@@ -890,7 +893,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
                 repeats={hasRepeats?<RepeatList store={store} hiddenFolders={paused} from={aimDay} to={aimDay} unit="day"/>:null}
                 openMenu={id=>actions.openMenu(id)} openDetail={id=>actions.openDetail(id)}/>;})()}</div>}/>:<>
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
-        <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'시간 칸':'달력'}</button>
+        <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'그날 시간':'달력'}</button>
         <button type="button" aria-pressed={sideNow==='detail'} disabled={!activeDetail} onClick={openSideDetail}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane subAsk={subAsk}/>:
         sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('calendar');}}/>:

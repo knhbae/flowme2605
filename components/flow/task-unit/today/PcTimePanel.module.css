@@ -1201,3 +1201,10 @@
   font-weight: 700;
   cursor: pointer;
 }
+
+/* 메뉴 나무 v2 ②a (12/14): 오늘's right column names itself '그날 시간' (no view tabs); the 캘린더 board is the same grid
+   in the middle column, its column heads pick the day shown on the right. */
+.sbarTitle { font-size: 14px; font-weight: 700; color: var(--v4-ink, inherit); margin-inline-end: auto; }
+.board { min-height: 0; height: 100%; }
+button.whPick { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: 8px; min-height: 44px; }
+button.whPick:hover, button.whPick:focus-visible { background: var(--v4-field, #f3f3f5); }
