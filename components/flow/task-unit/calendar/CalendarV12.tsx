@@ -27,8 +27,7 @@ import v4 from '../today/TuTodayV4.module.css';
 import cal from './CalendarV12.module.css';
 import { CalendarWriteDay } from './calendar-write';
 import { readCalendarRange, writeCalendarRange, type CalendarRangeView } from '../../../../lib/flow/task-unit/compute/time-grid';
-import { completedHistoryItems } from '../../../../lib/flow/task-unit/compute/past-days';
-import { doneCountBetween, doneCountLabel } from '../../../../lib/flow/task-unit/compute/calendar-done';
+import { calendarDoneCount, doneCountLabel } from '../../../../lib/flow/task-unit/compute/calendar-done';
 
 const WD = '월화수목금토일';
 // 폰 달력 날짜 누르기 (12/2 사용자 피드백, GEMINI-REVIEW-PHONE-CALENDAR-TAP): below 700px (the same line as the menus' wide
@@ -40,7 +39,13 @@ type Props = { hiddenFolders?: ReadonlySet<string>; day: string; today: string; 
    * 메뉴 나무 v2 ②a (12/14): on PC the 캘린더 is the range board [3일 · 주 · 달 · 년]. TuToday hands in the time grid (the
    * same PcTimePanel as 오늘's, mode 'range'); `show` opens a day on the right, `range` reports the days in view.
    */
-  board?: (view: '3day' | 'week', show: (date: string) => void, range: (from: string, to: string) => void) => ReactNode };
+  board?: (at: CalendarBoardAt) => ReactNode };
+/**
+ * What the board shares with the 캘린더 (Codex ② r1): the one picked day (`day`, changed by `select` when the board turns a
+ * page, by `show` when a column head is pressed) and the one folder filter, which also decides where new lines go.
+ */
+export type CalendarBoardAt = { view: '3day' | 'week'; day: string; select: (date: string) => void; show: (date: string) => void;
+  folder: { id: string; title: string } | null; range: (from: string, to: string) => void };
 const RANGE_LABEL: Record<CalendarRangeView, string> = { '3day': '3일', week: '주', month: '달', year: '년' };
 
 function Keys() {
@@ -68,8 +73,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const [filter, setFilter] = useState('');
   // ②a: with a board (PC) the view comes from the 캘린더's own stored choice (a 3일·주·달 once kept on 오늘 moved here).
   const [initial] = useState<CalendarRangeView>(() => board ? readCalendarRange(typeof localStorage === 'undefined' ? undefined : localStorage) : 'month');
-  const [annual, setAnnual] = useState(initial === 'year');
-  const [gridView, setGridView] = useState<'3day' | 'week' | null>(initial === '3day' || initial === 'week' ? initial : null);
+  // One view (Codex ② r1 P2): 3일·주·달·년 is a single choice; without a board (narrow window) 3일·주 read as 달 until it is back.
+  const [view, setView] = useState<CalendarRangeView>(initial);
+  const annual = view === 'year';
   const [shown, setShown] = useState<{ from: string; to: string } | null>(null);
   const [legend, setLegend] = useState(false), [sheet, setSheet] = useState(false), [periodOpen, setPeriodOpen] = useState(false);
   const [writing, setWriting] = useState<string | null>(null), [full, setFull] = useState(false);
@@ -89,14 +95,16 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   // render() reads folderId undefined as "every folder" (repeats and day memos of all folders); null would mean unfiled only.
   const only = folder?.id;
   const year = day.slice(0, 4), month = Number(day.slice(5, 7));
-  const boardView = board && !phone ? gridView : null;
+  const boardView = board && !phone && (view === '3day' || view === 'week') ? view : null;
   function setRange(next: CalendarRangeView) {
-    setAnnual(next === 'year'); setGridView(next === '3day' || next === 'week' ? next : null);
+    setView(next);
     if (next !== 'year') setLegend(false);
-    writeCalendarRange(typeof localStorage === 'undefined' ? undefined : localStorage, next);
+    if (board) writeCalendarRange(typeof localStorage === 'undefined' ? undefined : localStorage, next);
   }
-  // ②b: '끝낸 기록' lives here — how many were finished in the month, the picked day's week and the board's days.
-  const doneItems = useMemo(() => completedHistoryItems(tasks, repeats, occurrences), [tasks, repeats, occurrences]);
+  const setAnnual = (on: boolean) => setRange(on ? 'year' : 'month');
+  // ②b: '끝낸 기록' lives here — how many were finished in the month, the picked day's week and the board's days, counted on
+  // the days the 캘린더 lists them (calendarDoneCount), so every count has its rows on the days it covers.
+  const doneIn = (from: string, to: string) => doneCountLabel(calendarDoneCount(index.days, repeats, occurrences, from, to, scope, today));
   // The top bar shares its row with the save state: this year's months go without the year.
   useEffect(() => { onLabel?.(annual ? year + '년' : (year === today.slice(0, 4) ? '' : year + '년 ') + month + '월'); }, [onLabel, annual, year, month, today]);
   useEffect(() => () => onLabel?.(''), [onLabel]);
@@ -203,10 +211,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     <span className={cal.seg}><button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>달</button>
       <button type="button" aria-pressed={annual} onClick={() => { setAnnual(true); setLegend(false); }}>년</button></span>}
     {/* The board's own head already names its days; the 캘린더 head adds what was finished in them. */}
-    {boardView && shown && doneCountLabel(doneCountBetween(doneItems, shown.from, shown.to, scope)) && <span className={cal.boardRange} data-v12-done-count="range"
-      aria-label={rangeWords(shown.from, shown.to) + ' ' + doneCountLabel(doneCountBetween(doneItems, shown.from, shown.to, scope))}>
-      {'이 기간 ' + doneCountLabel(doneCountBetween(doneItems, shown.from, shown.to, scope))}</span>}
-    {!boardView && live.length > 0 && <button type="button" className={cal.chip} data-on={!!folder} aria-haspopup="dialog" aria-label={'폴더: ' + (folder?.title ?? '모든 폴더')}
+    {boardView && shown && doneIn(shown.from, shown.to) && <span className={cal.boardRange} data-v12-done-count="range"
+      aria-label={rangeWords(shown.from, shown.to) + ' ' + doneIn(shown.from, shown.to)}>{'이 기간 ' + doneIn(shown.from, shown.to)}</span>}
+    {live.length > 0 && <button type="button" className={cal.chip} data-on={!!folder} aria-haspopup="dialog" aria-label={'폴더: ' + (folder?.title ?? '모든 폴더')}
       title={folder?.title ?? '모든 폴더'} onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
     {!boardView && <span className={cal.nav}>
       {!annual && <button type="button" className={cal.info} aria-label="달력 표시의 뜻" aria-expanded={legend} onClick={() => setLegend(!legend)}><span>i</span></button>}
@@ -230,7 +237,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
         head: <><span className={v4.lb}>{year}년 안에</span><span className={v4.meta}>{yearCount}개</span></>, headClass: v4.dh, onHead: () => {},
         foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</div>}
       <Suspense fallback={null}><YearMonths year={year} tasks={tasks} scope={scope} today={today} missed={missed}
-        pick={d => { select(d); setAnnual(false); }} /></Suspense>
+        pick={d => { select(d); setRange('month'); }} /></Suspense>
     </section>;
   }
 
@@ -261,12 +268,13 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const placeholder = phone ? calendarWritePlaceholder(day, today) : undefined;
   const periodHead = (label: string, count: number) => <><span className={v4.lb}>{label}</span><span className={v4.meta}>{count}개</span></>;
   const weekFrom = startOfWeek(day), monthFrom = day.slice(0, 7) + '-01';
-  const weekDone = doneCountLabel(doneCountBetween(doneItems, weekFrom, addDays(weekFrom, 6), scope));
-  const monthDone = doneCountLabel(doneCountBetween(doneItems, monthFrom, endOfMonth(day), scope));
+  const weekDone = doneIn(weekFrom, addDays(weekFrom, 6));
+  const monthDone = doneIn(monthFrom, endOfMonth(day));
   return <div className={cal.wrap} data-v12-calendar={boardView ? 'board' : 'month'}>
     {boardView && board ? <section className={styles.panel + ' ' + cal.boardHost} data-tu-pane="" aria-label="기간 배치판" data-v12-board={boardView}>
       {control}{folderSheet}
-      {board(boardView, pick, (from, to) => setShown(old => old && old.from === from && old.to === to ? old : { from, to }))}
+      {board({ view: boardView, day, select, show: pick, folder: folder ? { id: folder.id, title: folder.title } : null,
+        range: (from, to) => setShown(old => old && old.from === from && old.to === to ? old : { from, to }) })}
     </section> :
     <section className={styles.panel} data-tu-pane="" aria-label="달력" style={{ flex: 'none' }}>
       {control}{folderSheet}
@@ -282,7 +290,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       <p className={cal.holidayFoot} data-v12-holiday-foot="">{HOLIDAY_RANGE_LABEL}</p>
       {folded && <button type="button" className={cal.unfold} onPointerDown={e => e.preventDefault()} onClick={() => setFull(true)}>달력 전체 보기 ▾</button>}
     </section>}
-    <div className={cal.dayPanel + ' ' + v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일"
+    {/* data-v12-dayrows: the board takes drags from these lines like 오늘's list (not from a past day: its dates change in 밀린 일). */}
+    <div className={cal.dayPanel + ' ' + v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일" data-v12-dayrows={boardView && !past ? '' : undefined}
+      data-v4-grid-drop={boardView && !past ? '' : undefined}
       onFocusCapture={e => {
         // Phone (4번): writing on this day folds the month to its week; blur (closeIfIdle) unfolds it.
         if (!phone || !(e.target instanceof HTMLTextAreaElement) || !e.target.hasAttribute('data-tu-title')) return;
@@ -294,7 +304,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
         <p className={cal.pastHint} data-v12-past-hint="">지난 날 · 날짜 바꾸기는 <button type="button" onClick={openOverdue}>밀린 일에서 ›</button></p>
         {/* V12-3/7 rules: the … menu points to 밀린 일 (data-tu-scroll="past"), the write line makes a task done on that day.
             The same block as other days, so sub-tasks, repeats and that day's memos show (Codex QA 3489f442 P2). */}
-        <div data-tu-scroll="past" data-tu-day={day}>
+        <div data-tu-scroll="past" data-tu-day={day} className={cal.pastRows}>
           {/* ②b: a past day is the 끝낸 기록 of that day — its done items show unfolded. */}
           {render(dayBlock, { folderId: only, showBlank: true, createDone: day, blankPlaceholder: placeholder, v4: { head, headClass: v4.dh, onHead: () => blankOf(day)?.focus(),
             foldDone: false, foldClass: v4.donef, sectionClass: v4.section, ...phoneHead } })}

@@ -862,8 +862,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}
-        board={preview && desktop?(view,show,range)=><PcTimePanel mode="range" rangeView={view} onRange={range} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          onOpenTaskDetail={actions.openDetail} onBlockWhen={actions.openBlockWhen} onOpenFolder={id=>openFolder(id)} onShowDay={show}
+        board={preview && desktop?at=><PcTimePanel mode="range" rangeView={at.view} onRange={at.range} day={at.day} select={at.select} folder={at.folder} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
+          onOpenTaskDetail={actions.openDetail} onBlockWhen={actions.openBlockWhen} onOpenFolder={id=>openFolder(id)} onShowDay={at.show}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove} monthCalendar={null}/>:undefined}/>}
       {tab==='folders' && <FoldersView folderDrawer={folderDrawer} newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
         backToToday={wide && folderBack!==null?backToToday:undefined}

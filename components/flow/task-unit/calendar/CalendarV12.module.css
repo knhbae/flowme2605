@@ -143,3 +143,5 @@
   .wrap[data-v12-calendar="board"] > section { overflow: hidden; height: 100%; }
   .wrap[data-v12-calendar="board"] > .dayPanel { border-top: 0; border-left: 1px solid var(--v4-line); margin-top: 0; min-height: 100%; overflow: auto; }
 }
+/* Codex ② r1 P2: a past day's dates change in 밀린 일, so its lines offer no ⋮⋮ to drag onto the board. */
+.pastRows :global([data-tu-grip]) { display: none !important; }

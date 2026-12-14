@@ -2,7 +2,7 @@
 // Future View v1.2 — PC right-panel time grid (preview accounts only, loaded lazily via v4Part).
 // Mockup: style-mockup/future-view-v1.2.html §2 & §3; today-v5 r2 item 5 (12/1): blocks are folder bar · title · time with
 // a ✓ when done, a circle on mouse hover finishes in one click, an empty slot opens a one-line write, all-day keeps 2 rows + '+N'.
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { checkless, rowMark } from '../../../../lib/flow/task-unit/model/event-read';
 import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -58,6 +58,8 @@ import { AfterGridTail } from './after/AfterTail';
 import { useBlockFit } from './block-fit';
 import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
+import { useBackLayer } from './back-layers';
+import { TuSessionOwnerContext } from '../session-owner';
 import { seenSeq } from '../../../../lib/flow/task-unit/store/memory-store';
 
 const WEEKDAY_KO = '월화수목금토일';
@@ -316,6 +318,15 @@ export type PcTimePanelProps = {
   rangeView?: '3day' | 'week';
   /** 'range': the first and last day in view, each time they change (the 캘린더 head counts what was finished in them). */
   onRange?: (from: string, to: string) => void;
+  /**
+   * 'range' (Codex ② r1): the 캘린더 owns one picked day and one folder filter, shared by the board, the right column and new
+   * items. The board always shows `day`; turning its pages (‹ › 오늘, a drag resting on an edge) picks the day it lands on
+   * (`select`). With `folder`, only that folder's blocks show (and can be dragged) and a line written on an empty slot goes
+   * into it.
+   */
+  day?: string;
+  select?: (date: string) => void;
+  folder?: { id: string; title: string } | null;
   /** Test hooks (optional). */
   initialPref?: PcPanelPref;
   initialPopoverTaskId?: string | null;
@@ -339,8 +350,31 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
   return stepDurationMinutes(raw, 0, startMin);
 }
 
+/** The empty slot's line as a new task at that day and time, in the 캘린더's folder when one is picked (Codex ② r1 P1-3). */
+export function slotWrite(store: TuStore, draft: { day: string; startMin: number; text: string }, folder: { id: string; title: string } | null) {
+  return ttWrite(store, { text: draft.text, folderId: folder?.id ?? null, folderName: folder?.title ?? null, day: draft.day, minute: draft.startMin });
+}
+
+/**
+ * Codex ② r1 P1-1: the empty slot's line when the panel goes away mid-typing (narrower than PC, back, another tab). Saved
+ * like a blur if the account that started it is still the one signed in; otherwise (or when it cannot be saved) nothing is
+ * written and the text comes back for the notice, so it is never dropped silently.
+ */
+export async function saveSlotDraftOnLeave(store: TuStore, draft: { day: string; startMin: number; text: string; owner: string | null },
+  folder: { id: string; title: string } | null, owner: (() => string | null) | null):
+  Promise<{ saved: true; text: string; firstOpId: string } | { saved: false; kept: string }> {
+  const kept = { saved: false as const, kept: draft.text.trim() };
+  if (!draft.text.trim() || store.readOnly || (owner && owner() !== draft.owner)) return kept;
+  const res = slotWrite(store, draft, folder);
+  if (!res.ok) return kept;
+  try {
+    await store.commitOps(res.ops);
+    return { saved: true, text: res.text, firstOpId: res.ops[0].opId };
+  } catch { return kept; }
+}
+
 export function PcTimePanel({
-  store, tasks, repeats, occurrences, paused, today, monthCalendar, mode = 'today', rangeView = 'week', onRange,
+  store, tasks, repeats, occurrences, paused, today, monthCalendar, mode = 'today', rangeView = 'week', onRange, day: pickedDay, select: pickDay, folder: onlyFolder = null,
   hasDetail = false, onOpenDetail, onOpenTaskDetail, onBlockWhen, onOpenFolder, onShowDay, modalOpen = false,
   initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialPopoverMoreOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow, largeText: largeTextProp,
 }: PcTimePanelProps) {
@@ -356,7 +390,7 @@ export function PcTimePanel({
   const [durationHistory, setDurationHistory] = useState<string[]>(() => (
     initialRecentDurations ? [...initialRecentDurations] : loadDurationHistory()
   ));
-  const [anchor, setAnchor] = useState(today);
+  const [anchor, setAnchor] = useState(() => (mode === 'range' && pickedDay) || today);
   const [nowMin, setNowMin] = useState(() => fixedNow ?? currentLocalMinutes());
   const [drag, setDrag] = useState<DragState | null>(null);
   const [resize, setResize] = useState<ResizeState | null>(null);
@@ -478,6 +512,22 @@ export function PcTimePanel({
   const [recordId, setRecordId] = useState<string | null>(null);
   const [hoveredKey, setHoveredKey] = useState<string | null>(initialHoverTipKey ?? null);
   const inlineComposing = useRef(false), inlineDone = useRef(false), slotDown = useRef(false);
+  // Codex ② r1: a line written on an empty slot is never dropped because the panel goes away (the window narrows below PC,
+  // back closes the 캘린더, the tab changes). Like the folder name rule: on the way out it is saved if it still belongs to
+  // the account that started it; otherwise the notice shows the text.
+  const sessionOwner = useContext(TuSessionOwnerContext);
+  const inlineDraft = useRef<{ day: string; startMin: number; text: string; owner: string | null } | null>(null);
+  const draftEnv = useRef({ store, folder: null as { id: string; title: string } | null, owner: sessionOwner });
+  draftEnv.current = { store, folder: mode === 'range' ? onlyFolder : null, owner: sessionOwner };
+  useEffect(() => () => {
+    const draft = inlineDraft.current;
+    inlineDraft.current = null;
+    if (!draft || inlineDone.current || !draft.text.trim()) return;
+    inlineDone.current = true;
+    const { store: at, folder, owner } = draftEnv.current;
+    void saveSlotDraftOnLeave(at, draft, folder, owner).then(r => snack(r.saved
+      ? { text: r.text, undo: { firstOpId: r.firstOpId } } : { text: '저장하지 못한 글: ‘' + r.kept + '’' }));
+  }, []);
 
   const panelRef = useRef<HTMLDivElement>(null);
   // Keyboard audit P2 (11/27): a menu opened from the keyboard takes focus; Esc gives it back to the block.
@@ -625,6 +675,18 @@ export function PcTimePanel({
   const gridView = view === 'month' ? null : view;
   const days = useMemo(() => (gridView ? gridDays(gridView, anchor) : []), [gridView, anchor]);
   const daySet = useMemo(() => new Set(days), [days]);
+  // 'range': the picked day is always in view (a day picked on 달·년 or the right column brings its page), and a page turned
+  // here picks the day it lands on, so the right column and new items never belong to a day the board is not showing.
+  useEffect(() => { if (range && pickedDay && !gridDays(gridView ?? 'week', anchor).includes(pickedDay)) setAnchor(pickedDay); },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new pick moves the page; a page turn reports below
+    [range, pickedDay]);
+  const turnedTo = useRef(anchor);
+  useEffect(() => {
+    if (!range || turnedTo.current === anchor) return;
+    turnedTo.current = anchor;
+    if (pickDay && pickedDay !== anchor) pickDay(anchor);
+  }, [range, anchor, pickDay, pickedDay]);
+  const inScope = (folderId: string | null | undefined) => !onlyFolder || folderId === onlyFolder.id;
   const rangeFrom = days[0], rangeTo = days[days.length - 1];
   useEffect(() => { if (rangeFrom && rangeTo) onRange?.(rangeFrom, rangeTo); }, [onRange, rangeFrom, rangeTo]);
 
@@ -646,7 +708,7 @@ export function PcTimePanel({
     }
 
     for (const task of tasks) {
-      if (task.deleted_at || task.parent_id || task.status === 'skipped') continue;
+      if (task.deleted_at || task.parent_id || task.status === 'skipped' || !inScope(task.folder_id)) continue;
       // Item #6: deadline-today tasks with no do_date are shown on today's list, so keep them in today's all-day unless placed via a block.
       if (daySet.has(today) && task.do_unit === 'none' && task.status === 'open' && task.due_date === today && !isOpenOngoing(task)) {
         if (!hasBlockByDay.get(today)?.has(task.id)) ad.get(today)!.push({ kind: 'task', id: task.id, task });
@@ -688,6 +750,7 @@ export function PcTimePanel({
       const sub = task.parent_id ? subtaskLook(byId, task) : null;
       if (task.parent_id && !sub) continue;
       const folderId = sub ? sub.folderId : task.folder_id;
+      if (!inScope(folderId)) continue;
       if (task.status === 'open' && folderId && paused.has(folderId)) continue;
       const done = task.status === 'done';
       const recs = store.getDayRecords(task.id);
@@ -717,7 +780,7 @@ export function PcTimePanel({
     // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day: its own name, then a '하위 · 위' tail (D3).
     for (const d of days) for (const s of ownDatedTimedOn(tasks, d)) {
       const startMin = parseTimeMinutes(s.task.do_time);
-      if (startMin === null) continue;
+      if (startMin === null || !inScope(s.folderId)) continue;
       const done = s.task.status === 'done';
       const recs = store.getDayRecords(s.task.id);
       const summary = done ? taskDoneSummary(s.task, recs, today) : { partial: false, label: null };
@@ -731,13 +794,13 @@ export function PcTimePanel({
 
     // v5 + T3: today's active 하는 중 tasks without a block today wait in today's all-day row (dragging creates a time block).
     if (daySet.has(today)) {
-      for (const task of ongoingCandidates(tasks, today, today, timeBlocks)) ad.get(today)!.push({ kind: 'task', id: task.id, task, ongoing: true });
+      for (const task of ongoingCandidates(tasks, today, today, timeBlocks)) if (inScope(task.folder_id)) ad.get(today)!.push({ kind: 'task', id: task.id, task, ongoing: true });
     }
 
     const from = days[0], to = days[days.length - 1];
     for (const occ of projectRepeats(repeats, occurrences, from, to, today)) {
       if (occ.unit !== 'day' || !daySet.has(occ.day)) continue;
-      if (occ.status === 'skipped') continue;
+      if (occ.status === 'skipped' || !inScope(occ.repeat.folder_id)) continue;
       if (occ.status === 'open' && occ.repeat.folder_id && paused.has(occ.repeat.folder_id)) continue;
       const startMin = parseTimeMinutes(occ.time);
       if (startMin === null) {
@@ -768,7 +831,8 @@ export function PcTimePanel({
     }
 
     return { allDayByDay: ad, timedByDay: timed };
-  }, [days, daySet, tasks, repeats, occurrences, today, paused, store, timeBlocks]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- inScope reads onlyFolder
+  }, [days, daySet, tasks, repeats, occurrences, today, paused, store, timeBlocks, onlyFolder?.id]);
 
   const placedByDay = useMemo(() => {
     const map = new Map<string, ReturnType<typeof layoutDayBlocks<GridEntry>>>();
@@ -892,6 +956,7 @@ export function PcTimePanel({
     inlineDone.current = false;
     inlineComposing.current = false;
     closeMenus();
+    inlineDraft.current = { day, startMin, text: '', owner: sessionOwner?.() ?? null };
     setInline({ day, startMin });
   };
   const endInline = async (how: 'save' | 'cancel', text: string) => {
@@ -899,9 +964,10 @@ export function PcTimePanel({
     if (!at || inlineDone.current) return;
     inlineDone.current = true;
     inlineComposing.current = false;
+    inlineDraft.current = null;
     setInline(null);
     if (how === 'cancel' || !text.trim() || store.readOnly) return;
-    const res = ttWrite(store, { text, folderId: null, folderName: null, day: at.day, minute: at.startMin });
+    const res = slotWrite(store, { ...at, text }, mode === 'range' ? onlyFolder : null);
     if (!res.ok) { if (res.message) snack({ text: res.message }); return; }
     try {
       await store.commitOps(res.ops);
@@ -909,9 +975,16 @@ export function PcTimePanel({
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
       inlineDone.current = false;
+      inlineDraft.current = { day: at.day, startMin: at.startMin, text, owner: sessionOwner?.() ?? null };
       setInline({ ...at, text });
     }
   };
+  // Touch back (back-guard): an open block menu or the empty-slot line closes first (the line is saved, as on blur), never the
+  // 캘린더 or 오늘 behind it.
+  useBackLayer(panelRef, () => {
+    if (inline) void endInline('save', inlineDraft.current?.text ?? '');
+    else { closeMenus(); setPickingExtra(null); }
+  }, !!(inline || popover || donePopover || repeatTip || dropChoice || pickingExtra));
 
   const commitPlaceSlot = useCallback(async (taskId: string, day: string, startMin: number, forceBlock = false, minutes?: number) => {
     if (store.readOnly) return;
@@ -1490,7 +1563,8 @@ export function PcTimePanel({
     if (folded || view === 'month' || store.readOnly) return;
     const onDown = (e: PointerEvent) => {
       if (e.button !== 0 || !(e.target instanceof Element)) return;
-      const scroller = e.target.closest('[data-tu-scroll="days"]');
+      // 'range': the 캘린더's right column (a day from today on) drags onto the board like 오늘's list.
+      const scroller = e.target.closest(range ? '[data-tu-scroll="days"], [data-v12-dayrows]' : '[data-tu-scroll="days"]');
       if (!scroller) return;
       // [data-tu-drag]: a 하는 중 row (OngoingSection) drags onto the grid like a line (모델 v2, Codex 12/1 P2): it gets that
       // day and time and stays 하는 중.
@@ -1537,7 +1611,7 @@ export function PcTimePanel({
     const list = document.querySelector('[data-tu-scroll="days"]');
     list?.setAttribute('data-v4-grid-drop', '');
     return () => { document.removeEventListener('pointerdown', onDown, true); list?.removeAttribute('data-v4-grid-drop'); };
-  }, [folded, view, store, startPointerDrag, today]);
+  }, [folded, view, store, startPointerDrag, today, range]);
 
   // Folded state: narrow vertical handle on the right edge (mockup §3).
   if (folded) {
@@ -2154,6 +2228,7 @@ export function PcTimePanel({
                         style={{ top: Math.round(timeToPx(inline.startMin, DEFAULT_HOUR_PX)) }}>
                         <input type="text" className={s.inlIn} data-v4-inline-input="" autoFocus autoComplete="off" enterKeyHint="done"
                           aria-label={`${formatTimeMinutes(inline.startMin)} 새 할 일`} placeholder="할 일 쓰기" defaultValue={inline.text ?? ''}
+                          onChange={e => { if (inlineDraft.current) inlineDraft.current.text = e.currentTarget.value; }}
                           onCompositionStart={() => { inlineComposing.current = true; }}
                           onCompositionEnd={() => { inlineComposing.current = false; }}
                           onKeyDown={e => {
