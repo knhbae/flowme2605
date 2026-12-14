@@ -66,6 +66,24 @@ function liveRows(store: TuStore, ids: readonly string[] | undefined): TuTask[] 
   return (ids ?? []).map(id => store.getTask(id)).filter((row): row is TuTask => !!row && !row.deleted_at);
 }
 
+/** Both Enter and "아래에 할 일 추가" must respect every fixed neighbour, even outside this list.
+ * A folder page supplies the rows after its editable slice. Today supplies the complete order. */
+function insertionBounds(props: TuLineListProps, visible: readonly string[], id: string, next: TuPlace, projectOn?: string | null) {
+  if (props.todayOrder) {
+    const fixed = props.todayOrder.following(id, next);
+    return { following: fixed, fixed };
+  }
+  const fixed = props.before && liveRows(props.store, props.before);
+  const following = liveRows(props.store, visible.slice(visible.indexOf(id) + 1)).filter(row => {
+    if (row.parent_id !== next.parent_id) return false;
+    if (next.parent_id) return true;
+    const other = projectOn ? splitSiblingPlace(rowPlace(row), projectOn) : row;
+    return other.folder_id === next.folder_id && other.do_unit === next.do_unit && other.do_date === next.do_date;
+  });
+  if (fixed) following.push(...fixed);
+  return { following, fixed };
+}
+
 // Rendered lists that can open an unsaved line under one of their tasks ("아래에 할 일 추가" in the today-v4 menu).
 export type BelowTarget = { el: () => HTMLElement | null; insert: (id: string) => boolean };
 const belowTargets = new Set<BelowTarget>();
@@ -181,22 +199,12 @@ export function TuLineList(props: TuLineListProps) {
       const group=state.props.place;
       const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
       const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
-      const index = state.visible.indexOf(id);
-      // The folder page's line (`before`, 12/7 Codex QA P1·③): the rows shown after it bound the keys as shown (a 주 task
-      // among 일 ones too), and no row's key is rewritten (keep).
-      const fixed = state.props.before;
-      const following = state.props.todayOrder?.following(id, nextPlace) ?? [...state.visible.slice(index + 1).map(other => store.getTask(other))
-        .filter((row): row is TuTask => {
-          if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
-          if(nextPlace.parent_id)return true;
-          const neighbor=splitSiblingPlace(rowPlace(row),visibleDay);
-          return neighbor.folder_id===nextPlace.folder_id && neighbor.do_unit===nextPlace.do_unit && neighbor.do_date===nextPlace.do_date;
-        }), ...liveRows(store, fixed)];
+      const { following, fixed } = insertionBounds(state.props, state.visible, id, nextPlace, visibleDay);
       const row = store.getTask(id);
-      const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed || !!state.props.todayOrder);
+      const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
       const made = createdTaskIds(result.ops).filter(other => other !== id), restart = state.props.restart;
       // QA r2 P2-3: the rows of `before` the new keys passed (no room before them); the list moves after the last one.
-      const fixedRows = fixed ? liveRows(store, fixed) : [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
+      const fixedRows = fixed ?? [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
       const passed = !restart && over > 0 && state.props.onPassed ? fixedRows[over - 1] : null;
       // The lines after the first go on (restart, the folder page's line passed, the next line or the day's draft).
       const goOn = () => {
@@ -311,12 +319,8 @@ export function TuLineList(props: TuLineListProps) {
       const group = state.props.place;
       const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
       const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay, group.do_time);
-      const fixed = state.props.before;
-      const following = state.props.todayOrder?.following(id, nextPlace) ?? [...state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
-        .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
-          (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date)),
-        ...liveRows(store, fixed)];
-      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed || !!state.props.todayOrder);
+      const { following, fixed } = insertionBounds(state.props, state.visible, id, nextPlace);
+      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed);
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;
