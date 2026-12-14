@@ -1112,7 +1112,9 @@
   margin-inline-end: 80px;
   /* Release the inset as soon as the first line clears the +, even if the title wraps.
      Both keyframes are identical so the menu never slides between columns. */
-  animation: fullRow auto linear forwards;
+  animation-name: fullRow;
+  animation-duration: auto;
+  animation-fill-mode: forwards;
   animation-timeline: view(block 0px calc(var(--v4-fab-clearance, 78px) + max(46px, 1.375rem + 24px)));
   animation-range: entry 0px entry 1px;
 }
