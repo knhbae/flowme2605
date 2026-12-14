@@ -13,11 +13,11 @@ import type { TuJsonObject, TuTask } from './types';
  */
 export const EVENT_ROW_READ: boolean = true;
 /**
- * Write switch (2단 스위치, like ONGOING_WRITE). Off: 할 일 ↔ 일정 is not offered and task.kind is never sent. Turn it on only
- * when (memo §9-3): the SQL 20261210100000 is applied and verified, and every device runs a build that reads ext.event
- * (one with EVENT_ROW_READ on has been live for at least a week, so an older app no longer moves or ends 일정 as 할 일).
+ * Write switch (2단 스위치, like ONGOING_WRITE). On from this build (event-write-20261215): the SQL 20261210100000 is
+ * applied and the read build (EVENT_ROW_READ on) has been live since next19. 할 일 ↔ 일정 is offered in the 언제 창 and
+ * task.kind is sent; turning this off holds task.kind in the outbox and hides the switch UI.
  */
-export const EVENT_ROW_WRITE: boolean = false;
+export const EVENT_ROW_WRITE: boolean = true;
 
 /**
  * 기준 날 합치기 (12/9 밤 사용자 확정, FOLDER-FLOW-GAPS-v1 질문 2; design planning BASEDATE-MERGE-v1.md). A 기준 날 is an

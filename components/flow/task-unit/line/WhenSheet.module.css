@@ -110,3 +110,28 @@
 .weekSwatch { display: inline-block; width: 12px; height: 12px; border-radius: 4px; background: #e6edff; margin-right: 6px; vertical-align: -2px; }
 .weekLegendMark { color: #2a55dc; font-weight: 700; margin-right: 4px; }
 .chip:disabled { opacity: 0.4; cursor: default; }
+
+/* 일정 줄 2단계: quiet '종류' switch section + inline end-date calendar */
+.kindSec {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  padding-top: 10px; border-top: 1px solid var(--v4-line, #dfdfe3);
+}
+.endPick::after { display: none; }
+.endCal { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; min-width: 0; }
+.endMonHead { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.endMonHead b { font-size: 16px; font-weight: 700; color: var(--v4-ink, #141417); }
+.endMonNav {
+  min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none;
+  color: var(--v4-ink2, #5b5c66); font: inherit; font-size: 20px; cursor: pointer;
+}
+.endGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.endWd { font-size: 14px; line-height: 28px; color: var(--v4-ink3, #666770); }
+.endDay {
+  min-width: 0; min-height: 44px; padding: 0; border: 0; border-radius: 12px;
+  background: var(--v4-field, #f3f3f5); color: var(--v4-ink, #141417);
+  font: inherit; font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.endDay[aria-pressed="true"] {
+  background: var(--v4-acc, #17171c); color: var(--v4-onacc, #ffffff); font-weight: 600;
+}
+.endDay:disabled { opacity: 0.34; cursor: default; background: transparent; }

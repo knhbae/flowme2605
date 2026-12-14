@@ -41,7 +41,7 @@ const moving = () => [
 ];
 
 test('v1.2 수락 1: 고른 날짜 뒤에 오는 가장 가까운 기준 날에 맞춘다 (모두 지났으면 마지막), 날수로 센다', () => {
-  assert.equal(BASEDATE_WRITE, false); assert.equal(EVENT_ROW_WRITE, false); assert.equal(baseDayWrite(), false);
+  assert.equal(BASEDATE_WRITE, false); assert.equal(EVENT_ROW_WRITE, true); assert.equal(baseDayWrite(), false);
   const all = moving(), days = folderBaseDays(all, 'f-move');
   assert.deepEqual(days.map(d => [d.id, d.date]), [['b-contract', '2026-12-15'], ['b-balance', '2026-12-24'], ['b-move', '2027-01-03']]);
   const pick = (day: string) => { const s = snapFor(all, all.find(t => t.id === 't1')!, 'f-move', day); return s && [s.base.id, s.base.gap.days, s.words]; };

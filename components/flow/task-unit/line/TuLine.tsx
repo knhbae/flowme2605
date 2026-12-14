@@ -66,6 +66,28 @@ export function writeLineTap(field: { current: { focus(): void } | null }, activ
     onClick: (e: { target: EventTarget | null }) => { const f = field.current; if (row(e) && f && active() !== f) f.focus(); },
   };
 }
+/**
+ * 일정 줄 2단계: pressing the 언제 pill on a blank write line with typed text commits the line first (saving it as a 할 일
+ * under this same id), then asks TaskActions for the 언제 창 so 종류 is reachable while writing. An empty blank line keeps
+ * today's old date sheet with no row created.
+ */
+export function commitBlankForWhen(args: {
+  hasRow: boolean;
+  preview: boolean;
+  readOnly: boolean;
+  text: string;
+  commit: () => void;
+  hasSavedRow: () => boolean;
+  askWhen: () => boolean;
+  openDay: () => void;
+}): 'when' | 'day' {
+  if (!args.hasRow && args.preview && !args.readOnly && args.text.trim()) {
+    args.commit();
+    if (args.hasSavedRow() && args.askWhen()) return 'when';
+  }
+  args.openDay();
+  return 'day';
+}
 
 export function followLine(id: string, unit: string, date: string | null, text?: string) {
   const sel = 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
@@ -152,6 +174,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const pendingFolder = useRef<Extract<TuOp, {kind:'folder.put'}> | null>(null);
   const leavingTitle = useRef<{before: string; typed: string} | null>(null);
   const [showBar, setShowBar] = useState(false);
+  const [blankTyped, setBlankTyped] = useState(false);
   const [requestedSheet,setRequestedSheet]=useState<{sheet:PropertySheet|null;key:number}>({sheet:null,key:0});
   const [memoFocus, setMemoFocus] = useState(false);
   const [hints,setHints]=useState<{sheet:PropertySheet;label:string}[]>([]);
@@ -272,6 +295,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (!memoDone && el?.value.trim() && !el.value.includes('\n')) announceNewTask();
     override.current = null;
     pendingFolder.current = null;
+    setBlankTyped(false);
     setHints([]); setTitleLimited(false); setShowBar(false); setRepeatError('');
     setRequestedSheet({sheet:null,key:0});
   }
@@ -353,6 +377,27 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (preview && v21.current) { restoreFocus(); begin(); v21.current.openDate(); return; }
     restoreFocus();begin();setRequestedSheet(prior=>({sheet,key:prior.key+1}));
   }
+  function openBlankWhen() {
+    const el = field.current;
+    commitBlankForWhen({
+      hasRow: !!row,
+      preview,
+      readOnly: store.readOnly,
+      text: el?.value ?? '',
+      commit: () => {
+        if (!el) return;
+        keys.commitComposition(el);
+        el.blur();
+        if (editing.current) end();
+      },
+      hasSavedRow: () => !!store.getTask(id),
+      askWhen: () => {
+        const from = shell.current;
+        return !!from && !from.dispatchEvent(new CustomEvent('tu-open-when', { bubbles: true, cancelable: true, detail: { id } }));
+      },
+      openDay: () => openProperty('day'),
+    });
+  }
   function createFolder(title: string) {
     const folders = store.getFolders();
     const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));
@@ -395,10 +440,12 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const eventPast=!!rowEvent && props.do_unit==='day' && !!props.do_date && (rowEvent.end ?? props.do_date)<localToday();
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
-  // 핵심 줄 A: [반복·알림 icons][언제 pill] at the right end (LineWhenEnd). A blank writing line (no row yet) shows only the
-  // time its place already holds (folder date sheet, a timed slot).
+  // 핵심 줄 A: [반복·알림 icons][언제 pill] at the right end (LineWhenEnd). A blank writing line (no row yet) shows the
+  // time its place already holds, or the 언제 pill once text is typed so the 언제 창 (and 종류) is reachable while writing.
   const blankTime=preview && !row && !props.parent_id && !hints.some(h=>h.sheet==='day') ? timeText : null;
-  const rowEnd=preview && (row || blankTime) ? <LineWhenEnd store={store} id={id} row={row} past={pastLine} openDay={()=>openProperty('day')}
+  const blankPill=preview && !row && !props.parent_id && !store.readOnly && !pastLine && blankTyped;
+  const rowEnd=preview && (row || blankTime || blankPill) ? <LineWhenEnd store={store} id={id} row={row} past={pastLine} openDay={openBlankWhen}
+    blankHasText={blankPill}
     at={{do_unit:props.do_unit,do_date:props.do_date,do_time:props.do_time??null,due_date:props.due_date??null,parent_id:props.parent_id??null}}
     list={listUnit===undefined && listDay===undefined ? null : {unit:listUnit,date:listDay}} time={props.parent_id ? null : timeText} subSlots={subSlots} /> : null;
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
@@ -443,12 +490,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           if (!editing.current && document.activeElement !== el) {
             el.value = store.getTask(id)?.title ?? ''; fitText(el); return;
           }
+          if (!row) setBlankTyped(!!el.value.trim());
           if (el.value) ensureFolder();
           const native = event.nativeEvent as InputEvent;
           keys.input(el, native.isComposing, native.inputType);
         }}
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
-        onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />;
+        onCompositionStart={keys.compositionStart} onCompositionEnd={event => { if (!row) setBlankTyped(!!event.currentTarget.value.trim()); keys.compositionEnd(event.currentTarget); }} />;
   const writeTap = !row && !store.readOnly ? writeLineTap(field, () => document.activeElement) : undefined;
   return <div ref={shell} className={styles.line} data-tu-line={id} data-tu-sub={preview && props.parent_id ? '' : undefined}
     data-event={rowEvent ? '' : undefined} data-event-heading={row && isHeading(row) ? '' : undefined} data-event-past={eventPast ? '' : undefined} onBlur={event => {

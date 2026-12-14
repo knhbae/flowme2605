@@ -25,7 +25,7 @@ export function askWhen(from: Element, id: string, part?: WhenTarget['part']): b
 
 export type WhenTarget = { id: string; part?: 'due' | 'today' };
 
-export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, openDay }: {
+export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, openDay, blankHasText }: {
   store: TuStore; id: string; row: TuTask | undefined; at: At; list: RowWhenList | null;
   /** The time the list shows for a top line (formatTaskListTimeLabel), or the place's time on a blank line. */
   time: string | null;
@@ -33,8 +33,10 @@ export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, op
   subSlots: string | null;
   /** A line dated before today: a plain label (no chips there, V12-3). */
   past: boolean;
-  /** The old date sheet, where no TaskActions is around. */
+  /** The old date sheet, where no TaskActions is around (or a blank line's commit-then-when handler). */
   openDay: () => void;
+  /** True on a blank write line once text is typed, so the 언제 pill shows before autosave. */
+  blankHasText?: boolean;
 }) {
   const today = localToday(), when = { id, do_unit: at.do_unit, do_date: at.do_date, do_time: at.do_time ?? null };
   // r1-direct-time: recalculate overlap on render so both rows reflect it and clear when either moves.
@@ -54,11 +56,11 @@ export function LineWhenEnd({ store, id, row, at, list, time, subSlots, past, op
   // 일정 줄 2a: an 일정's pill is purple (its span when it runs over days), never a 마감 or a '달력 +'.
   const event = row && isEvent(row) ? { end: eventEnd(row) } : null;
   const usual = rowWhen({ ...when, due_date: at.due_date ?? null, status: row?.status ?? 'open', event }, list, shown, today);
-  const offer = row?.status === 'open' && !store.readOnly && !past && !at.parent_id && !shown && !at.do_time
-    && list?.unit === 'day' && list.date === today && at.do_unit === 'day' && at.do_date === today
-    && !checkless(row) && !isOpenOngoing(row);
+  const offer = !store.readOnly && !past && !at.parent_id && !shown && !at.do_time
+    && list?.unit === 'day' && at.do_unit === 'day' && list.date === at.do_date
+    && (row ? row.status === 'open' && list.date === today && !checkless(row) && !isOpenOngoing(row) : !!blankHasText);
   const baseView: RowWhenView | null = offer
-    ? { label: '언제', tone: 'prompt', aria: row.title + ' 언제 정하기', due: usual?.tone === 'due' ? usual : undefined }
+    ? { label: '언제', tone: 'prompt', aria: (row?.title || '새 할 일') + ' 언제 정하기', due: usual?.tone === 'due' ? usual : undefined }
     : usual;
   const view: RowWhenView | null = baseView && clashNote && baseView.tone === 'plain'
     ? { ...baseView, tone: 'warn', aria: baseView.aria + ', ' + clashNote }

@@ -106,7 +106,7 @@ const choice: TakeChoiceV14 = { anchor: null, anchors: { m1: '2027-02-20' }, sel
 
 test('기준 날 3: the switch is off today; the write helpers mark an 이정표 only when it is on', () => {
   assert.equal(BASEDATE_WRITE, false);
-  assert.equal(EVENT_ROW_WRITE, false);
+  assert.equal(EVENT_ROW_WRITE, true);
   assert.equal(baseDayWrite(), false);
   assert.equal(baseDayWrite(true, false), false, 'needs the 일정 줄 write switch too (task.kind waits in the outbox without it)');
   assert.equal(baseDayWrite(true, true), true);
