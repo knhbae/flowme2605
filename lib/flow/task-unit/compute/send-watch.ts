@@ -24,7 +24,7 @@ export const SEND_UNKNOWN_TEXT = '보냈지만 저장 결과를 확인하지 못
 export const SEND_FAILED_TEXT = '저장하지 못했어요';
 export const SAVE_STATUS_LABEL = '저장 상태';
 
-type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'> & {
+type WatchStore = Pick<TuStore, 'getHeld' | 'sendState'> & Partial<Pick<TuStore, 'getStatus'>> & {
   sendWatchKey?(firstOpId: string): number | undefined;
 };
 
@@ -48,7 +48,10 @@ export function sendPhase(store: WatchStore, watch: SendWatch | null): SendPhase
     const move = h.reason === 'move-rejected' || h.ops.some(op => op.kind === 'task.move');
     return !(move && watch.key !== undefined && 'key' in h && typeof h.key === 'number' && h.key < watch.key);
   });
-  return failed ? 'failed' : store.sendState(watch.ids);
+  if (failed) return 'failed';
+  const phase = store.sendState(watch.ids);
+  // No automatic replay after an HTTP refusal. Do not promise "연결되면 보내요".
+  return (phase === 'waiting' || phase === 'unknown') && store.getStatus?.().stopped === 'refused' ? 'failed' : phase;
 }
 
 /** A change still sending after SEND_SLOW_MS reads as kept on this device. */

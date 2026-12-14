@@ -4,6 +4,7 @@ import { splitPlan } from '../../../../components/flow/task-unit/line/split-merg
 import { TuMemoryBackend } from '../server/memory-backend';
 import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import { SaveRefused } from './deadline';
+import { sendPhase, startSendWatch } from '../compute/send-watch';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import type { TuBatch, TuOp, TuSetOp } from '../model/ops';
 import type { TuTask } from '../model/types';
@@ -483,7 +484,9 @@ test('next59: permanent HTTP refusal stops across reload without changing the as
     return f.server.handle(owner,req);
   }});
   const s=await f.start();
-  await s.putTask(newTaskId(),{...place,title:'첫 줄'});await s.flush();
+  const id=newTaskId(),watch=startSendWatch(s,[id]);
+  await s.putTask(id,{...place,title:'첫 줄'});await s.flush();
+  assert.equal(sendPhase(s,watch),'failed');
   const original=(await f.database.read()).meta.batch;
   assert.ok(original);assert.equal(s.getStatus().stopped,'refused');s.close();
   const next=await f.start();
