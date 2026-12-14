@@ -15,7 +15,7 @@ import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-inpu
 import { recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
 import {
   applyReview, draftContacts, keepReview, matchesReview, pendingReview, previousReview, readReview, reviewBlocked, reviewBody,
-  reviewRecord, REVIEW_LOAD_FAILED, REVIEW_PENDING, REVIEW_UNDO_MS, type ReviewChange, type ReviewLine, type ReviewResult, type ReviewTarget,
+  reviewRecord, REVIEW_LOAD_FAILED, REVIEW_PENDING, REVIEW_UNDO_MS, type ReviewChange, type ReviewLine, type ReviewTarget,
 } from '../../../../lib/flow/task-unit/flow/review-state';
 import { useFirstCut } from '../FirstCut';
 import { REVIEW_QUESTION, FLOW_LINE_COPY, FLOW_NOTE_CLEARED, FLOW_NOTE_MAX, FLOW_NOTE_PLACEHOLDER, FLOW_NOTE_SAVE, FLOW_NOTE_SAVE_PUBLIC, FLOW_NOTE_PUBLIC_LABEL, FLOW_NOTE_PUBLIC_WIDE, MAKER_HIDE_COPY, flowStepOf, notesPublicOn } from '../../../../lib/flow/task-unit/flow/loopa';
@@ -72,34 +72,6 @@ export function repeatReviewTarget(row: TuRepeat | undefined, occurrence: TuOccu
   return { target: 'repeat', id: row.id, day: occurrence.day };
 }
 
-export function confirmedReviewLine(prior: ReviewLine | null, result: ReviewResult, job: Pick<ReviewChange, 'action' | 'text'>): ReviewLine | null {
-  if (!result.ok || job.action !== 'save' || !result.id) return null;
-  const same = prior?.id === result.id;
-  return {
-    id: result.id,
-    body: result.body ?? reviewBody(job.text) ?? prior?.body ?? '',
-    public: result.public === true,
-    hidden: same ? prior.hidden : false,
-    ...(same && prior.makerHidden ? { makerHidden: true } : {}),
-    ...(same && prior.reason ? { reason: prior.reason } : {}),
-  };
-}
-export function mergeReadReviewLine(read: ReviewLine | null, confirmed: ReviewLine | null): ReviewLine | null {
-  return read ?? confirmed;
-}
-export function reviewHeadState({ loaded, pending, line, text }: {
-  loaded: boolean; pending: ReviewChange | null; line: ReviewLine | null; text: string;
-}): string {
-  if (!loaded) return '';
-  if (pending) return REVIEW_PENDING;
-  const cleared = line?.body === FLOW_NOTE_CLEARED;
-  if (cleared && !text) return MY_LINE_COPY.cleared;
-  if (line?.hidden) return MY_LINE_COPY.hidden + (line.reason ? ' · ' + line.reason : '');
-  if (line?.makerHidden) return MAKER_HIDE_COPY.mine;
-  const visible = !!line && !cleared && line.public && !reviewBlocked(line);
-  return visible ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
-}
-
 type RowProps = {
   taskId: string; readOnly?: boolean; initial?: MyFlowLine | null; canPublish?: boolean;
   store?: TuStore; target?: ReviewTarget; startWriting?: boolean;
@@ -120,9 +92,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
   const [preview, setPreview] = useState<string | null>(null);
   const composing = useRef(false);
   const openNew = useRef(startWriting);
-  const confirmed = useRef<ReviewLine | null>(null);
   const day = target?.day, type = target?.target;
-  useEffect(() => { confirmed.current = null; }, [taskId, day, type]);
   useEffect(() => {
     if (!call || !taskId) return;
     let revision = 0;
@@ -132,13 +102,11 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
       try {
         const row = await readReview(call, key);
         if (request !== revision) return;
-        if (row) confirmed.current = null;
-        const merged = mergeReadReviewLine(row, confirmed.current);
-        setLine(merged); setLoaded(true); setPreview(null);
+        setLine(row); setLoaded(true); setPreview(null);
         if (store) {
           const retry = pendingReview(store.owner, key);
           setPending(retry);
-          if (openNew.current && !readOnly && !merged && !retry && !reviewRecord(store, key))
+          if (openNew.current && !readOnly && !row && !retry && !reviewRecord(store, key))
             setEdit({ action: 'save', text: '', before: '', publish: false, prior: null });
           openNew.current = false;
         }
@@ -179,33 +147,19 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     if (!store || !target) {
       const result = job.action === 'delete' && line ? await changeFlowLine(call, 'delete', line.id)
         : await showFlowLineWhy(call, { task: taskId, body: job.text });
-      if (result === true) {
-        if (job.action === 'delete') { confirmed.current = null; setLine(null); }
-        else if (line) {
-          const nextLine = { ...line, body: reviewBody(job.text) ?? line.body, public: true };
-          confirmed.current = nextLine; setLine(nextLine);
-        }
-      } else setMessage(result || MY_LINE_COPY.failed);
+      if (result !== true) setMessage(result || MY_LINE_COPY.failed);
       setBusy(false);
       return;
     }
     const result = await applyReview(store, call, target, job, canPublish);
     if (result.ok || result.retry) {
-      const retry = result.ok ? null : (job.action === 'delete' && result.deleted ? { ...job, prior: null } : job);
+      const retry = result.ok ? null : job;
       keepReview(store.owner, target, retry); setPending(retry);
       setEdit(null); setPreview(null);
       if (result.id && type === 'task') rememberFlowNote(store.owner, taskId, result.id);
-      if (result.ok && job.action === 'save') {
-        const nextLine = confirmedReviewLine(line, result, job);
-        if (nextLine) {
-          confirmed.current = nextLine;
-          setLine(nextLine);
-        }
-      }
-      if (job.action === 'delete' && (result.ok || result.deleted)) {
-        confirmed.current = null; setLine(null);
+      if (result.ok && job.action === 'delete') {
         if (type === 'task') rememberFlowNote(store.owner, taskId, null);
-        if (result.ok && (!job.before || job.before === job.text)) setUndo({ text: job.text, until: Date.now() + REVIEW_UNDO_MS });
+        if (!job.before || job.before === job.text) setUndo({ text: job.text, until: Date.now() + REVIEW_UNDO_MS });
       }
     }
     setMessage(result.message ?? '');
@@ -217,9 +171,7 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     setBusy(true); setMessage('');
     if (!await changeFlowLine(call, 'unpublish', existing.id)) setMessage(FLOW_LINE_COPY.offFailed);
     else {
-      const nextLine = { ...existing, public: false };
-      confirmed.current = nextLine;
-      setLine(nextLine);
+      setLine({ ...existing, public: false });
       if (store && target && pending?.publish) {
         const privateJob = { ...pending, publish: false, prior: { ...previousReview(existing)!, public: false } };
         keepReview(store.owner, target, privateJob); setPending(privateJob);
@@ -227,7 +179,8 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     }
     setBusy(false);
   }
-  const state = reviewHeadState({ loaded, pending, line, text });
+  const state = !loaded ? '' : pending ? REVIEW_PENDING : cleared && !text ? MY_LINE_COPY.cleared : line?.hidden ? MY_LINE_COPY.hidden + (line.reason ? ' · ' + line.reason : '')
+    : line?.makerHidden ? MAKER_HIDE_COPY.mine : visible ? MY_LINE_COPY.shown : MY_LINE_COPY.mine;
   const start = () => {
     setMessage(''); setPreview(null); setUndo(null);
     setEdit(change('save', text, visible));

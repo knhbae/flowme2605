@@ -9,13 +9,9 @@ import { draftBox, isDraft, type DraftStorage, type PlanDraft } from '../../../l
 import { mergeMyFlows } from '../../../lib/flow/task-unit/compute/flow-hub';
 import { buildSentList } from '../../../lib/flow/task-unit/compute/sent-list';
 import type { FlowImport, FlowState, OwnedFlow } from '../../../lib/flow/task-unit/flow/api';
-import { FLOW_LINE_COPY } from '../../../lib/flow/task-unit/flow/loopa';
 import { pasteStepId } from '../../../lib/flow/task-unit/flow/link-update';
 import { pastedV14Read } from '../../../lib/flow/task-unit/flow/paste-v14';
-import { applyReview, keepReview, type ReviewLine } from '../../../lib/flow/task-unit/flow/review-state';
 import type { FlowDraft, FlowPublic } from '../../../lib/flow/task-unit/flow/types';
-import type { RecordNote } from '../../../lib/flow/task-unit/model/stage3';
-import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { occurrencesBetween } from '../../../lib/flow/task-unit/repeat/engine';
 import { setLunarConverter } from '../../../lib/flow/task-unit/repeat/lunar';
@@ -32,10 +28,6 @@ Object.assign(globalThis, { React });
 const { importListEffectKey, runImportWrite, durableRequest } = req('./flow-public/ImportFolder') as typeof import('./flow-public/ImportFolder');
 const { draftOpenAction, draftOpenTarget, FlowHubStart } = req('./authoring/PlanAuthoring') as typeof import('./authoring/PlanAuthoring');
 const { FlowPreviewScreen } = req('./authoring/FlowPublishScreens') as typeof import('./authoring/FlowPublishScreens');
-const { FirstCutContext } = req('./FirstCut') as typeof import('./FirstCut');
-const { localCut } = req('../../../lib/flow/task-unit/flow/first-cut') as typeof import('../../../lib/flow/task-unit/flow/first-cut');
-const { FlowNotesContext } = req('./loopa/notes-client') as typeof import('./loopa/notes-client');
-const { FlowLineRow, confirmedReviewLine, mergeReadReviewLine, reviewHeadState, MY_LINE_COPY } = req('./loopa/MyFlowLine') as typeof import('./loopa/MyFlowLine');
 const { toastDurationMs, TOAST_MS, TOAST_ACTION_MS } = req('./today/Toast') as typeof import('./today/Toast');
 const { shouldDismissReview } = req('./actions/TaskActions') as typeof import('./actions/TaskActions');
 const { RepeatRuleSheet, defaultRepeatUntilDate } = req('./repeat/RepeatRuleSheet') as typeof import('./repeat/RepeatRuleSheet');
@@ -238,82 +230,6 @@ test('Item 2: mergeMyFlows/buildSentList mark plan drafts with live links as pub
   assert.equal(draftOpenTarget(draftPlain, folders, true, 'open'), 'edit');
 });
 
-// ---------------------------------------------------------------------------
-// 3. Review state & head: applyReview returns public:true; head updates at once
-// ---------------------------------------------------------------------------
-test('Item 3: applyReview confirms public:true and FlowLineRow head stays public when mine returns no row', async () => {
-  const row: RecordNote = {
-    target_type: 'task', target_id: 't1', day: TODAY, version: 'v1', seq: 1,
-    created_at: TODAY, updated_at: TODAY, deleted_at: null, device_id: 'dev-1', at_ms: 1, fields: {},
-  };
-  const task: TuTask = {
-    id: 't1', parent_id: null, folder_id: 'f1', title: '1단계', sort_key: 'A', groups: {}, ext: {}, delete_batch: null,
-    do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'done', percent: 100, done_on: TODAY,
-    due_date: null, wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false,
-    repeat_from: null, origin: null, own_values: null, seq: 1, created_at: '', updated_at: '', deleted_at: null,
-  };
-  const store = {
-    owner: 'owner-1', deviceId: 'dev-1', readOnly: false, durable: true,
-    getTask: (id: string) => (id === 't1' ? task : undefined),
-    getDayRecords: () => [],
-    getOccurrences: () => [],
-    getRecordNotes: () => [row],
-    commitOps: async (ops: { kind: string; values?: Record<string, unknown> }[]) => {
-      if (ops[0]?.kind === 'note.put') row.fields = ops[0].values as RecordNote['fields'];
-    },
-  } as unknown as TuStore;
-  const target = { target: 'task' as const, id: 't1', day: TODAY };
-
-  // Confirmed public put -> result.public === true
-  const pubRes = await applyReview(store, async (r) => {
-    if (r.kind === 'mine') return { ok: true, notes: [] };
-    return { ok: true, id: 'note-1', public: true };
-  }, target, { action: 'save', text: '도움이 됐어요', before: '', publish: true, prior: null }, true);
-  assert.equal(pubRes.ok, true);
-  assert.equal(pubRes.id, 'note-1');
-  assert.equal(pubRes.public, true);
-
-  const confirmed = confirmedReviewLine(null, pubRes, { action: 'save', text: '도움이 됐어요' });
-  assert.equal(confirmed?.public, true);
-  assert.equal(
-    reviewHeadState({ loaded: true, pending: null, line: confirmed, text: '도움이 됐어요' }),
-    MY_LINE_COPY.shown,
-  );
-  // A later 'mine' read returning null must not flip back to private.
-  const afterEmptyRead = mergeReadReviewLine(null, confirmed);
-  assert.equal(afterEmptyRead?.public, true);
-  assert.equal(
-    reviewHeadState({ loaded: true, pending: null, line: afterEmptyRead, text: '도움이 됐어요' }),
-    MY_LINE_COPY.shown,
-  );
-  // A later 'mine' read returning the same id is the truth.
-  const serverPrivate: ReviewLine = { id: 'note-1', body: '도움이 됐어요', public: false, hidden: false };
-  const afterTruthRead = mergeReadReviewLine(serverPrivate, confirmed);
-  assert.equal(afterTruthRead?.public, false);
-  assert.equal(
-    reviewHeadState({ loaded: true, pending: null, line: afterTruthRead, text: '도움이 됐어요' }),
-    MY_LINE_COPY.mine,
-  );
-
-  // First-cut closed/capped stays private with its message
-  row.fields = {};
-  const closedRes = await applyReview(store, async (r) => {
-    if (r.kind === 'mine') return { ok: true, notes: [] };
-    return { ok: true, id: 'note-2', public: false, closed: true };
-  }, target, { action: 'save', text: '비공개로 남음', before: '', publish: true, prior: null }, true);
-  assert.equal(closedRes.ok, true);
-  assert.equal(closedRes.public, undefined);
-  assert.equal(closedRes.message, FLOW_LINE_COPY.closed);
-  const closedLine = confirmedReviewLine(null, closedRes, { action: 'save', text: '비공개로 남음' });
-  assert.equal(
-    reviewHeadState({ loaded: true, pending: null, line: closedLine, text: '비공개로 남음' }),
-    MY_LINE_COPY.mine,
-  );
-});
-
-// ---------------------------------------------------------------------------
-// 4. Toast duration & review offer transient dismissal guard
-// ---------------------------------------------------------------------------
 test('Item 4: Toast stays 10s with action, 6s without, and review offer survives transient unloaded imports', () => {
   assert.equal(TOAST_ACTION_MS, 10000);
   assert.equal(TOAST_MS, 6000);
@@ -758,112 +674,6 @@ test('Round 2 B: 4-line paste with 1 removed stores 3-step insertedPlan; reopen 
 
 // ---------------------------------------------------------------------------
 // Round 2 C: Review delete after public save when 'mine' keeps returning []
-// ---------------------------------------------------------------------------
-test('Round 2 C: public save + empty mine + delete sends 1 delete with saved id; failed delete keeps line; success text only after ok', async (t) => {
-  const recRow: RecordNote = {
-    target_type: 'task', target_id: 't-r2c', day: TODAY, version: 'v1', seq: 1,
-    created_at: TODAY, updated_at: TODAY, deleted_at: null, device_id: 'dev-1', at_ms: 1, fields: {},
-  };
-  const doneTask: TuTask = {
-    id: 't-r2c', parent_id: null, folder_id: 'f1', title: '1단계', sort_key: 'A', groups: {}, ext: {}, delete_batch: null,
-    do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'done', percent: 100, done_on: TODAY,
-    due_date: null, wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false,
-    repeat_from: null, origin: null, own_values: null, seq: 1, created_at: '', updated_at: '', deleted_at: null,
-  };
-  const storeStub = {
-    owner: 'owner-r2c', deviceId: 'dev-1', readOnly: false, durable: true,
-    getTask: (id: string) => (id === 't-r2c' ? doneTask : undefined),
-    getDayRecords: () => [],
-    getOccurrences: () => [],
-    getRecordNotes: () => [recRow],
-    commitOps: async (ops: { kind: string; values?: Record<string, unknown> }[]) => {
-      const op = ops[0];
-      if (op?.kind === 'note.put') recRow.fields = op.values as RecordNote['fields'];
-      else if (op?.kind === 'note.delete') recRow.fields = {};
-    },
-  } as unknown as TuStore;
-  const target = { target: 'task' as const, id: 't-r2c', day: TODAY };
-  keepReview(storeStub.owner, target, null);
-  t.after(() => keepReview(storeStub.owner, target, null));
-
-  // Verify mergeReadReviewLine keeps both public AND private confirmed lines on empty 'mine', while a real read wins.
-  const privLine: ReviewLine = { id: 'n-priv', body: '나만 보는 글', public: false, hidden: false };
-  const pubLine: ReviewLine = { id: 'n-pub', body: '공개 글', public: true, hidden: false };
-  assert.deepEqual(mergeReadReviewLine(null, privLine), privLine);
-  assert.deepEqual(mergeReadReviewLine(null, pubLine), pubLine);
-  assert.deepEqual(mergeReadReviewLine(privLine, pubLine), privLine);
-
-  const deleteRequests: string[] = [];
-  let deleteMode: 'fail' | 'defer' = 'fail';
-  let resolveDeferredDelete = null as ((v: Record<string, unknown>) => void) | null;
-
-  const call = async (r: import('../../../lib/flow/task-unit/server/flow-notes-wire').FlowNotesRequest): Promise<Record<string, unknown>> => {
-    // 'mine' ALWAYS returns an empty list throughout this test.
-    if (r.kind === 'mine') return { ok: true, notes: [] };
-    if (r.kind === 'put') return { ok: true, id: 'saved-pub-id', public: r.public };
-    if (r.kind === 'delete') {
-      deleteRequests.push(r.id);
-      if (deleteMode === 'fail') return { ok: false, reason: 'unavailable' };
-      return await new Promise<Record<string, unknown>>((resolve) => { resolveDeferredDelete = resolve; });
-    }
-    return { ok: true };
-  };
-
-  const h = makeHookHarness((ctx) => {
-    if (ctx === FlowNotesContext) return call;
-    if (ctx === FirstCutContext) return localCut;
-    return null;
-  });
-  t.after(h.unmount);
-
-  const renderRow = () => h.render(() => FlowLineRow({ taskId: target.id, store: storeStub, target, canPublish: true })!);
-  const html = () => renderToStaticMarkup(renderRow());
-  const byAttr = (attr: string) => {
-    const found = findElements(renderRow(), (el) => attr in el.props)[0];
-    assert.ok(found, `expected element with ${attr}`);
-    return found.props as Record<string, (...args: unknown[]) => unknown>;
-  };
-
-  renderRow();
-  await settle();
-
-  // 1. Public save -> head stays public even though 'mine' answered []
-  byAttr('data-review-edit').onClick();
-  byAttr('data-review-input').onChange({ currentTarget: { value: '도움이 됐어요' } });
-  byAttr('data-review-public').onChange({ currentTarget: { checked: true } });
-  byAttr('data-review-save').onClick();
-  await settle();
-  assert.ok(html().includes(MY_LINE_COPY.shown), 'public save shows public head');
-
-  // 2. Failed delete -> sends delete with saved id, keeps line, shows failure text, NO '후기를 지웠어요'
-  byAttr('data-loopa-my-line-delete').onClick();
-  byAttr('data-loopa-my-line-delete-yes').onClick();
-  await settle();
-  assert.deepEqual(deleteRequests, ['saved-pub-id']);
-  const afterFail = html();
-  assert.ok(!afterFail.includes('후기를 지웠어요'), 'no success text on failed delete');
-  assert.ok(afterFail.includes('도움이 됐어요'), 'failed delete keeps the line');
-  assert.ok(afterFail.includes('삭제를 마치지 못했어요.'), 'failed delete shows failure text');
-
-  // 3. Retry delete with deferred resolution -> success text appears ONLY AFTER server answers ok
-  deleteRequests.length = 0;
-  deleteMode = 'defer';
-  byAttr('data-review-retry').onClick();
-  await settle();
-  assert.deepEqual(deleteRequests, ['saved-pub-id'], 'exactly one delete request with saved id');
-  assert.ok(resolveDeferredDelete, 'delete request is in flight');
-  assert.ok(!html().includes('후기를 지웠어요'), 'no success text before server resolves ok');
-
-  resolveDeferredDelete!({ ok: true });
-  await settle();
-  const afterOk = html();
-  assert.equal(deleteRequests.length, 1);
-  assert.ok(afterOk.includes('후기를 지웠어요.'), 'success text appears after ok');
-  assert.ok(afterOk.includes('되돌리기'), 'undo row appears after ok');
-});
-
-// ---------------------------------------------------------------------------
-// Round 2 D: Unknown link state renders neither '비공개' nor '링크로 보냄'
 // ---------------------------------------------------------------------------
 test('Round 2 D: list failed hides 공개/비공개 badge on plan card and pasted preview; answered list shows exact state', () => {
   const pastedText = '● 검진 준비\n이정표: 검진일\n검진일 전날 금식하기\n검진일 당일 병원 가기';
