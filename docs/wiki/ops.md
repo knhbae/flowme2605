@@ -1,6 +1,6 @@
 # Alpha 운영
 
-12/9부터 Vercel에서 운영한다. 12/14 밤 11시 15분 기준 운영판은 메뉴 ① `311ac409`(배포 `dpl_ANpjGz6jmsesjwoTthaUWAti1bXx`, `jiope81cm`, BUILD `gvpYUaLSsEj5hupsZKVV5`), 앱 복귀 대상은 12/14 통합판 `ba819afb`(`dpl_3o7hvSZu8Mh11ZMLzmnGrzFvNrFh`, `mwbawbp9t`, BUILD `m4qoHfq0IToR2-QaTaYQm`)다. 되돌리기: `vercel promote dpl_3o7hvSZu8Mh11ZMLzmnGrzFvNrFh --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-menu1-deploy`다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
+12/9부터 Vercel에서 운영한다. 12/15 새벽 1시 10분 기준 운영판은 고리 시험 작은 수정 `083347b0`(배포 `dpl_7q4rnbFYTD2x8NN3niWBYiqiMSej`, `1nckzj93z`, BUILD `6tLp9ayfRStSUOdatMF6w`), 앱 복귀 대상은 메뉴 ① `311ac409`(`dpl_ANpjGz6jmsesjwoTthaUWAti1bXx`, `jiope81cm`, BUILD `gvpYUaLSsEj5hupsZKVV5`)다. 되돌리기: `vercel promote dpl_ANpjGz6jmsesjwoTthaUWAti1bXx --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-loopfix-deploy`다. CLI가 업로드 뒤 'Not authorized'로 끝나도 배포는 빌드될 수 있으니 `vercel inspect`로 Ready를 보고 다시 deploy하지 않는다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
 
 ## 12/12 운영 기준
 
