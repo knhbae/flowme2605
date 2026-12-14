@@ -65,7 +65,7 @@ export function TuOpening({signedIn}:{signedIn:boolean}) {
     {signedIn && !oldClosed && <a href="/alpha/old">옛 화면 계속 쓰기</a>}</main>;
 }
 
-export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f',flowLinks=false,flowListing=false,seriesWrite=false}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase;
+export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f',seriesWrite=false,flowLinks=false,flowListing=false}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase;
   seriesWrite?:boolean;
   /** Flow 링크로 보내기 1단계 (12/5): the send sheet's link opens only where a link opens without signing in. */
   flowLinks?:boolean;
