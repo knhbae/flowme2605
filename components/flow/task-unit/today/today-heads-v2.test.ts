@@ -207,7 +207,7 @@ const todayTasks = () => [
   mkTask('d1', '아침 산책', { status: 'done', percent: 100, done_on: TODAY }),
 ];
 
-function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode; openFolder?: (id: string | null) => void } = {}) {
+function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode; openFolder?: (id: string | null) => void; writeFolder?: string } = {}) {
   const tasks = todayTasks();
   const folders = [fm, home];
   const store = makeStore(tasks, folders);
@@ -238,7 +238,7 @@ function renderToday(opts: { doneOpen?: boolean; beforeDone?: React.ReactNode; o
       showBlank: false,
       v4: {
         head: null, hideHead: true, headClass: '', onHead: noop, foldDone: true, hideDone: false, todayFoldDone: true,
-        initialDoneOpen: opts.doneOpen ?? false, doneOpenStorage: memStorage(), foldClass: '', beforeDone: opts.beforeDone,
+        initialDoneOpen: opts.doneOpen ?? false, doneOpenStorage: memStorage(), foldClass: '', beforeDone: opts.beforeDone, writeFolder: opts.writeFolder,
       },
     })));
 }
@@ -292,6 +292,13 @@ test('오늘 폴더 머리 v2 (12/8): 이름은 그 폴더 화면으로 가기, 
   assert.match(closed, /data-tu-folder="f-fm" data-v4-group="" data-v4-folder-folded=""/);
   assert.ok(!closed.includes('FM 회의') && !closed.includes('FM 메모 정리'), 'a folded folder hides its rows');
   assert.ok(closed.includes('빨래 개기'), 'other folders stay open');
+
+  const writing = withLocalStorage(storage, () => renderToday({ openFolder, writeFolder: 'f-fm' }));
+  assert.match(buttonWith(writing, 'data-v4-folder-fold="f-fm"'), /aria-expanded="true"/);
+  assert.equal(writing.match(/data-tu-title="a1"/g)?.length, 1, 'the timed row is visible once while writing');
+  assert.equal(writing.match(/data-tu-title="a2"/g)?.length, 1, 'the untimed row is visible once while writing');
+  assert.equal(writing.match(/data-tu-blank="true"/g)?.length, 1, 'one input in the folder');
+  assert.ok(readFoldedFolders(storage).has('f-fm'), 'writing does not erase the stored fold');
 
   // Tapping 'FM 2 ›' opens it again.
   toggleFoldedFolder(readFoldedFolders(storage), 'f-fm', storage);

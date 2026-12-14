@@ -67,10 +67,7 @@ test("today's folders fold only by hand and stay folded on this device", () => {
   set = toggleFoldedFolder(set, 'f1', s);
   assert.deepEqual([...readFoldedFolders(s)], []);
   assert.deepEqual([...readFoldedFolders({ getItem: () => '{bad', setItem: () => {} })], [], 'broken storage: nothing folded');
-  const src = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
-  // 머리 3단계 v2: the folder head itself folds (v4 only), with the same storage.
-  assert.match(src, /const closed = !!v4 && foldedFolders\.has\(folder\.id\) && !writingHere;/, 'a folder being written in stays open');
-  assert.match(src, /if \(!closed && !body\) body = renderMixedGroup\(/);
+  // The writing override is exercised with the rendered timed and untimed rows in today-heads-v2.test.ts.
 });
 
 test('⋯ (phone 오늘): 되돌리기 first, then 고르기 · 오늘의 기록 보기', () => {
