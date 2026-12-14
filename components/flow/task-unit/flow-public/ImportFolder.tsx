@@ -70,8 +70,9 @@ export function placement(flow:FlowPublic,choice:TakeChoice,today:string){
   return [...counts].sort(([a],[b])=>a.localeCompare(b)).map(([,value])=>value);
 }
 type Props={owner:string;flow:FlowPublic|FlowPublicV14;choice:TakeChoice|TakeChoiceV14;today:string;call:PrivateCall;onChange:(c:TakeChoiceV14)=>void;
+  prepareCreate?:(signal:AbortSignal)=>Promise<number|null>;
   carried:boolean;onDone:()=>void;onBack:()=>void;previous?:FlowImport;followDates?:boolean};
-export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDone,onBack,previous,followDates}:Props){
+export function ImportFolder({owner,flow,choice,today,call,prepareCreate,onChange,carried,onDone,onBack,previous,followDates}:Props){
   const v14=isV14Draft(flow);
   const [state,setState]=useState<FlowState|null>(null),[name,setName]=useState(''),[message,setMessage]=useState('');
   const [busy,setBusy]=useState(false),[attempt,refresh]=useState(0),[receipt,setReceipt]=useState<Receipt|null>(null);
@@ -119,7 +120,18 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     locked.current=true;setBusy(true);setMessage('');
     const controller=new AbortController();job.current=controller;
     try{
-      const take={epoch:state.epoch,choice:chosen,folderName:name.trim(),today};
+      // A new workspace gets its epoch on confirmation, before saving consent and the durable import request.
+      // A retry always keeps the original epoch and request id.
+      let epoch=state.epoch;
+      if(epoch===0){
+        if(previous||pending||!prepareCreate)throw Error('epoch-mismatch');
+        const started=await prepareCreate(controller.signal);
+        if(controller.signal.aborted)return;
+        if(!started)throw Error('not-enabled');
+        epoch=started;
+        setState({...state,epoch});
+      }
+      const take={epoch,choice:chosen,folderName:name.trim(),today};
       const intent:Intent=previous?{kind:'import.again',importId:previous.id,base:state.imports.find(r=>r.id===previous.id)?.seq??previous.seq,...take}
         :{kind:'import.create',flowId:flow.flowId,versionId:flow.versionId,...(followDates?{firstCut:true as const}:{}),...take};
       const request=pending??durableRequest(intent,key,window.sessionStorage);

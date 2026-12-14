@@ -795,3 +795,57 @@ test('a repeated Flow step uses the finished occurrence’s scheduled day, even 
   assert.equal(repeatReviewTarget(repeat, { ...occurrence, deleted_at: DAY }, imports, cut), null);
   assert.equal(repeatReviewTarget(repeat, occurrence, [], cut), null);
 });
+
+// Use the same entry point as a check in the default task and repeat rows.
+function completionBar(s: TuStore, entry: import('./notes-client').ReviewEntry, copies = imports) {
+  const { TaskActionsProvider } = req('../actions/TaskActions') as typeof import('../actions/TaskActions');
+  const { ReviewEntryContext } = req('./notes-client') as typeof import('./notes-client');
+  const calls: import('../../../../lib/flow/task-unit/server/flow-notes-wire').FlowNotesRequest[] = [];
+  let checked = false;
+  function Check() {
+    const view = TaskActionsProvider({ store: s, children: null });
+    if (!checked) {
+      const provider = view.props.children.props.children.find((child: React.ReactElement) => child?.type === ReviewEntryContext.Provider);
+      checked = true;
+      provider.props.value(entry);
+    }
+    return view;
+  }
+  const html = renderToStaticMarkup(
+    <FirstCutContext.Provider value={{ ...localCut, received: ['flow-x'] }}>
+      <FlowContext.Provider value={{ imports: copies } as never}>
+        <FlowNotesContext.Provider value={async r => { calls.push(r); return { ok: true }; }}>
+          <Check />
+        </FlowNotesContext.Provider>
+      </FlowContext.Provider>
+    </FirstCutContext.Provider>);
+  return { html, calls };
+}
+
+test('a deleted round before the live round does not suppress the completion bar', () => {
+  const s = store([]);
+  s.getFolders = () => [];
+  s.getRepeats = () => [{ id: 't1', folder_id: 'f1' } as never];
+  const round = { repeat_id: 't1', day: DAY, status: 'done', deleted_at: null };
+  const deleted = { ...round, deleted_at: DAY };
+  const entry = { target: 'repeat' as const, id: 't1', day: DAY, open: false };
+  s.getOccurrences = () => [deleted, round] as never;
+  assert.match(completionBar(s, entry).html, /후기 쓰기/);
+  s.getOccurrences = () => [deleted] as never;
+  assert.doesNotMatch(completionBar(s, entry).html, /후기 쓰기/);
+});
+
+test('the default completion bar reports the last checkable step of this copy, preserving consent', () => {
+  const copy = { ...imports[0], items: [...imports[0].items, { id: 't2', stepId: 's1' }, { id: 'base', stepId: '#anchor' }] };
+  const other = { ...imports[0], folderId: 'f2', items: [{ id: 'other', stepId: 's2' }] };
+  const rows = [task('t1'), task('t2', { status: 'open' }), task('other', { folder_id: 'f2', status: 'open' }),
+    task('base', { status: 'open', own_values: { milestone: true } }), task('personal')];
+  const s = store(rows);
+  s.getFolders = () => [];
+  const report = (id: string, open = false) => completionBar(s, { target: 'task', id, day: DAY, open }, [other, copy]).calls;
+  assert.equal(report('t1').some(r => r.kind === 'follow' && r.finished), false);
+  rows[1] = task('t2');
+  assert.deepEqual(report('t2'), [{ kind: 'follow', flowId: 'flow-x', counted: null, finished: true }]);
+  assert.deepEqual(report('personal'), []);
+  assert.deepEqual(report('t2', true), []);
+});

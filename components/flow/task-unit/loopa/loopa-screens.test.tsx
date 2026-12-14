@@ -70,10 +70,13 @@ test('sent Flow links to all visible reviews, not only the past week', () => {
   assert.match(renderToStaticMarkup(<SentCounts stats={{ ...stats, notes: 0 }} href="/f/example" />), /후기 0개/);
 });
 
-test('maker hide and restore refresh the owner stats without remounting the page', async () => {
+for (const unavailable of [false, true]) test(unavailable
+  ? 'a failed stats refresh after hide and restore keeps the current maker controls'
+  : 'maker hide and restore refresh the owner stats without remounting the page', async () => {
   const { usePageLoop } = req('./PageLoop') as typeof import('./PageLoop');
-  let count = 1;
+  let count = 1, reads = 0;
   const signed: import('./notes-client').FlowNotesCall = async r => {
+    if (r.kind === 'stats' && ++reads > 1 && unavailable) return { ok: false, reason: 'unavailable' };
     if (r.kind === 'stats') return { ok: true, people: 2, finished: 1, notes: count, notesWeek: count };
     if (r.kind === 'maker.hide') count = r.hide ? 0 : 1;
     return { ok: true, notes: [] };
@@ -106,8 +109,10 @@ test('maker hide and restore refresh the owner stats without remounting the page
   for (const hide of [true, false]) {
     assert.equal(await renderLoop().makerHide('note', hide), true);
     renderLoop(); await flush();
-    assert.equal(renderLoop().stats?.notesWeek, hide ? 0 : 1);
+    assert.equal(renderLoop().maker, true);
+    assert.equal(renderLoop().stats?.notesWeek, hide && !unavailable ? 0 : 1);
   }
+  assert.equal(reads, 3);
 });
 
 test('(d) people: 5 or fewer shows no number on the page', () => {

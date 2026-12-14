@@ -2,7 +2,7 @@ import { useCallback,useEffect,useRef,useState } from 'react';
 import { ALPHA_AUTH_STORAGE_KEY,type AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import type { Session,SupabaseClient } from '@supabase/supabase-js';
 import { getAlphaBrowserClient } from '../../../../lib/flow/integrated-poc/alpha-auth/browser-client';
-import type { FlowRequest } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowRequest, FlowState } from '../../../../lib/flow/task-unit/flow/api';
 import {onConsentBlock} from '../../../../lib/flow/task-unit/consent';
 import { isTuOpenResult } from '../../../../lib/flow/task-unit/model/wire';
 import { createTuEndpointTransport, createTuTransport, tuOpenTimeoutMs, withDeadline } from '../tu-transport';
@@ -37,7 +37,7 @@ export function watchFlowUser(auth:Auth,events:Pick<Window,'addEventListener'|'r
 }
 // A login can return straight to the public import, without mounting TuApp.
 // Only the start endpoint can decide whether an empty account also has legacy data.
-export async function prepareImportWorkspace(send:(request:{kind:'open'|'start'})=>Promise<unknown>){
+export async function prepareImportWorkspace(send:(request:{kind:'open'|'start'})=>Promise<unknown>, kind:'list'|'import.create'){
   const read=async(kind:'open'|'start')=>{
     const reply=await send({kind});
     if(!isTuOpenResult(reply))throw Error('invalid');
@@ -45,8 +45,10 @@ export async function prepareImportWorkspace(send:(request:{kind:'open'|'start'}
     return reply.value;
   };
   const opened=await read('open');
+  if(!opened.exists && kind!=='import.create')return null;
   const workspace=opened.exists?opened:await read('start');
-  if(!workspace.exists||workspace.state!=='moved')throw Error('not-enabled');
+  if(!workspace.exists||workspace.state!=='moved'||workspace.epoch<1)throw Error('not-enabled');
+  return workspace.epoch;
 }
 export function useFlowAccess(config:AlphaAuthConfig|null){
   const [owner,setOwner]=useState<string|null>(null);
@@ -75,14 +77,20 @@ export function useFlowAccess(config:AlphaAuthConfig|null){
       return ()=>{blocked();pending?.abort();current.current=null;close();};
     }catch{current.current=null;setOwner(null);}
   },[config]);
+  const workspace=useCallback((signal:AbortSignal,kind:'list'|'import.create')=>{
+    if(!config||!owner||current.current!==owner)throw Error('session-changed');
+    const tasks=createTuTransport(getAlphaBrowserClient(config).auth,owner,signal,()=>current.current===owner,fetch,config);
+    return prepareImportWorkspace(req=>withDeadline(s=>tasks(req,s),signal,tuOpenTimeoutMs),kind);
+  },[config,owner]);
   const call=useCallback<PrivateCall>(async(request,signal)=>{
     if(!config||!owner||current.current!==owner)throw Error('session-changed');
     const auth=getAlphaBrowserClient(config).auth,owns=()=>current.current===owner;
-    if(request.kind==='list'){
-      const tasks=createTuTransport(auth,owner,signal,owns,fetch,config);
-      await prepareImportWorkspace(req=>withDeadline(s=>tasks(req,s),signal,tuOpenTimeoutMs));
+    if(request.kind==='list' && await workspace(signal,'list')===null){
+      // The list RPC requires a workspace. Epoch zero is for this empty preview only, never a write.
+      const value:FlowState={epoch:0,cursor:0,flows:[],imports:[],folderNames:[],dayCounts:{}};
+      return {ok:true,value};
     }
     return createTuEndpointTransport<FlowRequest>('/api/alpha/flows',auth,owner,signal,owns,fetch,{config})(request);
-  },[config,owner]);
-  return {owner,call};
+  },[config,owner,workspace]);
+  return {owner,call,prepareCreate:(signal:AbortSignal)=>workspace(signal,'import.create')};
 }

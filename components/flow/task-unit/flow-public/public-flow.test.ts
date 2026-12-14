@@ -23,12 +23,39 @@ const {PublicFlowPage,FlowReading,OutputPreview}=req('./PublicFlowPage') as type
 const render=(c:React.ElementType,props:object)=>renderToStaticMarkup(React.createElement(c,props));
 const flowId='flow-00000000-0000-4000-8000-000000000011',versionId='fver-00000000-0000-4000-8000-000000000022';
 const today='2026-12-30';
+test('a cancelled public import is read-only and confirmation uses the epoch returned by start', async()=>{
+  const repo=new TuMemoryBackend(), log:string[]=[];
+  const send=async(request:{kind:'open'|'start'})=>{
+    log.push(request.kind);
+    const reply=repo.handle('new',request);
+    return reply.ok && request.kind==='start'?{ok:true,value:{...reply.value,epoch:791}}:reply;
+  };
+  await prepareImportWorkspace(send,'list');
+  assert.deepEqual(log,['open']);
+  assert.deepEqual(repo.handle('new',{kind:'open'}),repo.handle('other',{kind:'open'}));
+  assert.equal(await prepareImportWorkspace(send,'import.create'),791);
+  assert.deepEqual(log,['open','open','start']);
+});
+
+test('another tab opening the workspace between preview and confirm prevents a second start', async()=>{
+  const repo=new TuMemoryBackend();
+  const read=async(request:{kind:'open'|'start'})=>{
+    assert.equal(request.kind,'open');
+    return repo.handle('other-tab',request);
+  };
+  assert.equal(await prepareImportWorkspace(read,'list'),null);
+  repo.handle('other-tab',{kind:'start'});
+  const before=repo.handle('other-tab',{kind:'open'});
+  assert.equal(await prepareImportWorkspace(read,'import.create'),1);
+  assert.deepEqual(repo.handle('other-tab',{kind:'open'}),before);
+});
+
 test('public import starts only the signed-in new workspace, once across retries',async()=>{
   const repo=new TuMemoryBackend(), log:string[]=[];
   const prepare=(owner:string)=>prepareImportWorkspace(request=>{
     log.push(request.kind);
     return Promise.resolve(repo.handle(owner,request));
-  });
+  },'import.create');
   const other=repo.handle('other',{kind:'open'});
   await prepare('new');
   await prepare('new');
@@ -37,8 +64,8 @@ test('public import starts only the signed-in new workspace, once across retries
   repo.noteLegacy('legacy');
   await assert.rejects(prepare('legacy'),/not-enabled/);
   assert.deepEqual(repo.handle('legacy',{kind:'open'}),other);
-  await assert.rejects(prepareImportWorkspace(async()=>({ok:false,reason:'unauthenticated'})),/unauthenticated/);
-  await assert.rejects(prepareImportWorkspace(async()=>({ok:true,value:{}})),/invalid/);
+  await assert.rejects(prepareImportWorkspace(async()=>({ok:false,reason:'unauthenticated'}),'import.create'),/unauthenticated/);
+  await assert.rejects(prepareImportWorkspace(async()=>({ok:true,value:{}}),'import.create'),/invalid/);
 });
 function step(id:string,title:string,unit:FlowStep['when']['unit'],offset:number):FlowStep{
   return {id,title,when:{unit,offset},sourceUrl:'https://example.invalid/guide',description:'작성자의 설명',completion:'준비가 끝남',

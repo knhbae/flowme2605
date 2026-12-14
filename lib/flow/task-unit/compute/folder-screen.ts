@@ -132,7 +132,8 @@ export function folderAnchor(folder: TuFolder, run?: Pick<FlowImport, 'anchor' |
   const date = run ? run.anchor : folder.end_date ?? migrated;
   const saved = imported || run ? folder.ext.baseName : folder.ext.endName;
   const name = typeof saved === 'string' ? saved.trim() : '';
-  const original = (run?.flow as FlowPublicV14 | undefined)?.anchors?.[0]?.label.trim() || planAnchorName(run?.flow.planText);
+  const label = (run?.flow as FlowPublicV14 | undefined)?.anchors?.[0]?.label;
+  const original = (typeof label === 'string' && label.trim()) || planAnchorName(run?.flow.planText);
   return { name: name || original || (run?.flow.anchor === 'first' ? '시작하는 날' : null), date: isTuDate(date) ? date : null };
 }
 

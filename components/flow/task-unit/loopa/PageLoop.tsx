@@ -123,7 +123,8 @@ export function usePageLoop({ on, flowId, signed, readOwner = true, readOperator
     if (!on || !flowId || !signed || !readOwner) return;
     let live = true;
     void signed({ kind: 'stats', flowId }).then(r => {
-      if (live) setPrivateRead(prev => ({ session, stats: readOwnerStats(r), operator: prev?.session === session && prev.operator }));
+      const next = readOwnerStats(r);
+      if (live && next) setPrivateRead(prev => ({ session, stats: next, operator: prev?.session === session && prev.operator }));
     }).catch(() => null);
     return () => { live = false; };
   }, [on, flowId, signed, session, readOwner, reads]);

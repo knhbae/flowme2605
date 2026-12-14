@@ -160,6 +160,15 @@ test('가져온 기준 날 이름을 유지하고 직접 바꾼 이름을 우선
   assert.equal(folderAnchor({ ...f, ext: { baseName: '발표하는 날' } }, run({ flow })).name, '발표하는 날');
 });
 
+test('문자열이 아닌 기준 날 이름은 건너뛰고 저장한 이름이나 계획 글을 쓴다', () => {
+  const f = { id: 'f', ext: {}, source: { import_id: 'imp' }, end_date: null } as unknown as TuFolder;
+  for (const label of [null, 7, {}, undefined]) {
+    const flow = { ...run().flow, anchors: [{ label }], planText: '기준 날: 발표일' };
+    assert.equal(folderAnchor(f, run({ flow })).name, '발표일');
+    assert.equal(folderAnchor({ ...f, ext: { baseName: '내 발표' } }, run({ flow })).name, '내 발표');
+  }
+});
+
 test('기준일 이름: 가져온 Flow는 baseName, 없으면 시작하는 날', () => {
   const f = { id: 'f', ext: { baseName: '아기 생일' }, source: { import_id: 'imp' }, end_date: null } as unknown as TuFolder;
   assert.deepEqual(folderAnchor(f, run()), { name: '아기 생일', date: '2026-11-27' });

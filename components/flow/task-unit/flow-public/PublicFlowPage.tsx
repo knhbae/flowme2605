@@ -83,7 +83,7 @@ export function PublicFlowPage(props:Props){
     onPut={async put=>{keepPublicPut(window.localStorage,put,{versionId:legacy.versionId,text});window.location.assign('/alpha');return 'handoff';}}/></Suspense>;
 }
 function ClassicFlowPage({flow,config,take=false,again=false}:Omit<Props,'flow'>&{flow:FlowPublic}){
-  const {owner,call}=useFlowAccess(config);
+  const {owner,call,prepareCreate}=useFlowAccess(config);
   const [view,setView]=useState<View>('read'),[choice,setChoice]=useState<TakeChoice>(()=>freshChoice(flow));
   const [today,setToday]=useState(''),[storageError,warn]=useState(''),[carried,setCarried]=useState(false);
   const panel=useRef<HTMLDivElement>(null),resume=useRef(false),loaded=useRef(false);
@@ -177,7 +177,7 @@ function ClassicFlowPage({flow,config,take=false,again=false}:Omit<Props,'flow'>
       {view==='login'&&!owner&&<section><h2>내 폴더로 가져오기</h2><p>가입하거나 로그인하면 이 탭에서 앞에서 고른 단계로 이어집니다.</p>
         <a className="tuTakePrimary" href="/alpha/login" target="_blank" rel="noopener noreferrer">가입·로그인 (새 탭)</a>
         <button type="button" onClick={backToDest}>다른 곳에 넣기</button></section>}
-      {view==='import'&&owner&&<ImportFolder key={owner} flow={flow} owner={owner} call={call} today={today} choice={choice}
+      {view==='import'&&owner&&<ImportFolder key={owner} flow={flow} owner={owner} call={call} prepareCreate={prepareCreate} today={today} choice={choice}
         onChange={change} onDone={finish} carried={carried} onBack={backToDest}/>}
     </div></FlowReading></main>;
 }

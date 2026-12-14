@@ -3,6 +3,7 @@ import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useR
 import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, copySubtask, detachTask, subEventRoots, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { occurrenceOf } from '../../../../lib/flow/task-unit/repeat/commands';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { readBase, readDueBase } from '../../../../lib/flow/task-unit/model/task-base';
 import { baseFollow, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
@@ -17,7 +18,7 @@ import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import { useFirstCut } from '../FirstCut';
 import { FlowLineRow, repeatReviewTarget, taskReviewTarget } from '../loopa/MyFlowLine';
-import { ReviewEntryContext, useFlowNotesCall, type ReviewEntry } from '../loopa/notes-client';
+import { finishedFlowOf, ReviewEntryContext, useFlowNotesCall, type ReviewEntry } from '../loopa/notes-client';
 import { PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { BlockTarget } from '../today/BlockWhenSheet';
 import { doneText, movedText, movingText, subMovedText } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -220,11 +221,20 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const cut=useFirstCut(), notes=useFlowNotesCall();
   const reviews=!preview && !!notes && PROGRESS_NOTES_WRITE && !store.readOnly && store.durable!==false;
   const [review,setReview]=useState<ReviewEntry|null>(null);
+  const offerReview=useCallback((entry:ReviewEntry|null)=>{
+    setReview(entry);
+    // The default screen uses a toast. Report only a new check, never a visit to the review editor.
+    if(!notes || !entry || entry.open || entry.target!=='task')return;
+    const row=store.getTask(entry.id);
+    if(row?.done_on!==entry.day || !taskReviewTarget(row,flows?.imports,cut))return;
+    const flowId=finishedFlowOf(store,flows?.imports,entry.id);
+    if(flowId)void notes({kind:'follow',flowId,counted:null,finished:true}).catch(()=>null);
+  },[store,notes,flows?.imports,cut]);
   const dismissReview=useCallback(()=>setReview(null),[]);
   const menuReview=reviews && taskReviewTarget(task,flows?.imports,cut);
   const reviewed=review?.target==='task'?store.getTask(review.id):undefined;
   const readRepeat=()=>review?.target==='repeat'?store.getRepeats().find(r=>r.id===review.id):undefined;
-  const readRound=()=>review?.target==='repeat'?store.getOccurrences().find(o=>o.repeat_id===review.id && o.day===review.day):undefined;
+  const readRound=()=>review?.target==='repeat'?occurrenceOf(store,review.id,review.day):undefined;
   const repeat=useSyncExternalStore(store.subscribe,readRepeat,readRepeat);
   const round=useSyncExternalStore(store.subscribe,readRound,readRound);
   const target=reviews && review && (review.target==='repeat'?repeatReviewTarget(repeat,round,flows?.imports,cut):
@@ -686,7 +696,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         if(selecting && e.pointerType==='touch' && e.target.closest('[data-tu-select-line]'))return;
         if(selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e))e.preventDefault();
       }}>
-      <ReviewEntryContext.Provider value={reviews?setReview:null}>{children}</ReviewEntryContext.Provider>
+      <ReviewEntryContext.Provider value={reviews?offerReview:null}>{children}</ReviewEntryContext.Provider>
       {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={selectMany} order={lineOrder}
         weekMove={week?(ids,period)=>void saveWeekSelection(ids,{when:{do_unit:'week',do_date:period.start,do_time:null}},period.label):undefined}
         cancel={cancel} moveDate={ids=>start(ids,'move',true)}/>}

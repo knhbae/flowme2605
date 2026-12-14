@@ -43,7 +43,7 @@ import { followDeviceStore, pendingFollowCount, settleFollowCount } from '../../
 import { useFlows } from '../flows/FlowContext';
 import { useFirstCut } from '../FirstCut';
 import { canReview } from '../../../../lib/flow/task-unit/flow/first-cut';
-import { changeFlowLine, myFlowLines, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
+import { changeFlowLine, finishedFlowOf, myFlowLines, myFlowLinesChanged, rememberFlowNote, unpublishAfterUndo, useFlowNotesCall, type FlowNotesCall } from '../loopa/notes-client';
 import { WhatIsPublicSheet } from '../loopa/WhatIsPublic';
 
 export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string; footprint?: FootprintToast;
@@ -485,13 +485,12 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     if (!origin) startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
     if (origin && notesCall && eligible) {
       // ★9 (own switch, Fable P1-1): counted by default once a step is done; '끝까지' when every step of that folder is done.
-      const run = flowImports?.find(r => !r.undone && r.flow.flowId === origin.flowId);
-      const tops = run?.items.filter(i => !i.parentId).map(i => store.getTask(i.id)).filter(t => t && !t.deleted_at) ?? [];
+      const finished = finishedFlowOf(store, flowImports, taskId) === origin.flowId;
       // 첫 판 3: counted null keeps what the person chose in the follow sheet or the folder's ⋯ (a new row counts, ★9).
       // Fable P2-2: a choice the import could not send goes now instead of null (a new row would count).
       const pending = pendingFollowCount(followDeviceStore(), origin.flowId);
       void notesCall({ kind: 'follow', flowId: origin.flowId, counted: pending,
-        finished: tops.length > 0 && tops.every(t => t!.status === 'done') ? true : null })
+        finished: finished ? true : null })
         .then(r => { if (r.ok === true) settleFollowCount(followDeviceStore(), origin.flowId, pending); }).catch(() => null);
       // The public switch starts off on every step (Gemini 12/12, replacing REQ v1.1's per-Flow memory): a switch
       // left on from step 1 would publish a private line written days later.

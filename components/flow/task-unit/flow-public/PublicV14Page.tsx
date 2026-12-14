@@ -282,7 +282,7 @@ export function PublicV14Page({
   follow: followOpts,
 }: PublicV14PageProps) {
   const { visitor } = useFirstCut();
-  const { owner, call } = useFlowAccess(config);
+  const { owner, call, prepareCreate } = useFlowAccess(config);
   const [today, setToday] = useState(() => initialToday || localToday());
   const followEnabled = (followOpts?.on ?? visitor) && !ask && 'flowId' in flow;
   const followPlace = useMemo(() => (followEnabled ? { followDates: true } : undefined), [followEnabled]);
@@ -1104,6 +1104,7 @@ export function PublicV14Page({
               flow={previewFlow}
               owner={owner}
               call={importCall}
+              prepareCreate={prepareCreate}
               today={today}
               choice={activeChoice}
               onChange={next => setPendingChoice(next)}

@@ -1,4 +1,7 @@
 import { createContext, useContext } from 'react';
+import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
+import { noCheck } from '../../../../lib/flow/task-unit/model/event-read';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { ReviewTarget } from '../../../../lib/flow/task-unit/flow/review-state';
 import type { FlowNotesRequest } from '../../../../lib/flow/task-unit/server/flow-notes-wire';
 
@@ -13,6 +16,22 @@ export const useFlowNotesCall = () => useContext(FlowNotesContext);
 export type ReviewEntry = ReviewTarget & { open: boolean };
 export const ReviewEntryContext = createContext<((entry: ReviewEntry | null) => void) | null>(null);
 export const useReviewEntry = () => useContext(ReviewEntryContext);
+
+/** Only the checkable top-level tasks of this copy count, even if the same Flow was imported twice.
+ * The import also contains 기준 날 rows, which have no checkbox and stay open. */
+export function finishedFlowOf(store: TuStore, imports: readonly FlowImport[] | undefined, taskId: string) {
+  const task = store.getTask(taskId);
+  if (!task?.folder_id || task.parent_id || task.deleted_at || task.status !== 'done' || noCheck(task)) return null;
+  const run = imports?.find(r => !r.undone && r.folderId === task.folder_id &&
+    r.items.some(i => i.id === taskId && !i.parentId));
+  if (!run) return null;
+  for (const item of run.items) {
+    if (item.parentId || item.kind === 'repeat') continue;
+    const row = store.getTask(item.id);
+    if (!row || (!row.deleted_at && !noCheck(row) && row.status !== 'done')) return null;
+  }
+  return run.flow.flowId;
+}
 
 /** Makers still need stats and moderation without a copy. Scope the mine cache to the current eligibility. */
 export function notesForCopies(send: FlowNotesCall, canReadMine: boolean): FlowNotesCall {
