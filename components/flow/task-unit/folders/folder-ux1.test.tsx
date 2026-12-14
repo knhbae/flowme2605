@@ -239,3 +239,65 @@ test('narrow widths: folder names leave the tablet rail, 700–959px is one colu
   const view = read('FoldersView.tsx');
   assert.ok(view.includes('const [drawerOpen,setDrawerOpen]=useState(false),drawerAsked=useRef(props.folderDrawer);'));
 });
+
+// 12/14 Codex review fixes (P1-1 · P1-2 · P1-3 · P2-1 · P2-2).
+test('review P1-1: the 폴더 설정 sheet and the folder detail never share a React key', () => {
+  const src = read('FoldersView.tsx');
+  const detail = src.match(/<FolderDetail key=\{([^}]+)\}/)?.[1];
+  const sheet = src.match(/<FolderSettingsSheet key=\{([^}]+)\}/)?.[1];
+  assert.equal(detail, 'folder.id');
+  assert.ok(sheet, 'the sheet has a key');
+  assert.notEqual(sheet, detail);
+  assert.match(sheet!, /'settings-'\+folder\.id/);
+});
+
+test('review P1-2: a rename still waiting on compositionend is saved when the field goes away, once', () => {
+  const { c, saved } = rename();
+  c.compositionStart();
+  assert.equal(c.blur('이사 준비 2'), null, 'blur mid-word waits');
+  assert.equal(c.flush('이사 준비 2'), 'saved', 'leaving the folder saves instead of dropping it');
+  assert.deepEqual(saved, ['이사 준비 2']);
+  assert.equal(c.settle('이사 준비 2'), null, 'the late timer cannot save twice');
+  assert.equal(c.compositionEnd('이사 준비 2'), null);
+  assert.deepEqual(saved, ['이사 준비 2']);
+  // An open field with no edit, or one already cancelled, saves nothing on the way out.
+  const quiet = rename(); assert.equal(quiet.c.flush('이사 준비'), 'unchanged'); assert.deepEqual(quiet.saved, []);
+  const esc = rename(); esc.c.keyDown(key('Escape'), '바뀐 이름'); assert.equal(esc.c.flush('바뀐 이름'), null); assert.deepEqual(esc.saved, []);
+  // The component keeps the last value outside the DOM and flushes it on unmount, after clearing the timer.
+  const src = read('FolderForm.tsx');
+  assert.match(src, /onInput=\{e=>\{draft\.current=e\.currentTarget\.value;\}\}/);
+  assert.match(src, /mounted\.current=false;\n\s+if \(settleTimer\.current\) clearTimeout\(settleTimer\.current\);[\s\S]{0,200}control\.current\?\.flush\(draft\.current\);/);
+});
+
+test('review P1-3: a name changed elsewhere meanwhile is never overwritten silently', () => {
+  let stored = '이사 준비';
+  const saved: string[] = []; let closed = 0;
+  const make = () => renameControl({ original: '이사 준비', save: t => saved.push(t), close: () => { closed++; }, isDuplicate: () => false, latest: () => stored });
+  // Another tab saves '이사 준비 (B)' while this one is typing; leaving the field (blur, ⋯) keeps the newer name.
+  let c = make(); stored = '이사 준비 (B)';
+  assert.equal(c.blur('이사 준비 (A)'), 'stale-closed');
+  assert.deepEqual(saved, []); assert.equal(closed, 1);
+  assert.equal(c.flush('이사 준비 (A)'), null, 'nothing more on unmount');
+  // Enter keeps the field open and says why; a second, deliberate Enter replaces the newer name.
+  stored = '이사 준비'; c = make(); stored = '이사 준비 (B)';
+  assert.equal(c.keyDown(key('Enter'), '이사 준비 (A)'), 'stale');
+  assert.deepEqual(saved, []);
+  assert.equal(c.keyDown(key('Enter'), '이사 준비 (A)'), 'saved');
+  assert.deepEqual(saved, ['이사 준비 (A)']);
+  // Unmount with an untouched field after the other tab's change: no save at all.
+  stored = '이사 준비'; c = make(); stored = '이사 준비 (B)';
+  assert.equal(c.flush('이사 준비'), 'stale-closed');
+  assert.deepEqual(saved, ['이사 준비 (A)']);
+  // The component reads the stored name from the store.
+  assert.match(read('FolderForm.tsx'), /latest:\(\)=>store\.getFolders\(\)\.find\(item=>item\.id===folder\.id/);
+});
+
+test('review P2-1 · P2-2: the field scrolls on screen before focus; the 기준 날 hint says what it changes', () => {
+  const src = read('FolderForm.tsx');
+  assert.match(src, /scrollIntoView\(\{block:'center'\}\);\n\s+field\.current\?\.focus\(\{preventScroll:true\}\);/);
+  const store = { readOnly: false } as unknown as TuStore;
+  const folder = { id: 'folder-a', title: '이사 준비', sort_key: 'K1', color: 'orange', icon: 'box', end_date: '2027-01-22', pinned: false } as unknown as TuFolder;
+  const html = renderToStaticMarkup(React.createElement(FolderSettingsSheet, { store, folder, close: () => {} }));
+  assert.match(html, /폴더 목록의 남은 날\(D-\)을 이 날로 세요\. 할 일에 정한 기준 날은 그대로예요\./);
+  assert.doesNotMatch(html, />남은 날\(D-\)을 이 날로 세요</);
+});

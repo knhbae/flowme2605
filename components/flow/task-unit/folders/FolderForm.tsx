@@ -22,7 +22,7 @@ export function FolderTitle({title,rename}:{title:string;rename?:()=>void}) {
 }
 
 /** What one key, composition or blur did to an in-place rename. null: keep typing. */
-export type RenameResult='saved'|'unchanged'|'cancel'|'duplicate'|null;
+export type RenameResult='saved'|'unchanged'|'cancel'|'duplicate'|'stale'|'stale-closed'|null;
 type RenameKey={key:string;code?:string;isComposing?:boolean;keyCode?:number;nativeEvent?:{isComposing?:boolean;keyCode?:number};preventDefault():void};
 const cleanFolderName=(value:string)=>value.normalize('NFC').trim().replace(/\s+/g,' ');
 /**
@@ -30,12 +30,24 @@ const cleanFolderName=(value:string)=>value.normalize('NFC').trim().replace(/\s+
  * Enter or leaving the field saves, Esc cancels. While Korean (or any IME) is composing nothing saves: an Enter or a blur
  * in the middle waits for compositionend and then saves the finished word. An empty or unchanged name just closes; a name
  * another folder has stays open on Enter (the caller shows why) and closes unsaved on blur.
+ * A name changed elsewhere meanwhile (another tab or device; `latest` reads the stored name) is never overwritten silently:
+ * a blur closes without saving ('stale-closed', the newer name stays); an Enter keeps the field open ('stale') and takes the
+ * newer name as the new starting point, so only a second, deliberate Enter replaces it.
+ * `flush` is for the field going away (the folder closes, another folder opens) before a pending save ran: it saves as a blur.
  */
-export function renameControl({original,save,close,isDuplicate}:{original:string;save:(title:string)=>void;close:()=>void;isDuplicate:(title:string)=>boolean}) {
+export function renameControl({original,save,close,isDuplicate,latest}:{original:string;save:(title:string)=>void;close:()=>void;
+  isDuplicate:(title:string)=>boolean;latest?:()=>string|null}) {
   let composing=false,ended=false,after:'enter'|'blur'|null=null;
   function finish(value:string,how:'enter'|'blur'):RenameResult {
     if (ended) return null;
     const title=cleanFolderName(value);
+    const stored=latest?.();
+    if (stored!=null && stored!==original) {
+      if (how==='blur') { ended=true; close(); return 'stale-closed'; }
+      original=stored;
+      if (title===original) { ended=true; close(); return 'unchanged'; }
+      return 'stale';
+    }
     if (!title || title===original) { ended=true; close(); return 'unchanged'; }
     if (isDuplicate(title)) { if (how==='blur') { ended=true; close(); } return 'duplicate'; }
     ended=true; save(title); return 'saved';
@@ -70,6 +82,12 @@ export function renameControl({original,save,close,isDuplicate}:{original:string
       composing=false; after=null;
       return finish(value,'blur');
     },
+    /** The field is going away while still open (or waiting on compositionend): keep the typed name, as a blur would. */
+    flush(value:string):RenameResult {
+      if (ended) return null;
+      composing=false; after=null;
+      return finish(value,'blur');
+    },
   };
 }
 
@@ -83,6 +101,8 @@ export function InlineFolderTitle({store,folder,label,start=0,before}:{store:TuS
   const [editing,setEditing]=useState(false),[saved,setSaved]=useState(0),[note,setNote]=useState('');
   const field=useRef<HTMLInputElement>(null), control=useRef<ReturnType<typeof renameControl>|null>(null);
   const asked=useRef(start), settleTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  // The field's last value, kept outside the DOM so a rename still pending when this title unmounts can be saved (review P1-2).
+  const draft=useRef(folder.title), mounted=useRef(true);
   const readOnly=store.readOnly;
   function begin() {
     if (readOnly || editing) return;
@@ -92,13 +112,19 @@ export function InlineFolderTitle({store,folder,label,start=0,before}:{store:TuS
   useEffect(()=>{if(start!==asked.current){asked.current=start;begin();}},[start]);
   useLayoutEffect(()=>{
     if (!editing) return;
+    draft.current=folder.title;
     control.current=renameControl({original:folder.title,
+      latest:()=>store.getFolders().find(item=>item.id===folder.id && !item.deleted_at)?.title ?? null,
       isDuplicate:title=>store.getFolders().some(item=>!item.deleted_at && item.id!==folder.id && normalizedFolder(item.title)===normalizedFolder(title)),
-      close:()=>setEditing(false),
+      close:()=>{if(mounted.current)setEditing(false);},
       save:title=>{
-        setEditing(false);
-        store.updateFolder(folder.id,{title}).then(()=>setSaved(n=>n+1),()=>setNote('이름을 저장하지 못했어요. 다시 눌러 바꿔 주세요.'));
+        if (mounted.current) setEditing(false);
+        store.updateFolder(folder.id,{title}).then(()=>{if(mounted.current)setSaved(n=>n+1);},
+          ()=>{if(mounted.current)setNote('이름을 저장하지 못했어요. 다시 눌러 바꿔 주세요.');});
       }});
+    // ⋯ → 이름 바꾸기 from far down a long folder: bring the field on screen before focusing it (review P2-1).
+    const box=field.current?.getBoundingClientRect();
+    if (box && (box.top<0 || box.bottom>window.innerHeight)) field.current?.scrollIntoView({block:'center'});
     field.current?.focus({preventScroll:true});
     field.current?.select();
   },[editing]);
@@ -107,9 +133,23 @@ export function InlineFolderTitle({store,folder,label,start=0,before}:{store:TuS
     const timer=setTimeout(()=>setSaved(0),1900);
     return ()=>clearTimeout(timer);
   },[saved]);
-  useEffect(()=>()=>{if(settleTimer.current)clearTimeout(settleTimer.current);},[]);
+  useEffect(()=>{
+    mounted.current=true;
+    return ()=>{
+      mounted.current=false;
+      if (settleTimer.current) clearTimeout(settleTimer.current);
+      // Leaving the folder with the field open or a composition save pending: save the typed name instead of dropping it.
+      control.current?.flush(draft.current);
+    };
+  },[]);
   const shown=label??folder.title;
-  const result=(r:RenameResult)=>{if(r==='duplicate')setNote('같은 이름의 폴더가 있어요');else if(r)setNote('');};
+  const result=(r:RenameResult)=>{
+    if (!mounted.current) return;
+    if (r==='duplicate') setNote('같은 이름의 폴더가 있어요');
+    else if (r==='stale') setNote('다른 곳에서 이름이 바뀌었어요. 이 이름으로 바꾸려면 Enter를 한 번 더 눌러 주세요.');
+    else if (r==='stale-closed') setNote('다른 곳에서 이름이 바뀌어 지금 이름을 그대로 두었어요.');
+    else if (r) setNote('');
+  };
   if (!editing) return <span className={head.titleWrap}>
     {readOnly?<span className={head.title}>{shown}</span>:
       <button type="button" className={styles.folderRename+' '+head.title} data-folder-rename="" title="눌러서 이름 바꾸기" onClick={begin}>{shown}</button>}
@@ -120,17 +160,20 @@ export function InlineFolderTitle({store,folder,label,start=0,before}:{store:TuS
     <input ref={field} className={head.titleInput} data-folder-rename-input="" aria-label="폴더 이름" maxLength={100} defaultValue={folder.title}
       enterKeyHint="done" autoComplete="off"
       onCompositionStart={()=>control.current?.compositionStart()}
+      onInput={e=>{draft.current=e.currentTarget.value;}}
       onCompositionEnd={e=>{
         const input=e.currentTarget;
+        draft.current=input.value;
         // The final input can follow compositionend; read the field once it has landed.
         setTimeout(()=>{result(control.current?.compositionEnd(input.value)??null);},0);
       }}
       onKeyDown={e=>result(control.current?.keyDown(e,e.currentTarget.value)??null)}
       onBlur={e=>{
         const input=e.currentTarget,c=control.current;
+        draft.current=input.value;
         result(c?.blur(input.value)??null);
         // A browser that never sends compositionend after the blur: save the finished field a moment later.
-        if (c?.composing) settleTimer.current=setTimeout(()=>result(c.settle(input.value)),400);
+        if (c?.composing) settleTimer.current=setTimeout(()=>{settleTimer.current=null;result(c.settle(input.value));},400);
       }}/>
     {note && <span className={head.note} role="alert">{note}</span>}
   </span>;
@@ -167,7 +210,7 @@ export function FolderSettingsSheet({store,folder,close}:{store:TuStore;folder:T
       <div className={styles.field}><label htmlFor={'folder-base-'+folder.id}>기준 날</label>
         <span className={head.dateRow}><input id={'folder-base-'+folder.id} type="date" value={end} data-folder-settings-base="" onChange={e=>setEnd(e.target.value)}/>
           {end && <button type="button" className={head.linkBtn} onClick={()=>setEnd('')}>비우기</button>}</span>
-        <small className={head.hint}>남은 날(D-)을 이 날로 세요</small></div>
+        <small className={head.hint} data-folder-settings-hint="">폴더 목록의 남은 날(D-)을 이 날로 세요. 할 일에 정한 기준 날은 그대로예요.</small></div>
       <label className={styles.field}><span><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 목록 맨 위에 고정</span></label>
       {failed && <p role="alert">폴더 설정을 저장하지 못했어요. 다시 눌러 주세요.</p>}
       <div className={head.foot}>

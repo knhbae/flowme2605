@@ -661,8 +661,9 @@ export function FoldersView(props:Props) {
       organize={preview?()=>{open(null);setOrganizing(true);}:undefined} openExamples={preview?()=>setFlowHubOpen('examples'):undefined} remove={async withTasks=>{
       if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);
     }}/>}
-    {/* 폴더 화면 1차: '폴더 설정' (색 · 아이콘 · 기준 날 · 고정) replaces 폴더 고치기; the name is renamed in place. */}
-    {form==='edit' && folder && <FolderSettingsSheet key={folder.id} store={store} folder={folder} close={()=>setForm(null)}/>}
+    {/* 폴더 화면 1차: '폴더 설정' (색 · 아이콘 · 기준 날 · 고정) replaces 폴더 고치기; the name is renamed in place.
+      Its key must differ from FolderDetail's (a sibling with the same key duplicated the detail after saving, 12/14 review). */}
+    {form==='edit' && folder && <FolderSettingsSheet key={'settings-'+folder.id} store={store} folder={folder} close={()=>setForm(null)}/>}
     {form==='new' && <FolderForm store={store} open={open} close={()=>setForm(null)}/>}
     {drawerOpen && <FolderDrawer folders={folders} selected={selected} open={open} close={()=>setDrawerOpen(false)}/>}
     {preview && flowHubOpen && <Suspense fallback={null}>
