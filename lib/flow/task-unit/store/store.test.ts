@@ -456,7 +456,7 @@ test('next59: shared save deadlines survive wakes, another tab and reopen, and r
   const reopened=await f.start();
   t.after(()=>reopened.close());
   for(const delay of [1500,3000,6000,12000,24000,48000,60000,60000]){
-    const n=calls.length;
+    const n:number=calls.length;
     clock+=delay-1;
     await reopened.flush();await b.flush();
     assert.equal(calls.length,n);
