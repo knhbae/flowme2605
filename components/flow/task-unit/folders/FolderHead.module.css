@@ -1,6 +1,6 @@
 /* 폴더 화면 1차 (12/14): in-place rename, 폴더 설정, the slim folder head, its ⋯ and 가져온 Flow ▾, the 전체 폴더 drawer.
    Colours fall back from the preview (--v4-*) to the default screen (--flowme-*). */
-.titleWrap { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; vertical-align: middle; }
+.titleWrap { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: 100%; vertical-align: middle; }
 /* V14 head: the h2 is a flex item; without the free width a tap-to-rename button shrinks to one word per line. */
 .titleH { flex: 1 1 auto; min-width: 0; }
 .title { min-width: 0; overflow-wrap: anywhere; cursor: text; border-radius: 8px; }
