@@ -28,11 +28,12 @@ export function folderHasUnsent(folder:string,s:Snapshot,journal:ReadonlyMap<str
     return entry ? touches(entry.value as Place) || !!entry.local?.server && touches(entry.local.server as Place) : !creating;
   }
   function affects(op:TuOp):boolean {
+    if(op.kind==='task.put')return touches(op.row)||task(op.id,true);
+    if(op.kind==='task.set' && (op.group==='folder'||op.group==='parent') && touches(op.value))return true;
+    // All other task edits use the position of the same task, regardless of its state.
+    if(op.kind.startsWith('task.') || op.kind==='record.put')return task(op.id);
     switch(op.kind){
       case 'folder.put':case 'folder.set':case 'folder.delete':case 'folder.restore':return op.id===folder;
-      case 'task.put':return touches(op.row)||task(op.id,true);
-      case 'task.set':return task(op.id) || (op.group==='folder'||op.group==='parent') && touches(op.value);
-      case 'task.move':case 'task.ongoing':case 'task.kind':case 'task.delete':case 'task.restore':case 'record.put':return task(op.id);
       case 'note.put':case 'note.undo':case 'note.delete':return op.target==='task'?task(op.id):row('repeat',op.id);
       case 'repeat.put':case 'repeat.split':return touches(op.row)||row('repeat',op.id,op.kind==='repeat.put');
       case 'repeat.stop':case 'repeat.delete':case 'repeat.restore':case 'occ.put':return row('repeat',op.id);
