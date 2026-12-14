@@ -3,6 +3,8 @@
  * never writes there). One key per account store on this browser (the store's deviceId lives in that account's local
  * database), so two accounts on one browser do not see each other's drafts.
  */
+import type { FlowDraftV14 } from '../flow/types';
+
 export type PlanDraft = {
   id: string;
   text: string;
@@ -14,6 +16,8 @@ export type PlanDraft = {
   from: string | null;
   /** Keep the writing after a successful put. Another copy needs confirmation. */
   insertedFolderId?: string;
+  /** The exact plan steps put into insertedFolderId (v1.4 paste sheet). */
+  insertedPlan?: FlowDraftV14;
   createdAt: number;
   updatedAt: number;
 };
@@ -52,7 +56,9 @@ type Stored = { ok: true; rows: unknown[] } | { ok: false };
 
 function sameDraft(a: PlanDraft, b: PlanDraft): boolean {
   return a.id === b.id && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt &&
-    a.insertedFolderId === b.insertedFolderId && a.text === b.text && a.anchorDate === b.anchorDate &&
+    a.insertedFolderId === b.insertedFolderId &&
+    JSON.stringify(a.insertedPlan ?? null) === JSON.stringify(b.insertedPlan ?? null) &&
+    a.text === b.text && a.anchorDate === b.anchorDate &&
     a.from === b.from && JSON.stringify(a.on) === JSON.stringify(b.on) && JSON.stringify(a.picks) === JSON.stringify(b.picks);
 }
 

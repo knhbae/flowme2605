@@ -160,6 +160,22 @@ export function buildLunarPreview(
   return { status: 'ready', items, hasUnsupported };
 }
 
+/** Default inclusive end date when switching to '날짜까지': the 3rd occurrence (the last preview date),
+ * or the last occurrence in range (at least 2 when available). Returns null while a lunar table is not yet loaded. */
+export function defaultRepeatUntilDate(rule: TuRepeatRule, startDay: string): string | null {
+  if (!isTuDate(startDay)) return null;
+  if (isLunarRule(rule)) {
+    const lunar = buildLunarPreview(rule, startDay, 3);
+    if (lunar.status === 'ready' && lunar.items.length > 0) {
+      return lunar.items[lunar.items.length - 1].date;
+    }
+    return null;
+  }
+  const dates = previewNextOccurrences({ rule, start_date: startDay, ends: { kind: 'none' } }, 3);
+  if (dates.length > 0) return dates[dates.length - 1];
+  return addDays(startDay, 30);
+}
+
 function nthWeekOf(day: string): number {
   return Math.min(5, Math.floor((Number(day.slice(8)) - 1) / 7) + 1);
 }
@@ -466,6 +482,14 @@ export function RepeatRuleSheet({
   const mainLunarPreview = useMemo(
     () => (isLunarRule(rule) ? buildLunarPreview(rule, currentDay, 3) : null),
     [rule, currentDay, lunarTick],
+  );
+  const mainUntilDefault = useMemo(
+    () => defaultRepeatUntilDate(rule, effectivePeriodStart),
+    [rule, effectivePeriodStart, lunarTick],
+  );
+  const lunarUntilDefault = useMemo(
+    () => (view === 'lunar' ? defaultRepeatUntilDate(lunarDraftRule, currentDay) : null),
+    [view, lunarDraftRule, currentDay, lunarTick],
   );
   const pausePlan = useMemo(
     () => (pauseContext ? planPausePeriod(pauseContext.repeat, pauseContext.occurrences, pauseFrom, pauseTo, pauseToday) : null),
@@ -1005,7 +1029,12 @@ export function RepeatRuleSheet({
                     type="button"
                     className={styles.segBtn}
                     aria-pressed={ends.kind === 'until'}
-                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: addDays(currentDay, 30) })}
+                    disabled={ends.kind !== 'until' && mainUntilDefault === null}
+                    onClick={() => {
+                      if (ends.kind === 'until') return;
+                      const nextDate = defaultRepeatUntilDate(rule, effectivePeriodStart);
+                      if (nextDate) setEnds({ kind: 'until', date: nextDate });
+                    }}
                   >
                     날짜까지
                   </button>
@@ -1519,7 +1548,13 @@ export function RepeatRuleSheet({
                     type="button"
                     className={styles.segBtn}
                     aria-pressed={ends.kind === 'until'}
-                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: addDays(currentDay, 365) })}
+                    disabled={ends.kind !== 'until' && lunarUntilDefault === null}
+                    data-v4-lunar-until=""
+                    onClick={() => {
+                      if (ends.kind === 'until') return;
+                      const nextDate = defaultRepeatUntilDate(lunarDraftRule, currentDay);
+                      if (nextDate) setEnds({ kind: 'until', date: nextDate });
+                    }}
                   >
                     날짜까지
                   </button>

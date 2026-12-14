@@ -390,9 +390,11 @@
 /* ---------- Flow Milestones & Fixed Dates ---------- */
 .tuImp14-ims {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 56px;
+  padding: 6px 0;
   border-top: 1px solid var(--imp-line);
 }
 
@@ -405,14 +407,18 @@
 }
 
 .tuImp14-ims-n {
-  flex: 1;
-  min-width: 0;
+  flex: 1 0 min-content;
+  min-width: min-content;
+  max-width: 100%;
   font-size: 16px;
   line-height: 24px;
   font-weight: 600;
+  word-break: keep-all;
 }
 
 .tuImp14-ims-nr {
+  flex: 1 1 0;
+  min-width: 0;
   font-weight: 400;
 }
 
@@ -447,12 +453,54 @@
 .tuImp14-dateInput,
 .tuImp14-scope .tuImp14-ln > select {
   height: 44px;
+  max-width: 100%;
   padding: 0 10px;
   border: 1px solid var(--imp-line);
   border-radius: 8px;
   background: var(--imp-raised);
   color: var(--imp-ink);
   font-size: 16px;
+}
+
+.tuImp14-datePrev {
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  background: var(--imp-fill);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--imp-line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tuImp14-datePrevRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.tuImp14-datePrevD {
+  flex: none;
+  font-weight: 600;
+  color: var(--imp-ink);
+  white-space: nowrap;
+}
+
+.tuImp14-datePrevT {
+  flex: 1;
+  min-width: 0;
+  color: var(--imp-ink2);
+  word-break: keep-all;
+}
+
+.tuImp14-datePrevMore {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--imp-ink3);
+  padding-top: 2px;
 }
 
 .tuImp14-ims2 {

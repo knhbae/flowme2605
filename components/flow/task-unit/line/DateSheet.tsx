@@ -125,12 +125,12 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
       {!!timeState.time && <button type="button" onMouseDown={e=>e.preventDefault()} onClick={clearTime}>시간 없음</button>}
     </div>}
     {!due && !hasDay && <p>날짜를 고르면 이 시간으로 저장돼요</p>}
-    <div>{!due && !dayOnly && <><button type="button" disabled={!!maxDay&&week>maxDay} onClick={()=>pick('week',week)}>이번 주 안에</button>
+    <div>{startTomorrow && <button type="button" disabled={!!maxDay&&today>maxDay} aria-pressed={today===value && (!when || when.do_unit==='day')} onClick={()=>pick('day',today)}>오늘</button>}
+      {!due && !dayOnly && <><button type="button" disabled={!!maxDay&&week>maxDay} onClick={()=>pick('week',week)}>이번 주 안에</button>
       <button type="button" disabled={!!maxDay&&addDays(week,7)>maxDay} onClick={()=>pick('week',addDays(week,7))}>다음 주 안에</button></>}
       <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>달력</button>
       <button type="button" onClick={()=>pick('none',null)}>{due?'마감일 없음':dayOnly?'날짜 빼기':'날짜 없음'}</button></div>
     {expanded && <>
-      {startTomorrow && <button type="button" disabled={!!maxDay&&today>maxDay} onClick={()=>pick('day',today)}>오늘</button>}
       {preview && !dayOnly && <DateQuickChips today={today} keys={['next-week','next-month']} maxDay={maxDay} value={!when||when.do_unit==='day'?value:null}
         onPick={day=>{setMonth(day.slice(0,7)+'-01');pick('day',day);}}/>}
       <div className={styles.month}><button type="button" aria-label="지난달 보기" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>

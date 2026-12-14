@@ -127,11 +127,14 @@ export function buildSentList(input: SentListInput): SentList {
     (item.status === 'sent' ? sent : off).push(item);
   }
 
+  const linkedFolderIds = new Set(input.linkedFolderIds);
+  for (const item of sent) if (item.kind === 'flow') linkedFolderIds.add(item.source);
   const drafts = mergeMyFlows({
     ...input,
     // A saved edit lives on the link row even while it is folded. Keep independent publications.
     owned: serverDrafts.filter(f => f.published || !linkedSources.has(f.folderId) || bySource.get(f.folderId) !== f),
     planDrafts: newestById(input.planDrafts ?? [], d => d.updatedAt),
+    linkedFolderIds,
   });
   return {
     drafts, sent, off,
