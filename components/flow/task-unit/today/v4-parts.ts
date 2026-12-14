@@ -27,7 +27,7 @@ export { FolderJourneyDetail } from '../folders/FolderJourneyDetail';
 export { UndatedView } from '../folders/UndatedView';
 // 오늘 폴더 머리 v2 (12/8): the '폴더 없음' page.
 export { UnfiledView } from '../folders/UnfiledView';
-export { FoldersView } from '../folders/FoldersView';
+export { FolderRail, FoldersView } from '../folders/FoldersView';
 export { SearchSheet, CompletedSheet, TrashSheet, AccountSheet } from '../daily/DailyScreens';
 export { dailyTargetKit } from '../daily/daily-target';
 export { OverduePanel, OverdueSide } from '../daily/OverduePanel';

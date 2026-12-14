@@ -33,7 +33,6 @@ import { MonthCalendar } from '../calendar/MonthCalendar';
 
 import type { RequestBackup } from '../export/backup';
 import type { TuExportScope } from '../../../../lib/flow/task-unit/export/types';
-import { FolderIcon } from '../folders/FolderIcon';
 import type { LineGroup } from '../line/TuLineList';
 import { DayBlock, type RenderBlock } from './DayBlock';
 import { SaveBadge } from './SaveBadge';
@@ -60,6 +59,7 @@ import { REWARD_V1 } from '../reward-flag';
 
 // Non-initial workspace tab & sheets share the existing v4-parts lazy chunk (no extra webpack runtime entries).
 const FoldersView = v4Part('FoldersView', <div className={styles.panel} aria-busy="true" />);
+const FolderRail = v4Part('FolderRail');
 const SearchSheet = v4Part('SearchSheet'), CompletedSheet = v4Part('CompletedSheet'), TrashSheet = v4Part('TrashSheet'), AccountSheet = v4Part('AccountSheet');
 const OverduePanel = v4Part('OverduePanel'), ExportSheet = v4Part('ExportSheet'), NotificationSettings = v4Part('NotificationSettings');
 const AccountDeletionEntry = v4Part('AccountDeletionEntry'), ConflictPick = v4Part('ConflictPick'), SaveSheet = v4Part('SaveSheet');
@@ -491,6 +491,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(top===null || tab!=='today' || (view.current && !wide && !phoneHeadHost))return;
     restoreTop.current=null;
     if(view.current){markJump(view.current);view.current.scrollTop=top;}
+    // On wide screens the remounted lines can grow before first paint. Native scroll anchoring
+    // then adds that height to the saved position, which already included it.
+    if(preview && wide && view.current){
+      const el=view.current;
+      const frame=requestAnimationFrame(()=>{if(el.scrollTop!==top){markJump(el);el.scrollTop=top;}});
+      return ()=>cancelAnimationFrame(frame);
+    }
   },[tab,phoneHeadHost]);
   // A day picked on the wide screens' calendar: scrolled to, and an empty one from today on opens a write line (V10-11).
   function pickDay(date:string){
@@ -515,14 +522,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(next==='today'){setNoDate(null);setUnfiled(false);jump(today);return;}
     setPanel(null);setTab(next);setPast(false);setCompact(false);setDayScreen(null);
     if(next!=='folders'){setNoDate(null);setUnfiled(false);}
-    if(next==='folders' && tab==='folders'){setFolderId(null);setNoDate(null);setUnfiled(false);}
+    if(next==='folders' && (wide || tab==='folders')){setFolderId(null);setNoDate(null);setUnfiled(false);}
   }
-  const openFolder=useCallback((id:string|null)=>{setNoDate(null);setUnfiled(false);setFolderId(id);setTab('folders');if(id===null)setFolderBack(null);},[]);
+  const openFolder=useCallback((id:string|null)=>{setFolderBack(null);setNoDate(null);setUnfiled(false);setFolderId(id);setTab('folders');},[]);
   const openNoDate=useCallback((focusId:string|null=null)=>{setFolderId(null);setUnfiled(false);setFolderBack(null);setNoDate({focusId});setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
   /** 오늘 폴더 머리 v2 (12/8): the '폴더 없음' page (the folder list's '폴더 없음 N' row, the today head's name). */
   const openUnfiled=useCallback(()=>{setFolderId(null);setNoDate(null);setUnfiled(true);setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
-  /** A today folder head's name: that folder's page (the same openFolder as 다른 날 화면's 폴더 열기) or the '폴더 없음' page,
-   *  keeping where the list was for ‹ 오늘 and 뒤로. */
+  /** A folder head or rail row opened from 오늘 keeps the list position for ‹ 오늘 and 뒤로. */
   const openFromToday=useCallback((id:string|null)=>{
     const top=view.current?.scrollTop??0;
     if(id===null)openUnfiled();else openFolder(id);
@@ -669,7 +675,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     window.addEventListener('keydown',onKey,true);window.addEventListener('pointerdown',onPointer,true);
     return()=>{window.removeEventListener('keydown',onKey,true);window.removeEventListener('pointerdown',onPointer,true);host.removeEventListener('click',onClick,true);host.removeAttribute('data-v4-kb-focus');};
   },[preview]);
-  function nav() {return (Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key?'page':undefined} onClick={()=>navigate(key)}>{tabs[key]}</button>);}
+  function nav() {return (Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key && !(wide && key==='folders' && folderId)?'page':undefined} onClick={()=>navigate(key)}>{tabs[key]}</button>);}
   const panelButtons:[Panel,string,number][]=[
     ['overdue','밀린 일',overdue.total],['week',todayPeriodLabel('week',viewDay,today,true),weekRows],
     ['month',todayPeriodLabel('month',viewDay,today,true),monthRows],['other','그 밖',otherRows]];
@@ -713,10 +719,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const dragToGrid=preview && !wide && tab==='today' && !past && !panel && !ttOn && !!actions.lifted;
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
+      {wide && <FolderRail folders={folders} tasks={allTasks} repeats={allRepeats} day={today} selected={tab==='folders'?folderId:null}
+        open={tab==='today'?openFromToday:openFolder}/>}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
-      <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} title={row.title}
-        onClick={()=>preview && !desktop && tab==='today'?openFromToday(row.id):openFolder(row.id)}>
-        <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
       {preview && tab==='today' && past?<header className={v4.top}>
@@ -839,6 +844,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
       {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
+        backToToday={wide && folderBack!==null?backToToday:undefined}
         unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">

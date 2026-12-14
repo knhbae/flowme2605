@@ -73,7 +73,7 @@ test('받은 링크, 알림, 내보내기, 폴더와 기록의 누르는 영역�
   assert.match(css('../export/Export.module.css'), /\.choices button\s*\{[^}]*min-width:\s*44px/);
 });
 
-test('주간 입력과 설정 제목이 이웃 버튼을 덮지 않고 PC 폴더명은 두 줄 안에 들어간다', () => {
+test('주간 입력과 설정 제목이 이웃 버튼을 덮지 않고 왼쪽 폴더명은 한 줄에 들어간다', () => {
   const v4 = css('TuTodayV4.module.css');
   const extension = -px(rule(v4, '.root .f3::after'), 'inset')[0];
   const gap = px(rule(v4, '.root :global(section:has([data-tu-sub])) + .f3[data-v4-row="periods"]'), 'margin-block-start')[0];
@@ -82,8 +82,17 @@ test('주간 입력과 설정 제목이 이웃 버튼을 덮지 않고 PC 폴더
   const bottom = -px(rule(v4, '.root .f3[data-v4-row="periods"]::after'), 'bottom')[0];
   assert.ok(px(rule(v4, '.root .f3'), 'min-height')[0] + extension + bottom - 1 >= 44);
   assert.match(rule(v4, '.root :global(section[data-v4-sheet="box"][aria-label="설정"]) > .shHead'), /margin-block-end: 1px/);
-  assert.match(css('TuToday.module.css'), /\.railFolders button > span \{[^}]*-webkit-line-clamp:2;[^}]*overflow:hidden/);
-  assert.match(css('TuToday.tsx'), /data-tu-folder-target=\{row.id\} title=\{row.title\}/);
+  assert.match(css('TuToday.module.css'), /\.railFolders button > span \{[^}]*white-space:nowrap;[^}]*overflow:hidden;[^}]*text-overflow:ellipsis/);
+});
+
+test('왼쪽 폴더는 오늘에서만 보던 자리로 돌아간다. 폴더를 다시 고르면 이전 복귀 위치를 지운다', () => {
+  const src = css('TuToday.tsx');
+  const rail = src.slice(src.indexOf('<nav className={styles.rail}'), src.indexOf('className={styles.railSettings}'));
+  assert.match(rail, /open=\{tab==='today'\?openFromToday:openFolder\}/);
+  assert.ok(rail.indexOf('<FolderRail') < rail.indexOf('>찾기</button>'));
+  const open = src.slice(src.indexOf('const openFolder='), src.indexOf('const openNoDate='));
+  assert.match(open, /\{setFolderBack\(null\);/);
+  assert.ok(src.includes("next==='folders' && (wide || tab==='folders')"));
 });
 
 test('예시 찾기와 부탁 입력 안내는 두 테마에서 배경 대비가 4.5 이상이다', () => {

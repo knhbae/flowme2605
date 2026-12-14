@@ -6,9 +6,9 @@ import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuFolder, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import type { TuFolder, TuRepeat, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { repeatStopDay } from '../../../../lib/flow/task-unit/repeat/stop-day';
-import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
+import { folderCards, journeyCards } from './folder-cards';
 import { DateSheet } from '../line/DateSheet';
 import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
@@ -54,7 +54,7 @@ const FolderMenuV14Sheet = v4Part('FolderMenuV14Sheet');
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
   /** Codex 합친 후보 r2 FIX 3: the workspace's right column is showing (자세히 on PC), so an opened folder drops its own calendar. */
-  sideOpen?:boolean;
+  sideOpen?:boolean;backToToday?:()=>void;
   /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
   newFolder?:number;folderMenu?:number;
   /** 정리 v1: count up when the folder list's [보기] is pressed (정리하기 · 정렬 · 끝난 폴더 보기). */
@@ -192,7 +192,7 @@ export function DeleteChoice({remove,cancel,count}:{remove:(withTasks:boolean)=>
       {count.stopping>0 && <small> · 기록이 있는 반복 {count.stopping}개는 멈추기만 해요</small>}</button>
     <button type="button" onClick={cancel}>취소</button></SheetSection></div>;
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle,backToToday}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
   organize?:()=>void;openExamples?:()=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
@@ -422,7 +422,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     </section>;
   }
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
-    <div className={styles.folderSticky}><button type="button" onClick={()=>open(null)}>‹ 내 폴더</button>
+    <div className={styles.folderSticky}><button type="button" onClick={backToToday??(()=>open(null))}>{backToToday?'‹ 오늘':wide?'‹ 폴더':'‹ 내 폴더'}</button>
       <span><FolderIcon icon={folder.icon}/> {folder.title}</span></div>
     <header className={styles.folderHero} data-tu-folder-target={folder.id}>
       <FolderIcon icon={folder.icon??(folder.source?'flow':'folder')} color={folder.color} size={40}/>
@@ -454,6 +454,20 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     })}
   </section>;
 }
+export function FolderRail({folders,tasks,repeats,day,selected,open}:Pick<Props,'folders'|'tasks'|'day'|'selected'|'open'> & {repeats:readonly TuRepeat[]}) {
+  const preview=usePreview(),imports=useFlows()?.imports;
+  const rows=useMemo(()=>{
+    if(!preview)return folderCards(folders,tasks,day,imports).active.map(card=>card.item);
+    // Repeat rules affect completion. Activity records only supply card text and the non-manual order.
+    const {mine,following}=journeyCards({folders,tasks,repeats,today:day},imports);
+    return [...mine,...following].map(card=>card.folder);
+  },[preview,folders,tasks,repeats,day,imports]);
+  if(!rows.length)return null;
+  return <div className={styles.railFolders}>{rows.map(row=><button type="button" key={row.id}
+    data-tu-folder-target={row.id} title={row.title} aria-current={selected===row.id?'page':undefined} onClick={()=>open(row.id)}>
+    <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>)}</div>;
+}
+
 export function FoldersView(props:Props) {
   const {store,folders,tasks,selected,open,day,wide,newFolder,folderView}=props;
   const preview=usePreview();
@@ -472,18 +486,7 @@ export function FoldersView(props:Props) {
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
   const folder=folders.find(row=>row.id===selected && !row.deleted_at);
-  const list=useMemo(()=>{
-    const byId=new Map<string,TuTask[]>();
-    for(const row of tasks)if(row.folder_id && !row.deleted_at && !row.parent_id) {
-      const items=byId.get(row.folder_id);if(items)items.push(row);else byId.set(row.folder_id,[row]);
-    }
-    const runs=new Map(imports?.filter(run=>!run.undone).map(run=>[run.folderId,run]));
-    return folders.filter(item=>!item.deleted_at).map(item=>{
-      const {date,name}=folderTiming(item,runs.get(item.id));
-      return {item,endName:name,summary:folderSummary(date===item.end_date?item:{...item,end_date:date},byId.get(item.id)??[],day)};
-    }).sort((a,b)=>
-      Number(b.item.pinned)-Number(a.item.pinned) || (sort==='이름'?a.item.title.localeCompare(b.item.title,'ko'):sort==='최근 고침'?b.item.updated_at.localeCompare(a.item.updated_at):compareOrder(a.item,b.item)));
-  },[folders,tasks,day,sort,imports]);
+  const {active,ended}=useMemo(()=>folderCards(folders,tasks,day,imports,sort),[folders,tasks,day,imports,sort]);
   useEffect(()=>{if(selected && !folder)open(null);},[selected,folder,open]);
   // Only a press after this view mounted opens the form (the count survives tab switches).
   const newAsked=useRef(newFolder);
@@ -492,7 +495,7 @@ export function FoldersView(props:Props) {
   const [flowHubOpen,setFlowHubOpen]=useState<false|'examples'|'mine'|'auto'>(false),[draftTick,setDraftTick]=useState(0);
   const viewAsked=useRef(folderView);
   useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
-  function card({item,endName,summary}:typeof list[number]) {
+  function card({item,endName,summary}:typeof active[number]) {
     const updated=localToday(new Date(item.updated_at));
     return <button type="button" key={item.id} className={styles.folderCard} aria-current={folder?.id===item.id?'true':undefined}
       data-tu-folder-target={item.id} onClick={()=>open(item.id)}>
@@ -521,14 +524,14 @@ export function FoldersView(props:Props) {
       <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>
       <select aria-label="폴더 정렬" value={sort} onChange={e=>setSort(e.target.value)}>{['순서','이름','최근 고침'].map(label=><option key={label}>{label}</option>)}</select>
       {wide && <button type="button" onClick={()=>setGrid(!grid)}>{grid?'목록 보기':'카드 보기'}</button>}</div>
-      <div className={wide && grid?styles.cardGrid:styles.cardList}>{list.filter(row=>!row.summary.finished && !row.summary.ended).map(card)}</div>
-      {list.some(row=>row.summary.finished || row.summary.ended) && <><button type="button" onClick={()=>setCompleted(!completed)} aria-expanded={completed}>끝난 폴더</button>
-        {completed && list.filter(row=>row.summary.finished || row.summary.ended).map(card)}</>}
+      <div className={wide && grid?styles.cardGrid:styles.cardList}>{active.map(card)}</div>
+      {ended.length>0 && <><button type="button" onClick={()=>setCompleted(!completed)} aria-expanded={completed}>끝난 폴더</button>
+        {completed && ended.map(card)}</>}
       </>}
     </section>
     {preview && viewSheet && <FolderViewSheet readOnly={store.readOnly} sort={sort} completed={completed}
       undoLabel={props.undoTitle?.() ?? null} onUndo={()=>{setViewSheet(false);void undoLast(store);}}
-      hasCompleted={list.some(row=>row.summary.finished || row.summary.ended)}
+      hasCompleted={ended.length>0}
       onOrganize={()=>{setViewSheet(false);open(null);setOrganizing(true);}}
       onSort={label=>{setSort(label);setViewSheet(false);}}
       onToggleCompleted={()=>{setCompleted(!completed);setViewSheet(false);}}
