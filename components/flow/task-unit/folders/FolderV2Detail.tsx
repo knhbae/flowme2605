@@ -1832,7 +1832,7 @@ export function FolderV2Detail({
       <header className={s.fhead}>
         <div className={s.fheadNm}>
           <FolderIcon icon={folder.icon ?? 'folder'} color={folder.color} size={24} />
-          <h2 className={s.fheadTitle}>{onRename && !store.readOnly
+          <h2 className={onRename && !store.readOnly ? s.fheadTitle+' '+fhead.titleH : s.fheadTitle}>{onRename && !store.readOnly
             ? <InlineFolderTitle store={store} folder={folder} start={renameSignal} before={beforeRename} />
             : folder.title}</h2>
         </div>
