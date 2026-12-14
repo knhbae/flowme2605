@@ -3,7 +3,7 @@ import type { AlphaAuthConfig } from '../../../lib/flow/integrated-poc/alpha-aut
 import { isTuOpenResult, TU_READ_HEADER, TU_READ_LEVEL, type TuRequest } from '../../../lib/flow/task-unit/model/wire';
 
 import {checkConsentResponse,CONSENT_PREVIEW_HEADER} from '../../../lib/flow/task-unit/consent';
-import {CannotReachServer} from '../../../lib/flow/task-unit/store/deadline';
+import {CannotReachServer,SaveRefused} from '../../../lib/flow/task-unit/store/deadline';
 export {CannotReachServer,withDeadline} from '../../../lib/flow/task-unit/store/deadline';
 
 type GateConfig = Pick<AlphaAuthConfig, 'consentGate'>;
@@ -33,6 +33,8 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/consent'|'/api/alp
     // OFF saves go straight to POST. ON (or unknown config) checks every replay and token.
     // A tab opened before a switch must still act on a refusal from POST below.
     const kind=(request as {kind?:string})?.kind;
+    const sync=path==='/api/alpha/tasks' && (kind==='apply'||kind==='lookup'||kind==='pull');
+    const permanent=(status:number)=>sync && status>=400 && status<500 && ![401,408,425,429].includes(status);
     const upload=path==='/api/alpha/tasks'?kind==='apply'||kind==='start':
       path==='/api/alpha/tasks/migration'?!['info','source','archive','changes'].includes(kind??''):
       path==='/api/alpha/flows'?kind!=='list':
@@ -51,6 +53,7 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/consent'|'/api/alp
       }
       checkOwner();
       checkConsentResponse(owner,permit.status);
+      if(permanent(permit.status))throw new SaveRefused('tasks-check');
       if(permit.status===401||permit.status===403||permit.type==='opaqueredirect')return unauthenticated;
       if(permit.status!==204)throw new CannotReachServer('tasks-check');
     }
@@ -74,14 +77,27 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/consent'|'/api/alp
       if(typeof window!=='undefined')window.location.reload();
       throw Error('consent-disabled');
     }
-    if (response.type === 'opaqueredirect' || response.status === 401 || response.status === 403) return unauthenticated;
+    if (response.type === 'opaqueredirect' || response.status === 401 || (!sync && response.status === 403)) return unauthenticated;
     let result: unknown;
     try { result = await response.json(); }
     catch {
+      if(permanent(response.status))throw new SaveRefused('tasks-request');
+      if(sync && !response.ok)return {ok:false,reason:'unavailable'};
       if (response.status >= 500) throw new CannotReachServer();
       throw new Error('invalid-response');
     }
     checkOwner();
+    // A received HTTP failure is distinct from a lost reply. Only a TU error can give
+    // the sender a specific decision (e.g. 'invalid' moves the command to held).
+    if(sync && !response.ok){
+      if(isTuOpenResult(result) && !result.ok){
+        if(result.reason==='unauthenticated')return unauthenticated;
+        if(result.reason==='signing-config' || permanent(response.status) &&
+          (result.reason==='invalid'||result.reason==='origin-denied'))return result;
+      }
+      if(permanent(response.status))throw new SaveRefused('tasks-request');
+      return {ok:false,reason:'unavailable'};
+    }
     if (isTuOpenResult(result) && !result.ok) {
       if (result.reason === 'unauthenticated') return unauthenticated;
       if (response.status >= 500 && result.reason === 'unavailable') throw new CannotReachServer();

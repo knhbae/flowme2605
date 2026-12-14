@@ -65,7 +65,8 @@ export function TuOpening({signedIn}:{signedIn:boolean}) {
     {signedIn && !oldClosed && <a href="/alpha/old">옛 화면 계속 쓰기</a>}</main>;
 }
 
-export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f',flowLinks=false,flowListing=false}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase;
+export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f',flowLinks=false,flowListing=false,seriesWrite=false}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase;
+  seriesWrite?:boolean;
   /** Flow 링크로 보내기 1단계 (12/5): the send sheet's link opens only where a link opens without signing in. */
   flowLinks?:boolean;
   /** 공개 Flow 올리기 (FLOWME_ALPHA_TU_PUBLIC_LISTING, default off; the server refuses flow.publish by the same switch):
@@ -181,7 +182,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           if (!canceled()) setScreen({owner:id,kind:'eligible'});
           return;
         }
-        store = await createTuStore({owner:id,open:result.value,transport,repeatScope,notify:snack});
+        store = await createTuStore({owner:id,open:result.value,transport,repeatScope,seriesWrite,notify:snack});
         // The account metadata arrives before its first rows. Do not flash an empty
         // workspace during the initial pull. Cached lists remain available immediately.
         if (preview && store.account.cursor < result.value.seq && !store.getTasks().length) {
@@ -198,7 +199,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if(canceled())return;
         // When unsure, the old screen. The remembered flag serves only a device that is actually offline.
         preview=previewFromAnswer(localStore(),id,deviceOffline()?{kind:'offline'}:{kind:'unsure'},true);
-        store = await createTuStore({owner:id,transport,repeatScope,notify:snack});
+        store = await createTuStore({owner:id,transport,repeatScope,seriesWrite,notify:snack});
       }
       if (canceled()) { store.close(); return; }
       if(store.account.state==='returned'){active=store;setScreen({owner:id,kind:'returned',store});return;}
@@ -211,7 +212,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     }
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
     return () => { controller.abort(); watch?.(); active?.close();if(liveStore.current?.owner===id)liveStore.current=null; };
-  }, [config,owner,retry,migration]);
+  }, [config,owner,retry,migration,seriesWrite]);
   // G-02: a move page fetches its own chunk while sign-in is still being read.
   useEffect(()=>{if(migration)preloadMigrationGate();},[migration]);
   // today-v4 preview on the migration pages: an account that never had the flag renders exactly as before, with no extra

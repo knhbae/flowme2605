@@ -20,7 +20,7 @@ import type { FlowDraftV14, FlowPublicV14, TakeChoiceV14 } from '../../../../lib
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 
-export type NewFolderStore = Pick<TuStore, 'readOnly' | 'getFolders' | 'getTasks' | 'getRepeats' | 'commitOps'> & Partial<Pick<TuStore, 'getAnchorSeries'>> & { deviceId?: string };
+export type NewFolderStore = Pick<TuStore, 'readOnly' | 'getFolders' | 'getTasks' | 'getRepeats' | 'commitOps' | 'getAnchorSeries' | 'seriesWrite'> & { deviceId?: string };
 
 export const PUT_ERROR_TEXT: Record<string, string> = {
   'folder-name': '같은 이름의 폴더가 이미 있어요. 폴더 이름을 바꿔 주세요.',
@@ -69,10 +69,11 @@ export function selectedPasteDraft(draft: FlowDraftV14, model: ImportPreviewMode
   return { ...draft, steps, ...(draft.sections ? { sections: draft.sections.filter(section => used.has(section.key)) } : {}) };
 }
 /** What the sheet's [N개 넣기] saves: the operations for the model as shown (its choice is read again from the Flow). */
-export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
+export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTasks' | 'getRepeats' | 'getAnchorSeries' | 'seriesWrite'>, draft: FlowDraftV14, model: ImportPreviewModel, today: string) {
   const read = rereadFlowPreview(previewFlowOf(draft), model, today, { followDates: false });
   return putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats(), series: store.getAnchorSeries?.() ?? [] },
-    { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined, { series: ANCHOR_SERIES_WRITE });
+    { draft, choice: read.choice, folderName: read.model.folder.name, today }, undefined, undefined,
+    { series: ANCHOR_SERIES_WRITE && store.seriesWrite !== false });
 }
 
 export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
@@ -109,7 +110,8 @@ export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, tod
       await store.commitOps(ops);
       const folderName = final.folder.name.trim();
       onCreated({ ...result, folderName }, selectedPlan);
-      snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId },
+      const fixed = store.seriesWrite === false && result.repeats && result.milestones;
+      snack({ text: `‘${folderName}’ 폴더를 만들었어요`, sub: fixed ? '기준 날을 바꿔도 반복 날짜는 그대로예요' : `할 일 ${result.placed}개를 넣었어요`, undo: { firstOpId: result.firstOpId },
         ...(afterUndo ? { afterUndo } : {}) });
     } catch (e) {
       const reason = e && typeof e === 'object' && 'reason' in e ? String((e as { reason: unknown }).reason) : '';

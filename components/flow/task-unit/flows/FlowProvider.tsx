@@ -100,6 +100,12 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
   // over the keyboard (above), so no lift.
   useSheet(modal,screen&&screen.kind,true);
   function open(next:FlowScreen){setNotice('');setLimitFolder(null);setError('');setScreen(next);flowManager.preload();void load();}
+  function blocksPublish(body:FlowCommand){
+    if(!store.getHasUnsent())return false;
+    const source=body.kind==='link.create'?body.sourceId:
+      body.kind==='link.update'||body.kind==='flow.publish'?snapshot.current?.flows.find(f=>f.id===body.flowId)?.folderId:undefined;
+    return !source || store.getHasUnsent(source);
+  }
   async function sendReply(body:FlowCommand,silentError=false){
     const control=controller.current,current=snapshot.current;
     if(!control||!current||locked.current||store.readOnly)return null;
@@ -109,7 +115,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     try{
       await refresh();
       if(control.signal.aborted)return null;
-      if(store.getHasUnsent()){if(!silentError)setError('이 기기의 글을 먼저 저장해야 합니다. 저장 상태를 확인해 주세요.');return {ok:false as const,reason:'unsent'};}
+      if(blocksPublish(body)){if(!silentError)setError('이 기기의 글을 먼저 저장해야 합니다. 저장 상태를 확인해 주세요.');return {ok:false as const,reason:'unsent'};}
       const result=await transport({...body,epoch:current.epoch,requestId:last.current.requestId},control.signal);
       if(control.signal.aborted)return null;
       if(!result.ok){if(!silentError)setError(reason(result.reason));return result;}
@@ -126,7 +132,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     return result?.ok?result.value:null;
   }
   const call=useCallback<FlowTransport>(async(request,signal)=>{
-    if(request.kind!=='list'){await refresh();if(store.getHasUnsent()||store.readOnly)throw Error('unsent');}
+    if(request.kind!=='list'){await refresh();if(blocksPublish(request)||store.readOnly)throw Error('unsent');}
     const reply=await transport(request,signal);
     if(reply.ok&&!signal.aborted&&request.kind!=='list'){
       accept(reply.value);

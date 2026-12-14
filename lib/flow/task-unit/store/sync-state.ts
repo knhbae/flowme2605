@@ -8,8 +8,8 @@ export function resetGeneration(s:Snapshot,epoch:number,reason:string,now:number
   for(const [id,h] of s.held) if(!h.previousEpoch)s.held.set(id,{...h,previousEpoch:true});
   s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.purgeFloor=0;s.meta.folderRedirects={};s.meta.undo=[];s.meta.stop=null;
 }
-export function isSendStop(reason:string|null):reason is 'invalid'|'origin-denied'|'signing-config' {
-  return reason==='invalid' || reason==='origin-denied' || reason==='signing-config';
+export function isSendStop(reason:string|null):reason is 'invalid'|'origin-denied'|'signing-config'|'refused' {
+  return reason==='invalid' || reason==='origin-denied' || reason==='signing-config' || reason==='refused';
 }
 export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number,resume=false) {
   if(opened.exists && opened.state==='returned'){

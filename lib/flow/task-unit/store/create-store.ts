@@ -31,6 +31,7 @@ import { MemoryRows, reapplyPending, value } from './memory-store';
 import { dropUnsentSides, enqueue, enqueueDate, freshOps, holdRejected, keepOthers, splitBlockSide, takesBackOf } from './outbox';
 import { retryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
+import { folderHasUnsent } from './folder-unsent';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
@@ -42,6 +43,7 @@ export interface TuStoreOptions {
   indexedDB?:IDBFactory; storage?:TuStorage; tabs?:TabOptions;
   now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>;
   autoSync?:boolean; persist?:()=>Promise<boolean>;
+  seriesWrite?:boolean;
   /** Optional test override for REPEAT_EXTRAS_WRITE at send time (defaults to REPEAT_EXTRAS_WRITE). */
   repeatExtrasWrite?:boolean;
   /** Optional test override for PROGRESS_NOTES_WRITE at send time (defaults to PROGRESS_NOTES_WRITE). */
@@ -558,7 +560,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   if(options.transport && database.durable){
     // 날짜 미정 일정 보관 (G-02): a queued series op waits for its decision before the answer is read back over it.
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(async()=>{await seriesFirst(seriesQueued(snapshot));await work();}),online,
-      now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
+      now,autoSync:auto,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
   // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
   // one waits in the outbox.
@@ -574,7 +576,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(auto)sender?.schedule();
   }
   const api:TuActiveStore={
-    owner:options.owner,closeSignal:lifetime.signal,repeatScope:options.repeatScope,
+    owner:options.owner,closeSignal:lifetime.signal,repeatScope:options.repeatScope,seriesWrite:options.seriesWrite,
     get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
     localUnsentText(){
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
@@ -597,7 +599,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getAnchorSeries:memory.getAnchorSeries,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
+    getHasUnsent(folderId){
+      if(!folderId)return unsent;
+      let unreadable=false;
+      const staged=readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage,()=>{unreadable=true;});
+      const lines=journal.entries();
+      if(writeFailed || unreadable || journal.failed || dayDrafts.failed || dayDrafts.all().length)return true;
+      return folderHasUnsent(folderId,snapshot,lines,pending.values(),staged);
+    },
+    getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getAnchorSeries:memory.getAnchorSeries,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,getConfirmedSettings:memory.getConfirmedSettings,
     // r6 (Codex r5 9): the server's copy of a task under this device's change (local.server), or the row as the server sent it.
     getConfirmedTask(id){
       const r=snapshot.rows.get(rowKey('task',id));

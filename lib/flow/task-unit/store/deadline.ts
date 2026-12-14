@@ -1,4 +1,6 @@
 export class CannotReachServer extends Error {}
+/** A non-retryable HTTP response without a TU receipt. Keep the assigned batch intact. */
+export class SaveRefused extends CannotReachServer {}
 
 /** Bounds one request on the client. The server allows 30 s per upstream call, so an open could otherwise keep
  * the loading screen for a minute. A late reply counts as an unreachable server; the caller's own cancel does not. */

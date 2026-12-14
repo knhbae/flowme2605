@@ -6,6 +6,11 @@ import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { pastedV14Read } from '../../../../lib/flow/task-unit/flow/paste-v14';
+import { newBatchId, newCmdId, newDeviceId } from '../../../../lib/flow/task-unit/model/ids';
+import { createTuTasksHandler } from '../../../../lib/flow/task-unit/server/tasks-handler';
+import { readTuReadGate, seriesWriteOpen } from '../../../../lib/flow/task-unit/server/read-gate';
+import { TU_READ_LEVEL, isTuApplyResult } from '../../../../lib/flow/task-unit/model/wire';
 import {
   folderToFlowV14,
   type FlowSendOrigin,
@@ -430,6 +435,49 @@ function syntheticStore(folders: { id: string; title: string; parent_id: null; d
     commitOps: async () => {},
   } as unknown as import('./FlowSendNewFolder').NewFolderStore;
 }
+
+test('next59: dated weekly paste respects the server series gate, without losing any step',async()=>{
+  const {newPasteFolderModel,newFolderOps}=req('./FlowSendNewFolder') as typeof import('./FlowSendNewFolder');
+  const text=`● QA1214 달리기 연습
+이정표: 시작일
+시작일 당일 출발 기록 확인
+시작일 당일부터 매주 월 수 금 모의 달리기 (시작일 27일 뒤까지)
+시작일 27일 뒤 모의 기록 비교`;
+  const today='2026-12-14',draft=pastedV14Read(text).draft!;
+  const model=newPasteFolderModel(text,draft,[],today);
+  const dated={...model,milestones:model.milestones.map(m=>({...m,date:today}))};
+  const store={getFolders:()=>[],getTasks:()=>[],getRepeats:()=>[]};
+  const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development',
+    FLOWME_ALPHA_OLD_SCREEN:'closed',FLOWME_TU_MIN_READ:'4',FLOWME_TU_DATES_WRITE:'on',FLOWME_TU_FIELDS_WRITE:'on'};
+  const enabled={...env,FLOWME_TU_SERIES_READ:'on',FLOWME_TU_SERIES_WRITE:'on'};
+  const send=async(settings:typeof env,body:unknown)=>createTuTasksHandler(settings,async()=>{throw Error('external fetch');})(
+    new Request('http://localhost:3104/api/alpha/tasks',{method:'POST',headers:{'Content-Type':'application/json',
+      'x-flowme-tu-read':String(TU_READ_LEVEL),Authorization:'Bearer tu-local-fixture.00000000-0000-4000-8000-0000000000'+(settings===env?'59':'60')},body:JSON.stringify(body)}));
+  for(const settings of [enabled,env]){
+    assert.ok((await (await send(settings,{kind:'start'})).json()).ok);
+    const seriesWrite=seriesWriteOpen(readTuReadGate(settings),TU_READ_LEVEL);
+    if(!seriesWrite)assert.throws(()=>newFolderOps({...store,seriesWrite},draft,model,today),{reason:'series-off'});
+    const {ops,stepRows}=newFolderOps({...store,seriesWrite},draft,dated,today);
+    assert.equal(stepRows.size,3);
+    const repeat=ops.find(o=>o.kind==='repeat.put')!;
+    assert.deepEqual(repeat.row.rule,{freq:'weekly',weekdays:[1,3,5]});
+    assert.equal(repeat.row.start_date,today);
+    assert.deepEqual(repeat.row.ends,{kind:'until',date:'2027-01-10'});
+    assert.equal(ops.some(o=>o.kind==='series.put'),seriesWrite);
+    const body={kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,batchId:newBatchId(),deviceId:newDeviceId(),
+      cursor:0,commands:[{cmdId:newCmdId(),ops}]}};
+    if(seriesWrite){
+      const refusal=await send(env,body);
+      assert.equal(refusal.status,503);
+      assert.equal(refusal.headers.get('X-FlowMe-TU-Gate'),'series-off');
+    }
+    const response=await send(settings,body);
+    assert.equal(response.status,200);
+    const reply=await response.json();
+    assert.ok(isTuApplyResult(reply)&&reply.ok);
+    assert.deepEqual(reply.value.results.map(r=>r.result),ops.map(()=>'applied'),JSON.stringify(reply.value.results));
+  }
+});
 
 test('F3 새 폴더 만들기: 미리 보기 모델과 저장 연산이 같은 draft에서 나온다 (이름 겹침 피하기, 한 명령, 이정표는 나중에 정하기)', () => {
   const { newFolderModel, newFolderOps, previewFlowOf } = req('./FlowSendNewFolder') as typeof import('./FlowSendNewFolder');

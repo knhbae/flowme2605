@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
 import { CannotReachServer, createTuEndpointTransport, createTuTransport, withDeadline } from './tu-transport';
+import { SaveRefused } from '../../../lib/flow/task-unit/store/deadline';
+
+test('next59: received 503 and 429 back off, permanent non-TU refusals stop, and known invalid keeps its decision',async()=>{
+  const auth={getSession:async()=>session('fixture')} as unknown as Auth;
+  const send=(status:number,body:string)=>createTuEndpointTransport('/api/alpha/tasks',auth,'synthetic-owner',
+    new AbortController().signal,()=>true,async()=>new Response(body,{status}),{config:{}})({kind:'apply'});
+  for(const status of [400,403,404,413,422]){
+    await assert.rejects(send(status,'not JSON'),SaveRefused);
+    await assert.rejects(send(status,'{}'),SaveRefused);
+  }
+  const unavailable={ok:false,reason:'unavailable'};
+  for(const status of [408,425,429,502,503]){
+    assert.deepEqual(await send(status,JSON.stringify(unavailable)),unavailable);
+    assert.deepEqual(await send(status,'error'),unavailable);
+  }
+  const invalid={ok:false,reason:'invalid'};
+  assert.deepEqual(await send(400,JSON.stringify(invalid)),invalid);
+});
 
 type Auth = Parameters<typeof createTuTransport>[0];
 const session = (access_token: string, id = 'synthetic-owner') => ({

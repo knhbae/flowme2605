@@ -2,6 +2,8 @@ import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { TuApp } from '@/components/flow/task-unit/TuApp';
+import { readTuReadGate, seriesWriteOpen } from '@/lib/flow/task-unit/server/read-gate';
+import { TU_READ_LEVEL } from '@/lib/flow/task-unit/model/wire';
 // G-02: the dev-only bench through its lazy wrapper (not on the /alpha first load).
 import TuBench from '@/components/flow/task-unit/line/bench-lazy';
 import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
@@ -34,6 +36,7 @@ export default async function TuPage({searchParams}: {searchParams:Promise<Recor
   }
   return <OldScreenProvider closed={oldScreenClosed(process.env)}>
     <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}
+      seriesWrite={seriesWriteOpen(readTuReadGate(process.env), TU_READ_LEVEL)}
       flowLinks={approvedPublicRoute(process.env)||allowsPublicFixture(process.env)} flowListing={process.env.FLOWME_ALPHA_TU_PUBLIC_LISTING==='enabled'}/>
   </OldScreenProvider>;
 }

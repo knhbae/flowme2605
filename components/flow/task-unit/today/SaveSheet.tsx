@@ -120,10 +120,11 @@ export function SaveSheet({ store, open, setOpen, choose }: {
   return <div className={styles.overlay} onClick={close} data-tu-save-sheet="" data-v4-scrim={preview ? '' : undefined}>
     <SheetSection close={close} className={styles.sheet} role="dialog" aria-modal="true" aria-label="저장 상태" data-v4-sheet={preview ? 'box' : undefined} onClick={event => event.stopPropagation()}>
       {preview ? <SheetHead title={<>{label}{count}</>} close={close} /> : <h2>{label}{count}</h2>}<p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
+        : status.stopped === 'refused' ? '서버가 저장 요청을 거절해 자동 전송을 멈췄어요. 바꾼 내용은 이 기기에 남아 있어요.'
         : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
         : descriptions[status.state]}</p>
       {!!status.ongoingWaiting && <p data-tu-ongoing-waiting="">하는 중 변경 {status.ongoingWaiting}건은 이 기기에서 기다립니다. 보낼 수 있게 되면 순서대로 보냅니다.</p>}
-      {!!status.unconfirmed && <p role="status">{status.unconfirmed}건의 저장 결과를 확인하지 못했어요. 연결되면 다시 확인합니다.</p>}
+      {!!status.unconfirmed && !status.stopped && <p role="status">{status.unconfirmed}건의 저장 결과를 확인하지 못했어요. 연결되면 다시 확인합니다.</p>}
       {choose && openConflictItems(conflicts, store.getTask, store.getFolders()).map(item => <div key={item.id} className={heldStyles.held} data-tu-conflict-item="">
         <strong>두 기기에서 고침</strong><p>{conflictHeading(item)}</p>
         <button type="button" disabled={store.readOnly} onClick={() => choose(item.id)}>남길 값 고르기</button>

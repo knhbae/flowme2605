@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { splitPlan } from '../../../../components/flow/task-unit/line/split-merge';
 import { TuMemoryBackend } from '../server/memory-backend';
-import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
+import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newTaskId } from '../model/ids';
+import { SaveRefused } from './deadline';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import type { TuBatch, TuOp, TuSetOp } from '../model/ops';
 import type { TuTask } from '../model/types';
@@ -432,6 +433,85 @@ test('U-31 reject one command, retain typed content, sync later commands and ret
     assert.equal(s.getTask(b)?.title,'다음 명령');
   });
 });
+test('next59: shared save deadlines survive wakes, another tab and reopen, and reset after an acknowledgement',async t=>{
+  t.mock.timers.enable({apis:['setTimeout','setInterval']});
+  let clock=now,fail=true;
+  const attempts:TuBatch[]=[],calls:string[]=[];
+  const f=fixture({autoSync:true,now:()=>clock,transport:async req=>{
+    calls.push(req.kind);
+    if(req.kind==='apply'){
+      attempts.push(structuredClone(req.batch));
+      if(fail)return {ok:false,reason:'unavailable'};
+    }
+    return f.server.handle(owner,req);
+  }});
+  const a=await f.start(),b=await f.start();
+  t.after(()=>{a.close();b.close();});
+  await a.putTask(newTaskId(),{...place,title:'한 번만 저장'});
+  await a.flush();
+  assert.deepEqual(calls,['apply']);
+  await b.flush();
+  assert.equal(calls.length,1);
+  a.close();
+  const reopened=await f.start();
+  t.after(()=>reopened.close());
+  for(const delay of [1500,3000,6000,12000,24000,48000,60000,60000]){
+    const n=calls.length;
+    clock+=delay-1;
+    await reopened.flush();await b.flush();
+    assert.equal(calls.length,n);
+    clock++;
+    // The previous flush armed a timer for the last millisecond. No further
+    // interaction is needed, even if both tabs wake at the same instant.
+    t.mock.timers.tick(1);
+    await new Promise(resolve=>setImmediate(resolve));
+    assert.deepEqual(calls.slice(n),['lookup','apply']);
+    assert.deepEqual(attempts.at(-1),attempts[0]);
+  }
+  fail=false;await reopened.retrySync();
+  assert.equal((await f.database.read()).outbox.size,0);
+  assert.equal(reopened.getStatus().state,'saved');
+  fail=true;await reopened.putTask(newTaskId(),{...place,title:'그다음'});
+  await reopened.flush();
+  assert.equal((await f.database.read()).meta.sendRetry?.delay,1500);
+});
+
+test('next59: permanent HTTP refusal stops across reload without changing the assigned batch or later lines',async()=>{
+  let blocked=true,applies=0;
+  const f=fixture({transport:async req=>{
+    if(req.kind==='apply'){applies++;if(blocked)throw new SaveRefused();}
+    return f.server.handle(owner,req);
+  }});
+  const s=await f.start();
+  await s.putTask(newTaskId(),{...place,title:'첫 줄'});await s.flush();
+  const original=(await f.database.read()).meta.batch;
+  assert.ok(original);assert.equal(s.getStatus().stopped,'refused');s.close();
+  const next=await f.start();
+  try{
+    await next.putTask(newTaskId(),{...place,title:'둘째 줄'});await next.flush();await next.flush();
+    assert.equal(applies,1);assert.deepEqual((await f.database.read()).meta.batch,original);
+    assert.equal((await f.database.read()).outbox.size,2);
+    blocked=false;await next.retrySync();assert.equal(next.getStatus().state,'saved');
+    assert.equal(next.getTasks().length,2);
+  }finally{next.close();}
+});
+
+test('next59: publish guards cover a parent, both sides of a move and unsent imports, leaving a saved folder available',async()=>{
+  await using(async(_f,s)=>{
+    const [a,b,c,d]=Array.from({length:4},newFolderId),parent=newTaskId(),child=newTaskId();
+    for(const [i,id] of [a,b,c].entries())await s.putFolder(id,'폴더'+i,'K'+i);
+    await s.putTask(parent,{...place,title:'큰 일',folder_id:a});
+    await s.putTask(child,{...place,title:'작은 일',parent_id:parent});await s.flush();
+    await s.setTitle(child,'하위 줄 수정');
+    assert.ok(s.getHasUnsent(a));assert.equal(s.getHasUnsent(b),false);
+    await s.setFolder(parent,b);
+    assert.ok(s.getHasUnsent(a));assert.ok(s.getHasUnsent(b));
+    await s.putFolder(d,'새로 넣은 폴더','K9');
+    assert.ok(s.getHasUnsent());assert.ok(s.getHasUnsent(d));assert.equal(s.getHasUnsent(c),false);
+    await s.flush();assert.equal(s.getHasUnsent(),false);
+  });
+});
+
 test('U-32 missing receipt resends identical batch; known receipt pulls rows before dequeue',async()=>{
   for(const found of [false,true]){
     const f=fixture(), seen:TuBatch[]=[],during:string[]=[];

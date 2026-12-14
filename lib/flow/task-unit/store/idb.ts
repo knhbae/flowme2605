@@ -48,6 +48,8 @@ export type Meta = {
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
   /** Only an invalid apply whose commands were moved to held can resume on discard. */
   invalidApply?: boolean;
+  /** Shared across tabs and reloads. A new batch never inherits an older one's delay. */
+  sendRetry?: { batchId:string; at:number; delay:number } | null;
   unconfirmedBatches?: TuBatch[];
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;

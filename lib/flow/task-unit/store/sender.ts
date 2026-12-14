@@ -1,4 +1,5 @@
 import { ConsentBlocked } from '../consent';
+import { SaveRefused } from './deadline';
 import type { TuBatch, TuOpResult } from '../model/ops';
 import { recordDateResult, settleDateOps, staleCommand } from './date-guard';
 import { recoverFolderCommands } from './folder-recovery';
@@ -21,7 +22,7 @@ export type TuTransport = (request:TuRequest,signal?:AbortSignal)=>Promise<unkno
 type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
   lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
   wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
-  writeExtras?:boolean; writeNotes?:boolean; writeOngoing?:boolean};
+  autoSync?:boolean; writeExtras?:boolean; writeNotes?:boolean; writeOngoing?:boolean};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 /**
  * 끝이 있는 폴더 (store/snap-guard): every way rows come in (a pull page, an apply's changed rows) lays them in through here,
@@ -137,6 +138,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,ro
     }
   }
   if(s.meta.batch?.batchId===batch.batchId)s.meta.batch=null;
+  if(s.meta.sendRetry?.batchId===batch.batchId)s.meta.sendRetry=null;
   if(s.meta.unconfirmedBatches?.length)s.meta.unconfirmedBatches=s.meta.unconfirmedBatches.filter(b=>b.batchId!==batch.batchId);
   if(folders)recoverFolderCommands(s,folders,now);
   // Coalescing a title before repairing its task's placement could move its create past another queued edit.
@@ -181,11 +183,41 @@ export class Sender {
   }
   private async drain() {
     let retry=400;
+    let deferred=false;
     try {
       do {
         this.requested=false;
         if((await this.p.read()).meta.state==='returned')return;
-        await this.p.lead(()=>this.cycle());
+        await this.p.lead(async()=>{
+          // The sender lock covers both the deadline check and its update. A poll, focus,
+          // tab notification or reload can wake us, but cannot resend this batch early.
+          const state=await this.p.read(), pending=state.meta.sendRetry;
+          if(this.p.autoSync!==false && !this.recheck && !state.meta.stop && pending && pending.batchId===state.meta.batch?.batchId){
+            const left=pending.at-this.p.now();
+            if(left>0 && left<=60_000){
+              retry=left;deferred=true;this.p.network('offline');return;
+            }
+          }
+          try {await this.cycle(state);}
+          catch(err){
+            if(this.closed || err instanceof ConsentBlocked || err instanceof TerminalReply)throw err;
+            if(err instanceof SaveRefused){
+              await this.fail('refused');
+              return;
+            }
+            if(this.p.autoSync!==false){
+              await this.p.write('meta',s=>{
+                if(!s.meta.batch || s.meta.stop || s.meta.state!=='moved')return;
+                const {batchId}=s.meta.batch, last=s.meta.sendRetry;
+                const delay=last?.batchId===batchId?Math.min(60_000,last.delay*2):1500;
+                s.meta.sendRetry={batchId,delay,at:this.p.now()+delay};
+                retry=delay;deferred=true;
+              });
+            }
+            throw err;
+          }
+        });
+        if(deferred){this.requested=true;break;}
       } while(this.requested && !this.closed && this.p.online());
     } catch(err) {
       // The consent UI opens a fresh store after server confirmation. Do not
@@ -193,11 +225,12 @@ export class Sender {
       if(err instanceof ConsentBlocked){this.close();return;}
       if(!this.closed && !(err instanceof TerminalReply)) {
         this.p.network(err instanceof AuthenticationRequired ? 'auth' : 'offline');
-        this.requested=true;retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);
+        this.requested=true;
+        if(!deferred){retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);}
       }
     } finally {
       this.running=undefined;
-      if(this.requested)this.schedule(retry);
+      if(this.requested && this.p.autoSync!==false)this.schedule(retry);
     }
   }
   private async fail(reason:string) {
@@ -284,16 +317,16 @@ export class Sender {
       if(v.done)return;
     }
   }
-  private async cycle(){
-    let state=await this.p.read();
+  private async cycle(state:Snapshot){
     if(this.closed)return;
     if(this.recheck || state.meta.stop==='unauthenticated'||state.meta.stop==='not-enabled' && state.meta.state==='moved') {
+      const resume=this.recheck;
+      this.recheck=false;
       const opened=await this.request({kind:'open'});
       if(this.closed)return;
       if(!isTuOpenResult(opened))throw new Error('open response');
-      if(!opened.ok){await this.fail(opened.reason);this.recheck=false;return;}
-      state=await this.p.write('ack',s=>acceptOpen(s,opened.value,this.p.now(),this.recheck));
-      this.recheck=false;
+      if(!opened.ok){await this.fail(opened.reason);return;}
+      state=await this.p.write('ack',s=>acceptOpen(s,opened.value,this.p.now(),resume));
     }
     if(state.meta.state!=='moved' || !state.meta.epoch || state.meta.stop || this.closed)return;
     if((state.meta.purgeFloor??0)>state.meta.cursor){
@@ -367,14 +400,14 @@ export class Sender {
       let raw:unknown;
       try {raw=await this.request({kind:'apply',batch});}
       catch (error) {
-        if(error instanceof ConsentBlocked)throw error;
+        if(error instanceof ConsentBlocked || error instanceof SaveRefused)throw error;
         if(this.closed)return;
         this.p.network('offline');
         for(const delay of [1500,3000]){
           await this.p.wait(delay);
           if(this.closed)return;
           try{receipt=await this.lookup(batch);}catch(e){
-            if(e instanceof ConsentBlocked || e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
+            if(e instanceof ConsentBlocked || e instanceof SaveRefused || e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
           }
           if(receipt)break;
         }

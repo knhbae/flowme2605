@@ -24,7 +24,7 @@ export type DateGuard = {
 export type TuWaitingNote = { opId: string; target: 'task' | 'repeat'; id: string; day: string; text: string };
 export type TuSendState = 'sending' | 'waiting' | 'unknown' | 'sent';
 export type TuHeldNoteState = 'sending' | 'waiting' | null;
-export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config';
+export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config'|'refused';
   /** '하는 중' 1단계: commands holding a 하는 중 change that wait on this device (switch off, or not sent yet). */
   ongoingWaiting?:number };
 export type TuHeldCommand = {
@@ -82,6 +82,8 @@ export interface TuStore {
   getTimeBlocks?():readonly import('./time-blocks').TuTimeBlock[];
   /** 날짜 미정 일정 보관 rows (deleted ones included). Optional like getTimeBlocks. */
   getAnchorSeries?():readonly import('./anchor-series').TuAnchorSeries[];
+  /** Server capability for new imports only. Never rewrite assigned batches. */
+  readonly seriesWrite?:boolean;
   getDayMemos():readonly TuDayMemo[];
   getSettings():TuPreferences;
   /** 시각 알림 r4 원칙 4 (Codex r3 P1-10): the settings as the server last answered them; a change still on the way is not laid
@@ -90,7 +92,7 @@ export interface TuStore {
   /** r6 (Codex r5 9): the task as the server last answered it (null: the server has none); a change still on its way or
    * refused and kept here is not laid over. Read again on subscribe and subscribeStatus. Optional: test doubles may lack it. */
   getConfirmedTask?(id:string):TuTask|null;
-  getHasUnsent():boolean;
+  getHasUnsent(publishFolderId?:string):boolean;
   getDayMemoDrafts():readonly TuDayMemoEdit[];
   editDayMemoDraft(id:string,body:string,base:number):void;
   saveDayMemoDraft(id:string):Promise<void>;
