@@ -17,6 +17,7 @@ import { taskRecordMetaInput } from '../../../../lib/flow/task-unit/compute/reco
 import { resolvedDoneNoteLine } from '../../../../lib/flow/task-unit/model/record-extra';
 import { LINK_MARK_LABEL, linkMarkText, taskHasLinks } from '../../../../lib/flow/task-unit/compute/link-mark';
 import { useOptionalTaskActions } from '../actions/TaskActions';
+import type { TodayLineOrder } from './today-line-order';
 import { TuLineList, type LineGroup, type MixedListItem } from '../line/TuLineList';
 import { usePreview, useShowDone, v4Part, type RepeatDetailTarget } from './preview-context';
 import { RecordMeta } from './RecordMeta';
@@ -80,6 +81,7 @@ type Props = BlockOptions & {
   heldIds: ReadonlySet<string>; conflicts: ReadonlyMap<string,TuConflict[]>; showHeld: () => void; choose: (id:string) => void;
   moveGroup:(ids:readonly string[])=>void;flowHead?:boolean;flowFolders?:readonly TuFolder[];flowRepeats?:ReturnType<typeof projectRepeats>;
   /** Preview today (11/26): all due day repeat occurrences for today (inline in folders and done fold). */
+  expandedToday?: React.RefObject<{ day: string; ids: ReadonlySet<string> } | null>;
   onHasDoneRows?: (hasRows: boolean) => void;
   openTodayRecord?: () => void;
   todayRepeats?:ReturnType<typeof projectRepeats>;
@@ -93,7 +95,7 @@ type Props = BlockOptions & {
   openFolder?:(id:string|null)=>void;
 };
 export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,onHasDoneRows,openTodayRecord,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,expandedToday,onHasDoneRows,openTodayRecord,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,openFolder,tail,subRows:dayRows}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
@@ -284,7 +286,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;
   }
-  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: React.ReactNode, onDraft?: (id: string | null) => void) {
+  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[], lineTag?: React.ReactNode, todayOrder?: TodayLineOrder) {
     const roots: string[] = [];
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
@@ -297,10 +299,8 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
-      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} onEditing={id => {
-        onDraft?.(id && !roots.includes(id) ? id : null);
-        editing(id, base);
-      }} renderAfter={id => <>{notice(id)}
+      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} todayOrder={todayOrder}
+      onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
           {preview && !flat && !v4?.todayFoldDone && !v4?.flatFolders && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
           {kids(id, 1)}</>} />;
     // Phone 2 levels, PC 3 (시안 5절); a deeper level folds into '› 아래 N개 더' (every line below), which opens there.
@@ -316,7 +316,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       }
       const childPlace = {...base, parent_id:id};
       return <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
-        <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
+        <TuLineList {...common} ids={childIds} place={childPlace} todayOrder={todayOrder} showBlank={adding} focusBlank={adding}
           onEditing={childId => editing(childId, childPlace)} renderAfter={cid => <>{notice(cid)}{kids(cid, level + 1)}</>} />
       </div>;
     }
@@ -364,6 +364,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
         flowHead={flowHead}
         flowFolders={flowFolders}
         todayRepeats={todayRepeats}
+        expandedToday={expandedToday}
         onHasDoneRows={onHasDoneRows}
         openTodayRecord={openTodayRecord}
         openTaskDetail={openTaskDetail}

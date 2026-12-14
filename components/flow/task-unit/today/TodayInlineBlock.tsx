@@ -17,6 +17,7 @@ import type { BlockOptions } from './DayBlock';
 import type { RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import { TodayDoneFold } from './TodayDoneFold';
+import { todayLineOrder, type TodayLineOrder } from './today-line-order';
 import { useSubDayRows } from './SubDayRows';
 import { readFoldedFolders, toggleFoldedFolder } from './folder-fold';
 import styles from './TuToday.module.css';
@@ -44,6 +45,7 @@ export type TodayInlineBlockProps = {
   showGroupMove: boolean;
   flowHead?: boolean;
   flowFolders?: readonly TuFolder[];
+  expandedToday?: RefObject<{ day: string; ids: ReadonlySet<string> } | null>;
   onHasDoneRows?: (hasRows: boolean) => void;
   openTodayRecord?: () => void;
   todayRepeats?: ReturnType<typeof projectRepeats>;
@@ -73,7 +75,7 @@ export type TodayInlineBlockProps = {
     key?: string,
     mixedItems?: readonly MixedListItem[],
     lineTag?: ReactNode,
-    onDraft?: (id: string | null) => void,
+    todayOrder?: TodayLineOrder,
   ) => ReactNode;
 };
 
@@ -89,6 +91,7 @@ export function TodayInlineBlock({
   flowHead,
   flowFolders,
   todayRepeats,
+  expandedToday,
   onHasDoneRows,
   openTodayRecord,
   openTaskDetail,
@@ -111,10 +114,14 @@ export function TodayInlineBlock({
   const flows = useFlows();
   const doneStorage = v4?.doneOpenStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<string>>(() => readFoldedFolders());
-  // Enter under a timed row creates an untimed draft. Its editor owns it until blur,
-  // even after the first save would otherwise also show it in the untimed folder.
-  const [timedDraft, setTimedDraft] = useState<string | null>(null);
-  const [v14ExpandedFolders, setV14ExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
+  const [v14ExpandedFolders, setV14ExpandedFolders] = useState<ReadonlySet<string>>(() =>
+    expandedToday?.current?.day === today ? expandedToday.current.ids : new Set());
+  function toggleExpanded(id: string) {
+    const ids = new Set(v14ExpandedFolders);
+    if (!ids.delete(id)) ids.add(id);
+    if (expandedToday) expandedToday.current = { day: today, ids };
+    setV14ExpandedFolders(ids);
+  }
   const [todayDoneOpen, setTodayDoneOpen] = useState<boolean>(() =>
     v4?.initialDoneOpen !== undefined ? v4.initialDoneOpen : readTodayDoneOpen(doneStorage, today),
   );
@@ -166,9 +173,8 @@ export function TodayInlineBlock({
   const doneRepeats = rawRepeats.filter(r => r.day === date && r.status === 'done' && !effectiveSettle.has(repeatKey(r)));
   const allFolders = flowFolders ?? store.getFolders();
   const subs = useSubDayRows({ store, unit, date: subDay ? date : null, today, folderId: scope, openDetail: openTaskDetail, ...subDay });
-  const planned = planTodayGroups({
+  const livePlan = planTodayGroups({
     today, blocks: subs.blocks,
-    editingDraft: timedDraft,
     standalone: subs.rows.filter(s => s.task.status !== 'done'),
     unfiledLines: splitUnfiled.open,
     folderGroups: splitFolders.map(g => ({ folder: g.folder, lines: g.open })),
@@ -177,11 +183,24 @@ export function TodayInlineBlock({
     writeFolder: v4?.writeFolder,
   });
   const assignedToday = (line: TuTaskLine) => !line.depth && line.task.do_unit === 'day' && line.task.do_date === date;
-  const doneItems = planTodayDoneItems({
+  const liveDone = planTodayDoneItems({
     doneUnfiled: splitUnfiled.done.filter(assignedToday),
     doneFolders: splitFolders.map(g => ({ folder: g.folder, lines: g.done.filter(assignedToday) })),
     doneRepeats,
     folders: allFolders,
+  });
+  // Hold the layout, including the fold threshold, until the title or memo is left.
+  // Editors still read their live rows. Neither a save nor a settling check may move the input.
+  const layout = { planned: livePlan, doneItems: liveDone, doneSubs: subs.rows.filter(s => s.task.status === 'done') };
+  const [held, setHeld] = useState<typeof layout | null>(null);
+  const { planned, doneItems, doneSubs } = held ?? layout;
+  const projected = new Set([...block.unfiled, ...block.folders.flatMap(g => g.lines)].filter(l => !l.depth).map(l => l.task.id));
+  const order = todayLineOrder(store, today, projected, id => {
+    const folder = id && allFolders.find(f => f.id === id && !f.deleted_at);
+    if (!v4 || !folder) return null;
+    return openFolder
+      ? <button type="button" aria-label={folder.title + ' 폴더로 가기'} onClick={() => openFolder(folder.id)}>{folder.title}</button>
+      : folder.title;
   });
   // The record entry follows the settled fold, not the count of completions dated today.
   const hasDoneRows = doneItems.length > 0;
@@ -241,12 +260,10 @@ export function TodayInlineBlock({
     );
   };
 
-  const renderMixedGroup = (items: readonly Item[], folderId: string | null, blank: boolean, folderTitle?: string) => {
+  const renderMixedGroup = (items: readonly Item[], folderId: string | null, blank: boolean) => {
     const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
     const place = unit === 'day' && doTime ? { ...base, do_time: doTime } : base;
-    const tag = v4 && folderTitle && (openFolder && folderId
-      ? <button type="button" aria-label={folderTitle + ' 폴더로 가기'} onClick={() => openFolder(folderId)}>{folderTitle}</button>
-      : folderTitle);
+    const tag = order.folderTag(folderId);
     const taskLines: TuTaskLine[] = [];
     const mixedItems: MixedListItem[] = [];
     for (const item of items) {
@@ -254,7 +271,7 @@ export function TodayInlineBlock({
         taskLines.push(...item.lines);
         mixedItems.push({ kind: 'task', id: item.key });
       } else if (item.kind === 'standalone') {
-        mixedItems.push({ kind: item.kind, id: item.key, node: subs.render([item.entry], tag) });
+        mixedItems.push({ kind: item.kind, id: item.key, node: subs.render([item.entry], tag, order) });
       } else {
         mixedItems.push({
           kind: 'repeat',
@@ -276,9 +293,15 @@ export function TodayInlineBlock({
     }
     const showRepeatBand = !blank && !store.readOnly && items.at(-1)?.kind === 'repeat';
     return (
-      <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
-        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems, tag,
-          items[0]?.time ? setTimedDraft : undefined)}
+      <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id=""
+        onFocusCapture={e => {
+          if (e.target.matches('textarea:not([readonly])')) setHeld(held ?? layout);
+        }}
+        onBlurCapture={e => {
+          if (e.relatedTarget && e.relatedTarget instanceof Node && e.target.closest('[data-tu-line], [data-v4-repeat-row]')?.contains(e.relatedTarget)) return;
+          setHeld(null);
+        }}>
+        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems, tag, order)}
         {showRepeatBand && (
           <button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folderId ?? ''} aria-label="반복 아래에 할 일 쓰기" onMouseDown={e => e.preventDefault()} />
         )}
@@ -320,7 +343,7 @@ export function TodayInlineBlock({
         <h2 {...headAttrs}>{unit === 'day' && date === today ? '오늘 · ' : ''}{dayName}</h2>
       )}
       {before}
-      {subs.rows.some(s => s.task.status === 'done') && subs.render(subs.rows.filter(s => s.task.status === 'done'))}
+      {doneSubs.length > 0 && subs.render(doneSubs)}
       {timed.map(({ item, folder }) => {
         // A timed-only folder still needs one + drop target. Otherwise it lives with the untimed rows.
         const id = folder?.id ?? UNFILED_FOLD_KEY;
@@ -332,7 +355,7 @@ export function TodayInlineBlock({
             {head && <div data-v4-fold-tools="" data-tu-folder-target={folder?.id} data-v4-group-head={folder ? undefined : ''}>
               <h3 className={v4css.gh}>{folderHead(id, folder?.title ?? '폴더 없음', false, 0)}</h3>
             </div>}
-            {renderMixedGroup([item], folder?.id ?? scope, false, folder?.title)}
+            {renderMixedGroup([item], folder?.id ?? scope, false)}
           </section>
         );
       })}
@@ -360,26 +383,20 @@ export function TodayInlineBlock({
             v14Folded = !expanded;
             body = (
               <>
-                {plan.pinned.length > 0 && renderMixedGroup(plan.pinned.map(p => p.raw), folder.id, false, folder.title)}
+                {plan.pinned.length > 0 && renderMixedGroup(plan.pinned.map(p => p.raw), folder.id, false)}
                 <TodayFolderFoldRow
                   folder={folder}
                   count={plan.rest.length}
                   preview={plan.previewText}
                   open={expanded}
-                  onToggle={() =>
-                    setV14ExpandedFolders(old => {
-                      const next = new Set(old);
-                      if (!next.delete(folder.id)) next.add(folder.id);
-                      return next;
-                    })
-                  }
+                  onToggle={() => toggleExpanded(folder.id)}
                 />
-                {expanded && renderMixedGroup(plan.rest.map(r => r.raw), folder.id, writingHere, folder.title)}
+                {expanded && renderMixedGroup(plan.rest.map(r => r.raw), folder.id, writingHere)}
               </>
             );
           }
         }
-        if (!closed && !body) body = renderMixedGroup(items, folder.id, v4 ? writingHere : showBlank, folder.title);
+        if (!closed && !body) body = renderMixedGroup(items, folder.id, v4 ? writingHere : showBlank);
         const flowSmall = flowHead &&
           flows?.imports
             .filter(i => i.folderId === folder.id && !i.undone)

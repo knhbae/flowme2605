@@ -925,6 +925,114 @@ function createComponentHarness<P>(Comp: (props: P) => React.ReactNode, preview 
   return { render, unmount };
 }
 
+function writingToday(tasks: TuTask[], repeats: TuRepeat[] = []) {
+  const folders = [mkFolder('work', '업무'), mkFolder('home', '생활')];
+  const store = makeMockStore({ tasks, folders, repeats });
+  const day = createComponentHarness(DayBlock);
+  const inline = createComponentHarness(TodayInlineBlock);
+  const list = createComponentHarness(TuLineList);
+  const noop = () => {};
+  function render() {
+    const el = day.render({
+      block: getBlock(buildTaskBlocks(tasks, folders, TODAY), 'day', TODAY), today: TODAY, store,
+      todayRepeats: projectRepeats(repeats, [], TODAY, TODAY, TODAY),
+      menu: noop, menuBlock: null, childOf: null, memoId: null, onMemoClose: noop, editing: noop,
+      heldIds: new Set(), conflicts: new Map(), showHeld: noop, choose: noop, moveGroup: noop, showBlank: false,
+      v4: { head: '오늘', headClass: '', onHead: noop, foldDone: false, todayFoldDone: true, foldClass: '' },
+    }) as React.ReactElement<React.ComponentProps<typeof TodayInlineBlock>>;
+    return inline.render(el.props);
+  }
+  function group(tree: React.ReactNode, id: string) {
+    const slot = findElements(tree, el => el.props['data-tu-place'] === '' && !!findElements(el, child =>
+      child.type === TuLineList && (child.props.mixedItems as { id?: string; key?: string }[]).some(it => (it.id ?? it.key) === id)).length)[0];
+    assert.ok(slot, id + ' must have a visible slot');
+    return slot;
+  }
+  function editor(slot: React.ReactNode, id: string) {
+    const el = findElements(slot, e => e.type === TuLineList)[0];
+    const tree = list.render(el.props as React.ComponentProps<typeof TuLineList>);
+    return findElements(tree, e => e.props.id === id && !!e.props.actions)[0]?.props as
+      { actions: import('../line/TuLine').LineActions; above: string | null } | undefined;
+  }
+  return { store, render, group, editor, close() { list.unmount(); inline.unmount(); day.unmount(); } };
+}
+
+test('오늘 편집 중 5개에서 4개가 되어도 반복 줄은 펼친 목록에 그대로 있고 편집이 끝나면 접기 버튼이 사라진다', () => {
+  const tasks = ['a', 'b', 'c'].map(id => mkTask(id, id, { folder_id: 'work' }));
+  tasks.push(mkTask('tomorrow', '내일', { folder_id: 'work', do_date: TOMORROW }), mkTask('child', '전화', { parent_id: 'tomorrow' }));
+  const view = writingToday(tasks, [mkRepeat('r', '산책', { folder_id: 'work' })]);
+  const fold = (tree: React.ReactNode) => findElements(tree, el => !!el.props.onToggle && el.props.count === 5)[0];
+  const key = 'rep|r|' + TODAY;
+  try {
+    (fold(view.render()).props.onToggle as () => void)();
+    const slot = view.group(view.render(), key);
+    const target = { matches: () => true };
+    (slot.props.onFocusCapture as ((e: unknown) => void) | undefined)?.({ target });
+    tasks[0] = { ...tasks[0], status: 'done', done_on: TODAY };
+    const editing = view.render();
+    assert.equal(fold(editing)?.props.open, true, 'the repeat editor lost its expanded list during editing');
+    const after = view.group(editing, key);
+    (after.props.onBlurCapture as ((e: unknown) => void) | undefined)?.({ target, relatedTarget: null });
+    assert.equal(fold(view.render()), undefined);
+  } finally { view.close(); }
+});
+
+test('오늘 시각 있는 제목 중간에서 Enter를 누르면 다섯 번째가 될 뒷부분도 원래 목록에서 즉시 입력할 수 있다', () => {
+  const source = mkTask('timed', '계획검토', { folder_id: 'work', do_time: '09:00', sort_key: 'a' });
+  const tasks = [source, ...['b', 'c', 'd', 'e'].map(id => mkTask(id, id, { folder_id: 'work' }))];
+  const view = writingToday(tasks);
+  const { CSS, document } = globalThis;
+  try {
+    Object.assign(globalThis, { CSS: { escape: String, supports: () => true }, document: { querySelector: () => null } });
+    view.store.commitOps = async ops => {
+      for (const op of ops) if (op.kind === 'task.put') tasks.push(mkTask(op.id, op.row.title, op.row));
+    };
+    const slot = view.group(view.render(), source.id);
+    (slot.props.onFocusCapture as (e: unknown) => void)({ target: { matches: () => true } });
+    const { actions } = view.editor(slot, source.id)!;
+    actions.editing(source.id, true);
+    actions.split(source.id, { value: source.title } as HTMLTextAreaElement, ['계획', '검토'], 0, actions.place(source.id));
+    const next = tasks.find(t => t.title === '검토')!;
+    assert.equal(next.folder_id, 'work');
+    assert.ok(!next.do_time);
+    const writing = view.render();
+    assert.ok(view.editor(view.group(writing, source.id), next.id), 'Enter focus target must be mounted before focus()');
+    assert.equal(findElements(writing, el => el.type === TuLineList && (el.props.ids as string[]).includes(next.id)).length, 0,
+      'only the active list owns the draft');
+    (slot.props.onBlurCapture as (e: unknown) => void)({ relatedTarget: null });
+    const fold = findElements(view.render(), el => el.props.count === 5 && !!el.props.onToggle)[0];
+    (fold.props.onToggle as () => void)();
+    assert.equal(findElements(view.render(), el => el.type === TuLineList && (el.props.ids as string[]).includes(next.id)).length, 1);
+  } finally { view.close(); Object.assign(globalThis, { CSS, document }); }
+});
+
+test('오늘의 09시와 10시는 서로 다른 표시 묶음이어도 실제 형제 사이에 Enter 두 번과 하위·메모 대상을 정한다', () => {
+  const nine = mkTask('nine', '준비', { folder_id: 'work', do_time: '09:00', sort_key: 'a' });
+  const ten = mkTask('ten', '회의', { folder_id: 'work', do_time: '10:00', sort_key: 'z' });
+  const tasks = [ten, mkTask('other', '장보기', { folder_id: 'home', sort_key: 'b' }),
+    mkTask('child', '장소', { parent_id: nine.id, sort_key: 'c' }), nine];
+  const view = writingToday(tasks);
+  try {
+    const slot = view.group(view.render(), ten.id);
+    const { todayOrder: order } = findElements(slot, el => el.type === TuLineList)[0].props as React.ComponentProps<typeof TuLineList>;
+    assert.ok(order);
+    assert.equal(order.above(ten.id, ten), nine.id);
+    assert.deepEqual(order.siblings({ folder_id: null, parent_id: nine.id }).map(t => t.id), ['child']);
+    const { belowPlan } = req('../line/split-merge') as typeof import('../line/split-merge');
+    const insert = () => {
+      const { draft } = belowPlan(nine, order.following(nine.id, nine), 'aa', TODAY);
+      const row = mkTask(draft.id, '새 줄', draft.place);
+      tasks.push(row);
+      return row;
+    };
+    const first = insert(), second = insert();
+    assert.ok(nine.sort_key < second.sort_key && second.sort_key < first.sort_key && first.sort_key < ten.sort_key);
+    assert.equal(order.above(ten.id, ten), first.id);
+    assert.equal(order.above(ten.id, { ...ten, folder_id: 'home' }), 'other');
+    assert.deepEqual(order.siblings(nine).map(t => t.id), [nine.id, second.id, first.id, ten.id]);
+  } finally { view.close(); }
+});
+
 test('일반 줄과 반복 줄의 폴더 이름은 각각 그 폴더를 한 번 연다', () => {
   const folders = [mkFolder('work', '업무', 'a'), mkFolder('home', '집', 'b')];
   const tasks = [mkTask('task', '출근', { folder_id: 'work', do_time: '09:00' }), mkTask('bare', '택배')];
@@ -1189,14 +1297,7 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
     const persistedC = server.inspectBackup(owner).rows.tasks.find(t => t.id === taskCId);
     assert.equal(persistedC?.title, '한글 조합 완료', 'full composed text saved to backend');
 
-    // 6. A saved draft made under C stays in its editor until blur, then joins the untimed list exactly once.
-    const draft = mkTask('draft', '새 줄', { folder_id: folderId });
-    const params = { folders: store.getFolders(), unfiledLines: [], openRepeats: [],
-      folderGroups: [{ folder: store.getFolders().find(f => f.id === folderId)!, lines: [{ task: draft, depth: 0 }] }] };
-    assert.deepEqual(planTodayGroups({ ...params, editingDraft: draft.id }).namedFolders, []);
-    assert.deepEqual(planTodayGroups(params).namedFolders.flatMap(g => g.items.map(it => it.key)), [draft.id]);
-
-    // 7. The unfiled list keeps a stable section key.
+    // 6. The unfiled list keeps a stable section key.
     const inlineBlockSrc = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
     assert.ok(!inlineBlockSrc.includes("'t-' + idx"), 'no index-based chunk keys in TodayInlineBlock');
     assert.ok(inlineBlockSrc.includes('key="unfiled-group"'), 'unfiled group keeps stable wrapper key when showUnfiledHead flips');

@@ -22,6 +22,14 @@ const layout: WaLayout = {
   ],
   folders: [{ id: 'work', headTop: 210, headBottom: 250 }, { id: 'home', headTop: 420, headBottom: 460 }],
 };
+test('오늘에 따로 보인 내일 할 일의 하위 줄은 폴더 경계에서 새 하위 줄의 기준이 되지 않는다', () => {
+  // The standalone editor occupies a top-level slot in 업무, but writes under tomorrow's parent.
+  const child = { id: 'child', parent: null, folder: 'work', glyphTop: 100, glyphBottom: 124, standalone: true };
+  const day = { lines: [child], folders: [{ id: 'work', headTop: 90, headBottom: 90 }] };
+  assert.deepEqual(waHit(day, 140), { kind: 'folder-end', folder: 'work', after: null, y: 124 });
+  assert.deepEqual(waHit(day, 90), { kind: 'folder-end', folder: 'work', after: null, y: 90 });
+});
+
 const kind = (y: number) => { const h = waHit(layout, y); return h ? h.kind + (('after' in h && h.after) ? ':' + h.after : '') + ('folder' in h ? '@' + h.folder : '') : null; };
 
 test('on a title (±4px) it is the title; a memo inside the bundle is not a gap', () => {

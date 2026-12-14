@@ -1,4 +1,5 @@
 'use client';
+import type { TodayLineOrder } from '../today/today-line-order';
 import { taskActionLabel } from './task-action-label';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ownPress, ownPressDown } from './own-press';
@@ -102,7 +103,7 @@ export type LineActions = {
   menu(id: string): void;
   closeMemo(id: string): void;
 };
-export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder, tag, listUnit, listDay}: {
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder, tag, todayOrder, listUnit, listDay}: {
   id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
   /** 줄 쓰기 v2.1: the task right above in the same list, how a new line starts, and whether the list is a sub-task list. */
   above?: string | null; startKind?: StartKind; nested?: boolean;
@@ -110,6 +111,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   blankPlaceholder?: string;
   /** 머리 3단계 v2 (다가오는 일): the folder name beside the time ('10:00 · FM'), as the list there has no folder heads. */
   tag?: React.ReactNode;
+  todayOrder?: TodayLineOrder;
   /** 핵심 줄 A: the list's unit and day; the [언제] pill leaves out what the list already says (a day block's date). */
   listUnit?: string | null; listDay?: string | null;
 }) {
@@ -286,6 +288,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       // An empty line given only a folder keeps its edit: leaving it would drop the phone keyboard, which a later focus
       // does not bring back (원하는 줄에 쓰기 [새 폴더], Gemini review P1-3).
       if (newFolder) void store.commitOps([newFolder]).catch(() => {});
+      if (todayOrder && next.folder_id !== now.folder_id && !next.parent_id) {
+        const last = todayOrder.siblings(next).at(-1);
+        const sort_key = keyBetween(last?.sort_key ?? null, null, store.deviceId.slice(-2));
+        if (sort_key) next = { ...next, sort_key };
+      }
       override.current = next; keys.refreshPlace(); setHints([]); restoreFocus(); return;
     }
     keys.commitComposition(el); // the composed text is now the line's recorded input
@@ -377,7 +384,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // 핵심 줄 A (preview): the time is no longer above the title; it is the [언제] pill at the right end (RowWhen below).
   const timeButton=!preview && !hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{timeText}</button> : null;
-  const tagged=!!tag && !!row && !props.parent_id;
+  const folderTag = todayOrder ? todayOrder.folderTag(props.folder_id) : tag;
+  const tagged=!!folderTag && !!row && !props.parent_id;
   // 다음 묶음 C: a percent recorded without a goal (the record window, or an older task) shows small after the time ('· 40%').
   const pctSmall=preview ? smallPercent(row) : null;
   const pctNote=pctSmall!==null ? <span data-v4-line-pct="">{timeButton ? ' · ' : ''}{pctSmall}%</span> : null;
@@ -422,7 +430,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
-    pendingFolderTitle: () => pendingFolder.current?.row.title ?? null, above, startKind, nested, board: showBar && !pastLine, writingNew: writingNew.current,
+    pendingFolderTitle: () => pendingFolder.current?.row.title ?? null,
+    above: todayOrder && showBar ? todayOrder.above(id, props) : above, startKind, nested, board: showBar && !pastLine, writingNew: writingNew.current,
     place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
     maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined, blankPlaceholder,
     clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;
@@ -456,7 +465,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       {preview ? <div className={v4.titleCol + (pctNote ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
         {pctNote && <div className={v4.timeAbove} data-v4-time-above="">{pctNote}</div>}
         {titleField}
-        {tagged && <span data-v4-folder-tag="">{tag}</span>}
+        {tagged && <span data-v4-folder-tag="">{folderTag}</span>}
         {donePending && <div className={v4.donePending} data-tu-done-pending={donePending}><i className={v4.donePendingDot} aria-hidden="true" />{donePending === 'sending' ? '저장하는 중…' : '연결되면 저장돼요'}</div>}
       </div> : titleField}
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}

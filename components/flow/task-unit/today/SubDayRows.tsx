@@ -7,6 +7,7 @@ import { taskActionLabel } from '../line/task-action-label';
 import { lazy, Suspense, useSyncExternalStore, type ReactNode } from 'react';
 import type { StandaloneDayRow } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
 import { checkCommand, children } from '../../../../lib/flow/task-unit/actions/commands';
+import type { TodayLineOrder } from './today-line-order';
 import { TuLineList } from '../line/TuLineList';
 import { recordTask } from '../line/TuLine';
 import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
@@ -82,7 +83,7 @@ export function useSubDayRows({ store, unit, date, today, openDetail, shownParen
     }
   };
   const open = preview ? (openDetail ?? actions?.openDetail) : openDetail;
-  const render = (subs: readonly StandaloneDayRow[], tag?: ReactNode) => (
+  const render = (subs: readonly StandaloneDayRow[], tag?: ReactNode, todayOrder?: TodayLineOrder) => (
     <div className={dd.subDay} data-v4-subday="">
       {subs.map(({ task, parent, slotText }) => {
         const done = task.status === 'done';
@@ -99,10 +100,10 @@ export function useSubDayRows({ store, unit, date, today, openDetail, shownParen
         // Use the same edit, board, record ring and memo as the indented line. Siblings on other days still
         // bound the insertion key for Enter and 아래에 할 일 추가. A time piece must keep its own time label.
         if (preview && parent && !slotText && movable) {
-          const siblings = children(tasks, parent.id);
-          const before = siblings.slice(siblings.findIndex(t => t.id === task.id) + 1).map(t => t.id);
+          const siblings = todayOrder ? undefined : children(tasks, parent.id);
+          const before = siblings?.slice(siblings.findIndex(t => t.id === task.id) + 1).map(t => t.id);
           return <div key={task.id} className={dd.subLine} data-v4-subday-row={task.id}>
-            <TuLineList store={store} ids={[task.id]} before={before} place={{ do_unit: unit, do_date: date, folder_id: null, parent_id: parent.id }}
+            <TuLineList store={store} ids={[task.id]} todayOrder={todayOrder} before={before} place={{ do_unit: unit, do_date: date, folder_id: null, parent_id: parent.id }}
               onMenu={actions?.openMenu} memoTaskId={actions?.memoId} onMemoClose={actions?.closeMemo} />
             {tag && <span className={dd.subFolder} data-v4-folder-tag="">{tag}</span>}
             {parentLink}

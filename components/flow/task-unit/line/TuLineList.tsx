@@ -11,12 +11,13 @@ import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, markPastWriteLine
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 import { holdLines, takePaste } from './use-line-keys';
+import type { TodayLineOrder } from '../today/today-line-order';
 import { revealLine } from '../today/reveal';
 import { snack } from '../today/preview-context';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 /** 줄 쓰기 v2.1: `kind` — the line after a memo line starts as a memo line too. */
-type Draft = {id: string; after: string; place: TuPlace; kind?: StartKind};
+type Draft = {id: string; after: string; place: TuPlace; kind?: StartKind; inserted?: string[]};
 export type MixedListItem =
   | { kind: 'task'; id: string }
   | { kind: 'standalone'; id: string; node: ReactNode }
@@ -35,6 +36,8 @@ export type TuLineListProps = {
   lineTag?: ReactNode;
   /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
   mixedItems?: readonly MixedListItem[];
+  /** Today renders slices. Writes, including the ones made while that layout is held, use all siblings. */
+  todayOrder?: TodayLineOrder;
   /** 폴더 화면 '아래에 할 일 추가' (12/7): a line not saved yet (listed in `ids`) and its place, order key included. */
   seed?: {id: string; place: TuPlace};
   /** The same place's tasks right after this list, not shown in it: a line made by Enter keeps its order key before them. */
@@ -100,7 +103,8 @@ export function TuLineList(props: TuLineListProps) {
     // list); the new line then stays right after that task.
     let index = visible.indexOf(draft.after);
     if (index < 0) { const anchor = draft.kind?.parent ?? draft.place.parent_id; if (anchor) index = visible.indexOf(anchor); }
-    visible.splice(index < 0 ? visible.length : index + 1, 0, draft.id);
+    const inserted = draft.inserted?.filter(key => !visible.includes(key)) ?? [];
+    visible.splice(index < 0 ? visible.length : index + 1, 0, ...inserted, draft.id);
   }
   if (showBlank && !visible.includes(tail)) visible.push(tail);
   const current = useRef({props, visible, tail, draft});
@@ -122,7 +126,7 @@ export function TuLineList(props: TuLineListProps) {
       if (state.props.seed?.id === id) return state.props.seed.place;
       const group = state.props.place;
       const last = state.props.ids.at(-1);
-      const before = last && store.getTask(last);
+      const before = state.props.todayOrder ? state.props.todayOrder.siblings(group).at(-1) : last && store.getTask(last);
       return newTaskPlace({...group, do_unit: group.do_unit??(group.do_date?'day':'none'),
         sort_key: insertionKeys(1, before ? before.sort_key : null, [], suffix).keys[0]});
     }
@@ -181,7 +185,7 @@ export function TuLineList(props: TuLineListProps) {
       // The folder page's line (`before`, 12/7 Codex QA P1·③): the rows shown after it bound the keys as shown (a 주 task
       // among 일 ones too), and no row's key is rewritten (keep).
       const fixed = state.props.before;
-      const following = [...state.visible.slice(index + 1).map(other => store.getTask(other))
+      const following = state.props.todayOrder?.following(id, nextPlace) ?? [...state.visible.slice(index + 1).map(other => store.getTask(other))
         .filter((row): row is TuTask => {
           if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
           if(nextPlace.parent_id)return true;
@@ -189,7 +193,7 @@ export function TuLineList(props: TuLineListProps) {
           return neighbor.folder_id===nextPlace.folder_id && neighbor.do_unit===nextPlace.do_unit && neighbor.do_date===nextPlace.do_date;
         }), ...liveRows(store, fixed)];
       const row = store.getTask(id);
-      const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
+      const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed || !!state.props.todayOrder);
       const made = createdTaskIds(result.ops).filter(other => other !== id), restart = state.props.restart;
       // QA r2 P2-3: the rows of `before` the new keys passed (no room before them); the list moves after the last one.
       const fixedRows = fixed ? liveRows(store, fixed) : [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
@@ -202,7 +206,17 @@ export function TuLineList(props: TuLineListProps) {
             seed: result.blank ? { id: result.blank.id, place: result.blank.place } : null, before: fixedRows.slice(over).map(other => other.id) });
           return;
         }
-        if (result.blank) {
+        if (state.props.todayOrder && result.focusId !== id) {
+          // Enter must mount its target here before focus(), even when the saved tail would be folded.
+          // Keep earlier lines of a paste or a run of Enters in their original slot until editing ends.
+          const prior = state.draft?.id === id ? state.draft : null;
+          const inserted = [...(prior?.inserted ?? []), ...(state.props.ids.includes(id) ? [] : [id]),
+            ...made.filter(key => key !== result.focusId)];
+          const put = result.ops.find(op => op.id === result.focusId && op.kind === 'task.put');
+          const target = result.blank ?? { id: result.focusId, place: put?.kind === 'task.put' ? { ...nextPlace, sort_key: put.row.sort_key } : nextPlace };
+          if (id === state.tail) setTail(result.blank?.id ?? newTaskId());
+          setDraft({ ...target, after: prior?.after ?? id, inserted, kind: result.blank ? nextKind : undefined });
+        } else if (result.blank) {
           if (!following.length && state.props.showBlank) setTail(result.blank.id);
           setDraft(nextKind ? {...result.blank, kind: nextKind} : result.blank);
         } else if (result.focusId !== id && !nextPlace.parent_id && (nextPlace.do_date !== group.do_date ||
@@ -265,7 +279,9 @@ export function TuLineList(props: TuLineListProps) {
       back(id, el, entry) {
         const state = current.current;
         const i = state.visible.indexOf(id);
-        const previous = state.visible.slice(0, i).reverse().map(key => store.getTask(key)).find(row => row && !row.deleted_at);
+        const previousId = state.props.todayOrder?.above(id, entry?.place ?? place(id));
+        const previous = state.props.todayOrder ? (previousId ? store.getTask(previousId) : undefined)
+          : state.visible.slice(0, i).reverse().map(key => store.getTask(key)).find(row => row && !row.deleted_at);
         const row = store.getTask(id);
         // With no line above, an emptied line is removed only when it is plain too (same rule as a merge).
         if (!previous) { if (!el.value && !isProtected(id, row) && (!row || plainForMerge(row, row))) finish(id, el, entry); return; }
@@ -296,11 +312,11 @@ export function TuLineList(props: TuLineListProps) {
       const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
       const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay, group.do_time);
       const fixed = state.props.before;
-      const following = [...state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
+      const following = state.props.todayOrder?.following(id, nextPlace) ?? [...state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
         .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
           (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date)),
         ...liveRows(store, fixed)];
-      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed);
+      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed || !!state.props.todayOrder);
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;
@@ -326,7 +342,7 @@ export function TuLineList(props: TuLineListProps) {
   // 줄 쓰기 v2.1: the task right above each line in this list (→ 하위로 and 메모 attach to it).
   const above = (index: number) => { for (let i = index - 1; i >= 0; i--) { const row = store.getTask(visible[i]); if (row && !row.deleted_at) return row.id; } return null; };
   const renderTaskRow = (id: string, index: number) => <Fragment key={id}>
-      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} above={above(index)}
+      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} todayOrder={props.todayOrder} above={props.todayOrder ? null : above(index)}
         startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} blankPlaceholder={props.blankPlaceholder} tag={props.lineTag}
         listUnit={props.place.do_unit} listDay={props.place.do_date} />
       {props.renderAfter?.(id)}
@@ -347,7 +363,10 @@ export function TuLineList(props: TuLineListProps) {
       } else {
         pushTask(item.id);
         const idx = indexOf.get(item.id);
-        if (idx !== undefined && draft && visible[idx + 1] === draft.id) pushTask(draft.id);
+        if (draft?.after === item.id && draft.inserted) {
+          draft.inserted.forEach(pushTask);
+          pushTask(draft.id);
+        } else if (idx !== undefined && draft && visible[idx + 1] === draft.id) pushTask(draft.id);
       }
     }
     for (const id of visible) pushTask(id);

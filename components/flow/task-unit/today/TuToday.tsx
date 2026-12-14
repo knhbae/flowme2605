@@ -135,6 +135,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // folder page or that page (null: opened some other way). ‹ 오늘 and 뒤로 bring the list back to that place.
   const [unfiled,setUnfiled]=useState(false),[folderBack,setFolderBack]=useState<number|null>(null);
   const restoreTop=useRef<number|null>(null);
+  // The day block unmounts on a folder visit. Restore its expanded rows before applying restoreTop.
+  const expandedToday=useRef<{day:string; ids:ReadonlySet<string>} | null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
   const [saveOpen,setSaveOpen]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
@@ -446,7 +448,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const calOmit=calRepeats?.length?new Map(calRepeats.map(r=>[r.repeat.folder_id!,true])):undefined;
     return <DayBlock key={unit+'/'+block.date+'/'+(options.folderId??'')}
       {...options} openFolder={isPreviewToday?openFromToday:undefined} flowFolders={folders} flowRepeats={calRepeats?.length?calRepeats:!isPreviewToday && !options.flat && options.folderId===undefined && !(listOnly&&block.date&&!repeatOnDList(block.date,today,unit))?flowRepeatBlocks.get(unit+block.date):undefined}
-      todayRepeats={isPreviewToday?todayRepeats:undefined}
+      todayRepeats={isPreviewToday?todayRepeats:undefined} expandedToday={isPreviewToday?expandedToday:undefined}
       onHasDoneRows={isPreviewToday?setHasDoneRows:undefined}
       openTodayRecord={isPreviewToday && REWARD_V1?()=>setRecordOpen(true):undefined}
       openDetail={preview?actions.openDetail:undefined}

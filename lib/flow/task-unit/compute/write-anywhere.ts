@@ -11,7 +11,9 @@ export type WaLine = { id: string; parent: string | null; folder: string | null;
   /** A task's bundle end: the bottom of its title, memo, notes and sub-tasks (whichever is lowest). */
   contentBottom?: number;
   /** True for a repeat occurrence row (gaps between/below open a normal task in its folder). */
-  repeat?: boolean };
+  repeat?: boolean;
+  /** An own-dated sub-task or extra slot looks like a root, but is not a root to insert after. */
+  standalone?: boolean };
 /** A folder's head on screen (its title row), in order. */
 export type WaFolder = { id: string; headTop: number; headBottom: number };
 /** A dedicated write band below a repeat bundle (inside a folder or unfiled group). */
@@ -39,9 +41,10 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
     if (hasMoreInFolder) return { kind: 'folder-task', folder: repeatBand.folder, y: repeatBand.top };
     return { kind: 'folder-end', folder: repeatBand.folder, after: null, y: repeatBand.top };
   }
+  const folderLine = (line: WaLine) => line.repeat || line.standalone;
   const lastOf = (folder: string) => {
     const last = [...roots].reverse().find(r => r.folder === folder);
-    return last && !last.repeat ? last.id : null;
+    return last && !folderLine(last) ? last.id : null;
   };
   // A folder head: its upper half belongs to the boundary above it, its lower half to its own folder's end.
   const head = layout.folders.find(f => y >= f.headTop && y <= f.headBottom);
@@ -52,7 +55,7 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
     if (before) return { kind: 'folder-end', folder: before.id, after: lastOf(before.id), y: head.headTop };
     const unfiled = [...roots].reverse().find(r => !r.folder && r.glyphBottom <= head.headTop);
     if (!unfiled) return { kind: 'top', y: head.headTop };
-    return unfiled.repeat ? { kind: 'folder-task', folder: null, y: head.headTop } : { kind: 'task', after: unfiled.id, y: head.headTop };
+    return folderLine(unfiled) ? { kind: 'folder-task', folder: null, y: head.headTop } : { kind: 'task', after: unfiled.id, y: head.headTop };
   }
   // Sub-task lines of one task: between two of them, + 하위 할 일; between the task and its first, nothing.
   for (const root of roots) {
@@ -77,8 +80,8 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
     const limit = Math.min(next?.glyphTop ?? Infinity, nextHead?.headTop ?? Infinity);
     if (y <= end || y >= limit) continue;
     const lastInFolder = !next || next.folder !== r.folder || (nextHead !== undefined && nextHead.headTop < (next?.glyphTop ?? Infinity));
-    if (r.folder && lastInFolder) return { kind: 'folder-end', folder: r.folder, after: r.repeat ? null : r.id, y: end };
-    if (r.repeat) return { kind: 'folder-task', folder: r.folder, y: end };
+    if (r.folder && lastInFolder) return { kind: 'folder-end', folder: r.folder, after: folderLine(r) ? null : r.id, y: end };
+    if (folderLine(r)) return { kind: 'folder-task', folder: r.folder, y: end };
     return { kind: 'task', after: r.id, y: end };
   }
   // Empty folder body (below a folder head with no lines yet and before the next folder head).

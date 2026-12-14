@@ -134,7 +134,7 @@ function measure(day: Element): WaLayout {
     // The notes after a task's line (moved from, 저장 못 함, 55% · 4일째 …) belong to its bundle; repeat rows and sub-tasks do not.
     for (let n = el.nextElementSibling; n && !n.matches('[data-tu-line], [data-v4-repeat-row], [data-tu-repeat], section'); n = n.nextElementSibling)
       if (!n.hasAttribute('data-tu-place')) contentBottom = Math.max(contentBottom, n.getBoundingClientRect().bottom);
-    lines.push({ id: field.dataset.tuTitle!, parent: place?.dataset.tuParentId || null, folder: place?.dataset.tuFolderId || null,
+    lines.push({ id: field.dataset.tuTitle!, standalone: !!el.closest('[data-v4-subday-row]'), parent: place?.dataset.tuParentId || null, folder: place?.dataset.tuFolderId || null,
       glyphTop: g.top, glyphBottom: g.bottom, contentBottom });
   }
   // A bundle ends below its last sub-task's memo too (Gemini review P2-10).
@@ -327,7 +327,10 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     const def = defaultFolder(folder ? { kind: 'folder-end', folder } : { kind: 'date-head' }, store.getFolders());
     const pick = (id: string | null) => go(() => {
       if (id === null) noFolder(day);
-      else if (id !== def || !after || !insertLineBelow(after)) folderLine(id, day);
+      else {
+        const anchor = after && store.getTask(after);
+        if (id !== def || !anchor || anchor.deleted_at || anchor.parent_id || anchor.folder_id !== id || !insertLineBelow(anchor.id)) folderLine(id, day);
+      }
     });
     return { order: chipsFor(store.getFolders(), store.getTasks(), def), def, pick, find: seed => toFind(def, pick, seed) };
   }

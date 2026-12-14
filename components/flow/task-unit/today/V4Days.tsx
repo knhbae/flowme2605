@@ -484,7 +484,8 @@ export function V4Days({
     const el = document.querySelector('[data-tu-v4-block="' + key + '"]');
     if (!el) return undefined;
     const all = [...el.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id="' + CSS.escape(folder) + '"] textarea[data-tu-blank="true"]')]
-      .filter(t => t.closest('[data-tu-v4-block]') === el);
+      .filter(t => t.closest('[data-tu-v4-block]') === el && !t.closest('[data-v4-subday-row]') &&
+        !t.closest<HTMLElement>('[data-tu-place]')?.dataset.tuParentId);
     return folder ? all[0] : all[all.length - 1];
   }
   function write(key: string, button: HTMLElement | null, also?: () => void) {
