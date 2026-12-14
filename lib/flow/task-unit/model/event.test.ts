@@ -163,12 +163,12 @@ test('FIX 9: no [끝내기] offer for an 일정 above, when its last 하위 할 
   assert.equal(lastSubParent([ev({ id: 'p' }), sub], 's'), null, 'an 일정 above is not');
 });
 
-test('FIX 14: a timed 일정 leads its group by time, before a timed task between them', async () => {
+test('오늘 목록에서는 일정도 시작 시각순이고 같은 시각에만 할 일보다 앞선다', async () => {
   const { planTodayGroups } = await import('../compute/today-repeat-done');
   const line = (task: TuTask): TuTaskLine => ({ task, depth: 0 }) as unknown as TuTaskLine;
   const plan = planTodayGroups({ unfiledLines: [line(row({ id: 'w', do_time: '09:30' })), line(ev({ id: 'e15', do_time: '15:00' })),
-    line(ev({ id: 'e9', do_time: '09:00' }))], folderGroups: [], openRepeats: [], folders: [] });
-  assert.deepEqual(plan.unfiled.items.map(i => i.key), ['e9', 'e15', 'w']);
+    line(ev({ id: 'tie', do_time: '09:30' })), line(ev({ id: 'e9', do_time: '09:00' }))], folderGroups: [], openRepeats: [], folders: [] });
+  assert.deepEqual(plan.timed.map(i => i.item.key), ['e9', 'tie', 'w', 'e15']);
 });
 
 test('FIX 15: an 일정 is never 밀림 in folders and calendars; a running one sits with today, an ended one apart', async () => {

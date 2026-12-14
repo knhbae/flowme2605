@@ -250,8 +250,8 @@ test('오늘 폴더 머리 v2 (12/8): 이름은 그 폴더 화면으로 가기, 
   const openFolder = (id: string | null) => { opened.push(id); };
 
   const open = withLocalStorage(storage, () => renderToday({ openFolder }));
-  assert.ok(open.includes('data-v4-inline-folders=""'));
-  assert.equal(open.split('aria-label="FM 폴더 도구"').length - 1, 2);
+  assert.doesNotMatch(open, /폴더 도구|data-v4-inline-folders/);
+  assert.equal(open.match(/data-v4-folder-tag=""><button[^>]*aria-label="FM 폴더로 가기"/g)?.length, 2);
   assert.ok(open.indexOf('data-tu-title="a1"') < open.indexOf('data-v4-folder-tag='));
   const fmGo = buttonWith(open, 'data-v4-folder-go="f-fm"');
   assert.match(fmGo, /aria-label="FM 폴더로 가기"/);

@@ -101,7 +101,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
   const preview=usePreview();
   const showDone=useShowDone();
-  // 일정 줄 2a: today's all-day 일정 go to the purple band at the top; timed 일정 lead their folder, in time order.
+  // Today's all-day 일정 go to the purple band. Timed 일정 stay in the list.
   const rawUnit=rawBlock.unit ?? (rawBlock.date?'day':'none');
   const band=EVENT_ROW_READ && !flat && rawUnit==='day' && rawBlock.date ? dayEventBand(typeof store.getTasks==='function' ? store.getTasks() : [], rawBlock, scope) : [];
   // Codex 4차 3: a 일정 in the band leaves the list and the 하위 rows below (one ID once).
@@ -332,7 +332,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
   const hasSubRows=dayRows!==false && !flat && unit!=='none' && !!date && (preview || (typeof store.getTasks==='function' && ownDatedSubtasks(store.getTasks()).some(s =>
     s.task.do_unit === unit && s.task.do_date === date && !shownParents!.has(s.parent.id)
     && (!scope || (s.root.folder_id ?? s.task.folder_id) === scope))));
-  const subRows=hasSubRows ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope} hide={bandIds}/> : null;
+  const subRows=hasSubRows && !isTodayInline ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownParents={shownParents} folderId={scope} hide={bandIds}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
@@ -366,6 +366,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
         openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
         before={bandNode||beforeRows?<>{bandNode}{beforeRows}</>:undefined}
+        subDay={hasSubRows ? { shownParents, hide: bandIds } : undefined}
         tail={tail}
         v4={v4}
         folderMove={folderMove}

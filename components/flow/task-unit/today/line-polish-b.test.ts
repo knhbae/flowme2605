@@ -679,7 +679,8 @@ test('4. 미리보기 포커스 강조: 클릭/탭 시 파란 테두리·탭 강
   const lineFocusRule = rule(v4Css, '.root :global([data-tu-line] textarea:focus),');
   assert.match(lineFocusRule, /:global\(\[data-tu-line\] textarea:focus-visible\)/);
   assert.match(lineFocusRule, /outline:\s*none\s*!important/);
-  const lineFillRule = rule(v4Css, '.root :global([data-tu-line]:focus-within) > div:first-child {');
+  const lineFillRule = rule(v4Css, '.root :global([data-tu-line]:focus-within:not([data-v4-drop-day] *)) > div:first-child,');
+  assert.ok(lineFillRule.includes('[data-v4-drop-day] [data-tu-line]:has(textarea:focus, :focus-visible)'));
   assert.match(lineFillRule, /background:\s*var\(--v4-tint\)/);
 
   // Detail & repeat text fields also suppress global blue :focus-visible outline and keep app-colour caret.

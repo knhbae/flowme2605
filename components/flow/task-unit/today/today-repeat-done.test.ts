@@ -267,6 +267,7 @@ function renderTodayBlock(opts: {
       moveGroup: noop,
       showGroupMove: true,
       folderMove: preview ? noop : undefined,
+      openFolder: preview ? noop : undefined,
       showBlank: false,
       v4: preview
         ? {
@@ -299,7 +300,35 @@ test('오늘 반복 줄은 제목 아래에 반복 표시·폴더·횟수를 한
   assert.match(row(timed.id), /산책<\/textarea>.*data-v4-repeat-mark=.*aria-label="반복".*<\/div><\/div>.*data-tone="plain".*>09:00<\/button>/);
 });
 
-test('1. 오늘 반복이 자기 폴더 아래 인라인(↻)으로 표시되고, 시간순 → 시간 없는 일반 → 시간 없는 반복 순으로 정렬된다', async () => {
+test('planTodayGroups는 오늘 첫 시간 칸과 반복 회차 시각을 쓰고 동시각에는 할 일, 반복 순서를 지킨다', () => {
+  const work = mkFolder('work', '업무', 'a'), home = mkFolder('home', '집', 'b'), gym = mkFolder('gym', '건강', 'c');
+  const line = (id: string, time: string | null, depth = 0) => ({ task: mkTask(id, id, { do_time: time }), depth });
+  const block = (day: string, start_min: number) => ({
+    id: 'block-' + start_min, target_type: 'task' as const, target_id: 'placed', day, start_min, minutes: 30,
+    at_ms: 1, device_id: 'test', seq: 1, created_at: TODAY, updated_at: TODAY, deleted_at: null,
+  });
+  const plan = planTodayGroups({
+    today: TODAY, folders: [gym, home, work],
+    blocks: [block(TOMORROW, 100), block(TODAY, 980), block(TODAY, 750)],
+    folderGroups: [
+      { folder: home, lines: [line('home', null), line('child', '07:00', 1), line('placed', null)] },
+      { folder: work, lines: [line('late', '15:00'), line('work', null)] },
+    ],
+    unfiledLines: [line('none', null), line('tie', '12:00:00')],
+    openRepeats: [
+      { repeat: { id: 'pm', folder_id: work.id }, day: TODAY, title: '퇴근', time: '17:30', status: 'open' },
+      { repeat: { id: 'noon', folder_id: gym.id }, day: TODAY, title: '운동', time: '12:00', status: 'open' },
+    ],
+  });
+  assert.deepEqual(plan.timed.map(t => t.item.key), ['tie', 'rep|noon|' + TODAY, 'placed', 'late', 'rep|pm|' + TODAY]);
+  assert.deepEqual(plan.namedFolders.flatMap(g => g.items.map(i => i.key)), ['work', 'home']);
+  assert.deepEqual(plan.unfiled.items.map(i => i.key), ['none']);
+  const parent = plan.namedFolders[1].items[0];
+  assert.ok(parent.kind === 'task');
+  assert.deepEqual(parent.lines.map(l => l.task.id), ['home', 'child']);
+});
+
+test('오늘은 폴더를 가로질러 시각순으로 정렬하고, 시간 없는 일반·반복은 폴더 순서를 지킨다', async () => {
   await warmV4Parts();
   const work = mkFolder('f-work', '업무', 'a');
   const health = mkFolder('f-health', '건강', 'b');
@@ -307,12 +336,18 @@ test('1. 오늘 반복이 자기 폴더 아래 인라인(↻)으로 표시되고
     mkTask('t-untimed', '보고서 초안', { folder_id: 'f-work', sort_key: 'a' }),
     mkTask('t-1000', '디자인 리뷰', { folder_id: 'f-work', do_time: '10:00', sort_key: 'b' }),
     mkTask('t-0900', '주간 회의', { folder_id: 'f-work', do_time: '09:00', sort_key: 'c' }),
+    mkTask('other', '내일 준비', { folder_id: 'f-health', do_date: TOMORROW }),
+    mkTask('sub', '예약 전화', { parent_id: 'other', do_time: '09:30' }),
+    mkTask('nested', '원고 읽기', { parent_id: 't-untimed', do_time: '07:00' }),
+    mkTask('bare', '우편물 찾기', { do_time: '08:45' }),
+    mkTask('bare-last', '분리수거'),
   ];
   const repeats = [
     mkRepeat('r-0900', '아침 스탠드업', { folder_id: 'f-work', time: '09:00' }),
     mkRepeat('r-0830', '이메일 확인', { folder_id: 'f-work', time: '08:30' }),
     mkRepeat('r-untimed', '데일리 로그 작성', { folder_id: 'f-work', time: null }),
     mkRepeat('r-only-folder', '영양제 먹기', { folder_id: 'f-health', time: null }),
+    mkRepeat('r-health', '아침 운동', { folder_id: 'f-health', time: '08:00' }),
   ];
 
   // Compact ↻ mark on inline RepeatRowV4 vs full "반복" badge by default
@@ -330,27 +365,14 @@ test('1. 오늘 반복이 자기 폴더 아래 인라인(↻)으로 표시되고
   assert.ok(html.includes('aria-label="반복'));
   assert.ok(!html.includes('data-v4-repeat-fold'));
 
-  // Repeat-only folder ("건강") is also rendered in folder order after "업무"
-  const workIdx = html.indexOf('data-tu-folder="f-work"');
-  const healthIdx = html.indexOf('data-tu-folder="f-health"');
-  assert.ok(workIdx >= 0 && healthIdx > workIdx, 'named folders rendered in compareOrder including repeat-only folder');
-
-  // Inside f-work: 08:30 repeat -> 09:00 task -> 09:00 repeat (task before repeat on tie) -> 10:00 task -> untimed task -> untimed repeat
-  const workHtml = html.slice(workIdx, healthIdx);
-  const positions = [
-    '이메일 확인',
-    '주간 회의',
-    '아침 스탠드업',
-    '디자인 리뷰',
-    '보고서 초안',
-    '데일리 로그 작성',
-  ].map(label => workHtml.indexOf(label));
-  assert.ok(positions.every(p => p >= 0), 'all open work tasks and repeats rendered inline');
-  assert.deepEqual([...positions].sort((a, b) => a - b), positions, 'timed (task before repeat on tie) -> untimed task -> untimed repeat');
-
-  // Repeat inside repeat-only folder renders under f-health
-  const healthHtml = html.slice(healthIdx);
-  assert.ok(healthHtml.includes('영양제 먹기'));
+  const ids = [...html.matchAll(/data-tu-(?:line|repeat)="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(ids, [
+    'r-health', 'r-0830', 'bare', 't-0900', 'r-0900', 'sub', 't-1000',
+    't-untimed', 'nested', 'r-untimed', 'r-only-folder', 'bare-last',
+  ]);
+  assert.match(html, /data-v4-subday-parent="other"/);
+  assert.equal(html.match(/data-tu-folder-target="f-work"/g)?.length, 1);
+  assert.equal(html.match(/data-tu-folder-target="f-health"/g)?.length, 1);
 
   // TuToday removes the old "반복 N" fold row for today while keeping future repeats hidden & non-preview intact
   const tuTodaySrc = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
@@ -902,6 +924,43 @@ function createComponentHarness<P>(Comp: (props: P) => React.ReactNode, preview 
 
   return { render, unmount };
 }
+
+test('일반 줄과 반복 줄의 폴더 이름은 각각 그 폴더를 한 번 연다', () => {
+  const folders = [mkFolder('work', '업무', 'a'), mkFolder('home', '집', 'b')];
+  const tasks = [mkTask('task', '출근', { folder_id: 'work', do_time: '09:00' }), mkTask('bare', '택배')];
+  const repeats = [mkRepeat('repeat', '청소', { folder_id: 'home', time: '08:00' })];
+  const store = makeMockStore({ tasks, folders, repeats });
+  const opened: (string | null)[] = [];
+  const harness = createComponentHarness(TodayInlineBlock);
+  const tags: React.ReactNode[] = [];
+  try {
+    harness.render({
+      block: getBlock(buildTaskBlocks(tasks, folders, TODAY), 'day', TODAY),
+      today: TODAY, store, unit: 'day', date: TODAY, scope: null, doTime: null,
+      todayRepeats: projectRepeats(repeats, [], TODAY, TODAY, TODAY),
+      openFolder: id => opened.push(id), showBlank: false, showGroupMove: false,
+      dayName: '오늘', headAttrs: {}, sectionRef: { current: null }, settleOn: false, settleNow: new Set(),
+      v4: { head: null, hideHead: true, headClass: '', onHead() {}, foldDone: true, foldClass: '' },
+      renderLineList: (_lines, _base, _place, _before, _blank, _key, items, tag) => {
+        for (const item of items ?? []) {
+          if (item.kind === 'task') tags.push(tag);
+          else tags.push((item.node as React.ReactElement<{ folderTag?: React.ReactNode }>).props.folderTag);
+        }
+        return null;
+      },
+    });
+    assert.deepEqual(opened, []);
+    const buttons = findElements(tags, el => el.type === 'button');
+    assert.equal(buttons.length, 2);
+    for (const button of buttons) {
+      assert.equal(button.props['aria-expanded'], undefined);
+      (button.props.onClick as () => void)();
+    }
+    assert.deepEqual(opened, ['home', 'work']);
+  } finally {
+    harness.unmount();
+  }
+});
 
 test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers until compositionend + 1 frame, C keeps its node/key, full composed text saves', async () => {
   await warmV4Parts();

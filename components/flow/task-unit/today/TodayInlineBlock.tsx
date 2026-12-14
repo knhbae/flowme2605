@@ -17,6 +17,7 @@ import type { BlockOptions } from './DayBlock';
 import type { RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import { TodayDoneFold } from './TodayDoneFold';
+import { useSubDayRows } from './SubDayRows';
 import { readFoldedFolders, toggleFoldedFolder } from './folder-fold';
 import styles from './TuToday.module.css';
 import v4css from './TuTodayV4.module.css';
@@ -25,6 +26,9 @@ import { planTodayFolderFold } from '../v14-view';
 import { TodayFolderFoldRow } from './TodayV14Parts';
 
 type ProjectedRepeat = ReturnType<typeof projectRepeats>[number];
+type Item = TodayGroupItem<ProjectedRepeat>;
+const rowCount = (items: readonly Item[]) => items.reduce((n, it) => n + (it.kind === 'task' ? it.lines.length : 1), 0);
+const itemRow = (item: Item) => item.kind === 'task' ? item.task : item.kind === 'standalone' ? item.entry.task : item.entry;
 /** 머리 3단계 v2: the '폴더 없음' head folds like a folder; its state sits with the folded folders under this key. */
 export const UNFILED_FOLD_KEY = '__unfiled__';
 
@@ -45,6 +49,7 @@ export type TodayInlineBlockProps = {
   todayRepeats?: ReturnType<typeof projectRepeats>;
   openTaskDetail?: (id: string) => void;
   onOpenRepeatDetail?: (target: RepeatDetailTarget) => void;
+  subDay?: { shownParents?: ReadonlySet<string>; hide: ReadonlySet<string> };
   before?: ReactNode;
   tail?: ReactNode;
   children?: ReactNode;
@@ -87,6 +92,7 @@ export function TodayInlineBlock({
   openTodayRecord,
   openTaskDetail,
   onOpenRepeatDetail,
+  subDay,
   before,
   tail,
   children,
@@ -103,7 +109,6 @@ export function TodayInlineBlock({
 }: TodayInlineBlockProps) {
   const flows = useFlows();
   const doneStorage = v4?.doneOpenStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
-  const [folderTools, setFolderTools] = useState(false);
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<string>>(() => readFoldedFolders());
   const [v14ExpandedFolders, setV14ExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const [todayDoneOpen, setTodayDoneOpen] = useState<boolean>(() =>
@@ -156,7 +161,10 @@ export function TodayInlineBlock({
   const openRepeats = rawRepeats.filter(r => r.status !== 'done' || effectiveSettle.has(repeatKey(r)));
   const doneRepeats = rawRepeats.filter(r => r.day === date && r.status === 'done' && !effectiveSettle.has(repeatKey(r)));
   const allFolders = flowFolders ?? store.getFolders();
+  const subs = useSubDayRows({ store, unit, date: subDay ? date : null, today, folderId: scope, openDetail: openTaskDetail, ...subDay });
   const planned = planTodayGroups({
+    today, blocks: subs.blocks,
+    standalone: subs.rows.filter(s => s.task.status !== 'done'),
     unfiledLines: splitUnfiled.open,
     folderGroups: splitFolders.map(g => ({ folder: g.folder, lines: g.open })),
     openRepeats,
@@ -175,19 +183,38 @@ export function TodayInlineBlock({
   useEffect(() => { onHasDoneRows?.(hasDoneRows); }, [hasDoneRows, onHasDoneRows]);
   const hasAnyFolder = planned.namedFolders.length > 0 || doneItems.some(d => d.folderTitle !== null);
 
+  // A list owns a single insertion place. Keep adjacent timed rows together only while
+  // their folder matches, so Enter, drag and the row tag still use the right folder.
+  const closedFolder = (id: string) => !!v4 && foldedFolders.has(id) && v4.writeFolder !== id;
+  const unfiledClosed = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
+  const timed: { key: string; folder: TuFolder | null; items: Item[]; first: boolean }[] = [];
+  const seenFolders = new Set<string>();
+  for (const { item, folder } of planned.timed) {
+    if (folder ? closedFolder(folder.id) : unfiledClosed) continue;
+    const last = timed.at(-1);
+    if (last && last.folder === folder) {
+      last.items.push(item);
+    } else {
+      const id = folder?.id ?? UNFILED_FOLD_KEY;
+      const first = !seenFolders.has(id);
+      seenFolders.add(id);
+      timed.push({ key: 'timed-' + (first ? id : item.key), folder, items: [item], first });
+    }
+  }
+  const remaining = planned.namedFolders.filter(g => g.items.length || v4?.writeFolder === g.folder.id || closedFolder(g.folder.id));
+  const remainingIds = new Set(remaining.map(g => g.folder.id));
+  const showUnfiled = planned.unfiled.items.length > 0 || showBlank || unfiledClosed;
+
   // Fold-in (b): when the last open section holds only 1 visible row, mark the previous open section
   // so phone CSS keeps both of the last two rows' ⋯ clear of the + button even across folder boundaries.
-  const openSectionCounts: { key: string; rows: number }[] = [];
-  for (const g of planned.namedFolders) {
-    const writingHere = !!v4 && v4.writeFolder === g.folder.id;
-    const closed = !!v4 && foldedFolders.has(g.folder.id) && !writingHere;
-    if (closed) continue;
-    const rows = g.lines.length + g.repeats.length;
+  const openSectionCounts = timed.map(g => ({ key: g.key, rows: rowCount(g.items) }));
+  for (const g of remaining) {
+    if (closedFolder(g.folder.id)) continue;
+    const rows = rowCount(g.items);
     if (rows > 0) openSectionCounts.push({ key: g.folder.id, rows });
   }
-  const unfiledClosedTop = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
-  if (!unfiledClosedTop && planned.unfiled.items.length > 0) {
-    const unfiledRows = planned.unfiled.items.reduce((n, it) => n + (it.kind === 'task' ? it.lines.length : 1), 0);
+  if (!unfiledClosed && planned.unfiled.items.length > 0) {
+    const unfiledRows = rowCount(planned.unfiled.items);
     if (unfiledRows > 0) openSectionCounts.push({ key: UNFILED_FOLD_KEY, rows: unfiledRows });
   }
   const tailPrevKey = openSectionCounts.length >= 2 && openSectionCounts.at(-1)!.rows === 1
@@ -214,7 +241,7 @@ export function TodayInlineBlock({
             aria-label={title + (unfiled ? ' 화면으로 가기' : ' 폴더로 가기')} onClick={() => openFolder(unfiled ? null : key)}>{words}</button>
         ) : <span className={nameClass}>{words}</span>}
         <button type="button" className={v4css.s2 + ' ' + v4css.ghFold} aria-expanded={!closed} data-v4-folder-fold={key}
-          aria-label={title + (closed ? ' 펼치기' : ' 접기')} onClick={() => { setFolderTools(false); setFoldedFolders(old => toggleFoldedFolder(old, key)); }}>
+          aria-label={title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, key))}>
           <span className={v4css.chev} aria-hidden="true">{closed ? '›' : '⌄'}</span>
         </button>
       </>
@@ -224,14 +251,17 @@ export function TodayInlineBlock({
   const renderMixedGroup = (items: readonly TodayGroupItem<ProjectedRepeat>[], folderId: string | null, blank: boolean, folderTitle?: string) => {
     const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
     const place = unit === 'day' && doTime ? { ...base, do_time: doTime } : base;
-    const tag = v4 && folderTitle && <button type="button" aria-label={folderTitle + ' 폴더 도구'} aria-expanded={folderTools}
-      onClick={() => setFolderTools(shown => !shown)}>{folderTitle}</button>;
+    const tag = v4 && folderTitle && (openFolder && folderId
+      ? <button type="button" aria-label={folderTitle + ' 폴더로 가기'} onClick={() => openFolder(folderId)}>{folderTitle}</button>
+      : folderTitle);
     const taskLines: TuTaskLine[] = [];
     const mixedItems: MixedListItem[] = [];
     for (const item of items) {
       if (item.kind === 'task') {
         taskLines.push(...item.lines);
         mixedItems.push({ kind: 'task', id: item.key });
+      } else if (item.kind === 'standalone') {
+        mixedItems.push({ kind: item.kind, id: item.key, node: subs.render([item.entry], tag) });
       } else {
         mixedItems.push({
           kind: 'repeat',
@@ -268,7 +298,6 @@ export function TodayInlineBlock({
       className={styles.day + (v4?.sectionClass ? ' ' + v4.sectionClass : '')}
       data-tu-day={unit === 'day' ? date : unit === 'none' ? 'none' : undefined}
       data-tu-block={unit}
-      data-v4-inline-folders={v4 && !folderTools ? '' : undefined}
       data-v4-settling={settleOn && settleNow.size ? settleNow.size : undefined}
       // 머리 3단계 v2 r1: today has no head; a block dragged out of the PC time panel lands on today's section instead.
       data-v4-drop-day={v4?.hideHead && unit === 'day' && date === today ? date : undefined}
@@ -297,12 +326,26 @@ export function TodayInlineBlock({
         <h2 {...headAttrs}>{unit === 'day' && date === today ? '오늘 · ' : ''}{dayName}</h2>
       )}
       {before}
-      {planned.namedFolders.map(({ folder, lines, repeats: folderReps, items }) => {
+      {subs.rows.some(s => s.task.status === 'done') && subs.render(subs.rows.filter(s => s.task.status === 'done'))}
+      {timed.map(({ key, folder, items, first }) => {
+        // A timed-only folder still needs one + drop target. Otherwise it lives with the untimed rows.
+        const head = first && (folder ? !remainingIds.has(folder.id) : planned.showUnfiledHead && !showUnfiled);
+        return (
+          <section key={key} data-v4-group="" data-v4-timed="" data-v4-tail-prev={tailPrevKey === key ? '' : undefined}
+            data-tu-folder={head ? folder?.id : undefined}>
+            {head && <div data-v4-fold-tools="" data-tu-folder-target={folder?.id} data-v4-group-head={folder ? undefined : ''}>
+              <h3 className={v4css.gh}>{folderHead(folder?.id ?? UNFILED_FOLD_KEY, folder?.title ?? '폴더 없음', false, 0)}</h3>
+            </div>}
+            {renderMixedGroup(items, folder?.id ?? scope, false, folder?.title)}
+          </section>
+        );
+      })}
+      {remaining.map(({ folder, all, items }) => {
         // today v5 (답 6): folded only when the person folded it (kept on this device); a folder being written in stays open.
         // 머리 3단계 v2 (12/5): the folder head is one fold button ('FM ⌄' ↔ 'FM 3 ›'); the folder menu is on the folder tab only.
         const writingHere = !!v4 && v4.writeFolder === folder.id;
-        const closed = !!v4 && foldedFolders.has(folder.id) && !writingHere;
-        const openCount = lines.filter(line => !line.depth && line.task.status === 'open').length + folderReps.filter(r => r.status === 'open').length;
+        const closed = closedFolder(folder.id);
+        const openCount = all.filter(item => itemRow(item).status === 'open').length;
         let body: ReactNode = null;
         let v14Folded = false;
         if (!closed && V14_UI) {
@@ -310,9 +353,9 @@ export function TodayInlineBlock({
           // due-today / due-soon items stay pinned above it.
           const foldInput = items.map(it => ({
             key: it.key,
-            title: it.kind === 'task' ? it.task.title : it.entry.title,
+            title: itemRow(it).title,
             time: it.time,
-            dueDate: it.kind === 'task' ? it.task.due_date : null,
+            dueDate: it.kind === 'repeat' ? null : it.kind === 'task' ? it.task.due_date : it.entry.task.due_date,
             raw: it,
           }));
           const plan = planTodayFolderFold(foldInput, today);
@@ -345,8 +388,7 @@ export function TodayInlineBlock({
           flows?.imports
             .filter(i => i.folderId === folder.id && !i.undone)
             .map(i => {
-              const ids = new Set(lines.filter(l => !l.depth).map(l => l.task.id));
-              for (const r of folderReps) ids.add(r.repeat.id);
+              const ids = new Set(all.map(it => it.kind === 'repeat' ? it.entry.repeat.id : it.key));
               const item = i.items.find(row => ids.has(row.id));
               const index = i.flow.steps.findIndex(s => s.id === item?.stepId);
               return index < 0 ? null : (
@@ -365,9 +407,8 @@ export function TodayInlineBlock({
           {body}
         </section>
       );})}
-      {(planned.unfiled.items.length > 0 || showBlank) && (() => {
+      {showUnfiled && (() => {
         // 머리 3단계 v2: '폴더 없음' is a folder head like the others (last, foldable), shown only beside a named folder.
-        const unfiledClosed = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
         return (
           <section
             key="unfiled-group"
@@ -379,7 +420,7 @@ export function TodayInlineBlock({
             {planned.showUnfiledHead && (
               <div className={styles.groupHead} data-v4-group-head="" data-v4-fold-tools={!unfiledClosed ? '' : undefined}>
                 <h3 data-v4-unfiled-head="" className={v4 ? v4css.gh : undefined}>
-                  {v4 ? folderHead(UNFILED_FOLD_KEY, '폴더 없음', unfiledClosed, planned.unfiled.items.length) : '폴더 없음'}
+                  {v4 ? folderHead(UNFILED_FOLD_KEY, '폴더 없음', unfiledClosed, planned.unfiled.all.length) : '폴더 없음'}
                 </h3>
               </div>
             )}

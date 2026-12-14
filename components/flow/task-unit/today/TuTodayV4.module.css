@@ -155,7 +155,8 @@
 /* The line being written gets the app-colour caret and a faint fill instead of the browser's blue outline (today, folders, detail). */
 .root :global([data-tu-line] textarea:focus),
 .root :global([data-tu-line] textarea:focus-visible) { outline: none !important; outline-offset: 0 !important; }
-.root :global([data-tu-line]:focus-within) > div:first-child { background: var(--v4-tint); border-radius: 8px; }
+.root :global([data-tu-line]:focus-within:not([data-v4-drop-day] *)) > div:first-child,
+.root :global([data-v4-drop-day] [data-tu-line]:has(textarea:focus, :focus-visible)) > div:first-child { background: var(--v4-tint); border-radius: 8px; }
 .root[data-v4-kb-focus] :global([data-tu-line]:has(textarea[data-tu-title]:focus-visible)) > div:first-child { box-shadow: inset 0 0 0 2px var(--v4-focus); }
 .root[data-v4-kb-focus] :global([data-tu-line] textarea[aria-label="메모"]:focus-visible) { box-shadow: inset 0 0 0 2px var(--v4-focus); border-radius: 8px; }
 .root :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[data-tu-check] span) { border-color: var(--v4-acc); }
@@ -396,7 +397,7 @@
 .root .main5, .section :global([data-tu-line]) > div.main5:first-child, .dueg :global([data-tu-line]) > div.main5:first-child {
   display: grid; grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .section[data-v4-drop-day] :global([data-v4-repeat-row]) { padding-inline: 0; }
-.section[data-v4-drop-day] :global([data-v4-unfiled-group] [data-tu-place]) > div { padding-inline-start: 0; }
+.section[data-v4-drop-day] :global(:is([data-v4-unfiled-group], [data-v4-timed]) [data-tu-place]) > div { padding-inline-start: 0; }
 .titleCol { display: flex; flex-direction: column; min-width: 0; }
 .titleColTimed { padding-top: 8px; }
 .timeAbove { display: flex; align-items: center; min-height: 1rem; font-size: .75rem; line-height: 1rem; color: var(--v4-ink2); margin-bottom: 1px; }
@@ -432,16 +433,16 @@
 .root .repeatMeta :global([data-v4-record-meta]) { white-space: normal; overflow-wrap: anywhere; }
 /* Keep the original folder drop target at the group's start. During a + drag it floats over
    the row's trailing controls, so showing the targets never moves a day or parent under the pointer. */
-.root:not(:has([data-plus-dragging])) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
+.root:not(:has([data-plus-dragging])) .section[data-v4-drop-day] :global(section[data-v4-group] > [data-v4-fold-tools]) {
   display: none;
 }
-.root .section[data-v4-inline-folders] :global(section[data-v4-group]) { position: relative; }
-.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global(section[data-v4-group] > [data-v4-fold-tools]) {
+.root .section[data-v4-drop-day] :global(section[data-v4-group]) { position: relative; }
+.root:has([data-plus-dragging]) .section[data-v4-drop-day] :global(section[data-v4-group] > [data-v4-fold-tools]) {
   position: absolute; inset: 0 6px auto auto; z-index: 2; max-width: 38%;
   background: var(--v4-flow-bg); border-radius: 10px; overflow: hidden;
 }
-.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global([data-v4-fold-tools]) .ghFold { display: none; }
-.root:has([data-plus-dragging]) .section[data-v4-inline-folders] :global([data-v4-fold-tools]) .gh .s2 {
+.root:has([data-plus-dragging]) .section[data-v4-drop-day] :global([data-v4-fold-tools]) .ghFold { display: none; }
+.root:has([data-plus-dragging]) .section[data-v4-drop-day] :global([data-v4-fold-tools]) .gh .s2 {
   min-height: 44px; padding: 0 12px; justify-content: center; color: var(--v4-flow-ink);
 }
 .clock {

@@ -19,6 +19,7 @@ export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'par
 type Draft = {id: string; after: string; place: TuPlace; kind?: StartKind};
 export type MixedListItem =
   | { kind: 'task'; id: string }
+  | { kind: 'standalone'; id: string; node: ReactNode }
   | { kind: 'repeat'; key: string; node: ReactNode };
 export type TuLineListProps = {
   store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
@@ -341,8 +342,8 @@ export function TuLineList(props: TuLineListProps) {
       mixedLines.push(renderTaskRow(id, idx));
     };
     for (const item of props.mixedItems) {
-      if (item.kind === 'repeat') {
-        mixedLines.push(<Fragment key={item.key}>{item.node}</Fragment>);
+      if (item.kind !== 'task') {
+        mixedLines.push(<Fragment key={item.kind === 'repeat' ? item.key : item.id}>{item.node}</Fragment>);
       } else {
         pushTask(item.id);
         const idx = indexOf.get(item.id);

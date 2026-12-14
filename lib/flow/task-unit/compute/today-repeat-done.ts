@@ -3,6 +3,7 @@
 import { isTuDate } from './dates';
 import type { TuTaskLine } from './today-window';
 import { isEventRow } from '../model/event-read';
+import { minutesClock, type TuTimeBlock } from '../model/time-blocks';
 import { compareOrder } from '../model/sort-key';
 import type { TuFolder, TuTask } from '../model/types';
 
@@ -124,14 +125,19 @@ export type TodayRepeatBundle<R extends TodayRepeatLike> = {
   time: string | null;
 };
 
-export type TodayGroupItem<R extends TodayRepeatLike> = TodayTaskBundle | TodayRepeatBundle<R>;
+/** A subtask on its own day, or a task displayed here by an additional time block. */
+export type StandaloneDayRow = { task: TuTask; parent: TuTask | null; root: TuTask; slotText?: string };
 
-export type TodayFolderSection<R extends TodayRepeatLike> = {
-  folder: TuFolder;
-  lines: TuTaskLine[];
-  repeats: R[];
+export type TodayGroupItem<R extends TodayRepeatLike> = TodayTaskBundle | TodayRepeatBundle<R>
+  | { kind: 'standalone'; key: string; entry: StandaloneDayRow; time: string | null };
+
+type TodaySection<R extends TodayRepeatLike> = {
+  /** All rows for the folder's count and drop target, including those in the timed list. */
+  all: TodayGroupItem<R>[];
+  /** Only the untimed rows are rendered here. */
   items: TodayGroupItem<R>[];
 };
+export type TodayFolderSection<R extends TodayRepeatLike> = TodaySection<R> & { folder: TuFolder };
 
 export type TodayDoneEntry<R extends TodayRepeatLike> =
   | { kind: 'task'; key: string; task: TuTask; folderTitle: string | null; time: string | null }
@@ -161,48 +167,9 @@ function bundleTaskLines(lines: readonly TuTaskLine[]): TodayTaskBundle[] {
   return out;
 }
 
-function sortTodayGroupItems<R extends TodayRepeatLike>(
-  taskLines: readonly TuTaskLine[],
-  repeats: readonly R[],
-): TodayGroupItem<R>[] {
-  const indexed: Array<{ item: TodayGroupItem<R>; rank: number; hm: string; idx: number }> = [];
-  let idx = 0;
-  for (const bundle of bundleTaskLines(taskLines)) {
-    indexed.push({
-      item: bundle,
-      // 일정 줄 2a (Codex FIX 14): a timed 일정 leads its group, by its time, before timed tasks and repeats.
-      rank: bundle.time ? (isEventRow(bundle.task) ? -1 : 0) : 1,
-      hm: bundle.time ?? '',
-      idx: idx++,
-    });
-  }
-  for (const entry of repeats) {
-    const time = shortHm(entry.time);
-    indexed.push({
-      item: { kind: 'repeat', key: 'rep|' + entry.repeat.id + '|' + entry.day, entry, time },
-      rank: time ? 0 : 2,
-      hm: time ?? '',
-      idx: idx++,
-    });
-  }
-  indexed.sort((a, b) => {
-    if (a.rank !== b.rank) return a.rank - b.rank;
-    if (a.rank <= 0) {
-      const cmp = a.hm.localeCompare(b.hm);
-      if (cmp !== 0) return cmp;
-      if (a.item.kind !== b.item.kind) return a.item.kind === 'task' ? -1 : 1;
-    }
-    return a.idx - b.idx;
-  });
-  return indexed.map(x => x.item);
-}
-
 /**
- * Plans today's open folder sections and folderless items (inline repeats + tasks):
- * - Named folders are sorted by folder `compareOrder`, including folders that only have today's repeats.
- * - Folderless tasks and folderless repeats are grouped together into `unfiled`.
- * - `showUnfiledHead` ("폴더 없음") is true ONLY when at least one named folder is present AND unfiled has items.
- * - Inside every group: timed items (tasks & repeats, chronological) -> untimed normal tasks -> untimed repeats.
+ * Visit folders in their existing order, then unfiled. Stable sorting keeps that order on
+ * equal starts within a kind. Only a root's time moves its tree, never a child's time.
  */
 export function planTodayGroups<R extends TodayRepeatLike>(params: {
   unfiledLines: readonly TuTaskLine[];
@@ -210,52 +177,63 @@ export function planTodayGroups<R extends TodayRepeatLike>(params: {
   openRepeats: readonly R[];
   folders: readonly TuFolder[];
   writeFolder?: string | null;
-}): {
-  namedFolders: TodayFolderSection<R>[];
-  unfiled: { lines: TuTaskLine[]; repeats: R[]; items: TodayGroupItem<R>[] };
-  showUnfiledHead: boolean;
-} {
-  const liveFolders = new Map(params.folders.filter(f => !f.deleted_at).map(f => [f.id, f]));
-  const map = new Map<string, { folder: TuFolder; lines: TuTaskLine[]; repeats: R[] }>();
-  for (const g of params.folderGroups) {
-    if (!g.lines.length) continue;
-    map.set(g.folder.id, { folder: g.folder, lines: [...g.lines], repeats: [] });
+  standalone?: readonly StandaloneDayRow[];
+  today?: string;
+  blocks?: readonly TuTimeBlock[];
+}) {
+  const live = new Map(params.folders.filter(f => !f.deleted_at).map(f => [f.id, f]));
+  const named = new Map<string, TodayFolderSection<R>>();
+  const unfiled: TodaySection<R> = { all: [], items: [] };
+  function section(folder: TuFolder | undefined) {
+    if (!folder) return unfiled;
+    let group = named.get(folder.id);
+    if (!group) {
+      group = { folder, all: [], items: [] };
+      named.set(folder.id, group);
+    }
+    return group;
   }
-  const unfiledRepeats: R[] = [];
-  for (const r of params.openRepeats) {
-    const fid = r.repeat.folder_id;
-    const folder = fid ? liveFolders.get(fid) : undefined;
-    if (folder) {
-      let bucket = map.get(folder.id);
-      if (!bucket) {
-        bucket = { folder, lines: [], repeats: [] };
-        map.set(folder.id, bucket);
-      }
-      bucket.repeats.push(r);
-    } else {
-      unfiledRepeats.push(r);
+  const bucket = (id: string | null) => section(id ? live.get(id) : undefined);
+
+  // Match the first start shown in the list, including period tasks placed on today.
+  const starts = new Map<string, string>();
+  for (const b of params.blocks ?? []) {
+    if (b.deleted_at || b.target_type !== 'task' || b.day !== params.today) continue;
+    const hm = minutesClock(b.start_min);
+    if (hm < (starts.get(b.target_id) ?? '24:00')) starts.set(b.target_id, hm);
+  }
+  for (const g of params.folderGroups) {
+    if (g.lines.length) section(g.folder).all.push(...bundleTaskLines(g.lines));
+  }
+  unfiled.all.push(...bundleTaskLines(params.unfiledLines));
+  for (const entry of params.standalone ?? []) {
+    const { task, root, slotText } = entry;
+    bucket(root.folder_id ?? task.folder_id).all.push({
+      kind: 'standalone', key: task.id, entry, time: shortHm(slotText ?? task.do_time),
+    });
+  }
+  for (const entry of params.openRepeats) {
+    bucket(entry.repeat.folder_id).all.push({
+      kind: 'repeat', key: 'rep|' + entry.repeat.id + '|' + entry.day, entry, time: shortHm(entry.time),
+    });
+  }
+  if (params.writeFolder) bucket(params.writeFolder);
+
+  const namedFolders = [...named.values()].sort((a, b) => compareOrder(a.folder, b.folder));
+  const timed: { folder: TuFolder | null; item: TodayGroupItem<R>; start: string; rank: number }[] = [];
+  function split(group: TodaySection<R>, folder: TuFolder | null) {
+    for (const item of group.all) {
+      const task = item.kind === 'task' ? item.task : item.kind === 'standalone' ? item.entry.task : null;
+      const block = task && starts.get(task.id);
+      if (block && (!item.time || block < item.time)) item.time = block;
+      if (!item.time) group.items.push(item);
+      else timed.push({ folder, item, start: item.time, rank: !task ? 2 : isEventRow(task) ? 0 : 1 });
     }
   }
-  if (params.writeFolder && !map.has(params.writeFolder)) {
-    const wf = liveFolders.get(params.writeFolder);
-    if (wf) map.set(wf.id, { folder: wf, lines: [], repeats: [] });
-  }
-  const namedFolders: TodayFolderSection<R>[] = [...map.values()]
-    .sort((a, b) => compareOrder(a.folder, b.folder))
-    .map(g => ({
-      folder: g.folder,
-      lines: g.lines,
-      repeats: g.repeats,
-      items: sortTodayGroupItems(g.lines, g.repeats),
-    }));
-  const unfiledLines = [...params.unfiledLines];
-  const unfiledItems = sortTodayGroupItems(unfiledLines, unfiledRepeats);
-  const showUnfiledHead = namedFolders.length > 0 && unfiledItems.length > 0;
-  return {
-    namedFolders,
-    unfiled: { lines: unfiledLines, repeats: unfiledRepeats, items: unfiledItems },
-    showUnfiledHead,
-  };
+  for (const group of namedFolders) split(group, group.folder);
+  split(unfiled, null);
+  timed.sort((a, b) => a.start.localeCompare(b.start) || a.rank - b.rank);
+  return { timed, namedFolders, unfiled, showUnfiledHead: namedFolders.length > 0 && unfiled.all.length > 0 };
 }
 
 /**

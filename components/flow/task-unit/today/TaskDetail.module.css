@@ -27,6 +27,7 @@
 /* Own-dated subtasks have separate title and parent targets. */
 .subDay { display: flex; flex-direction: column; }
 .subLine { min-width: 0; }
+.subLine > .subFolder { display: block; margin-inline-start: 44px; }
 .subLine > .subParentLink { margin-inline-start: 44px; max-width: calc(100% - 44px); }
 .subRow { position: relative; display: flex; align-items: flex-start; min-height: 44px; padding: 0 2px 0 4px; }
 .subRow > [data-row-when] { margin: 6px 0 0 6px; }

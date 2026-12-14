@@ -2,9 +2,10 @@
 // 자세히·옮기기 v1 5절 (묶음 5, 12/1 밤): a subtask with its own date ('따로 정하기' in 자세히) also shows on that day's list,
 // its own name with '하위 · 위 제목' (오늘 화면 정리 2 — D3; it stays under the task above it too, and shows only there when
 // that task is on the same list). Its own date gets a full writing line. Extra timetable pieces show the individual slot.
-// Preview accounts only, lazy (v4-parts); DayBlock puts it at the top of the day. Rules: compute/subtask-date.ts.
+// Lazy (v4-parts). Today mixes these rows into its list. Other days show them at the top.
 import { taskActionLabel } from '../line/task-action-label';
-import { lazy, Suspense, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useSyncExternalStore, type ReactNode } from 'react';
+import type { StandaloneDayRow } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
 import { checkCommand, children } from '../../../../lib/flow/task-unit/actions/commands';
 import { TuLineList } from '../line/TuLineList';
 import { recordTask } from '../line/TuLine';
@@ -31,7 +32,7 @@ const name = (t: string) => t.trim() || '제목 없음';
 const NO_BLOCKS: readonly TuTimeBlock[] = [];
 const RecordSlot = lazy(() => import('./record/RecordSlots').then(m => ({ default: m.RecordSlot })));
 
-export function SubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null, hide }: {
+type SubDayProps = {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
   /** Rows in this block's inline tree, including nested parents. */
   shownParents?: ReadonlySet<string>;
@@ -39,20 +40,27 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
   folderId?: string | null;
   /** 일정 the day's band already shows (Codex 4차 3: an ID shows once). */
   hide?: ReadonlySet<string>;
-}) {
+};
+
+export function SubDayRows(props: SubDayProps) {
+  const { rows, render } = useSubDayRows(props);
+  return rows.length ? render(rows) : null;
+}
+
+/** Read one snapshot per day, even when standalone rows are interleaved with ordinary tasks. */
+export function useSubDayRows({ store, unit, date, today, openDetail, shownParents, folderId = null, hide }: SubDayProps) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const actions = useOptionalTaskActions();
   const preview = usePreview();
   const readBlocks = () => store.getTimeBlocks?.() ?? NO_BLOCKS;
   const blocks = useSyncExternalStore(store.subscribe, readBlocks, readBlocks);
   // B 1단계 (mockup B ③): a task placed on this day by a time block shows here too, '19:00–20:00 · 2/2' (blockRowsOn).
-  const rows: { task: TuTask; parent: TuTask | null; root: TuTask; slotText?: string }[] = [...ownDatedOn(tasks, unit, date, shownParents),
+  const rows: StandaloneDayRow[] = [...ownDatedOn(tasks, unit, date, shownParents),
     ...(preview && unit === 'day' && date ? blockRowsOn(tasks, blocks, date, shownParents) : [])];
   // fix2 (12/8 Codex closure, P1-4 OPEN; 다음 묶음 E 위험 '날짜 있는 하위는 접혀도 오늘·다가오는 일에 따로 나온다', rule A): a
   // 하위 할 일 with a date or a time slot on this day shows here even when the task above is 하는 중 — folded or not, as on any
   // other day (was: left to the 하는 중 list under today, D1, which shows it only while unfolded).
-  const subs = rows.filter(s => (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId) && !hide?.has(s.task.id));
-  if (!subs.length) return null;
+  const visible = rows.filter(s => (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId) && !hide?.has(s.task.id));
   const toggle = async (task: TuTask) => {
     const now = store.getTask(task.id);
     if (!now || store.readOnly) return;
@@ -74,7 +82,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
     }
   };
   const open = preview ? (openDetail ?? actions?.openDetail) : openDetail;
-  return (
+  const render = (subs: readonly StandaloneDayRow[], tag?: ReactNode) => (
     <div className={dd.subDay} data-v4-subday="">
       {subs.map(({ task, parent, slotText }) => {
         const done = task.status === 'done';
@@ -96,6 +104,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
           return <div key={task.id} className={dd.subLine} data-v4-subday-row={task.id}>
             <TuLineList store={store} ids={[task.id]} before={before} place={{ do_unit: unit, do_date: date, folder_id: null, parent_id: parent.id }}
               onMenu={actions?.openMenu} memoTaskId={actions?.memoId} onMemoClose={actions?.closeMemo} />
+            {tag && <span className={dd.subFolder} data-v4-folder-tag="">{tag}</span>}
             {parentLink}
           </div>;
         }
@@ -113,6 +122,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
               <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
                 <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
               </button>
+              {tag && <span data-v4-folder-tag="">{tag}</span>}
               {parentLink}
             </div>
             {/* A row here by its time piece on this day reads that piece (not its own day elsewhere). */}
@@ -127,4 +137,5 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownParents,
       })}
     </div>
   );
+  return { rows: visible, render, blocks };
 }
