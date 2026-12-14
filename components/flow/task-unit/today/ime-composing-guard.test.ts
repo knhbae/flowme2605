@@ -1179,3 +1179,40 @@ test('9. TuLine 제목: 조합 중 Enter·막을 수 없는 개행은 compositio
     }
   });
 });
+
+test('폴더 이름 바꾸기에서 조합 중 Enter는 마지막 입력이 끝난 뒤 같은 폴더에 한 번만 저장한다', async () => {
+  const folder = mkFolder(), saved: unknown[] = [];
+  const store = makeMockStore({ folders: [folder, mkFolder(newFolderId(), '이미 있음')] });
+  store.updateFolder = async (id, patch) => { saved.push({ id, patch }); };
+  let closed = 0;
+  const props = { store, folder, rename: true, open: () => assert.fail('이름만 바꾸면 이동하지 않는다'), close: () => { closed++; } };
+  const harness = createComponentHarness(FolderForm);
+  const controls = () => {
+    const tree = harness.render(props);
+    const form = findElements(tree, el => el.type === 'form')[0].props;
+    const input = findElements(tree, el => el.type === 'input' && el.props.maxLength === 100)[0].props;
+    return { form, input };
+  };
+  const field = { value: '', isConnected: true, form: { requestSubmit() {
+    (controls().form.onSubmit as (e: unknown) => void)({ preventDefault() {} });
+  } } };
+  async function compose(final: string) {
+    const { input, form } = controls();
+    (input.onCompositionStart as () => void)();
+    (input.onChange as (e: unknown) => void)({ target: { value: '계회' } });
+    const key = mkKeyEvent({ key: 'Process', code: 'Enter', keyCode: 229, isComposing: true });
+    (form.onKeyDown as (e: unknown) => void)({ ...key.event, target: field });
+    assert.ok(key.state().prevented);
+    assert.deepEqual(saved, []);
+    field.value = final;
+    (input.onCompositionEnd as (e: unknown) => void)({ currentTarget: field });
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  try {
+    await compose(' 이미  있음 ');
+    assert.equal(closed, 0);
+    await compose(' 계획 ');
+    assert.deepEqual(saved, [{ id: folder.id, patch: { title: '계획' } }]);
+    assert.equal(closed, 1);
+  } finally { harness.unmount(); }
+});

@@ -43,6 +43,7 @@ import { phoneScreen } from '../phone';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import { FolderTitle } from './FolderForm';
 import line from '../line/TuLine.module.css';
 import { rowDayWord, rowWhen } from '../../../../lib/flow/task-unit/compute/row-when';
 import { allTaskSlots, finishFreedText, minutesClock } from '../../../../lib/flow/task-unit/model/time-blocks';
@@ -152,6 +153,7 @@ export function FolderMenuV14Sheet({
   onOrganize,
   onExportFolder,
   onRename,
+  onEdit = onRename,
   onToggleViewMode,
   onExportFlow,
   onRemoveSection,
@@ -174,6 +176,7 @@ export function FolderMenuV14Sheet({
   onOrganize?: () => void;
   onExportFolder?: () => void;
   onRename: () => void;
+  onEdit?: () => void;
   onToggleViewMode: () => void;
   onExportFlow?: () => void;
   onRemoveSection?: () => void;
@@ -204,6 +207,10 @@ export function FolderMenuV14Sheet({
       >
         <SheetHead title={title} close={close} />
         <div className={s.sbody}>
+          <button type="button" className={s.mi} disabled={readOnly} onClick={act(onRename)}>
+            <V14Icon name="edit" />
+            <b>이름 바꾸기</b>
+          </button>
           {onUndo && (
             <button type="button" className={s.mi} disabled={readOnly || undoLabel === null} data-v4-undo-last="" onClick={act(onUndo)}>
               <V14Icon name="undo" />
@@ -211,9 +218,9 @@ export function FolderMenuV14Sheet({
               {undoLabel === null && <span>변경 없음</span>}
             </button>
           )}
-          <button type="button" className={s.mi} disabled={readOnly} onClick={act(onRename)}>
-            <V14Icon name="edit" />
-            <b>이름·색·고정</b>
+          <button type="button" className={s.mi} disabled={readOnly} onClick={act(onEdit)}>
+            <V14Icon name="folder" />
+            <b>색·고정</b>
           </button>
           <button
             type="button"
@@ -862,6 +869,7 @@ export function FolderV2Detail({
   onOpenTask,
   onReopen,
   onOpenFolder,
+  onRename,
   initialPastOpen = false,
 }: {
   folder: TuFolder;
@@ -887,6 +895,7 @@ export function FolderV2Detail({
   onReopen?: () => void;
   /** Flow 보내기 F3: opens the folder '이 Flow로 새 폴더 만들기' just made. */
   onOpenFolder?: (id: string) => void;
+  onRename?: () => void;
   /** Optional initial expanded state of '지난 일' (used by deterministic SSR tests). */
   initialPastOpen?: boolean;
 }) {
@@ -1809,7 +1818,7 @@ export function FolderV2Detail({
       <header className={s.fhead}>
         <div className={s.fheadNm}>
           <FolderIcon icon={folder.icon ?? 'folder'} color={folder.color} size={24} />
-          <h2 className={s.fheadTitle}>{folder.title}</h2>
+          <h2 className={s.fheadTitle}><FolderTitle title={folder.title} rename={store.readOnly ? undefined : onRename} /></h2>
         </div>
         {(isImported || lateCount > 0) && (
           <div className={s.fheadChips}>

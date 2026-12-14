@@ -60,6 +60,7 @@ import { REWARD_V1 } from '../reward-flag';
 // Non-initial workspace tab & sheets share the existing v4-parts lazy chunk (no extra webpack runtime entries).
 const FoldersView = v4Part('FoldersView', <div className={styles.panel} aria-busy="true" />);
 const FolderRail = v4Part('FolderRail');
+const FolderForm = v4Part('FolderForm');
 const SearchSheet = v4Part('SearchSheet'), CompletedSheet = v4Part('CompletedSheet'), TrashSheet = v4Part('TrashSheet'), AccountSheet = v4Part('AccountSheet');
 const OverduePanel = v4Part('OverduePanel'), ExportSheet = v4Part('ExportSheet'), NotificationSettings = v4Part('NotificationSettings');
 const AccountDeletionEntry = v4Part('AccountDeletionEntry'), ConflictPick = v4Part('ConflictPick'), SaveSheet = v4Part('SaveSheet');
@@ -126,6 +127,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const shownToday=useRef(today);shownToday.current=today;
   const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today),[topBucket,setTopBucket]=useState<string|null>(null),[calendarLabel,setCalendarLabel]=useState('');
   const [folderId,setFolderId]=useState<string|null>(null),[noDate,setNoDate]=useState<{focusId:string|null}|null>(null),[panel,setPanel]=useState<Panel|null>(null);
+  // A rail menu can rename a different folder without navigating away from the current screen.
+  const [renameId,setRenameId]=useState<string|null>(null);
+  const rename=store.readOnly?undefined:setRenameId;
+  const renaming=renameId && folders.find(f=>f.id===renameId && !f.deleted_at);
   // 오늘 폴더 머리 v2 (12/8): the folder tab's '폴더 없음' page, and where the today list was when a head's name opened a
   // folder page or that page (null: opened some other way). ‹ 오늘 and 뒤로 bring the list back to that place.
   const [unfiled,setUnfiled]=useState(false),[folderBack,setFolderBack]=useState<number|null>(null);
@@ -722,7 +727,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <FolderRail folders={folders} tasks={allTasks} repeats={allRepeats} day={today} selected={tab==='folders'?folderId:null}
-        open={tab==='today'?openFromToday:tab==='folders'?openInFolders:openFolder}/>}
+        rename={rename} open={tab==='today'?openFromToday:tab==='folders'?openInFolders:openFolder}/>}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
@@ -847,7 +852,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
       {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} undoTitle={preview?undoTitle:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined}
         backToToday={wide && folderBack!==null?backToToday:undefined}
-        unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openInFolders} render={render}/>}
+        unfiled={preview && unfiled} openUnfiled={preview?openUnfiled:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide,rename}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openInFolders} render={render}/>}
     </div>
     {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
@@ -897,6 +902,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
     {preview && <RepeatDetailHost store={store} today={today}/>}
     {preview && <BackGuard step={backStep}/>}
+    {renaming && <FolderForm key={renaming.id} store={store} folder={renaming} rename close={()=>setRenameId(null)}
+      open={tab==='today'?openFromToday:tab==='folders'?openInFolders:openFolder}/>}
     {/* today v5 (phone): + is one round button at the bottom right (on a day's screen it writes on that day). */}
     {preview && !wide && tab==='today' && !past && !fabHidden && <button type="button" className={v4.fab5} data-v4-add="" data-v4-fab="" {...plus.handlers}
       aria-label={dayScreen?shortDayWithWeekday(dayScreen)+'에 할 일 쓰기':'할 일 쓰기'} disabled={store.readOnly} onClick={writeNew}>

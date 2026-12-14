@@ -13,7 +13,7 @@ import { DateSheet } from '../line/DateSheet';
 import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
 import { useOptionalTaskActions, useTaskActions } from '../actions/TaskActions';
-import { FolderForm } from './FolderForm';
+import { FolderForm, FolderTitle } from './FolderForm';
 import { PlanEntry } from '../authoring/PlanEntry';
 import { useFlows, type FlowAccess } from '../flows/FlowContext';
 import { useFirstCut } from '../FirstCut';
@@ -53,6 +53,7 @@ const FolderMenuV14Sheet = v4Part('FolderMenuV14Sheet');
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
+  rename?:(id:string)=>void;
   /** Codex 합친 후보 r2 FIX 3: the workspace's right column is showing (자세히 on PC), so an opened folder drops its own calendar. */
   sideOpen?:boolean;backToToday?:()=>void;
   /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
@@ -192,7 +193,7 @@ export function DeleteChoice({remove,cancel,count}:{remove:(withTasks:boolean)=>
       {count.stopping>0 && <small> · 기록이 있는 반복 {count.stopping}개는 멈추기만 해요</small>}</button>
     <button type="button" onClick={cancel}>취소</button></SheetSection></div>;
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle,backToToday}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,rename,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples,undoTitle,backToToday}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
   organize?:()=>void;openExamples?:()=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
@@ -213,22 +214,26 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   useEffect(()=>{
     if(!I3_WEEK_PICK || !preview || !V14_UI)return;
     const down=(event:MouseEvent)=>{
-      if(event.target instanceof Element && event.target.closest('[data-v4-folder-menu-open]') &&
+      if(event.target instanceof Element && event.target.closest('[data-v4-folder-menu-open], [data-folder-rename]') &&
         document.activeElement?.matches('textarea[data-tu-title]') && detail.current?.contains(document.activeElement))event.preventDefault();
     };
     document.addEventListener('mousedown',down,true);
     return ()=>document.removeEventListener('mousedown',down,true);
   },[preview]);
+  function afterInput(show:()=>void) {
+    const page=detail.current;
+    if(!I3_WEEK_PICK || !preview || !V14_UI || !page){show();return;}
+    let current=true;
+    void finishFolderInput(page).then(()=>{if(current && detail.current===page)show();},()=>{
+      if(current && detail.current===page)snack({text:'입력한 줄을 저장하지 못했어요. 다시 눌러 주세요.'});
+    });
+    return ()=>{current=false;};
+  }
+  const renameTitle=rename && !store.readOnly ? ()=>{afterInput(()=>rename(folder.id));} : undefined;
   useEffect(()=>{
     if(folderMenu===menuAsked.current)return;
     menuAsked.current=folderMenu;
-    const page=detail.current;
-    if(!I3_WEEK_PICK || !preview || !V14_UI || !page){setMenu(true);return;}
-    let current=true;
-    void finishFolderInput(page).then(()=>{if(current && detail.current===page)setMenu(true);},()=>{
-      if(current)snack({text:'입력한 줄을 저장하지 못했어요. 다시 눌러 주세요.'});
-    });
-    return ()=>{current=false;};
+    return afterInput(()=>setMenu(true));
   },[folderMenu,folder.id,preview]);
   const endWeekSelect=taskActions?.endWeekSelect;
   useEffect(()=>()=>endWeekSelect?.(folder.id),[folder.id,endWeekSelect]);
@@ -316,6 +321,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onLegacyExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onReopen={V14_FOLDER_ARCHIVE && archived ? archiveFolder : undefined}
           onOpenFolder={open}
+          onRename={renameTitle}
         />
         {menu && <FolderMenuV14Sheet
           title={folder.title}
@@ -332,7 +338,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           } : undefined}
           onOrganize={organize}
           onExportFolder={exportFolder ? () => exportFolder(folder.id) : undefined}
-          onRename={edit}
+          onRename={rename ? ()=>rename(folder.id) : edit}
+          onEdit={edit}
           onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
           onExportFlow={flows ? () => setV14SendFlowSignal(n => n + 1) : undefined}
           onAddBaseDay={() => setBaseDaySignal(n => n + 1)}
@@ -427,7 +434,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     <header className={styles.folderHero} data-tu-folder-target={folder.id}>
       <FolderIcon icon={folder.icon??(folder.source?'flow':'folder')} color={folder.color} size={40}/>
       {(end||run) && <ProgressRing done={summary.done} total={summary.total} color={folder.color}/>}
-      <h2>{folderPath(folder,folders)}</h2>
+      <h2><FolderTitle title={folderPath(folder,folders)} rename={renameTitle}/></h2>
       {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={styles.folderMemo}>{folder.ext.memo}</p>}
       <p>남은 일 {summary.open.length}개 · 끝낸 일 {summary.done}개 · 밀린 일 {summary.late}개</p>
       {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.total}개 중 {summary.done}개 끝냄</p>}
@@ -454,8 +461,9 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     })}
   </section>;
 }
-export function FolderRail({folders,tasks,repeats,day,selected,open}:Pick<Props,'folders'|'tasks'|'day'|'selected'|'open'> & {repeats:readonly TuRepeat[]}) {
+export function FolderRail({folders,tasks,repeats,day,selected,open,rename}:Pick<Props,'folders'|'tasks'|'day'|'selected'|'open'|'rename'> & {repeats:readonly TuRepeat[]}) {
   const preview=usePreview(),imports=useFlows()?.imports;
+  const [menuId,setMenuId]=useState<string|null>(null);
   const rows=useMemo(()=>{
     if(!preview)return folderCards(folders,tasks,day,imports).active.map(card=>card.item);
     // Repeat rules affect completion. Activity records only supply card text and the non-manual order.
@@ -468,9 +476,27 @@ export function FolderRail({folders,tasks,repeats,day,selected,open}:Pick<Props,
   const current=useRef<HTMLButtonElement>(null);
   useEffect(()=>{current.current?.scrollIntoView({block:'nearest'});},[selected,extra?.id]);
   if(!visible.length)return null;
-  return <div className={styles.railFolders}>{visible.map(row=><button type="button" key={row.id} ref={selected===row.id?current:undefined}
-    data-tu-folder-target={row.id} title={row.title} aria-current={selected===row.id?'page':undefined} onClick={()=>open(row.id)}>
-    <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>)}</div>;
+  const menu=menuId && visible.find(row=>row.id===menuId);
+  const close=()=>setMenuId(null);
+  return <>
+    <div className={styles.railFolders}>{visible.map(row=><div className={styles.railFolderRow} key={row.id}>
+      <button type="button" ref={selected===row.id?current:undefined}
+        data-tu-folder-target={row.id} title={row.title} aria-current={selected===row.id?'page':undefined}
+        onClick={e=>{if(e.detail<2)open(row.id);}}
+        onDoubleClick={()=>rename?.(row.id)}
+        onContextMenu={e=>{if(rename){e.preventDefault();setMenuId(row.id);}}}>
+        <FolderIcon icon={row.icon} color={row.color} size={18}/><span>{row.title}</span></button>
+      {rename && <button type="button" className={styles.railFolderMenu} aria-label={row.title+' 폴더 메뉴'}
+        aria-haspopup="dialog" onClick={()=>setMenuId(row.id)}>⋯</button>}
+    </div>)}</div>
+    {rename && menu && <div className={styles.overlay} data-v4-scrim="" onClick={close}>
+      <SheetSection close={close} className={styles.sheet} role="dialog" aria-modal="true" aria-label="폴더 메뉴"
+        data-v4-sheet="menu" onClick={e=>e.stopPropagation()}>
+        <SheetHead title={menu.title} close={close}/>
+        <button type="button" data-sheet-start="" onClick={()=>{close();rename(menu.id);}}>이름 바꾸기</button>
+      </SheetSection>
+    </div>}
+  </>;
 }
 
 export function FoldersView(props:Props) {

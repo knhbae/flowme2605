@@ -91,6 +91,21 @@ test('왼쪽 목록은 허브 기본 카드 순서로 열린 폴더만 보이고
   }
 });
 
+test('왼쪽 목록의 ⋯는 각 폴더 열기 버튼과 분리하고 읽기 전용에서는 숨긴다', () => {
+  const { FolderRail } = req('./FoldersView') as typeof import('./FoldersView');
+  const rail = (rename?: (id: string) => void) => renderToStaticMarkup(React.createElement(FolderRail, {
+    folders: [mkFolder('a', '독서'), mkFolder('b', '운동')], tasks: [], repeats: [], day: TODAY,
+    selected: 'b', open: () => {}, rename,
+  }));
+  const html = rail(() => {});
+  for (const name of ['독서', '운동']) {
+    assert.ok(html.includes('aria-label="' + name + ' 폴더 메뉴"'));
+    assert.match(html, new RegExp('>' + name + '</span></button><button '));
+  }
+  assert.equal(html.match(/aria-current="page"/g)?.length, 1);
+  assert.doesNotMatch(rail(), /폴더 메뉴/);
+});
+
 test('왼쪽 목록 끝에는 지금 보고 있는 보관·완료 폴더만 잠시 남긴다', () => {
   const { FolderRail } = req('./FoldersView') as typeof import('./FoldersView');
   const folders = [mkFolder('a', '독서'), mkFolder('b', '운동'), mkFolder('c', '보관', { closed_on: TODAY }),

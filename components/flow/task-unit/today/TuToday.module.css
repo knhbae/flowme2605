@@ -124,6 +124,9 @@
 .folderSticky span { display:inline-flex; align-items:center; gap:4px; font-size:13px; }
 .folderHero { background:var(--soft); padding:16px; margin-block:8px; border-radius:12px; }
 .folderHero h2 { margin-block:5px; font-size:22px; }
+.folderRename { display:block; max-width:100%; padding:0; border:0; background:none; font:inherit; color:inherit; text-align:start;
+  overflow-wrap:anywhere; cursor:pointer; text-decoration:underline dotted var(--v4-ink3, currentColor) 1px; text-underline-offset:4px; }
+.folderRename:hover,.folderRename:focus-visible { text-decoration:underline; }
 .folderMemo { margin-block:8px; white-space:pre-wrap; overflow-wrap:anywhere; }
 .folderHero .tools { margin-block-start:12px; }
 .folderHero a { text-decoration:underline; }
@@ -151,6 +154,12 @@
   .railFolders button > span {min-width:0;max-width:100%;line-height:1.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .railFolders button[aria-current] {background:var(--surface);color:inherit;font-weight:700;}
   .railFolders button:focus-visible {outline-offset:-2px;}
+  .railFolderRow {position:relative;display:flex;flex:none;min-width:0;}
+  .railFolderRow button:first-child {flex:1;min-width:0;}
+  /* Narrow rail: the menu sits next to the icon, leaving the full width for the name below. */
+  .railFolderRow:has(.railFolderMenu) svg {margin-inline-end:44%;}
+  .railFolders .railFolderMenu {position:absolute;inset:0 0 auto auto;justify-content:center;width:45%;min-height:26px;padding:0;font-size:1rem;}
+  .railFolderMenu:hover,.railFolderMenu:focus-visible {background:var(--surface);}
   .rightPane {display:block;min-width:0;overflow:auto;padding:8px;border-left:1px solid var(--line);}
   .calendarLayout {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);overflow:hidden;}
   .calendarLayout .panel { overflow:auto; } .panel+.panel {border-left:1px solid var(--line);}
@@ -166,6 +175,8 @@
   .rail {padding:16px 8px;} .rail>button {text-align:start;}
   .workspace:not([data-v4-layout="tablet"]) .railFolders {margin-inline-start:16px;padding-inline-start:4px;}
   .workspace:not([data-v4-layout="tablet"]) .railFolders button {flex-direction:row;gap:8px;text-align:start;padding:2px 8px;font-size:inherit;}
+  .workspace:not([data-v4-layout="tablet"]) .railFolderRow svg {margin-inline-end:0;}
+  .workspace:not([data-v4-layout="tablet"]) .railFolders .railFolderMenu {position:static;width:36px;min-height:44px;padding:0;}
   .railFolders svg {flex:none;}
   .rightPane {padding:12px;} .statusText {display:inline;}
   .calendarLayout {display:block;overflow:auto;} .calendarLayout .panel {overflow:visible;}

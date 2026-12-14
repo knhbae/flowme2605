@@ -44,12 +44,12 @@ test('폴더 상세 ⋯는 먼저 닫히고 고르기·정리하기·내보내�
   const log = (name: string) => () => { calls.push(name); };
   const props = {
     title: '이사', readOnly: false, hasBundles: false, viewMode: 'date' as const,
-    onRename: log('rename'), onToggleViewMode: log('view'), onDelete: log('delete'), close: log('close'),
+    onRename: log('rename'), onEdit: log('edit'), onToggleViewMode: log('view'), onDelete: log('delete'), close: log('close'),
     onSelect: log('select'), onOrganize: log('organize'), onExportFolder: log('export'), onExportFlow: log('share'),
     undoLabel: '계약서 확인', onUndo: log('undo'),
   };
   const menu = FolderMenuV14Sheet(props);
-  for (const [label, action] of [['최근 변경 되돌리기 · 계약서 확인', 'undo'], ['고르기', 'select'],
+  for (const [label, action] of [['이름 바꾸기', 'rename'], ['색·고정', 'edit'], ['최근 변경 되돌리기 · 계약서 확인', 'undo'], ['고르기', 'select'],
     ['정리하기', 'organize'], ['이 폴더 내보내기', 'export'], ['계획 공유하기', 'share']]) {
     const item = button(menu, label);
     assert.ok(item && !item.props.disabled, label);
@@ -57,17 +57,17 @@ test('폴더 상세 ⋯는 먼저 닫히고 고르기·정리하기·내보내�
     assert.deepEqual(calls.splice(0), ['close', action]);
   }
   const readOnly = FolderMenuV14Sheet({ ...props, readOnly: true });
-  for (const label of ['최근 변경 되돌리기', '고르기', '정리하기']) assert.equal(button(readOnly, label)?.props.disabled, true);
+  for (const label of ['이름 바꾸기', '색·고정', '최근 변경 되돌리기', '고르기', '정리하기']) assert.equal(button(readOnly, label)?.props.disabled, true);
   assert.ok(!button(readOnly, '이 폴더 내보내기')!.props.disabled);
 });
 
-test('폴더 상세 ⋯ 첫 줄은 변경이 없으면 꺼지고 제목 없는 변경은 되돌릴 수 있다', () => {
+test('폴더 상세 ⋯ 첫 줄은 이름 바꾸기다. 되돌리기는 변경이 없으면 꺼지고 제목 없는 변경은 되돌릴 수 있다', () => {
   const noop = () => {};
   const props = { title: '이사', readOnly: false, hasBundles: false, viewMode: 'date' as const,
     onRename: noop, onToggleViewMode: noop, onDelete: noop, close: noop, onUndo: noop };
   const empty = FolderMenuV14Sheet({ ...props, undoLabel: null });
   assert.equal(button(empty, '최근 변경 되돌리기')?.props.disabled, true);
-  assert.match(textOf(empty), /^최근 변경 되돌리기변경 없음/);
+  assert.match(textOf(empty), /^이름 바꾸기최근 변경 되돌리기변경 없음색·고정/);
   assert.equal(button(FolderMenuV14Sheet({ ...props, undoLabel: '' }), '최근 변경 되돌리기')?.props.disabled, false);
 });
 
