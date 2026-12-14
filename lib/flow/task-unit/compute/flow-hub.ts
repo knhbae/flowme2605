@@ -52,8 +52,8 @@ export type MyFlowPlanItem = {
   stepCount: number;
   metaLine: string;
   draft: PlanDraft;
-  /** True when the draft's inserted folder has a live published link. */
-  published: boolean;
+  /** True when the draft's inserted folder has a live published link, false when known none, null when unknown. */
+  published: boolean | null;
   publishedByLink?: boolean;
   hasDraft: false;
 };
@@ -151,12 +151,15 @@ export function mergeMyFlows(input: {
   folders?: readonly TuFolder[];
   /** Folder ids that have a live (non-archived) link among owned flows. */
   linkedFolderIds?: ReadonlySet<string>;
+  /** False while the Flow list request has not answered or failed; plan items report published: null. */
+  linksKnown?: boolean;
   today: string;
   nowMs?: number;
   summarizePlan?: (draft: PlanDraft) => PlanDraftSummary;
 }): MyFlowItem[] {
   const nowMs = input.nowMs ?? Date.now();
   const summarize = input.summarizePlan ?? defaultSummarizePlan;
+  const linksKnown = input.linksKnown ?? true;
   const folderTitles = new Map<string, string>();
   for (const f of input.folders ?? []) {
     if (!f.deleted_at) folderTitles.set(f.id, f.title);
@@ -200,7 +203,7 @@ export function mergeMyFlows(input: {
 
   for (const draft of input.planDrafts ?? []) {
     const { title = planDraftTitle(draft.text), kindLabel, stepCount } = summarize(draft);
-    const published = !!draft.insertedFolderId && liveLinkFolders.has(draft.insertedFolderId);
+    const published: boolean | null = !linksKnown ? null : !!draft.insertedFolderId && liveLinkFolders.has(draft.insertedFolderId);
     const metaParts = [
       draft.insertedFolderId && folderTitles.has(draft.insertedFolderId) ? '폴더에 넣음' : formatPlanDraftTime(draft.updatedAt, input.today, nowMs),
       kindLabel,
@@ -216,7 +219,7 @@ export function mergeMyFlows(input: {
       metaLine: metaParts.join(' · '),
       draft,
       published,
-      ...(published ? { publishedByLink: true as const } : {}),
+      ...(published === true ? { publishedByLink: true as const } : {}),
       hasDraft: false,
     });
   }

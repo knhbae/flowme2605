@@ -115,7 +115,7 @@ async function writeRecord(store: TuStore, k: ReviewTarget, before: string, next
   return waitForFinishNoteOutcome(store, op.opId, k.id, undefined, cmd);
 }
 
-export type ReviewResult = { ok: boolean; message?: string; retry?: boolean; id?: string; public?: boolean; body?: string };
+export type ReviewResult = { ok: boolean; message?: string; retry?: boolean; id?: string; public?: boolean; body?: string; deleted?: boolean };
 const unsent = { ok: false, retry: true } as const;
 const stale = { ok: false, message: REVIEW_STALE } as const;
 
@@ -128,6 +128,7 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
   if (store.readOnly || store.durable === false || !text || (action === 'save' && !reviewDone(store, k))) return stale;
   if (publish && (action !== 'save' || !canPublish || !body || body === FLOW_NOTE_CLEARED)) return stale;
   if (publish && (draftContacts(change.text) || draftContacts(text))) return { ok: false, message: REVIEW_CONTACT_WARNING };
+  let remoteDeleted = false;
   try {
     const line = await readReview(call, k);
     const current = reviewRecord(store, k);
@@ -142,6 +143,11 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
         if (prior?.id !== line.id || prior.body !== line.body) return stale;
         const result = await call({ kind: 'delete', id: line.id });
         if (!result.ok) return unsent;
+        remoteDeleted = true;
+      } else if (!line && prior?.id) {
+        const result = await call({ kind: 'delete', id: prior.id });
+        if (!result.ok) return unsent;
+        remoteDeleted = true;
       }
       if (!before || before !== text) return { ok: true };
     } else if (action === 'save' && !saved && prior !== undefined &&
@@ -149,7 +155,7 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
 
     const receipt = await writeRecord(store, k, before, next);
     if (receipt === 'conflict') return stale;
-    if (receipt !== 'confirmed') return unsent;
+    if (receipt !== 'confirmed') return remoteDeleted ? { ...unsent, deleted: true } : unsent;
     // Undo restores just the full personal record. The next publication always needs fresh consent.
     if (action !== 'save' || !body) return { ok: true };
     if (saved && line) return { ok: true, id: line.id, body: line.body, ...(line.public && !line.hidden && !line.makerHidden ? { public: true } : {}) };
@@ -164,5 +170,5 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
       reply.hidden ? FLOW_LINE_COPY.hidden : line?.makerHidden ? FLOW_LINE_COPY.makerHidden : undefined;
     const confirmedPublic = reply.public === true && !reply.closed && !reply.capped && !reply.hidden && !line?.makerHidden;
     return { ok: true, id: reply.id, message, body, ...(confirmedPublic ? { public: true } : {}) };
-  } catch { return unsent; }
+  } catch { return remoteDeleted ? { ...unsent, deleted: true } : unsent; }
 }

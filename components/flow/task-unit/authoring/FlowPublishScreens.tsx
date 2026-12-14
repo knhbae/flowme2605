@@ -46,7 +46,8 @@ export function ReaderPreview({ model, limit = 0, note }: { model: PublishModel;
 }
 
 export type MyFlowActions = {
-  published: boolean;
+  /** null while the Flow link list has not answered or failed: hide the 공개/비공개 label. */
+  published: boolean | null;
   /** Why [공개하기] cannot go on; null when it can. */
   publishBlocked: string | null;
   onPublish: () => void;
@@ -67,7 +68,9 @@ export function FlowPreviewScreen({ model, actions, onBack }: { model: PublishMo
     <header className={s.top + ' ' + s.hubTop}>
       <button type="button" className={s.hubBack} onClick={onBack}>‹ Flow</button>
       <h1 className={s.hubTitle}>미리보기</h1>
-      <span className={s.pubStatus} data-flow-status={actions.published ? 'published' : 'private'}>{actions.published ? actions.linkOnly ? '링크 공유 중' : '공개 중' : '비공개'}</span>
+      {actions.published !== null && (
+        <span className={s.pubStatus} data-flow-status={actions.published ? 'published' : 'private'}>{actions.published ? actions.linkOnly ? '링크 공유 중' : '공개 중' : '비공개'}</span>
+      )}
     </header>
     <main className={s.main + ' ' + s.hubMain} data-flow-preview="">
       <div className={s.wrap}>

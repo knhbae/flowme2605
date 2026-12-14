@@ -85,7 +85,7 @@ export function confirmedReviewLine(prior: ReviewLine | null, result: ReviewResu
   };
 }
 export function mergeReadReviewLine(read: ReviewLine | null, confirmed: ReviewLine | null): ReviewLine | null {
-  return read ?? (confirmed?.public ? confirmed : null);
+  return read ?? confirmed;
 }
 export function reviewHeadState({ loaded, pending, line, text }: {
   loaded: boolean; pending: ReviewChange | null; line: ReviewLine | null; text: string;
@@ -133,11 +133,12 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
         const row = await readReview(call, key);
         if (request !== revision) return;
         if (row) confirmed.current = null;
-        setLine(mergeReadReviewLine(row, confirmed.current)); setLoaded(true); setPreview(null);
+        const merged = mergeReadReviewLine(row, confirmed.current);
+        setLine(merged); setLoaded(true); setPreview(null);
         if (store) {
           const retry = pendingReview(store.owner, key);
           setPending(retry);
-          if (openNew.current && !readOnly && !row && !retry && !reviewRecord(store, key))
+          if (openNew.current && !readOnly && !merged && !retry && !reviewRecord(store, key))
             setEdit({ action: 'save', text: '', before: '', publish: false, prior: null });
           openNew.current = false;
         }
@@ -190,21 +191,21 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     }
     const result = await applyReview(store, call, target, job, canPublish);
     if (result.ok || result.retry) {
-      const retry = result.ok ? null : job;
+      const retry = result.ok ? null : (job.action === 'delete' && result.deleted ? { ...job, prior: null } : job);
       keepReview(store.owner, target, retry); setPending(retry);
       setEdit(null); setPreview(null);
       if (result.id && type === 'task') rememberFlowNote(store.owner, taskId, result.id);
       if (result.ok && job.action === 'save') {
         const nextLine = confirmedReviewLine(line, result, job);
         if (nextLine) {
-          confirmed.current = nextLine.public ? nextLine : null;
+          confirmed.current = nextLine;
           setLine(nextLine);
         }
       }
-      if (result.ok && job.action === 'delete') {
+      if (job.action === 'delete' && (result.ok || result.deleted)) {
         confirmed.current = null; setLine(null);
         if (type === 'task') rememberFlowNote(store.owner, taskId, null);
-        if (!job.before || job.before === job.text) setUndo({ text: job.text, until: Date.now() + REVIEW_UNDO_MS });
+        if (result.ok && (!job.before || job.before === job.text)) setUndo({ text: job.text, until: Date.now() + REVIEW_UNDO_MS });
       }
     }
     setMessage(result.message ?? '');
@@ -216,8 +217,9 @@ export function FlowLineRow({ taskId, readOnly = false, initial, canPublish = no
     setBusy(true); setMessage('');
     if (!await changeFlowLine(call, 'unpublish', existing.id)) setMessage(FLOW_LINE_COPY.offFailed);
     else {
-      confirmed.current = null;
-      setLine({ ...existing, public: false });
+      const nextLine = { ...existing, public: false };
+      confirmed.current = nextLine;
+      setLine(nextLine);
       if (store && target && pending?.publish) {
         const privateJob = { ...pending, publish: false, prior: { ...previousReview(existing)!, public: false } };
         keepReview(store.owner, target, privateJob); setPending(privateJob);

@@ -71,19 +71,34 @@ const PLAN_KIND_LABEL: Record<string, string> = {
 };
 
 export type DraftOpenTarget = 'publish' | 'folder' | 'import' | 'text' | 'edit';
+export type DraftOpenAction =
+  | { target: 'publish'; folderId: string; plan: FlowDraftV14 }
+  | { target: 'folder'; folderId: string }
+  | { target: 'text' | 'import' | 'edit' };
+export function draftOpenAction(
+  draft: PlanDraft,
+  folders: readonly Pick<TuFolder, 'id' | 'deleted_at'>[],
+  linkOnly: boolean,
+  mode: 'open' | 'edit' = 'open',
+): DraftOpenAction {
+  const pasted = pastedV14Read(draft.text);
+  const isPasted = !!(pasted.draft || pasted.notice);
+  if (!isPasted) return { target: 'edit' };
+  const hasLiveFolder = !!draft.insertedFolderId && folders.some((f) => f.id === draft.insertedFolderId && !f.deleted_at);
+  if (mode === 'edit') return { target: hasLiveFolder ? 'text' : 'import' };
+  if (hasLiveFolder && draft.insertedFolderId) {
+    if (linkOnly && draft.insertedPlan) return { target: 'publish', folderId: draft.insertedFolderId, plan: draft.insertedPlan };
+    return { target: 'folder', folderId: draft.insertedFolderId };
+  }
+  return { target: 'import' };
+}
 export function draftOpenTarget(
   draft: PlanDraft,
   folders: readonly Pick<TuFolder, 'id' | 'deleted_at'>[],
   linkOnly: boolean,
   mode: 'open' | 'edit' = 'open',
 ): DraftOpenTarget {
-  const pasted = pastedV14Read(draft.text);
-  const isPasted = !!(pasted.draft || pasted.notice);
-  if (!isPasted) return 'edit';
-  const hasLiveFolder = !!draft.insertedFolderId && folders.some((f) => f.id === draft.insertedFolderId && !f.deleted_at);
-  if (mode === 'edit') return hasLiveFolder ? 'text' : 'import';
-  if (hasLiveFolder && pasted.draft) return linkOnly ? 'publish' : 'folder';
-  return 'import';
+  return draftOpenAction(draft, folders, linkOnly, mode).target;
 }
 
 /** Only the maker screen loads both readers. The folder list only needs a count of drafts. */
@@ -220,7 +235,7 @@ export default function PlanAuthoring({
   const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
   /** A v1.4 Flow on its way into a new folder (pasted v1.4 plan text, or a v1.4 draft taken again). */
   const [v14Take, setV14Take] = useState<{ draft: FlowDraftV14; pastedText?: string; source?: PlanDraft } | null>(null);
-  const chosenAnchors = useRef<Record<string, string | null>>({});
+  const chosenAnchors = useRef<Record<string, Record<string, string | null>>>({});
   /** Invited makers with link publishing: send a link directly for a folder just created from a plan. */
   const [sendingFolderId, setSendingFolderId] = useState<string | null>(null);
   // 첫 판 4: a pasted text the reader could not split waits here for [AI로 단계 나누기] or [문단마다 한 단계로].
@@ -327,23 +342,8 @@ export default function PlanAuthoring({
     const inserted = folderId && store.getFolders().find(f => f.id === folderId && !f.deleted_at);
     return !inserted || window.confirm('이미 ‘' + inserted.title + '’ 폴더에 넣었어요. 새 폴더에 한 번 더 넣을까요?');
   };
-  const rememberAnchorDate = (source: PlanDraft | undefined, date: string | null) => {
-    if (!source) return;
-    chosenAnchors.current[source.id] = date;
-    const base = box.get(source.id) ?? source;
-    if (base.anchorDate === date) return;
-    const nextDraft: PlanDraft = { ...base, anchorDate: date, updatedAt: Math.max(Date.now(), base.updatedAt + 1) };
-    const saved = box.save(nextDraft, base);
-    if (saved) {
-      if (lastSaved.current?.id === source.id) lastSaved.current = nextDraft;
-      setDrafts(box.list());
-      notifyDraftsChange.current?.();
-      setDraft((cur) => (cur?.id === source.id ? { ...cur, anchorDate: date, updatedAt: nextDraft.updatedAt } : cur));
-      setV14Take((cur) => (cur?.source?.id === source.id ? { ...cur, source: nextDraft } : cur));
-    }
-  };
   const updateDraft = useCallback((next: WorkingPlan) => {
-    setDraft((d) => (d ? { ...d, ...next, insertedFolderId: undefined, updatedAt: Date.now() } : d));
+    setDraft((d) => (d ? { ...d, ...next, insertedFolderId: undefined, insertedPlan: undefined, updatedAt: Date.now() } : d));
   }, []);
 
   const startNew = () => {
@@ -360,19 +360,18 @@ export default function PlanAuthoring({
     lastSaved.current = d;
     setDraft(d);
     setSaveState('saved');
-    const pasted = pastedV14Read(d.text);
-    const target = draftOpenTarget(d, liveFolders, linkOnly, mode);
-    if (target === 'publish' && d.insertedFolderId && pasted.draft) {
-      push({ kind: 'pasted', folderId: d.insertedFolderId, plan: pasted.draft });
-    } else if (target === 'folder' && d.insertedFolderId) {
+    const action = draftOpenAction(d, liveFolders, linkOnly, mode);
+    if (action.target === 'publish') {
+      push({ kind: 'pasted', folderId: action.folderId, plan: action.plan });
+    } else if (action.target === 'folder') {
       // The maker screen closes here, so the hint goes to the app's notice, not this screen's toast.
       snack({ text: '폴더 ⋯ › 계획 공유하기에서 보낼 수 있어요.' });
-      openCreatedFolder(d.insertedFolderId);
-    } else if (target === 'text') {
+      openCreatedFolder(action.folderId);
+    } else if (action.target === 'text') {
       push({ kind: 'text', paste: false });
-    } else if (target === 'import') {
+    } else if (action.target === 'import') {
       push({ kind: 'text', paste: true });
-      showPaste(pasted, d);
+      showPaste(pastedV14Read(d.text), d);
     } else push({ kind: 'edit' });
   };
   const openExample = (id: string) => {
@@ -523,6 +522,7 @@ export default function PlanAuthoring({
   const sentDay = useSentDay();
   const series = useSyncExternalStore(store.subscribe, creatorOn && store.getAnchorSeries || noSeries, noSeries);
   const owned = flows?.state?.flows;
+  const linksKnown = !!flows?.state;
   const sentSources = useMemo(() => {
     if (!creatorOn || !flows?.links) return null;
     const input = { store, tasks: liveTasks, folders: liveFolders, repeats, imports: flows.imports, series };
@@ -532,11 +532,11 @@ export default function PlanAuthoring({
     if (!sentSources) return null;
     const currentBySource = new Map((owned ?? []).filter(f => f.link && !f.archived && !f.ask)
       .map(f => [f.folderId, sentSources.get(f.id)?.draft ?? null]));
-    return buildSentList({ owned, planDrafts: drafts, folders: liveFolders, today, nowMs: Date.now(), summarizePlan, currentBySource });
-  }, [sentSources, owned, drafts, liveFolders, today, summarizePlan, sentDay]);
+    return buildSentList({ owned, planDrafts: drafts, folders: liveFolders, today, nowMs: Date.now(), summarizePlan, currentBySource, linksKnown });
+  }, [sentSources, owned, drafts, liveFolders, today, summarizePlan, sentDay, linksKnown]);
   const myFlows = useMemo(() => sentList?.drafts ?? mergeMyFlows({
-    owned: owned?.filter(f => !f.ask), planDrafts: drafts, folders: liveFolders, today, summarizePlan,
-  }), [sentList, owned, drafts, liveFolders, today, summarizePlan]);
+    owned: owned?.filter(f => !f.ask), planDrafts: drafts, folders: liveFolders, today, summarizePlan, linksKnown,
+  }), [sentList, owned, drafts, liveFolders, today, summarizePlan, linksKnown]);
   const resolvedTab = sentList?.initialTab ?? (myFlows.length ? 'mine' : 'examples');
   useEffect(() => {
     // A tap can beat the first owner read. Resolve once without overriding an explicit tab choice.
@@ -715,11 +715,12 @@ export default function PlanAuthoring({
     // Keep the selected draft. Rebuilding it from a personal folder would lose its notes and relative dates.
     const { folderId, plan } = screen;
     const live = flows?.links?.find(folderId);
+    const pastedPublished: boolean | null = !flows?.state || live === undefined ? null : !!live;
     const model = publishModel(plan, today);
     const blocked = publishBlock({ hasDraft: true, publishing: false, canLink: linkOnly, readOnly: store.readOnly, canUseFlows: !!flows });
     content = <>
       <FlowPreviewScreen model={model} onBack={back} actions={{
-        published: !!live, linkOnly: true, publishBlocked: blocked, editDisabled: false,
+        published: pastedPublished, linkOnly: true, publishBlocked: blocked, editDisabled: false,
         editLabel: '폴더 보기', onEdit: () => openCreatedFolder(folderId),
         onPublish: () => push({ ...screen, confirm: true }),
         onCopyLink: () => { if (live) void copyLink(live.flowId); },
@@ -853,15 +854,18 @@ export default function PlanAuthoring({
           <NewFolderV14
             draft={v14Take.draft}
             pastedText={v14Take.pastedText}
-            initialAnchorDate={v14Take.source ? (v14Take.source.id in chosenAnchors.current ? chosenAnchors.current[v14Take.source.id] : v14Take.source.anchorDate) : null}
-            onAnchorDateChange={v14Take.source ? (date) => rememberAnchorDate(v14Take.source, date) : undefined}
+            initialAnchorDates={v14Take.source ? chosenAnchors.current[v14Take.source.id] : undefined}
+            onAnchorDatesChange={v14Take.source ? (dates) => { chosenAnchors.current[v14Take.source!.id] = dates; } : undefined}
             confirmInsert={() => !v14Take.source || confirmCopy(v14Take.source)}
             store={store}
             today={today}
             splitNotice={splitNotice}
             close={() => { if (splitNotice) setToast(null); setV14Take(null); setSplitNotice(undefined); }}
             onCreated={(created, selectedPlan) => {
-              if (v14Take.source) markInserted(v14Take.source, created.folderId);
+              if (v14Take.source) {
+                const applied = selectedPlan ? { ...v14Take.source, insertedPlan: selectedPlan } : v14Take.source;
+                markInserted(v14Take.source, created.folderId, applied);
+              }
               setV14Take(null);
               setSplitNotice(undefined);
               if (linkOnly && selectedPlan) push({ kind: 'pasted', folderId: created.folderId, plan: selectedPlan });
@@ -1172,8 +1176,8 @@ export function FlowHubStart({
             <div className={s.myList} data-flow-my-list="">
               {myFlows.map((item) => {
                 const editDisabled = item.kind === 'server' && (readOnly || !canUseFlows);
-                const status = item.published ? 'published' : 'private';
-                const statusLabel = item.published ? (item.publishedByLink ? '링크로 보냄' : '공개 중') : '비공개';
+                const status = item.published === null ? null : item.published ? 'published' : 'private';
+                const statusLabel = item.published === null ? null : item.published ? (item.publishedByLink ? '링크로 보냄' : '공개 중') : '비공개';
                 return (
                   <article
                     key={item.key}
@@ -1192,7 +1196,7 @@ export function FlowHubStart({
                     >
                       <div className={s.myRow1}>
                         <b>{item.title}</b>
-                        <span className={s.myBadge} data-flow-status={status}>{statusLabel}</span>
+                        {status && statusLabel && <span className={s.myBadge} data-flow-status={status}>{statusLabel}</span>}
                         <span className={s.chev} aria-hidden="true">›</span>
                       </div>
                       <div className={s.myMeta}>{mineCount !== undefined && item.kind === 'plan' && 'Flow에서 쓰는 계획 · '}{item.metaLine}</div>
