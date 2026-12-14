@@ -7,11 +7,11 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, markPastWriteLine, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, markPastWriteLine, insertionKeys, backPlan, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 import { holdLines, takePaste } from './use-line-keys';
-import type { TodayLineOrder } from '../today/today-line-order';
+import { confirmedAbove, type TodayLineOrder } from '../today/today-line-order';
 import { revealLine } from '../today/reveal';
 import { snack } from '../today/preview-context';
 
@@ -36,6 +36,8 @@ export type TuLineListProps = {
   lineTag?: ReactNode;
   /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
   mixedItems?: readonly MixedListItem[];
+  /** Children rendered between this task and the next root break visual adjacency. */
+  childrenMap?: ReadonlyMap<string, readonly string[]>;
   /** Today renders slices. Writes, including the ones made while that layout is held, use all siblings. */
   todayOrder?: TodayLineOrder;
   /** 폴더 화면 '아래에 할 일 추가' (12/7): a line not saved yet (listed in `ids`) and its place, order key included. */
@@ -66,12 +68,11 @@ function liveRows(store: TuStore, ids: readonly string[] | undefined): TuTask[] 
   return (ids ?? []).map(id => store.getTask(id)).filter((row): row is TuTask => !!row && !row.deleted_at);
 }
 
-/** Both Enter and "아래에 할 일 추가" must respect every fixed neighbour, even outside this list.
- * A folder page supplies the rows after its editable slice. Today supplies the complete order. */
+/** Folder-page rows outside the editor are fixed (onPassed moves the editor).
+ * Today keeps the editor in place: repair tight keys locally instead of passing the next line. */
 function insertionBounds(props: TuLineListProps, visible: readonly string[], id: string, next: TuPlace, projectOn?: string | null) {
   if (props.todayOrder) {
-    const fixed = props.todayOrder.following(id, next);
-    return { following: fixed, fixed };
+    return { following: props.todayOrder.following(id, next), fixed: undefined };
   }
   const fixed = props.before && liveRows(props.store, props.before);
   const following = liveRows(props.store, visible.slice(visible.indexOf(id) + 1)).filter(row => {
@@ -125,16 +126,25 @@ export function TuLineList(props: TuLineListProps) {
     visible.splice(index < 0 ? visible.length : index + 1, 0, ...inserted, draft.id);
   }
   if (showBlank && !visible.includes(tail)) visible.push(tail);
-  const current = useRef({props, visible, tail, draft});
-  current.current = {props, visible, tail, draft};
+  const drawnAbove = new Map<string, string>();
+  const current = useRef({props, visible, tail, draft, drawnAbove});
+  current.current = {props, visible, tail, draft, drawnAbove};
 
   const actions = useMemo<LineActions>(() => {
     const suffix = store.deviceId.slice(-2);
     const selector = (id: string) => 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
-    function focus(id: string, caret: number) {
+    function focus(id: string, caret: number, local = false) {
       const query = selector(id);
-      const el = container.current?.querySelector<HTMLTextAreaElement>(query) ?? document.querySelector<HTMLTextAreaElement>(query);
+      const root = container.current;
+      const el = root?.querySelector<HTMLTextAreaElement>(query) ?? (local
+        ? root?.closest('[data-v4-timed]')?.previousElementSibling?.querySelector<HTMLTextAreaElement>(query)
+        : document.querySelector<HTMLTextAreaElement>(query));
       if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(caret, caret); revealLine(el); }
+    }
+    function above(id: string, where: TuPlace) {
+      const state = current.current;
+      if (!store.getTask(id) && id !== state.tail && id !== state.draft?.id && id !== state.props.seed?.id) return null;
+      return confirmedAbove(store, id, where, state.drawnAbove.get(id));
     }
     function place(id: string): TuPlace {
       const row = store.getTask(id);
@@ -169,8 +179,15 @@ export function TuLineList(props: TuLineListProps) {
     }
     // 12/8 Codex QA P0-3: lines typed or pasted at once whose save is on its way (no other split of that line meanwhile).
     const saving = new Set<string>();
-    function discard(id: string) {
-      setDraft(value => value?.id === id ? null : value);
+    function discard(id: string, returnTo?: string) {
+      // A held layout does not yet contain the earlier Enters. Keep their last editor
+      // mounted as the new tip of the draft until it loses focus.
+      setDraft(value => {
+        if (value?.id !== id) return value;
+        if (!returnTo || value.inserted?.at(-1) !== returnTo) return null;
+        const row = store.getTask(returnTo);
+        return row ? { id: returnTo, after: value.after, place: rowPlace(row), inserted: value.inserted.slice(0, -1) } : null;
+      });
       if (id === current.current.tail) setTail(newTaskId());
     }
     function isProtected(id: string, row: TuTask | undefined) {
@@ -272,7 +289,7 @@ export function TuLineList(props: TuLineListProps) {
       });
     }
     return {
-      place, finish,
+      place, finish, above,
       editing(id, editing) {
         if (editing) { active.current = id; current.current.props.onEditing?.(id); }
         else if (active.current === id) {
@@ -286,19 +303,18 @@ export function TuLineList(props: TuLineListProps) {
       },
       back(id, el, entry) {
         const state = current.current;
-        const i = state.visible.indexOf(id);
-        const previousId = state.props.todayOrder?.above(id, entry?.place ?? place(id));
-        const previous = state.props.todayOrder ? (previousId ? store.getTask(previousId) : undefined)
-          : state.visible.slice(0, i).reverse().map(key => store.getTask(key)).find(row => row && !row.deleted_at);
         const row = store.getTask(id);
-        // With no line above, an emptied line is removed only when it is plain too (same rule as a merge).
-        if (!previous) { if (!el.value && !isProtected(id, row) && (!row || plainForMerge(row, row))) finish(id, el, entry); return; }
-        const protectedRow = isProtected(id, row);
-        const result = backPlan(previous, row, el.value, protectedRow);
+        if (row?.title && !el.value && entry?.text !== '') return;
+        const emptyDraft = !row && !el.value;
+        // Moving focus from an empty draft transfers no data. Never use that exception for a saved line.
+        const previousId = emptyDraft ? state.drawnAbove.get(id) : above(id, entry?.place ?? place(id));
+        const previous = previousId ? store.getTask(previousId) : undefined;
+        if (!previous || previous.deleted_at) { if (emptyDraft) finish(id, el, entry); return; }
+        const result = backPlan(previous, row, el.value, isProtected(id, row));
         if (result.discard) {
-          flushSync(() => { commit(result.ops, id, entry); discard(id); });
+          flushSync(() => { commit(result.ops, id, entry); discard(id, previous.id); });
         }
-        focus(previous.id, result.join);
+        focus(previous.id, result.join, true);
       },
       menu(id) { menuSource = belowTarget.current; current.current.props.onMenu?.(id); },
       closeMemo(id) { current.current.props.onMemoClose?.(id); },
@@ -343,14 +359,18 @@ export function TuLineList(props: TuLineListProps) {
     void markPastWriteLine(store, last.tail, last.props.createDone, markedDone.current);
   }, [store]);
 
-  // 줄 쓰기 v2.1: the task right above each line in this list (→ 하위로 and 메모 attach to it).
-  const above = (index: number) => { for (let i = index - 1; i >= 0; i--) { const row = store.getTask(visible[i]); if (row && !row.deleted_at) return row.id; } return null; };
-  const renderTaskRow = (id: string, index: number) => <Fragment key={id}>
-      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} todayOrder={props.todayOrder} above={props.todayOrder ? null : above(index)}
+  // Record neighbours in emission order, including temporary lines and non-task barriers.
+  let preceding: string | undefined = props.todayOrder?.timedAbove.get(visible[0]);
+  function renderTaskRow(id: string) {
+    if (preceding) drawnAbove.set(id, preceding);
+    preceding = props.childrenMap?.has(id) ? undefined : id;
+    return <Fragment key={id}>
+      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} todayOrder={props.todayOrder}
         startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} blankPlaceholder={props.blankPlaceholder} tag={props.lineTag}
         listUnit={props.place.do_unit} listDay={props.place.do_date} />
       {props.renderAfter?.(id)}
     </Fragment>;
+  }
   if (props.mixedItems) {
     const indexOf = new Map<string, number>(visible.map((id, i) => [id, i]));
     const emitted = new Set<string>();
@@ -359,10 +379,11 @@ export function TuLineList(props: TuLineListProps) {
       const idx = indexOf.get(id);
       if (idx === undefined || emitted.has(id)) return;
       emitted.add(id);
-      mixedLines.push(renderTaskRow(id, idx));
+      mixedLines.push(renderTaskRow(id));
     };
     for (const item of props.mixedItems) {
       if (item.kind !== 'task') {
+        preceding = undefined;
         mixedLines.push(<Fragment key={item.kind === 'repeat' ? item.key : item.id}>{item.node}</Fragment>);
       } else {
         pushTask(item.id);
@@ -376,9 +397,10 @@ export function TuLineList(props: TuLineListProps) {
     for (const id of visible) pushTask(id);
     return <div ref={container}>{mixedLines}</div>;
   }
-  const lines = visible.map((id, index) => renderTaskRow(id, index));
+  const lines = visible.map(renderTaskRow);
   if (props.beforeBlank) {
     const blankIndex = showBlank ? visible.indexOf(tail) : -1;
+    if (blankIndex >= 0 && !props.blankFirst) drawnAbove.delete(tail);
     lines.splice(blankIndex < 0 ? lines.length : blankIndex + (props.blankFirst ? 1 : 0), 0, <Fragment key="folder-groups">{props.beforeBlank}</Fragment>);
   }
   return <div ref={container}>{lines}</div>;

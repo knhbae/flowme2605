@@ -283,6 +283,7 @@ test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on p
   const store = makeStore(tasks);
   const actionsFor = (t: TuTask) => ({
     place: () => ({ do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time, due_date: t.due_date, folder_id: t.folder_id, parent_id: t.parent_id, sort_key: t.sort_key }),
+    above: () => null,
     editing: () => {}, split: () => {}, back: () => {}, finish: () => {}, menu: () => {}, closeMemo: () => {},
   });
 

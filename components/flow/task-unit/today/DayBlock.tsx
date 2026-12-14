@@ -299,7 +299,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
       blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
-      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} todayOrder={todayOrder}
+      beforeBlank={beforeBlank} mixedItems={mixedItems} lineTag={lineTag} todayOrder={todayOrder} childrenMap={childrenMap}
       onEditing={id => editing(id, base)} renderAfter={id => <>{notice(id)}
           {preview && !flat && !v4?.todayFoldDone && !v4?.flatFolders && <AfterTail store={store} id={id} openDetail={openTaskDetail} />}
           {kids(id, 1)}</>} />;
@@ -316,7 +316,7 @@ export function DayBlock({block:rawBlock, today, store, menu, menuBlock, childOf
       }
       const childPlace = {...base, parent_id:id};
       return <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={base.folder_id??''} data-tu-parent-id={id}>
-        <TuLineList {...common} ids={childIds} place={childPlace} todayOrder={todayOrder} showBlank={adding} focusBlank={adding}
+        <TuLineList {...common} ids={childIds} place={childPlace} todayOrder={todayOrder} childrenMap={childrenMap} showBlank={adding} focusBlank={adding}
           onEditing={childId => editing(childId, childPlace)} renderAfter={cid => <>{notice(cid)}{kids(cid, level + 1)}</>} />
       </div>;
     }

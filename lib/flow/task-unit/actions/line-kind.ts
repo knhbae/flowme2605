@@ -83,9 +83,10 @@ export function taskToMemo(data: Data, row: TuTask | undefined, parentId: string
   if (!parent || parent.deleted_at) throw new RangeError('위 할 일을 찾을 수 없습니다.');
   if (row && children(data.getTasks(), row.id).length) throw new RangeError('하위 할 일이 있는 할 일은 메모로 바꿀 수 없습니다.');
   const add = memoAddition(text, row && !row.deleted_at ? row.memo : null), ops: TuOp[] = [];
-  if (add) ops.push({ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } });
+  if (!add || row?.id === parentId) return [];
+  ops.push({ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } });
   if (row && !row.deleted_at) ops.push({ ...head(row.id), kind: 'task.delete', base: row.seq, deleteBatch: newCmdId() });
-  return ops.length ? checkCommand(ops) : [];
+  return checkCommand(ops);
 }
 /** Enter (or pasted lines) inside a memo line: the lines before the caret join the memo of the task above. */
 export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {

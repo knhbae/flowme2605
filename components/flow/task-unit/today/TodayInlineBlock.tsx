@@ -194,14 +194,6 @@ export function TodayInlineBlock({
   const layout = { planned: livePlan, doneItems: liveDone, doneSubs: subs.rows.filter(s => s.task.status === 'done') };
   const [held, setHeld] = useState<typeof layout | null>(null);
   const { planned, doneItems, doneSubs } = held ?? layout;
-  const projected = new Set([...block.unfiled, ...block.folders.flatMap(g => g.lines)].filter(l => !l.depth).map(l => l.task.id));
-  const order = todayLineOrder(store, today, projected, id => {
-    const folder = id && allFolders.find(f => f.id === id && !f.deleted_at);
-    if (!v4 || !folder) return null;
-    return openFolder
-      ? <button type="button" aria-label={folder.title + ' 폴더로 가기'} onClick={() => openFolder(folder.id)}>{folder.title}</button>
-      : folder.title;
-  });
   // The record entry follows the settled fold, not the count of completions dated today.
   const hasDoneRows = doneItems.length > 0;
   useEffect(() => { onHasDoneRows?.(hasDoneRows); }, [hasDoneRows, onHasDoneRows]);
@@ -212,6 +204,21 @@ export function TodayInlineBlock({
   const closedFolder = (id: string) => !!v4 && foldedFolders.has(id) && v4.writeFolder !== id;
   const unfiledClosed = !!v4 && planned.showUnfiledHead && !showBlank && foldedFolders.has(UNFILED_FOLD_KEY);
   const timed = planned.timed.filter(({ folder }) => !(folder ? closedFolder(folder.id) : unfiledClosed));
+  // Timed rows share one visible sequence but mount in separate trees. A repeat, another
+  // folder or a child at the bottom of the previous tree breaks the pair.
+  const timedAbove = new Map<string, string>();
+  timed.forEach(({ item, folder }, i) => {
+    const prev = timed[i - 1];
+    if (item.kind === 'task' && prev?.item.kind === 'task' && prev.item.lines.length === 1 && prev.folder?.id === folder?.id)
+      timedAbove.set(item.key, prev.item.key);
+  });
+  const order = todayLineOrder(store, timedAbove, id => {
+    const folder = id && allFolders.find(f => f.id === id && !f.deleted_at);
+    if (!v4 || !folder) return null;
+    return openFolder
+      ? <button type="button" aria-label={folder.title + ' 폴더로 가기'} onClick={() => openFolder(folder.id)}>{folder.title}</button>
+      : folder.title;
+  });
   const seenFolders = new Set<string>();
   const remaining = planned.namedFolders.filter(g => g.items.length || v4?.writeFolder === g.folder.id || closedFolder(g.folder.id));
   const remainingIds = new Set(remaining.map(g => g.folder.id));

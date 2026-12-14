@@ -15,6 +15,7 @@ import {
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
+import { todayListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -934,7 +935,7 @@ function writingToday(tasks: TuTask[], repeats: TuRepeat[] = []) {
   const noop = () => {};
   function render() {
     const el = day.render({
-      block: getBlock(buildTaskBlocks(tasks, folders, TODAY), 'day', TODAY), today: TODAY, store,
+      block: getBlock(buildTaskBlocks(todayListTasks(tasks, TODAY), folders, TODAY), 'day', TODAY), today: TODAY, store,
       todayRepeats: projectRepeats(repeats, [], TODAY, TODAY, TODAY),
       menu: noop, menuBlock: null, childOf: null, memoId: null, onMemoClose: noop, editing: noop,
       heldIds: new Set(), conflicts: new Map(), showHeld: noop, choose: noop, moveGroup: noop, showBlank: false,
@@ -948,14 +949,112 @@ function writingToday(tasks: TuTask[], repeats: TuRepeat[] = []) {
     assert.ok(slot, id + ' must have a visible slot');
     return slot;
   }
-  function editor(slot: React.ReactNode, id: string) {
+  function editors(slot: React.ReactNode) {
     const el = findElements(slot, e => e.type === TuLineList)[0];
     const tree = list.render(el.props as React.ComponentProps<typeof TuLineList>);
-    return findElements(tree, e => e.props.id === id && !!e.props.actions)[0]?.props as
-      { actions: import('../line/TuLine').LineActions; above: string | null } | undefined;
+    return findElements(tree, e => !!e.props.actions).map(e => e.props as
+      { id: string; actions: import('../line/TuLine').LineActions });
   }
-  return { store, render, group, editor, close() { list.unmount(); inline.unmount(); day.unmount(); } };
+  const editor = (slot: React.ReactNode, id: string) => editors(slot).find(e => e.id === id);
+  return { store, render, group, editor, editors, close() { list.unmount(); inline.unmount(); day.unmount(); } };
 }
+
+function withHeldLines(tasks: TuTask[], run: (lines: ReturnType<typeof writingToday> & {
+  slot: () => React.ReactElement<Record<string, unknown>>; committed: import('../../../../lib/flow/task-unit/model/ops').TuOp[];
+}) => void) {
+  const view = writingToday(tasks);
+  const { CSS, document } = globalThis;
+  const committed: import('../../../../lib/flow/task-unit/model/ops').TuOp[] = [];
+  try {
+    Object.assign(globalThis, { CSS: { escape: String, supports: () => true }, document: { querySelector: () => null } });
+    view.store.commitOps = async ops => {
+      committed.push(...ops);
+      for (const op of ops) {
+        if (op.kind === 'task.put') tasks.push(mkTask(op.id, op.row.title, op.row));
+        if (op.kind === 'task.set' && op.group === 'order') view.store.getTask(op.id)!.sort_key = op.value.sort_key;
+      }
+    };
+    const slot = () => view.group(view.render(), 'a');
+    (slot().props.onFocusCapture as (e: unknown) => void)({ target: { matches: () => true } });
+    run({ ...view, slot, committed });
+  } finally { view.close(); Object.assign(globalThis, { CSS, document }); }
+}
+const workLine = (id: string, sort_key = id) => mkTask(id, id.toUpperCase(), { folder_id: 'work', sort_key });
+const inputLine = (value: string) => ({ value } as HTMLTextAreaElement);
+
+test('오늘 A·B·C 중 B가 하는 중이면 C 앞 Backspace는 B에 붙이지도 C를 지우지도 않는다', () => {
+  const b = workLine('b');
+  b.ext = { ongoing: { mode: 'active', started_on: TODAY, active_since: TODAY } };
+  withHeldLines([workLine('a'), b, workLine('c')], ({ slot, editors, committed }) => {
+    const drawn = editors(slot());
+    assert.deepEqual(drawn.map(e => e.id), ['a', 'c']);
+    drawn[1].actions.back('c', inputLine('C'));
+    assert.deepEqual(committed, []);
+  });
+});
+
+test('오늘 A 아래 C를 편집할 때 동기화된 B는 메모·하위 전환 대상이 될 수 없다', () => {
+  const tasks = [workLine('a'), workLine('c')];
+  withHeldLines(tasks, ({ slot, editors }) => {
+    const target = () => {
+      const group = slot();
+      const drawn = editors(group);
+      assert.deepEqual(drawn.map(e => e.id), ['a', 'c']);
+      return drawn[1].actions.above('c', tasks[1]);
+    };
+    assert.equal(target(), 'a');
+    tasks.push(workLine('b'));
+    assert.equal(target(), null);
+  });
+});
+
+test('오늘 화면과 저장 순서가 일치할 때만 Backspace로 두 줄을 합친다', () => {
+  const a = workLine('a'), c = workLine('c');
+  withHeldLines([a, c], ({ slot, editors, committed }) => {
+    const actions = editors(slot())[1].actions;
+    c.sort_key = a.sort_key;
+    actions.back('c', inputLine('C'));
+    assert.deepEqual(committed, [], 'ambiguous equal keys');
+    c.sort_key = 'c';
+    a.folder_id = 'home';
+    actions.back('c', inputLine('C'));
+    assert.deepEqual(committed, [], 'moved away while the editor was open');
+    a.folder_id = 'work';
+    actions.back('c', inputLine('C'));
+    assert.deepEqual(committed.map(op => [op.kind, op.id]), [['task.set', 'a'], ['task.delete', 'c']]);
+  });
+});
+
+test('오늘 같은 키 A·B 사이에서 Enter로 연 줄은 B보다 앞에 저장되고 A 바로 아래다', () => {
+  const a = workLine('a'), b = workLine('b', a.sort_key), c = workLine('c');
+  withHeldLines([a, b, c], ({ slot, editors }) => {
+    const { actions } = editors(slot())[0];
+    actions.split('a', inputLine('A'), ['A', ''], 0, actions.place('a'));
+    const drawn = editors(slot());
+    const fresh = drawn[1];
+    assert.deepEqual(drawn.map(e => e.id), ['a', fresh.id, 'b', 'c']);
+    const key = fresh.actions.place(fresh.id).sort_key;
+    assert.ok(a.sort_key < key && key < b.sort_key && b.sort_key < c.sort_key, [a.sort_key, key, b.sort_key, c.sort_key].join(' < '));
+    assert.equal(fresh.actions.above(fresh.id, fresh.actions.place(fresh.id)), a.id);
+    assert.equal(c.sort_key, 'c');
+  });
+});
+
+test('오늘 A → Enter → B → Enter → 빈 줄 Backspace 뒤 B가 포커스를 받을 수 있게 남는다', () => {
+  withHeldLines([workLine('a')], ({ slot, editors, store }) => {
+    const next = (value: string) => {
+      const { id, actions } = editors(slot()).at(-1)!;
+      actions.editing(id, true);
+      actions.split(id, inputLine(value), [value, ''], 0, actions.place(id));
+      return editors(slot()).at(-1)!;
+    };
+    const b = next('A'), blank = next('B');
+    assert.equal(store.getTask(b.id)?.title, 'B');
+    blank.actions.editing(blank.id, true);
+    blank.actions.back(blank.id, inputLine(''));
+    assert.deepEqual(editors(slot()).map(e => e.id), ['a', b.id]);
+  });
+});
 
 test('오늘 편집 중 5개에서 4개가 되어도 반복 줄은 펼친 목록에 그대로 있고 편집이 끝나면 접기 버튼이 사라진다', () => {
   const tasks = ['a', 'b', 'c'].map(id => mkTask(id, id, { folder_id: 'work' }));
@@ -1006,18 +1105,25 @@ test('오늘 시각 있는 제목 중간에서 Enter를 누르면 다섯 번째�
   } finally { view.close(); Object.assign(globalThis, { CSS, document }); }
 });
 
-test('오늘의 09시와 10시는 서로 다른 표시 묶음이어도 실제 형제 사이에 Enter 두 번과 하위·메모 대상을 정한다', () => {
+test('오늘 09시와 10시가 연이어 보일 때만 전환하고, Enter 두 번 모두 실제 형제 사이에 넣는다', () => {
   const nine = mkTask('nine', '준비', { folder_id: 'work', do_time: '09:00', sort_key: 'a' });
   const ten = mkTask('ten', '회의', { folder_id: 'work', do_time: '10:00', sort_key: 'z' });
-  const tasks = [ten, mkTask('other', '장보기', { folder_id: 'home', sort_key: 'b' }),
-    mkTask('child', '장소', { parent_id: nine.id, sort_key: 'c' }), nine];
+  const other = mkTask('other', '장보기', { folder_id: 'home', sort_key: 'b' });
+  const tasks = [ten, other, nine];
   const view = writingToday(tasks);
   try {
     const slot = view.group(view.render(), ten.id);
     const { todayOrder: order } = findElements(slot, el => el.type === TuLineList)[0].props as React.ComponentProps<typeof TuLineList>;
     assert.ok(order);
-    assert.equal(order.above(ten.id, ten), nine.id);
+    const above = () => view.editor(view.group(view.render(), ten.id), ten.id)!.actions.above(ten.id, ten);
+    assert.equal(above(), nine.id);
+    other.do_time = '09:30';
+    assert.equal(above(), null, 'another timed row breaks the visible pair');
+    other.do_time = null;
+    tasks.push(mkTask('child', '장소', { parent_id: nine.id, sort_key: 'c' }));
+    assert.equal(above(), null, 'a child is drawn immediately above 10:00');
     assert.deepEqual(order.siblings({ folder_id: null, parent_id: nine.id }).map(t => t.id), ['child']);
+    tasks.pop();
     const { belowPlan } = req('../line/split-merge') as typeof import('../line/split-merge');
     const insert = () => {
       const { draft } = belowPlan(nine, order.following(nine.id, nine), 'aa', TODAY);
@@ -1027,8 +1133,7 @@ test('오늘의 09시와 10시는 서로 다른 표시 묶음이어도 실제 �
     };
     const first = insert(), second = insert();
     assert.ok(nine.sort_key < second.sort_key && second.sort_key < first.sort_key && first.sort_key < ten.sort_key);
-    assert.equal(order.above(ten.id, ten), first.id);
-    assert.equal(order.above(ten.id, { ...ten, folder_id: 'home' }), 'other');
+    assert.equal(above(), null, 'new untimed siblings bound Enter but cannot take a memo from the timed list');
     assert.deepEqual(order.siblings(nine).map(t => t.id), [nine.id, second.id, first.id, ten.id]);
   } finally { view.close(); }
 });

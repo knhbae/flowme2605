@@ -3,7 +3,7 @@
 // follow when the line is left. TuLine loads this lazily, so other accounts do not download it (first load as before).
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject, type RefObject } from 'react';
 import { dueAllowed, isBaseDay } from '../../../../lib/flow/task-unit/model/event-read';
 import { I3_WEEK_PICK } from '../v14-flag';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -86,38 +86,11 @@ const MEMO_FULL = '메모가 가득 찼어요. 할 일로 씁니다.';
 function noteMemoLine(id: string, parent: string | null) {
   try { if (parent) localStorage.setItem(MEMO_LINE + id, JSON.stringify({ parent, at: Date.now() })); else localStorage.removeItem(MEMO_LINE + id); } catch { /* no storage */ }
 }
-const sweptStores = new WeakSet<object>();
-/** Memo lines left as tasks by a page that closed while they were written: they join their task's memo now. */
-function settleMemoLines(store: TuStore, editingId: () => string | null, only?: string) {
-  let keys: string[] = [];
-  try { keys = Object.keys(localStorage).filter(k => k.startsWith(MEMO_LINE) && (!only || k === MEMO_LINE + only)); } catch { return; }
-  for (const key of keys) {
-    const lineId = key.slice(MEMO_LINE.length);
-    let note: { parent?: string; at?: number } = {};
-    try { note = JSON.parse(localStorage.getItem(key) ?? '{}'); } catch { /* broken note */ }
-    const row = store.getTask(lineId), old = Date.now() - (note.at ?? 0) > 864e5;
-    if (lineId === editingId()) continue;
-    if (!note.parent || !row || row.deleted_at) { if (old || row?.deleted_at || !note.parent) noteMemoLine(lineId, null); continue; }
-    try { const ops = taskToMemo(store, row, note.parent, row.title); if (ops.length) void store.commitOps(ops).catch(() => {}); }
-    catch { /* too long or gone: it stays a task */ }
-    noteMemoLine(lineId, null);
-  }
-}
-const activeLineId = () => (document.activeElement as HTMLElement | null)?.closest?.('[data-tu-line]')?.getAttribute('data-tu-line') ?? null;
-/**
- * Codex P2 (24e): a memo line that goes away while it is written without its edit ending (another view in the same
- * tab: no blur reaches it) finishes the way a reload does, once its typed text is saved.
- */
-function settleLater(store: TuStore, id: string) {
-  const run = () => settleMemoLines(store, activeLineId, id);
-  const settle = (store as Partial<{ flush(): Promise<void> }>).flush;
-  void Promise.race([settle ? settle.call(store).catch(() => {}) : undefined, new Promise(done => setTimeout(done, 2000))]).then(run, run);
-}
 export type V21Context = {
   id: string; store: TuStore; row: TuTask | undefined; actions: LineActions; keys: Keys;
   field: RefObject<HTMLTextAreaElement | null>; shell: RefObject<HTMLDivElement | null>; chosenHost: RefObject<HTMLSpanElement | null>;
   override: MutableRefObject<TuPlace | null>; pendingFolderTitle: () => string | null;
-  above: string | null; startKind?: StartKind; nested: boolean; board: boolean; writingNew: boolean; isEditing: () => boolean;
+  startKind?: StartKind; nested: boolean; board: boolean; writingNew: boolean; isEditing: () => boolean;
   place: () => TuPlace; restoreFocus: () => void; changePlace: (next: TuPlace) => void; createFolder: (title: string) => void;
   openRuleEditor: (button: HTMLButtonElement) => void; setRepeatError: (text: string) => void;
   maxDay: string | null | undefined; onAnchor: (() => void) | undefined; clearLeaving: () => void;
@@ -183,24 +156,28 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (ctx.startKind) return { k: 'memo', parent: ctx.startKind.parent };
     return { k: 'task' };
   }
-  /** The task → 하위로 and 메모 attach to: the task above (its own parent when it is a sub-task). */
+  // The layout can be held while a sync changes the real predecessor. Refresh the open
+  // board and check again on click, keyboard shortcuts and the eventual commit.
   function aboveTarget(): string | null {
-    const above = ctx.above ? store.getTask(ctx.above) : undefined;
-    if (!above || above.deleted_at || above.id === id) return null;
-    return above.parent_id ?? above.id;
+    // A chosen indentation previews the destination. Until saved, validate the source slot.
+    const source = kindRef.current?.k === 'sub' ? actions.place(id) : ctx.place();
+    return actions.above(id, source);
   }
+  const subscribeOrder = useCallback((notify: () => void) => ctx.board ? store.subscribe(notify) : () => {}, [ctx.board, store]);
+  const readAbove = () => ctx.board ? aboveTarget() : null;
+  const above = useSyncExternalStore(subscribeOrder, readAbove, readAbove);
   function slotNow(full = false): LineSlot {
     const k = currentKind(), p = ctx.place();
     const folder = k.k === 'task' && p.folder_id ? store.getFolders().find(f => f.id === p.folder_id && !f.deleted_at)?.title ?? ctx.pendingFolderTitle() : null;
-    return { kind: k.k, above: !!aboveTarget(), folder, leftFolder: left && !p.folder_id,
+    return { kind: k.k, above: !!above, folder, leftFolder: left && !p.folder_id,
       hasChildren: full && !!row && store.getTasks().some(t => t.parent_id === id && !t.deleted_at) };
   }
   /** Changes what the line is, in place. A line with nothing saved yet is written straight into its new place. */
   function setKind(next: Kind) {
     const data = actions.place(id), now = override.current;
+    if (next.k !== 'task' && next.parent !== aboveTarget()) return;
     if (next.k === 'sub') override.current = nestedPlace(store, next.parent) ?? now;
-    else if (now && !now.parent_id) override.current = now;
-    else override.current = data.parent_id ? promotedPlace(store, data.parent_id) : null;
+    else if (next.k === 'task' && (!now || now.parent_id)) override.current = data.parent_id ? promotedPlace(store, data.parent_id) : null;
     kindRef.current = next; kindOff.current = false; setKindShown(next); setPanel(null);
     noteMemoLine(id, next.k === 'memo' ? next.parent : null);
     keys.refreshPlace();
@@ -225,7 +202,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     const k = currentKind();
     if (k.k === 'memo') { setKind({ k: 'task' }); return; }
     if (!boardKeys(slotNow(true)).includes('memo')) return;
-    const t = k.k === 'sub' ? k.parent : aboveTarget();
+    const t = aboveTarget();
     if (!t) return;
     if (!memoFits(store, t, field.current?.value ?? '', row && !row.deleted_at ? row.memo : null)) { snack({ text: '메모가 가득 찼어요' }); return; }
     setKind({ k: 'memo', parent: t });
@@ -263,21 +240,31 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (store.getTask(id)) { reopen.id = id; reopen.panel = 'time'; reopen.at = Date.now(); }
     ctx.changePlace({ ...at, do_unit: 'day', do_date: day, do_time: time });
   }
+  // Replay a journalled conversion only when this line and its original target are drawn
+  // together again. An unmounted editor cannot establish that, even if both ids still exist.
   useEffect(() => {
-    if (sweptStores.has(store)) return;
-    sweptStores.add(store);
-    settleMemoLines(store, activeLineId);
-    const later = setTimeout(() => settleMemoLines(store, activeLineId), 4000); // the journal may still be replaying
-    return () => clearTimeout(later);
-  }, [store]);
-  // Codex P2 (24e): the line goes away still marked as a memo line (오늘 → 캘린더 in the same tab: no blur, no end):
-  // it joins the memo once its typed text is saved, as after a reload, instead of staying a task until the next reload.
-  useLayoutEffect(() => () => {
-    let marked = false;
-    try { marked = !store.readOnly && localStorage.getItem(MEMO_LINE + id) !== null; } catch { /* no storage */ }
-    if (marked) settleLater(store, id);
-  }, [store, id]);
+    if (!row || store.readOnly || ctx.isEditing()) return;
+    let note: { parent?: string; at?: number } | null;
+    try { note = JSON.parse(localStorage.getItem(MEMO_LINE + id) ?? 'null'); } catch { return; }
+    if (!note || !field.current?.getClientRects().length) return;
+    noteMemoLine(id, null);
+    if (!note.parent || Date.now() - (note.at ?? 0) > 864e5 || actions.above(id, row) !== note.parent) return;
+    try {
+      const ops = taskToMemo(store, row, note.parent, row.title);
+      if (ops.length) void store.commitOps(ops).catch(() => {});
+    } catch { /* too long or gone: it stays a task */ }
+  }, [store, id, actions, !!row]);
   const pendingKind = (): Kind | null => store.readOnly || kindOff.current ? null : kindRef.current ?? (ctx.startKind ? { k: 'memo', parent: ctx.startKind.parent } : null);
+  useLayoutEffect(() => {
+    const kind = pendingKind();
+    if (!ctx.board || !kind || kind.k === 'task' || kind.parent === above) return;
+    // If a draft was already written directly as a child, there is no pending move.
+    if (kind.k === 'sub' && row?.parent_id === kind.parent) return;
+    noteMemoLine(id, null);
+    override.current = null;
+    reset();
+    keys.refreshPlace();
+  }, [above, ctx.board, id, row?.parent_id]);
   // 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): several lines pasted here are one task each (a memo line pastes as before); up to
   // 10 go in at once with '… N개를 넣었어요 · 되돌리기', more wait for '할 일 N개를 넣을까요?'.
   const [ask, setAsk] = useState<{ list: PasteList; put: Parameters<ListPaste>[1]; done: ReturnType<typeof pasteNotice> } | null>(null);
@@ -359,6 +346,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     memoSplit(parts) {
       const kind = currentKind(), el = field.current;
       if (kind.k !== 'memo' || !el || parts.length < 2) return false;
+      if (aboveTarget() !== kind.parent) { noteMemoLine(id, null); return false; }
       // Codex P2: the lines before the caret join the memo; the rest stays in this same line (no task for it).
       const rest = parts[parts.length - 1];
       try {
@@ -378,17 +366,19 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       const kind = currentKind();
       if (kind.k !== 'memo' || store.readOnly) return;
       const saved = store.getTask(id);
-      if (memoFits(store, kind.parent, text, saved && !saved.deleted_at ? saved.memo : null)) return;
+      const adjacent = aboveTarget() === kind.parent;
+      if (adjacent && memoFits(store, kind.parent, text, saved && !saved.deleted_at ? saved.memo : null)) return;
       // Codex P1 (r3·r4): it no longer fits the memo above. Before the edit is taken (no journal write here), the line
       // becomes an ordinary task line, so the split, paste and save that follow are the task line's own.
       kindRef.current = { k: 'task' }; kindOff.current = false; setKindShown(kindRef.current); setPanel(null);
       noteMemoLine(id, null);
-      snack({ text: MEMO_FULL });
+      if (adjacent) snack({ text: MEMO_FULL });
     },
     beforeEnd() {
       const kind = pendingKind(), el = field.current;
       if (kind?.k !== 'memo' || !el) return false;
       keys.commitComposition(el);
+      if (aboveTarget() !== kind.parent) { noteMemoLine(id, null); return false; }
       const text = el.value, saved = store.getTask(id);
       let ops: TuOp[] = [];
       try { ops = taskToMemo(store, saved, kind.parent, text); }
@@ -409,13 +399,13 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         // Only that save's task: this line's id, the memo text as its title, and the line not being written again.
         // A task already saved went with the memo itself (its delete is in ops), so there is nothing to sweep, and a
         // memo turned back with Ctrl+Z before the saves settled keeps the task it brought back (Codex P1 24e).
-        if (ctx.isEditing() || (saved && !saved.deleted_at)) return;
+        if (ctx.isEditing() || (saved && !saved.deleted_at) || !field.current?.isConnected || aboveTarget() !== kind.parent) return;
         const stray = strayMemoTask(store, id, text, kind.parent);
         if (stray.length) void store.commitOps(stray).catch(() => {});
       };
       void store.commitOps(ops, input)
         .then(() => Promise.race([settle ? settle.call(store).catch(() => {}) : undefined, new Promise(done => setTimeout(done, 2000))]))
-        .then(sweep, sweep);
+        .then(sweep, () => {});
       el.value = ''; fitText(el); ctx.clearLeaving();
       return true;
     },
@@ -433,6 +423,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       reset(); noteMemoLine(id, null);
       if (!kind || kind.k === 'memo') return;
       const saved = store.getTask(id);
+      if (kind.k === 'sub' && aboveTarget() !== kind.parent) return;
       try {
         const ops = !saved || saved.deleted_at ? [] : kind.k === 'sub' ? nestTask(store, saved, kind.parent, localToday())
           : saved.parent_id ? detachTask(store, saved, localToday()) : [];
@@ -636,9 +627,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       case 'up': case 'task': return { key, label: name, onClick: () => setKind({ k: 'task' }) };
       case 'memo': {
         // Codex P1 (r3·r4): a memo above with no room for this line takes no memo line (메모 가득 찼어요).
-        const t = k.k === 'sub' ? k.parent : aboveTarget(), full = !!t && !memoFits(store, t, field.current?.value ?? '', row && !row.deleted_at ? row.memo : null);
-        return { key, label: name, disabled: full, value: full ? '가득 찼어요' : undefined,
-          onClick: () => { if (t && !full) setKind({ k: 'memo', parent: t }); } };
+        const full = !!above && !memoFits(store, above, field.current?.value ?? '', row && !row.deleted_at ? row.memo : null);
+        return { key, label: name, disabled: !above || full, value: full ? '가득 찼어요' : undefined, onClick: toggleMemo };
       }
       case 'folder': return { key, label: <FolderDestination folders={store.getFolders()} id={p.folder_id ?? null} title={slot.folder} />,
         ariaLabel: (slot.folder ?? FOLDER_NONE) + ', 폴더 고르기',

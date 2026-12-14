@@ -106,7 +106,7 @@ function newTaskBoard(folder_id: string | null, above = false) {
   const store = { getFolders: () => pickerFolders, getTasks: () => [], getTask: (id: string) => id === 'previous' ? { id } : undefined,
     getHeld: () => [], subscribe: noop, subscribeStatus: noop } as never;
   const ctx = { store, id: 'draft', board: true, writingNew: true, field: { current: null }, override: { current: null },
-    above: above ? 'previous' : null, place, actions: { place }, pendingFolderTitle: () => null } as never;
+    place, actions: { place, above: () => above ? 'previous' : null }, pendingFolderTitle: () => null } as never;
   const children = React.createElement(LineV21, { ctx, handle: { current: null } });
   return renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children }));
 }

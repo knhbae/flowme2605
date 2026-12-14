@@ -95,6 +95,7 @@ const RecordSlot = lazy(() => import('../today/record/RecordSlots').then(m => ({
 const justWritten = { id: '', at: 0 };
 export type LineActions = {
   place(id: string): TuPlace;
+  above(id: string, where: TuPlace): string | null;
   editing(id: string, active: boolean): void;
   /** `lines`: lines typed or pasted at once (saved before the line moves on, 12/8 QA P0-3); otherwise an Enter. */
   split(id: string, field: HTMLTextAreaElement, parts: string[], caret: number, place: TuPlace, entry?: TuJournalEntry, nextKind?: StartKind, lines?: boolean): void;
@@ -103,10 +104,9 @@ export type LineActions = {
   menu(id: string): void;
   closeMemo(id: string): void;
 };
-export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder, tag, todayOrder, listUnit, listDay}: {
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, startKind, nested = false, blankPlaceholder, tag, todayOrder, listUnit, listDay}: {
   id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
-  /** 줄 쓰기 v2.1: the task right above in the same list, how a new line starts, and whether the list is a sub-task list. */
-  above?: string | null; startKind?: StartKind; nested?: boolean;
+  startKind?: StartKind; nested?: boolean;
   /** 폰 달력 (12/2): the write line's words with its date ('+ 12월 5일에 할 일 쓰기'); default '할 일 쓰기'. */
   blankPlaceholder?: string;
   /** 머리 3단계 v2 (다가오는 일): the folder name beside the time ('10:00 · FM'), as the list there has no folder heads. */
@@ -431,7 +431,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
     pendingFolderTitle: () => pendingFolder.current?.row.title ?? null,
-    above: todayOrder && showBar ? todayOrder.above(id, props) : above, startKind, nested, board: showBar && !pastLine, writingNew: writingNew.current,
+    startKind, nested, board: showBar && !pastLine, writingNew: writingNew.current,
     place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
     maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined, blankPlaceholder,
     clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;
