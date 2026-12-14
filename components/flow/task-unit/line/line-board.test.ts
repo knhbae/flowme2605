@@ -111,6 +111,50 @@ function newTaskBoard(folder_id: string | null, above = false) {
   return renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children }));
 }
 
+function memoLine(parent_id: string | null, above: string | null, startKind?: import('./TuLine').StartKind) {
+  const { TaskActionsProvider } = req('../actions/TaskActions') as typeof import('../actions/TaskActions');
+  const { LineV21 } = req('./LineV21') as typeof import('./LineV21');
+  const row = { id: 'B', title: '둘째', memo: '내용', parent_id, folder_id: null, sort_key: 'B', do_unit: 'none' };
+  const rows = [{ id: 'P' }, ...(above ? [{ id: above, parent_id, sort_key: 'A' }] : []), row];
+  const store = { getTasks: () => rows, getTask: (id: string) => rows.find(r => r.id === id), getFolders: () => [],
+    getHeld: () => [], subscribe: noop, subscribeStatus: noop } as never;
+  const place = () => row;
+  const ctx = { store, row, id: row.id, board: true, startKind, field: { current: { value: row.title, closest: noop } },
+    shell: { current: null }, chosenHost: { current: null }, override: { current: null }, isEditing: () => true,
+    place, actions: { place, above: () => above }, keys: { refreshPlace: noop }, restoreFocus: noop } as never;
+  const handle = { current: null as import('./LineV21').V21Handle | null };
+  const children = React.createElement(LineV21, { ctx, handle });
+  renderToStaticMarkup(React.createElement(TaskActionsProvider, { store, children }));
+  return handle.current!;
+}
+
+test('하위 줄은 앞 형제 유무와 관계없이 부모의 메모로 전환된다', () => {
+  for (const above of ['A', null]) {
+    const line = memoLine('P', above);
+    line.shortcut({ key: 'm', ctrlKey: true });
+    assert.deepEqual(line.nextKind(), { k: 'memo', parent: 'P' });
+  }
+});
+
+test('메모 전환을 취소한 렌더는 이전 기록을 지우고 다시 쓰지 않는다', t => {
+  const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  const key = 'flowme-line-memo/1:B', records = new Map([[key, JSON.stringify({ parent: 'A', at: Date.now() })]]);
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: (k: string) => records.get(k) ?? null, setItem: (k: string, v: string) => records.set(k, v), removeItem: (k: string) => records.delete(k) } });
+  t.after(() => { if (prior) Object.defineProperty(globalThis, 'localStorage', prior); else Reflect.deleteProperty(globalThis, 'localStorage'); });
+  // Run the cancellation and the line's layout update from the same render, in order.
+  const effects: (() => void)[] = [];
+  t.mock.method(React, 'useLayoutEffect', (effect: () => void) => { effects.push(effect); });
+  const line = memoLine(null, null, { k: 'memo', parent: 'A' });
+  effects.forEach(run => run());
+  assert.equal(records.has(key), false);
+  assert.equal(line.nextKind(), undefined);
+  const next = memoLine(null, 'A');
+  next.shortcut({ key: 'm', ctrlKey: true });
+  assert.deepEqual(next.nextKind(), { k: 'memo', parent: 'A' });
+  assert.equal(records.has(key), false, '미완료 전환은 재시작 뒤에 실행하지 않는다');
+});
+
 test('오늘 + 첫 버튼은 빈 원과 폴더 없음을 표시하고 폴더를 고르는 동작을 알린다', () => {
   const html = newTaskBoard(null);
   assert.equal(cells(html)[0], 'folder');

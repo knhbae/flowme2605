@@ -78,14 +78,12 @@ export type V21Handle = {
 };
 type Keys = { refreshPlace(): void; commitComposition(el: HTMLTextAreaElement): void; input(el: HTMLTextAreaElement, composing: boolean): void;
   currentInput(): { id: string; entry: import('../../../../lib/flow/task-unit/model/store-port').TuJournalEntry } | undefined };
-// Codex P2 (24e review): a memo line's kind and parent are kept on this device too, so a line that closes without its
-// edit ending (the page goes away) still goes into the memo when the app opens next. The text itself is in the journal.
-const MEMO_LINE = 'flowme-line-memo/1:';
+// Only the text survives a reload. Discard pending conversions left by older versions without replaying them.
+function clearMemoLine(id: string) {
+  try { localStorage.removeItem('flowme-line-memo/1:' + id); } catch { /* no storage */ }
+}
 /** Codex P1 (r3·r4): the memo above cannot take this line, so it is written as an ordinary task line. */
 const MEMO_FULL = '메모가 가득 찼어요. 할 일로 씁니다.';
-function noteMemoLine(id: string, parent: string | null) {
-  try { if (parent) localStorage.setItem(MEMO_LINE + id, JSON.stringify({ parent, at: Date.now() })); else localStorage.removeItem(MEMO_LINE + id); } catch { /* no storage */ }
-}
 export type V21Context = {
   id: string; store: TuStore; row: TuTask | undefined; actions: LineActions; keys: Keys;
   field: RefObject<HTMLTextAreaElement | null>; shell: RefObject<HTMLDivElement | null>; chosenHost: RefObject<HTMLSpanElement | null>;
@@ -153,15 +151,16 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (kindRef.current) return kindRef.current;
     const base = ctx.place();
     if (base.parent_id) return { k: 'sub', parent: base.parent_id };
-    if (ctx.startKind) return { k: 'memo', parent: ctx.startKind.parent };
+    if (ctx.startKind && !kindOff.current) return { k: 'memo', parent: ctx.startKind.parent };
     return { k: 'task' };
   }
   // The layout can be held while a sync changes the real predecessor. Refresh the open
   // board and check again on click, keyboard shortcuts and the eventual commit.
   function aboveTarget(): string | null {
-    // A chosen indentation previews the destination. Until saved, validate the source slot.
-    const source = kindRef.current?.k === 'sub' ? actions.place(id) : ctx.place();
-    return actions.above(id, source);
+    // A sub-task joins its own parent's memo. A preview indentation is not a saved parent.
+    const source = actions.place(id);
+    const place = override.current && !override.current.parent_id ? override.current : source;
+    return source.parent_id ?? actions.above(id, place);
   }
   const subscribeOrder = useCallback((notify: () => void) => ctx.board ? store.subscribe(notify) : () => {}, [ctx.board, store]);
   const readAbove = () => ctx.board ? aboveTarget() : null;
@@ -179,7 +178,6 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (next.k === 'sub') override.current = nestedPlace(store, next.parent) ?? now;
     else if (next.k === 'task' && (!now || now.parent_id)) override.current = data.parent_id ? promotedPlace(store, data.parent_id) : null;
     kindRef.current = next; kindOff.current = false; setKindShown(next); setPanel(null);
-    noteMemoLine(id, next.k === 'memo' ? next.parent : null);
     keys.refreshPlace();
     ctx.restoreFocus();
   }
@@ -240,29 +238,18 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (store.getTask(id)) { reopen.id = id; reopen.panel = 'time'; reopen.at = Date.now(); }
     ctx.changePlace({ ...at, do_unit: 'day', do_date: day, do_time: time });
   }
-  // Replay a journalled conversion only when this line and its original target are drawn
-  // together again. An unmounted editor cannot establish that, even if both ids still exist.
-  useEffect(() => {
-    if (!row || store.readOnly || ctx.isEditing()) return;
-    let note: { parent?: string; at?: number } | null;
-    try { note = JSON.parse(localStorage.getItem(MEMO_LINE + id) ?? 'null'); } catch { return; }
-    if (!note || !field.current?.getClientRects().length) return;
-    noteMemoLine(id, null);
-    if (!note.parent || Date.now() - (note.at ?? 0) > 864e5 || actions.above(id, row) !== note.parent) return;
-    try {
-      const ops = taskToMemo(store, row, note.parent, row.title);
-      if (ops.length) void store.commitOps(ops).catch(() => {});
-    } catch { /* too long or gone: it stays a task */ }
-  }, [store, id, actions, !!row]);
+  useEffect(() => { clearMemoLine(id); }, [id]);
   const pendingKind = (): Kind | null => store.readOnly || kindOff.current ? null : kindRef.current ?? (ctx.startKind ? { k: 'memo', parent: ctx.startKind.parent } : null);
   useLayoutEffect(() => {
     const kind = pendingKind();
     if (!ctx.board || !kind || kind.k === 'task' || kind.parent === above) return;
     // If a draft was already written directly as a child, there is no pending move.
     if (kind.k === 'sub' && row?.parent_id === kind.parent) return;
-    noteMemoLine(id, null);
+    clearMemoLine(id);
     override.current = null;
     reset();
+    // An Enter-created memo can inherit its kind even after reset clears the explicit choice.
+    if (ctx.startKind) { kindOff.current = true; setKindShown({ k: 'task' }); }
     keys.refreshPlace();
   }, [above, ctx.board, id, row?.parent_id]);
   // 붙여 넣기 규칙 (다음 묶음 A③·G④, 12/8): several lines pasted here are one task each (a memo line pastes as before); up to
@@ -330,7 +317,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       snack({ text: OUT_NOTICE[step] });
       return true;
     },
-    off() { kindOff.current = true; noteMemoLine(id, null); },
+    off() { kindOff.current = true; },
     openDate() { setPanel('date'); },
     shortcut(event) {
       if (store.readOnly) return false;
@@ -346,7 +333,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     memoSplit(parts) {
       const kind = currentKind(), el = field.current;
       if (kind.k !== 'memo' || !el || parts.length < 2) return false;
-      if (aboveTarget() !== kind.parent) { noteMemoLine(id, null); return false; }
+      if (aboveTarget() !== kind.parent) return false;
       // Codex P2: the lines before the caret join the memo; the rest stays in this same line (no task for it).
       const rest = parts[parts.length - 1];
       try {
@@ -371,20 +358,18 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       // Codex P1 (r3·r4): it no longer fits the memo above. Before the edit is taken (no journal write here), the line
       // becomes an ordinary task line, so the split, paste and save that follow are the task line's own.
       kindRef.current = { k: 'task' }; kindOff.current = false; setKindShown(kindRef.current); setPanel(null);
-      noteMemoLine(id, null);
       if (adjacent) snack({ text: MEMO_FULL });
     },
     beforeEnd() {
       const kind = pendingKind(), el = field.current;
       if (kind?.k !== 'memo' || !el) return false;
       keys.commitComposition(el);
-      if (aboveTarget() !== kind.parent) { noteMemoLine(id, null); return false; }
+      if (aboveTarget() !== kind.parent) return false;
       const text = el.value, saved = store.getTask(id);
       let ops: TuOp[] = [];
       try { ops = taskToMemo(store, saved, kind.parent, text); }
-      catch (error) { snack({ text: error instanceof Error ? error.message : '메모로 바꾸지 못했습니다.' }); noteMemoLine(id, null); return false; }
+      catch (error) { snack({ text: error instanceof Error ? error.message : '메모로 바꾸지 못했습니다.' }); return false; }
       if (!ops.length) return false;
-      noteMemoLine(id, null);
       let input = keys.currentInput();
       // Codex P2: a saved task's last title edit is kept as its own change first, so undoing the memo brings it back
       // with that title.
@@ -420,7 +405,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         const target = { firstOpId: made.opId };
         void (made.opId && store.canUndoCommand(target) ? store.undo(target) : store.deleteFolder(made.id, false)).catch(() => {});
       }
-      reset(); noteMemoLine(id, null);
+      reset();
       if (!kind || kind.k === 'memo') return;
       const saved = store.getTask(id);
       if (kind.k === 'sub' && aboveTarget() !== kind.parent) return;
@@ -468,7 +453,6 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     return suggestTasks(typed, past, { today: localToday(), folderId: p.folder_id ?? null, limit: 3 }).filter(s => s.title.trim() !== typed).slice(0, 2);
   }, [query, ctx.board, panel, k.k, store, id, p.folder_id]);
   useLayoutEffect(() => {
-    if (k.k === 'memo' && ctx.isEditing() && !kindOff.current) noteMemoLine(id, k.parent);
     const el = field.current, shell = ctx.shell.current, host = ctx.chosenHost.current;
     if (el && el.placeholder !== hint) el.placeholder = hint;
     if (shell) {
