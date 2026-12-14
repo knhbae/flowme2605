@@ -1014,11 +1014,11 @@ test('오늘 화면과 저장 순서가 일치할 때만 Backspace로 두 줄을
     const actions = editors(slot())[1].actions;
     c.sort_key = a.sort_key;
     actions.back('c', inputLine('C'));
-    assert.deepEqual(committed, [], 'ambiguous equal keys');
+    assert.equal(committed.length, 0, 'ambiguous equal keys');
     c.sort_key = 'c';
     a.folder_id = 'home';
     actions.back('c', inputLine('C'));
-    assert.deepEqual(committed, [], 'moved away while the editor was open');
+    assert.equal(committed.length, 0, 'moved away while the editor was open');
     a.folder_id = 'work';
     actions.back('c', inputLine('C'));
     assert.deepEqual(committed.map(op => [op.kind, op.id]), [['task.set', 'a'], ['task.delete', 'c']]);
@@ -1038,6 +1038,23 @@ test('오늘 같은 키 A·B 사이에서 Enter로 연 줄은 B보다 앞에 저
     assert.equal(fresh.actions.above(fresh.id, fresh.actions.place(fresh.id)), a.id);
     assert.equal(c.sort_key, 'c');
   });
+});
+
+test('오늘 편집 중 바로 아래 줄의 키가 바뀌어도 Enter는 화면에 남은 두 줄 사이에 넣는다', () => {
+  for (const changed of ['a', '0']) {
+    const a = workLine('a'), next = workLine('0', 'b');
+    withHeldLines([a, next], ({ slot, editors }) => {
+      const { actions } = editors(slot())[0];
+      next.sort_key = changed; // on a tie, the id now sorts before A
+      actions.split(a.id, inputLine('A'), ['A', ''], 0, actions.place(a.id));
+      const [, fresh, last] = editors(slot());
+      assert.equal(last.id, next.id);
+      const key = fresh.actions.place(fresh.id).sort_key;
+      const [low, high] = [a.sort_key, next.sort_key].sort();
+      assert.ok(low < key && key < high, [low, key, high].join(' < '));
+      assert.equal(a.sort_key, 'a');
+    });
+  }
 });
 
 test('오늘 A → Enter → B → Enter → 빈 줄 Backspace 뒤 B가 포커스를 받을 수 있게 남는다', () => {
@@ -1126,7 +1143,7 @@ test('오늘 09시와 10시가 연이어 보일 때만 전환하고, Enter 두 �
     tasks.pop();
     const { belowPlan } = req('../line/split-merge') as typeof import('../line/split-merge');
     const insert = () => {
-      const { draft } = belowPlan(nine, order.following(nine.id, nine), 'aa', TODAY);
+      const { draft } = belowPlan(nine, order.following(nine.id, nine, new Map()), 'aa', TODAY);
       const row = mkTask(draft.id, '새 줄', draft.place);
       tasks.push(row);
       return row;

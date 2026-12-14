@@ -4,7 +4,7 @@ import type { TuOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 
 /** Allocate from the middle outward so a large paste does not exhaust short keys. */
-function keysInside(count: number, before: string | null, after: string | null, suffix: string): string[] | null {
+export function keysInside(count: number, before: string | null, after: string | null, suffix: string): string[] | null {
   if (!count) return [];
   const middle = keyBetween(before, after, suffix);
   if (middle === null) return null;

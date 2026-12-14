@@ -70,9 +70,11 @@ function liveRows(store: TuStore, ids: readonly string[] | undefined): TuTask[] 
 
 /** Folder-page rows outside the editor are fixed (onPassed moves the editor).
  * Today keeps the editor in place: repair tight keys locally instead of passing the next line. */
-function insertionBounds(props: TuLineListProps, visible: readonly string[], id: string, next: TuPlace, projectOn?: string | null) {
+function insertionBounds(state: { props: TuLineListProps; visible: readonly string[]; drawnAbove: ReadonlyMap<string, string> },
+  id: string, next: TuPlace, projectOn?: string | null) {
+  const { props, visible, drawnAbove } = state;
   if (props.todayOrder) {
-    return { following: props.todayOrder.following(id, next), fixed: undefined };
+    return { following: props.todayOrder.following(id, next, drawnAbove), fixed: undefined };
   }
   const fixed = props.before && liveRows(props.store, props.before);
   const following = liveRows(props.store, visible.slice(visible.indexOf(id) + 1)).filter(row => {
@@ -216,9 +218,17 @@ export function TuLineList(props: TuLineListProps) {
       const group=state.props.place;
       const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
       const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
-      const { following, fixed } = insertionBounds(state.props, state.visible, id, nextPlace, visibleDay);
+      const { following, fixed } = insertionBounds(state, id, nextPlace, visibleDay);
       const row = store.getTask(id);
-      const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
+      let result: ReturnType<typeof splitPlan>;
+      try {
+        result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace, !!fixed);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        if (lines) holdLines(id);
+        snack({ text: error.message });
+        return;
+      }
       const made = createdTaskIds(result.ops).filter(other => other !== id), restart = state.props.restart;
       // QA r2 P2-3: the rows of `before` the new keys passed (no room before them); the list moves after the last one.
       const fixedRows = fixed ?? [], over = fixed ? result.passed - (following.length - fixedRows.length) : 0;
@@ -335,8 +345,15 @@ export function TuLineList(props: TuLineListProps) {
       const group = state.props.place;
       const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
       const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay, group.do_time);
-      const { following, fixed } = insertionBounds(state.props, state.visible, id, nextPlace);
-      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed);
+      const { following, fixed } = insertionBounds(state, id, nextPlace);
+      let plan: ReturnType<typeof belowPlan>;
+      try {
+        plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time, !!fixed);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        snack({ text: error.message });
+        return false;
+      }
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;

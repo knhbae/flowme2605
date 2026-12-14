@@ -30,9 +30,17 @@ export function confirmedAbove(store: TuStore, id: string, place: TuPlace, drawn
 
 export function todayLineOrder(store: TuStore, timedAbove: ReadonlyMap<string, string>, folderTag: (id: string | null) => ReactNode) {
   const siblings = (place: Group) => store.getTasks().filter(row => sibling(row, place)).sort(compareOrder);
-  function following(id: string, place: TuPlace) {
+  function following(id: string, place: TuPlace, drawnAbove: ReadonlyMap<string, string>) {
     const anchor = { id, sort_key: place.sort_key };
-    return siblings(place).filter(row => row.id !== id && compareOrder(row, anchor) > 0);
+    const peers = siblings(place);
+    const next = peers.find(row => (drawnAbove.get(row.id) ?? timedAbove.get(row.id)) === id);
+    // A time sort or a sync during an edit can invert the pair. Use the gap nearest
+    // the source inside that interval. Do not change either task's placement.
+    if (next && next.sort_key < place.sort_key) {
+      return [peers.findLast(row => row.sort_key < place.sort_key) ?? next];
+    }
+    // A tied next line must be rekeyed even when its id sorts before the source id.
+    return peers.filter(row => compareOrder(row, anchor) > 0 || row === next && row.sort_key === place.sort_key);
   }
   return { siblings, timedAbove, following, folderTag };
 }

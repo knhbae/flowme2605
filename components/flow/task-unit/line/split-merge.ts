@@ -1,5 +1,5 @@
 import { newBatchId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
-import { insertionKeys } from '../../../../lib/flow/task-unit/actions/insertion';
+import { insertionKeys, keysInside } from '../../../../lib/flow/task-unit/actions/insertion';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 export { insertionKeys };
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -40,13 +40,25 @@ export function splitSiblingPlace(source:TuPlace,visibleDay?:string|null,default
   return next;
 }
 
+/** A frozen pair may run backwards. Use the same open interval without moving
+ * either endpoint (the upper one can still be an unsaved draft). */
+function lineKeys(count: number, before: string, following: readonly TuTask[], suffix: string, keep: boolean) {
+  const next = following[0];
+  if (!keep && next && next.sort_key < before) {
+    const keys = keysInside(count, next.sort_key, before, suffix);
+    if (!keys) throw new RangeError('이 자리에 줄을 더 넣을 수 없습니다.');
+    return { keys, reorder: [], passed: 0 };
+  }
+  return insertionKeys(count, before, following, suffix, keep);
+}
+
 export function splitPlan(id: string, row: TuTask | undefined, parts: string[], place: TuPlace,
   following: readonly TuTask[], suffix: string, base: number, nextPlace=splitSiblingPlace(place), keep = false) {
   const edited = titleOp(id, row, parts[0], place, base);
   const tail = parts.slice(1);
   const lastBlank = tail.at(-1) === '';
   const titles = tail.filter(Boolean);
-  const {keys, reorder, passed} = insertionKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix, keep);
+  const {keys, reorder, passed} = lineKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix, keep);
   const ops: TuOp[] = [...reorder];
   if (edited) ops.push(edited);
   let after = id;
@@ -72,7 +84,7 @@ export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: str
   const next = splitSiblingPlace(place, visibleDay, defaultTime);
   // Under a row of a due list (이번 주 마감), the new line shares its due date so it stays in that list.
   if (keepDue && row.due_date) next.due_date = row.due_date;
-  const {keys, reorder} = insertionKeys(1, row.sort_key, following.filter(other => other.id !== row.id), suffix, keep);
+  const {keys, reorder} = lineKeys(1, row.sort_key, following.filter(other => other.id !== row.id), suffix, keep);
   return {ops: reorder, draft: {id: newTaskId(), after: row.id, place: {...next, sort_key: keys[0]}}};
 }
 
