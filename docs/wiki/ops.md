@@ -1,6 +1,6 @@
 # Alpha 운영
 
-12/9부터 Vercel에서 운영한다. 12/12 20:05 기준 운영판은 next29 `f0a9e0b7`, 앱 복귀 대상은 next28 `0084662f`다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
+12/9부터 Vercel에서 운영한다. 12/14 밤 10시 기준 운영판은 12/14 통합판 `ba819afb`(배포 `dpl_3o7hvSZu8Mh11ZMLzmnGrzFvNrFh`, `mwbawbp9t`, BUILD `m4qoHfq0IToR2-QaTaYQm`), 앱 복귀 대상은 폴더 화면 1차 `9943fc1b`(`rb2oj3mxq`, BUILD `wFgzNhIMn0Ho3OZ4R-QRg`)다. 되돌리기: `vercel promote <rb2oj3mxq 주소> --yes`. 배포 복사본은 `D:/flowme-work/claude/vercel-int1214-deploy`다. BUILD와 배포 기록은 [지금 FlowMe](now.md)에서 확인한다. PC 3105와 감독기·터널은 12/16까지 예비로 둔다.
 
 ## 12/12 운영 기준
 
