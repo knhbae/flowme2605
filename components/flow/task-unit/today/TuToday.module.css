@@ -145,8 +145,12 @@
   .workspace { grid-template:minmax(0,1fr) / 82px minmax(0,1fr); }
   .workspace:has(.rightPane) {grid-template-columns:82px minmax(0,1.15fr) minmax(0,.85fr);}
   .rail {display:flex;flex-direction:column;gap:3px;background:var(--soft);padding:8px 4px;min-width:0;min-height:0;}
-  .railSettings {margin-top:auto;} .railFolders {display:none;} .bottomNav {display:none;}
-  .railFolders button > span {display:-webkit-box;min-width:0;line-height:1.25rem;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-overflow:ellipsis;}
+  .railSettings {margin-top:auto;} .bottomNav {display:none;}
+  .railFolders {display:flex;flex-direction:column;min-height:0;overflow:auto;margin-inline-start:6px;border-inline-start:1px solid var(--line);padding-inline-start:3px;}
+  .railFolders button {display:flex;flex:none;flex-direction:column;align-items:center;gap:2px;min-height:44px;padding:6px 2px;font-size:.8125rem;border-radius:8px;}
+  .railFolders button > span {min-width:0;max-width:100%;line-height:1.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .railFolders button[aria-current] {background:var(--surface);color:inherit;font-weight:700;}
+  .railFolders button:focus-visible {outline-offset:-2px;}
   .rightPane {display:block;min-width:0;overflow:auto;padding:8px;border-left:1px solid var(--line);}
   .calendarLayout {display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);overflow:hidden;}
   .calendarLayout .panel { overflow:auto; } .panel+.panel {border-left:1px solid var(--line);}
@@ -160,8 +164,8 @@
 @media(min-width:1100px){
   .workspace,.workspace:has(.rightPane) {grid-template-columns:minmax(145px,16%) minmax(0,1fr) minmax(255px,26%);}
   .rail {padding:16px 8px;} .rail>button {text-align:start;}
-  .railFolders {display:flex;flex-direction:column;overflow:auto;margin-block:15px;}
-  .railFolders button {display:flex;min-height:44px;gap:8px;align-items:center;text-align:start;padding:2px 8px;overflow-wrap:anywhere;}
+  .workspace:not([data-v4-layout="tablet"]) .railFolders {margin-inline-start:16px;padding-inline-start:4px;}
+  .workspace:not([data-v4-layout="tablet"]) .railFolders button {flex-direction:row;gap:8px;text-align:start;padding:2px 8px;font-size:inherit;}
   .railFolders svg {flex:none;}
   .rightPane {padding:12px;} .statusText {display:inline;}
   .calendarLayout {display:block;overflow:auto;} .calendarLayout .panel {overflow:visible;}
@@ -173,14 +177,6 @@
 /* today-v4 preview on wide screens (V10-8 ~ V10-11). Only under the preview's data-v4-layout, so the default screen is
    unchanged. A tablet keeps the rail and two columns up to 1279px (also held sideways); the PC layout starts at 1280px. */
 @media(min-width:700px) and (max-width:1279px){
-  /* 오늘 keeps the tablet's 82px rail. Stack the existing folder icons and names within it. */
-  .workspace[data-v4-layout="tablet"] .rail:has(> [data-tu-tab="today"][aria-current]) .railFolders {
-    display:flex; flex-direction:column; overflow:auto; margin-block:8px;
-  }
-  .workspace[data-v4-layout="tablet"] .railFolders button {
-    display:flex; flex:none; flex-direction:column; align-items:center; gap:2px; min-height:44px;
-    padding:6px 2px; text-align:center; font-size:.8125rem; overflow-wrap:anywhere;
-  }
   .workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:82px minmax(0,1fr) minmax(0,1fr);}
   .workspace[data-v4-layout]:has(.rightPane [data-v4-side-folded="true"]) {grid-template-columns:82px minmax(0,1fr) 44px;}
 }
@@ -189,7 +185,7 @@
   .workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:82px minmax(0,1fr) minmax(0,1fr);}
   .workspace[data-v4-layout]:has(.rightPane [data-v4-side-folded="true"]) {grid-template-columns:82px minmax(0,1fr) 44px;}
   .workspace[data-v4-layout] .rail {padding:8px 4px;} .workspace[data-v4-layout] .rail>button {text-align:center;}
-  .workspace[data-v4-layout] .railFolders {display:none;} .workspace[data-v4-layout] .statusText {display:none;}
+  .workspace[data-v4-layout] .statusText {display:none;}
   .workspace[data-v4-layout] .calendarLayout {display:grid;overflow:hidden;} .workspace[data-v4-layout] .calendarLayout .panel {overflow:auto;}
   .workspace[data-v4-layout] .foldersLayout[data-detail=true] {display:grid;}
   .workspace[data-v4-layout] .foldersLayout[data-detail=true]>.folderList {display:block;}

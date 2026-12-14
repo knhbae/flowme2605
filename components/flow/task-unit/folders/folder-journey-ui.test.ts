@@ -71,6 +71,26 @@ const mkTask = (id: string, folder_id: string, title: string, over: Partial<TuTa
   ...over,
 });
 
+test('왼쪽 목록은 허브 기본 카드 순서로 열린 폴더만 보이고 선택한 행 하나에만 현재 위치를 표시한다', () => {
+  const { FolderRail } = req('./FoldersView') as typeof import('./FoldersView');
+  const folders = [
+    mkFolder('b', '독서', { color: 'indigo' }), mkFolder('z', '장보기', { pinned: true }),
+    mkFolder('x', '보관', { closed_on: TODAY }), mkFolder('y', '끝남'),
+    mkFolder('a', '여행 준비와 숙소 예약 일정'), mkFolder('d', '지움', { deleted_at: '2026-11-24T00:00:00Z' }),
+    mkFolder('c', '따라 하기', { source: { import_id: 'run' }, pinned: true }),
+  ];
+  const tasks = [mkTask('t', 'y', '제출', { status: 'done', done_on: TODAY })];
+  for (const preview of [false, true]) {
+    const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: preview },
+      React.createElement(FolderRail, { folders, tasks, repeats: [], day: TODAY, selected: 'a', open: () => {} })));
+    const entries = [...html.matchAll(/<button[^>]*data-tu-folder-target="([^"]+)"[^>]*>/g)];
+    assert.deepEqual(entries.map(m => m[1]), preview ? ['z', 'a', 'b', 'c'] : ['c', 'z', 'a', 'b']);
+    assert.deepEqual(entries.filter(m => m[0].includes('aria-current="page"')).map(m => m[1]), ['a']);
+    assert.ok(html.includes('title="여행 준비와 숙소 예약 일정"'));
+    assert.match(html, /var\(--fc-indigo/);
+  }
+});
+
 test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝남 한 줄, 끝난 일 접힘, 빈 폴더 안내', () => {
   const folders = [
     mkFolder('f1', '회사 일', { pinned: true }),

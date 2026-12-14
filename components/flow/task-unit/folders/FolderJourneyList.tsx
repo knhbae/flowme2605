@@ -15,7 +15,7 @@ import { CATALOG_COUNT, countMyFlows, flowEntrySubtitle } from '../../../../lib/
 import { buildSentList } from '../../../../lib/flow/task-unit/compute/sent-list';
 import { useSentDay } from '../sent-list/use-sent-day';
 import { useFirstCut } from '../FirstCut';
-import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
+import type { FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import { folderAnchor } from '../../../../lib/flow/task-unit/compute/folder-screen';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { countOpenUndated } from '../../../../lib/flow/task-unit/compute/undated';
@@ -25,7 +25,7 @@ import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/type
 import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyParts';
 import { FolderDropSheet, useFolderDrag } from './FolderDrag';
 import { unfiledOpenCount } from './unfiled-plan';
-import { manualFolderOrder } from '../../../../lib/flow/task-unit/actions/move-v2-select';
+import { journeyCards } from './folder-cards';
 import { cardBadges } from './card-badges';
 import s from './FolderJourney.module.css';
 
@@ -142,41 +142,16 @@ export function FolderJourneyList({
     [tasks, store, storeTick],
   );
 
-  const { importAnchors, importedFolderIds } = useMemo(() => {
-    const anchors = new Map<string, string | null>();
-    const ids = new Set<string>();
-    for (const run of imports ?? []) {
-      if (run.undone) continue;
-      anchors.set(run.folderId, run.anchor);
-      ids.add(run.folderId);
-    }
-    return { importAnchors: anchors, importedFolderIds: ids };
-  }, [imports]);
-
-  const journey = useMemo(
-    () => folderJourneyList({ folders, tasks, repeats, occurrences, dayRecords, notes: store.getRecordNotes(), importAnchors, importedFolderIds, today }),
+  const { journey, runs, mine, following } = useMemo(
+    () => journeyCards({ folders, tasks, repeats, occurrences, dayRecords, notes: store.getRecordNotes(), today }, imports, sort),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [folders, tasks, repeats, occurrences, dayRecords, importAnchors, importedFolderIds, today, storeTick],
+    [folders, tasks, repeats, occurrences, dayRecords, imports, sort, today, storeTick],
   );
-
-  const active = useMemo(() => {
-    if (sort === '이름') {
-      return [...journey.active].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.folder.title.localeCompare(b.folder.title, 'ko'));
-    }
-    if (sort === '최근 고침') {
-      return [...journey.active].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.folder.updated_at.localeCompare(a.folder.updated_at));
-    }
-    // 11/30 사용자 "추천안으로": 📌 on top (automatic), the rest in the user's order (folder drag moves it).
-    return manualFolderOrder(journey.active);
-  }, [journey.active, sort]);
 
   // 끝이 있는 폴더 §3: a folder with a 기준 날 shows its short D-n on the card.
   const badges = useMemo(() => cardBadges(tasks, today), [tasks, today]);
-  const runs = useMemo(() => new Map((imports ?? []).filter(r => !r.undone).map(r => [r.folderId, r])), [imports]);
   const undatedCount = useMemo(() => countOpenUndated(tasks, folders), [tasks, folders]);
   const unfiledCount = useMemo(() => unfiledOpenCount(tasks, folders), [tasks, folders]);
-  const mine = active.filter(card => !card.imported);
-  const following = active.filter(card => card.imported);
   const shownMine = allFolders ? mine : mine.slice(0, FOLDER_FIRST_ROWS);
 
   function renderFlowCard(card: FolderJourneyCard) {
