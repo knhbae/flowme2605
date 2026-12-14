@@ -287,6 +287,22 @@ export function formatShortDateKo(date: string): string {
   return `${month}/${day} ${wd}`;
 }
 
+export type DatePreviewResult = {
+  rows: Array<{ id: string; title: string; dateLabel: string }>;
+  moreCount: number;
+};
+
+/** Compact per-line date preview (max `limit` rows, then '외 N개') from the dates already computed in the model. */
+export function datePreviewRows(model: ImportPreviewModel, limit = 6): DatePreviewResult {
+  const dated = activeLinesOf(model).filter((l) => !!(l.date || l.dueDate));
+  const rows = dated.slice(0, limit).map((l) => ({
+    id: l.id,
+    title: l.title,
+    dateLabel: l.date ? formatShortDateKo(l.date) : `~${formatShortDateKo(l.dueDate!)}`,
+  }));
+  return { rows, moreCount: Math.max(0, dated.length - rows.length) };
+}
+
 /** '2026-12-24' → '12월 24일' */
 export function formatMonthDayKo(date: string): string {
   if (!isTuDate(date)) return date;

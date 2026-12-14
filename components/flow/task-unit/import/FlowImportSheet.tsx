@@ -14,6 +14,7 @@ import {
   applyDropMilestone,
   applyFixedYearChange,
   canSubmitImport,
+  datePreviewRows,
   formatDemotedSectionsNotice,
   formatMonthDayKo,
   formatShortDateKo,
@@ -68,6 +69,7 @@ export function FlowImportSheet({
   const shownSections = activeSections.slice(0, IMPORT_LIMITS.MAX_SECTIONS);
   const demotedNotice = formatDemotedSectionsNotice(model.limit.demotedSections, activeSections.length);
   const activeLines = activeLinesOf(model);
+  const datePreview = datePreviewRows(model, 6);
   const pastLines = model.mode === 'flow' ? unremovedLinesOf(model).filter(line => line.canPickPast || line.wasPast) : [];
   const checkedCount = activeLines.filter((l) => l.checked).length;
   const activeSkipped = model.skippedLines.filter((s) => !s.restored);
@@ -315,6 +317,25 @@ export function FlowImportSheet({
             </button>
           </div>
         </div>
+      )}
+
+      {datePreview.rows.length > 0 && (
+        <>
+          <div className="tuImp14-lab">할 일 날짜 미리 보기</div>
+          <ul className="tuImp14-datePrev" data-imp14-date-preview="">
+            {datePreview.rows.map((row) => (
+              <li key={row.id} className="tuImp14-datePrevRow" data-imp14-date-preview-row={row.id}>
+                <span className="tuImp14-datePrevD">{row.dateLabel}</span>
+                <span className="tuImp14-datePrevT">{row.title}</span>
+              </li>
+            ))}
+            {datePreview.moreCount > 0 && (
+              <li className="tuImp14-datePrevMore" data-imp14-date-preview-more="">
+                외 {datePreview.moreCount}개
+              </li>
+            )}
+          </ul>
+        </>
       )}
 
       {pastLines.map(line => {

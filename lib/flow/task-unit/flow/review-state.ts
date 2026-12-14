@@ -115,7 +115,7 @@ async function writeRecord(store: TuStore, k: ReviewTarget, before: string, next
   return waitForFinishNoteOutcome(store, op.opId, k.id, undefined, cmd);
 }
 
-export type ReviewResult = { ok: boolean; message?: string; retry?: boolean; id?: string };
+export type ReviewResult = { ok: boolean; message?: string; retry?: boolean; id?: string; public?: boolean; body?: string };
 const unsent = { ok: false, retry: true } as const;
 const stale = { ok: false, message: REVIEW_STALE } as const;
 
@@ -151,7 +151,8 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
     if (receipt === 'conflict') return stale;
     if (receipt !== 'confirmed') return unsent;
     // Undo restores just the full personal record. The next publication always needs fresh consent.
-    if (action !== 'save' || saved || !body) return { ok: true };
+    if (action !== 'save' || !body) return { ok: true };
+    if (saved && line) return { ok: true, id: line.id, body: line.body, ...(line.public && !line.hidden && !line.makerHidden ? { public: true } : {}) };
     // A private occurrence needs only its record until a separate review exists.
     if (k.target === 'repeat' && !publish && cleared) return { ok: true };
     if (!reviewDone(store, k) || reviewRecord(store, k) !== text) return stale;
@@ -161,6 +162,7 @@ export async function applyReview(store: TuStore, call: Call, k: ReviewTarget, c
     if (!reply.ok || typeof reply.id !== 'string') return unsent;
     const message = reply.closed ? FLOW_LINE_COPY.closed : reply.capped ? FLOW_LINE_COPY.capped :
       reply.hidden ? FLOW_LINE_COPY.hidden : line?.makerHidden ? FLOW_LINE_COPY.makerHidden : undefined;
-    return { ok: true, id: reply.id, message };
+    const confirmedPublic = reply.public === true && !reply.closed && !reply.capped && !reply.hidden && !line?.makerHidden;
+    return { ok: true, id: reply.id, message, body, ...(confirmedPublic ? { public: true } : {}) };
   } catch { return unsent; }
 }

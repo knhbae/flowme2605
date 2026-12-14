@@ -69,6 +69,26 @@ export function placement(flow:FlowPublic,choice:TakeChoice,today:string){
   }
   return [...counts].sort(([a],[b])=>a.localeCompare(b)).map(([,value])=>value);
 }
+export function importListEffectKey(flowId:string,versionId:string,previousId:string|undefined,key:string,attempt:number){
+  return [flowId,versionId,previousId??'',key,attempt].join('\0');
+}
+export type ImportWriteOutcome={kind:'aborted'}|{kind:'ok';receipt:Receipt;state:FlowState}|{kind:'rejected';reason:string;clearPending:boolean};
+export async function runImportWrite(args:{
+  request:Remembered;key:string;flow:FlowPublic|FlowPublicV14;call:PrivateCall;signal:AbortSignal;
+  storage:Pick<Storage,'removeItem'>;
+}):Promise<ImportWriteOutcome>{
+  const reply=await args.call(args.request,args.signal) as FlowReply;
+  if(args.signal.aborted)return {kind:'aborted'};
+  if(reply?.ok===false){
+    const clearPending=!['unavailable','unauthenticated'].includes(reply.reason);
+    if(clearPending)args.storage.removeItem(args.key);
+    return {kind:'rejected',reason:reply.reason,clearPending};
+  }
+  const nextState=stateOf(reply);
+  const receipt=importReceipt(nextState,args.flow);
+  try{args.storage.removeItem(args.key);}catch{/* The confirmed receipt is already visible. */}
+  return {kind:'ok',receipt,state:nextState};
+}
 type Props={owner:string;flow:FlowPublic|FlowPublicV14;choice:TakeChoice|TakeChoiceV14;today:string;call:PrivateCall;onChange:(c:TakeChoiceV14)=>void;
   prepareCreate?:(signal:AbortSignal)=>Promise<number|null>;
   carried:boolean;onDone:()=>void;onBack:()=>void;previous?:FlowImport;followDates?:boolean};
@@ -78,15 +98,21 @@ export function ImportFolder({owner,flow,choice,today,call,prepareCreate,onChang
   const [busy,setBusy]=useState(false),[attempt,refresh]=useState(0),[receipt,setReceipt]=useState<Receipt|null>(null);
   const [pending,setPending]=useState<Remembered|null>(null);
   const job=useRef<AbortController|null>(null),locked=useRef(false);
+  const callRef=useRef(call);callRef.current=call;
+  const flowRef=useRef(flow);flowRef.current=flow;
+  const previousRef=useRef(previous);previousRef.current=previous;
   const started=useRef(choice);
   // flow-import-v1: preview accounts (the device copy of the account's preview flag) get the new form.
   const [preview]=useState(()=>typeof window!=='undefined'&&rememberedPreview(window.localStorage,owner));
   const [anchorName,setAnchorNameState]=useState(()=>v14?((flow as FlowPublicV14).anchors?.[0]?.label??''):((typeof window!=='undefined'&&readAnchorName(window.localStorage,flow.flowId))||planAnchorName(flow.planText)||suggestedAnchorName(flow as FlowPublic)));
   const setAnchorName=(n:string)=>{setAnchorNameState(n);if(typeof window!=='undefined')saveAnchorName(window.localStorage,flow.flowId,n);};
   const key='flowme:take:write:'+owner+':'+flow.flowId+':'+flow.versionId+':'+(previous?.id??'public');
+  const listKey=importListEffectKey(flow.flowId,flow.versionId,previous?.id,key,attempt);
+  useEffect(()=>()=>{job.current?.abort();},[]);
   useEffect(()=>{
     const controller=new AbortController();setMessage('');
-    void call({kind:'list'},controller.signal).then(reply=>{
+    const currentFlow=flowRef.current,currentPrev=previousRef.current;
+    void callRef.current({kind:'list'},controller.signal).then(reply=>{
       if(controller.signal.aborted)return;
       const current=stateOf(reply);
       const raw=window.sessionStorage.getItem(key);
@@ -96,20 +122,20 @@ export function ImportFolder({owner,flow,choice,today,call,prepareCreate,onChang
         // r5 rule 4: a 되돌리기 an older screen kept is dropped, not sent (there is none any more).
         if((cached.kind as string)==='import.undo')window.sessionStorage.removeItem(key);
         else{
-          const matched=cached.kind==='import.create' ? cached.flowId===flow.flowId&&cached.versionId===flow.versionId&&!previous : cached.importId===previous?.id;
+          const matched=cached.kind==='import.create' ? cached.flowId===currentFlow.flowId&&cached.versionId===currentFlow.versionId&&!currentPrev : cached.importId===currentPrev?.id;
           if(!matched)throw Error('invalid');
           setPending(cached);setName(cached.folderName);
         }
       }
-      setState(current);setName(prior=>prior||nextFolderName(flow.title,current.folderNames));
+      setState(current);setName(prior=>prior||nextFolderName(currentFlow.title,current.folderNames));
       setReceipt(old=>{
         if(!old)return old;
         const latest=current.imports.find(r=>r.id===old.id);
         return latest&&!latest.undone?{...old,seq:latest.seq,epoch:current.epoch}:old;
       });
     }).catch(error=>{if(!controller.signal.aborted)setMessage(errorText(error));});
-    return ()=>{controller.abort();job.current?.abort();};
-  },[call,flow,previous,key,attempt]);
+    return ()=>{controller.abort();};
+  },[listKey]);
   let plan:ReturnType<typeof placement>|null=null;
   if(!v14)try{plan=placement(flow as FlowPublic,choice,today);}catch{/* Show the editable choices that need a new day. */}
   // `sent`: the choice a sheet just built (FlowImportV14Bridge), not yet in this render's `choice`.
@@ -131,21 +157,20 @@ export function ImportFolder({owner,flow,choice,today,call,prepareCreate,onChang
         epoch=started;
         setState({...state,epoch});
       }
+      const prev=previousRef.current,curFlow=flowRef.current;
       const take={epoch,choice:chosen,folderName:name.trim(),today};
-      const intent:Intent=previous?{kind:'import.again',importId:previous.id,base:state.imports.find(r=>r.id===previous.id)?.seq??previous.seq,...take}
-        :{kind:'import.create',flowId:flow.flowId,versionId:flow.versionId,...(followDates?{firstCut:true as const}:{}),...take};
+      const intent:Intent=prev?{kind:'import.again',importId:prev.id,base:state.imports.find(r=>r.id===prev.id)?.seq??prev.seq,...take}
+        :{kind:'import.create',flowId:curFlow.flowId,versionId:curFlow.versionId,...(followDates?{firstCut:true as const}:{}),...take};
       const request=pending??durableRequest(intent,key,window.sessionStorage);
       setPending(request);
-      const reply=await call(request,controller.signal) as FlowReply;if(controller.signal.aborted)return;
-      if(reply?.ok===false&&!['unavailable','unauthenticated'].includes(reply.reason)){
-        window.sessionStorage.removeItem(key);setPending(null);throw Error(reply.reason);
-      }
-      const confirmed=importReceipt(stateOf(reply),flow);setReceipt(confirmed);onDone();
-      if(preview)saveAnchorName(window.localStorage,confirmed.id,anchorName);
+      const outcome=await runImportWrite({request,key,flow:curFlow,call:callRef.current,signal:controller.signal,storage:window.sessionStorage});
+      if(outcome.kind==='aborted')return;
+      if(outcome.kind==='rejected'){if(outcome.clearPending)setPending(null);throw Error(outcome.reason);}
+      setState(outcome.state);setReceipt(outcome.receipt);onDone();
+      if(preview)saveAnchorName(window.localStorage,outcome.receipt.id,anchorName);
       setPending(null);
-      try{window.sessionStorage.removeItem(key);}catch{/* The confirmed receipt is already visible. */}
     }catch(error){if(!controller.signal.aborted)setMessage(errorText(error));}
-    finally{if(!controller.signal.aborted){locked.current=false;setBusy(false);}}
+    finally{if(job.current===controller)job.current=null;if(!controller.signal.aborted){locked.current=false;setBusy(false);}}
   }
   if(pending)return <section><h2>가져온 결과 확인</h2>
     <p>{pending.folderName} · 선택한 단계 {pending.choice.selected.filter(id=>pending.choice.past[id]?.action!=='omit').length}개</p>

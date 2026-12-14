@@ -11,7 +11,7 @@ import { useState } from 'react';
 import '../import/import-v14.css';
 import { FlowImportSheet } from '../import/FlowImportSheet';
 import { PasteImportSheet } from '../import/PasteImportSheet';
-import { activeLinesOf, fromFlowPublic, fromPastedText, rereadFlowPreview, rereadPastePreview, type ImportPreviewModel } from '../import/preview-model';
+import { activeLinesOf, fromFlowPublic, fromPastedText, rereadFlowPreview, rereadPastePreview, updateMilestoneDate, type ImportPreviewModel } from '../import/preview-model';
 import { uniqueFolderName } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import { pasteStepId } from '../../../../lib/flow/task-unit/flow/link-update';
 import { putV14Ops, type PutV14Result } from '../../../../lib/flow/task-unit/flow/put-v14';
@@ -38,20 +38,24 @@ export const PUT_ERROR_TEXT: Record<string, string> = {
 export function previewFlowOf(draft: FlowDraftV14): FlowPublicV14 {
   return { ...draft, flowId: '', versionId: '', number: 1, publishedAt: '' };
 }
-/** Every step taken; every 이정표 '나중에 정하기' until a date is chosen in the sheet. */
-export function firstChoice(draft: FlowDraftV14): TakeChoiceV14 {
-  return { anchor: null, selected: draft.steps.map(s => s.id), past: {} };
+/** Every step taken; every 이정표 '나중에 정하기' until a date is chosen in the sheet (or restored from initialAnchorDate). */
+export function firstChoice(draft: FlowDraftV14, initialAnchorDate: string | null = null): TakeChoiceV14 {
+  const firstKey = draft.anchors?.[0]?.key;
+  const anchors = initialAnchorDate && firstKey ? { [firstKey]: initialAnchorDate } : undefined;
+  return { anchor: initialAnchorDate, selected: draft.steps.map(s => s.id), past: {}, ...(anchors ? { anchors } : {}) };
 }
 /** The preview model the sheet opens with (folder name: the Flow's title, made unique among my folders). */
-export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string): ImportPreviewModel {
+export function newFolderModel(draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string, initialAnchorDate: string | null = null): ImportPreviewModel {
   const flow = previewFlowOf(draft);
-  const opened = fromFlowPublic(flow, firstChoice(draft), today, { folderName: uniqueFolderName(draft.title, folders), followDates: false });
+  const opened = fromFlowPublic(flow, firstChoice(draft, initialAnchorDate), today, { folderName: uniqueFolderName(draft.title, folders), followDates: false });
   return rereadFlowPreview(flow, opened, today, { followDates: false }).model;
 }
 /** The preview model the paste sheet opens with (plan-shape detection + milestone date ask). */
-export function newPasteFolderModel(text: string, draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string): ImportPreviewModel {
+export function newPasteFolderModel(text: string, draft: FlowDraftV14, folders: Parameters<typeof uniqueFolderName>[1], today: string, initialAnchorDate: string | null = null): ImportPreviewModel {
   const folder = { id: null, name: uniqueFolderName(draft.title, folders), color: 'slate' as const, isNew: true };
-  return fromPastedText(text, { today, folder, folderOptions: [folder] });
+  const initial = fromPastedText(text, { today, folder, folderOptions: [folder] });
+  if (!initialAnchorDate || !initial.milestones.length) return initial;
+  return rereadPastePreview(text, updateMilestoneDate(initial, initial.milestones[0].key, initialAnchorDate), today);
 }
 /** Only the steps the maker kept. Never send the dated placement or the folder's other data. */
 export function selectedPasteDraft(draft: FlowDraftV14, model: ImportPreviewModel,
@@ -76,10 +80,12 @@ export function newFolderOps(store: Pick<NewFolderStore, 'getFolders' | 'getTask
     { series: ANCHOR_SERIES_WRITE && store.seriesWrite !== false });
 }
 
-export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
+export function FlowSendNewFolder({ draft, pastedText, initialAnchorDate = null, onAnchorDateChange, confirmInsert, store, today, close, onCreated, afterUndo, say = text => snack({ text }), splitNotice }: {
   draft: FlowDraftV14;
   /** Pasted plan text from PlanAuthoring: opens PasteImportSheet (plan-shape detection + milestone date ask). */
   pastedText?: string;
+  initialAnchorDate?: string | null;
+  onAnchorDateChange?: (date: string | null) => void;
   confirmInsert?: () => boolean;
   /** QA mvp-first #8: a split draft lists its step titles in the preview. */
   splitNotice?: string;
@@ -96,9 +102,20 @@ export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, tod
 }) {
   const usePasteSheet = !!pastedText && !splitNotice;
   const [model, setModel] = useState<ImportPreviewModel>(() =>
-    usePasteSheet ? newPasteFolderModel(pastedText!, draft, store.getFolders(), today) : newFolderModel(draft, store.getFolders(), today),
+    usePasteSheet
+      ? newPasteFolderModel(pastedText!, draft, store.getFolders(), today, initialAnchorDate)
+      : newFolderModel(draft, store.getFolders(), today, initialAnchorDate),
   );
   const [busy, setBusy] = useState(false);
+  const updateModel = (next: ImportPreviewModel) => {
+    const updated = usePasteSheet
+      ? rereadPastePreview(pastedText!, next, today)
+      : rereadFlowPreview(previewFlowOf(draft), next, today, { followDates: false }).model;
+    const prevDate = model.milestones[0]?.date ?? null;
+    const nextDate = updated.milestones[0]?.date ?? null;
+    setModel(updated);
+    if (nextDate !== prevDate) onAnchorDateChange?.(nextDate);
+  };
   async function submit(final: ImportPreviewModel) {
     if (busy) return;
     if (store.readOnly) { say(PUT_ERROR_TEXT['read-only']); return; }
@@ -124,7 +141,7 @@ export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, tod
       <PasteImportSheet
         planDraft={draft}
         model={model}
-        onChange={next => setModel(rereadPastePreview(pastedText!, next, today))}
+        onChange={updateModel}
         onSubmit={final => void submit(final)}
         close={() => { if (!busy) close(); }}
         busy={busy}
@@ -135,7 +152,7 @@ export function FlowSendNewFolder({ draft, pastedText, confirmInsert, store, tod
   return (
     <FlowImportSheet
       model={model}
-      onChange={next => setModel(rereadFlowPreview(previewFlowOf(draft), next, today, { followDates: false }).model)}
+      onChange={updateModel}
       onSubmit={final => void submit(final)}
       close={() => { if (!busy) close(); }}
       busy={busy}

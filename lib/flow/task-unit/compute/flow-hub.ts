@@ -38,6 +38,7 @@ export type MyFlowServerItem = {
   draftData: FlowDraft;
   /** Flow 흐름 v1: 공개 중 (a published version that is not withdrawn); the card's button is then [링크 복사]. */
   published: boolean;
+  publishedByLink?: boolean;
   /** An unpublished draft is waiting (a new Flow, or edits after publishing): [공개하기] has something to send. */
   hasDraft: boolean;
 };
@@ -51,8 +52,9 @@ export type MyFlowPlanItem = {
   stepCount: number;
   metaLine: string;
   draft: PlanDraft;
-  /** Plans on this device are never public. */
-  published: false;
+  /** True when the draft's inserted folder has a live published link. */
+  published: boolean;
+  publishedByLink?: boolean;
   hasDraft: false;
 };
 
@@ -147,6 +149,8 @@ export function mergeMyFlows(input: {
   owned?: readonly OwnedFlow[] | null;
   planDrafts?: readonly PlanDraft[] | null;
   folders?: readonly TuFolder[];
+  /** Folder ids that have a live (non-archived) link among owned flows. */
+  linkedFolderIds?: ReadonlySet<string>;
   today: string;
   nowMs?: number;
   summarizePlan?: (draft: PlanDraft) => PlanDraftSummary;
@@ -156,6 +160,10 @@ export function mergeMyFlows(input: {
   const folderTitles = new Map<string, string>();
   for (const f of input.folders ?? []) {
     if (!f.deleted_at) folderTitles.set(f.id, f.title);
+  }
+  const liveLinkFolders = new Set<string>(input.linkedFolderIds);
+  for (const flow of input.owned ?? []) {
+    if (flow.link && !flow.archived && flow.published) liveLinkFolders.add(flow.folderId);
   }
 
   const merged: MyFlowItem[] = [];
@@ -185,12 +193,14 @@ export function mergeMyFlows(input: {
       owned: flow,
       draftData: active.data,
       published,
+      ...(published && flow.link ? { publishedByLink: true as const } : {}),
       hasDraft: !!flow.draft,
     });
   }
 
   for (const draft of input.planDrafts ?? []) {
     const { title = planDraftTitle(draft.text), kindLabel, stepCount } = summarize(draft);
+    const published = !!draft.insertedFolderId && liveLinkFolders.has(draft.insertedFolderId);
     const metaParts = [
       draft.insertedFolderId && folderTitles.has(draft.insertedFolderId) ? '폴더에 넣음' : formatPlanDraftTime(draft.updatedAt, input.today, nowMs),
       kindLabel,
@@ -205,7 +215,8 @@ export function mergeMyFlows(input: {
       stepCount,
       metaLine: metaParts.join(' · '),
       draft,
-      published: false,
+      published,
+      ...(published ? { publishedByLink: true as const } : {}),
       hasDraft: false,
     });
   }

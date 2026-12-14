@@ -11,6 +11,7 @@ import { linkNoticeNow } from '../../../../lib/flow/task-unit/store/link-rule';
 import type { TuCommandUndoTarget, TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import { whenLabel } from '../line/DateSheet';
 import type { WhenTarget } from '../line/LineWhenEnd';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
@@ -143,6 +144,25 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
     extra={trouble?{label:SAVE_STATUS_LABEL,run:openSaveStatus}:undefined}
     undo={phase==='failed'||kept?undefined:()=>{dismiss();void store.undo(target??notice.undo).catch(failed);}}/>:null;
 }
+export function shouldDismissReview(args: {
+  reviews: boolean;
+  review: ReviewEntry | null;
+  target: unknown;
+  reviewed: TuTask | undefined;
+  repeat: TuRepeat | undefined;
+  round: TuOccurrence | undefined;
+  importsLoaded: boolean;
+}): boolean {
+  const { reviews, review, target, reviewed, repeat, round, importsLoaded } = args;
+  if (!review || target) return false;
+  if (!reviews) return true;
+  if (review.target === 'task') {
+    if (!reviewed || reviewed.deleted_at || reviewed.status !== 'done' || reviewed.done_on !== review.day) return true;
+    return importsLoaded;
+  }
+  if (!repeat || repeat.deleted_at || !round || round.deleted_at || round.status !== 'done') return true;
+  return importsLoaded;
+}
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
   const preview=usePreview();
@@ -239,7 +259,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const round=useSyncExternalStore(store.subscribe,readRound,readRound);
   const target=reviews && review && (review.target==='repeat'?repeatReviewTarget(repeat,round,flows?.imports,cut):
     reviewed?.done_on===review.day && taskReviewTarget(reviewed,flows?.imports,cut));
-  useEffect(()=>{if(review && !target)dismissReview();},[review,target,dismissReview]);
+  const importsLoaded=!!flows?.state || (flows?.imports?.length ?? 0)>0;
+  const dropReview=shouldDismissReview({reviews,review,target,reviewed,repeat,round,importsLoaded});
+  useEffect(()=>{if(dropReview)dismissReview();},[dropReview,dismissReview]);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
   useEffect(()=>{
     if(!selecting)return;

@@ -160,6 +160,22 @@ export function buildLunarPreview(
   return { status: 'ready', items, hasUnsupported };
 }
 
+/** Default inclusive end date when switching to '날짜까지': the 3rd occurrence (the last preview date),
+ * or the last occurrence in range (at least 2 when available). */
+export function defaultRepeatUntilDate(rule: TuRepeatRule, startDay: string): string {
+  if (!isTuDate(startDay)) return startDay;
+  if (isLunarRule(rule)) {
+    const lunar = buildLunarPreview(rule, startDay, 3);
+    if (lunar.status === 'ready' && lunar.items.length > 0) {
+      return lunar.items[lunar.items.length - 1].date;
+    }
+    return addDays(startDay, 730);
+  }
+  const dates = previewNextOccurrences({ rule, start_date: startDay, ends: { kind: 'none' } }, 3);
+  if (dates.length > 0) return dates[dates.length - 1];
+  return addDays(startDay, 30);
+}
+
 function nthWeekOf(day: string): number {
   return Math.min(5, Math.floor((Number(day.slice(8)) - 1) / 7) + 1);
 }
@@ -1005,7 +1021,7 @@ export function RepeatRuleSheet({
                     type="button"
                     className={styles.segBtn}
                     aria-pressed={ends.kind === 'until'}
-                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: addDays(currentDay, 30) })}
+                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: defaultRepeatUntilDate(rule, effectivePeriodStart) })}
                   >
                     날짜까지
                   </button>
@@ -1519,7 +1535,7 @@ export function RepeatRuleSheet({
                     type="button"
                     className={styles.segBtn}
                     aria-pressed={ends.kind === 'until'}
-                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: addDays(currentDay, 365) })}
+                    onClick={() => setEnds(ends.kind === 'until' ? ends : { kind: 'until', date: defaultRepeatUntilDate(lunarDraftRule, currentDay) })}
                   >
                     날짜까지
                   </button>
